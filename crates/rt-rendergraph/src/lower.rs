@@ -551,6 +551,10 @@ pub struct Lowered {
     resolved: Vec<Resolved>,
     /// Index of the queue's active `RtSet` in `targets` while lowering.
     cur_rt_idx: Option<u32>,
+    /// Whether any `PlanOp::Clear` was pushed into `ops`.
+    pub(crate) has_clear: bool,
+    /// Whether any `PlanOp::TfEnd` was pushed into `ops`.
+    pub(crate) has_tf_end: bool,
     /// The last op is a draw or a run of draws that a draw with the same marks goes on with
     /// ([`Lowered::again`]).
     run: bool,
@@ -707,9 +711,8 @@ pub struct DsMark {
 /// falls back to pointer equality if either side has serial `0` (non-transitive), so hashing by
 /// domain could miss a match with a non-zero serial on the same pointer.
 fn rt_key(p: &PSetRt, rt: &RtSet, serial_keep: bool) -> Option<u64> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    p.n.hash(&mut h);
+    let mut h = 1469598103934665603u64;
+    fnv_mix(&mut h, p.n as u64);
     for i in 0..usize::try_from(p.n).unwrap_or(0).min(8) {
         let ser = rt.colors[i].map_or(0, |c| c.serial);
         if serial_keep && p.color[i] != 0 && ser == 0 {
@@ -717,22 +720,27 @@ fn rt_key(p: &PSetRt, rt: &RtSet, serial_keep: bool) -> Option<u64> {
         }
         // Match `same_pass.rs`: a view cannot affect an empty slot.
         let has_view = p.color[i] != 0 && p.has_cview[i] != 0;
-        has_view.hash(&mut h);
-        att_identity(p.color[i], ser, has_view, &p.cview[i], serial_keep).hash(&mut h);
+        fnv_mix(&mut h, u64::from(has_view));
+        fnv_mix(
+            &mut h,
+            att_identity(p.color[i], ser, has_view, &p.cview[i], serial_keep),
+        );
     }
     let dser = rt.depth.map_or(0, |d| d.serial);
     if serial_keep && p.depth != 0 && dser == 0 {
         return None;
     }
-    att_identity(
-        p.depth,
-        dser,
-        p.depth != 0 && p.has_dview != 0,
-        &p.dview,
-        serial_keep,
-    )
-    .hash(&mut h);
-    Some(h.finish())
+    fnv_mix(
+        &mut h,
+        att_identity(
+            p.depth,
+            dser,
+            p.depth != 0 && p.has_dview != 0,
+            &p.dview,
+            serial_keep,
+        ),
+    );
+    Some(h)
 }
 
 /// `OP_BIND_STATE` kind of the colour write mask (vka_draw.c `vka_state_op` case 2).
@@ -899,12 +907,34 @@ impl Lowered {
 
     /// B3, L6, L7, and L8 depend on the record stream, independent of how passes split or join.
     pub(crate) fn marks(&self) -> SkeletonPlan {
+        if self.ds.is_empty() && self.l8.is_empty() && self.l6.is_empty() {
+            return SkeletonPlan {
+                quiet_breaks: self.quiet_breaks(),
+                ..SkeletonPlan::default()
+            };
+        }
         SkeletonPlan {
-            ds_marks: self.ds_marks(),
+            ds_marks: if self.ds.is_empty() {
+                Vec::new()
+            } else {
+                self.ds_marks()
+            },
             quiet_breaks: self.quiet_breaks(),
-            quiet_marks: self.quiet_marks(),
-            l8_marks: self.l8_marks(),
-            l6_marks: self.l6_marks(),
+            quiet_marks: if self.ds.is_empty() {
+                Vec::new()
+            } else {
+                self.quiet_marks()
+            },
+            l8_marks: if self.l8.is_empty() {
+                Vec::new()
+            } else {
+                self.l8_marks()
+            },
+            l6_marks: if self.l6.is_empty() {
+                Vec::new()
+            } else {
+                self.l6_marks()
+            },
             ..SkeletonPlan::default()
         }
     }
@@ -915,16 +945,13 @@ impl Lowered {
     }
 
     /// Rule L7's marks (`SkeletonPlan::ds_uses_at`): per draw and clear still in the ops (one a
-    /// render condition skipped is none), what it and every later one on the same render targets
-    /// (`rt_key`, matching `rt_same`) do to the depth attachment, up to the next work op or
-    /// transform feedback end, where the replay ends any pass. A pass begun at a draw holds only
-    /// draws and clears on its exact `rt_key`; an op on another `rt_key` ends it (`TARGETS` /
-    /// `CLEAR`) or is skipped before it compares, so it cannot write into this pass. A draw
-    /// before the submission's first `OP_SET_RT` (or with an unhashable `rt_key` under
-    /// `RT_SERIAL_KEEP` when an attachment has `serial == 0`) does everything and taints earlier
-    /// marks in the stretch (since pointer fallback in `pn_rg_tex_same` could match any target).
+    /// render condition skipped is none), what it and every later one on the same depth target
+    /// (`ds_key`) do to it, up to the next work op or transform feedback end, where the replay
+    /// ends any pass. Scoping by `ds_key` (not `rt_key`) matches the proven final12 behavior and
+    /// avoids the Mali-G57 MK8D hang seen when `rt_key` doubled `depth store_dont_care`. A draw
+    /// before the submission's first `OP_SET_RT` does everything.
     pub(crate) fn ds_marks(&self) -> Vec<Run<u8>> {
-        self.per_key(|m| m.targets, |m| m.uses, DS_ALL, true, false)
+        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false, false)
     }
 
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`SkeletonPlan::quiet_on_targets`): per draw and
@@ -1411,6 +1438,9 @@ impl Lowered {
     /// Rule L6's overwrite candidate marks, filtering duplicate colour slots that share
     /// `(serial, view)`: either every slot of the duplicate group is marked or all are cleared.
     pub(crate) fn l6_marks(&self) -> Vec<L6Mark> {
+        if self.l6.is_empty() {
+            return Vec::new();
+        }
         let mut out = Vec::with_capacity(self.l6.len());
         for m in &self.l6 {
             let Some(rt) = self.targets.get(m.rt as usize) else {
@@ -1418,16 +1448,18 @@ impl Lowered {
             };
             let mut mask = m.mask;
             let n = usize::from(rt.n_colors).min(8);
-            for i in 0..n {
-                let Some(a) = rt.colors[i] else { continue };
-                let mut grp = 1u8 << i;
-                for (j, c) in rt.colors.iter().enumerate().take(n) {
-                    if j != i && c.is_some_and(|b| b.serial == a.serial && b.view == a.view) {
-                        grp |= 1u8 << j;
+            if n > 1 {
+                for i in 0..n {
+                    let Some(a) = rt.colors[i] else { continue };
+                    let mut grp = 1u8 << i;
+                    for (j, c) in rt.colors.iter().enumerate().take(n) {
+                        if j != i && c.is_some_and(|b| b.serial == a.serial && b.view == a.view) {
+                            grp |= 1u8 << j;
+                        }
                     }
-                }
-                if grp.count_ones() > 1 && (mask & grp) != grp {
-                    mask &= !grp;
+                    if grp.count_ones() > 1 && (mask & grp) != grp {
+                        mask &= !grp;
+                    }
                 }
             }
             if mask == 0 {
@@ -2267,6 +2299,8 @@ pub(crate) fn lower_into<'a>(
         }
         let op = lower_one(&r, q, facts, gather, out);
         if !matches!(op, PlanOp::State) {
+            out.has_clear |= matches!(op, PlanOp::Clear { .. });
+            out.has_tf_end |= matches!(op, PlanOp::TfEnd);
             out.run &= matches!(op, PlanOp::Draw { .. } | PlanOp::SetRt(_));
             out.ops.push((out.count, op));
         }
@@ -3388,13 +3422,13 @@ mod tests {
     const STENCIL: u8 = DS_STENCIL_READ | DS_STENCIL_WRITE;
 
     #[test]
-    fn l7_marks_reach_to_the_next_work_op_on_their_own_rt_key() {
+    fn l7_marks_reach_to_the_next_work_op_on_their_own_depth_target() {
         let mut q = QueueState::default();
         let ops = [
             set_rt(7, 9),                  // 0
             ds_state(true, false, false),  // 1
             draw(),                        // 2: tests depth on (7, 9)
-            set_rt(8, 9),                  // 3: other colour -> distinct rt_key
+            set_rt(8, 9),                  // 3: other colour, same depth target 9
             ds_state(true, true, false),   // 4
             draw(),                        // 5: writes depth on (8, 9)
             set_rt(7, 10),                 // 6: another depth target, its own stretch
@@ -3411,12 +3445,16 @@ mod tests {
         let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
         assert_eq!(
             p.ds_uses_at(2),
-            Some(DS_DEPTH_READ),
-            "different colour target cannot write inside (7, 9)'s pass"
+            Some(DEPTH),
+            "same depth target across different colour targets conservatively unions writes"
         );
         assert_eq!(p.ds_uses_at(5), Some(DEPTH));
         assert_eq!(p.ds_uses_at(8), Some(STENCIL), "up to the work op");
-        assert_eq!(p.ds_uses_at(12), Some(DEPTH), "a clear on same rt writes");
+        assert_eq!(
+            p.ds_uses_at(12),
+            Some(DEPTH),
+            "a clear on same depth writes"
+        );
         assert_eq!(p.ds_uses_at(13), Some(DEPTH));
         assert_eq!(p.ds_uses_at(15), Some(0));
         assert_eq!(p.ds_uses_at(3), None, "no draw or clear there");
@@ -3424,7 +3462,7 @@ mod tests {
     }
 
     #[test]
-    fn l7_same_rt_key_unions_writes_and_unknown_rt_key_taints() {
+    fn l7_same_ds_key_unions_writes_across_colors() {
         let mut q = QueueState::default();
         let ops = [
             set_rt(7, 9),                 // 0
@@ -3432,26 +3470,26 @@ mod tests {
             draw(),                       // 2: tests depth on (7, 9)
             set_rt(8, 9),                 // 3
             ds_state(true, true, false),  // 4
-            clear_ds(1, 0),               // 5: clear on different (8, 9) ends (7, 9)
+            clear_ds(1, 0),               // 5: clear on same depth 9
             set_rt(7, 9),                 // 6
-            draw(),                       // 7: writes depth on same (7, 9)
+            draw(),                       // 7: writes depth on (7, 9)
         ];
         let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
         assert_eq!(p.ds_uses_at(2), Some(DEPTH));
 
-        // Clear on different rt_key alone does not poison (7, 9).
+        // Clear on same depth target with different colour target conservatively unions writes.
         let mut q2 = QueueState::default();
         let ops2 = [
             set_rt(7, 9),                 // 0
             ds_state(true, false, false), // 1
             draw(),                       // 2: tests depth on (7, 9)
             set_rt(8, 9),                 // 3
-            clear_ds(1, 0),               // 4: clear on different (8, 9)
+            clear_ds(1, 0),               // 4: clear on same depth 9
         ];
         let p2 = lower_seg(&ops2, &mut q2).unwrap().plan(turnip());
-        assert_eq!(p2.ds_uses_at(2), Some(DS_DEPTH_READ));
+        assert_eq!(p2.ds_uses_at(2), Some(DEPTH));
 
-        // Under RT_SERIAL_KEEP, a later draw with serial == 0 (rt_key == None) taints earlier marks.
+        // Under RT_SERIAL_KEEP, a later draw with serial == 0 does not poison an unrelated depth.
         struct ZeroSerialMock;
         impl Facts for ZeroSerialMock {
             fn serial_keep(&self) -> bool {
@@ -3474,7 +3512,7 @@ mod tests {
             set_rt(7, 9),                 // 0
             ds_state(true, false, false), // 1
             draw(),                       // 2
-            set_rt(8, 0x555),             // 3: depth serial == 0 -> rt_key == None
+            set_rt(8, 0x555),             // 3: depth serial == 0 (distinct ds_key)
             ds_state(true, true, false),  // 4
             draw(),                       // 5
         ];
@@ -3486,8 +3524,8 @@ mod tests {
         let p3 = lower(view.ops(), &mut ZeroSerialMock, &mut q3)
             .unwrap()
             .plan(turnip());
-        assert_eq!(p3.ds_uses_at(2), Some(DEPTH));
-        assert_eq!(p3.ds_uses_at(5), Some(DS_ALL));
+        assert_eq!(p3.ds_uses_at(2), Some(DS_DEPTH_READ));
+        assert_eq!(p3.ds_uses_at(5), Some(DEPTH));
     }
 
     #[test]

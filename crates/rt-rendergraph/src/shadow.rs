@@ -31,7 +31,7 @@ use crate::lower::{
     Bindings, COND_GPU, Facts, FsFacts, Gather, Lowered, MAX_LOWERED_OPS, MdiGpu, ProgramFacts,
     QueueState, UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower_into,
 };
-use crate::plan::{AttId, EndBarrier, L6Mark, PlanOp, RtSet, SkeletonConfig, SkeletonPlan};
+use crate::plan::{AttId, EndBarrier, L6Mark, RtSet, SkeletonConfig, SkeletonPlan};
 use crate::program_memo::ProgramMemo;
 
 /// Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
@@ -230,6 +230,8 @@ struct Pending {
     gpu_cond: bool,
     /// Lowered with render conditions from memory: planned at done, with the replay's outcomes.
     deferred: Option<Box<(Lowered, SkeletonConfig)>>,
+    /// Compact `(conds, cond_in_force)` when `no_compare && sub_marks_only`, avoiding boxing `Lowered`.
+    cond_only: Option<(u32, Option<u32>)>,
     /// Lowered with inline updates in passes: planned again at done with the replay's pass ends
     /// (each flushed its deferred updates).
     replan: Option<Box<(Lowered, SkeletonConfig)>>,
@@ -818,10 +820,8 @@ impl ShadowState {
                 let uncertain = lowered.uncertain_why;
                 let uncertain_hard = lowered.uncertain_hard;
                 let carried_gpu_cond = lowered.uncertain_why != lowered.uncertain_hard;
-                let has = |f: fn(&PlanOp) -> bool| lowered.ops.iter().any(|(_, o)| f(o));
-                let sub_marks_only = self.marks_only
-                    && !(self.l2_clear && has(|o| matches!(o, PlanOp::Clear { .. })));
-                let (plan, deferred, replan, early, marks_only) = if lowered.conds == 0 {
+                let sub_marks_only = self.marks_only && !(self.l2_clear && lowered.has_clear);
+                let (plan, deferred, cond_only, replan, early, marks_only) = if lowered.conds == 0 {
                     let plan = if sub_marks_only {
                         lowered.marks()
                     } else {
@@ -835,25 +835,28 @@ impl ShadowState {
                         }
                         None
                     };
-                    (plan, None, replan, false, sub_marks_only)
+                    (plan, None, None, replan, false, sub_marks_only)
                 } else {
                     // Rules L7 and B3 before the outcomes: a draw or clear a condition skips
                     // counts as done, which only adds uses and loud draws, and a condition never
                     // skips work that ends a pass; a transform feedback end a skipped draw may
                     // have made is not certain, so with one there are no marks
-                    let early = !has(|o| matches!(o, PlanOp::TfEnd));
+                    let early = !lowered.has_tf_end;
                     let plan = if early {
                         lowered.marks()
                     } else {
                         SkeletonPlan::default()
                     };
-                    (
-                        plan,
-                        Some(Box::new((lowered, cfg))),
-                        None,
-                        early,
-                        self.marks_only,
-                    )
+                    let (deferred, cond_only) = if self.no_compare && sub_marks_only {
+                        let meta = (lowered.conds, lowered.cond_in_force());
+                        if self.spare.len() < 16 {
+                            self.spare.push(lowered);
+                        }
+                        (None, Some(meta))
+                    } else {
+                        (Some(Box::new((lowered, cfg))), None)
+                    };
+                    (plan, deferred, cond_only, None, early, self.marks_only)
                 };
                 let planned = Current::Planned(Box::new(Pending {
                     plan,
@@ -862,6 +865,7 @@ impl ShadowState {
                     uncertain_hard,
                     gpu_cond: carried_gpu_cond,
                     deferred,
+                    cond_only,
                     replan,
                     early,
                     marks_only,
@@ -919,36 +923,44 @@ impl ShadowState {
             Current::Failed => {}
             Current::Planned(mut p) => {
                 // one outcome per condition the lowering met, or they cannot be paired
-                let paired = match p.deferred.take() {
-                    Some(d) => {
-                        let (mut l, cfg) = *d;
-                        let ok = if self.no_compare {
-                            p.outcomes.len() == l.conds as usize
-                        } else {
-                            let ok = l.resolve(&p.outcomes);
-                            if ok {
-                                p.plan = l.plan(cfg);
+                let paired = if let Some((conds, in_force)) = p.cond_only.take() {
+                    let ok = p.outcomes.len() == conds as usize;
+                    if let (Some(c), Some(q)) = (in_force, self.queues.get_mut(&p.queue)) {
+                        q.cond_outcome = ok.then(|| p.outcomes[c as usize]);
+                    }
+                    ok
+                } else {
+                    match p.deferred.take() {
+                        Some(d) => {
+                            let (mut l, cfg) = *d;
+                            let ok = if self.no_compare {
+                                p.outcomes.len() == l.conds as usize
+                            } else {
+                                let ok = l.resolve(&p.outcomes);
+                                if ok {
+                                    p.plan = l.plan(cfg);
+                                }
+                                ok
+                            };
+                            // the queue's next submission goes on under the condition still in force
+                            // shortcut: assumes no later submission of this queue was lowered before
+                            // this done; a parked submission would need the outcome per queue sequence
+                            if let (Some(c), Some(q)) =
+                                (l.cond_in_force(), self.queues.get_mut(&p.queue))
+                            {
+                                q.cond_outcome = ok.then(|| p.outcomes[c as usize]);
+                            }
+                            if self.no_compare {
+                                if self.spare.len() < 16 {
+                                    self.spare.push(l);
+                                }
+                            } else if ok && p.plan.ub_in_pass > 0 {
+                                p.replan = Some(Box::new((l, cfg)));
                             }
                             ok
-                        };
-                        // the queue's next submission goes on under the condition still in force
-                        // shortcut: assumes no later submission of this queue was lowered before
-                        // this done; a parked submission would need the outcome per queue sequence
-                        if let (Some(c), Some(q)) =
-                            (l.cond_in_force(), self.queues.get_mut(&p.queue))
-                        {
-                            q.cond_outcome = ok.then(|| p.outcomes[c as usize]);
                         }
-                        if self.no_compare {
-                            if self.spare.len() < 16 {
-                                self.spare.push(l);
-                            }
-                        } else if ok && p.plan.ub_in_pass > 0 {
-                            p.replan = Some(Box::new((l, cfg)));
-                        }
-                        ok
+                        None => p.outcomes.is_empty(),
                     }
-                    None => p.outcomes.is_empty(),
                 };
                 if !paired {
                     p.uncertain |= UNCERTAIN_RENDER_COND;
@@ -1070,7 +1082,7 @@ impl ShadowState {
         if p.uncertain_hard != 0 {
             return Err(1);
         }
-        if p.deferred.is_some() && !p.early {
+        if (p.deferred.is_some() || p.cond_only.is_some()) && !p.early {
             return Err(2);
         }
         p.plan.ds_uses_at(at).ok_or(3)
@@ -1083,7 +1095,7 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain_hard != 0 || (p.deferred.is_some() && !p.early) {
+        if p.uncertain_hard != 0 || ((p.deferred.is_some() || p.cond_only.is_some()) && !p.early) {
             return None;
         }
         p.plan.l8_dc_at(at)
@@ -1096,7 +1108,7 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain_hard != 0 || (p.deferred.is_some() && !p.early) {
+        if p.uncertain_hard != 0 || ((p.deferred.is_some() || p.cond_only.is_some()) && !p.early) {
             return None;
         }
         p.plan.l6_at(at)
@@ -1111,7 +1123,9 @@ impl ShadowState {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return false;
         };
-        if p.uncertain_hard != 0 || (p.deferred.is_some() && !(early && p.early)) {
+        if p.uncertain_hard != 0
+            || ((p.deferred.is_some() || p.cond_only.is_some()) && !(early && p.early))
+        {
             return false;
         }
         let quiet = if targets {
@@ -1119,7 +1133,7 @@ impl ShadowState {
         } else {
             p.plan.quiet_at(at)
         };
-        if p.deferred.is_some() {
+        if p.deferred.is_some() || p.cond_only.is_some() {
             self.updates.b3_early[usize::from(quiet)] += 1;
         }
         quiet
@@ -1128,7 +1142,11 @@ impl ShadowState {
     pub(crate) fn plan_of(&self, sub: u64) -> Option<&SkeletonPlan> {
         match self.open.get(&sub) {
             Some(Current::Planned(p))
-                if !p.marks_only && p.uncertain == 0 && !p.gpu_cond && p.deferred.is_none() =>
+                if !p.marks_only
+                    && p.uncertain == 0
+                    && !p.gpu_cond
+                    && p.deferred.is_none()
+                    && p.cond_only.is_none() =>
             {
                 Some(&p.plan)
             }
@@ -2069,12 +2087,12 @@ mod tests {
             rec(OP_RENDER_COND, b)
         };
         let w2 = world(&[
-            set_rt_ds(1, 2), // 0
-            ds_ro,           // 1
-            draw(),          // 2: under carried COND_GPU
-            end_rc,          // 3: unconditional again
-            set_rt_ds(3, 2), // 4
-            clear_ds,        // 5: unconditional full depth clear
+            set_rt_ds(1, 2),  // 0
+            ds_ro.clone(),    // 1
+            draw(),           // 2: under carried COND_GPU
+            end_rc.clone(),   // 3: unconditional again
+            set_rt_ds(3, 2),  // 4
+            clear_ds.clone(), // 5: unconditional full depth clear
         ]);
         let h2 = PnRgShadowHooks {
             ctx: (&w2 as *const World).cast_mut().cast(),
@@ -2093,7 +2111,10 @@ mod tests {
         unsafe {
             crate::pn_rg_pass_ops(rg, S2, 2, PN_RG_DS_DEPTH, 0, 64, 64, 1, 0, false, &mut ops2);
         }
-        assert_eq!(ops2.ds_none, PN_RG_DS_DEPTH, "L7 survives carried COND_GPU");
+        assert_eq!(
+            ops2.ds_none, 0,
+            "L7 conservatively unions clear_ds on same ds_key across colour targets"
+        );
         assert_eq!(
             ops2.l8_ds_dc & PN_RG_DS_DEPTH,
             PN_RG_DS_DEPTH,
@@ -2110,6 +2131,50 @@ mod tests {
         );
         unsafe { pn_rg_shadow_done(rg, S2) };
         assert_eq!(stats(rg).uncertain, 2);
+
+        // Sub 2b: carried COND_GPU with a clear on a different depth target still lets L7 fire.
+        let w2b = world(&[
+            set_rt_ds(1, 2), // 0
+            ds_ro,           // 1
+            draw(),          // 2: under carried COND_GPU
+            end_rc,          // 3: unconditional again
+            set_rt_ds(3, 4), // 4: different depth target
+            clear_ds,        // 5
+        ]);
+        let h2b = PnRgShadowHooks {
+            ctx: (&w2b as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(ds_targets_cb),
+            bind: Some(quiet_bind_cb),
+            program: None,
+            captures: None,
+        };
+        const S2B: u64 = 20;
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S2B, [0x1000u64].as_ptr(), 1, &h2b, &s) },
+            0
+        );
+        let mut ops2b = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(
+                rg,
+                S2B,
+                2,
+                PN_RG_DS_DEPTH,
+                0,
+                64,
+                64,
+                1,
+                0,
+                false,
+                &mut ops2b,
+            );
+        }
+        assert_eq!(
+            ops2b.ds_none, PN_RG_DS_DEPTH,
+            "L7 survives carried COND_GPU"
+        );
+        unsafe { pn_rg_shadow_done(rg, S2B) };
 
         // Sub 3: unreported render condition (uncertain_hard) MUST still disable L7/L8/B3.
         const S3: u64 = 3;
