@@ -290,10 +290,7 @@ HLE_FORCE("_ZN2nn4chat34GetVirtualCameraNativeWindowHandleEPKNS0_17VirtualCamera
 // CameraVideoBufferSize aborts first (sdk+0x6bf2c8) because Initialize above never counted GameChat initialized. The host keeps each storage's pictures in the game's buffer as
 // linear RGBA8 (black), which nvn_texture.c's native images make textures over (dm_chat_camera_image), and no picture ever comes: streaming starts nothing and the sync handle a
 // RequestNext*CameraImage gives back never signals (DM_SYNC_NEVER), so the game keeps polling and shows no camera
-#define CAM_SLOTS 16
-#define CAM_TAG 0x43480000u   // 'CH' << 16: a camera handle (slot << 8 | picture); apart from upstream's decoder native image handles (below 0x10100; that decoder is not on this branch)
-typedef struct { const void *type; uint8_t *mem; uint64_t size; uint32_t w, h, n; } chat_cam;
-static chat_cam g_cam[CAM_SLOTS];
+static PnChatCameraStore g_cam;
 static pthread_mutex_t g_cam_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t cam_size(int w, int h, int n) {
     uint64_t need = pn_hz_chat_camera_layout(w, h, n).total;
@@ -305,37 +302,36 @@ static uint32_t cam_init(const void *type, int w, int h, int n, void *mem, uint6
     if (!need || !mem || size < need) { LOG("[RED] GameChat camera video storage %dx%d x%d: buffer %p of %#llx bytes, %#llx needed", w, h, n, mem, (unsigned long long)size, (unsigned long long)need); return RES_FAIL; }
     memset(mem, 0, need);   // black pictures
     pthread_mutex_lock(&g_cam_mu);
-    int k = 0; while (k < CAM_SLOTS && g_cam[k].type && g_cam[k].type != type) k++;
-    if (k < CAM_SLOTS) g_cam[k] = (chat_cam){type, mem, size, (uint32_t)w, (uint32_t)h, (uint32_t)n};
+    bool stored = pn_hz_chat_camera_register(&g_cam, type, mem, w, h, n);
     pthread_mutex_unlock(&g_cam_mu);
-    if (k == CAM_SLOTS) { LOG("[RED] GameChat: more than %d camera video storages", CAM_SLOTS); return RES_FAIL; }
+    if (!stored) { LOG("[RED] GameChat: more than %d camera video storages", (int)PN_CHAT_CAMERA_SLOTS); return RES_FAIL; }
     return 0;
 }
 static void cam_fini(const void *type) {
     pthread_mutex_lock(&g_cam_mu);
-    for (int k = 0; k < CAM_SLOTS; k++) if (g_cam[k].type == type) g_cam[k] = (chat_cam){0};
+    pn_hz_chat_camera_release(&g_cam, type);
     pthread_mutex_unlock(&g_cam_mu);
 }
 static uint32_t cam_handle(const void *type, int i) {
-    uint32_t r = 0;
     pthread_mutex_lock(&g_cam_mu);
-    for (int k = 0; k < CAM_SLOTS; k++) if (g_cam[k].type == type && i >= 0 && (uint32_t)i < g_cam[k].n) r = CAM_TAG | (uint32_t)k << 8 | (uint32_t)i;
+    uint32_t r = pn_hz_chat_camera_handle(&g_cam, type, i);
     pthread_mutex_unlock(&g_cam_mu);
     if (!r) LOG("[RED] GameChat camera image handle %d of a storage the host does not hold (%p)", i, type);
     return r;
 }
 // A camera handle's picture for nvn_texture.c's native images: 1 and its memory, size and layout; 0 for a handle that is not a camera picture
 int dm_chat_camera_image(uint32_t handle, uint8_t **mem, uint64_t *size, uint32_t *w, uint32_t *h, uint32_t *stride) {
-    if ((handle & 0xffff0000u) != CAM_TAG) return 0;
-    uint32_t k = handle >> 8 & 0xff, i = handle & 0xff; int ok = 0;
+    if ((handle & 0xffff0000u) != PN_CHAT_CAMERA_TAG) return 0;
     pthread_mutex_lock(&g_cam_mu);
-    if (k < CAM_SLOTS && g_cam[k].type && i < g_cam[k].n) {
-        PnChatCameraLayout layout = pn_hz_chat_camera_layout(g_cam[k].w, g_cam[k].h, g_cam[k].n);
-        *mem = g_cam[k].mem + i * layout.picture; *size = layout.picture;
-        *w = g_cam[k].w; *h = g_cam[k].h; *stride = layout.stride; ok = 1;
-    }
+    PnChatCameraImage image = pn_hz_chat_camera_image(&g_cam, handle);
     pthread_mutex_unlock(&g_cam_mu);
-    return ok;
+    if (!image.mem) return 0;
+    *mem = image.mem;
+    *size = image.size;
+    *w = image.w;
+    *h = image.h;
+    *stride = image.stride;
+    return 1;
 }
 static void cam_never(void *sync) { uint32_t *s = sync; s[0] = DM_SYNC_NEVER; s[1] = s[2] = s[3] = 0; }
 HLE_FORCE("_ZN2nn4chat35CalculateLocalCameraVideoBufferSizeEiii", "GameChat camera pictures: the host's linear RGBA8 layout", uint64_t, h_chat_LocalSize, int w, int h, int n) { return cam_size(w, h, n); }

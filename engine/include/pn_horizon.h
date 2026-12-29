@@ -176,6 +176,13 @@
 
 #define PN_AUDREN_SVC_FRAME 1024
 
+#define PN_CHAT_CAMERA_SLOTS 16
+
+/**
+ * 'CH' in the high half distinguishes a camera picture from a decoder image.
+ */
+#define PN_CHAT_CAMERA_TAG 1128792064
+
 /**
  * The most cheats of a file, as Atmosphère's own order of size.
  */
@@ -1171,6 +1178,32 @@ typedef struct PnChatCameraLayout {
     uint32_t picture;
     uint64_t total;
 } PnChatCameraLayout;
+
+/**
+ * The game owns both pointers. They are only compared or returned to the host.
+ */
+typedef struct PnChatCameraSlot {
+    const void *key;
+    uint8_t *mem;
+    uint32_t width;
+    uint32_t height;
+    uint32_t count;
+} PnChatCameraSlot;
+
+/**
+ * Zero-initialized by the host and accessed under its camera lock.
+ */
+typedef struct PnChatCameraStore {
+    struct PnChatCameraSlot slots[PN_CHAT_CAMERA_SLOTS];
+} PnChatCameraStore;
+
+typedef struct PnChatCameraImage {
+    uint8_t *mem;
+    uint32_t size;
+    uint32_t w;
+    uint32_t h;
+    uint32_t stride;
+} PnChatCameraImage;
 
 /**
  * What a file holds beside its entries.
@@ -2994,6 +3027,28 @@ int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
  * Rows start on 256-byte boundaries and each picture occupies whole pages.
  */
 struct PnChatCameraLayout pn_hz_chat_camera_layout(int32_t w, int32_t h, int32_t n);
+
+/**
+ * The host has checked and cleared the storage with pn_hz_chat_camera_layout.
+ */
+bool pn_hz_chat_camera_register(struct PnChatCameraStore *store,
+                                const void *key,
+                                uint8_t *mem,
+                                uint32_t w,
+                                uint32_t h,
+                                uint32_t n);
+
+void pn_hz_chat_camera_release(struct PnChatCameraStore *store, const void *key);
+
+uint32_t pn_hz_chat_camera_handle(const struct PnChatCameraStore *store,
+                                  const void *key,
+                                  int32_t picture);
+
+/**
+ * A null picture means the handle does not belong to a live storage.
+ */
+struct PnChatCameraImage pn_hz_chat_camera_image(const struct PnChatCameraStore *store,
+                                                 uint32_t handle);
 
 /**
  * Width of a compiled cheat's eight-byte metadata field, also used by the live editor.

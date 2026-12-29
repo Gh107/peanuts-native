@@ -2,3 +2,7 @@ kind	name	function	commit	fate	where	test	why
 function	aoc_int_cmp			moved	crates/rt-horizon/src/add_on.rs::add	crates/rt-horizon/src/add_on.rs::a_folder_and_its_image_are_one_add_on	
 function	cam_stride			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_layout	crates/rt-horizon/src/chat_camera.rs::rows_and_pictures_are_padded_independently
 function	cam_picture			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_layout	crates/rt-horizon/src/chat_camera.rs::rows_and_pictures_are_padded_independently
+function	cam_handle			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_handle	crates/rt-horizon/src/chat_camera.rs::picture_handles_select_live_padded_images	C keeps the lock and the diagnostic.
+function	cam_init			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_register	crates/rt-horizon/src/chat_camera.rs::a_full_table_can_replace_an_existing_storage	The host validates and clears storage before registration.
+function	cam_fini			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_release	crates/rt-horizon/src/chat_camera.rs::picture_handles_select_live_padded_images	C keeps the lock.
+function	dm_chat_camera_image			moved	crates/rt-horizon/src/chat_camera.rs::pn_hz_chat_camera_image	crates/rt-horizon/src/chat_camera.rs::picture_handles_select_live_padded_images	The NVN entry copies the result to its output arguments.
