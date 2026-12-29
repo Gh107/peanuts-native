@@ -114,7 +114,7 @@ class BuildInjectionTests(unittest.TestCase):
         llvm.mkdir(parents=True)
         (llvm / "aarch64-linux-android33-clang").write_text("stub\n", encoding="utf-8")
         (llvm / "llvm-ar").write_text("stub\n", encoding="utf-8")
-        release = repo / "crates" / "target" / "aarch64-linux-android" / "release"
+        release = repo / "crates" / "target" / "aarch64-linux-android" / "release-host"
         release.mkdir(parents=True)
         (release / "librt_host.a").write_bytes(b"")
         return repo, ndk
