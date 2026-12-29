@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	t_native		640e7cbb26	gone			replaced by t_gated with g_native for the native wait
+function	t_svc		640e7cbb26	gone			replaced by t_gated with g_svc for the SVC wait
