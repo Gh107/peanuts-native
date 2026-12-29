@@ -4,6 +4,8 @@
 
 use rt_pso::dual_src;
 
+mod modules;
+
 const OP_DECORATE: u32 = 71;
 const OP_VARIABLE: u32 = 59;
 
@@ -95,4 +97,32 @@ fn refuses_with_the_c_texts() {
             .unwrap_err()
             .starts_with("bad instruction at word ")
     );
+}
+
+#[test]
+fn preserves_an_explicit_primary_index() {
+    let mut m = module(&[1], None);
+    let mut at = m
+        .iter()
+        .position(|&op| op == (4 << 16) | OP_DECORATE)
+        .unwrap();
+    let entry = ins(15, &[4, 1, 0x6e69_616d, 0, 20, 21]); // Fragment main
+    let mode = ins(16, &[1, 7]); // OriginUpperLeft
+    let size = entry.len() + mode.len();
+    m.splice(at..at, entry.into_iter().chain(mode));
+    at += size;
+    let primary = ins(OP_DECORATE, &[20, 32, 0]);
+    m.splice(at..at, primary.clone());
+    modules::validate(&m, "vulkan1.1");
+    let o = dual_src(&m).unwrap();
+    modules::validate(&o, "vulkan1.1");
+    assert_eq!(&o[at..at + 4], primary.as_slice());
+    assert_eq!(o.len(), m.len() + 4);
+    assert!(
+        o.windows(4)
+            .any(|x| x == [(4 << 16) | OP_DECORATE, 21, 32, 1])
+    );
+
+    m[at + 3] = 1;
+    assert_eq!(dual_src(&m).unwrap_err(), "already has Index 1 output");
 }
