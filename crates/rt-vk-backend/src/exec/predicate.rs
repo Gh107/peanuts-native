@@ -365,23 +365,6 @@ pub(super) fn copy_oq_queries(
     true
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn coalesce_runs_merges_adjacent_and_splits_wraparound() {
-        let merged = coalesce_runs([(4, 2), (6, 3), (9, 1)].into_iter());
-        assert_eq!(merged, vec![(4, 6)]);
-
-        let wrapped = coalesce_runs([(16380, 4), (0, 5), (5, 2)].into_iter());
-        assert_eq!(wrapped, vec![(16380, 4), (0, 7)]);
-
-        let filtered = coalesce_runs([(2, 0), (2, 3), (10, 0), (5, 4)].into_iter());
-        assert_eq!(filtered, vec![(2, 7)]);
-    }
-}
-
 /// Hands over what the pass needs of the replay. The first call counts.
 ///
 /// # Safety
@@ -701,5 +684,22 @@ pub unsafe extern "C" fn vka_rcg_cmd(cmd: *mut c_void, word: u32, end: c_int) {
         if (p.host.encode)(Some(record), arg, size_of::<Command>()) == 0 {
             record(arg);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesce_runs_merges_adjacent_and_splits_wraparound() {
+        let merged = coalesce_runs([(4, 2), (6, 3), (9, 1)].into_iter());
+        assert_eq!(merged, vec![(4, 6)]);
+
+        let wrapped = coalesce_runs([(16380, 4), (0, 5), (5, 2)].into_iter());
+        assert_eq!(wrapped, vec![(16380, 4), (0, 7)]);
+
+        let filtered = coalesce_runs([(2, 0), (2, 3), (10, 0), (5, 4)].into_iter());
+        assert_eq!(filtered, vec![(2, 7)]);
     }
 }

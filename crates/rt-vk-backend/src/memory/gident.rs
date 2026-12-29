@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn init_rejects_non_power_of_two_alignment() {
-        let mut dev = PnVkbSegDevice {
+        let dev = PnVkbSegDevice {
             device: null_mut(),
             physical: null_mut(),
             memory: null(),
@@ -335,7 +335,7 @@ mod tests {
             },
         };
         // SAFETY: valid device pointer.
-        assert!(!unsafe { pn_vkb_gident_init(&mut dev, true, 6000) });
+        assert!(!unsafe { pn_vkb_gident_init(&dev, true, 6000) });
         assert!(!rt_memory::gident::gident_active());
     }
 }
