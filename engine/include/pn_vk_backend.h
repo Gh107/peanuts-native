@@ -6398,6 +6398,7 @@ double pn_vkb_conf_rss_peak(int64_t page_bytes);
 
 struct PnVkbConfMemInfo pn_vkb_conf_meminfo(void);
 
+/**
  * Degrees Celsius of the first matching zone, zero when unavailable.
  */
 double pn_vkb_conf_temp_c(void);

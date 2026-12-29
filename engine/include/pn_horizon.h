@@ -1936,66 +1936,6 @@ typedef struct PnRecordedInput {
 } PnRecordedInput;
 
 /**
- * Snapshot of a co-op node's room state captured under the node's lock.
- */
-typedef struct PnLocalRoomSnap {
-    /**
-     * LDN state (`COOP_LS_*`).
-     */
-    int ls;
-    /**
-     * Disconnect reason (`COOP_DR_*`).
-     */
-    int reason;
-    /**
-     * Own node index (`0..7`).
-     */
-    int self_node;
-    /**
-     * Nonzero when `info` holds a live `NetworkInfo` (`AP_CREATED` or `STATION_CONNECTED` with `have_info`).
-     */
-    int have;
-    /**
-     * Nonzero while an auto node's game is browsing for rooms.
-     */
-    int browse;
-    /**
-     * Configured co-op role (`COOP_ROLE_*`).
-     */
-    int role;
-    /**
-     * Bound host port (`coop_port`), or `0` when not hosting.
-     */
-    uint16_t port;
-    /**
-     * Raw `0x480`-byte `NetworkInfo` (valid only when `have != 0`).
-     */
-    uint8_t info[PN_LOCAL_NETINFO_LEN];
-} PnLocalRoomSnap;
-
-/**
- * Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
- */
-typedef struct PnLocalHostList {
-    /**
-     * Number of parsed entries (`0..=PN_LOCAL_HOSTS_MAX`).
-     */
-    int count;
-    /**
-     * NUL-terminated service names (`names[i]` is valid for `i < count`).
-     */
-    char names[PN_LOCAL_HOSTS_MAX][PN_LOCAL_HOST_NAME_CAP];
-    /**
-     * Host-order IPv4 addresses.
-     */
-    uint32_t ips[PN_LOCAL_HOSTS_MAX];
-    /**
-     * Control ports (`1..=65535`).
-     */
-    uint16_t ports[PN_LOCAL_HOSTS_MAX];
-} PnLocalHostList;
-
-/**
  * nn::mii::CharInfo: +0 create ID (16 bytes), +0x10 nickname (10 UTF-16 units and a 0), then a byte each in the order of
  * [`MOST`]. Bytes only, so that a game's copy may lie anywhere.
  */
@@ -2118,6 +2058,12 @@ typedef struct PnAv1Workers {
     int32_t delay;
 } PnAv1Workers;
 
+typedef void *(*PnMovieAlloc)(size_t, size_t, void*);
+
+typedef void (*PnMovieFree)(void*, void*);
+
+typedef void *(*PnMovieRealloc)(void*, size_t, void*);
+
 typedef struct PnMovieEvent {
     void *decoder;
     int32_t event;
@@ -2128,12 +2074,6 @@ typedef struct PnMovieEvents {
     struct PnMovieEvent entries[64];
     size_t len;
 } PnMovieEvents;
-
-typedef void *(*PnMovieAlloc)(size_t, size_t, void*);
-
-typedef void (*PnMovieFree)(void*, void*);
-
-typedef void *(*PnMovieRealloc)(void*, size_t, void*);
 
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
@@ -2657,9 +2597,20 @@ typedef struct PnVideoLayout {
     uint32_t stride;
 } PnVideoLayout;
 
+/**
+ * `hle_force_ent` of `hle.h`: what every reference to a name binds to, whatever the modules define.
+ */
+typedef struct ForceEntry {
+    const char *name;
+    const void *function;
+    const char *why;
+} ForceEntry;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+extern const struct ForceEntry pn_mii_force[17];
 
 /**
  * The console's users: `list` is `DM_USERS`, `start` `DM_USER`, each null when not set. What is wrong with them and who starts go
@@ -3044,6 +2995,7 @@ int32_t pn_hz_audren_svc_render(struct PnAudrenSvc *mixer,
  */
 struct PnChatCameraLayout pn_hz_chat_camera_layout(int32_t w, int32_t h, int32_t n);
 
+/**
  * Width of a compiled cheat's eight-byte metadata field, also used by the live editor.
  *
  * # Safety
@@ -4138,6 +4090,12 @@ void pn_hz_mii_texture_file(uint8_t *out);
  */
 void pn_hz_mii_shape_file(uint8_t *out);
 
+extern void dm_applet_enter(const char *name);
+
+extern void dm_applet_leave(void);
+
+int32_t dm_mii_standin(const char *dir);
+
 /**
  * Reads a frame map such as `x,-z,y` (`DM_MOTION_AXES`) into `map`. Null or empty is the identity; a malformed one is
  * too, and gives false.
@@ -4268,6 +4226,7 @@ bool pn_hz_av1_software(const char *name);
  */
 struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay);
 
+/**
  * Forward the game's callbacks when the SDK uses NvOsAlloc for android::HeapObject.
  *
  * # Safety
@@ -4922,6 +4881,7 @@ struct PnSdkVersion pn_hz_sdk_version(const uint8_t *text, size_t len);
  */
 bool pn_hz_sdk_ounce(const uint8_t *text, size_t len);
 
+/**
  * nn::hid::GetSixAxisSensorHandles: how many were written of the handles for a style set on an npad, which is shown to the
  * game in `shown`. Of several styles the one shown counts.
  *
