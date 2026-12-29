@@ -208,6 +208,7 @@ VkImageView vka_tex_draw_target(vka_img *im, VkFormat f, uint32_t lv, uint32_t l
 // @SUBMISSIONS@
 #ifdef NEW
 static int64_t g_rcg_cur = -1;
+static int g_sub_inst_coal;
 #endif
 static void hash_texture(const tex_t *t) { hash(t ? t - textures : -1); }
 static void hash_image(const vka_img *im) { hash(im ? im->serial : 0); }

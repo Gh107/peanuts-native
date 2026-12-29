@@ -256,11 +256,13 @@ static void log_said(const char *line) { log_line("%s", line); }
 static uint32_t memory_type(uint32_t types, uint32_t want, uint32_t avoid) { return 0; }
 static int bind_own(uint64_t image, uint32_t kind, const void *needs, vka_imem *m) { m->dm = REST_MEMORY; rests_bound++; return 0; }
 static void unused(void) { abort(); }
+static void tex_lock(int lock) { if (lock) pthread_mutex_lock(&g_tmu); else pthread_mutex_unlock(&g_tmu); }
 static void setup(void) {
     PnVkbTexHost host;
     PnVkbTexDevice dev = {.device = V.dev, .live = &live, .memory_budget = V.mem_budget != 0};
     for (void (**f)(void) = (void *)&host; f < (void (**)(void))(&host + 1); f++) *f = unused;
     for (PnVkbFn *f = (void *)&dev.fns; f < (PnVkbFn *)(&dev.fns + 1); f++) *f = unused;
+    host.write_back.lock = tex_lock;
     host.log = host.red = log_said, host.frame = vka_frame, host.after = (void *)vka_after, host.retire_fence = vka_retire_fence, host.memory_type = memory_type;
     host.images.fence_last = vka_fence_last, host.images.sparse_give = vks_va_give, host.images.bind_own = bind_own, host.images.pool_live = nvn_pool_live;
     host.lifetime = (PnVkbLifetimeHost){vka_done, vka_imem_free, vks_free, mem_lifetime, tex_obj_holds};
