@@ -23,11 +23,11 @@ function	nx_sha256_init			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256_init	
 function	nx_sha256_update			moved	crates/rt-host/src/nx_sha256.rs::nx_sha256_update	crates/rt-host/src/nx_sha256.rs::pieces_give_the_whole	
 function	p_decrypt			moved	crates/archives/src/aes_raw.rs::decrypt_portable	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
 function	p_encrypt			moved	crates/archives/src/aes_raw.rs::encrypt_portable	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
-function	sha_blocks			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::fips180_4_examples	
-function	sha_blocks_ni			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	The x86-64 path; the test runs the path of the machine it is on.
-function	sha_blocks_portable			moved	crates/rt-host/src/nx_sha256.rs::blocks_portable	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	
-function	sha_blocks_v8			moved	crates/rt-host/src/nx_sha256.rs::blocks	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	The arm64 path; the test runs the path of the machine it is on.
-function	sha_selftest			moved	crates/rt-host/src/nx_sha256.rs::hw_known_answer	crates/rt-host/src/nx_sha256.rs::cpu_and_portable_agree	
+function	sha_blocks			moved	crates/archives/src/sha256_raw.rs::blocks	crates/rt-host/src/nx_sha256.rs::fips180_4_examples	Shared by the importer and the native NX writer.
+function	sha_blocks_ni			moved	crates/archives/src/sha256_raw.rs::blocks	crates/archives/src/sha256_raw.rs::cpu_and_portable_agree	The x86-64 path; the test runs the path of the machine it is on.
+function	sha_blocks_portable			moved	crates/archives/src/sha256_raw.rs::blocks_portable	crates/archives/src/sha256_raw.rs::cpu_and_portable_agree	Fallback when CPU support is absent or the self-test fails.
+function	sha_blocks_v8			moved	crates/archives/src/sha256_raw.rs::blocks	crates/archives/src/sha256_raw.rs::cpu_and_portable_agree	The arm64 path; the test runs the path of the machine it is on.
+function	sha_selftest			moved	crates/archives/src/sha256_raw.rs::hw_known_answer	crates/archives/src/sha256_raw.rs::cpu_and_portable_agree	Checks the accelerated path against a FIPS 180-4 example.
 function	sub_shift			moved	crates/archives/src/aes_raw.rs::sub_shift	crates/archives/src/aes_raw.rs::portable_cipher_fips197_c1	
 function	tables_build			moved	crates/archives/src/aes_raw.rs::detect	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
 function	tables_init			moved	crates/archives/src/aes_raw.rs::hardware	crates/rt-host/src/nx_aes.rs::c_functions_known_answers	
