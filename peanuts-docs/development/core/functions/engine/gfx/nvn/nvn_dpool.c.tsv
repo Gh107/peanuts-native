@@ -9,3 +9,9 @@ function	pow10_hit			moved	crates/rt-nvn/src/desc_pools.rs::due	crates/rt-nvn/sr
 function	texpool_init			moved	crates/rt-nvn/src/desc_pools.rs::hold	crates/rt-nvn/src/desc_pools.rs::a_range_switch_holds_a_texture_pool_to_its_ids	
 function	texpool_reg_id			moved	crates/rt-nvn/src/desc_pools.rs::may_register	crates/rt-nvn/src/desc_pools.rs::a_range_switch_holds_a_texture_pool_to_its_ids	
 function	texpool_slot			moved	crates/rt-nvn/src/desc_pools.rs::slot	crates/rt-nvn/src/desc_pools.rs::a_captured_pool_keeps_its_base	
+function	NVN(nvnTexturePoolGetMemoryPool)			moved	crates/rt-nvn/src/desc_pools.rs::memory_pool	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnTexturePoolGetMemoryOffset)			moved	crates/rt-nvn/src/desc_pools.rs::memory_offset	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnTexturePoolGetSize)			moved	crates/rt-nvn/src/desc_pools.rs::pool_size	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnSamplerPoolGetMemoryPool)			moved	crates/rt-nvn/src/desc_pools.rs::memory_pool	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnSamplerPoolGetMemoryOffset)			moved	crates/rt-nvn/src/desc_pools.rs::memory_offset	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnSamplerPoolGetSize)			moved	crates/rt-nvn/src/desc_pools.rs::pool_size	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state

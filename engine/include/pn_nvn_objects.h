@@ -209,6 +209,16 @@ typedef struct PnNvnCommandBuffer {
 } PnNvnCommandBuffer;
 
 /**
+ * Texture and sampler pools retain the caller's storage and requested size,
+ * independent of the range the host assigns them in its descriptor tables.
+ */
+typedef struct PnNvnDescriptorPool {
+    const struct PnNvnMemoryPool *pool;
+    int64_t off;
+    int32_t n;
+} PnNvnDescriptorPool;
+
+/**
  * `NVNmappingRequest`: maps `size` bytes of a physical pool, from `poff`, into a virtual pool at `voff`.
  */
 typedef struct PnNvnMappingRequest {
@@ -415,6 +425,7 @@ typedef struct PnNvnWindow {
 #ifndef __cplusplus
 _Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
 _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
+_Static_assert(sizeof(PnNvnDescriptorPool) == 24 && offsetof(PnNvnDescriptorPool, n) == 16, "PnNvnDescriptorPool");
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTextureBuilder) == 96 && offsetof(PnNvnTextureBuilder, gl_name) == 92, "PnNvnTextureBuilder");
 _Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
