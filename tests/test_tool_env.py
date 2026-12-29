@@ -55,14 +55,18 @@ public final class ToolEnvDriver {
     static File files, log;
     static final PackEngine engine = PackEngine.create(new android.content.Context());
     static File getExternalFilesDir(String type) { return files; }
-    static String capped(String key, String value, Object mem) { return value; }
+    static class Mem { int xlate = 4; }
+    static String capped(String key, String value, int w, int x) { return value; }
     static void upgrade() {   // as PackService.upgrade: the shader upgrade before a game's start, the first tool of this process
 @CLEAR_UPGRADE@
         PackEngine.setenv("DM_VK_UPGRADE_INPUTS", "x");
         engine.run("packer/vk_android_upgrade.py", new String[0], log.getPath());
     }
     static void step(String titleId, File od) throws IOException {   // as PackService.step, from its first variable on
-        Object mem = null;
+        Mem mem = new Mem();
+        int shaderWorkers = 4, besideWorkers = 4;
+        boolean besideCap = false, lowMemory = false, checking = false;
+        String s = "shaders";
 @CLEAR_STEP@
         PackEngine.setenv("DM_GAME", titleId);
         PackEngine.setenv("DMSH_VK_XLATE_J", "4");
@@ -112,7 +116,7 @@ class TwoJobs(unittest.TestCase):
             block = between(STEP, '        File shd = new File(getExternalFilesDir(null), "nvn_shdump");', '        if (s.equals("shaders")')
             driver = Path(d, 'src/dev/peanuts/app/ToolEnvDriver.java')
             driver.write_text(DRIVER.replace('@CLEAR_STEP@', clear(STEP)).replace('@CLEAR_UPGRADE@', clear(UPGRADE)).replace('@BLOCK@', block), encoding='utf-8')
-            src = [str(p) for p in Path(d, 'src').rglob('*.java')] + [str(APP / n) for n in ('PackEngine.java', 'ToolEnv.java') if (APP / n).is_file()]
+            src = [str(p) for p in Path(d, 'src').rglob('*.java')] + [str(APP / n) for n in ('PackEngine.java', 'PackJobPlanner.java', 'ToolEnv.java') if (APP / n).is_file()]
             r = subprocess.run(['javac', '-encoding', 'UTF-8', '-d', f'{d}/classes', *src], capture_output=True, text=True)
             assert r.returncode == 0, r.stderr
             r = subprocess.run(['java', '-cp', f'{d}/classes', 'dev.peanuts.app.ToolEnvDriver', d], capture_output=True, text=True)
@@ -134,7 +138,7 @@ class TwoJobs(unittest.TestCase):
 
     def test_nothing_else_stays(self):
         self.both('A', 'DM_VK_UPGRADE_INPUTS', None)
-        self.both('A', 'DM_NVN_SHDUMP_DIR', f'{self.folder}/files/nvn_shdump')
+        self.both('A', 'DM_NVN_SHDUMP_DIR', Path(self.folder, 'files', 'nvn_shdump'))
         self.both('B', 'DM_NVN_SHDUMP_DIR', None)   # its folder is empty by then
 
     def test_the_process_gets_its_own_values_back(self):

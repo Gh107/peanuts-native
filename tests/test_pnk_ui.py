@@ -66,10 +66,10 @@ class SettingsAndFeedUi(unittest.TestCase):
     def test_a_kit_file_rescans_the_library_from_another_activity(self):
         page, file = read_ui('KitsPage.java'), read_ui('KitFile.java')
         self.assertIn('KitFile.pick(this, companions, null, this::load)', page)
-        for signature in ('private void put(', 'private void convert('):
-            with self.subTest(method=signature):
-                install = file.split(signature, 1)[1].split('\n        }', 1)[0]
-                self.assertLess(install.index('KitWork.put('), install.index('kitInstalled('))
+        put = file.split('private void put(', 1)[1].split('\n        }', 1)[0]
+        self.assertLess(put.index('KitWork.put('), put.index('kitInstalled('))
+        convert = file.split('private void convert(', 1)[1].split('\n        }', 1)[0]
+        self.assertIn('put(p, true, held)', convert)
 
         installed = file.split('private void kitInstalled(', 1)[1].split('\n        }', 1)[0]
         self.assertLess(installed.index('a.runOnUiThread('), installed.index('KitsUi.kitChanged('))

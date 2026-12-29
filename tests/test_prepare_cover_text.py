@@ -13,7 +13,8 @@ PAGES = REPO / 'peanuts-docs/players/troubleshooting'
 
 def line():
     """the screen's one small text: under the count and the driver's name"""
-    found = re.findall(r'PUi\.small\(a, "([^"]*)"\)', (JAVA / 'ui/PrepareCover.java').read_text(encoding='utf-8'))
+    src = (JAVA / 'ui/PrepareCover.java').read_text(encoding='utf-8')
+    found = re.findall(r'PUi\.small\(a, "([^"]*)"\)', src) or re.findall(r'subtitleText\(boolean [^)]*\).*?:\s*"([^"]*)"', src, re.S)
     assert len(found) == 1, found
     return found[0]
 
