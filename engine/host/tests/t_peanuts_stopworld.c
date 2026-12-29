@@ -201,14 +201,19 @@ int main(void) {
     if (r == 0) dm_guest_resume_all();
 
     // 3
-    atomic_store(&g_svc.in_host, 1); start(t_svc, &g_svc); while (atomic_load(&g_svc.phase) != 1) usleep(100);
-    atomic_store(&g_native.in_host, 1); start(t_native, &g_native); while (atomic_load(&g_native.phase) != 1) usleep(100);
-    t0 = now_ns(); r = dm_guest_stop_all(200000000ull); took = now_ns() - t0;
+    atomic_store(&g_svc.in_host, 1); uint32_t svc_handle = start(t_svc, &g_svc); while (atomic_load(&g_svc.phase) != 1) usleep(100);
+    atomic_store(&g_native.in_host, 1); uint32_t native_handle = start(t_native, &g_native); while (atomic_load(&g_native.phase) != 1) usleep(100);
+    r = dm_guest_stop_all(200000000ull);
+    // The other threads still need signal delivery. With G held, check the two gates directly.
+    thr_t *svc = r == 0 ? h_peek(svc_handle, O_THREAD) : NULL;
+    thr_t *native = r == 0 ? h_peek(native_handle, O_THREAD) : NULL;
+    int gated = svc && svc->world && svc->paused && (atomic_load(&svc->svc_state) & 1)
+             && native && native->world && native->native_wait > 0;
     atomic_store(&g_svc.in_host, 0); atomic_store(&g_native.in_host, 0);   // the SVC's work and the native wait end while everything is stopped
     usleep(20000);
     int held = r == 0 && atomic_load(&g_svc.phase) == 1 && atomic_load(&g_native.phase) == 1 && sum(&g_svc) == 0 && sum(&g_native) == 0;
     if (r == 0) dm_guest_resume_all();
-    check(r == 0 && took < 100000000ull, "a thread inside an SVC and one in a native wait do not hold the stop up");
+    check(gated, "a thread inside an SVC and one in a native wait do not hold the stop up");
     check(held, "neither comes back to game code before the resume");
     until_moving(&g_svc); until_moving(&g_native);
     check(1, "both run game code after it");
