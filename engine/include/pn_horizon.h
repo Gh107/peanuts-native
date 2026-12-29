@@ -542,6 +542,12 @@ typedef uint8_t PnCheatMark;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+typedef enum PnCheatBuild {
+    PnCheatBuild_Invalid,
+    PnCheatBuild_Other,
+    PnCheatBuild_Current,
+} PnCheatBuild;
+
 /**
  * How a cheat's run ended.
  */
@@ -3056,6 +3062,16 @@ void pn_hz_cheat_meta_head(const char *s,
                            size_t n,
                            const char *build,
                            struct PnCheatMetaHead *out);
+
+/**
+ * Atmosphere names a file by the first sixteen hex digits of the build.
+ * A longer stem still contributes to the other-build list, but cannot
+ * select a cheat file for the running game.
+ *
+ * # Safety
+ * Both pointers are valid nul-terminated strings during the scan.
+ */
+enum PnCheatBuild pn_hz_cheat_build(const char *name, const char *build);
 
 /**
  * A pass starts with `keys` held: every key conditional of the pass sees the same ones.

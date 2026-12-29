@@ -18,3 +18,5 @@ function	vm_skip			moved	crates/rt-horizon/src/cheat_vm.rs::skip	crates/rt-horiz
 function	width_ok			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
 function	type_width			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_width	crates/rt-horizon/src/cheat_file.rs::live_editor_uses_the_compiler_width
 function	value_less			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_less	crates/rt-horizon/src/cheat_file.rs::never_decrease_compares_typed_values
+function	name_is_build			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct
+function	name_hex16			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct

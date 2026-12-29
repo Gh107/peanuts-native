@@ -905,9 +905,72 @@ pub unsafe extern "C" fn pn_hz_cheat_meta_head(
     *out = unsafe { meta_head(bytes(s, n), c_bytes(build)) };
 }
 
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+pub enum PnCheatBuild {
+    Invalid,
+    Other,
+    Current,
+}
+
+/// Atmosphere names a file by the first sixteen hex digits of the build.
+/// A longer stem still contributes to the other-build list, but cannot
+/// select a cheat file for the running game.
+///
+/// # Safety
+/// Both pointers are valid nul-terminated strings during the scan.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_cheat_build(
+    name: *const c_char,
+    build: *const c_char,
+) -> PnCheatBuild {
+    // SAFETY: collect_dir supplies a terminated filename and g_build is terminated.
+    let (name, build) = unsafe {
+        (
+            std::ffi::CStr::from_ptr(name).to_bytes(),
+            std::ffi::CStr::from_ptr(build).to_bytes(),
+        )
+    };
+    let Some(prefix) = name
+        .get(..16)
+        .filter(|s| s.iter().all(u8::is_ascii_hexdigit))
+    else {
+        return PnCheatBuild::Invalid;
+    };
+    if matches!(name.get(16), None | Some(b'.'))
+        && build
+            .get(..16)
+            .is_some_and(|id| prefix.eq_ignore_ascii_case(id))
+    {
+        PnCheatBuild::Current
+    } else {
+        PnCheatBuild::Other
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_build_prefix_and_stem_are_distinct() {
+        use PnCheatBuild::*;
+        for (name, expected) in [
+            (c"readme.txt", Invalid),
+            (c"0123456789abcde", Invalid),
+            (c"0123456789abcdeg.txt", Invalid),
+            (c"0123456789abcdef", Current),
+            (c"0123456789abCdEf.txt", Current),
+            (c"0123456789abcdef0.txt", Other),
+            (c"0123456789abcdee.txt", Other),
+        ] {
+            // SAFETY: both strings are static and nul-terminated.
+            assert_eq!(
+                unsafe { pn_hz_cheat_build(name.as_ptr(), c"0123456789ABCDEF".as_ptr()) },
+                expected
+            );
+        }
+    }
 
     const BUILD: &[u8] = b"1111111111111111";
 
