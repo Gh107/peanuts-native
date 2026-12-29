@@ -97,8 +97,8 @@ function(pn_rt_link tgt)
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
-      Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn peanuts_ovl_block peanuts_ovl_corner
-      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence)
+      Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn
+      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence peanuts_ovl_block peanuts_ovl_corner)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()
 endfunction()

@@ -232,8 +232,8 @@ $(B)/t_touch_hist: t_touch_hist.c ../hle_touch.c ../front.h ../dm.h ../../includ
 	$(CLANG) -O1 -Wall -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_touch_hist.c ../hle_touch.c $(call RT_LINK,horizon)
 $(B)/t_gesture: t_gesture.c ../hle_touch.c ../front.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_gesture.c ../hle_touch.c $(call RT_LINK,horizon)
-$(B)/t_thread_leak: t_thread_leak.c ../thread.c ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_thread_leak.c $(PLAT_LIB)
+$(B)/t_thread_leak: t_thread_leak.c $(RT_LIB) | $(B)
+	$(CLANG) -O1 -o $@ $< -Wl,--wrap=calloc,--wrap=free $(call RT_LINK,scheduler)
 # zstd's decompressor for the NUP container tests (nup_image.h, built with DM_NUP_ZSTD as the Android host is; the Mac host is built without it)
 $(B)/zstddec.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
