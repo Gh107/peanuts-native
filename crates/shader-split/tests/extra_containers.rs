@@ -28,6 +28,24 @@ fn build_glslc(stage: ShaderStage, seed: u32) -> Vec<u8> {
     [d, ctl, code].concat()
 }
 
+#[test]
+fn sdk_16_glslc_uses_the_full_compute_section() {
+    let mut code = vec![0x5a; 0x400];
+    code[..8].copy_from_slice(&0x001f_c000_e220_07f0u64.to_le_bytes());
+    let mut ctl = build_nvn_ctl(code.len() as u32, Some([8, 8, 1]), 0, 1);
+    let short = ctl.len();
+    ctl.resize(short + 0xc8, 0);
+    let mut blob = shader_split::synth::build_glslc_single(&ctl, &code);
+    blob[0x10..0x14].copy_from_slice(&w(17));
+    for minor in [10, 12, 13] {
+        blob[0x14..0x18].copy_from_slice(&w(minor));
+        let shaders = shader_split::extract::extract_glslc(&blob, "compute", true).unwrap();
+        assert_eq!(shaders.len(), 1);
+        assert_eq!(shaders[0].ctl.len(), if minor == 13 { short } else { ctl.len() });
+        assert_eq!(shaders[0].code == code, minor != 13);
+    }
+}
+
 fn build_gzip(plain: &[u8]) -> Vec<u8> {
     let deflated = compress_to_vec(plain, 6);
     let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];

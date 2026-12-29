@@ -373,7 +373,14 @@ pub fn extract_glslc(
                 if let Some(secs) = glslc_section(d, h, size) {
                     if secs.len() == 1 {
                         let (sc, sk) = secs[0];
-                        if sk.starts_with(&CS_MAGIC)
+                        // SDK 1.6 can put constants after the control length at +0x20.
+                        // Accept a longer section only for the affected compiler versions
+                        // and a nonzero Maxwell scheduling word with bit 63 clear.
+                        let old_compute = u32_le(d, h + 0x10) == Some(17)
+                            && matches!(u32_le(d, h + 0x14), Some(10 | 12))
+                            && sc.len() > ctl.len()
+                            && u64_le(sk, 0).is_some_and(|w| w != 0 && w >> 63 == 0);
+                        if (sk.starts_with(&CS_MAGIC) || old_compute)
                             && sc.starts_with(ctl)
                             && check_shader(ShaderStage::Cs, sc, sk).is_none()
                         {
