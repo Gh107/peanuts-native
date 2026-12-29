@@ -9,7 +9,8 @@
 //! single-invocation subgroup yields invocation id 0, subgroup size 1, ballot
 //! predicate in bit 0, masks for eq/le/ge equal to 1 and lt/gt equal to 0,
 //! shuffles/broadcasts returning their own value, all/any returning the
-//! predicate, and elect/all-equal returning true. Unused GroupNonUniform
+//! predicate, elect/all-equal returning true, and reductions and inclusive
+//! scans returning their sole input. Unused GroupNonUniform
 //! capabilities and dead built-in declarations are removed when no unrewritten
 //! subgroup operations or built-ins remain.
 
@@ -23,6 +24,13 @@ fn bi_kind(b: u32) -> u8 {
         BI_SUBGROUP_SIZE | BI_SUBGROUP_EQ_MASK | BI_LE | BI_GE => 2,
         _ => 0,
     }
+}
+
+// OpGroupNonUniformIAdd through OpGroupNonUniformLogicalXor. Reduce and
+// InclusiveScan operate on just the current lane. ExclusiveScan needs a
+// type-specific identity, and clustered operations have another operand.
+fn single_arithmetic(ins: &[u32]) -> bool {
+    ins.len() == 6 && (349..=364).contains(&(ins[0] & 0xffff)) && ins[4] <= 1
 }
 
 /// Rewrites subgroup built-ins and operations in `w` for a subgroup of one invocation.
@@ -81,7 +89,9 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             cval[w[i + 2] as usize] = w[i + 3] as i32;
         } else if op == OP_FUNCTION && first_fn == nw {
             first_fn = i;
-        } else if (OP_GNU_ELECT..=OP_GNU_SHUFFLE_DOWN).contains(&op) {
+        } else if (OP_GNU_ELECT..=OP_GNU_SHUFFLE_DOWN).contains(&op)
+            || single_arithmetic(&w[i..i + len])
+        {
             any = true;
         } else if (349..=366).contains(&op) {
             keep_sg = true;
@@ -280,6 +290,12 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                     c0
                 };
                 o.extend_from_slice(&[(4 << 16) | OP_COPY_OBJECT, ins[1], ins[2], v]);
+                changed = true;
+                i += len;
+                continue;
+            }
+            if single_arithmetic(ins) {
+                o.extend_from_slice(&[(4 << 16) | OP_COPY_OBJECT, ins[1], ins[2], ins[5]]);
                 changed = true;
                 i += len;
                 continue;

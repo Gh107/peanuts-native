@@ -150,6 +150,47 @@ fn rejects_chain_result_past_bound_and_bad_inputs() {
 }
 
 #[test]
+fn reductions_and_inclusive_scans_copy_the_only_lane() {
+    let mut m = vec![0x0723_0203, 0x0001_0300, 0, 12, 0];
+    for op in [
+        ins(17, &[1]),
+        ins(17, &[61]),
+        ins(17, &[63]), // GroupNonUniformArithmetic
+        ins(14, &[0, 1]),
+        ins(15, &[5, 8, 0x6e69_616d, 0]),
+        ins(16, &[8, 17, 32, 1, 1]),
+        ins(19, &[1]),
+        ins(33, &[2, 1]),
+        ins(21, &[4, 32, 0]),
+        ins(43, &[4, 6, 3]),
+        ins(43, &[4, 7, 99]),
+        ins(54, &[1, 8, 0, 2]),
+        ins(248, &[9]),
+        ins(349, &[4, 10, 6, 0, 7]),  // IAdd Reduce
+        ins(359, &[4, 11, 6, 1, 10]), // BitwiseAnd InclusiveScan
+        ins(253, &[]),
+        ins(56, &[]),
+    ] {
+        m.extend(op);
+    }
+    validate(&m, "vulkan1.1");
+    let (out, changed) = subgroup_single(&m).unwrap();
+    assert!(changed);
+    validate(&out, "vulkan1.1");
+    assert_eq!(count_op(&out, 17), 1);
+    assert!(out.windows(4).any(|w| w == [(4 << 16) | 83, 4, 10, 7]));
+    assert!(out.windows(4).any(|w| w == [(4 << 16) | 83, 4, 11, 10]));
+
+    let at = m.iter().position(|&op| op == (6 << 16) | 359).unwrap();
+    m[at + 4] = 2; // ExclusiveScan
+    let (mixed, _) = subgroup_single(&m).unwrap();
+    validate(&mixed, "vulkan1.1");
+    assert_eq!(count_op(&mixed, 17), 3);
+    assert_eq!(count_op(&mixed, 359), 1);
+    assert_eq!(count_op(&mixed, 349), 0);
+}
+
+#[test]
 fn rewrites_ballot() {
     let mut m = vec![0x0723_0203, 0x0001_0300, 0, 16, 0];
     m.extend(ins(19, &[1])); // void
