@@ -32,13 +32,13 @@ NVN_SHARED(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemor
     uint64_t gen = pn_mem_pool_init(o, s->flags, s->mem, s->size);
     PnNvnPoolPlacement placement = pn_nvn_pool_placement(o->flags, o->mem != NULL);
     if (placement.track_shader) shp_add(o, gen);
-    if (placement.reserve) pn_mem_vp_reserve(o, DM_GAME_APP_POOL);
+    if (!o->mem && (o->flags & 0x200)) pn_mem_vp_reserve(o, DM_GAME_APP_POOL);   // a virtual pool's own address range until its first mapping decides (see MapVirtual)
     else if (o->mem) {
         gpb_pool_add(o->mem, o->size);
         if (placement.fileback) dm_gfx_pool_fileback(o->mem, o->size, placement.fileback);
         nvn_dirty_add_range(o->mem, o->size); pn_nvn_pool_added(o);
     }
-    if (!o->mem && !placement.reserve) LOG("[RED] MemoryPoolInitialize: non-virtual pool has no storage flags=%#x size=%#llx", o->flags, o->size);
+    if (!o->mem && !(o->flags & 0x200)) LOG("[RED] MemoryPoolInitialize: non-virtual pool has no storage flags=%#x size=%#llx", o->flags, o->size);
     if (pn_env_get("DM_NVN_VLOG")) { LOG("[nvn] MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, (unsigned long long)o->size, o->flags); void dm_backtrace(uint64_t fp); dm_backtrace((uint64_t)__builtin_frame_address(0)); }
     OLOG("MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, o->size, o->flags);
     return 1;

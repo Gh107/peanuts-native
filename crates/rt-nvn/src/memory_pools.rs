@@ -31,8 +31,6 @@ const PHYSICAL: u32 = 0x100;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PnNvnPoolPlacement {
-    /// A virtual pool needs its own address range until its first mapping.
-    pub reserve: bool,
     /// Only non-virtual shader pools participate in deferred placement.
     pub track_shader: bool,
     /// DM_MEM_FILEBACK kinds: 1 for shaders, 2 for possible texture storage.
@@ -44,7 +42,6 @@ pub struct PnNvnPoolPlacement {
 pub extern "C" fn pn_nvn_pool_placement(flags: u32, storage: bool) -> PnNvnPoolPlacement {
     let shader = flags & SHADER_CODE != 0;
     PnNvnPoolPlacement {
-        reserve: !storage && flags & VIRTUAL != 0,
         track_shader: storage && shader && flags & VIRTUAL == 0,
         fileback: if !storage {
             0
@@ -598,19 +595,19 @@ mod tests {
     }
 
     #[test]
-    fn pool_placement_distinguishes_reservations_shaders_and_texture_candidates() {
+    fn pool_placement_distinguishes_shaders_and_texture_candidates() {
         let plan = |flags, storage| {
             let p = pn_nvn_pool_placement(flags, storage);
-            (p.reserve, p.track_shader, p.fileback)
+            (p.track_shader, p.fileback)
         };
-        assert_eq!(plan(VIRTUAL | SHADER_CODE, false), (true, false, 0));
-        assert_eq!(plan(SHADER_CODE, false), (false, false, 0));
-        assert_eq!(plan(0x22, true), (false, false, 2));
+        assert_eq!(plan(VIRTUAL | SHADER_CODE, false), (false, 0));
+        assert_eq!(plan(SHADER_CODE, false), (false, 0));
+        assert_eq!(plan(0x22, true), (false, 2));
         for excluded in [PHYSICAL, VIRTUAL, COMPRESSIBLE] {
-            assert_eq!(plan(excluded | 0x22, true), (false, false, 0));
+            assert_eq!(plan(excluded | 0x22, true), (false, 0));
             assert_eq!(
                 plan(excluded | SHADER_CODE, true),
-                (false, excluded != VIRTUAL, 1)
+                (excluded != VIRTUAL, 1)
             );
         }
     }
