@@ -38,6 +38,13 @@ static void change(p_set_rt *t) {   // one thing, which may not matter
     default: t->color[7] = tex(); break;
     }
 }
+// The old pass compared view flags even on unbound slots. Supply the effective
+// views to that reference only. Rust still receives the raw flags and padding.
+static p_set_rt effective_views(p_set_rt t) {
+    if (!t.depth) t.has_dview = 0;
+    for (int i = 0; i < 8; i++) if (!t.color[i]) t.has_cview[i] = 0;
+    return t;
+}
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 int main(void) {
     static const int rules[] = {-1, 0, PN_RG_RULE_RT_SERIAL_KEEP, 2};
@@ -51,18 +58,20 @@ int main(void) {
         if (N(3)) b = a;
         if (N(2)) change(&b);
         g_rules = rules[N(4)];
-        int ha = N(20) != 0, hb = N(20) != 0, x = rt_same(&a, ha, &b, hb), y = pn_vkb_targets_same(ha ? &a : NULL, hb ? &b : NULL, g_rules);
+        p_set_rt ca = effective_views(a), cb = effective_views(b);
+        int ha = N(20) != 0, hb = N(20) != 0, x = rt_same(&ca, ha, &cb, hb), y = pn_vkb_targets_same(ha ? &a : NULL, hb ? &b : NULL, g_rules);
         CHECK(x == y, "the same targets"); same[x]++;
         if (!N(30)) { g_miss_n = 0; pn_vkb_area_reset(); }
         const p_set_rt *t = N(2) ? &a : &b; uint32_t w = size[N(6)], h = size[N(6)], area[2] = {w, h};
         int64_t e[4] = {(int64_t)N(200), (int64_t)N(200), 0, 0}; e[2] = e[0] + (int64_t)N(N(2) ? 8000 : 2000) - 100; e[3] = e[1] + (int64_t)N(N(2) ? 8000 : 2000) - 100;
         int over = g_miss_n >= 2;
-        area_narrow(w, h, e[0], e[1], e[2], e[3], t, ha); int c = pn_vkb_area_narrow(e, area, ha ? t : NULL, g_rules);
+        const p_set_rt *ct = t == &a ? &ca : &cb;
+        area_narrow(w, h, e[0], e[1], e[2], e[3], ct, ha); int c = pn_vkb_area_narrow(e, area, ha ? t : NULL, g_rules);
         CHECK(c == R.area_cut && area[0] == R.area.extent.width && area[1] == R.area.extent.height, "the area"); cut[c]++; kept += over && !c;
         if (!c) continue;   // (a draw in a pass of the full area is not asked about)
         int64_t x1 = (int64_t)N(8000) - 100, y1 = (int64_t)N(8000) - 100; uint32_t full[2] = {w, h}; int count = N(4) != 0;
         if (N(2)) { x1 = area[0] + (int64_t)N(3) - 1; y1 = area[1] + (int64_t)N(3) - 1; }
-        x = area_fits(x1, y1, count ? t : NULL, ha); y = pn_vkb_area_fits(x1, y1, area, full, count && ha ? t : NULL, g_rules);
+        x = area_fits(x1, y1, count ? ct : NULL, ha); y = pn_vkb_area_fits(x1, y1, area, full, count && ha ? t : NULL, g_rules);
         CHECK(x == y, "a draw inside the area"); fits[x]++;
     }
     printf("same %ld, not %ld; narrowed %ld, not %ld (%ld after misses); inside %ld, outside %ld: %ld different\n", same[1], same[0], cut[1], cut[0], kept, fits[1], fits[0], nf);
