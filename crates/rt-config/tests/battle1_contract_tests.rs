@@ -1506,6 +1506,8 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_DEPTH_EQ_RELAX", "1"),
         ("DM_VK_BIND_REUSE", "0"),
         ("DM_VK_INSTANCE", "1"),
+        ("DM_VK_UB_SLOT_MEMO", "1"),
+        ("DM_VK_ENC_BINDS", "1"),
     ];
 
     assert_eq!(overrides.len(), ALL_LIVE_KEYS.len());
@@ -1522,6 +1524,8 @@ fn live_controls_full_matrix_round_trip_and_clear() {
     assert!(live.picture_stretch.load(Ordering::Acquire));
     assert_eq!(live.picture_size_pct.load(Ordering::Acquire), 80);
     assert_eq!(live.picture_aspect_packed.load(Ordering::Acquire), (16 << 16) | 9);
+    assert!(live.ub_slot_memo.load(Ordering::Acquire));
+    assert!(live.enc_binds.load(Ordering::Acquire));
     assert_eq!(live.drs_range_packed.load(Ordering::Acquire), (70 << 16) | 100);
     assert_eq!(live.opmode.load(Ordering::Acquire), PnOpModePolicy::Docked as u32);
     assert_eq!(live.crt_mode.load(Ordering::Acquire), 3);
