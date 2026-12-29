@@ -4,8 +4,7 @@
 //! declares every vertex input a float vec4; an attribute of an integer format must be read as uint or int. The
 //! Input variables at the locations in `umask` (uint) and `smask` (int) become vec4s of that type; each load of them
 //! or of a component chain into them is bit-cast back to the float the body expects, or converted to float for the
-//! locations in bits 16-31 of the masks. Any other use of such a variable or chain refuses the module. The words are
-//! walked as the C function walks them, and a module it refuses is refused with the same text.
+//! locations in bits 16-31 of the masks. Pointer copies keep the same type and conversion. Other uses are refused.
 
 use crate::spv::*;
 use crate::words::switch_words;
@@ -211,7 +210,9 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             i += len; // re-emitted above
             continue;
         }
-        if (op == OP_ACCESS_CHAIN || op == OP_IN_BOUNDS_ACCESS_CHAIN)
+        if (op == OP_ACCESS_CHAIN
+            || op == OP_IN_BOUNDS_ACCESS_CHAIN
+            || (op == OP_COPY_OBJECT && len == 4))
             && len >= 4
             && (w[i + 3] as usize) < bound
             && cls[w[i + 3] as usize] != 0
@@ -222,8 +223,13 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             if r >= bound {
                 return Err("bad id".into());
             }
-            let vec = len == 4;
-            if !vec && len != 5 {
+            // OpCopyObject and a chain with no indexes both preserve the
+            // pointee type, including an already selected scalar component.
+            let vec = len == 4 && base & 16 != 0;
+            if len == 5 && base & 16 == 0 {
+                return Err("an access chain indexes a scalar input".into());
+            }
+            if len > 5 {
                 return Err(format!(
                     "an access chain of {} indexes into a retyped input",
                     len - 4
@@ -257,7 +263,7 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             i += len;
             continue;
         }
-        // Any other use of a retyped variable or chain (a call argument, a copy) is refused; debug names, decorations
+        // Any other use of a retyped variable or chain (such as a call argument) is refused; debug names, decorations
         // and the entry point's interface are fine, and pure literal operands are not ids
         if !matches!(
             op,
