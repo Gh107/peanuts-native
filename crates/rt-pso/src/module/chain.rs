@@ -134,6 +134,13 @@ impl Maker {
     ///
     /// `DM_VK_ONE_LANE` (restart): 0 = the profile's keys off; 1 = the profile's keys on any driver; `<key>[,<key>...]` =
     /// those keys too, on any driver (where the profile's keys are off, those keys only); `1,<key>[,<key>...]` = both.
+    fn one_lane_forced_quiet(&self, key: u64) -> bool {
+        let (h, mode) = (&self.host, self.host.cfg.one_lane_mode);
+        let mine = &h.cfg.one_lane_keys[..h.cfg.one_lane_nkeys.min(16) as usize];
+        let on = mode > 0 || mode == 0 && h.defaults.one_lane_profile;
+        mine.contains(&key) || on && h.one_lane.contains(&key)
+    }
+
     fn one_lane_forced(&self, key: u64) -> bool {
         let (h, mode) = (&self.host, self.host.cfg.one_lane_mode);
         let mine = &h.cfg.one_lane_keys[..h.cfg.one_lane_nkeys.min(16) as usize];
@@ -167,7 +174,12 @@ impl Maker {
                 ));
             }
         });
-        mine.contains(&key) || on && h.one_lane.contains(&key)
+        self.one_lane_forced_quiet(key)
+    }
+
+    /// Whether the subgroup operations of `key` are rewritten in `stage`, without triggering the one-time log.
+    fn runs_one_lane_quiet(&self, key: u64, stage: u8) -> bool {
+        stage < 8 && (self.stages().one[usize::from(stage)] || self.one_lane_forced_quiet(key))
     }
 
     /// Whether the subgroup operations of `key` are rewritten in `stage`.
@@ -223,7 +235,7 @@ impl Maker {
     /// The words of `variant` with what the entry's records call for; `None`: the library has no such module.
     fn load(&self, sh: &Shader, variant: i32) -> Option<Loaded> {
         let m = Shader::module(sh.lib, sh.entry, variant)?;
-        let one_lane = self.runs_one_lane(sh.key, sh.entry.stage);
+        let one_lane = self.runs_one_lane_quiet(sh.key, sh.entry.stage);
         Some(
             decode_for(
                 sh.lib,

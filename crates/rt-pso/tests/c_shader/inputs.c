@@ -35,7 +35,11 @@ static void device(uint32_t at) {
     const uint32_t *size = sizes[at % 7];
     V.subgroup_size = size[0]; V.subgroup_min = size[1]; V.subgroup_max = size[2];
     V.subgroup_stages = stages[at / 7 % 5]; V.subgroup_req_stages = one_in(3) ? 0 : rnd() & 0xff;
+#ifdef NEW
+    V.subgroup_ops = below(2) ? VK_SUBGROUP_FEATURE_QUAD_BIT : 0;
+#else
     V.subgroup_quad = below(2);
+#endif
     V.props.limits.maxComputeSharedMemorySize = one_in(4) ? 16384 : 32768;
     V.props.limits.maxComputeWorkGroupInvocations = one_in(4) ? 128 : 1024;
     V.props.limits.maxVertexOutputComponents = 128; V.props.limits.maxFragmentInputComponents = 124;

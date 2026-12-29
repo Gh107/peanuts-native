@@ -27,9 +27,6 @@ unsafe extern "C" {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 core::arch::global_asm!(
     ".pushsection .text.fontll_weak,\"ax\",%progbits",
-    ".weak guest_sym",
-    ".type guest_sym,%function",
-    "guest_sym: xor eax, eax; ret",
     ".weak dm_thread_id_self",
     ".type dm_thread_id_self,%function",
     "dm_thread_id_self: xor eax, eax; ret",
@@ -67,9 +64,6 @@ core::arch::global_asm!(
 core::arch::global_asm!(
     ".pushsection .text.fontll_weak,\"ax\",%progbits",
     ".p2align 2",
-    ".weak guest_sym",
-    ".type guest_sym,%function",
-    "guest_sym: mov x0, #0; ret",
     ".weak dm_thread_id_self",
     ".type dm_thread_id_self,%function",
     "dm_thread_id_self: mov x0, #0; ret",
