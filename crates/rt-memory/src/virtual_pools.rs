@@ -880,6 +880,7 @@ mod tests {
 
     #[test]
     fn uniform_leaves_split_and_rejoin_without_losing_upload_history() {
+        let _vp = global_vp_lock();
         let mut p = pool(
             0x1000,
             3 * LEAF,
@@ -905,6 +906,7 @@ mod tests {
 
     #[test]
     fn sparse_spans_match_page_table_after_overlaps() {
+        let _vp = global_vp_lock();
         let mut p = pool(0x1000, 4 * LEAF, 4 * LEAF, &[]);
         let mut pages = [0; 4 * LEAF_PAGES];
         let mut seed = 17u32;
@@ -948,6 +950,7 @@ mod tests {
 
     #[test]
     fn runs_join_over_leaves_and_end_at_holes_gaps_and_the_range() {
+        let _vp = global_vp_lock();
         const MB: u64 = 1 << 20;
         let maps = [
             (2 * MB - 0x2000, 0x48_0000_0000, 5),
@@ -989,6 +992,7 @@ mod tests {
         }
     }
 
+    // Pool::set advances the shared generation even for a test-local pool.
     fn global_vp_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().unwrap_or_else(PoisonError::into_inner)
