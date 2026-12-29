@@ -71,6 +71,33 @@ fn index(n: &Nca, sec: usize) -> Result<Index> {
     })
 }
 
+/// Native NX exposes logical files from the same validated RomFS index as
+/// direct loading. Each directory's children occupy a contiguous range.
+pub fn romfs_files(n: &Nca, sec: usize) -> Result<Vec<(String, u64, u64)>> {
+    let idx = index(n, sec)?;
+    let mut files = Vec::new();
+    let mut dirs = vec![(0, String::new())];
+    while let Some((id, prefix)) = dirs.pop() {
+        let dir: RomfsEnt = idx.entries[id];
+        for i in dir.first as usize..(dir.first + dir.size) as usize {
+            let ent = idx.entries[i];
+            let at = ent.name_off as usize;
+            let name = std::str::from_utf8(&idx.names[at..at + ent.name_len as usize])
+                .map_err(|_| NxError("non-UTF8 RomFS path".into()))?;
+            if name.contains(['\0', '\\']) {
+                return Err(NxError("invalid RomFS component".into()));
+            }
+            let path = format!("{prefix}{name}");
+            if ent.is_dir != 0 {
+                dirs.push((i, format!("{path}/")));
+            } else {
+                files.push((path, idx.offs[i], ent.size));
+            }
+        }
+    }
+    Ok(files)
+}
+
 fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> {
     match n.sections[s].as_ref().map_or(0, |x| x.crypt_type) {
         CRYPT_NONE | CRYPT_CTR => Ok(()),
