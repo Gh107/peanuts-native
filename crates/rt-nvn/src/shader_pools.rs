@@ -42,8 +42,8 @@
 //! `DM_VK_SHPOOL_LOG=1` (read once): one line per pool and kind of use, the first time (uncapped: each pool once per kind),
 //! and a summary at presents 60 and 300 and every 1800 after.
 //!
-//! The table holds the live shader-code pools, at most [`MAX`] (past it a pool is placed as before and said once). The game's
-//! threads read it at record time without a lock; `Initialize` and `Finalize` write it. With `DM_VK_PLACE_SHADER_POOLS=1` and
+//! The table grows with the live shader-code pools. The game's threads read it at record time without a lock.
+//! `Initialize` and `Finalize` write it. With `DM_VK_PLACE_SHADER_POOLS=1` and
 //! no log there is no table, and a recorded draw or bind costs one relaxed load.
 
 use rt_config::log::{Hex, Lines, log};
@@ -53,9 +53,9 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release},
     fence,
 };
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-const MAX: usize = 1024;
+const INLINE: usize = 1024;
 
 /// The kinds of use, in the order of `nvn_internal.h` `SHK_*`. The first two are the ways to name a program's address; every
 /// other one hands the GPU data.
@@ -133,8 +133,35 @@ static PLACE: AtomicBool = AtomicBool::new(false);
 static LOG: AtomicBool = AtomicBool::new(false);
 
 /// The pools' ranges, sorted; they do not overlap.
-static LO: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
-static HI: [AtomicU64; MAX] = [const { AtomicU64::new(0) }; MAX];
+static LO: [AtomicU64; INLINE] = [const { AtomicU64::new(0) }; INLINE];
+static HI: [AtomicU64; INLINE] = [const { AtomicU64::new(0) }; INLINE];
+
+// Keep the common case in the original arrays. Further blocks cover [1024, 2048), [2048, 4096), ...
+// A reader may still be searching an older, longer table. Blocks never move or shrink, and are reused
+// after a level change. Above INLINE, capacity stays below twice the peak count at 16 bytes per slot.
+type Block = OnceLock<Box<[(AtomicU64, AtomicU64)]>>;
+const BLOCKS: usize = (usize::BITS - INLINE.ilog2()) as usize;
+static EXTRA: [Block; BLOCKS] = [const { OnceLock::new() }; BLOCKS];
+
+fn extra(start: usize) -> &'static Block {
+    &EXTRA[(start.ilog2() - INLINE.ilog2()) as usize]
+}
+
+fn block(start: usize) -> &'static [(AtomicU64, AtomicU64)] {
+    extra(start)
+        .get()
+        .expect("block published before live count")
+}
+
+fn slot(i: usize) -> (&'static AtomicU64, &'static AtomicU64) {
+    if i < INLINE {
+        return (&LO[i], &HI[i]);
+    }
+    let start = 1 << i.ilog2();
+    let (lo, hi) = &block(start)[i - start];
+    (lo, hi)
+}
+
 /// Odd while a writer changes the ranges.
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -146,7 +173,6 @@ struct Table {
     waiting: Vec<(Pool, u64)>,
     /// Uses and bytes by kind, of all pools since the start.
     uses: [(u64, u64); PN_NVN_SHP_KINDS],
-    full: bool,
     overlap_said: bool,
     /// The lines due, written once the table is free.
     lines: Lines,
@@ -166,7 +192,6 @@ static TABLE: Mutex<Table> = Mutex::new(Table {
     pools: Vec::new(),
     waiting: Vec::new(),
     uses: [(0, 0); PN_NVN_SHP_KINDS],
-    full: false,
     overlap_said: false,
     lines: Lines::new(),
 });
@@ -185,21 +210,22 @@ fn live() -> usize {
 }
 
 /// The first of the first `n` pools that starts at `a` or after.
-fn lower(a: u64, n: usize) -> usize {
-    let (mut low, mut high) = (0, n);
-    while low < high {
-        let mid = (low + high) / 2;
-        if LO[mid].load(Relaxed) < a {
-            low = mid + 1;
-        } else {
-            high = mid;
+fn lower(a: u64, mut n: usize) -> usize {
+    // Pick the block once, keeping the binary search itself on a contiguous slice.
+    while n > INLINE {
+        let start = 1 << (n - 1).ilog2();
+        let ranges = &block(start)[..n - start];
+        if ranges[0].0.load(Relaxed) < a {
+            return start + ranges.partition_point(|(lo, _)| lo.load(Relaxed) < a);
         }
+        n = start;
     }
-    low
+    LO[..n].partition_point(|lo| lo.load(Relaxed) < a)
 }
 
 fn range(i: usize) -> (u64, u64) {
-    (LO[i].load(Relaxed), HI[i].load(Relaxed))
+    let (lo, hi) = slot(i);
+    (lo.load(Relaxed), hi.load(Relaxed))
 }
 
 /// Runs `change`, which gives the new number of pools. The caller holds the table.
@@ -207,16 +233,19 @@ fn write(change: impl FnOnce() -> usize) {
     COUNT.store(COUNT.load(Relaxed).wrapping_add(1), Relaxed);
     fence(Release);
     let n = change();
-    live_count().store(n as i32, Relaxed);
+    // Publish newly allocated blocks even to a reader that races this write and will retry.
+    live_count().store(n as i32, Release);
     COUNT.store(COUNT.load(Relaxed).wrapping_add(1), Release);
 }
 
 fn put(i: usize, (lo, hi): (u64, u64)) {
-    LO[i].store(lo, Relaxed);
-    HI[i].store(hi, Relaxed);
+    let (start, end) = slot(i);
+    start.store(lo, Relaxed);
+    end.store(hi, Relaxed);
 }
 
 /// The pool over `[a, a + n)`, or over the byte at `a` with `n` 0.
+#[inline]
 fn find(answers: &mut [PnNvnShpAnswer; PN_NVN_SHP_ANSWERS], a: u64, n: u64) -> Option<(u64, u64)> {
     let end = a.saturating_add(n.max(1));
     let slot = &mut answers[(a >> 16) as usize % PN_NVN_SHP_ANSWERS];
@@ -224,13 +253,19 @@ fn find(answers: &mut [PnNvnShpAnswer; PN_NVN_SHP_ANSWERS], a: u64, n: u64) -> O
     if slot.count == COUNT.load(Acquire) && a >= slot.lo && end <= slot.hi {
         return slot.pool.then_some((slot.lo, slot.hi));
     }
+    search(slot, a, end)
+}
+
+// Keep the block search and its retry loop off the cached path of every draw and bind.
+#[inline(never)]
+fn search(slot: &mut PnNvnShpAnswer, a: u64, end: u64) -> Option<(u64, u64)> {
     loop {
         let count = COUNT.load(Acquire);
         if count & 1 != 0 {
             std::thread::yield_now();
             continue;
         }
-        let n = live();
+        let n = live_count().load(Acquire) as usize;
         // The last pool that starts before the range's end, and where the next one starts.
         let next = lower(end, n);
         let last = (next > 0).then(|| range(next - 1));
@@ -271,12 +306,16 @@ impl Table {
         }
     }
 
-    /// Puts a pool into the table; back: it overlaps one there, or the table is full.
+    /// Puts a pool into the table, returning it if it overlaps one there.
     fn insert(&mut self, pool: Pool, lo: u64) -> Result<(), Pool> {
         let (n, hi) = (self.pools.len(), lo.wrapping_add(pool.size));
         let i = lower(lo, n);
-        if n == MAX || (i > 0 && range(i - 1).1 > lo) || (i < n && range(i).0 < hi) {
+        if (i > 0 && range(i - 1).1 > lo) || (i < n && range(i).0 < hi) {
             return Err(pool);
+        }
+        // Allocate before the sequence goes odd so readers can keep using the old ranges.
+        if n >= INLINE && n.is_power_of_two() {
+            extra(n).get_or_init(|| (0..n).map(|_| Default::default()).collect());
         }
         self.pools.insert(i, pool);
         write(|| {
@@ -290,16 +329,6 @@ impl Table {
     fn add(&mut self, pool: Pool, lo: u64) {
         // Initialized again without a Finalize.
         self.remove(pool.object);
-        if self.pools.len() == MAX {
-            if !std::mem::replace(&mut self.full, true) {
-                self.lines.say(format_args!(
-                    "[RED] [nvn] shader-code pools: more than {MAX} live: pool {}+{} and later ones are placed as before (not in the table)",
-                    Hex(lo),
-                    Hex(pool.size)
-                ));
-            }
-            return;
-        }
         if let Err(pool) = self.insert(pool, lo) {
             if !std::mem::replace(&mut self.overlap_said, true) {
                 self.lines.say(format_args!(
@@ -356,14 +385,9 @@ impl Table {
             let _ = write!(uses, "{comma}{name} {n} ({:.1} MiB)", mib(bytes));
         }
         self.lines.say(format_args!(
-            "[nvn] shader-code pools at present {presents}: {} live, {:.0} MiB{}; address taken in {}, buffer objects in {}; pools with a GPU data use: {} ({:.0} MiB){}; uses (all pools, since the start): {}",
+            "[nvn] shader-code pools at present {presents}: {} live, {:.0} MiB; address taken in {}, buffer objects in {}; pools with a GPU data use: {} ({:.0} MiB){}; uses (all pools, since the start): {}",
             self.pools.len(),
             mib(self.pools.iter().map(|p| p.size).sum()),
-            if self.full {
-                " (more not in the table: placed as before)"
-            } else {
-                ""
-            },
             seen(0),
             seen(1),
             data.clone().count(),
@@ -520,11 +544,13 @@ mod tests {
     #[test]
     fn a_reader_beside_a_writer_sees_a_pool_whole_or_not_at_all() {
         let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-        // Pool k is `[64k + k, 64k + k + 1)` KiB from 1 GiB; the even ones come and go.
+        // Pool k is `[64k + k, 64k + k + 1)` KiB from 1 GiB. Every other pool in the tail comes and goes.
         let start = |k: u64| (1 << 30) + (64 * k + k) * 1024;
         let object = |k: u64| std::ptr::without_provenance(0x1000 + k as usize * 64);
         let add = |k| pn_nvn_shp_add(object(k), start(k), 1024, 0x40, k);
-        (0..32).for_each(add);
+        // Keep the changing tail across the first block boundary, dropping back to INLINE on every removal.
+        let base = INLINE as u64 + 1 - 32;
+        (0..base + 32).for_each(add);
         let done = AtomicBool::new(false);
         std::thread::scope(|s| {
             for t in 0..3 {
@@ -534,22 +560,27 @@ mod tests {
                     let mut i = t;
                     while !done.load(Relaxed) {
                         i += 7;
-                        let k = i % 32;
+                        let k = base + i % 32;
                         let found = find(&mut answers, start(k) + i % 1024, 1);
                         let whole = found == Some((start(k), start(k) + 1024));
-                        assert!(whole || (k % 2 == 0 && found.is_none()), "{k}: {found:?}");
+                        assert!(
+                            whole || ((k - base) % 2 == 0 && found.is_none()),
+                            "{k}: {found:?}"
+                        );
                         assert_eq!(find(&mut answers, start(k) + 1024, 1), None);
                     }
                 });
             }
             for i in 0..20_000 {
-                let k = i % 16 * 2;
+                let k = base + i % 16 * 2;
                 pn_nvn_shp_remove(object(k));
                 add(k);
             }
             done.store(true, Relaxed);
         });
-        (0..32).for_each(|k| pn_nvn_shp_remove(object(k)));
+        (0..base + 32)
+            .rev()
+            .for_each(|k| pn_nvn_shp_remove(object(k)));
     }
 
     #[test]
@@ -622,21 +653,66 @@ mod tests {
         pn_nvn_shp_remove(object(0));
         assert_eq!((live(), ask(UBO, 0x30_0800, 0)), (0, none));
 
-        // Past the table's end a pool is placed as before.
-        for k in 0..=MAX as u64 {
-            pn_nvn_shp_add(
-                object(k as usize),
-                0x1_0000 * (2 * k + 1),
-                0x1_0000,
-                0x40,
-                k,
-            );
+        assert_eq!(live(), 0);
+    }
+
+    #[test]
+    fn growth_preserves_ranges_gaps_and_waiting_pools() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut answers = [PnNvnShpAnswer::default(); PN_NVN_SHP_ANSWERS];
+        let object = |k: usize| std::ptr::without_provenance(0x1000 + k * 64);
+        let start = |k: usize| 0x1_0000 * (2 * k as u64 + 1);
+        let add = |k: usize| pn_nvn_shp_add(object(k), start(k), 0x1000, 0x40, k as u64);
+        let last = 4 * INLINE;
+        // Fill the table in two passes to shift live ranges across every block boundary.
+        (0..=last).step_by(2).for_each(add);
+        assert_eq!(find(&mut answers, start(INLINE + 1), 1), None);
+        (1..last).step_by(2).for_each(add);
+        assert_eq!(live(), last + 1);
+        let filled = start(INLINE + 1);
+        assert_eq!(
+            find(&mut answers, filled, 1),
+            Some((filled, filled + 0x1000))
+        );
+        for k in 0..=last {
+            let lo = start(k);
+            assert_eq!(find(&mut answers, lo, 1), Some((lo, lo + 0x1000)));
+            assert_eq!(find(&mut answers, lo + 0x1000, 1), None);
+            // A lookup ending exactly at the next start belongs to the gap.
+            assert_eq!(find(&mut answers, lo - 1, 1), None);
         }
-        assert_eq!(live(), MAX);
-        let start = |k: u64| 0x1_0000 * (2 * k + 1);
-        assert_eq!(ask(UBO, start(MAX as u64 - 1), 1).0, PnNvnShpUse::Data);
-        assert_eq!(ask(UBO, start(MAX as u64), 1), none);
-        (0..=MAX).for_each(|k| pn_nvn_shp_remove(object(k)));
+        let lo = start(last);
+        let mut used = PnNvnShpRange::default();
+        // SAFETY: the answers and the output range belong to this thread.
+        unsafe {
+            let ptr = answers.as_mut_ptr();
+            assert_eq!(
+                pn_nvn_shp_use(ptr, 0, lo, 1, &mut used),
+                PnNvnShpUse::Address
+            );
+            assert_eq!(
+                pn_nvn_shp_use(ptr, UBO, lo + 32, 0, &mut used),
+                PnNvnShpUse::Data
+            );
+            assert_eq!(
+                used,
+                PnNvnShpRange {
+                    at: lo + 32,
+                    size: 0x1000 - 32
+                }
+            );
+            assert!(pn_nvn_shp_holds(ptr, lo, 0x1000));
+        }
+        pn_nvn_shp_add(object(last + 1), lo + 32, 64, 0x40, 0);
+        assert_eq!(live(), last + 1);
+        pn_nvn_shp_remove(object(last));
+        assert_eq!(find(&mut answers, lo, 1), None);
+        assert_eq!(find(&mut answers, lo + 32, 1), Some((lo + 32, lo + 96)));
+        // Removing from the front shifts the promoted pool back into the inline arrays.
+        (0..last).for_each(|k| pn_nvn_shp_remove(object(k)));
+        assert_eq!(find(&mut answers, lo + 32, 1), Some((lo + 32, lo + 96)));
+        pn_nvn_shp_remove(object(last + 1));
+        assert_eq!(find(&mut answers, lo + 32, 1), None);
         assert_eq!(live(), 0);
     }
 }

@@ -54,7 +54,7 @@ Every run logs one `[RED] [nvn] shader-code pools: more than 1024 live` line wit
 - **iOS.** Nothing has run on an iPhone. 2.7 GB resident is high for one, so memory is the first thing to watch there.
 - **Prewarm list.** `pso_manifest.tsv` covers only the route above.
 - **Android, not checked.** A run killed by Android and resumed; a frame-rate cap other than the game's own 60; phones with less than 7.5 GiB `totalMem`; Qualcomm's own driver on the Flip 2 (it fails the readiness check, so the game was not started).
-- **`[RED] [nvn] shader-code pools: more than 1024 live`.** One line in every Android run, with no visible effect; not looked into.
+- **[Shader-code pool limit](../../peanuts-docs/reference/memory.md#more-than-1024-live-shader-code-pools-android).** Resolved in the core. The Android runs above predate the fix. A new device run is pending.
 
 ## Running it on the Mac
 

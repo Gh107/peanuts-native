@@ -773,6 +773,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
   - Qualcomm's driver (V@0863.1), with the four 16384² R8 images shared (the RG16 ones are sparse there): **a GPU hang during loading, 3 runs of 3** ("fence … not reached in 6.1 s", frame 471). With `DM_VK_ZSHARE=0`: a 3-minute race at 34-40 fps with 1.5 GB free. Hence the cap stays off Turnip. Why that driver hangs is open: no image got memory of its own before the hang, so sampling or clearing the aliased images is what it does not survive.
 - **Found on:** [Mario Kart World](../../games/0400C3F00006E000/README.md#found-on-this-game) (the R8 targets it no longer shares) and [Ocarina of Time](../../games/0400486024DEC000/README.md#found-on-this-game) (the depth duplication that led to the cap).
 
+### More than 1024 live shader-code pools (Android)
+
+- **Symptom:** `[RED] [nvn] shader-code pools: more than 1024 live`. The game can keep drawing after this warning.
+- **Cause:** the sorted table of [shader-code pools](#shader-code-pools-placed-though-the-gpu-never-reads-them-android) had 1,024 slots. Further pools missed the lookup, so taking a program address could place their storage in driver memory.
+- **Fix:** `crates/rt-nvn/src/shader_pools.rs` keeps the first 1,024 slots inline and adds blocks as the table grows. The writer publishes each block before increasing the live count. Blocks stay available to concurrent readers and are reused after pools end. The [per-thread cache](frame-rate.md#shader-code-pool-lookups-on-the-games-threads) still serves hits without searching.
+- **Found on:** [Dead Cells](../../games/0100646009FBE000/README.md) and Dragon Ball Xenoverse 2.
+- **Check:** `cargo test -p rt-nvn shader_pools` in `crates` covers 4,097 live pools, overlap promotion, cached gaps and concurrent removal and insertion across the first block boundary.
+- **Lookup cost:** on an Android iPA2693, a standalone ARM64 benchmark compared `pn_nvn_shp_use` at e56428b22 and with this change on the same CPU core. Each run replayed 64-byte uniform-buffer requests over alternating 64 KiB pools and gaps. With 415 pools, the median of ten runs per build went from 29.5 to 23.2 ns per lookup for a repeating set of 16 pools and from 98.3 to 90.0 ns for random addresses across all 415. At 1,024 pools the random case went from 101.5 to 95.4 ns. Game frame times remain unmeasured.
+
 ### Shader-code pools placed though the GPU never reads them (Android)
 
 - **Symptom:** NVN `SHADER_CODE` pools sit in unswappable driver memory (`/dev/kgsl-3d0` mappings) though nothing on the GPU reads them, and the [file-backed pools](#pools-the-gpu-never-reads-cost-zram-android)' `shader` kind saves nothing: each such pool is punched out of its file right after the move. Anka Native measured 205 of them in The Legend of Zelda: Ocarina of Time, 345 MiB of driver memory (one pool 244 MiB).
