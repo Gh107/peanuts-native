@@ -55,7 +55,20 @@ def program(new: bool) -> str:
         'DRAWS': between('        case OP_DRAW: case OP_DRAW_IDX: {' if new else '        case OP_DRAW: rc', '        case OP_TF_STATE:'),
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
-    if new:
+    if not new:
+        # BASE submitted invalid array layers and volume slices. Apply today's bounds to
+        # the C reference too. The fixture's images fit in one batch (at most 5 layers).
+        stride = '    if (row % f->bpb) { VRED_ONCE("buffer copy row stride'
+        assert parts['COPIES'].count(stride) == 1
+        bounds = """    unsigned available = vka_img_slices(im, lv);
+    if (c->r.zoffset < 0 || (uint64_t)(is3d ? 0 : l0) + (unsigned)c->r.zoffset + nz > available) {
+        VRED_ONCE("%s: view layer %u, z %d and %d slices exceed level %u with %u slices",
+                  to_tex ? "buffer → texture copy" : "texture → buffer copy", l0, c->r.zoffset, nz, lv, available);
+        return;
+    }
+"""
+        parts['COPIES'] = parts['COPIES'].replace(stride, bounds + stride)
+    else:
         old_assert = '_Static_assert((int)NSLOT == (int)VKA_RCG_SLOTS,'
         assert old_assert in parts['CONDITIONS'], 'expected NSLOT static assert in vka_exec.c'
         parts['CONDITIONS'] = parts['CONDITIONS'].replace(old_assert, '_Static_assert((int)NSLOT <= (int)VKA_RCG_SLOTS,', 1)

@@ -444,6 +444,7 @@ static const char *exec_report_times(uint32_t *profile) { *profile = 0; return N
 #define vka_rcg_begin c_begin
 #define vka_rcg_close c_close
 #ifndef NEW   // what the text of DM_VK_RC_LOG was before it came to the decisions
+void c_close(void);
 void pn_rg_format_rcl_side(uint64_t a, uint64_t v, bool mem, bool seen, uint32_t type, uint64_t sub, uint64_t now, uint64_t done, uint32_t kind, bool pend, char *out, size_t n) {
     int k = snprintf(out, n, "%#llx mem %llu%s", (unsigned long long)a, (unsigned long long)v, mem ? "" : " (unmapped)");
     if (!seen) { snprintf(out + k, n - k, ", no report seen"); return; }
