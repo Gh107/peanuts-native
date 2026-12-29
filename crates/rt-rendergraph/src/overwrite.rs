@@ -206,6 +206,9 @@ impl L6State {
 
     pub fn bind(&mut self, slot: usize) -> Option<u32> {
         let (pass, draw, expected) = self.staged.take()?;
+        // The query ring can reuse a slot while a completion from its previous
+        // owner is still in flight. Return a fresh token for every binding.
+        self.epoch = self.epoch.wrapping_add(1);
         let epoch = self.epoch;
         self.pending.insert(
             slot,
@@ -220,11 +223,10 @@ impl L6State {
     }
 
     pub fn complete(&mut self, slot: usize, epoch: u32, samples: Option<u64>) {
-        if epoch != self.epoch {
-            self.stats.stale_gen += 1;
-            return;
-        }
         let Some(p) = self.pending.get(&slot).copied() else {
+            if epoch != self.epoch {
+                self.stats.stale_gen += 1;
+            }
             return;
         };
         if p.epoch != epoch {
@@ -392,12 +394,12 @@ mod tests {
     fn overlapping_queries_count_only_the_first_refusal() {
         let mut s = L6State::default();
         s.on_create(true);
-        for slot in 0..2 {
+        let tokens = [0, 1].map(|slot| {
             assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Measure);
-            s.bind(slot).unwrap();
-        }
-        s.complete(1, s.epoch, Some(AREA - 1));
-        s.complete(0, s.epoch, Some(AREA + 1));
+            s.bind(slot).unwrap()
+        });
+        s.complete(1, tokens[1], Some(AREA - 1));
+        s.complete(0, tokens[0], Some(AREA + 1));
         assert_eq!(s.stats().completed, 2);
         assert_eq!(s.stats().refused, 1);
         assert_eq!(s.verdict_and_stage(1, 2, AREA, true), Verdict::Load);
@@ -423,6 +425,22 @@ mod tests {
         s.refuse_last();
         assert_eq!(s.verdict_and_stage(2, 20, AREA, true), Verdict::Load);
         assert_eq!(s.stats().refused, 2);
+    }
+
+    #[test]
+    fn reused_slot_ignores_an_older_query_in_the_same_session() {
+        let mut s = L6State::default();
+        s.on_create(true);
+        s.verdict_and_stage(1, 1, AREA, true);
+        let old = s.bind(7).unwrap();
+        s.verdict_and_stage(2, 2, AREA, true);
+        let current = s.bind(7).unwrap();
+        s.complete(7, old, Some(AREA - 1));
+        s.complete(7, current, Some(AREA));
+        assert_eq!(s.stats().stale_gen, 1);
+        assert_eq!(s.stats().completed, 1);
+        assert_eq!(s.stats().refused, 0);
+        assert_eq!(s.proofs.states[&(2, 2)], State::Learning(1));
     }
 
     #[test]
