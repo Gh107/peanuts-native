@@ -254,27 +254,45 @@ pub fn decode_bc4_snorm_block(src: &[u8; 8]) -> [i8; 16] {
     out
 }
 
-pub fn decode_bc2_block(src: &[u8; 16]) -> [u8; 64] {
-    let csrc: &[u8; 8] = src[8..16].try_into().unwrap();
-    let mut out = decode_bc1_block(csrc, true);
-    for row in 0..4 {
-        let arow = rd16(&src[row * 2..row * 2 + 2]);
-        for col in 0..4 {
-            let a4 = ((arow >> (col * 4)) & 0xF) as u8;
-            out[(row * 4 + col) * 4 + 3] = (a4 << 4) | a4;
+/// BC2 and BC3 always use the four-colour palette, with a separate alpha block.
+/// Keep the four-texel source stride even when only the left edge is visible.
+fn bc23_rows(src: &[u8; 16], bc3: bool, dst: &mut [u8], pitch: usize, width: usize, height: usize) {
+    bc1_rows(
+        src[8..].try_into().unwrap(),
+        true,
+        0,
+        dst,
+        pitch,
+        width,
+        height,
+    );
+    if bc3 {
+        let alpha = decode_bc4_unorm_block(src[..8].try_into().unwrap());
+        for y in 0..height {
+            for x in 0..width {
+                dst[y * pitch + x * 4 + 3] = alpha[y * 4 + x];
+            }
+        }
+    } else {
+        for y in 0..height {
+            let row = rd16(&src[y * 2..y * 2 + 2]);
+            for x in 0..width {
+                let a = ((row >> (x * 4)) & 15) as u8;
+                dst[y * pitch + x * 4 + 3] = a * 17;
+            }
         }
     }
+}
+
+pub fn decode_bc2_block(src: &[u8; 16]) -> [u8; 64] {
+    let mut out = [0; 64];
+    bc23_rows(src, false, &mut out, 16, 4, 4);
     out
 }
 
 pub fn decode_bc3_block(src: &[u8; 16]) -> [u8; 64] {
-    let asrc: &[u8; 8] = src[0..8].try_into().unwrap();
-    let csrc: &[u8; 8] = src[8..16].try_into().unwrap();
-    let a = decode_bc4_unorm_block(asrc);
-    let mut out = decode_bc1_block(csrc, true);
-    for (k, &alpha) in a.iter().enumerate() {
-        out[k * 4 + 3] = alpha;
-    }
+    let mut out = [0; 64];
+    bc23_rows(src, true, &mut out, 16, 4, 4);
     out
 }
 
@@ -1206,12 +1224,19 @@ fn decode_layout(
                             ph,
                         );
                     }
+                    0x43 | 0x44 | 0x47 | 0x48 => {
+                        let at = by * 4 * dst_stride + bx * 16;
+                        bc23_rows(
+                            b.try_into().unwrap(),
+                            matches!(nvn_format, 0x44 | 0x48),
+                            &mut slice_dst[at..],
+                            dst_stride,
+                            pw,
+                            ph,
+                        );
+                    }
                     _ => {
-                        let blk = match nvn_format {
-                            0x43 | 0x47 => decode_bc2_block(b.try_into().unwrap()),
-                            0x44 | 0x48 => decode_bc3_block(b.try_into().unwrap()),
-                            _ => decode_bc7_block(b.try_into().unwrap()),
-                        };
+                        let blk = decode_bc7_block(b.try_into().unwrap());
                         for y in 0..ph {
                             let d_off = (by * 4 + y) * dst_stride + bx * 16;
                             slice_dst[d_off..d_off + pw * 4]
