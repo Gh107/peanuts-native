@@ -101,7 +101,12 @@ class DirtyFaultPath(unittest.TestCase):
     def test_only_what_a_signal_handler_may_call_in_the_library(self):
         library = Path(os.environ['PN_NXHOST'])
         self.assertIsNotNone(NDK_CLANG, 'no NDK')
-        outside = reached_in(library, ('on_fault', *ENTRIES))
+        # ThinLTO can promote the file-local hook and append its module ID.
+        symbols = subprocess.run([_ndk_tool(NDK_CLANG.parent, 'llvm-readelf', '.exe'), '-sW', library],
+                                 capture_output=True, text=True, check=True).stdout
+        hooks = set(re.findall(r'\bFUNC\s+\S+\s+\S+\s+\d+\s+(on_fault(?:\.llvm\.\d+)?)$', symbols, re.M))
+        self.assertTrue(hooks, 'no dirty fault hook in the unstripped library')
+        outside = reached_in(library, (*hooks, *ENTRIES))
         self.assertIn('sched_yield', outside)
         # The library has an mprotect of its own, which makes the system call and notes the pages (engine/gfx/vk_android/vka_mem.c)
         if outside.get('syscall') == 'mprotect':
