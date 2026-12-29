@@ -289,9 +289,103 @@ pub unsafe extern "C" fn dm_haptics_level(
     }
 }
 
+#[repr(C)]
+pub struct PnVibrationBatch {
+    pub count: i32,
+    pub unrouted: i32,
+}
+
+/// Resolve each handle once, then emit the last value for each player and
+/// motor in slot order. Count missing routes before collapsing duplicates.
+///
+/// # Safety
+/// The input arrays have `n` readable entries. The host's target lookup
+/// keeps them valid. `updates` is separate storage for two motors per player.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_vibration_batch(
+    handles: *const u32,
+    values: *const PnVibration,
+    n: i32,
+    targets: extern "C" fn(u32) -> u32,
+    updates: *mut PnVibrationUpdate,
+) -> PnVibrationBatch {
+    let mut last = [None; PN_PAD_PLAYERS * 2];
+    let mut batch = PnVibrationBatch {
+        count: 0,
+        unrouted: 0,
+    };
+    for i in 0..n {
+        // SAFETY: i is within the handle array.
+        let handle = unsafe { handles.add(i as usize).read() };
+        let mask = targets(handle);
+        batch.unrouted += i32::from(mask == 0);
+        let motor = (handle >> 16 & 1) as usize;
+        for player in 0..PN_PAD_PLAYERS {
+            if mask & (1 << player) != 0 {
+                last[2 * player + motor] = Some(i);
+            }
+        }
+    }
+    for (slot, index) in last.into_iter().enumerate() {
+        if let Some(i) = index {
+            // SAFETY: recorded indices come from 0..n, and at most one update
+            // is written per slot into the host's separate output array.
+            unsafe {
+                updates.add(batch.count as usize).write(PnVibrationUpdate {
+                    player: (slot / 2) as i32,
+                    motor: (slot % 2) as i32,
+                    value: values.add(i as usize).read(),
+                });
+            }
+            batch.count += 1;
+        }
+    }
+    batch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vibration_routes_keep_the_last_value_per_motor() {
+        extern "C" fn targets(handle: u32) -> u32 {
+            handle & 0xff
+        }
+        let handles = [0x10081, 0, 1, 0x10001, 0];
+        let values = [0.1, 0.2, 0.3, 0.4, 0.5].map(|amplitude_low| PnVibration {
+            amplitude_low,
+            ..IDLE
+        });
+        let mut out: [PnVibrationUpdate; PN_PAD_PLAYERS * 2] =
+            std::array::from_fn(|_| PnVibrationUpdate {
+                player: -1,
+                motor: -1,
+                value: IDLE,
+            });
+        // SAFETY: paired five-element inputs and space for all sixteen motors.
+        let batch = unsafe {
+            pn_hz_vibration_batch(
+                handles.as_ptr(),
+                values.as_ptr(),
+                5,
+                targets,
+                out.as_mut_ptr(),
+            )
+        };
+        assert_eq!((batch.count, batch.unrouted), (3, 2));
+        for (slot, (player, motor, index)) in
+            [(0, 0, 2), (0, 1, 3), (7, 1, 0)].into_iter().enumerate()
+        {
+            let update = &out[slot];
+            assert_eq!(
+                (update.player, update.motor, update.value),
+                (player, motor, values[index])
+            );
+        }
+        assert_eq!(out[3].player, -1);
+    }
+
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     #[test]
