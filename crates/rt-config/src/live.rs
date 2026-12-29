@@ -541,8 +541,6 @@ pub struct PnLiveControls {
     pub img_idle_wb: AtomicBool,
     /// `DM_VK_VPOOL_SPILL`: opt-in lossless async unlinked-file spill and restore of resting virtual-pool color targets (default `false`).
     pub vpool_spill: AtomicBool,
-    /// DM_VK_UB_SLOT_MEMO remembers the last uniform buffer ranges per stage and register (default off).
-    pub ub_slot_memo: AtomicBool,
     /// `DM_VK_MEMU_ARG_ALIGN`: use the 16-byte aligned copy of indirect mesh dispatch arguments (default `true`).
     pub memu_arg_align: AtomicBool,
     /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
@@ -920,7 +918,6 @@ impl PnLiveControls {
             adpf_gpu: AtomicBool::new(true),
             ubm_hash: AtomicBool::new(true),
             gar_memo: AtomicBool::new(true),
-            ub_slot_memo: AtomicBool::new(false),
             watchdog_s_bits: AtomicU32::new(0.0f32.to_bits()),
             rg_shadow: AtomicBool::new(false),
             mem_shadow: AtomicBool::new(false),
@@ -1636,10 +1633,6 @@ impl PnLiveControls {
             "DM_NVN_RECORD_TWIN" => {
                 self.nvn_record_twin.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
-            "DM_VK_UB_SLOT_MEMO" => {
-                self.ub_slot_memo
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
-            }
             "DM_VK_GAR_MEMO" => {
                 self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2270,7 +2263,6 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_CUBE_EVERY",
     "DM_VK_PSO_MISS_BUDGET_MS",
     "DM_VK_GAR_MEMO",
-    "DM_VK_UB_SLOT_MEMO",
     "DM_VK_RG_SHADOW",
     "DM_VK_MEM_SHADOW",
     "DM_VK_VMIRROR",

@@ -1096,7 +1096,7 @@ static uint32_t ub_segment(uint64_t addr, PnMemGsAnswer *answer) {
     return kind;
 }
 uint64_t vka_ubo_addr_run(int st, int reg, uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    if (reg < 0 || !len || !MEM_LIVE_BOOL(ub_slot_memo, 0) || !MEM_LIVE_BOOL(gar_memo, 1) || !on_replay_thread() || vka_shadow_on()) return vka_gpu_addr_run(addr, len, buf, off);
+    if (reg < 0 || !len || !atomic_load_explicit(&vka_ub_slot_memo, memory_order_relaxed) || !MEM_LIVE_BOOL(gar_memo, 1) || !on_replay_thread() || vka_shadow_on()) return vka_gpu_addr_run(addr, len, buf, off);
     vka_gmem_gen_t gen = vka_gmem_gen();
     uint64_t b;
     if (pn_vkb_ubo_slot_find(st, reg, addr, len, gen.seg, gen.sparse, &b, off)) {
