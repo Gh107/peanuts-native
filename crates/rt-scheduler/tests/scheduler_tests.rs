@@ -498,6 +498,10 @@ fn conceal_ffi_refuses_overflowing_sizes() {
     let mut b = vec![5i16; 4];
     unsafe { pn_sched_audio_conceal_fill(&mut c, b.as_mut_ptr(), u64::MAX, 2, 2) };
     unsafe { pn_sched_audio_conceal_fill(&mut c, b.as_mut_ptr(), 1, u64::MAX / 2, u32::MAX) };
+    // The sample count fits usize, but a slice cannot span this many bytes.
+    let too_many = isize::MAX as u64 / size_of::<i16>() as u64 + 1;
+    unsafe { pn_sched_audio_conceal_fill(&mut c, b.as_mut_ptr(), 0, too_many, 1) };
+    unsafe { pn_sched_audio_conceal_fill(&mut c, b.as_mut_ptr(), too_many / 2, 0, 2) };
     assert_eq!(b, vec![5i16; 4]);
     assert_eq!(c, PnAudioConceal::default());
 }

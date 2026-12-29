@@ -1737,8 +1737,9 @@ bool pn_sched_audio_gap_report(struct PnAudioGapStats *s,
 /**
  * C entry: `buf` holds `(data + gap) * ch` samples, those of the gap zeroed.
  * # Safety
- * `c` is null or points to a valid state; `buf` is null or valid for reads and writes of `(data + gap) * ch` samples and does not
- * overlap `*c`.
+ * `c` is null or points to a valid state. For supported channels and a byte count
+ * that fits in `isize`, `buf` is null or valid for reads and writes of
+ * `(data + gap) * ch` samples and does not overlap `*c`.
  */
 void pn_sched_audio_conceal_fill(struct PnAudioConceal *c,
                                  int16_t *buf,
