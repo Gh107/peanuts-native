@@ -30,16 +30,15 @@ NVN_SHARED(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemor
     const pool_builder_t *s = (const pool_builder_t *)b; pool_t *o = (pool_t *)p;
     static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, census_setup);
     uint64_t gen = pn_mem_pool_init(o, s->flags, s->mem, s->size);
-    if (o->mem && !(o->flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) && (o->flags & NVN_MEMORY_POOL_FLAGS_SHADER_CODE)) shp_add(o, gen);   // (Shader-code pools)
-    if (!o->mem && (o->flags & 0x200)) pn_mem_vp_reserve(o, DM_GAME_APP_POOL);   // a virtual pool's own address range until its first mapping decides (see MapVirtual)
+    PnNvnPoolPlacement placement = pn_nvn_pool_placement(o->flags, o->mem != NULL);
+    if (placement.track_shader) shp_add(o, gen);
+    if (placement.reserve) pn_mem_vp_reserve(o, DM_GAME_APP_POOL);
     else if (o->mem) {
         gpb_pool_add(o->mem, o->size);
-        // File-backed pools (vka_mem.c, DM_MEM_FILEBACK; shader code by default on Android): kind 1 shader code, 2 a pool that may hold texture storage (not physical, virtual or compressible)
-        int fbk = (o->flags & NVN_MEMORY_POOL_FLAGS_SHADER_CODE) ? 1 : !(o->flags & (NVN_MEMORY_POOL_FLAGS_PHYSICAL | NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_COMPRESSIBLE)) ? 2 : 0;
-        if (fbk) dm_gfx_pool_fileback(o->mem, o->size, fbk);
+        if (placement.fileback) dm_gfx_pool_fileback(o->mem, o->size, placement.fileback);
         nvn_dirty_add_range(o->mem, o->size); pn_nvn_pool_added(o);
     }
-    if (!o->mem && !(o->flags & 0x200)) LOG("[RED] MemoryPoolInitialize: non-virtual pool has no storage flags=%#x size=%#llx", o->flags, o->size);
+    if (!o->mem && !placement.reserve) LOG("[RED] MemoryPoolInitialize: non-virtual pool has no storage flags=%#x size=%#llx", o->flags, o->size);
     if (pn_env_get("DM_NVN_VLOG")) { LOG("[nvn] MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, (unsigned long long)o->size, o->flags); void dm_backtrace(uint64_t fp); dm_backtrace((uint64_t)__builtin_frame_address(0)); }
     OLOG("MemoryPool %p mem=%p size=%#llx flags=%#x", (void *)p, (void *)o->mem, o->size, o->flags);
     return 1;

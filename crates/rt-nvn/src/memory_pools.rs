@@ -23,6 +23,40 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `NVN_MEMORY_POOL_FLAGS_VIRTUAL`.
 const VIRTUAL: u32 = 0x200;
+const SHADER_CODE: u32 = 0x40;
+const COMPRESSIBLE: u32 = 0x80;
+const PHYSICAL: u32 = 0x100;
+
+/// The work the host has to do after registering a new NVN memory pool.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PnNvnPoolPlacement {
+    /// A virtual pool needs its own address range until its first mapping.
+    pub reserve: bool,
+    /// Only non-virtual shader pools participate in deferred placement.
+    pub track_shader: bool,
+    /// DM_MEM_FILEBACK kinds: 1 for shaders, 2 for possible texture storage.
+    pub fileback: c_int,
+}
+
+/// Shader code takes precedence over the flags that rule out texture storage.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_nvn_pool_placement(flags: u32, storage: bool) -> PnNvnPoolPlacement {
+    let shader = flags & SHADER_CODE != 0;
+    PnNvnPoolPlacement {
+        reserve: !storage && flags & VIRTUAL != 0,
+        track_shader: storage && shader && flags & VIRTUAL == 0,
+        fileback: if !storage {
+            0
+        } else if shader {
+            1
+        } else if flags & (COMPRESSIBLE | PHYSICAL | VIRTUAL) == 0 {
+            2
+        } else {
+            0
+        },
+    }
+}
 const BLOCK: u64 = 1 << 16;
 const PAGE: u64 = 4096;
 
@@ -412,5 +446,23 @@ mod tests {
             [0, 49, 50, 74, 75, 89, 90, 200].map(|end| band(end, 100)),
             [0, 0, 1, 1, 2, 2, 3, 3]
         );
+    }
+
+    #[test]
+    fn pool_placement_distinguishes_reservations_shaders_and_texture_candidates() {
+        let plan = |flags, storage| {
+            let p = pn_nvn_pool_placement(flags, storage);
+            (p.reserve, p.track_shader, p.fileback)
+        };
+        assert_eq!(plan(VIRTUAL | SHADER_CODE, false), (true, false, 0));
+        assert_eq!(plan(SHADER_CODE, false), (false, false, 0));
+        assert_eq!(plan(0x22, true), (false, false, 2));
+        for excluded in [PHYSICAL, VIRTUAL, COMPRESSIBLE] {
+            assert_eq!(plan(excluded | 0x22, true), (false, false, 0));
+            assert_eq!(
+                plan(excluded | SHADER_CODE, true),
+                (false, excluded != VIRTUAL, 1)
+            );
+        }
     }
 }
