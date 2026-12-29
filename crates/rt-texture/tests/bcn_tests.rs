@@ -296,3 +296,45 @@ fn pitched_decode_checks_layout_before_borrowing_buffers() {
         assert_eq!(&dst[..6], &[17; 6]);
     }
 }
+
+#[test]
+fn bc1_rows_keep_pitch_edges_slices_and_both_palettes() {
+    // Each selector byte is one row. Check every byte against explicit palettes.
+    for format in [0x41, 0x42, 0x45, 0x46] {
+        let black = if matches!(format, 0x41 | 0x45) {
+            255
+        } else {
+            0
+        };
+        for selectors in 0..=255u8 {
+            let mut src = [0xAA; 4 * 24];
+            for (i, row) in src.chunks_exact_mut(24).enumerate() {
+                for block in row[..16].chunks_exact_mut(8) {
+                    let ends = if i < 2 {
+                        [0, 0, 255, 255]
+                    } else {
+                        [255, 255, 0, 0]
+                    };
+                    block[..4].copy_from_slice(&ends);
+                    block[4..].copy_from_slice(&[selectors, 0x55, 0xaa, 0xff]);
+                }
+            }
+            let mut out = [0xCD; 2 * 5 * 28];
+            assert!(decode_surface(format, 5, 5, 2, &src, 24, &mut out, 28));
+            for (i, row) in out.chunks_exact(28).enumerate() {
+                let indices = [selectors, 0x55, 0xaa, 0xff, selectors][i % 5];
+                for x in 0..5 {
+                    let k = ((indices >> (2 * (x % 4))) & 3) as usize;
+                    let c = if i < 5 {
+                        [0, 255, 127, 0][k]
+                    } else {
+                        [255, 0, 170, 85][k]
+                    };
+                    let a = if i < 5 && k == 3 { black } else { 255 };
+                    assert_eq!(&row[x * 4..][..4], &[c, c, c, a]);
+                }
+                assert_eq!(&row[20..], &[0xCD; 8]);
+            }
+        }
+    }
+}
