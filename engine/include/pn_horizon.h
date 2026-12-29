@@ -2597,6 +2597,13 @@ typedef struct PnVideoLayout {
     uint32_t stride;
 } PnVideoLayout;
 
+typedef struct PnVideoTiming {
+    float p50;
+    float p95;
+    float max;
+    uint32_t late;
+} PnVideoTiming;
+
 /**
  * `hle_force_ent` of `hle.h`: what every reference to a name binds to, whatever the modules define.
  */
@@ -5287,6 +5294,15 @@ struct PnVideoLayout pn_hz_video_layout(uint16_t width, uint16_t height);
  * Writes and native handle lookups must both fit the complete picture in the pool.
  */
 bool pn_hz_video_fits(uint64_t bytes, uint32_t index, uint64_t capacity);
+
+/**
+ * Summarize a completed codec sampling window in place. Keep the upper
+ * median for even windows and count only gaps strictly over 1.5 times it.
+ *
+ * # Safety
+ * The decoder lock gives exclusive access to `n` initialized samples.
+ */
+struct PnVideoTiming pn_hz_video_timing(float *samples, uint32_t n);
 
 #ifdef __cplusplus
 }  // extern "C"

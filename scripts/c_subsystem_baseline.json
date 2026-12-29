@@ -254,7 +254,7 @@
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
     },
-    "engine/host/hle_codec_video.c": 821,
+    "engine/host/hle_codec_video.c": 814,
     "engine/host/hle_coop.c": 97,
     "engine/host/hle_coop.h": 77,
     "engine/host/hle_fpslock.c": 860,
