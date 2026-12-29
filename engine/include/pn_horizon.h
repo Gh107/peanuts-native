@@ -2114,6 +2114,12 @@ typedef struct PnMovieEvents {
     size_t len;
 } PnMovieEvents;
 
+typedef void *(*PnMovieAlloc)(size_t, size_t, void*);
+
+typedef void (*PnMovieFree)(void*, void*);
+
+typedef void *(*PnMovieRealloc)(void*, size_t, void*);
+
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
  */
@@ -4213,6 +4219,18 @@ bool pn_hz_av1_software(const char *name);
  * Zero means no override. The default frame delay follows the resolved thread count.
  */
 struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay);
+
+ * Forward the game's callbacks when the SDK uses NvOsAlloc for android::HeapObject.
+ *
+ * # Safety
+ * `lookup` returns guest symbol addresses or null. The SDK setter must have the
+ * SetGraphicsAllocator ABI. The callbacks and user data live as long as the SDK uses them.
+ */
+bool pn_hz_movie_allocator(void *(*lookup)(const char*),
+                           PnMovieAlloc alloc,
+                           PnMovieFree free,
+                           PnMovieRealloc realloc,
+                           void *user);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`

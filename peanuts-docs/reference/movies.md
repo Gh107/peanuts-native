@@ -244,7 +244,7 @@ A decoder hands out as many outputs as it has slots, and while every slot is tak
 - **Cause:** that SDK's movie library runs natively and makes its objects with `android::HeapObject`'s `operator new`, which is the driver's `NvOsAlloc`. The driver takes the memory from the allocator the game gives `nv::SetGraphicsAllocator`, else from a heap in the pool of `nv::InitializeGraphics`. The host replaces both functions and only recorded the allocator, so every request came back null.
 - **Fix** (`hle_nv.c`, `h_nv_SetAlloc`): where the game's modules have `android::HeapObject`'s `operator new`, the SDK's own `nv::SetGraphicsAllocator`, which only keeps the callbacks, is called as well. Other games take the same path as before.
 - **Found on:** Nights of Azure 2: Bride of the New Moon (`0100628004BCE000`, SDK 1.6.0; its opening movies are H.264 with AAC sound).
-- **Check:** the log has `nv::SetGraphicsAllocator: also given to the SDK's driver`; `t_nv` covers a module with and without the class.
+- **Check:** the log has `nv::SetGraphicsAllocator: also given to the SDK's driver`; `movie_allocator::tests` covers modules with and without the class and setter.
 
 ## Demuxers and codecs
 

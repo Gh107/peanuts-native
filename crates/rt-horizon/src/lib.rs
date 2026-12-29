@@ -118,6 +118,7 @@ pub mod motion;
 pub mod motion_sample;
 pub mod movie_aac;
 pub mod movie_av1;
+pub mod movie_allocator;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod movie_avc;
