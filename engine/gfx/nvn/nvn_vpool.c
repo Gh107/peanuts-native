@@ -4,8 +4,7 @@
 NVN(nvnMemoryPoolMapVirtual, NVNboolean, NVNmemoryPool *p, int n, const NVNmappingRequest *rq) {
     pool_t *o = (pool_t *)p; const PnNvnMappingRequest *r = (const PnNvnMappingRequest *)rq;
     PnMemVpMapped mapped = pn_mem_vp_map(o, r, n);
-    for (int i = 0; i < n; i++) if (r[i].phys) pn_nvn_pool_used(r[i].phys, PnNvnPoolUse_Mapping, r[i].poff, r[i].size);   // (requested: counted whether or not they succeed)
-    for (int i = 0; i < n; i++) if (r[i].phys && r[i].phys->mem) shp_bind(SHK_MAP, (uint64_t)(uintptr_t)r[i].phys->mem + r[i].poff, r[i].size);   // (Shader-code pools: a data use)
+    pn_nvn_mapping_uses(r, n, SHK_MAP, shp_bind);
     return mapped == PnMemVpMapped_NotSparse ? pn_mem_vp_alias(o, r, n) : mapped == PnMemVpMapped_Mapped;
 }
 // Whether the host can read n bytes in place at a guest address (frame capture hashes and copies them there, vka_capture.c cap_enc_addr)

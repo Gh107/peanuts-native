@@ -16,7 +16,7 @@
 //! (Vanillaware's ring heaps).
 
 use rt_config::log::{Hex, log};
-use rt_ir::objects::PnNvnMemoryPool;
+use rt_ir::objects::{PnNvnMappingRequest, PnNvnMemoryPool};
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -391,6 +391,43 @@ pub extern "C" fn pn_nvn_pool_map(flags: u32, storage: *mut u8, offset: i64) -> 
     }
 }
 
+/// Account for the physical ranges requested, even on a failed mapping. Finish
+/// the census before asking the host to place data in shader-code pools.
+///
+/// # Safety
+/// For a positive count, `requests` describes that many live mapping requests.
+/// Each non-null physical pool stays readable during the calls to `bind`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_mapping_uses(
+    requests: *const PnNvnMappingRequest,
+    count: c_int,
+    kind: c_int,
+    bind: extern "C" fn(c_int, u64, u64),
+) {
+    if count <= 0 {
+        return;
+    }
+    // SAFETY: the caller provides the complete array and the pools it names.
+    let requests = unsafe { std::slice::from_raw_parts(requests, count as usize) };
+    for r in requests {
+        // SAFETY: null denotes an unmap and is ignored by the census.
+        unsafe { pn_nvn_pool_used(r.phys, PnNvnPoolUse::Mapping, r.poff, r.size) };
+    }
+    for r in requests {
+        // SAFETY: physical pools are live. Read only the storage pointer.
+        if !r.phys.is_null() {
+            let mem = unsafe { (*r.phys).mem };
+            if !mem.is_null() {
+                bind(
+                    kind,
+                    (mem.addr() as u64).wrapping_add_signed(r.poff),
+                    r.size,
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +455,59 @@ mod tests {
             );
             assert!(pn_nvn_pool_map(1, base, offset).is_null());
         }
+    }
+
+    #[test]
+    fn mapping_uses_physical_offsets_and_ignores_unmaps_and_empty_storage() {
+        static SEEN: Mutex<Vec<(i32, u64, u64)>> = Mutex::new(Vec::new());
+        extern "C" fn note(kind: i32, address: u64, bytes: u64) {
+            SEEN.lock().unwrap().push((kind, address, bytes));
+        }
+        let pool = PnNvnMemoryPool {
+            magic: 0,
+            flags: 0,
+            mem: std::ptr::without_provenance_mut(0x10000),
+            size: 0x8000,
+            vp: std::ptr::null_mut(),
+            vmode: 0,
+        };
+        let empty = PnNvnMemoryPool {
+            mem: std::ptr::null_mut(),
+            ..pool
+        };
+        let first = PnNvnMappingRequest {
+            phys: &pool,
+            poff: 64,
+            voff: 2048,
+            size: 1024,
+            storage_class: 0,
+            reserved: 0,
+        };
+        let requests = [
+            first,
+            PnNvnMappingRequest {
+                phys: std::ptr::null(),
+                ..first
+            },
+            PnNvnMappingRequest {
+                phys: &empty,
+                ..first
+            },
+            PnNvnMappingRequest {
+                poff: -32,
+                size: 8,
+                ..first
+            },
+        ];
+        // SAFETY: all objects live across these calls. The callback records addresses only.
+        unsafe {
+            pn_nvn_mapping_uses(std::ptr::null(), 0, 3, note);
+            pn_nvn_mapping_uses(requests.as_ptr(), requests.len() as i32, 3, note);
+        }
+        assert_eq!(
+            &*SEEN.lock().unwrap(),
+            &[(3, 0x10040, 1024), (3, 0xffe0, 8)]
+        );
     }
 
     #[test]

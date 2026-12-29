@@ -1032,6 +1032,18 @@ uint64_t pn_nvn_buffer_span(uint32_t flags, uint64_t capacity, int64_t offset, u
  */
 uint8_t *pn_nvn_pool_map(uint32_t flags, uint8_t *storage, int64_t offset);
 
+ * Account for the physical ranges requested, even on a failed mapping. Finish
+ * the census before asking the host to place data in shader-code pools.
+ *
+ * # Safety
+ * For a positive count, `requests` describes that many live mapping requests.
+ * Each non-null physical pool stays readable during the calls to `bind`.
+ */
+void pn_nvn_mapping_uses(const PnNvnMappingRequest *requests,
+                         int count,
+                         int kind,
+                         void (*bind)(int, uint64_t, uint64_t));
+
 /**
  * Initializes an NVN2 program builder to all zeros, including any trailing padding.
  *
