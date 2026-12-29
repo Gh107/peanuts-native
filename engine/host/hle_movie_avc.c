@@ -89,26 +89,8 @@ static void keep_ps(mavc *a, const uint8_t *nal, size_t n) {   // a parameter se
     memcpy(dst, nal, n); *dn = (int)n; a->dirty = 1;
     if (t == 7) a->depth = avc_reorder_depth(nal, n);
 }
-// walk the NAL units of p (Annex B start codes, or else 4-byte lengths); fn gets each unit without its prefix. Zero bytes before a start code (the first byte of a 4-byte
-// start code, trailing_zero_8bits) are not part of the unit
-static size_t next_sc(const uint8_t *p, size_t n, size_t i) { for (; i + 3 <= n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) return i; return n; }
-static void each_nal(const uint8_t *p, size_t n, void (*fn)(void *, const uint8_t *, size_t), void *ctx) {
-    size_t s = next_sc(p, n, 0);
-    if (s < n && s <= 1) {
-        while (s < n) {
-            size_t b = s + 3, e = next_sc(p, n, b), end = e;
-            while (end > b && !p[end - 1]) end--;
-            if (end > b) fn(ctx, p + b, end - b);
-            s = e;
-        }
-    } else for (size_t i = 0; i + 4 <= n;) {
-        size_t len = (size_t)p[i] << 24 | (size_t)p[i + 1] << 16 | (size_t)p[i + 2] << 8 | p[i + 3]; i += 4;
-        if (!len || len > n - i) break;
-        fn(ctx, p + i, len); i += len;
-    }
-}
 static void ps_only(void *ctx, const uint8_t *nal, size_t n) { int t = nal[0] & 31; if (t == 7 || t == 8) keep_ps(ctx, nal, n); }
-void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { each_nal(p, n, ps_only, a); }
+void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { pn_hz_movie_each_nal(p, n, ps_only, a); }
 // AVCDecoderConfigurationRecord: version, profile, compatibility, level, NAL length size - 1, SPS count (low 5 bits) and 16-bit-length SPS, PPS count and 16-bit-length PPS
 void mavc_avcc(mavc *a, const uint8_t *p, size_t n) {
     if (n < 7 || p[0] != 1) { if (!a->red++) LOG("[RED] movie: unrecognized avcC record (%zu bytes, version %d)", n, n ? p[0] : -1); return; }
@@ -168,7 +150,7 @@ static void avc_picture_sequence(mavc *a, int idr) {
     a->saw_picture = 1;
 }
 int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts_us) {
-    au_ctx c = {a, 0}; each_nal(p, (size_t)n, au_add, &c);
+    au_ctx c = {a, 0}; pn_hz_movie_each_nal(p, (size_t)n, au_add, &c);
     if (!c.len) return 0;
     if ((a->dirty || !a->vs) && !open_session(a)) return -1;
     if (c.picture) avc_picture_sequence(a, c.idr);

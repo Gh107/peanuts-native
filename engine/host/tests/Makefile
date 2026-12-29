@@ -494,7 +494,7 @@ $(B)/t_android_av: t_android_av.c ../android/av_android.h ../../include/pn_horiz
 # rt-horizon movie_avc on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
 run: $(B)/t_android_mavc
 MAVC_RS = $(RT_CRATES)/rt-horizon/src
-$(B)/libmavc_host.a: mavc_host.rs $(wildcard $(MAVC_RS)/movie_avc/*.rs) $(MAVC_RS)/movie_colour.rs $(MAVC_RS)/movie_picture.rs | $(B)
+$(B)/libmavc_host.a: mavc_host.rs $(wildcard $(MAVC_RS)/movie_avc/*.rs) $(MAVC_RS)/movie_colour.rs $(MAVC_RS)/movie_picture.rs $(MAVC_RS)/movie_stream.rs | $(B)
 	$(RUSTC) --edition 2024 --crate-type staticlib -C panic=abort -O $< -o $@
 MAVC_DEPS = t_android_mavc.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_rt_env.h $(B)/libmavc_host.a stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h
 $(B)/t_android_mavc: $(MAVC_DEPS) | $(B)

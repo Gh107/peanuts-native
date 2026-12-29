@@ -6,6 +6,8 @@ mod movie_avc;
 mod movie_colour;
 #[path = "../../../crates/rt-horizon/src/movie_picture.rs"]
 mod movie_picture;
+#[path = "../../../crates/rt-horizon/src/movie_stream.rs"]
+mod movie_stream;
 
 unsafe extern "C" {
     fn mavc_param_sets(a: *mut u8, p: *const u8, n: usize);

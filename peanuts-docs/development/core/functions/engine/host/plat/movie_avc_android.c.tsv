@@ -4,7 +4,7 @@ function	check_bound			moved	crates/rt-horizon/src/movie_avc/mod.rs::check_bound
 function	close_codec			moved	crates/rt-horizon/src/movie_avc/mod.rs::close	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	drain			moved	crates/rt-horizon/src/movie_avc/mod.rs::drain	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	drain_all			moved	crates/rt-horizon/src/movie_avc/mod.rs::end	tests/test_android_mavc.py::test_mediacodec_reordering	
-function	each_nal			moved	crates/rt-horizon/src/movie_avc/mod.rs::nals	tests/test_android_mavc.py::test_mediacodec_reordering	
+function	each_nal			moved	crates/rt-horizon/src/movie_stream.rs::nals	tests/test_android_mavc.py::test_mediacodec_reordering	Shared by MediaCodec and VideoToolbox.
 function	end_of_stream			moved	crates/rt-horizon/src/movie_avc/mod.rs::end	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	finish_measure			moved	crates/rt-horizon/src/movie_avc/mod.rs::finish	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	held_free			moved	crates/rt-horizon/src/movie_avc/mod.rs::discard	tests/test_android_mavc.py::test_mediacodec_reordering	
@@ -22,7 +22,7 @@ function	mavc_param_sets			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_pa
 function	mavc_queued			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_queued	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	mavc_set_rgba			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_set_rgba	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	mavc_take			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_take	tests/test_android_mavc.py::test_mediacodec_reordering	
-function	next_sc			moved	crates/rt-horizon/src/movie_avc/mod.rs::nals	tests/test_android_mavc.py::test_mediacodec_reordering	
+function	next_sc			moved	crates/rt-horizon/src/movie_stream.rs::nals	tests/test_android_mavc.py::test_mediacodec_reordering	Shared by MediaCodec and VideoToolbox.
 function	open_codec			moved	crates/rt-horizon/src/movie_avc/mod.rs::open	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	out_format			moved	crates/rt-horizon/src/movie_avc/mod.rs::format	tests/test_android_mavc.py::test_mediacodec_reordering	
 function	ps_only			moved	crates/rt-horizon/src/movie_avc/mod.rs::mavc_param_sets	tests/test_android_mavc.py::test_mediacodec_reordering	

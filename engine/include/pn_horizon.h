@@ -4502,6 +4502,19 @@ bool pn_hz_movie_yuv_to_nv12(const uint8_t *src,
                              size_t room);
 
 /**
+ * Visit each non-empty AVC NAL unit, without the start code or length prefix.
+ * Android's MediaCodec and Apple's VideoToolbox receive the same unit boundaries.
+ *
+ * # Safety
+ * For the entire call, including callbacks, the packet must be readable for
+ * `n` bytes and remain unchanged. `visit` must accept `context` and a borrowed
+ * unit from that packet, and must not retain the pointer.
+ */
+void pn_hz_movie_each_nal(const uint8_t *packet, size_t n, void (*visit)(void*,
+                                                                         const uint8_t*,
+                                                                         size_t), void *context);
+
+/**
  * The picture size a VP9 key frame declares; false, with `w` and `h` as they were, for any other packet.
  *
  * # Safety

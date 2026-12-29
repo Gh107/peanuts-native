@@ -8,6 +8,65 @@
 //! The bytes are a game's own file, cut anywhere or wrong: nothing here reads past them, and a header that ends early gives no
 //! answer.
 
+// Annex B start codes or four-byte big-endian lengths.
+pub(crate) fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
+    let next = |i: usize| {
+        p[i..]
+            .windows(3)
+            .position(|w| w == [0, 0, 1])
+            .map_or(p.len(), |j| i + j)
+    };
+    let mut i = next(0);
+    if i <= 1 && i < p.len() {
+        while i < p.len() {
+            let begin = i + 3;
+            i = next(begin);
+            let mut end = i;
+            while end > begin && p[end - 1] == 0 {
+                end -= 1
+            }
+            if end > begin {
+                visit(&p[begin..end])
+            }
+        }
+    } else {
+        let mut rest = p;
+        while rest.len() >= 4 {
+            let n = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            rest = &rest[4..];
+            if n == 0 || n > rest.len() {
+                break;
+            }
+            visit(&rest[..n]);
+            rest = &rest[n..];
+        }
+    }
+}
+
+/// Visit each non-empty AVC NAL unit, without the start code or length prefix.
+/// Android's MediaCodec and Apple's VideoToolbox receive the same unit boundaries.
+///
+/// # Safety
+/// For the entire call, including callbacks, the packet must be readable for
+/// `n` bytes and remain unchanged. `visit` must accept `context` and a borrowed
+/// unit from that packet, and must not retain the pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_movie_each_nal(
+    packet: *const u8,
+    n: usize,
+    visit: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
+    context: *mut std::ffi::c_void,
+) {
+    if packet.is_null() || n > isize::MAX as usize {
+        return;
+    }
+    // SAFETY: the packet is stable across the synchronous visits.
+    nals(unsafe { slice(packet, n) }, |nal| {
+        // SAFETY: each slice lies inside the packet and the caller supplies the context.
+        unsafe { visit(context, nal.as_ptr(), nal.len()) };
+    });
+}
+
 /// Bits, the highest of each byte first; `None` past the end.
 struct Bits<'a> {
     bytes: &'a [u8],
@@ -467,6 +526,43 @@ mod vorbis_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn c_visitor_gets_the_unit_and_its_original_context() {
+        unsafe extern "C" fn visit(ctx: *mut std::ffi::c_void, p: *const u8, n: usize) {
+            // SAFETY: this test supplies a writable byte and the walker lends a nonempty unit.
+            unsafe { *ctx.cast::<u8>() += *p + n as u8 };
+        }
+        let packet = [0u8, 0, 1, 7, 1, 0, 0, 1, 8];
+        let mut result = 0u8;
+        let ctx = std::ptr::from_mut(&mut result).cast();
+        // SAFETY: the packet and result live through both synchronous calls.
+        unsafe {
+            pn_hz_movie_each_nal(packet.as_ptr(), packet.len(), visit, ctx);
+            pn_hz_movie_each_nal(std::ptr::null(), 0, visit, ctx);
+        }
+        assert_eq!(result, 18);
+    }
+
+    #[test]
+    fn annex_b_skips_empty_units_and_trailing_zeros() {
+        let packet = [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0x68, 0, 0];
+        let mut units = Vec::new();
+        nals(&packet, |unit| units.push(unit));
+        assert_eq!(units, [&packet[4..6], &packet[14..15]]);
+    }
+
+    #[test]
+    fn length_prefixed_units_keep_zeros_and_stop_at_a_bad_length() {
+        let packet = [0, 0, 0, 2, 0x65, 0, 0, 0, 0, 2, 1, 2, 0, 0, 0, 3, 9];
+        let mut units = Vec::new();
+        nals(&packet, |unit| units.push(unit));
+        assert_eq!(units, [&packet[4..6], &packet[10..12]]);
+        nals(&[0, 0, 0, 0, 0, 0, 0, 2, 1, 2], |_| {
+            panic!("empty length ends the packet")
+        });
+        nals(&[], |_| panic!("empty packet"));
+    }
+
     use super::*;
 
     /// Bits written as the headers have them: (value, how many).

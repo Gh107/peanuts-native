@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	next_sc			moved	crates/rt-horizon/src/movie_stream.rs::nals	crates/rt-horizon/src/movie_stream.rs::annex_b_skips_empty_units_and_trailing_zeros
+function	each_nal			moved	crates/rt-horizon/src/movie_stream.rs::pn_hz_movie_each_nal	crates/rt-horizon/src/movie_stream.rs::length_prefixed_units_keep_zeros_and_stop_at_a_bad_length

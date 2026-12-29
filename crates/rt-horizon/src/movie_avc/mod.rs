@@ -7,6 +7,7 @@
 mod ndk;
 use crate::movie_colour::pn_hz_movie_h264_colour;
 use crate::movie_picture::*;
+use crate::movie_stream::nals;
 use ndk::*;
 use std::{
     collections::VecDeque,
@@ -200,40 +201,6 @@ unsafe extern "C" fn mavc_create(
     }))
 }
 
-// Annex B start codes or four-byte big-endian lengths.
-fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
-    let next = |i: usize| {
-        p[i..]
-            .windows(3)
-            .position(|w| w == [0, 0, 1])
-            .map_or(p.len(), |j| i + j)
-    };
-    let mut i = next(0);
-    if i <= 1 && i < p.len() {
-        while i < p.len() {
-            let begin = i + 3;
-            i = next(begin);
-            let mut end = i;
-            while end > begin && p[end - 1] == 0 {
-                end -= 1
-            }
-            if end > begin {
-                visit(&p[begin..end])
-            }
-        }
-    } else {
-        let mut rest = p;
-        while rest.len() >= 4 {
-            let n = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
-            rest = &rest[4..];
-            if n == 0 || n > rest.len() {
-                break;
-            }
-            visit(&rest[..n]);
-            rest = &rest[n..];
-        }
-    }
-}
 impl Decoder {
     fn keep(&mut self, nal: &[u8]) {
         if nal.len() > 512 {
