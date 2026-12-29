@@ -49,5 +49,6 @@ fn a_hang_is_drawn_in_tiles_from_the_next_open() {
     open(&dir);
     assert_eq!(pn_budget_tiles(0xbb), PN_BUDGET_FIRST_TILES);
     assert_eq!(pn_budget_tiles(0xcc), 0);
+    assert!(!pn_budget_hang(41), "previous device notes must be gone");
     let _ = std::fs::remove_dir_all(&d);
 }

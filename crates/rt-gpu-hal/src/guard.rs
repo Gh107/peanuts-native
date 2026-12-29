@@ -297,16 +297,20 @@ pub unsafe extern "C" fn pn_guard_open(
     tag: *const c_char,
     on: bool,
 ) -> bool {
+    // A disabled or unavailable guard must not keep the preceding device's
+    // prewarm step or write later phase markers to its file.
+    let Ok(mut g) = GUARD.lock() else {
+        return false;
+    };
+    *g = None;
+    crate::budget::close();
+    if !on {
+        return false;
+    }
     // SAFETY: the caller's contract.
-    let Some(path) = (unsafe { path_of(temp, home, vendor, device, driver, tag) }).filter(|_| on)
-    else {
+    let Some(path) = (unsafe { path_of(temp, home, vendor, device, driver, tag) }) else {
         return false;
     };
-    let Ok(mut previous) = GUARD.lock() else {
-        return false;
-    };
-    *previous = None;
-    drop(previous);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -333,9 +337,6 @@ pub unsafe extern "C" fn pn_guard_open(
         path.display(),
         state.phases[PN_GUARD_PREWARM as usize].step
     );
-    let Ok(mut g) = GUARD.lock() else {
-        return false;
-    };
     *g = Some(Live {
         path,
         state,

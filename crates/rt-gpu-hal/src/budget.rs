@@ -61,6 +61,17 @@ static PASS: [AtomicU64; RING] = [const { AtomicU64::new(0) }; RING];
 static KEY: [AtomicU64; RING] = [const { AtomicU64::new(0) }; RING];
 static HEAD: AtomicUsize = AtomicUsize::new(0);
 
+/// Retire the previous device's breadcrumbs before opening another guard.
+pub(crate) fn close() {
+    ANY.store(false, Ordering::Relaxed);
+    if ON.swap(false, Ordering::Relaxed) {
+        for pass in &PASS {
+            pass.store(0, Ordering::Relaxed);
+        }
+        HEAD.store(0, Ordering::Relaxed);
+    }
+}
+
 /// The guard opened with this state: notes run from now on, and tiles are looked up when it has hang keys.
 pub(crate) fn loaded(s: &GuardState) {
     ON.store(true, Ordering::Relaxed);
@@ -82,6 +93,10 @@ pub extern "C" fn pn_budget_note(pass: u64, ps_key: u64) {
 /// guard's file. Returns true when it recorded any, its log line in `pn_guard_line`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_budget_hang(last_done: u32) -> bool {
+    let Ok(mut g) = GUARD.lock() else {
+        return false;
+    };
+    let Some(l) = g.as_mut() else { return false };
     let noted: Vec<(u64, u64)> = (0..RING)
         .map(|i| {
             (
@@ -92,10 +107,6 @@ pub extern "C" fn pn_budget_hang(last_done: u32) -> bool {
         .filter(|e| e.0 != 0)
         .collect();
     let keys = hang_keys(&noted, last_done);
-    let Ok(mut g) = GUARD.lock() else {
-        return false;
-    };
-    let Some(l) = g.as_mut() else { return false };
     if keys.is_empty() {
         return false;
     }
