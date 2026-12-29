@@ -109,17 +109,17 @@ pub mod inline_keyboard;
 pub mod keys;
 pub mod language;
 pub mod mii;
-/// cbindgen:ignore
-#[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
-mod mods;
 #[cfg(all(test, unix, not(target_os = "android")))]
 #[path = "host_os/mii.rs"]
 mod mii_service;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
+mod mods;
 pub mod motion;
 pub mod motion_sample;
 pub mod movie_aac;
-pub mod movie_av1;
 pub mod movie_allocator;
+pub mod movie_av1;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod movie_avc;
