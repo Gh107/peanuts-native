@@ -22,19 +22,85 @@ unsafe extern "C" {
     static mut dm_fontll_leave: Option<extern "C" fn(Ptr)>;
 }
 
-// Linux host tests link the same LTO archive. Only t_peanuts_fontll supplies
-// these callbacks and explicitly attaches the hooks. Android requires them.
-#[cfg(target_os = "linux")]
+// Linux host tests link the same archive across multiple CGUs. Weak fallback definitions
+// let tests without hle_thread.c link while t_peanuts_fontll's strong definitions override them.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 core::arch::global_asm!(
+    ".pushsection .text.fontll_weak,\"ax\",%progbits",
     ".weak guest_sym",
+    ".type guest_sym,%function",
+    "guest_sym: xor eax, eax; ret",
     ".weak dm_thread_id_self",
+    ".type dm_thread_id_self,%function",
+    "dm_thread_id_self: xor eax, eax; ret",
     ".weak dm_thread_core_excl_wait",
+    ".type dm_thread_core_excl_wait,%function",
+    "dm_thread_core_excl_wait: xor eax, eax; ret",
     ".weak dm_thread_native_wait",
+    ".type dm_thread_native_wait,%function",
+    "dm_thread_native_wait: xor eax, eax; ret",
     ".weak dm_core_excl_set",
+    ".type dm_core_excl_set,%function",
+    "dm_core_excl_set: xor eax, eax; ret",
     ".weak dm_thread_describe",
+    ".type dm_thread_describe,%function",
+    "dm_thread_describe: xor eax, eax; ret",
+    ".popsection",
+    ".pushsection .bss.fontll_weak,\"aw\",%nobits",
+    ".p2align 3",
     ".weak dm_core_excl_release",
+    ".type dm_core_excl_release,%object",
+    "dm_core_excl_release: .zero 8",
+    ".size dm_core_excl_release, 8",
     ".weak dm_fontll_enter",
+    ".type dm_fontll_enter,%object",
+    "dm_fontll_enter: .zero 8",
+    ".size dm_fontll_enter, 8",
     ".weak dm_fontll_leave",
+    ".type dm_fontll_leave,%object",
+    "dm_fontll_leave: .zero 8",
+    ".size dm_fontll_leave, 8",
+    ".popsection",
+);
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+core::arch::global_asm!(
+    ".pushsection .text.fontll_weak,\"ax\",%progbits",
+    ".p2align 2",
+    ".weak guest_sym",
+    ".type guest_sym,%function",
+    "guest_sym: mov x0, #0; ret",
+    ".weak dm_thread_id_self",
+    ".type dm_thread_id_self,%function",
+    "dm_thread_id_self: mov x0, #0; ret",
+    ".weak dm_thread_core_excl_wait",
+    ".type dm_thread_core_excl_wait,%function",
+    "dm_thread_core_excl_wait: mov x0, #0; ret",
+    ".weak dm_thread_native_wait",
+    ".type dm_thread_native_wait,%function",
+    "dm_thread_native_wait: mov x0, #0; ret",
+    ".weak dm_core_excl_set",
+    ".type dm_core_excl_set,%function",
+    "dm_core_excl_set: mov x0, #0; ret",
+    ".weak dm_thread_describe",
+    ".type dm_thread_describe,%function",
+    "dm_thread_describe: mov x0, #0; ret",
+    ".popsection",
+    ".pushsection .bss.fontll_weak,\"aw\",%nobits",
+    ".p2align 3",
+    ".weak dm_core_excl_release",
+    ".type dm_core_excl_release,%object",
+    "dm_core_excl_release: .zero 8",
+    ".size dm_core_excl_release, 8",
+    ".weak dm_fontll_enter",
+    ".type dm_fontll_enter,%object",
+    "dm_fontll_enter: .zero 8",
+    ".size dm_fontll_enter, 8",
+    ".weak dm_fontll_leave",
+    ".type dm_fontll_leave,%object",
+    "dm_fontll_leave: .zero 8",
+    ".size dm_fontll_leave, 8",
+    ".popsection",
 );
 
 // Lock order: HLE's own lock, this table, then hle_thread.c's G.
