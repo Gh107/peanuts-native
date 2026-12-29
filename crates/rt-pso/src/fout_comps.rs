@@ -4,13 +4,13 @@
 //! `engine/gfx/vk_android/vka_spvpatch.c`), for the colour write mask. A whole-variable store writes all of the
 //! variable's components, a chain with a constant index its component, any other use of the variable (a chain with
 //! a variable index, a copy, a call) all of them; a component the variable does not have is never written. A module
-//! with a Component decoration is not read (outputs split by Component): the caller then masks nothing more.
+//! with split or aggregate outputs is left to the caller's full write mask.
 
 use crate::spv::*;
 use crate::words::table;
 
 /// Bit c of `comp[loc]` (loc < 8): component c of the output at that location can be written. `None` when the
-/// module is not read: not SPIR-V, a malformed instruction, a Component decoration, or tables that cannot be had.
+/// module is not read: not SPIR-V, a malformed instruction, an unsupported layout, or tables that cannot be had.
 pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
     let nw = w.len();
     if nw < 5 || w[0] != 0x0723_0203 {
@@ -40,8 +40,16 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             } else if w[i + 2] == DEC_COMPONENT {
                 return None;
             }
+        } else if op == OP_MEMBER_DECORATE
+            && len >= 5
+            && ok(w[i + 1])
+            && matches!(w[i + 3], DEC_LOCATION | DEC_COMPONENT)
+        {
+            // An interface block can supply the locations on the members alone.
+            // Only an Output block needs the conservative write mask.
+            ty[w[i + 1] as usize] = u32::MAX;
         } else if ((op == OP_TYPE_FLOAT && len >= 3) || (op == OP_TYPE_INT && len >= 4))
-            && w[i + 2] == 32
+            && matches!(w[i + 2], 16 | 32)
             && ok(w[i + 1])
         {
             ty[w[i + 1] as usize] = 1; // an integer output's components count the same
@@ -66,7 +74,15 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             let id = w[i + 2] as usize;
             let (l, pt) = (loc[id], ptee[w[i + 1] as usize]);
             let n = if ok(pt) { ty[pt as usize] } else { 0 };
-            if l < 8 && (1..=4).contains(&n) {
+            if n == u32::MAX {
+                return None;
+            }
+            if l < 8 {
+                // Arrays and structures can cover multiple locations. A zero
+                // mask would suppress all of their stores.
+                if !(1..=4).contains(&n) {
+                    return None;
+                }
                 width[id] = n as u8;
                 if len > 4 {
                     comp[l as usize] |= ((1u32 << n) - 1) as u8; // an initializer writes them all
