@@ -35,6 +35,16 @@ pub struct PnNvnMemoryPool {
     pub vmode: i32,
 }
 
+/// Texture and sampler pools retain the caller's storage and requested size,
+/// independent of the range the host assigns them in its descriptor tables.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PnNvnDescriptorPool {
+    pub pool: *const PnNvnMemoryPool,
+    pub off: i64,
+    pub n: i32,
+}
+
 /// `NVNmappingRequest`: maps `size` bytes of a physical pool, from `poff`, into a virtual pool at `voff`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -347,6 +357,7 @@ const _: () = {
     assert!(size_of::<PnNvnShaderData>() == 16 && offset_of!(PnNvnShaderData, control) == 8);
     // A frame capture holds the objects' bytes (`nvn_capture.h`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
+    assert!(size_of::<PnNvnDescriptorPool>() == 24 && offset_of!(PnNvnDescriptorPool, n) == 16);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);
     assert!(size_of::<PnNvnTextureView>() == 16 && offset_of!(PnNvnTextureView, swizzle) == 10);
     assert!(size_of::<PnNvnTextureBuilder>() == 96);

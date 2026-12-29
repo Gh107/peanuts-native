@@ -124,6 +124,7 @@ fn an_implementation_takes_what_the_game_passes() {
 
     let (mut functions_of, mut tables) = (HashMap::new(), Vec::new());
     let mut files = [
+        "desc_pools",
         "state_objects",
         "textures",
         "samplers",

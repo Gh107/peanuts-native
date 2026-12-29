@@ -22,9 +22,34 @@
 //!   scenes' pools keep their numbering. A pool given up registers nothing more: its IDs would be the first pool's. A command
 //!   buffer recorded against it reads, when it is replayed, the first pool's numbering.
 
+use crate::record::{PnNvnImpl, implementations};
 use rt_config::log::Lines;
+use rt_ir::objects::{PnNvnDescriptorPool, PnNvnMemoryPool};
+use std::ffi::c_int;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
+
+// Unreal Engine reads the requested size back at device setup (Octopath Traveler 0).
+unsafe extern "C" fn memory_pool(d: &PnNvnDescriptorPool) -> *const PnNvnMemoryPool {
+    d.pool
+}
+
+unsafe extern "C" fn memory_offset(d: &PnNvnDescriptorPool) -> i64 {
+    d.off
+}
+
+unsafe extern "C" fn pool_size(d: &PnNvnDescriptorPool) -> c_int {
+    d.n
+}
+
+pub(crate) static TABLE: &[PnNvnImpl] = implementations! {
+    c"nvnTexturePoolGetMemoryPool" => memory_pool,
+    c"nvnTexturePoolGetMemoryOffset" => memory_offset,
+    c"nvnTexturePoolGetSize" => pool_size,
+    c"nvnSamplerPoolGetMemoryPool" => memory_pool,
+    c"nvnSamplerPoolGetMemoryOffset" => memory_offset,
+    c"nvnSamplerPoolGetSize" => pool_size,
+};
 
 /// Pools a table numbers.
 const SLOTS: usize = 1024;
@@ -632,6 +657,22 @@ pub extern "C" fn pn_nvn_dp_put(pool: *const c_void, tex_base: i32, samp_base: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_queries_return_the_original_storage_and_unrounded_size() {
+        let storage = std::mem::MaybeUninit::<PnNvnMemoryPool>::uninit();
+        let d = PnNvnDescriptorPool {
+            pool: storage.as_ptr(),
+            off: (1 << 35) + 128,
+            n: 257,
+        };
+        // SAFETY: an initialized descriptor. None of the queries dereference its pool.
+        unsafe {
+            assert_eq!(memory_pool(&d), storage.as_ptr());
+            assert_eq!(memory_offset(&d), (1 << 35) + 128);
+            assert_eq!(pool_size(&d), 257);
+        }
+    }
 
     const SAMPLERS: i32 = 4096 * 4;
 

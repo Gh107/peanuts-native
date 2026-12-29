@@ -38,7 +38,7 @@ pub use sync::*;
 pub use targets::*;
 
 use crate::shader_pools::live_count;
-use crate::{device_info, queues, samplers, state_objects, syncs, textures, window};
+use crate::{desc_pools, device_info, queues, samplers, state_objects, syncs, textures, window};
 use rt_ir::objects::PnNvnCommandBuffer;
 use rt_ir::{OP_END, Payload};
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -76,8 +76,9 @@ macro_rules! log_first {
 pub(crate) use log_first;
 
 /// The implementations of this crate.
-pub(crate) static TABLES: [&[PnNvnImpl]; 14] = [
+pub(crate) static TABLES: [&[PnNvnImpl]; 15] = [
     binds::TABLE,
+    desc_pools::TABLE,
     draws::TABLE,
     lists::TABLE,
     nvn2::TABLE,

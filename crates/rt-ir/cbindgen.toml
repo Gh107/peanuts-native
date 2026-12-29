@@ -14,6 +14,7 @@ trailer = """
 #ifndef __cplusplus
 _Static_assert(sizeof(PnNvnShaderData) == 16 && offsetof(PnNvnShaderData, control) == 8, "PnNvnShaderData");
 _Static_assert(sizeof(PnNvnMemoryPool) == 40 && offsetof(PnNvnMemoryPool, vmode) == 32, "PnNvnMemoryPool");
+_Static_assert(sizeof(PnNvnDescriptorPool) == 24 && offsetof(PnNvnDescriptorPool, n) == 16, "PnNvnDescriptorPool");
 _Static_assert(sizeof(PnNvnMappingRequest) == 0x28, "PnNvnMappingRequest");
 _Static_assert(sizeof(PnNvnTextureBuilder) == 96 && offsetof(PnNvnTextureBuilder, gl_name) == 92, "PnNvnTextureBuilder");
 _Static_assert(sizeof(PnNvnEvent) == 32 && offsetof(PnNvnEvent, val) == 8, "PnNvnEvent");
@@ -31,5 +32,5 @@ _Static_assert(sizeof(PnNvnWindow) == 208 && sizeof(PnNvnWindow) <= 384 && offse
 #endif"""
 
 [export]
-include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnTextureView", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnSync", "PnNvnEventBuilder", "PnNvnQueueBuilder", "PnNvnTextureBuilder", "PnNvnWindowBuilder", "PnNvnWindow"]
+include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnTextureView", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnDescriptorPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnSync", "PnNvnEventBuilder", "PnNvnQueueBuilder", "PnNvnTextureBuilder", "PnNvnWindowBuilder", "PnNvnWindow"]
 item_types = ["structs"]
