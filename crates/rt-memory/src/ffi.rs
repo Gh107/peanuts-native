@@ -58,6 +58,13 @@ pub extern "C" fn pn_mem_scratch_common(bytes: u64) -> u64 {
     scratch_keep::common(bytes)
 }
 
+/// `scratch_keep::keep_open`: whether the head 16 MiB submission scratch block stays open
+/// across submits so sub-block submits do not retire and churn full blocks every frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_scratch_keep_open(size: u64, used: u64, trim_level: u8) -> bool {
+    scratch_keep::keep_open(size, used, trim_level)
+}
+
 /// `ScratchKeep::idle_cap`: the bytes of idle scratch blocks to keep at `now_ns` next to `live` bytes of common ones in
 /// use; `tight`: the HAL asks for memory back.
 #[unsafe(no_mangle)]

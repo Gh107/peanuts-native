@@ -619,12 +619,12 @@ static int init_once(void) {
         VLOG("DM_VK_IR3_NOPREAMBLE: IR3_SHADER_DEBUG=%s", ir3_dbg ? ir3_dbg : "(unset)");
     }
 #endif
-    // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on this A650, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
+    // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on Adreno 650/740, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
     if (V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.driverVersion == 0x06802063 &&
-        strstr(pdr.driverInfo, "git-62ac221a33") && strstr(V.props.deviceName, "Adreno (TM) 650") &&
+        strstr(pdr.driverInfo, "git-62ac221a33") && strstr(V.props.deviceName, "Adreno") &&
         V.props.limits.timestampPeriod == 33.112583160f) {
         V.props.limits.timestampPeriod = 1000000000.0f / 19200000.0f;
-        VLOG("GPU timestamps: corrected PurpleVK T30 Adreno 650 period to %.2f ns", V.props.limits.timestampPeriod);
+        VLOG("GPU timestamps: corrected PurpleVK T30 %s period to %.2f ns", V.props.deviceName, V.props.limits.timestampPeriod);
     }
     {
         int want = DEV_CFG(dev.gpl, 1) ? 1 : 0;   // restart only: the libraries are made with the device's pipelines
@@ -1588,10 +1588,8 @@ static void *completion_main(void *arg) {
     return NULL;
 }
 
-// ---------- Scratch memory ----------
-// Blocks of host-visible memory handed out linearly. Two owners: the submission being recorded (class 0: the blocks retire at its fence, vka_scratch_retire) and the
-// open upload batch (class 1, while vka_scr_up is set on the calling thread: the blocks retire at the batch's value on the upload timeline, vka_up_flush). A block goes
-// back to use once that value is reached
+// ---------- Scratch memory (rules in crates/rt-memory/src/scratch_keep.rs) ----------
+// Class 0: submission blocks; class 1 (vka_scr_up): upload batch blocks.
 typedef struct sblk { struct sblk *next; VkBuffer buf; VkDeviceMemory mem; uint8_t *ptr; VkDeviceSize size, used; uint64_t fence; int up; } sblk;
 static sblk *g_open[2], *g_busy;
 static _Atomic uint64_t g_scratch_bytes; static _Atomic uint32_t g_scratch_n;
@@ -1634,7 +1632,6 @@ void vka_mem_grew(uint64_t bytes) {
     VLOG("memory: placed pools %.0f MiB, images %.0f MiB (%d), sparse tile blocks %.0f MiB, scratch %.0f MiB (%u blocks): %.0f MiB", pl / 1048576.0, img / 1048576.0, ni, sp / 1048576.0,
          scr / 1048576.0, ns, (pl + img + sp + scr) / 1048576.0);
 }
-// Idle blocks (their value reached) larger than the standard 16 MiB, or beyond idle_cap of idle blocks in all, are freed (under g_smu)
 static void sblk_trim_cap(uint64_t done, uint64_t udone, VkDeviceSize idle_cap) {
     VkDeviceSize idle = 0;
     for (sblk **pp = &g_busy; *pp;) {
@@ -1664,14 +1661,11 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     sblk *b = g_open[c];
     VkDeviceSize o = b ? (b->used + align - 1) / align * align : 0;
     if (!b || o + n > b->size) {
-        // Best fit among the idle blocks (a 144 MiB block kept for a 1 KB request stays alive), then the idle ones beyond the budget freed
         uint64_t done = vka_done(), udone = up_done(); sblk **best = NULL;
         for (sblk **pp = &g_busy; *pp; pp = &(*pp)->next) if ((*pp)->size >= n && sblk_idle(*pp, done, udone) && (!best || (*pp)->size < (*best)->size)) best = pp;
         b = NULL; if (best) { b = *best; *best = b->next; }
         sblk_trim(done, udone, n);
         if (!b) b = sblk_new(n > (16u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 16u << 20);
-        // No memory: every idle block is freed and a small one is asked for, then twice more once the GPU had 50 ms to finish with others. Without the lock, and not for a fence:
-        // the one a block waits for may be this thread's to signal. For a second after that failed there is one try and no wait: a frame has many requests
         static uint64_t rest;
         for (int tries = now_ns() < rest ? 2 : 0; !b && tries < 3; tries++) {
             int nap = tries && now_ns() >= rest;
@@ -1696,19 +1690,25 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
 }
 static void retire(int c, uint64_t value) {
     pthread_mutex_lock(&g_smu);
+    sblk *keep = NULL;
+    if (!c && g_open[0] && pn_mem_scratch_keep_open(g_open[0]->size, g_open[0]->used, pn_hal_live_cache_trim())) {
+        keep = g_open[0];
+        g_open[0] = keep->next;
+        keep->next = NULL;
+        keep->fence = value;
+    }
     while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
-    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done(), 0); }   // (the submission's blocks are trimmed at a miss only: a game that takes more than 16 MiB a frame would make and free them every frame)
+    if (keep) g_open[0] = keep;
+    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done(), 0); }
     pthread_mutex_unlock(&g_smu);
 }
 void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
-// DM_NVN_TAIL_RELEASE (rt-vk-backend tail.rs): guest memory as the GPU would find it, copied for the frame's tail; 0: no memory, or a write not done is in the way
 int vka_tail_copy(uint64_t addr, uint64_t len, uint64_t align, uint64_t room, PnVkbCopy *out) {
     vka_span s;
     if (!vka_scratch(len + room, align, &s)) return 0;
     *out = (PnVkbCopy){.buffer = (uint64_t)(uintptr_t)s.buf, .offset = s.off, .bytes = (uint64_t)(uintptr_t)s.ptr};
     return vka_tex_gw_read(addr, len, s.ptr);
 }
-// What keeps the fences waiting for the whole submission as long as it lasts
 int nvn_sparse_has(void); bool pn_nvn_rec_meshes(void);   // the latter: crates/rt-nvn/src/record/nvn2.rs
 extern dm_mod_vertex_hook_t vka_vertex_hook;   // vka_draw.c
 extern _Atomic int vka_gl_any_bind;            // vka_gl.c

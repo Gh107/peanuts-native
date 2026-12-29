@@ -1887,6 +1887,12 @@ double pn_mem_up_cap(double cap_mb, uint32_t burst_pct);
 uint64_t pn_mem_scratch_common(uint64_t bytes);
 
 /**
+ * `scratch_keep::keep_open`: whether the head 16 MiB submission scratch block stays open
+ * across submits so sub-block submits do not retire and churn full blocks every frame.
+ */
+bool pn_mem_scratch_keep_open(uint64_t size, uint64_t used, uint8_t trim_level);
+
+/**
  * `ScratchKeep::idle_cap`: the bytes of idle scratch blocks to keep at `now_ns` next to `live` bytes of common ones in
  * use; `tight`: the HAL asks for memory back.
  */

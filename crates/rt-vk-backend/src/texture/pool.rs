@@ -278,19 +278,48 @@ struct Zombie {
 }
 
 const HANDLE_CACHE_SIZE: usize = 256;
+const PUSH_CACHE_SIZE: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct HandleCacheEntry {
     addr: u64,
     bytes: u64,
     fence: u64,
+    gw_seq: u64,
     hash: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PushCacheEntry {
+    fence: u64,
+    bytes: usize,
+    hash: u64,
+}
+
+#[inline]
+fn handle_cache_hit(
+    entry: &HandleCacheEntry,
+    addr: u64,
+    bytes: u64,
+    fence: u64,
+    gw_seq: u64,
+) -> bool {
+    entry.addr == addr && entry.bytes == bytes && entry.fence == fence && entry.gw_seq == gw_seq
+}
+
+#[inline]
+fn has_any_pool_handle(scan_bytes: &[u8], tex_slots: u32, samp_slots: u32) -> bool {
+    scan_bytes.chunks_exact(4).any(|c| {
+        let w = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        parse_pool_handle(w, tex_slots, samp_slots).is_some()
+    })
 }
 
 struct PrefetchScratch {
     buf: Vec<u8>,
     candidates: Vec<(u32, u8)>,
     cache: Box<[HandleCacheEntry; HANDLE_CACHE_SIZE]>,
+    push_cache: [PushCacheEntry; PUSH_CACHE_SIZE],
 }
 
 impl PrefetchScratch {
@@ -299,6 +328,7 @@ impl PrefetchScratch {
             buf: Vec::new(),
             candidates: Vec::new(),
             cache: Box::new([HandleCacheEntry::default(); HANDLE_CACHE_SIZE]),
+            push_cache: [PushCacheEntry::default(); PUSH_CACHE_SIZE],
         }
     }
 }
@@ -1258,7 +1288,7 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
     res: *const PnVkbRes,
     n: u32,
     fence: u64,
-    _gw_seq: u64,
+    gw_seq: u64,
     push_compute: *const u8,
     push_size: usize,
     read_ubo: Option<unsafe extern "C" fn(addr: u64, size: u64, out: *mut c_void) -> c_int>,
@@ -1290,6 +1320,7 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
             buf,
             candidates,
             cache,
+            push_cache,
         } = &mut *scratch;
         let mut made = 0usize;
         for x in items {
@@ -1302,7 +1333,20 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
             let scan_bytes: &[u8] = if x.what == VKA_R_DRV && x.bank == DMSH_PUSH_BANK {
                 if !push_compute.is_null() && push_size >= 4 {
                     // SAFETY: caller guarantees `push_compute` is readable for `push_size` bytes.
-                    unsafe { from_raw_parts(push_compute, push_size.min(HANDLE_UBO_MAX_BYTES)) }
+                    let push_bytes =
+                        unsafe { from_raw_parts(push_compute, push_size.min(HANDLE_UBO_MAX_BYTES)) };
+                    let hash = fnv1a64(push_bytes);
+                    let slot = (hash as usize) & (PUSH_CACHE_SIZE - 1);
+                    let pe = &mut push_cache[slot];
+                    if pe.fence == fence && pe.bytes == push_bytes.len() && pe.hash == hash {
+                        continue;
+                    }
+                    *pe = PushCacheEntry {
+                        fence,
+                        bytes: push_bytes.len(),
+                        hash,
+                    };
+                    push_bytes
                 } else {
                     continue;
                 }
@@ -1312,35 +1356,40 @@ pub unsafe extern "C" fn pn_vkb_pool_prefetch_compute(
                 && x.size <= HANDLE_UBO_MAX_BYTES as u64
                 && let Some(read_fn) = read_ubo
             {
+                let slot = handle_cache_slot(x.addr, x.size);
+                if handle_cache_hit(&cache[slot], x.addr, x.size, fence, gw_seq) {
+                    continue;
+                }
                 let nbytes = x.size as usize;
                 buf.resize(nbytes, 0);
                 // SAFETY: `buf` is writable for `nbytes` bytes; `read_ubo` safely resolves
                 // virtual pools and overlays deferred `OP_UPDATE_UB` / pending GPU writes.
                 let clean = unsafe { read_fn(x.addr, x.size, buf.as_mut_ptr().cast()) != 0 };
                 if clean {
-                    // Content hash already covers GPU-written bytes from `read_ubo`, so unrelated
-                    // `gw_seq` bumps never invalidate cached entries.
                     let hash = fnv1a64(buf);
-                    let slot = handle_cache_slot(x.addr, x.size);
                     let entry = &mut cache[slot];
-                    if entry.addr == x.addr
+                    let same_bytes = entry.addr == x.addr
                         && entry.bytes == x.size
                         && entry.fence == fence
-                        && entry.hash == hash
-                    {
-                        continue;
-                    }
+                        && entry.hash == hash;
                     *entry = HandleCacheEntry {
                         addr: x.addr,
                         bytes: x.size,
                         fence,
+                        gw_seq,
                         hash,
                     };
+                    if same_bytes {
+                        continue;
+                    }
                 }
                 buf.as_slice()
             } else {
                 continue;
             };
+            if !has_any_pool_handle(scan_bytes, tex_slots, samp_slots) {
+                continue;
+            }
             candidates.clear();
             let remaining = HANDLE_PREFETCH_CAP - made;
             // Batch all candidate checks under a single `g_tmu` acquisition.
@@ -1588,6 +1637,18 @@ mod tests {
         assert_ne!(fnv1a64(b"123456789abcdef"), fnv1a64(b"123456789abcdeg"));
         assert!(handle_cache_slot(0x1000, 64) < HANDLE_CACHE_SIZE);
         assert!(handle_cache_slot(u64::MAX, 65536) < HANDLE_CACHE_SIZE);
+        let e = HandleCacheEntry {
+            addr: 0x2000,
+            bytes: 256,
+            fence: 7,
+            gw_seq: 11,
+            hash: 99,
+        };
+        assert!(handle_cache_hit(&e, 0x2000, 256, 7, 11));
+        assert!(!handle_cache_hit(&e, 0x2000, 256, 8, 11));
+        assert!(!handle_cache_hit(&e, 0x2000, 256, 7, 12));
+        assert!(!has_any_pool_handle(&0u32.to_le_bytes(), 1024, 64));
+        assert!(has_any_pool_handle(&((1u32 << 20) | 5).to_le_bytes(), 1024, 64));
     }
 
     #[test]

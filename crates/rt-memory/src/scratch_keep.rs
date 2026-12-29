@@ -26,6 +26,9 @@ const KEEP_NS: u64 = 2_000_000_000;
 /// How long a need is remembered under mild memory pressure (`trim_level == 1`).
 const KEEP_TIGHT_NS: u64 = KEEP_NS / 4;
 
+/// How much empty room a head common block must retain to stay open across submits.
+const KEEP_OPEN_MARGIN: u64 = 1 << 20;
+
 /// The common blocks among `bytes`: a whole one for a request of a common block's size or less, none for a larger one.
 pub fn common(bytes: u64) -> u64 {
     if (1..=BLOCK).contains(&bytes) {
@@ -33,6 +36,13 @@ pub fn common(bytes: u64) -> u64 {
     } else {
         0
     }
+}
+
+/// Whether the head submission scratch block stays open across submits instead of being moved
+/// to the busy list immediately (linear bump offsets guarantee earlier submits are never overwritten,
+/// and the block's fence advances to the newest submit before it can ever be reused or freed).
+pub const fn keep_open(size: u64, used: u64, _trim_level: u8) -> bool {
+    size == BLOCK && used < BLOCK.saturating_sub(KEEP_OPEN_MARGIN)
 }
 
 /// The recent need for scratch.
@@ -170,6 +180,17 @@ mod tests {
     #[test]
     fn a_large_request_is_no_common_block() {
         assert_eq!([0, 1, BLOCK, BLOCK + 1].map(common), [0, BLOCK, BLOCK, 0]);
+    }
+
+    #[test]
+    fn head_common_block_stays_open_with_room() {
+        assert!(keep_open(BLOCK, 0, 0));
+        assert!(keep_open(BLOCK, 4 * MIB, 2));
+        assert!(keep_open(BLOCK, BLOCK - KEEP_OPEN_MARGIN - 1, 1));
+        assert!(!keep_open(BLOCK, BLOCK - KEEP_OPEN_MARGIN, 0));
+        assert!(!keep_open(BLOCK, BLOCK, 0));
+        assert!(!keep_open(2 * BLOCK, 0, 0));
+        assert!(!keep_open(4 * MIB, 0, 0));
     }
 
     /// Frames that hold `need` blocks at once and are done before the next one starts, as `vka_scratch` takes and trims them:

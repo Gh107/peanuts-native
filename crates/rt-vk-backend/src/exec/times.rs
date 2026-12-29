@@ -47,8 +47,17 @@ struct Slot {
     /// Counts its uses, and the reports of this one.
     number: AtomicU32,
     reports: AtomicU32,
+    /// When this slot's submission began on the host monotonic clock (`ns`).
+    begin_ns: AtomicU64,
     kept: [Use; KEPT],
     ran: Ran,
+}
+
+/// Flags drivers whose reported `timestampPeriod` makes a single submission's GPU span exceed the
+/// host wall time from submission begin to completion by more than 1.5x.
+#[inline]
+pub(super) fn timestamp_period_suspect(gpu_span_ns: u64, wall_ns: u64) -> bool {
+    wall_ns > 2_000_000 && gpu_span_ns > wall_ns.saturating_mul(3) / 2
 }
 
 impl Slot {
@@ -98,6 +107,7 @@ pub(super) struct Times {
     first_top: AtomicU64,
     /// How long a part must be to be logged, in ms (the bits of an `f64`).
     longest: AtomicU64,
+    period_warned: AtomicBool,
     frames: [Frame; FRAMES],
 }
 
@@ -126,6 +136,7 @@ impl Times {
                     parts: AtomicU32::new(0),
                     number: AtomicU32::new(0),
                     reports: AtomicU32::new(0),
+                    begin_ns: AtomicU64::new(0),
                     kept: [const {
                         Use {
                             number: AtomicU32::new(0),
@@ -141,6 +152,7 @@ impl Times {
             seen: AtomicU32::new(0),
             first_top: AtomicU64::new(0),
             longest: AtomicU64::new(200f64.to_bits()),
+            period_warned: AtomicBool::new(false),
             frames: [const {
                 Frame {
                     number: AtomicU64::new(0),
@@ -259,6 +271,7 @@ impl Times {
         let s = self.slot(k);
         s.frame.store(frame, Relaxed);
         s.parts.store(1, Relaxed);
+        s.begin_ns.store(unsafe { (h.now)() }, Relaxed);
         s.ran.begin();
         s.timed.store(true, Release);
         self.seen.store(0, Relaxed);
@@ -323,7 +336,25 @@ impl Times {
             }
             f.busy.fetch_add((p.busy as f64 * tick) as u64, SeqCst);
             let ns = |t: u64| (t as f64 * tick) as u64;
-            f.span.fetch_add(ns(last) - ns(first), SeqCst);
+            let span_ns = ns(last).saturating_sub(ns(first));
+            f.span.fetch_add(span_ns, SeqCst);
+            let begin_ns = s.begin_ns.load(Relaxed);
+            let wall_ns = if begin_ns != 0 {
+                // SAFETY: plain monotonic clock callback.
+                unsafe { (h.now)() }.saturating_sub(begin_ns)
+            } else {
+                0
+            };
+            if timestamp_period_suspect(span_ns, wall_ns)
+                && !self.period_warned.swap(true, Relaxed)
+            {
+                h.red(format!(
+                    "GPU time: timestampPeriod {:.2} ns looks too high (GPU span {:.1} ms vs wall {:.1} ms)",
+                    tick,
+                    span_ns as f64 / 1e6,
+                    wall_ns as f64 / 1e6
+                ));
+            }
         }
         f.pending.fetch_sub(1, SeqCst);
     }
@@ -752,5 +783,13 @@ mod tests {
         }
         assert_eq!(t.slot(16).frame.load(Relaxed), 100);
         assert_eq!(t.slot(24).frame.load(Relaxed), 108);
+    }
+
+    #[test]
+    fn timestamp_period_suspect_flags_overreported_period() {
+        assert!(!timestamp_period_suspect(50_000_000, 1_000_000));
+        assert!(!timestamp_period_suspect(30_000_000, 20_000_000));
+        assert!(timestamp_period_suspect(31_000_000, 20_000_000));
+        assert!(timestamp_period_suspect(49_500_000, 31_600_000));
     }
 }

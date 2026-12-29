@@ -1441,10 +1441,7 @@ static void drv_memo_reset(void) {
     g_drv_memo = DRAW_LIVE_BOOL(drv_memo, 1); g_drv_stamp = DRAW_LIVE_BOOL(drv_stamp, 1);
     pn_vkb_bind_reuse_reset();
 }
-// What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
-// PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same
-// key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
-// default 1; 0: filled and compared every draw, as before). A c2 fill and compare is ~0.3 us a stage on the Mac (its 2.5 KB, 300 handle words)
+// Segment memo keys for graphics stages (DM_VK_DRV_STAMP; default 1).
 static void drv_key(const vka_dstate *d, int st, int bi_, int pool, uint64_t k[3]) {
     if (bi_ == 0) { k[0] = d->s_ssbo[st]; k[1] = d->b.base_instance; k[2] = d->b.samples; }
     else if (bi_ == 1) { k[0] = d->s_tex[st]; k[1] = (uint64_t)(pool & VKA_POOL_DYN); k[2] = 0; }   // PEANUTS: pool bits (vka_bind.h)
@@ -1455,11 +1452,11 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     // One memo slot per segment kind: c0, c2 and the push bank. Any other driver bank (an all-zero c17-style read of DMSH_DRV_SIZE bytes) takes the fill below: sharing
     // the push bank's slot, an all-zero push block matched it and the 0x100-byte span was bound with a 0xA00-byte range (other draws' scratch, or past the buffer)
     int bi_ = bank == 0 ? 0 : bank == 2 ? 1 : bank == DMSH_PUSH_BANK ? 2 : -1;
-    if (g_drv_memo && bi_ >= 0 && (st != 5 || bi_ == 1) && sz <= DMSH_DRV_SIZE) {
+    if (g_drv_memo && bi_ >= 0 && !(bank == 0 && c0) && sz <= DMSH_DRV_SIZE) {
         static uint8_t tmp[DMSH_DRV_SIZE];
         typeof(g_dm[0][0][0]) *ms = g_dm[st][bi_], *vic = &ms[0];
         uint64_t key[3]; drv_key(d, st, bi_, pool, key);
-        if (g_drv_stamp) for (int w = 0; w < DM_WAYS; w++) if (ms[w].valid && !memcmp(ms[w].k, key, sizeof key)) {
+        if (g_drv_stamp && (st != 5 || bi_ == 1)) for (int w = 0; w < DM_WAYS; w++) if (ms[w].valid && !memcmp(ms[w].k, key, sizeof key)) {
             ms[w].use = ++g_dm_use; g_dm_hit++; g_dm_stamp++;
             *bi = (VkDescriptorBufferInfo){ms[w].s.buf, ms[w].s.off, sz}; return 1;
         }
@@ -2279,8 +2276,9 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
             else all_cached = 0;
         } else {
             all_cached = 0;
+            uint64_t pf_seq = vka_tex_gw_other() ^ (((g_ub_flush_epoch << 16) | (uint64_t)(uint16_t)UB.q.n) * 0x9e3779b97f4a7c15ull);
             if (st == 5 && bp == VK_PIPELINE_BIND_POINT_COMPUTE && (g_wk.pool[5] & VKA_POOL_READS))
-                pn_vkb_pool_prefetch_compute(g_cb, (const PnVkbRes *)g_wk.r[5], (uint32_t)n, vka_retire_fence(), vka_tex_gw_other(), d->b.push[1], DMSH_PUSH_SIZE, vka_tex_gw_read, cs_make_view_cb);
+                pn_vkb_pool_prefetch_compute(g_cb, (const PnVkbRes *)g_wk.r[5], (uint32_t)n, vka_retire_fence(), pf_seq, d->b.push[1], DMSH_PUSH_SIZE, vka_tex_gw_read, cs_make_view_cb);
             if (!stage_writes(d, st, s, g_wk.r[st], n, g_wk.pool[st], st == 5 ? c0 : NULL)) return 0;
         }
     }
@@ -3777,7 +3775,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
                                             && tbuf_img_gpu(g_wk.r[5][i].tid, g_wk.r[5][i].dim))   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
         tbuf_img_make(g_wk.r[5][i].tid, g_wk.r[5][i].dim, 0);   // buffer textures read as images: their copies (rt-vk-backend texture/buffers.rs; no pass is open)   // PEANUTS: tbuf_img_make (upstream: vka_tbuf_refresh when vka_tbuf_pending)
     cs_img_alias_prep(sh[5]);   // PEANUTS: cross-format compute storage image alias copy
-    { g_tbuf_disp = 1; int ok = bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_COMPUTE, &c0); g_tbuf_disp = 0; g_csa_n = 0; tbuf_gcopy_end(); if (V.fb_loop) vka_tex_fb_loop_take();   // PEANUTS: + the barrier after the texel buffer copies the GPU makes for this dispatch (tbuf_view), whether it is recorded or not
+    { g_tbuf_disp = 1; int ok = bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_COMPUTE, dp->ind ? &c0 : NULL); g_tbuf_disp = 0; g_csa_n = 0; tbuf_gcopy_end(); if (V.fb_loop) vka_tex_fb_loop_take();   // PEANUTS: + the barrier after the texel buffer copies the GPU makes for this dispatch (tbuf_view), whether it is recorded or not
       if (!ok) { g_skipped++; return; } }
     if (dp->ind && c0.buf) {   // the group counts the GPU wrote, into c0's dispatch words before the dispatch reads them (nvn_mtl.m g_c0_dim_buf); NVN2 reads them at c0 + 4 too
         vka_disp_settle(g_cb);   // (a copy: after the dispatches before it, as before; "Dispatch order")
