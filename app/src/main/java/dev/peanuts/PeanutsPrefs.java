@@ -102,7 +102,11 @@ public final class PeanutsPrefs {
         return dev.peanuts.folders.FolderList.home(gameDirs(c), gameFile == null ? null : gameFile.getAbsolutePath());
     }
 
-    /** Settings › Library › Space › Load NSP / XCI directly: false (default in 0.1.10) = import to .nup; true = build and play uncompressed NSP/XCI directly without a .nup copy */
+    /** Output for new conversions only. Existing containers keep their format. */
+    public static String importExtension(Context c) { return of(c).getBoolean("import_nx", false) ? ".nx" : ".nup"; }
+    public static void importNx(Context c, boolean on) { of(c).edit().putBoolean("import_nx", on).apply(); }
+
+    /** Direct loading takes priority for eligible sources. */
     public static boolean directNsp(Context c) { return of(c).getBoolean("direct_nsp", false); }
     public static void directNsp(Context c, boolean on) { of(c).edit().putBoolean("direct_nsp", on).apply(); }
 

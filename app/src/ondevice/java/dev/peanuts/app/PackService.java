@@ -1442,6 +1442,7 @@ public final class PackService extends Service {
         // the same reader in Rust (crates/nx-romfs): off unless env.txt sets DM_NX_READER=rust
         String nxRomfs = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("nx_romfs");
         PackEngine.setenv("DM_NX_ROMFS_LIB", nxRomfs == null ? "" : "libnx_romfs.so");
+        PackEngine.setenv("DM_NX_FORMAT_LIB", nxRomfs == null ? "" : "libnx_romfs.so");
         File nxKeys = dev.peanuts.PeanutsPrefs.keysFile(this);
         PackEngine.setenv("DM_NX_KEYS", nxKeys.isFile() ? nxKeys.getPath() : "");
         if (nxKeys.isFile()) dev.peanuts.build.NspDirect.setKeysPath(nxKeys.getPath());
@@ -1656,7 +1657,7 @@ public final class PackService extends Service {
         String dumpSpec = null;
         if (j.program() == 0 && upMain != null) {
             if (Nup.isNup(dump)) {
-                if (dump.getName().toLowerCase(Locale.ROOT).endsWith(".nup")) {
+                if (dump.getName().endsWith(".nx") || dump.getName().toLowerCase(Locale.ROOT).endsWith(".nup")) {
                     Nup.Ref mainRef = Nup.parse(upMain);
                     if (mainRef != null) {
                         dumpSpec = (mainRef.selector != null && !mainRef.selector.isEmpty())
@@ -1758,7 +1759,7 @@ public final class PackService extends Service {
             return true;
         }
         if (Nup.isNup(dump)) {
-            if (!dump.getName().toLowerCase(Locale.ROOT).endsWith(".nup")) {
+            if (!dump.getName().endsWith(".nx") && !dump.getName().toLowerCase(Locale.ROOT).endsWith(".nup")) {
                 return true;
             }
             if (upRomfs != null && hasNrrFilesInNup(upRomfs)) {

@@ -381,7 +381,7 @@ public final class RustPackCutover {
 
         if (splitIn.isFile()) {
             String lower = splitIn.getName().toLowerCase(Locale.ROOT);
-            if (lower.endsWith(".nup")) {
+            if (lower.endsWith(".nup") || lower.endsWith(".nx")) {
                 if (reqMode.isEmpty() || "auto".equals(reqMode)) {
                     return Decision.allow("nup", "eligible .nup split");
                 }
@@ -996,12 +996,12 @@ public final class RustPackCutover {
             return true;
         }
         if (direct.isFile()) {
-            return direct.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
+            return direct.getName().endsWith(".nx") || direct.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
         }
         int hash = spec.lastIndexOf('#');
         if (hash > 0 && hash < spec.length() - 1) {
             File nup = new File(spec.substring(0, hash));
-            return nup.isFile() && nup.getName().toLowerCase(Locale.ROOT).endsWith(".nup");
+            return nup.isFile() && (nup.getName().endsWith(".nx") || nup.getName().toLowerCase(Locale.ROOT).endsWith(".nup"));
         }
         return false;
     }

@@ -73,19 +73,20 @@ class Wiring(unittest.TestCase):
     def read(self, p):
         return Path(p).read_text(encoding='utf-8')
 
-    def test_the_build_imports_a_nup_and_says_why(self):
+    def test_the_build_imports_the_selected_archive_and_says_why(self):
         svc = self.read(BUILD / 'BuildService.java')
         takes = svc[svc.index('private boolean directTakes(BuildRequest r, List<File> inputs) {'):svc.index('private File runDirectExtract(')]
         first, choice = takes.index('String others = BuildPipeline.otherPrograms(r.titleId);'), takes.index('if (r.take.all()) return true;')
         self.assertLess(first, choice, 'other programs are asked first: even a choice direct gives goes to a .nup')
         self.assertIn('nupForPrograms = others;\n            return false;', takes[first:choice])
         imp = svc[svc.index('private File importNup('):]
-        self.assertIn('"One .nup for all of its games, about " + Reimport.size(nupBytes) + ". "', imp, 'the import card says why and how big')
+        self.assertIn('final String extension = out.getName().endsWith(".nx") ? ".nx" : ".nup";', imp)
+        self.assertIn('"One " + extension + " for all of its games, about " + Reimport.size(nupBytes) + ". "', imp, 'the import card says why and how big')
         self.assertIn('forAll + Compressed.stepText(step, done, total)', imp)
         space = imp[imp.index('if (!again) {'):imp.index('long importStart')]
         self.assertIn('". Nothing was written."', space, 'the first import stops before anything is written when it does not fit')
-        self.assertIn('It needs a .nup because it holds other games too', space, 'and the space failure says why a .nup is made')
-        self.assertIn('" It plays from one .nup"', svc, 'the ready card says it too')
+        self.assertIn('It needs a " + extension + " because it holds other games too', space, 'and the space failure names the selected format')
+        self.assertIn('" It plays from one " + (dump.getName().endsWith(".nx") ? ".nx" : ".nup")', svc, 'the ready card says it too')
         pipe = self.read(BUILD / 'BuildPipeline.java')
         self.assertIn('public static String otherPrograms(String titleId) { return Upstream.otherPrograms(titleId); }', pipe)
         up = self.read(BUILD / 'Upstream.java')
@@ -115,8 +116,8 @@ class Wiring(unittest.TestCase):
     def test_the_page_says_it(self):
         g = self.read(MAIN / 'dev/peanuts/ui/GameSheet.java')
         self.assertIn('|| !directChoiceOk() || nupForPrograms() != null) return false;', g, 'the page never says direct for such a game')
-        self.assertIn('"One .nup for all of its games first, " + forAll', g, 'the Build tile says why and how big')
-        self.assertIn('" It holds other games too, which need a .nup: Rebuild makes one from your files first ("', g)
+        self.assertIn('"One " + PeanutsPrefs.importExtension(a) + " for all of its games first, " + forAll', g, 'the Build tile says why and how big')
+        self.assertIn('" It holds other games too. Rebuild creates a " + PeanutsPrefs.importExtension(a) + " file first ("', g)
         self.assertIn('removes the direct folder once the build is ready.', g)
         self.assertNotIn('and removes the direct folder.")', g)
 

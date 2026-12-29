@@ -198,6 +198,9 @@ public final class NupJvmTest {
         check(r.path.equals("/s/Game.nup") && r.selector.equals("update/458752") && r.sub.equals("romfs"), "update/romfs: " + r);
         r = Nup.parse("/s/Game.nup:update/458752/exefs/main");
         check(r.selector.equals("update/458752") && r.sub.equals("exefs/main"), "exefs/main");
+        r = Nup.parse("/s/Game.nx:update/458752/exefs/main");
+        check(r.path.equals("/s/Game.nx") && r.selector.equals("update/458752") && r.sub.equals("exefs/main"), "NX package path");
+        check(Nup.parse("Game.nx").selector == null && Nup.parse(".nx") == null, "NX file name");
         r = Nup.parse("Game.nup:base");
         check(r.path.equals("Game.nup") && r.selector.equals("base") && r.sub.isEmpty(), "base");
         r = Nup.parse("Game.nup:addon/040074A01BF13001/romfs");

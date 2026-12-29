@@ -57,7 +57,7 @@ public final class ModRuntime {
     static boolean adoptMods(File from, File home) {
         File old = modsRoot(from), now = modsRoot(home);
         if (from.equals(home) || now.exists() || !old.isDirectory()) return false;
-        File[] games = from.listFiles(f -> f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".nup") || dev.peanuts.build.NspDirect.isDirect(f));
+        File[] games = from.listFiles(f -> f.getName().endsWith(".nx") || f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".nup") || dev.peanuts.build.NspDirect.isDirect(f));
         if (games == null || games.length > 0) return false;   // a game built there owns these mods
         return (home.isDirectory() || home.mkdirs()) && old.renameTo(now);
     }

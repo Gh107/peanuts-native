@@ -1,5 +1,14 @@
 # Packing
 
+## NX archives
+
+### A physical seek returns the wrong bytes for an NX package
+
+- **Symptom:** A package selector opens, but reading a file at its reported offset returns unrelated bytes or ends early.
+- **Cause:** The package index describes a logical NUP view. NX blocks can be shared, compressed or stored out of file order.
+- **Fix:** Keep the archive open through the Rust NX view and read logical ranges through it. The view checks the enclosing slices and resolves native update dependencies before exposing file offsets. See [NX imports](../development/android/NUP.md).
+- **Found on:** Synthetic Switch 1 base, update and DLC archives. The Rust import tests check the mounted file bytes and shared blocks.
+
 ## Build kits
 
 ### An unsigned kit loses its resolution preset at launch

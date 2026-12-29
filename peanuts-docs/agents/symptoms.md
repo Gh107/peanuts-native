@@ -4,6 +4,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Packing
 
+- A package selector opens, but reading a file at its reported offset returns unrelated bytes or ends early. → [A physical seek returns the wrong bytes for an NX package](../reference/packing.md#a-physical-seek-returns-the-wrong-bytes-for-an-nx-package)
 - A game with an unsigned kit offers a resolution in Settings but starts without the selected graphics scale. → [An unsigned kit loses its resolution preset at launch](../reference/packing.md#an-unsigned-kit-loses-its-resolution-preset-at-launch)
 - the shader translator (a standalone .NET apphost) stops with exit code 131 and `.NET location: Not found`, even though `dotnet` is on `PATH`. → [Homebrew .NET is on PATH but apphosts cannot find the runtime](../reference/packing.md#homebrew-net-is-on-path-but-apphosts-cannot-find-the-runtime)
 - `make -C engine/host` stops at `hle_movie_av1.c: fatal error: 'dav1d/dav1d.h' file not found`, then, with that fixed, at `Undefined symbols: "_vka_env_gen", referenced from: _probe_install in probe.o`. → [The Mac host does not link: dav1d, and a weak reference to the Vulkan replay](../reference/packing.md#the-mac-host-does-not-link-dav1d-and-a-weak-reference-to-the-vulkan-replay)

@@ -43,7 +43,7 @@ public final class GameList {
      * one application), each a game with a card of its own: another title ID of the same application in the same .nup
      */
     static boolean otherProgram(String idA, String idB, String gameDir) {
-        if (idA == null || idB == null || idA.equalsIgnoreCase(idB) || gameDir == null || !gameDir.toLowerCase(java.util.Locale.ROOT).endsWith(".nup")) return false;
+        if (idA == null || idB == null || idA.equalsIgnoreCase(idB) || gameDir == null || !gameDir.endsWith(".nx") && !gameDir.toLowerCase(java.util.Locale.ROOT).endsWith(".nup")) return false;
         try { return (Long.parseUnsignedLong(idA, 16) & ~0xFL) == (Long.parseUnsignedLong(idB, 16) & ~0xFL); } catch (NumberFormatException e) { return false; }
     }
 

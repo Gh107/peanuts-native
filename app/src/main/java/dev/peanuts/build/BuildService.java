@@ -531,8 +531,8 @@ public final class BuildService extends Service {
     private File importPart(BuildRequest r) {
         if (r == null || !r.needsImport()) return null;
         File buildGameDir = destination(r), replace = r.replaceNup;
-        File out = replace != null ? replace.getAbsoluteFile() : buildGameDir != null ? new File(buildGameDir, nupName(r) + ".nup")
-                : r.gameDir == null ? null : new File(new File(r.gameDir, nupName(r)), nupName(r) + ".nup");
+        File out = replace != null ? replace.getAbsoluteFile() : buildGameDir != null ? new File(buildGameDir, nupName(r) + dev.peanuts.PeanutsPrefs.importExtension(this))
+                : r.gameDir == null ? null : new File(new File(r.gameDir, nupName(r)), nupName(r) + dev.peanuts.PeanutsPrefs.importExtension(this));
         return out == null ? null : new File(out.getParentFile(), out.getName() + ".part");
     }
 
@@ -741,7 +741,7 @@ public final class BuildService extends Service {
             if (prepareFailed != null) throw prepareFailed;
             if (!Kits.remote() && PnkStore.installedMeta(this, r.titleId) == null) GenericProfile.forget(pack);   // (a .pnk kit's lists stay: GenericProfile.keepLists)
             try { Kits.keep(this, r.titleId, pack); } catch (IOException e) { log("build kit: its play files were not kept in the pack (" + e.getMessage() + ")"); }   // play takes them from the APK then
-            String nupNote = nupForPrograms == null ? "" : " It plays from one .nup" + (nupForProgramsBytes > 0 ? " of about " + Reimport.size(nupForProgramsBytes) : "")
+            String nupNote = nupForPrograms == null ? "" : " It plays from one " + (dump.getName().endsWith(".nx") ? ".nx" : ".nup") + (nupForProgramsBytes > 0 ? " of about " + Reimport.size(nupForProgramsBytes) : "")
                     + " because it holds other games too, which playing its NSP directly leaves out.";   // #2603: why it is not played directly
             ok = true;
             message = name + " is ready to play." + reused(r, dump) + shadersLeftOut(r, dump) + r.leftOutNote() + Kits.builtWith(this, r.titleId) + nupNote;
@@ -830,23 +830,23 @@ public final class BuildService extends Service {
                 try {
                     return runDirectExtract(r, desired, r.base);
                 } catch (CompressedDumpFallback e) {
-                    log("import: direct NSP/XCI found compressed content (" + e.getMessage() + "); converting to .nup");
+                    log("import: direct NSP/XCI found compressed content (" + e.getMessage() + "); converting to " + dev.peanuts.PeanutsPrefs.importExtension(this));
                 }
             } else if (takeOk) {
-                log("import: direct NSP/XCI received compressed input; converting all files to .nup");
+                log("import: direct NSP/XCI received compressed input; converting all files to " + dev.peanuts.PeanutsPrefs.importExtension(this));
             }
             // Convert existing direct build + new (compressed) update/DLC inputs into a .nup and remove direct/ once complete.
             File buildGameDir = destination(r);
             File dir = buildGameDir != null ? buildGameDir : r.base.getParentFile();
             if (dir == null) throw new IOException("The app cannot tell where to save the imported game. " + Prepare.RETRY_SHARE);
-            File out = new File(dir, nupName(r) + ".nup");
+            File out = new File(dir, nupName(r) + dev.peanuts.PeanutsPrefs.importExtension(this));
             File packVolume = buildGameDir != null ? new File(buildGameDir, "pack") : getExternalFilesDir(null);
             File nup = runNupImport(r, desired, dir, out, false, dir, packVolume);
             directToDrop = r.base;   // it still plays the game as it was built: it goes only once the build of the .nup has ended ready (run)
-            log("import: the direct NSP/XCI folder stays until the build of the .nup is ready: " + r.base);
+            log("import: the direct NSP/XCI folder stays until the build of the archive is ready: " + r.base);
             return nup;
         }
-        if (!r.needsImport()) { log("import: not needed, the base is a .nup, a dump or a plaintext NSP, used in place"); for (File f : r.leftOut()) log("import: left out, a dump folder takes in only what it holds: " + f); progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files ready"); return r.base; }
+        if (!r.needsImport()) { log("import: not needed, the base is a .nup, .nx, a dump or a plaintext NSP, used in place"); for (File f : r.leftOut()) log("import: left out, a dump folder takes in only what it holds: " + f); progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files ready"); return r.base; }
         // a build folder (Settings - Library - Build folder), when set, is where this title's .nup and pack both go (<build folder>/<title ID>/),
         // instead of beside the game and in the app's own storage; PeanutsPrefs.buildGameDir validates the title ID and returns null without one set
         File buildGameDir = destination(r);
@@ -859,7 +859,7 @@ public final class BuildService extends Service {
         // both volumes move to the build folder when it is set (the .nup and the pack land under the same <title ID> folder there)
         File importDest = again ? replace.getAbsoluteFile().getParentFile() : buildGameDir != null ? buildGameDir : r.gameDir;
         File packVolume = buildGameDir != null ? new File(buildGameDir, "pack") : getExternalFilesDir(null);
-        File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, nupName(r)), out = again ? replace : new File(dir, nupName(r) + ".nup");
+        File dir = again ? importDest : buildGameDir != null ? buildGameDir : new File(r.gameDir, nupName(r)), out = again ? replace : new File(dir, nupName(r) + dev.peanuts.PeanutsPrefs.importExtension(this));
         if (dir == null) throw new IOException("The app cannot tell where to save the imported game. " + Prepare.RETRY_SHARE + "\n" + out);
         // Direct NSP/XCI mode (zero RomFS copy): extracts only ExeFS + control + nsp-direct.tsv into <dir>/direct/. Not for a collection's game: its
         // program's job reads program/<n>/ of a .nup (DumpCheck.checkProgram)
@@ -873,7 +873,7 @@ public final class BuildService extends Service {
             try {
                 return runDirectExtract(r, inputs, directDir);
             } catch (CompressedDumpFallback e) {
-                log("import: direct NSP/XCI found compressed content (" + e.getMessage() + "); falling back to .nup import");
+                log("import: direct NSP/XCI found compressed content (" + e.getMessage() + "); falling back to " + dev.peanuts.PeanutsPrefs.importExtension(this) + " import");
             }
         }
         return runNupImport(r, inputs, dir, out, again, importDest, packVolume);
@@ -883,7 +883,8 @@ public final class BuildService extends Service {
     private File runNupImport(BuildRequest r, List<File> inputs, File dir, File out, boolean again, File importDest, File packVolume) throws IOException {
         long newest = 0;
         for (File f : inputs) newest = Math.max(newest, f.lastModified());
-        if (!again && out.isFile() && out.length() > 0 && out.lastModified() >= newest && holds(out, r, inputs)) { log("import: imported already, the .nup is newer than every input: " + out); progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files imported earlier"); return out; }
+        if (!again && out.isFile() && out.length() > 0 && out.lastModified() >= newest && holds(out, r, inputs)) { log("import: imported already, the archive is newer than every input: " + out); progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files imported earlier"); return out; }
+        if (out.getName().endsWith(".nx") && (again || out.exists())) throw new IOException("NX archives are read-only. Choose a different build folder to create a new archive.");
         if (!Importer.available()) throw new IOException("This app version cannot import NSP, NSZ, XCI or XCZ files. Build from a .nup or a dump folder instead.");
         File keys = new File(new File(getFilesDir(), "keys"), "prod.keys");
         if (!keys.isFile()) throw new IOException("Add your keys first in Settings › Console, then build.");
@@ -916,7 +917,7 @@ public final class BuildService extends Service {
     private boolean holds(File nup, BuildRequest r, List<File> inputs) {
         if (!Importer.available() || !dev.peanuts.ui.ImporterPort.ensureKeys(this)) return true;
         boolean same = r.take.holds(Upstream.nupParts(nup), Importer.parts(inputs, importId(r)));
-        if (!same) log("import: the .nup that is there does not hold what was chosen, so the game is imported again: " + nup);
+        if (!same) log("import: the existing archive does not hold what was chosen, so the game is imported again: " + nup);
         return same;
     }
 
@@ -1049,7 +1050,8 @@ public final class BuildService extends Service {
         percent.importSize(nupBytes + unpackBytes + checkBytes);   // what the importer reads and writes: the import's planned time (BuildPercent)
         long importNeed = nupBytes + unpackBytes;   // on the .nup's volume while it imports
         if (nupForPrograms != null) nupForProgramsBytes = nupBytes;
-        final String forAll = nupForPrograms == null ? "" : "One .nup for all of its games, about " + Reimport.size(nupBytes) + ". ";   // #2603: why it is not played directly
+        final String extension = out.getName().endsWith(".nx") ? ".nx" : ".nup";
+        final String forAll = nupForPrograms == null ? "" : "One " + extension + " for all of its games, about " + Reimport.size(nupBytes) + ". ";   // #2603: why it is not played directly
         // SpaceEstimate's pre-flight (P4): warn-only (found in review — the multiplier is uncalibrated, so it never blocks Build; a real
         // ENOSPC further down still fails with OUT_OF_SPACE through category()). getExternalFilesDir(null), not getFilesDir(): AppStorage puts the pack there
         // (found in review). Importing: the pack's basis is the merged .nup's own size, the game-folder check's need that and the unpacking
@@ -1074,7 +1076,7 @@ public final class BuildService extends Service {
                 log("space: " + BuildLogBundle.size(free + left) + " free in " + dir + ", the import needs " + BuildLogBundle.size(importNeed) + ": not started");
                 throw new BuildListener.Failure("Not enough free space to import " + name + ": its game file needs about " + Reimport.size(importNeed)
                         + (unpackBytes > 0 ? " while the compressed files are unpacked" : "") + ", and " + Reimport.size(free + left) + " is free"
-                        + ". Nothing was written." + (nupForPrograms == null ? "" : " It needs a .nup because it holds other games too, which playing its NSP directly leaves out.")
+                        + ". Nothing was written." + (nupForPrograms == null ? "" : " It needs a " + extension + " because it holds other games too, which playing its NSP directly leaves out.")
                         + " Free up some space, then tap Retry.\n" + dir, BuildListener.OUT_OF_SPACE);
             }
         }
@@ -1083,7 +1085,8 @@ public final class BuildService extends Service {
         try {
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("The app cannot make a folder for the imported game. Check that the game folder can be written to, then tap Retry.\n" + dir);
             File tmp = new File(dir, out.getName() + ".part");   // what a killed import of the same files left stays: the importer goes on from there (nx_resume.rs)
-            deleteUnpacked(tmp);   // what an import the app did not live to finish left (the importer's own folder for the temporary files)
+            if (extension.equals(".nx")) deletePart(tmp);   // Only NUP supports resuming a partial write.
+            else deleteUnpacked(tmp);   // what an import the app did not live to finish left (the importer's own folder for the temporary files)
             // The old .nup stays where it is until the new one is complete, so a failed or stopped import leaves the game as it was. Only the player's own
             // second choice (not enough room for both, Reimport.lowSpace) deletes it first; the pack made from it is marked before the file goes
             boolean deleted = false;
@@ -1163,6 +1166,16 @@ public final class BuildService extends Service {
 
     /** The finished import over the file it replaces, in one step where the storage can (the old file is never deleted first here) */
     private static boolean place(File tmp, File out) {
+        if (out.getName().endsWith(".nx")) {
+            // A file may have appeared since the preflight. Never replace it.
+            try {
+                java.nio.file.Files.move(tmp.toPath(), out.toPath());
+                return true;
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "Cannot publish NX archive " + out.getName(), e);
+                return false;
+            }
+        }
         try {
             java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             return true;

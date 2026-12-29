@@ -39,13 +39,14 @@ public final class Nup {
     static final int BASE = 0, UPDATE = 1, ADDON = 2;
     static final long NONE = 0xFFFFFFFFL;
     static final String EXT = ".nup";
+    static final String EXT_NX = ".nx";
     /** A plaintext NSP (NSP Box) is read as a NUP file too: {@link Nsp} makes its TOC, its files are extents of it */
     static final String EXT_NSP = ".nsp";
 
-    /** The container extension a file name ends with (".nup" or ".nsp", lower case, with something before it), else null */
+    /** The container extension a file name ends with (".nup", ".nx" or ".nsp", lower case, with something before it), else null */
     static String extOf(String name) {
         if (name == null) return null;
-        for (String e : new String[] {EXT, EXT_NSP}) if (name.endsWith(e) && name.length() > e.length()) return e;
+        for (String e : new String[] {EXT, EXT_NSP, EXT_NX}) if (name.endsWith(e) && name.length() > e.length()) return e;
         return null;
     }
 
@@ -105,11 +106,28 @@ public final class Nup {
         }
     }
 
-    /**
-     * Where a .nup's bytes come from: a channel read by position (pread), its size, and what identifies its content for the caches (path or document, size, time).
-     * close() closes the channel and what it came from (a file, or a descriptor the provider gave).
-     */
+    private static native long nxOpen(String path) throws IOException;
+    private static native long nxSize(long handle);
+    private static native void nxRead(long handle, long pos, byte[] dst, int off, int n) throws IOException;
+    private static native void nxClose(long handle);
+
+    /** An owned file channel or a Rust NX view. Reads and close share the handle lock. */
     static final class Source implements Closeable {
+        private long nx;
+
+        Source(String path, String identity) throws IOException {
+            try {
+                System.loadLibrary("nx_romfs");
+                nx = nxOpen(path);
+                size = nxSize(nx);
+            } catch (LinkageError e) {
+                throw new IOException("Cannot load the NX reader", e);
+            }
+            key = identity;
+            ch = null;
+            owner = null;
+        }
+
         final FileChannel ch;
         final long size;
         final String key;
@@ -118,7 +136,12 @@ public final class Nup {
         Source(FileChannel ch, long size, String key, Closeable owner) { this.ch = ch; this.size = size; this.key = key; this.owner = owner; }
 
         /** n bytes at pos into b[off..], all of them (EOFException when the file ends first) */
-        void read(long pos, byte[] b, int off, int n) throws IOException {
+        synchronized void read(long pos, byte[] b, int off, int n) throws IOException {
+            if (ch == null) {
+                if (nx == 0) throw new IOException("Closed NX reader");
+                nxRead(nx, pos, b, off, n);
+                return;
+            }
             ByteBuffer bb = ByteBuffer.wrap(b, off, n);
             while (bb.hasRemaining()) {
                 int k = ch.read(bb, pos + (bb.position() - off));
@@ -126,7 +149,8 @@ public final class Nup {
             }
         }
 
-        @Override public void close() throws IOException {
+        @Override public synchronized void close() throws IOException {
+            if (ch == null) { nxClose(nx); nx = 0; return; }
             try { ch.close(); } finally { if (owner != null) owner.close(); }
         }
     }
@@ -154,6 +178,7 @@ public final class Nup {
         Opener o = opener;
         if (o != null && o.owns(f)) return o.open(f);
         if (!f.isFile()) throw new IOException(f + " is not a file");
+        if (f.getName().endsWith(EXT_NX)) return new Source(f.getAbsolutePath(), f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified());
         RandomAccessFile r = new RandomAccessFile(f, "r");
         try {
             return new Source(r.getChannel(), r.length(), f.getAbsolutePath() + "|" + r.length() + "|" + f.lastModified(), r);
@@ -211,9 +236,11 @@ public final class Nup {
     /** null when the name has no ".nup:" and does not end with ".nup"; IllegalArgumentException for a bad selector */
     static Ref parse(String spec) {
         if (spec == null) return null;
-        int k = Math.max(spec.lastIndexOf(EXT + ":"), spec.lastIndexOf(EXT_NSP + ":"));   // both are 4 characters
+        int nx = spec.lastIndexOf(EXT_NX + ":");
+        int k = Math.max(nx, Math.max(spec.lastIndexOf(EXT + ":"), spec.lastIndexOf(EXT_NSP + ":")));
         if (k < 0) return extOf(spec) != null ? new Ref(spec, null, "") : null;
-        String path = spec.substring(0, k + EXT.length()), rest = spec.substring(k + EXT.length() + 1);
+        int end = k + (k == nx ? EXT_NX : EXT).length();
+        String path = spec.substring(0, end), rest = spec.substring(end + 1);
         if (rest.isEmpty()) return new Ref(path, null, "");
         Matcher m = SEL.matcher(rest);
         if (!m.matches()) throw new IllegalArgumentException("not a package of a .nup: \"" + rest + "\" (base, update/<version> or addon/<16 hex digits>)");

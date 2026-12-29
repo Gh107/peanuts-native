@@ -64,7 +64,7 @@ final class LibraryScanner {
     enum VersionState { NOT_IN_APP, FILE_GONE, UNSUPPORTED, SUPPORTED_OTHER, RECOMMENDED, UNKNOWN }
     private static final String PROBE_CACHE_VER = "|v3";   // bump when probe output changes so older cached entries re-probe once after an update
     private static final Pattern HEX16 = Pattern.compile("(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])");
-    private static final Set<String> EXT = new HashSet<>(Arrays.asList(".nsp", ".xci", ".nsz", ".xcz", ".nup"));   // .nsz / .xcz: compressed with nsz (issue #149)
+    private static final Set<String> EXT = new HashSet<>(Arrays.asList(".nsp", ".xci", ".nsz", ".xcz", ".nup", ".nx"));   // .nsz / .xcz: compressed with nsz (issue #149)
 
     /** One title inside a file or folder: a base, an update or a DLC */
     static final class Source {
@@ -78,8 +78,8 @@ final class LibraryScanner {
         boolean plainNsp;   // A plaintext NSP verified by the package reader.
         int programs;       // an NSP/XCI's base or update: its program indices, bit n for program n (nximport.h)
         boolean byName;     // the file could not be read: its name's title ID, and what else it holds is not known
-        boolean isNup() { return plainNsp || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
-        boolean canReimport() { return !plainNsp && isNup() && file.isFile(); }
+        boolean isNup() { return plainNsp || file.getName().endsWith(".nx") || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
+        boolean canReimport() { return !plainNsp && !file.getName().endsWith(".nx") && isNup() && file.isFile(); }
         boolean isDump() { return file.isDirectory(); }
         /** Direct NSP/XCI ExeFS folder holding nsp-direct.tsv (zero RomFS copy) */
         boolean isDirect() { return dev.peanuts.build.NspDirect.isDirect(file); }
@@ -443,7 +443,7 @@ final class LibraryScanner {
     List<Source> probe(File f) {
         String l = f.getName().toLowerCase(Locale.ROOT);
         boolean plainNsp = DumpLayout.plainNsp(f) && directNsps.contains(canonical(f.getPath()));
-        if (l.endsWith(".nup") || plainNsp) {
+        if (l.endsWith(".nup") || l.endsWith(".nx") || plainNsp) {
             List<Source> out = new ArrayList<>();
             String app = Upstream.titleIdOf(f);
             boolean hasBase = false;

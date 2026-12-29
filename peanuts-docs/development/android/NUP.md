@@ -5,6 +5,69 @@ with no unpacking. The `.nup` is only ever read by the app and the pack tools: i
 [`scripts/nup_meta.py`](#setting-an-icon), and only when the user runs it. The rewritten code goes into the
 pack as it does for a folder.
 
+## NX archives for Switch 1
+
+Add a lower-case `.nx` file through the same picker or library folder as a `.nup`. Peanuts reads it in place. An archive must
+describe one Switch 1 application. Both materialized trees (older Peanuts imports, NXConvert `pack-tree` or `pack-nup`) and native
+snapshots (new Peanuts imports or NXConvert `pack` with plaintext DNCAs) work without extraction. Switch 2 code cannot run here.
+For a new import, turn on
+**Settings › Library › Import games as NX**. Leave **Load NSP / XCI directly** off to convert eligible inputs too. NUP
+remains the default. This choice leaves existing archives alone. To change which content an NX archive contains, make a
+new import in a different build folder.
+
+New NSP imports use native [NXFormat 1.0.4](https://github.com/fab918/nxformat/tree/5945353a297884108240dd496ad00462961942a4)
+snapshots. After update and DLC selection, `crates/nx-romfs/src/nx` builds plaintext Program or DLC Data NCAs from the selected
+file streams. It includes a Control NCA when the importer supplies control data and a Meta NCA with the new CNMT.
+The writer applies the same layout to other inputs on this conversion path. Each update holds its resolved files, so a
+standalone update needs no base. Content IDs describe the rebuilt NCAs. The original package cannot be reconstructed.
+
+The Rust writer reads each selected file once in order, including the NSO build ID. The importer still probes
+the inputs, checks sections and resolves patches. Shared base ranges can appear in more than one selected file.
+Progress counts the file bytes, so it can reach 100% while the writer finishes the last NCA and publishes the archive.
+
+During that pass, the writer computes section hashes and writes complete 64 KiB blocks to the temporary NX output.
+The NCA header incorporates the section hashes and comes first in the content digest. The writer retains the
+current NCA's unique interior blocks in memory in their stored form (RAW or Zstd). Once the header is known, it
+checks the logical bytes against their CRCs and hashes them in file order. Only uncached blocks require a read
+from the temporary NX during hashing. Deduplication can still read a prior NCA's block to check for a byte match.
+
+The Rust writer shares the importer's accelerated SHA-256 code for section and whole-NCA hashes. On ARM64 Android
+it checks the system's SHA2 capability and a known digest before using accelerated instructions. If either check
+fails, the writer keeps using the portable `sha2` backend. Set `NX_SHA_PORTABLE=1` before starting a test process to exercise that fallback. Both paths hash
+cached RAW blocks directly after checking their CRCs and use the same scratch space for decompression.
+
+The cache grows in 1 MiB pages and releases them after each NCA. Its budget is 1/64 of available memory at import
+start, up to 128 MiB, or 16 MiB when `MemAvailable` is unavailable. If the cache fills, existing pages stay live
+and the import continues with the same single source pass. Cached bytes are checked in memory. Verifying the
+entire archive on disk requires a separate strict verification.
+
+Block references put the header and payload in logical order. The Rust writer builds the catalog and media in memory.
+It stores repeated bytes such as padding in Zstandard run-length blocks. It keeps the frame only when that saves
+at least 25 percent. Other data stays raw, so some imports will be larger than with a general Zstandard encoder.
+The writer attaches the manifest and checks the finished index before replacing the destination. There is no
+game-sized staging copy. An interrupted NX import starts over. The space estimate still uses the uncompressed size.
+
+The Rust reader projects the snapshots into the existing package index in memory. The selectors below also work with
+`.nx`, for example `Game.nx:update/65536/romfs`. The Java launcher, native host, companion and Python packer all read through
+`libnx_romfs`. The Rust packer uses the same crate. A raw read verifies the enclosing 16 KiB slices. A compressed read checks
+the entire block and keeps up to 8 MiB of decoded blocks per view. No virtual offset is a physical offset in the archive.
+The package view omits empty directories. A DLC selector needs a title ID and selects its newest snapshot.
+
+For native snapshots, the Rust reader uses the snapshot's content ID to locate its CNMT, then selects the matching
+Program or DLC Data NCA. A BKTR update reads its base ranges through the exact RequiredBase snapshot for that program.
+The reader applies the section's compression map after resolving the patch. A data-only update can use the base program.
+A base with a DSPF-marked missing executable provides storage for its update and is not a launch option. Encrypted NCA
+sections, unflattened sparse storage and ambiguous dependencies are rejected. Native files remain read-only.
+
+Native NX stores digests for whole NCAs. To supply the per-file hashes used by the package readers, a cold mount streams
+the logical files for SHA-256. Large archives can take time to open. The Android reader reuses the last view in its
+process until the archive changes or another archive replaces it. No game-sized temporary file is needed for the mount.
+
+For desktop Prepare, run `cargo build --locked --release -p nx-romfs` from `crates/`. The Python packer finds the resulting
+library in the release or debug folder, or uses `DM_NX_FORMAT_LIB` when set. Run `cargo test --locked -p nx-romfs` from the
+same folder for the read and integrity checks. Tests use synthetic files and cover package selection, cancellation, and integrity.
+For an independent check, NXConvert can verify an archive and extract the native snapshots in a separate work folder.
+
 ## The format in one paragraph
 
 Superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the

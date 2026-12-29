@@ -253,7 +253,7 @@ public final class GameSheet {
         } else {
             String forAll = nupForPrograms();
             p.line = toQueue ? queueLine() : differs(a, title) ? "Imports the game files again first" : isDirectBuild() ? "Reads your NSP/XCI files directly, no .nup copy"
-                    : forAll != null ? "One .nup for all of its games first, " + forAll : estimate().words();
+                    : forAll != null ? "One " + PeanutsPrefs.importExtension(a) + " for all of its games first, " + forAll : estimate().words();
         }
         return p;
     }
@@ -728,11 +728,11 @@ public final class GameSheet {
         boolean direct = title.base != null && title.base.isDirect();
         PUi.add(c, PUi.small(a, "Makes again what no longer fits this app version, and updates the dual-screen companion. "
                 + (direct ? "It reads your original NSP/XCI files directly, no .nup copy, and is quick when little changed."
-                + (nupForPrograms() != null ? " It holds other games too, which need a .nup: Rebuild makes one from your files first (" + nupForPrograms()
+                + (nupForPrograms() != null ? " It holds other games too. Rebuild creates a " + PeanutsPrefs.importExtension(a) + " file first (" + nupForPrograms()
                         + ") and removes the direct folder once the build is ready."
-                : directChoiceOk() ? "" : " The update or DLC chosen here needs a .nup: Rebuild makes one from your files first and removes the direct folder once the build is ready.")
+                : directChoiceOk() ? "" : " For the update or DLC chosen here, Rebuild creates a " + PeanutsPrefs.importExtension(a) + " file first and removes the direct folder once the build is ready.")
                 : title.base != null && title.base.plainNsp ? "It uses your original NSP and is quick when little changed."
-                : "It keeps the game's .nup and is quick when little changed.")), 4);
+                : "It keeps the game archive and is quick when little changed.")), 4);
         Button b = PUi.button(a, BuildPipeline.queueing() ? "Add to queue" : "Rebuild", PUi.Kind.TONAL, Haptics.on(Haptics.Word.TICK, v -> startBuild()));
         b.setEnabled(blocked() == null && PeanutsPrefs.hasKeys(a) && PeanutsPrefs.hasFonts(a));
         PUi.add(c, b, 12, PUi.wrap());
@@ -782,8 +782,8 @@ public final class GameSheet {
         boolean baseGone = b != null && (!b.file.exists() || !directMissing.isEmpty());
         boolean directNew = isDirectBuild();
         String baseName = b == null ? null : b.isDirect() ? directBaseName(b) : b.file.getName();
-        String baseValue = b == null ? "None found" : b.isDirect() ? "Direct NSP/XCI" : b.isDump() ? "Dump folder" : b.plainNsp ? "Plaintext NSP" : b.isNup() ? ".nup" : versionText(b.version);
-        String kind = b == null ? "" : b.isDirect() ? "Reads your original NSP/XCI files" : b.isDump() || b.plainNsp ? "Used as it is" : b.isNup() ? "Made from your game files before"
+        String baseValue = b == null ? "None found" : b.isDirect() ? "Direct NSP/XCI" : b.isDump() ? "Dump folder" : b.plainNsp ? "Plaintext NSP" : b.isNup() ? (b.file.getName().endsWith(".nx") ? ".nx" : ".nup") : versionText(b.version);
+        String kind = b == null ? "" : b.isDirect() ? "Reads your original NSP/XCI files" : b.isDump() || b.plainNsp || b.file.getName().endsWith(".nx") ? "Used as it is" : b.isNup() ? "Made from your game files before"
                 : directNew ? "NSP or XCI, read directly" : (dev.peanuts.build.Compressed.kind(b.file).isEmpty() ? "NSP or XCI" : dev.peanuts.build.Compressed.kind(b.file)) + ", imported first";
         String baseLine = b == null ? "" : baseGone ? (directMissing.isEmpty() ? "No longer where it was found" : dev.peanuts.build.NspDirect.missingSummary(directMissing) + " missing") : kind;
         View base = fileCard(wide, "game", b != null && (b.isDump() || b.isNup()) && b.version > 0 ? "Base " + versionText(b.version) : "Base", wide ? baseValue : (b == null ? "None found" : baseLine),
@@ -794,9 +794,9 @@ public final class GameSheet {
                         + "Put the missing original NSP/XCI file back before playing or rebuilding."
                 : baseGone ? b.file.getName() + " is no longer where the app found it. Rescan, or pick the game folder again in Settings › Library."
                 : (b.isDirect() ? "Direct NSP/XCI: the game reads your original NSP/XCI files, with no .nup copy. Keep them where they are."
-                : b.isDump() ? "A dump folder: the build uses it as it is." : b.plainNsp ? "The build uses this plaintext NSP in place." : b.isNup() ? "A .nup made from your game files: Build and Rebuild use it as it is. Import again makes it anew."
+                : b.isDump() ? "A dump folder: the build uses it as it is." : b.file.getName().endsWith(".nx") ? "The build reads this NX archive in place." : b.plainNsp ? "The build uses this plaintext NSP in place." : b.isNup() ? "A .nup made from your game files: Build and Rebuild use it as it is. Import again makes it anew."
                 : directNew ? "An NSP or XCI: the build reads it directly, with no .nup copy (Settings › Library › Load NSP / XCI directly). Keep the original files where they are."
-                : "An NSP or XCI: the build imports it into one .nup file first.") , baseName), keys(new String[] {"B", "Back"})));
+                : "The build imports the NSP or XCI into one " + PeanutsPrefs.importExtension(a) + " file first.") , baseName), keys(new String[] {"B", "Back"})));
         if (b != null && b.plainNsp) {
             plaintextAddOns(row, list, wide, b);
             return;
@@ -949,7 +949,7 @@ public final class GameSheet {
         int at = ups.size();
         for (int i = 0; i < ups.size(); i++) {
             LibraryScanner.Source u = ups.get(i);
-            labels[i] = "Update " + versionWords(u.version) + stateWord(u.version) + "\n" + (u.needsImport() ? u.file.getName() + (title.base != null && u.file.equals(title.base.file) ? ", with the game" : "") : "In the game's .nup");
+            labels[i] = "Update " + versionWords(u.version) + stateWord(u.version) + "\n" + (u.needsImport() ? u.file.getName() + (title.base != null && u.file.equals(title.base.file) ? ", with the game" : "") : "In the game archive");
             if (chosenUpdate != null && chosenUpdate.version == u.version) at = i;
         }
         long base = LibraryScanner.baseVersion(title);
@@ -1133,7 +1133,7 @@ public final class GameSheet {
         destination.view.setEnabled(!building);
         tile(destination, "folder");
         list.addView(destination.view);
-        explain(destination.view, () -> show(start("destination", "folder", "Destination", "Where the build goes: its .nup and its pack. The default is Settings › Library's first build "
+        explain(destination.view, () -> show(start("destination", "folder", "Destination", "Where the build saves the game archive and pack. The default is Settings › Library's first build "
                 + "folder; Add folder there adds another.", dest), keys(building ? null : new String[] {"A", "Change"}, yKey(), new String[] {"B", "Back"})));
         // Space
         PUi.Setting space = new PUi.Setting(a, "💾", "Space", null);
@@ -1230,7 +1230,7 @@ public final class GameSheet {
             col.addView(bar, lp);
         }
         String said = row.value.getText().toString();
-        explain(row.view, () -> show(start("space", "storage", warn != null ? "Low disk space" : "Space", "What the build needs: the .nup it imports and the pack it makes, a rough "
+        explain(row.view, () -> show(start("space", "storage", warn != null ? "Low disk space" : "Space", "The imported archive and the pack both need space. This is a rough "
                 + "estimate. A warning never stops Build: the build checks the space itself before it imports.", said), keys(yKey(), new String[] {"B", "Back"})));
     }
 
@@ -1304,9 +1304,10 @@ public final class GameSheet {
                         + "It goes on in the background and with the screens off."
                         : title.base != null && title.base.plainNsp ? "Builds the game from this plaintext NSP as it is, with no copy. Keep the file where it is. "
                         + "It goes on in the background and with the screens off."
-                        : "Makes one .nup file from these files, then the game. It goes on in the background and with the screens off.") : p.line) : p.line, null);
+                        : title.base != null && !title.base.needsImport() ? "Builds from your game files in place. Keep them where they are."
+                        : "Makes one " + PeanutsPrefs.importExtension(a) + " file from these files, then the game. It goes on in the background and with the screens off.") : p.line) : p.line, null);
         e.rows = new ArrayList<>();
-        if (title.base != null) e.rows.add(new CharSequence[] {"Base", title.base.isDirect() ? "Direct NSP/XCI" : title.base.isDump() ? "Dump folder" : title.base.plainNsp ? "Plaintext NSP" : title.base.isNup() ? ".nup" : versionText(title.base.version)});
+        if (title.base != null) e.rows.add(new CharSequence[] {"Base", title.base.isDirect() ? "Direct NSP/XCI" : title.base.isDump() ? "Dump folder" : title.base.plainNsp ? "Plaintext NSP" : title.base.isNup() ? (title.base.file.getName().endsWith(".nx") ? ".nx" : ".nup") : versionText(title.base.version)});
         if (chosenUpdate != null) e.rows.add(new CharSequence[] {"Update", versionWords(chosenUpdate.version)});
         int dlcs = dlcIn();
         if (dlcs > 0) e.rows.add(new CharSequence[] {"DLC", dlcs == 1 ? "1" : String.valueOf(dlcs)});
@@ -1488,10 +1489,10 @@ public final class GameSheet {
     }
 
     /** The state the pipeline gets, from the area's choices as they are now */
-    State state() { return stateOf(title, chosenUpdate, choice(a, title), extraDlc, companion, installCompanion); }
+    State state() { return stateOf(a, title, chosenUpdate, choice(a, title), extraDlc, companion, installCompanion); }
 
     /** The state of a title with these choices: the area's (state) or the stored ones (resumeState) */
-    private static State stateOf(LibraryScanner.Title t, LibraryScanner.Source chosenUpdate, FileChoice choice, Iterable<File> extraDlc, CompanionPort.Item companion, boolean installCompanion) {
+    private static State stateOf(Activity a, LibraryScanner.Title t, LibraryScanner.Source chosenUpdate, FileChoice choice, Iterable<File> extraDlc, CompanionPort.Item companion, boolean installCompanion) {
         State s = new State();
         s.titleId = t.titleId; s.name = t.name;
         s.base = t.base == null ? null : t.base.file; s.needsImport = t.base != null && t.base.needsImport(); s.baseVersion = t.base == null ? 0 : t.base.version;
@@ -1507,7 +1508,7 @@ public final class GameSheet {
             if (f.isFile() && !scanned && !s.dlcs.contains(f)) s.dlcs.add(f);
         }
         s.home = t.home; s.launch = t.launch;
-        if (s.home != null) s.nup = s.needsImport ? new File(s.home, s.home.getName() + ".nup") : s.launch;
+        if (s.home != null) s.nup = s.needsImport ? new File(s.home, s.home.getName() + PeanutsPrefs.importExtension(a)) : s.launch;
         s.companionRoot = t.companionRoot();
         if (companion != null && installCompanion) { s.companionPackage = companion.packageName; s.companionVersion = companion.version; s.installCompanion = true; s.companionItem = companion; }
         return s;
@@ -1523,7 +1524,7 @@ public final class GameSheet {
     static State resumeState(Activity a, LibraryScanner.Title t, CompanionPort.Item companion) {
         List<File> dlc = new ArrayList<>();
         for (String p : PeanutsPrefs.chosenDlc(a, t.titleId)) dlc.add(new File(p));
-        State s = stateOf(t, chosenOf(a, t), choice(a, t), dlc, companion, companion != null && PeanutsPrefs.installCompanion(a, t.titleId));
+        State s = stateOf(a, t, chosenOf(a, t), choice(a, t), dlc, companion, companion != null && PeanutsPrefs.installCompanion(a, t.titleId));
         // buildAnyway stays false: a job that already needed it is already marked tryAnyway in its own job.json (Prepare.run0 reads that, not this request's
         // consent, once a job exists), and a job that never needed it does not care
         return s;

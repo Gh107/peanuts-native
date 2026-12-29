@@ -692,7 +692,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
         def rustFlags = '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384 -C target-feature=+outline-atomics'
         def runCargo = { List<String> cmdArgs ->
             def pb = new ProcessBuilder(cmdArgs)
-            pb.directory(repo)
+            pb.directory(cratesDir)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', cc.absolutePath)
             pb.environment().put('CARGO_TARGET_AARCH64_LINUX_ANDROID_AR', ar.absolutePath)
             // the C the crates build with cc-rs (capstone-sys: the rewriter's disassembler) needs the NDK's compiler for the target too
