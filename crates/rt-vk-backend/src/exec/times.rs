@@ -271,7 +271,6 @@ impl Times {
         let s = self.slot(k);
         s.frame.store(frame, Relaxed);
         s.parts.store(1, Relaxed);
-        s.begin_ns.store((h.now)(), Relaxed);
         s.ran.begin();
         s.timed.store(true, Release);
         self.seen.store(0, Relaxed);
@@ -304,10 +303,34 @@ impl Times {
     }
 
     /// The work of slot `k` is done: its parts' times go to its frame.
+    #[cfg(test)]
     pub fn slot_done(&self, h: &PnVkbExecHost, d: &Device, k: u32) {
+        let _ = self.slot_done_span(h, d, k);
+    }
+
+    fn slot_done_checked(&self, h: &PnVkbExecHost, d: &Device, k: u32) {
+        let Some((tick, span_ns)) = self.slot_done_span(h, d, k) else {
+            return;
+        };
+        let begin_ns = self.slot(k).begin_ns.load(Relaxed);
+        let wall_ns = if begin_ns != 0 {
+            (h.now)().saturating_sub(begin_ns)
+        } else {
+            0
+        };
+        if timestamp_period_suspect(span_ns, wall_ns) && !self.period_warned.swap(true, Relaxed) {
+            h.red(format!(
+                "GPU time: timestampPeriod {tick:.2} ns looks too high (GPU span {:.1} ms vs wall {:.1} ms)",
+                span_ns as f64 / 1e6,
+                wall_ns as f64 / 1e6
+            ));
+        }
+    }
+
+    fn slot_done_span(&self, h: &PnVkbExecHost, d: &Device, k: u32) -> Option<(f64, u64)> {
         let s = self.slot(k);
         if !s.timed.replace(false) {
-            return;
+            return None;
         }
         let parts = s.parts.load(Relaxed).clamp(1, PARTS);
         let frame = s.frame.load(Relaxed);
@@ -316,8 +339,9 @@ impl Times {
         let ok = d.results(self.parts.load(Relaxed), k * PER_SLOT, t, 0) == 0;
         let f = self.frame(frame);
         if f.number.load(SeqCst) != frame {
-            return;
+            return None;
         }
+        let mut out = None;
         let (first, last) = (t[0][0], t[t.len() - 1][0]);
         if ok && last > first {
             let tick = d.d.tick_ns;
@@ -335,25 +359,12 @@ impl Times {
                 ));
             }
             f.busy.fetch_add((p.busy as f64 * tick) as u64, SeqCst);
-            let span_ns = (last.saturating_sub(first) as f64 * tick) as u64;
-            f.span.fetch_add(span_ns, SeqCst);
-            let begin_ns = s.begin_ns.load(Relaxed);
-            let wall_ns = if begin_ns != 0 {
-                (h.now)().saturating_sub(begin_ns)
-            } else {
-                0
-            };
-            if timestamp_period_suspect(span_ns, wall_ns) && !self.period_warned.swap(true, Relaxed)
-            {
-                h.red(format!(
-                    "GPU time: timestampPeriod {:.2} ns looks too high (GPU span {:.1} ms vs wall {:.1} ms)",
-                    tick,
-                    span_ns as f64 / 1e6,
-                    wall_ns as f64 / 1e6
-                ));
-            }
+            let ns = |t: u64| (t as f64 * tick) as u64;
+            f.span.fetch_add(ns(last) - ns(first), SeqCst);
+            out = Some((tick, ((last - first) as f64 * tick) as u64));
         }
         f.pending.fetch_sub(1, SeqCst);
+        out
     }
 
     /// Slot `k` is used again: the times of its reports are read before its queries are reset.
@@ -656,7 +667,10 @@ pub extern "C" fn pn_vkb_times_begin(cmd: *mut c_void, slot: u32, frame: u64) {
         true => EXEC.times.slot(slot).ran.count(),
         false => u32::MAX,
     });
-    with(|h, d| EXEC.times.begin(h, d, cmd, slot, frame));
+    with(|h, d| {
+        EXEC.times.slot(slot).begin_ns.store((h.now)(), Relaxed);
+        EXEC.times.begin(h, d, cmd, slot, frame);
+    });
 }
 
 /// The part being recorded draws with these shaders (0: none), for the lines about a hang and a long part.
@@ -672,7 +686,7 @@ pub fn dispatched(compute: u64) {
 /// The GPU is done with the submission in `slot`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_times_done(slot: u32) {
-    with(|h, d| EXEC.times.slot_done(h, d, slot));
+    with(|h, d| EXEC.times.slot_done_checked(h, d, slot));
 }
 
 /// `slot` is about to be used again, its work done.

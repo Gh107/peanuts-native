@@ -989,8 +989,14 @@ mod tests {
         }
     }
 
+    fn global_vp_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     #[test]
     fn copy_clips_large_mappings_and_zero_fills_only_holes() {
+        let _vp = global_vp_lock();
         let mut backing = vec![0x5a; LEAF as usize];
         backing[LEAF as usize - 1] = 0x37;
         let mut physical = object(LEAF);
@@ -1043,6 +1049,7 @@ mod tests {
     /// Frame capture hashes and copies a record's memory in place: it must not take a range that touches a pool's own.
     #[test]
     fn a_pools_own_range_is_what_the_kernel_cannot_read() {
+        let _vp = global_vp_lock();
         let page = host_page();
         let mut physical = object(0x4000);
         let mut storage = vec![0u8; 0x8000];
@@ -1103,6 +1110,7 @@ mod tests {
 
     #[test]
     fn unaligned_requests_are_refused_without_moving_generation() {
+        let _vp = global_vp_lock();
         let mut o = object(0x100000);
         // SAFETY: local object reserved and released within this test.
         unsafe { pn_mem_vp_reserve(&mut o, 0x10000) };
@@ -1129,6 +1137,7 @@ mod tests {
 
     #[test]
     fn maybe_contains_tracks_envelope() {
+        let _vp = global_vp_lock();
         let mut o = object(0x100000);
         assert!(!pn_mem_vp_maybe_contains(0x1000, 16));
         // SAFETY: local object reserved and released within this test.

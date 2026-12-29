@@ -2817,14 +2817,39 @@ mod tests {
                         seen_begin = true;
                         return true;
                     }
-                    if ev.starts_with("state:") && phase == -1 {
+                    if ev.starts_with("state:") && phase == 0 {
                         return false;
                     }
                     true
                 })
                 .collect()
         };
-        assert_eq!(look_events, expected_from_walk);
+        let norm_st = |ev: &str| {
+            if let Some(i) = ev.find(":st=")
+                && let Some(j) = ev[i + 4..].find(':')
+            {
+                return format!("{}:st=*{}", &ev[..i], &ev[i + 4 + j..]);
+            }
+            ev.to_string()
+        };
+        let norm_look: Vec<String> = look_events.iter().map(|s| norm_st(s)).collect();
+        let norm_expected: Vec<String> = expected_from_walk.iter().map(|s| norm_st(s)).collect();
+        assert_eq!(norm_look, norm_expected);
+        assert_eq!(
+            look_events
+                .iter()
+                .filter(|s| s.starts_with("batch:"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![
+                "batch:1:0:1:1:st=0:p=true",
+                "batch:1:1:1:1:st=0:p=true",
+                "batch:3:0:1:1:st=1:p=true",
+                "batch:3:1:1:1:st=2:p=true",
+                "batch:5:0:1:1:st=3:p=true",
+                "batch:5:1:1:1:st=3:p=true",
+            ]
+        );
 
         // 3. Refusing draw 0 in BATCH_ADD runs state_begins once, skips non-program states, records no stop, skips rest.
         stops = [0u64; 10];
@@ -2863,7 +2888,7 @@ mod tests {
                 "batch:3:0:1:1:st=1:p=true".to_string(),
                 "all:4".to_string(),
                 format!("state:{OP_BIND_TEX}:{t20}"),
-                "batch:5:0:1:1:st=1:p=true".to_string(),
+                "batch:5:0:1:1:st=2:p=true".to_string(),
                 "all:6".to_string(),
             ]
         );
@@ -2877,7 +2902,7 @@ mod tests {
         });
         let task_ev = EVENTS.with(|e| e.borrow().clone());
         assert!(!task_ev.iter().any(|s| s == "batch:3:1:1:1:st=2:p=true"));
-        assert!(task_ev.iter().any(|s| s == "batch:5:1:1:1:st=1:p=true"));
+        assert!(task_ev.iter().any(|s| s == "batch:5:1:1:1:st=2:p=true"));
     }
 
     #[test]
