@@ -19,6 +19,7 @@ use rt_rendergraph::{PN_RG_END_WORK, pn_rg_refusal_count};
 use rt_texture::bcn::is_bcn_nvn_format;
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::pn_tex_block;
+use rt_texture::transfer::copy_batches;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt;
 use std::sync::OnceLock;
@@ -148,7 +149,7 @@ const D16: i32 = 124;
 const D32F: i32 = 126;
 const S8: i32 = 127;
 const TARGET_3D: i32 = 2;
-/// `VkBufferImageCopy`s in one command: a copy of more layers leaves the rest out.
+/// `VkBufferImageCopy`s in one command. Larger arrays use consecutive batches.
 const REGIONS: usize = 64;
 /// Bytes a copy takes through the CPU at most, and texels decoded from them.
 const CPU_BYTES: u64 = 64 << 20;
@@ -539,6 +540,14 @@ impl Copying<'_> {
                 0
             };
         }
+        let available = slices(im, level);
+        let Some(batches) = copy_batches(first, z, r.layers, available, r.volume, REGIONS) else {
+            static SAID: AtomicI32 = AtomicI32::new(0);
+            self.h.red_once(&SAID, || format!(
+                "{what}: view layer {first}, z {z} and {} slices exceed level {level} with {available} slices", r.layers
+            ));
+            return 0;
+        };
         let (bw, bh, bpb) = (u64::from(f.bw), u64::from(f.bh), u64::from(f.bpb));
         let row_bytes = (width as u64).div_ceil(bw) * bpb;
         let rows = (height as u64).div_ceil(bh);
@@ -628,81 +637,79 @@ impl Copying<'_> {
             (row, layer_bytes) = (row_bytes, row_bytes * rows);
         }
         let mut regions = [BufferImageCopy::default(); REGIONS];
-        let count = if r.volume {
-            1
-        } else {
-            REGIONS.min(r.layers as usize)
-        };
-        for (i, region) in regions[..count].iter_mut().enumerate() {
-            let i = i as u32;
-            *region = BufferImageCopy {
-                buffer_offset: place.1.wrapping_add(u64::from(i).wrapping_mul(layer_bytes)),
-                row_length: (row / bpb * bw) as u32,
-                image_height: (layer_bytes / row * bh) as u32,
-                aspect,
-                level,
-                layer: r.layer(i),
-                layers: 1,
-                offset: [x, y, if r.volume { z } else { 0 }],
-                extent: [
-                    width as u32,
-                    height as u32,
-                    if r.volume { r.layers } else { 1 },
-                ],
-            };
-        }
         let f = &self.d.fns;
         if into {
             if !staged {
                 self.diag_read(c.src, span);
             }
-            // SAFETY: a live image and a buffer of the replay's, outside a pass.
-            unsafe {
-                call!(f.copy_buffer_to_image(
-                    self.cmd(),
-                    place.0,
-                    im.img as u64,
-                    LAYOUT_GENERAL,
-                    count as u32,
-                    regions.as_ptr()
-                ));
-                (self.c.written)(image, HERE.as_ptr(), line!() as c_int);
-            }
-            // a game that moves a texture's storage with buffer copies finds the copy's result there, too
-            self.mirror(&r, place, layer_bytes, row, row.wrapping_mul(rows));
         } else {
-            // SAFETY: plain notes.
+            // SAFETY: plain notes for the entire destination, once per copy.
             unsafe {
                 (self.p.gpu_writes)(c.src, span);
                 (self.p.shadow_writes)(c.src, span);
             }
-            // SAFETY: as above.
+        }
+        for batch in batches {
+            let count = batch.len();
+            for (region, i) in regions.iter_mut().zip(batch) {
+                *region = BufferImageCopy {
+                    buffer_offset: place.1.wrapping_add(u64::from(i).wrapping_mul(layer_bytes)),
+                    row_length: (row / bpb * bw) as u32,
+                    image_height: (layer_bytes / row * bh) as u32,
+                    aspect,
+                    level,
+                    layer: r.layer(i),
+                    layers: 1,
+                    offset: [x, y, if r.volume { z } else { 0 }],
+                    extent: [
+                        width as u32,
+                        height as u32,
+                        if r.volume { r.layers } else { 1 },
+                    ],
+                };
+            }
+            // SAFETY: both resources are live, outside a pass. Each batch fits the region array.
             unsafe {
-                call!(f.copy_image_to_buffer(
-                    self.cmd(),
-                    im.img as u64,
-                    LAYOUT_GENERAL,
-                    place.0,
-                    count as u32,
-                    regions.as_ptr()
-                ));
-            }
-            if bounce {
-                self.barrier((HERE, line!()));
-                let rows_apart = if row_stride != 0 {
-                    row_stride
+                if into {
+                    call!(f.copy_buffer_to_image(
+                        self.cmd(),
+                        place.0,
+                        im.img as u64,
+                        LAYOUT_GENERAL,
+                        count as u32,
+                        regions.as_ptr()
+                    ));
                 } else {
-                    row_bytes
-                };
-                let layers_apart = if image_stride != 0 {
-                    image_stride
-                } else {
-                    rows_apart.wrapping_mul(rows)
-                };
-                guest_rows(rows_apart, layers_apart, place, &|guest, tight| {
-                    self.copy(tight, guest, row_bytes);
-                });
+                    call!(f.copy_image_to_buffer(
+                        self.cmd(),
+                        im.img as u64,
+                        LAYOUT_GENERAL,
+                        place.0,
+                        count as u32,
+                        regions.as_ptr()
+                    ));
+                }
             }
+        }
+        if into {
+            // SAFETY: a live image, after all of its regions.
+            unsafe { (self.c.written)(image, HERE.as_ptr(), line!() as c_int) };
+            self.mirror(&r, place, layer_bytes, row, row.wrapping_mul(rows));
+        } else if bounce {
+            self.barrier((HERE, line!()));
+            let rows_apart = if row_stride != 0 {
+                row_stride
+            } else {
+                row_bytes
+            };
+            let layers_apart = if image_stride != 0 {
+                image_stride
+            } else {
+                rows_apart.wrapping_mul(rows)
+            };
+            guest_rows(rows_apart, layers_apart, place, &|guest, tight| {
+                self.copy(tight, guest, row_bytes);
+            });
         }
         self.operation();
         self.barrier((HERE, line!()));
