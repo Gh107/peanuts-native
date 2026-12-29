@@ -477,15 +477,8 @@ impl LiveList {
     }
 
     #[inline]
-    fn insert(&mut self, cur: u64, slot_idx: u32, entry_gen: u64) {
+    fn insert_unique(&mut self, cur: u64, slot_idx: u32, entry_gen: u64) {
         self.ensure_epoch(cur);
-        if self
-            .slots
-            .iter()
-            .any(|r| r.slot_idx == slot_idx && r.entry_gen == entry_gen)
-        {
-            return;
-        }
         self.slots.push(LiveSlotRef {
             slot_idx,
             entry_gen,
@@ -556,6 +549,8 @@ fn index_slot(
 ) {
     let mut need_wide = false;
     let mut need_unsized = false;
+    let mut seen_small = [usize::MAX; 8];
+    let mut seen_n = 0usize;
     for br in ranges {
         if br.unsized_ub {
             need_unsized = true;
@@ -564,17 +559,35 @@ fn index_slot(
             BufSpan::Empty => {}
             BufSpan::Pages(p0, p1) => {
                 for p in p0..=p1 {
-                    page_buckets[ub_page_bucket(p)].insert(cur, slot_idx, entry_gen);
+                    let bi = ub_page_bucket(p);
+                    if seen_small[..seen_n].contains(&bi) {
+                        continue;
+                    }
+                    if seen_n < seen_small.len() {
+                        seen_small[seen_n] = bi;
+                        seen_n += 1;
+                    } else {
+                        let list = &page_buckets[bi];
+                        if list.epoch == cur
+                            && list
+                                .slots
+                                .iter()
+                                .any(|r| r.slot_idx == slot_idx && r.entry_gen == entry_gen)
+                        {
+                            continue;
+                        }
+                    }
+                    page_buckets[bi].insert_unique(cur, slot_idx, entry_gen);
                 }
             }
             BufSpan::Wide => need_wide = true,
         }
     }
     if need_wide {
-        wide_bufs.insert(cur, slot_idx, entry_gen);
+        wide_bufs.insert_unique(cur, slot_idx, entry_gen);
     }
     if need_unsized {
-        unsized_ub_slots.insert(cur, slot_idx, entry_gen);
+        unsized_ub_slots.insert_unique(cur, slot_idx, entry_gen);
     }
 }
 
@@ -681,9 +694,11 @@ fn collect_buf_ranges(res: &[PnVkbStageRes], entries: &[PnVkbDescEntry], out: &m
             // Unsized read-only SSBO: use descriptor range when non-zero, else fail closed.
             (false, true, Some(c)) if c > 0 => (c, false),
             (false, true, _) => (0, false),
-            // Sized read-only SSBO: cover declared size and descriptor range.
-            (false, false, Some(c)) => (r.size.max(c), false),
-            (false, false, None) => (r.size, false),
+            // Sized read-only SSBO: bound by declared `r.size` rather than the descriptor range
+            // (`DM_VK_SB_UNBOUNDED=1` expands `e.c` to `V.sb_range` which floods `wide_bufs`).
+            // Overlapping inline UB updates already trip `ub_hazard` (`vka_draw.c:2520`) and bump
+            // `g_ub_flush_epoch` (part of `PnVkbStageKey`).
+            (false, false, _) => (r.size, false),
         };
         out.push(BufRange {
             lo: r.addr,
@@ -945,7 +960,14 @@ impl BindReuseCache {
         self.stage_buf_count = [0; PN_VKB_REUSE_STAGES];
         self.stage_has_buf = 0;
         self.fb_count = 0;
-        self.shader_stats = [ShaderStat::empty(); SHADER_BYPASS_SLOTS];
+        // Retain per-shader hit/miss history across submissions so high-churn shaders stay
+        // bypassed; halve counters once saturated so changing scenes can recover.
+        for s in &mut self.shader_stats {
+            if s.hits.saturating_add(s.misses) >= 1024 {
+                s.hits >>= 1;
+                s.misses >>= 1;
+            }
+        }
         self.invalidate_push(-1);
     }
 
@@ -971,7 +993,19 @@ impl BindReuseCache {
         };
         let q0 = dst >> UB_PAGE_SHIFT;
         let q1 = (end - 1) >> UB_PAGE_SHIFT;
-        if q1 - q0 < UB_MAX_SCAN_PAGES {
+        if q0 == q1 {
+            scan_live_list(
+                &mut self.page_buckets[ub_page_bucket(q0)],
+                &mut self.slots,
+                &mut self.push[0],
+                &mut self.stage_buf_count,
+                &mut self.stage_has_buf,
+                cur,
+                dst,
+                end,
+                expand_ub,
+            );
+        } else if q1 - q0 < UB_MAX_SCAN_PAGES {
             let mut visited = [0u64; UB_PAGE_BUCKETS / 64];
             for p in q0..=q1 {
                 let bi = ub_page_bucket(p);
@@ -1165,6 +1199,7 @@ impl BindReuseCache {
     /// - `res` contains a non-storage sampled binding (`tid > 0`) while `raw_imgs` is empty,
     /// - `res` fails [`is_stage_cacheable`], or
     /// - any unique image pointer overlaps the open render pass's `fb_imgs`.
+    #[cfg(test)]
     fn store_precollected(
         &mut self,
         stage: usize,
@@ -1174,10 +1209,22 @@ impl BindReuseCache {
         raw_imgs: &[u64],
         has_buf_tex: bool,
     ) -> u64 {
-        if has_buf_tex
-            || raw_imgs.len() > PN_VKB_REUSE_MAX_IMGS
-            || !is_stage_cacheable(res, |_| false)
-        {
+        if !is_stage_cacheable(res, |_| false) {
+            return 0;
+        }
+        self.store_precollected_checked(stage, key, res, entries, raw_imgs, has_buf_tex)
+    }
+
+    fn store_precollected_checked(
+        &mut self,
+        stage: usize,
+        key: &PnVkbStageKey,
+        res: &[PnVkbStageRes],
+        entries: &[PnVkbDescEntry],
+        raw_imgs: &[u64],
+        has_buf_tex: bool,
+    ) -> u64 {
+        if has_buf_tex || raw_imgs.len() > PN_VKB_REUSE_MAX_IMGS {
             return 0;
         }
         if raw_imgs.is_empty() && res.iter().any(is_sampled_tex_res) {
@@ -1881,7 +1928,7 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        cache().store_precollected(stage as usize, &k, rslice, eslice, &raw_buf[..ni], false)
+        cache().store_precollected_checked(stage as usize, &k, rslice, eslice, &raw_buf[..ni], false)
     }
 }
 
@@ -3981,8 +4028,48 @@ mod tests {
         }
         assert!(c.lookup(true, 0, &k_good, &r, &mut out).is_some());
 
-        // Reset clears bypass state.
+        // Reset retains bypass state across submissions until counters decay past 1024.
         c.reset();
+        assert_eq!(c.store(0, &k_low, &r, &e), 0);
+        // Simulate sustained churn reaching the 1024 decay threshold.
+        let idx = shader_stat_slot(k_low.shader_key);
+        c.shader_stats[idx].hits = 256;
+        c.shader_stats[idx].misses = 768;
+        c.reset();
+        assert_eq!((c.shader_stats[idx].hits, c.shader_stats[idx].misses), (128, 384));
         assert!(c.store(0, &k_low, &r, &e) > 0);
+    }
+
+    #[test]
+    fn unbounded_ssbo_range_does_not_flood_wide_bufs() {
+        let mut c = new_cache();
+        let k = sample_key(0x7001);
+        let r = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            binding: 1,
+            addr: 0x200_0000,
+            size: 0x1000, // 4 KiB declared
+            ..Default::default()
+        }];
+        let e = [PnVkbDescEntry {
+            a: 0x5555,
+            b: 0,
+            c: 0x800_0000, // 128 MiB from DM_VK_SB_UNBOUNDED=1
+            binding: 1,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_STORAGE_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k, &r, &e) > 0);
+        assert!(c.wide_bufs.slots.is_empty(), "declared 4 KiB SSBO must stay in page bucket");
+        // Unrelated single-page UB update leaves the SSBO cached.
+        let mut out = [PnVkbDescEntry::default(); 4];
+        c.invalidate_ub(0x205_0000, 0x100, 65536);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_some());
+        // Overlapping single-page UB update invalidates it via the page bucket.
+        c.invalidate_ub(0x200_0100, 0x40, 65536);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
     }
 }
