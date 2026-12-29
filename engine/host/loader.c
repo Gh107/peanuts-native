@@ -118,9 +118,8 @@ int dm_game_imports(const char *prefix) {
     return 0;
 }
 
-// SDK major version, from the version string the SDK's libraries keep in the sdk module's read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
-// Switch 2 SDKs name a variant first: "NintendoSdk_nnSdk-Generic_20_5_19", Donkey Kong Bananza).
-// Behaviour that follows the SDK version is decided by it (the NVN API version, the shared-font layout), not by the game profile. 0 = no sdk module or no version string
+// The SDK version in read-only data selects the NVN API and shared-font layout. sdk_strings.rs handles the SDK 12 spelling and Switch 2 variants.
+// Zero means no sdk module or no version string.
 int dm_sdk_major(void) {
     static int major = -1;
     if (major >= 0) return major;
@@ -140,8 +139,7 @@ int dm_sdk_major(void) {
     return major;
 }
 
-// Whether the sdk module was built for the Switch 2 ("Ounce"): its file system access log line names the build spec ("FS_ACCESS: { sdk_version: 20.5.19, spec: Ounce }";
-// Switch 1 SDKs say "spec: NX"). The Switch 2's NVN (NVN2) reports another API version (rt-nvn device_info.rs)
+// The SDK file system log identifies Switch 2 (spec: Ounce) or Switch 1 (spec: NX). NVN2 reports a different API version.
 int dm_sdk_ounce(void) {
     static int ounce = -1;
     if (ounce >= 0) return ounce;
