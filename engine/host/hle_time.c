@@ -48,14 +48,14 @@ static int64_t host_rt_ns(void) { pthread_once(&g_anchor_once, rt_anchor); retur
 // DM_TIME=YYYY-MM-DDTHH:MM[:SS] / DM_TIME_OFFSET=<±seconds>: a custom user clock, as Eden's "set the time" does. The clock runs from
 // there instead of the host's: DM_TIME starts it there (it advances as much as the host clock does), DM_TIME_OFFSET
 // follows the host clock at that offset. DM_FIXED_TIME= keeps precedence (a replay needs the same calendar time every run).
-// both are an offset from the host's real-time clock, fixed at the first call; *steady gets the steady clock's seconds of the same reading (issue #329)
-static int uc_mode = -1; static int64_t uc_arg;   // -1 host clock, 0 offset (DM_TIME_OFFSET, or DM_TIME's start minus the host clock at the first call)   //
-// set once under pthread_once, so a thread that comes second never reads the mode before its offset (issue #329)
+// Both become a constant offset at the first call. The default host clock has zero offset.
+static int64_t uc_arg;
+// Publish the offset once before any thread reads it (issue #329).
 static void user_clock_init(void) {
     int64_t now_ns = host_rt_ns();   // PEANUTS: the anchored real-time clock (PR #365)
     const char *of = pn_env_get("DM_TIME_OFFSET"), *t = pn_env_get("DM_TIME");
-    int mode = -1; int64_t arg = 0;   // PEANUTS
-    if (of && *of) { mode = 0; arg = (int64_t)strtoll(of, NULL, 0); LOG("DM_TIME_OFFSET=%lld: the user clock runs %+lld s off the host clock", (long long)arg, (long long)arg); }
+    int64_t arg = 0;   // PEANUTS
+    if (of && *of) { arg = (int64_t)strtoll(of, NULL, 0); LOG("DM_TIME_OFFSET=%lld: the user clock runs %+lld s off the host clock", (long long)arg, (long long)arg); }
     else if (t && *t) {
         struct tm tm; memset(&tm, 0, sizeof tm); tm.tm_sec = 0;
         if (sscanf(t, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) >= 5) {
@@ -64,26 +64,21 @@ static void user_clock_init(void) {
             // system's), not in UTC. timegm gives the fields as UTC; the zone's offset at that instant moves them back
             int64_t start = (int64_t)timegm(&tm);   // the start as an offset from the host clock (issue #329)
             { struct tm lt; time_t e = (time_t)start; if (localtime_r(&e, &lt)) start -= (int64_t)lt.tm_gmtoff; }
-            mode = 0; arg = start - now_ns / 1000000000;
+            arg = start - now_ns / 1000000000;
             LOG("DM_TIME=%s: the user clock starts there and advances (epoch %lld, local time)", t, (long long)start);
         } else LOG("[RED] DM_TIME=%s: want YYYY-MM-DDTHH:MM[:SS]", t);
     }
-    uc_mode = mode; uc_arg = arg;
+    uc_arg = arg;
 }
-static void user_clock(int64_t *sec, int64_t *nsec, int64_t *steady) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, user_clock_init);
-    int64_t now_ns = host_rt_ns();   // the one reading (issue #329), of the anchored real-time clock (its follow-up)
-    // the user clock and the steady clock from the one reading (issue #329)
-    *steady = now_ns / 1000000000;
-    *sec = now_ns / 1000000000 + (uc_mode == 0 ? uc_arg : 0); *nsec = now_ns % 1000000000;
-}
-// the user time (DM_FIXED_TIME first) and a steady time point of one reading, so a snapshot's or a context's two never fall in different seconds (issue #329)
+// Derive the snapshot's two clocks from a single anchored reading (issue #329).
 static void host_now(int64_t *user, int64_t *user_ns, uint8_t *tp) {
-    int64_t s, ns, st; user_clock(&s, &ns, &st);
-    int64_t ft = fixed_time(); if (ft >= 0) { s = ft; ns = 0; }
-    if (user) *user = s;
-    if (user_ns) *user_ns = ns;
-    if (tp) { memcpy(tp, &st, 8); memcpy(tp + 8, STEADY_SOURCE, 16); }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, user_clock_init);
+    int64_t now = host_rt_ns();
+    PnClockReading r = pn_clock_reading(now, uc_arg, fixed_time());
+    if (user) *user = r.user;
+    if (user_ns) *user_ns = r.nanos;
+    if (tp) { memcpy(tp, &r.steady, 8); memcpy(tp + 8, STEADY_SOURCE, 16); }
 }
 static int64_t user_now(void) { int64_t s; host_now(&s, NULL, NULL); return s; }
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }

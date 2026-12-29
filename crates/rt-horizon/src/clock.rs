@@ -3,6 +3,32 @@
 //! Horizon clock snapshots. Steady points can only be compared within one source.
 //! A user's clock context has its own source, independent of the snapshot's point.
 
+/// User time and the steady clock projected from one anchored host reading.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PnClockReading {
+    pub user: i64,
+    pub nanos: i64,
+    pub steady: i64,
+}
+
+/// A replay can pin user time to a nonnegative second. Neither a replay
+/// nor a custom user clock changes the steady point in a snapshot.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_clock_reading(now_ns: i64, offset: i64, fixed: i64) -> PnClockReading {
+    let steady = now_ns / 1_000_000_000;
+    let (user, nanos) = if fixed >= 0 {
+        (fixed, 0)
+    } else {
+        (steady.wrapping_add(offset), now_ns % 1_000_000_000)
+    };
+    PnClockReading {
+        user,
+        nanos,
+        steady,
+    }
+}
+
 type Snapshot = [u8; 0xd0];
 const USER_POINT: usize = 0x08;
 const NETWORK: usize = 0x48;
@@ -75,6 +101,50 @@ pub unsafe extern "C" fn pn_clock_user_change(a: *const u8, b: *const u8) -> PnC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_and_steady_cross_the_second_together() {
+        assert_eq!(
+            pn_clock_reading(1_999_999_999, -3, -1),
+            PnClockReading {
+                user: -2,
+                nanos: 999_999_999,
+                steady: 1
+            }
+        );
+        assert_eq!(
+            pn_clock_reading(2_000_000_000, -3, -1),
+            PnClockReading {
+                user: -1,
+                nanos: 0,
+                steady: 2
+            }
+        );
+        assert_eq!(pn_clock_reading(1_000_000_000, i64::MAX, -1).user, i64::MIN);
+    }
+
+    #[test]
+    fn fixed_time_wins_without_freezing_the_steady_point() {
+        for fixed in [0, 123] {
+            let before = pn_clock_reading(1_900_000_000, 3600, fixed);
+            let after = pn_clock_reading(2_100_000_000, 3600, fixed);
+            assert_eq!(
+                before,
+                PnClockReading {
+                    user: fixed,
+                    nanos: 0,
+                    steady: 1
+                }
+            );
+            assert_eq!(
+                after,
+                PnClockReading {
+                    steady: 2,
+                    ..before
+                }
+            );
+        }
+    }
 
     fn put(s: &mut Snapshot, at: usize, v: i64) {
         s[at..at + 8].copy_from_slice(&v.to_le_bytes());

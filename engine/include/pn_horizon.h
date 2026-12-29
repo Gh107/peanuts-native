@@ -1351,6 +1351,15 @@ typedef struct PnCheatFault {
     char why[32];
 } PnCheatFault;
 
+/**
+ * User time and the steady clock projected from one anchored host reading.
+ */
+typedef struct PnClockReading {
+    int64_t user;
+    int64_t nanos;
+    int64_t steady;
+} PnClockReading;
+
 typedef struct PnClockChange {
     int64_t seconds;
     int64_t nanoseconds;
@@ -3130,6 +3139,12 @@ bool pn_hz_cheat_waits_on_keys(const uint32_t *ins, size_t n);
 bool pn_hz_cheat_value_word(const uint32_t *ins,
                             size_t n,
                             size_t k);
+
+/**
+ * A replay can pin user time to a nonnegative second. Neither a replay
+ * nor a custom user clock changes the steady point in a snapshot.
+ */
+struct PnClockReading pn_clock_reading(int64_t now_ns, int64_t offset, int64_t fixed);
 
 /**
  * Compare steady points first. Across sources both network times must be present.
