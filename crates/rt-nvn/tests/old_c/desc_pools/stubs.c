@@ -6,7 +6,11 @@
 #include <string.h>
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
+#include "rust_calls.h"
+#define h_nvnTexturePoolGetSize RUST(nvnTexturePoolGetSize)
+#define h_nvnTexturePoolGetMemoryOffset RUST(nvnTexturePoolGetMemoryOffset)
+#define h_nvnSamplerPoolGetSize RUST(nvnSamplerPoolGetSize)
+#define h_nvnSamplerPoolGetMemoryOffset RUST(nvnSamplerPoolGetMemoryOffset)
 #else
 #include "old_nvn_dpool.h"
 typedef nvn_dpool_tab PnDescPools;
