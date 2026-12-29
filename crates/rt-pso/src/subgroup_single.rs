@@ -328,6 +328,14 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                         i += len;
                         continue;
                     }
+                    OP_GNU_BALLOT_FIND_LSB | OP_GNU_BALLOT_FIND_MSB => {
+                        if len != 5 || rt != t_u32 {
+                            return Err(format!("unsupported ballot instruction {op}"));
+                        }
+                        // Only bit zero is in scope. Either search yields lane
+                        // zero when set, and has no defined result otherwise.
+                        c0
+                    }
                     OP_GNU_INVERSE_BALLOT | OP_GNU_BALLOT_BIT_COUNT => {
                         let inverse = op == OP_GNU_INVERSE_BALLOT;
                         if inverse && (len != 5 || rt != t_bool)
