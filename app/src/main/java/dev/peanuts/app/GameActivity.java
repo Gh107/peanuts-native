@@ -1237,13 +1237,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     if (!dev.peanuts.smooth.DevView.plain(this)) android.widget.Toast.makeText(this, "Environment lines " + msg, android.widget.Toast.LENGTH_LONG).show();   // Developer view off: the log only
                 }
                 if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
-                boolean fgOn = Lsfg.on(this, id);
-                String fgBack = Lsfg.backendOf(this, id);
-                for (String kv : launchEnv) {
-                    if (kv.startsWith("DM_LSFG=")) fgOn = envOn(kv.substring("DM_LSFG=".length()));
-                    else if (kv.startsWith("DM_FG_BACKEND=")) { String v = kv.substring("DM_FG_BACKEND=".length()).trim(); if (!v.isEmpty()) fgBack = v; }
-                }
-                Native.note("frame generation: " + (fgOn ? "on, " + fgBack : "off") + "; " + Lsfg.note);
+                Native.note(GameLaunchPolicy.frameGenNote(launchEnv, Lsfg.on(this, id), Lsfg.backendOf(this, id), Lsfg.note));
                 Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
                 Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
                 if (resNote != null) Native.note(resNote);
@@ -1273,7 +1267,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** The run's live control file (DM_CTL), null when an env line turned it off: the in-game panel's changes then apply at the next start */
     private static String runCtl;
     /** A numeric switch's value as the host reads it: a number other than 0 is on */
-    static boolean envOn(String v) { return GameLaunchPolicy.envOn(v); }
     static double envNum(String v) { return GameLaunchPolicy.envNum(v); }
 
     /** Whether the running game takes live switches (DM_CTL): the in-game panel says "applies at the next start" otherwise */
