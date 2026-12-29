@@ -290,7 +290,7 @@
     "engine/host/hle_swkbd.c": 277,
     "engine/host/hle_table.c": 14,
     "engine/host/hle_thread.c": 1939,
-    "engine/host/hle_time.c": 246,
+    "engine/host/hle_time.c": 251,
     "engine/host/hle_touch.c": 52,
     "engine/host/loader.c": 1129,
     "engine/host/main.c": 182,
