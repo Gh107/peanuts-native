@@ -5,3 +5,5 @@ function	NVN(nvnDeviceGetSeparateTextureHandle)			moved	crates/rt-nvn/src/device
 function	NVN(nvnDeviceGetTexelFetchHandle)			moved	crates/rt-nvn/src/device_info.rs::fetch_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
 function	NVN(nvnDeviceGetTextureHandle)			moved	crates/rt-nvn/src/device_info.rs::texture_handle	crates/rt-nvn/src/device_info.rs::handles_use_the_descriptor_words_at_their_original_widths	NVN descriptor packing and signed index conversion
 function	nvn_api			moved	crates/rt-nvn/src/device_info.rs::pn_nvn_api	crates/rt-nvn/src/device_info.rs::the_api_version_follows_the_sdk	
+function	nvn_new_serial			moved	crates/rt-nvn/src/device_info.rs::nvn_new_serial	crates/rt-nvn/src/device_info.rs::captured_serials_and_parallel_allocations_share_one_sequence	Keep captured and live serials in one sequence
+function	nvn_serial_floor			moved	crates/rt-nvn/src/device_info.rs::nvn_serial_floor	crates/rt-nvn/src/device_info.rs::captured_serials_and_parallel_allocations_share_one_sequence	Keep captured and live serials in one sequence
