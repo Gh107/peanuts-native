@@ -113,7 +113,12 @@ class Wiring(unittest.TestCase):
     def test_writer(self):
         c = (IMPORT / 'nximport.c').read_text(encoding='utf-8')
         self.assertIn('enum { TLV_NPDM = 1, TLV_NACP = 2, TLV_ICON = 3, TLV_VERSION = 4, TLV_TITLE = 5, TLV_PUBLISHER = 6 };', c)
-        self.assertLess(c.index('if (pkg_meta(&j->pk[p], p == app)) goto out;'), c.index('rc = write_nup(j, out_nup);'))
+        dispatch = 'rc = nx_write_packages(out_nup, j->pk, j->npk, pkg_meta, progress, user);'
+        self.assertLess(c.index(dispatch), c.index('if (rc == 1) rc = write_nup(j, out_nup);'))
+        writer = (REPO / 'crates/rt-host/src/nx_writer.rs').read_text(encoding='utf-8')
+        metadata = writer.index('metadata(pk.add(i as usize), c_int::from(i == owner))')
+        self.assertLess(metadata, writer.index('return 1;'), 'metadata precedes the NUP handoff')
+        self.assertLess(metadata, writer.index('android::run('), 'metadata precedes the NX writer')
         self.assertIn('put64(r + 0x20, k->meta_off); put32(r + 0x28, (uint32_t)k->meta_n);', c)
 
     def test_library(self):

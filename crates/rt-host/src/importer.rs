@@ -15,3 +15,4 @@ mod nx_resume;
 mod nx_sha256;
 mod nx_verify;
 mod nx_zip;
+mod nx_writer;

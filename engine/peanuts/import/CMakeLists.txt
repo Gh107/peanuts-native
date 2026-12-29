@@ -21,7 +21,7 @@ set(NX_RS_ROOT ${NX_CRATES}/rt-host/src/importer.rs)
 set(NX_RS_SOURCES ${NX_RS_ROOT} ${NX_CRATES}/rt-host/src/nx_aes.rs ${NX_CRATES}/rt-host/src/nx_lz4.rs ${NX_CRATES}/rt-host/src/nx_sha256.rs
     ${NX_CRATES}/archives/src/aes_raw.rs ${NX_CRATES}/archives/src/lz4_raw.rs
     ${NX_CRATES}/rt-host/src/nx_verify.rs ${NX_CRATES}/rt-host/src/nx_zip.rs ${NX_CRATES}/rt-host/src/nx_flat.rs
-    ${NX_CRATES}/archives/src/sha256_raw.rs
+    ${NX_CRATES}/archives/src/sha256_raw.rs ${NX_CRATES}/rt-host/src/nx_writer.rs
     ${NX_CRATES}/rt-host/src/nx_maps.rs ${NX_CRATES}/rt-host/src/nx_nca.rs ${NX_CRATES}/rt-host/src/nx_ncz.rs ${NX_CRATES}/rt-host/src/nx_resume.rs ${NX_CRATES}/archives/src/nx/flat_raw.rs
     ${NX_CRATES}/archives/src/nx/maps_raw.rs)   # a new module: here, in importer.rs and in rt-host's lib.rs
 set(NX_RS_OBJ ${CMAKE_CURRENT_BINARY_DIR}/nx_importer_rs.o)
@@ -55,7 +55,7 @@ set(NXIMPORT_SOURCES
 if(ANDROID)
   add_library(nximport SHARED ${NXIMPORT_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/nximport_jni.c)
   target_link_options(nximport PRIVATE -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
-  target_link_libraries(nximport PRIVATE log z)   # z: zlib, for a deflated member of a firmware .zip (nximport.c font_try_zip_deflate); the NDK ships it
+  target_link_libraries(nximport PRIVATE log z dl)   # z: zlib, for a deflated member of a firmware .zip (nximport.c font_try_zip_deflate); the NDK ships it
 else()
   find_package(Threads REQUIRED)   # the writer's pipeline (pthreads; bionic has them in libc)
   find_package(ZLIB REQUIRED)      # a deflated member of a firmware .zip (nximport.c font_try_zip_deflate)
