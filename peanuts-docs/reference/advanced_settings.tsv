@@ -406,6 +406,7 @@ DM_VK_DYN_FILTER	developer	Diagnostics			text		On; 0 (off) with Qualcomm's drive
 DM_VK_EAGER_TEX	developer	Diagnostics			text			both						
 DM_VK_ENC	developer	Graphics			text			both						
 DM_VK_ENC_BATCH	developer	Graphics			text			both						
+DM_VK_ENC_BINDS	developer	Performance			toggle	Off=0;On=1	Off	both						Opt-in pending gameplay validation
 DM_VK_ENC_SPIN	developer	Performance			text			both						
 DM_VK_ENC_TAIL	developer	Graphics			text			both						
 DM_VK_ENC_THREADS	developer	Graphics			text			both						

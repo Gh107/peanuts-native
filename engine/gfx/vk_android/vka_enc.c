@@ -1,17 +1,6 @@
-// The command encoder thread (DM_VK_ENC, live, default 1): the replay thread's vkCmd* calls into the submission's command buffer are copied into a ring and made on a
-// second thread, so the replay thread's own work (walking the game's commands, descriptors, pipeline lookups) and the driver's recording (about a quarter of the replay
-// thread's time on the Adreno 840) run side by side.
-//
-// - Only calls into the command buffer the replay thread records (vka_enc_start ... vka_enc_stop) are deferred; every other thread, and that thread for any other
-//   command buffer, calls the driver directly (the vk table's vkCmd* entries go through here: vka_enc_install).
-// - Arguments are copied when the call is made (arrays and the structures they point to; a pNext chain the encoder does not copy makes the call wait for the ring and go
-//   directly), so the caller may reuse its memory at once. Objects the calls name must stay alive until the submission's fence (as for any recorded command).
-// - vka_enc_stop (before vkEndCommandBuffer, a part's submit or any other use of the command pool) waits until the encoder thread has made every call: the command
-//   buffer is then complete and the pool is free, until vka_enc_reset_ahead: a pool use between two submissions takes vka_enc_sync. That does so also in the middle of recording, for a direct call that must land in order (the GPU profiler's
-//   timestamps).
-// - With two encoder threads (DM_VK_ENC_THREADS, live, off by default: meant for Qualcomm's own driver, which records slower than the replay thread makes the calls) the parts of a
-//   submission take turns on them, each thread with a ring and a command pool of its own; the parts are still submitted in their order (E_SUBMIT).
-// Single producer (the replay thread), single consumer a ring (its encoder thread); the consumer spins for a short while when the ring runs empty and then sleeps on a futex.
+// Only the active replay buffer is deferred. Pool users and direct fallbacks drain its ring first.
+// Objects must remain live until the submission fence. With two lanes each part has a
+// separate ring and command pool. E_SUBMIT maintains order across the two lanes.
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_engine_config.h"
@@ -265,11 +254,16 @@ static void VKAPI_CALL e_vkCmdBeginRenderPass(VkCommandBuffer cb, const VkRender
 }
 static void VKAPI_CALL e_vkCmdEndRenderPass(VkCommandBuffer cb) { DIRECT(vkCmdEndRenderPass, cb); BEGIN(r_val, E_vkCmdEndRenderPass, 0); END(); }
 static void VKAPI_CALL e_vkCmdEndRendering(VkCommandBuffer cb) { DIRECT(vkCmdEndRendering, cb); BEGIN(r_val, E_vkCmdEndRendering, 0); END(); }
+static PnVkbEncBinds g_binds;
+static int g_filter_binds;
 static void VKAPI_CALL e_vkCmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p) {
-    DIRECT(vkCmdBindPipeline, cb, bp, p); BEGIN(r_pipe, E_vkCmdBindPipeline, 0); r->bp = bp; r->p = p; END();
+    DIRECT(vkCmdBindPipeline, cb, bp, p);
+    if (g_filter_binds && pn_vkb_enc_pipeline(&g_binds, bp, (uintptr_t)p)) return;
+    BEGIN(r_pipe, E_vkCmdBindPipeline, 0); r->bp = bp; r->p = p; END();
 }
 static void VKAPI_CALL e_vkCmdBindDescriptorSets(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t first, uint32_t n, const VkDescriptorSet *s, uint32_t nd, const uint32_t *d) {
     DIRECT(vkCmdBindDescriptorSets, cb, bp, l, first, n, s, nd, d);
+    if (g_filter_binds && pn_vkb_enc_sets(&g_binds, bp, (uintptr_t)l, first, n, s, nd)) return;
     BEGIN(r_sets, E_vkCmdBindDescriptorSets, A8(n * sizeof *s) + A8(nd * sizeof *d)); r->bp = bp; r->l = l; r->first = first; r->n = n; r->nd = nd;
     r->s = (void *)cpy(&at, s, n * sizeof *s); r->d = nd ? (void *)cpy(&at, d, nd * sizeof *d) : NULL; END();
 }
@@ -343,6 +337,7 @@ static void VKAPI_CALL e_vkCmdSetBlendConstants(VkCommandBuffer cb, const float 
 static void VKAPI_CALL e_vkCmdSetLineWidth(VkCommandBuffer cb, float w) { DIRECT(vkCmdSetLineWidth, cb, w); BEGIN(r_val, E_vkCmdSetLineWidth, 0); r->f[0] = w; END(); }
 static void VKAPI_CALL e_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet *w) {
     DIRECT(vkCmdPushDescriptorSetKHR, cb, bp, l, set, n, w);
+    if (g_filter_binds) pn_vkb_enc_write(&g_binds, bp, (uintptr_t)l, set);
     size_t extra = pn_vkb_writes_size(w, n);   // (rt-vk-backend exec/writes.rs)
     if (extra == SIZE_MAX) FALLBACK(vkCmdPushDescriptorSetKHR, cb, bp, l, set, n, w);
     BEGIN(r_push, E_vkCmdPushDescriptorSetKHR, extra); r->bp = bp; r->l = l; r->set = set; r->n = n; r->w = (void *)at;
@@ -352,6 +347,7 @@ static void VKAPI_CALL e_vkCmdPushDescriptorSetKHR(VkCommandBuffer cb, VkPipelin
 void vka_enc_update_bind_set(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayout l, VkDescriptorSet set, uint32_t n, const VkWriteDescriptorSet *w) {
     size_t extra = pn_vkb_writes_size(w, n);
     int m = mine(cb);
+    if (m && g_filter_binds) pn_vkb_enc_write(&g_binds, bp, (uintptr_t)l, 0);
     if (!m || extra == SIZE_MAX) {
         if (m) { g_n_direct++; vka_enc_sync(); }
         if (n) vk.vkUpdateDescriptorSets(V.dev, n, w, 0, NULL);
@@ -524,6 +520,7 @@ static int up(enc_lane *l) {
     return 1;
 }
 void vka_enc_sync(void) {
+    g_binds = (PnVkbEncBinds){0};
     flush_pub();
     for (enc_lane *l = g_lane; l < g_lane + 2; l++) if (l->ph != atomic_load_explicit(&l->tail, memory_order_acquire)) wait_tail(l, l->ph);
 }
@@ -537,6 +534,8 @@ void vka_enc_start(VkCommandBuffer cb) {
     { uint32_t bt = ENC_LIVE_U32(enc_batch, 4096u); g_batch = bt > (1u << 20) ? (1u << 20) : bt; }   // live: from this submission
     { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_cnt, (uint64_t)(us > 100000u ? 100000u : us) * enc_hz() / 1000000u, memory_order_relaxed); }   // live: from this submission
     { uint32_t tb = ENC_LIVE_U32(enc_tail_every, 16384u); atomic_store_explicit(&g_tail_every, tb > (1u << 20) ? (1u << 20) : tb, memory_order_relaxed); }   // live: from this submission
+    int filter = (int32_t)ENC_LIVE_U32(dyn_filter, -1);
+    g_filter_binds = ENC_LIVE_BOOL(enc_binds, 0) && (filter < 0 ? vka_hal_defaults()->dyn_filter : filter) == 1;
     atomic_store(&g_ecb, cb);
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made
@@ -549,6 +548,7 @@ int vka_enc_on(void) { return atomic_load_explicit(&g_ecb, memory_order_relaxed)
 // fn(arg copy) on the encoder thread, in order with the deferred calls (1); 0 = the encoder is off: the caller makes the call itself
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
     VkCommandBuffer cb = atomic_load_explicit(&g_ecb, memory_order_relaxed); if (!cb) return 0;
+    g_binds = (PnVkbEncBinds){0};
     BEGIN(r_call, E_CALL, A8(n)); r->fn = fn; cpy(&at, arg, n); END();
     return 1;
 }

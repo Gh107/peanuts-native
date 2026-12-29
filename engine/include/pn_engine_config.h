@@ -1821,6 +1821,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(bool) memu_arg_align;
     /**
+     * DM_VK_ENC_BINDS filters redundant compute pipelines and descriptor binds (default off).
+     */
+    PN_ATOMIC(bool) enc_binds;
+    /**
      * `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
      * giving the storage back).
      */
