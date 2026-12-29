@@ -32,6 +32,7 @@ static double gate_default(const char *key, double def) {   // legacy default (r
 #include <math.h>
 #include <sys/stat.h>
 _Atomic bool vka_ub_slot_memo;
+_Atomic bool vka_enc_binds;
 _Atomic uint32_t vka_env_gen = 1;   // 1: call sites' zeroed caches read their switch on the first call
 static void ctl_sync_live_all(void);
 // The launcher's environment set (nxlaunch.c, after its setenv lines): a switch read before it (the present thread starts with the window, before the game's environment:
@@ -73,7 +74,7 @@ static const char *const g_restart[] = {"DM_RES_SCALE", "DM_RES_SCALE_POT", /* P
                                         "DM_VK_PSO_ASYNC", "DM_VK_SPV_OVERRIDE", "DM_VK_TL_HOST", "DM_VK_TABLE_POOL", /* handle tables through the pool (rt-pso module/tables.rs) */ "DM_VK_CS_IMG_UBO", /* compute UBO_PTR storage images (rt-pso module/images.rs) */ "DM_VK_XFB", /* transform feedback (vka_tf.c) */ "DM_VK_UBWC_RAWVIEW", /* the device extension (vka_dev.c) */ "DM_VK_RC_GPU", /* the device extension (vka_dev.c, vka_exec.c) */ "DM_VK_DEPTH_ONLY_BLEND", /* read at pipeline creation (vka_pso.c pstate_fill) */
                                         "DM_VK_FD_ALIAS", /* the exported alias, chosen when the device is made (vka_fd_alias.h) */ "DM_VK_DISP_OBJ", /* its table is made at the first dispatch (crates/rt-vk-backend diag/dispatch.rs) */ "DM_VK_MESH_PAYLOAD_DIRECT", /* read when a mesh shader's compute form is made (vka_memu.c) */ NULL};
 // Switches the replay reads again after a change (VKA_ENV, or at use); a table, so the log line can say which kind a key is
-static const char *const g_live[] = {"DM_VK_UB_SLOT_MEMO", "DM_VK_TBUF_KEEP_PASS", "DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
+static const char *const g_live[] = {"DM_VK_UB_SLOT_MEMO", "DM_VK_ENC_BINDS", "DM_VK_TBUF_KEEP_PASS", "DM_VK_TABLE_PREMAKE", /* PEANUTS: a table's first textures made at the draw (vka_draw.c make_images) */ "DM_VK_DRAW", "DM_VK_STATS", "DM_VK_HANG_S", "DM_VK_HANG_EXIT", "DM_VK_FRAME_RATE", "DM_VK_FRAME_RATE_HOLD", "DM_VK_PCACHE_SAVE_S", "DM_VK_GPL_GIVEUP", "DM_VK_GPL_PROBE", "DM_VK_PREWARM_KEEP", "DM_VK_PRETRANSFORM", "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_TEX_TRACK",
                                      "DM_VK_CHUNK", "DM_VK_ARM_RES_ATOMIC", "DM_VK_PASS_CLEARS", "DM_VK_DS_CLEAR_PASS", "DM_VK_SCRATCH_DEPTH", "DM_VK_PASS_KEEP", "DM_VK_DYN_FILTER", "DM_VK_DS_PASS" /* PEANUTS(upstream-candidate) */, "DM_VK_PROF", "DM_VK_ROWS", "DM_VK_SYNCLOG", "DM_VK_UBWC", "DM_VK_RGBA8UI_PLAIN", "DM_VK_IMG_UPGRADE", "DM_VK_DONE_LAST", "DM_VK_AFF_REPLAY", "DM_VK_AFF_ALL",
                                      "DM_VK_NANSCAN_DUMP", "DM_VK_TEX_STATS", "DM_VK_TEX_STATS_LINES", "DM_VK_TEX_STATS_DRAWS", "DM_VK_TEX_STATS_TABLE", "DM_VK_RT_LOG", "DM_VK_RT_LOG_LINES", "DM_VK_VB_FILTER", "DM_VK_ENC_BATCH", "DM_VK_ENC_SPIN", "DM_VK_BAR_KEEP", "DM_VK_BLEND_COPY" /* PEANUTS */, "DM_VK_DRV_MEMO", "DM_VK_PUSH_DELTA", "DM_VK_UPLOAD_MT", "DM_VK_UPLOAD_MT_MIN", "DM_VK_UPLOAD_MT_BCN",
                                      "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_FPS_LIMIT", /* the host's limiter (hle_fpslock.c) */ "DM_VK_DISPATCH_ORDER",
@@ -130,6 +131,8 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     if (!live || !key) return;
     if (!strcmp(key, "DM_VK_UB_SLOT_MEMO")) {
         atomic_store_explicit(&vka_ub_slot_memo, ctl_parse_bool(val, false), memory_order_release);
+    } else if (!strcmp(key, "DM_VK_ENC_BINDS")) {
+        atomic_store_explicit(&vka_enc_binds, ctl_parse_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG")) {
         atomic_store_explicit(&live->lsfg_enabled, ctl_parse_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG_MULT")) {
@@ -281,7 +284,7 @@ static void ctl_sync_live_all(void) {
     struct PnLiveControls *live = vka_rt_live();
     if (!live) return;
     static const char *const k_live_keys[] = {
-        "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_LSFG_MIN_FPS", "DM_VK_UB_SLOT_MEMO",
+        "DM_LSFG", "DM_LSFG_MULT", "DM_LSFG_TARGET", "DM_LSFG_FLOW", "DM_LSFG_MIN_FPS", "DM_VK_UB_SLOT_MEMO", "DM_VK_ENC_BINDS",
         "DM_VK_FSR", "DM_VK_FSR_SHARP", "DM_VK_FSR3_SHARP", "DM_VK_NDSR", "DM_VK_NDSR_SHARP",
         "DM_VK_NDSR_INPUT", "DM_VK_GSR2_CLARITY", "DM_VK_DLSS", "DM_VK_DLSS_SHARP",
         "DM_VK_PRESENT_NEAREST", "DM_VK_PRESENT_SGSR", "DM_VK_CRT", "DM_VK_CRT_LINES",

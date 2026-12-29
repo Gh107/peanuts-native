@@ -543,8 +543,6 @@ pub struct PnLiveControls {
     pub vpool_spill: AtomicBool,
     /// `DM_VK_MEMU_ARG_ALIGN`: use the 16-byte aligned copy of indirect mesh dispatch arguments (default `true`).
     pub memu_arg_align: AtomicBool,
-    /// DM_VK_ENC_BINDS filters redundant compute pipelines and descriptor binds (default off).
-    pub enc_binds: AtomicBool,
     /// `DM_VK_TILED_WB`: write back rendered mips into block-linear storage (default `1`; `2` = by the CPU where another thread is
     /// giving the storage back).
     pub tiled_wb: AtomicI32,
@@ -910,7 +908,6 @@ impl PnLiveControls {
             rc_query_mem: AtomicBool::new(false),
             mesh_emu_bar: AtomicBool::new(true),
             enc_enabled: AtomicBool::new(true),
-            enc_binds: AtomicBool::new(false),
             bar_narrow: AtomicBool::new(true),
             gpuprof_list: AtomicBool::new(false),
             maps_cache: AtomicBool::new(true),
@@ -1803,10 +1800,6 @@ impl PnLiveControls {
             "DM_VK_MEMU_ARG_ALIGN" => {
                 self.memu_arg_align.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
-            "DM_VK_ENC_BINDS" => {
-                self.enc_binds
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
-            }
             "DM_VK_ENC" => {
                 self.enc_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
@@ -2221,7 +2214,6 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_MESH_EMU_BAR",
     "DM_VK_MEMU_ARG_ALIGN",
     "DM_VK_ENC",
-    "DM_VK_ENC_BINDS",
     "DM_VK_ENC_BATCH",
     "DM_VK_ENC_SPIN",
     "DM_VK_ENC_TAIL",

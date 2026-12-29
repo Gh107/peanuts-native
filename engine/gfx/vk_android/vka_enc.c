@@ -535,7 +535,7 @@ void vka_enc_start(VkCommandBuffer cb) {
     { uint32_t us = ENC_LIVE_U32(enc_spin_us, 200u); atomic_store_explicit(&g_spin_cnt, (uint64_t)(us > 100000u ? 100000u : us) * enc_hz() / 1000000u, memory_order_relaxed); }   // live: from this submission
     { uint32_t tb = ENC_LIVE_U32(enc_tail_every, 16384u); atomic_store_explicit(&g_tail_every, tb > (1u << 20) ? (1u << 20) : tb, memory_order_relaxed); }   // live: from this submission
     int filter = (int32_t)ENC_LIVE_U32(dyn_filter, -1);
-    g_filter_binds = ENC_LIVE_BOOL(enc_binds, 0) && (filter < 0 ? vka_hal_defaults()->dyn_filter : filter) == 1;
+    g_filter_binds = atomic_load_explicit(&vka_enc_binds, memory_order_relaxed) && (filter < 0 ? vka_hal_defaults()->dyn_filter : filter) == 1;
     atomic_store(&g_ecb, cb);
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made
