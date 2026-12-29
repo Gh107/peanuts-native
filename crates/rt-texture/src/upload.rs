@@ -388,6 +388,12 @@ fn mip(v: u32, lv: u32) -> u32 {
 /// cannot deswizzle, leaves the upload to the serial path, which reports it).
 pub fn plan(i: &UploadIn, mut rows: impl FnMut(u32) -> Option<u32>) -> Option<UploadPlan> {
     if i.refused
+        || i.threads <= 0
+        || i.levels == 0
+        || i.layers == 0
+        || i.w == 0
+        || i.h == 0
+        || (i.is3d && i.depth == 0)
         || (i.bcn && (i.is3d || i.bcn_bpb == 0 || !i.bcn_mt))
         || i.bw == 0
         || i.bh == 0
@@ -403,20 +409,23 @@ pub fn plan(i: &UploadIn, mut rows: impl FnMut(u32) -> Option<u32>) -> Option<Up
         return None; // (decoded into an uncompressed format: 1x1 blocks)
     }
     let z_of = |lv| if i.is3d { mip(i.depth, lv) } else { 1 };
-    let total: u64 = (0..i.levels)
-        .map(|lv| {
-            let (w, h) = (mip(i.w, lv), mip(i.h, lv));
-            u64::from(w.div_ceil(u32::from(i.bw)))
-                * u64::from(i.bpb)
-                * u64::from(h.div_ceil(u32::from(i.bh)))
-                * u64::from(z_of(lv))
-                * u64::from(i.layers)
-        })
-        .sum();
-    if total < u64::from(i.min_bytes.max(1)) || i.threads <= 0 || (i.bcn && total > BCN_MAX_BYTES) {
+    // Validate the entire scratch requirement before asking for storage rows or building jobs.
+    // A wrapped level size would also invalidate the per-piece offsets used by the workers.
+    i.base.checked_add(i.levels - 1)?;
+    let total = (0..i.levels).try_fold(0u64, |sum, lv| {
+        let (w, h) = (mip(i.w, lv), mip(i.h, lv));
+        let pitch = u64::from(w.div_ceil(u32::from(i.bw))) * u64::from(i.bpb);
+        let bytes = pitch
+            .checked_mul(u64::from(h.div_ceil(u32::from(i.bh))))?
+            .checked_mul(u64::from(z_of(lv)))?
+            .checked_mul(u64::from(i.layers))?;
+        sum.checked_add(bytes)
+    })?;
+    if total < u64::from(i.min_bytes) || (i.bcn && total > BCN_MAX_BYTES) {
         return None;
     }
     let mut p = UploadPlan::default();
+    p.pieces.try_reserve_exact(npieces as usize).ok()?;
     for lv in 0..i.levels {
         let (w, h, z) = (mip(i.w, lv), mip(i.h, lv), z_of(lv));
         let (bx, by) = (w.div_ceil(u32::from(i.bw)), h.div_ceil(u32::from(i.bh)));
