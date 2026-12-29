@@ -1,25 +1,17 @@
-// nv:: (the GPU driver glue layer beneath NVN: creates transfer memory, connects to the nvdrv service). NVN has been replaced wholesale with a host null device, so this layer has nothing to do.
-// The allocator callbacks are recorded in the host global g_nv_alloc; the graphics layer takes them from here later when it needs to allocate memory with the game's allocator.
 #include "../host/hle.h"
-
 typedef void *(*nv_alloc_fn)(unsigned long size, unsigned long align, void *user);
 typedef void (*nv_free_fn)(void *p, void *user);
 typedef void *(*nv_realloc_fn)(void *p, unsigned long size, void *user);
 struct nv_allocator { nv_alloc_fn alloc; nv_free_fn free; nv_realloc_fn realloc; void *user; };
 struct nv_allocator g_nv_alloc, g_nv_devtools_alloc;
-// The graphics pool the game installs (nv::MemoryInfo reports on it). Nothing is allocated from it on the host: the graphics layer allocates its own Metal objects
 static struct { void *mem; unsigned long size; int inited; } g_nv_pool;
 
 #define WHY "NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do"
-// An old SDK's movie library runs natively and takes its memory from the driver: android::HeapObject's operator new is NvOsAlloc (Nights of Azure 2, SDK 1.6.0, subsdk4+0x73cc4). The driver
-// serves that from the allocator given here, else from a heap in nv::InitializeGraphics' pool, which the host never makes: every request came back null and the first movie crashed
-// (subsdk4+0x73b80). So the SDK's own function, which only keeps the callbacks, runs too where the module has that class
-#define NV_SETALLOC "_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_"
-HLE_FORCE(NV_SETALLOC, WHY "; allocator recorded in g_nv_alloc, and given to the SDK's movie library",
+HLE_FORCE("_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_alloc",
           void, h_nv_SetAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) {
     g_nv_alloc = (struct nv_allocator){a, f, r, u};
-    void (*own)(nv_alloc_fn, nv_free_fn, nv_realloc_fn, void *) = guest_sym("_ZN7android10HeapObjectnwEm") ? guest_sym(NV_SETALLOC) : NULL;
-    if (own) { own(a, f, r, u); LOG("nv::SetGraphicsAllocator: also given to the SDK's driver, whose allocator its movie library uses"); }
+    if (pn_hz_movie_allocator(guest_sym, a, f, r, u))
+        LOG("nv::SetGraphicsAllocator: also given to the SDK's driver, whose allocator its movie library uses");
 }
 HLE_FORCE("_ZN2nv28SetGraphicsDevtoolsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", WHY "; allocator recorded in g_nv_devtools_alloc",
           void, h_nv_SetDevAlloc, nv_alloc_fn a, nv_free_fn f, nv_realloc_fn r, void *u) { g_nv_devtools_alloc = (struct nv_allocator){a, f, r, u}; }

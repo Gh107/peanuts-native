@@ -2201,6 +2201,12 @@ typedef struct PnAacCodec {
     bool (*get_int32)(void *format, const char *key, int32_t *value);
 } PnAacCodec;
 
+typedef void *(*PnMovieAlloc)(size_t, size_t, void*);
+
+typedef void (*PnMovieFree)(void*, void*);
+
+typedef void *(*PnMovieRealloc)(void*, size_t, void*);
+
 /**
  * A picture in a decoder's buffer. The crop is `width` x `height` from its left and top edge.
  */
@@ -4950,6 +4956,19 @@ int32_t pn_hz_aac_decode(struct PnAac *aac,
                          int64_t time_us,
                          int16_t *out,
                          int32_t most);
+
+/**
+ * Forward the game's callbacks when the SDK uses NvOsAlloc for android::HeapObject.
+ *
+ * # Safety
+ * `lookup` returns guest symbol addresses or null. The SDK setter must have the
+ * SetGraphicsAllocator ABI. The callbacks and user data live as long as the SDK uses them.
+ */
+bool pn_hz_movie_allocator(void *(*lookup)(const char*),
+                           PnMovieAlloc alloc,
+                           PnMovieFree free,
+                           PnMovieRealloc realloc,
+                           void *user);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
