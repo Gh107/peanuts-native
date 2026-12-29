@@ -74,6 +74,8 @@ pub(super) struct Output {
     pub(super) disk_reads: usize,
     pub snapshots: HashMap<Id, Vec<Member>>,
     pub probe: Option<Stream>,
+    pub worker: Option<super::Worker>,
+    pub digests: Vec<u8>,
 }
 
 pub(super) fn put32(b: &mut [u8], at: usize, n: u32) {
@@ -106,6 +108,8 @@ impl Output {
             disk_reads: 0,
             snapshots: HashMap::new(),
             probe: None,
+            worker: None,
+            digests: Vec::new(),
         })
     }
 
@@ -127,8 +131,8 @@ impl Output {
         self.replay.clear();
     }
 
-    // Borrow cached RAW blocks directly for both comparisons and hashing.
-    // Only compressed blocks and cache misses need the scratch buffer.
+    // During staging a comparison can borrow cached RAW blocks directly.
+    // During replay always fill dst so the hash worker can take ownership.
     pub fn with_block<T>(
         &mut self,
         id: u32,
@@ -149,7 +153,12 @@ impl Output {
         }
         let bytes = if row[16] == 0 {
             if let Some(raw) = cached {
-                raw
+                if retain {
+                    raw
+                } else {
+                    dst.copy_from_slice(raw);
+                    dst
+                }
             } else {
                 read_at(&self.file, off, dst)?;
                 if retain {
@@ -179,6 +188,53 @@ impl Output {
             }
         }
         Ok(consume(bytes))
+    }
+
+    // The NCA header depends on the completed IVFC tree. Feed its ordered
+    // SHA-256 stream while the caller reads and verifies the next batch.
+    // This runs after the input pipeline has released its buffers.
+    pub fn hash_blocks(
+        &mut self,
+        ids: &[u32],
+        hash: &mut crate::nx::sha256::Sha256,
+    ) -> io::Result<()> {
+        const BATCH: usize = 16;
+        if ids.len() < BATCH * 4 || std::thread::available_parallelism().is_ok_and(|n| n.get() == 1)
+        {
+            let mut buf = vec![0; BLOCK];
+            for &id in ids {
+                self.poll()?;
+                self.with_block(id, &mut buf, false, |bytes| hash.update(bytes))?;
+            }
+            return Ok(());
+        }
+        std::thread::scope(|scope| {
+            use std::sync::mpsc::sync_channel;
+            let (send, recv) = sync_channel::<Vec<u8>>(1);
+            let (back, free) = sync_channel(2);
+            for _ in 0..2 {
+                back.send(vec![0; BLOCK * BATCH]).unwrap();
+            }
+            std::thread::Builder::new()
+                .name("nx-sha".into())
+                .spawn_scoped(scope, move || {
+                    for buf in recv {
+                        hash.update(&buf);
+                        let _ = back.send(buf);
+                    }
+                })?;
+            for batch in ids.chunks(BATCH) {
+                self.poll()?;
+                let mut buf = free.recv().map_err(|_| invalid("NX hash thread stopped"))?;
+                buf.truncate(batch.len() * BLOCK);
+                for (&id, dst) in batch.iter().zip(buf.chunks_exact_mut(BLOCK)) {
+                    self.with_block(id, dst, false, |_| ())?;
+                }
+                send.send(buf)
+                    .map_err(|_| invalid("NX hash thread stopped"))?;
+            }
+            Ok(())
+        })
     }
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<u64> {
@@ -229,10 +285,11 @@ impl Output {
             .push(self.candidates.insert(key, id).unwrap_or(u32::MAX));
         self.checks.extend_from_slice(sums);
         let mut frame = std::mem::take(&mut self.compressed);
-        super::frame::encode(bytes, &mut frame);
-        let n = frame.len();
-        let compress = n * 4 <= bytes.len() * 3;
-        let payload = if compress { &frame[..n] } else { bytes };
+        let compress = super::frame::candidate(bytes) && {
+            super::frame::encode(bytes, &mut frame);
+            frame.len() + 256.min(bytes.len() / 4) < bytes.len()
+        };
+        let payload = if compress { frame.as_slice() } else { bytes };
         let off = self.append(payload)?;
         if retain {
             self.replay.remember(id, payload);

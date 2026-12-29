@@ -31,7 +31,8 @@ pub(super) struct Replay {
 
 impl Replay {
     pub fn new() -> Self {
-        Self::with_limit(budget())
+        // Reserve space for reader buffers and the per-file digest table.
+        Self::with_limit(budget().saturating_sub(16 * MIB))
     }
 
     pub fn with_limit(limit: usize) -> Self {

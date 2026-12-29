@@ -85,6 +85,7 @@ pub(super) fn build(input: ArchiveInput) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut pool = vec![];
     let mut history = vec![0; 24];
     let mut native = vec![0; 16];
+    let mut hints = vec![0; 16];
     let mut prev = None;
     let owner = snapshots
         .iter()
@@ -129,6 +130,12 @@ pub(super) fn build(input: ArchiveInput) -> io::Result<(Vec<u8>, Vec<u8>)> {
             row[88..].copy_from_slice(&id);
         }
         rows.extend(row);
+        if !s.digests.is_empty() && hints.len() + 24 + s.digests.len() <= 8 << 20 {
+            hints.extend(n.to_le_bytes());
+            hints.extend(((s.digests.len() / 48) as u32).to_le_bytes());
+            hints.extend(s.content_id);
+            hints.extend(s.digests);
+        }
         if let Some(data) = s.npdm {
             let mut r = [0; 16];
             put32(&mut r, 0, n);
@@ -164,7 +171,11 @@ pub(super) fn build(input: ArchiveInput) -> io::Result<(Vec<u8>, Vec<u8>)> {
         out.extend(data);
     }
     let ext = out.len();
-    let count = usize::from(history.len() > 24) + usize::from(native.len() > 16);
+    let standard = usize::from(history.len() > 24) + usize::from(native.len() > 16);
+    let present = hints.len() > 16
+        && ext + (standard + 1) * 40 + pool.len() + history.len() + native.len() + hints.len()
+            <= 16 << 20;
+    let count = standard + usize::from(present);
     if count > 0 {
         put32(&mut out, 40, count as u32);
         put64(&mut out, 88, ext as u64);
@@ -194,6 +205,17 @@ pub(super) fn build(input: ArchiveInput) -> io::Result<(Vec<u8>, Vec<u8>)> {
         out.resize(offset, 0);
         out.extend(data);
         at += 32;
+    }
+    // Application-owned, optional NXCT extension. Other readers skip it.
+    if present {
+        hints[..8].copy_from_slice(b"PNFH\x01\0\x10\0");
+        let offset = out.len().next_multiple_of(8);
+        put32(&mut out, at, super::super::format::FILE_HASHES);
+        put32(&mut out, at + 8, 1);
+        put64(&mut out, at + 16, offset as u64);
+        put64(&mut out, at + 24, hints.len() as u64);
+        out.resize(offset, 0);
+        out.extend(hints);
     }
     let size = out.len();
     put64(&mut out, 8, size as u64);
