@@ -16,7 +16,6 @@
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
 #include <stdatomic.h>
-#include <math.h>
 #include "android/av_android.h"
 #include "dav1d/dav1d.h"
 #include "hle_movie_av1.h"
@@ -116,12 +115,6 @@ static void mc_out_format(mav1 *a) {
     LOG("[movie] AV1 output: %d×%d (crop %d,%d %d×%d), stride %d, slice height %d, colour format %#x, %s %s range", w, h, l, t, a->L.width, a->L.height, stride, slice, cf,
         a->bt709 == 2 ? "BT.2020" : a->bt709 ? "BT.709" : "BT.601", a->full ? "full" : "limited");
 }
-// Mean and spread of the 8 rows from byte off (the probe below); -1 when the buffer does not reach them
-static void mc_rows(const uint8_t *p, size_t n, size_t off, size_t stride, double *mean, double *sd) {
-    size_t len = stride * 8; *mean = *sd = -1; if (!stride || off + len > n) return;
-    double s = 0, s2 = 0; for (size_t i = 0; i < len; i++) { double v = p[off + i]; s += v; s2 += v * v; }
-    *mean = s / len; double var = s2 / len - *mean * *mean; *sd = var > 0 ? sqrt(var) : 0;
-}
 static void mc_q_add(mav1 *a, uint8_t *f, int W, int H, int matrix, int full, int64_t pts) {   // a tight NV12 picture of W x H behind the others
     if (a->nq == MC_QMAX) { if (!a->red++) LOG("[RED] movie: AV1 picture queue full, the oldest picture dropped"); free(a->q[0].nv12); memmove(a->q, a->q + 1, (size_t)--a->nq * sizeof a->q[0]); }
     a->q[a->nq].nv12 = f; a->q[a->nq].w = W; a->q[a->nq].h = H; a->q[a->nq].matrix = matrix; a->q[a->nq].full = full; a->q[a->nq].pts = pts; a->nq++;
@@ -143,10 +136,10 @@ static void mc_keep(mav1 *a, const uint8_t *p, size_t n, size_t cap, int64_t pts
     // movie sits near 128 with a small spread; luma, or padding, does not
     if (a->ndiag < 3) {
         a->ndiag++;
-        double m1, s1, m2, s2; size_t r1 = (size_t)L.stride * (size_t)(L.top + L.height), r2 = (size_t)L.stride * (size_t)L.slice;
-        mc_rows(p, n, r1, (size_t)L.stride, &m1, &s1); mc_rows(p, n, r2, (size_t)L.stride, &m2, &s2);
+        PnAv1Rows crop = pn_hz_av1_rows(p, n, L.top + L.height, L.stride);
+        PnAv1Rows slice = pn_hz_av1_rows(p, n, L.slice, L.stride);
         LOG("[movie] AV1 picture %d of the stream: %zu bytes (buffer %zu), layout stride %d slice %d crop %d,%d %dx%d needs %zu; after row %d: mean %.1f spread %.1f; after row %d: mean %.1f spread %.1f",
-            a->ndiag, n, cap, L.stride, L.slice, L.left, L.top, L.width, L.height, pn_hz_movie_yuv_bytes(&L), L.top + L.height, m1, s1, L.slice, m2, s2);
+            a->ndiag, n, cap, L.stride, L.slice, L.left, L.top, L.width, L.height, pn_hz_movie_yuv_bytes(&L), L.top + L.height, crop.mean, crop.spread, L.slice, slice.mean, slice.spread);
     }
     if (n < pn_hz_movie_yuv_bytes(&L) && L.slice > L.top + L.height) L.slice = L.top + L.height;   // a decoder whose slice height overstates its buffer: the picture's own height
     int W = (L.width + 1) & ~1, H = (L.height + 1) & ~1;
