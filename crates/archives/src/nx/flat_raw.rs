@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! The flat index of a RomFS, for the archive reader (direct.rs) and the standalone importer (crates/rt-host/src/nx_flat.rs), so with only `core`: entry 0
 //! is the root, a directory's children follow one another in name order (bytes, a shorter prefix first), directories breadth first, and a path is found by
-//! binary search. The tree it is made of keeps each directory's children in that order, without a repeated name.
+//! binary search.
 
 use core::cmp::Ordering;
 
@@ -18,105 +18,23 @@ pub struct RomfsEnt {
     pub pad: u8,
 }
 
-/// A directory's child in the tree; a file's size and its offset in the section
-pub(crate) struct Kid<'a, N> {
-    pub node: N,
-    pub name: &'a [u8],
-    pub dir: bool,
-    pub size: u64,
-    pub off: u64,
-}
+use super::table_raw::Entry;
 
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct Count {
-    /// the root included
-    pub entries: u64,
-    /// the bytes of all names
-    pub names: u64,
-    pub dirs: u64,
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum Bad {
-    Name,
-    TooMany,
-}
-
-/// A name a path can hold, and no longer than a RomFS path may be. A loop: `contains` leaves a call into `core`, which the importer has not
-fn name_ok(n: &[u8]) -> bool {
-    !n.is_empty() && n.len() <= 0x300 && n.iter().all(|&b| b != b'/') && n != b"." && n != b".."
-}
-
-fn add<'a, N, I: Iterator<Item = Kid<'a, N>>>(d: N, kids: fn(N) -> I, c: &mut Count) -> bool {
-    c.dirs += 1;
-    kids(d).all(|k| {
-        c.entries += 1;
-        c.names += k.name.len() as u64;
-        name_ok(k.name) && (!k.dir || add(k.node, kids, c))
-    })
-}
-
-/// The room the index of a tree takes
-pub(crate) fn count<'a, N, I: Iterator<Item = Kid<'a, N>>>(
-    root: N,
-    kids: fn(N) -> I,
-) -> Result<Count, Bad> {
-    let mut c = Count {
-        entries: 1,
-        ..Count::default()
-    };
-    if !add(root, kids, &mut c) {
-        return Err(Bad::Name);
+impl Entry for RomfsEnt {
+    fn set_name(&mut self, at: u32, len: u16, dir: bool) {
+        self.name_off = at;
+        self.name_len = len;
+        self.is_dir = dir as u8;
     }
-    if c.entries > u32::MAX as u64 || c.names > u32::MAX as u64 {
-        return Err(Bad::TooMany);
+    fn set_file(&mut self, size: u64, off: u64, offsets: &mut [u64], k: usize) -> Option<()> {
+        self.size = size;
+        *offsets.get_mut(k)? = off;
+        Some(())
     }
-    Ok(c)
-}
-
-/// The index of a tree, into zeroed arrays of the lengths `count` gave (`queue`: one for each directory); `offs` takes the files' offsets. None: they are not
-pub(crate) fn fill<'a, N: Copy, I: Iterator<Item = Kid<'a, N>>>(
-    root: N,
-    kids: fn(N) -> I,
-    queue: &mut [N],
-    e: &mut [RomfsEnt],
-    offs: &mut [u64],
-    mut names: &mut [u8],
-) -> Option<()> {
-    let (mut k, mut tail, mut me, mut at) = (1usize, 1usize, 0usize, 0usize);
-    *queue.first_mut()? = root;
-    e.first_mut()?.is_dir = 1;
-    for head in 0..queue.len() {
-        let d = *queue.get(head)?;
-        // directories are queued in the order of their entries
-        while e.get(me)?.is_dir == 0 {
-            me += 1;
-        }
-        let first = k;
-        for c in kids(d) {
-            let (name, rest) = names.split_at_mut_checked(c.name.len())?;
-            name.copy_from_slice(c.name);
-            names = rest;
-            let x = e.get_mut(k)?;
-            x.name_off = at as u32;
-            x.name_len = c.name.len() as u16;
-            at += c.name.len();
-            if c.dir {
-                x.is_dir = 1;
-                *queue.get_mut(tail)? = c.node;
-                tail += 1;
-            } else {
-                x.size = c.size;
-                *offs.get_mut(k)? = c.off;
-            }
-            k += 1;
-        }
-        let x = e.get_mut(me)?;
-        x.first = first as u64;
-        x.size = (k - first) as u64;
-        me += 1;
+    fn set_children(&mut self, first: u64, count: u64) {
+        self.first = first;
+        self.size = count;
     }
-    (k == e.len() && names.is_empty()).then_some(())
 }
 
 /// The entry of a path relative to the root ('/' or '\\' between names; "." passed over), 0 the root; None when there is none
@@ -148,40 +66,53 @@ pub(crate) fn find(e: &[RomfsEnt], names: &[u8], path: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::table_raw::{name_ok, range};
     use super::*;
 
-    struct Node(&'static str, u64, Vec<Node>);
-    fn kids(d: &Node) -> impl Iterator<Item = Kid<'_, &Node>> {
-        d.2.iter().map(|n| Kid {
-            node: n,
-            name: n.0.trim_end_matches('/').as_bytes(),
-            dir: n.0.ends_with('/'),
-            size: n.1,
-            off: n.1 * 10,
-        })
-    }
-    fn file(name: &'static str, size: u64) -> Node {
-        Node(name, size, vec![])
-    }
-    fn dir(name: &'static str, kids: Vec<Node>) -> Node {
-        Node(name, 0, kids)
-    }
+    use super::super::table_raw::{Layout, Tables};
 
     #[test]
     fn breadth_first_in_name_order() {
-        let t = dir(
-            "/",
-            vec![
-                dir("a/", vec![dir("empty/", vec![]), file("x", 3)]),
-                file("a.b", 4),
-                dir("b/", vec![file("x", 5)]),
-            ],
-        );
-        let c = count(&t, kids).unwrap();
-        assert_eq!((c.entries, c.names, c.dirs), (7, 12, 4));
+        // Root with two directories and one file. The first directory has
+        // an empty subdirectory and a file, the second a file of the same name.
+        let mut dm = [0u8; 112];
+        let mut fm = [0u8; 108];
+        for (at, next, dir, file, name) in [
+            (0, !0, 24, 0, ""),
+            (24, 52, 80, 36, "a"),
+            (52, !0, !0, 72, "b"),
+            (80, !0, !0, !0, "empty"),
+        ] {
+            for (k, v) in [(4, next), (8, dir), (12, file), (20, name.len() as u32)] {
+                dm[at + k..at + k + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            dm[at + 24..at + 24 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        for (at, size, name) in [(0, 4, "a.b"), (36, 3, "x"), (72, 5, "x")] {
+            fm[at + 4..at + 8].fill(255);
+            fm[at + 8] = size * 10;
+            fm[at + 16] = size;
+            fm[at + 28] = name.len() as u8;
+            fm[at + 32..at + 32 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        let layout = Layout {
+            dm: 0,
+            dms: 112,
+            fm: 0,
+            fms: 108,
+            data: 0,
+            end: 100,
+        };
+        let t = Tables {
+            dm: &dm,
+            fm: &fm,
+            layout: &layout,
+        };
+        let c = t.plan().unwrap();
+        assert_eq!((c.entries, c.names, c.width), (7, 12, 3));
         let mut e = [RomfsEnt::default(); 7];
-        let (mut offs, mut names, mut queue) = ([0; 7], [0; 12], [&t; 4]);
-        fill(&t, kids, &mut queue, &mut e, &mut offs, &mut names).unwrap();
+        let (mut offs, mut names, mut scratch) = ([0; 7], [0; 12], [0; 10]);
+        t.fill(&mut e, &mut offs, &mut names, &mut scratch).unwrap();
         assert_eq!(&names, b"aa.bbemptyxx");
         assert_eq!(
             e.map(|x| (x.is_dir, x.first, x.size)),
@@ -212,11 +143,27 @@ mod tests {
         ] {
             assert_eq!(find(&e, &names, path.as_bytes()), want, "{path}");
         }
-        let short = fill(&t, kids, &mut queue, &mut e[..6], &mut offs, &mut names);
-        assert!(short.is_none());
-        let mut long = [RomfsEnt::default(); 8];
-        let long = fill(&t, kids, &mut queue, &mut long, &mut [0; 8], &mut names);
-        assert!(long.is_none());
+        assert!(
+            t.fill(&mut e[..6], &mut offs, &mut names, &mut scratch)
+                .is_err()
+        );
+        assert!(
+            t.fill(
+                &mut [RomfsEnt::default(); 8],
+                &mut [0; 8],
+                &mut names,
+                &mut [0; 11]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn read_range() {
+        assert_eq!(range(10, 6, 5, 8), Some((15, 1)));
+        assert_eq!(range(10, 6, u64::MAX, 1), Some((10, 0)));
+        assert_eq!(range(u64::MAX - 1, 4, 1, 4), None);
+        assert_eq!(range(u64::MAX - 1, 4, 2, 4), None);
     }
 
     #[test]
@@ -231,8 +178,93 @@ mod tests {
             ("a/b", false),
             ("...", true),
         ] {
-            let t = dir("/", vec![dir("d/", vec![file(name, 1)])]);
-            assert_eq!(count(&t, kids).is_ok(), ok, "{name}");
+            assert_eq!(name_ok(name.as_bytes()), ok, "{name}");
         }
+    }
+}
+#[cfg(test)]
+mod table_tests {
+    use super::super::table_raw::{Layout, Tables};
+    type Result<T> = core::result::Result<T, &'static core::ffi::CStr>;
+    use super::*;
+
+    #[test]
+    fn header_must_fit_the_virtual_section() {
+        let mut h = [0; 80];
+        h[0] = 80;
+        h[0x18] = 80;
+        h[0x20] = 24;
+        assert!(Layout::parse(&h, 100, 204).is_ok());
+        assert!(Layout::parse(&h, 100, 203).is_err());
+        h[0x38..0x40].fill(255);
+        assert!(Layout::parse(&h, 100, u64::MAX).is_err());
+        assert!(Layout::parse(&h[..72], 0, 204).is_err());
+    }
+
+    fn build(dm: &[u8], fm: &[u8]) -> Result<()> {
+        let layout = Layout {
+            dm: 0,
+            dms: dm.len() as u64,
+            fm: 0,
+            fms: fm.len() as u64,
+            data: 32,
+            end: 64,
+        };
+        let t = Tables {
+            dm,
+            fm,
+            layout: &layout,
+        };
+        let p = t.plan()?;
+        t.fill(
+            &mut vec![RomfsEnt::default(); p.entries],
+            &mut vec![0; p.entries],
+            &mut vec![0; p.names],
+            &mut vec![0; p.entries + p.width],
+        )
+    }
+
+    #[test]
+    fn duplicate_names_cycles_and_truncated_tables() {
+        let mut root = [0; 24];
+        root[8..12].fill(255);
+        let mut fm = [0; 72];
+        fm[4] = 36;
+        fm[40..44].fill(255);
+        fm[28] = 1;
+        fm[64] = 1;
+        fm[32] = b'z';
+        fm[68] = b'a';
+        assert!(build(&root, &fm).is_ok());
+        assert!(build(&root, &fm[..68]).is_err());
+        fm[68] = b'z';
+        assert_eq!(build(&root, &fm), Err(c"repeated name in RomFS"));
+        fm[68] = 0;
+        assert!(build(&root, &fm).is_err());
+        fm[68] = b'a';
+        fm[40..44].fill(0);
+        assert_eq!(
+            build(&root, &fm),
+            Err(c"RomFS has more files than its table holds")
+        );
+        root[8..12].fill(0);
+        assert!(build(&root, &fm).is_err());
+    }
+
+    #[test]
+    fn reject_file_outside_image_before_first_read() {
+        let mut root = [0; 24];
+        root[8..12].fill(255);
+        let mut file = [0; 36];
+        file[4..8].fill(255);
+        file[28] = 1;
+        file[32] = b'x';
+        file[8] = 31;
+        file[16] = 1;
+        assert!(build(&root, &file).is_ok());
+        file[16] = 2;
+        assert!(build(&root, &file).is_err());
+        file[8..16].fill(255);
+        assert!(build(&root, &file).is_err());
     }
 }

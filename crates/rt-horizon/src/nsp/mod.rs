@@ -4,7 +4,9 @@
 //! The importer reads containers and sections. The host and companion share
 //! the same immutable index and section tables for each live mount.
 mod ffi;
-use crate::romfs_image::{Image, Item, SHARED, descriptor, errno_ptr, plain};
+#[path = "../../../archives/src/nx/table_raw.rs"]
+mod table_raw;
+use crate::romfs_image::{Image, Item, SHARED, descriptor, errno_ptr};
 use ffi::*;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{self, NonNull, null_mut};
@@ -399,57 +401,85 @@ struct Index {
     entries: Vec<Item>,
     names: Vec<u8>,
 }
-impl Node {
-    fn index(&self) -> Result<Index> {
-        // nx_romfs_tree sorts each directory by name. Preserve this order in
-        // contiguous child runs, visiting each directory breadth first.
-        let mut entries = vec![Item::default()];
-        let mut names = Vec::new();
-        let mut queue = vec![(0usize, ptr::from_ref(self))];
-        let mut head = 0;
-        while head < queue.len() {
-            let (at, dir) = queue[head];
-            head += 1;
-            // SAFETY: the tree owns every node and child array until it is dropped.
-            let dir = unsafe { &*dir };
-            let count = dir.count as usize;
-            if entries.len() + count > u32::MAX as usize {
-                return Err(invalid("the RomFS has too many entries"));
+impl table_raw::Entry for Item {
+    fn set_name(&mut self, at: u32, len: u16, dir: bool) {
+        self.name = at;
+        self.len = len;
+        self.kind = (!dir) as u8;
+    }
+    fn set_file(&mut self, size: u64, off: u64, _: &mut [u64], _: usize) -> Option<()> {
+        self.a = off;
+        self.b = size;
+        self.flags = 8;
+        Some(())
+    }
+    fn set_children(&mut self, first: u64, count: u64) {
+        self.a = first;
+        self.b = count;
+    }
+}
+
+fn zeroes<T: Default + Clone>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(oom)?;
+    v.resize(n, T::default());
+    Ok(v)
+}
+impl Index {
+    fn build(t: &table_raw::Tables<'_>) -> Result<Self> {
+        let error = |e: &CStr| invalid(e.to_string_lossy().into_owned());
+        let plan = t.plan().map_err(error)?;
+        let mut entries = zeroes(plan.entries)?;
+        let mut names = zeroes(plan.names)?;
+        let mut work = zeroes(plan.entries + plan.width)?;
+        t.fill(&mut entries, &mut [], &mut names, &mut work)
+            .map_err(error)?;
+        Ok(Self { entries, names })
+    }
+    fn read(source: &Source) -> Result<Self> {
+        let sec = source.section;
+        let s = &source.top.sections[sec as usize];
+        // SAFETY: nx_sec_share prepared the tables. The mount owns them through source.top.
+        let end = unsafe {
+            if let Some(c) = s.compression.as_ref() {
+                s.data_off
+                    .checked_add(c.total)
+                    .ok_or_else(|| invalid("RomFS section too large"))?
+            } else {
+                s.patch.as_ref().map_or(s.size, |b| b.total)
             }
-            entries[at].a = entries.len() as u64;
-            entries[at].b = count as u64;
-            entries.try_reserve(count).map_err(oom)?;
-            for i in 0..count {
-                let child = unsafe { &**dir.children.add(i) };
-                let name = unsafe { CStr::from_ptr(child.name) }.to_bytes();
-                if !plain(name) {
-                    return Err(invalid(
-                        "the RomFS has a name that is not a plain file name",
-                    ));
-                }
-                if names.len() + name.len() > u32::MAX as usize {
-                    return Err(invalid("the RomFS has too many entries"));
-                }
-                let mut item = Item {
-                    name: names.len() as u32,
-                    len: name.len() as u16,
-                    ..Item::default()
-                };
-                names.try_reserve(name.len()).map_err(oom)?;
-                names.extend_from_slice(name);
-                if child.dir != 0 {
-                    queue.try_reserve(1).map_err(oom)?;
-                    queue.push((entries.len(), child as *const Node));
-                } else {
-                    item.kind = 1;
-                    item.flags = 8; // IMG_ENT_NSP
-                    item.a = child.offset;
-                    item.b = child.size;
-                }
-                entries.push(item);
+        };
+        let read = |off, buf: &mut [u8]| {
+            // SAFETY: the section lives across this synchronous read into buf.
+            if !buf.is_empty()
+                && unsafe {
+                    nx_sec_read_tc(
+                        source.top.0.as_ptr(),
+                        sec,
+                        off,
+                        buf.as_mut_ptr().cast(),
+                        buf.len(),
+                        null_mut(),
+                    )
+                } != 0
+            {
+                return Err(invalid(last()));
             }
-        }
-        Ok(Index { entries, names })
+            Ok(())
+        };
+        let mut header = [0; 80];
+        read(s.data_off, &mut header)?;
+        let layout = table_raw::Layout::parse(&header, s.data_off, end)
+            .map_err(|e| invalid(e.to_string_lossy().into_owned()))?;
+        let mut dm = zeroes(layout.dms as usize)?;
+        let mut fm = zeroes(layout.fms as usize)?;
+        read(layout.dm, &mut dm)?;
+        read(layout.fm, &mut fm)?;
+        Self::build(&table_raw::Tables {
+            dm: &dm,
+            fm: &fm,
+            layout: &layout,
+        })
     }
 }
 
@@ -517,15 +547,7 @@ impl Mount {
             source.description.extend_from_slice(b", compressed (LZ4)")
         }
         source.description.push(0);
-        let tree = Tree(unsafe { nx_romfs_tree(top, sec) });
-        if tree.0.is_null() {
-            return Err(invalid(format!(
-                "the RomFS cannot be read (wrong keys?): {}",
-                last()
-            )));
-        }
-        // SAFETY: tree owns this non-null root until the index is complete.
-        let index = unsafe { &*tree.0 }.index()?;
+        let index = Index::read(&source)?;
         let image = Image {
             fd: SHARED,
             count: index.entries.len() as u64,
@@ -691,7 +713,11 @@ unsafe extern "C" fn pn_nsp_read(
     let source = unsafe { &(*image.cast::<Mount>()).source };
     // The host clamps the range to the file. Pass its guest pointer straight
     // through: EFAULT tells hle_fs.c to prepare a protected page and retry.
-    let offset = unsafe { (*item).a }.wrapping_add(off);
+    let span = unsafe { table_raw::range((*item).a, (*item).b, off, len) };
+    let Some((offset, _)) = span.filter(|&(_, n)| n == len) else {
+        unsafe { *errno_ptr() = EINVAL };
+        return 0;
+    };
     unsafe {
         *errno_ptr() = 0;
         if nx_sec_read_tc(
@@ -718,31 +744,45 @@ mod tests {
 
     #[test]
     fn index_groups_children_and_keeps_file_offsets() {
-        // A zeroed NxNode has no children. All names and child arrays below
-        // stay alive until the index has copied them.
-        let mut file: Node = unsafe { std::mem::zeroed() };
-        file.name = c"f".as_ptr();
-        file.offset = 123;
-        file.size = 45;
-        let mut dir: Node = unsafe { std::mem::zeroed() };
-        dir.name = c"d".as_ptr();
-        dir.dir = 1;
-        let nested = [ptr::from_ref(&file)];
-        dir.children = nested.as_ptr();
-        dir.count = 1;
-        let mut root: Node = unsafe { std::mem::zeroed() };
-        let kids = [ptr::from_ref(&dir), ptr::from_ref(&file)];
-        root.children = kids.as_ptr();
-        root.count = 2;
-        let index = root.index().unwrap();
+        let layout = table_raw::Layout {
+            dm: 0,
+            dms: 52,
+            fm: 0,
+            fms: 72,
+            data: 100,
+            end: 200,
+        };
+        let mut dm = [0; 52];
+        dm[8] = 24;
+        dm[28..36].fill(255);
+        dm[36] = 36;
+        dm[44] = 1;
+        dm[48] = b'd';
+        let mut fm = [0; 72];
+        for k in [0, 36] {
+            fm[k + 4..k + 8].fill(255);
+            fm[k + 8] = 23;
+            fm[k + 16] = 45;
+            fm[k + 28] = 1;
+            fm[k + 32] = b'f';
+        }
+        let index = Index::build(&table_raw::Tables {
+            dm: &dm,
+            fm: &fm,
+            layout: &layout,
+        })
+        .unwrap();
         assert_eq!(index.names, b"dff");
         let rows: Vec<_> = index.entries.iter().map(|e| (e.a, e.b, e.flags)).collect();
         assert_eq!(rows, [(1, 2, 0), (3, 1, 0), (123, 45, 8), (123, 45, 8)]);
-        let mut invalid: Node = unsafe { std::mem::zeroed() };
-        invalid.name = c"..".as_ptr();
-        let bad = [ptr::from_ref(&invalid)];
-        root.children = bad.as_ptr();
-        root.count = 1;
-        assert!(root.index().is_err());
+        dm[48] = b'.';
+        assert!(
+            Index::build(&table_raw::Tables {
+                dm: &dm,
+                fm: &fm,
+                layout: &layout
+            })
+            .is_err()
+        );
     }
 }
