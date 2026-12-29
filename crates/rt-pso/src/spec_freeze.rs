@@ -23,8 +23,8 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
 /// The module with every specialization constant made a plain constant, each SpecId in `values` taking its value
 /// (32-bit and bool constants; a 64-bit one keeps its default) and the others their defaults, and the SpecId
 /// decorations gone: the module a pipeline runs whose VkSpecializationInfo sets `values`. `None` when the module has
-/// no SpecId (or, with `need_all`, lacks one of `values`), has a specialization constant composite or operation, more
-/// than 16 SpecIds, or the words are not a module.
+/// no SpecId (or, with `need_all`, lacks one of `values`), has a specialization operation, more
+/// than 16 SpecIds, or the words are not a module. Composites keep the IDs of their folded constituents.
 pub fn spec_fold(w: &[u32], values: &[(u32, u32)], need_all: bool) -> Option<Vec<u32>> {
     fold(w, values, need_all, false)
 }
@@ -56,7 +56,9 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
                 || (BI_SUBGROUP_EQ_MASK..=BI_SUBGROUP_LT_MASK).contains(&w[i + 3]))
         {
             lane = true;
-        } else if op == OP_SPEC_CONSTANT_COMPOSITE || op == OP_SPEC_CONSTANT_OP {
+        } else if op == OP_SPEC_CONSTANT_OP
+            || (op == OP_SPEC_CONSTANT_COMPOSITE && (need_lane || len < 3))
+        {
             return None;
         }
         i += len;
@@ -84,6 +86,12 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
         }
         let at = o.len();
         o.extend_from_slice(&w[i..i + len]);
+        // Every scalar is now an ordinary constant, and no OpSpecConstantOp
+        // survived the first walk. This also works for nested composites.
+        if op == OP_SPEC_CONSTANT_COMPOSITE {
+            o[at] = (w[i] & 0xffff_0000) | OP_CONSTANT_COMPOSITE;
+            continue;
+        }
         if !matches!(
             op,
             OP_SPEC_CONSTANT_TRUE | OP_SPEC_CONSTANT_FALSE | OP_SPEC_CONSTANT

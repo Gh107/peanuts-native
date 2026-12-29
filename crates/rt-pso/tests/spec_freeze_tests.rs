@@ -4,6 +4,8 @@
 
 use rt_pso::spec_freeze;
 
+mod modules;
+
 const OP_DECORATE: u32 = 71;
 const OP_SPEC_TRUE: u32 = 48;
 const OP_SPEC_FALSE: u32 = 49;
@@ -152,4 +154,36 @@ fn more_than_sixteen_spec_ids_are_left_alone() {
     }
     m.extend_from_slice(&base[at..]);
     assert!(spec_freeze(&m, 0, 1).is_none(), "17 SpecIds");
+}
+
+#[test]
+fn pipeline_fold_keeps_nested_composite_constituents() {
+    let mut w = module(41, false);
+    w[3] = 20;
+    let at = w.iter().position(|&x| x == (5 << 16) | 54).unwrap();
+    w.splice(
+        at..at,
+        [
+            ins(23, &[16, 5, 2]),
+            ins(30, &[17, 16, 4]),
+            ins(51, &[16, 18, 11, 11]),
+            ins(51, &[17, 19, 18, 10]),
+        ]
+        .concat(),
+    );
+    let folded = rt_pso::spec_fold(&w, &[(3, 99)], true).unwrap();
+    modules::validate(&w, "vulkan1.1");
+    modules::validate(&folded, "vulkan1.1");
+    let ops = walk(&folded);
+    assert!(ops.contains(&(OP_CONST, vec![5, 11, 99])));
+    assert!(ops.contains(&(OP_FALSE, vec![4, 10])));
+    assert!(ops.contains(&(44, vec![16, 18, 11, 11])));
+    assert!(ops.contains(&(44, vec![17, 19, 18, 10])));
+    assert!(!ops.iter().any(|(op, _)| (48..=52).contains(op)));
+    assert!(rt_pso::spec_fold(&w, &[(9, 0)], true).is_none());
+    assert!(rt_pso::spec_fold(&module(41, true), &[(3, 99)], false).is_none());
+    assert!(
+        spec_freeze(&w, 3, 99).is_none(),
+        "lane workaround unchanged"
+    );
 }
