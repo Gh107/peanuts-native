@@ -17,11 +17,12 @@ code is left as the rewriter leaves it; what changes is the system it calls.
 | File | What it serves |
 |---|---|
 | `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), nsd's server names, pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
-| `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses |
+| `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses, plus minimal RSA-2048 signing and display-version helpers for `crates/rt-multiplayer/src/online/account.rs` |
 | `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `hle_sf.c`: `sf_new_session`) |
 | `pn_trust.c`, `pn_nextendo_ca.h` | Mbed TLS certificate verification wiring; delegates pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy to `crates/rt-multiplayer/src/online/trust.rs`; `pn_nextendo_ca.h` applies only in legacy Nextendo mode |
-| `pn_account.c` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`); the error applet on the host stack |
-| `pn_friends.c` | thin `PN_FORCE_BIG` trampolines for the friends calls a game makes around online play; records `AddPlayHistory` names without filtering against the local display name |
+| `crates/rt-multiplayer/src/online/account.rs` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`), token renewal (`nxhost_nextendo_token` / `nxhost_online_id_token`), and the error applet on the host stack (`pn_account_force`) |
+| `crates/rt-multiplayer/src/online/friends.rs` | friends, play-history, session, and presence `pnforce` hooks (`pn_friends_force`), `pn_online_session` / `pn_online_players` aliases, and `AddPlayHistory` recording without filtering against the local display name |
+| `crates/rt-multiplayer/src/online/force.rs` | shared Android arm64 `ForceEntry` and `pn_force_big_stub!` big-stack trampoline helper for `pnforce` tables |
 | `pn_mbedtls_config.h` | Mbed TLS's threading, for the library and this folder alike |
 | `crates/rt-config/src/online.rs` | neutral env fallback (`pn_rt_online_env`), account check, JWT shape validation, redirect suffix/exact host list matching, SPKI pin decoder, and `OnlineProviderKind` token `kid`/`claim` policy |
 | `crates/rt-multiplayer/src/online/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules (`pn_mp_trust_*`) |
@@ -81,7 +82,7 @@ The host reads the signed-in account from `PN_ONLINE_PID` and either `PN_ONLINE_
 fallback to `PN_NEXTENDO_PID` and `PN_NEXTENDO_TOKEN`), resolved by `pn_rt_online_env` in `crates/rt-config/src/online.rs`.
 Without them online play stays off for the run (a `[RED]` line says so), even with `PN_ONLINE=1`.
 
-When `PN_ONLINE_ID_TOKEN` contains a valid 3-segment JWT (validated by `pn_rt_online_valid_id_token`), `pn_account.c` passes
+When `PN_ONLINE_ID_TOKEN` contains a valid 3-segment JWT (validated by `valid_id_token` in `crates/rt-config/src/online.rs`), `account.rs` passes
 that provider-signed token directly (used by Rustendo). Otherwise it generates a local RS256 token carrying the game token,
 using the per-provider `kid` and claim name selected by `OnlineProviderKind` in `crates/rt-config/src/online.rs`:
 
@@ -94,10 +95,10 @@ Build flags control which providers are compiled in: `-PnxRustendo=true` (requir
 available (`OnlineArea.anyProvider`). Forks and unofficial builds using OAuth must register their own client ID.
 
 The country (`PN_ONLINE_COUNTRY`, falling back to `PN_NEXTENDO_COUNTRY`): an ISO 3166-1 alpha-2 code for the flag Mario Kart
-8 Deluxe shows by a player's name (`pn_account.c` answers `LoadCachedNintendoAccountInfo` with it). The player's name is not
+8 Deluxe shows by a player's name (`account.rs` answers `LoadCachedNintendoAccountInfo` with it). The player's name is not
 online play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
 
-A locally generated id_token (`pn_account.c`) carries the game's installed version in its `tv` claim: the profile's display
+A locally generated id_token (`account.rs`) carries the game's installed version in its `tv` claim: the profile's display
 version for this exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know.
 
 ## Settings
@@ -112,7 +113,7 @@ switch and may come from `env.txt`.
 | `PN_ONLINE_PROVIDER` | active provider ID (for example `rustendo` or `nextendo`) |
 | `PN_ONLINE_PID` | account PID (decimal, hidden in logs; falls back to `PN_NEXTENDO_PID`) |
 | `PN_ONLINE_TOKEN` | provider game token (hidden in logs; falls back to `PN_NEXTENDO_TOKEN`) |
-| `PN_ONLINE_ID_TOKEN` | direct provider JWT `id_token` (hidden in logs; preferred over local RSA-2048 signing in `pn_account.c`) |
+| `PN_ONLINE_ID_TOKEN` | direct provider JWT `id_token` (hidden in logs; preferred over local RSA-2048 signing in `account.rs`) |
 | `PN_ONLINE_COUNTRY` | ISO 3166-1 alpha-2 country code (hidden in logs; falls back to `PN_NEXTENDO_COUNTRY`) |
 | `PN_ONLINE_SERVER`, `PN_ONLINE_NAT` | dynamic DNS redirect host/IP and NAT check responder (legacy Nextendo IPs are used only in explicit legacy mode) |
 | `PN_ONLINE_REDIRECT_SUFFIXES` | comma-separated domain suffixes matched by `pn_rt_online_host_matches_redirect` for dynamic DNS redirection |
@@ -148,10 +149,10 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
 - `Bridge.onlineState`: `tls_ok N tls_failed N connect_failed N tls_open N session 0|1`. The run's finished and failed TLS
   handshakes, the game's failed connects, the TLS connections open now (Mario Kart 8 Deluxe keeps one to Nextendo through its online
   menus and closes it when the player leaves them), and whether the game has declared its online play open
-  (`DeclareOpenOnlinePlaySession` until `DeclareCloseOnlinePlaySession`, `pn_friends.c`).
+  (`DeclareOpenOnlinePlaySession` until `DeclareCloseOnlinePlaySession`, `friends.rs`).
 - `Bridge.onlinePlayers`: the in-game names of the players the game registered (`AddPlayHistory`), one a line, at most the last 12,
   until the game closes its session. They come from other players: kept as printable text of the Basic Multilingual Plane only (no
-  controls, line breaks, zero-width or direction marks, no 4-byte forms), without repeats, and never logged. `pn_friends.c` does not
+  controls, line breaks, zero-width or direction marks, no 4-byte forms), without repeats, and never logged. `friends.rs` does not
   filter these names against the local user's display name, so opponents sharing the same profile name are kept.
 
 ## Status
@@ -163,7 +164,7 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
 - 2026-11-13: signed in (with the launcher's sign-in that follows this change), Mario Kart 8 Deluxe logs in and reaches its
   online menu: the game-server session stays up, and Pia's NAT check gets its answers from both of Nextendo's
   responders (UDP, `MSG_DONTWAIT` as FreeBSD's 0x80).
-- 2026-11-13: with the friends calls answered (`pn_friends.c`: `DeclareOpenOnlinePlaySession`, `AddPlayHistory`, ...;
+- 2026-11-13: with the friends calls answered (`friends.rs`, originally `pn_friends.c`: `DeclareOpenOnlinePlaySession`, `AddPlayHistory`, ...;
   upstream's failures showed "An error has occurred" at character select), Mario Kart 8 Deluxe joins a Worldwide room and
   finishes a race against other players over Pia's peer-to-peer (about 750 KB each way). Mii heads draw nothing (the
   host's MiiModel stand-in, as offline).
@@ -212,7 +213,7 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
   moved ~4.2 MB each way (`4,214,916 / 4,149,556` and `4,153,060 / 4,210,372` bytes) with zero `[RED]` errors.
 - Open: a Poll that mixes the game's sockets with upstream's eventfds reports nothing for the eventfds; ssl calls on
   a connection after its Destroy fail (`cn_id`), which Mario Kart only does while tearing down.
-- Open: friends in the game. `GetFriendList` currently answers an empty list, so Mario Kart 8 Deluxe's Friends menu shows
-  nobody and rooms with friends don't work yet. The in-game friends and `UserPresence::SetAppField` bridge is planned in Rust
-  behind a dedicated capability (`IN_GAME_FRIENDS`), keeping `pn_friends.c` strictly as thin `PN_FORCE_BIG` trampolines.
+- Done in `crates/rt-multiplayer`: `peanuts_local.c`, `pn_friends.c`, and `pn_account.c` are retired into `local/room.rs`,
+  `online/friends.rs`, and `online/account.rs` (sharing `online/force.rs` for Android arm64 `pnforce` big-stack stubs). Only
+  `pn_net.c`, `pn_ssl.c`, and `pn_trust.c` remain in C under `engine/peanuts/net/`.
 - Open, not tested on a device: standby and quitting in the middle of an online race.

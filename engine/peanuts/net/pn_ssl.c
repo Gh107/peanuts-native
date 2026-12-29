@@ -1,18 +1,6 @@
-// nn::ssl for Nextendo Network (PN_ONLINE=1), on Mbed TLS (third_party/mbedtls). Replaces hle_net.c's offline answers.
-//
-// The game's Context and Connection objects are only keys here: each is found by its address, and nothing of the SDK's own layout is read or written. That also makes
-// the C interface the same code: the SDK's nnssl* functions are wrappers that pass their arguments unchanged to the C++ methods (nnsslConnectionRead ->
-// Connection::Read(char *, int *, unsigned), nnsslConnectionDoHandshakeWithCertBuffer -> Connection::DoHandshake(unsigned *, unsigned *), and so on: read from Mario Kart 8
-// Deluxe's SDK, its wrappers branch through the PLT with x0 = the object).
-//
-// SetSocketDescriptor duplicates the game's socket; the connection works on the duplicate. As on Horizon, the game's own descriptor is closed then unless DoNotCloseSocket
-// is set, so a later close of it cannot hit another socket that took its number. Result codes are the ssl service's (module 123: no socket 103, invalid socket 106, would
-// block 204, timeout 205; as in yuzu / Eden / Lemon). The server's certificate is always verified, with its host name (pn_trust.c): a connection to an address of the
-// DNS redirect against Nextendo Network's CA or, for Nextendo's self-signed game servers, their pinned keys; any other against the phone's system CAs. A refused
-// certificate fails the handshake (R_INTERNAL: the ssl service's own code for it is not known here) and GetVerifyCertError reports it. Each handshake logs the
-// certificate's subject and what it was verified against. Without a host name, or with an address for one, the server name sent is the host the DNS redirect stood in
-// for (pn_redirected_host). Decrypted data waiting in a connection counts as readable in socket Poll (pn_ssl_pending; Lemon's fix for Animal
-// Crossing's hosting, error 2219-1028).
+// nn::ssl for Peanuts Online (PN_ONLINE=1) on Mbed TLS (third_party/mbedtls), plus RSA-2048 signing and
+// display-version helpers for crates/rt-multiplayer/src/online/account.rs. Server certificates are always
+// verified with their host name (pn_trust.c); decrypted pending bytes count as readable in socket Poll.
 #include "pn_net.h"
 #include "pn_trust.h"
 #include "../../include/pn_rt_env.h"
@@ -24,12 +12,17 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
+#include <mbedtls/md.h>
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/rsa.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
@@ -51,18 +44,33 @@ static const char *where(void) {
 }
 #define TRACE(fmt, ...) do { if (trace_on()) LOG("online: trace [%d] ssl " fmt ", from %s", gettid(), __VA_ARGS__, where()); } while (0)
 
-// ---------- random numbers (also the id_token's key, pn_account.c) ----------
-static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg; static int g_rng_ok;
-static pthread_once_t g_rng_once = PTHREAD_ONCE_INIT;
+// ---------- random numbers, local RS256 signing key, and display version ----------
+static mbedtls_entropy_context g_ent; static mbedtls_ctr_drbg_context g_drbg; static int g_rng_ok; static pthread_once_t g_rng_once = PTHREAD_ONCE_INIT;
 static void rng_init(void) {
     mbedtls_entropy_init(&g_ent); mbedtls_ctr_drbg_init(&g_drbg);
     g_rng_ok = !mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_ent, (const unsigned char *)"peanuts-nextendo", 16);
     psa_status_t ps = psa_crypto_init();
     if (!g_rng_ok || ps != PSA_SUCCESS) LOG("[RED] online: ssl: random number generator %s, PSA %d", g_rng_ok ? "ok" : "failed", (int)ps);
 }
-int pn_random(void *unused, unsigned char *out, size_t n) {
-    (void)unused; pthread_once(&g_rng_once, rng_init);
-    return g_rng_ok ? mbedtls_ctr_drbg_random(&g_drbg, out, n) : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
+int pn_random(void *unused, unsigned char *out, size_t n) { (void)unused; pthread_once(&g_rng_once, rng_init); return g_rng_ok ? mbedtls_ctr_drbg_random(&g_drbg, out, n) : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED; }
+static mbedtls_pk_context g_rsa_key; static int g_rsa_ok; static pthread_once_t g_rsa_once = PTHREAD_ONCE_INIT;
+static void rsa_init(void) {
+    struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a); mbedtls_pk_init(&g_rsa_key);
+    g_rsa_ok = !mbedtls_pk_setup(&g_rsa_key, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)) && !mbedtls_rsa_gen_key(mbedtls_pk_rsa(g_rsa_key), pn_random, NULL, 2048, 65537);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    LOG("online: account: id_token signing key %s (%lld ms)", g_rsa_ok ? "made" : "[RED] could not be made", (long long)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000));
+}
+int pn_rsa_ensure_key(void) { pthread_once(&g_rsa_once, rsa_init); return g_rsa_ok; }
+int pn_rsa_sign_sha256(const unsigned char hash[32], unsigned char *sig, size_t sig_cap, size_t *sig_len) { return pn_rsa_ensure_key() && !mbedtls_pk_sign(&g_rsa_key, MBEDTLS_MD_SHA256, hash, 32, sig, sig_cap, sig_len, pn_random, NULL) ? 0 : -1; }
+const char *pn_online_display_version(void) {
+    const char *v = NULL, *bid = dm_main_build();
+#ifdef DM_RUNTIME_PROFILE
+    for (unsigned j = 0; j < g_profile.ndisplay_versions; j++) if (!strcasecmp(bid, g_profile.display_versions[j].build)) v = g_profile.display_versions[j].ver;
+#elif defined(DM_GAME_DISPLAY_VERSIONS)
+    static const struct { const char *build, *ver; } k[] = {DM_GAME_DISPLAY_VERSIONS};
+    for (unsigned j = 0; j < sizeof k / sizeof *k; j++) if (!strcasecmp(bid, k[j].build)) v = k[j].ver;
+#endif
+    return v;
 }
 
 // ---------- the objects ----------
@@ -79,9 +87,7 @@ typedef struct {
     char *cert_buf; uint32_t cert_cap, cert_size;    // SetServerCertBuffer's buffer, and the size of the server certificate the handshake put in it
     char alpn[8][64]; const char *alpn_list[9];      // SetNextAlpnProto's protocols, offered at the handshake (NULL-terminated)
     int alpn_asked;
-    // A game's threads can use one connection at once (a reader and a writer) and Destroy it while another waits in it: each call holds a reference and the
-    // connection's lock (CONN, conn_get / conn_put), Mbed TLS's context is used under the lock alone, the waits for the socket let the lock go, and Destroy
-    // frees the connection only after the last call has left it (dead: Destroyed, its calls end with R_NO_SOCKET)
+    // Threads share connections (readers, writers, Destroy): each call holds refs + mu; waiters drop mu; last ref frees.
     pthread_mutex_t mu; int refs, failed; _Atomic int dead;   // refs under g_mu; failed: the handshake failed for good (Mbed TLS takes no second try on it)
     int writing;   // under mu: a blocking Write waits for the socket with its record half sent (tls_write)
 } conn_t;
@@ -124,8 +130,7 @@ int pn_ssl_pending(int gfd) {   // lock order: g_mu, then a connection's lock (n
 }
 
 // ---------- the TLS session ----------
-// Android's socket under a connection is always non-blocking (pn_net.c), so Mbed TLS's callbacks never block: they answer WANT_READ / WANT_WRITE. A connection in the
-// blocking IoMode then waits for its socket in pn_wait's slices (the core released, no lock held) and goes on; a non-blocking one answers WouldBlock
+// Non-blocking Android sockets (pn_net.c): Mbed TLS returns WANT_READ/WANT_WRITE; blocking mode waits in pn_wait slices.
 static int nonblocking(const conn_t *c) { return c->nb; }
 static Result io_wait(conn_t *c, int want) {   // 0 to go on, else the result to give up with. Called with the connection's lock, which it lets go while it waits
     if (nonblocking(c)) return c->last = R_WOULD_BLOCK;
@@ -137,16 +142,8 @@ static Result io_wait(conn_t *c, int want) {   // 0 to go on, else the result to
     if (r < 0) { LOG("online: ssl %llu (%s): wait for the socket: %s", (unsigned long long)c->id, c->host, strerror(e)); return c->last = R_INTERNAL; }
     return 0;
 }
-static int bio_send(void *p, const unsigned char *b, size_t n) {
-    conn_t *c = p; long r = send(c->hfd, b, n, MSG_NOSIGNAL);
-    if (r >= 0) return (int)r;
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
-}
-static int bio_recv(void *p, unsigned char *b, size_t n) {
-    conn_t *c = p; long r = recv(c->hfd, b, n, 0);
-    if (r >= 0) return (int)r;   // 0: the peer closed
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
-}
+static int bio_send(void *p, const unsigned char *b, size_t n) { conn_t *c = p; long r = send(c->hfd, b, n, MSG_NOSIGNAL); if (r >= 0) return (int)r; return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED; }
+static int bio_recv(void *p, unsigned char *b, size_t n) { conn_t *c = p; long r = recv(c->hfd, b, n, 0); if (r >= 0) return (int)r; return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED; }
 static void tls_err(const conn_t *c, const char *what, int r) { char b[160]; mbedtls_strerror(r, b, sizeof b); LOG("online: ssl %llu (%s): %s: %s (-%#x)", (unsigned long long)c->id, c->host, what, b, (unsigned)-r); }
 static const char *redirected_for(const conn_t *c) {   // the host the DNS redirect stood in for, when the connection goes to one of its addresses
     struct sockaddr_in s; socklen_t l = sizeof s;
@@ -318,9 +315,7 @@ static void conn_free(conn_t *c) {   // no call holds it any more
     pthread_mutex_destroy(&c->mu);
     free(c);
 }
-// How the game's connections to Nextendo stand this run, for the quick menu's Online card (Bridge.onlineState, peanuts_services.c): one finished handshake
-// is connected, failures without one are no answer (dev.peanuts.online.NextendoText.connection); tls_open: connections open now (Mario Kart 8 Deluxe keeps
-// one to Nextendo through its online menus and closes it when the player leaves them); session 1 while the game declares its online play open
+// Online connection counters for the quick menu's Online card (Bridge.onlineState, peanuts_services.c).
 #pragma weak pn_online_session
 size_t pn_online_state(char *out, size_t cap) {
     int n = snprintf(out, cap, "tls_ok %u tls_failed %u connect_failed %u tls_open %d session %d", atomic_load(&g_tls_ok), atomic_load(&g_tls_failed),
@@ -450,10 +445,8 @@ static Result cn_poll(const void *self, uint32_t *out, const uint32_t *in, uint3
     if (out) *out = got;
     return RES_OK;
 }
-static Result cn_id(const void *self, uint64_t *out, int which) { CONN(self, c); if (out) *out = which ? c->ctx_id : c->id; return RES_OK; }
-static Result cn_pending(const void *self, int *out) { CONN(self, c); if (out) *out = pending(c); return RES_OK; }
-static Result cn_last(const void *self, Result *out) { CONN(self, c); if (out) *out = c->last; return RES_OK; }
-static Result cn_verify_err(const void *self, Result *out) { CONN(self, c); if (out) *out = c->verify; return RES_OK; }
+static Result cn_pending(const void *self, int *out) { CONN(self, c); if (out) *out = pending(c); return RES_OK; } static Result cn_last(const void *self, Result *out) { CONN(self, c); if (out) *out = c->last; return RES_OK; }
+static Result cn_verify_err(const void *self, Result *out) { CONN(self, c); if (out) *out = c->verify; return RES_OK; } static Result cn_id(const void *self, uint64_t *out, int which) { CONN(self, c); if (out) *out = which ? c->ctx_id : c->id; return RES_OK; }
 static Result cn_read(const void *self, char *b, int *out, unsigned n) { CONN(self, c); Result r = tls_read(c, b, out, n, 0); TRACE("Read(%llu, %u) = %#x, %d bytes", (unsigned long long)c->id, n, r, out ? *out : -1); return r; }
 static Result cn_peek(const void *self, char *b, int *out, unsigned n) { CONN(self, c); return tls_read(c, b, out, n, 1); }
 static Result cn_write(const void *self, const char *b, int *out, unsigned n) { CONN(self, c); Result r = tls_write(c, b, out, n); TRACE("Write(%llu, %u) = %#x, %d bytes", (unsigned long long)c->id, n, r, out ? *out : -1); return r; }

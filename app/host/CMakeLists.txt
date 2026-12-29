@@ -87,7 +87,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
-  foreach(sym pn_voice_force pn_friends_force pn_online_session pn_online_players nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+  foreach(sym pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner

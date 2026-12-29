@@ -537,9 +537,7 @@ mod android_hooks {
     ) -> u32 {
         static N: AtomicI32 = AtomicI32::new(0);
         seen(&N, "GetFriendList");
-        unsafe {
-            pn_mp_online_friends_get_list(n, f.cast(), u.cast(), off, cap, flt.cast()) as u32
-        }
+        unsafe { pn_mp_online_friends_get_list(n, f.cast(), u.cast(), off, cap, flt.cast()) as u32 }
     }
     unsafe extern "C" fn fr_list(
         n: *mut c_int,

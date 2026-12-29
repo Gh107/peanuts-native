@@ -23,8 +23,8 @@ builds these files links `librt_host.a` too.
 - `app/host/CMakeLists.txt` compiles it (`NX_COOP_VENDOR_DIR` defaults to this folder), and so does `engine/host/tests/Makefile`
   (`COOP_DIR`). Without the folder the host builds with `NX_COOP_VENDOR=0` and local wireless stays offline.
 - Peanuts Local (`dev.peanuts.local`) writes the start lines: `DM_COOP=auto` to host or `join:<address>:<port>` to join, `DM_UID` (each
-  device its own player), `DM_COOP_MODS` (the mods value) and `DM_COOP_DISCOVERY=0`. `engine/peanuts/peanuts_local.c` reads the room for the
-  app (`Bridge.localRoom`, the in-game Players tab) and carries out the host's kick.
+  device its own player), `DM_COOP_MODS` (the mods value) and `DM_COOP_DISCOVERY=0`. `crates/rt-multiplayer/src/local/room.rs` reads the room for the
+  app (`Bridge.localRoom`, the in-game Players tab) and carries out the host's kick (via `coop_room_snap` in `coop_ldn.c` and `hle_coop.c`).
 
 ## The protocol
 

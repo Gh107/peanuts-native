@@ -1,6 +1,6 @@
-"""Online play's run log, which players share on issues (engine/peanuts/net): nothing of the Nextendo account in it. nxlaunch.c's log_env hides every PN_NEXTENDO_* value
-(test_local_run_log.py), pn_account.c names no country, and pn_ssl.c's first_line logs a request's method and path with no query and with each segment that may
-name a player or an account as <id>. The C part compiles the production first_line with the address and undefined-behaviour sanitizers."""
+"""Online play's run log, which players share on issues (engine/peanuts/net and crates/rt-multiplayer/src/online): nothing of the account in it.
+nxlaunch.c's log_env hides every PN_NEXTENDO_* and PN_ONLINE_* value (test_local_run_log.py), account.rs names no country, and pn_ssl.c's first_line logs
+a request's method and path with no query and with each segment that may name a player or an account as <id>."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,17 +9,20 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SSL = ROOT / 'engine/peanuts/net/pn_ssl.c'
-ACCOUNT = ROOT / 'engine/peanuts/net/pn_account.c'
+ACCOUNT = ROOT / 'crates/rt-multiplayer/src/online/account.rs'
 
 
 class Account(unittest.TestCase):
     def test_no_country_in_the_log(self):
         t = ACCOUNT.read_text(encoding='utf-8')
-        body = t[t.index('LoadCachedNintendoAccountInfoEPNS0_25CachedNintendoAccountInfoERKNS0_10UserHandleEPvm'):]
-        body = body[:body.index('\n}\n')]
+        body = t[t.index('unsafe extern "C" fn acc_na_info('):]
+        body = body[:body.index('\n    }\n')]
         for line in body.splitlines():
-            if 'LOG(' in line:
-                self.assertNotRegex(line, r'LOG\([^;]*,\s*cc\s*[,)]', line)   # the country's value as an argument (cc && ... as a test is fine)
+            if 'log(' in line:
+                self.assertNotIn('{cc', line, line)
+                self.assertNotIn('{code', line, line)
+                self.assertNotIn(', cc', line, line)
+                self.assertNotIn(', code', line, line)
 
 
 class FirstLine(unittest.TestCase):

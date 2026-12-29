@@ -1,8 +1,5 @@
-// online play on Nextendo Network (README.md in this folder). Off unless PN_ONLINE=1 is in the host's environment (env.txt), so a normal run keeps upstream's
-// offline answers untouched.
-//
-// The online hooks live in their own table (the pnforce section, PN_FORCE below), not in upstream's swforce: the loader refuses a name twice in one table, and upstream's
-// offline hooks must stay as they are for every run with Online off. loader.c's force_lookup asks pn_force_lookup first (one hook line); a hit there wins.
+// Online play (engine/peanuts/net, README.md): off unless PN_ONLINE=1 (launcher only), keeping upstream offline.
+// Hooks live in pnforce (PN_FORCE / PN_FORCE_BIG); loader.c's force_lookup asks pn_force_lookup before swforce.
 #pragma once
 #include "../../host/hle.h"
 #include <stddef.h>
@@ -43,5 +40,8 @@ int pn_wait(struct pollfd *p, unsigned n, int64_t ms);
 int pn_wait_fd(int h, short events, int64_t ms);
 
 // pn_ssl.c
-int pn_ssl_pending(int g);                                   // decrypted bytes waiting in the ssl connections over the game's socket g (socket Poll counts them as readable)
-int pn_random(void *unused, unsigned char *out, size_t n);   // Mbed TLS's f_rng shape: the shared DRBG
+int pn_ssl_pending(int g);                                   // decrypted bytes waiting over game socket g
+int pn_random(void *unused, unsigned char *out, size_t n);   // Mbed TLS f_rng: shared DRBG
+int pn_rsa_ensure_key(void);                                 // lazily makes the local RS256 signing key
+int pn_rsa_sign_sha256(const unsigned char hash[32], unsigned char *sig, size_t sig_cap, size_t *sig_len);
+const char *pn_online_display_version(void);                 // profile display version for main's build, or NULL

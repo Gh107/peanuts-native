@@ -12,7 +12,8 @@ use std::ptr;
 
 use crate::env_store::{get_var, pn_rt_env_get};
 
-fn valid_id_token_str(tok: &str) -> bool {
+/// Validates a 3-segment base64url JWT `id_token` (`header.payload.signature`).
+pub fn valid_id_token(tok: &str) -> bool {
     if tok.len() < 16 || tok.len() >= 4096 {
         return false;
     }
@@ -153,7 +154,7 @@ pub unsafe extern "C" fn pn_rt_online_valid_id_token(tok: *const c_char) -> bool
         let Ok(s) = unsafe { CStr::from_ptr(tok) }.to_str() else {
             return false;
         };
-        valid_id_token_str(s)
+        valid_id_token(s)
     })
     .unwrap_or(false)
 }
@@ -362,12 +363,12 @@ mod tests {
     #[test]
     fn validates_id_token_shape() {
         let good = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJl";
-        assert!(valid_id_token_str(good));
-        assert!(!valid_id_token_str(""));
-        assert!(!valid_id_token_str("a.b"));
-        assert!(!valid_id_token_str("a.b.c.d"));
-        assert!(!valid_id_token_str("eyJh\".eyJiIn0.c2lnbmF0dXJl"));
-        assert!(!valid_id_token_str("eyJh .eyJiIn0.c2lnbmF0dXJl"));
+        assert!(valid_id_token(good));
+        assert!(!valid_id_token(""));
+        assert!(!valid_id_token("a.b"));
+        assert!(!valid_id_token("a.b.c.d"));
+        assert!(!valid_id_token("eyJh\".eyJiIn0.c2lnbmF0dXJl"));
+        assert!(!valid_id_token("eyJh .eyJiIn0.c2lnbmF0dXJl"));
     }
 
     #[test]

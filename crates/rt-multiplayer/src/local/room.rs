@@ -629,8 +629,8 @@ fn local_hosts_with(
         ports: [0; PN_LOCAL_HOSTS_MAX],
     };
     // SAFETY: `list` is initialized and writable; `spec` is null or NUL-terminated.
-    let k = unsafe { pn_mp_local_parse_hosts(spec, &mut list) }.clamp(0, PN_LOCAL_HOSTS_MAX as c_int)
-        as usize;
+    let k = unsafe { pn_mp_local_parse_hosts(spec, &mut list) }
+        .clamp(0, PN_LOCAL_HOSTS_MAX as c_int) as usize;
     let mut names = [std::ptr::null::<c_char>(); PN_LOCAL_HOSTS_MAX];
     for (slot, name) in names.iter_mut().zip(list.names.iter()).take(k) {
         *slot = name.as_ptr();
@@ -1114,12 +1114,17 @@ mod tests {
         assert_eq!(rejected, vec![0xA9FE_3D02]);
 
         // Host list orchestration passes parsed names/ips/ports slices to disc_set_fn.
-        let spec = CString::new("Peanuts-a\t192.0.2.10\t47600\nbad\nPeanuts-b\t198.51.100.7\t47601").unwrap();
+        let spec =
+            CString::new("Peanuts-a\t192.0.2.10\t47600\nbad\nPeanuts-b\t198.51.100.7\t47601")
+                .unwrap();
         let mut seen = Vec::new();
         let rc = local_hosts_with(
             |names, ips, ports| {
                 for i in 0..names.len() {
-                    let s = unsafe { CStr::from_ptr(names[i]) }.to_str().unwrap().to_owned();
+                    let s = unsafe { CStr::from_ptr(names[i]) }
+                        .to_str()
+                        .unwrap()
+                        .to_owned();
                     seen.push((s, ips[i], ports[i]));
                 }
                 names.len() as c_int

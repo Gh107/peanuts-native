@@ -1,0 +1,22 @@
+kind	name	function	commit	fate	where	test	why
+function	PN_FORCE_BIG(_ZN2nn3err9ShowErrorENS0_9ErrorCodeE)			moved	crates/rt-multiplayer/src/online/account.rs::err_show_code	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	PN_FORCE_BIG(_ZN2nn3err9ShowErrorENS_6ResultE)			moved	crates/rt-multiplayer/src/online/account.rs::err_show_res	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	PN_FORCE_BIG(_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE)			moved	crates/rt-multiplayer/src/online/account.rs::err_show_var	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	PN_FORCE_BIG(_ZN2nn7account12AsyncContext9GetResultEv)			moved	crates/rt-multiplayer/src/online/account.rs::acc_async_result	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	PN_FORCE_BIG(_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE)			moved	crates/rt-multiplayer/src/online/account.rs::acc_nsa_id	crates/rt-multiplayer/src/online/account.rs::renewal_before_init_and_decimal_pid	
+function	PN_FORCE_BIG(_ZN2nn7account29LoadCachedNintendoAccountInfoEPNS0_25CachedNintendoAccountInfoERKNS0_10UserHandleEPvm)			moved	crates/rt-multiplayer/src/online/account.rs::acc_na_info	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	PN_FORCE_BIG(_ZN2nn7account32IsNetworkServiceAccountAvailableEPbRKNS0_10UserHandleE)			moved	crates/rt-multiplayer/src/online/account.rs::acc_is_nsa	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	PN_FORCE_BIG(_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE)			moved	crates/rt-multiplayer/src/online/account.rs::acc_ensure_nsa	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	PN_FORCE_BIG(_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE)			moved	crates/rt-multiplayer/src/online/account.rs::acc_load_token	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	PN_FORCE_BIG(_ZN2nn7account44EnsureNetworkServiceAccountIdTokenCacheAsyncEPNS0_12AsyncContextERKNS0_10UserHandleE)			moved	crates/rt-multiplayer/src/online/account.rs::acc_ensure_token	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	b64url			gone			replaced by base64::engine::general_purpose::URL_SAFE_NO_PAD in crates/rt-multiplayer/src/online/account.rs
+function	code_of			moved	crates/rt-multiplayer/src/online/account.rs::code_of	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	hex			moved	crates/rt-multiplayer/src/online/account.rs::hex_lower	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	id_init			moved	crates/rt-multiplayer/src/online/account.rs::init_from_env_with	crates/rt-multiplayer/src/online/account.rs::renewal_before_init_and_decimal_pid	
+function	id_token_ok			moved	crates/rt-multiplayer/src/online/account.rs::id_token_ok	crates/rt-multiplayer/src/online/account.rs::token_validation_matrix	
+function	installed_version			moved	crates/rt-multiplayer/src/online/account.rs::clean_installed_version	crates/rt-multiplayer/src/online/account.rs::show_error_formats_and_country_validation	
+function	key_init			gone			replaced by rsa_init / pn_rsa_ensure_key in engine/peanuts/net/pn_ssl.c
+function	make_token			moved	crates/rt-multiplayer/src/online/account.rs::build_id_token_with	crates/rt-multiplayer/src/online/account.rs::direct_id_token_bypasses_rsa_and_local_jwt_matches_provider	
+function	nxhost_nextendo_token			moved	crates/rt-multiplayer/src/online/account.rs::nxhost_nextendo_token	crates/rt-multiplayer/src/online/account.rs::ffi_renewal_accepts_null_and_valid_tokens	
+function	nxhost_online_id_token			moved	crates/rt-multiplayer/src/online/account.rs::nxhost_online_id_token	crates/rt-multiplayer/src/online/account.rs::ffi_renewal_accepts_null_and_valid_tokens	
+function	token_ok			moved	crates/rt-multiplayer/src/online/account.rs::token_ok	crates/rt-multiplayer/src/online/account.rs::token_validation_matrix	
