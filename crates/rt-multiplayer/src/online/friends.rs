@@ -407,7 +407,8 @@ pub unsafe extern "C" fn pn_online_players(out: *mut c_char, cap: usize) -> usiz
 }
 
 /// Upstream `GetPlayHistoryRegistrationKey` callback signature.
-pub type PnPlayHistoryKeyFn = unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> u32;
+pub type PnPlayHistoryKeyFn =
+    Option<unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> u32>;
 
 /// Delegates `GetPlayHistoryRegistrationKey` to `upstream` when Peanuts Co-op shares the run,
 /// otherwise succeeds without modifying `key`.
@@ -419,7 +420,7 @@ pub unsafe extern "C" fn pn_mp_online_play_history_key(
     key: *mut c_void,
     uid: *const c_void,
     local: u32,
-    upstream: Option<PnPlayHistoryKeyFn>,
+    upstream: PnPlayHistoryKeyFn,
 ) -> u32 {
     if let Some(up) = upstream {
         // SAFETY: caller supplies the valid Horizon pointers and upstream function.
@@ -498,7 +499,12 @@ mod android_hooks {
                 None
             } else {
                 // SAFETY: `pn_upstream` returns upstream's matching `GetPlayHistoryRegistrationKey` symbol.
-                Some(unsafe { std::mem::transmute::<*mut c_void, PnPlayHistoryKeyFn>(ptr) })
+                Some(unsafe {
+                    std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> u32,
+                    >(ptr)
+                })
             }
         } else {
             None

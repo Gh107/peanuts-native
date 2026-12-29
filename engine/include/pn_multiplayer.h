@@ -84,8 +84,6 @@
  */
 #define PN_TRUST_SHA256_LEN 32
 
-typedef struct Option_PnPlayHistoryKeyFn Option_PnPlayHistoryKeyFn;
-
 /**
  * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
  */
@@ -261,6 +259,11 @@ typedef struct PnLocalHostList {
      */
     uint16_t ports[PN_LOCAL_HOSTS_MAX];
 } PnLocalHostList;
+
+/**
+ * Upstream `GetPlayHistoryRegistrationKey` callback signature.
+ */
+typedef uint32_t (*PnPlayHistoryKeyFn)(void*, const void*, int);
 
 /**
  * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
@@ -1062,7 +1065,7 @@ size_t pn_mp_online_players(char *out, size_t cap);
 uint32_t pn_mp_online_play_history_key(void *key,
                                        const void *uid,
                                        uint32_t local,
-                                       struct Option_PnPlayHistoryKeyFn upstream);
+                                       PnPlayHistoryKeyFn upstream);
 
 /**
  * Replaces the online friend list from a NUL-terminated TSV `spec` and records `active_title_id`.
