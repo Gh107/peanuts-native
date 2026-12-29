@@ -361,8 +361,7 @@ void mav1_set_time(mav1 *a, int64_t ts) {   // the next temporal unit's time, wh
 // timestamp (Dav1dData.m.timestamp). DM_DAV1D_THREADS (task threads, 1-16) and DM_DAV1D_FRAME_DELAY (frames in flight, 1-8); defaults from the Pad 3 A/B (NR14_00 at 50-70 Mbit/s):
 // 8 / 5 dropped 8-24 frames of 300 where 6 / 3 dropped 23-41 and 2 / 1 fell to 9-12 fps
 int mav1_async(const mav1 *a) { return a->soft && av1_policy().parallel; }
-// Pass zero for an absent override. An explicit zero, like a negative value, requests the minimum.
-static int fp_env(const char *key) {
+static int fp_env(const char *key) {   // Absent selects the default. Explicit zero or less requests the minimum.
     const char *s = pn_env_get(key);
     if (!s || !*s) return 0;
     int value = atoi(s);
