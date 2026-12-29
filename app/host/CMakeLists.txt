@@ -165,12 +165,14 @@ file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX
 # Both host variants use -O2 for Vulkan replay, guest memory reads and SVC dispatch, and NVN texture transfers.
 # Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
 file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
-set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${GFX}/nvn/nvn_texture.c PROPERTIES COMPILE_OPTIONS -O2)
+file(GLOB NVN_C CONFIGURE_DEPENDS ${GFX}/nvn/*.c)
+set_source_files_properties(${VKA_C} ${NVN_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c ${HOST}/hle_time.c ${HOST}/hle_sf.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
 if(NX_LSFG)
   file(GLOB LSFG_C CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/*.c)
+  set_source_files_properties(${LSFG_C} PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
   list(APPEND GFX_C ${LSFG_C})
 endif()
 # ZeroFG frame generation (third_party/zerofg, ZeroFG 1.3.0, used under Apache-2.0: app/NOTICE.md), the frame generator without Lossless.dll (vka_fg_zerofg.c,
@@ -187,6 +189,7 @@ if(NX_ZEROFG)
   set(ZEROFG_VULKAN_HEADERS_DIR ${TP}/vulkan-headers/include CACHE PATH "The Vulkan headers (no find_package(Vulkan); vulkan.h itself is the NDK's)" FORCE)
   add_subdirectory(${TP}/zerofg ${CMAKE_CURRENT_BINARY_DIR}/zerofg EXCLUDE_FROM_ALL)
   target_compile_options(zerofg PRIVATE -O2 -w -fvisibility=hidden)   # third-party code, as the others here
+  set_source_files_properties(${GFX}/vk_android/zerofg/zerofg_c.cc PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
   list(APPEND GFX_C ${GFX}/vk_android/zerofg/zerofg_c.cc)
 endif()
 function(nxhost_zerofg tgt)
@@ -245,7 +248,7 @@ function(nxhost_add tgt game)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
-  target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+  target_link_options(${tgt} PRIVATE -flto=thin -Wl,--icf=safe -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
 endfunction()
@@ -277,7 +280,7 @@ function(nxhost_add_generic tgt)
   pn_rt_link(${tgt})
   target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
-  target_link_options(${tgt} PRIVATE -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+  target_link_options(${tgt} PRIVATE -flto=thin -Wl,--icf=safe -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec aaudio mediandk android log m dl z)
 endfunction()
