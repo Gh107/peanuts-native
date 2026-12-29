@@ -48,7 +48,7 @@ static void other_thread(void) {   // what the game's other threads and a submis
     }
 }
 // ---------- The replay ----------
-static uint64_t last, released, done_, polls, blocked, given_up, serial;
+static uint64_t last, released, done_, polls, blocked, given_up;
 static void gpu(void) { if (below(2)) released += below(released < last ? last - released + 1 : 1); if (below(2) && done_ < released) done_ += 1 + below(released - done_); }
 static int waits(int kind, uint64_t fence, uint64_t timeout) {
     const uint64_t *mark = kind == 1 ? &released : &done_;   // a submission's wait ends at the frame's tail, a window's acquire does not
@@ -67,7 +67,9 @@ void gpb_event_cpu_signal(void) { num(5); }
 static int locked;
 void gpb_queue_wait_fence(uint64_t of, uint64_t fence) { if (!locked) die("no lock"); num(6); num(of); num(fence); }
 void gpb_queue_forget(uint64_t of) { if (!locked) die("no lock"); num(7); num(of); }
-uint64_t nvn_new_serial(void) { return ++serial; }
+#ifndef NEW
+uint64_t nvn_new_serial(void) { static uint64_t serial; return ++serial; }
+#endif
 static pthread_mutex_t g_sub_mu;
 #define pthread_mutex_lock(m) (locked++, num((uint64_t)((m) == &g_sub_mu)), other_thread())   // the submission that held the lock may have fenced it
 #define pthread_mutex_unlock(m) (locked--)

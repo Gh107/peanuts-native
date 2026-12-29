@@ -21,7 +21,7 @@ enum { OBJECTS = 48, SECTIONS = 40, AREAS = 40, AREA = 4096, BIG = (1 << 24) + 6
 static prog_t objects[OBJECTS];
 static uint8_t sections[SECTIONS][0x900], areas[AREAS][AREA], *big;   // control sections, code areas
 static uint8_t placed[AREAS + 1], shader_pool[AREAS + 1];
-static uint64_t record[64], sum, serials;
+static uint64_t record[64], sum;
 
 static void mix(const void *p, size_t n) { for (const uint8_t *b = p; n--; b++) sum = (sum ^ *b) * 0x100000001b3ull; }
 static void num(uint64_t v) { mix(&v, sizeof v); }
@@ -42,7 +42,9 @@ static pthread_mutex_t g_sub_mu = PTHREAD_MUTEX_INITIALIZER;
 static const char *dump, *trace;
 static const char *pn_env_get(const char *name) { return !strcmp(name, "DM_NVN_SHDUMP") ? dump : !strcmp(name, "DM_NVN_PROGTRACE") ? trace : NULL; }
 static void dm_backtrace(uint64_t frame) { (void)frame; num(1); }
-uint64_t nvn_new_serial(void) { return ++serials; }
+#ifndef NEW
+uint64_t nvn_new_serial(void) { static uint64_t serial; return ++serial; }
+#endif
 void gpb_prog_forget(const prog_t *p, uint64_t serial) { num(2); num(object_at(p)); num(serial); }
 void gpb_prog_release(prog_t *p) { num(3); num(object_at(p)); num(p->serial); }
 void gpb_prog_prefetch(const prog_t *p) { num(4); num(object_at(p)); num(p->serial); num(p->nstage); }
