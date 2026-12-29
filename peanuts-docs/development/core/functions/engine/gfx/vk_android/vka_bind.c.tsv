@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	c0_sample_rows		28c1a0e3c7	moved	crates/rt-vk-backend/src/sample_table.rs::pn_vkb_sample_rows	crates/rt-vk-backend/src/sample_table.rs::nvn2_shaders_read_the_same_positions	NVN2 measures sample positions from the pixel centre.
