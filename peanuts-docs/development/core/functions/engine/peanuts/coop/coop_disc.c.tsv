@@ -1,12 +1,12 @@
 kind	name	function	commit	fate	where	test	why
-function	addr_list			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_addr_list	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	cdisc_host_addrs			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_host_addrs	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	cdisc_name_ok			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_name_ok	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	cdisc_pick			moved	crates/rt-horizon/src/coop_disc.rs::pick_index	crates/rt-horizon/src/coop_disc.rs::pick_and_cand_addrs_subnet_matching_and_self_exclusion	
-function	cdisc_txt_make			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_txt_make	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	cdisc_txt_parse			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_txt_parse	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	dotted4			moved	crates/rt-horizon/src/coop_disc.rs::dotted4	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	dotted_list			moved	crates/rt-horizon/src/coop_disc.rs::dotted_list	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	hex16			moved	crates/rt-horizon/src/coop_disc.rs::hex16	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	hexval			moved	crates/rt-horizon/src/coop_disc.rs::hexval	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
-function	txt_put			moved	crates/rt-horizon/src/coop_disc.rs::pn_coop_disc_txt_put	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	addr_list			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_addr_list	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	cdisc_host_addrs			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_host_addrs	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	cdisc_name_ok			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_name_ok	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	cdisc_pick			moved	crates/rt-multiplayer/src/local/disc.rs::pick_index	crates/rt-multiplayer/src/local/disc.rs::pick_and_cand_addrs_subnet_matching_and_self_exclusion	
+function	cdisc_txt_make			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_txt_make	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	cdisc_txt_parse			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_txt_parse	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	dotted4			moved	crates/rt-multiplayer/src/local/disc.rs::dotted4	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	dotted_list			moved	crates/rt-multiplayer/src/local/disc.rs::dotted_list	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	hex16			moved	crates/rt-multiplayer/src/local/disc.rs::hex16	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	hexval			moved	crates/rt-multiplayer/src/local/disc.rs::hexval	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	txt_put			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_txt_put	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	

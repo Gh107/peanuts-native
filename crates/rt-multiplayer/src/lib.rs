@@ -4,9 +4,10 @@
 //!
 //! - [`shared`]: cross-mode helpers such as UTF-8 BMP name sanitization.
 //! - [`online`]: Peanuts Online TLS SPKI pin trust policy, friends list, presence state, and JNI bridge.
+//! - [`local`]: Peanuts Local room auth, DNS-SD LAN discovery, LDN rules, transport framing, and room state formatting.
 //!
-//! The `local` module is reserved for future Peanuts Local code moved out of `rt-horizon` and C.
 //! The C side reaches this crate through `engine/include/pn_multiplayer.h`.
 
+pub mod local;
 pub mod online;
 pub mod shared;

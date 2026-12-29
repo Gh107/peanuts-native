@@ -1,18 +1,18 @@
 // Peanuts Local: the room's state up to the app and the host's kick (peanuts_local.h). Read from the co-op node of hle_coop.c; nothing here runs without one.
 #include "peanuts_local.h"
 #include "hle_coop.h"
-#include "../include/pn_horizon.h"   // room formatting, UTF-8 name cleaning, kick validation and host-list parsing (crates/rt-horizon/src/local_room.rs)
+#include "../include/pn_multiplayer.h"   // room formatting, UTF-8 name cleaning, kick validation and host-list parsing (crates/rt-multiplayer/src/local/room.rs)
 #include <stdint.h>
 #include <string.h>
 
 #if NX_COOP_VENDOR
 #include "coop_int.h"   // the node's state and NetworkInfo, read without the public call's side effect (snap)
 
-_Static_assert(LDN_NETINFO == PN_LOCAL_NETINFO_LEN && LDN_NODES == PN_LOCAL_NODES, "LDN layout matches rt-horizon");
+_Static_assert(LDN_NETINFO == PN_LOCAL_NETINFO_LEN && LDN_NODES == PN_LOCAL_NODES, "LDN layout matches rt-multiplayer");
 _Static_assert(COOP_ROLE_JOIN == 2 && COOP_LS_AP == 2 && COOP_LS_AP_CREATED == 3 && COOP_LS_STATION == 4 && COOP_LS_STATION_CONNECTED == 5 && COOP_DR_NONE == 0,
-               "coop state enum values match rt-horizon");
+               "coop state enum values match rt-multiplayer");
 _Static_assert(COOP_LDN_INVALID_STATE == PN_LOCAL_LDN_INVALID_STATE && COOP_LDN_DEVICE_DISABLED == PN_LOCAL_LDN_DEVICE_DISABLED
-               && COOP_LDN_INVALID_ARGUMENT == PN_LOCAL_LDN_INVALID_ARGUMENT, "COOP_LDN_* error codes match rt-horizon");
+               && COOP_LDN_INVALID_ARGUMENT == PN_LOCAL_LDN_INVALID_ARGUMENT, "COOP_LDN_* error codes match rt-multiplayer");
 
 // What the room is now, read in one go under the node's lock: its LDN state, disconnect reason, own node and NetworkInfo (when there is a network). Not through
 // coop_ldn_network_info: that call also marks the NetworkInfo as read by the game, and on the host the mark releases a joining station's ACCEPT, which the module

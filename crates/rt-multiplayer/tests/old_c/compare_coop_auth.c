@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "old_coop_auth.h"
-#include "pn_horizon.h"
+#include "pn_multiplayer.h"
 static uint64_t rs = 88172645463325252ull;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs >> 7; }
 static void fill(void *p, size_t n) { for (size_t i = 0; i < n; i++) ((uint8_t *)p)[i] = (uint8_t)rnd(); }

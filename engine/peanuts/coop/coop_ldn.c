@@ -33,7 +33,7 @@ void cldn_wait(coop_node *n, int64_t ns) {
     cplat_lock(&n->lk);
 }
 // SecurityConfig hashing (pn_coop_ldn_sec_config_hash), node MACs, name sanitization, address classification, config parsing, NetworkInfo
-// build/check and ScanFilter matching live in crates/rt-horizon/src/coop_ldn.rs.
+// build/check and ScanFilter matching live in crates/rt-multiplayer/src/local/ldn.rs.
 void cldn_name(char *out, const uint8_t *p, size_t n) { pn_coop_ldn_name(out, p, n); }
 void cldn_ident(coop_node *n) {   // what peers compare: main's build (16 hex digits, lower case) and the mods fingerprint
     const char *b = n->cfg.hooks.build ? n->cfg.hooks.build(n->cfg.hooks.user) : NULL;

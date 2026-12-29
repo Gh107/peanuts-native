@@ -1,9 +1,9 @@
 kind	name	function	commit	fate	where	test	why
-function	fail_left			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_fail_left	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	ident_get			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_ident_get	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	ident_put			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_ident_put	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	info_lists			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_info_lists	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	ipstr			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_ipstr	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	refuse_code			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_refuse_code	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	relay_err			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_relay_err	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
-function	udp_fits			moved	crates/rt-horizon/src/coop_mpnet.rs::pn_coop_mp_udp_fits	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	fail_left			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_fail_left	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	ident_get			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_ident_get	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	ident_put			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_ident_put	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	info_lists			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_info_lists	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	ipstr			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_ipstr	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	refuse_code			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_refuse_code	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	relay_err			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_relay_err	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	
+function	udp_fits			moved	crates/rt-multiplayer/src/local/mpnet.rs::pn_coop_mp_udp_fits	tests/test_coop_mpnet_old_c.py::TestCoopMpnetOldC.test_same_bytes_as_the_old_c	

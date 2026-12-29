@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! Peanuts Local: internet-play room auth, DNS-SD LAN discovery, LDN rules,
+//! transport framing, and room state formatting.
+
+pub mod auth;
+pub mod disc;
+pub mod ldn;
+pub mod mpnet;
+pub mod room;

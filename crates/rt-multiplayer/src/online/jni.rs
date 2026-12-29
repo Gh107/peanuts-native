@@ -118,13 +118,13 @@ mod tests {
         let table = mock_env();
         let mut env: JNIEnv = &table;
 
-        let valid = CString::new("501\t2\t1\t0100152000022000\t99\tZoe\t").unwrap();
+        let valid = CString::new("501\t2\t1\t0100000000000001\t99\tZoe\t").unwrap();
         let count = unsafe {
             Java_dev_peanuts_Bridge_onlineFriendsSet(
                 &mut env,
                 null_mut(),
                 (&valid as *const CString).cast_mut().cast(),
-                0x0100152000022000i64,
+                0x0100000000000001i64,
             )
         };
         assert_eq!(count, 1);

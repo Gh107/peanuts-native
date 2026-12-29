@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Internet play's room code, link keys and message tags (rt-horizon coop_auth) against the C of engine/peanuts/coop/coop_auth.c they were ported from
-(crates/rt-horizon/tests/old_c): the same bytes, and whole sessions between a build with the old C and one with the Rust, each as host and as visitor."""
+"""Internet play's room code, link keys and message tags (rt-multiplayer local/auth) against the C of engine/peanuts/coop/coop_auth.c they were ported from
+(crates/rt-multiplayer/tests/old_c): the same bytes, and whole sessions between a build with the old C and one with the Rust, each as host and as visitor."""
 
 import subprocess
 import sys
@@ -14,7 +14,7 @@ if __package__:
 else:
     from native_tools import HOST_CC, ROOT, host_hal_lib, run_native
 
-OLD_C = ROOT / "crates/rt-horizon/tests/old_c"
+OLD_C = ROOT / "crates/rt-multiplayer/tests/old_c"
 COOP = ROOT / "engine/peanuts/coop"
 SANITIZE = ("-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
 LIBS = ("-lpthread", "-ldl", "-lm")

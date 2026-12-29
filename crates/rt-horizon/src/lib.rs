@@ -15,10 +15,6 @@
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
-//! - [`coop_auth`]: internet play's room code, link keys and message tags (`engine/peanuts/coop`).
-//! - [`coop_mpnet`]: transport framing, validation, rate limits and host slot/backoff helpers (`engine/peanuts/coop/coop_mpnet.c`).
-//! - [`coop_disc`]: DNS-SD LAN discovery TXT records, address ranking, candidate selection and names (`engine/peanuts/coop/coop_disc.c`).
-//! - [`coop_ldn`]: co-op address classes, config parsing, passphrase hash, `NetworkInfo` build/check and scan filter (`engine/peanuts/coop/coop_ldn.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
@@ -40,7 +36,6 @@
 //! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
-//! - [`local_room`]: Peanuts Local room state formatting, UTF-8 name cleaning, host kick validation and host-list parsing (`peanuts_local.c`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from (`hle_mii.c`).
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
@@ -83,10 +78,6 @@ pub mod cheat_file;
 pub mod cheat_vm;
 pub mod clock;
 pub mod console_six_axis;
-pub mod coop_auth;
-pub mod coop_disc;
-pub mod coop_ldn;
-pub mod coop_mpnet;
 #[cfg(unix)]
 pub mod decoder_run;
 pub mod decoder_search;
@@ -112,7 +103,6 @@ mod host_os;
 pub mod inline_keyboard;
 pub mod keys;
 pub mod language;
-pub mod local_room;
 pub mod mii;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]

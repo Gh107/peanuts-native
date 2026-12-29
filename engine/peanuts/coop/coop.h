@@ -4,7 +4,7 @@
 // and `disc` (DNS-SD on the LAN: Apple dns_sd, Windows DnsService*, nothing elsewhere).
 // BSD sockets (macOS, iOS, Android, Linux) or Winsock (Windows). Every entry point is thread-safe; each node has one lock and one I/O thread.
 // Peers are loopback or LAN addresses, configured by DM_COOP / DM_COOP_TCP / DM_UID; internet play is an
-// explicit opt-in (DM_COOP_INTERNET=1): every link proves the host's room code and every frame and datagram carries a tag (crates/rt-horizon coop_auth.rs), but
+// explicit opt-in (DM_COOP_INTERNET=1): every link proves the host's room code and every frame and datagram carries a tag (crates/rt-multiplayer local/auth.rs), but
 // nothing is encrypted. DM_COOP_RELAY names a relay players host themselves (tools/coop-relay).
 #pragma once
 #include <stddef.h>

@@ -10,7 +10,7 @@
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 
-use crate::coop_auth::{coop_room_new, coop_room_normalize};
+use super::auth::{coop_room_new, coop_room_normalize};
 
 const COOP_ROLE_HOST: c_int = 1;
 const COOP_ROLE_JOIN: c_int = 2;

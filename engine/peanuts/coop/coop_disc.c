@@ -20,7 +20,7 @@
 static int64_t now_ms(void) { return cplat_now_ms(); }
 
 // ---------- the entry table (dlk) ----------
-// TXT parsing/encoding, host address ranking, candidate assembly/picking, name checks and IPv4 list formatting live in crates/rt-horizon/src/coop_disc.rs.
+// TXT parsing/encoding, host address ranking, candidate assembly/picking, name checks and IPv4 list formatting live in crates/rt-multiplayer/src/local/disc.rs.
 static void ipstr(char *o, uint32_t ip) { snprintf(o, 16, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 0xFF, ip >> 8 & 0xFF, ip & 0xFF); }
 _Static_assert(sizeof(((cdisc_entry *)0)->build) == sizeof(((PnCoopDiscTxt *)0)->build) &&
                sizeof(((cdisc_entry *)0)->txt_x) == sizeof(((PnCoopDiscTxt *)0)->txt_x),

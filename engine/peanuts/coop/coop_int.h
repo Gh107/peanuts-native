@@ -2,7 +2,7 @@
 // includes the platform's socket headers.
 #pragma once
 #include "coop.h"
-#include "../../include/pn_horizon.h"   // internet play (crates/rt-horizon coop_auth.rs) and DNS-SD discovery rules (coop_disc.rs)
+#include "../../include/pn_multiplayer.h"   // internet play (crates/rt-multiplayer local/auth.rs) and DNS-SD discovery rules (local/disc.rs)
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>

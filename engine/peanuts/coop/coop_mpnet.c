@@ -14,7 +14,7 @@
 // One I/O thread per node owns accepting, dialing, reading, DNS-SD and closing; game threads only append to a link's send buffer under the node lock.
 // Internet play (cfg.auth, protocol 3): any address may connect, but a link counts only once the station has proven the room
 // code (AUTH_CHAL / AUTH_PROOF) and the host has proven it back (AUTH_OK); then every frame carries a tag over an implicit sequence number and every
-// datagram a sequence number and a tag (crates/rt-horizon coop_auth.rs), so changed, dropped, repeated or foreign messages close the link or are dropped. Failed proofs
+// datagram a sequence number and a tag (crates/rt-multiplayer local/auth.rs), so changed, dropped, repeated or foreign messages close the link or are dropped. Failed proofs
 // are limited per minute, per address and for all links. Nothing is encrypted. Through a relay (cfg.relay_ip) the host keeps a control link open
 // at the relay while the game hosts and dials one more link per visitor the relay announces; a station dials the relay and asks for the room; the
 // relay pairs the two and copies bytes, and game datagrams then use the control link.

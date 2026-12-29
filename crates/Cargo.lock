@@ -672,7 +672,6 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "libc",
  "rt-config",
- "sha2",
 ]
 
 [[package]]
@@ -713,7 +712,6 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "base64",
  "jni-sys",
- "rt-config",
  "sha2",
 ]
 

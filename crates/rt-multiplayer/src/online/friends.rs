@@ -600,7 +600,7 @@ mod tests {
         let oversized = STANDARD.encode([0x55u8; PN_FRIEND_APP_FIELD_SIZE + 1]);
         let spec = format!(
             concat!(
-                "101\t2\t1\t0100152000022000\t1700000000\t  Alice \u{202E}😀  \t{std_b64}\r\n",
+                "101\t2\t1\t0100000000000001\t1700000000\t  Alice \u{202E}😀  \t{std_b64}\r\n",
                 "\n",
                 "0\t1\t0\t\t1\tZeroId\t\n",
                 "102\t3\t0\t\t1\tBadStatus\t\n",
@@ -609,7 +609,7 @@ mod tests {
                 "105\t1\t0\t\tnotnum\tBadTime\t\n",
                 "106\t1\t0\t\t1\n",
                 "107\t1\t0\t\t50\tBob\t{url_no_pad}\n",
-                "108\t0\t0\t01006A800016E000\t60\tCara\t{oversized}\n",
+                "108\t0\t0\t0100000000000002\t60\tCara\t{oversized}\n",
                 "109\t2\t0\t\t70\tDan\t!!!bad!!!\n",
                 "110\t1\t1\t\t80\tNoLastCol\n"
             ),
@@ -617,12 +617,12 @@ mod tests {
             url_no_pad = url_no_pad,
             oversized = oversized,
         );
-        let parsed = parse_friends_spec(&spec, 0x0100152000022000);
+        let parsed = parse_friends_spec(&spec, 0x0100000000000001);
         assert_eq!(parsed.len(), 5);
         assert_eq!(parsed[0].nsa_id, 101);
         assert_eq!(parsed[0].status, 2);
         assert!(parsed[0].is_favorite);
-        assert_eq!(parsed[0].app_id, 0x0100152000022000);
+        assert_eq!(parsed[0].app_id, 0x0100000000000001);
         assert_eq!(parsed[0].updated_at, 1_700_000_000);
         assert_eq!(parsed[0].nickname, b"Alice");
         assert_eq!(&parsed[0].app_field[..4], &[0x11, 0x22, 0x33, 0x00]);
@@ -651,8 +651,8 @@ mod tests {
     #[test]
     fn friend_impl_layout_filtering_pagination_and_update_info() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let title_a = 0x0100152000022000u64;
-        let title_b = 0x01006A800016E000u64;
+        let title_a = 0x0100000000000001u64;
+        let title_b = 0x0100000000000002u64;
         let b64 = STANDARD.encode([0xAA, 0xBB, 0xCC]);
         let spec = format!(
             "11\t2\t1\t{title_a:016x}\t100\tAlice\t{b64}\n\

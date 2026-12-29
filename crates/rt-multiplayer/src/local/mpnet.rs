@@ -3,12 +3,12 @@
 // The rules are based on pokopia-native's C implementation in engine/peanuts/coop/coop_mpnet.c (MIT, the LICENSE in that folder).
 //! Peanuts Co-op transport framing, wire validation, rate limits, and host slot/backoff policy (`engine/peanuts/coop/coop_mpnet.c`).
 //!
-//! Pure byte-level encoding, decoding, HMAC verification dispatch into [`crate::coop_auth`], token-bucket rate checks,
+//! Pure byte-level encoding, decoding, HMAC verification dispatch into [`super::auth`], token-bucket rate checks,
 //! and peer/slot selection live here. OS sockets, poll loops, threads, and logging remain in C.
 
 use std::ffi::{CStr, c_char, c_int};
 
-use crate::coop_auth::{
+use super::auth::{
     CAUTH_NONCE, CAUTH_TAG, PnCoopLink, cauth_frame_tag, cauth_replay_ok, cauth_udp_tag, cct_eq,
 };
 
@@ -1319,7 +1319,7 @@ pub unsafe extern "C" fn pn_coop_mp_peer_tag(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coop_auth::{cauth_link_keys, croom_keys};
+    use crate::local::auth::{cauth_link_keys, croom_keys};
     use std::mem::MaybeUninit;
 
     fn make_pair() -> (PnCoopLink, PnCoopLink) {

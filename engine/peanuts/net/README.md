@@ -19,12 +19,12 @@ code is left as the rewriter leaves it; what changes is the system it calls.
 | `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), nsd's server names, pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
 | `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses |
 | `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `hle_sf.c`: `sf_new_session`) |
-| `pn_trust.c`, `pn_nextendo_ca.h` | Mbed TLS certificate verification wiring; delegates pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy to `crates/rt-horizon/src/trust.rs`; `pn_nextendo_ca.h` applies only in legacy Nextendo mode |
+| `pn_trust.c`, `pn_nextendo_ca.h` | Mbed TLS certificate verification wiring; delegates pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy to `crates/rt-multiplayer/src/online/trust.rs`; `pn_nextendo_ca.h` applies only in legacy Nextendo mode |
 | `pn_account.c` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`); the error applet on the host stack |
 | `pn_friends.c` | thin `PN_FORCE_BIG` trampolines for the friends calls a game makes around online play; records `AddPlayHistory` names without filtering against the local display name |
 | `pn_mbedtls_config.h` | Mbed TLS's threading, for the library and this folder alike |
 | `crates/rt-config/src/online.rs` | neutral env fallback (`pn_rt_online_env`), account check, JWT shape validation, redirect suffix/exact host list matching, SPKI pin decoder, and `OnlineProviderKind` token `kid`/`claim` policy |
-| `crates/rt-horizon/src/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules (`pn_hz_trust_*`) |
+| `crates/rt-multiplayer/src/online/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules (`pn_mp_trust_*`) |
 
 The SDK's socket API (Mario Kart 8 Deluxe's SDK 4.4, on musl) mixes numberings: socket option levels and names and
 `sockaddr` are FreeBSD's, but error numbers, `fcntl`'s `O_NONBLOCK`, poll events and `MSG_*` flags are Linux's. The
@@ -51,7 +51,7 @@ Active providers supply their server endpoints, NAT responder, CA certificate, a
   `nextendo` provider is active without `PN_ONLINE_CA_FILE`.
 
 Every TLS connection verifies the server's certificate, with its host name (`pn_trust.c` calling
-`crates/rt-horizon/src/trust.rs`):
+`crates/rt-multiplayer/src/online/trust.rs`):
 
 - **A connection to an address of the redirect** trusts the active provider's CA (`PN_ONLINE_CA_FILE`) or, in legacy mode,
   Nextendo Network's root CA (`pn_nextendo_ca.h`). When a redirected host presents a self-signed certificate with no CA chain
