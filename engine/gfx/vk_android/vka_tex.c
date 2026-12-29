@@ -1229,7 +1229,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
         if (!im) {
             t_new = now_ns();
             pn_vkb_tex_linger_prune();   // PEANUTS: lingering images past their frames go (pn_vkb_tex_end)
-            pn_vkb_tex_prune(false);
+            pn_vkb_tex_prune_draw();
             int cw = pn_tex_map_del(&g_tc.early, t->serial), tfcw = pn_tex_map_del(&g_tc.early_followed, t->serial);   // (tfcw: the follow rule's flush mark put it in g_tc.early)
             first = first_mode(t, &f, cw, tfcw); mode = first.content;
             soft = !base && soft_want(t, &f, mode);

@@ -1222,12 +1222,12 @@ static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as th
 // before each draw: a stale address drew another chunk's vertices (stretched slabs, walls gone for a frame). DM_VK_RD_GW=0 (live): the read before this
 static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
     (void)ctx;
-    // PEANUTS: skip double vka_cpu_read_gpu and skip g_tmu entirely when no pending GPU writes exist
-    uint64_t done = vka_released();   // (before the bytes: what is done by then is in them)
-    if (n && DRAW_LIVE_BOOL(rd_gw, 1) && vka_tex_gw_has() && vka_cpu_read_gpu(addr, n, out)) {
-        if (vka_tex_gw_overlay(addr, n, out, done)) { if (UB.q.n) ub_apply(addr, out, n); return 1; }
-    }
-    return cpu_read(addr, out, n);
+    uint64_t done = vka_released();
+    int gpu = vka_cpu_read_gpu(addr, n, out);
+    if (gpu && n && DRAW_LIVE_BOOL(rd_gw, 1) && vka_tex_gw_has())
+        if (!vka_tex_gw_overlay(addr, n, out, done)) return cpu_read(addr, out, n);
+    int ok = gpu ? 1 : !plat_mem_read(addr, out, n);
+    if (ok && UB.q.n) ub_apply(addr, out, n); return ok;
 }
 // PEANUTS end
 int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }

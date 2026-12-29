@@ -704,8 +704,9 @@ static int init_once(void) {
     V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0);
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV, 0);
-    // PEANUTS: Qualcomm Stock (Adreno 840) can retain internal maps across vkUnmapMemory on PlacedMap; prefer ExportedAlias when available.
+    // PEANUTS: Qualcomm Stock (Adreno 8xx / >= 512.800) can retain internal maps across vkUnmapMemory on PlacedMap; prefer ExportedAlias.
     if ((V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY || (V.driver_id == 0 && V.props.vendorID == 0x5143u)) &&
+        (strstr(V.props.deviceName, "Adreno (TM) 8") || (V.props.driverVersion >> 22) > 512 || ((V.props.driverVersion >> 22) == 512 && ((V.props.driverVersion >> 12) & 0x3ff) >= 800)) &&
         x_fd && vka_fd_enabled()) {
         if (!V.fd_alias) {
             char why[160];

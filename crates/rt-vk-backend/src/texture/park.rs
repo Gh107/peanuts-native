@@ -459,18 +459,19 @@ pub(super) fn park_or_destroy(
     }
 }
 
-pub(super) fn park_sweep(tex: &Tex, current_frame: u64, pressed: bool) {
+pub(super) fn park_sweep_take(current_frame: u64, pressed: bool) -> Vec<ParkedImage> {
     if !is_enabled() || !PARK_NONEMPTY.load(Relaxed) {
-        return;
+        return Vec::new();
     }
-    let evicted = {
-        let mut park = super::lock(global_park());
-        let out = park.sweep(current_frame, pressed);
-        update_nonempty(&park);
-        out
-    };
-    if !evicted.is_empty() {
-        destroy_parked_list(tex, evicted);
+    let mut park = super::lock(global_park());
+    let out = park.sweep(current_frame, pressed);
+    update_nonempty(&park);
+    out
+}
+
+pub(super) fn park_destroy_list(tex: &Tex, entries: Vec<ParkedImage>) {
+    if !entries.is_empty() {
+        destroy_parked_list(tex, entries);
     }
 }
 

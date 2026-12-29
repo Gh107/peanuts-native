@@ -25,6 +25,7 @@ pub const GW_WIDE_BYTES: u64 = 4u64 << 20;
 const GWIX_SHIFT: u32 = 12;
 const GWIX_MAX_CELLS: u64 = 64;
 const GW_COALESCE_WINDOW: usize = 64;
+const GW_MID_DRAIN_LEN: usize = 256;
 const SPAN_FREE: u64 = u64::MAX;
 
 /// Kind of GPU write into guest memory.
@@ -417,7 +418,7 @@ impl SpanIndex {
                     }
                 }
             }
-            if k.saturating_mul(4) < n {
+            if b - a <= 8 || k.saturating_mul(4) < n {
                 return;
             }
         }
@@ -526,6 +527,10 @@ impl CoverSet {
 
 struct GwInner {
     entries: Vec<GwEntry>,
+    retired: Vec<GwEntry>,
+    retired_max_fence: u64,
+    compact_done: u64,
+    next_compact_len: usize,
     next_seq: u64,
     done_snap: u64,
     gwix_all: SpanIndex,
@@ -538,6 +543,10 @@ impl GwInner {
     fn new() -> Self {
         Self {
             entries: Vec::new(),
+            retired: Vec::new(),
+            retired_max_fence: 0,
+            compact_done: 0,
+            next_compact_len: GW_MID_DRAIN_LEN + 1,
             next_seq: 1,
             done_snap: 0,
             gwix_all: SpanIndex::new(GWIX_SHIFT, GWIX_MAX_CELLS),
@@ -545,6 +554,41 @@ impl GwInner {
             bits: [Vec::new(), Vec::new()],
             cover: CoverSet::default(),
         }
+    }
+
+    /// Moves fenced entries with `0 < fence <= done` out of the active `entries` list and span
+    /// indexes into `retired` when `entries.len() > GW_MID_DRAIN_LEN`, keeping them for
+    /// `drain_done_locked` (texture re-uploads) and non-overlay queries until `vka_tex_prepare`.
+    fn maybe_compact_completed(&mut self, done: u64) {
+        if done == 0
+            || self.entries.len() <= GW_MID_DRAIN_LEN
+            || (done <= self.compact_done && self.entries.len() < self.next_compact_len)
+        {
+            return;
+        }
+        self.compact_done = done;
+        if !self.entries.iter().any(|e| e.fence != 0 && e.fence <= done) {
+            self.next_compact_len = self.entries.len().saturating_add(GW_MID_DRAIN_LEN / 2);
+            return;
+        }
+        let mut kept = Vec::with_capacity(self.entries.len());
+        for e in self.entries.drain(..) {
+            if e.fence != 0 && e.fence <= done {
+                self.retired_max_fence = self.retired_max_fence.max(e.fence);
+                self.retired.push(e);
+            } else {
+                kept.push(e);
+            }
+        }
+        self.entries = kept;
+        self.next_compact_len = self
+            .entries
+            .len()
+            .saturating_add(GW_MID_DRAIN_LEN / 2)
+            .max(GW_MID_DRAIN_LEN + 1);
+        self.gwix_all.clear();
+        self.gwix_tb.clear();
+        self.index_from(0);
     }
 
     fn unindex_from(&mut self, from: usize) {
@@ -952,6 +996,13 @@ impl PnTexGw {
         };
         let inner = unsafe { &mut *self.inner.get() };
         let done = inner.done_snap;
+        if inner
+            .retired
+            .iter()
+            .any(|e| e.is_tbuf() && (e.fence == 0 || e.fence > done) && e.lo < end && e.hi > addr)
+        {
+            return true;
+        }
         let len = inner.entries.len();
         inner.gwix_tb.query(addr, end, len, &mut inner.bits[0]);
         let mut cur = len as isize - 1;
@@ -975,6 +1026,13 @@ impl PnTexGw {
             return true;
         };
         let inner = unsafe { &mut *self.inner.get() };
+        if inner
+            .retired
+            .iter()
+            .any(|e| e.seq > seq && e.lo < end && addr < e.hi)
+        {
+            return true;
+        }
         let len = inner.entries.len();
         if len == 0 {
             return false;
@@ -1007,7 +1065,7 @@ impl PnTexGw {
             return true;
         };
         let inner = unsafe { &*self.inner.get() };
-        for w in &inner.entries {
+        for w in inner.retired.iter().chain(inner.entries.iter()) {
             if w.lo < end && addr < w.hi {
                 return true;
             }
@@ -1044,7 +1102,7 @@ impl PnTexGw {
             return (lo, hi, cap);
         };
         let inner = unsafe { &*self.inner.get() };
-        for x in &inner.entries {
+        for x in inner.retired.iter().chain(inner.entries.iter()) {
             if (x.fence != 0 && x.fence <= done) || x.hi <= a || x.lo >= end {
                 continue;
             }
@@ -1083,12 +1141,22 @@ impl PnTexGw {
             return (true, 0);
         }
         let inner = unsafe { &mut *self.inner.get() };
+        inner.maybe_compact_completed(done);
         let len = inner.entries.len();
         let Some(b) = addr.checked_add(n) else {
             return (false, len);
         };
-        if len == 0 {
+        if len == 0 && inner.retired_max_fence <= done {
             return (true, 0);
+        }
+        if inner.retired_max_fence > done
+            && inner
+                .retired
+                .iter()
+                .any(|w| (w.fence == 0 || w.fence > done) && w.lo < b && w.hi > addr)
+        {
+            // Non-monotonic `done`: a mid-submission retired entry is still live for this query.
+            return (false, len + inner.retired.len());
         }
         inner.gwix_all.query(addr, b, len, &mut inner.bits[0]);
         inner.cover.clear();
@@ -1176,10 +1244,50 @@ impl PnTexGw {
             return (None, 0);
         };
         let len = inner.entries.len();
-        if len == 0 {
+        if len == 0 && inner.retired.is_empty() {
             return (None, cap);
         }
         let mut c: Option<Vec<u8>> = None;
+        for w in &inner.retired {
+            if (w.fence != 0 && w.fence <= done) || w.hi <= addr || w.lo >= b {
+                continue;
+            }
+            if w.kind == GwKind::Opaque {
+                let prev = w.seq.saturating_sub(1);
+                if prev < cap {
+                    cap = prev;
+                }
+                continue;
+            }
+            if c.is_none() {
+                let Ok(sz) = usize::try_from(n) else {
+                    cap = 0;
+                    return (None, cap);
+                };
+                let mut buf = Vec::new();
+                if buf.try_reserve_exact(sz).is_err() {
+                    cap = 0;
+                    return (None, cap);
+                }
+                buf.resize(sz, 0);
+                if !base_read(addr, n, &mut buf) {
+                    cap = 0;
+                    return (None, cap);
+                }
+                c = Some(buf);
+            }
+            let lo = w.lo.max(addr);
+            let hi = w.hi.min(b);
+            if let Some(buf) = c.as_deref_mut()
+                && (w.kind == GwKind::Copy
+                    || !GwInner::put_piece(w, buf, addr, lo, hi, &mut copy_read))
+            {
+                let prev = w.seq.saturating_sub(1);
+                if prev < cap {
+                    cap = prev;
+                }
+            }
+        }
         inner.gwix_all.query(addr, b, len, &mut inner.bits[0]);
         let mut cur = 0usize;
         while let Some(i) = bits_next(&inner.bits[0], len, cur) {
@@ -1270,40 +1378,66 @@ impl PnTexGw {
     pub unsafe fn drain_done_locked(&self, done: u64) -> Vec<PnGwEntryView> {
         let inner = unsafe { &mut *self.inner.get() };
         inner.done_snap = done;
-        if !inner
-            .entries
-            .iter()
-            .any(|e| e.fence != 0 && e.fence <= done)
-        {
+        let has_retired = inner.retired.iter().any(|e| e.fence != 0 && e.fence <= done);
+        let has_active = inner.entries.iter().any(|e| e.fence != 0 && e.fence <= done);
+        if !has_retired && !has_active {
             return Vec::new();
         }
         let mut drained = Vec::new();
-        let mut kept = Vec::with_capacity(inner.entries.len());
         let mut tb_dropped = 0i32;
-        for e in inner.entries.drain(..) {
-            if e.fence != 0 && e.fence <= done {
-                if e.is_tbuf() {
-                    tb_dropped += 1;
+        if has_retired {
+            let mut keep_retired = Vec::with_capacity(inner.retired.len());
+            let mut max_f = 0u64;
+            for e in inner.retired.drain(..) {
+                if e.fence != 0 && e.fence <= done {
+                    if e.is_tbuf() {
+                        tb_dropped += 1;
+                    }
+                    drained.push(e.to_view());
+                } else {
+                    max_f = max_f.max(e.fence);
+                    keep_retired.push(e);
                 }
-                drained.push(e.to_view());
-            } else {
-                kept.push(e);
             }
+            inner.retired = keep_retired;
+            inner.retired_max_fence = max_f;
+        }
+        if has_active {
+            let mut kept = Vec::with_capacity(inner.entries.len());
+            for e in inner.entries.drain(..) {
+                if e.fence != 0 && e.fence <= done {
+                    if e.is_tbuf() {
+                        tb_dropped += 1;
+                    }
+                    drained.push(e.to_view());
+                } else {
+                    kept.push(e);
+                }
+            }
+            inner.entries = kept;
+            inner.gwix_all.clear();
+            inner.gwix_tb.clear();
+            inner.index_from(0);
+        }
+        if has_retired && has_active {
+            drained.sort_by_key(|v| v.seq);
         }
         if tb_dropped > 0 {
             self.tb_count.fetch_sub(tb_dropped, Ordering::Relaxed);
         }
-        inner.entries = kept;
-        inner.gwix_all.clear();
-        inner.gwix_tb.clear();
-        inner.index_from(0);
+        inner.compact_done = 0;
+        inner.next_compact_len = inner
+            .entries
+            .len()
+            .saturating_add(GW_MID_DRAIN_LEN / 2)
+            .max(GW_MID_DRAIN_LEN + 1);
         self.gwf.rebuild(|f| {
-            for e in &inner.entries {
+            for e in inner.retired.iter().chain(inner.entries.iter()) {
                 f.add(e.lo, e.hi);
             }
         });
         self.gwtbf.rebuild(|f| {
-            for e in &inner.entries {
+            for e in inner.retired.iter().chain(inner.entries.iter()) {
                 if e.is_tbuf() {
                     f.add(e.lo, e.hi);
                 }
@@ -1444,5 +1578,62 @@ mod tests {
             )
         };
         assert_eq!(buf.as_deref(), Some(&second[..]));
+    }
+
+    #[test]
+    fn small_query_never_falls_back_to_full_scan() {
+        let mut ix = SpanIndex::new(GWIX_SHIFT, GWIX_MAX_CELLS);
+        let mut bits = Vec::new();
+        let hot = 0x1000_0000u64;
+        // Put 12 spans in the hot cell and 4 spans elsewhere (12 * 4 >= 16 triggers old fallback).
+        for i in 0..12u32 {
+            ix.insert(i, hot + u64::from(i) * 16, hot + u64::from(i) * 16 + 8);
+        }
+        for i in 12..16u32 {
+            ix.insert(i, 0x2000_0000 + u64::from(i) * 0x2000, 0x2000_0000 + u64::from(i) * 0x2000 + 8);
+        }
+        let n = 16usize;
+        // Small (<= 8 byte) lookup in the hot cell must NOT set unrelated bits 12..16.
+        ix.query(hot, hot + 8, n, &mut bits);
+        assert_eq!(bits_next(&bits, n, 12), None);
+        assert_eq!(bits_next(&bits, n, 0), Some(0));
+        // Small (<= 8 byte) lookup in an empty cell returns zero hits even when hot cell is dense.
+        ix.query(0x3000_0000, 0x3000_0008, n, &mut bits);
+        assert_eq!(bits_next(&bits, n, 0), None);
+    }
+
+    #[test]
+    fn mid_submission_compaction_drains_done_entries_when_over_256() {
+        let gw = PnTexGw::new();
+        let val = [0xabu8; 4];
+        unsafe {
+            for i in 0..200u64 {
+                gw.add_locked(GwKind::Update, 0x4000_0000 + i * 0x1000, 4, 0, 0, Some(&val));
+            }
+            gw.commit_locked(10);
+            for i in 200..300u64 {
+                gw.add_locked(GwKind::Update, 0x4000_0000 + i * 0x1000, 4, 0, 0, Some(&val));
+            }
+            gw.commit_locked(20);
+            assert_eq!(gw.len_locked(), 300);
+
+            // Overlay with done=10 (>256 entries) compacts fence<=10 out of active entries.
+            let mut out = [0u8; 4];
+            let (ok, scanned) = gw.overlay_locked(0x4000_0000, 4, 10, Some(&mut out), |_, _, _| true);
+            assert!(ok);
+            assert_eq!(scanned, 100);
+            assert_eq!(gw.len_locked(), 100);
+
+            // drain_done_locked(15) still returns the 200 compacted entries in seq order.
+            let drained = gw.drain_done_locked(15);
+            assert_eq!(drained.len(), 200);
+            assert!(drained.windows(2).all(|w| w[0].seq < w[1].seq));
+            assert_eq!(gw.len_locked(), 100);
+
+            // Remaining 100 entries stay intact and drain at fence 20.
+            let drained2 = gw.drain_done_locked(20);
+            assert_eq!(drained2.len(), 100);
+            assert_eq!(gw.len_locked(), 0);
+        }
     }
 }

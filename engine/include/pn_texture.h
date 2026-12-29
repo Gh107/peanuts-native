@@ -200,6 +200,11 @@
 #define PN_TEX_TL_KEEP_FRAMES 2
 
 /**
+ * Under critical trim (`trim=2`), keep images used within the last 4 frames even when PSI is off or limit is pinned.
+ */
+#define PN_TEX_TL_TRIM_CRITICAL_KEEP_FRAMES 4
+
+/**
  * An image used in this frame or the `PN_TEX_TL_WS_FRAMES` before it is the scene's working set.
  */
 #define PN_TEX_TL_WS_FRAMES 8

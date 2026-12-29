@@ -54,6 +54,8 @@ extern int g_vattr_clear;
 
 #define PN_VKB_LOOKUP_IN_PASS -1
 
+#define PN_VKB_LOOKUP_BYPASS -2
+
 /**
  * `PnVkbStageKey.draw_flags` bits.
  */
@@ -6069,9 +6071,10 @@ void pn_vkb_bind_reuse_set_fb_imgs(const void *const *imgs, uint32_t count);
 /**
  * Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
  *
- * Returns [`PN_VKB_LOOKUP_HIT`] (`1`) on hit, [`PN_VKB_LOOKUP_MISS`] (`0`) on miss, or
+ * Returns [`PN_VKB_LOOKUP_HIT`] (`1`) on hit, [`PN_VKB_LOOKUP_MISS`] (`0`) on miss,
  * [`PN_VKB_LOOKUP_IN_PASS`] (`-1`) when a cached entry matches an attachment of the open render
- * pass (in which case callers run `stage_writes` and skip `store_vk` so the slot is preserved).
+ * pass, or [`PN_VKB_LOOKUP_BYPASS`] (`-2`) when the stage is disabled, adaptively bypassed, or
+ * uncacheable (in which case callers run `stage_writes` and skip `store_vk`).
  *
  * # Safety
  * Called on the recording thread only; buffers must be valid for `cap` entries from index `start`.
@@ -10422,9 +10425,22 @@ bool pn_vkb_tex_end(uint64_t serial,
                     bool fresh);
 
 /**
+ * Defers non-urgent per-draw pruning out of `vka_tex_get` unless image memory exceeds the
+ * measured limit by more than 25% (hard cap); regular pruning runs in `vka_tex_prepare`.
+ *
+ * # Safety
+ * The caller holds the cache's lock.
+ */
+void pn_vkb_tex_prune_draw(void);
+
+/**
  * Images go when they are dead or the cache is over its limit, and lingering ones that are over while more linger than a
  * frame leaves to the next: every submission starts with this. `urgent`: the system asks for memory, the limit is measured now
  * and no more linger than that, used or not.
+ *
+ * Collects retired image handles under the cache's lock (`g_tmu`), releases it, and only then
+ * dispatches `host.after` / `vkDestroyImageView` / `vkDestroyImage` / `vkFreeMemory` so
+ * `g_tmu -> g_desc_mu` serialization never stalls `vk-enc`.
  *
  * # Safety
  * The caller holds the cache's lock.

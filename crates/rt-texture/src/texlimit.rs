@@ -33,6 +33,8 @@ use std::sync::atomic::AtomicBool;
 pub const MIB: u64 = 1 << 20;
 /// An image used in the current or the previous frame stays.
 pub const PN_TEX_TL_KEEP_FRAMES: u64 = 2;
+/// Under critical trim (`trim=2`), keep images used within the last 4 frames even when PSI is off or limit is pinned.
+pub const PN_TEX_TL_TRIM_CRITICAL_KEEP_FRAMES: u64 = 4;
 /// An image used in this frame or the `PN_TEX_TL_WS_FRAMES` before it is the scene's working set.
 pub const PN_TEX_TL_WS_FRAMES: u64 = 8;
 /// A GPU-written image goes only after this many unused frames, and only under hard pressure.
@@ -515,13 +517,36 @@ pub fn evictable(
     fence_pending: bool,
     allow_gpu: bool,
 ) -> bool {
+    evictable_with_keep(
+        cur_frame,
+        last_frame,
+        holds,
+        gpu_owned,
+        video_playing,
+        fence_pending,
+        allow_gpu,
+        PN_TEX_TL_KEEP_FRAMES,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn evictable_with_keep(
+    cur_frame: u64,
+    last_frame: u64,
+    holds: bool,
+    gpu_owned: bool,
+    video_playing: bool,
+    fence_pending: bool,
+    allow_gpu: bool,
+    keep_frames: u64,
+) -> bool {
     if holds || video_playing || fence_pending || last_frame == 0 || cur_frame <= last_frame {
         return false;
     }
     if gpu_owned {
         return allow_gpu && cur_frame - last_frame >= PN_TEX_TL_GPU_FRAMES;
     }
-    cur_frame - last_frame >= PN_TEX_TL_KEEP_FRAMES
+    cur_frame - last_frame >= keep_frames
 }
 
 /// 0 = live, 1 = orphaned, 2 = superseded (a dead GPU-written image). An image is not orphaned while a texture pool that is
@@ -716,6 +741,30 @@ pub fn prune_plan(
     shrink: bool,
     out: &mut Vec<u32>,
 ) -> PnPruneKept {
+    prune_plan_with_keep(
+        cands,
+        cur_frame,
+        done_fence,
+        c,
+        pinned,
+        shrink,
+        PN_TEX_TL_KEEP_FRAMES,
+        out,
+    )
+}
+
+/// Like [`prune_plan`], with an explicit minimum age (`keep_frames`) for uploadable images.
+#[allow(clippy::too_many_arguments)]
+pub fn prune_plan_with_keep(
+    cands: &[PnEvictCand],
+    cur_frame: u64,
+    done_fence: u64,
+    c: &PnTexLimitCfg,
+    pinned: bool,
+    shrink: bool,
+    keep_frames: u64,
+    out: &mut Vec<u32>,
+) -> PnPruneKept {
     out.clear();
     let mut kept = PnPruneKept::default();
     for (i, e) in cands.iter().enumerate() {
@@ -723,7 +772,7 @@ pub fn prune_plan(
             continue;
         }
         let fence_pending = e.last_fence != 0 && done_fence < e.last_fence;
-        if evictable(
+        if evictable_with_keep(
             cur_frame,
             e.last_frame,
             e.holds,
@@ -731,13 +780,14 @@ pub fn prune_plan(
             e.video,
             fence_pending,
             e.gpu_owned && e.gpu_allow,
+            keep_frames,
         ) {
             out.push(i as u32);
         } else if e.gpu_owned {
             kept.gpu_kept_n += 1;
             kept.gpu_kept_bytes += e.bytes;
             if shrink
-                && evictable(
+                && evictable_with_keep(
                     cur_frame,
                     e.last_frame,
                     e.holds,
@@ -745,6 +795,7 @@ pub fn prune_plan(
                     e.video,
                     fence_pending,
                     true,
+                    keep_frames,
                 )
             {
                 kept.once_n += 1;

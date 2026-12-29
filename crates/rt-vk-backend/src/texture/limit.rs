@@ -1776,11 +1776,12 @@ impl Tex {
                 gpu_allow: im.gpu_owned != 0 && pressure_takes(im, shrink, once),
             }
         }));
+        let keep_frames = trim_keep_frames(state.trim.level);
         let kept = if cold {
             cold_plan(images, frame, COLD_FRAMES, order);
             PnPruneKept::default()
         } else {
-            prune_plan(images, frame, done, &cfg, pinned, shrink, order)
+            prune_plan_with_keep(images, frame, done, &cfg, pinned, shrink, keep_frames, order)
         };
         // SAFETY: indices into the live images, whose list an eviction changes.
         let picks: Vec<_> = order
@@ -1978,17 +1979,57 @@ unsafe fn write_line(line: &str, out: *mut c_char, size: usize) {
     }
 }
 
+fn trim_keep_frames(trim_level: u32) -> u64 {
+    if trim_level >= PN_TEX_TRIM_CRITICAL {
+        PN_TEX_TL_TRIM_CRITICAL_KEEP_FRAMES
+    } else {
+        PN_TEX_TL_KEEP_FRAMES
+    }
+}
+
+fn draw_hard_cap_exceeded(limit: u64, total: u64) -> bool {
+    limit != 0 && total > limit.saturating_add(limit / 4)
+}
+
+/// Defers non-urgent per-draw pruning out of `vka_tex_get` unless image memory exceeds the
+/// measured limit by more than 25% (hard cap); regular pruning runs in `vka_tex_prepare`.
+///
+/// # Safety
+/// The caller holds the cache's lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_prune_draw() {
+    let Some(t) = tex() else {
+        return;
+    };
+    // SAFETY: the caller holds the cache's lock.
+    let over_hard_cap = unsafe {
+        let c = cache();
+        let limit = (*c).budget.limit;
+        let total = t.total_bytes(c, t.frame());
+        draw_hard_cap_exceeded(limit, total)
+    };
+    if over_hard_cap {
+        // SAFETY: the caller holds the cache's lock.
+        unsafe { pn_vkb_tex_prune(false) };
+    }
+}
+
 /// Images go when they are dead or the cache is over its limit, and lingering ones that are over while more linger than a
 /// frame leaves to the next: every submission starts with this. `urgent`: the system asks for memory, the limit is measured now
 /// and no more linger than that, used or not.
+///
+/// Collects retired image handles under the cache's lock (`g_tmu`), releases it, and only then
+/// dispatches `host.after` / `vkDestroyImageView` / `vkDestroyImage` / `vkFreeMemory` so
+/// `g_tmu -> g_desc_mu` serialization never stalls `vk-enc`.
 ///
 /// # Safety
 /// The caller holds the cache's lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
     if let Some(t) = tex() {
+        let scope = super::lifetime::DeferredDestroyScope::enter();
         // SAFETY: the caller's contract.
-        unsafe {
+        let expired_park = unsafe {
             t.slots_catch_up();
             let c = cache();
             if (*c).lingers_beyond() {
@@ -2002,7 +2043,29 @@ pub unsafe extern "C" fn pn_vkb_tex_prune(urgent: bool) {
             let b = &(*c).budget;
             let trim_or_over = b.state.trim.level >= PN_TEX_TRIM_TIGHT
                 || (b.limit != 0 && t.total_bytes(c, frame) > b.limit);
-            super::park::park_sweep(t, frame, urgent || lock_free_pressed() || trim_or_over);
+            super::park::park_sweep_take(frame, urgent || lock_free_pressed() || trim_or_over)
+        };
+        let deferred = scope.take();
+        if !deferred.is_empty() || !expired_park.is_empty() {
+            struct Relock(unsafe extern "C" fn(c_int));
+            impl Drop for Relock {
+                fn drop(&mut self) {
+                    // SAFETY: re-acquires `g_tmu` before returning to the caller.
+                    unsafe { (self.0)(1) };
+                }
+            }
+            let lock_fn = t.host.write_back.lock;
+            // SAFETY: caller holds `g_tmu`; release it before calling `host.after` or destroying
+            // Vulkan handles so `g_tmu -> g_desc_mu` never blocks `vk-enc`.
+            unsafe { lock_fn(0) };
+            let _relock = Relock(lock_fn);
+            for (fence, im) in deferred {
+                // SAFETY: `im` was unlinked from the cache and has zero remaining references.
+                unsafe {
+                    (t.host.after)(fence, Some(super::lifetime::pn_vkb_tex_image_destroy), im.cast());
+                }
+            }
+            super::park::park_destroy_list(t, expired_park);
         }
     }
 }
@@ -3091,5 +3154,45 @@ mod tests {
             true,
             &normal_rgba
         ));
+    }
+
+    #[test]
+    fn trim2_protects_textures_used_within_last_4_frames_and_draw_hard_cap() {
+        assert_eq!(trim_keep_frames(PN_TEX_TRIM_NONE), PN_TEX_TL_KEEP_FRAMES);
+        assert_eq!(trim_keep_frames(PN_TEX_TRIM_TIGHT), PN_TEX_TL_KEEP_FRAMES);
+        assert_eq!(trim_keep_frames(PN_TEX_TRIM_CRITICAL), 4);
+
+        let cfg = PnTexLimitCfg {
+            psi: 0, // even without working-set guard, trim=2 keeps <4-frame-old images
+            ..Default::default()
+        };
+        let cands = [
+            PnEvictCand {
+                last_frame: 97, // age 3 -> protected under trim=2
+                bytes: 4 * MIB,
+                ..Default::default()
+            },
+            PnEvictCand {
+                last_frame: 96, // age 4 -> eligible under trim=2
+                bytes: 4 * MIB,
+                ..Default::default()
+            },
+        ];
+        let mut order = Vec::new();
+        prune_plan_with_keep(
+            &cands,
+            100,
+            0,
+            &cfg,
+            false,
+            false,
+            trim_keep_frames(PN_TEX_TRIM_CRITICAL),
+            &mut order,
+        );
+        assert_eq!(order, [1]);
+
+        assert!(!draw_hard_cap_exceeded(0, 1_000));
+        assert!(!draw_hard_cap_exceeded(1_000, 1_200));
+        assert!(draw_hard_cap_exceeded(1_000, 1_251));
     }
 }

@@ -23,12 +23,50 @@ use rt_texture::serial_map::{
 };
 use rt_texture::views::pn_tex_linger_keep;
 use rt_texture::{PnTexHoldsFn, pn_tex_own_release};
+use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{
     AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
+
+thread_local! {
+    static DEFERRED_DESTROY: RefCell<Option<Vec<(u64, *mut PnTexImg)>>> = const { RefCell::new(None) };
+}
+
+pub(super) struct DeferredDestroyScope {
+    prev: Option<Vec<(u64, *mut PnTexImg)>>,
+}
+
+impl DeferredDestroyScope {
+    pub(super) fn enter() -> Self {
+        let prev = DEFERRED_DESTROY.with(|slot| slot.borrow_mut().replace(Vec::new()));
+        Self { prev }
+    }
+
+    pub(super) fn take(mut self) -> Vec<(u64, *mut PnTexImg)> {
+        let taken = DEFERRED_DESTROY
+            .with(|slot| {
+                let mut g = slot.borrow_mut();
+                let out = g.take();
+                *g = self.prev.take();
+                out
+            })
+            .unwrap_or_default();
+        std::mem::forget(self);
+        taken
+    }
+}
+
+impl Drop for DeferredDestroyScope {
+    fn drop(&mut self) {
+        let prev = self.prev.take();
+        DEFERRED_DESTROY.with(|slot| {
+            *slot.borrow_mut() = prev;
+        });
+    }
+}
 
 // g_tmu serializes the cache. Never hold this guard across an eviction or callback.
 static INDEX: std::sync::LazyLock<std::sync::Mutex<ImageIndex>> =
@@ -113,6 +151,17 @@ impl Tex {
     }
 
     pub(super) unsafe fn destroy_after(&self, fence: u64, im: *mut PnTexImg) {
+        let deferred = DEFERRED_DESTROY.with(|slot| {
+            if let Some(list) = slot.borrow_mut().as_mut() {
+                list.push((fence, im));
+                true
+            } else {
+                false
+            }
+        });
+        if deferred {
+            return;
+        }
         // SAFETY: the callback takes the image, which nothing else will destroy.
         unsafe { (self.host.after)(fence, Some(pn_vkb_tex_image_destroy), im.cast()) }
     }

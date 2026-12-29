@@ -260,6 +260,7 @@ pub const PN_VKB_REUSE_MAX_IMGS: usize = 256;
 pub const PN_VKB_LOOKUP_MISS: i32 = 0;
 pub const PN_VKB_LOOKUP_HIT: i32 = 1;
 pub const PN_VKB_LOOKUP_IN_PASS: i32 = -1;
+pub const PN_VKB_LOOKUP_BYPASS: i32 = -2;
 
 /// `PnVkbStageKey.draw_flags` bits.
 pub const PN_VKB_DF_HAS_NULL: u32 = 1 << 0;
@@ -457,13 +458,17 @@ struct LiveSlotRef {
 #[derive(Default)]
 struct LiveList {
     epoch: u64,
+    next_prune_at: usize,
     slots: Vec<LiveSlotRef>,
 }
 
 impl LiveList {
+    const INITIAL_PRUNE_AT: usize = 16;
+
     const fn new() -> Self {
         Self {
             epoch: 0,
+            next_prune_at: Self::INITIAL_PRUNE_AT,
             slots: Vec::new(),
         }
     }
@@ -473,12 +478,33 @@ impl LiveList {
         if self.epoch != cur {
             self.slots.clear();
             self.epoch = cur;
+            self.next_prune_at = Self::INITIAL_PRUNE_AT;
         }
     }
 
     #[inline]
-    fn insert_unique(&mut self, cur: u64, slot_idx: u32, entry_gen: u64) {
+    fn insert_unique(&mut self, cur: u64, slot_idx: u32, entry_gen: u64, slots: &[StageSlot]) {
         self.ensure_epoch(cur);
+        if self.next_prune_at == 0 {
+            self.next_prune_at = Self::INITIAL_PRUNE_AT;
+        }
+        if self.slots.len() >= self.next_prune_at {
+            let mut i = 0;
+            while i < self.slots.len() {
+                let rec = self.slots[i];
+                let s = &slots[rec.slot_idx as usize];
+                if s.epoch != cur || s.entry_gen != rec.entry_gen || s.buf_ranges.is_empty() {
+                    self.slots.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            self.next_prune_at = self
+                .slots
+                .len()
+                .saturating_mul(2)
+                .max(Self::INITIAL_PRUNE_AT);
+        }
         self.slots.push(LiveSlotRef {
             slot_idx,
             entry_gen,
@@ -500,10 +526,14 @@ enum BufSpan {
     Empty,
     Pages(u64, u64),
     Wide,
+    UnsizedSsbo,
 }
 
 #[inline]
 fn buf_range_span(br: &BufRange) -> BufSpan {
+    if br.unsized_ssbo {
+        return BufSpan::UnsizedSsbo;
+    }
     let hi = if br.unsized_ub {
         br.lo.saturating_add(br.len.max(MAXWELL_UB_MAX))
     } else if br.len == 0 {
@@ -538,10 +568,13 @@ fn buf_ranges_overlap(ranges: &[BufRange], dst: u64, end: u64, expand_ub: u64) -
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn index_slot(
     page_buckets: &mut [LiveList],
     wide_bufs: &mut LiveList,
     unsized_ub_slots: &mut LiveList,
+    unsized_ssbo_slots: &mut LiveList,
+    slots: &[StageSlot],
     cur: u64,
     slot_idx: u32,
     entry_gen: u64,
@@ -549,6 +582,7 @@ fn index_slot(
 ) {
     let mut need_wide = false;
     let mut need_unsized = false;
+    let mut need_unsized_ssbo = false;
     let mut seen_small = [usize::MAX; 8];
     let mut seen_n = 0usize;
     for br in ranges {
@@ -577,17 +611,21 @@ fn index_slot(
                             continue;
                         }
                     }
-                    page_buckets[bi].insert_unique(cur, slot_idx, entry_gen);
+                    page_buckets[bi].insert_unique(cur, slot_idx, entry_gen, slots);
                 }
             }
             BufSpan::Wide => need_wide = true,
+            BufSpan::UnsizedSsbo => need_unsized_ssbo = true,
         }
     }
     if need_wide {
-        wide_bufs.insert_unique(cur, slot_idx, entry_gen);
+        wide_bufs.insert_unique(cur, slot_idx, entry_gen, slots);
     }
     if need_unsized {
-        unsized_ub_slots.insert_unique(cur, slot_idx, entry_gen);
+        unsized_ub_slots.insert_unique(cur, slot_idx, entry_gen, slots);
+    }
+    if need_unsized_ssbo {
+        unsized_ssbo_slots.insert_unique(cur, slot_idx, entry_gen, slots);
     }
 }
 
@@ -595,12 +633,14 @@ fn unindex_slot(
     page_buckets: &mut [LiveList],
     wide_bufs: &mut LiveList,
     unsized_ub_slots: &mut LiveList,
+    unsized_ssbo_slots: &mut LiveList,
     cur: u64,
     slot_idx: u32,
     ranges: &[BufRange],
 ) {
     let mut had_wide = false;
     let mut had_unsized = false;
+    let mut had_unsized_ssbo = false;
     for br in ranges {
         if br.unsized_ub {
             had_unsized = true;
@@ -613,6 +653,7 @@ fn unindex_slot(
                 }
             }
             BufSpan::Wide => had_wide = true,
+            BufSpan::UnsizedSsbo => had_unsized_ssbo = true,
         }
     }
     if had_wide {
@@ -620,6 +661,9 @@ fn unindex_slot(
     }
     if had_unsized {
         unsized_ub_slots.remove(cur, slot_idx);
+    }
+    if had_unsized_ssbo {
+        unsized_ssbo_slots.remove(cur, slot_idx);
     }
 }
 
@@ -673,10 +717,14 @@ struct BufRange {
     /// When `true`, `len` is a lower bound and `invalidate_ub` expands it with `ub_range`
     /// capped at `MAXWELL_UB_MAX` (or `u64::MAX` when `ub_range == 0`).
     unsized_ub: bool,
+    /// When `true`, this is an unsized read-only SSBO (`r.desc == VK_DESC_STORAGE_BUFFER && r.size == 0`)
+    /// with a zero or multi-page descriptor range that must not flood `wide_bufs`.
+    unsized_ssbo: bool,
 }
 
 fn collect_buf_ranges(res: &[PnVkbStageRes], entries: &[PnVkbDescEntry], out: &mut Vec<BufRange>) {
     out.clear();
+    const MAX_INDEXED_SSBO: u64 = UB_MAX_INDEXED_PAGES << UB_PAGE_SHIFT;
     for r in res {
         if r.what != VKA_R_BUF {
             continue;
@@ -685,25 +733,29 @@ fn collect_buf_ranges(res: &[PnVkbStageRes], entries: &[PnVkbDescEntry], out: &m
             .iter()
             .find(|e| e.kind == PN_VKB_DESC_BUF && e.binding == r.binding && e.elem == r.elem)
             .map(|e| e.c);
-        let (len, unsized_ub) = match (r.desc == VK_DESC_UNIFORM_BUFFER, r.size == 0, matched_c) {
-            // Unsized UBO: expand at invalidation time with max(e.c, ub_range).
-            (true, true, c) => (c.unwrap_or(0), true),
-            // Sized UBO: cover declared size and descriptor range (handles ub_round expansion).
-            (true, false, Some(c)) => (r.size.max(c), false),
-            (true, false, None) => (r.size.saturating_add(255) & !255, false),
-            // Unsized read-only SSBO: use descriptor range when non-zero, else fail closed.
-            (false, true, Some(c)) if c > 0 => (c, false),
-            (false, true, _) => (0, false),
-            // Sized read-only SSBO: bound by declared `r.size` rather than the descriptor range
-            // (`DM_VK_SB_UNBOUNDED=1` expands `e.c` to `V.sb_range` which floods `wide_bufs`).
-            // Overlapping inline UB updates already trip `ub_hazard` (`vka_draw.c:2520`) and bump
-            // `g_ub_flush_epoch` (part of `PnVkbStageKey`).
-            (false, false, _) => (r.size, false),
-        };
+        let (len, unsized_ub, unsized_ssbo) =
+            match (r.desc == VK_DESC_UNIFORM_BUFFER, r.size == 0, matched_c) {
+                // Unsized UBO: expand at invalidation time with max(e.c, ub_range).
+                (true, true, c) => (c.unwrap_or(0), true, false),
+                // Sized UBO: cover declared size and descriptor range (handles ub_round expansion).
+                (true, false, Some(c)) => (r.size.max(c), false, false),
+                (true, false, None) => (r.size.saturating_add(255) & !255, false, false),
+                // Unsized read-only SSBO: index small descriptor ranges in page buckets; route
+                // zero or wide/multi-MiB `bi->range` (SBUF_UBO) to `unsized_ssbo_slots` instead of `wide_bufs`.
+                (false, true, Some(c)) if c > 0 && c <= MAX_INDEXED_SSBO => (c, false, false),
+                (false, true, Some(c)) if c > 0 => (c, false, true),
+                (false, true, _) => (0, false, true),
+                // Sized read-only SSBO: bound by declared `r.size` rather than the descriptor range
+                // (`DM_VK_SB_UNBOUNDED=1` expands `e.c` to `V.sb_range` which floods `wide_bufs`).
+                // Overlapping inline UB updates already trip `ub_hazard` (`vka_draw.c:2520`) and bump
+                // `g_ub_flush_epoch` (part of `PnVkbStageKey`).
+                (false, false, _) => (r.size, false, false),
+            };
         out.push(BufRange {
             lo: r.addr,
             len,
             unsized_ub,
+            unsized_ssbo,
         });
     }
 }
@@ -765,12 +817,14 @@ enum LookupOutcome {
     Hit(usize, u64),
     Miss,
     InPassBypass,
+    Bypass,
 }
 
-const SHADER_BYPASS_SLOTS: usize = 64;
+const SHADER_BYPASS_BUCKETS: usize = 256;
+const SHADER_BYPASS_WAYS: usize = 2;
 const SHADER_BYPASS_MIN_MISSES: u32 = 32;
 
-/// Fixed-size direct-mapped hit/miss tracker that skips high-churn shaders (<20% hit rate).
+/// Fixed-size 2-way associative (512-slot) hit/miss tracker that skips high-churn shaders (<20% hit rate).
 #[derive(Clone, Copy, Debug, Default)]
 struct ShaderStat {
     key: u64,
@@ -812,7 +866,32 @@ impl ShaderStat {
 #[inline]
 fn shader_stat_slot(shader_key: u64) -> usize {
     let h = shader_key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    ((h >> 32) as usize) & (SHADER_BYPASS_SLOTS - 1)
+    ((h >> 32) as usize) & (SHADER_BYPASS_BUCKETS - 1)
+}
+
+#[inline]
+fn shader_bucket_bypassed(bucket: &[ShaderStat; SHADER_BYPASS_WAYS], key: u64) -> bool {
+    bucket.iter().any(|s| s.bypassed(key))
+}
+
+#[inline]
+fn shader_bucket_note(bucket: &mut [ShaderStat; SHADER_BYPASS_WAYS], key: u64, hit: bool) {
+    if let Some(s) = bucket.iter_mut().find(|s| s.key == key) {
+        s.note(key, hit);
+        return;
+    }
+    if let Some(s) = bucket.iter_mut().find(|s| s.hits == 0 && s.misses == 0) {
+        s.note(key, hit);
+        return;
+    }
+    let victim = if bucket[0].hits.saturating_add(bucket[0].misses)
+        <= bucket[1].hits.saturating_add(bucket[1].misses)
+    {
+        0
+    } else {
+        1
+    };
+    bucket[victim].note(key, hit);
 }
 
 /// Per-stage descriptor reuse cache paired with last-pushed descriptor state.
@@ -821,8 +900,8 @@ pub struct BindReuseCache {
     /// `const fn new()` stays tiny in `.bss` and never puts the full table on the stack.
     slots: Vec<StageSlot>,
     push: [PushState; 2],
-    /// Direct-mapped per-`shader_key` hit/miss tracker for adaptive bypass on low-hit-rate shaders.
-    shader_stats: [ShaderStat; SHADER_BYPASS_SLOTS],
+    /// Lazily allocated 2-way associative (256x2 = 512 slots) per-`shader_key` hit/miss tracker.
+    shader_stats: Vec<[ShaderStat; SHADER_BYPASS_WAYS]>,
     /// Open render pass's attachment `vka_img*` pointers (from `rp_begin` / cleared in `rp_end`).
     fb_imgs: [u64; PN_VKB_REUSE_MAX_FB],
     fb_count: usize,
@@ -835,6 +914,8 @@ pub struct BindReuseCache {
     wide_bufs: LiveList,
     /// Live slots containing `unsized_ub` ranges (consulted only when `ub_range == 0`).
     unsized_ub_slots: LiveList,
+    /// Live slots containing unsized read-only SSBO ranges (`r.size == 0`, zero or wide `bi->range`).
+    unsized_ssbo_slots: LiveList,
     /// Exact count of live buffer-bearing slots per stage (keeps `stage_has_buf` O(1)).
     stage_buf_count: [u32; PN_VKB_REUSE_STAGES],
     /// Bitmask of stages that hold at least one live slot with `buf_ranges`.
@@ -865,13 +946,14 @@ impl BindReuseCache {
         Self {
             slots: Vec::new(),
             push: [EMPTY_PUSH; 2],
-            shader_stats: [ShaderStat::empty(); SHADER_BYPASS_SLOTS],
+            shader_stats: Vec::new(),
             fb_imgs: [0; PN_VKB_REUSE_MAX_FB],
             fb_count: 0,
             scratch_imgs: Vec::new(),
             page_buckets: Vec::new(),
             wide_bufs: LiveList::new(),
             unsized_ub_slots: LiveList::new(),
+            unsized_ssbo_slots: LiveList::new(),
             stage_buf_count: [0; PN_VKB_REUSE_STAGES],
             stage_has_buf: 0,
             epoch: 0,
@@ -891,6 +973,24 @@ impl BindReuseCache {
                 push_push_win: 0,
             },
         }
+    }
+
+    #[inline]
+    fn ensure_shader_stats(&mut self) {
+        if self.shader_stats.is_empty() {
+            self.shader_stats.resize(
+                SHADER_BYPASS_BUCKETS,
+                [ShaderStat::empty(); SHADER_BYPASS_WAYS],
+            );
+        }
+    }
+
+    #[inline]
+    fn is_shader_bypassed(&self, shader_key: u64) -> bool {
+        if self.shader_stats.is_empty() {
+            return false;
+        }
+        shader_bucket_bypassed(&self.shader_stats[shader_stat_slot(shader_key)], shader_key)
     }
 
     #[inline]
@@ -954,18 +1054,25 @@ impl BindReuseCache {
             }
             self.wide_bufs.epoch = 0;
             self.wide_bufs.slots.clear();
+            self.wide_bufs.next_prune_at = LiveList::INITIAL_PRUNE_AT;
             self.unsized_ub_slots.epoch = 0;
             self.unsized_ub_slots.slots.clear();
+            self.unsized_ub_slots.next_prune_at = LiveList::INITIAL_PRUNE_AT;
+            self.unsized_ssbo_slots.epoch = 0;
+            self.unsized_ssbo_slots.slots.clear();
+            self.unsized_ssbo_slots.next_prune_at = LiveList::INITIAL_PRUNE_AT;
         }
         self.stage_buf_count = [0; PN_VKB_REUSE_STAGES];
         self.stage_has_buf = 0;
         self.fb_count = 0;
         // Retain per-shader hit/miss history across submissions so high-churn shaders stay
         // bypassed; halve counters once saturated so changing scenes can recover.
-        for s in &mut self.shader_stats {
-            if s.hits.saturating_add(s.misses) >= 1024 {
-                s.hits >>= 1;
-                s.misses >>= 1;
+        for bucket in &mut self.shader_stats {
+            for s in bucket {
+                if s.hits.saturating_add(s.misses) >= 1024 {
+                    s.hits >>= 1;
+                    s.misses >>= 1;
+                }
             }
         }
         self.invalidate_push(-1);
@@ -1065,6 +1172,17 @@ impl BindReuseCache {
                 end,
                 expand_ub,
             );
+            scan_live_list(
+                &mut self.unsized_ssbo_slots,
+                &mut self.slots,
+                &mut self.push[0],
+                &mut self.stage_buf_count,
+                &mut self.stage_has_buf,
+                cur,
+                dst,
+                end,
+                expand_ub,
+            );
         }
     }
 
@@ -1101,7 +1219,7 @@ impl BindReuseCache {
             out[..entries.len()].copy_from_slice(entries);
         }) {
             LookupOutcome::Hit(n, entry_gen) => Some((n, entry_gen)),
-            LookupOutcome::Miss | LookupOutcome::InPassBypass => None,
+            LookupOutcome::Miss | LookupOutcome::InPassBypass | LookupOutcome::Bypass => None,
         }
     }
 
@@ -1118,16 +1236,23 @@ impl BindReuseCache {
     ) -> LookupOutcome {
         if !enabled || stage >= PN_VKB_REUSE_STAGES {
             self.stats.bypass += 1;
-            return LookupOutcome::Miss;
+            return LookupOutcome::Bypass;
         }
         let stat_idx = shader_stat_slot(key.shader_key);
-        if self.shader_stats[stat_idx].bypassed(key.shader_key) {
+        if !self.shader_stats.is_empty()
+            && shader_bucket_bypassed(&self.shader_stats[stat_idx], key.shader_key)
+        {
             self.stats.bypass += 1;
-            return LookupOutcome::Miss;
+            return LookupOutcome::Bypass;
         }
+        if !is_stage_cacheable(res, |_| false) {
+            self.stats.bypass += 1;
+            return LookupOutcome::Bypass;
+        }
+        self.ensure_shader_stats();
         let cur = self.epoch;
         if cur == 0 || self.slots.is_empty() {
-            self.shader_stats[stat_idx].note(key.shader_key, false);
+            shader_bucket_note(&mut self.shader_stats[stat_idx], key.shader_key, false);
             self.stats.misses += 1;
             return LookupOutcome::Miss;
         }
@@ -1145,19 +1270,19 @@ impl BindReuseCache {
                 }
                 let n = slot.entries.len();
                 if n > out_cap {
-                    self.shader_stats[stat_idx].note(key.shader_key, false);
+                    shader_bucket_note(&mut self.shader_stats[stat_idx], key.shader_key, false);
                     self.stats.misses += 1;
                     return LookupOutcome::Miss;
                 }
                 on_hit(&slot.entries);
                 self.tick = self.tick.wrapping_add(1);
                 slot.last_use = self.tick;
-                self.shader_stats[stat_idx].note(key.shader_key, true);
+                shader_bucket_note(&mut self.shader_stats[stat_idx], key.shader_key, true);
                 self.stats.hits += 1;
                 return LookupOutcome::Hit(n, slot.entry_gen);
             }
         }
-        self.shader_stats[stat_idx].note(key.shader_key, false);
+        shader_bucket_note(&mut self.shader_stats[stat_idx], key.shader_key, false);
         self.stats.misses += 1;
         LookupOutcome::Miss
     }
@@ -1254,7 +1379,7 @@ impl BindReuseCache {
         if stage >= PN_VKB_REUSE_STAGES {
             return 0;
         }
-        if self.shader_stats[shader_stat_slot(key.shader_key)].bypassed(key.shader_key) {
+        if self.is_shader_bypassed(key.shader_key) {
             return 0;
         }
         fill_imgs(&mut self.scratch_imgs);
@@ -1313,6 +1438,7 @@ impl BindReuseCache {
                 &mut self.page_buckets,
                 &mut self.wide_bufs,
                 &mut self.unsized_ub_slots,
+                &mut self.unsized_ssbo_slots,
                 cur,
                 slot_idx as u32,
                 &slot.buf_ranges,
@@ -1335,15 +1461,19 @@ impl BindReuseCache {
         slot.tex_imgs.extend_from_slice(&self.scratch_imgs);
         collect_buf_ranges(res, entries, &mut slot.buf_ranges);
         if !slot.buf_ranges.is_empty() {
+            let slot_ranges = std::mem::take(&mut slot.buf_ranges);
             index_slot(
                 &mut self.page_buckets,
                 &mut self.wide_bufs,
                 &mut self.unsized_ub_slots,
+                &mut self.unsized_ssbo_slots,
+                &self.slots,
                 cur,
                 slot_idx as u32,
                 entry_gen,
-                &slot.buf_ranges,
+                &slot_ranges,
             );
+            self.slots[slot_idx].buf_ranges = slot_ranges;
             self.stage_buf_count[stage] += 1;
             self.stage_has_buf |= 1u8 << stage;
         }
@@ -1790,9 +1920,10 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_set_fb_imgs(
 
 /// Looks up a stage in the cache and unpacks hits straight into `g_w` arrays and `entries_buf`.
 ///
-/// Returns [`PN_VKB_LOOKUP_HIT`] (`1`) on hit, [`PN_VKB_LOOKUP_MISS`] (`0`) on miss, or
+/// Returns [`PN_VKB_LOOKUP_HIT`] (`1`) on hit, [`PN_VKB_LOOKUP_MISS`] (`0`) on miss,
 /// [`PN_VKB_LOOKUP_IN_PASS`] (`-1`) when a cached entry matches an attachment of the open render
-/// pass (in which case callers run `stage_writes` and skip `store_vk` so the slot is preserved).
+/// pass, or [`PN_VKB_LOOKUP_BYPASS`] (`-2`) when the stage is disabled, adaptively bypassed, or
+/// uncacheable (in which case callers run `stage_writes` and skip `store_vk`).
 ///
 /// # Safety
 /// Called on the recording thread only; buffers must be valid for `cap` entries from index `start`.
@@ -1852,6 +1983,11 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_lookup_vk(
                 *out_gen = 0;
                 PN_VKB_LOOKUP_IN_PASS
             }
+            LookupOutcome::Bypass => {
+                *out_count = 0;
+                *out_gen = 0;
+                PN_VKB_LOOKUP_BYPASS
+            }
         }
     }
 }
@@ -1883,6 +2019,9 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
     has_buf_tex: bool,
 ) -> u64 {
     if key.is_null()
+        || stage as usize >= PN_VKB_REUSE_STAGES
+        // SAFETY: caller contract; check adaptive bypass before reading host epochs or packing.
+        || unsafe { cache().is_shader_bypassed((*key).shader_key) }
         || end < start
         || (res_count > 0 && res.is_null())
         || (nimgs > 0 && imgs.is_null())
@@ -1906,15 +2045,17 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         if !is_stage_cacheable(rslice, |_| false) {
             return 0;
         }
-        let mut raw_buf = [0u64; PN_VKB_REUSE_MAX_IMGS];
+        let mut raw_buf = std::mem::MaybeUninit::<[u64; PN_VKB_REUSE_MAX_IMGS]>::uninit();
         let ni = nimgs as usize;
+        let base_ptr = raw_buf.as_mut_ptr().cast::<u64>();
         if ni > 0 {
             let pslice = std::slice::from_raw_parts(imgs, ni);
-            for (dst, &p) in raw_buf[..ni].iter_mut().zip(pslice.iter()) {
-                *dst = p as u64;
+            for (i, &p) in pslice.iter().enumerate() {
+                base_ptr.add(i).write(p as u64);
             }
         }
-        if (ni == 0 && rslice.iter().any(is_sampled_tex_res)) || raw_buf[..ni].contains(&0) {
+        let raw_imgs = std::slice::from_raw_parts(base_ptr, ni);
+        if (ni == 0 && rslice.iter().any(is_sampled_tex_res)) || raw_imgs.contains(&0) {
             return 0;
         }
         let s = start as usize;
@@ -1928,14 +2069,7 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        cache().store_precollected_checked(
-            stage as usize,
-            &k,
-            rslice,
-            eslice,
-            &raw_buf[..ni],
-            false,
-        )
+        cache().store_precollected_checked(stage as usize, &k, rslice, eslice, raw_imgs, false)
     }
 }
 
@@ -3480,7 +3614,7 @@ mod tests {
                 .is_none()
         );
 
-        // Unsized read-only SSBO with zero descriptor range fails closed.
+        // Unsized read-only SSBO with zero descriptor range goes to unsized_ssbo_slots (not wide_bufs).
         let k_ssbo = sample_key(0x3003);
         let r_ssbo = [PnVkbStageRes {
             what: VKA_R_BUF,
@@ -3491,7 +3625,13 @@ mod tests {
             ..Default::default()
         }];
         assert!(c.store(0, &k_ssbo, &r_ssbo, &[]) > 0);
+        assert!(c.wide_bufs.slots.is_empty());
+        assert_eq!(c.unsized_ssbo_slots.slots.len(), 1);
+        // Normal OP_UPDATE_UB (ub_range > 0) does not falsely mass-invalidate unsized RO SSBOs.
         c.invalidate_ub(0x50_000, 0x10, 65536);
+        assert!(c.lookup(true, 0, &k_ssbo, &r_ssbo, &mut out).is_some());
+        // Full/unknown ub_range == 0 still fails closed.
+        c.invalidate_ub(0x50_000, 0x10, 0);
         assert!(c.lookup(true, 0, &k_ssbo, &r_ssbo, &mut out).is_none());
     }
 
@@ -4040,13 +4180,18 @@ mod tests {
         assert_eq!(c.store(0, &k_low, &r, &e), 0);
         // Simulate sustained churn reaching the 1024 decay threshold.
         let idx = shader_stat_slot(k_low.shader_key);
-        c.shader_stats[idx].hits = 256;
-        c.shader_stats[idx].misses = 768;
+        let way = c.shader_stats[idx]
+            .iter_mut()
+            .find(|s| s.key == k_low.shader_key)
+            .expect("k_low must be tracked");
+        way.hits = 256;
+        way.misses = 768;
         c.reset();
-        assert_eq!(
-            (c.shader_stats[idx].hits, c.shader_stats[idx].misses),
-            (128, 384)
-        );
+        let way = c.shader_stats[idx]
+            .iter()
+            .find(|s| s.key == k_low.shader_key)
+            .expect("k_low must remain tracked after decay");
+        assert_eq!((way.hits, way.misses), (128, 384));
         assert!(c.store(0, &k_low, &r, &e) > 0);
     }
 
@@ -4084,5 +4229,203 @@ mod tests {
         // Overlapping single-page UB update invalidates it via the page bucket.
         c.invalidate_ub(0x200_0100, 0x40, 65536);
         assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+    }
+
+    #[test]
+    fn lookup_vk_returns_bypass_for_bypassed_and_uncacheable_stages() {
+        let mut k = sample_key(0xb00b_0001);
+        let r_cacheable = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_UNIFORM_BUFFER,
+            binding: 0,
+            addr: 0x30_0000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let r_uncacheable = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            flags: DMSH_VK_BF_RW,
+            binding: 0,
+            addr: 0x30_0000,
+            size: 0x100,
+            ..Default::default()
+        }];
+        let mut entries = [PnVkbDescEntry::default(); 2];
+        let mut cnt = 0u32;
+        let mut entry_gen = 0u64;
+
+        unsafe {
+            // Disabled lookup returns PN_VKB_LOOKUP_BYPASS (-2).
+            let rc_off = pn_vkb_bind_reuse_lookup_vk(
+                false,
+                6,
+                &mut k,
+                r_cacheable.as_ptr(),
+                r_cacheable.len() as u32,
+                0,
+                entries.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                entries.as_mut_ptr(),
+                &mut cnt,
+                &mut entry_gen,
+            );
+            assert_eq!(rc_off, PN_VKB_LOOKUP_BYPASS);
+
+            // Uncacheable stage (RW SSBO) returns PN_VKB_LOOKUP_BYPASS (-2) immediately.
+            let rc_rw = pn_vkb_bind_reuse_lookup_vk(
+                true,
+                6,
+                &mut k,
+                r_uncacheable.as_ptr(),
+                r_uncacheable.len() as u32,
+                0,
+                entries.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                entries.as_mut_ptr(),
+                &mut cnt,
+                &mut entry_gen,
+            );
+            assert_eq!(rc_rw, PN_VKB_LOOKUP_BYPASS);
+
+            // Trigger adaptive bypass with SHADER_BYPASS_MIN_MISSES misses.
+            for _ in 0..SHADER_BYPASS_MIN_MISSES {
+                let rc = pn_vkb_bind_reuse_lookup_vk(
+                    true,
+                    6,
+                    &mut k,
+                    r_cacheable.as_ptr(),
+                    r_cacheable.len() as u32,
+                    0,
+                    entries.len() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    entries.as_mut_ptr(),
+                    &mut cnt,
+                    &mut entry_gen,
+                );
+                assert_eq!(rc, PN_VKB_LOOKUP_MISS);
+            }
+            // Now bypassed: lookup_vk returns PN_VKB_LOOKUP_BYPASS (-2).
+            let rc_bypass = pn_vkb_bind_reuse_lookup_vk(
+                true,
+                6,
+                &mut k,
+                r_cacheable.as_ptr(),
+                r_cacheable.len() as u32,
+                0,
+                entries.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                entries.as_mut_ptr(),
+                &mut cnt,
+                &mut entry_gen,
+            );
+            assert_eq!(rc_bypass, PN_VKB_LOOKUP_BYPASS);
+
+            // store_vk skips bypassed shader at line 1 (even before reading/packing w_arr).
+            let g_bypass = pn_vkb_bind_reuse_store_vk(
+                6,
+                &k,
+                r_cacheable.as_ptr(),
+                r_cacheable.len() as u32,
+                0,
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                entries.as_mut_ptr(),
+                std::ptr::null(),
+                0,
+                false,
+            );
+            assert_eq!(g_bypass, 0);
+        }
+    }
+
+    #[test]
+    fn unsized_sbuf_ubo_does_not_flood_wide_bufs_or_mass_invalidate() {
+        let mut c = new_cache();
+        let mut out = [PnVkbDescEntry::default(); 4];
+        let k = sample_key(0x7101);
+        let r = [PnVkbStageRes {
+            what: VKA_R_BUF,
+            desc: VK_DESC_STORAGE_BUFFER,
+            binding: 2,
+            addr: 0x400_0000,
+            size: 0, // unsized SBUF_UBO
+            ..Default::default()
+        }];
+        let e = [PnVkbDescEntry {
+            a: 0x8888,
+            b: 0,
+            c: 16 * 1024 * 1024, // 16 MiB bi->range
+            binding: 2,
+            elem: 0,
+            desc_type: u16::from(VK_DESC_STORAGE_BUFFER),
+            kind: PN_VKB_DESC_BUF,
+            dim: 0,
+        }];
+        assert!(c.store(0, &k, &r, &e) > 0);
+        assert!(
+            c.wide_bufs.slots.is_empty(),
+            "unsized SBUF_UBO must not enter wide_bufs"
+        );
+        assert_eq!(c.unsized_ssbo_slots.slots.len(), 1);
+        // Normal OP_UPDATE_UB does not scan or falsely invalidate the unsized RO SSBO.
+        c.invalidate_ub(0x401_0000, 0x40, 65536);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_some());
+        // Full invalidation (ub_range == 0) still invalidates it cleanly.
+        c.invalidate_ub(0x401_0000, 0x40, 0);
+        assert!(c.lookup(true, 0, &k, &r, &mut out).is_none());
+    }
+
+    #[test]
+    fn live_list_prunes_zombie_refs_on_insert() {
+        let mut c = new_cache();
+        let r_multi = [
+            PnVkbStageRes {
+                what: VKA_R_BUF,
+                desc: VK_DESC_UNIFORM_BUFFER,
+                binding: 0,
+                addr: 0x10_000, // page 1
+                size: 0x100,
+                ..Default::default()
+            },
+            PnVkbStageRes {
+                what: VKA_R_BUF,
+                desc: VK_DESC_UNIFORM_BUFFER,
+                binding: 1,
+                addr: 0x20_000, // page 2 (never invalidated directly)
+                size: 0x100,
+                ..Default::default()
+            },
+        ];
+        let e = [sample_entries(1)[0]];
+        let p2_bucket = ub_page_bucket(0x20_000 >> UB_PAGE_SHIFT);
+        for i in 0..48u64 {
+            let k = sample_key(0xc000 + i);
+            assert!(c.store(0, &k, &r_multi, &e) > 0);
+            // Invalidate via page 1 only: leaves a zombie ref in page 2's bucket.
+            c.invalidate_ub(0x10_000, 0x10, 65536);
+        }
+        assert!(
+            c.page_buckets[p2_bucket].slots.len() <= LiveList::INITIAL_PRUNE_AT,
+            "zombie refs accumulated: {}",
+            c.page_buckets[p2_bucket].slots.len()
+        );
     }
 }
