@@ -765,3 +765,23 @@ fn a_pixel_module_with_no_annotation_gets_its_decorations_before_its_types() {
         .unwrap();
     assert!(last_deco < first_type, "decorations before the first type");
 }
+
+#[test]
+fn a_specialized_array_cannot_lend_its_second_location_to_the_relay() {
+    let mut vs = vertex(0x10300, 0, false, &[&[0]]);
+    assert_eq!(
+        relay_plan(&vs, &SPV_PFB_FRAG, 1, 0, 16).unwrap().location,
+        3
+    );
+    let size = vs
+        .windows(4)
+        .position(|x| x == [(4 << 16) | 43, 5, 15, 2])
+        .unwrap();
+    vs[size] = (4 << 16) | 50; // OpSpecConstant, default length 2
+    assert!(
+        pool_fb(&vs, &args(1, rt_pso::PN_PSO_PFB_VTX_STORES))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(relay_plan(&vs, &SPV_PFB_FRAG, 1, 0, 16), None);
+}
