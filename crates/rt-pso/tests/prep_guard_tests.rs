@@ -158,3 +158,32 @@ fn the_threads_are_capped_by_memory_unless_set() {
     assert_eq!(pn_prep_threads(12, true, 2048, 8), 8);
     assert_eq!(pn_prep_threads(0, true, 2048, 8), 1);
 }
+
+#[test]
+fn disabling_or_failing_to_open_a_cache_detaches_the_previous_guard() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("pn-prep-switch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = dir.join("a");
+    let base = base.to_str().unwrap();
+    let slots = dir.join("a.inflight");
+    std::fs::write(&slots, inflight(MAGIC, &[(0, 77)])).unwrap();
+    pn_prep_open(base, true, 0);
+    assert!(pn_prep_skip(77));
+    pn_prep_open(base, false, 0);
+    assert!(!pn_prep_skip(77));
+    pn_prep_slot(0, 88);
+    assert_eq!(std::fs::read(&slots).unwrap(), inflight(MAGIC, &[]));
+
+    pn_prep_open(base, true, 0);
+    assert!(pn_prep_skip(77));
+    assert!(!pn_prep_skip(88));
+    let missing = dir.join("absent").join("b");
+    pn_prep_open(missing.to_str().unwrap(), true, 0);
+    assert!(!pn_prep_skip(77));
+    pn_prep_slot(1, 99);
+    assert_eq!(std::fs::read(&slots).unwrap(), inflight(MAGIC, &[]));
+    pn_prep_slot(1, 0);
+    pn_prep_open(base, false, 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
