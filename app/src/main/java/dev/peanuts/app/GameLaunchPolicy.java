@@ -213,6 +213,18 @@ final class GameLaunchPolicy {
         return line;
     }
 
+    /** Report the effective launch values after the game's environment overrides. */
+    static String frameGenNote(String[] env, boolean on, String backend, String note) {
+        for (String kv : env) {
+            if (kv.startsWith("DM_LSFG=")) on = envOn(kv.substring("DM_LSFG=".length()));
+            else if (kv.startsWith("DM_FG_BACKEND=")) {
+                String value = kv.substring("DM_FG_BACKEND=".length()).trim();
+                if (!value.isEmpty()) backend = value;
+            }
+        }
+        return "frame generation: " + (on ? "on, " + backend : "off") + "; " + note;
+    }
+
     /** Numeric switch semantics matching the native host: any non-zero numeric value is on. */
     static boolean envOn(String v) { return envNum(v) != 0; }
 

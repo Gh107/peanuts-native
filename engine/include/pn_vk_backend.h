@@ -6073,6 +6073,9 @@ uint64_t pn_vkb_bind_reuse_store_vk(uint32_t stage,
 /**
  * Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.
  *
+ * When `!prepacked`, packing, diffing, and delta output copying run in a single pass without
+ * writing or re-reading `entries_buf` and `idx_buf`.
+ *
  * # Safety
  * Called on the recording thread only; buffers must be valid for `count` descriptors.
  */
