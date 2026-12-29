@@ -371,6 +371,18 @@ pub struct UploadPlan {
     pub parts: Vec<UploadPart>,
 }
 
+impl UploadPlan {
+    /// Scratch allocation stops at the first missing span. Parts are ordered by
+    /// piece, so workers can reserve exactly the jobs that have backing storage.
+    pub fn backed_parts(&self, spans: usize) -> &[UploadPart] {
+        if spans >= self.pieces.len() {
+            return &self.parts;
+        }
+        let end = self.parts.partition_point(|p| (p.piece as usize) < spans);
+        &self.parts[..end]
+    }
+}
+
 /// The most pieces a parallel upload takes (`levels * layers`).
 pub const MAX_PIECES: u32 = 4096;
 /// A CPU-decoded BCn texture larger than this decoded goes the serial way, which splits the
@@ -445,6 +457,10 @@ pub fn plan(i: &UploadIn, mut rows: impl FnMut(u32) -> Option<u32>) -> Option<Up
         let per = u32::try_from(PART_BYTES.div_ceil(spitch * u64::from(z)))
             .unwrap_or(u32::MAX)
             .max(1);
+        // One allocation request per level covers every layer and the short
+        // final part. Use the same fallible path as the piece allocation.
+        let parts = (sby.div_ceil(per) as usize).checked_mul(i.layers as usize)?;
+        p.parts.try_reserve(parts).ok()?;
         for ly in 0..i.layers {
             let piece = p.pieces.len() as u32;
             p.pieces.push(UploadPiece {
