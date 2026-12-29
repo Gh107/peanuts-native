@@ -157,10 +157,8 @@ void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect,
 typedef PnTexView view_ent;
 #define g_tc pn_vkb_tex_cache   // the images and all lists that name them (rt-texture cache.rs), under g_tmu but for the atomics
 typedef const PnTexMapEnt smap_ent;
-// Live images (2026-11-10): the list (g_live), each image's place in it and chains by storage address (rt-texture live_images.rs). A new texture looked for an image of its storage and
-// shape (vka_tex_get, same_shape) and for a GPU-written image over its storage (follow.rs gpu_at) by walking every live image, and an image that went was looked for in the list
-// the same way: Mario Kart World's race starts make 750-1,100 textures in one frame beside 2,600 live images, 2-6 million image reads, in frames where the replay thread
-// spent 160-217 ms of its own CPU time (phone, Adreno 840 at a heat-capped 2.2 GHz; the walks' share was not measured: the [longframe] line's "new images" says it now)
+// live_images.rs indexes images by slot and storage. At a Mario Kart World race start, 750-1,100 new textures over 2,600 live images
+// meant 2-6 million reads per frame. The replay took 160-217 ms of CPU on a heat-capped Adreno 840 phone at 2.2 GHz (walks not timed separately).
 #define g_live g_tc.live.v      // (under g_tmu)
 #define g_nlive g_tc.live.n
 static void live_add(vka_img *im) { if (pn_tex_live_add(&g_tc.live, im, im->mem)) g_tc.live_gen++; }   // caller holds g_tmu
@@ -1195,10 +1193,9 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
     }
     vka_fmt f; vka_img *im = NULL; int throttle = 0;
     if (vka_fmt_of(t->d.format, &f)) {
-        // An image whose pool was finalized (pn_vkb_tex_pool_gone) holds that pool's content. One the GPU drew is taken over by a new texture of the same storage and shape (the GPU
-        // draws it again, and a large depth buffer is not made twice), but not one whose content came from the storage: the new pool's storage is the new texture's content,
-        // and its pages were never protected for that image, so its tracking would not see the CPU's writes there and it kept the old pool's texels (tiles of the scene
-        // before; peanuts-docs/reference/nvn-objects.md "An image of a finalized pool taken over with its old content")
+        // A new pool can reuse GPU content of the same shape (including large depth buffers). A CPU upload still
+        // tracks the old pool's pages and would miss writes to the new one. See peanuts-docs/reference/nvn-objects.md
+        // "An image of a finalized pool taken over with its old content".
         int lk; for (vka_img *o = t->mem ? live_first(t->mem, &lk) : NULL; o && !im; o = live_next(o, t->mem, &lk)) if (same_shape(o, t, &f, 1) && !(o->base && sparse_gpu(t, &f)) && pn_vkb_tex_handed_on(o, t->serial)) {
             im = o; if (im->linger) pn_vkb_tex_linger_take(im); else im->refs++;   // PEANUTS: a lingering image's reference becomes this texture's (pn_vkb_tex_end)
             int revived = im->pdead;
