@@ -619,7 +619,7 @@ static int init_once(void) {
         VLOG("DM_VK_IR3_NOPREAMBLE: IR3_SHADER_DEBUG=%s", ir3_dbg ? ir3_dbg : "(unset)");
     }
 #endif
-    // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on Adreno 650/740, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
+    // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on this A650, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
     if (V.driver_id == VK_DRIVER_ID_MESA_TURNIP && V.props.driverVersion == 0x06802063 &&
         strstr(pdr.driverInfo, "git-62ac221a33") && strstr(V.props.deviceName, "Adreno") &&
         V.props.limits.timestampPeriod == 33.112583160f) {
