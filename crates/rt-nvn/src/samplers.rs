@@ -43,7 +43,7 @@ pub unsafe extern "C" fn pn_nvn_sampler_init(
     unsafe {
         let dst = out.cast::<u8>();
         dst.write_bytes(0, bytes);
-        dst.copy_from_nonoverlapping(b"SMP\0".as_ptr(), 4);
+        dst.cast::<[u8; 4]>().write(*b"SMP\0");
         dst.add(8)
             .copy_from_nonoverlapping(builder.cast::<u8>().add(8), size_of::<PnTexSampler>());
     }
