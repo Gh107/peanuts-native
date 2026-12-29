@@ -221,9 +221,12 @@ struct Pending {
     ops: u32,
     /// Why the comparison is uncertain (`UNCERTAIN_*` bits); 0 = compared.
     uncertain: u32,
-    /// A GPU-predicated render condition (`DM_VK_RC_GPU`) occurred in this submission: skips shadow
-    /// comparison and reports `UNCERTAIN_RENDER_COND` at `done()`, while preserving L8 dead-store
-    /// marks whose backward pass already breaks at every `OP_RENDER_COND` (`mode < 2`).
+    /// `UNCERTAIN_*` bits excluding `COND_GPU` (which skips shadow comparison and `plan_of()`
+    /// while remaining sound for L6/L7/L8/B3 marks).
+    uncertain_hard: u32,
+    /// A GPU-predicated render condition (`DM_VK_RC_GPU`) occurred or carried into this
+    /// submission: skips shadow comparison and reports `UNCERTAIN_RENDER_COND` at `done()`, while
+    /// preserving sound L6/L7/L8/B3 marks.
     gpu_cond: bool,
     /// Lowered with render conditions from memory: planned at done, with the replay's outcomes.
     deferred: Option<Box<(Lowered, SkeletonConfig)>>,
@@ -813,6 +816,8 @@ impl ShadowState {
                 lowered.tf_pass = self.tf_pass;
                 let ops = lowered.count;
                 let uncertain = lowered.uncertain_why;
+                let uncertain_hard = lowered.uncertain_hard;
+                let carried_gpu_cond = lowered.uncertain_why != lowered.uncertain_hard;
                 let has = |f: fn(&PlanOp) -> bool| lowered.ops.iter().any(|(_, o)| f(o));
                 let sub_marks_only = self.marks_only
                     && !(self.l2_clear && has(|o| matches!(o, PlanOp::Clear { .. })));
@@ -854,7 +859,8 @@ impl ShadowState {
                     plan,
                     ops,
                     uncertain,
-                    gpu_cond: false,
+                    uncertain_hard,
+                    gpu_cond: carried_gpu_cond,
                     deferred,
                     replan,
                     early,
@@ -885,6 +891,7 @@ impl ShadowState {
                 p.observed.push((op_seq, bits));
             } else {
                 p.uncertain |= UNCERTAIN_DROPPED;
+                p.uncertain_hard |= UNCERTAIN_DROPPED;
                 self.stats.dropped += 1;
             }
         }
@@ -899,6 +906,7 @@ impl ShadowState {
                 p.outcomes.push(outcome);
             } else {
                 p.uncertain |= UNCERTAIN_RENDER_COND;
+                p.uncertain_hard |= UNCERTAIN_RENDER_COND;
             }
         }
     }
@@ -944,6 +952,7 @@ impl ShadowState {
                 };
                 if !paired {
                     p.uncertain |= UNCERTAIN_RENDER_COND;
+                    p.uncertain_hard |= UNCERTAIN_RENDER_COND;
                 }
                 self.stats.submissions += 1;
                 if self.no_compare {
@@ -1052,12 +1061,13 @@ impl ShadowState {
 
     /// Rule L7: what the stretch from op `at` of `sub` does to its depth target
     /// (`SkeletonPlan::ds_uses_at`), also before a deferred plan is made; else why not
-    /// (`L7_NO_PLAN_NAMES`).
+    /// (`L7_NO_PLAN_NAMES`). Sound under `DM_VK_RC_GPU` because `ds_marks()` treats every
+    /// conditional draw and clear as executed.
     pub(crate) fn ds_uses_at(&self, sub: u64, at: u32) -> Result<u8, usize> {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return Err(0);
         };
-        if p.uncertain != 0 || p.gpu_cond {
+        if p.uncertain_hard != 0 {
             return Err(1);
         }
         if p.deferred.is_some() && !p.early {
@@ -1067,26 +1077,26 @@ impl ShadowState {
     }
 
     /// Rule L8 (`SkeletonPlan::l8_dc_at`) for a pass begun at op `at` of `sub`, including in
-    /// `MARKS_ONLY` mode and early conditional plans (and submissions using `DM_VK_RC_GPU`,
-    /// because `l8_marks()` already breaks at every `OP_RENDER_COND` with `mode < 2`).
+    /// `MARKS_ONLY` mode, early conditional plans, and submissions under `DM_VK_RC_GPU` (including
+    /// when `COND_GPU` carries from the previous submission).
     pub(crate) fn l8_dc_at(&self, sub: u64, at: u32) -> Option<(u32, u32)> {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain != 0 || (p.deferred.is_some() && !p.early) {
+        if p.uncertain_hard != 0 || (p.deferred.is_some() && !p.early) {
             return None;
         }
         p.plan.l8_dc_at(at)
     }
 
     /// Rule L6 (`SkeletonPlan::l6_at`) for a pass begun at op `at` of `sub`.
-    /// Requires a certain plan; works in `MARKS_ONLY` mode and early conditional plans
+    /// Works in `MARKS_ONLY` mode, early conditional plans, and under `DM_VK_RC_GPU`
     /// (`lower_one` already excludes any draw under `RenderCond::Unknown`).
     pub(crate) fn l6_at(&self, sub: u64, at: u32) -> Option<L6Mark> {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return None;
         };
-        if p.uncertain != 0 || p.gpu_cond || (p.deferred.is_some() && !p.early) {
+        if p.uncertain_hard != 0 || (p.deferred.is_some() && !p.early) {
             return None;
         }
         p.plan.l6_at(at)
@@ -1095,12 +1105,13 @@ impl ShadowState {
     /// Rule B3 (`SkeletonPlan::quiet_at`) for a pass begun at op `at` of `sub`; with `early`
     /// (`PN_RG_RULE_B3_EARLY`) also before a deferred plan is made, from the marks; with
     /// `targets` (`PN_RG_RULE_B3_TARGETS`) from the draws on its targets only
-    /// (`SkeletonPlan::quiet_on_targets`).
+    /// (`SkeletonPlan::quiet_on_targets`). Sound under `DM_VK_RC_GPU` because every conditional
+    /// draw is treated as executed.
     pub(crate) fn quiet_at(&mut self, sub: u64, at: u32, early: bool, targets: bool) -> bool {
         let Some(Current::Planned(p)) = self.open.get(&sub) else {
             return false;
         };
-        if p.uncertain != 0 || p.gpu_cond || (p.deferred.is_some() && !(early && p.early)) {
+        if p.uncertain_hard != 0 || (p.deferred.is_some() && !(early && p.early)) {
             return false;
         }
         let quiet = if targets {
@@ -1910,6 +1921,226 @@ mod tests {
         // Shadow comparison still marks the submission uncertain for reporting.
         done(rg);
         assert_eq!(stats(rg).uncertain, 1);
+        unsafe { pn_rg_destroy(rg) };
+    }
+
+    #[test]
+    fn gpu_render_condition_preserves_l7_b3_and_carried_cond_gpu() {
+        unsafe extern "C" fn ds_targets_cb(
+            _ctx: *mut c_void,
+            rt: *const c_void,
+            out: *mut PnRgTargets,
+        ) {
+            let p = unsafe { &*(rt as *const PSetRt) };
+            let mut t = PnRgTargets {
+                n_colors: p.n.clamp(0, 8) as u8,
+                width: 64,
+                height: 64,
+                layers: 1,
+                depth_aspect: p.depth != 0,
+                ..Default::default()
+            };
+            for i in 0..t.n_colors as usize {
+                t.colors[i] = PnRgAttachment {
+                    serial: p.color[i],
+                    width: 64,
+                    height: 64,
+                    layers: 1,
+                    channels: 0xf,
+                    present: p.color[i] != 0,
+                    ..Default::default()
+                };
+            }
+            if p.depth != 0 {
+                t.depth = PnRgAttachment {
+                    serial: p.depth,
+                    width: 64,
+                    height: 64,
+                    layers: 1,
+                    channels: 1,
+                    present: true,
+                    ..Default::default()
+                };
+            }
+            unsafe { *out = t };
+        }
+        unsafe extern "C" fn quiet_bind_cb(
+            _ctx: *mut c_void,
+            prog: u64,
+            stages: u32,
+            out: *mut PnRgProgramFacts,
+        ) -> u32 {
+            unsafe {
+                *out = PnRgProgramFacts {
+                    key: prog,
+                    bound: prog != 0,
+                    known: true,
+                    facts_known: true,
+                    pre_frag_quiet: true,
+                    img_read_free: true,
+                    ..Default::default()
+                };
+            }
+            stages
+        }
+        let set_rt_ds = |color: u64, depth: u64| {
+            let mut p: PSetRt = unsafe { std::mem::zeroed() };
+            p.n = 1;
+            p.color[0] = color;
+            p.depth = depth;
+            let b = unsafe {
+                std::slice::from_raw_parts((&p as *const PSetRt).cast::<u8>(), size_of::<PSetRt>())
+            };
+            rec(OP_SET_RT, b)
+        };
+        let ds_ro = {
+            let mut st: PBindState = unsafe { std::mem::zeroed() };
+            st.kind = 5;
+            st.bytes[0] = 1; // depth test only
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&st as *const PBindState).cast::<u8>(),
+                    size_of::<PBindState>(),
+                )
+            };
+            rec(OP_BIND_STATE, b)
+        };
+        let clear_ds = {
+            let mut p: PClearDs = unsafe { std::mem::zeroed() };
+            p.depth_mask = 1;
+            p.depth = 1.0;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PClearDs).cast::<u8>(),
+                    size_of::<PClearDs>(),
+                )
+            };
+            rec(OP_CLEAR_DS, b)
+        };
+        let cfg = PnRgConfig {
+            abi_version: pn_rg_abi_version(),
+            rule_mask: PN_RG_RULE_L7_DS_NONE
+                | PN_RG_RULE_L8_DEAD_STORE
+                | PN_RG_RULE_B3_END_NARROW
+                | PN_RG_RULE_B3_EARLY
+                | PN_RG_RULE_B3_TARGETS,
+            ..Default::default()
+        };
+        let rg = unsafe { pn_rg_create(&cfg) };
+        let s = switches();
+
+        // Sub 1: starts with render_cond(0) reported as COND_GPU and leaves it in force.
+        let w1 = world(&[set_rt_ds(1, 2), ds_ro.clone(), render_cond(), draw()]);
+        let h1 = PnRgShadowHooks {
+            ctx: (&w1 as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(ds_targets_cb),
+            bind: Some(quiet_bind_cb),
+            program: None,
+            captures: None,
+        };
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S1, [0x1000u64].as_ptr(), 1, &h1, &s) },
+            0
+        );
+        unsafe { pn_rg_shadow_cond(rg, S1, 0b111) };
+        let mut ops1 = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(rg, S1, 3, PN_RG_DS_DEPTH, 0, 64, 64, 1, 0, false, &mut ops1);
+        }
+        assert_eq!(ops1.ds_none, PN_RG_DS_DEPTH, "L7 preserved under COND_GPU");
+        assert!(
+            unsafe { pn_rg_plan_quiet(rg, S1, 3) },
+            "B3 preserved under COND_GPU"
+        );
+        unsafe { pn_rg_shadow_done(rg, S1) };
+        assert_eq!(stats(rg).uncertain, 1);
+
+        // Sub 2: inherits carried COND_GPU; L7/L8/B3 still work while shadow stays uncertain.
+        let end_rc = {
+            let mut p: PRenderCond = unsafe { std::mem::zeroed() };
+            p.mode = 2;
+            let b = unsafe {
+                std::slice::from_raw_parts(
+                    (&p as *const PRenderCond).cast::<u8>(),
+                    size_of::<PRenderCond>(),
+                )
+            };
+            rec(OP_RENDER_COND, b)
+        };
+        let w2 = world(&[
+            set_rt_ds(1, 2), // 0
+            ds_ro,           // 1
+            draw(),          // 2: under carried COND_GPU
+            end_rc,          // 3: unconditional again
+            set_rt_ds(3, 2), // 4
+            clear_ds,        // 5: unconditional full depth clear
+        ]);
+        let h2 = PnRgShadowHooks {
+            ctx: (&w2 as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(ds_targets_cb),
+            bind: Some(quiet_bind_cb),
+            program: None,
+            captures: None,
+        };
+        const S2: u64 = 2;
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S2, [0x1000u64].as_ptr(), 1, &h2, &s) },
+            0
+        );
+        let mut ops2 = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(rg, S2, 2, PN_RG_DS_DEPTH, 0, 64, 64, 1, 0, false, &mut ops2);
+        }
+        assert_eq!(ops2.ds_none, PN_RG_DS_DEPTH, "L7 survives carried COND_GPU");
+        assert_eq!(
+            ops2.l8_ds_dc & PN_RG_DS_DEPTH,
+            PN_RG_DS_DEPTH,
+            "L8 survives carried COND_GPU"
+        );
+        assert!(
+            unsafe { pn_rg_plan_quiet(rg, S2, 2) },
+            "B3 survives carried COND_GPU"
+        );
+        assert_eq!(
+            unsafe { pn_rg_plan_pass_count(rg, S2) },
+            0,
+            "plan_of stays hidden under carried COND_GPU"
+        );
+        unsafe { pn_rg_shadow_done(rg, S2) };
+        assert_eq!(stats(rg).uncertain, 2);
+
+        // Sub 3: unreported render condition (uncertain_hard) MUST still disable L7/L8/B3.
+        const S3: u64 = 3;
+        let w3 = world(&[set_rt_ds(1, 2), render_cond(), draw()]);
+        let h3 = PnRgShadowHooks {
+            ctx: (&w3 as *const World).cast_mut().cast(),
+            segment: Some(seg_cb),
+            targets: Some(ds_targets_cb),
+            bind: Some(quiet_bind_cb),
+            program: None,
+            captures: None,
+        };
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S3, [0x1000u64].as_ptr(), 1, &h3, &s) },
+            0
+        );
+        // Report NO outcome for S3, finish S3 so queue cond_outcome is None.
+        unsafe { pn_rg_shadow_done(rg, S3) };
+        const S4: u64 = 4;
+        assert_eq!(
+            unsafe { pn_rg_shadow_submit(rg, 9, S4, [0x1000u64].as_ptr(), 1, &h2, &s) },
+            0
+        );
+        let mut ops4 = crate::PnRgPassOps::default();
+        unsafe {
+            crate::pn_rg_pass_ops(rg, S4, 2, PN_RG_DS_DEPTH, 0, 64, 64, 1, 0, false, &mut ops4);
+        }
+        assert_eq!(ops4.ds_none, 0);
+        assert_eq!(ops4.l8_ds_dc, 0);
+        assert!(!unsafe { pn_rg_plan_quiet(rg, S4, 2) });
+        unsafe { pn_rg_shadow_done(rg, S4) };
         unsafe { pn_rg_destroy(rg) };
     }
 
@@ -3523,5 +3754,96 @@ mod tests {
             });
             unsafe { pn_rg_destroy(rg_off) };
         }
+
+        // 15. An image-reading draw itself may discard dead stores strictly after it, while
+        // still resetting liveness so earlier passes cannot see across it.
+        let ops_img_own = [
+            bind_prog(PROG_CLEAN),    // 0
+            set_rt_mrt(&[10], 99),    // 1
+            draw(),                   // 2: earlier pass (blocked by draw 4)
+            set_rt_mrt(&[20], 99),    // 3
+            bind_prog(PROG_IMG_READ), // 4
+            draw(),                   // 5: reads images itself, followed by clean pass + clear
+            bind_prog(PROG_CLEAN),    // 6
+            set_rt_mrt(&[30], 0),     // 7
+            draw(),                   // 8: img_safe
+            set_rt_mrt(&[10], 99),    // 9
+            clear_c(0, 0xf),          // 10
+            clear_ds(1, 0xff),        // 11
+        ];
+        assert_eq!(
+            run(&ops_img_own, 5, true, 0),
+            (true, 0, PN_RG_DS_DEPTH | PN_RG_DS_STENCIL)
+        );
+        assert_eq!(run(&ops_img_own, 2, true, 0), (false, 0, 0));
+
+        // 15b. Multi-draw image-reading pass: only the last draw may discard.
+        let ops_img_multi = [
+            bind_prog(PROG_IMG_READ), // 0
+            set_rt_mrt(&[10], 99),    // 1
+            draw(),                   // 2: first draw of multi-draw pass
+            draw(),                   // 3: last draw
+            set_rt_mrt(&[20], 99),    // 4
+            clear_ds(1, 0xff),        // 5
+        ];
+        assert_eq!(run(&ops_img_multi, 2, true, 0), (false, 0, 0));
+        assert_eq!(
+            run(&ops_img_multi, 3, true, 0),
+            (true, 0, PN_RG_DS_DEPTH | PN_RG_DS_STENCIL)
+        );
+
+        // 15c. Image-reading draw immediately before OP_DISCARD on same rt discards; before
+        // partial clear stays STORE.
+        let ops_img_disc = [
+            bind_prog(PROG_IMG_READ), // 0
+            set_rt_mrt(&[10], 0),     // 1
+            draw(),                   // 2
+            discard_c(0),             // 3
+        ];
+        assert_eq!(run(&ops_img_disc, 2, true, 0), (true, 0b1, 0));
+        let ops_img_partial = [
+            bind_prog(PROG_IMG_READ), // 0
+            set_rt_mrt(&[10], 99),    // 1
+            draw(),                   // 2
+            set_rt_mrt(&[20], 99),    // 3
+            clear_ds(1, 0x0f),        // 4: partial stencil mask
+        ];
+        assert_eq!(run(&ops_img_partial, 2, true, 0), (false, 0, 0));
+
+        // 16. OP_RENDER_COND (mode < 2) does not wipe liveness for unconditional clears outside
+        // the block, while conditional image-reading draws still reset liveness.
+        let ops_rc_clean = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt_mrt(&[10], 0),  // 1
+            draw(),                // 2: unconditional
+            render_cond(),         // 3: mode 0
+            set_rt_mrt(&[20], 0),  // 4
+            draw(),                // 5: conditional img_safe
+            {
+                let mut p: PRenderCond = unsafe { std::mem::zeroed() };
+                p.mode = 2;
+                rec(OP_RENDER_COND, bytes_of(&p))
+            }, // 6: mode 2 (unconditional again)
+            set_rt_mrt(&[10], 0),  // 7
+            clear_c(0, 0xf),       // 8: unconditional full clear
+        ];
+        assert_eq!(run(&ops_rc_clean, 2, true, 0), (true, 0b1, 0));
+        let ops_rc_img = [
+            bind_prog(PROG_CLEAN),    // 0
+            set_rt_mrt(&[10], 0),     // 1
+            draw(),                   // 2
+            render_cond(),            // 3
+            set_rt_mrt(&[20], 0),     // 4
+            bind_prog(PROG_IMG_READ), // 5
+            draw(),                   // 6: conditional image reader resets liveness
+            {
+                let mut p: PRenderCond = unsafe { std::mem::zeroed() };
+                p.mode = 2;
+                rec(OP_RENDER_COND, bytes_of(&p))
+            }, // 7
+            set_rt_mrt(&[10], 0),     // 8
+            clear_c(0, 0xf),          // 9
+        ];
+        assert_eq!(run(&ops_rc_img, 2, true, 0), (false, 0, 0));
     }
 }

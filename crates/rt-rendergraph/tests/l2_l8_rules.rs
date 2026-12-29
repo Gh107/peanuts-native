@@ -803,7 +803,9 @@ fn l8_waits_and_memory_render_cond_break_liveness_while_const_cond_preserves_it(
         unsafe { pn_rg_destroy(rga) };
     }
 
-    // 2. OP_RENDER_COND mode 0 and mode 1 break L8 even when followed by mode 2.
+    // 2. OP_RENDER_COND mode 0 and mode 1 followed by mode 2 do not break unconditional L8 when
+    // no conditional clear/discard or image-reading draw intervenes; a conditional clear or
+    // image-reading draw inside the block still prevents L8 dead-store.
     for mode in [0, 1] {
         let ops_rc = [
             bind_prog(PROG_CLEAN), // 0
@@ -819,8 +821,24 @@ fn l8_waits_and_memory_render_cond_break_liveness_while_const_cond_preserves_it(
         let w = world(&ops_rc);
         let rg = create_rg(rules);
         submit_world(rg, &w);
-        assert_eq!(dead_at(rg, 2), (false, 0, 0), "mode={mode}");
+        assert_eq!(dead_at(rg, 2), (true, 0b1, 0), "mode={mode}");
         unsafe { pn_rg_destroy(rg) };
+
+        let ops_rc_clear = [
+            bind_prog(PROG_CLEAN), // 0
+            set_rt(&[10], 0),      // 1
+            draw(),                // 2
+            set_rt(&[20], 0),      // 3
+            draw(),                // 4
+            render_cond(mode),     // 5
+            set_rt(&[10], 0),      // 6
+            clear_c(0, 0xf),       // 7 (conditional clear must not kill prior store)
+        ];
+        let wc = world(&ops_rc_clear);
+        let rgc = create_rg(rules);
+        submit_world(rgc, &wc);
+        assert_eq!(dead_at(rgc, 2), (false, 0, 0), "cond clear mode={mode}");
+        unsafe { pn_rg_destroy(rgc) };
     }
 
     // 3. OP_RENDER_COND mode 2 preserves valid unconditional L8 dead-store.

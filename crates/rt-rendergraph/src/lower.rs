@@ -460,10 +460,16 @@ impl QueueState {
         self.bufs.unsure_other = true;
     }
 
-    /// Rule L8: true only if no bound shader stage (including fragment) can read images/textures
-    /// or write memory, the draw is not a mesh draw, and transform feedback is inactive.
+    /// Rule L8: true only if no active bound shader stage (including fragment, unless rasterizer
+    /// discard is definitely on) can read images/textures or write memory, the draw is not a mesh
+    /// draw, and transform feedback is inactive.
     fn draw_img_safe(&self, mesh: bool) -> bool {
-        !(mesh || self.tf_active || self.bound.reads_images != 0)
+        let reads = if self.rast_discard && !self.discard_unsure {
+            self.bound.reads_images & !(1 << STAGE_FRAGMENT)
+        } else {
+            self.bound.reads_images
+        };
+        !(mesh || self.tf_active || reads != 0)
     }
 
     /// Rule L7: what a draw does to the depth and stencil attachment (`DS_*`), as the replay sets
@@ -511,6 +517,9 @@ pub struct Lowered {
     pub uncertain: u32,
     /// Why it is uncertain: `UNCERTAIN_*` bits.
     pub uncertain_why: u32,
+    /// `UNCERTAIN_*` bits other than a carried `COND_GPU` predicate, which skips shadow
+    /// comparison without blocking rules that remain sound when the GPU skips draws/clears.
+    pub(crate) uncertain_hard: u32,
     /// `DM_VK_TF_PASS`: a pass may go on past a transform feedback end ([`crate::tf_carry`]). The captures after it touch no
     /// attachment, so only rule B3, which asks what every draw of the pass reads, looks past the end then.
     pub tf_pass: bool,
@@ -533,7 +542,7 @@ pub struct Lowered {
     /// Rule L8: per draw/clear/discard metadata in op order.
     pub l8: Vec<L8Op>,
     /// Rule L8: op indices that conservatively break dead-store liveness tracking
-    /// (`OP_WAIT_EVENT`, `OP_WAIT_SYNC`, and `OP_RENDER_COND` with `mode < 2`).
+    /// (`OP_WAIT_EVENT` and `OP_WAIT_SYNC`).
     l8_breaks: Vec<u32>,
     /// Rule L6: overwrite candidate draws in op order.
     pub l6: Vec<L6Op>,
@@ -706,22 +715,23 @@ fn rt_key(p: &PSetRt, rt: &RtSet, serial_keep: bool) -> Option<u64> {
         if serial_keep && p.color[i] != 0 && ser == 0 {
             return None;
         }
-        let has_view = p.has_cview[i] != 0;
+        // Match `same_pass.rs`: a view cannot affect an empty slot.
+        let has_view = p.color[i] != 0 && p.has_cview[i] != 0;
         has_view.hash(&mut h);
-        att_identity(
-            p.color[i],
-            ser,
-            p.color[i] != 0 && has_view,
-            &p.cview[i],
-            serial_keep,
-        )
-        .hash(&mut h);
+        att_identity(p.color[i], ser, has_view, &p.cview[i], serial_keep).hash(&mut h);
     }
     let dser = rt.depth.map_or(0, |d| d.serial);
     if serial_keep && p.depth != 0 && dser == 0 {
         return None;
     }
-    att_identity(p.depth, dser, p.has_dview != 0, &p.dview, serial_keep).hash(&mut h);
+    att_identity(
+        p.depth,
+        dser,
+        p.depth != 0 && p.has_dview != 0,
+        &p.dview,
+        serial_keep,
+    )
+    .hash(&mut h);
     Some(h.finish())
 }
 
@@ -844,6 +854,13 @@ impl Lowered {
     fn doubt(&mut self, why: u32) {
         self.uncertain += 1;
         self.uncertain_why |= why;
+        self.uncertain_hard |= why;
+    }
+
+    /// Carried `COND_GPU`: uncertain for shadow comparison, but sound for L6/L7/L8/B3 marks.
+    fn doubt_gpu_cond(&mut self) {
+        self.uncertain += 1;
+        self.uncertain_why |= UNCERTAIN_RENDER_COND;
     }
 
     fn intern(&mut self, rt: RtSet) -> u32 {
@@ -898,15 +915,16 @@ impl Lowered {
     }
 
     /// Rule L7's marks (`SkeletonPlan::ds_uses_at`): per draw and clear still in the ops (one a
-    /// render condition skipped is none), what it and every later one on the same depth target
-    /// do to it, up to the next work op or transform feedback end, where the replay ends any
-    /// pass. A pass the replay begins at a draw holds only draws on its depth target (`rt_same`
-    /// compares the depth texture and its view) and may run past draws on other targets the
-    /// replay drops before it compares (culled, refused, skipped), so a draw on another target
-    /// ends nothing here. A draw before the queue's targets are known (only before the walk's
-    /// first `OP_SET_RT`, so before every known one) does everything.
+    /// render condition skipped is none), what it and every later one on the same render targets
+    /// (`rt_key`, matching `rt_same`) do to the depth attachment, up to the next work op or
+    /// transform feedback end, where the replay ends any pass. A pass begun at a draw holds only
+    /// draws and clears on its exact `rt_key`; an op on another `rt_key` ends it (`TARGETS` /
+    /// `CLEAR`) or is skipped before it compares, so it cannot write into this pass. A draw
+    /// before the submission's first `OP_SET_RT` (or with an unhashable `rt_key` under
+    /// `RT_SERIAL_KEEP` when an attachment has `serial == 0`) does everything and taints earlier
+    /// marks in the stretch (since pointer fallback in `pn_rg_tex_same` could match any target).
     pub(crate) fn ds_marks(&self) -> Vec<Run<u8>> {
-        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false, false)
+        self.per_key(|m| m.targets, |m| m.uses, DS_ALL, true, false)
     }
 
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`SkeletonPlan::quiet_on_targets`): per draw and
@@ -999,11 +1017,15 @@ impl Lowered {
     /// Rule L8's dead-store marks (`SkeletonPlan::l8_dc_at`): backward intra-submission analysis
     /// finding attachments guaranteed to be full-area cleared or discarded after a single-draw pass
     /// ends and strictly before any image read, unknown program, work op, transform feedback end,
-    /// wait (`OP_WAIT_EVENT`/`OP_WAIT_SYNC`), memory render condition (`OP_RENDER_COND`, mode < 2),
-    /// partial/masked/conditional clear, or re-bound draw touching the same attachment serial.
-    /// Barriers and inline UB updates reset the active pass state (dropping pending `cur_clears`
-    /// because they may stay inside the same pass) while preserving `later_dead` proven across a
-    /// different render-target pass.
+    /// wait (`OP_WAIT_EVENT`/`OP_WAIT_SYNC`), partial/masked/conditional clear, or re-bound draw
+    /// touching the same attachment serial. A draw whose own shaders read images or write memory
+    /// may still discard attachments unconditionally cleared/discarded strictly after it (since
+    /// `storeOp` executes after the pass finishes), then resets liveness so no earlier pass sees
+    /// across it. Memory render conditions (`OP_RENDER_COND`, mode < 2) do not reset liveness by
+    /// themselves: conditional clears/discards already have `uncond == false`, and image-reading
+    /// conditional draws reset liveness via `!img_safe`. Barriers and inline UB updates reset the
+    /// active pass state (dropping pending `cur_clears` because they may stay inside the same
+    /// pass) while preserving `later_dead` proven across a different render-target pass.
     pub(crate) fn l8_marks(&self) -> Vec<(u32, u32, u32)> {
         fn add_dead(v: &mut Vec<((u64, u64), u8)>, key: (u64, u64), asp: u8) {
             if asp == 0 || key.0 == 0 {
@@ -1162,6 +1184,20 @@ impl Lowered {
                         continue;
                     };
                     if !m.img_safe {
+                        // A pass's `storeOp` runs after the draw finishes, so this draw's own
+                        // image reads/writes cannot observe what it discards; emit for this draw
+                        // when it ends the pass (different `cur_rt`, or immediately before an
+                        // `OP_DISCARD` on the same `rt`), then reset so no earlier pass sees past
+                        // this draw.
+                        if cur_rt != Some(rt_idx) {
+                            flush_clears(&mut later_dead, &mut cur_clears);
+                            let dc = dc_mask_for(rt, &later_dead);
+                            if dc != (0, 0) {
+                                out.push((m.last, dc.0, dc.1));
+                            }
+                        } else if cur_draws == 0 && !cur_saw_write && cur_dc != (0, 0) {
+                            out.push((m.last, cur_dc.0, cur_dc.1));
+                        }
                         reset(
                             &mut later_dead,
                             &mut cur_clears,
@@ -1944,7 +1980,6 @@ fn lower_one(
                 _ => RenderCond::Unknown,
             };
             if q.render_cond == RenderCond::Unknown {
-                out.l8_breaks.push(out.count);
                 out.run = false;
             }
             q.cond_outcome = None;
@@ -1995,8 +2030,7 @@ fn lower_one(
                         // set by an earlier submission: its outcome was reported there
                         None => match q.cond_outcome {
                             Some(o) if o & COND_GPU != 0 => {
-                                out.l8_breaks.push(out.count);
-                                out.doubt(UNCERTAIN_RENDER_COND);
+                                out.doubt_gpu_cond();
                             }
                             Some(o) if o & runs == 0 => {
                                 out.run = false;
@@ -3354,15 +3388,15 @@ mod tests {
     const STENCIL: u8 = DS_STENCIL_READ | DS_STENCIL_WRITE;
 
     #[test]
-    fn l7_marks_reach_to_the_next_work_op_on_their_own_depth_target() {
+    fn l7_marks_reach_to_the_next_work_op_on_their_own_rt_key() {
         let mut q = QueueState::default();
         let ops = [
             set_rt(7, 9),                  // 0
             ds_state(true, false, false),  // 1
-            draw(),                        // 2: tests depth
-            set_rt(8, 9),                  // 3: other colour, the same depth: goes on
+            draw(),                        // 2: tests depth on (7, 9)
+            set_rt(8, 9),                  // 3: other colour -> distinct rt_key
             ds_state(true, true, false),   // 4
-            draw(),                        // 5: writes depth
+            draw(),                        // 5: writes depth on (8, 9)
             set_rt(7, 10),                 // 6: another depth target, its own stretch
             ds_state(false, false, true),  // 7
             draw(),                        // 8: stencil
@@ -3370,19 +3404,90 @@ mod tests {
             set_rt(7, 9),                  // 10
             ds_state(true, false, false),  // 11
             draw(),                        // 12: tests depth
-            clear_ds(1, 0),                // 13: clears depth
+            clear_ds(1, 0),                // 13: clears depth on same (7, 9)
             ds_state(false, false, false), // 14
             draw(),                        // 15: neither
         ];
         let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
-        assert_eq!(p.ds_uses_at(2), Some(DEPTH), "its own depth target only");
+        assert_eq!(
+            p.ds_uses_at(2),
+            Some(DS_DEPTH_READ),
+            "different colour target cannot write inside (7, 9)'s pass"
+        );
         assert_eq!(p.ds_uses_at(5), Some(DEPTH));
         assert_eq!(p.ds_uses_at(8), Some(STENCIL), "up to the work op");
-        assert_eq!(p.ds_uses_at(12), Some(DEPTH), "a clear writes");
+        assert_eq!(p.ds_uses_at(12), Some(DEPTH), "a clear on same rt writes");
         assert_eq!(p.ds_uses_at(13), Some(DEPTH));
         assert_eq!(p.ds_uses_at(15), Some(0));
         assert_eq!(p.ds_uses_at(3), None, "no draw or clear there");
         assert_eq!(p.ds_uses_at(16), None);
+    }
+
+    #[test]
+    fn l7_same_rt_key_unions_writes_and_unknown_rt_key_taints() {
+        let mut q = QueueState::default();
+        let ops = [
+            set_rt(7, 9),                 // 0
+            ds_state(true, false, false), // 1
+            draw(),                       // 2: tests depth on (7, 9)
+            set_rt(8, 9),                 // 3
+            ds_state(true, true, false),  // 4
+            clear_ds(1, 0),               // 5: clear on different (8, 9) ends (7, 9)
+            set_rt(7, 9),                 // 6
+            draw(),                       // 7: writes depth on same (7, 9)
+        ];
+        let p = lower_seg(&ops, &mut q).unwrap().plan(turnip());
+        assert_eq!(p.ds_uses_at(2), Some(DEPTH));
+
+        // Clear on different rt_key alone does not poison (7, 9).
+        let mut q2 = QueueState::default();
+        let ops2 = [
+            set_rt(7, 9),                 // 0
+            ds_state(true, false, false), // 1
+            draw(),                       // 2: tests depth on (7, 9)
+            set_rt(8, 9),                 // 3
+            clear_ds(1, 0),               // 4: clear on different (8, 9)
+        ];
+        let p2 = lower_seg(&ops2, &mut q2).unwrap().plan(turnip());
+        assert_eq!(p2.ds_uses_at(2), Some(DS_DEPTH_READ));
+
+        // Under RT_SERIAL_KEEP, a later draw with serial == 0 (rt_key == None) taints earlier marks.
+        struct ZeroSerialMock;
+        impl Facts for ZeroSerialMock {
+            fn serial_keep(&self) -> bool {
+                true
+            }
+            fn targets(&mut self, rt: &PSetRt) -> RtSet {
+                let mut r = Mock.targets(rt);
+                if rt.depth == 0x555 {
+                    if let Some(d) = r.depth.as_mut() {
+                        d.serial = 0;
+                    }
+                }
+                r
+            }
+            fn bind(&mut self, prog: u64, stages: u32) -> (u32, Option<ProgramFacts>) {
+                Mock.bind(prog, stages)
+            }
+        }
+        let ops3 = [
+            set_rt(7, 9),                 // 0
+            ds_state(true, false, false), // 1
+            draw(),                       // 2
+            set_rt(8, 0x555),             // 3: depth serial == 0 -> rt_key == None
+            ds_state(true, true, false),  // 4
+            draw(),                       // 5
+        ];
+        let mut seg: Vec<u8> = ops3.concat();
+        seg.extend(rec(OP_END, &[]));
+        let segs: HashMap<u64, &[u8]> = HashMap::from([(0x1000u64, seg.as_slice())]);
+        let view = SubmissionView::new(&[0x1000u64], &segs);
+        let mut q3 = QueueState::default();
+        let p3 = lower(view.ops(), &mut ZeroSerialMock, &mut q3)
+            .unwrap()
+            .plan(turnip());
+        assert_eq!(p3.ds_uses_at(2), Some(DEPTH));
+        assert_eq!(p3.ds_uses_at(5), Some(DS_ALL));
     }
 
     #[test]
@@ -3914,7 +4019,7 @@ mod tests {
         assert_ne!(rt_key(&p_ab, &r_ab, true), rt_key(&p_ba, &r_ba, true));
         assert_ne!(rt_key(&p_ab, &r_ab, true), rt_key(&p_c1, &r_c1, true));
 
-        // Null color slot with has_cview=1 ignores differing cview bytes (matching rt_same).
+        // Null color slot ignores has_cview and cview bytes (matching `same_pass.rs`).
         let (p_nv1, r_nv1) = rt_rec(1, &[0], 9, [1, 0, 0, 0, 0, 0, 0, 0], [0; 8]);
         let (p_nv2, r_nv2) = rt_rec(
             1,
@@ -3925,7 +4030,7 @@ mod tests {
         );
         let (p_nv0, r_nv0) = rt_rec(1, &[0], 9, z, zl);
         assert_eq!(rt_key(&p_nv1, &r_nv1, true), rt_key(&p_nv2, &r_nv2, true));
-        assert_ne!(rt_key(&p_nv1, &r_nv1, true), rt_key(&p_nv0, &r_nv0, true));
+        assert_eq!(rt_key(&p_nv1, &r_nv1, true), rt_key(&p_nv0, &r_nv0, true));
 
         // PlanOp::Work and PlanOp::TfEnd reset seen (and unknown_val) in per_key;
         // plan_flushed() preserves quiet_marks.
@@ -4166,6 +4271,39 @@ mod tests {
         ops_nort.push(bind(0x100, 1 << STAGE_FRAGMENT));
         ops_nort.push(draw_tri(4, 3));
         let p4 = lower_l6(&ops_nort, &mut q4).marks();
+        // Rasterizer discard makes fragment image reads harmless for L8 (unless discard_unsure).
+        let mut q = QueueState::default();
+        let discard_on = rec(OP_RAST_DISCARD, &bytes(&PRastDiscard { on: 1 }));
+        q.bind_program(
+            0x3,
+            Some(ProgramFacts {
+                key: 0x42,
+                known: true,
+                img_read_free: false,
+                fs: Some(FsFacts::default()),
+                ..Default::default()
+            }),
+        );
+        assert!(!q.draw_img_safe(false));
+        let _ = lower_seg(&[discard_on], &mut q).unwrap();
+        assert!(!q.draw_img_safe(false), "VS still reads images");
+        let mut q2 = QueueState::default();
+        q2.bind_program(
+            1 << STAGE_FRAGMENT,
+            Some(ProgramFacts {
+                key: 0x43,
+                known: true,
+                img_read_free: false,
+                fs: Some(FsFacts::default()),
+                ..Default::default()
+            }),
+        );
+        assert!(!q2.draw_img_safe(false));
+        q2.rast_discard = true;
+        assert!(q2.draw_img_safe(false));
+        q2.discard_unsure = true;
+        assert!(!q2.draw_img_safe(false));
+
         assert!(p4.l6_marks.is_empty(), "stale / rt_key==None skipped");
 
         // Binding a VS+FS program (no GS/TCS/TES, tf_capture=true) on all graphics stages
