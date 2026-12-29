@@ -431,12 +431,50 @@ fn end_kept(o: &PnNvnCommandBuffer, start: *mut u8, size: usize) -> usize {
     }
 }
 
+/// True when the current segment can fit the record, after asking the game at most twice.
+/// False tells the host to lend a segment. A callback that branched to null gets no second
+/// call, but may have supplied usable memory before the fault.
+///
+/// # Safety
+/// The caller provides a live command buffer and a synchronous callback adapter. The
+/// adapter can change that buffer, including replacing or disabling its callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_nvn_cmd_ask_for_room(
+    o: *mut PnNvnCommandBuffer,
+    need: u32,
+    log_calls: bool,
+    ask: unsafe extern "C" fn(*mut PnNvnCommandBuffer, u32) -> i32,
+) -> bool {
+    let mut declined = false;
+    for tries in 0..=2 {
+        // SAFETY: read the live fields anew after every call. Keep no reference into a
+        // command buffer while the game can re-enter AddCommandMemory.
+        let (cur, end) = unsafe { ((*o).cur.addr(), (*o).end.addr()) };
+        if cur != 0
+            && end
+                .checked_sub(cur)
+                .is_some_and(|room| room >= need as usize)
+        {
+            return true;
+        }
+        // SAFETY: the adapter can run only for an enabled callback on this buffer.
+        if tries == 2 || declined || unsafe { (*o).cb.is_null() || (*o).cb_disabled != 0 } {
+            return false;
+        }
+        // SAFETY: caller supplies the adapter and a live buffer.
+        unsafe {
+            record_request(o, need, log_calls);
+            declined = ask(o, need) != 0;
+        }
+    }
+    false
+}
+
 /// The game's callback is about to be asked for `need` bytes.
 ///
 /// # Safety
 /// `o` must point to a command buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_cmd_asks(o: *const PnNvnCommandBuffer, need: u32, log_calls: bool) {
+unsafe fn record_request(o: *const PnNvnCommandBuffer, need: u32, log_calls: bool) {
     stats::called_back();
     static CALLS: AtomicU64 = AtomicU64::new(0);
     if log_calls && let Some(n) = due(&CALLS, 40, 1000) {
@@ -587,6 +625,50 @@ pub(crate) unsafe fn next_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_callback_arbitration_rechecks_the_grant_before_lending() {
+        unsafe extern "C" fn ask(o: *mut PnNvnCommandBuffer, need: u32) -> i32 {
+            // SAFETY: this test's command buffer. Each call grants half the requested room.
+            let o = unsafe { &mut *o };
+            o.used += 1;
+            o.end = o.end.wrapping_add(need as usize / 2);
+            if o.ctl_size == 1 {
+                o.cb_disabled = 1;
+            }
+            i32::from(o.ctl_size == 2)
+        }
+        let mut memory = [0u8; 128];
+        let mut o = command_buffer();
+        o.cur = memory.as_mut_ptr();
+        // SAFETY: the callback only accesses this test buffer and never calls its dummy cb.
+        let request =
+            |o: &mut PnNvnCommandBuffer| unsafe { pn_nvn_cmd_ask_for_room(o, 64, false, ask) };
+        o.end = o.cur;
+        assert!(!request(&mut o));
+        assert_eq!(o.used, 0);
+        o.cb = std::ptr::dangling_mut::<u8>().cast();
+        for (mode, available, fits, calls) in [
+            (0, 64, true, 0),
+            (0, 32, true, 1),
+            (0, 0, true, 2),
+            (1, 0, false, 1),
+            (2, 0, false, 1),
+            (2, 32, true, 1),
+        ] {
+            o.cb_disabled = 0;
+            o.end = o.cur.wrapping_add(available);
+            o.used = 0;
+            o.ctl_size = mode;
+            assert_eq!(request(&mut o), fits);
+            assert_eq!(o.used, calls);
+        }
+        o.ctl_size = 0;
+        o.used = 0;
+        o.cur = ptr::null_mut();
+        assert!(!request(&mut o));
+        assert_eq!(o.used, 2);
+    }
 
     /// The segments are the process's: one test at a time.
     static ALONE: Mutex<()> = Mutex::new(());
