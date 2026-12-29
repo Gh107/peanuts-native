@@ -712,6 +712,11 @@ impl PnEngineConfig {
         {
             self.pso.prewarm_wait_s = u;
         }
+        if let Some(v) = get_nonempty("DM_VK_PIPE_FAST")
+            && let Some(i) = parse_c_i32(&v).map(|i| i.clamp(0, 2))
+        {
+            self.pso.pipe_fast = i;
+        }
         if let Some(v) = get_nonempty("DM_VK_PREWARM_WHY")
             && let Some(i) = parse_c_i32(&v)
         {

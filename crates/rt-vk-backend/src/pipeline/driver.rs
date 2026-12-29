@@ -423,6 +423,7 @@ pub unsafe extern "C" fn pn_vkb_modules_install(
     *create = hook_create as *mut c_void;
     *destroy = hook_destroy as *mut c_void;
     modmap::enable();
+    super::table::forget_recent();
     pn_pso_relay_init(
         c.relay,
         c.report,

@@ -2366,6 +2366,10 @@ typedef struct PnPsoConfig {
      */
     int32_t prewarm_why;
     /**
+     * Use a two-way draw cache with DM_VK_PIPE_FAST=1. Mode 2 verifies each cache hit.
+     */
+    int32_t pipe_fast;
+    /**
      * `DM_VK_DEPTH_ONLY_BLEND`: `-1` = auto (the HAL's `depth_only_blend`), `0` = off, `1` = on.
      */
     int32_t depth_only_blend;

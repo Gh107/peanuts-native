@@ -31,7 +31,7 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::*};
 
 static DRAWS: LazyLock<Grown<GraphicsKey, Entry>> = LazyLock::new(|| Grown::new(8192));
 static DISPATCHES: LazyLock<Grown<ComputeKey, Entry>> = LazyLock::new(|| Grown::new(1024));
@@ -118,7 +118,102 @@ impl ComputeTlsCache {
     }
 }
 
+/// Another number once what the caches of recent draws and dispatches name is no longer to be used.
+static DRAW_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// `DM_VK_PIPE_FAST`, latched when the pipelines are opened.
+static PIPE_FAST: AtomicI32 = AtomicI32::new(0);
+
+/// Before the first draw.
+pub fn open(host: &Host) {
+    PIPE_FAST.store(host.cfg().map_or(0, |c| c.pso.pipe_fast), Relaxed);
+}
+
+/// The device's functions were installed: nothing remembered from before counts, not even by a thread that is not this one.
+pub fn forget_recent() {
+    DRAW_CACHE_GEN.fetch_add(1, Release);
+    DISPATCH_CACHE_GEN.fetch_add(1, Release);
+}
+
+const DRAW_SETS: usize = RECENT_PLACES / 2;
+
+/// Recent draws in sets of two, the one used last looked at first: two draws that share a place, in turn, both stay. After
+/// Longshot's `pipe_fast.h`, whose keys leave out the state its device sets dynamically; here the whole key is compared.
+struct DrawCache {
+    epoch: Cell<u64>,
+    ways: Box<[[Cell<Option<Pair>>; 2]]>,
+    recent: Box<[Cell<u8>]>,
+    /// Looked for, found first, found second.
+    counts: [Cell<u64>; 3],
+}
+
+impl DrawCache {
+    fn new() -> Self {
+        Self {
+            epoch: Cell::new(0),
+            ways: (0..DRAW_SETS)
+                .map(|_| [const { Cell::new(None) }; 2])
+                .collect(),
+            recent: vec![Cell::new(0); DRAW_SETS].into(),
+            counts: [const { Cell::new(0) }; 3],
+        }
+    }
+
+    /// True: the generation is another one, and everything is forgotten.
+    fn sync_epoch(&self, epoch: u64) -> bool {
+        if self.epoch.replace(epoch) == epoch {
+            return false;
+        }
+        self.ways.iter().flatten().for_each(|w| w.set(None));
+        self.recent.iter().for_each(|r| r.set(0));
+        true
+    }
+
+    /// (one still being made is looked for in the table: the draw may take it over)
+    fn get(&self, set: usize, parts: &GraphicsParts) -> Option<Pair> {
+        let count = |i: usize| self.counts[i].set(self.counts[i].get() + 1);
+        count(0);
+        let first = usize::from(self.recent[set].get());
+        for (n, way) in [first, first ^ 1].into_iter().enumerate() {
+            let found = self.ways[set][way].get();
+            if let Some((k, e)) = found.filter(|(k, e)| parts.is(k) && !e.making()) {
+                self.recent[set].set(way as u8);
+                count(1 + n);
+                return Some((k, e));
+            }
+        }
+        None
+    }
+
+    fn insert(&self, set: usize, pair: Pair) {
+        if pair.1.making() {
+            return;
+        }
+        let ways = &self.ways[set];
+        let last = usize::from(self.recent[set].get());
+        let same = (0..2).find(|&w| ways[w].get().is_some_and(|(k, _)| k == pair.0));
+        let empty = (0..2).find(|&w| ways[w].get().is_none());
+        let way = same.or(empty).unwrap_or(last ^ 1);
+        ways[way].set(Some(pair));
+        self.recent[set].set(way as u8);
+    }
+
+    /// Each time the lookups have doubled, from 65,536 on.
+    fn report(&self) {
+        let [looked, first, second] = [0, 1, 2].map(|i| self.counts[i].get());
+        if looked >= 1 << 16 && looked.is_power_of_two() {
+            log(&format!(
+                "recent pipelines in sets of two: of {looked} changes of pipeline {:.1} % found first, {:.1} % second",
+                first as f64 * 100.0 / looked as f64,
+                second as f64 * 100.0 / looked as f64,
+            ));
+        }
+    }
+}
+
 thread_local! {
+    /// The same with `DM_VK_PIPE_FAST`, made at its first use.
+    static DRAW_CACHE: DrawCache = DrawCache::new();
     /// The frame path's last draw: draws in a row often share their pipeline.
     static LAST: Cell<Option<Pair>> = const { Cell::new(None) };
     /// Its draws of the last frames, by [`GraphicsParts::place`]: nearly every draw finds its pipeline here, without the
@@ -472,19 +567,38 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
         layout: layout.layout,
         state: key,
     };
+    let mode = PIPE_FAST.load(Relaxed);
+    if mode > 0 && DRAW_CACHE.with(|c| c.sync_epoch(DRAW_CACHE_GEN.load(Acquire))) {
+        LAST.set(None);
+    }
     if let Some((k, e)) = LAST.get()
         && parts.is(k)
     {
         return used(e);
     }
-    let place = parts.place(RECENT_PLACES);
-    let recent = RECENT.with(|r| r[place].get());
-    // (one still being made is looked for in the table: the draw may take it over)
-    if let Some((k, e)) = recent.filter(|(k, e)| parts.is(k) && !e.making()) {
+    let find = || DRAWS.find(&parts, |k| parts.is(k)); // hashes about 1 KB
+    let place = parts.place(if mode > 0 { DRAW_SETS } else { RECENT_PLACES });
+    let recent = if mode > 0 {
+        let recent = DRAW_CACHE.with(|c| {
+            let found = c.get(place, &parts);
+            c.report();
+            found
+        });
+        if mode > 1 {
+            checked(recent, find)
+        } else {
+            recent
+        }
+    } else {
+        // (one still being made is looked for in the table: the draw may take it over)
+        RECENT
+            .with(|r| r[place].get())
+            .filter(|(k, e)| parts.is(k) && !e.making())
+    };
+    if let Some((k, e)) = recent {
         LAST.set(Some((k, e)));
         return used(e);
     }
-    let find = || DRAWS.find(&parts, |k| parts.is(k)); // hashes about 1 KB
     let mut found = find();
     match found.filter(|(_, e)| !e.making()) {
         Some((_, e)) => prewarm::used(e.first_use()),
@@ -504,8 +618,29 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
         }
     }
     LAST.set(found);
-    RECENT.with(|r| r[place].set(found));
+    if mode == 0 {
+        RECENT.with(|r| r[place].set(found));
+    } else if let Some(found) = found {
+        DRAW_CACHE.with(|c| c.insert(place, found));
+    }
     found.map_or(0, |(_, e)| used(e))
+}
+
+/// `DM_VK_PIPE_FAST=2`: a hit is what the table has for the draw; if not, it is said and the table's counts.
+fn checked(recent: Option<Pair>, find: impl FnOnce() -> Option<Pair>) -> Option<Pair> {
+    static WRONG: AtomicU64 = AtomicU64::new(0);
+    let hit = recent?;
+    let table = find().filter(|(_, e)| !e.making());
+    if table.is_some_and(|(_, e)| std::ptr::eq(e, hit.1)) {
+        return recent;
+    }
+    let n = WRONG.fetch_add(1, Relaxed) + 1;
+    if n.is_power_of_two() {
+        super::driver::red(&format!(
+            "recent pipelines: a draw's is not the table's ({n} so far); the table's is used"
+        ));
+    }
+    table
 }
 
 /// Whether the frame path's last lookup without a pipeline has one coming: 1 a background thread makes it; 2 a dispatch's
@@ -738,15 +873,96 @@ mod tests {
         assert_eq!(slots, [0, 1, 2, 3]);
     }
 
-    fn leak_compute(key: ComputeKey, state: State, pipeline: u64) -> ComputePair {
-        let k = Box::leak(Box::new(key));
+    fn leak_entry(state: State, pipeline: u64) -> &'static Entry {
         if state == State::Making {
-            return (k, Box::leak(Box::new(Entry::new(None, 0))));
+            return Box::leak(Box::new(Entry::new(None, 0)));
         }
         let table = Box::leak(Box::new(Grown::<u32, Entry>::new(4)));
         let (te, job) = entry(table, 0, || Entry::new(None, 0));
         job.expect("fresh entry").publish(state, pipeline);
-        (k, te)
+        te
+    }
+
+    fn leak_compute(key: ComputeKey, state: State, pipeline: u64) -> ComputePair {
+        (Box::leak(Box::new(key)), leak_entry(state, pipeline))
+    }
+
+    /// Keys of draws that all share one set.
+    fn colliding_draws<const N: usize>() -> [&'static GraphicsKey; N] {
+        // SAFETY: a key is plain numbers.
+        let state: Key = unsafe { std::mem::zeroed() };
+        let key = |vertex: usize| {
+            let mut shaders = [0; 8];
+            shaders[VERTEX] = vertex;
+            GraphicsKey {
+                shaders,
+                layout: 5,
+                state,
+            }
+        };
+        let mut keys = (1..).map(|i| key(0x10_0000 + i * 0x40));
+        let first = keys.next().unwrap();
+        let set = parts(&first).place(DRAW_SETS);
+        let mut all =
+            std::iter::once(first).chain(keys.filter(|k| parts(k).place(DRAW_SETS) == set));
+        std::array::from_fn(|_| &*Box::leak(Box::new(all.next().unwrap())))
+    }
+
+    fn parts(k: &GraphicsKey) -> GraphicsParts<'_> {
+        GraphicsParts {
+            shaders: &k.shaders,
+            layout: k.layout,
+            state: &k.state,
+        }
+    }
+
+    #[test]
+    fn two_draws_of_one_set_in_turn_both_stay_and_a_third_takes_the_older_place() {
+        let cache = DrawCache::new();
+        let [a, b, c] = colliding_draws();
+        let set = parts(a).place(DRAW_SETS);
+        let get = |k: &GraphicsKey| cache.get(set, &parts(k)).map(|(_, e)| e.now().1);
+        cache.insert(set, (a, leak_entry(State::Made, 1)));
+        assert_eq!((get(a), get(b)), (Some(1), None));
+        cache.insert(set, (b, leak_entry(State::Made, 2)));
+        for _ in 0..4 {
+            assert_eq!((get(a), get(b)), (Some(1), Some(2)));
+        }
+        assert_eq!(get(a), Some(1)); // now b is the older one
+        cache.insert(set, (c, leak_entry(State::Made, 3)));
+        assert_eq!((get(a), get(b), get(c)), (Some(1), None, Some(3)));
+        // the same key again takes its own place, not the other's
+        cache.insert(set, (a, leak_entry(State::Made, 4)));
+        assert_eq!((get(a), get(c)), (Some(4), Some(3)));
+        // the same place, another layout
+        let other = GraphicsKey { layout: 6, ..*a };
+        assert_eq!(get(&other), None);
+    }
+
+    #[test]
+    fn a_draw_being_made_is_left_to_the_table_and_a_new_generation_forgets() {
+        let cache = DrawCache::new();
+        let [a, b] = colliding_draws();
+        let set = parts(a).place(DRAW_SETS);
+        cache.insert(set, (a, leak_entry(State::Making, 0)));
+        assert!(cache.get(set, &parts(a)).is_none() && cache.ways[set][0].get().is_none());
+        cache.insert(set, (a, leak_entry(State::Made, 1)));
+        cache.insert(set, (b, leak_entry(State::Made, 2)));
+        assert!(!cache.sync_epoch(0));
+        assert!(cache.sync_epoch(7) && !cache.sync_epoch(7));
+        assert!(cache.get(set, &parts(a)).is_none() && cache.get(set, &parts(b)).is_none());
+        assert_eq!(cache.recent[set].get(), 0);
+    }
+
+    #[test]
+    fn a_checked_hit_that_is_not_the_tables_gives_way() {
+        let [a, b] = colliding_draws();
+        let (e, other) = (leak_entry(State::Made, 1), leak_entry(State::Made, 2));
+        let of = |p: Option<Pair>| p.map(|(_, e)| e.now().1);
+        assert_eq!(of(checked(Some((a, e)), || Some((a, e)))), Some(1));
+        assert_eq!(of(checked(Some((a, e)), || Some((b, other)))), Some(2));
+        assert_eq!(of(checked(Some((a, e)), || None)), None);
+        assert_eq!(of(checked(None, || unreachable!())), None);
     }
 
     #[test]
