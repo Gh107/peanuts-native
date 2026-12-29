@@ -121,6 +121,10 @@ const MESH_NON_STOP_OPS: u64 = (1u64 << OP_END)
     | (1u64 << OP_DISCARD)
     | (1u64 << OP_TILED_CACHE);
 
+/// Records guaranteed not to stop a look-ahead walk, not to carry task/mesh state, and not to be
+/// `OP_DRAW`, `OP_BARRIER`, `OP_RENDER_COND`, or `OP_SET_RT`.
+const MESH_FAST_PASS_OPS: u64 = MESH_NON_STOP_OPS & !MEMU_STATE_OPS & !(1u64 << OP_DRAW);
+
 /// `BIND_TEX1_NOBASE` (`nvn_obj.h`): masked out when reading `PBindTex1::stage`.
 const TEX1_NOBASE: i32 = 0x100;
 
@@ -682,6 +686,10 @@ impl PnVkbMeshHost {
         };
         let mut look = Look::from(self, d);
         while let Some(r) = look.record() {
+            if r.op < 64 && (MESH_FAST_PASS_OPS >> r.op) & 1 != 0 && r.size >= 8 {
+                look.pass(&r);
+                continue;
+            }
             if r.op == OP_BARRIER && crosses && r.size >= 8 {
                 barriers += 1;
                 look.pass(&r);

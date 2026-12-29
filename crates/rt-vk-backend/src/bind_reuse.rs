@@ -101,6 +101,7 @@ pub struct PnVkbVkWrite {
 
 /// Returns `true` when `r` is a non-storage image/texture binding whose view `view_of` (`vka_tex.c`)
 /// checks against the open pass's feedback attachment list (`g_fb_im`).
+#[cfg(test)]
 #[inline]
 fn is_sampled_tex_res(r: &PnVkbStageRes) -> bool {
     matches!(
@@ -371,6 +372,59 @@ fn hash_mix(mut h: u64, x: u64) -> u64 {
     h ^= x.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h = h.rotate_left(27).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     h
+}
+
+/// Single-pass stage descriptor scan returning `(has_tex_or_img, has_sampler, has_sampled_tex)`,
+/// or `None` when any resource is volatile/side-effecting and must bypass the cache.
+#[inline]
+fn stage_scan(res: &[PnVkbStageRes]) -> Option<u8> {
+    let mut flags = 0u8;
+    for r in res {
+        if matches!(
+            r.what,
+            VKA_R_GMEM_MAP | VKA_R_GMEM_LOG | VKA_R_SHARED_SPILL | VKA_R_TBUF
+        ) {
+            return None;
+        }
+        if matches!(
+            r.desc,
+            VK_DESC_UNIFORM_TEXEL_BUFFER | VK_DESC_STORAGE_TEXEL_BUFFER
+        ) {
+            return None;
+        }
+        if r.what == VKA_R_BUF && r.desc == VK_DESC_STORAGE_BUFFER && (r.flags & DMSH_VK_BF_RW) != 0
+        {
+            return None;
+        }
+        if r.what == VKA_R_IMG && (r.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
+            return None;
+        }
+        if matches!(r.what, VKA_R_TEX | VKA_R_IMG) && r.desc != VK_DESC_SAMPLER {
+            flags |= 1;
+            if matches!(
+                r.desc,
+                VK_DESC_COMBINED_IMAGE_SAMPLER | VK_DESC_SAMPLED_IMAGE
+            ) && r.tid > 0
+            {
+                flags |= 4;
+            }
+        }
+        if matches!(r.desc, VK_DESC_COMBINED_IMAGE_SAMPLER | VK_DESC_SAMPLER) && r.what != 0 {
+            flags |= 2;
+        }
+    }
+    Some(flags)
+}
+
+#[inline]
+fn mask_key_epochs(flags: u8, key: &mut PnVkbStageKey) {
+    if (flags & 1) == 0 {
+        key.image_epoch = 0;
+        key.reg_epoch = 0;
+    }
+    if (flags & 2) == 0 {
+        key.samp_epoch = 0;
+    }
 }
 
 /// Zeroes host texture/registry/sampler epoch fields that `res` cannot depend on so unrelated
@@ -725,14 +779,30 @@ struct BufRange {
 fn collect_buf_ranges(res: &[PnVkbStageRes], entries: &[PnVkbDescEntry], out: &mut Vec<BufRange>) {
     out.clear();
     const MAX_INDEXED_SSBO: u64 = UB_MAX_INDEXED_PAGES << UB_PAGE_SHIFT;
+    let mut e_hint = 0usize;
     for r in res {
         if r.what != VKA_R_BUF {
+            e_hint = e_hint.saturating_add(1).min(entries.len());
             continue;
         }
-        let matched_c = entries
-            .iter()
-            .find(|e| e.kind == PN_VKB_DESC_BUF && e.binding == r.binding && e.elem == r.elem)
-            .map(|e| e.c);
+        let matched_c = if let Some(e) = entries
+            .get(e_hint)
+            .filter(|e| e.kind == PN_VKB_DESC_BUF && e.binding == r.binding && e.elem == r.elem)
+        {
+            e_hint += 1;
+            Some(e.c)
+        } else {
+            entries
+                .iter()
+                .enumerate()
+                .find(|(_, e)| {
+                    e.kind == PN_VKB_DESC_BUF && e.binding == r.binding && e.elem == r.elem
+                })
+                .map(|(idx, e)| {
+                    e_hint = idx + 1;
+                    e.c
+                })
+        };
         let (len, unsized_ub, unsized_ssbo) =
             match (r.desc == VK_DESC_UNIFORM_BUFFER, r.size == 0, matched_c) {
                 // Unsized UBO: expand at invalidation time with max(e.c, ub_range).
@@ -1245,11 +1315,13 @@ impl BindReuseCache {
             self.stats.bypass += 1;
             return LookupOutcome::Bypass;
         }
-        if !is_stage_cacheable(res, |_| false) {
+        let Some(sflags) = stage_scan(res) else {
             self.stats.bypass += 1;
             return LookupOutcome::Bypass;
+        };
+        if self.shader_stats.is_empty() {
+            self.ensure_shader_stats();
         }
-        self.ensure_shader_stats();
         let cur = self.epoch;
         if cur == 0 || self.slots.is_empty() {
             shader_bucket_note(&mut self.shader_stats[stat_idx], key.shader_key, false);
@@ -1257,7 +1329,7 @@ impl BindReuseCache {
             return LookupOutcome::Miss;
         }
         let mut masked_key = *key;
-        stage_binding_epochs(res, &mut masked_key);
+        mask_key_epochs(sflags, &mut masked_key);
         let bucket = bucket_index(&masked_key, res);
         let range = Self::bucket_range(stage, bucket);
         let fb_count = self.fb_count;
@@ -1340,6 +1412,7 @@ impl BindReuseCache {
         self.store_precollected_checked(stage, key, res, entries, raw_imgs, has_buf_tex)
     }
 
+    #[cfg(test)]
     fn store_precollected_checked(
         &mut self,
         stage: usize,
@@ -2039,23 +2112,24 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        if !stage_epochs_match(rslice, &k, now) {
+        let Some(sflags) = stage_scan(rslice) else {
+            return 0;
+        };
+        if ((sflags & 1) != 0 && (k.image_epoch != now.0 || k.reg_epoch != now.1))
+            || ((sflags & 2) != 0 && k.samp_epoch != now.2)
+        {
             return 0;
         }
-        if !is_stage_cacheable(rslice, |_| false) {
-            return 0;
-        }
-        let mut raw_buf = std::mem::MaybeUninit::<[u64; PN_VKB_REUSE_MAX_IMGS]>::uninit();
         let ni = nimgs as usize;
-        let base_ptr = raw_buf.as_mut_ptr().cast::<u64>();
-        if ni > 0 {
-            let pslice = std::slice::from_raw_parts(imgs, ni);
-            for (i, &p) in pslice.iter().enumerate() {
-                base_ptr.add(i).write(p as u64);
-            }
+        if ni == 0 && (sflags & 4) != 0 {
+            return 0;
         }
-        let raw_imgs = std::slice::from_raw_parts(base_ptr, ni);
-        if (ni == 0 && rslice.iter().any(is_sampled_tex_res)) || raw_imgs.contains(&0) {
+        let raw_imgs = if ni > 0 {
+            std::slice::from_raw_parts(imgs.cast::<u64>(), ni)
+        } else {
+            &[]
+        };
+        if raw_imgs.contains(&0) {
             return 0;
         }
         let s = start as usize;
@@ -2069,7 +2143,16 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
         } else {
             &[]
         };
-        cache().store_precollected_checked(stage as usize, &k, rslice, eslice, raw_imgs, false)
+        let mut masked_key = k;
+        mask_key_epochs(sflags, &mut masked_key);
+        cache().store_with_imgs(stage as usize, &masked_key, rslice, eslice, |out| {
+            out.clear();
+            for &p in raw_imgs {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        })
     }
 }
 

@@ -444,7 +444,7 @@ impl Counter {
         }
         self.close(d, cmd);
         let seg = self.segment(kind, addr);
-        if addr != 0 && h.cfg().is_some_and(|c| c.dev.rc_gpu) {
+        if addr != 0 && crate::effects::rc_gpu_enabled() {
             let nq = (seg.q1 - seg.q0).min(u64::from(u32::MAX)) as u32;
             crate::effects::stage_oq_report(addr, seg.q0, nq, seg.v, seg.mode != 0);
         }
@@ -464,7 +464,7 @@ impl Counter {
             post(self.segment(0, 0));
             self.next_segment(false, 0);
         }
-        if super::host().is_some_and(|h| h.cfg().is_some_and(|c| c.dev.rc_gpu))
+        if crate::effects::rc_gpu_enabled()
             && self.counted()
             && super::predicate::vka_rcg_ready() != 0
             && super::predicate::oq_pred_ready(RING)

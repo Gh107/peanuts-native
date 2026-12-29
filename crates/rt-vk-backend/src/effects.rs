@@ -210,8 +210,17 @@ impl ReportState {
 }
 
 #[inline]
-fn rc_gpu_enabled() -> bool {
-    crate::exec::host().is_some_and(|h| h.cfg().is_some_and(|c| c.dev.rc_gpu))
+pub(crate) fn rc_gpu_enabled() -> bool {
+    static RC_GPU: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(&v) = RC_GPU.get() {
+        return v;
+    }
+    let Some(h) = crate::exec::host() else {
+        return false;
+    };
+    let v = h.cfg().is_some_and(|c| c.dev.rc_gpu);
+    let _ = RC_GPU.set(v);
+    v
 }
 
 fn stage_oq_report_inner(

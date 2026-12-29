@@ -81,7 +81,13 @@ const MIN_DRAW_REC: u32 = 32;
 const MIN_DRAW_IDX_REC: u32 = 40;
 
 /// `dmsh_abi_vk.h` binding constants.
+const DMSH_VK_KIND_SBUF: u8 = 5;
+const DMSH_VK_KIND_SBUF_UBO: u8 = 6;
+const DMSH_VK_KIND_UBO_PTR: u8 = 7;
+const DMSH_VK_KIND_IMG: u8 = 10;
+const DMSH_VK_KIND_GMEM_MAP: u8 = 20;
 const DMSH_VK_KIND_GMEM_LOG: u8 = 21;
+const DMSH_VK_KIND_IMG_UBO: u8 = 25;
 const DMSH_VK_KIND_UNKNOWN: u8 = 255;
 const DMSH_VK_BF_RW: u8 = 1;
 const DMSH_VK_BF_ATOMIC: u8 = 2;
@@ -90,6 +96,7 @@ static COALESCED_BATCHES: AtomicU64 = AtomicU64::new(0);
 static COALESCED_DRAWS: AtomicU64 = AtomicU64::new(0);
 static LAST_BATCHES: AtomicU64 = AtomicU64::new(0);
 static LAST_DRAWS: AtomicU64 = AtomicU64::new(0);
+static RO_EXEMPTED: AtomicU64 = AtomicU64::new(0);
 
 /// Concrete reason why a draw pair or draw run was rejected by the instancing coalescer.
 #[repr(usize)]
@@ -195,13 +202,19 @@ pub(crate) fn format_stats_line() -> Option<String> {
         return None;
     }
     let detail = format_rejects_list(&rejects);
+    let ro = RO_EXEMPTED.load(Relaxed);
+    let ro_suffix = if ro != 0 {
+        format!(" ro_exempted={ro}")
+    } else {
+        String::new()
+    };
     if detail.is_empty() {
         Some(format!(
-            "ctl: instance coalesce: runs={runs} saved={saved} rejects=0"
+            "ctl: instance coalesce: runs={runs} saved={saved} rejects=0{ro_suffix}"
         ))
     } else {
         Some(format!(
-            "ctl: instance coalesce: runs={runs} saved={saved} rejects={total_rejects} ({detail})"
+            "ctl: instance coalesce: runs={runs} saved={saved} rejects={total_rejects} ({detail}){ro_suffix}"
         ))
     }
 }
@@ -215,13 +228,54 @@ enum ShaderInstVerdict {
     DrawIndex = 2,
 }
 
+/// Full SPIR-V instancing analysis cached per shader key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ShaderInstInfo {
+    verdict: ShaderInstVerdict,
+    /// `Some(written)` lists every `(set, binding)` that the SPIR-V module may write through a
+    /// store, atomic, copy-memory, image-write, texel-pointer, or escaping pointer/call.
+    /// `None` fails closed (every `DMSH_VK_BF_RW` binding is treated as writable).
+    written_binds: Option<Vec<(u32, u32)>>,
+    /// True if any store/atomic/copy-memory writes through a `PhysicalStorageBuffer` pointer.
+    has_phys_write: bool,
+}
+
+impl ShaderInstInfo {
+    const fn fail_closed(verdict: ShaderInstVerdict) -> Self {
+        Self {
+            verdict,
+            written_binds: None,
+            has_phys_write: true,
+        }
+    }
+
+    /// Returns `true` only when a `DMSH_VK_BF_RW`-flagged binding is provably read-only in SPIR-V.
+    #[inline]
+    fn binding_is_provably_ro(&self, kind: u8, set: u32, binding: u32) -> bool {
+        let Some(written) = &self.written_binds else {
+            return false;
+        };
+        let allowed_kind = match kind {
+            DMSH_VK_KIND_SBUF
+            | DMSH_VK_KIND_SBUF_UBO
+            | DMSH_VK_KIND_UBO_PTR
+            | DMSH_VK_KIND_IMG
+            | DMSH_VK_KIND_IMG_UBO => true,
+            DMSH_VK_KIND_GMEM_MAP => !self.has_phys_write,
+            _ => false,
+        };
+        allowed_kind && !written.contains(&(set, binding))
+    }
+}
+
 /// Per-shader instancing safety cache populated from decoded SPIR-V in `pipeline::shaders`.
 /// Missing entries fail closed.
-static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, ShaderInstVerdict>>> =
+static SHADER_INST_SAFE: LazyLock<RwLock<HashMap<u64, ShaderInstInfo>>> =
     LazyLock::new(RwLock::default);
 
-/// SPIR-V constants for [`scan_inst_unsafe`].
+/// SPIR-V constants for [`scan_inst_unsafe`] and write-set analysis.
 const SPV_MAGIC: u32 = 0x0723_0203;
+const SPV_OP_EXT_INST: u32 = 12;
 const SPV_OP_TYPE_INT: u32 = 21;
 const SPV_OP_TYPE_FLOAT: u32 = 22;
 const SPV_OP_TYPE_VECTOR: u32 = 23;
@@ -233,6 +287,9 @@ const SPV_OP_CONSTANT: u32 = 43;
 const SPV_OP_FUNCTION_CALL: u32 = 57;
 const SPV_OP_VARIABLE: u32 = 59;
 const SPV_OP_LOAD: u32 = 61;
+const SPV_OP_STORE: u32 = 62;
+const SPV_OP_COPY_MEMORY: u32 = 63;
+const SPV_OP_COPY_MEMORY_SIZED: u32 = 64;
 const SPV_OP_ACCESS_CHAIN: u32 = 65;
 const SPV_OP_IN_BOUNDS_ACCESS_CHAIN: u32 = 66;
 const SPV_OP_PTR_ACCESS_CHAIN: u32 = 67;
@@ -240,11 +297,32 @@ const SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN: u32 = 70;
 const SPV_OP_DECORATE: u32 = 71;
 const SPV_OP_MEMBER_DECORATE: u32 = 72;
 const SPV_OP_COPY_OBJECT: u32 = 83;
+const SPV_OP_IMAGE_WRITE: u32 = 99;
+const SPV_OP_IMAGE_TEXEL_POINTER: u32 = 100;
+const SPV_OP_CONVERT_U_TO_PTR: u32 = 120;
+const SPV_OP_BITCAST: u32 = 124;
+const SPV_OP_SELECT: u32 = 169;
+const SPV_OP_ATOMIC_STORE: u32 = 228;
+const SPV_OP_ATOMIC_FIRST_RMW: u32 = 229;
+const SPV_OP_ATOMIC_LAST_RMW: u32 = 244;
+const SPV_OP_PHI: u32 = 245;
+const SPV_OP_ATOMIC_F_MIN_EXT: u32 = 5614;
+const SPV_OP_ATOMIC_F_MAX_EXT: u32 = 5615;
+const SPV_OP_ATOMIC_F_ADD_EXT: u32 = 6035;
 const SPV_DEC_BUILTIN: u32 = 11;
 const SPV_DEC_BINDING: u32 = 33;
 const SPV_DEC_DESCRIPTOR_SET: u32 = 34;
 const SPV_BI_BASE_INSTANCE: u32 = 4425;
 const SPV_BI_DRAW_INDEX: u32 = 4426;
+const SPV_SC_UNIFORM_CONSTANT: u32 = 0;
+const SPV_SC_INPUT: u32 = 1;
+const SPV_SC_UNIFORM: u32 = 2;
+const SPV_SC_OUTPUT: u32 = 3;
+const SPV_SC_WORKGROUP: u32 = 4;
+const SPV_SC_PRIVATE: u32 = 6;
+const SPV_SC_FUNCTION: u32 = 7;
+const SPV_SC_STORAGE_BUFFER: u32 = 12;
+const SPV_SC_PHYSICAL_STORAGE_BUFFER: u32 = 5349;
 /// `DMSH_C0_BASE_INSTANCE` (`0x644`): vec4 row 100 (`0x640..0x64f`), component 1; scalar word 401.
 const C0_BASE_INSTANCE_VEC4_ROW: u32 = 100;
 const C0_BASE_INSTANCE_VEC4_COMP: u32 = 1;
@@ -264,18 +342,318 @@ enum C0Elem {
 /// Returns `true` when unsafe or malformed (fail closed).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn scan_inst_unsafe(words: &[u32], c0_bindings: &[u32]) -> bool {
-    scan_inst_verdict(words, c0_bindings) != ShaderInstVerdict::Safe
+    scan_inst_info(words, c0_bindings).verdict != ShaderInstVerdict::Safe
 }
 
-fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
+/// Merges sorted source variable IDs into `map[dst]`; returns `true` when `map[dst]` changed.
+fn merge_var_set(map: &mut HashMap<u32, Vec<u32>>, dst: u32, srcs: &[u32]) -> bool {
+    if srcs.is_empty() {
+        return false;
+    }
+    let entry = map.entry(dst).or_default();
+    let mut changed = false;
+    for &v in srcs {
+        if let Err(pos) = entry.binary_search(&v) {
+            entry.insert(pos, v);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Checks whether a SPIR-V opcode mutates memory via a pointer operand.
+#[inline]
+fn is_rmw_atomic_op(op: u32) -> bool {
+    (SPV_OP_ATOMIC_FIRST_RMW..=SPV_OP_ATOMIC_LAST_RMW).contains(&op)
+        || matches!(
+            op,
+            SPV_OP_ATOMIC_F_MIN_EXT | SPV_OP_ATOMIC_F_MAX_EXT | SPV_OP_ATOMIC_F_ADD_EXT
+        )
+}
+
+#[inline]
+fn is_local_storage_class(sc: u32) -> bool {
+    matches!(
+        sc,
+        SPV_SC_INPUT | SPV_SC_OUTPUT | SPV_SC_WORKGROUP | SPV_SC_PRIVATE | SPV_SC_FUNCTION
+    )
+}
+
+/// Scans decoded SPIR-V words to compute the conservative set of descriptor `(set, binding)` pairs
+/// that may be written. Fails closed on malformed input, pointer escapes, unknown memory targets,
+/// or alias-propagation overflow.
+fn scan_inst_write_info(
+    words: &[u32],
+    dec_set: &HashMap<u32, u32>,
+    dec_bind: &HashMap<u32, u32>,
+    ptr_sc: &HashMap<u32, u32>,
+    vars: &[(u32, u32)],
+) -> (Option<Vec<(u32, u32)>>, bool) {
+    let mut desc_alias: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut desc_loc: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut local_ptrs: HashSet<u32> = HashSet::new();
+    let mut phys_ptrs: HashSet<u32> = HashSet::new();
+    let mut has_phys_ptr_ty = false;
+
+    for &(vid, pty) in vars {
+        let Some(&sc) = ptr_sc.get(&pty) else {
+            return (None, true);
+        };
+        match sc {
+            SPV_SC_UNIFORM_CONSTANT | SPV_SC_UNIFORM | SPV_SC_STORAGE_BUFFER => {
+                let (Some(&set), Some(&bind)) = (dec_set.get(&vid), dec_bind.get(&vid)) else {
+                    return (None, true);
+                };
+                desc_loc.insert(vid, (set, bind));
+                desc_alias.insert(vid, vec![vid]);
+            }
+            SPV_SC_PHYSICAL_STORAGE_BUFFER => {
+                phys_ptrs.insert(vid);
+                has_phys_ptr_ty = true;
+            }
+            _ if is_local_storage_class(sc) => {
+                local_ptrs.insert(vid);
+            }
+            _ => {
+                return (None, true);
+            }
+        }
+    }
+    if ptr_sc
+        .values()
+        .any(|&sc| sc == SPV_SC_PHYSICAL_STORAGE_BUFFER)
+    {
+        has_phys_ptr_ty = true;
+    }
+
+    let mut img_loads: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut changed = true;
+    let mut iters = 0usize;
+    while changed {
+        changed = false;
+        iters += 1;
+        if iters > 32 || desc_alias.len() > 4096 || img_loads.len() > 4096 {
+            return (None, true);
+        }
+        let mut i = 5usize;
+        while i < words.len() {
+            let len = (words[i] >> 16) as usize;
+            let op = words[i] & 0xffff;
+            let x = &words[i..i + len];
+            match op {
+                SPV_OP_CONVERT_U_TO_PTR if len >= 4 => {
+                    if ptr_sc.get(&x[1]) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER) {
+                        changed |= phys_ptrs.insert(x[2]);
+                    }
+                }
+                SPV_OP_ACCESS_CHAIN
+                | SPV_OP_IN_BOUNDS_ACCESS_CHAIN
+                | SPV_OP_PTR_ACCESS_CHAIN
+                | SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN
+                    if len >= 4 =>
+                {
+                    let (res_ty, res, base) = (x[1], x[2], x[3]);
+                    if let Some(srcs) = desc_alias.get(&base).cloned() {
+                        changed |= merge_var_set(&mut desc_alias, res, &srcs);
+                    }
+                    if phys_ptrs.contains(&base)
+                        || ptr_sc.get(&res_ty) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER)
+                    {
+                        changed |= phys_ptrs.insert(res);
+                    } else if local_ptrs.contains(&base) {
+                        changed |= local_ptrs.insert(res);
+                    }
+                }
+                SPV_OP_COPY_OBJECT | SPV_OP_BITCAST if len >= 4 => {
+                    let (res_ty, res, src) = (x[1], x[2], x[3]);
+                    if let Some(srcs) = desc_alias.get(&src).cloned() {
+                        changed |= merge_var_set(&mut desc_alias, res, &srcs);
+                    }
+                    if let Some(srcs) = img_loads.get(&src).cloned() {
+                        changed |= merge_var_set(&mut img_loads, res, &srcs);
+                    }
+                    if phys_ptrs.contains(&src)
+                        || ptr_sc.get(&res_ty) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER)
+                    {
+                        changed |= phys_ptrs.insert(res);
+                    } else if local_ptrs.contains(&src) {
+                        changed |= local_ptrs.insert(res);
+                    }
+                }
+                SPV_OP_SELECT if len >= 6 => {
+                    let (res_ty, res, a, b) = (x[1], x[2], x[4], x[5]);
+                    for src in [a, b] {
+                        if let Some(srcs) = desc_alias.get(&src).cloned() {
+                            changed |= merge_var_set(&mut desc_alias, res, &srcs);
+                        }
+                        if let Some(srcs) = img_loads.get(&src).cloned() {
+                            changed |= merge_var_set(&mut img_loads, res, &srcs);
+                        }
+                    }
+                    if phys_ptrs.contains(&a)
+                        || phys_ptrs.contains(&b)
+                        || ptr_sc.get(&res_ty) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER)
+                    {
+                        changed |= phys_ptrs.insert(res);
+                    } else if local_ptrs.contains(&a) && local_ptrs.contains(&b) {
+                        changed |= local_ptrs.insert(res);
+                    }
+                }
+                SPV_OP_PHI if len >= 5 => {
+                    let (res_ty, res) = (x[1], x[2]);
+                    let mut all_local = true;
+                    let mut any_phys = ptr_sc.get(&res_ty) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER);
+                    let mut k = 3usize;
+                    while k + 1 < len {
+                        let src = x[k];
+                        if let Some(srcs) = desc_alias.get(&src).cloned() {
+                            changed |= merge_var_set(&mut desc_alias, res, &srcs);
+                        }
+                        if let Some(srcs) = img_loads.get(&src).cloned() {
+                            changed |= merge_var_set(&mut img_loads, res, &srcs);
+                        }
+                        if phys_ptrs.contains(&src) {
+                            any_phys = true;
+                        }
+                        if !local_ptrs.contains(&src) {
+                            all_local = false;
+                        }
+                        k += 2;
+                    }
+                    if any_phys {
+                        changed |= phys_ptrs.insert(res);
+                    } else if all_local {
+                        changed |= local_ptrs.insert(res);
+                    }
+                }
+                SPV_OP_LOAD if len >= 4 => {
+                    let (res_ty, res, ptr) = (x[1], x[2], x[3]);
+                    if let Some(srcs) = desc_alias.get(&ptr).cloned() {
+                        changed |= merge_var_set(&mut img_loads, res, &srcs);
+                    }
+                    if ptr_sc.get(&res_ty) == Some(&SPV_SC_PHYSICAL_STORAGE_BUFFER) {
+                        changed |= phys_ptrs.insert(res);
+                    }
+                }
+                _ => {}
+            }
+            i += len;
+        }
+    }
+
+    let mut written_vars: HashSet<u32> = HashSet::new();
+    let mut has_phys_write = false;
+    let classify_write_ptr =
+        |ptr: u32, written: &mut HashSet<u32>, phys_write: &mut bool| -> bool {
+            let mut matched = false;
+            if let Some(srcs) = desc_alias.get(&ptr) {
+                for &v in srcs {
+                    written.insert(v);
+                }
+                matched = true;
+            }
+            if phys_ptrs.contains(&ptr) {
+                *phys_write = true;
+                matched = true;
+            }
+            if matched {
+                return true;
+            }
+            local_ptrs.contains(&ptr)
+        };
+
+    let mut i = 5usize;
+    while i < words.len() {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        let x = &words[i..i + len];
+        match op {
+            SPV_OP_STORE if len >= 3 => {
+                if desc_alias.contains_key(&x[2]) {
+                    return (None, true);
+                }
+                if !classify_write_ptr(x[1], &mut written_vars, &mut has_phys_write) {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            SPV_OP_COPY_MEMORY | SPV_OP_COPY_MEMORY_SIZED if len >= 3 => {
+                if !classify_write_ptr(x[1], &mut written_vars, &mut has_phys_write) {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            SPV_OP_ATOMIC_STORE if len >= 2 => {
+                if !classify_write_ptr(x[1], &mut written_vars, &mut has_phys_write) {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            _ if is_rmw_atomic_op(op) && len >= 4 => {
+                if !classify_write_ptr(x[3], &mut written_vars, &mut has_phys_write) {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            SPV_OP_IMAGE_WRITE if len >= 4 => {
+                if let Some(srcs) = img_loads.get(&x[1]) {
+                    for &v in srcs {
+                        written_vars.insert(v);
+                    }
+                } else {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            SPV_OP_IMAGE_TEXEL_POINTER if len >= 4 => {
+                if let Some(srcs) = desc_alias.get(&x[3]) {
+                    for &v in srcs {
+                        written_vars.insert(v);
+                    }
+                } else {
+                    return (None, has_phys_ptr_ty);
+                }
+            }
+            SPV_OP_FUNCTION_CALL if len >= 4 => {
+                for arg in &x[4..] {
+                    if let Some(srcs) = desc_alias.get(arg) {
+                        for &v in srcs {
+                            written_vars.insert(v);
+                        }
+                    }
+                    if phys_ptrs.contains(arg) {
+                        has_phys_write = true;
+                    }
+                }
+            }
+            SPV_OP_EXT_INST if len >= 5 => {
+                for arg in &x[5..] {
+                    if let Some(srcs) = desc_alias.get(arg) {
+                        for &v in srcs {
+                            written_vars.insert(v);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += len;
+    }
+
+    let mut written_binds: Vec<(u32, u32)> = written_vars
+        .into_iter()
+        .filter_map(|vid| desc_loc.get(&vid).copied())
+        .collect();
+    written_binds.sort_unstable();
+    written_binds.dedup();
+    (Some(written_binds), has_phys_write)
+}
+
+fn scan_inst_info(words: &[u32], c0_bindings: &[u32]) -> ShaderInstInfo {
     if words.len() < 5 || words[0] != SPV_MAGIC {
-        return ShaderInstVerdict::BaseInstance;
+        return ShaderInstInfo::fail_closed(ShaderInstVerdict::BaseInstance);
     }
     let mut int32_types = HashSet::<u32>::new();
     let mut float32_types = HashSet::<u32>::new();
     let mut vec4_raw = HashMap::<u32, u32>::new();
     let mut array_elem = HashMap::<u32, u32>::new();
     let mut struct_members = HashMap::<u32, Vec<u32>>::new();
+    let mut ptr_sc = HashMap::<u32, u32>::new();
     let mut ptr_pointee = HashMap::<u32, u32>::new();
     let mut const_i32 = HashMap::<u32, u32>::new();
     let mut dec_set = HashMap::<u32, u32>::new();
@@ -288,16 +666,16 @@ fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
         let len = (words[i] >> 16) as usize;
         let op = words[i] & 0xffff;
         if len == 0 || i + len > words.len() {
-            return ShaderInstVerdict::BaseInstance;
+            return ShaderInstInfo::fail_closed(ShaderInstVerdict::BaseInstance);
         }
         let x = &words[i..i + len];
         match op {
             SPV_OP_DECORATE if len >= 4 => match x[2] {
                 SPV_DEC_BUILTIN if x[3] == SPV_BI_BASE_INSTANCE => {
-                    return ShaderInstVerdict::BaseInstance;
+                    return ShaderInstInfo::fail_closed(ShaderInstVerdict::BaseInstance);
                 }
                 SPV_DEC_BUILTIN if x[3] == SPV_BI_DRAW_INDEX => {
-                    return ShaderInstVerdict::DrawIndex;
+                    return ShaderInstInfo::fail_closed(ShaderInstVerdict::DrawIndex);
                 }
                 SPV_DEC_DESCRIPTOR_SET => {
                     dec_set.insert(x[1], x[3]);
@@ -310,10 +688,10 @@ fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
             SPV_OP_MEMBER_DECORATE if len >= 5 => {
                 if x[3] == SPV_DEC_BUILTIN {
                     if x[4] == SPV_BI_BASE_INSTANCE {
-                        return ShaderInstVerdict::BaseInstance;
+                        return ShaderInstInfo::fail_closed(ShaderInstVerdict::BaseInstance);
                     }
                     if x[4] == SPV_BI_DRAW_INDEX {
-                        return ShaderInstVerdict::DrawIndex;
+                        return ShaderInstInfo::fail_closed(ShaderInstVerdict::DrawIndex);
                     }
                 }
             }
@@ -336,6 +714,7 @@ fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
                 struct_members.insert(x[1], x[2..].to_vec());
             }
             SPV_OP_TYPE_POINTER if len >= 4 => {
+                ptr_sc.insert(x[1], x[2]);
                 ptr_pointee.insert(x[1], x[3]);
             }
             SPV_OP_CONSTANT if len >= 4 && int32_types.contains(&x[1]) => {
@@ -349,17 +728,15 @@ fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
         i += len;
     }
 
-    if c0_bindings.is_empty() {
-        return ShaderInstVerdict::Safe;
-    }
-    let vec4_types: HashSet<u32> = vec4_raw
-        .into_iter()
-        .filter(|(_, et)| int32_types.contains(et) || float32_types.contains(et))
-        .map(|(vt, _)| vt)
-        .collect();
-    let c0_vars: HashMap<u32, C0Elem> = {
-        let mut m = HashMap::new();
-        for (vid, pty) in vars {
+    let mut verdict = ShaderInstVerdict::Safe;
+    if !c0_bindings.is_empty() {
+        let vec4_types: HashSet<u32> = vec4_raw
+            .into_iter()
+            .filter(|(_, et)| int32_types.contains(et) || float32_types.contains(et))
+            .map(|(vt, _)| vt)
+            .collect();
+        let mut c0_vars: HashMap<u32, C0Elem> = HashMap::new();
+        for &(vid, pty) in &vars {
             if dec_set.get(&vid) != Some(&0) {
                 continue;
             }
@@ -370,110 +747,127 @@ fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
                 continue;
             }
             let Some(&sty) = ptr_pointee.get(&pty) else {
-                return ShaderInstVerdict::BaseInstance;
+                verdict = ShaderInstVerdict::BaseInstance;
+                break;
             };
             let Some(members) = struct_members.get(&sty) else {
-                return ShaderInstVerdict::BaseInstance;
+                verdict = ShaderInstVerdict::BaseInstance;
+                break;
             };
             if members.len() != 1 {
-                return ShaderInstVerdict::BaseInstance;
+                verdict = ShaderInstVerdict::BaseInstance;
+                break;
             }
             let Some(&elem_ty) = array_elem.get(&members[0]) else {
-                return ShaderInstVerdict::BaseInstance;
+                verdict = ShaderInstVerdict::BaseInstance;
+                break;
             };
             let elem_kind = if vec4_types.contains(&elem_ty) {
                 C0Elem::Vec4
             } else if int32_types.contains(&elem_ty) {
                 C0Elem::Scalar32
             } else {
-                return ShaderInstVerdict::BaseInstance;
+                verdict = ShaderInstVerdict::BaseInstance;
+                break;
             };
-            m.insert(vid, elem_kind);
+            c0_vars.insert(vid, elem_kind);
         }
-        m
-    };
-    if c0_vars.is_empty() {
-        return ShaderInstVerdict::Safe;
+        if verdict == ShaderInstVerdict::Safe && !c0_vars.is_empty() {
+            // Pass 2: check every reference to a c0 variable.
+            i = 5;
+            while i < words.len() {
+                let len = (words[i] >> 16) as usize;
+                let op = words[i] & 0xffff;
+                let x = &words[i..i + len];
+                match op {
+                    SPV_OP_LOAD | SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => {
+                        verdict = ShaderInstVerdict::BaseInstance;
+                        break;
+                    }
+                    SPV_OP_PTR_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN
+                        if len >= 4 && c0_vars.contains_key(&x[3]) =>
+                    {
+                        verdict = ShaderInstVerdict::BaseInstance;
+                        break;
+                    }
+                    SPV_OP_FUNCTION_CALL if len >= 4 => {
+                        if x[4..].iter().any(|arg| c0_vars.contains_key(arg)) {
+                            verdict = ShaderInstVerdict::BaseInstance;
+                            break;
+                        }
+                    }
+                    SPV_OP_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_ACCESS_CHAIN if len >= 4 => {
+                        if let Some(&kind) = c0_vars.get(&x[3]) {
+                            if len < 6 || const_i32.get(&x[4]) != Some(&0) {
+                                verdict = ShaderInstVerdict::BaseInstance;
+                                break;
+                            }
+                            let Some(&idx) = const_i32.get(&x[5]) else {
+                                verdict = ShaderInstVerdict::BaseInstance;
+                                break;
+                            };
+                            match kind {
+                                C0Elem::Vec4 if idx == C0_BASE_INSTANCE_VEC4_ROW => {
+                                    if len < 7 {
+                                        verdict = ShaderInstVerdict::BaseInstance;
+                                        break;
+                                    }
+                                    match const_i32.get(&x[6]) {
+                                        Some(&c) if c != C0_BASE_INSTANCE_VEC4_COMP => {}
+                                        _ => {
+                                            verdict = ShaderInstVerdict::BaseInstance;
+                                            break;
+                                        }
+                                    }
+                                }
+                                C0Elem::Scalar32 if idx == C0_BASE_INSTANCE_SCALAR_WORD => {
+                                    verdict = ShaderInstVerdict::BaseInstance;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                i += len;
+            }
+        }
     }
 
-    // Pass 2: check every reference to a c0 variable.
-    i = 5;
-    while i < words.len() {
-        let len = (words[i] >> 16) as usize;
-        let op = words[i] & 0xffff;
-        let x = &words[i..i + len];
-        match op {
-            SPV_OP_LOAD if len >= 4 && c0_vars.contains_key(&x[3]) => {
-                return ShaderInstVerdict::BaseInstance;
-            }
-            SPV_OP_COPY_OBJECT if len >= 4 && c0_vars.contains_key(&x[3]) => {
-                return ShaderInstVerdict::BaseInstance;
-            }
-            SPV_OP_PTR_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_PTR_ACCESS_CHAIN
-                if len >= 4 && c0_vars.contains_key(&x[3]) =>
-            {
-                return ShaderInstVerdict::BaseInstance;
-            }
-            SPV_OP_FUNCTION_CALL if len >= 4 => {
-                if x[4..].iter().any(|arg| c0_vars.contains_key(arg)) {
-                    return ShaderInstVerdict::BaseInstance;
-                }
-            }
-            SPV_OP_ACCESS_CHAIN | SPV_OP_IN_BOUNDS_ACCESS_CHAIN if len >= 4 => {
-                if let Some(&kind) = c0_vars.get(&x[3]) {
-                    if len < 6 {
-                        return ShaderInstVerdict::BaseInstance;
-                    }
-                    if const_i32.get(&x[4]) != Some(&0) {
-                        return ShaderInstVerdict::BaseInstance;
-                    }
-                    let Some(&idx) = const_i32.get(&x[5]) else {
-                        return ShaderInstVerdict::BaseInstance;
-                    };
-                    match kind {
-                        C0Elem::Vec4 => {
-                            if idx == C0_BASE_INSTANCE_VEC4_ROW {
-                                if len < 7 {
-                                    return ShaderInstVerdict::BaseInstance;
-                                }
-                                match const_i32.get(&x[6]) {
-                                    Some(&c) if c != C0_BASE_INSTANCE_VEC4_COMP => {}
-                                    _ => return ShaderInstVerdict::BaseInstance,
-                                }
-                            }
-                        }
-                        C0Elem::Scalar32 => {
-                            if idx == C0_BASE_INSTANCE_SCALAR_WORD {
-                                return ShaderInstVerdict::BaseInstance;
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        i += len;
+    if verdict != ShaderInstVerdict::Safe {
+        return ShaderInstInfo::fail_closed(verdict);
     }
-    ShaderInstVerdict::Safe
+    let (written_binds, has_phys_write) =
+        scan_inst_write_info(words, &dec_set, &dec_bind, &ptr_sc, &vars);
+    ShaderInstInfo {
+        verdict,
+        written_binds,
+        has_phys_write,
+    }
+}
+
+#[cfg(test)]
+fn scan_inst_verdict(words: &[u32], c0_bindings: &[u32]) -> ShaderInstVerdict {
+    scan_inst_info(words, c0_bindings).verdict
 }
 
 /// Records a shader's SPIR-V instancing safety scan result in [`SHADER_INST_SAFE`].
 pub(crate) fn note_shader_spv(key: u64, words: &[u32], c0_bindings: &[u32]) {
-    let verdict = scan_inst_verdict(words, c0_bindings);
+    let info = scan_inst_info(words, c0_bindings);
     if let Ok(mut map) = SHADER_INST_SAFE.write() {
-        map.insert(key, verdict);
+        map.insert(key, info);
     }
-}
-
-#[inline]
-fn shader_inst_verdict(key: u64) -> Option<ShaderInstVerdict> {
-    SHADER_INST_SAFE.read().ok()?.get(&key).copied()
 }
 
 #[cfg(test)]
 #[inline]
 fn shader_inst_safe(key: u64) -> Option<bool> {
-    shader_inst_verdict(key).map(|v| v == ShaderInstVerdict::Safe)
+    SHADER_INST_SAFE
+        .read()
+        .ok()?
+        .get(&key)
+        .map(|info| info.verdict == ShaderInstVerdict::Safe)
 }
 
 /// Snapshot of cumulative coalescer counters.
@@ -976,6 +1370,9 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
     // `nn::gfx` binds graphics programs with `0x1f` (`ALL_GRAPHICS_BITS`), so all 5 stage slots
     // commonly hold the same serial. Cache the last resolved program to lock `PROGRAMS` once.
     let mut last_prog: Option<(u64, PnVkbProgramShaders)> = None;
+    let mut active_shaders: [*const crate::pipeline::shaders::PnVkbReplayShader; 5] =
+        [std::ptr::null(); 5];
+    let mut n_active = 0usize;
     for (st, &serial) in prog_serials.iter().enumerate() {
         if serial == 0 || (st == 1 && state.rast_discard != 0) {
             continue;
@@ -1036,37 +1433,60 @@ fn derive_state_flags(state: &PnVkbState, prog_serials: &[u64; 5], extra_flags: 
             known = false;
             break;
         }
-        match shader_inst_verdict(sh.drawn.shader.key) {
-            Some(ShaderInstVerdict::Safe) => {}
-            Some(ShaderInstVerdict::BaseInstance) => {
-                flags |= PN_VKB_INST_BASE_INSTANCE;
-                break;
-            }
-            Some(ShaderInstVerdict::DrawIndex) => {
-                flags |= PN_VKB_INST_DRAW_ID;
-                break;
-            }
-            None => {
+        active_shaders[n_active] = sh_ptr;
+        n_active += 1;
+    }
+    if known && (flags & BLOCK_MASK) == 0 && n_active > 0 {
+        let Ok(inst_map) = SHADER_INST_SAFE.read() else {
+            return flags;
+        };
+        let mut ro_count = 0u64;
+        for &sh_ptr in &active_shaders[..n_active] {
+            // SAFETY: validated non-null and process-lifetime above.
+            let sh = unsafe { &*sh_ptr };
+            let Some(info) = inst_map.get(&sh.drawn.shader.key) else {
                 known = false;
+                break;
+            };
+            match info.verdict {
+                ShaderInstVerdict::Safe => {}
+                ShaderInstVerdict::BaseInstance => {
+                    flags |= PN_VKB_INST_BASE_INSTANCE;
+                    break;
+                }
+                ShaderInstVerdict::DrawIndex => {
+                    flags |= PN_VKB_INST_DRAW_ID;
+                    break;
+                }
+            }
+            for b in sh.drawn.binds() {
+                if b.kind == DMSH_VK_KIND_UNKNOWN {
+                    known = false;
+                    break;
+                }
+                if b.kind == DMSH_VK_KIND_GMEM_LOG {
+                    flags |= INST_GMEM_LOG;
+                    break;
+                }
+                if (b.flags & DMSH_VK_BF_ATOMIC) != 0 {
+                    flags |= PN_VKB_INST_SHADER_RW;
+                    break;
+                }
+                if (b.flags & DMSH_VK_BF_RW) != 0 {
+                    if !info.binding_is_provably_ro(b.kind, u32::from(b.set), u32::from(b.binding))
+                    {
+                        flags |= PN_VKB_INST_SHADER_RW;
+                        break;
+                    }
+                    ro_count += 1;
+                }
+            }
+            if !known || (flags & (PN_VKB_INST_SHADER_RW | INST_GEOM_SHADER | INST_GMEM_LOG)) != 0 {
                 break;
             }
         }
-        for b in sh.drawn.binds() {
-            if b.kind == DMSH_VK_KIND_UNKNOWN {
-                known = false;
-                break;
-            }
-            if b.kind == DMSH_VK_KIND_GMEM_LOG {
-                flags |= INST_GMEM_LOG;
-                break;
-            }
-            if (b.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
-                flags |= PN_VKB_INST_SHADER_RW;
-                break;
-            }
-        }
-        if !known || (flags & (PN_VKB_INST_SHADER_RW | INST_GEOM_SHADER | INST_GMEM_LOG)) != 0 {
-            break;
+        if ro_count != 0 && known && (flags & BLOCK_MASK) == 0 {
+            RO_EXEMPTED.fetch_add(ro_count, Relaxed);
         }
     }
     if !divisor_checked {
@@ -2246,5 +2666,232 @@ mod tests {
             REJECT_REASONS[RejectReason::FirstOrCountMismatch as usize].load(Relaxed),
             before + 1
         );
+    }
+
+    fn make_test_bind_at(
+        kind: u8,
+        flags: u8,
+        set: u8,
+        binding: u16,
+    ) -> rt_pso::module::library::Bind {
+        let mut b = make_test_bind(kind, flags);
+        b.set = set;
+        b.binding = binding;
+        b
+    }
+
+    #[test]
+    fn rw_flagged_ro_bindings_coalesce_while_real_writes_reject() {
+        const OP_ATOMIC_LOAD: u32 = 227;
+        const OP_ATOMIC_I_ADD: u32 = 234;
+        const OP_TYPE_IMAGE: u32 = 25;
+        const OP_IMAGE_READ: u32 = 98;
+
+        let sbuf_decls = |binding: u32, extra: &[u32]| {
+            let mut b = vec![
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_DESCRIPTOR_SET,
+                0,
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_BINDING,
+                binding,
+                spv_word(SPV_OP_TYPE_INT, 4),
+                1,
+                32,
+                0,
+                spv_word(SPV_OP_TYPE_RUNTIME_ARRAY, 3),
+                2,
+                1,
+                spv_word(SPV_OP_TYPE_STRUCT, 3),
+                3,
+                2,
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                4,
+                SPV_SC_STORAGE_BUFFER,
+                3,
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                5,
+                SPV_SC_STORAGE_BUFFER,
+                1,
+                spv_word(SPV_OP_CONSTANT, 4),
+                1,
+                10,
+                0,
+                spv_word(SPV_OP_VARIABLE, 4),
+                4,
+                20,
+                SPV_SC_STORAGE_BUFFER,
+                spv_word(SPV_OP_ACCESS_CHAIN, 6),
+                5,
+                21,
+                20,
+                10,
+                10,
+            ];
+            b.extend_from_slice(extra);
+            spv_module(&b)
+        };
+
+        let ro_spv = sbuf_decls(0, &[spv_word(SPV_OP_LOAD, 4), 1, 30, 21]);
+        let ro_info = scan_inst_info(&ro_spv, &[]);
+        assert_eq!(ro_info.written_binds.as_deref(), Some(&[][..]));
+        assert!(ro_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+        assert!(ro_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF_UBO, 0, 0));
+        assert!(ro_info.binding_is_provably_ro(DMSH_VK_KIND_UBO_PTR, 0, 0));
+        assert!(ro_info.binding_is_provably_ro(DMSH_VK_KIND_GMEM_MAP, 0, 0));
+        assert!(!ro_info.binding_is_provably_ro(DMSH_VK_KIND_GMEM_LOG, 0, 0));
+        assert!(!ro_info.binding_is_provably_ro(22 /* SHARED_SPILL */, 0, 0));
+
+        let aload_spv = sbuf_decls(0, &[spv_word(OP_ATOMIC_LOAD, 6), 1, 30, 21, 10, 10]);
+        assert!(scan_inst_info(&aload_spv, &[]).binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+
+        let store_spv = sbuf_decls(
+            0,
+            &[
+                spv_word(SPV_OP_COPY_OBJECT, 4),
+                5,
+                22,
+                21,
+                spv_word(SPV_OP_STORE, 3),
+                22,
+                10,
+            ],
+        );
+        let store_info = scan_inst_info(&store_spv, &[]);
+        assert_eq!(store_info.written_binds.as_deref(), Some(&[(0, 0)][..]));
+        assert!(!store_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+        assert!(store_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 1));
+
+        let astore_spv = sbuf_decls(0, &[spv_word(SPV_OP_ATOMIC_STORE, 5), 21, 10, 10, 10]);
+        assert!(!scan_inst_info(&astore_spv, &[]).binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+
+        let aadd_spv = sbuf_decls(0, &[spv_word(OP_ATOMIC_I_ADD, 7), 1, 30, 21, 10, 10, 10]);
+        assert!(!scan_inst_info(&aadd_spv, &[]).binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+
+        let phys_spv = sbuf_decls(
+            0,
+            &[
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                9,
+                SPV_SC_PHYSICAL_STORAGE_BUFFER,
+                1,
+                spv_word(SPV_OP_CONVERT_U_TO_PTR, 4),
+                9,
+                40,
+                10,
+                spv_word(SPV_OP_STORE, 3),
+                40,
+                10,
+            ],
+        );
+        let phys_info = scan_inst_info(&phys_spv, &[]);
+        assert!(phys_info.has_phys_write);
+        assert!(!phys_info.binding_is_provably_ro(DMSH_VK_KIND_GMEM_MAP, 0, 0));
+        assert!(phys_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+
+        let esc_spv = sbuf_decls(
+            0,
+            &[
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                8,
+                SPV_SC_PRIVATE,
+                5,
+                spv_word(SPV_OP_VARIABLE, 4),
+                8,
+                41,
+                SPV_SC_PRIVATE,
+                spv_word(SPV_OP_STORE, 3),
+                41,
+                21,
+            ],
+        );
+        let esc_info = scan_inst_info(&esc_spv, &[]);
+        assert!(esc_info.written_binds.is_none());
+        assert!(!esc_info.binding_is_provably_ro(DMSH_VK_KIND_SBUF, 0, 0));
+
+        let img_base = |extra: &[u32]| {
+            let mut b = vec![
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_DESCRIPTOR_SET,
+                0,
+                spv_word(SPV_OP_DECORATE, 4),
+                20,
+                SPV_DEC_BINDING,
+                5,
+                spv_word(SPV_OP_TYPE_FLOAT, 3),
+                1,
+                32,
+                spv_word(OP_TYPE_IMAGE, 9),
+                2,
+                1,
+                1,
+                0,
+                0,
+                0,
+                2,
+                0,
+                spv_word(SPV_OP_TYPE_POINTER, 4),
+                3,
+                SPV_SC_UNIFORM_CONSTANT,
+                2,
+                spv_word(SPV_OP_VARIABLE, 4),
+                3,
+                20,
+                SPV_SC_UNIFORM_CONSTANT,
+                spv_word(SPV_OP_LOAD, 4),
+                2,
+                21,
+                20,
+            ];
+            b.extend_from_slice(extra);
+            spv_module(&b)
+        };
+        let img_ro = img_base(&[spv_word(OP_IMAGE_READ, 5), 1, 30, 21, 10]);
+        assert!(scan_inst_info(&img_ro, &[]).binding_is_provably_ro(DMSH_VK_KIND_IMG, 0, 5));
+        let img_rw = img_base(&[spv_word(SPV_OP_IMAGE_WRITE, 4), 21, 10, 10]);
+        assert!(!scan_inst_info(&img_rw, &[]).binding_is_provably_ro(DMSH_VK_KIND_IMG, 0, 5));
+
+        let vs_key = 0xdead_cafe_4200_0041u64;
+        let fs_key = 0xdead_cafe_4200_0042u64;
+        let ser_ro = 0x4200_0000_0000_0010u64;
+        let ser_at = 0x4200_0000_0000_0011u64;
+        note_shader_spv(vs_key, &ro_spv, &[]);
+        note_shader_spv(fs_key, &spv_module(&[]), &[]);
+        let mut ps_ro = PnVkbProgramShaders {
+            shaders: [std::ptr::null_mut(); 8],
+            bad: 0,
+        };
+        ps_ro.shaders[0] = make_test_shader(
+            vs_key,
+            0,
+            vec![make_test_bind_at(DMSH_VK_KIND_SBUF, DMSH_VK_BF_RW, 0, 0)],
+        );
+        ps_ro.shaders[1] = make_test_shader(fs_key, 4, Vec::new());
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(ser_ro, &ps_ro) };
+
+        let mut ps_at = ps_ro;
+        ps_at.shaders[0] = make_test_shader(
+            vs_key,
+            0,
+            vec![make_test_bind_at(
+                DMSH_VK_KIND_SBUF,
+                DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC,
+                0,
+                0,
+            )],
+        );
+        unsafe { crate::pipeline::shaders::pn_vkb_program_put(ser_at, &ps_at) };
+
+        let before_ro = RO_EXEMPTED.load(Relaxed);
+        let st: PnVkbState = unsafe { MaybeUninit::zeroed().assume_init() };
+        let f_ro = derive_state_flags(&st, &[ser_ro; 5], 0);
+        assert_eq!(flags_reject_reason(f_ro), None);
+        assert!(RO_EXEMPTED.load(Relaxed) > before_ro);
+
+        let f_at = derive_state_flags(&st, &[ser_at; 5], 0);
+        assert_eq!(flags_reject_reason(f_at), Some(RejectReason::ShaderRw));
     }
 }

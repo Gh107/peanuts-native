@@ -254,7 +254,7 @@ fn reported(addr: u64) -> Option<PnVkbRcEntry> {
 
 #[derive(Clone, Copy)]
 struct SubSnapshot {
-    sub: u64,
+    sub: Option<u64>,
     recording: Option<bool>,
     done: Option<u64>,
 }
@@ -268,10 +268,15 @@ impl PnVkbConditionHost {
 
     fn snapshot(&self) -> SubSnapshot {
         SubSnapshot {
-            sub: self.number(),
+            sub: None,
             recording: None,
             done: None,
         }
+    }
+
+    #[inline]
+    fn sub_of(&self, snap: &mut SubSnapshot) -> u64 {
+        *snap.sub.get_or_insert_with(|| self.number())
     }
 
     /// Submission `sub` has completed: its reports are in memory.
@@ -286,7 +291,7 @@ impl PnVkbConditionHost {
             // SAFETY: plain query.
             unsafe { (self.recording)() != 0 }
         });
-        if recording && sub == snap.sub {
+        if recording && sub == self.sub_of(snap) {
             return false;
         }
         let done = *snap.done.get_or_insert_with(|| {
@@ -429,7 +434,7 @@ pub unsafe extern "C" fn pn_vkb_rc_decide(c: *mut PnVkbCondition, record: *const
     };
     let gpu = host.on_gpu(h) && !cmd().is_null();
     let by_memory = h.live().is_some_and(|l| l.rc_query_mem.load(Relaxed));
-    let rc_gpu_cfg = h.cfg().is_some_and(|c| c.dev.rc_gpu);
+    let rc_gpu_cfg = crate::effects::rc_gpu_enabled();
     let addr_b = r.addr.wrapping_add(16);
     let (reports, oqs) = find_rc_pair(r.addr, addr_b, rc_gpu_cfg);
     let mut snap = host.snapshot();
@@ -437,7 +442,8 @@ pub unsafe extern "C" fn pn_vkb_rc_decide(c: *mut PnVkbCondition, record: *const
         host.counter_with(&mut snap, by_memory, rc_gpu_cfg, r.addr, reports[0], oqs[0]),
         host.counter_with(&mut snap, by_memory, rc_gpu_cfg, addr_b, reports[1], oqs[1]),
     ];
-    *c = decided_at(r.mode != 0, counters, gpu, snap.sub);
+    let sub = if gpu { host.sub_of(&mut snap) } else { 0 };
+    *c = decided_at(r.mode != 0, counters, gpu, sub);
 }
 
 /// Has the predicate of a condition the GPU decides made in this submission: before the first draw under it, and before a
@@ -945,7 +951,7 @@ mod tests {
         assert_eq!(REC_CALLS.load(Relaxed), 1);
         assert_eq!(DONE_CALLS.load(Relaxed), 0);
 
-        // Two reports from earlier submissions: submission=1, recording=1, done=1.
+        // Two reports from earlier submissions when not recording: submission=0 (lazy), recording=1, done=1.
         SUB_CALLS.store(0, Relaxed);
         REC_CALLS.store(0, Relaxed);
         DONE_CALLS.store(0, Relaxed);
@@ -957,7 +963,7 @@ mod tests {
         let mut snap = host.snapshot();
         let _ = host.counter_with(&mut snap, false, false, 0x1000, old, None);
         let _ = host.counter_with(&mut snap, false, false, 0x1010, old, None);
-        assert_eq!(SUB_CALLS.load(Relaxed), 1);
+        assert_eq!(SUB_CALLS.load(Relaxed), 0);
         assert_eq!(REC_CALLS.load(Relaxed), 1);
         assert_eq!(DONE_CALLS.load(Relaxed), 1);
     }
