@@ -3,3 +3,8 @@ function	conf_platform_arch			moved	crates/rt-vk-backend/src/diag/conformance.rs
 function	json_extract_int			moved	crates/rt-vk-backend/src/diag/conformance.rs::number	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	json_extract_str			moved	crates/rt-vk-backend/src/diag/conformance.rs::text	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	rgba8_max_diff			moved	crates/rt-gpu-hal/src/clear_readback.rs::rgba8_max_diff	crates/rt-gpu-hal/tests/clear_readback_tests.rs::rgba8_max_diff_compares_each_channel	
+function	conf_temp_c			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_temp_c	crates/rt-vk-backend/src/diag/conf_power.rs::first_readable_positive_zone_wins
+function	conf_read_long			moved	crates/rt-vk-backend/src/diag/conf_power.rs::read_number	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
+function	conf_power_w			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_power_w	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
+function	conf_battery_pct			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_battery_pct	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid
+function	conf_battery_charging			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_charging	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid

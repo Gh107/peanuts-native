@@ -6343,6 +6343,26 @@ bool pn_vkb_conf_fills(const struct PnVkbConfHost *host,
                        size_t cap);
 
 /**
+ * Degrees Celsius of the first matching zone, zero when unavailable.
+ */
+double pn_vkb_conf_temp_c(void);
+
+/**
+ * Magnitude in watts, independent of the kernel's current sign convention.
+ */
+double pn_vkb_conf_power_w(void);
+
+/**
+ * The runner's battery percentage, otherwise the kernel's, or -1.
+ */
+int32_t pn_vkb_conf_battery_pct(int64_t value);
+
+/**
+ * The runner's charging state, otherwise whether sysfs says Charging or Full.
+ */
+bool pn_vkb_conf_charging(int64_t value);
+
+/**
  * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
  * the CPU writes and the GPU clears one half of, in one submission. A shadow pool copies by pages: the CPU's half has to
  * reach the GPU, and come through the copy back.
