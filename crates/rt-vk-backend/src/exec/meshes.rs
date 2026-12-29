@@ -75,6 +75,52 @@ const MEMU_STATE_OPS: u64 = (1u64 << OP_BIND_PROGRAM)
     | (1u64 << OP_SET_SAMP_POOL)
     | (1u64 << OP_PUSH_CONST);
 
+/// Non-stopping ops matching `pn_rg_mesh_stop(op) == -1` for fast inlined checks in `walk_inner`.
+const MESH_NON_STOP_OPS: u64 = (1u64 << OP_END)
+    | (1u64 << OP_JUMP)
+    | (1u64 << OP_BEGIN)
+    | (1u64 << OP_CALL)
+    | (1u64 << OP_DRAW)
+    | (1u64 << OP_DRAW_IDX)
+    | (1u64 << OP_SCISSOR)
+    | (1u64 << OP_COPY_STRIDE)
+    | (1u64 << OP_CLEAR_COLOR)
+    | (1u64 << OP_CLEAR_DS)
+    | (1u64 << OP_REPORT_COUNTER)
+    | (1u64 << OP_RESET_COUNTER)
+    | (1u64 << OP_FENCE_SYNC)
+    | (1u64 << OP_VIEWPORTS)
+    | (1u64 << OP_DEPTH_RANGE)
+    | (1u64 << OP_BIND_PROGRAM)
+    | (1u64 << OP_BIND_STATE)
+    | (1u64 << OP_BIND_VATTR)
+    | (1u64 << OP_BIND_VSTREAM)
+    | (1u64 << OP_BIND_VBUF)
+    | (1u64 << OP_BIND_VBUF1)
+    | (1u64 << OP_BIND_UBO)
+    | (1u64 << OP_BIND_UBO_SMALL)
+    | (1u64 << OP_BIND_SSBO)
+    | (1u64 << OP_BIND_TEX)
+    | (1u64 << OP_BIND_TEX1)
+    | (1u64 << OP_BIND_SAMP)
+    | (1u64 << OP_BIND_IMG)
+    | (1u64 << OP_STENCIL)
+    | (1u64 << OP_POLY_OFFSET)
+    | (1u64 << OP_SET_TEX_POOL)
+    | (1u64 << OP_SET_SAMP_POOL)
+    | (1u64 << OP_BLEND_COLOR)
+    | (1u64 << OP_DEPTH_CLAMP)
+    | (1u64 << OP_TF_BIND)
+    | (1u64 << OP_TF_STATE)
+    | (1u64 << OP_RAST_DISCARD)
+    | (1u64 << OP_VP_SWIZZLE)
+    | (1u64 << OP_PRIM_RESTART)
+    | (1u64 << OP_ALPHA_REF)
+    | (1u64 << OP_PUSH_CONST)
+    | (1u64 << OP_PATCH_SIZE)
+    | (1u64 << OP_DISCARD)
+    | (1u64 << OP_TILED_CACHE);
+
 /// `BIND_TEX1_NOBASE` (`nvn_obj.h`): masked out when reading `PBindTex1::stage`.
 const TEX1_NOBASE: i32 = 0x100;
 
@@ -655,7 +701,11 @@ impl PnVkbMeshHost {
                     }
                 }
             }
-            stop = pn_rg_mesh_stop(r.op);
+            stop = if r.op < 64 && (MESH_NON_STOP_OPS >> r.op) & 1 != 0 {
+                -1
+            } else {
+                pn_rg_mesh_stop(r.op)
+            };
             if stop >= 0 {
                 break;
             }
@@ -3069,5 +3119,14 @@ mod tests {
         PHASE_TAGS.with(|v| v.borrow_mut().clear());
         host.replay_phase(BATCH_RUN, &log);
         assert_eq!(PHASE_TAGS.with(|v| v.borrow().clone()), vec![102, 103, 104]);
+    }
+
+    #[test]
+    fn mesh_non_stop_mask_matches_rendergraph() {
+        for op in 0u32..64 {
+            let expected = pn_rg_mesh_stop(op) == -1;
+            let got = (MESH_NON_STOP_OPS >> op) & 1 != 0;
+            assert_eq!(got, expected, "op {op} mismatch");
+        }
     }
 }

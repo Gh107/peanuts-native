@@ -275,8 +275,8 @@ pub(crate) struct ShadowState {
     /// `PN_RG_RULE_L6_OVERWRITE` is among the rules.
     l6: bool,
     programs: ProgramMemo,
-    /// The memory of the last submission lowered, for the next one.
-    spare: Lowered,
+    /// Recycled `Lowered` buffers across parked submissions (capped to bound memory).
+    spare: Vec<Lowered>,
     /// `PN_RG_RULE_L2_CLEAR` is among the rules: submissions with a clear need a full plan.
     l2_clear: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
@@ -794,7 +794,7 @@ impl ShadowState {
             l6: plan || self.l6,
         };
         let mut facts = HookFacts(hooks, mdi, self.serial_keep, &mut self.programs);
-        let mut lowered = std::mem::take(&mut self.spare);
+        let mut lowered = self.spare.pop().unwrap_or_default();
         let walked = lower_into(
             // SAFETY: the caller's contract; nothing keeps a record after the walk.
             unsafe { Records::new(hooks, handles) },
@@ -821,7 +821,9 @@ impl ShadowState {
                     let replan = if !self.no_compare && plan.ub_in_pass > 0 {
                         Some(Box::new((lowered, cfg)))
                     } else {
-                        self.spare = lowered;
+                        if self.spare.len() < 16 {
+                            self.spare.push(lowered);
+                        }
                         None
                     };
                     (plan, None, replan, false, sub_marks_only)
@@ -907,10 +909,15 @@ impl ShadowState {
                 let paired = match p.deferred.take() {
                     Some(d) => {
                         let (mut l, cfg) = *d;
-                        let ok = l.resolve(&p.outcomes);
-                        if ok && !self.no_compare {
-                            p.plan = l.plan(cfg);
-                        }
+                        let ok = if self.no_compare {
+                            p.outcomes.len() == l.conds as usize
+                        } else {
+                            let ok = l.resolve(&p.outcomes);
+                            if ok {
+                                p.plan = l.plan(cfg);
+                            }
+                            ok
+                        };
                         // the queue's next submission goes on under the condition still in force
                         // shortcut: assumes no later submission of this queue was lowered before
                         // this done; a parked submission would need the outcome per queue sequence
@@ -920,7 +927,9 @@ impl ShadowState {
                             q.cond_outcome = ok.then(|| p.outcomes[c as usize]);
                         }
                         if self.no_compare {
-                            self.spare = l;
+                            if self.spare.len() < 16 {
+                                self.spare.push(l);
+                            }
                         } else if ok && p.plan.ub_in_pass > 0 {
                             p.replan = Some(Box::new((l, cfg)));
                         }
