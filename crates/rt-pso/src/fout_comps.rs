@@ -22,10 +22,11 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
     let mut ptee: Vec<u32> = table(bound)?;
     let mut cval: Vec<u32> = table(bound)?;
     let mut isc: Vec<bool> = table(bound)?;
-    let mut var: Vec<bool> = table(bound)?;
+    // Dual-source outputs share a Location but can have different widths.
+    // Track the width of the variable a store actually addresses.
+    let mut width: Vec<u8> = table(bound)?;
     loc.fill(u32::MAX);
     let mut comp = [0u8; 8];
-    let mut ncomp_of = [0u32; 8];
     let ok = |id: u32| (id as usize) < bound;
     let mut i = 5;
     while i < nw {
@@ -66,10 +67,9 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             let (l, pt) = (loc[id], ptee[w[i + 1] as usize]);
             let n = if ok(pt) { ty[pt as usize] } else { 0 };
             if l < 8 && (1..=4).contains(&n) {
-                var[id] = true;
-                ncomp_of[l as usize] = n;
+                width[id] = n as u8;
                 if len > 4 {
-                    comp[l as usize] = ((1u32 << n) - 1) as u8; // an initializer writes them all
+                    comp[l as usize] |= ((1u32 << n) - 1) as u8; // an initializer writes them all
                 }
             }
         }
@@ -88,14 +88,15 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             for k in 1..len {
                 let id = w[i + k];
                 // a Location decorated after the variable may be 8 or more: not counted
-                if !ok(id) || !var[id as usize] || loc[id as usize] >= 8 {
+                if !ok(id) || width[id as usize] == 0 || loc[id as usize] >= 8 {
                     continue;
                 }
                 let l = loc[id as usize] as usize;
-                let all = ((1u32 << ncomp_of[l]) - 1) as u8;
+                let n = u32::from(width[id as usize]);
+                let all = ((1u32 << n) - 1) as u8;
                 comp[l] |= if chain && k == 3 {
                     let x = w[i + 4];
-                    if ok(x) && isc[x as usize] && cval[x as usize] < ncomp_of[l] {
+                    if ok(x) && isc[x as usize] && cval[x as usize] < n {
                         1u8 << cval[x as usize]
                     } else {
                         all

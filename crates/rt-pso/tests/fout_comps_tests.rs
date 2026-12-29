@@ -144,3 +144,17 @@ fn conservative_masks_and_independent_locations() {
     two.splice(two.len() - 2..two.len() - 2, [(3 << 16) | 62, 18, 25]);
     assert_eq!(fout_comps(&two).unwrap()[..2], [4, 3]);
 }
+
+#[test]
+fn dual_source_outputs_keep_the_width_of_each_variable() {
+    let mut m = module(&[7], false, false);
+    // %8 writes alpha. %18 is a scalar at the same location, with Index 1.
+    m.splice(5..5, [(4 << 16) | 71, 18, 30, 0, (4 << 16) | 71, 18, 32, 1]);
+    let var = m.iter().position(|&op| op == (4 << 16) | 59).unwrap();
+    m.splice(var + 4..var + 4, [(4 << 16) | 59, 4, 18, 3]);
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1000);
+    m.splice(m.len() - 2..m.len() - 2, [(3 << 16) | 62, 18, 11]);
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1001);
+    m[var..var + 8].rotate_left(4);
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1001);
+}
