@@ -942,10 +942,7 @@ fn analyse_module<'a>(words: &'a [u32]) -> Option<Analysed<'a>> {
     })
 }
 
-fn emit_direct_wrapper(
-    out: &mut Vec<u32>,
-    nb: &mut u32,
-    h: &WideHelper,
+struct DirectIds {
     t_bool: u32,
     t_u32: u32,
     t_v2: u32,
@@ -953,7 +950,10 @@ fn emit_direct_wrapper(
     c_zero: u32,
     c_hi_lim: u32,
     d_id: u32,
-) {
+}
+
+fn emit_direct_wrapper(out: &mut Vec<u32>, nb: &mut u32, h: &WideHelper, ids: DirectIds) {
+    let DirectIds { t_bool, t_u32, t_v2, t_u64, c_zero, c_hi_lim, d_id } = ids;
     let plo = *nb;
     let phi = *nb + 1;
     let l_entry = *nb + 2;
@@ -1167,7 +1167,10 @@ pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)>
         i += ins.len();
     }
     emit_direct_wrapper(
-        &mut out, &mut nb, &h, t_bool, a.t_u32, t_v2, t_u64, c_zero, c_hi_lim, d_id,
+        &mut out,
+        &mut nb,
+        &h,
+        DirectIds { t_bool, t_u32: a.t_u32, t_v2, t_u64, c_zero, c_hi_lim, d_id },
     );
     out[3] = nb;
     Some((out, redirected, drop_helper))
