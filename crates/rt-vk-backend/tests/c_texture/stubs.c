@@ -372,13 +372,23 @@ static void destroy_set_layout(VkDevice d, VkDescriptorSetLayout v, const VkAllo
 static void destroy_pipeline_layout(VkDevice d, VkPipelineLayout v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
 static void destroy_shader_module(VkDevice d, VkShaderModule v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
 static void destroy_pipeline(VkDevice d, VkPipeline v, const VkAllocationCallbacks *a) { gone += mix((uintptr_t)v); }
+// A sub-buffer's descriptor offset is relative to its origin. Trace offsets in
+// the original buffer's coordinates, as for the other generated copies.
+static VkDeviceSize astc_src_origin;
 static void bind_writes(uint32_t n, const VkWriteDescriptorSet *w) {
     uint32_t *o = bound.words;
     memset(bound.words, 0, sizeof bound.words);
     for (; n--; w++) {
         *o++ = w->sType; *o++ = w->pNext != NULL; *o++ = w->dstBinding; *o++ = w->dstArrayElement; *o++ = w->descriptorCount; *o++ = w->descriptorType;
         if (w->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) memcpy(o, &(uint64_t[]){(uintptr_t)w->pImageInfo->sampler, (uintptr_t)w->pImageInfo->imageView, w->pImageInfo->imageLayout}, 24);
-        else memcpy(o, w->pBufferInfo, 24);
+        else {
+            VkDescriptorBufferInfo info = *w->pBufferInfo;
+            if (astc_src_origin && w->dstBinding == 0) {
+                if (info.offset != 0) abort();
+                info.offset += astc_src_origin;
+            }
+            memcpy(o, &info, sizeof info);
+        }
         o += 6;
     }
 }

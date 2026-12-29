@@ -670,7 +670,19 @@ static void passes(void) {
         PnVkbAstcDispatch q = {.src = from, .src_off = off, .src_size = size, .dst = to, .dst_off = out, .dst_view = view, .nvn_format = f, .width = w, .height = h, .row_blocks = row, .barrier = barrier};
         atomic_store(&live.upload_mt_bcn, 0);   // (on the GPU, as the old C)
         if (below(9) == 0) put(pn_vkb_astc_ready());
+        // Subtracting more than the generated length also exercises near-UINT64_MAX
+        // sizes. A finite range that wraps the buffer must fail before recording.
+        if (size != VK_WHOLE_SIZE && size > UINT64_MAX - off) {
+            if (pn_vkb_astc_dispatch(cb, &q)) abort();
+            // Compare the same shader access with the old C using a buffer that starts
+            // at the aligned binding. The old planner used WHOLE_SIZE if even the
+            // range relative to that binding could not be represented.
+            astc_src_origin = off / V.sb_align * V.sb_align;
+            q.src_off -= astc_src_origin;
+            if (size > UINT64_MAX - q.src_off) q.src_size = VK_WHOLE_SIZE;
+        }
         put(pn_vkb_astc_dispatch(cb, &q));
+        astc_src_origin = 0;
 #else
         if (below(9) == 0) put(vka_bcn_astc_init() == 0);
         put(vka_bcn_astc_dispatch(cb, f, (VkBuffer)(uintptr_t)from, off, size, (VkBuffer)(uintptr_t)to, out, (VkImageView)(uintptr_t)view, w, h, row, 0, barrier) == 0);
