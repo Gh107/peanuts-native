@@ -406,7 +406,10 @@ class CoreRtStructuralTests(unittest.TestCase):
         # the record names the host's copy (crates/rt-nvn/src/programs.rs)
         bind = binds[binds.index('extern "C" fn bind_program('):]
         self.assertIn("pn_nvn_prog_bind(program)", bind[: bind.index("\n}\n")])
-        self.assertIn("o->cb_disabled", cmd_c)
+        cmd_rs = (ROOT / "crates/rt-nvn/src/cmd_memory.rs").read_text(encoding="utf-8")
+        self.assertIn("pn_nvn_cmd_ask_for_room(o, need, g_cblog, cmd_cb_call)", cmd_c)
+        ask = cmd_rs[cmd_rs.index('extern "C" fn pn_nvn_cmd_ask_for_room('):]
+        self.assertIn("(*o).cb_disabled != 0", ask[: ask.index("\n}\n")])
         self.assertIn(
             "NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled, void, NVNcommandBuffer *c, uint32_t on) { CB(c)->cb_disabled = !B(on); }",
             cmd_c,
