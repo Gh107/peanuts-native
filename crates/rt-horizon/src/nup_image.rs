@@ -119,20 +119,24 @@ struct Platform {
 
 // ---------- The spec ----------
 
-/// `<file>.nup[:<selector>[/romfs]]`, also `.nsp`: the file and the selector.
+/// `<file>.nup[:<selector>[/romfs]]`, also .nsp and .nx: the file and the selector.
 fn split(spec: &[u8]) -> Option<(&[u8], &[u8])> {
-    let colon = spec
-        .windows(5)
-        .rposition(|w| w == b".nup:" || w == b".nsp:");
-    let Some(at) = colon else {
-        return (spec.ends_with(b".nup") || spec.ends_with(b".nsp")).then_some((spec, b""));
+    let colon = spec.iter().enumerate().rfind(|&(at, &b)| {
+        b == b':'
+            && [b".nup".as_slice(), b".nsp", b".nx"]
+                .iter()
+                .any(|ext| spec[..at].ends_with(ext))
+    });
+    let Some((at, _)) = colon else {
+        return (spec.ends_with(b".nup") || spec.ends_with(b".nsp") || spec.ends_with(b".nx"))
+            .then_some((spec, b""));
     };
-    let mut selector = &spec[at + 5..];
+    let mut selector = &spec[at + 1..];
     while let Some(rest) = selector.strip_suffix(b"/") {
         selector = rest;
     }
     Some((
-        &spec[..at + 4],
+        &spec[..at],
         selector.strip_suffix(b"/romfs").unwrap_or(selector),
     ))
 }
@@ -472,6 +476,111 @@ fn zeroed(size: usize) -> Option<Vec<u8>> {
     Some(v)
 }
 
+// The standalone image tests link this module without Cargo. Resolve the
+// same Rust reader as the launcher only when a file starts with NXAR.
+const NX: u8 = 64;
+type ReadView = unsafe extern "C" fn(*const c_void, u64, *mut u8, usize) -> c_int;
+type CloseView = unsafe extern "C" fn(*const c_void);
+struct Nx {
+    lib: *mut c_void,
+    view: *const c_void,
+    read: ReadView,
+    close: CloseView,
+    size: u64,
+}
+
+// SAFETY: pn_nx_read borrows an immutable view and uses positional reads.
+// The image retains both the view and its library until the last user drops it.
+unsafe impl Send for Nx {}
+unsafe impl Sync for Nx {}
+
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(path: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+impl Drop for Nx {
+    fn drop(&mut self) {
+        // SAFETY: both handles were acquired together and are released once, in order.
+        unsafe {
+            (self.close)(self.view);
+            dlclose(self.lib);
+        }
+    }
+}
+
+impl Nx {
+    fn open(file: &File, head: &mut [u8]) -> io::Result<Option<Self>> {
+        if !head.starts_with(b"NXAR") {
+            return Ok(None);
+        }
+        let path = std::ffi::CString::new(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+        let mut why = [0; 512];
+        let mut size = 0;
+        // SAFETY: signatures match pn-nx/src/ffi.rs. All symbol names are terminated.
+        let nx = unsafe {
+            let lib = dlopen(c"libnx_romfs.so".as_ptr(), 2); // RTLD_NOW
+            if lib.is_null() {
+                return Err(io::Error::other("NX reader unavailable"));
+            }
+            let open = dlsym(lib, c"pn_nx_open".as_ptr());
+            let read = dlsym(lib, c"pn_nx_read".as_ptr());
+            let close = dlsym(lib, c"pn_nx_close".as_ptr());
+            if open.is_null() || read.is_null() || close.is_null() {
+                dlclose(lib);
+                return Err(io::Error::other("incompatible NX reader"));
+            }
+            let open: unsafe extern "C" fn(
+                *const c_char,
+                *mut u64,
+                *mut c_char,
+                usize,
+            ) -> *const c_void = std::mem::transmute(open);
+            let view = open(path.as_ptr(), &mut size, why.as_mut_ptr(), why.len());
+            if view.is_null() {
+                dlclose(lib);
+                return Err(io::Error::other(
+                    CStr::from_ptr(why.as_ptr()).to_string_lossy().into_owned(),
+                ));
+            }
+            Self {
+                lib,
+                view,
+                size,
+                read: std::mem::transmute::<*mut c_void, ReadView>(read),
+                close: std::mem::transmute::<*mut c_void, CloseView>(close),
+            }
+        };
+        read_package(file, Some(&nx), head, 0)?;
+        Ok(Some(nx))
+    }
+}
+
+fn read_package(file: &File, nx: Option<&Nx>, dst: &mut [u8], off: u64) -> io::Result<()> {
+    let Some(nx) = nx else {
+        return file.read_exact_at(dst, off);
+    };
+    // SAFETY: the view is live and dst is writable for its declared length.
+    if unsafe { (nx.read)(nx.view, off, dst.as_mut_ptr(), dst.len()) } == 0 {
+        return Err(io::Error::other("cannot read NX block"));
+    }
+    Ok(())
+}
+
+/// # Safety
+/// The caller holds a live NX image and supplies len writable bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nup_nx_read(image: *const Image, off: u64, dst: *mut u8, len: usize) -> c_int {
+    // SAFETY: the host holds the image for the duration of this call.
+    let aux = unsafe { &*(*image).aux.cast::<Aux>() };
+    let Some(nx) = &aux.nx else {
+        return 0;
+    };
+    unsafe { (nx.read)(nx.view, off, dst, len) }
+}
+
 fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
     let (path, selector) =
         split_fit(spec, FILE_MAX, SELECTOR_MAX).ok_or_else(|| invalid("not a .nup path"))?;
@@ -483,7 +592,7 @@ fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
     })?;
     let unread = |what: &str, e: io::Error| Error(e.raw_os_error().unwrap_or(EINVAL), what.into());
     let mut head = [0; 0x80];
-    let end = file
+    let physical = file
         .metadata()
         .and_then(|m| {
             if !m.is_file() {
@@ -492,6 +601,9 @@ fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
             file.read_exact_at(&mut head, 0).map(|()| m.len())
         })
         .map_err(|e| unread("cannot read the superblock (not a file?)", e))?;
+    let nx = Nx::open(&file, &mut head)
+        .map_err(|e| invalid(format!("cannot read the superblock: {e}")))?;
+    let end = nx.as_ref().map_or(physical, |view| view.size);
 
     // A plaintext NSP: its TOC is made from it, its files are extents of it at any alignment
     let nsp = head.starts_with(b"PFS0");
@@ -529,7 +641,7 @@ fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
         }
         let mut toc = zeroed(size as usize)
             .ok_or_else(|| Error(ENOMEM, b"out of memory for the TOC".to_vec()))?;
-        file.read_exact_at(&mut toc, at)
+        read_package(&file, nx.as_ref(), &mut toc, at)
             .map_err(|e| unread("cannot read the TOC", e))?;
         let mut hash = [0; 32];
         // SAFETY: reads the TOC and writes 32 bytes.
@@ -549,9 +661,19 @@ fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
         };
         invalid([b"no package ", what, b" with a RomFS"].concat())
     })?;
-    let tree = toc.tree(root)?;
-
-    let aux = Aux::new(path, selector, tree.files, platform)?;
+    let mut tree = toc.tree(root)?;
+    if nx.is_some() {
+        if !tree.files.is_empty() {
+            return Err(invalid("unexpected compressed file in an NX view"));
+        }
+        for item in &mut tree.items {
+            if item.kind == 1 {
+                item.flags = NX;
+            }
+        }
+    }
+    let mut aux = Aux::new(path, selector, tree.files, platform)?;
+    aux.nx = nx;
     let count = tree.items.len();
     let mut index = Memory::new(count * size_of::<Item>() + tree.names.len()).map_err(no_memory)?;
     let (items, names) = index.bytes().split_at_mut(count * size_of::<Item>());
@@ -620,6 +742,7 @@ struct Aux {
     decoded: AtomicU64,
     /// `<file> package <selector>`, for messages.
     what: [u8; 160],
+    nx: Option<Nx>,
     files: Vec<Stored>,
     zstd: Option<&'static Zstd>,
     disk_min: u64,
@@ -654,6 +777,7 @@ impl Aux {
             held: AtomicU64::new(0),
             decoded: AtomicU64::new(0),
             what,
+            nx: None,
             files,
             zstd: platform.zstd,
             disk_min: platform.disk_min,
@@ -962,6 +1086,7 @@ fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
     let file = open_file(path).ok()?;
     let mut head = [0; 0x80];
     file.read_exact_at(&mut head, 0).ok()?;
+    let nx = Nx::open(&file, &mut head).ok()?;
     let [at, size, end] = [8, 0x10, 0x40].map(|at| u64_at(&head, at));
     let packages = u32_at(&head, 0x48) as usize;
     if !head.starts_with(b"NUP\x01")
@@ -971,11 +1096,14 @@ fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
     {
         return None;
     }
-    if at.checked_add(size)? > file.metadata().ok()?.len() {
+    if at.checked_add(size)?
+        > nx.as_ref()
+            .map_or(file.metadata().ok()?.len(), |view| view.size)
+    {
         return None;
     }
     let mut toc = zeroed(size as usize)?;
-    file.read_exact_at(&mut toc, at).ok()?;
+    read_package(&file, nx.as_ref(), &mut toc, at).ok()?;
     // Add-ons and programs carry no control data of their own here
     let want = match selector {
         b"" => Want::Newest,
@@ -1007,7 +1135,7 @@ fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
         return None;
     }
     let mut block = vec![0; len as usize];
-    file.read_exact_at(&mut block, off).ok()?;
+    read_package(&file, nx.as_ref(), &mut block, off).ok()?;
     // A record of type 0 comes first (u16 type 0, u16 0) from the packer that numbers types one lower
     let shifted = u32::from(block.len() >= 8 && u32_at(&block, 0) == 0);
     let mut rest = &block[..];
@@ -1181,7 +1309,12 @@ mod tests {
     #[test]
     fn a_spec_is_a_file_and_a_selector() {
         type Parts = Option<(&'static [u8], &'static [u8])>;
-        let cases: [(&[u8], Parts); 10] = [
+        let cases: &[(&[u8], Parts)] = &[
+            (b"/a/G.nx", Some((b"/a/G.nx", b""))),
+            (
+                b"fd:7/G.nx:update/7/romfs",
+                Some((b"fd:7/G.nx", b"update/7")),
+            ),
             (b"/a/G.nup", Some((b"/a/G.nup", b""))),
             (b"G.nsp:base", Some((b"G.nsp", b"base"))),
             (b"G.nup:update/7/romfs", Some((b"G.nup", b"update/7"))),
@@ -1193,7 +1326,7 @@ mod tests {
             (b"/a/folder", None),
             (b"nup", None),
         ];
-        for (spec, parts) in cases {
+        for &(spec, parts) in cases {
             assert_eq!(split(spec), parts, "{}", String::from_utf8_lossy(spec));
         }
         assert!(split_fit(b"G.nup:base", 6, 5).is_some());
