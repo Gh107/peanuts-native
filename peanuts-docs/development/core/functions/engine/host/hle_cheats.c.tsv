@@ -16,3 +16,5 @@ function	tsv_split			moved	crates/rt-horizon/src/cheat_file.rs::read_meta	crates
 function	value_word			moved	crates/rt-horizon/src/cheat_vm.rs::pn_hz_cheat_value_word	crates/rt-horizon/src/cheat_vm.rs::value_words_and_buttons	
 function	vm_skip			moved	crates/rt-horizon/src/cheat_vm.rs::skip	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
 function	width_ok			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
+function	type_width			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_width	crates/rt-horizon/src/cheat_file.rs::live_editor_uses_the_compiler_width
+function	value_less			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_less	crates/rt-horizon/src/cheat_file.rs::never_decrease_compares_typed_values

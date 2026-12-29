@@ -413,13 +413,10 @@ static void addr_name(uint64_t addr, char *out, size_t n) {
     } else snprintf(out, n, "%s+0x%llX", w.kind == WH_MAIN ? "main" : w.kind == WH_HEAP ? "heap" : w.mod->name, (unsigned long long)(addr - w.base));
 }
 
-// The width in bytes of a meta type ("u16" -> 2), 0 when unknown
-static unsigned type_width(const char *t) { int b = atoi(t + (t[0] ? 1 : 0)); return b == 8 || b == 16 || b == 32 || b == 64 ? (unsigned)b / 8 : 0; }
-
 // A value as the meta type of its cheat reads it (unsigned, signed, float), or unsigned decimal and hex when the type is
 // unknown or does not match the width (a code word reads best in hex)
 static void value_text(const cheat_t *c, unsigned width, uint64_t v, char *out, size_t n) {
-    char k = c->type[0]; int tw = (int)type_width(c->type);
+    char k = c->type[0]; int tw = (int)pn_hz_cheat_width(c->type);
     if (k == 'f' && tw == (int)width && width == 4) { uint32_t u = (uint32_t)v; float f; memcpy(&f, &u, 4); snprintf(out, n, "%g", f); return; }
     if (k == 'f' && tw == (int)width && width == 8) { double d; memcpy(&d, &v, 8); snprintf(out, n, "%g", d); return; }
     if (k == 's' && tw == (int)width && width) { int sh = 64 - 8 * (int)width; snprintf(out, n, "%lld", (long long)((int64_t)(v << sh) >> sh)); return; }
@@ -564,25 +561,16 @@ static void vm_run(cheat_t *c) {
 
 // ---------- host actions: never-decrease ----------
 
-// a < b in the cheat's meta type: unsigned, signed (sign-extended from its width) or float (a NaN compares false, so it is
-// never written back over)
-static int value_less(const cheat_t *c, unsigned width, uint64_t a, uint64_t b) {
-    if (c->type[0] == 'f' && width == 4) { uint32_t ua = (uint32_t)a, ub = (uint32_t)b; float x, y; memcpy(&x, &ua, 4); memcpy(&y, &ub, 4); return x < y; }
-    if (c->type[0] == 'f' && width == 8) { double x, y; memcpy(&x, &a, 8); memcpy(&y, &b, 8); return x < y; }
-    if (c->type[0] == 's') { int sh = 64 - 8 * (int)width; return (int64_t)(a << sh) >> sh < (int64_t)(b << sh) >> sh; }
-    return a < b;
-}
-
 // One never-decrease pass: the first pass after the cheat was turned on notes the value; afterwards a lower value is put
 // back to the highest one seen and a higher one becomes the new highest (Atmosphère's VM keeps no state of a cheat
 // between passes, so this is the host's own action)
 static void nd_step(cheat_t *c) {
-    unsigned w = type_width(c->type);
+    unsigned w = pn_hz_cheat_width(c->type);
     if (!w || !region_ready(c, c->nd_region)) return;
     uint64_t addr = region_base(c->nd_region) + c->nd_off, cur = 0;
     if (cheat_read(c, addr, w, &cur)) return;
     if (!c->nd_have) { c->nd_max = cur; c->nd_have = 1; return; }
-    if (value_less(c, w, cur, c->nd_max)) cheat_write(c, addr, w, c->nd_max);
+    if (pn_hz_cheat_less((uint8_t)c->type[0], w, cur, c->nd_max)) cheat_write(c, addr, w, c->nd_max);
     else c->nd_max = cur;
 }
 
@@ -864,7 +852,7 @@ static int value_base(const char *t) {
 // Set a cheat's value from text in its meta type, within its bounds: the program words that hold it are rewritten (an
 // 8-byte value: its high word, then its low word). 0 = done, -1 = refused (no ask, unparsable, out of bounds, no fit)
 static int value_set_locked(cheat_t *c, const char *text) {
-    unsigned w = type_width(c->type);
+    unsigned w = pn_hz_cheat_width(c->type);
     if (!c->ask || !w || !c->nvw || !text || !*text) return -1;
     char *end = NULL; uint64_t raw; double d;
     errno = 0;
@@ -894,7 +882,7 @@ static int value_set_locked(cheat_t *c, const char *text) {
 // The current value of an ask cheat as text in its type ("" when it takes none)
 static void value_get(const cheat_t *c, char *out, size_t n) {
     out[0] = 0;
-    unsigned w = type_width(c->type);
+    unsigned w = pn_hz_cheat_width(c->type);
     if (!c->ask || !w || !c->nvw) return;
     uint64_t raw = w == 8 && c->nvw >= 2 ? ((uint64_t)c->ins[c->vw[0]] << 32) | c->ins[c->vw[1]] : c->ins[c->vw[0]] & width_mask(w);
     char k = c->type[0];
@@ -1383,7 +1371,7 @@ int dm_cheat_preview(int i, char *out, size_t cap) {
     if (c->label) dry_line("a label, not a cheat");
     else if (c->broken || c->dead) dry_line("does not run:%s", c->why);
     else if (c->nd) {
-        unsigned w = type_width(c->type); uint64_t cur = 0; char where[48], now[48], mx[48];
+        unsigned w = pn_hz_cheat_width(c->type); uint64_t cur = 0; char where[48], now[48], mx[48];
         uint64_t base = c->nd_region == 0 ? (g_main_mod ? (uint64_t)(uintptr_t)g_main_mod->base : 0) : region_base(1);
         addr_name(base + c->nd_off, where, sizeof where);
         if (!base || peek(base + c->nd_off, w, &cur)) dry_line("%s: not mapped right now", where);
