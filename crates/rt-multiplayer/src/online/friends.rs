@@ -5,7 +5,7 @@
 use crate::shared::sanitize::clean_bmp_name;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 use std::sync::Mutex;
@@ -289,6 +289,13 @@ pub extern "C" fn pn_mp_online_session() -> c_int {
     catch_unwind(|| SESSION.load(Ordering::Acquire)).unwrap_or(0)
 }
 
+/// Alias declared in `engine/peanuts/net/pn_net.h` for `pn_ssl.c`.
+/// cbindgen:ignore
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_online_session() -> c_int {
+    pn_mp_online_session()
+}
+
 /// Marks the online session open or closed; closing clears play history.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mp_online_session_set(open: bool) {
@@ -386,6 +393,303 @@ pub unsafe extern "C" fn pn_mp_online_players(out: *mut c_char, cap: usize) -> u
         written
     }))
     .unwrap_or(0)
+}
+
+/// Alias declared in `engine/peanuts/net/pn_net.h` for `peanuts_services.c`.
+/// cbindgen:ignore
+///
+/// # Safety
+/// When non-null, `out` must be writable for `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_online_players(out: *mut c_char, cap: usize) -> usize {
+    // SAFETY: same contract as `pn_mp_online_players`.
+    unsafe { pn_mp_online_players(out, cap) }
+}
+
+/// Upstream `GetPlayHistoryRegistrationKey` callback signature.
+pub type PnPlayHistoryKeyFn = unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> u32;
+
+/// Delegates `GetPlayHistoryRegistrationKey` to `upstream` when Peanuts Co-op shares the run,
+/// otherwise succeeds without modifying `key`.
+///
+/// # Safety
+/// `key` and `uid` are forwarded unchanged to `upstream` when provided.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mp_online_play_history_key(
+    key: *mut c_void,
+    uid: *const c_void,
+    local: u32,
+    upstream: Option<PnPlayHistoryKeyFn>,
+) -> u32 {
+    if let Some(up) = upstream {
+        // SAFETY: caller supplies the valid Horizon pointers and upstream function.
+        return unsafe { up(key, uid, local as c_int) };
+    }
+    0
+}
+
+#[cfg(any(all(target_os = "android", target_arch = "aarch64"), test))]
+fn record_play_history(other: *const c_void, _mine: *const c_void) {
+    static MET_LOGS: AtomicI32 = AtomicI32::new(0);
+    let mut total = 0;
+    let name_ptr = other.cast::<c_char>();
+    // SAFETY: `InAppScreenName` starts with a 64-byte name field (or null).
+    let rc = unsafe { pn_mp_online_add_play_history(name_ptr, NAME_B, &mut total) };
+    if MET_LOGS.fetch_add(1, Ordering::Relaxed) < 6 {
+        if rc == 0 {
+            rt_config::log::log(format_args!(
+                "online: friends AddPlayHistory: no name left after cleaning"
+            ));
+        } else {
+            let status = if rc == 2 {
+                "a name already listed"
+            } else {
+                "a name kept"
+            };
+            rt_config::log::log(format_args!(
+                "online: friends AddPlayHistory: {status}, {total} in the list"
+            ));
+        }
+    }
+}
+
+/// cbindgen:ignore
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+mod android_hooks {
+    use super::*;
+    use crate::online::force::{ForceEntry, pn_force_big_stub};
+    use crate::online::presence::{
+        pn_mp_online_presence_commit, pn_mp_online_presence_init, pn_mp_online_presence_set_desc,
+    };
+    use std::ffi::CStr;
+
+    const RES_OK: u32 = 0;
+    const WHY: &CStr = c"online (engine/peanuts/net): friends, backed by rt-multiplayer";
+    const KEY: &CStr = c"_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb";
+
+    unsafe extern "C" {
+        fn dm_coop_has_node() -> c_int;
+        fn pn_upstream(name: *const c_char) -> *mut c_void;
+    }
+
+    fn seen(counter: &AtomicI32, what: &str) {
+        if counter.fetch_add(1, Ordering::Relaxed) < 3 {
+            rt_config::log::log(format_args!("online: friends {what}"));
+        }
+    }
+
+    extern "C" fn fr_open(_u: *const c_void) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "DeclareOpenOnlinePlaySession");
+        pn_mp_online_session_set(true);
+        RES_OK
+    }
+    extern "C" fn fr_close(_u: *const c_void) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "DeclareCloseOnlinePlaySession");
+        pn_mp_online_session_set(false);
+        RES_OK
+    }
+    unsafe extern "C" fn fr_key(key: *mut c_void, u: *const c_void, local: u32) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        let upstream = if unsafe { dm_coop_has_node() } != 0 {
+            let ptr = unsafe { pn_upstream(KEY.as_ptr()) };
+            if ptr.is_null() {
+                None
+            } else {
+                // SAFETY: `pn_upstream` returns upstream's matching `GetPlayHistoryRegistrationKey` symbol.
+                Some(unsafe { std::mem::transmute::<*mut c_void, PnPlayHistoryKeyFn>(ptr) })
+            }
+        } else {
+            None
+        };
+        if upstream.is_some() {
+            seen(&N, "GetPlayHistoryRegistrationKey (local wireless's)");
+        } else {
+            seen(&N, "GetPlayHistoryRegistrationKey");
+        }
+        unsafe { pn_mp_online_play_history_key(key, u, local, upstream) }
+    }
+    extern "C" fn fr_add_u(
+        _u: *const c_void,
+        _k: *const c_void,
+        a: *const c_void,
+        b: *const c_void,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "AddPlayHistory");
+        record_play_history(a, b);
+        RES_OK
+    }
+    extern "C" fn fr_add(_k: *const c_void, a: *const c_void, b: *const c_void) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "AddPlayHistory");
+        record_play_history(a, b);
+        RES_OK
+    }
+    unsafe extern "C" fn fr_list_u(
+        n: *mut c_int,
+        f: *mut c_void,
+        u: *const c_void,
+        off: c_int,
+        cap: c_int,
+        flt: *const c_void,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "GetFriendList");
+        unsafe {
+            pn_mp_online_friends_get_list(n, f.cast(), u.cast(), off, cap, flt.cast()) as u32
+        }
+    }
+    unsafe extern "C" fn fr_list(
+        n: *mut c_int,
+        f: *mut c_void,
+        off: c_int,
+        cap: c_int,
+        flt: *const c_void,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "GetFriendList");
+        unsafe {
+            pn_mp_online_friends_get_list(n, f.cast(), std::ptr::null(), off, cap, flt.cast())
+                as u32
+        }
+    }
+    unsafe extern "C" fn fr_list_ids_u(
+        n: *mut c_int,
+        ids: *mut c_void,
+        _u: *const c_void,
+        off: c_int,
+        cap: c_int,
+        flt: *const c_void,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "GetFriendList (ids)");
+        unsafe { pn_mp_online_friends_get_ids(n, ids.cast(), off, cap, flt.cast()) as u32 }
+    }
+    unsafe extern "C" fn fr_list_ids(
+        n: *mut c_int,
+        ids: *mut c_void,
+        off: c_int,
+        cap: c_int,
+        flt: *const c_void,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "GetFriendList (ids)");
+        unsafe { pn_mp_online_friends_get_ids(n, ids.cast(), off, cap, flt.cast()) as u32 }
+    }
+    unsafe extern "C" fn fr_update_info(
+        f: *mut c_void,
+        u: *const c_void,
+        ids: *const c_void,
+        cnt: c_int,
+    ) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "UpdateFriendInfo");
+        unsafe { pn_mp_online_friends_update_info(f.cast(), u.cast(), ids.cast(), cnt) as u32 }
+    }
+    unsafe extern "C" fn fr_pres_init(self_ptr: *mut c_void, u: *const c_void) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "UserPresence::Initialize");
+        unsafe { pn_mp_online_presence_init(self_ptr.cast(), u.cast()) };
+        RES_OK
+    }
+    unsafe extern "C" fn fr_pres_desc(_self_ptr: *mut c_void, d: *const c_char) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "UserPresence::SetDescription");
+        unsafe { pn_mp_online_presence_set_desc(d) };
+        RES_OK
+    }
+    unsafe extern "C" fn fr_pres_commit(self_ptr: *mut c_void) -> u32 {
+        static N: AtomicI32 = AtomicI32::new(0);
+        seen(&N, "UserPresence::Commit");
+        unsafe { pn_mp_online_presence_commit(self_ptr.cast()) };
+        RES_OK
+    }
+
+    pn_force_big_stub!(pn_mp_fr_open_bs, fr_open);
+    pn_force_big_stub!(pn_mp_fr_close_bs, fr_close);
+    pn_force_big_stub!(pn_mp_fr_key_bs, fr_key);
+    pn_force_big_stub!(pn_mp_fr_add_u_bs, fr_add_u);
+    pn_force_big_stub!(pn_mp_fr_add_bs, fr_add);
+    pn_force_big_stub!(pn_mp_fr_list_u_bs, fr_list_u);
+    pn_force_big_stub!(pn_mp_fr_list_bs, fr_list);
+    pn_force_big_stub!(pn_mp_fr_list_ids_u_bs, fr_list_ids_u);
+    pn_force_big_stub!(pn_mp_fr_list_ids_bs, fr_list_ids);
+    pn_force_big_stub!(pn_mp_fr_update_info_bs, fr_update_info);
+    pn_force_big_stub!(pn_mp_fr_pres_init_bs, fr_pres_init);
+    pn_force_big_stub!(pn_mp_fr_pres_desc_bs, fr_pres_desc);
+    pn_force_big_stub!(pn_mp_fr_pres_commit_bs, fr_pres_commit);
+
+    #[unsafe(no_mangle)]
+    #[unsafe(link_section = "pnforce")]
+    static pn_friends_force: [ForceEntry; 13] = [
+        ForceEntry {
+            name: c"_ZN2nn7friends28DeclareOpenOnlinePlaySessionERKNS_7account3UidE".as_ptr(),
+            function: (&raw const pn_mp_fr_open_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE".as_ptr(),
+            function: (&raw const pn_mp_fr_close_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: KEY.as_ptr(),
+            function: (&raw const pn_mp_fr_key_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_".as_ptr(),
+            function: (&raw const pn_mp_fr_add_u_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends14AddPlayHistoryERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameES6_".as_ptr(),
+            function: (&raw const pn_mp_fr_add_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE".as_ptr(),
+            function: (&raw const pn_mp_fr_list_u_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends13GetFriendListEPiPNS0_6FriendEiiRKNS0_12FriendFilterE".as_ptr(),
+            function: (&raw const pn_mp_fr_list_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEiiRKNS0_12FriendFilterE".as_ptr(),
+            function: (&raw const pn_mp_fr_list_ids_u_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdEiiRKNS0_12FriendFilterE".as_ptr(),
+            function: (&raw const pn_mp_fr_list_ids_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3_23NetworkServiceAccountIdEi".as_ptr(),
+            function: (&raw const pn_mp_fr_update_info_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends12UserPresence10InitializeERKNS_7account3UidE".as_ptr(),
+            function: (&raw const pn_mp_fr_pres_init_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends12UserPresence14SetDescriptionEPKc".as_ptr(),
+            function: (&raw const pn_mp_fr_pres_desc_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+        ForceEntry {
+            name: c"_ZN2nn7friends12UserPresence6CommitEv".as_ptr(),
+            function: (&raw const pn_mp_fr_pres_commit_bs).cast(),
+            why: WHY.as_ptr(),
+        },
+    ];
 }
 
 /// Replaces the online friend list from a NUL-terminated TSV `spec` and records `active_title_id`.
@@ -870,5 +1174,56 @@ mod tests {
         let n = unsafe { pn_mp_online_players(buf.as_mut_ptr().cast(), buf.len()) };
         assert_eq!(n, 0);
         assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn aliases_record_helper_and_play_history_key_delegation() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        pn_mp_online_session_set(false);
+        assert_eq!(pn_online_session(), 0);
+        pn_mp_online_session_set(true);
+        assert_eq!(pn_online_session(), 1);
+
+        let mut mine = [0u8; NAME_B];
+        mine[..5].copy_from_slice(b"David");
+        let mut same = [0u8; NAME_B];
+        same[..5].copy_from_slice(b"David");
+        record_play_history(same.as_ptr().cast(), mine.as_ptr().cast());
+        let mut buf = [0u8; 32];
+        let n = unsafe { pn_online_players(buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(&buf[..n], b"David");
+
+        unsafe extern "C" fn mock_up(key: *mut c_void, uid: *const c_void, local: c_int) -> u32 {
+            let out = unsafe { std::slice::from_raw_parts_mut(key.cast::<u8>(), 4) };
+            let src = unsafe { std::slice::from_raw_parts(uid.cast::<u8>(), 1) };
+            out[0] = 1;
+            out[1] = src[0];
+            out[2] = local as u8;
+            out[3] = 0x5A;
+            0x1234
+        }
+
+        let mut key = [0u8; 4];
+        let uid = [0x77u8; 16];
+        assert_eq!(
+            unsafe {
+                pn_mp_online_play_history_key(key.as_mut_ptr().cast(), uid.as_ptr().cast(), 1, None)
+            },
+            0
+        );
+        assert_eq!(key, [0, 0, 0, 0]);
+        assert_eq!(
+            unsafe {
+                pn_mp_online_play_history_key(
+                    key.as_mut_ptr().cast(),
+                    uid.as_ptr().cast(),
+                    1,
+                    Some(mock_up),
+                )
+            },
+            0x1234
+        );
+        assert_eq!(key, [1, 0x77, 1, 0x5A]);
+        pn_mp_online_session_set(false);
     }
 }

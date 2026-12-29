@@ -84,6 +84,8 @@
  */
 #define PN_TRUST_SHA256_LEN 32
 
+typedef struct Option_PnPlayHistoryKeyFn Option_PnPlayHistoryKeyFn;
+
 /**
  * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
  */
@@ -1049,6 +1051,18 @@ int pn_mp_online_add_play_history(const char *other_name,
  * When non-null, `out` must be writable for `cap` bytes.
  */
 size_t pn_mp_online_players(char *out, size_t cap);
+
+/**
+ * Delegates `GetPlayHistoryRegistrationKey` to `upstream` when Peanuts Co-op shares the run,
+ * otherwise succeeds without modifying `key`.
+ *
+ * # Safety
+ * `key` and `uid` are forwarded unchanged to `upstream` when provided.
+ */
+uint32_t pn_mp_online_play_history_key(void *key,
+                                       const void *uid,
+                                       uint32_t local,
+                                       struct Option_PnPlayHistoryKeyFn upstream);
 
 /**
  * Replaces the online friend list from a NUL-terminated TSV `spec` and records `active_title_id`.

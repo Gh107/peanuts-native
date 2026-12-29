@@ -2,6 +2,9 @@
 // Copyright (C) 2026 davdxpx
 //! Peanuts Online: TLS SPKI pin trust policy, friends list, presence state, and Android JNI bridge.
 
+/// cbindgen:ignore
+#[cfg(all(target_os = "android", target_arch = "aarch64"))]
+pub(crate) mod force;
 pub mod friends;
 /// cbindgen:ignore
 mod jni;

@@ -12,17 +12,16 @@ int accept4(int, struct sockaddr *, socklen_t *, int);
 #define PN_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)   // the online hooks as plain functions of this test
 #define PN_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
 #include "../../peanuts/net/pn_net.c"
-#undef WHY
-#include "../../peanuts/net/pn_friends.c"
+#include "../../include/pn_multiplayer.h"
 #include <stdio.h>
-
-module_t *g_mod;
-int g_nmod;
-static int g_errno;
-static int *errno_loc(void) { return &g_errno; }   // the guest's __errno_location
+#define KEY "_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb"
+typedef struct { char name[64]; char lang[8]; } screen_name_t;
+static Result pn_fr_Open(const void *u) { (void)u; pn_mp_online_session_set(true); return RES_OK; } static Result pn_fr_Close(const void *u) { (void)u; pn_mp_online_session_set(false); return RES_OK; }
+static Result pn_fr_Add(const void *k, const void *a, const void *b) { (void)k; (void)b; int t = 0; pn_mp_online_add_play_history(a ? ((const screen_name_t *)a)->name : NULL, 64, &t); return RES_OK; } static Result pn_fr_AddU(const void *u, const void *k, const void *a, const void *b) { (void)u; return pn_fr_Add(k, a, b); }
+static Result pn_fr_Key(void *key, const void *u, unsigned local) { return pn_mp_online_play_history_key(key, u, local, dm_coop_node() ? (PnPlayHistoryKeyFn)pn_upstream(KEY) : NULL); }
+module_t *g_mod; int g_nmod; static int g_errno; static int *errno_loc(void) { return &g_errno; }
 void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (void *)errno_loc : NULL; }
-module_t *module_of(const void *p) { (void)p; return NULL; }
-void dm_thread_native_wait(int entering) { (void)entering; }
+module_t *module_of(const void *p) { (void)p; return NULL; } void dm_thread_native_wait(int entering) { (void)entering; }
 void dm_guest_sleep_ns(int64_t ns) { struct timespec t = {ns / 1000000000, ns % 1000000000}; nanosleep(&t, NULL); }
 uint64_t hle_system_event_binding(void *g) { return g ? 1 : 0; }
 int hle_signal_system_event_binding(uint64_t binding) { (void)binding; return 1; }
@@ -63,7 +62,7 @@ int main(int argc, char **argv) {
     int u = pn_sk_Socket(2, 2, 17);
     CHECK(android(u) && u < COOP_FD_BASE, "a datagram socket with the LDN not open is Android's");
     pn_sk_Close(u);
-    {   // a Close while another thread waits in Recv: the waiting call ends (end of stream), and Android's socket is not handed out again until it has
+    {   // Close during waiting Recv: wait ends and Android's socket stays open until the last call finishes.
         int w = pn_sk_Socket(2, 2, 17); unsigned char lo[16] = {16, 2, 0, 0, 127, 0, 0, 1};
         CHECK(pn_sk2_Bind(w, lo, sizeof lo) == 0, "a blocking datagram socket on 127.0.0.1");
         int wh = pn_sock_host(w); pthread_t th; g_wait_fd = w;

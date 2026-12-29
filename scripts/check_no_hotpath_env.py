@@ -40,7 +40,6 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/coop/coop_plat.c",
     "engine/peanuts/coop/coop_vnet.c",
     "engine/peanuts/net/pn_account.c",
-    "engine/peanuts/net/pn_friends.c",
     "engine/peanuts/net/pn_mbedtls_config.h",
     "engine/peanuts/net/pn_net.c",
     "engine/peanuts/net/pn_net.h",
