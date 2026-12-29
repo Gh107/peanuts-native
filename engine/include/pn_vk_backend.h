@@ -1732,6 +1732,24 @@ typedef struct PnVkbConfHost {
 } PnVkbConfHost;
 
 /**
+ * Resident memory breakdown in MiB, zero for any unavailable field.
+ */
+typedef struct PnVkbConfRss {
+    double anon;
+    double file;
+    double shmem;
+} PnVkbConfRss;
+
+/**
+ * A single meminfo snapshot. Whole MiB, or -1 for unavailable fields.
+ */
+typedef struct PnVkbConfMemInfo {
+    int64_t total;
+    int64_t available;
+    int64_t swap;
+} PnVkbConfMemInfo;
+
+/**
  * A draw or dispatch before it is recorded.
  */
 typedef struct PnVkbDraw {
@@ -6341,6 +6359,20 @@ bool pn_vkb_conf_fills(const struct PnVkbConfHost *host,
                        uint8_t *base,
                        char *text,
                        size_t cap);
+
+/**
+ * Current RSS in MiB, zero if unavailable.
+ */
+double pn_vkb_conf_resident(int64_t page_bytes);
+
+struct PnVkbConfRss pn_vkb_conf_rss_breakdown(void);
+
+/**
+ * Peak resident MiB, falling back to the current RSS.
+ */
+double pn_vkb_conf_rss_peak(int64_t page_bytes);
+
+struct PnVkbConfMemInfo pn_vkb_conf_meminfo(void);
 
 /**
  * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
