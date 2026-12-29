@@ -105,14 +105,6 @@ public final class Look {
     /** A knob or a thumb that goes to its new place: a little past it and back */
     public static final Interpolator SPRING = new PathInterpolator(0.2f, 1.35f, 0.4f, 1f);
 
-    /** A touch mode listener that stays with v from window to window, as {@link #focusListener} */
-    static void touchListener(android.view.View v, android.view.ViewTreeObserver.OnTouchModeChangeListener l) {
-        v.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(android.view.View x) { x.getViewTreeObserver().addOnTouchModeChangeListener(l); }
-            @Override public void onViewDetachedFromWindow(android.view.View x) { x.getViewTreeObserver().removeOnTouchModeChangeListener(l); }
-        });
-    }
-
     /**
      * A global focus listener that stays with v from window to window. One added while v has no window is kept by the first window it joins only: the bottom
      * screen's menu goes into a new window (BottomScreen) at each opening, and from the second opening its focus frame, the rail's tab switching and the

@@ -28,7 +28,7 @@ import dev.peanuts.ui.Sheet;
 
 /**
  * The dialogs over a running game: the app's one dialog (dev.peanuts.ui.Sheet) in the in-game menu's look, in the middle of the screen, its icon before its title.
- * With a controller the focus starts on what is chosen now, A and B are the buttons that are A and B in this game, on that controller, and the foot says them. The
+ * With a controller the focus starts on what is chosen now, A and B are the buttons that are A and B in this game, on that controller. The
  * system's bars stay away and the menu under it keeps its place.
  */
 public final class Pop {
@@ -156,7 +156,7 @@ public final class Pop {
             lp.leftMargin = lp.rightMargin = -Look.dp(a, 12);   // the block reaches past the title's edge, its words stand on it
             if (i == at || first == null) first = o;
         }
-        return d[0] = show(a, hints(a, sheet(a, icon, title).closes().setView(list)), 400, first);
+        return d[0] = show(a, sheet(a, icon, title).closes().setView(list), 400, first);
     }
 
     static LinearLayout option(Context c, CharSequence name, CharSequence note, boolean on) {
@@ -207,56 +207,7 @@ public final class Pop {
         return w;
     }
 
-    // ---- The controller's buttons in the foot of a dialog or of the menu
-
-    /** What a button does, in a bar that stays under a dialog's scrolling content, while a controller is in use */
-    static Sheet hints(Activity a, Sheet s) {
-        if (!padAttached()) return s;
-        LinearLayout h = hints(a);
-        h.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        h.setPadding(Look.dp(a, Sheet.SIDE), Look.dp(a, 10), Look.dp(a, Sheet.SIDE), Look.dp(a, 12));
-        LinearLayout bar = new LinearLayout(a);
-        bar.setOrientation(LinearLayout.VERTICAL);
-        View line = new View(a);
-        line.setBackgroundColor(Look.HAIRLINE);
-        bar.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Look.dp(a, 1))));
-        bar.addView(h);
-        bar.setVisibility(padUsed(a) ? View.VISIBLE : View.GONE);
-        Look.touchListener(bar, on -> bar.setVisibility(on ? View.GONE : View.VISIBLE));
-        return s.foot(bar);
-    }
-
-    /** "A Select  B Back", with what is printed on the attached controller's own buttons */
-    public static LinearLayout hints(Context c) {
-        LinearLayout h = new LinearLayout(c);
-        h.setOrientation(LinearLayout.HORIZONTAL);
-        h.setGravity(Gravity.CENTER_VERTICAL);
-        InputDevice d = attached();
-        int[] cb = keys.apply(d == null ? -1 : d.getId());
-        hint(h, printed(c, d, cb[0]), "Select");
-        hint(h, printed(c, d, cb[1]), "Back");
-        h.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        return h;
-    }
-
-    private static void hint(LinearLayout h, String button, String does) {
-        Context c = h.getContext();
-        TextView k = text(c, button, 11, Look.ON_YELLOW);
-        k.setTypeface(Typeface.DEFAULT_BOLD);
-        k.setGravity(Gravity.CENTER);
-        k.setIncludeFontPadding(false);
-        k.setMinWidth(Look.dp(c, 20));
-        k.setPadding(button.length() > 1 ? Look.dp(c, 6) : 0, 0, button.length() > 1 ? Look.dp(c, 6) : 0, 0);
-        GradientDrawable dot = Look.round(Look.TEXT, Look.dp(c, 10));
-        k.setBackground(dot);
-        LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Look.dp(c, 20));
-        if (h.getChildCount() > 0) kl.leftMargin = Look.dp(c, 14);
-        h.addView(k, kl);
-        TextView t = text(c, does, 12, Look.QUIET);
-        t.setPadding(Look.dp(c, 6), 0, 0, 0);
-        t.setSingleLine(true);
-        h.addView(t);
-    }
+    // ---- The attached controller
 
     /** What this controller has printed on the button that sends key ("B", "Circle", "Start") */
     public static String printed(Context c, InputDevice d, int key) {

@@ -470,11 +470,9 @@ public final class InGamePanel {
             if (down) taken.add(k); else if (up) taken.remove(k);
             // The bottom screen's window never has the keys' focus, so it does not hear that a key left touch mode: it leaves it here, or the focus would
             // move without its frame (SidePanel.focusMoved draws none in touch mode)
-            boolean wasKeys = bottomKeys;
             if (down && o == bottomPanel) bottomKeys = true;   // keys drive it now: SidePanel takes it as out of touch mode (keyDriven)
             if (down && o.isInTouchMode()) { View f = o.findFocus(); if (f != null) f.requestFocusFromTouch(); }
             Rail r = rails.get(o);
-            if (down && o == bottomPanel && !wasKeys && r != null) r.buttons();
             if ((k == KeyEvent.KEYCODE_BUTTON_L1 || k == KeyEvent.KEYCODE_BUTTON_R1) && r != null) { if (down && e.getRepeatCount() == 0) r.step(k == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1); return true; }
             o.padKey(e);
             return true;
@@ -620,7 +618,7 @@ public final class InGamePanel {
 
     /** SidePanel's constructor: its sheet as rail | (header over rows) */
     static void frame(SidePanel p, LinearLayout sheet, LinearLayout tabs, ScrollView rows) {
-        rails.put(p, new Rail(p.getContext(), sheet, tabs, rows, () -> panelBack(p), p::isInTouchMode, makingBottom));
+        rails.put(p, new Rail(p.getContext(), sheet, tabs, rows, () -> panelBack(p), makingBottom));
         // Each step of the controller's focus in the quick menu: the fine tick (and the menu sound when on); a touch moves no focus
         Look.focusListener(p, (old, now) -> {
             if (now == null || !p.isOpen() || p.isInTouchMode() || !within(now, sheet)) return;
@@ -654,7 +652,6 @@ public final class InGamePanel {
     /** SidePanel.open: the sheet slides in (OPEN_MS, decelerating), the scrim fades in */
     static void slideIn(SidePanel p, View sheet) {
         dev.peanuts.ui.MenuFeel.open(sheet);
-        if (rails.get(p) != null) rails.get(p).opened();
         View scrim = p.getChildAt(0);
         sheet.animate().cancel();
         if (p == bottomPanel) {   // up from the bottom edge, decelerating; the live stats behind it dim, and the game on the top screen a little
@@ -715,7 +712,7 @@ public final class InGamePanel {
     static void go(Activity a, String tab) { SidePanel p = shownPanel(a); if (p != null) p.go(tab); }
     static void help(Activity a, String line) { SidePanel p = shownPanel(a); if (p != null) help(p, line); }
 
-    /** The menu's foot: what the row with the focus does, beside the controller's buttons */
+    /** What the row with the focus does (Rail.help) */
     static void help(SidePanel p, String line) { Rail r = rails.get(p); if (r != null) r.help(line); }
 
     // ---- One menu instead of two (Menu settings › Layout; two menus by default): at the right over the game, or on the bottom screen of a dual-screen
@@ -869,8 +866,6 @@ public final class InGamePanel {
         bottomKeys = false;
         View f = bottomPanel == null ? null : bottomPanel.findFocus();
         if (f != null) f.setForeground(null);   // SidePanel's focus frame (its only foreground)
-        Rail r = rails.get(bottomPanel);
-        if (r != null) r.buttons();
     }
 
     private static View topDim;   // the game on the top screen, dimmed a little while the bottom screen's menu is open: it runs on, but is not being played

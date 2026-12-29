@@ -138,7 +138,7 @@ public final class SaveTimeline {
             strip.addView(cells[i] = cell, cl);
         }
         show.accept(0);
-        AlertDialog d = Pop.show(a, Pop.hints(a, Pop.sheet(a, "saves", "Save timeline").closes().setView(body)), 660, cells[0]);
+        AlertDialog d = Pop.show(a, Pop.sheet(a, "saves", "Save timeline").closes().setView(body), 660, cells[0]);
         d.setOnDismissListener(x -> closed.run());
         keep.setOnClickListener(v -> {
             Save s = saves.get(at[0]);

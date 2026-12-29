@@ -56,7 +56,7 @@ public final class FilterPick {
             if (i % columns > 0) l.leftMargin = gap;
             row.addView(tiles[i], l);
         }
-        AlertDialog d = Pop.show(a, Pop.hints(a, Pop.sheet(a, "crt", "Screen filter").closes().setView(body)), 560, tiles[Math.max(0, Math.min(at, tiles.length - 1))]);
+        AlertDialog d = Pop.show(a, Pop.sheet(a, "crt", "Screen filter").closes().setView(body), 560, tiles[Math.max(0, Math.min(at, tiles.length - 1))]);
         d.setOnDismissListener(x -> closed.run());
         for (int i = 0; i < tiles.length; i++) chosen(tiles[i], i == at);   // again: Sheet lightens dark words on its dark panel, and the chosen name stands on yellow
         int iw = w - Look.dp(a, 6);

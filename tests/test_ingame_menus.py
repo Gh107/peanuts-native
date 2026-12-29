@@ -198,15 +198,10 @@ class Rows(unittest.TestCase):
         self.assertNotIn('new dev.peanuts.ui.Sheet(', side, "every dialog of the panel is Pop's")
         self.assertIn('Pop.picture.accept(', (INGAME / 'FilterPick.java').read_text(encoding='utf-8'), "the filters on the game's own picture")
 
-    def test_the_foot_names_the_buttons(self):
-        rail = (INGAME / 'Rail.java').read_text(encoding='utf-8')
-        self.assertIn('foot.addView(hints = Pop.hints(c), l);', rail)
-        self.assertIn('boolean used = pad && !touch.getAsBoolean();', rail, 'no buttons under a finger')
-        self.assertNotIn('help.setLines', rail, 'no reserved help text lines in the foot')
-        self.assertIn('foot.setVisibility(View.GONE);', rail, 'hidden without a controller or under a finger')
-        self.assertIn('foot.setVisibility(View.VISIBLE);', rail, 'shown while a controller drives the menu')
-        self.assertIn('return s.foot(bar);', (INGAME / 'Pop.java').read_text(encoding='utf-8'), "a dialog's buttons stay in sight while its content scrolls")
-        for f in ('FilterPick', 'OverlayLook', 'SaveTimeline'): self.assertNotIn('Pop.hints(a, body)', (INGAME / f'{f}.java').read_text(encoding='utf-8'), f)
+    def test_no_button_bar(self):
+        for f in ('Rail', 'Pop', 'FilterPick', 'OverlayLook', 'SaveTimeline'):
+            code = (INGAME / f'{f}.java').read_text(encoding='utf-8')
+            for gone in ('hints(', '"Select"'): self.assertNotIn(gone, code, f'{f}: no bar that names A and B, it moved the rows')
         self.assertIn('InGamePanel.help(this, row ? ((dev.peanuts.ingame.Row) now).help() : "");', (LAUNCHER / 'SidePanel.java').read_text(encoding='utf-8'))
 
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
