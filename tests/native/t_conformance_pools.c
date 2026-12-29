@@ -19,6 +19,14 @@ int main(void) {
         uint64_t *read = (uint64_t *)(p.base + (5u << 20)), value = check * 0x1111;
         if (!vka_addr((uintptr_t)read, 8, &b, &at, NULL) || pwrite(buffer_of(b)->bound->fd, &value, 8, (off_t)(buffer_of(b)->at + at)) != 8) return 3;
         if (*read != value) printf("check %d: the GPU wrote %#llx and the CPU reads %#llx\n", (int)check, (unsigned long long)value, (unsigned long long)*read), wrong++;
+        // Cross a lookup slot in the same placed range, then reuse the pool's address on the next check.
+        uintptr_t next = (uintptr_t)read + 65536;
+        VkBuffer other;
+        VkDeviceSize offset;
+        if (!vka_addr(next, 8, &other, &offset, NULL) || other != b || offset != at + 65536)
+            printf("check %d: adjacent block lost its buffer or offset\n", (int)check), wrong++;
+        if (vka_addr(next, UINT64_MAX, NULL, NULL, NULL))
+            printf("check %d: a wrapping range was accepted\n", (int)check), wrong++;
         conf_pool_destroy(&p);
     }
     printf("%d of 6 checks wrong, %d at the address of the one before\n", wrong, again);

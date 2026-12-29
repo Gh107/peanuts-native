@@ -980,59 +980,59 @@ int vka_mem_release(uintptr_t lo, uintptr_t hi) {
     return taken;
 }
 
-// Per-thread segment lookup cache keyed by g_sg_gen (includes negative gap intervals [ng[0], ng[1]) hashed by 64 KiB block).
 enum { NLC = 1024 };   // direct-mapped by 64 KiB block of the address: the level's ~8,000 draws read buffers in ~1,000 segments
-typedef struct { uint64_t gen; seg_t s[NLC]; uintptr_t ng[NLC][2]; } lcache;
+typedef struct { uint64_t gen; unsigned last; seg_t s[NLC]; uintptr_t ng[NLC][2]; } lcache;
 _Static_assert(NLC == 1 << (64 - 54), "lookup hashes into the top 10 bits");
 static __thread lcache *t_lc;   // goes to the next new thread when this one ends (crates/rt-memory thread_blocks.rs)
-// The recording thread's cache outside TLS: a __thread variable of a dlopen'ed library is reached through the dynamic TLS descriptor resolver at every access, and the
-// lookups run ~10 times a draw (profile p2: the lookup 8 % of the replay thread, the resolver in it). The first thread that records a submission (vka_mem_rec_thread) owns it
-// for the life of the process; any other thread keeps its own TLS cache, so the global one is only ever touched by its owner (DM_VK_LC_GLOBAL=0: TLS for every thread)
-static lcache g_rlc;
+static lcache g_rlc;   // The first recording thread avoids dynamic TLS resolution (DM_VK_LC_GLOBAL=0 uses TLS for all).
 void vka_mem_rec_thread(void) {
     void *tp = __builtin_thread_pointer(), *none = NULL;
     if (!atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) && MEM_CFG_BOOL(mem.lc_global, 1)) atomic_compare_exchange_strong(&g_rlc_tp, &none, tp);
 }
-static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a, or NULL
-    lcache *c;
-    if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) c = &g_rlc;
-    else { c = t_lc; if (!c) c = pn_mem_thread_block((void **)&t_lc, sizeof *c); }
-    uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
-    unsigned li = (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54);
-    seg_t *e = c ? &c->s[li] : NULL;
-    if (e && c->gen == gen) {
-        if (a >= e->lo && a < e->hi) return e;
-        if (a >= c->ng[li][0] && a < c->ng[li][1]) return NULL;   // in the gap this slot last found
-    }
+// After seedds, nup2android cd9a698 (MIT). Keep the lock and search outside the hit path.
+static __attribute__((noinline)) const seg_t *lookup_miss(uintptr_t a, seg_t *tmp, lcache *c, unsigned li) {
     if (pthread_rwlock_tryrdlock(&g_rw)) {   // contended: a table edit holds it
         uint64_t t0 = mono_ns(); pthread_rwlock_rdlock(&g_rw);
         atomic_fetch_add_explicit(c == &g_rlc ? &g_lkw_rec_ns : &g_lkw_oth_ns, mono_ns() - t0, memory_order_relaxed);
     }
-    gen = atomic_load_explicit(&g_sg_gen, memory_order_relaxed);
-    if (c && c->gen != gen) { memset(c->s, 0, sizeof c->s); memset(c->ng, 0, sizeof c->ng); c->gen = gen; }
-    PnMemGsAnswer g; const seg_t *r = NULL;   // the guest map (crates/rt-memory guest.rs): the part of the segment around a without holes, its gap when in none
+    uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_relaxed);
+    if (c && c->gen != gen) { memset(c, 0, sizeof *c); c->gen = gen; }
+    PnMemGsAnswer g;   // The guest map returns only the part around a without holes, or the gap containing a.
     uint32_t k = pn_mem_gs_lookup(atomic_load_explicit(&g_nhole, memory_order_relaxed) ? g_hole : NULL, a, &g);
     if (k == PN_MEM_GS_PART) {
         *tmp = (seg_t){.lo = (uintptr_t)g.lo, .hi = (uintptr_t)g.hi, .mem = (VkDeviceMemory)(uintptr_t)g.mem, .buf = (VkBuffer)(uintptr_t)g.buf,
                        .bda = g.bda, .boff = g.boff, .shadow = (uint8_t *)(uintptr_t)g.shadow};
-        r = tmp;
-        if (c) *e = *tmp;
+        if (c) {
+            c->s[li] = *tmp;
+            c->last = li;
+        }
     } else if (k == PN_MEM_GS_GAP && c) {   // in no segment: the gap from the segment before a to the one after it
         c->ng[li][0] = (uintptr_t)g.lo; c->ng[li][1] = (uintptr_t)g.hi;
     }
     pthread_rwlock_unlock(&g_rw);
-    return r;
+    return k == PN_MEM_GS_PART ? tmp : NULL;
+}
+static inline const seg_t *lookup(uintptr_t a, seg_t *tmp) {
+    lcache *c = on_replay_thread() ? &g_rlc : t_lc;
+    if (!c) c = pn_mem_thread_block((void **)&t_lc, sizeof *c);
+    unsigned li = (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54);
+    if (c && c->gen == atomic_load_explicit(&g_sg_gen, memory_order_acquire)) {
+        const seg_t *e = &c->s[li];
+        if (a >= e->lo && a < e->hi) return e;
+        if (a >= c->ng[li][0] && a < c->ng[li][1]) return NULL;
+        e = &c->s[c->last];   // adjacent blocks in the same hole-free part
+        if (a >= e->lo && a < e->hi) return e;
+    }
+    return lookup_miss(a, tmp, c, li);
 }
 int vka_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off, VkDeviceAddress *bda) {
     if (buf) MEM_LOOKED(addr, len);
     seg_t tmp; const seg_t *g = lookup((uintptr_t)addr, &tmp);
-    int ok = g && addr + len <= g->hi;
-    if (ok) {
-        if (buf) { *buf = g->buf; if (g->shadow) vka_shadow_note_read(addr, len); }
-        if (off) *off = addr - g->lo + g->boff;
-        if (bda) *bda = g->bda ? g->bda + (addr - g->lo) : 0;
-    }   // PEANUTS: boff
-    return ok;
+    if (!g || len > g->hi - addr) return 0;
+    if (buf) { *buf = g->buf; if (g->shadow) vka_shadow_note_read(addr, len); }
+    if (off) *off = addr - g->lo + g->boff;
+    if (bda) *bda = g->bda ? g->bda + (addr - g->lo) : 0;
+    return 1;
 }
 
 // Diagnostics (DM_VK_NANSCAN): the segment holding addr and its neighbours
