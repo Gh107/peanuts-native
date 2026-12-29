@@ -853,3 +853,76 @@ fn bcn_astc_bc4_bc5_dispatch_swizzle_and_sign_guard() {
     assert!(!astc_view_sign_mismatch(0x49, 0x4B));
     assert!(!astc_view_sign_mismatch(0x42, 0x46));
 }
+
+#[test]
+fn astc_dispatch_checks_the_last_shader_access() {
+    use rt_texture::{PnAstcDispatchIn, plan_astc_dispatch};
+    let small = PnAstcDispatchIn {
+        nvn_format: 0x41,
+        width: 4,
+        height: 4,
+        row_blocks: 1,
+        src_size: u64::MAX,
+        ..Default::default()
+    };
+    let words_end = (u64::from(u32::MAX) + 1) * 4;
+    let blocks_end = words_end * 4;
+    for is_img in [false, true] {
+        let last = PnAstcDispatchIn {
+            is_img,
+            sb_align: words_end,
+            src_off: words_end - 8,
+            ..small
+        };
+        assert_eq!(
+            plan_astc_dispatch(&last).unwrap().src_word_off,
+            u32::MAX - 1
+        );
+        for bad in [
+            PnAstcDispatchIn {
+                src_off: words_end - 4,
+                ..last
+            },
+            PnAstcDispatchIn {
+                height: 5,
+                row_blocks: u32::MAX,
+                ..small
+            },
+            PnAstcDispatchIn {
+                height: u32::MAX,
+                ..small
+            },
+            PnAstcDispatchIn {
+                src_off: u64::MAX - 3,
+                ..small
+            },
+            PnAstcDispatchIn {
+                src_off: 8,
+                src_size: u64::MAX - 1,
+                ..small
+            },
+        ] {
+            assert_eq!(
+                plan_astc_dispatch(&PnAstcDispatchIn { is_img, ..bad }),
+                None
+            );
+        }
+    }
+    let last = PnAstcDispatchIn {
+        dst_off: blocks_end - 16,
+        sb_align: blocks_end,
+        ..small
+    };
+    assert_eq!(plan_astc_dispatch(&last).unwrap().dst_block_off, u32::MAX);
+    assert_eq!(
+        plan_astc_dispatch(&PnAstcDispatchIn { height: 5, ..last }),
+        None
+    );
+    assert_eq!(
+        plan_astc_dispatch(&PnAstcDispatchIn {
+            dst_off: u64::MAX - 15,
+            ..small
+        }),
+        None
+    );
+}
