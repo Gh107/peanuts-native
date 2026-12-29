@@ -1,2 +1,3 @@
 kind	name	function	commit	fate	where	test	why
 function	same_source			moved	crates/rt-horizon/src/clock.rs::same_source	crates/rt-horizon/src/clock.rs::steady_precedes_network_and_missing_time_preserves_output	Both comparisons need the full 16-byte source ID.
+function	user_clock			moved	crates/rt-horizon/src/clock.rs::pn_clock_reading	crates/rt-horizon/src/clock.rs::user_and_steady_cross_the_second_together
