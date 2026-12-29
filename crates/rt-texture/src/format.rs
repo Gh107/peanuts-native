@@ -337,21 +337,45 @@ pub fn raw_unorm_twin(f: i32) -> i32 {
 /// Bytes per texel of an uncompressed colour VkFormat the textures use (an NVN format's own, its
 /// sRGB view or the UNORM one an sRGB view stores), else 0: the first NVN format naming it decides.
 pub fn texel_bytes(v: i32) -> u8 {
-    for f in 1..0x100 {
-        let (e, kind, srgb) = nvn_vk(f);
-        if e == vk::UNDEFINED
-            || !(e == v || (srgb != 0 && srgb_twin(e) == v) || raw_unorm_twin(e) == v)
-        {
-            continue;
+    // View learning asks for both sizes on each candidate pair. Index the dense
+    // core formats once. The two packed extension numbers are far outside it.
+    const CORE: usize = vk::ASTC_12X12_SRGB_BLOCK as usize + 1;
+    static SIZES: std::sync::LazyLock<[u8; CORE + 2]> = std::sync::LazyLock::new(|| {
+        let mut sizes = [0; CORE + 2];
+        let mut seen = [false; CORE + 2];
+        for f in 1..0x100 {
+            let (e, kind, srgb) = nvn_vk(f);
+            if e == vk::UNDEFINED {
+                continue;
+            }
+            let (bpb, bw, bh) = nvn_block(f);
+            let size = if kind <= 2 && bw == 1 && bh == 1 {
+                bpb
+            } else {
+                0
+            };
+            let view = if srgb != 0 { srgb_twin(e) } else { e };
+            for format in [e, view, raw_unorm_twin(e)] {
+                if let Some(k) = index(format)
+                    && !seen[k]
+                {
+                    sizes[k] = size;
+                    seen[k] = true;
+                }
+            }
         }
-        let (bpb, bw, bh) = nvn_block(f);
-        return if kind <= 2 && bpb != 0 && bw == 1 && bh == 1 {
-            bpb
-        } else {
-            0
-        };
+        sizes
+    });
+
+    fn index(v: i32) -> Option<usize> {
+        match v {
+            vk::A4B4G4R4_UNORM_PACK16 => Some(CORE),
+            vk::A1B5G5R5_UNORM_PACK16 => Some(CORE + 1),
+            0..=vk::ASTC_12X12_SRGB_BLOCK => Some(v as usize),
+            _ => None,
+        }
     }
-    0
+    index(v).map_or(0, |k| SIZES[k])
 }
 
 /// Translate the HAL decoder target to a Vulkan storage image and sampling view.
