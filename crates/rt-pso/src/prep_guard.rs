@@ -141,17 +141,32 @@ pub fn pn_prep_open(base: &str, on: bool, stuck_ms: u64) -> Option<String> {
     for s in &SINCE {
         s.store(0, Ordering::Relaxed);
     }
+    // No early return may leave this run writing the previous cache's slots.
+    // A disabled guard also has no skip list, even after a guarded run.
+    ME.set(None);
+    if let Ok(mut file) = INFLIGHT.lock() {
+        *file = None;
+    }
     if let Ok(mut p) = SKIP_PATH.lock() {
         *p = None;
     }
     if !on {
+        set_skip(Vec::new());
         return None;
     }
     let skip_path = format!("{base}.skip");
     if let Ok(mut p) = SKIP_PATH.lock() {
         *p = Some(skip_path.clone());
     }
-    let mut list = read_skip(&std::fs::read(&skip_path).unwrap_or_default());
+    // Only a header and the bounded list can be used, even if a damaged file is larger.
+    let mut skip = Vec::new();
+    if let Ok(file) = File::open(&skip_path) {
+        let max_bytes = 8 * (2 + PN_PREP_SKIP_MAX);
+        if file.take(max_bytes as u64).read_to_end(&mut skip).is_err() {
+            skip.clear();
+        }
+    }
+    let mut list = read_skip(&skip);
     let Some(mut f) = open_rw(&format!("{base}.inflight")) else {
         set_skip(list);
         return None;
