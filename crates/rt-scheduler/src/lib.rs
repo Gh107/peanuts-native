@@ -27,6 +27,9 @@ mod big_stack;
 pub mod conceal;
 pub mod drain;
 pub mod font_engines;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod fontll;
 pub mod frame_limit;
 pub mod frame_rate;
 pub mod frame_step;

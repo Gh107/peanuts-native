@@ -1,2 +1,10 @@
 kind	name	function	commit	fate	where	test	why
 function	font_slot			moved	crates/rt-scheduler/src/font_engines.rs::place	crates/rt-scheduler/src/font_engines.rs::there_is_no_place_for_one_engine_too_many	
+function	font_attach			moved	crates/rt-scheduler/src/fontll.rs::pn_fontll_attach	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_enter			moved	crates/rt-scheduler/src/fontll.rs::font_enter	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_enter_load			moved	crates/rt-scheduler/src/fontll.rs::font_enter_load	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_leave			moved	crates/rt-scheduler/src/fontll.rs::font_leave	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_leave_load			moved	crates/rt-scheduler/src/fontll.rs::font_leave_load	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_orig			moved	crates/rt-scheduler/src/fontll.rs::font_orig	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_release_locked			moved	crates/rt-scheduler/src/fontll.rs::font_release_locked	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion
+function	font_release_self			moved	crates/rt-scheduler/src/fontll.rs::font_release_self	engine/host/tests/t_peanuts_fontll.c::main	SDK font exclusion

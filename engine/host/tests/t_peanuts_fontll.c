@@ -1,17 +1,7 @@
-// hle_fontll.c's font engines used by one thread at a time, as a Horizon core keeps them, run on a Linux PC with real threads. hle_thread.c and hle_fontll.c
-// are built as they are, as if for Android (as t_peanuts_stopworld.c does; the same stand-ins for what differs on a PC). A fake engine stands for the SDK's: SetFont
-// writes 0 to the engine's font and then the new one, as FSS_set_font does (TYPESET_clear, then TYPESET_init), and GetAdvance reads the font, works a while and reads
-// it again, as map_char and FSS_get_advance do (the reads that crashed in Tomodachi Life: Living the Dream). Its result is the font it measured with.
-//   1. the race: two threads pinned to core 0 (priority 44 and 22) call the fake engine straight, as the host did: a call sees the font 0 or changed under it, or two
-//      calls run at once (the check that this test sees the race at all);
-//   2. the same through the take-overs: no call beside another, no torn font, and every SetFont + GetAdvance of the higher-priority thread measures its own font
-//      (the lower-priority one waits until it blocks: an SVC); the lower-priority one gets its turns;
-//   3. a higher-priority thread takes the engine between two calls of a lower-priority one that does not block: it does not wait for that one's SVC;
-//   4. a lower-priority thread waits until the owner blocks: its call ends after the owner's SVC, not before;
-//   5. a thread pinned to another core, and one whose mask has three cores, wait only for the call in progress, not for the owner's SVC;
-//   6. a native HLE wait gives the engine back (a waiter goes on before the owner leaves it), and so does the owner's exit;
-//   7. Finalize frees the engine's slot; an engine at the same address takes one anew.
-// Build and run: make GAME=<id> peanuts-fontll (engine/host/tests/Makefile, part of peanuts-host); ./t_peanuts_fontll
+// Real guest threads call rt-scheduler's font hooks with a fake SDK engine.
+// SetFont clears the font before replacing it. GetAdvance must see the same
+// non-null font on both reads, even when two threads share a core.
+// Build and run with make GAME=<id> peanuts-fontll on Linux.
 #define _GNU_SOURCE
 #include "../dm.h"
 #include <assert.h>
@@ -22,9 +12,17 @@
 #undef dm_slot_get
 #define dm_slot_get(s) ((void *)0)
 #include "../hle_thread.c"
-#include "../hle_fontll.c"
+#include "../hle.h"
 
-// ---- the host services hle_thread.c and hle_fontll.c take from other files ----
+extern const hle_force_ent pn_fontll_force[];
+extern void pn_fontll_attach(void);
+extern bool pn_fontll_has(void *engine);
+typedef uint64_t (*font_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+#define h_fontll_Finalize ((font_fn)pn_fontll_force[0].fn)
+#define h_fontll_SetFont ((font_fn)pn_fontll_force[2].fn)
+#define h_fontll_GetAdvance ((font_fn)pn_fontll_force[8].fn)
+
+// ---- the host services hle_thread.c and rt-scheduler take from other files ----
 struct dm_flags g_flag;
 uint64_t g_t0_ns;
 void crash_thread_init(void) {}
@@ -156,6 +154,7 @@ static const char FONT_A[] = "A", FONT_B[] = "B";
 int main(void) {
     signal(SIGALRM, on_alarm); alarm(60);
     setenv("DM_CORE_PREEMPT", "0", 1);
+    pn_fontll_attach();
     svc_thread_main_init();
     // The test's own thread on core 1: on core 0 its StartThread of a higher-priority thread of core 0 would wait until that one blocks (a same-core handoff),
     //   and the owners below work without blocking until this thread tells them to stop
@@ -238,12 +237,11 @@ int main(void) {
     {
         static fake_eng_t e;
         h_fontll_GetAdvance(&e, 0, 0, 0, 0, 0, 0, 0);
-        int had = 0, has = 0;
-        for (unsigned i = 0; i < font_engs.n; i++) had |= font_engs.engines[i].engine == (uintptr_t)&e;
+        int had = pn_fontll_has(&e);
         h_fontll_Finalize(&e, 0, 0, 0, 0, 0, 0, 0);
-        for (unsigned i = 0; i < font_engs.n; i++) has |= font_engs.engines[i].engine == (uintptr_t)&e;
+        int has = pn_fontll_has(&e);
         h_fontll_GetAdvance(&e, 0, 0, 0, 0, 0, 0, 0);
-        int again = 0; for (unsigned i = 0; i < font_engs.n; i++) again |= font_engs.engines[i].engine == (uintptr_t)&e;
+        int again = pn_fontll_has(&e);
         check(had && !has && again, "7 Finalize frees the engine's slot, and the engine takes one again on its next call");
     }
     printf("%s\n", g_fail ? "FAILED" : "all passed");

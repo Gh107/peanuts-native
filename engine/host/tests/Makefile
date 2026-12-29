@@ -868,14 +868,14 @@ $(B)/t_peanuts_syncstress: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_syncstress.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 $(B)/t_peanuts_syncstress_old: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -DDM_TEST_CV_OLD_ORDER -I.. $(GINC) -o $@ t_peanuts_syncstress.c $(call RT_LINK,scheduler) $(PLAT_LIB)
-# t_peanuts_fontll: hle_fontll.c's font engines used by one thread at a time, as a Horizon core keeps them, with real threads and a fake engine: the race straight into
+# t_peanuts_fontll: rt-scheduler's font engines used by one thread at a time, as a Horizon core keeps them, with real threads and a fake engine: the race straight into
 # the engine first (the check that the test sees it), then the take-overs (no call beside another, a higher-priority thread's sequences on its own font, who waits for
 # whom by core and priority, a native wait and an exit giving the engine back, Finalize freeing its slot)
 .PHONY: peanuts-fontll
 peanuts-fontll: $(B)/t_peanuts_fontll
 	$(B)/t_peanuts_fontll
 peanuts-host: peanuts-fontll
-$(B)/t_peanuts_fontll: t_peanuts_fontll.c ../hle_thread.c ../hle_fontll.c ../hle.h ../dm.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_peanuts_fontll: t_peanuts_fontll.c ../hle_thread.c ../hle.h ../dm.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_fontll.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 # t_lockspin (ArbitrateLock's short spin, hle_thread.c lock_spin, GitHub issue #392) on a Linux PC: the test unit as on the Mac, hle_thread.c through
 # t_peanuts_lockspin_host.c (the x86 setup and stubs of t_peanuts_syncstress.c)

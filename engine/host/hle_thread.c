@@ -173,10 +173,10 @@ static thr_t *cur(void) {
     if (!t) die("thread SVC called from a non-guest thread");
     return t;
 }
-// a resource the SDK leaves to Horizon's cores to keep apart (hle_fontll.c's font engines, peanuts-docs/reference/threads.md "Two threads of one core in a
-//   font engine"): dm_core_excl_held says the calling thread holds one, dm_core_excl_release gives back what it holds. A thread blocks at its SVCs and in native HLE
-//   waits (thr_svc_enter, dm_thread_native_wait), and on Horizon its core then runs another thread
+// The SDK relies on core exclusion between font calls. An SVC or native wait releases idle engines.
+// Rust cannot access the host's C TLS directly. Keep the fast check here on the SVC path.
 __thread int dm_core_excl_held;
+void dm_core_excl_set(int held) { dm_core_excl_held = held; }
 void (*dm_core_excl_release)(void);
 uint64_t dm_thread_id_self(void) { thr_t *t = pthread_getspecific(g_keythr); return t ? t->id : 0; }
 

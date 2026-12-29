@@ -5,7 +5,7 @@
 //! once. So here a call never runs beside another into the same engine, and between two threads pinned to one core the engine
 //! stays with the one that used it last until that one blocks, unless the other has the higher priority.
 //!
-//! The C side keeps the lock around every call here, the waits, the threads' cores and priorities, and the log.
+//! The host adapter in fontll.rs handles locking and waits. hle_thread.c reports cores and priorities.
 
 /// How many engines there can be at once.
 pub const PN_FONT_ENGINES: usize = 64;
