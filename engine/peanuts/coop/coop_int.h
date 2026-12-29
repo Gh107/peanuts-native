@@ -2,7 +2,7 @@
 // includes the platform's socket headers.
 #pragma once
 #include "coop.h"
-#include "../../include/pn_multiplayer.h"   // internet play (crates/rt-multiplayer local/auth.rs) and DNS-SD discovery rules (local/disc.rs)
+#include "../../include/pn_multiplayer.h"   // internet play (local/auth.rs), DNS-SD (local/disc.rs), LDN rules (local/ldn.rs), transport (local/mpnet.rs) and virtual UDP sockets (local/vnet.rs)
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,19 +63,6 @@ int cplat_local_addrs(caddr *out, int max, int profiles);
 #define LDN_NODES 8
 #define LDN_ADV_MAX 0x180
 #define VIP_PREFIX 0xA9FE0000u    // 169.254.0.0
-#define VQ COOP_QUEUE_MAX
-
-typedef struct vdgram { uint32_t src_ip; uint16_t src_port; uint16_t len; uint8_t data[]; } vdgram;
-typedef struct vsock {
-    int used, nonblock, bcast, bound;
-    uint32_t bind_ip; uint16_t port;
-    int connected; uint32_t peer_ip; uint16_t peer_port;   // connect(): the default destination, and the only source received
-    int64_t rcvtimeo_ms;                                   // SO_RCVTIMEO: how long a blocking read waits (0: until data)
-    int nbflag;                                            // the O_NONBLOCK bit F_SETFL turned it on with (0x800 or 4), which F_GETFL answers
-    uint32_t rcvbuf, sndbuf;                               // SO_RCVBUF / SO_SNDBUF as the game set them (0: the default)
-    vdgram *q[VQ]; int qh, qn;
-    uint64_t sends, recvs, drops, bsends;
-} vsock;
 
 // A token bucket in thousandths of a token: rate per second, burst in whole tokens
 typedef struct { int64_t milli, last; } bucket;
@@ -230,10 +217,8 @@ struct coop_node {
     uint64_t refused_src, refused_join, bad_input, rate_drops, udp_junk;
     int64_t log_src_at, log_junk_at;
     cdisc disc;
-    // vnet
-    vsock sk[COOP_FD_MAX];
-    uint16_t next_eph;
-    uint64_t log_dgrams;
+    // vnet (crates/rt-multiplayer/src/local/vnet.rs)
+    struct PnCoopVnet *vnet;
     // relay UDP extension: one UDP socket for every link with a relay token, and a buffer to put the relay's header in front
     csock x_rsock;
     uint8_t x_buf[16 + MP_UDP_HDR3 + MP_DG_HDR + COOP_DGRAM_MAX + CAUTH_TAG];

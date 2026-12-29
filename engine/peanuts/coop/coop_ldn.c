@@ -126,7 +126,6 @@ coop_node *coop_create(const coop_cfg *c) {
     n->rc.s = CSOCK_BAD;
     for (int i = 0; i < HOST_CONNS; i++) n->hc[i].s = CSOCK_BAD;
     for (int i = 0; i < PEERS; i++) n->pr[i].c.s = CSOCK_BAD;
-    n->next_eph = 49152;
     cdisc_init(n);
     return n;
 }

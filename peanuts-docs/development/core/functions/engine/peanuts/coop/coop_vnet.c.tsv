@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	autobind			moved	crates/rt-multiplayer/src/local/vnet.rs::autobind	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	events			moved	crates/rt-multiplayer/src/local/vnet.rs::poll_events	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	get			moved	crates/rt-multiplayer/src/local/vnet.rs::get	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	hexstr			moved	crates/rt-multiplayer/src/local/vnet.rs::pn_hz_vnet_deliver	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	ipstr			moved	crates/rt-multiplayer/src/local/vnet.rs::pn_hz_vnet_bind	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	port_used			moved	crates/rt-multiplayer/src/local/vnet.rs::port_used	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	q_free			moved	crates/rt-multiplayer/src/local/vnet.rs::pn_hz_vnet_close	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	sa_put			moved	crates/rt-multiplayer/src/local/vnet.rs::sa_put	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	want_log			moved	crates/rt-multiplayer/src/local/vnet.rs::want_log	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	

@@ -50,6 +50,31 @@
 #define PN_LOCAL_LDN_INVALID_ARGUMENT 49355
 
 /**
+ * First virtual socket descriptor per node (`COOP_FD_BASE`).
+ */
+#define PN_VNET_FD_BASE 256
+
+/**
+ * Maximum simultaneous virtual sockets per node (`COOP_FD_MAX`).
+ */
+#define PN_VNET_FD_MAX 32
+
+/**
+ * Maximum payload bytes in a virtual UDP datagram (`COOP_DGRAM_MAX`).
+ */
+#define PN_VNET_DGRAM_MAX 4096
+
+/**
+ * Maximum queued datagrams per socket before the oldest is dropped (`COOP_QUEUE_MAX`).
+ */
+#define PN_VNET_QUEUE_MAX 256
+
+/**
+ * Returned by [`pn_hz_vnet_recvfrom_try`] when a blocking socket has no datagram queued yet.
+ */
+#define PN_VNET_WAIT -1001
+
+/**
  * Size of a Horizon `FriendImpl` entry in bytes.
  */
 #define PN_FRIEND_SIZE 512
@@ -83,6 +108,11 @@
  * Length in bytes of a decoded SHA-256 SPKI digest.
  */
 #define PN_TRUST_SHA256_LEN 32
+
+/**
+ * Per-node virtual UDP socket table owned behind an opaque pointer by `coop_node`.
+ */
+typedef struct PnCoopVnet PnCoopVnet;
 
 /**
  * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
@@ -259,6 +289,29 @@ typedef struct PnLocalHostList {
      */
     uint16_t ports[PN_LOCAL_HOSTS_MAX];
 } PnLocalHostList;
+
+/**
+ * Callback receiving one NUL-terminated log line without a trailing newline.
+ */
+typedef void (*PnCoopLog)(void *user, const char *line);
+
+/**
+ * Resolved source port and destination endpoint produced by [`pn_hz_vnet_sendto_prep`].
+ */
+typedef struct PnCoopSendTarget {
+    uint16_t src_port;
+    uint16_t dst_port;
+    uint32_t dst_ip;
+} PnCoopSendTarget;
+
+/**
+ * Poll descriptor matching `coop_pollfd` (`engine/peanuts/coop/coop.h`) and POSIX `struct pollfd`.
+ */
+typedef struct PnCoopPollFd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+} PnCoopPollFd;
 
 /**
  * Upstream `GetPlayHistoryRegistrationKey` callback signature.
@@ -1022,6 +1075,204 @@ int pn_mp_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32
  * `out` must be non-null and writable for a `PnLocalHostList`.
  */
 int pn_mp_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
+
+/**
+ * Allocates a virtual socket table (`next_eph = 49152`) bound to the node's log hook.
+ *
+ * # Safety
+ * `log_user` must remain valid for any `log_cb` invocation until [`pn_hz_vnet_free`] is called.
+ */
+struct PnCoopVnet *pn_hz_vnet_new(PnCoopLog log_cb, void *log_user);
+
+/**
+ * Frees a table from [`pn_hz_vnet_new`]; `NULL` is a no-op.
+ *
+ * # Safety
+ * `v` is `NULL` or a live pointer returned by [`pn_hz_vnet_new`].
+ */
+void pn_hz_vnet_free(struct PnCoopVnet *v);
+
+/**
+ * Returns `1` when `fd` names an open virtual socket in `v`, else `0`.
+ *
+ * # Safety
+ * `v` is `NULL` or a valid pointer from [`pn_hz_vnet_new`].
+ */
+int32_t pn_hz_vnet_is(const struct PnCoopVnet *v, int32_t fd);
+
+/**
+ * Opens a virtual `AF_INET` / `SOCK_DGRAM` socket when LDN is active.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access.
+ */
+int32_t pn_hz_vnet_socket(struct PnCoopVnet *v,
+                          bool ldn_active,
+                          int32_t family,
+                          int32_t sock_type,
+                          int32_t proto);
+
+/**
+ * Binds a virtual socket to a local port and optional virtual interface address.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
+ */
+int32_t pn_hz_vnet_bind(struct PnCoopVnet *v,
+                        int32_t fd,
+                        const void *sa,
+                        uint32_t len,
+                        uint32_t subnet,
+                        uint32_t own_ip);
+
+/**
+ * Closes a virtual socket, logging its counters and dropping queued datagrams.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access.
+ */
+int32_t pn_hz_vnet_close(struct PnCoopVnet *v, int32_t fd);
+
+/**
+ * Applies `SOL_SOCKET` options (`SO_BROADCAST`, `SO_RCVBUF`, `SO_SNDBUF`, `SO_RCVTIMEO`).
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `val`, when non-null, is readable for `len` bytes.
+ */
+int32_t pn_hz_vnet_setsockopt(struct PnCoopVnet *v,
+                              int32_t fd,
+                              int32_t level,
+                              int32_t opt,
+                              const void *val,
+                              uint32_t len);
+
+/**
+ * Reads `SOL_SOCKET` options (`SO_RCVTIMEO`, `SO_BROADCAST`, `SO_RCVBUF`, `SO_SNDBUF`, `SO_TYPE`, `SO_ERROR`).
+ *
+ * # Safety
+ * `v` is `NULL` or valid; when both `val` and `len` are non-null, `val` is writable for `*len` bytes.
+ */
+int32_t pn_hz_vnet_getsockopt(const struct PnCoopVnet *v,
+                              int32_t fd,
+                              int32_t level,
+                              int32_t opt,
+                              void *val,
+                              uint32_t *len);
+
+/**
+ * Writes the local `sockaddr_in` of a virtual socket.
+ *
+ * # Safety
+ * `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
+ */
+int32_t pn_hz_vnet_getsockname(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len);
+
+/**
+ * Implements `F_GETFL` and `F_SETFL`, preserving whichever `O_NONBLOCK` bit (`0x800` or `4`) the game used.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access.
+ */
+int32_t pn_hz_vnet_fcntl(struct PnCoopVnet *v,
+                         int32_t fd,
+                         int32_t cmd,
+                         int32_t val);
+
+/**
+ * Sets or clears (`AF_UNSPEC`) the default destination and source filter of a virtual UDP socket.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
+ */
+int32_t pn_hz_vnet_connect(struct PnCoopVnet *v, int32_t fd, const void *sa, uint32_t len);
+
+/**
+ * Writes the connected peer's `sockaddr_in`, or `-ENOTCONN` when unconnected.
+ *
+ * # Safety
+ * `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
+ */
+int32_t pn_hz_vnet_getpeername(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len);
+
+/**
+ * Handles `FIONREAD` (next datagram size) and `FIONBIO`, returning `-ENOTTY` otherwise.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `data`, when non-null, is valid for 4 bytes.
+ */
+int32_t pn_hz_vnet_ioctl(struct PnCoopVnet *v, int32_t fd, uint32_t request, void *data);
+
+/**
+ * Validates and prepares a virtual `sendto`, autobinding, updating counters and logging.
+ * On success returns `len` as `i64` and fills `out_target` for `cmp_route`.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `buf` (`len > 0`), `sa` (`salen` bytes) and `out_target` are valid when non-null.
+ */
+int64_t pn_hz_vnet_sendto_prep(struct PnCoopVnet *v,
+                               int32_t fd,
+                               bool ldn_ready,
+                               uint32_t subnet,
+                               const void *buf,
+                               uint64_t len,
+                               const void *sa,
+                               uint32_t salen,
+                               struct PnCoopSendTarget *out_target);
+
+/**
+ * Attempts one non-blocking receive; returns bytes/`MSG_TRUNC` full len, `-EBADF`/`-EAGAIN`, or [`PN_VNET_WAIT`].
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `buf`, `sa`/`salen` and `out_rcvtimeo_ms` are writable when non-null.
+ */
+int64_t pn_hz_vnet_recvfrom_try(struct PnCoopVnet *v,
+                                int32_t fd,
+                                bool io_on,
+                                void *buf,
+                                uint64_t len,
+                                int32_t flags,
+                                void *sa,
+                                uint32_t *salen,
+                                int64_t *out_rcvtimeo_ms);
+
+/**
+ * Evaluates one `poll` pass across `nfds` entries, updating `revents` and returning the ready count.
+ *
+ * # Safety
+ * `v` is `NULL` or valid; when `nfds > 0`, `fds` points to `nfds` valid [`PnCoopPollFd`] structs.
+ */
+int32_t pn_hz_vnet_poll_once(const struct PnCoopVnet *v,
+                             struct PnCoopPollFd *fds,
+                             uint64_t nfds);
+
+/**
+ * Evaluates one `select` pass over up to 1024 descriptors; returns ready count, `-EINVAL`, or `-EBADF`.
+ *
+ * # Safety
+ * `v` is `NULL` or valid; non-null `*_in`/`*_out` pointers cover `(min(nfds, 1024) + 63) / 64` `u64` words.
+ */
+int32_t pn_hz_vnet_select_once(const struct PnCoopVnet *v,
+                               int32_t nfds,
+                               const uint64_t *rd_in,
+                               const uint64_t *wr_in,
+                               const uint64_t *ex_in,
+                               uint64_t *rd_out,
+                               uint64_t *wr_out,
+                               uint64_t *ex_out);
+
+/**
+ * Delivers an inbound virtual UDP datagram to the first matching bound socket in `v`.
+ *
+ * # Safety
+ * `v` is `NULL` or valid with exclusive access; `data` is readable for `len` bytes when `len > 0`.
+ */
+void pn_hz_vnet_deliver(struct PnCoopVnet *v,
+                        uint32_t src_ip,
+                        uint16_t src_port,
+                        uint32_t dst_ip,
+                        uint16_t dst_port,
+                        const uint8_t *data,
+                        size_t len);
 
 /**
  * Returns `1` when an online session is currently open, or `0` otherwise.

@@ -6,7 +6,7 @@ Peanuts Co-op carries a game's local wireless mode between devices on the same n
 |---|---|
 | `coop.h` | the interface the host calls: roles, configuration, the nn::ldn calls, the virtual sockets |
 | `coop_ldn.c` | the nn::ldn state machine and the 0x480-byte NetworkInfo the host builds; scan and connect over the transport |
-| `coop_vnet.c` | the game's UDP sockets on a virtual 169.254.S.0/24 (descriptors 0x100 and up; the host is .1, a station with node id k is .k+1) |
+| `coop_vnet.c` | C bridge (locks, timed waits, `cmp_route`) for the game's UDP sockets on a virtual 169.254.S.0/24 (descriptors 0x100 and up; the host is .1, a station with node id k is .k+1; socket table and logic in `crates/rt-multiplayer/src/local/vnet.rs`) |
 | `coop_mpnet.c` | the transport between the devices: a star of TCP control links around the host, game datagrams over UDP |
 | `coop_disc.c` | DNS-SD discovery (Apple and Windows; Peanuts Local finds rooms through the app's own beacon instead) |
 | `coop_plat.c` | sockets, threads, locks, time and randomness |
@@ -75,5 +75,7 @@ between a build with that C and one with the Rust, each as host and as visitor.
 `python3 -m unittest tests/test_coop_disc_old_c.py`: DNS-SD LAN discovery's TXT records, host address ranking, candidate selection and name checks against the C they replaced.
 
 `python3 -m unittest tests/test_coop_ldn_old_c.py`: `local/ldn.rs` against the C helpers it replaced from `coop_ldn.c`.
+
+`python3 -m unittest tests/test_coop_vnet_old_c.py`: `local/vnet.rs` against the C virtual UDP socket table it replaced from `coop_vnet.c`.
 
 `LICENSE` is in this folder. The relay UDP extension parts come from Recompia (GPL-3.0); the folder ships as part of the GPL-3.0-or-later APK.

@@ -26,6 +26,17 @@ _Static_assert(sizeof(PnCoopDiscTxt) == sizeof(old_cdisc_txt) && offsetof(PnCoop
 _Static_assert(sizeof(PnCoopCfgParsed) == sizeof(old_coop_cfg_parsed) && offsetof(PnCoopCfgParsed, relay_port) == offsetof(old_coop_cfg_parsed, relay_port), "old_coop_cfg_parsed layout");
 _Static_assert(sizeof(PnCoopLdnNode) == sizeof(old_coop_ldn_node) && offsetof(PnCoopLdnNode, user) == offsetof(old_coop_ldn_node, user), "old_coop_ldn_node layout");
 _Static_assert(sizeof(PnCoopLdnHostInput) == sizeof(old_coop_ldn_host_input) && offsetof(PnCoopLdnHostInput, node_count) == offsetof(old_coop_ldn_host_input, node_count), "old_coop_ldn_host_input layout");
+#include "old_coop_vnet.h"
+_Static_assert(sizeof(PnCoopPollFd) == sizeof(old_vnet_pollfd) &&
+               offsetof(PnCoopPollFd, fd) == offsetof(old_vnet_pollfd, fd) &&
+               offsetof(PnCoopPollFd, events) == offsetof(old_vnet_pollfd, events) &&
+               offsetof(PnCoopPollFd, revents) == offsetof(old_vnet_pollfd, revents),
+               "PnCoopPollFd layout matches old_vnet_pollfd");
+_Static_assert(sizeof(PnCoopSendTarget) == sizeof(old_vnet_send_target) &&
+               offsetof(PnCoopSendTarget, src_port) == offsetof(old_vnet_send_target, src_port) &&
+               offsetof(PnCoopSendTarget, dst_port) == offsetof(old_vnet_send_target, dst_port) &&
+               offsetof(PnCoopSendTarget, dst_ip) == offsetof(old_vnet_send_target, dst_ip),
+               "PnCoopSendTarget layout matches old_vnet_send_target");
 int32_t cct_eq(const void *a, const void *b, size_t n) { return old_cct_eq(a, b, n); }
 void cwipe(void *p, size_t n) { old_cwipe(p, n); }
 int32_t coop_room_normalize(const char *text, char *out) { return old_coop_room_normalize(text, out); }
@@ -93,6 +104,34 @@ void pn_coop_ldn_host_rebuild(const PnCoopLdnHostInput *input, uint8_t *out_info
 }
 int pn_coop_ldn_info_sane(uint8_t *info, char *why, size_t wn) { return old_cldn_info_sane(info, why, wn); }
 int pn_coop_ldn_filter_match(const uint8_t *info, const uint8_t *filter, uint64_t lcid) { return old_filter_match(info, filter, lcid); }
+struct PnCoopVnet *pn_hz_vnet_new(PnCoopLog log_cb, void *log_user) { return (struct PnCoopVnet *)old_vnet_new(log_cb, log_user); }
+void pn_hz_vnet_free(struct PnCoopVnet *v) { old_vnet_free((old_vnet *)v); }
+int32_t pn_hz_vnet_is(const struct PnCoopVnet *v, int32_t fd) { return old_vnet_is((const old_vnet *)v, fd); }
+int32_t pn_hz_vnet_socket(struct PnCoopVnet *v, bool ldn_active, int32_t family, int32_t sock_type, int32_t proto) { return old_vnet_socket((old_vnet *)v, ldn_active, family, sock_type, proto); }
+int32_t pn_hz_vnet_bind(struct PnCoopVnet *v, int32_t fd, const void *sa, uint32_t len, uint32_t subnet, uint32_t own_ip) { return old_vnet_bind((old_vnet *)v, fd, sa, len, subnet, own_ip); }
+int32_t pn_hz_vnet_close(struct PnCoopVnet *v, int32_t fd) { return old_vnet_close((old_vnet *)v, fd); }
+int32_t pn_hz_vnet_setsockopt(struct PnCoopVnet *v, int32_t fd, int32_t level, int32_t opt, const void *val, uint32_t len) { return old_vnet_setsockopt((old_vnet *)v, fd, level, opt, val, len); }
+int32_t pn_hz_vnet_getsockopt(const struct PnCoopVnet *v, int32_t fd, int32_t level, int32_t opt, void *val, uint32_t *len) { return old_vnet_getsockopt((const old_vnet *)v, fd, level, opt, val, len); }
+int32_t pn_hz_vnet_getsockname(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len) { return old_vnet_getsockname((const old_vnet *)v, fd, sa, len); }
+int32_t pn_hz_vnet_fcntl(struct PnCoopVnet *v, int32_t fd, int32_t cmd, int32_t val) { return old_vnet_fcntl((old_vnet *)v, fd, cmd, val); }
+int32_t pn_hz_vnet_connect(struct PnCoopVnet *v, int32_t fd, const void *sa, uint32_t len) { return old_vnet_connect((old_vnet *)v, fd, sa, len); }
+int32_t pn_hz_vnet_getpeername(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len) { return old_vnet_getpeername((const old_vnet *)v, fd, sa, len); }
+int32_t pn_hz_vnet_ioctl(struct PnCoopVnet *v, int32_t fd, uint32_t request, void *data) { return old_vnet_ioctl((old_vnet *)v, fd, request, data); }
+int64_t pn_hz_vnet_sendto_prep(struct PnCoopVnet *v, int32_t fd, bool ldn_ready, uint32_t subnet, const void *buf, uint64_t len, const void *sa, uint32_t salen, struct PnCoopSendTarget *out_target) {
+    return old_vnet_sendto_prep((old_vnet *)v, fd, ldn_ready, subnet, buf, len, sa, salen, (old_vnet_send_target *)out_target);
+}
+int64_t pn_hz_vnet_recvfrom_try(struct PnCoopVnet *v, int32_t fd, bool io_on, void *buf, uint64_t len, int32_t flags, void *sa, uint32_t *salen, int64_t *out_rcvtimeo_ms) {
+    return old_vnet_recvfrom_try((old_vnet *)v, fd, io_on, buf, len, flags, sa, salen, out_rcvtimeo_ms);
+}
+int32_t pn_hz_vnet_poll_once(const struct PnCoopVnet *v, struct PnCoopPollFd *fds, uint64_t nfds) {
+    return old_vnet_poll_once((const old_vnet *)v, (old_vnet_pollfd *)fds, nfds);
+}
+int32_t pn_hz_vnet_select_once(const struct PnCoopVnet *v, int32_t nfds, const uint64_t *rd_in, const uint64_t *wr_in, const uint64_t *ex_in, uint64_t *rd_out, uint64_t *wr_out, uint64_t *ex_out) {
+    return old_vnet_select_once((const old_vnet *)v, nfds, rd_in, wr_in, ex_in, rd_out, wr_out, ex_out);
+}
+void pn_hz_vnet_deliver(struct PnCoopVnet *v, uint32_t src_ip, uint16_t src_port, uint32_t dst_ip, uint16_t dst_port, const uint8_t *data, size_t len) {
+    old_vnet_deliver((old_vnet *)v, src_ip, src_port, dst_ip, dst_port, data, len);
+}
 #endif
 
 const char *pn_env_get(const char *name) { (void)name; return NULL; }   // the environment's own node is not made here
