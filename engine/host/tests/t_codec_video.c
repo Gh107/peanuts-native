@@ -53,10 +53,7 @@ int main(void) {
     _Alignas(16) static uint8_t dec[0x400], pool[3][0x40], spt[0x80], mem[16 * 16 * 4];
     uint64_t size, align, id; uint32_t idx; cv_sync sync; uint16_t w, h, cw, ch; int64_t ts; bool eos;
     setenv("DM_CODEC_THREAD", "0", 1);   // the protocol below on the submitting thread, where a picture is in its buffer when Submit returns; the decode thread at the end
-
-    // Pools: one picture each, NV12 (format 3, as Bananza asks)
-    cv_pref pref = h_cv_pref(16, 16, 3, 0);
-    cv_pref padded = pref; padded.w = 17; padded.h = 129;
+    cv_pref pref = h_cv_pref(16, 16, 3, 0), padded = h_cv_pref(17, 129, 3, 0);   // NV12, as Bananza asks
     assert(!h_cv_poolsize(&size, &align, &padded, 0) && size == 32768 && align == 16384);
     assert(!h_cv_poolsize(&size, &align, &padded, 3) && size == 3 * 32768);
     assert(!h_cv_poolsize(&size, &align, &pref, 1) && size >= 16 * 16 * 4 && align == 0x4000);   // a native image's picture on its own 16 KB page
