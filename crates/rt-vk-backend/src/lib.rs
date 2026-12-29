@@ -24,6 +24,7 @@ pub mod drawcall;
 pub mod driver_env;
 pub mod dynamic;
 pub mod effects;
+pub mod enc_binds;
 pub mod exec;
 pub mod facts;
 pub mod framegen;

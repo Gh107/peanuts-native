@@ -2840,6 +2840,18 @@ typedef struct PnVkbRcEntry {
     uint32_t kind;
 } PnVkbRcEntry;
 
+typedef struct PnVkbEncPool {
+    uint64_t layout;
+    uint64_t pool;
+    uint64_t feedback;
+    uint32_t count;
+} PnVkbEncPool;
+
+typedef struct PnVkbEncBinds {
+    uint64_t compute;
+    struct PnVkbEncPool pools[2];
+} PnVkbEncBinds;
+
 /**
  * Draw limits for one submission. Only the current part's limit changes on a split.
  * The live in-pass override is still read before each draw, even when the default is zero.
@@ -7240,6 +7252,30 @@ bool pn_vkb_rc_done(uint64_t sub,
  * `out` is valid.
  */
 bool pn_vkb_rc_find(uint64_t addr, struct PnVkbRcEntry *out);
+
+/**
+ * Only compute pipelines can be elided. Preserve graphics rebind workarounds.
+ */
+bool pn_vkb_enc_pipeline(struct PnVkbEncBinds *b, uint32_t point, uint64_t pipeline);
+
+/**
+ * A write through a different layout may disturb higher-numbered sets.
+ */
+void pn_vkb_enc_write(struct PnVkbEncBinds *b, uint32_t point, uint64_t layout, uint32_t first);
+
+/**
+ * Skip only an exact repeat of set 1 and its optional feedback set.
+ *
+ * # Safety
+ * For a supported bind, sets must point to count readable 64-bit Vulkan handles.
+ */
+bool pn_vkb_enc_sets(struct PnVkbEncBinds *b,
+                     uint32_t point,
+                     uint64_t layout,
+                     uint32_t first,
+                     uint32_t count,
+                     const void *sets,
+                     uint32_t dynamic);
 
 /**
  * Whether mid-submission chunk splitting is suppressed for the remainder of this submission.
