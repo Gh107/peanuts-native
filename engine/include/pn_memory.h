@@ -4031,6 +4031,12 @@ bool pn_mem_vp_alias(PnNvnMemoryPool *o,
 bool pn_mem_vp_any_pool(void);
 
 /**
+ * Lock-free conservative check whether `[a, a + n)` may overlap any virtual pool range.
+ * Returns `false` when no virtual pool exists or the range lies outside `[MIN_LO, MAX_HI)`.
+ */
+bool pn_mem_vp_maybe_contains(uint64_t a, uint64_t n);
+
+/**
  * Changes with every mapping, and when a sparse pool goes; 0 while there was no mapping.
  */
 uint64_t pn_mem_vp_generation(void);

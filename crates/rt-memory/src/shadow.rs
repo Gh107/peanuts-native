@@ -29,6 +29,7 @@
 //! - `destroyed`: the cache destroys the image now, `done` being the newest finished submission;
 //!   before the image's newest use is done counts as an early destroy.
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::hash::BuildHasherDefault;
@@ -110,10 +111,27 @@ type ByHandle<V> = HashMap<u64, V, BuildHasherDefault<AddressHasher>>;
 /// A view has a set of places, a cache line of them. (With one place each, a few hundred views drove
 /// a third of each other out, and each time the table was asked.)
 #[derive(Debug)]
-pub struct UseNotes([NoteSet; Self::SETS]);
+pub struct UseNotes {
+    epoch: AtomicU64,
+    sets: [NoteSet; Self::SETS],
+}
 
 /// Which view is noted (0: none), and the newest submission that used it.
 type Note = [AtomicU64; 2];
+
+const USE_TLS_SLOTS: usize = 2048;
+
+#[derive(Clone, Copy, Default)]
+struct UseTlsSlot {
+    owner: usize,
+    epoch: u64,
+    view: u64,
+    fence: Fence,
+}
+
+thread_local! {
+    static USE_TLS: [Cell<UseTlsSlot>; USE_TLS_SLOTS] = const { [const { Cell::new(UseTlsSlot { owner: 0, epoch: 0, view: 0, fence: 0 }) }; USE_TLS_SLOTS] };
+}
 
 #[repr(align(64))]
 #[derive(Debug)]
@@ -121,19 +139,25 @@ struct NoteSet([Note; UseNotes::WAYS]);
 
 impl UseNotes {
     const WAYS: usize = 4;
-    const SETS: usize = 512;
+    const SETS: usize = 2048;
 
     #[allow(clippy::new_without_default)] // (for a static)
     pub const fn new() -> Self {
-        Self(
-            [const { NoteSet([const { [const { AtomicU64::new(0) }; 2] }; Self::WAYS]) };
+        Self {
+            epoch: AtomicU64::new(1),
+            sets: [const { NoteSet([const { [const { AtomicU64::new(0) }; 2] }; Self::WAYS]) };
                 Self::SETS],
-        )
+        }
+    }
+
+    fn tls_slot(view: u64) -> usize {
+        let h = view.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        ((h ^ (h >> 32)) as usize) & (USE_TLS_SLOTS - 1)
     }
 
     fn set(&self, view: u64) -> &[Note; Self::WAYS] {
         let hash = view.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
-        &self.0[hash as usize % Self::SETS].0
+        &self.sets[hash as usize % Self::SETS].0
     }
 
     /// The place `view` is noted at.
@@ -144,24 +168,47 @@ impl UseNotes {
 
     /// Notes a use of `view` in submission `fence`; `false` when the table has to be asked.
     ///
-    /// Whoever releases the view takes it out before it reads the fence, and here the fence is
-    /// raised (or found as new) before the view is looked at again: either the release sees this
-    /// use, or this sees the release. A view that came in its place meanwhile is taken as used later
-    /// than it was. A view taken out and put back while this runs (its image was swapped) can lose the
-    /// use: what lets images go also waits for the submission being recorded.
+    /// Uses a thread-local direct-mapped cache keyed by `(self, epoch, view, fence)` so repeated
+    /// lookups of live views within one submission pay a single `Acquire` load instead of `SeqCst`
+    /// fences on shared cache lines. Any note removal or clear bumps `epoch`.
     pub fn note(&self, view: u64, fence: Fence) -> bool {
+        if view == 0 {
+            return false;
+        }
+        let owner = self as *const Self as usize;
+        let epoch = self.epoch.load(Acquire);
+        let idx = Self::tls_slot(view);
+        if USE_TLS.with(|t| {
+            let s = t[idx].get();
+            s.owner == owner && s.epoch == epoch && s.view == view && s.fence == fence
+        }) {
+            return true;
+        }
         let Some([noted, newest]) = self.at(view) else {
             return false;
         };
         if newest.load(SeqCst) < fence {
             newest.fetch_max(fence, SeqCst);
         }
-        noted.load(SeqCst) == view
+        let ok = noted.load(SeqCst) == view;
+        if ok && self.epoch.load(Acquire) == epoch {
+            USE_TLS.with(|t| {
+                t[idx].set(UseTlsSlot {
+                    owner,
+                    epoch,
+                    view,
+                    fence,
+                });
+            });
+        }
+        ok
     }
 
     /// Takes a note out: which view, and its newest use.
-    fn take([noted, newest]: &Note) -> (u64, Fence) {
-        (noted.swap(0, SeqCst), newest.swap(0, SeqCst))
+    fn take(&self, [noted, newest]: &Note) -> (u64, Fence) {
+        let out = (noted.swap(0, SeqCst), newest.swap(0, SeqCst));
+        self.epoch.fetch_add(1, Release);
+        out
     }
 
     /// Where `view` can be noted: its own place, else a free one, else the one used longest ago.
@@ -185,10 +232,11 @@ impl UseNotes {
 
     /// Forgets every note.
     pub fn clear(&self) {
-        for [noted, newest] in self.0.iter().flat_map(|s| &s.0) {
+        for [noted, newest] in self.sets.iter().flat_map(|s| &s.0) {
             noted.store(0, SeqCst);
             newest.store(0, SeqCst);
         }
+        self.epoch.fetch_add(1, Release);
     }
 }
 
@@ -258,7 +306,10 @@ impl MemShadow {
     }
 
     fn take_over(&mut self, note: &Note) {
-        let (noted, newest) = UseNotes::take(note);
+        let Some(notes) = self.notes else {
+            return;
+        };
+        let (noted, newest) = notes.take(note);
         if let Some(&(h, _)) = self.views.get(&noted) {
             self.lt.use_at(h, newest);
         }
