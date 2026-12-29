@@ -156,21 +156,14 @@ static void pool_native_write(cv_pool *p, uint32_t i, const vpx_image_t *im, int
 // fills, and how many gaps passed 1.5 times the median: the visible stutter), the game's reads that found no picture yet (the decoder behind), the decoded pictures waiting
 // for a released buffer (the decoder ahead) and the packets refused for it. Ocarina of Time's AV1 opening (dav1d on the CPU, Galaxy S25) stuttered while the renderer held 60 fps
 static int cv_stat_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_CODEC_STATS"); on = e && *e && *e != '0'; } return on; }
-static int cv_fcmp(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
-static void cv_pct(float *v, uint32_t n, float *p50, float *p95, float *mx) {
-    if (!n) { *p50 = *p95 = *mx = 0; return; }
-    qsort(v, n, sizeof *v, cv_fcmp); *p50 = v[n / 2]; *p95 = v[n * 95 / 100 < n ? n * 95 / 100 : n - 1]; *mx = v[n - 1];
-}
 static void cv_stat_flush(cv_dec *d, uint64_t now, const char *why) {   // decoder lock held
     if (!d->st.ndec && !d->st.ngap && !d->st.nfill) { d->st.t0 = now; return; }
-    float d50, d95, dmx, g50, g95, gmx; uint32_t late = 0;
-    cv_pct(d->st.dec_ms, d->st.ndec, &d50, &d95, &dmx);
-    cv_pct(d->st.gap_ms, d->st.ngap, &g50, &g95, &gmx);
-    for (uint32_t k = 0; k < d->st.ngap; k++) if (d->st.gap_ms[k] > 1.5f * g50) late++;
+    PnVideoTiming dec = pn_hz_video_timing(d->st.dec_ms, d->st.ndec);
+    PnVideoTiming gap = pn_hz_video_timing(d->st.gap_ms, d->st.ngap);
     LOG("[codec] %s decoder %u, %.1f s%s: %u packets decoded in p50 %.1f / p95 %.1f / max %.1f ms (%s, %s); %u pictures filled, the game took them every p50 %.1f / p95 %.1f / "
         "max %.1f ms (%u gaps over 1.5x the median); the game found no picture %u times; pictures waiting for a buffer %.1f on average, %u at most; %u packets refused (DM_CODEC_STATS)",
-        k_cv_name[d->codec], d->id, (now - d->st.t0) / 1e9, why, d->st.ndec, d50, d95, dmx, d->th_ok ? "on the decode thread" : "on the game's thread", d->codec == CV_AV1 ? mav1_backend(d->av1) : d->codec == CV_H264 ? "VideoToolbox" : "libvpx",
-        d->st.nfill, g50, g95, gmx, late, d->st.none, d->st.held_n ? (double)d->st.held_sum / d->st.held_n : 0.0, d->st.held_max, d->st.refused);
+        k_cv_name[d->codec], d->id, (now - d->st.t0) / 1e9, why, d->st.ndec, dec.p50, dec.p95, dec.max, d->th_ok ? "on the decode thread" : "on the game's thread", d->codec == CV_AV1 ? mav1_backend(d->av1) : d->codec == CV_H264 ? "VideoToolbox" : "libvpx",
+        d->st.nfill, gap.p50, gap.p95, gap.max, gap.late, d->st.none, d->st.held_n ? (double)d->st.held_sum / d->st.held_n : 0.0, d->st.held_max, d->st.refused);
     uint64_t last = d->st.last_pic_ns; memset(&d->st, 0, sizeof d->st); d->st.t0 = now; d->st.last_pic_ns = last;
 }
 static void cv_stat_tick(cv_dec *d, uint64_t now) { if (!d->st.t0) d->st.t0 = now; else if (now - d->st.t0 >= 5000000000ull) cv_stat_flush(d, now, ""); }

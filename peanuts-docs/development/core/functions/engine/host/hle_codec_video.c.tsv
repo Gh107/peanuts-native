@@ -4,3 +4,5 @@ function	dm_native_image_blank		dab395a13	gone			dead: no caller since the first
 function	dm_native_image_blank_free		dab395a13	gone			dead: no caller since the first import; GameChat pictures come from dm_chat_camera_image
 function	native_size			moved	crates/rt-horizon/src/video_layout.rs::pn_hz_video_layout	crates/rt-horizon/src/video_layout.rs::rows_and_pictures_round_independently
 function	native_stride			moved	crates/rt-horizon/src/video_layout.rs::pn_hz_video_layout	crates/rt-horizon/src/video_layout.rs::rows_and_pictures_round_independently
+function	cv_pct			moved	crates/rt-horizon/src/video_layout.rs::pn_hz_video_timing	crates/rt-horizon/src/video_layout.rs::codec_percentiles_and_strict_late_threshold
+function	cv_fcmp			moved	crates/rt-horizon/src/video_layout.rs::pn_hz_video_timing	crates/rt-horizon/src/video_layout.rs::codec_percentiles_and_strict_late_threshold
