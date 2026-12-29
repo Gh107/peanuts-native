@@ -2,8 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! A dual-source fragment module made from a base module when the library has no dual-source one
 //! (formerly `vka_spv_dual_src` in `engine/gfx/vk_android/vka_spvpatch.c`): the one Output variable at Location 1, with no
-//! Index decoration, moves to Location 0, Index 1. The words are walked as the C function walks them, so a module
-//! is refused with the same text.
+//! Index decoration, moves to Location 0, Index 1. The primary output can have an explicit Index 0.
 
 use crate::spv::*;
 
@@ -48,7 +47,9 @@ pub fn dual_src(w: &[u32]) -> Result<Vec<u32>, String> {
         if op == OP_VARIABLE && len >= 4 && w[i + 3] == SC_OUTPUT && (w[i + 2] as usize) < bound {
             let id = w[i + 2] as usize;
             any_idx1 |= has_idx[id] && idx_one[id];
-            if loc[id] == 0 && !has_idx[id] {
+            // An explicit Index 0 names the primary source too. Only the
+            // secondary output needs its Index decoration inserted below.
+            if loc[id] == 0 && !idx_one[id] {
                 out0 = id;
             } else if loc[id] == 1 {
                 out1 = id;
