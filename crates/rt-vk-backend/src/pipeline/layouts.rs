@@ -101,10 +101,21 @@ type CreateLayout =
 struct Set([usize; STAGES], bool);
 
 type LayoutPair = (&'static Set, &'static PnVkbLayout);
+const GFX_LAYOUT_SLOTS: usize = 1024;
 const COMPUTE_LAYOUT_SLOTS: usize = 8;
 
 /// Generation counter for layout TLS cache invalidation (bumped if layouts are ever cleared/destroyed).
 static LAYOUT_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn gfx_layout_slot(set: &Set) -> usize {
+    let mut h = 0u64;
+    for &p in &set.0 {
+        h ^= (p as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h = h.rotate_left(13).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    ((h ^ (h >> 32) ^ (h >> 16)) as usize) & (GFX_LAYOUT_SLOTS - 1)
+}
 
 #[inline]
 fn compute_layout_slot(set: &Set) -> usize {
@@ -115,8 +126,8 @@ fn compute_layout_slot(set: &Set) -> usize {
 
 struct LayoutTlsCache {
     epoch: Cell<u64>,
-    /// Last graphics layout lookup, kept separate so compute dispatches cannot evict it.
-    last_gfx: Cell<Option<LayoutPair>>,
+    /// Direct-mapped graphics layout cache so multi-shader frames do not thrash a single slot.
+    gfx_recent: [Cell<Option<LayoutPair>>; GFX_LAYOUT_SLOTS],
     /// Last compute layout lookup plus a small direct-mapped table for multi-dispatch frames.
     last_compute: Cell<Option<LayoutPair>>,
     compute_recent: [Cell<Option<LayoutPair>>; COMPUTE_LAYOUT_SLOTS],
@@ -126,7 +137,7 @@ impl LayoutTlsCache {
     const fn new() -> Self {
         Self {
             epoch: Cell::new(0),
-            last_gfx: Cell::new(None),
+            gfx_recent: [const { Cell::new(None) }; GFX_LAYOUT_SLOTS],
             last_compute: Cell::new(None),
             compute_recent: [const { Cell::new(None) }; COMPUTE_LAYOUT_SLOTS],
         }
@@ -135,7 +146,9 @@ impl LayoutTlsCache {
     #[inline]
     fn sync_epoch(&self, epoch: u64) {
         if self.epoch.get() != epoch {
-            self.last_gfx.set(None);
+            for slot in &self.gfx_recent {
+                slot.set(None);
+            }
             self.last_compute.set(None);
             for slot in &self.compute_recent {
                 slot.set(None);
@@ -148,7 +161,10 @@ impl LayoutTlsCache {
     fn get(&self, set: &Set, compute: bool, epoch: u64) -> Option<LayoutPair> {
         self.sync_epoch(epoch);
         if !compute {
-            return self.last_gfx.get().filter(|(last, _)| **last == *set);
+            let slot = gfx_layout_slot(set);
+            return self.gfx_recent[slot]
+                .get()
+                .filter(|(last, _)| **last == *set);
         }
         if let Some(pair) = self.last_compute.get().filter(|(last, _)| **last == *set) {
             return Some(pair);
@@ -166,7 +182,7 @@ impl LayoutTlsCache {
         self.sync_epoch(epoch);
         let pair = Some((set, layout));
         if !compute {
-            self.last_gfx.set(pair);
+            self.gfx_recent[gfx_layout_slot(set)].set(pair);
         } else {
             self.last_compute.set(pair);
             self.compute_recent[compute_layout_slot(set)].set(pair);
@@ -470,6 +486,24 @@ mod tests {
         assert_eq!(cache.get(&col_cs, true, epoch).unwrap().1.layout, 202);
         assert_eq!(cache.get(&other_cs, true, epoch).unwrap().1.layout, 303);
         assert_eq!(cache.last_compute.get().unwrap().1.layout, 303);
+    }
+
+    #[test]
+    fn graphics_layout_cache_keeps_multiple_shader_sets_resident() {
+        let cache = LayoutTlsCache::new();
+        let epoch = 1;
+        let sets: Vec<_> = (0..16usize)
+            .map(|i| {
+                let s = make_set(0xc_0000 + i * 0x100, 0, false);
+                let (k, l) = leak_layout(&s, 500 + i as u64);
+                cache.insert(k, l, false, epoch);
+                (s, 500 + i as u64)
+            })
+            .collect();
+        for (s, expected) in &sets {
+            assert_eq!(cache.get(s, false, epoch).unwrap().1.layout, *expected);
+        }
+        assert!(cache.get(&sets[0].0, false, epoch + 1).is_none());
     }
 
     #[test]

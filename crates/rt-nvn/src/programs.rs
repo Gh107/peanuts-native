@@ -25,6 +25,10 @@ use std::ffi::c_void;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem::{MaybeUninit, size_of};
 use std::ptr;
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering::{Acquire, Release},
+};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 type StageKey = [u8; 8];
@@ -113,6 +117,20 @@ struct Programs {
 }
 
 static PROGRAMS: Mutex<Programs> = Mutex::new(Programs::new());
+/// Bumped on every `set`, `made`, or `forget` to invalidate thread-local `bind()` caches.
+static PROGRAMS_GEN: AtomicU64 = AtomicU64::new(1);
+const PROG_TLS_SLOTS: usize = 256;
+
+thread_local! {
+    static PROG_TLS: [std::cell::Cell<Option<(u64, Kept)>>; PROG_TLS_SLOTS] =
+        const { [const { std::cell::Cell::new(None) }; PROG_TLS_SLOTS] };
+}
+
+#[inline]
+fn prog_tls_slot(serial: u64) -> usize {
+    let h = serial.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((h ^ (h >> 32)) as usize) & (PROG_TLS_SLOTS - 1)
+}
 
 fn programs() -> MutexGuard<'static, Programs> {
     PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -164,6 +182,7 @@ impl Programs {
                 copy,
             },
         );
+        PROGRAMS_GEN.fetch_add(1, Release);
     }
 
     fn key(&self, serial: u64, stage: u32) -> Option<StageKey> {
@@ -181,6 +200,7 @@ impl Programs {
         });
         r.key[stage as usize] = key;
         r.ok |= 1 << stage;
+        PROGRAMS_GEN.fetch_add(1, Release);
     }
 
     /// Whether the object at `at` may drop its serial's record: the owner may, and so may anyone when it has none. Also
@@ -193,6 +213,7 @@ impl Programs {
     fn forget(&mut self, serial: u64, at: usize) {
         if self.owns(serial, at) {
             self.records.remove(&serial);
+            PROGRAMS_GEN.fetch_add(1, Release);
         }
     }
 
@@ -455,6 +476,24 @@ pub unsafe extern "C" fn pn_nvn_prog_drop(p: *const PnNvnProgram) {
 pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNvnProgramCopy {
     // SAFETY: the caller's contract.
     let p = unsafe { *p };
+    if p.serial != 0 {
+        let epoch = PROGRAMS_GEN.load(Acquire);
+        let idx = prog_tls_slot(p.serial);
+        if let Some((g, kept)) = PROG_TLS.with(|c| c[idx].get())
+            && g == epoch
+            && holds(kept.0, &p, kept.0.ok)
+        {
+            return kept.0;
+        }
+        let found = programs().bind(&p);
+        if let Some(kept) = found {
+            if PROGRAMS_GEN.load(Acquire) == epoch {
+                PROG_TLS.with(|c| c[idx].set(Some((epoch, kept))));
+            }
+            return kept.0;
+        }
+        return ptr::null();
+    }
     programs().bind(&p).map_or(ptr::null(), |kept| kept.0)
 }
 
@@ -975,5 +1014,33 @@ mod tests {
         assert_eq!((CALLS.with(Cell::get), LAST_N.with(Cell::get)), (2, 2));
         assert_eq!((p.magic, p.nstage, p.serial), (PN_NVN_PROG_MAGIC, 2, 0));
         assert_eq!(&p.sd[..2], &stages);
+    }
+
+    #[test]
+    fn prog_bind_tls_cache_invalidates_on_set_made_forget() {
+        let serial = 0xfeed_0001u64;
+        let mut p = PnNvnProgram {
+            magic: PN_NVN_PROG_MAGIC,
+            nstage: 1,
+            serial,
+            ..PnNvnProgram::default()
+        };
+        let mut k0 = [[0u8; 8]; 6];
+        k0[0] = [1; 8];
+        programs().set(serial, 0x100, k0, 1);
+        // SAFETY: local `p`.
+        let c1 = unsafe { pn_nvn_prog_bind(&p) };
+        // SAFETY: returned copy lives in static arena.
+        assert_eq!(unsafe { (*c1).key[0] }, [1; 8]);
+        let c2 = unsafe { pn_nvn_prog_bind(&p) };
+        assert_eq!(c1, c2);
+        programs().made(serial, 1, [2; 8]);
+        let c3 = unsafe { pn_nvn_prog_bind(&p) };
+        assert_eq!(unsafe { (*c3).key[1] }, [2; 8]);
+        assert_eq!(unsafe { (*c3).ok }, 3);
+        programs().forget(serial, 0x100);
+        p.nstage = 1;
+        let c4 = unsafe { pn_nvn_prog_bind(&p) };
+        assert_eq!(unsafe { (*c4).ok }, 0);
     }
 }

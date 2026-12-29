@@ -3,7 +3,8 @@
 //! Bounded O(1) shader-key-to-shard index with binary sidecar persistence (`<parts>.sidx`)
 //! and a shard LRU victim selector.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -169,7 +170,7 @@ fn remap_state(state: &mut ShardIdxState, remap: &[i32]) {
         state.hits.clear();
         return;
     }
-    let mut next_committed = HashMap::with_capacity(state.committed.len());
+    let mut next_committed = HashMap::with_capacity_and_hasher(state.committed.len(), Default::default());
     for (&key, &old_idx) in &state.committed {
         if let Some(new_idx) = map_shard(remap, old_idx) {
             next_committed.insert(key, new_idx);
@@ -184,7 +185,7 @@ fn remap_state(state: &mut ShardIdxState, remap: &[i32]) {
         }
     }
 
-    let mut next_hits = HashMap::with_capacity(state.hits.len());
+    let mut next_hits = HashMap::with_capacity_and_hasher(state.hits.len(), Default::default());
     for (&key, &old_idx) in &state.hits {
         if let Some(new_idx) = map_shard(remap, old_idx) {
             next_hits.insert(key, new_idx);
@@ -197,7 +198,7 @@ fn decode_entries(body: &[u8], count: usize) -> Option<HashMap<(u8, u64), u16>> 
     if body.len() != count.checked_mul(ENTRY_BYTES)? {
         return None;
     }
-    let mut map = HashMap::with_capacity(count);
+    let mut map = HashMap::with_capacity_and_hasher(count, Default::default());
     for chunk in body.chunks_exact(ENTRY_BYTES) {
         if chunk[1..8] != [0u8; 7] || chunk[18..24] != [0u8; 6] {
             return None;
@@ -565,7 +566,7 @@ mod tests {
 
     #[test]
     fn insert_lookup_and_overwrite() {
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         assert_eq!(map.get(&(1, 42)), None);
         record_in(&mut map, 1, 42, 3);
         record_in(&mut map, 2, 42, 7);
@@ -578,7 +579,7 @@ mod tests {
 
     #[test]
     fn capacity_limit_drops_new_keys_but_allows_overwrite() {
-        let mut map = HashMap::with_capacity(PN_PSO_SHARD_IDX_MAX_ENTRIES);
+        let mut map = HashMap::with_capacity_and_hasher(PN_PSO_SHARD_IDX_MAX_ENTRIES, Default::default());
         for i in 0..PN_PSO_SHARD_IDX_MAX_ENTRIES {
             map.insert((1, i as u64), (i % 16) as u16);
         }
@@ -597,7 +598,7 @@ mod tests {
     fn atomic_save_and_load_roundtrip() {
         let path = unique_temp_path("roundtrip");
         let tmp = tmp_path_for(&path);
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         record_in(&mut map, 1, 0x1111_2222_3333_4444, 0);
         record_in(&mut map, 2, 0xdead_beef_cafe_babe, 5);
         record_in(&mut map, 4, 0xffff_ffff_ffff_ffff, 255);
@@ -608,7 +609,7 @@ mod tests {
         assert_eq!(loaded, map);
 
         // Overwrite existing file atomically with a new map.
-        let mut map2 = HashMap::new();
+        let mut map2 = HashMap::default();
         record_in(&mut map2, 1, 99, 2);
         assert!(write_bytes_atomic(&path, &encode_index(&map2).unwrap()));
         assert!(!tmp.exists());
@@ -695,14 +696,14 @@ mod tests {
 
     #[test]
     fn plan_cold_scan_covers_indexed_sync_and_async_modes() {
-        let empty = HashMap::new();
+        let empty = HashMap::default();
         assert_eq!(plan_cold_scan(0, 2, false, 1, 10, &empty), None);
         assert_eq!(plan_cold_scan(2, 2, true, 1, 10, &empty), Some((0, 1, 2)));
         // Unindexed with n_shards > cap: skip sync frame, cap async to 2 newest.
         assert_eq!(plan_cold_scan(8, 2, true, 1, 10, &empty), None);
         assert_eq!(plan_cold_scan(8, 2, false, 1, 10, &empty), Some((0, 7, 2)));
 
-        let mut indexed = HashMap::new();
+        let mut indexed = HashMap::default();
         record_in(&mut indexed, 1, 10, 5);
         // Hit probes only shard 5; miss skips completely; out-of-range shard skips completely.
         assert_eq!(plan_cold_scan(8, 2, true, 1, 10, &indexed), Some((5, 5, 1)));

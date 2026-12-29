@@ -6,8 +6,8 @@
 //! the planner's C bridge reads it per bind.
 //! A shader never scanned is unknown, which the planner takes conservatively.
 
+use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::spv::*;
-use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -42,22 +42,22 @@ pub fn fs_facts(w: &[u32]) -> Option<PnPsoFsFacts> {
         return None;
     }
     let mut f = PnPsoFsFacts::default();
-    let mut builtin: HashMap<u32, u32> = HashMap::new(); // id -> BuiltIn
+    let mut builtin: HashMap<u32, u32> = HashMap::default(); // id -> BuiltIn
     let mut runtime_arrays: Vec<u32> = Vec::new(); // OpTypeRuntimeArray ids
     let mut image_types: Vec<u32> = Vec::new(); // images and sampled images
     let mut image_arrays: Vec<u32> = Vec::new(); // (runtime) arrays of them
-    let mut elem_of: HashMap<u32, (u32, bool)> = HashMap::new(); // array type -> (element type, runtime)
+    let mut elem_of: HashMap<u32, (u32, bool)> = HashMap::default(); // array type -> (element type, runtime)
     let mut structs_with_rt: Vec<u32> = Vec::new();
-    let mut pointee: HashMap<u32, (u32, u32)> = HashMap::new(); // pointer type -> (storage class, pointee)
-    let mut alpha_spec_decorated: HashSet<u32> = HashSet::new();
-    let mut u32_types: HashSet<u32> = HashSet::new();
-    let mut alpha_spec_ids: HashSet<u32> = HashSet::new();
-    let mut alpha_fn_consts: HashSet<u32> = HashSet::new();
-    let mut always_true: HashSet<u32> = HashSet::new();
-    let mut always_false: HashSet<u32> = HashSet::new();
+    let mut pointee: HashMap<u32, (u32, u32)> = HashMap::default(); // pointer type -> (storage class, pointee)
+    let mut alpha_spec_decorated: HashSet<u32> = HashSet::default();
+    let mut u32_types: HashSet<u32> = HashSet::default();
+    let mut alpha_spec_ids: HashSet<u32> = HashSet::default();
+    let mut alpha_fn_consts: HashSet<u32> = HashSet::default();
+    let mut always_true: HashSet<u32> = HashSet::default();
+    let mut always_false: HashSet<u32> = HashSet::default();
     let mut cur_label: u32 = 0;
     let mut next_is_entry = false;
-    let mut live_targets: HashSet<u32> = HashSet::new();
+    let mut live_targets: HashSet<u32> = HashSet::default();
     let mut kill_labels: Vec<u32> = Vec::new();
     let mut i = 5;
     while i < w.len() {
@@ -205,7 +205,7 @@ type Cache = HashMap<u64, (u64, PnPsoFsFacts)>;
 
 fn cache() -> &'static Mutex<Cache> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    CACHE.get_or_init(|| Mutex::new(HashMap::default()))
 }
 
 /// The changes of the facts kept here.

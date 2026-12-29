@@ -10,10 +10,11 @@
 //! with a single one. If any lane's address leaves differ, all active lanes fall back to the
 //! original CAS loop with their own addend.
 
+use crate::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::operands::Ids;
 use crate::spv::*;
 use crate::words::switch_words;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 const MAX_ADDR_LEAVES: usize = 6;
 const MAX_WALK_DEPTH: usize = 32;
@@ -39,7 +40,7 @@ pub(crate) fn fadd_reduce(words: &[u32]) -> Option<Vec<u32>> {
         return None;
     }
     let mut cur: Option<Vec<u32>> = None;
-    let mut rewritten_hdrs = HashSet::new();
+    let mut rewritten_hdrs = HashSet::default();
     for _ in 0..MAX_REWRITES_PER_MODULE {
         let src = cur.as_deref().unwrap_or(words);
         match fadd_reduce_once(src, &mut rewritten_hdrs) {
@@ -100,7 +101,7 @@ impl ModuleInfo {
         let mut has_arith = false;
         let mut has_compute_entry = false;
         let mut has_atomic_fadd_ext = false;
-        let mut entry_fns = HashSet::new();
+        let mut entry_fns = HashSet::default();
         let mut bool_ty = 0u32;
         let mut u32_ty = 0u32;
         let mut i32_ty = 0u32;
@@ -109,9 +110,9 @@ impl ModuleInfo {
         let mut f32_ty = 0u32;
         let mut const_true = 0u32;
         let mut const_scope_candidates: Vec<(u32, u32)> = Vec::new();
-        let mut global_var_sc = HashMap::new();
-        let mut ptr_pointee = HashMap::new();
-        let mut vec_elem = HashMap::new();
+        let mut global_var_sc = HashMap::default();
+        let mut ptr_pointee = HashMap::default();
+        let mut vec_elem = HashMap::default();
 
         let mut i = 5usize;
         while i < nw {
@@ -267,7 +268,7 @@ impl ModuleInfo {
             global_var_sc,
             ptr_pointee,
             vec_elem,
-            helpers: HashMap::new(),
+            helpers: HashMap::default(),
         };
         info.classify_helpers(w);
         Some(info)
@@ -340,7 +341,7 @@ impl ModuleInfo {
     /// `StorageBuffer` / `PhysicalStorageBuffer` global variables (no `Input`, no `OpLoad`,
     /// no other mutable buffers, and no `cmp`/`new` parameters).
     fn addr_depends_only_on_params(&self, w: &[u32], root: u32, p0: u32, p1: u32) -> bool {
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         let mut stack = vec![(root, 0usize)];
         let mut steps = 0usize;
         while let Some((id, depth)) = stack.pop() {
@@ -836,10 +837,10 @@ fn parse_functions(w: &[u32], info: &ModuleInfo) -> Option<Vec<Func>> {
             continue;
         }
         let mut blocks = Vec::new();
-        let mut label_to_idx = HashMap::new();
-        let mut merge_refs: HashMap<u32, usize> = HashMap::new();
-        let mut cont_refs: HashMap<u32, usize> = HashMap::new();
-        let mut def_blk: HashMap<u32, u32> = HashMap::new();
+        let mut label_to_idx = HashMap::default();
+        let mut merge_refs: HashMap<u32, usize> = HashMap::default();
+        let mut cont_refs: HashMap<u32, usize> = HashMap::default();
+        let mut def_blk: HashMap<u32, u32> = HashMap::default();
 
         let mut j = i + len;
         let mut cur_blk: Option<Block> = None;
@@ -1015,7 +1016,7 @@ fn find_site(
         }
 
         // Collect all blocks in the loop construct (reachable from hdr without passing merge_blk).
-        let mut loop_blocks = HashSet::new();
+        let mut loop_blocks = HashSet::default();
         let mut q = VecDeque::new();
         loop_blocks.insert(hdr.label);
         q.push_back(hdr.label);

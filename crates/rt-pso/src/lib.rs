@@ -13,6 +13,7 @@ pub mod description;
 pub mod dual_src;
 pub mod dyn_handles;
 pub mod facts;
+pub mod fast_hash;
 pub mod fout_comps;
 pub mod fout_finite;
 pub mod fout_retype;

@@ -1887,6 +1887,9 @@ pub unsafe extern "C" fn pn_vkb_bind_reuse_store_vk(
 
 /// Packs (unless `prepacked`), diffs against the last push, and copies changed `VkWriteDescriptorSet`s.
 ///
+/// When `!prepacked`, packing, diffing, and delta output copying run in a single pass without
+/// writing or re-reading `entries_buf` and `idx_buf`.
+///
 /// # Safety
 /// Called on the recording thread only; buffers must be valid for `count` descriptors.
 #[unsafe(no_mangle)]
@@ -1910,15 +1913,80 @@ pub unsafe extern "C" fn pn_vkb_push_diff_vk(
     // SAFETY: caller contract.
     unsafe {
         let n = count as usize;
-        for i in 0..n {
-            let w = &*w_arr.add(i);
-            if w.descriptor_count != 1 {
-                cache().invalidate_push(i32::from(compute));
+        if !prepacked {
+            let c = cache();
+            let p = &mut c.push[usize::from(compute)];
+            p.clear_fast();
+            let same_shape = p.count == n && p.layout == layout && p.words.len() >= n;
+            if !same_shape {
+                if p.words.len() < n {
+                    p.words.resize(n, [0; 4]);
+                }
+                p.layout = layout;
+                p.count = n;
+                for i in 0..n {
+                    let w = &*w_arr.add(i);
+                    if w.descriptor_count != 1 {
+                        c.invalidate_push(i32::from(compute));
+                        *out_dwn = 0;
+                        return 0;
+                    }
+                    let e = pack_one_vk(w, *dim_arr.add(i));
+                    let [w1, w2, w3] = e.payload_words();
+                    p.words[i] = [e.meta_word(), w1, w2, w3];
+                }
+                c.stats.push_push_all += 1;
+                c.stats.push_push_win += 1;
                 *out_dwn = 0;
                 return 0;
             }
-            if !prepacked {
-                *entries_buf.add(i) = pack_one_vk(w, *dim_arr.add(i));
+            let max_delta = if delta_enabled { n } else { 0 };
+            let mut same_meta = true;
+            let mut changed = 0usize;
+            for i in 0..n {
+                let w = &*w_arr.add(i);
+                if w.descriptor_count != 1 {
+                    c.invalidate_push(i32::from(compute));
+                    *out_dwn = 0;
+                    return 0;
+                }
+                let e = pack_one_vk(w, *dim_arr.add(i));
+                let [w1, w2, w3] = e.payload_words();
+                let cur = [e.meta_word(), w1, w2, w3];
+                let prev = &mut p.words[i];
+                if *prev == cur {
+                    continue;
+                }
+                if same_meta && prev[0] == cur[0] && changed < max_delta {
+                    *out_dw.add(changed) = *w;
+                    changed += 1;
+                } else {
+                    same_meta = false;
+                }
+                *prev = cur;
+            }
+            if same_meta && changed == 0 {
+                c.stats.push_skip_all += 1;
+                c.stats.push_skip_win += 1;
+                *out_dwn = 0;
+                return 1;
+            }
+            c.stats.push_push_all += 1;
+            c.stats.push_push_win += 1;
+            if same_meta {
+                c.stats.push_delta_w += changed as u64;
+                c.stats.push_delta_all += n as u64;
+                *out_dwn = changed as u32;
+                return 2;
+            }
+            *out_dwn = 0;
+            return 0;
+        }
+        for i in 0..n {
+            if (*w_arr.add(i)).descriptor_count != 1 {
+                cache().invalidate_push(i32::from(compute));
+                *out_dwn = 0;
+                return 0;
             }
         }
         let rc = pn_vkb_push_diff(
@@ -2437,6 +2505,140 @@ mod tests {
         assert_eq!(c.push_diff(false, 0x100, &e1, true, &mut idx), (2, 1));
         assert_eq!(idx[0], 1);
         assert_eq!(c.push_diff(false, 0x100, &e0, false, &mut idx), (0, 0));
+
+        // Single-pass `!prepacked` parity in `pn_vkb_push_diff_vk`.
+        let bi0 = PnVkbVkBufInfo {
+            buffer: 0x5000,
+            offset: 0,
+            range: 256,
+        };
+        let bi1 = PnVkbVkBufInfo {
+            buffer: 0x5000,
+            offset: 256,
+            range: 256,
+        };
+        let mut ws = [
+            PnVkbVkWrite {
+                s_type: 35,
+                next: std::ptr::null(),
+                dst_set: 0,
+                dst_binding: 0,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 6,
+                image_info: std::ptr::null(),
+                buffer_info: &bi0,
+                texel_buffer_view: std::ptr::null(),
+            },
+            PnVkbVkWrite {
+                s_type: 35,
+                next: std::ptr::null(),
+                dst_set: 0,
+                dst_binding: 1,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: 6,
+                image_info: std::ptr::null(),
+                buffer_info: &bi0,
+                texel_buffer_view: std::ptr::null(),
+            },
+        ];
+        let dims = [0u8; 2];
+        let mut ents = [PnVkbDescEntry::default(); 2];
+        let mut idxs = [0u32; 2];
+        let mut out_dw = [PnVkbVkWrite::default(); 2];
+        let mut out_dwn = 99u32;
+        // SAFETY: local buffers cover `count = 2`.
+        unsafe {
+            assert_eq!(
+                pn_vkb_push_diff_vk(
+                    false,
+                    0x777,
+                    false,
+                    2,
+                    true,
+                    ws.as_ptr(),
+                    dims.as_ptr(),
+                    ents.as_mut_ptr(),
+                    idxs.as_mut_ptr(),
+                    out_dw.as_mut_ptr(),
+                    &mut out_dwn
+                ),
+                0
+            );
+            assert_eq!(out_dwn, 0);
+            assert_eq!(
+                pn_vkb_push_diff_vk(
+                    false,
+                    0x777,
+                    false,
+                    2,
+                    true,
+                    ws.as_ptr(),
+                    dims.as_ptr(),
+                    ents.as_mut_ptr(),
+                    idxs.as_mut_ptr(),
+                    out_dw.as_mut_ptr(),
+                    &mut out_dwn
+                ),
+                1
+            );
+            assert_eq!(out_dwn, 0);
+            ws[1].buffer_info = &bi1;
+            assert_eq!(
+                pn_vkb_push_diff_vk(
+                    false,
+                    0x777,
+                    false,
+                    2,
+                    true,
+                    ws.as_ptr(),
+                    dims.as_ptr(),
+                    ents.as_mut_ptr(),
+                    idxs.as_mut_ptr(),
+                    out_dw.as_mut_ptr(),
+                    &mut out_dwn
+                ),
+                2
+            );
+            assert_eq!(out_dwn, 1);
+            assert_eq!(out_dw[0].dst_binding, 1);
+            // Layout change forces full push.
+            assert_eq!(
+                pn_vkb_push_diff_vk(
+                    false,
+                    0x778,
+                    false,
+                    2,
+                    true,
+                    ws.as_ptr(),
+                    dims.as_ptr(),
+                    ents.as_mut_ptr(),
+                    idxs.as_mut_ptr(),
+                    out_dw.as_mut_ptr(),
+                    &mut out_dwn
+                ),
+                0
+            );
+            // descriptor_count != 1 invalidates and forces full push.
+            ws[0].descriptor_count = 2;
+            assert_eq!(
+                pn_vkb_push_diff_vk(
+                    false,
+                    0x778,
+                    false,
+                    2,
+                    true,
+                    ws.as_ptr(),
+                    dims.as_ptr(),
+                    ents.as_mut_ptr(),
+                    idxs.as_mut_ptr(),
+                    out_dw.as_mut_ptr(),
+                    &mut out_dwn
+                ),
+                0
+            );
+        }
 
         // O(1) fast push skip after recording gens
         let gens = [11, 22, 0, 0, 0, 0, 0, 0];

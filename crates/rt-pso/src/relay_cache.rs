@@ -23,9 +23,9 @@
 //!
 //! All state is behind one lock; the rewrites and the callbacks run outside it.
 
+use crate::fast_hash::FastMap as HashMap;
 use crate::spv::*;
 use core::ffi::{CStr, c_char, c_void};
-use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
