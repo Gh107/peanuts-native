@@ -12,3 +12,5 @@ function	fstep_on			moved	crates/rt-scheduler/src/frame_rate.rs::cap	tests/test_
 function	fstep_tick			moved	crates/rt-scheduler/src/frame_rate.rs::next	tests/test_nvn_old_c.py::NvnOldC.test_present	
 function	rt_period_ns			moved	crates/rt-scheduler/src/frame_rate.rs::deadline	crates/rt-scheduler/src/frame_rate.rs::late_frames_raise_the_hold_but_not_the_deadline	
 function	thermal_capped			moved	crates/rt-scheduler/src/frame_rate.rs::hot	crates/rt-scheduler/src/frame_rate.rs::heat_holds_30_until_30_calm_seconds	
+function	gfx_enter			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_enter	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again
+function	gfx_leave			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_leave	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again

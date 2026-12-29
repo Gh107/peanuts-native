@@ -9,21 +9,18 @@ static _Atomic uint64_t g_nvn_ns;   // Host time spent in submit / present this 
 
 // ---------- Lifecycle: dm_gfx_suspend (called before iOS goes to the background; equivalent to Switch suspend) ----------
 // on=1: subsequent submits / presents block until on=0; before returning, wait for in-progress submit / present calls to exit and for all in-flight GPU work to complete (iOS requires no GPU work in the background).
-static pthread_mutex_t g_susp_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_susp_cv = PTHREAD_COND_INITIALIZER;
-static int g_susp, g_inflight_api;
 __thread _Atomic int dm_host_work;   // see dm.h (defined here: the graphics unit tests compile this file but not hle_thread.c)
-static void gfx_enter(void) { pthread_mutex_lock(&g_susp_mu); while (g_susp) pthread_cond_wait(&g_susp_cv, &g_susp_mu); g_inflight_api++; pthread_mutex_unlock(&g_susp_mu); dm_host_work++; }
-static void gfx_leave(void) { dm_host_work--; pthread_mutex_lock(&g_susp_mu); g_inflight_api--; pthread_cond_broadcast(&g_susp_cv); pthread_mutex_unlock(&g_susp_mu); }
-void dm_gfx_enter(void) { gfx_enter(); }   // the same gate for the Vulkan layer's submits and presents (engine/gfx/vk)
-void dm_gfx_leave(void) { gfx_leave(); }
+void dm_gfx_enter(void) {
+    pn_nvn_gfx_enter();
+    dm_host_work++;
+}
+void dm_gfx_leave(void) {
+    dm_host_work--;
+    pn_nvn_gfx_leave();
+}
 __attribute__((weak)) void dm_keys_stop(void) {}   // hle_hid.c: drop the remaining DM_KEYS steps (DM_MARK_KEYS_STOP; the graphics unit tests have no scripted input)
 void dm_gfx_suspend(int on) {
-    pthread_mutex_lock(&g_susp_mu);
-    g_susp = on != 0;
-    if (on) while (g_inflight_api) pthread_cond_wait(&g_susp_cv, &g_susp_mu);
-    else pthread_cond_broadcast(&g_susp_cv);
-    pthread_mutex_unlock(&g_susp_mu);
+    pn_nvn_gfx_suspend(on != 0);
     if (on) { gpb_drain(); LOG("[nvn] graphics suspended: in-flight GPU work drained"); } else LOG("[nvn] graphics resumed");
 }
 // One submission at a time: the replay keeps one command buffer for the submission in progress (vka_exec.c g_cb). Fire Emblem: Three Houses initializes two queues and
@@ -35,7 +32,7 @@ void dm_gfx_suspend(int on) {
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
     dm_host_mutex_lock(&g_sub_mu);
     dm_host_work++; gpb_prepare(); dm_host_work--;
-    gfx_enter();
+    dm_gfx_enter();
     uint64_t t0 = now_ns(), c0 = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID);
     ((queue_t *)q)->submits++;
     gpb_queue_activate(((const queue_t *)q)->serial);
@@ -52,7 +49,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     atomic_fetch_add(&g_nvn_ns, dw); atomic_fetch_add(&g_sub_wall_ns, dw);
     uint64_t dc = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID) - c0;
     atomic_fetch_add(&g_sub_cpu_ns, dc); atomic_fetch_add(&g_cum_sub_cpu_ns, dc);
-    gfx_leave();
+    dm_gfx_leave();
 }
 
 // ---------- Window / present ----------
@@ -321,7 +318,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         int lag = 0; for (int i = 0; i < lag_k; i++) if (o->presents % (uint64_t)lag_n[i] < (uint64_t)lag_run[i]) lag += lag_ms[i];
         if (lag) usleep((useconds_t)lag * 1000);
     }
-    gfx_enter();
+    dm_gfx_enter();
     uint64_t t0 = now_ns();
     if (idx >= 0 && idx < o->ntex && idx < 4) {   // enqueue only, return immediately
         const tex_t *t = CTX(o->tex[idx]); int lc[4]; const int *crop = present_crop(o->crop, (int)t->d.width, (int)t->d.height, lc);
@@ -331,7 +328,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         o->pfence[idx] = gpb_last_fence();
         g_pres_tk = o->ticket[idx];
     } else g_pres_tk = 0;
-    gfx_leave();
+    dm_gfx_leave();
     atomic_fetch_add(&g_nvn_ns, now_ns() - t0);
     sleep_until_ns(PN_SCHED(pn_sched_latency_handed(), 0));   // DM_VK_PRESENT_EARLY: the rest of the frame limiter's wait
     uint64_t f = g_frame, ps, dr; gpb_stats(&ps, &dr);
