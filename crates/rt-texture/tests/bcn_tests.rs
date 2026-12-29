@@ -338,3 +338,31 @@ fn bc1_rows_keep_pitch_edges_slices_and_both_palettes() {
         }
     }
 }
+
+#[test]
+fn bc2_and_bc3_write_only_visible_colours_and_alpha() {
+    use rt_texture::bcn::{decode_bc1_block, decode_bc4_unorm_block};
+    let block = [
+        0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0, 0, 255, 255, 0xe4, 0xff, 0x33, 0x55,
+    ];
+    let rgb = decode_bc1_block(block[8..].try_into().unwrap(), true);
+    let interpolated = decode_bc4_unorm_block(block[..8].try_into().unwrap());
+    let src = block.repeat(4);
+    for fmt in [0x43, 0x44, 0x47, 0x48] {
+        let mut dst = [0xa5; 32 * 7];
+        assert!(decode_surface(fmt, 6, 7, 1, &src, 32, &mut dst, 32));
+        for (y, row) in dst.chunks_exact(32).enumerate() {
+            for x in 0..6 {
+                let k = y % 4 * 4 + x % 4;
+                let a = if matches!(fmt, 0x43 | 0x47) {
+                    k as u8 * 17
+                } else {
+                    interpolated[k]
+                };
+                assert_eq!(&row[x * 4..x * 4 + 3], &rgb[k * 4..k * 4 + 3]);
+                assert_eq!(row[x * 4 + 3], a);
+            }
+            assert_eq!(&row[24..], &[0xa5; 8]);
+        }
+    }
+}
