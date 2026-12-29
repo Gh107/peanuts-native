@@ -369,8 +369,6 @@ pub struct PnPsoConfig {
     pub prewarm_wait_s: u32,
     /// `DM_VK_PREWARM_WHY`: diagnostic log limit for prewarm misses (default `64`).
     pub prewarm_why: i32,
-    /// Use a two-way draw cache with DM_VK_PIPE_FAST=1. Mode 2 verifies each cache hit.
-    pub pipe_fast: i32,
     /// `DM_VK_DEPTH_ONLY_BLEND`: `-1` = auto (the HAL's `depth_only_blend`), `0` = off, `1` = on.
     pub depth_only_blend: i32,
     /// `DM_VK_GS_FIXED_TOPOLOGY`: `-1` = auto (the HAL's `fixed_topology_gs`), `0` = off, `1` = on.
@@ -432,7 +430,6 @@ impl Default for PnPsoConfig {
             prewarm_mem_mb: 2048,
             prewarm_wait_s: 60,
             prewarm_why: 64,
-            pipe_fast: 0,
             depth_only_blend: -1,
             gs_fixed_topology: -1,
             cs_warm: -1,

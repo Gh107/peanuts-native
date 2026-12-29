@@ -125,8 +125,8 @@ static DRAW_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
 static PIPE_FAST: AtomicI32 = AtomicI32::new(0);
 
 /// Before the first draw.
-pub fn open(host: &Host) {
-    PIPE_FAST.store(host.cfg().map_or(0, |c| c.pso.pipe_fast), Relaxed);
+pub fn open() {
+    PIPE_FAST.store(rt_config::env_store::pipe_fast(), Relaxed);
 }
 
 /// The device's functions were installed: nothing remembered from before counts, not even by a thread that is not this one.

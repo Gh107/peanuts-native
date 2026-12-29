@@ -141,7 +141,6 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_GPL_OPT",
     "DM_VK_PREWARM_KEEP",
     "PN_SHADERWATCH",
-    "DM_VK_PIPE_FAST",
     "DM_VK_PREWARM_WHY",
     "DM_VK_PREWARM_MAX",
     "DM_VK_PREWARM_MEM_MB",
@@ -315,7 +314,6 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_PREWARM_MAX",
         "DM_VK_PREWARM_MEM_MB",
         "DM_VK_PREWARM_WAIT_S",
-        "DM_VK_PIPE_FAST",
         "DM_VK_PREWARM_WHY",
         "PN_SHADERWATCH",
         "DM_VK_PSO_ASYNC",
@@ -517,7 +515,6 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert_eq!(cfg.pso.prewarm_max, 8192);
     assert_eq!(cfg.pso.prewarm_mem_mb, 2048);
     assert_eq!(cfg.pso.prewarm_wait_s, 60);
-    assert_eq!(cfg.pso.pipe_fast, 0);
     assert_eq!(cfg.pso.prewarm_why, 64);
     assert_eq!(cfg.pso.depth_only_blend, -1);
     assert_eq!(cfg.pso.gs_fixed_topology, -1);
@@ -762,7 +759,6 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_PREWARM_MAX".into(), "4096".into());
     env.insert("DM_VK_PREWARM_MEM_MB".into(), "1536".into());
     env.insert("DM_VK_PREWARM_WAIT_S".into(), "0".into());
-    env.insert("DM_VK_PIPE_FAST".into(), "2".into());
     env.insert("DM_VK_PREWARM_WHY".into(), "12".into());
     env.insert("DM_VK_DEPTH_ONLY_BLEND".into(), "0".into());
     env.insert("DM_VK_GS_FIXED_TOPOLOGY".into(), "1".into());
@@ -925,7 +921,6 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.prewarm_max, 4096);
     assert_eq!(cfg.pso.prewarm_mem_mb, 1536);
     assert_eq!(cfg.pso.prewarm_wait_s, 0);
-    assert_eq!(cfg.pso.pipe_fast, 2);
     assert_eq!(cfg.pso.prewarm_why, 12);
     assert_eq!(cfg.pso.depth_only_blend, 0);
     assert_eq!(cfg.pso.gs_fixed_topology, 1);

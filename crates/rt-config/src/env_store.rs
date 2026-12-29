@@ -503,6 +503,33 @@ pub fn prewarm_policy() -> (bool, u32, u32) {
     (enabled, percent as u32, ms as u32)
 }
 
+/// Read once when opening the graphics pipelines. Mode 2 verifies hits against the full table.
+pub fn pipe_fast() -> i32 {
+    pipe_fast_mode(get_var("DM_VK_PIPE_FAST").as_deref())
+}
+
+fn pipe_fast_mode(value: Option<&str>) -> i32 {
+    value
+        .and_then(crate::parse::parse_c_i32)
+        .unwrap_or(0)
+        .clamp(0, 2)
+}
+
+#[test]
+fn pipe_fast_is_opt_in() {
+    assert_eq!(pipe_fast_mode(None), 0);
+    for (value, mode) in [
+        ("bad", 0),
+        ("-1", 0),
+        ("0", 0),
+        ("1", 1),
+        ("2", 2),
+        ("3", 2),
+    ] {
+        assert_eq!(pipe_fast_mode(Some(value)), mode);
+    }
+}
+
 /// Restart-only size override for the blocks shared by Vulkan images.
 pub fn imgmem_block_mb() -> i32 {
     static MB: OnceLock<i32> = OnceLock::new();
