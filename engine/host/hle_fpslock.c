@@ -575,9 +575,8 @@ static int limit_raw(void) {
 // frame step paces the presents, so the limiter does not wait as well (its wait would count in the step's cost and look like late frames). Below 20 the limiter waits as
 // before (a step of 4 vsyncs is not one the games' own logic uses). 0 = no limit, or no frame step. A framework's step count (a profile's fps_steps row, steps_tick) holds the limit the
 // same way: its steps a frame and its present interval are the limit's vsyncs
-static int limit_step(int l) { return l >= 60 ? 60 : l >= 30 ? 30 : l >= 20 ? 20 : 0; }
 // Elapsed-time hooks do not quantize the rate to whole steps.
-int dm_fps_limit_step(void) { return (dm_fps_state && !dm_fps_elapsed_step()) || steps_row() ? limit_step(limit_raw()) : 0; }
+int dm_fps_limit_step(void) { return (dm_fps_state && !dm_fps_elapsed_step()) || steps_row() ? pn_hz_fps_limit_step(limit_raw()) : 0; }
 // The frame step's cap in the state page (+0, float; 0 = the stubs run the game's own logic): the frame rate cap (fps_target, the in-game panel's cap) and the frame limit's
 // step, whichever is lower. The stubs know 30 and 60 (several compare with 30.0): a 20 fps limit writes 30 there, and rt-scheduler's frame_rate.rs takes the 20 from dm_fps_limit_step
 void dm_fps_step_fold(void) {
@@ -667,11 +666,10 @@ static int hold60_on(void) {
 int dm_fps_hold60(void) { return PLAT_ANDROID && hold60_on(); }
 static PnFpsSteps g_st[NROWS];
 static int g_steps_log[NROWS];
-static int steps_cap(int target) { int c = limit_step(target), l = limit_step(limit_raw()); return l && (!c || l < c) ? l : c; }
 static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     uint64_t obj = row_obj(L); int32_t cur, cnt;
     if (!obj || !rd(obj + L->scale, &cur, sizeof cur) || !rd(obj + L->field, &cnt, sizeof cnt)) return;   // not made yet
-    int c = steps_cap(target), n = c ? 60 / c : 1;
+    int c = pn_hz_fps_steps_cap(target, limit_raw()), n = c ? 60 / c : 1;
     PnFpsStepPlan plan = pn_hz_fps_steps(&g_st[r], cur, c, n <= 1 && hold60_on());
     int32_t *mode = (int32_t *)(uintptr_t)(obj + L->scale), *count = (int32_t *)(uintptr_t)(obj + L->field);
     if (plan.count && cnt != plan.count) {
@@ -684,7 +682,7 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     if (g_steps_log[r] >= 16) return;
     g_steps_log[r]++;
     if (plan.restore) LOG("main: %s back to the game's own mode %d (%s)", L->what, plan.mode, src);
-    else LOG("main: %s %d a frame at %d fps: its mode %d → %d (%s%s%s)", L->what, n, c ? c : 60, cur, plan.mode, src, plan.mode == 1 ? ", hold 60 fps" : "", c != limit_step(target) ? "; held by the frame limit" : "");
+    else LOG("main: %s %d a frame at %d fps: its mode %d → %d (%s%s%s)", L->what, n, c ? c : 60, cur, plan.mode, src, plan.mode == 1 ? ", hold 60 fps" : "", c != pn_hz_fps_limit_step(target) ? "; held by the frame limit" : "");
 }
 
 static void fb_set_host_tick(void) {
