@@ -1375,6 +1375,17 @@ const uint8_t *pn_nvn_twin_original(const struct PnNvnTwins *twins, const uint8_
 void pn_nvn_twin_end(struct PnNvnTwins *twins);
 
 /**
+ * SDKs through 10 (NVN 53) reserve 0x60 bytes. agl hashes the entire
+ * 0x08..0x60 span, including the tail after the parameters (#521).
+ * Newer SDKs, unknown SDKs and NVN2 have only 0x30 bytes to write.
+ *
+ * # Safety
+ * `out` must provide the SDK's writable sampler storage and `builder` a
+ * readable sampler builder, with initialized parameters and no overlap.
+ */
+void pn_nvn_sampler_init(void *out, const void *builder, int sdk, int ounce);
+
+/**
  * The switches, before the first pool.
  */
 void pn_nvn_shp_setup(bool place, bool log_uses);
