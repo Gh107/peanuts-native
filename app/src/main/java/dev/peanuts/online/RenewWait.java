@@ -10,19 +10,22 @@ final class RenewWait {
     private RenewWait() {}
 
     /**
-     * Waits while busy says a renewal already runs (its result is the one the start needs), then asks prepare once: it returns at once when nothing is due.
-     * Whether prepare answered within ms. Never on the UI thread, where prepare answers
+     * Waits while busy says a renewal already runs, then asks prepare, which answers at once when nothing is due or when another renewal got in first: then again.
+     * Whether it was done within ms. Never on the UI thread, where prepare answers
      */
     static boolean run(BooleanSupplier busy, Consumer<Runnable> prepare, long ms) {
         long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms);
         try {
-            while (busy.getAsBoolean()) {
-                if (System.nanoTime() - until >= 0) return false;
-                Thread.sleep(50);
-            }
-            CountDownLatch done = new CountDownLatch(1);
-            prepare.accept(done::countDown);
-            return done.await(until - System.nanoTime(), TimeUnit.NANOSECONDS);
+            do {
+                while (busy.getAsBoolean()) {
+                    if (System.nanoTime() - until >= 0) return false;
+                    Thread.sleep(50);
+                }
+                CountDownLatch done = new CountDownLatch(1);
+                prepare.accept(done::countDown);
+                if (!done.await(until - System.nanoTime(), TimeUnit.NANOSECONDS)) return false;
+            } while (busy.getAsBoolean());
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;

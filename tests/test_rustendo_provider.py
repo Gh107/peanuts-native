@@ -71,8 +71,14 @@ class EveryStartRenews(unittest.TestCase):
         """A front end or a shortcut never passes Home's Play, the only place that renewed the pass, so its games stayed offline once the pass ran out."""
         p = (ONLINE.parent / 'play/PlayMode.java').read_text(encoding='utf-8')
         hold = p[p.index('public static boolean hold('):p.index('public static List<String> lines(')]
-        self.assertLess(hold.index('new Thread(() -> {\n            if (p != null)'), hold.index('OnlineBeat.renew('))
+        self.assertLess(hold.index('new Thread(() -> {\n            if (renew)'), hold.index('OnlineBeat.renew('))
         self.assertLess(hold.index('OnlineBeat.renew('), hold.index('OnlineRun.decide(p.status(a, uid, titleId), false)'))
+        b = (ONLINE / 'OnlineBeat.java').read_text(encoding='utf-8')
+        self.assertIn('NextendoProvider.RENEW, titleId, extras)', b)
+        n = (ONLINE / 'NextendoProvider.java').read_text(encoding='utf-8')
+        self.assertIn('RenewWait.run(provider::busy, done -> provider.prepare(getContext(), uid, arg, s -> done.run()), waitFor(', n[n.index('RENEW.equals(method)) {   // on'):])
+        r = (ONLINE / 'RustendoProvider.java').read_text(encoding='utf-8')
+        self.assertLess(r.index('if (tokenDue) a.gameToken(uid);'), r.index('if (netDue) refreshNetConfig('), 'the pass before the side calls')
         for name in ('RustendoProvider', 'OpenPakProvider'):
             self.assertIn('public boolean busy() { return BUSY.get(); }', (ONLINE / (name + '.java')).read_text(encoding='utf-8'))
 

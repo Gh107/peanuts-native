@@ -3,6 +3,8 @@ package dev.peanuts.online;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
@@ -56,6 +58,14 @@ public final class NextendoProvider extends ContentProvider {
         return b;
     }
 
+    /** How long a start waits: hardly at all without working internet or while the service does not answer (the renewal still goes on for the next start) */
+    private long waitFor(OnlineProvider provider, long ms) {
+        ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+        boolean internet = n != null && n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        return internet && provider.reach(getContext()) == NextendoText.Reach.OK ? ms : Math.min(ms, 1_000);
+    }
+
     private Bundle answerProvider(OnlineProvider provider, String method, String arg, String uid, Bundle extras) {
         Bundle b = new Bundle();
         if (BEAT.equals(method)) {
@@ -72,7 +82,7 @@ public final class NextendoProvider extends ContentProvider {
             }, "online-end").start();
             b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
         } else if (RENEW.equals(method)) {   // on the caller's binder thread: the start waits for it (PlayMode.hold)
-            boolean ok = RenewWait.run(provider::busy, done -> provider.prepare(getContext(), uid, arg, s -> done.run()), extras.getLong(WAIT, 0));
+            boolean ok = RenewWait.run(provider::busy, done -> provider.prepare(getContext(), uid, arg, s -> done.run()), waitFor(provider, extras.getLong(WAIT, 0)));
             b.putString(OUTCOME, ok ? NextendoAccount.Outcome.OK.name() : "still renewing");
         } else {
             return null;

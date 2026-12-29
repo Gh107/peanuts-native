@@ -273,8 +273,8 @@ public final class RustendoProvider implements OnlineProvider {
         }
         new Thread(() -> {
             try {
+                if (tokenDue) a.gameToken(uid);   // first: a start waits for it, and each call below may take its whole timeout
                 if (netDue) refreshNetConfig(app, a, uid, titleId);
-                if (tokenDue) a.gameToken(uid);
                 if (idDue) a.fetchIdToken(uid);
                 if (tokenDue || idDue || recheck) a.checkOnline(uid);
             } catch (RuntimeException e) {
