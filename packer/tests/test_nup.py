@@ -79,6 +79,22 @@ def write_nup(src, out, *args):
     return out
 
 
+class NxReader(unittest.TestCase):
+    def test_nx_path_and_stream(self):
+        from nup_nx import Stream
+        self.assertEqual(nup.split('folder.nup:x/game.nx:update/7/romfs'),
+                         ('folder.nup:x/game.nx', 'update/7/romfs'))
+        view = mock.Mock()
+        view.read.side_effect = lambda size, off: b'0123456789'[off:off + size]
+        with Stream(view, 3, 4) as stream:
+            self.assertEqual(stream.read(2), b'34')
+            self.assertEqual(stream.seek(-1, os.SEEK_END), 3)
+            self.assertEqual(stream.read(8), b'6')
+            self.assertEqual(stream.read(1), b'')
+            with self.assertRaises(ValueError): stream.seek(-1)
+        with self.assertRaises(ValueError): stream.read(1)
+
+
 class Fixture(unittest.TestCase):
     raw_only = False
 

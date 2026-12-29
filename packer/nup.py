@@ -131,6 +131,14 @@ class Nup:
             st = os.fstat(fd); self.stat = st
             if not _stat.S_ISREG(st.st_mode): raise Error(f'{path}: not a file')
             head = pread(fd, SB.size, 0)
+            self.nx = None
+            if head[:4] == b'NXAR' or self.path.endswith('.nx'):
+                from nup_nx import View
+                try:
+                    self.nx = View(self.path, fd)
+                    head = self.nx.read(SB.size, 0)
+                except OSError as e:
+                    raise Error(f'{path}: {e}') from e
             self.synthetic = head[:4] == b'PFS0'   # a plaintext NSP (packer/nsp.py): its files are the extents of a TOC made from it, read where they are
             if self.synthetic:
                 import nsp
@@ -145,10 +153,11 @@ class Nup:
                 if magic != MAGIC: raise Error(f'{path}: NUP format {magic[3]}, this reader knows format 1')
                 if hsize < SB.size: raise Error(f'{path}: header size {hsize:#x} is below 0x80')
                 if flags: raise Error(f'{path}: unknown superblock flags {flags:#x}')
-                if fsize != st.st_size: raise Error(f'{path}: {st.st_size} bytes, the superblock says {fsize} (a copy cut off, or not a whole NUP file)')
+                length = self.nx.size if self.nx else st.st_size
+                if fsize != length: raise Error(f'{path}: {length} bytes, the superblock says {fsize} (a copy cut off, or not a whole NUP file)')
                 if toc_off != hsize or blob % 16 or blob < toc_off + toc_size or blob > fsize or toc_size < TOC.size: raise Error(f'{path}: bad region bounds in the superblock')
                 if not npk: raise Error(f'{path}: no packages')
-                toc = pread(fd, toc_size, toc_off)
+                toc = self.nx.read(toc_size, toc_off) if self.nx else pread(fd, toc_size, toc_off)
         finally: os.close(fd)
         if len(toc) != toc_size: raise Error(f'{path}: TOC cut off')
         if toc_sha is not None and hashlib.sha256(toc).digest() != toc_sha: raise Error(f'{path}: the TOC does not match its SHA-256 (damaged)')
@@ -349,6 +358,9 @@ class Nup:
         """A read-only, seekable raw stream of file node k. regions: a dict that gets {fd: (start, length)} for the stream's descriptor while it is open (romfs.py's mmap)"""
         if self.is_dir(k): raise IsADirectoryError(errno.EISDIR, 'is a directory', self.path)
         size, off, stored, _, codec = self.record(k)
+        if self.nx:
+            from nup_nx import Stream
+            return Stream(self.nx, off, size)
         if codec == RAW or not size: return _Raw(self.path, off, size, regions)
         return _Zstd(self.path, off, stored, size, regions)
 
@@ -494,6 +506,9 @@ def _open(path, identity): return Nup(path)
 def open_nup(path):
     """The Nup of a .nup file, kept while the file is unchanged"""
     path = os.path.abspath(os.fsdecode(path))
+    # A mounted NX view owns the file. Do not pin a removed game in the
+    # process-wide metadata cache after its last stream closes.
+    if path.endswith('.nx'): return Nup(path)
     st = stat(path)
     return _open(path, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
 
@@ -503,18 +518,19 @@ def split(path):
     on Windows a path joined to a package (pathlib, os.path.join) has '\\' after the colon (`C:\\games\\game.nup:update\\458752\\romfs`), read the same as '/'
     (a drive letter's colon is not '.nup:')"""
     p = os.fsdecode(path)
-    i = max(p.rfind('.nup:'), p.rfind('.nsp:'))   # a plaintext NSP is read as a NUP file (nsp.py): `<file>.nsp:update/<version>/romfs`
+    i = max(p.rfind('.nup:'), p.rfind('.nsp:'), p.rfind('.nx:'))   # a plaintext NSP is read as a NUP file (nsp.py): `<file>.nsp:update/<version>/romfs`
     if i < 0: return None
-    rest = p[i + 5:]
+    end = p.index(":", i)
+    rest = p[end + 1:]
     if os.sep != '/': rest = rest.replace(os.sep, '/')
-    return p[:i + 4], rest.strip('/')
+    return p[:end], rest.strip('/')
 
 
 def is_nup(path):
     """Whether path is a NUP file itself (no selector), or a plaintext NSP, which is read as one: its magic, whatever its name"""
     try:
         fd = open_fd(path)
-        try: return _stat.S_ISREG(os.fstat(fd).st_mode) and pread(fd, 4, 0) in (MAGIC, b'PFS0')
+        try: return _stat.S_ISREG(os.fstat(fd).st_mode) and pread(fd, 4, 0) in (MAGIC, b'PFS0', b'NXAR')
         finally: os.close(fd)
     except (OSError, TypeError, ValueError): return False
 
@@ -537,7 +553,7 @@ def default_romfs(path):
     p = os.fsdecode(path)
     s = split(p)
     if s is None:
-        if p.endswith(('.nup', '.nsp')) and is_nup(p): return f'{p}:{open_nup(p).default().selector}/romfs'
+        if p.endswith(('.nup', '.nx', '.nsp')) and is_nup(p): return f'{p}:{open_nup(p).default().selector}/romfs'
         return p
     f, rest = s
     m = SELECTOR.fullmatch(rest)

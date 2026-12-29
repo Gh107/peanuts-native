@@ -5,6 +5,14 @@ with no unpacking. The `.nup` is only ever read by the app and the pack tools: i
 [`scripts/nup_meta.py`](#setting-an-icon), and only when the user runs it. The rewritten code goes into the
 pack as it does for a folder.
 
+## Desktop NX reader
+
+For an existing Switch 1 `.nx` archive, build `cargo build --locked --release -p nx-romfs` in `crates/`.
+The desktop packer loads that library from the release or debug directory. `DM_NXIMPORT_LIB` can select a different
+build of the same library. Package selectors work as for NUP, for example `Game.nx:update/65536/romfs`.
+File reads use logical offsets. A consumer requiring a file descriptor for mmap gets a temporary copy of that member.
+The metadata and base-removal tools cannot modify NX archives.
+
 ## The format in one paragraph
 
 Superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the
