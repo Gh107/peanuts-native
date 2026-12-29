@@ -342,15 +342,6 @@ static void alias_initialize(uint64_t off, size_t size) {
     for (uint64_t h = off / pg, last = (off + size - 1) / pg; h <= last; ++h)
         g_alias_exposed[h >> 6] |= UINT64_C(1) << (h & 63);
 }
-static int memory_contains(uint64_t base, uint64_t capacity, uint64_t addr, uint64_t size) {
-    return addr >= base && size <= capacity && addr - base <= capacity - size;
-}
-static uint32_t map_arguments(uint64_t dst, uint64_t src, uint64_t size) {
-    if ((dst | src) & 0xfff) return 0xCC01;
-    if (!size || (size & 0xfff)) return 0xCA01;
-    if (size > UINT64_MAX - src || size > UINT64_MAX - dst) return 0xD401;
-    return memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size) ? 0 : 0xDC01;
-}
 static int map_source_busy(uint64_t addr, uint64_t size) { // g_map_lock held; nonwrapping ranges
     for (int i = 0; i < g_nmap; ++i)
         if (addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size) return 1;
@@ -380,19 +371,19 @@ static void module_data_query(const module_t *m, uint64_t off, uint64_t *lo, uin
     module_readonly_run(off, m->key_page_off, m->key_page_off + m->key_page_size, lo, hi, perm);
 }
 static int map_source_backed(uint64_t src, uint64_t size) {
-    if (memory_contains((uintptr_t)g_heap, g_heap_cur, src, size)) return 1;
+    if (pn_mem_region_contains((uintptr_t)g_heap, g_heap_cur, src, size)) return 1;
     int dm_ue_heap_owns(uint64_t a, uint64_t n);   // Unreal's heap on a host malloc zone outside the guest block (rt-horizon ue_malloc/heap.rs): Unreal allocates its threads' stacks there
     if (dm_ue_heap_owns(src, size)) return 1;
-    if (memory_contains((uintptr_t)g_alias, g_alias_cap, src, size))
+    if (pn_mem_region_contains((uintptr_t)g_alias, g_alias_cap, src, size))
         return !alias_unmapped(src - (uintptr_t)g_alias, size);
     module_t *m = module_of((void *)(uintptr_t)src);
     // Active NRO data is valid backing too (FFX/X-2's launcher allocates thread stacks from its bss). Deactivation below checks borrowers under this same lock before reload can restore it.
-    if (!m || !m->loaded || !memory_contains((uintptr_t)m->base, m->size, src, size)) return 0;
+    if (!m || !m->loaded || !pn_mem_region_contains((uintptr_t)m->base, m->size, src, size)) return 0;
     uint64_t lo = m->data_off ? m->data_off : (m->ro_off ? m->ro_off : m->text_end);
     uint64_t hi = m->patch_off > 0 ? (uint64_t)m->patch_off : m->back_len ? m->back_off : m->size;
     uint64_t off = src - (uintptr_t)m->base, perm = 3;
     module_data_query(m, off, &lo, &hi, &perm);
-    return perm == 3 && hi >= lo && memory_contains(lo, hi - lo, off, size);
+    return perm == 3 && hi >= lo && pn_mem_region_contains(lo, hi - lo, off, size);
 }
 int svc_nro_deactivate(module_t *m) {
     pthread_mutex_lock(&g_map_lock);
@@ -627,8 +618,8 @@ static int view_hits_live(uint64_t dst, uint64_t size) {
 }
 static int view_place(uint64_t dst, uint64_t size) {
     uintptr_t behind = (uintptr_t)g_alias + g_alias_cap;   // up to the heap region: the profile's stack region, or the place it had
-    return memory_contains((uintptr_t)g_as, (uint64_t)(g_alias - g_as), dst, size) || memory_contains(behind, (uintptr_t)g_heap - behind, dst, size) ||
-           memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size);
+    return pn_mem_region_contains((uintptr_t)g_as, (uint64_t)(g_alias - g_as), dst, size) || pn_mem_region_contains(behind, (uintptr_t)g_heap - behind, dst, size) ||
+           pn_mem_region_contains((uintptr_t)g_stack, g_stack_cap, dst, size);
 }
 static uint32_t process_view(int num, uint64_t *regs) {
     uint64_t dst = regs[0], src = regs[2], size = regs[3], pg = (uint64_t)getpagesize();
@@ -636,7 +627,7 @@ static uint32_t process_view(int num, uint64_t *regs) {
     if ((dst | src) & 0xfff) return 0xCC01;
     if (!size || (size & 0xfff)) return 0xCA01;
     module_t *m = module_of((void *)(uintptr_t)src);
-    if (!m || m->nro || !memory_contains((uintptr_t)m->base, m->size, src, size)) return 0xD401;
+    if (!m || m->nro || !pn_mem_region_contains((uintptr_t)m->base, m->size, src, size)) return 0xD401;
     uint32_t r = 0; char why[160] = "";
     pthread_mutex_lock(&g_map_lock);
     if (num == 0x74) {
@@ -700,7 +691,7 @@ static uint32_t process_perm(uint64_t *regs) {
     if (!size || (size & 0xfff)) return 0xCA01;
     if (perm != 1 && perm != 3 && perm != 5) return 0xD801;   // InvalidNewMemoryPermission
     module_t *m = module_of((void *)(uintptr_t)addr);
-    if (!m || m->nro || !memory_contains((uintptr_t)m->base, m->size, addr, size) || ((addr | size) & (pg - 1))) return 0xD401;
+    if (!m || m->nro || !pn_mem_region_contains((uintptr_t)m->base, m->size, addr, size) || ((addr | size) & (pg - 1))) return 0xD401;
     if (!m->hook) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) LOG("[RED] SetProcessMemoryPermission %s+%#llx refused: only the hook module's own pages change protection", m->name, (unsigned long long)(addr - (uintptr_t)m->base)); return 0xD401; }   // main's text stays as the loader sealed it
     if (mprotect((void *)(uintptr_t)addr, size, PROT_READ | (perm & 2 ? PROT_WRITE : 0) | (perm & 4 ? PROT_EXEC : 0))) return 0xD401;
     if (perm & 4) plat_icache_invalidate((void *)(uintptr_t)addr, size);
@@ -757,7 +748,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     }
     case 0x04: {  // MapMemory(dst, src, size): when creating a thread the SDK moves the stack on the heap into the stack region
         uint64_t dst = regs[0], src = regs[1], size = regs[2];
-        uint32_t result = map_arguments(dst, src, size);
+        uint32_t result = pn_mem_map_arguments(dst, src, size, (uintptr_t)g_stack, g_stack_cap);
         if (result) { regs[0] = result; return 0; }
         pthread_mutex_lock(&g_map_lock);
         char why[200] = "";
@@ -782,7 +773,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     }
     case 0x05: {  // UnmapMemory(dst, src, size): contents are moved back to the source region; a 16K page may be shared with an adjacent mapping and stays open then
         uint64_t dst = regs[0], src = regs[1], size = regs[2];
-        uint32_t result = map_arguments(dst, src, size);
+        uint32_t result = pn_mem_map_arguments(dst, src, size, (uintptr_t)g_stack, g_stack_cap);
         if (result) { regs[0] = result; return 0; }
         pthread_mutex_lock(&g_map_lock);
         int k = map_find(dst, size);
@@ -881,7 +872,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     }
     case 0x2C: case 0x2D: {  // MapPhysicalMemory / UnmapPhysicalMemory(addr, size): only allowed inside the alias region (used by the SDK's VammManager)
         uintptr_t a = regs[0]; size_t size = regs[1];
-        if (!size || ((a | size) & 0xfff) || !memory_contains((uintptr_t)g_alias, g_alias_cap, a, size)) {
+        if (!size || ((a | size) & 0xfff) || !pn_mem_region_contains((uintptr_t)g_alias, g_alias_cap, a, size)) {
             LOG("SVC %#x outside the alias region %p+%#zx", num, (void *)a, size); regs[0] = 0xD401; return 0;
         }
         pthread_mutex_lock(&g_map_lock);

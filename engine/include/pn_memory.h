@@ -2934,6 +2934,22 @@ void pn_mem_gmem_table(uint8_t *table,
 uint64_t pn_mem_gmem_sink_at(uint64_t raw);
 
 /**
+ * Check the guest range against a region without forming either end address.
+ * A zero-length range may start exactly at the region's end.
+ */
+bool pn_mem_region_contains(uint64_t base, uint64_t capacity, uint64_t addr, uint64_t size);
+
+/**
+ * Common MapMemory and UnmapMemory checks, in Horizon result order.
+ * The guest page is 4 KiB even when the host uses larger pages.
+ */
+uint32_t pn_mem_map_arguments(uint64_t dst,
+                              uint64_t src,
+                              uint64_t size,
+                              uint64_t stack,
+                              uint64_t capacity);
+
+/**
  * The alias region's size and the block's. `reserve` and `profile_alias`: the profile's `mem_reserve` and `mem_alias`.
  * `as_bits`: its `address_space`, 0 when not stated. `ios`: the platform keeps the profile's size. `env`: `DM_ALIAS_SIZE`,
  * null or empty when not set. `page`: the host's page size.

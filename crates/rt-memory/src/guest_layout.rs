@@ -11,6 +11,38 @@
 
 use std::ffi::{CStr, c_char, c_void};
 
+/// Check the guest range against a region without forming either end address.
+/// A zero-length range may start exactly at the region's end.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_region_contains(base: u64, capacity: u64, addr: u64, size: u64) -> bool {
+    addr >= base && size <= capacity && addr - base <= capacity - size
+}
+
+/// Common MapMemory and UnmapMemory checks, in Horizon result order.
+/// The guest page is 4 KiB even when the host uses larger pages.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_map_arguments(
+    dst: u64,
+    src: u64,
+    size: u64,
+    stack: u64,
+    capacity: u64,
+) -> u32 {
+    if (dst | src) & 0xfff != 0 {
+        return 0xcc01; // InvalidAddress
+    }
+    if size == 0 || size & 0xfff != 0 {
+        return 0xca01; // InvalidSize
+    }
+    if src.checked_add(size).is_none() || dst.checked_add(size).is_none() {
+        return 0xd401; // InvalidCurrentMemory
+    }
+    if !pn_mem_region_contains(stack, capacity, dst, size) {
+        return 0xdc01; // InvalidMemoryRegion
+    }
+    0
+}
+
 /// Horizon's alias region in a 39-bit address space.
 const SWITCH_ALIAS_39: u64 = 64 << 30;
 /// The least `DM_ALIAS_SIZE` can ask for.
@@ -130,6 +162,33 @@ pub unsafe extern "C" fn pn_mem_legacy_stack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn region_edges_do_not_wrap() {
+        assert!(pn_mem_region_contains(8, 4, 8, 4));
+        assert!(pn_mem_region_contains(8, 4, 12, 0));
+        assert!(!pn_mem_region_contains(8, 4, 7, 1));
+        assert!(!pn_mem_region_contains(8, 4, 9, 4));
+        assert!(!pn_mem_region_contains(8, 4, 8, u64::MAX));
+        assert!(pn_mem_region_contains(u64::MAX - 3, 4, u64::MAX, 1));
+        assert!(!pn_mem_region_contains(u64::MAX - 3, 4, 0, 1));
+    }
+
+    #[test]
+    fn map_errors_precede_stack_membership() {
+        let check = |dst, src, size| pn_mem_map_arguments(dst, src, size, 0x5000, 0x2000);
+        let last_page = u64::MAX - 0xfff;
+        assert_eq!(check(1, 0, 0), 0xcc01);
+        assert_eq!(check(0, 1, 1), 0xcc01);
+        assert_eq!(check(0, 0, 0), 0xca01);
+        assert_eq!(check(0, last_page, 0x1001), 0xca01);
+        assert_eq!(check(0, last_page, 0x1000), 0xd401);
+        assert_eq!(check(last_page, 0, 0x1000), 0xd401);
+        assert_eq!(check(0x4000, 0, 0x1000), 0xdc01);
+        assert_eq!(check(0x6000, 0, 0x2000), 0xdc01);
+        assert_eq!(check(0x5000, 0, 0x2000), 0);
+        assert_eq!(check(0x6000, 0x1000, 0x1000), 0);
+    }
     use PnGuestAliasFrom as From;
 
     const GB: u64 = 1 << 30;

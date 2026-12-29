@@ -1,2 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 branch	if (g_ml_pool != DM_GAME_APP_POOL || mlf != ML_FROM_HOST)	mem_init_once		moved	crates/rt-memory/src/app_pool.rs::pn_mem_map_limit	crates/rt-memory/src/app_pool.rs::who_decides_the_pool	The branch stays in hle_svc.c and reads the source from PnMapLimit.
+function	memory_contains			moved	crates/rt-memory/src/guest_layout.rs::pn_mem_region_contains	crates/rt-memory/src/guest_layout.rs::region_edges_do_not_wrap
+function	map_arguments			moved	crates/rt-memory/src/guest_layout.rs::pn_mem_map_arguments	crates/rt-memory/src/guest_layout.rs::map_errors_precede_stack_membership
