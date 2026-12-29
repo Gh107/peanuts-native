@@ -40,7 +40,7 @@ def program(new: bool) -> str:
         return text[at:text.index('\n' + end, at) + 1]
     parts = {
         'SWITCHES': between('#define EXEC_CFG_BOOL(', '#define EXEC_STR(' if new else '#define EXEC_LIVE_U32('),
-        'LOG_FROM': '#define g_sub_live vka_rt_live()\n' if new else between('static inline uint64_t exec_log_from(', '#include <math.h>'),
+        'LOG_FROM': '#define g_sub_live vka_rt_live()\n#define g_sub_rg_rules EXEC_LIVE_I32(rg_rules, -1)\n' if new else between('static inline uint64_t exec_log_from(', '#include <math.h>'),
         'CONDITION': '' if new else between('typedef struct { int on; uint32_t flags, off;', 'typedef struct { uint64_t serial;'),
         'SUBMISSIONS': between('static uint64_t g_n_sub;' if new else 'enum { RCK_TS', 'static int g_rcl'),
         'SETUP': between('static const PnVkbClearHost clear_host;', 'int vka_oq_on(void)') if new else 'static void exec_setup(void) {}\n',

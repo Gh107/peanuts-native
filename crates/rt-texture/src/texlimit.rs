@@ -39,9 +39,9 @@ pub const PN_TEX_TL_WS_FRAMES: u64 = 8;
 pub const PN_TEX_TL_GPU_FRAMES: u64 = 120;
 /// A superseded GPU-written image (replaced by a newer GPU-written image over the same guest memory)
 /// goes after this many unused frames when calm, once its fence is done and it is not busy.
-pub const PN_TEX_TL_GPU_SUPERSEDED_FRAMES: u64 = 32;
+pub const PN_TEX_TL_GPU_SUPERSEDED_FRAMES: u64 = 16;
 /// Superseded GPU-written image rest frames while pressed or over the cache limit.
-pub const PN_TEX_TL_GPU_SUPERSEDED_PRESSED_FRAMES: u64 = 24;
+pub const PN_TEX_TL_GPU_SUPERSEDED_PRESSED_FRAMES: u64 = 8;
 /// Orphaned GPU-written image rest frames while pressed.
 pub const PN_TEX_TL_GPU_ORPHAN_PRESSED_FRAMES: u64 = 32;
 /// The limit is never under this.

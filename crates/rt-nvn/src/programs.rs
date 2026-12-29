@@ -218,12 +218,18 @@ impl Programs {
     }
 
     fn bind(&mut self, p: &PnNvnProgram) -> Option<Kept> {
+        self.bind_with_epoch(p).0
+    }
+
+    fn bind_with_epoch(&mut self, p: &PnNvnProgram) -> (Option<Kept>, Option<u64>) {
         let mut last = None;
         let (mut key, mut ok) = ([[0; 8]; 6], 0);
+        let mut has_record = false;
         if p.serial != 0 {
             if let Some(r) = self.records.get_mut(&p.serial) {
                 (key, ok) = (r.key, r.ok);
                 last = Some(&mut r.copy);
+                has_record = true;
             }
         } else if p.nstage == 0 {
             last = Some(&mut self.empty);
@@ -231,13 +237,20 @@ impl Programs {
         if let Some(Some(kept)) = last.as_deref()
             && holds(kept.0, p, ok)
         {
-            return Some(*kept);
+            let epoch = has_record.then(|| PROGRAMS_GEN.load(Acquire));
+            return (Some(*kept), epoch);
         }
-        let kept = self.arena.keep(copy_of(p, key, ok))?;
+        let Some(kept) = self.arena.keep(copy_of(p, key, ok)) else {
+            return (None, None);
+        };
         if let Some(last) = last {
             *last = Some(kept);
+            if has_record {
+                let epoch = PROGRAMS_GEN.fetch_add(1, Release) + 1;
+                return (Some(kept), Some(epoch));
+            }
         }
-        Some(kept)
+        (Some(kept), None)
     }
 }
 
@@ -485,10 +498,10 @@ pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNv
         {
             return kept.0;
         }
-        let found = programs().bind(&p);
+        let (found, cache_gen) = programs().bind_with_epoch(&p);
         if let Some(kept) = found {
-            if PROGRAMS_GEN.load(Acquire) == epoch {
-                PROG_TLS.with(|c| c[idx].set(Some((epoch, kept))));
+            if let Some(cache_epoch) = cache_gen {
+                PROG_TLS.with(|c| c[idx].set(Some((cache_epoch, kept))));
             }
             return kept.0;
         }
@@ -1036,6 +1049,10 @@ mod tests {
         programs().forget(serial, 0x100);
         p.nstage = 1;
         let c4 = unsafe { pn_nvn_prog_bind(&p) };
+        let c5 = unsafe { pn_nvn_prog_bind(&p) };
         assert_eq!(unsafe { (*c4).ok }, 0);
+        assert_ne!(c4, ptr::null());
+        assert_ne!(c5, ptr::null());
+        assert_ne!(c4, c5);
     }
 }
