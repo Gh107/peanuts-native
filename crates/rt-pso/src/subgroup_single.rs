@@ -58,7 +58,11 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             let k = bi_kind(w[i + 3]);
             if k != 0 {
                 // Bit 2 marks a vec4 mask built-in.
-                bi[w[i + 1] as usize] = k | if w[i + 3] >= BI_SUBGROUP_EQ_MASK { 4 } else { 0 };
+                bi[w[i + 1] as usize] = k | if w[i + 3] >= BI_SUBGROUP_EQ_MASK {
+                    4
+                } else {
+                    0
+                };
             } else if (BI_SUBGROUP_MAX_SIZE..=BI_SUBGROUP_ID).contains(&w[i + 3]) {
                 keep_sg = true;
             }
@@ -66,7 +70,11 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             t_u32 = w[i + 1];
         } else if op == OP_TYPE_BOOL && len >= 2 {
             t_bool = w[i + 1];
-        } else if op == OP_TYPE_VECTOR && len >= 4 && w[i + 3] == 4 && w[i + 2] == t_u32 && t_u32 != 0
+        } else if op == OP_TYPE_VECTOR
+            && len >= 4
+            && w[i + 3] == 4
+            && w[i + 2] == t_u32
+            && t_u32 != 0
         {
             t_v4u = w[i + 1];
         } else if op == OP_CONSTANT && len >= 4 && (w[i + 2] as usize) < bound {
@@ -75,7 +83,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             first_fn = i;
         } else if (OP_GNU_ELECT..=OP_GNU_SHUFFLE_DOWN).contains(&op) {
             any = true;
-        } else if (340..=344).contains(&op) || (349..=366).contains(&op) {
+        } else if (349..=366).contains(&op) {
             keep_sg = true;
         }
 
@@ -241,7 +249,10 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                     );
                 }
                 if (ins[2] as usize) >= bound {
-                    return Err(format!("an access chain's result {} past the bound", ins[2]));
+                    return Err(format!(
+                        "an access chain's result {} past the bound",
+                        ins[2]
+                    ));
                 }
                 let k = bi[ins[3] as usize] & 3;
                 // Bit 0 only for eq / le / ge.
@@ -316,6 +327,46 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                         changed = true;
                         i += len;
                         continue;
+                    }
+                    OP_GNU_INVERSE_BALLOT | OP_GNU_BALLOT_BIT_COUNT => {
+                        let inverse = op == OP_GNU_INVERSE_BALLOT;
+                        if inverse && (len != 5 || rt != t_bool)
+                            || !inverse && (len != 6 || rt != t_u32 || ins[4] > 2)
+                        {
+                            return Err(format!("unsupported ballot instruction {op}"));
+                        }
+                        // Only lane zero participates. An exclusive scan has no
+                        // previous lanes. Reduce and inclusive scan count bit 0.
+                        if !inverse && ins[4] == 2 {
+                            c0
+                        } else {
+                            let word = fresh()?;
+                            let bit = if inverse { fresh()? } else { r };
+                            o.extend_from_slice(&[
+                                (5 << 16) | OP_COMPOSITE_EXTRACT,
+                                t_u32,
+                                word,
+                                ins[len - 1],
+                                0,
+                                (5 << 16) | OP_BITWISE_AND,
+                                t_u32,
+                                bit,
+                                word,
+                                c1,
+                            ]);
+                            if inverse {
+                                o.extend_from_slice(&[
+                                    (5 << 16) | OP_I_NOT_EQUAL,
+                                    t_bool,
+                                    r,
+                                    bit,
+                                    c0,
+                                ]);
+                            }
+                            changed = true;
+                            i += len;
+                            continue;
+                        }
                     }
                     _ => return Err(format!("subgroup instruction {op} not rewritten")),
                 };
