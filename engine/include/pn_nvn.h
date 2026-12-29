@@ -994,6 +994,19 @@ void pn_nvn_pool_used(const PnNvnMemoryPool *pool, enum PnNvnPoolUse kind, int64
 void pn_nvn_census_log(uint64_t present, int (*unmapped)(size_t at, uint64_t n));
 
 /**
+ * Account for the physical ranges requested, even on a failed mapping. Finish
+ * the census before asking the host to place data in shader-code pools.
+ *
+ * # Safety
+ * For a positive count, `requests` describes that many live mapping requests.
+ * Each non-null physical pool stays readable during the calls to `bind`.
+ */
+void pn_nvn_mapping_uses(const PnNvnMappingRequest *requests,
+                         int count,
+                         int kind,
+                         void (*bind)(int, uint64_t, uint64_t));
+
+/**
  * Initializes an NVN2 program builder to all zeros, including any trailing padding.
  *
  * # Safety
