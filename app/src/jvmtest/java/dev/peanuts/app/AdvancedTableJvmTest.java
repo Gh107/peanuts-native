@@ -47,6 +47,16 @@ public final class AdvancedTableJvmTest {
         check(AdvancedTable.visible(rows, null, true, "dm_vk").size() == AdvancedTable.SEARCH_MAX, "a search is capped at " + AdvancedTable.SEARCH_MAX);
         check(AdvancedTable.visible(rows, null, false, "").stream().noneMatch(r -> r.tier.equals("internal")), "internal rows never show");
 
+        // The input lag comparison uses the same rows as Advanced search in both scopes.
+        for (String id : new String[] {null, "01007EF00011E000"}) {
+            List<AdvancedTable.Row> latency = AdvancedTable.visible(rows, id, false, "latency");
+            check(latency.size() == 4, "four input lag settings");
+            for (String key : new String[] {"INPUT_PREDICT", "PRESENT_EARLY", "PRESENT_PREWAIT", "PRESENT_QUEUE_LIMIT"}) {
+                AdvancedTable.Row r = AdvancedTable.find(latency, "DM_VK_" + key);
+                check(r != null && r.experimental() && !r.tryIf.isEmpty() && r.type.equals("toggle"), key + " has a hint and a warning");
+            }
+        }
+
         check(AdvancedTable.redact("DM_ROMFS", "/data/x").equals("<path>") && AdvancedTable.redact("DM_TEMP_DIR", "x").equals("<path>") && AdvancedTable.redact("DM_A", "3").equals("3"), "redact");
         try { AdvancedTable.parse("a\tb\n"); check(false, "a header without name and tier is refused"); } catch (IllegalArgumentException e) { /* expected */ }
         System.out.println(bad == 0 ? "ok" : bad + " failures");

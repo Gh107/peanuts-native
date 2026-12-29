@@ -13,6 +13,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -33,6 +34,7 @@ final class AdvancedPage {
     /** The page's content (MainActivity.build): header with Back, search, the two switches, the list */
     static void build(MainActivity a, LinearLayout content, String titleId, String name, Runnable back) {
         List<AdvancedTable.Row> rows = AdvancedSettings.table(a);
+        List<AdvancedTable.Row> latency = AdvancedTable.visible(rows, titleId, false, "latency");
         LinearLayout list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
         Runnable[] fill = new Runnable[1];
@@ -61,8 +63,11 @@ final class AdvancedPage {
         fill[0] = () -> {
             list.removeAllViews();
             String query = q.getText().toString().trim();
-            if (!query.isEmpty()) {
-                List<AdvancedTable.Row> hits = AdvancedTable.visible(rows, titleId, dev, query);
+            List<AdvancedTable.Row> hits = query.isEmpty() ? null : AdvancedTable.visible(rows, titleId, dev, query);
+            boolean showGuide = hits == null ? experimental && !dev : !Collections.disjoint(hits, latency);
+            if (showGuide && !latency.isEmpty())
+                Ui.add(list, pill(a, "Compare input lag settings", v -> compareLatency(a, latency)), 8, Ui.wrap());
+            if (hits != null) {
                 if (hits.isEmpty()) list.addView(note(a, "Nothing matches" + (dev ? "." : ". Turn on Developer to search every switch.")));
                 for (AdvancedTable.Row r : hits) list.addView(row(a, r, titleId));
             } else if (dev) areas(a, list, rows, titleId, fill[0]);
@@ -76,6 +81,24 @@ final class AdvancedPage {
         exp.setOnCheckedChangeListener((CompoundButton b, boolean on) -> { experimental = on; fill[0].run(); });
         dv.setOnCheckedChangeListener((CompoundButton b, boolean on) -> { dev = on; fill[0].run(); });
         fill[0].run();
+    }
+
+    /** Use the same symptoms and labels as the switches, including in a single game's settings. */
+    private static void compareLatency(MainActivity a, List<AdvancedTable.Row> rows) {
+        dev.peanuts.ui.Sheet.Body body = new dev.peanuts.ui.Sheet.Body(a);
+        body.text("Try one setting at a time. Restart the game and compare the same scene.");
+        for (AdvancedTable.Row r : rows) {
+            LinearLayout line = new LinearLayout(a);
+            LinearLayout.LayoutParams left = Ui.weight();
+            left.weight = 1.5f;
+            left.setMarginEnd(Ui.dp(a, 12));
+            line.addView(Ui.body(a, "If " + r.tryIf + "…"), left);
+            line.addView(Ui.text(a, r.title(), 15, R.color.pn_text, 700), Ui.weight());
+            body.group(line);
+        }
+        body.text("If FPS drops or motion gets uneven, restore your previous setting.");
+        body.note("Leave GPU-side wait off with frame generation to avoid black bands. The other three settings have no effect with frame generation or local play.");
+        Ui.sheet(a, "Input lag", body).setPositiveButton("Done", null).show();
     }
 
     private static TextView pill(Context a, String s, View.OnClickListener l) {
