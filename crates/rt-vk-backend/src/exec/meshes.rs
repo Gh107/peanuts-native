@@ -160,7 +160,7 @@ pub struct PnVkbMeshHost {
     pub targets_same: Option<unsafe extern "C" fn(record: *const c_void) -> c_int>,
 }
 
-static MESHES: OnceLock<PnVkbMeshHost> = OnceLock::new();
+pub(super) static MESHES: OnceLock<PnVkbMeshHost> = OnceLock::new();
 
 /// Hands over what the look needs of the replay. The first call counts.
 ///
@@ -969,6 +969,7 @@ pub unsafe extern "C" fn pn_vkb_quad_records(
 /// Something is written that could be an indirect mesh draw's record.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_mesh_write() {
+    super::quads::written();
     COPIES_HOLD.store(false, Relaxed);
 }
 

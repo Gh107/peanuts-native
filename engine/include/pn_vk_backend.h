@@ -3547,6 +3547,8 @@ typedef struct PnVkbPredicateHost {
     const void *dispatch;
 } PnVkbPredicateHost;
 
+typedef int (*PnVkbQuadStorage)(uint64_t, uint64_t, struct PnVkbScratch*);
+
 /**
  * What DrawTexture samples: `vka_draw_source`.
  */
@@ -7136,22 +7138,6 @@ void pn_vkb_draw_arena(const struct PnVkbCallHost *host,
                        uint64_t at);
 
 /**
- * Draw a non-indexed quad record converted to indexed arguments by quadind.comp.
- *
- * # Safety
- * As [`pn_vkb_draw_arena`]. The shared index list occupies `size` bytes from `offset`.
- */
-void pn_vkb_draw_quads(const struct PnVkbCallHost *host,
-                       struct PnVkbIndex *held,
-                       void *cmd,
-                       uint32_t flags,
-                       void *indices,
-                       uint64_t offset,
-                       uint64_t size,
-                       void *args,
-                       uint64_t at);
-
-/**
  * The variables for the driver `library` (its file name), as a list; empty unless it is PanVK and `hints`
  * (`DM_VK_PANVK_HINTS`) is on. `note` (`cap` bytes) then gets a line about them for the log.
  *
@@ -7848,6 +7834,20 @@ void pn_vkb_mesh_end_barrier(bool rw,
  * `h` points to it; what it names lives as long as the process, and the entries are the Vulkan functions they are named after.
  */
 void pn_vkb_predicate_host(const struct PnVkbPredicateHost *h);
+
+/**
+ * Prepare non-indexed indirect quad draws before the next render pass.
+ *
+ * # Safety
+ * As for pn_vkb_mesh_before_draw. The allocator supplies process-lifetime
+ * mapped spans of the requested size and alignment on the replay thread.
+ */
+void pn_vkb_quad_before_draw(const struct PnVkbMeshDraw *draw, PnVkbQuadStorage allocate);
+
+/**
+ * A prepared array quad uses its GPU record. Other expansions still need the CPU.
+ */
+bool pn_vkb_quad_ready(int32_t expand, bool array, uint64_t multi, uint64_t ind);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.

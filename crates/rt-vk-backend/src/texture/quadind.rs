@@ -1,6 +1,7 @@
-// Generated from quadind.comp with glslc -O --target-env=vulkan1.1.
-#pragma once
-static const uint32_t SPV_QUADIND[] = {
+// SPDX-License-Identifier: GPL-3.0-only
+// Generated from engine/gfx/vk_android/quadind.comp with glslc -O --target-env=vulkan1.1.
+#[rustfmt::skip]
+pub(super) const QUADIND: &[u32] = &[
     0x07230203, 0x00010300, 0x000d000a, 0x0000006e, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
     0x00000001, 0x4c534c47, 0x6474732e, 0x3035342e, 0x00000000, 0x0003000e, 0x00000000, 0x00000001,
     0x0006000f, 0x00000005, 0x00000004, 0x6e69616d, 0x00000000, 0x0000000b, 0x00060010, 0x00000004,
@@ -62,4 +63,4 @@ static const uint32_t SPV_QUADIND[] = {
     0x00000067, 0x00000011, 0x00000066, 0x00060041, 0x0000001a, 0x00000068, 0x00000016, 0x00000018,
     0x00000067, 0x0004003d, 0x00000006, 0x00000069, 0x00000068, 0x00060041, 0x0000001a, 0x0000006a,
     0x00000016, 0x00000018, 0x00000064, 0x0003003e, 0x0000006a, 0x00000069, 0x000100fd, 0x00010038,
-};
+];

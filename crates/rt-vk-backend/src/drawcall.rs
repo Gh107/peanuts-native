@@ -512,6 +512,21 @@ impl Recorder<'_> {
     fn record(&mut self, c: &PnVkbCall, f: &PnVkbFacts, diagnostics: u32) -> u32 {
         let indexed = f.index_type >= 0;
         let widened = f.index_type == 0 && !c.bytes;
+        if c.expand == 1
+            && !indexed
+            && c.args != 0
+            && c.draws == 0
+            && let Some(q) = crate::exec::quads::arguments(c.args)
+        {
+            self.bind_own(
+                without_provenance_mut(q.indices as usize),
+                q.first,
+                q.size,
+                VK_UINT32,
+            );
+            self.indirect(true, without_provenance_mut(q.buffer as usize), q.offset);
+            return PN_VKB_CALL_DRAWN;
+        }
         // SAFETY: the draw's state, by the contract of the facts.
         let restart = unsafe { f.state.as_ref() }
             .filter(|s| c.expand == 0 && list_restart_on_cpu(s, f, widened, c.part))
@@ -627,34 +642,6 @@ pub unsafe extern "C" fn pn_vkb_draw_arena(
         r.bind_own(arena, 0, VK_WHOLE_SIZE, VK_UINT32);
     }
     r.indirect(!arena.is_null(), args, at);
-}
-
-/// Draw a non-indexed quad record converted to indexed arguments by quadind.comp.
-///
-/// # Safety
-/// As [`pn_vkb_draw_arena`]. The shared index list occupies `size` bytes from `offset`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_draw_quads(
-    host: *const PnVkbCallHost,
-    held: *mut PnVkbIndex,
-    cmd: *mut c_void,
-    flags: u32,
-    indices: *mut c_void,
-    offset: u64,
-    size: u64,
-    args: *mut c_void,
-    at: u64,
-) {
-    // SAFETY: as documented.
-    let (host, held) = unsafe { (&*host, &mut *held) };
-    let mut r = Recorder {
-        host,
-        held,
-        cmd,
-        flags,
-    };
-    r.bind_own(indices, offset, size, VK_UINT32);
-    r.indirect(true, args, at);
 }
 
 // What the C of vka_draw.c did with random draws is compared in tests/old_c/compare_drawcall.c.

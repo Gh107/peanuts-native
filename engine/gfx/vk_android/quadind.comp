@@ -1,5 +1,5 @@
 // Indirect quads: the records {count, instances, first, base instance} at words 16 k, copied from the game's memory, as indexed indirect arguments at words 16 k + 8
-// (vka_exec.c). The draw uses the shared list of quad indices.
+// (rt-vk-backend/src/exec/quads.rs). The draw uses the shared list of quad indices.
 #version 450
 layout(local_size_x = 1) in;
 layout(set = 0, binding = 0, std430) buffer Records { uint w[]; } r;

@@ -7,7 +7,6 @@
 #include "vka_present_rot.h"
 #include "vka_depthcopy_spv.h"
 #include "vka_mclear_spv.h"
-#include "vka_quadind_spv.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
 #include "vka_hal.h"
@@ -686,8 +685,7 @@ static const PnVkbTargets *targets(void) {
     static PnVkbTargets t;
     t = (PnVkbTargets){.targets = S.has_rt ? &S.rt : NULL, .scissor = S.has_sc ? &S.sc : NULL, .scaled = vka_rs_on() != 0, .scale = vka_rs_q, .log = g_rcl > 0, .frame = g_frame};
 #ifdef TESTLAB_INJECT_CLEAR
-    // Testlab injection: ignore the bound scissor and clear the whole target, colour or depth, so a
-    // scissored clear writes outside its rectangle (gfx.clear.readback reads the wrong texel).
+    // Testlab injection: a whole-target clear ignores the scissor, so gfx.clear.readback sees a changed texel outside it.
     t.scissor = NULL;
 #endif
     return &t;
@@ -706,11 +704,11 @@ void vka_swbcn_line(unsigned long long frame) {
     for (int i = 0; i < VKA_SWBCN_N; i++) c[i] = atomic_load(&vka_swbcn_n[i]);
     if (pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)) VLOG("%s", buf);
 }
-// The copies are crates/rt-vk-backend/src/exec/copies.rs and blits.rs; this is what they need of the replay beside the clears' callbacks
 _Static_assert(sizeof(PnVkbScratch) == sizeof(vka_span) && offsetof(PnVkbScratch, bytes) == offsetof(vka_span, ptr) && offsetof(PnVkbScratch, offset) == offsetof(vka_span, off), "scratch memory, as the Rust reads it");
 _Static_assert(VKA_SWBCN_COPIES == 0 && VKA_SWBCN_WAITS == 1 && VKA_SWBCN_T2B_REFUSED == 2 && VKA_SWBCN_T2T_REFUSED == 3 && VKA_SWBCN_MIRROR_SKIPPED == 5, "the counters copies.rs counts in");
 static uint64_t cpy_run(uint64_t addr, uint64_t n, uint64_t *b, uint64_t *o) { return vka_gpu_addr_run(addr, n, (VkBuffer *)b, o); }   // (virtual pool buffers, too)
 static int cpy_scratch(uint64_t n, uint64_t align, PnVkbScratch *s) { return vka_scratch(n, align, (vka_span *)s); }
+static int quad_storage(uint64_t n, uint64_t align, PnVkbScratch *s) { return vka_static(n, align, (vka_span *)s); }
 static vka_img *cpy_image(const PnNvnTexture *t, void *cb, int how) {
     return how == PN_VKB_COPY_FROM ? vka_tex_get_src((const tex_t *)t, cb) : how == PN_VKB_COPY_INTO_PLAIN ? vka_tex_get_no_astc((const tex_t *)t, cb) : vka_tex_get((const tex_t *)t, cb);
 }
@@ -871,104 +869,12 @@ static const PnVkbMeshHost mesh_host = {
     .no_record = msh_no_record, .read = vka_cpu_read, .state_begins = msh_state, .state_takes = msh_take, .batch = msh_batch, .has = vka_memu_has,
     .reached = vka_memu_cur, .split = msh_split, .targets_same = msh_same_rt,
 };
-// Quads drawn indirectly (nvnCommandBufferDrawArraysIndirect): the record read by the GPU. Vulkan has no quads, so the draw is made indexed over a shared list of quad indices, and
-// its arguments are made from the game's record by a compute pass (quadind.comp) outside a render pass, after what wrote the record (vka_exec.c qix_*).
-// Read on the CPU at replay, a record that a dispatch of the same submission writes held whatever the memory held: Nights of Azure 2's particles asked for 0x10101010 vertices in as many
-// instances, took gigabytes of scratch memory and the device was lost
-#define VKDI_QUADS_MAX 65536u
-enum { QIX_REC = 64, QIX_OUT = 32 };   // bytes a record takes in scratch memory: the game's record, its indexed arguments at QIX_OUT
-static struct { int st; VkDescriptorSetLayout dsl; VkPipelineLayout lay; VkPipeline pipe; vka_span ib, note; uint32_t over; } Qix;   // st: 0 not tried, 1 ready, -1 not available
-
-static int vka_qix_ready(void) {
-    if (Qix.st) return Qix.st > 0;
-    Qix.st = -1;
-    if (!V.push_desc) { VRED("indirect quads: no push descriptors: their records are read on the CPU"); return 0; }
-    if (!vka_static(VKDI_QUADS_MAX * 6 * 4, 256, &Qix.ib) || !vka_static(16, 256, &Qix.note)) return 0;
-    uint32_t *o = (uint32_t *)Qix.ib.ptr;
-    for (uint32_t q = 0; q < VKDI_QUADS_MAX; q++) { static const uint8_t t[6] = {0, 1, 2, 0, 2, 3}; for (int j = 0; j < 6; j++) o[6 * q + j] = 4 * q + t[j]; }
-    memset(Qix.note.ptr, 0, 16);
-    VkDescriptorSetLayoutBinding b[2];
-    for (uint32_t i = 0; i < 2; i++) b[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
-    VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 2, .pBindings = b};
-    VkPushConstantRange pc = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 4};
-    VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &Qix.dsl);
-    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &Qix.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
-    if (!r) r = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &Qix.lay);
-    VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof SPV_QUADIND, .pCode = SPV_QUADIND}; VkShaderModule m = VK_NULL_HANDLE;
-    if (!r) r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
-    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}, .layout = Qix.lay};
-    if (!r) r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, &Qix.pipe);
-    if (m) vk.vkDestroyShaderModule(V.dev, m, NULL);
-    if (r) { VRED("indirect quads: the record pass was not made (%d): their records are read on the CPU", r); return 0; }
-    VLOG("indirect quads: their records are read by the GPU (a compute pass makes indexed arguments; at most %u quads a draw)", VKDI_QUADS_MAX);
-    Qix.st = 1; return 1;
-}
-// The arguments of n records (guest addresses) at their place in cb, no pass open: off[k] = record k's arguments in *buf, or ~0 where the record is not placed guest RAM
-static int vka_qix_make(VkCommandBuffer cb, const uint64_t *inds, int n, VkBuffer *buf, VkDeviceSize *off) {
-    vka_span s; if (n <= 0 || !vka_qix_ready() || !vka_scratch(QIX_REC * (VkDeviceSize)n, 256, &s)) return 0;
-    uint32_t note[2]; memcpy(note, Qix.note.ptr, sizeof note);
-    if (note[0] != Qix.over) { Qix.over = note[0]; VRED_ONCE("indirect quads: a record the GPU read asks for %u vertices, more than %u quads: drawn as nothing", note[1], VKDI_QUADS_MAX); }
-    vka_barrier(cb);   // after what wrote the records
-    vk.vkCmdFillBuffer(cb, s.buf, s.off, QIX_REC * (VkDeviceSize)n, 0);
-    vka_barrier(cb);
-    for (int k = 0; k < n; k++) {
-        VkBuffer b; VkDeviceSize o; off[k] = ~(VkDeviceSize)0;
-        if (!vka_gpu_addr(inds[k], 16, &b, &o) || (o & 3)) continue;
-        VkBufferCopy c = {o, s.off + QIX_REC * (VkDeviceSize)k, 16}; vk.vkCmdCopyBuffer(cb, b, s.buf, 1, &c);
-        off[k] = c.dstOffset + QIX_OUT;
-    }
-    vka_barrier(cb);
-    VkDescriptorBufferInfo bi[2] = {{s.buf, s.off, QIX_REC * (VkDeviceSize)n}, {Qix.note.buf, Qix.note.off, 16}}; VkWriteDescriptorSet w[2];
-    for (uint32_t i = 0; i < 2; i++) w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[i]};
-    uint32_t most = VKDI_QUADS_MAX;
-    vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Qix.pipe);
-    vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, Qix.lay, 0, 2, w);
-    vk.vkCmdPushConstants(cb, Qix.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &most);
-    vk.vkCmdDispatch(cb, (uint32_t)n, 1, 1);
-    vka_dyn_invalidate();   // (another pipeline layout's bindings: the game's next dispatch and draw push theirs again)
-    vka_barrier(cb);        // before the indirect reads
-    *buf = s.buf; return 1;
-}
-void vka_qix_indices(VkBuffer *b, VkDeviceSize *o, VkDeviceSize *size) { *b = Qix.ib.buf; *o = Qix.ib.off; *size = VKDI_QUADS_MAX * 6 * 4; }
-
-enum { QIX_MAX = 1024 };
-static struct { uint64_t ind; VkBuffer buf; VkDeviceSize off; } g_qix[QIX_MAX];
-static int g_qix_n, g_qix_seen; static uint64_t g_qix_ep = 1, g_qix_scan_ep, g_qix_sub = ~0ull;
-static void indirect_write(void) {
-    pn_vkb_mesh_write();
-    if (g_qix_n || g_qix_scan_ep == g_qix_ep) { g_qix_ep++; g_qix_n = 0; }
-}
-static int qix_find(uint64_t ind) { for (int i = 0; i < g_qix_n; i++) if (g_qix[i].ind == ind) return i; return -1; }
-static int qix_draw(const p_draw *d) { return d && d->prim == NVN_DRAW_PRIMITIVE_QUADS && d->ind && !d->mdi_cnt; }
-// Share the Rust replay's bounded walk over command lists, calls and jumps.
-static void qix_scan(const uint8_t *p) {
-    uint64_t q[PN_VKB_QUAD_BATCH] = {0}; VkDeviceSize off[PN_VKB_QUAD_BATCH]; VkBuffer buf; int nq = 0;
-    const PnVkbMeshDraw look = {.record = p, .returns = g_xret, .depth = g_nxret};
-    int found = pn_vkb_quad_records(&mesh_host, &look, &q);
-    for (int i = 0; i < found; i++) if (qix_find(q[i]) < 0) q[nq++] = q[i];
-    g_qix_scan_ep = g_qix_ep;
-    if (!nq || g_qix_n + nq > QIX_MAX || !vka_qix_make(g_cb, q, nq, &buf, off)) return;
-    for (int k = 0; k < nq; k++) if (off[k] != ~(VkDeviceSize)0) { g_qix[g_qix_n].ind = q[k]; g_qix[g_qix_n].buf = buf; g_qix[g_qix_n++].off = off[k]; }
-}
-static void qix_before_draw(const uint8_t *p, const p_draw *d) {
-    int mine = qix_draw(d);
-    if (mine && !g_qix_seen && vka_qix_ready()) g_qix_seen = 1;
-    if (!g_qix_seen) return;
-    if (g_qix_sub != g_n_sub) { g_qix_sub = g_n_sub; g_qix_ep++; g_qix_n = 0; }
-    int need = mine && qix_find(d->ind) < 0;
-    if (vka_rp_is_open()) { if (!need) return; vka_rp_end(); }
-    if (g_cb && (need || g_qix_scan_ep != g_qix_ep)) qix_scan(p);
-}
-int vka_qix_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
-    int i = g_qix_sub == g_n_sub ? qix_find(ind) : -1; if (i < 0) return 0;
-    *b = g_qix[i].buf; *o = g_qix[i].off; return 1;
-}
-
 static void mesh_before_draw(const uint8_t *p, const p_draw *d) {
     bool compute = vka_memu_on();
-    if (compute ? !pn_rg_mesh_look_ahead(1, pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0)) : !vka_mesh_on()) return;
     const PnVkbMeshDraw m = {.record = p, .draw = d, .returns = g_xret, .depth = g_nxret, .submission = g_n_sub, .skip = draw_skip(), .compute = compute, .covered = &g_memu_cover, .stops = &g_replay_stats.stops};
-    pn_vkb_mesh_before_draw(&m);
+    if (compute ? pn_rg_mesh_look_ahead(1, pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0)) : vka_mesh_on())
+        pn_vkb_mesh_before_draw(&m);
+    pn_vkb_quad_before_draw(&m, quad_storage);
 }
 int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
     if (!vka_mesh_on()) return vka_gpu_addr(ind, 12, b, o) && !(*o & 3);   // virtual pool indirect mesh
@@ -1087,9 +993,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             pn_vkb_rc_decide(&S.rc, a);
             if (vka_rg_n) vka_rg_cond((uint32_t)!draw_skip() | (uint32_t)!S.rc.skip << 1 | (uint32_t)S.rc.gpu << 2); break; }
         case OP_RESET_COUNTER: { uint64_t t; memcpy(&t, a, 8); if (t == NVN_COUNTER_TYPE_SAMPLES_PASSED) pn_vkb_oq_reset(g_cb); break; }
-        case OP_CLEAR_BUF: indirect_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); pn_vkb_buffer_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
-        case OP_COPY_B2B: indirect_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); pn_vkb_buffer_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
-        case OP_UPDATE_UB: indirect_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_why(PN_RG_END_UB); if (!g_cb) break; vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); pn_vkb_buffer_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
+        case OP_CLEAR_BUF: pn_vkb_mesh_write(); if (g_cb) { const p_clear_buf *cb = a; vka_rw_pre(g_cb); pn_vkb_buffer_fill(cb->addr, cb->size, cb->value); vka_barrier(g_cb); vka_rw_point(g_cb, 'f', 0, cb->value, cb->addr); } break;
+        case OP_COPY_B2B: pn_vkb_mesh_write(); if (g_cb) { uint64_t s_, d, n; memcpy(&s_, a, 8); memcpy(&d, (const uint8_t *)a + 8, 8); memcpy(&n, (const uint8_t *)a + 16, 8); vka_rw_pre(g_cb); pn_vkb_buffer_copy(s_, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'c', 0, s_, d); } break;
+        case OP_UPDATE_UB: pn_vkb_mesh_write(); g_n_ub++; if (g_cb) { uint64_t d, n; memcpy(&d, a, 8); memcpy(&n, (const uint8_t *)a + 8, 8); if (!n) break; /* PEANUTS */ if (!vka_rp_ub_defer(d, n, (const uint8_t *)a + 16)) { vka_rp_end_why(PN_RG_END_UB); if (!g_cb) break; vka_ub_flush(); vka_disp_settle(g_cb); /* PEANUTS: flush outside-pass UBs and settle dispatches before fallback */ vka_rw_pre(g_cb); pn_vkb_buffer_update((const uint8_t *)a + 16, d, n); vka_barrier(g_cb); vka_rw_point(g_cb, 'u', 0, n, d); } } break;
         case OP_SET_RT: S.rt = *(const p_set_rt *)a; S.has_rt = 1; break;
         case OP_SCISSOR: S.sc = *(const p_scissor *)a; S.has_sc = 1; break;
         case OP_COPY_STRIDE: { const p_copy_stride *cs = a; if (cs->image) S.copy_img_stride = cs->stride; else S.copy_stride = cs->stride; break; }
@@ -1097,7 +1003,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         case OP_CLEAR_DS: if (!S.rc.skip && g_cb) cleared(pn_vkb_clear_depth(targets(), a)); break;
         case OP_CLEAR_TEX: if (!S.rc.skip && g_cb) cleared(pn_vkb_clear_texture(targets(), a)); break;
         case OP_COPY_B2T: if (g_cb) buf_tex(a, true); break;
-        case OP_COPY_T2B: indirect_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); buf_tex(a, false); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
+        case OP_COPY_T2B: pn_vkb_mesh_write(); if (g_cb) { vka_ub_trk_mark_all(); vka_rw_pre(g_cb); buf_tex(a, false); vka_rw_point(g_cb, 't', 0, 0, 0); } break;
         case OP_COPY_T2T: if (g_cb) cleared(pn_vkb_texture_copy(a, vka_rs_on() != 0, vka_rs_q)); break;
         case OP_DLSS: if (!S.rc.skip && g_cb) cleared(pn_vkb_upscale(a, vka_rs_on() != 0)); break;
         case OP_BARRIER: if (g_cb && !bar_kept) { int32_t bits; memcpy(&bits, a, 4); if (!vka_gbar_game(g_cb, (uint32_t)bits)) vka_barrier(g_cb); } break;   // (vka_gbar.c: between dispatches, a compute-to-compute barrier at the next one)
@@ -1120,7 +1026,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
                     if (merged > 1) { if (d) d = &t; else di = &ti; }
                 }
             }
-            g_stat_draws += merged; mesh_before_draw(p, d); qix_before_draw(p, d);
+            g_stat_draws += merged; mesh_before_draw(p, d);
             int counting = pn_vkb_oq_counting(); uint64_t before = 0, after = 0;
             if (counting) vka_draw_stats(NULL, &before, NULL, NULL);
             rc_draw_begin(); vka_draw(&S.d, &S.rt, S.has_rt, &S.sc, S.has_sc, d, di); rc_draw_end();
@@ -1129,7 +1035,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             p += adv;
             break;
         }
-        case OP_DISPATCH: indirect_write(); rc_settle(); if (!draw_skip() && g_cb) { rc_draw_begin(); vka_dispatch(&S.d, a); rc_draw_end(); } break;
+        case OP_DISPATCH: pn_vkb_mesh_write(); rc_settle(); if (!draw_skip() && g_cb) { rc_draw_begin(); vka_dispatch(&S.d, a); rc_draw_end(); } break;
         case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // transform feedback's byte counts, and what was captured copied out at End / Pause (vka_tf.c); the state itself: vka_state_op above
         case OP_DRAW_TEX:
             rc_settle();   // before draw_skip, as the other draws: without a predicate the record-time answer counts
