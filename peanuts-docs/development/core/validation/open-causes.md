@@ -21,7 +21,7 @@ In the order of what it costs a player.
 | 8 | The game waits for a fence although GPU and recording are short | 1 | *Pokémon Legends: Arceus* on the G925 (`830f8c998b`): 36 waits of `60 ms` or more; 1 in the run on `core-0.1.6` | open, cause not known |
 | 9 | Storage buffers are bound shorter than the game asked for | 14 | *Breath of the Wild*: `1,872` bytes bound with `1,536`, in every run with a picture, also on `0.2.2.1` | the mirror for virtual buffers (`9bf8951ced`, `f548e8bd68`) is in and should cover *Monster Hunter Rise*; *Breath of the Wild* and *Trails* still show the line in later builds |
 | 10 | The ADPF session is not made, so nothing asks for CPU clocks | 13 | Adreno 730, API 35: "ADPF session of 1 threads not made" | open |
-| 11 | A colour table that one draw fills loses its planes on Arm's driver: all that is not red, brown or green is black | 6 reports: 3 of *Pokémon Violet* and 3 of *Legends: Z-A*, on the G925 and the G720 | the conformance scenario `tex.layers` on a Mali-G720 (r49p1, `core-0.1.7`): 24 of 32 planes wrong, though the driver says it has `shaderOutputLayer` | added on 2026-12-29: the geometry shader way for all of Arm's drivers, not run on these GPUs. `DM_VK_VS_LAYER=2` tries it in `core-0.1.7` |
+| 11 | A colour table that one draw fills loses its planes on Arm's driver: all that is not red, brown or green is black | 6 reports: 3 of *Pokémon Violet* and 3 of *Legends: Z-A*, on the G925 and the G720 | the conformance scenario `tex.layers` on a Mali-G720 (r49p1, `core-0.1.7`): 24 of 32 planes wrong, though the driver says it has `shaderOutputLayer` | added on 2026-12-29: the geometry shader way for all of Arm's drivers. Confirmed on a Mali-G720 MC7 on 2026-12-30 (*Legends: Z-A*, `DM_VK_VS_LAYER=2` on `core-0.1.7`); the G925 is not run |
 
 ## Behind us
 
@@ -41,7 +41,7 @@ the [Adreno](adreno.md#tester-reports) table.
 |---|---|
 | Mali-G57 | the GPU loss of *Super Mario Odyssey* on the RG406V |
 | Mali-G615 | a game log: there is none of `core-0.1.6` or later |
-| Mali-G720 | `tex.layers` and *Legends: Z-A* with the geometry shader way (cause 11), and a run of *Monster Hunter Rise* with a build that has `b4906c7c02` |
+| Mali-G720 | `tex.layers` with the geometry shader way (cause 11), and a run of *Monster Hunter Rise* with a build that has `b4906c7c02` |
 | Mali-G925 | causes 1 and 3, and a run of *Trails* with `be9fe55c13` |
 | Adreno 6xx | memory: a phone had `201 MB` left |
 | Adreno 7xx | cause 7, then the CPU time of a draw |
