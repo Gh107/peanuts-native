@@ -1286,6 +1286,47 @@ uint32_t *pn_pso_memu_cs(const uint32_t *w,
                          size_t errn);
 
 /**
+ * # Safety
+ * Same buffer requirements as pn_pso_memu_layout_of.
+ */
+int vka_memu_layout_of(const uint32_t *w,
+                       size_t nw,
+                       struct PnMemuLayout *layout,
+                       char *err,
+                       size_t errn);
+
+/**
+ * # Safety
+ * Same buffer requirements as vka_memu_cs_ex.
+ */
+uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
+
+/**
+ * # Safety
+ * Same buffer requirements as pn_pso_memu_cs. Free the returned module with free().
+ */
+uint32_t *vka_memu_cs_ex(const uint32_t *w,
+                         size_t nw,
+                         uint32_t flags,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
+ * # Safety
+ * When n is nonzero, b must be writable for n bytes.
+ */
+void vka_memu_stats_fmt(char *b,
+                        size_t n,
+                        uint64_t draws,
+                        uint64_t batches,
+                        uint64_t splits,
+                        uint64_t skipped,
+                        uint64_t prepared,
+                        uint64_t dropped,
+                        uint64_t barriers);
+
+/**
  * C ABI of [`memu_fs_flat`]: returns a `malloc`'d SPIR-V buffer (caller calls `free`), or null.
  *
  * # Safety

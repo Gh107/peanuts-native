@@ -1,4 +1,4 @@
-// NVN2 task/mesh compute emulation unit test (engine/gfx/vk_android/vka_memu_spv.c): hand-written fixtures in memu/ converted, checked by structure and spirv-val (--target-env vulkan1.3).
+// NVN2 task/mesh compute emulation unit test (crates/rt-pso/src/memu): hand-written fixtures in memu/ converted, checked by structure and spirv-val (--target-env vulkan1.3).
 // DM_VK_MEMU_LIB=<dmsh_vk.lib> converts and validates every task/mesh/per-prim FS in a real library; DM_VK_MEMU_OUT=<dir> dumps GL-depth-0 .in/.cs/.vs/.flat.spv files.
 #include "../../gfx/vk_android/vka_memu_spv.h"
 #include "../../gfx/vk_android/vka_memu_abi.h"
