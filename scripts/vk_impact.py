@@ -23,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 # what can change a game's library: the translator and the chain's tools (DMSH_CHAIN, DMSH_VK_CHAIN),
 # the ABI headers, and the split that makes its package. It holds every file pr_ready.py's chain guardrail counts (test_vk_impact checks it)
-CHAIN = re.compile(r'^(crates/spv-passes/src/[^/]+\.rs$|packer/(dmsh_|vk_android_|shader_split)|engine/gfx/nvn/dmsh_|third_party/ryujinx/|packer/(romfs|nup)\.py$)')
+CHAIN = re.compile(r'^(crates/spv-passes/src/[^/]+\.rs$|crates/android-pack-jni/src/shader_save\.rs$|packer/(dmsh_|vk_android_|shader_split)|packer/shader_save\.py$|engine/gfx/nvn/dmsh_|third_party/ryujinx/|packer/(romfs|nup)\.py$)')
 REPORT_HEAD = '# vk_impact.py: the Android shader library entries of the games built here, merge base against head (counts only)'
 
 
@@ -56,7 +56,8 @@ def tree(work, sha, gid):
         if not (d / '.tools').is_file():
             # Older revisions may predate the Rust passes.
             parts += git('ls-tree', '--name-only', sha, '--', 'scripts', 'packer', 'engine', 'third_party',
-                         'crates/spv-passes/src', 'games/game.py', 'games/profile_guess.py').splitlines()
+                         'crates/spv-passes/src', 'crates/android-pack-jni/src/shader_save.rs',
+                         'games/game.py', 'games/profile_guess.py').splitlines()
         p = subprocess.Popen(['git', 'archive', '--format=tar', sha, *parts], cwd=REPO, stdout=subprocess.PIPE)
         with tarfile.open(fileobj=p.stdout, mode='r|') as t: t.extractall(d, filter='data')
         if p.wait(): raise RuntimeError(f'git archive {sha}: exit code {p.returncode}')

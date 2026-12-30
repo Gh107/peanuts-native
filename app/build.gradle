@@ -659,6 +659,7 @@ def cratesDir = new File(repo, 'crates')
 def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'archives/src'))
     inputs.dir(new File(cratesDir, 'shader-split/src'))
+    inputs.file(new File(cratesDir, 'android-pack-jni/Cargo.toml'))
     inputs.dir(new File(cratesDir, 'spv-passes/src'))
     inputs.files(new File(cratesDir, 'spv-passes/Cargo.toml'), new File(cratesDir, 'spv-passes/build.rs'))   // build.rs embeds the passes' source hash (RUST_SOURCE)
     inputs.dir(new File(cratesDir, 'rewriter/src'))
@@ -891,6 +892,7 @@ if (nxPackEngine == 'native') {
             include 'third_party/ryujinx/src/**/*.cs', 'third_party/ryujinx/src/**/*.csproj'
             // and the translator library's own sources: xlate_tree.py checks libdmsh_xlate.so was built from this tree
             include 'packer/dmsh_xlate_android/*.cs', 'packer/dmsh_xlate_android/*.csproj'
+            include 'crates/android-pack-jni/src/shader_save.rs'
             include 'crates/spv-passes/src/*.rs'   // Rust post-passes in vk_android_build.py VK_FILES
             include 'packer/rwspin_native/rwspin.c'   // PEANUTS: the source of libdmsh_rwspin.so (patch_nso.py RWSPIN_SHA names its SHA-256)
             exclude '**/bin/**', '**/obj/**'

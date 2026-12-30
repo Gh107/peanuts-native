@@ -533,7 +533,11 @@ enum UePakIndexStorage {
     },
 }
 
+// One decoder session per mounted pak. No global process or callback state.
+type OodleBlock = dyn FnMut(&[u8], &mut [u8]) -> io::Result<usize> + Send + Sync;
+
 struct UePakScratch {
+    oodle: Option<Box<OodleBlock>>,
     comp_buf: Vec<u8>,
     plain_buf: Vec<u8>,
     decomp: Option<Box<DecompressorOxide>>,
@@ -542,6 +546,7 @@ struct UePakScratch {
 impl UePakScratch {
     fn new() -> Self {
         Self {
+            oodle: None,
             comp_buf: Vec::new(),
             plain_buf: Vec::new(),
             decomp: None,
@@ -781,6 +786,19 @@ impl<R: Read + Seek> UePakReader<R> {
         &self.deleted
     }
 
+    /// Enables Oodle for this reader only. The decoder must fill exactly
+    /// the advertised size and return the number of bytes it produced.
+    pub fn set_oodle_decoder(
+        &mut self,
+        decoder: impl FnMut(&[u8], &mut [u8]) -> io::Result<usize> + Send + Sync + 'static,
+    ) {
+        self.scratch.oodle = Some(Box::new(decoder));
+    }
+
+    fn supports_external(&self, method: &str) -> bool {
+        self.scratch.oodle.is_some() && method.eq_ignore_ascii_case("Oodle")
+    }
+
     /// Returns the first unsupported compression method referenced by any live entry in the index,
     /// without reading or decompressing payload data.
     pub fn first_unsupported_compression(&self) -> Option<String> {
@@ -791,7 +809,9 @@ impl<R: Read + Seek> UePakReader<R> {
                         continue;
                     }
                     if let UePakCompressionMethod::Unsupported(ref method) = entry.compression {
-                        return Some(method.clone());
+                        if !self.supports_external(method) {
+                            return Some(method.clone());
+                        }
                     }
                 }
                 None
@@ -825,7 +845,9 @@ impl<R: Read + Seek> UePakReader<R> {
                         if let UePakCompressionMethod::Unsupported(method) =
                             UePakCompressionMethod::from_name(&methods[meth - 1])
                         {
-                            return Some(method);
+                            if !self.supports_external(&method) {
+                                return Some(method);
+                            }
                         }
                     }
                 }
@@ -882,10 +904,12 @@ impl<R: Read + Seek> UePakReader<R> {
             });
         }
         if let UePakCompressionMethod::Unsupported(ref method) = entry.compression {
-            return Err(ArchiveError::UnsupportedCompression {
-                format: PAK_FORMAT,
-                method: method.clone(),
-            });
+            if !self.supports_external(method) {
+                return Err(ArchiveError::UnsupportedCompression {
+                    format: PAK_FORMAT,
+                    method: method.clone(),
+                });
+            }
         }
         if entry.encrypted && self.key.is_none() {
             return Err(ArchiveError::CorruptData {
@@ -1131,6 +1155,17 @@ impl<'a, R: Read + Seek> UePakEntryReader<'a, R> {
                     expected_raw,
                     expected_raw,
                 )?;
+            }
+            UePakCompressionMethod::Unsupported(method) if method.eq_ignore_ascii_case("Oodle") => {
+                let decode = scratch.oodle.as_mut().ok_or_else(|| ArchiveError::UnsupportedCompression {
+                    format: PAK_FORMAT, method: method.clone(),
+                })?;
+                scratch.plain_buf.resize(expected_raw, 0);
+                if decode(payload, &mut scratch.plain_buf)? != expected_raw {
+                    return Err(ArchiveError::CorruptData {
+                        format: PAK_FORMAT, detail: "Oodle block length mismatch".into(),
+                    });
+                }
             }
             UePakCompressionMethod::Unsupported(method) => {
                 return Err(ArchiveError::UnsupportedCompression {
@@ -2959,4 +2994,721 @@ pub fn build_shader_code_archive_v2(
     }
     out.extend_from_slice(&code);
     out
+}
+
+/// Unreal Engine IoStore `.utoc` header magic (`-==--==--==--==-`).
+pub const IOSTORE_TOC_MAGIC: [u8; 16] = *b"-==--==--==--==-";
+
+/// Unreal Engine 5 `EIoChunkType::ShaderCodeLibrary` (TOC version >= 4).
+pub const IOSTORE_CHUNK_SHADER_LIBRARY: u8 = 8;
+
+/// Unreal Engine 5 `EIoChunkType::ShaderCode` (TOC version >= 4).
+pub const IOSTORE_CHUNK_SHADER_CODE: u8 = 9;
+
+/// Unreal Engine 5 `EIoChunkType::ExportBundleData` (TOC version >= 4).
+pub const IOSTORE_CHUNK_EXPORT_BUNDLE: u8 = 1;
+
+/// Unreal Engine 4.27 `EIoChunkType::ExportBundleData` (TOC version <= 3).
+pub const IOSTORE_CHUNK_EXPORT_BUNDLE_427: u8 = 2;
+
+const IOSTORE_FORMAT: &str = "IoStore";
+const IOSTORE_PAGE_ROWS: u64 = 4096;
+const IOSTORE_MAX_METHODS_BYTES: u64 = 1024 * 1024;
+const IOSTORE_MAX_CHUNK_BLOCKS: u64 = 1 << 20;
+
+/// Maps an IoStore container data path (`Foo.ucas` or `Foo_s<n>.ucas`) to its sibling `.utoc` path.
+pub fn iostore_toc_for_ucas(rel: &str) -> Option<String> {
+    let dot = rel.rfind('.')?;
+    let ext = &rel[dot + 1..];
+    if !ext.eq_ignore_ascii_case("ucas") {
+        return None;
+    }
+    let stem = &rel[..dot];
+    let base = if let Some(pos) = stem.rfind("_s") {
+        let digits = &stem[pos + 2..];
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            &stem[..pos]
+        } else {
+            stem
+        }
+    } else {
+        stem
+    };
+    Some(format!("{base}.utoc"))
+}
+
+/// Parsed IoStore `.utoc` header (100+ bytes of `FIoStoreTocHeader`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IoStoreTocHeader {
+    pub version: u8,
+    pub encrypted: bool,
+    pub header_size: u64,
+    pub entry_count: u64,
+    pub block_count: u64,
+    pub method_count: u64,
+    pub method_width: u64,
+    pub block_size: u64,
+    pub partition_count: u64,
+    pub partition_size: u64,
+    pub blocks_off: u64,
+    pub methods_off: u64,
+}
+
+impl IoStoreTocHeader {
+    /// Parse and bounds-check an IoStore TOC header against `toc_len`.
+    pub fn parse(h: &[u8], toc_len: u64) -> Result<Self, ArchiveError> {
+        if h.len() < 100 {
+            return Err(ArchiveError::OutOfBounds {
+                format: IOSTORE_FORMAT,
+                detail: format!("TOC header length {} < 100", h.len()),
+            });
+        }
+        if h[..16] != IOSTORE_TOC_MAGIC {
+            return Err(ArchiveError::InvalidMagic {
+                format: IOSTORE_FORMAT,
+                found: h[..4].try_into().unwrap_or([0; 4]),
+            });
+        }
+        let version = h[16];
+        let u32_at = |o: usize| u32::from_le_bytes(h[o..o + 4].try_into().unwrap()) as u64;
+        let header_size = u32_at(20);
+        let entry_count = u32_at(24);
+        let block_count = u32_at(28);
+        let block_entry_size = u32_at(32);
+        let method_count = u32_at(36);
+        let method_width = u32_at(40);
+        let block_size = u32_at(44);
+        let partition_count = u32_at(52);
+        let encrypted = ((h[80] >> 1) & 1) != 0;
+
+        if header_size < 100 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: format!("IoStore header size {header_size} < 100"),
+            });
+        }
+        if block_entry_size != 12 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: format!("unsupported compression block entry size {block_entry_size}"),
+            });
+        }
+        if block_size == 0 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: "IoStore block size is 0".to_string(),
+            });
+        }
+        if method_count > 255 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: format!("IoStore method count {method_count} exceeds 255"),
+            });
+        }
+        let methods_bytes = method_count
+            .checked_mul(method_width)
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "method table size overflow".to_string(),
+            })?;
+        if methods_bytes > IOSTORE_MAX_METHODS_BYTES {
+            return Err(ArchiveError::SizeLimitExceeded {
+                format: IOSTORE_FORMAT,
+                claimed: methods_bytes,
+                limit: IOSTORE_MAX_METHODS_BYTES,
+            });
+        }
+
+        let seeds = if version >= 4 { u32_at(84) } else { 0 };
+        let part_size_raw = u64::from_le_bytes(h[88..96].try_into().unwrap());
+        let partition_size = if version >= 3 && partition_count > 1 {
+            if part_size_raw == 0 {
+                return Err(ArchiveError::CorruptData {
+                    format: IOSTORE_FORMAT,
+                    detail: "IoStore partition size is 0".to_string(),
+                });
+            }
+            part_size_raw
+        } else {
+            u64::MAX
+        };
+        let overflow = if version >= 5 { u32_at(96) } else { 0 };
+
+        let ids_ranges = entry_count
+            .checked_mul(22)
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "chunk table size overflow".to_string(),
+            })?;
+        let seed_bytes = seeds
+            .checked_add(overflow)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "perfect hash table size overflow".to_string(),
+            })?;
+        let blocks_off = header_size
+            .checked_add(ids_ranges)
+            .and_then(|n| n.checked_add(seed_bytes))
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "block table offset overflow".to_string(),
+            })?;
+        let blocks_bytes = block_count
+            .checked_mul(12)
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "block table size overflow".to_string(),
+            })?;
+        let methods_off = blocks_off
+            .checked_add(blocks_bytes)
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "method table offset overflow".to_string(),
+            })?;
+        let end = methods_off
+            .checked_add(methods_bytes)
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "TOC end overflow".to_string(),
+            })?;
+        if end > toc_len {
+            return Err(ArchiveError::OutOfBounds {
+                format: IOSTORE_FORMAT,
+                detail: format!("TOC tables end at {end:#x} past file length {toc_len:#x}"),
+            });
+        }
+        Ok(Self {
+            version,
+            encrypted,
+            header_size,
+            entry_count,
+            block_count,
+            method_count,
+            method_width,
+            block_size,
+            partition_count,
+            partition_size,
+            blocks_off,
+            methods_off,
+        })
+    }
+}
+
+/// One 12-byte IoStore compression block descriptor (supports 40-bit offsets up to 1 TiB).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoStoreBlock {
+    /// Absolute logical offset across `.ucas` partitions (40-bit).
+    pub offset: u64,
+    /// Stored (possibly compressed) byte count.
+    pub stored_size: u32,
+    /// Uncompressed byte count (`<= block_size`).
+    pub raw_size: u32,
+    /// 0 = uncompressed; `1..=methods.len()` indexes `methods[method - 1]`.
+    pub method: u8,
+}
+
+impl IoStoreBlock {
+    /// Decode one 12-byte little-endian compression block entry.
+    pub fn from_le_bytes(row: &[u8; 12]) -> Self {
+        let offset = u64::from_le_bytes(row[..8].try_into().unwrap()) & 0xff_ffff_ffff;
+        let stored_size = u32::from_le_bytes(row[5..9].try_into().unwrap()) & 0xff_ffff;
+        let raw_size = u32::from_le_bytes(row[8..12].try_into().unwrap()) & 0xff_ffff;
+        let method = row[11];
+        Self {
+            offset,
+            stored_size,
+            raw_size,
+            method,
+        }
+    }
+}
+
+/// A shader-only chunk entry retained from a paged IoStore `.utoc` scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoStoreShaderChunk {
+    pub id: [u8; 12],
+    pub offset: u64,
+    pub length: u64,
+}
+
+/// Bounded-memory IoStore `.utoc` index retaining only shader library/code chunks.
+/// Multi-GB `.ucas` containers (>4 GiB) are read strictly via seekable block callbacks.
+#[derive(Debug, Clone)]
+pub struct IoStoreShaderToc {
+    pub header: IoStoreTocHeader,
+    pub methods: Vec<String>,
+    pub chunks: Vec<IoStoreShaderChunk>,
+    pub has_export_bundles: bool,
+    index: BTreeMap<[u8; 12], usize>,
+}
+
+impl IoStoreShaderToc {
+    /// Open and scan a `.utoc` in pages of 4,096 entries without loading `.ucas` data.
+    pub fn open<R: Read + Seek>(toc: &mut R, toc_len: u64) -> Result<Self, ArchiveError> {
+        let mut hdr_buf = [0u8; 100];
+        read_exact_at(toc, 0, &mut hdr_buf)?;
+        let header = IoStoreTocHeader::parse(&hdr_buf, toc_len)?;
+        let mut chunks = Vec::new();
+        let mut index = BTreeMap::new();
+        let mut has_export_bundles = false;
+
+        let export_type = if header.version >= 4 {
+            IOSTORE_CHUNK_EXPORT_BUNDLE
+        } else {
+            IOSTORE_CHUNK_EXPORT_BUNDLE_427
+        };
+
+        let mut start = 0u64;
+        let mut id_buf = Vec::new();
+        let mut range_buf = Vec::new();
+        while start < header.entry_count {
+            let count = (header.entry_count - start).min(IOSTORE_PAGE_ROWS) as usize;
+            id_buf.resize(count * 12, 0);
+            read_exact_at(toc, header.header_size + start * 12, &mut id_buf)?;
+            let mut selected = Vec::new();
+            for i in 0..count {
+                let kind = id_buf[i * 12 + 11];
+                if kind == export_type {
+                    has_export_bundles = true;
+                }
+                if header.version >= 4
+                    && (kind == IOSTORE_CHUNK_SHADER_LIBRARY || kind == IOSTORE_CHUNK_SHADER_CODE)
+                {
+                    selected.push(i);
+                }
+            }
+            if !selected.is_empty() {
+                range_buf.resize(count * 10, 0);
+                let ranges_base = header.header_size + header.entry_count * 12;
+                read_exact_at(toc, ranges_base + start * 10, &mut range_buf)?;
+                for i in selected {
+                    let id: [u8; 12] = id_buf[i * 12..i * 12 + 12].try_into().unwrap();
+                    let row = &range_buf[i * 10..i * 10 + 10];
+                    let mut off_b = [0u8; 8];
+                    off_b[3..8].copy_from_slice(&row[..5]);
+                    let mut len_b = [0u8; 8];
+                    len_b[3..8].copy_from_slice(&row[5..10]);
+                    let offset = u64::from_be_bytes(off_b);
+                    let length = u64::from_be_bytes(len_b);
+                    let idx = chunks.len();
+                    chunks.push(IoStoreShaderChunk { id, offset, length });
+                    index.insert(id, idx);
+                }
+            }
+            start += count as u64;
+        }
+
+        let mut methods = Vec::with_capacity(header.method_count as usize);
+        if header.method_count > 0 && header.method_width > 0 {
+            let total = (header.method_count * header.method_width) as usize;
+            let mut mbuf = vec![0u8; total];
+            read_exact_at(toc, header.methods_off, &mut mbuf)?;
+            let w = header.method_width as usize;
+            for row in mbuf.chunks_exact(w) {
+                let end = row.iter().position(|&b| b == 0).unwrap_or(row.len());
+                methods.push(String::from_utf8_lossy(&row[..end]).into_owned());
+            }
+        }
+
+        Ok(Self {
+            header,
+            methods,
+            chunks,
+            has_export_bundles,
+            index,
+        })
+    }
+
+    /// Look up a retained shader library or code chunk by its 12-byte ID.
+    pub fn find_chunk(&self, id: &[u8; 12]) -> Option<usize> {
+        self.index.get(id).copied()
+    }
+
+    /// Indices of all `IOSTORE_CHUNK_SHADER_LIBRARY` chunks in this TOC.
+    pub fn shader_library_indices(&self) -> Vec<usize> {
+        self.chunks
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.id[11] == IOSTORE_CHUNK_SHADER_LIBRARY)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Read a bounded slice of compression block descriptors from `.utoc`.
+    pub fn read_block_rows<R: Read + Seek>(
+        &self,
+        toc: &mut R,
+        first: u64,
+        count: u64,
+    ) -> Result<Vec<IoStoreBlock>, ArchiveError> {
+        if count > IOSTORE_MAX_CHUNK_BLOCKS {
+            return Err(ArchiveError::SizeLimitExceeded {
+                format: IOSTORE_FORMAT,
+                claimed: count,
+                limit: IOSTORE_MAX_CHUNK_BLOCKS,
+            });
+        }
+        let end = first.checked_add(count).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "block range overflow".to_string(),
+        })?;
+        if end > self.header.block_count {
+            return Err(ArchiveError::OutOfBounds {
+                format: IOSTORE_FORMAT,
+                detail: format!("block range {first}..{end} exceeds {}", self.header.block_count),
+            });
+        }
+        let mut raw = vec![0u8; (count as usize) * 12];
+        read_exact_at(toc, self.header.blocks_off + first * 12, &mut raw)?;
+        Ok(raw
+            .chunks_exact(12)
+            .map(|r| IoStoreBlock::from_le_bytes(r.try_into().unwrap()))
+            .collect())
+    }
+
+    /// Plan the bounded block reads for one logical shader chunk without holding a borrow on `toc`.
+    pub fn plan_chunk_blocks<R: Read + Seek>(
+        &self,
+        toc: &mut R,
+        chunk_idx: usize,
+        max_chunk_bytes: u64,
+    ) -> Result<(usize, usize, Vec<IoStoreBlock>), ArchiveError> {
+        let chunk = self.chunks.get(chunk_idx).ok_or_else(|| ArchiveError::OutOfBounds {
+            format: IOSTORE_FORMAT,
+            detail: format!("chunk index {chunk_idx} out of range ({})", self.chunks.len()),
+        })?;
+        if chunk.length == 0 {
+            return Ok((0, 0, Vec::new()));
+        }
+        if chunk.length > max_chunk_bytes {
+            return Err(ArchiveError::SizeLimitExceeded {
+                format: IOSTORE_FORMAT,
+                claimed: chunk.length,
+                limit: max_chunk_bytes,
+            });
+        }
+        let bs = self.header.block_size;
+        let first = chunk.offset / bs;
+        let skip = (chunk.offset % bs) as usize;
+        let total_span = (skip as u64)
+            .checked_add(chunk.length)
+            .and_then(|n| n.checked_add(bs - 1))
+            .ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: IOSTORE_FORMAT,
+                detail: "chunk span overflow".to_string(),
+            })?;
+        let block_count = total_span / bs;
+        let blocks = self.read_block_rows(toc, first, block_count)?;
+        let out_len = usize::try_from(chunk.length).map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: IOSTORE_FORMAT,
+            claimed: chunk.length,
+            limit: usize::MAX as u64,
+        })?;
+        Ok((out_len, skip, blocks))
+    }
+
+    /// Assemble one bounded logical chunk from pre-fetched `blocks` via a seekable block reader callback.
+    /// Supports 40-bit `.ucas` offsets well past 4 GiB without any whole-file cap.
+    pub fn read_chunk_from_blocks<F>(
+        &self,
+        chunk_idx: usize,
+        out_len: usize,
+        mut skip: usize,
+        blocks: Vec<IoStoreBlock>,
+        mut read_block: F,
+    ) -> Result<Vec<u8>, ArchiveError>
+    where
+        F: FnMut(u64, u64, u32, usize, &str, &mut [u8]) -> Result<(), ArchiveError>,
+    {
+        if out_len == 0 {
+            return Ok(Vec::new());
+        }
+        let bs = self.header.block_size;
+        let mut out = vec![0u8; out_len];
+        let mut dst = out.as_mut_slice();
+        let mut scratch = Vec::new();
+        let max_parts = self.header.partition_count.max(1);
+
+        for blk in blocks {
+            let raw = blk.raw_size as usize;
+            let part = blk.offset / self.header.partition_size;
+            let pos = blk.offset % self.header.partition_size;
+            if part >= max_parts
+                || raw as u64 > bs
+                || skip >= raw
+                || blk.stored_size == 0
+                || dst.is_empty()
+                || (blk.method == 0 && (blk.stored_size as usize) < raw)
+            {
+                return Err(ArchiveError::CorruptData {
+                    format: IOSTORE_FORMAT,
+                    detail: format!("invalid block metadata for shader chunk {chunk_idx}"),
+                });
+            }
+            let method = if blk.method == 0 {
+                ""
+            } else {
+                self.methods
+                    .get((blk.method - 1) as usize)
+                    .map(String::as_str)
+                    .ok_or_else(|| ArchiveError::CorruptData {
+                        format: IOSTORE_FORMAT,
+                        detail: format!("invalid compression method index {}", blk.method),
+                    })?
+            };
+            let take = (raw - skip).min(dst.len());
+            if dst.len() > take && raw as u64 != bs {
+                return Err(ArchiveError::CorruptData {
+                    format: IOSTORE_FORMAT,
+                    detail: format!("short interior block in shader chunk {chunk_idx}"),
+                });
+            }
+            let (head, tail) = dst.split_at_mut(take);
+            if take == raw {
+                read_block(part, pos, blk.stored_size, raw, method, head)?;
+            } else {
+                scratch.resize(raw, 0);
+                read_block(part, pos, blk.stored_size, raw, method, &mut scratch)?;
+                head.copy_from_slice(&scratch[skip..skip + take]);
+            }
+            dst = tail;
+            skip = 0;
+        }
+        if !dst.is_empty() {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: format!("shader chunk {chunk_idx} ended early"),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Stream one bounded logical chunk via a seekable block reader callback.
+    /// The callback receives `(partition_index, offset_in_partition, stored_size, raw_size, method_name, dst)`.
+    /// Supports 40-bit `.ucas` offsets well past 4 GiB without any whole-file cap.
+    pub fn read_chunk_at<R: Read + Seek, F>(
+        &self,
+        toc: &mut R,
+        chunk_idx: usize,
+        max_chunk_bytes: u64,
+        read_block: F,
+    ) -> Result<Vec<u8>, ArchiveError>
+    where
+        F: FnMut(u64, u64, u32, usize, &str, &mut [u8]) -> Result<(), ArchiveError>,
+    {
+        let (out_len, skip, blocks) = self.plan_chunk_blocks(toc, chunk_idx, max_chunk_bytes)?;
+        self.read_chunk_from_blocks(chunk_idx, out_len, skip, blocks, read_block)
+    }
+}
+
+/// One shader entry from an `FIoStoreShaderCodeArchive` library chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoStoreShaderEntry {
+    pub frequency: u8,
+    pub group_index: u32,
+    pub offset: u32,
+}
+
+/// One shader group entry from an `FIoStoreShaderCodeArchive` library chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoStoreShaderGroup {
+    pub first_index: u32,
+    pub shader_count: u32,
+    pub raw_size: u32,
+    pub stored_size: u32,
+}
+
+/// Parsed `FIoStoreShaderCodeArchive` library chunk (supports 20-byte and 8-byte hashes).
+#[derive(Debug, Clone)]
+pub struct IoStoreShaderLibrary {
+    pub group_ids: Vec<[u8; 12]>,
+    pub entries: Vec<IoStoreShaderEntry>,
+    pub groups: Vec<IoStoreShaderGroup>,
+    pub shader_indices: Vec<u32>,
+}
+
+impl IoStoreShaderLibrary {
+    fn parse_with_hash_width(b: &[u8], hw: usize) -> Result<Self, ArchiveError> {
+        let mut c = BufCursor::new(b, 0, IOSTORE_FORMAT)?;
+        if c.take_u32()? != 1 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: "shader library version is not 1".to_string(),
+            });
+        }
+        let n_maps = c.take_u32()? as usize;
+        let _ = c.raw(n_maps.checked_mul(hw).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "map hashes overflow".to_string(),
+        })?)?;
+        let n_shaders = c.take_u32()? as usize;
+        let _ = c.raw(n_shaders.checked_mul(hw).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "shader hashes overflow".to_string(),
+        })?)?;
+        let n_gids = c.take_u32()? as usize;
+        let gids_raw = c.raw(n_gids.checked_mul(12).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "group IDs overflow".to_string(),
+        })?)?;
+        let group_ids: Vec<[u8; 12]> = gids_raw
+            .chunks_exact(12)
+            .map(|r| r.try_into().unwrap())
+            .collect();
+        let n_map_ents = c.take_u32()? as usize;
+        let _ = c.raw(n_map_ents.checked_mul(8).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "map entries overflow".to_string(),
+        })?)?;
+        let n_ents = c.take_u32()? as usize;
+        let ents_raw = c.raw(n_ents.checked_mul(8).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "shader entries overflow".to_string(),
+        })?)?;
+        let entries: Vec<IoStoreShaderEntry> = ents_raw
+            .chunks_exact(8)
+            .map(|r| {
+                let v = u64::from_le_bytes(r.try_into().unwrap());
+                IoStoreShaderEntry {
+                    frequency: (v & 0xf) as u8,
+                    group_index: ((v >> 4) & 0x3fff_ffff) as u32,
+                    offset: (v >> 34) as u32,
+                }
+            })
+            .collect();
+        let n_groups = c.take_u32()? as usize;
+        let groups_raw = c.raw(n_groups.checked_mul(16).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "group entries overflow".to_string(),
+        })?)?;
+        let groups: Vec<IoStoreShaderGroup> = groups_raw
+            .chunks_exact(16)
+            .map(|r| IoStoreShaderGroup {
+                first_index: u32::from_le_bytes(r[0..4].try_into().unwrap()),
+                shader_count: u32::from_le_bytes(r[4..8].try_into().unwrap()),
+                raw_size: u32::from_le_bytes(r[8..12].try_into().unwrap()),
+                stored_size: u32::from_le_bytes(r[12..16].try_into().unwrap()),
+            })
+            .collect();
+        let n_idx = c.take_u32()? as usize;
+        let idx_raw = c.raw(n_idx.checked_mul(4).ok_or_else(|| ArchiveError::IntegerOverflow {
+            format: IOSTORE_FORMAT,
+            detail: "shader indices overflow".to_string(),
+        })?)?;
+        let shader_indices: Vec<u32> = idx_raw
+            .chunks_exact(4)
+            .map(|r| u32::from_le_bytes(r.try_into().unwrap()))
+            .collect();
+        if c.remaining() != 0 || n_ents != n_shaders || n_gids != n_groups {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: "shader library tables do not match chunk end".to_string(),
+            });
+        }
+        Ok(Self {
+            group_ids,
+            entries,
+            groups,
+            shader_indices,
+        })
+    }
+
+    /// Parse an `FIoStoreShaderCodeArchive` chunk trying 20-byte hashes then 8-byte hashes.
+    pub fn parse(b: &[u8]) -> Result<Self, ArchiveError> {
+        Self::parse_with_hash_width(b, 20).or_else(|_| Self::parse_with_hash_width(b, 8))
+    }
+}
+
+#[cfg(test)]
+mod iostore_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn toc_for_ucas_strips_partition_suffix() {
+        assert_eq!(
+            iostore_toc_for_ucas("Game/Content/Paks/Game.ucas").as_deref(),
+            Some("Game/Content/Paks/Game.utoc")
+        );
+        assert_eq!(
+            iostore_toc_for_ucas("Game/Content/Paks/Game_s2.UCAS").as_deref(),
+            Some("Game/Content/Paks/Game.utoc")
+        );
+        assert_eq!(iostore_toc_for_ucas("Game/Data/audio.wem"), None);
+    }
+
+    #[test]
+    fn iostore_reads_chunk_above_4gib_via_bounded_block_callback() {
+        let high_offset = 6_420_976_000u64; // ~5.98 GiB > u32::MAX
+        assert!(high_offset > u32::MAX as u64);
+
+        let mut gid = [0u8; 12];
+        gid[0] = 7;
+        gid[11] = IOSTORE_CHUNK_SHADER_CODE;
+        let mut ignored = [0u8; 12];
+        ignored[0] = 8;
+        ignored[11] = 1;
+
+        let mut toc = vec![0u8; 144];
+        toc[..16].copy_from_slice(&IOSTORE_TOC_MAGIC);
+        toc[16] = 8;
+        let put_u32 = |buf: &mut [u8], o: usize, v: u32| buf[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put_u32(&mut toc, 20, 144); // header_size
+        put_u32(&mut toc, 24, 2); // entry_count
+        put_u32(&mut toc, 28, 2); // block_count
+        put_u32(&mut toc, 32, 12); // block_entry_size
+        put_u32(&mut toc, 36, 0); // method_count
+        put_u32(&mut toc, 40, 32); // method_width
+        put_u32(&mut toc, 44, 4096); // block_size
+        put_u32(&mut toc, 52, 1); // partition_count
+        // IDs
+        toc.extend_from_slice(&ignored);
+        toc.extend_from_slice(&gid);
+        // Ranges (big-endian 5-byte offset + 5-byte len)
+        toc.extend_from_slice(&[0; 5]);
+        toc.extend_from_slice(&(10u64).to_be_bytes()[3..]);
+        toc.extend_from_slice(&(4094u64).to_be_bytes()[3..]);
+        toc.extend_from_slice(&(5u64).to_be_bytes()[3..]);
+        // Blocks (little-endian 5-byte off, 3-byte stored, 3-byte raw, u8 method)
+        let mut b0 = [0u8; 12];
+        b0[..5].copy_from_slice(&high_offset.to_le_bytes()[..5]);
+        b0[5..8].copy_from_slice(&(4096u32).to_le_bytes()[..3]);
+        b0[8..11].copy_from_slice(&(4096u32).to_le_bytes()[..3]);
+        let mut b1 = [0u8; 12];
+        b1[..5].copy_from_slice(&(high_offset + 4096).to_le_bytes()[..5]);
+        b1[5..8].copy_from_slice(&(4096u32).to_le_bytes()[..3]);
+        b1[8..11].copy_from_slice(&(4096u32).to_le_bytes()[..3]);
+        toc.extend_from_slice(&b0);
+        toc.extend_from_slice(&b1);
+
+        let toc_len = toc.len() as u64;
+        let mut cur = Cursor::new(&toc);
+        let parsed = IoStoreShaderToc::open(&mut cur, toc_len).unwrap();
+        assert_eq!(parsed.chunks.len(), 1);
+        assert!(parsed.has_export_bundles);
+
+        let mut seen_offsets = Vec::new();
+        let data = parsed
+            .read_chunk_at(&mut cur, 0, 1024, |part, pos, stored, raw, method, dst| {
+                assert_eq!((part, stored, raw, method), (0, 4096, 4096, ""));
+                seen_offsets.push(pos);
+                if pos == high_offset {
+                    dst.fill(b'A');
+                } else {
+                    dst.fill(b'B');
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen_offsets, vec![high_offset, high_offset + 4096]);
+        assert_eq!(&data, b"AABBB");
+
+        // Oversized chunk limit still enforced per chunk.
+        assert!(
+            parsed
+                .read_chunk_at(&mut cur, 0, 4, |_, _, _, _, _, _| Ok(()))
+                .is_err()
+        );
+    }
 }

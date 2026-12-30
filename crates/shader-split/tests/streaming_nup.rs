@@ -210,7 +210,11 @@ fn small_raw_nup_probes_read_each_extent_once() {
     let payload = [0x55; 4096];
     let image = build_nup(&[NupBuildPackage {
         title_id: 1, version: 0, kind: NupPackageKind::Base, flags: 0,
-        exefs: &[], romfs: &[("asset.bin", &payload)],
+        exefs: &[], romfs: &[
+            ("asset.bin", &payload),
+            ("sound/SE.KTSL2STBIN", &vec![0x55; SMALL_MAX_BLOB + 1]),
+            ("sound/bgm.ktsl2stbin", &payload),
+        ],
     }]);
     let blob = u64::from_le_bytes(image[56..64].try_into().unwrap());
     let mut nup = NupReader::open(CountPayload { image: Cursor::new(image), blob, bytes: 0 }).unwrap();
@@ -622,4 +626,335 @@ fn parallel_nup_preserves_nested_frame_depth_and_raw_shaders() {
     let error = scan_batch(&files, 1).unwrap_err().to_string();
     assert!(error.contains("nested more than"), "{error}");
     assert_eq!(scan_batch(&files, 4).unwrap_err().to_string(), error);
+}
+
+fn scan_linkdata(table: &[u8], data: &[u8], workers: usize, limit: usize) -> Result<shader_split::SplitOutput, SplitError> {
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0004_0000, version: 0, kind: NupPackageKind::Base, flags: 0,
+        exefs: &[], romfs: &[("assets/DATA0.bin", table), ("assets/DATA1.bin", data)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    shader_split::scan_nup_subtree_with_workers(
+        &mut nup, &pkg, NupSubtree::Romfs, None, &mut out, limit, workers,
+    )?;
+    out.finalize()
+}
+
+fn kt_chunks(first: &[u8], last: &[u8]) -> Vec<u8> {
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(first, 1);
+    let mut result = Vec::new();
+    for word in [65536, 2, first.len() + last.len(), compressed.len() + 4, last.len()] {
+        result.extend((word as u32).to_le_bytes());
+    }
+    result.resize(128, 0);
+    result.extend((compressed.len() as u32).to_le_bytes());
+    result.extend(compressed);
+    result.resize(result.len().next_multiple_of(128), 0);
+    result.extend(last);
+    result
+}
+
+#[test]
+fn linkdata_scans_raw_and_chunked_entries_above_file_limit_in_order() {
+    let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[123]);
+    let ctl = build_nvn_ctl(code.len() as u32, None, 0, 445);
+    let shader = build_glslc_single(&ctl, &code);
+    let mut block = vec![0; 65536];
+    block[..shader.len()].copy_from_slice(&shader);
+    let chunked = kt_chunks(&block, &[1, 2, 3]);
+    let mut data = vec![0; 130000];
+    let mut table = vec![0; 32]; // Empty slots retain the subsequent entry numbers.
+    for i in 0..20 {
+        let (entry, plain, compressed) = if i % 2 == 0 {
+            (&chunked, 65539, 1)
+        } else {
+            (&shader, shader.len(), 0)
+        };
+        for n in [data.len(), plain, entry.len(), compressed] {
+            table.extend((n as u64).to_le_bytes());
+        }
+        data.extend(entry);
+    }
+    let serial = scan_linkdata(&table, &data, 1, 70000).unwrap();
+    assert_eq!(serial.shaders.len(), 1);
+    assert!(serial.rows[0].source.starts_with("/assets/DATA1.bin#1"));
+    let parallel = scan_linkdata(&table, &data, 4, 70000).unwrap();
+    assert_eq!(parallel.rows, serial.rows);
+    assert_eq!(parallel.shaders, serial.shaders);
+    assert!(scan_linkdata(&table, &data, 4, 65536).is_err());
+    data[130000 + 132] ^= 1;
+    assert!(scan_linkdata(&table, &data, 4, 70000).is_err());
+    table[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(scan_linkdata(&table, &data, 4, 70000).is_err());
+}
+
+#[test]
+fn linkdata_rejects_truncated_or_oversized_chunks() {
+    let mut data = kt_chunks(&vec![0; 65536], &[1, 2, 3]);
+    let table: Vec<_> = [0, 65539, data.len() as u64, 1].into_iter().flat_map(u64::to_le_bytes).collect();
+    data[128..132].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(scan_linkdata(&table, &data, 2, 70000).is_err());
+    data[8..12].copy_from_slice(&100000u32.to_le_bytes());
+    assert!(scan_linkdata(&table, &data, 2, 70000).is_err());
+    assert!(scan_linkdata(&table[..31], &data, 2, 70000).is_err());
+}
+
+#[test]
+fn nonconsecutive_variations_keep_the_last_key_of_each_stage() {
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    let mut add = |source: &str, stage: ShaderStage, seed: u32| {
+        let code = build_nvn_gfx_code(stage, u32::from(stage == ShaderStage::Ps), &[seed]);
+        let ctl = build_nvn_ctl(code.len() as u32, None, 0, seed);
+        out.push(shader_split::ExtractedShader { source: source.into(), stage, ctl, code }).unwrap()
+    };
+    add("a#var1", ShaderStage::Vs, 1);
+    let ps = add("a#var1", ShaderStage::Ps, 2);
+    add("other#var7", ShaderStage::Vs, 3);
+    add("a#var1", ShaderStage::Vs, 4);
+    let vs = add("a#var1", ShaderStage::Vs, 5);
+    assert_eq!(out.seen_count(), 5);
+    let output = out.finalize().unwrap();
+    assert_eq!(output.pairs.len(), 1);
+    assert!(output.pairs.contains(&(vs, ps)));
+}
+
+#[test]
+fn oversized_unknown_file_rejects_before_collecting_any_shader() {
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1, version: 0, kind: NupPackageKind::Base, flags: 0,
+        exefs: &[], romfs: &[
+            ("a.bnsh", &shader_pair(123)),
+            ("z_unknown.bin", &vec![0x55; SMALL_MAX_BLOB + 1]),
+        ],
+    }]);
+    for workers in [1, 4] {
+        let mut nup = NupReader::open(Cursor::new(image.as_slice())).unwrap();
+        let pkg = nup.packages()[0].clone();
+        let mut out = ShaderCollector::new(SplitConfig::default());
+        let error = shader_split::scan_nup_subtree_with_workers(
+            &mut nup, &pkg, NupSubtree::Romfs, None, &mut out, SMALL_MAX_BLOB, workers,
+        ).unwrap_err();
+        assert!(error.to_string().contains("z_unknown.bin"), "{error}");
+        assert_eq!(out.seen_count(), 0);
+    }
+}
+
+#[test]
+fn large_linkdata_job_keeps_chunk_order_and_validates_checksums() {
+    let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[123]);
+    let ctl = build_nvn_ctl(code.len() as u32, None, 0, 445);
+    let shader = build_glslc_single(&ctl, &code);
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&[0x55; 65536], 1);
+    let count = 256;
+    let total = 65536 * count + shader.len();
+    let mut data = Vec::new();
+    for word in [65536, count + 1, total] {
+        data.extend((word as u32).to_le_bytes());
+    }
+    for _ in 0..count {
+        data.extend(((compressed.len() + 4) as u32).to_le_bytes());
+    }
+    data.extend((shader.len() as u32).to_le_bytes());
+    for _ in 0..count {
+        data.resize(data.len().next_multiple_of(128), 0);
+        data.extend((compressed.len() as u32).to_le_bytes());
+        data.extend(&compressed);
+    }
+    let checksum = data.len() - 1;
+    data.resize(data.len().next_multiple_of(128), 0);
+    data.extend(shader);
+    let mut table = Vec::new();
+    for word in [0, total, data.len(), 1] {
+        table.extend((word as u64).to_le_bytes());
+    }
+    let serial = scan_linkdata(&table, &data, 1, total).unwrap();
+    let parallel = scan_linkdata(&table, &data, 4, total).unwrap();
+    assert!(serial.rows[0].source.ends_with("#GLSLC@0x1000000"), "{}", serial.rows[0].source);
+    assert_eq!(serial.shaders.len(), 1);
+    assert_eq!(parallel.rows, serial.rows);
+    assert_eq!(parallel.shaders, serial.shaders);
+    data[checksum] ^= 1;
+    let error = scan_linkdata(&table, &data, 1, total).unwrap_err().to_string();
+    assert!(error.contains("DATA1.bin#0") && error.contains("zlib"), "{error}");
+    assert_eq!(scan_linkdata(&table, &data, 4, total).unwrap_err().to_string(), error);
+}
+
+#[test]
+fn linkdata_handles_buffered_gaps_backwards_offsets_and_loose_chunks() {
+    let mut table = Vec::new();
+    let mut data = vec![0; 300_000];
+    for (i, offset) in [128, 4096, 290_000, 12_288].into_iter().enumerate() {
+        let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[100 + i as u32]);
+        let ctl = build_nvn_ctl(code.len() as u32, None, 0, 445 + i as u32);
+        let shader = build_glslc_single(&ctl, &code);
+        data[offset..offset + shader.len()].copy_from_slice(&shader);
+        for word in [offset, shader.len(), shader.len(), 0] {
+            table.extend((word as u64).to_le_bytes());
+        }
+    }
+    let serial = scan_linkdata(&table, &data, 1, 65536).unwrap();
+    assert_eq!(serial.shaders.len(), 4);
+    let parallel = scan_linkdata(&table, &data, 4, 65536).unwrap();
+    assert_eq!(parallel.rows, serial.rows);
+    assert_eq!(parallel.shaders, serial.shaders);
+
+    let files = [("a.gz".to_owned(), kt_chunks(&[0x55; 65536], &shader_pair(10))),
+                 ("b.gz".to_owned(), kt_chunks(&[0x55; 65536], &shader_pair(20)))];
+    let serial = scan_batch(&files, 1).unwrap();
+    let parallel = scan_batch(&files, 4).unwrap();
+    assert_eq!(parallel.rows, serial.rows);
+    assert_eq!(parallel.shaders, serial.shaders);
+}
+
+#[test]
+fn iostore_oversized_ucas_streams_bounded_chunks_and_refuses_encrypted() {
+    use archives::uepak::{IOSTORE_CHUNK_SHADER_CODE, IOSTORE_CHUNK_SHADER_LIBRARY, IOSTORE_TOC_MAGIC};
+
+    let make_id = |n: u64, kind: u8| -> [u8; 12] {
+        let mut id = [0u8; 12];
+        id[..8].copy_from_slice(&n.to_le_bytes());
+        id[11] = kind;
+        id
+    };
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x7100_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 701);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 1, &[0x7100_0002]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 702);
+    let rec_vs = build_lslg_record(b"SV", &vs_ctl, &vs_code);
+    let rec_ps = build_lslg_record(b"SP", &ps_ctl, &ps_code);
+    let group_data = [rec_vs.as_slice(), rec_ps.as_slice()].concat();
+    let pad = vec![0xCCu8; SMALL_MAX_BLOB + 4096];
+
+    let lib_id = make_id(1, IOSTORE_CHUNK_SHADER_LIBRARY);
+    let grp_id = make_id(2, IOSTORE_CHUNK_SHADER_CODE);
+    let mut lib = Vec::new();
+    lib.extend_from_slice(&1u32.to_le_bytes()); // version
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 map hash
+    lib.extend_from_slice(&[0u8; 20]);
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 shader hashes
+    lib.extend_from_slice(&[0u8; 40]);
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 group ID
+    lib.extend_from_slice(&grp_id);
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 map entry
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 shader entries (VS=0, PS=3)
+    lib.extend_from_slice(&0u64.to_le_bytes());
+    lib.extend_from_slice(&(3u64 | ((rec_vs.len() as u64) << 34)).to_le_bytes());
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 group entry
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes());
+    lib.extend_from_slice(&(group_data.len() as u32).to_le_bytes());
+    lib.extend_from_slice(&(group_data.len() as u32).to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 indices
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&1u32.to_le_bytes());
+
+    let build_toc = |encrypted: bool| -> (Vec<u8>, Vec<u8>) {
+        let bs = 4096u32;
+        let pad_blocks = pad.len() / bs as usize;
+        let mut ucas = pad.clone();
+        let lib_off = ucas.len() as u64;
+        ucas.extend_from_slice(&lib);
+        let lib_blk_pad = (bs as usize - (lib.len() % bs as usize)) % bs as usize;
+        ucas.extend(std::iter::repeat_n(0u8, lib_blk_pad));
+        let grp_off = ucas.len() as u64;
+        ucas.extend_from_slice(&group_data);
+        let grp_blk_pad = (bs as usize - (group_data.len() % bs as usize)) % bs as usize;
+        ucas.extend(std::iter::repeat_n(0u8, grp_blk_pad));
+        let lib_blocks = (lib.len() + lib_blk_pad) / bs as usize;
+        let grp_blocks = (group_data.len() + grp_blk_pad) / bs as usize;
+        let total_blocks = pad_blocks + lib_blocks + grp_blocks;
+
+        let mut toc = vec![0u8; 144];
+        toc[..16].copy_from_slice(&IOSTORE_TOC_MAGIC);
+        toc[16] = 8;
+        let put = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put(&mut toc, 20, 144);
+        put(&mut toc, 24, 2); // entry_count
+        put(&mut toc, 28, total_blocks as u32);
+        put(&mut toc, 32, 12);
+        put(&mut toc, 36, 0);
+        put(&mut toc, 40, 32);
+        put(&mut toc, 44, bs);
+        put(&mut toc, 52, 1);
+        if encrypted {
+            toc[80] = 2;
+        }
+        toc.extend_from_slice(&lib_id);
+        toc.extend_from_slice(&grp_id);
+        toc.extend_from_slice(&lib_off.to_be_bytes()[3..]);
+        toc.extend_from_slice(&(lib.len() as u64).to_be_bytes()[3..]);
+        toc.extend_from_slice(&grp_off.to_be_bytes()[3..]);
+        toc.extend_from_slice(&(group_data.len() as u64).to_be_bytes()[3..]);
+        for bi in 0..total_blocks {
+            let at = (bi as u64) * (bs as u64);
+            let mut row = [0u8; 12];
+            row[..5].copy_from_slice(&at.to_le_bytes()[..5]);
+            row[5..8].copy_from_slice(&bs.to_le_bytes()[..3]);
+            row[8..11].copy_from_slice(&bs.to_le_bytes()[..3]);
+            toc.extend_from_slice(&row);
+        }
+        assert!(ucas.len() > SMALL_MAX_BLOB);
+        (toc, ucas)
+    };
+
+    let (toc, ucas) = build_toc(false);
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Game/Game.utoc", &toc), ("Game/Game.ucas", &ucas)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.packages()[0].clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut out, SMALL_MAX_BLOB).unwrap();
+    assert_eq!(out.unique_count(), 2);
+
+    let (etoc, eucas) = build_toc(true);
+    let enc_image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Game/Game.utoc", &etoc), ("Game/Game.ucas", &eucas)],
+    }]);
+    let mut enup = NupReader::open(Cursor::new(enc_image)).unwrap();
+    let epkg = enup.packages()[0].clone();
+    let mut eout = ShaderCollector::new(SplitConfig::default());
+    let err = scan_nup_subtree(&mut enup, &epkg, NupSubtree::Romfs, &mut eout, SMALL_MAX_BLOB)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("encrypted IoStore"), "{err}");
+
+    // Encrypted .utoc with no shader library or export bundle chunks still fails closed.
+    let mut bare_toc = vec![0u8; 144];
+    bare_toc[..16].copy_from_slice(&IOSTORE_TOC_MAGIC);
+    bare_toc[16] = 8;
+    bare_toc[20..24].copy_from_slice(&144u32.to_le_bytes());
+    bare_toc[32..36].copy_from_slice(&12u32.to_le_bytes());
+    bare_toc[44..48].copy_from_slice(&4096u32.to_le_bytes());
+    bare_toc[52..56].copy_from_slice(&1u32.to_le_bytes());
+    bare_toc[80] = 2;
+    let bare_image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Bare/Bare.utoc", &bare_toc), ("Bare/Bare.ucas", &[])],
+    }]);
+    let mut bnup = NupReader::open(Cursor::new(bare_image)).unwrap();
+    let bpkg = bnup.packages()[0].clone();
+    let mut bout = ShaderCollector::new(SplitConfig::default());
+    let berr = scan_nup_subtree(&mut bnup, &bpkg, NupSubtree::Romfs, &mut bout, SMALL_MAX_BLOB)
+        .unwrap_err()
+        .to_string();
+    assert!(berr.contains("encrypted IoStore"), "{berr}");
 }

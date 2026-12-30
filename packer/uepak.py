@@ -683,19 +683,184 @@ class Toc:
         if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
         off, ln = self.ranges[i]; first = off // self.block_size; out = []
         for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
-            at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
-            d = f.read((size + 15) & ~15 if self.encrypted else size)
-            if self.encrypted: d = aes_decrypt(self.key, d)[:size]
-            meth = self.methods[m - 1] if m else ''
-            if not meth: out.append(d[:raw])
-            elif meth == 'Oodle':
-                if not decode: raise ValueError(f'{self.path}: chunk {i} is Oodle-compressed and no decoder was given')
-                out.append(decode(d, raw))
-            elif meth == 'Zlib': import zlib; out.append(zlib.decompress(d))
-            elif meth == 'LZ4': import lz4.block; out.append(lz4.block.decompress(d, uncompressed_size=raw))
-            else: raise ValueError(f'{self.path}: compression method {meth} is not read')
+            at, size, raw, m = self.blocks[k]
+            out.append(self._block(i, at, size, raw, m, decode))
         s = off - first * self.block_size
         return b''.join(out)[s:s + ln]
+
+    def _block(self, i, at, size, raw, m, decode):
+        part, pos = divmod(at, self.part_size)
+        if part >= max(1, self.parts) or m > len(self.methods) or raw > self.block_size:
+            raise ValueError(f'{self.path}: invalid block metadata for chunk {i}')
+        f = self.ucas(part)
+        f.seek(pos)
+        length = (size + 15) & ~15 if self.encrypted else size
+        d = f.read(length)
+        if len(d) < size:
+            raise ValueError(f'{self.path}: short read for chunk {i}')
+        if self.encrypted:
+            d = aes_decrypt(self.key, d)[:size]
+        meth = self.methods[m - 1] if m else ''
+        if not meth:
+            data = d[:raw]
+        elif meth == 'Oodle':
+            if not decode:
+                raise ValueError(f'{self.path}: chunk {i} is Oodle-compressed and no decoder was given')
+            data = decode(d, raw)
+        elif meth == 'Zlib':
+            import zlib
+            obj = zlib.decompressobj()
+            data = obj.decompress(d, raw + 1)
+            if not obj.eof:
+                raise ValueError(f'{self.path}: invalid Zlib block')
+        elif meth == 'LZ4':
+            import lz4.block
+            data = lz4.block.decompress(d, uncompressed_size=raw)
+        else:
+            raise ValueError(f'{self.path}: compression method {meth} is not read')
+        if len(data) != raw:
+            raise ValueError(f'{self.path}: wrong decoded length for chunk {i}')
+        return data
+
+
+_READ_BLOCK = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint8,
+                                ctypes.c_void_p, ctypes.c_size_t)
+
+
+@functools.lru_cache(maxsize=1)
+def _io_reader():
+    path = 'libpeanuts_pack.so' if sys.platform == 'android' else os.environ.get('PEANUTS_PACK_TEST_LIB')
+    if not path:
+        return None
+    try:
+        fn = ctypes.CDLL(path).peanuts_iostore_read
+    except (AttributeError, OSError) as exc:
+        print(f'ue: IoStore Python reader, native reader unavailable ({exc})', flush=True)
+        return None
+    fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
+                   ctypes.c_void_p, ctypes.c_size_t, _READ_BLOCK]
+    fn.restype = ctypes.c_bool
+    return fn
+
+
+class ShaderToc(Toc):
+    """Shader-only mount. Keep IDs and ranges for library and code chunks,
+    one page of block metadata, and only the current chunk's data. Directory
+    and export readers still use Toc with its original unfiltered numbering."""
+    PAGE = 4096
+    MAX_CHUNK = 512 << 20
+
+    def __init__(self, path, key=None):
+        self.path, self.key, self.files = path, key, {}
+        self.ids, self.ranges = [], []
+        self.page = (-1, b'')
+        self.native = _io_reader()
+        with open(path, 'rb') as f:
+            length = f.seek(0, 2)
+
+            def at(off, size):
+                if off + size > length:
+                    raise ValueError(f'{path}: truncated IoStore index')
+                f.seek(off)
+                data = f.read(size)
+                if len(data) != size:
+                    raise ValueError(f'{path}: short IoStore index read')
+                return data
+
+            h = at(0, 100)
+            if h[:16] != TOC_MAGIC:
+                raise ValueError(f'{path}: not an IoStore TOC')
+            self.version = h[16]
+            self.encrypted = (h[80] >> 1) & 1
+            hs, n, self.nblocks, bs, count, width, self.block_size, _, self.parts = struct.unpack_from('<9I', h, 20)
+            if self.version < 4:   # earlier engines have no IoStore shader library chunks
+                return
+            if bs != 12 or not self.block_size or count * width > 1 << 20 or count > 255:
+                raise ValueError(f'{path}: invalid IoStore block or method table')
+            seeds, part_size, overflow = struct.unpack_from('<IQI', h, 84)
+            self.part_size = part_size if self.parts > 1 else 1 << 64
+            if not self.part_size:
+                raise ValueError(f'{path}: invalid partition size')
+            self.blocks_off = hs + 22*n + 4*seeds + (4*overflow if self.version >= 5 else 0)
+            methods = at(self.blocks_off + self.nblocks * 12, count * width)
+            self.methods = [methods[i*width:(i+1)*width].rstrip(b'\0').decode('latin1') for i in range(count)]
+            for start in range(0, n, self.PAGE):
+                size = min(self.PAGE, n - start)
+                ids = at(hs + 12*start, 12*size)
+                selected = [i for i in range(size) if ids[12*i+11] in (IO_SHADER_LIBRARY, IO_SHADER_CODE)]
+                if not selected:
+                    continue
+                ranges = at(hs + 12*n + 10*start, 10*size)
+                for i in selected:
+                    self.ids.append(ids[12*i:12*i+12])
+                    row = ranges[10*i:10*i+10]
+                    self.ranges.append((int.from_bytes(row[:5], 'big'), int.from_bytes(row[5:], 'big')))
+
+    @functools.cached_property
+    def index(self):
+        return {gid: i for i, gid in enumerate(self.ids)}
+
+    def block_rows(self, first, count):
+        if first + count > self.nblocks or count > 1 << 20:
+            raise ValueError(f'{self.path}: invalid shader block range')
+        base, page = self.page
+        if first < base or first + count > base + len(page) // 12:
+            base = first
+            size = 12 * min(max(self.PAGE, count), self.nblocks - first)
+            with open(self.path, 'rb') as f:
+                f.seek(self.blocks_off + 12*first)
+                page = f.read(size)
+            if len(page) != size:
+                raise ValueError(f'{self.path}: truncated block table')
+            self.page = base, page
+        start = 12 * (first - base)
+        return page[start:start + 12*count]
+
+    def read(self, i, decode=None):
+        if self.encrypted and not self.key:
+            raise ValueError(f'{self.path}: the container is encrypted and no key was given')
+        off, length = self.ranges[i]
+        if not length:
+            return b''
+        if length > self.MAX_CHUNK:
+            raise ValueError(f'{self.path}: oversized IoStore shader chunk')
+        first, skip = divmod(off, self.block_size)
+        table = self.block_rows(first, (skip + length + self.block_size - 1) // self.block_size)
+        if not self.native:
+            return self._python_read(i, decode, table, length, skip)
+
+        error = []
+
+        @_READ_BLOCK
+        def block(at, stored, method, ptr, raw):
+            try:
+                data = self._block(i, at, stored, raw, method, decode)
+                ctypes.memmove(ptr, data, raw)
+                return True
+            except BaseException as exc:
+                error.append(exc)
+                return False
+
+        out = bytearray(length)
+        if not self.native(table, len(table), self.block_size, skip,
+                           ctypes.addressof(ctypes.c_ubyte.from_buffer(out)), length, block):
+            if error:
+                raise error[0]
+            raise ValueError(f'{self.path}: invalid IoStore block range for chunk {i}')
+        return out
+
+    def _python_read(self, i, decode, table, length, skip):
+        out = bytearray()
+        for pos in range(0, len(table), 12):
+            e = table[pos:pos+12]
+            at, size, raw = (int.from_bytes(x, 'little') for x in (e[:5], e[5:8], e[8:11]))
+            data = self._block(i, at, size, raw, e[11], decode)
+            out.extend(data[skip:skip + length - len(out)])
+            skip = 0
+        if len(out) != length:
+            raise ValueError(f'{self.path}: short IoStore shader chunk')
+        return out
+
 
 def io_library_name(toc, i, names):
     """A shader library chunk's archive name: Unreal makes its chunk ID from CityHash64 of "<library>-<format>" lowercased, in UTF-16 (FINAL FANTASY RESONANCE: global-sf_glsl_switch-sp_glsl_switch
@@ -716,7 +881,7 @@ def io_library_tables(b, hw, what):
     r = R(b, what=what)
     if r.take('<I') != 1: raise ValueError(f'{what} is not version 1')
     maph = r.raw(hw * r.take('<I')); nsh = r.take('<I'); shh = r.raw(hw * nsh)
-    gids = [r.raw(12) for _ in range(r.take('<I'))]
+    gids = [bytes(r.raw(12)) for _ in range(r.take('<I'))]
     maps = [r.take('<II') for _ in range(r.take('<I'))]
     n = r.take('<I'); ents = r.array('Q', n)
     groups = [r.take('<IIII') for _ in range(r.take('<I'))]
@@ -767,6 +932,8 @@ def write_io_archive(dest, toc, i, decode, chunk=None):
     code_base = dest.tell()
     pos = code_base
     for g, owner, raw, stored, spans in resolved:
+        if raw > ShaderToc.MAX_CHUNK or stored > ShaderToc.MAX_CHUNK:
+            raise ValueError(f'{toc.path}: oversized IoStore shader group')
         d = owner[0].read(owner[1], decode)
         if len(d) != stored: raise ValueError(f'{toc.path}: shader group {g} is {len(d)} bytes, its entry says {stored}')
         if stored < raw: d = decode(d, raw)
@@ -797,7 +964,7 @@ def container_key(keys, toc):
     except (OSError, ValueError, struct.error): k = None
     return k or next(iter(keys.found), None)
 
-def io_tocs(romfs, keys=None):
+def io_tocs(romfs, keys=None, reader=Toc):
     """Every IoStore container under the RomFS, in mount order (mount_order): the base game's, then its patch chunks. A shader library's groups may live in any of them. TOC metadata needs no
     key; with keys (the game's Keys) an encrypted container is opened with container_key's key; Toc.read refuses encrypted data without one when a selected library or group would have to be read"""
     out = []
@@ -805,18 +972,18 @@ def io_tocs(romfs, keys=None):
         for f in fs:
             if not f.endswith('.utoc'): continue
             p = os.path.join(dp, f)
-            try: t = Toc(p)
+            try: t = reader(p)
             except (OSError, ValueError, struct.error): continue
             k = container_key(keys, p) if t.encrypted and keys is not None else None
             if k:
-                try: t = Toc(p, k)
+                try: t = reader(p, k)
                 except (OSError, ValueError, struct.error): pass
             out.append(t)
     return sorted(out, key=lambda t: mount_order(t.path))
 
 def io_shader_tocs(romfs):
     """The IoStore containers under the RomFS that hold Unreal Engine 5 shader libraries"""
-    return [t.path for t in io_tocs(romfs) if t.of_type(IO_SHADER_LIBRARY)]
+    return [t.path for t in io_tocs(romfs, reader=ShaderToc) if t.of_type(IO_SHADER_LIBRARY)]
 
 def archive_names(romfs):
     """The shader code archive names ("ShaderArchive-<library>-<format>") the RomFS's manifests list (Unreal's Manifest_UFSFiles_<platform>.txt)"""
@@ -908,25 +1075,34 @@ def job(romfs, main_nso, work, decode=None, pak_decode=None):   # PEANUTS: pak_d
     Oodle-compressed, two layers, so they need decode (OodleHost: the game's decoder over a pipe) rather than the job"""
     os.makedirs(os.path.join(work, 'archives'), exist_ok=True)
     keys = Keys([main_nso]); listing, recs = [], []   # recs: (archive, shader) of each record of the Oodle job
-    tocs = io_tocs(romfs, keys)   # an encrypted container with the key of the pak beside it (container_key)
+    tocs = io_tocs(romfs, keys, ShaderToc)   # an encrypted container with the key of the pak beside it (container_key)
     libs = [t for t in tocs if t.of_type(IO_SHADER_LIBRARY)]
+    if libs:
+        reader = 'Rust' if libs[0].native else 'Python'
+        print(f'ue: bounded IoStore {reader} reader, {len(libs)} library containers', flush=True)
     if libs and not decode: raise ValueError(f'{libs[0].path}: IoStore shader libraries need the game\'s decoder (decode)')
     names = archive_names(romfs)
     # Chunk ID → (container, index), newest container first: a patch container's library lists the shader groups it did not change with the base container's chunk IDs
     chunk = {}
     for t in reversed(tocs):
         for k, c in enumerate(t.ids): chunk.setdefault(c, (t, k))
-    seen = set()
-    for t in reversed(tocs):
-        for i in t.of_type(IO_SHADER_LIBRARY):
-            if t.ids[i] in seen: continue   # a library the patch container replaces: its chunk ID is the same, and its tables are the current ones
-            seen.add(t.ids[i])
-            # PEANUTS begin: stream decoded IoStore archives directly to disk instead of holding the full archive in memory and re-parsing it for the count.
-            name = io_library_name(t, i, names) + '.ushaderbytecode'
-            with open(os.path.join(work, 'archives', name), 'wb') as f:
-                n = write_io_archive(f, t, i, decode, chunk.get)
-            listing.append(dict(name=name, pak=os.path.relpath(t.path, romfs), path=f'chunk {t.ids[i].hex()}', shaders=n, compressed=0, compression='IoStore, decoded'))
-            # PEANUTS end
+    try:
+        seen = set()
+        for t in reversed(tocs):
+            for i in t.of_type(IO_SHADER_LIBRARY):
+                if t.ids[i] in seen: continue   # a library the patch container replaces: its chunk ID is the same, and its tables are the current ones
+                seen.add(t.ids[i])
+                # PEANUTS begin: stream decoded IoStore archives directly to disk instead of holding the full archive in memory and re-parsing it for the count.
+                name = io_library_name(t, i, names) + '.ushaderbytecode'
+                with open(os.path.join(work, 'archives', name), 'wb') as f:
+                    n = write_io_archive(f, t, i, decode, chunk.get)
+                listing.append(dict(name=name, pak=os.path.relpath(t.path, romfs), path=f'chunk {t.ids[i].hex()}', shaders=n, compressed=0, compression='IoStore, decoded'))
+                # PEANUTS end
+    finally:
+        for toc in tocs:
+            for f in toc.files.values():
+                f.close()
+    del chunk, tocs, libs
     # PEANUTS begin: an archive goes from the pak to a file piece by piece and is read through its map, and the Oodle job is written as its records come: an archive held whole
     # with its decrypted copy, or every compressed shader kept to the end, takes a phone of 8 GB several times the archive
     with open(os.path.join(work, 'oodle.job'), 'wb') as jf:

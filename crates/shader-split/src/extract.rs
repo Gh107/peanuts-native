@@ -9,6 +9,9 @@
 mod cpck;
 pub mod fenrir;
 pub mod monogame;
+mod linkdata;
+#[cfg(any(target_os = "android", test))]
+mod oodle;
 mod parallel;
 mod raw;
 pub mod rgg;
@@ -244,7 +247,7 @@ fn glslc_section(d: &[u8], h: usize, size: usize) -> Option<Vec<(&[u8], &[u8])>>
     Some(secs)
 }
 
-fn glslc_program(d: &[u8], h: usize, size: usize, label: &str) -> Vec<ExtractedShader> {
+fn glslc_program(d: &[u8], h: usize, size: usize, label: &str, base: usize) -> Vec<ExtractedShader> {
     let Some(secs) = glslc_section(d, h, size) else {
         return Vec::new();
     };
@@ -265,7 +268,7 @@ fn glslc_program(d: &[u8], h: usize, size: usize, label: &str) -> Vec<ExtractedS
     secs.into_iter()
         .zip(stages)
         .map(|((ctl, code), st)| ExtractedShader {
-            source: format!("{label}#GLSLC@{h:#x}#var"),
+            source: format!("{label}#GLSLC@{:#x}#var", base + h),
             stage: st,
             ctl: ctl.to_vec(),
             code: code.to_vec(),
@@ -279,6 +282,14 @@ pub fn extract_glslc(
     label: &str,
     need: bool,
 ) -> Result<Vec<ExtractedShader>, SplitError> {
+    extract_glslc_at(d, label, need, 0)
+}
+
+// A streaming LINKDATA scan can discard a shader-free prefix. All GLSLC
+// section offsets are local to the output, but labels use the entry offset.
+fn extract_glslc_at(
+    d: &[u8], label: &str, need: bool, base: usize,
+) -> Result<Vec<ExtractedShader>, SplitError> {
     let mut out = Vec::new();
     for h in find_all(d, &GLSLC_MAGIC) {
         if h + 0x48 > d.len() {
@@ -291,12 +302,12 @@ pub fn extract_glslc(
             }
             let secs = glslc_section(d, h, size).unwrap_or_default();
             if secs.len() > 1 {
-                out.extend(glslc_program(d, h, size, label));
+                out.extend(glslc_program(d, h, size, label, base));
             } else if let Some(&(ctl, code)) = secs.first() {
                 if let Some(st) = glslc_stage(ctl, code) {
                     if check_shader(st, ctl, code).is_none() {
                         out.push(ExtractedShader {
-                            source: format!("{label}#GLSLC@{h:#x}"),
+                            source: format!("{label}#GLSLC@{:#x}", base + h),
                             stage: st,
                             ctl: ctl.to_vec(),
                             code: code.to_vec(),
@@ -314,7 +325,7 @@ pub fn extract_glslc(
             continue;
         };
         if find_first(d, &CTL_MAGIC, c + 4, h + size).is_some() {
-            out.extend(glslc_program(d, h, size, label));
+            out.extend(glslc_program(d, h, size, label, base));
             continue;
         }
 
@@ -373,7 +384,7 @@ pub fn extract_glslc(
 
         if let Some((st, ctl, code)) = chosen {
             out.push(ExtractedShader {
-                source: format!("{label}#GLSLC@{h:#x}"),
+                source: format!("{label}#GLSLC@{:#x}", base + h),
                 stage: st,
                 ctl: ctl.to_vec(),
                 code: code.to_vec(),
@@ -1133,6 +1144,44 @@ pub fn extract_ue_inline_shaders(
     Ok(out)
 }
 
+fn push_ue_shader_record(
+    decoded: &[u8],
+    fr: u8,
+    i: usize,
+    src_label: &str,
+    out: &mut ShaderCollector,
+) -> Result<(), SplitError> {
+    if let Some((st, ctl, code)) = parse_lslg_record(decoded)
+        .or_else(|| parse_sage_record(decoded))
+        .or_else(|| parse_nvn_record(decoded))
+    {
+        if !ue_freq_matches(fr, st, nvn2_ctl(ctl)) {
+            return Err(bad(
+                src_label,
+                format!("shader {i} is {} but archive frequency is {fr}", st.short()),
+            ));
+        }
+        if let Some(why) = check_shader(st, ctl, code) {
+            return Err(bad(src_label, why));
+        }
+        out.push(ExtractedShader {
+            source: src_label.to_string(),
+            stage: st,
+            ctl: ctl.to_vec(),
+            code: code.to_vec(),
+        })?;
+    } else if decoded.windows(4).any(|w| w == GLSLC_MAGIC) {
+        let glslc = extract_glslc(decoded, src_label, true)?;
+        out.extend(glslc)?;
+    } else {
+        return Err(bad(
+            src_label,
+            format!("shader {i} is not an LSLG, NVN, NVN2, or GLSLC record"),
+        ));
+    }
+    Ok(())
+}
+
 /// Streams a version 2 Unreal `.ushaderbytecode` archive and feeds decoded shaders into `out`.
 pub fn scan_ushaderbytecode_v2<R: Read + Seek>(
     reader: R,
@@ -1146,37 +1195,401 @@ pub fn scan_ushaderbytecode_v2<R: Read + Seek>(
         let fr = archive.shader_entries()[i].frequency;
         let decoded = archive.read_shader_decoded(i, max_blob_bytes as u64)?;
         let src_label = format!("{label}#UE{i}");
-
-        if let Some((st, ctl, code)) = parse_lslg_record(&decoded)
-            .or_else(|| parse_sage_record(&decoded))
-            .or_else(|| parse_nvn_record(&decoded))
-        {
-            if !ue_freq_matches(fr, st, nvn2_ctl(ctl)) {
-                return Err(bad(
-                    &src_label,
-                    format!("shader {i} is {} but archive frequency is {fr}", st.short()),
-                ));
-            }
-            if let Some(why) = check_shader(st, ctl, code) {
-                return Err(bad(&src_label, why));
-            }
-            out.push(ExtractedShader {
-                source: src_label,
-                stage: st,
-                ctl: ctl.to_vec(),
-                code: code.to_vec(),
-            })?;
-        } else if decoded.windows(4).any(|w| w == GLSLC_MAGIC) {
-            let glslc = extract_glslc(&decoded, &src_label, true)?;
-            out.extend(glslc)?;
-        } else {
-            return Err(bad(
-                &src_label,
-                format!("shader {i} is not an LSLG, NVN, NVN2, or GLSLC record"),
-            ));
-        }
+        push_ue_shader_record(&decoded, fr, i, &src_label, out)?;
     }
     Ok(())
+}
+
+fn iostore_mount_order(path: &str) -> (u8, u64, &str) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let lower = name.to_ascii_lowercase();
+    if let Some(stem) = lower.strip_suffix("_p.utoc") {
+        if let Some(pos) = stem.rfind('_') {
+            let digits = &stem[pos + 1..];
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(n) = digits.parse::<u64>() {
+                    return (1, n, path);
+                }
+            }
+        }
+        return (1, 0, path);
+    }
+    (0, 0, path)
+}
+
+fn iostore_ucas_name(toc_rel: &str, part: u64) -> String {
+    let stem = &toc_rel[..toc_rel.len().saturating_sub(5)];
+    if part == 0 {
+        format!("{stem}.ucas")
+    } else {
+        format!("{stem}_s{part}.ucas")
+    }
+}
+
+fn find_file_ci(files: &[(String, archives::nup::NupFileRecord)], target: &str) -> Option<usize> {
+    files
+        .binary_search_by(|(p, _)| p.cmp(&target.to_string()))
+        .ok()
+        .or_else(|| files.iter().position(|(p, _)| p.eq_ignore_ascii_case(target)))
+}
+
+type OodleDecoder = Box<dyn FnMut(&[u8], &mut [u8]) -> std::io::Result<usize> + Send + Sync>;
+
+struct IoStoreMount<'a> {
+    rel: &'a str,
+    file: &'a archives::nup::NupFileRecord,
+    toc: &'a archives::uepak::IoStoreShaderToc,
+}
+
+fn decode_iostore_block(
+    method: &str,
+    compressed: &[u8],
+    raw_size: usize,
+    dst: &mut [u8],
+    oodle: &mut Option<OodleDecoder>,
+    label: &str,
+) -> Result<(), SplitError> {
+    if method.is_empty() {
+        if compressed.len() < raw_size || dst.len() != raw_size {
+            return Err(bad(label, "IoStore raw block length mismatch"));
+        }
+        dst.copy_from_slice(&compressed[..raw_size]);
+        return Ok(());
+    }
+    if method.eq_ignore_ascii_case("Zlib") {
+        let dec = decompress_to_vec_zlib_with_limit(compressed, raw_size)
+            .map_err(|e| bad(label, format!("IoStore Zlib block: {e:?}")))?;
+        if dec.len() != raw_size {
+            return Err(bad(label, "IoStore Zlib block decoded length mismatch"));
+        }
+        dst.copy_from_slice(&dec);
+        return Ok(());
+    }
+    if method.eq_ignore_ascii_case("LZ4") {
+        let dec = decompress_lz4_block(compressed, raw_size, raw_size)
+            .map_err(|e| bad(label, format!("IoStore LZ4 block: {e}")))?;
+        if dec.len() != raw_size {
+            return Err(bad(label, "IoStore LZ4 block decoded length mismatch"));
+        }
+        dst.copy_from_slice(&dec);
+        return Ok(());
+    }
+    if method.eq_ignore_ascii_case("Oodle") {
+        let dec = oodle
+            .as_mut()
+            .ok_or_else(|| bad(label, "Oodle IoStore block requires device/Python decoder"))?;
+        let got = dec(compressed, dst)
+            .map_err(|e| bad(label, format!("IoStore Oodle block: {e}")))?;
+        if got != raw_size {
+            return Err(bad(label, "IoStore Oodle block decoded length mismatch"));
+        }
+        return Ok(());
+    }
+    Err(bad(
+        label,
+        format!("unsupported IoStore compression method {method}"),
+    ))
+}
+
+fn read_iostore_chunk_from_nup<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    files: &[(String, archives::nup::NupFileRecord)],
+    mount: &IoStoreMount<'_>,
+    chunk_idx: usize,
+    max_chunk_bytes: usize,
+    oodle: &mut Option<OodleDecoder>,
+) -> Result<Vec<u8>, SplitError> {
+    let toc_rel = mount.rel;
+    let toc_file = mount.file;
+    let toc = mount.toc;
+    if toc.header.encrypted {
+        return Err(bad(
+            toc_rel,
+            "encrypted IoStore container requires Python decryption",
+        ));
+    }
+    let (out_len, skip, blocks) = {
+        let mut toc_reader = nup.open_file_node(toc_file)?;
+        toc.plan_chunk_blocks(&mut toc_reader, chunk_idx, max_chunk_bytes as u64)?
+    };
+    let mut comp_buf = Vec::new();
+    let result = toc.read_chunk_from_blocks(
+        chunk_idx,
+        out_len,
+        skip,
+        blocks,
+        |part, pos, stored, raw, method, dst| {
+            let ucas_rel = iostore_ucas_name(toc_rel, part);
+            let Some(ucas_idx) = find_file_ci(files, &ucas_rel) else {
+                return Err(archives::ArchiveError::CorruptData {
+                    format: "IoStore",
+                    detail: format!("missing IoStore partition {ucas_rel}"),
+                });
+            };
+            let ucas_rec = &files[ucas_idx].1;
+            if ucas_rec.codec != NupCodec::Raw {
+                return Err(archives::ArchiveError::CorruptData {
+                    format: "IoStore",
+                    detail: format!("compressed NUP IoStore partition {ucas_rel} requires Python reader"),
+                });
+            }
+            let mut ucas = nup.open_file_node(ucas_rec)?;
+            let end = pos.checked_add(stored as u64).ok_or_else(|| {
+                archives::ArchiveError::IntegerOverflow {
+                    format: "IoStore",
+                    detail: "IoStore block offset overflow".to_string(),
+                }
+            })?;
+            if end > ucas_rec.size {
+                return Err(archives::ArchiveError::OutOfBounds {
+                    format: "IoStore",
+                    detail: format!("{ucas_rel} block {pos:#x}+{stored:#x} exceeds {:#x}", ucas_rec.size),
+                });
+            }
+            ucas.seek(SeekFrom::Start(pos))?;
+            if method.is_empty() {
+                ucas.read_exact(dst)?;
+                return Ok(());
+            }
+            comp_buf.resize(stored as usize, 0);
+            ucas.read_exact(&mut comp_buf)?;
+            decode_iostore_block(method, &comp_buf, raw, dst, oodle, toc_rel).map_err(|e| {
+                archives::ArchiveError::CorruptData {
+                    format: "IoStore",
+                    detail: e.to_string(),
+                }
+            })
+        },
+    )?;
+    Ok(result)
+}
+
+fn scan_iostore_nup<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    files: &[(String, archives::nup::NupFileRecord)],
+    label_prefix: Option<&str>,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+) -> Result<HashSet<usize>, SplitError> {
+    let mut handled = HashSet::new();
+    let mut toc_indices: Vec<usize> = files
+        .iter()
+        .enumerate()
+        .filter(|(_, (rel, _))| {
+            rel.len() > 5 && rel[rel.len() - 5..].eq_ignore_ascii_case(".utoc")
+        })
+        .map(|(i, _)| i)
+        .collect();
+    if toc_indices.is_empty() {
+        return Ok(handled);
+    }
+    toc_indices.sort_by(|&a, &b| iostore_mount_order(&files[a].0).cmp(&iostore_mount_order(&files[b].0)));
+
+    struct MountedToc {
+        file_idx: usize,
+        toc: archives::uepak::IoStoreShaderToc,
+    }
+    let mut mounted = Vec::with_capacity(toc_indices.len());
+    let mut chunk_owner: std::collections::HashMap<[u8; 12], (usize, usize)> =
+        std::collections::HashMap::new();
+    let mut any_shader_lib = false;
+    for file_idx in toc_indices {
+        let (rel, rec) = &files[file_idx];
+        if rec.codec != NupCodec::Raw {
+            let has_ucas = files.iter().any(|(other, _)| {
+                archives::uepak::iostore_toc_for_ucas(other)
+                    .is_some_and(|t| t.eq_ignore_ascii_case(rel))
+            });
+            if has_ucas {
+                return Err(bad(
+                    rel,
+                    "compressed NUP IoStore TOC requires Python reader",
+                ));
+            }
+            check_blob_limit(rel, rec.size, max_blob_bytes)?;
+            continue;
+        }
+        let mut r = nup.open_file_node(rec)?;
+        let Ok(toc) = archives::uepak::IoStoreShaderToc::open(&mut r, rec.size) else {
+            continue;
+        };
+        let m_idx = mounted.len();
+        for (c_idx, chunk) in toc.chunks.iter().enumerate() {
+            chunk_owner.insert(chunk.id, (m_idx, c_idx));
+        }
+        if !toc.shader_library_indices().is_empty() {
+            any_shader_lib = true;
+        }
+        handled.insert(file_idx);
+        mounted.push(MountedToc { file_idx, toc });
+    }
+    if mounted.is_empty() {
+        return Ok(handled);
+    }
+
+    // Mark all sibling .ucas partitions belonging to valid .utoc containers so
+    // the oversized whole-file probe skips them (we scan bounded chunks below).
+    let toc_set: HashSet<String> = mounted
+        .iter()
+        .map(|m| files[m.file_idx].0.to_ascii_lowercase())
+        .collect();
+    for (idx, (rel, _)) in files.iter().enumerate() {
+        if let Some(toc_path) = archives::uepak::iostore_toc_for_ucas(rel) {
+            if toc_set.contains(&toc_path.to_ascii_lowercase()) {
+                handled.insert(idx);
+            }
+        }
+    }
+
+    // Fail closed on encrypted IoStore containers even without shader library
+    // chunks or export bundles so Cutover falls back to Python's key handling.
+    if !any_shader_lib {
+        if let Some(m) = mounted.iter().find(|m| m.toc.header.encrypted) {
+            return Err(bad(
+                &files[m.file_idx].0,
+                "encrypted IoStore container requires Python decryption",
+            ));
+        }
+        if let Some(m) = mounted.iter().find(|m| m.toc.has_export_bundles) {
+            return Err(bad(
+                &files[m.file_idx].0,
+                "IoStore export bundles require Python reader",
+            ));
+        }
+        return Ok(handled);
+    }
+
+    #[cfg(target_os = "android")]
+    let mut oodle = oodle::new_block_decoder();
+    #[cfg(not(target_os = "android"))]
+    let mut oodle: Option<OodleDecoder> = None;
+    // Latest mount-order container owns duplicate shader library chunk IDs.
+    let mut lib_chunks: Vec<(usize, usize)> = Vec::new();
+    for (m_idx, m) in mounted.iter().enumerate() {
+        for c_idx in m.toc.shader_library_indices() {
+            let id = m.toc.chunks[c_idx].id;
+            if let Some(&(owner_m, owner_c)) = chunk_owner.get(&id) {
+                if owner_m == m_idx && owner_c == c_idx {
+                    lib_chunks.push((owner_m, owner_c));
+                }
+            }
+        }
+    }
+
+    let mut group_dec_buf = Vec::new();
+    for (m_idx, c_idx) in lib_chunks {
+        let toc_rel = files[mounted[m_idx].file_idx].0.clone();
+        let mount = IoStoreMount {
+            rel: &toc_rel,
+            file: &files[mounted[m_idx].file_idx].1,
+            toc: &mounted[m_idx].toc,
+        };
+        let lib_bytes = read_iostore_chunk_from_nup(
+            nup,
+            files,
+            &mount,
+            c_idx,
+            max_blob_bytes,
+            &mut oodle,
+        )?;
+        let lib = archives::uepak::IoStoreShaderLibrary::parse(&lib_bytes)?;
+        let prefix = label_prefix.unwrap_or("").trim_end_matches('/');
+        let base_label = if prefix.is_empty() {
+            format!("/{toc_rel}#lib{c_idx}")
+        } else {
+            format!("{prefix}/{toc_rel}#lib{c_idx}")
+        };
+        for (g, (gid, grp)) in lib.group_ids.iter().zip(lib.groups.iter()).enumerate() {
+            let Some(&(owner_m, owner_c)) = chunk_owner.get(gid) else {
+                return Err(bad(
+                    &base_label,
+                    format!("missing IoStore shader group {g}"),
+                ));
+            };
+            if grp.raw_size as usize > max_blob_bytes || grp.stored_size as usize > max_blob_bytes {
+                return Err(bad(
+                    &base_label,
+                    format!("IoStore shader group {g} exceeds bounded scan limit {max_blob_bytes}"),
+                ));
+            }
+            let owner_mount = IoStoreMount {
+                rel: &files[mounted[owner_m].file_idx].0,
+                file: &files[mounted[owner_m].file_idx].1,
+                toc: &mounted[owner_m].toc,
+            };
+            let stored = read_iostore_chunk_from_nup(
+                nup,
+                files,
+                &owner_mount,
+                owner_c,
+                max_blob_bytes,
+                &mut oodle,
+            )?;
+            if stored.len() != grp.stored_size as usize {
+                return Err(bad(
+                    &base_label,
+                    format!(
+                        "shader group {g} stored length {} != {}",
+                        stored.len(),
+                        grp.stored_size
+                    ),
+                ));
+            }
+            let decoded: &[u8] = if grp.stored_size < grp.raw_size {
+                let dec = oodle.as_mut().ok_or_else(|| {
+                    bad(&base_label, "compressed IoStore shader group requires Oodle decoder")
+                })?;
+                group_dec_buf.resize(grp.raw_size as usize, 0);
+                let got = dec(&stored, &mut group_dec_buf)
+                    .map_err(|e| bad(&base_label, format!("shader group {g} Oodle: {e}")))?;
+                if got != grp.raw_size as usize {
+                    return Err(bad(&base_label, format!("shader group {g} decoded length mismatch")));
+                }
+                &group_dec_buf
+            } else {
+                &stored
+            };
+            let first = grp.first_index as usize;
+            let end = first.saturating_add(grp.shader_count as usize);
+            let slice = lib
+                .shader_indices
+                .get(first..end)
+                .ok_or_else(|| bad(&base_label, format!("shader group {g} index range OOB")))?;
+            let mut mine: Vec<(usize, usize)> = Vec::with_capacity(slice.len());
+            for &s in slice {
+                let si = s as usize;
+                let ent = lib
+                    .entries
+                    .get(si)
+                    .ok_or_else(|| bad(&base_label, format!("shader index {s} OOB")))?;
+                if ent.group_index as usize != g {
+                    return Err(bad(
+                        &base_label,
+                        format!("shader {si} listed in group {g} names group {}", ent.group_index),
+                    ));
+                }
+                mine.push((ent.offset as usize, si));
+            }
+            mine.sort_unstable();
+            for wi in 0..mine.len() {
+                let (at, si) = mine[wi];
+                let nxt = if wi + 1 < mine.len() {
+                    mine[wi + 1].0
+                } else {
+                    grp.raw_size as usize
+                };
+                if at > nxt || nxt > decoded.len() {
+                    return Err(bad(
+                        &base_label,
+                        format!("shader {si} range {at}..{nxt} outside {}", decoded.len()),
+                    ));
+                }
+                let src_label = format!("{base_label}#UE{si}");
+                push_ue_shader_record(&decoded[at..nxt], lib.entries[si].frequency, si, &src_label, out)?;
+            }
+        }
+    }
+    Ok(handled)
 }
 
 /// Streams a mounted [`UePakReader`] entry-by-entry (ignoring `DELETED` patch tombstones),
@@ -1251,6 +1664,10 @@ pub fn scan_ue_pak<R: Read + Seek>(
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     let mut pak = UePakReader::open_with_key(reader, key)?;
+    #[cfg(target_os = "android")]
+    if pak.first_unsupported_compression().is_some_and(|s| s.eq_ignore_ascii_case("Oodle")) {
+        oodle::attach(&mut pak);
+    }
     scan_ue_pak_reader(&mut pak, label, out, max_blob_bytes)
 }
 
@@ -1988,6 +2405,8 @@ fn is_known_non_shader_media_ext(rel: &str) -> bool {
         // Audio / soundbanks
         ".wav", ".ogg", ".opus", ".mp3", ".flac", ".bnk", ".wem",
         ".bfstm", ".bwav", ".bfsar", ".bfgrp", ".bfwav", ".awb", ".acb", ".sdat",
+        // Koei Tecmo KTSL streamed audio banks can exceed the loose shader file limit.
+        ".ktsl2stbin",
         // Wwise soundbanks
         ".pck", ".pcsmt", ".pcbeb",
     ];
@@ -2019,6 +2438,55 @@ pub fn scan_reader<R: Read + Seek>(
 }
 
 // Probe seekable containers before materializing a blob. A decoded NUP already owns it.
+enum StreamKind {
+    Zip,
+    Unity,
+    Pak,
+    ShaderArchive,
+    Sarc,
+    Loose,
+}
+
+// Use the same detection order for the NUP preflight and the actual scan.
+// In particular, a large pak can have a different extension.
+fn stream_kind<R: Read + Seek>(
+    reader: &mut R, size: u64, rel: &str, head: &[u8], limit: usize,
+) -> Result<StreamKind, SplitError> {
+    if head.starts_with(b"PK\x03\x04") {
+        return Ok(StreamKind::Zip);
+    }
+    if head.starts_with(&UNITYFS_MAGIC) {
+        return Ok(StreamKind::Unity);
+    }
+    if size >= 0x2c && !sized_frame(head, rel) && parse_pak_footer(reader, size).is_ok() {
+        return Ok(StreamKind::Pak);
+    }
+    let ext = rel.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if ext.eq_ignore_ascii_case("ushaderbytecode")
+        || (size >= 28 && head.starts_with(&2u32.to_le_bytes())
+            && ShaderCodeArchiveV2Reader::open(reader).is_ok_and(|r| r.shader_count() > 0))
+    {
+        return Ok(StreamKind::ShaderArchive);
+    }
+    if head.starts_with(b"SARC") {
+        return Ok(StreamKind::Sarc);
+    }
+    if head.starts_with(b"CPK ")
+        || (ext.eq_ignore_ascii_case("cpk") && head.starts_with(&0xa1b2c3d4u32.to_le_bytes()))
+    {
+        return Err(bad(rel, "CRI/D3 CPK container is not yet supported by Rust shader-split"));
+    }
+    check_blob_limit(rel, size, limit)?;
+    Ok(StreamKind::Loose)
+}
+
+fn check_blob_limit(rel: &str, size: u64, limit: usize) -> Result<(), SplitError> {
+    if size > limit as u64 {
+        return Err(bad(rel, format!("file size {size} exceeds bounded scan limit {limit}")));
+    }
+    Ok(())
+}
+
 fn scan_stream<R: Read + Seek>(
     mut reader: R,
     total_size: u64,
@@ -2035,69 +2503,33 @@ fn scan_stream<R: Read + Seek>(
     let head_len = total_size.min(head.len() as u64) as usize;
     reader.read_exact(&mut head[..head_len])?;
 
-    if head_len >= 4 && &head[..4] == b"PK\x03\x04" {
-        // Repetitive data deflates about 1000 times, so a small archive may expand to what one loose file may hold.
-        let budget = usize::try_from(total_size).unwrap_or(usize::MAX).saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
-        return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
-    }
-
-    if head_len >= 8 && head[0..8] == UNITYFS_MAGIC {
+    let kind = stream_kind(&mut reader, total_size, rel, &head[..head_len], max_blob_bytes)?;
+    if !matches!(kind, StreamKind::Loose | StreamKind::Zip) {
         reader.seek(SeekFrom::Start(0))?;
-        let mut trees = TypeTreeCache::new();
-        return scan_unityfs(
-            reader,
-            label,
-            &CommonStringTable::empty(),
-            &mut trees,
-            out,
-            max_blob_bytes,
-        );
     }
-
-    // Avoid seeking to the end and back for every recognized size-prefixed frame.
-    if total_size >= 0x2c && !sized_frame(&head[..head_len], label)
-        && parse_pak_footer(&mut reader, total_size).is_ok()
-    {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_ue_pak(reader, label, None, out, max_blob_bytes);
-    }
-
-    let rel_lower = rel.to_ascii_lowercase();
-    let is_ushader = rel_lower.ends_with(".ushaderbytecode")
-        || (total_size >= 28
-            && head_len >= 4
-            && head[0..4] == 2u32.to_le_bytes()
-            && ShaderCodeArchiveV2Reader::open(&mut reader).is_ok_and(|r| r.shader_count() > 0));
-    if is_ushader {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_ushaderbytecode_v2(reader, label, out, max_blob_bytes);
-    }
-
-    if head_len >= 4 && head[0..4] == *b"SARC" {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_sarc(reader, label, max_blob_bytes, |bytes, name| {
-            scan_blob_with_limit(bytes,name,out,max_blob_bytes)
-        });
-    }
-
-    if head_len >= 4
-        && (head[0..4] == *b"CPK "
-            || (rel_lower.ends_with(".cpk") && head[0..4] == 0xa1b2c3d4u32.to_le_bytes()))
-    {
-        return Err(bad(
-            rel,
-            "CRI/D3 CPK container is not yet supported by Rust shader-split",
-        ));
-    }
-
-    if total_size > max_blob_bytes as u64 {
-        return Err(bad(
-            rel,
-            format!("file size {total_size} exceeds bounded scan limit {max_blob_bytes}"),
-        ));
+    match kind {
+        StreamKind::Zip => {
+            let budget = usize::try_from(total_size).unwrap_or(usize::MAX)
+                .saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
+            return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
+        }
+        StreamKind::Unity => return scan_unityfs(
+            reader, label, &CommonStringTable::empty(), &mut TypeTreeCache::new(), out, max_blob_bytes,
+        ),
+        StreamKind::Pak => return scan_ue_pak(reader, label, None, out, max_blob_bytes),
+        StreamKind::ShaderArchive => return scan_ushaderbytecode_v2(reader, label, out, max_blob_bytes),
+        StreamKind::Sarc => return scan_sarc(reader, label, max_blob_bytes, |bytes, name| {
+            scan_blob_with_limit(bytes, name, out, max_blob_bytes)
+        }),
+        StreamKind::Loose => {}
     }
 
     let buf = into_bytes(reader, &head[..head_len])?;
+    if linkdata::loose(rel, &buf) {
+        let mut buf = buf;
+        let (data, base) = linkdata::decode_for_scan(&mut buf, label, max_blob_bytes, false)?;
+        return linkdata::scan(&data, base, label, out, max_blob_bytes);
+    }
     if head_len >= 4 && head[0..4] == ZSTD_MAGIC {
         // Decompress Zstd within `max_blob_bytes` and drop the compressed buffer before scanning.
         let decoded = zstd_decompress_with_limit(&buf, max_blob_bytes)?;
@@ -2399,8 +2831,9 @@ pub fn scan_nup_subtree_with_workers<R: Read + Seek>(
     // selected-key set into every worker for partial splits.
     let parallel = workers > 1 && subtree == NupSubtree::Romfs
         && out.config().selected_keys.is_none()
-        && files.iter().filter(|(rel, f)| parallel::candidate(rel, f.size, max_blob_bytes))
-            .nth(1).is_some();
+        && (files.iter().any(|(rel, _)| linkdata::index_name(rel).is_some())
+            || files.iter().filter(|(rel, f)| parallel::candidate(rel, f.size, max_blob_bytes))
+                .nth(1).is_some());
     if !parallel {
         return scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, None);
     }
@@ -2408,7 +2841,9 @@ pub fn scan_nup_subtree_with_workers<R: Read + Seek>(
         .num_threads(workers.min(4))
         .thread_name(|i| format!("shader-split-{i}"))
         .build_scoped(|thread| thread.run(), |pool| {
-            scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, Some(pool))
+            pool.in_place_scope_fifo(|scope| {
+                scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, Some(scope))
+            })
         })
         .map_err(|e| bad("NUP shader workers", e.to_string()))?
 }
@@ -2420,14 +2855,75 @@ fn scan_nup_files<R: Read + Seek>(
     label_prefix: Option<&str>,
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
-    pool: Option<&rayon::ThreadPool>,
+    pool: Option<&rayon::ScopeFifo<'_>>,
 ) -> Result<(), SplitError> {
     let mut batch = parallel::Batch::default();
     let pkh_index = saber::index_pkh(files.iter().map(|(rel, _)| rel.as_str()));
+    let iostore_handled = if subtree == NupSubtree::Romfs {
+        let mut valid_tocs = HashSet::new();
+        for (rel, rec) in files {
+            if rel.len() > 5
+                && rel[rel.len() - 5..].eq_ignore_ascii_case(".utoc")
+                && rec.codec == NupCodec::Raw
+            {
+                let mut r = nup.open_file_node(rec)?;
+                if archives::uepak::IoStoreShaderToc::open(&mut r, rec.size).is_ok() {
+                    valid_tocs.insert(rel.to_ascii_lowercase());
+                }
+            }
+        }
+        let mut skip = HashSet::new();
+        for (idx, (rel, _)) in files.iter().enumerate() {
+            if archives::uepak::iostore_toc_for_ucas(rel)
+                .is_some_and(|t| valid_tocs.contains(&t.to_ascii_lowercase()))
+            {
+                skip.insert(idx);
+            }
+        }
+        skip
+    } else {
+        HashSet::new()
+    };
+    // A late unsupported file used to discard minutes of earlier work. Probe
+    // only oversized entries before decoding the first archive. Keep indexed
+    // streams on their paired readers, which bound each member separately.
+    for (idx, (rel, f)) in files.iter().enumerate() {
+        if iostore_handled.contains(&idx)
+            || f.size <= max_blob_bytes as u64
+            || is_known_non_shader_media_ext(rel)
+        {
+            continue;
+        }
+        if f.codec == NupCodec::Zstd {
+            check_blob_limit(rel, f.size, max_blob_bytes)?;
+        }
+        if subtree == NupSubtree::Romfs && linkdata::index_name(rel).is_some_and(|name| {
+            files.binary_search_by(|(path, _)| path.cmp(&name))
+                .is_ok_and(|i| files[i].1.size >= 32 && files[i].1.size <= max_blob_bytes as u64)
+        }) {
+            continue;
+        }
+        if saber::pkh_sibling_key(rel).is_some_and(|key| pkh_index.contains_key(&key)) {
+            continue;
+        }
+        let mut input = nup.open_file_node(f)?;
+        let mut head = [0; 16];
+        let n = f.size.min(16) as usize;
+        input.read_exact(&mut head[..n])?;
+        stream_kind(&mut input, f.size, rel, &head[..n], max_blob_bytes)?;
+    }
+    let iostore_done = if subtree == NupSubtree::Romfs {
+        scan_iostore_nup(nup, files, label_prefix, out, max_blob_bytes)?
+    } else {
+        HashSet::new()
+    };
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, f)) in files.iter().enumerate() {
-        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
+        if iostore_done.contains(&idx)
+            || paired_pkh.contains(&idx)
+            || is_known_non_shader_media_ext(rel)
+        {
             continue;
         }
         let label = match label_prefix {
@@ -2452,19 +2948,44 @@ fn scan_nup_files<R: Read + Seek>(
         };
         if let Some(pool) = pool {
             if parallel::candidate(rel, f.size, max_blob_bytes) {
-                batch.reserve_input(pool, f.size as usize, out, max_blob_bytes)?;
+                batch.reserve_input(f.size as usize, out, max_blob_bytes)?;
                 let data = match read_nup_file_bytes(nup, rel, f, max_blob_bytes) {
                     Ok(data) => data,
                     Err(error) => {
                         // Report a malformed earlier shader before a later read error.
-                        batch.flush(pool, out, max_blob_bytes)?;
+                        batch.flush(out, max_blob_bytes)?;
                         return Err(error);
                     }
                 };
-                batch.push(pool, label, data, out, max_blob_bytes)?;
+                if linkdata::loose(rel, &data) {
+                    batch.link_entry(Some(pool), label, data, out, max_blob_bytes)?;
+                } else {
+                    batch.push(pool, label, data, out, max_blob_bytes)?;
+                }
                 continue;
             }
-            batch.flush(pool, out, max_blob_bytes)?;
+            batch.flush(out, max_blob_bytes)?;
+        }
+        if subtree == NupSubtree::Romfs {
+            if let Some(index) = linkdata::index_name(rel) {
+                if let Ok(i) = files.binary_search_by(|(path, _)| path.cmp(&index)) {
+                    let table = read_nup_file_bytes(nup, &index, &files[i].1, max_blob_bytes)?;
+                    if !table.is_empty() {
+                        match f.codec {
+                            NupCodec::Raw => linkdata::scan_table(
+                                nup.open_file_node(f)?, f.size, &table, &label, pool, out, max_blob_bytes,
+                            )?,
+                            NupCodec::Zstd => {
+                                let data = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
+                                linkdata::scan_table(
+                                    Cursor::new(data), f.size, &table, &label, pool, out, max_blob_bytes,
+                                )?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
             if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
@@ -2522,9 +3043,7 @@ fn scan_nup_files<R: Read + Seek>(
             }
         }
     }
-    if let Some(pool) = pool {
-        batch.flush(pool, out, max_blob_bytes)?;
-    }
+    batch.flush(out, max_blob_bytes)?;
     Ok(())
 }
 
@@ -2534,15 +3053,7 @@ fn read_nup_file_bytes<R: Read + Seek>(
     f: &archives::nup::NupFileRecord,
     max_blob_bytes: usize,
 ) -> Result<Vec<u8>, SplitError> {
-    if f.size > max_blob_bytes as u64 {
-        return Err(bad(
-            rel,
-            format!(
-                "file size {} exceeds bounded scan limit {max_blob_bytes}",
-                f.size
-            ),
-        ));
-    }
+    check_blob_limit(rel, f.size, max_blob_bytes)?;
     match f.codec {
         NupCodec::Raw => {
             let mut buf = vec![0u8; f.size as usize];

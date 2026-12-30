@@ -84,6 +84,52 @@ class IoStore(unittest.TestCase):
                     p.write_bytes(index + filename)
                     self.assertIs(uepak.inline_shaders(str(p)), expected)
 
+    def test_shader_only_pages_and_partial_blocks(self):
+        path = container(self.romfs, 'Game.utoc', [
+            (chunk_id(30, 1), b'a' * 4096), (GROUP, b'BCDE'), (chunk_id(31, 1), b'ignore')])
+        # A five-byte range straddles a block boundary. The first block belongs
+        # to a non-shader ID and must still be reachable by its logical offset.
+        data = bytearray(path.read_bytes())
+        off = 144 + 3 * 12 + 10
+        data[off:off+10] = (4094).to_bytes(5, 'big') + (5).to_bytes(5, 'big')
+        path.write_bytes(data)
+        with patch.object(uepak.ShaderToc, 'PAGE', 1):
+            toc = uepak.ShaderToc(str(path))
+            self.assertEqual(toc.ids, [GROUP])
+            for reader in (toc.native, None):
+                toc.native = reader
+                self.assertEqual(toc.read(0), b'aaBCD')
+            for f in toc.files.values():
+                f.close()
+            self.assertLessEqual(len(toc.page[1]), 24)
+
+    def test_shader_group_above_four_gib_and_bad_lengths(self):
+        path = container(self.romfs, 'Game.utoc', [(GROUP, b'x')])
+        data = bytearray(path.read_bytes())
+        at = 144 + 12 + 10
+        data[at:at+5] = (2**32 + 23).to_bytes(5, 'little')
+        path.write_bytes(data)
+        toc = uepak.ShaderToc(str(path))
+        with patch.object(toc, '_block', return_value=b'x') as read:
+            self.assertEqual(toc.read(0), b'x')
+            self.assertEqual(read.call_args.args[1], 2**32 + 23)
+        toc.ranges[0] = (0, (512 << 20) + 1)
+        with self.assertRaisesRegex(ValueError, 'oversized'):
+            toc.read(0)
+        toc.ranges[0] = (0, 4097)
+        with self.assertRaisesRegex(ValueError, 'invalid shader block range'):
+            toc.read(0)
+
+    def test_bad_block_decode_escapes_native_callback(self):
+        path = container(self.romfs, 'Game.utoc', [(GROUP, b'abc')], compressed=True)
+        toc = uepak.ShaderToc(str(path))
+        try:
+            with self.assertRaisesRegex(ValueError, 'wrong decoded length'):
+                toc.read(0, lambda data, raw: b'')
+        finally:
+            for f in toc.files.values():
+                f.close()
+
     def test_single_container_and_finish(self):
         raw = b'LSLG-single-container'
         container(self.romfs, 'Game.utoc', [(LIB, library([(GROUP, raw, raw)])), (GROUP, raw)])

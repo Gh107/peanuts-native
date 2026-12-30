@@ -21,7 +21,7 @@ pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
 rt-config = { path = "../rt-config" }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 shader-split = { path = "../shader-split" }
 sha2.workspace = true
 spv-passes = { path = "../spv-passes" }
