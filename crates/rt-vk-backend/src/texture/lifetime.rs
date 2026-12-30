@@ -145,7 +145,7 @@ impl Tex {
     }
 
     /// The fence everything recorded so far is done at, and what is being recorded.
-    fn last_fence(&self) -> u64 {
+    pub(super) fn last_fence(&self) -> u64 {
         // SAFETY: plain queries.
         unsafe { (self.host.retire_fence)().max((self.host.images.fence_last)()) }
     }

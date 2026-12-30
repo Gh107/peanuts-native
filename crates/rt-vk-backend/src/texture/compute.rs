@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! A compute pass of the textures' own: a shader that reads one buffer and writes another, or an image, with a few push
-//! constants.
+//! A compute pass of the textures' own: a shader that reads one buffer, or samples an image, and writes another, with a few
+//! push constants.
 
 use super::Tex;
 use super::vk::*;
@@ -16,8 +16,8 @@ pub(super) struct Kernel {
     pipeline: u64,
 }
 
-/// What a pass writes.
-pub(super) enum To {
+/// What a pass reads or writes.
+pub(super) enum End {
     Buffer(BufferPart),
     /// A `VkImageView` in the general layout.
     Image(u64),
@@ -26,6 +26,8 @@ pub(super) enum To {
 /// How a pipeline is made.
 pub(super) struct KernelInfo<'a> {
     pub code: &'a [u32],
+    /// The sampler it reads an image with, 0: it reads a buffer.
+    pub sampler: u64,
     pub writes_image: bool,
     /// Bytes of push constants.
     pub constants: usize,
@@ -77,7 +79,10 @@ impl Tex {
         } else {
             DESCRIPTOR_STORAGE_BUFFER
         };
-        let slots = [slot(0, DESCRIPTOR_STORAGE_BUFFER), slot(1, to)];
+        let mut slots = [slot(0, DESCRIPTOR_STORAGE_BUFFER), slot(1, to)];
+        if info.sampler != 0 {
+            (slots[0].kind, slots[0].samplers) = (DESCRIPTOR_COMBINED_SAMPLER, &info.sampler);
+        }
         let sets = SetLayoutInfo {
             flags: if self.push.is_some() {
                 SET_LAYOUT_PUSH
@@ -133,7 +138,7 @@ impl Tex {
     }
 
     /// What the next dispatch reads and writes. false: this submission has no descriptor set left.
-    pub(super) fn bind_buffers(&self, cmd: Handle, k: &Kernel, from: &BufferPart, to: &To) -> bool {
+    pub(super) fn bind_buffers(&self, cmd: Handle, k: &Kernel, from: &End, to: &End) -> bool {
         let set = if self.push.is_some() {
             0
         } else {
@@ -143,34 +148,29 @@ impl Tex {
         if self.push.is_none() && set == 0 {
             return false;
         }
-        let read = WriteSet {
-            set,
-            count: 1,
-            kind: DESCRIPTOR_STORAGE_BUFFER,
-            buffers: from,
-            ..Default::default()
-        };
-        let mut written = WriteSet {
-            set,
-            binding: 1,
-            count: 1,
-            ..Default::default()
-        };
-        let image;
-        match to {
-            To::Buffer(part) => {
-                (written.kind, written.buffers) = (DESCRIPTOR_STORAGE_BUFFER, part);
+        let images = [from, to].map(|end| ImageUse {
+            sampler: 0, // (the layout's own)
+            view: if let End::Image(view) = end { *view } else { 0 },
+            layout: LAYOUT_GENERAL,
+        });
+        let write = |binding: usize, end: &End, image_kind| {
+            let mut w = WriteSet {
+                set,
+                binding: binding as u32,
+                count: 1,
+                kind: image_kind,
+                ..Default::default()
+            };
+            match end {
+                End::Buffer(part) => (w.kind, w.buffers) = (DESCRIPTOR_STORAGE_BUFFER, part),
+                End::Image(_) => w.images = &images[binding],
             }
-            To::Image(view) => {
-                image = ImageUse {
-                    sampler: 0,
-                    view: *view,
-                    layout: LAYOUT_GENERAL,
-                };
-                (written.kind, written.images) = (DESCRIPTOR_STORAGE_IMAGE, &image);
-            }
-        }
-        let writes = [read, written];
+            w
+        };
+        let writes = [
+            write(0, from, DESCRIPTOR_COMBINED_SAMPLER),
+            write(1, to, DESCRIPTOR_STORAGE_IMAGE),
+        ];
         // SAFETY: a command buffer being recorded; what the writes point to outlives the calls.
         unsafe {
             if let Some(push) = self.push {

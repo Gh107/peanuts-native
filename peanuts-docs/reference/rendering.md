@@ -304,6 +304,15 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 - **Check:** a dump of the guest bytes deswizzled in Python with 1 to 16 GOBs and decoded with `texture2ddecoder` shows the right one by eye; a smoothness score does not, because a block height too tall reads padding and looks smooth.
 - **Not checked:** the games whose textures the game lays out itself (above).
 
+### A BC5 texture the GPU wrote loses its content on a GPU without BCn (Android)
+
+- **Symptom:** on a GPU without BCn (Arm's driver), parts of a normal map the game puts together on the GPU are flat or wrong; `RUNTIME.log` has `[RED] vk: astc transcode: demoted gpu-owned serial ... format 0x4b (...); previous GPU content cleared`. That line is written once a run, whatever the format and the reason: it can stand for many textures. The first 16 changes of each run are in `astc transcode: demoted serial ...`.
+- **Cause:** BCn textures are ASTC 4x4 images there. A copy ASTC cannot take (texels that are no whole blocks, another format) makes the image an uncompressed one, and what the GPU wrote was carried over with a blit. BC5 has R in the ASTC image's colour and G in its alpha, a blit cannot move a channel, so its image was cleared. BC4 has R where the blit reads it and was never affected.
+- **Fix:** a compute pass (`crates/rt-texture/shaders/two_channels.comp`) reads every level and layer through the view swizzle the draws use and writes R8G8 rows, which a buffer copy puts into the new image (`crates/rt-vk-backend/src/texture/contents.rs`). It is no draw into the R8G8 image because Arm's driver can lose a channel there (`DM_VK_SCRATCH_DEPTH`). Memory: the rows, until the submission is done; textures that never get such a copy cost nothing.
+- **Found on:** the logs of [EA SPORTS FC 27](../../games/0100C49025D3E000/README.md) on a Mali-G720 (256x256, `non-4x4 copy_t2t`). The fix should bring its normal maps back; the game was not run with it yet.
+- **Check:** `tex.bc5_keep` of the [conformance suite](../development/core/conformance.md). Not run on a phone yet. On a desktop with SwiftShader it passed with a blit from the ASTC image put before the pass for the test, because SwiftShader decodes ASTC for a compute shader only after that; with the blit alone, as for the other formats, 65,532 of 65,536 texels had R in G.
+- **Not checked:** an image that has to change while a render pass is open is still cleared.
+
 ### BC7 and BC6H two-subset partitions in the software decoder (Android)
 
 - **Symptom:** texels inside 4×4 blocks of BC7 and BC6H textures taking the other subset's colours (blocky speckle along edges), on every GPU without BCn (Mali) and on Adreno with `DM_VK_FORCE_BCN_FALLBACK=1`.

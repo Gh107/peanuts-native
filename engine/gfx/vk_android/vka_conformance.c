@@ -1,5 +1,5 @@
 // nxhost_vk_conformance: standalone synthetic Multi-GPU & runtime conformance runner (no game data required).
-// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits, buf.fill, tex.lone_rt, gfx.depth_equal, pipe.bake_once)
+// Runs a modular scenario registry (hal.probe, hal.adaptive, hal.watchdog, mem.alias, mem.leak_10k, tex.rgba_bcn, tex.bcn_copy, tex.layers, tex.rt_linger, rg.coalesce, perf.soak, fg.chain_smoke, gfx.clear.readback, queue.waits, buf.fill, tex.lone_rt, gfx.depth_equal, pipe.bake_once, tex.bc5_keep)
 // and emits a privacy-safe "peanuts-conformance/2" JSON report embedding hal.probe's driver_profile and memory/thermal context.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -1877,7 +1877,7 @@ static conf_status_t conf_draws(conf_res_t *out, uint32_t which) {
     }
     for (int i = 0; i < 3 && made && need.tex[i].format; i++) {
         tex[i] = (tex_t){.magic = MAGIC('T', 'E', 'X', 0), .mem = pool.base + need.tex[i].at, .serial = nvn_new_serial()};
-        tex[i].d = (nvn_texdesc){.target = need.tex[i].target, .format = need.tex[i].format, .flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE, .width = need.tex[i].size[0], .height = need.tex[i].size[1], .depth = need.tex[i].size[2], .levels = 1};
+        tex[i].d = (nvn_texdesc){.target = need.tex[i].target, .format = need.tex[i].format, .flags = need.tex[i].flags, .width = need.tex[i].size[0], .height = need.tex[i].size[1], .depth = need.tex[i].size[2], .levels = need.tex[i].levels};
         nvn_tex_layout(&tex[i].d, 0, &tex[i].L);
         gpb_tex_init(&tex[i]);
         texs[i] = (uintptr_t)&tex[i];
@@ -1897,15 +1897,18 @@ static conf_status_t run_tex_layers(ANativeWindow *w, conf_res_t *out) { (void)w
 static conf_status_t run_tex_lone_rt(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_LONE); }
 static conf_status_t run_gfx_depth_equal(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_EQUAL); }
 static conf_status_t run_pipe_bake_once(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_BAKE); }
+static conf_status_t run_tex_bc5_keep(ANativeWindow *w, conf_res_t *out) { (void)w; return conf_draws(out, PN_CONF_DRAW_KEEP); }
+
+static void conf_env_str(const char *k, const char *def, char *out, size_t cap) {
+    const char *v = getenv(k);
+    snprintf(out, cap, "%s", (v && *v) ? v : def);
+}
 
 static void conf_read_soc(char *out, size_t cap) {
     if (!out || !cap) return;
-    out[0] = 0;
-    const char *env_soc = getenv("NX_CONF_SOC");
-    if (env_soc && *env_soc) {
-        snprintf(out, cap, "%s", env_soc);
+    conf_env_str("NX_CONF_SOC", "", out, cap);
+    if (*out)
         return;
-    }
     char prop[PROP_VALUE_MAX] = "";
     if (__system_property_get("ro.soc.model", prop) > 0 && prop[0]) {
         snprintf(out, cap, "%s", prop);
@@ -1932,11 +1935,6 @@ static double conf_env_double(const char *k, double def) {
     char *end = NULL;
     double parsed = strtod(v, &end);
     return (end && end != v && isfinite(parsed)) ? parsed : def;
-}
-
-static void conf_env_str(const char *k, const char *def, char *out, size_t cap) {
-    const char *v = getenv(k);
-    snprintf(out, cap, "%s", (v && *v) ? v : def);
 }
 
 // queue.waits: a game's waits between its queues, through the replay worker (conf_submit.rs); buf.fill: its buffer clears (conf_fill.rs)
@@ -1981,6 +1979,7 @@ static const conf_scenario_t k_scenarios[] = {
     {"gfx.depth_equal", 1, "pipelines", "The same triangles from two vertex shaders, the second time where the depth is EQUAL",  run_gfx_depth_equal},
     {"hal.watchdog",  1, "hal",         "Stall watchdog: an injected stall in each blocking call kind is named in its dump within the threshold and one check period", run_hal_watchdog},
     {"pipe.bake_once", 1, "pipelines",  "One BC3 render target drawn once through its RGBA32UI shadow with a cold pipeline, every block",  run_pipe_bake_once},
+    {"tex.bc5_keep",  1, "textures",    "A GPU-copied BC5 texture held as ASTC keeps both channels when a 2x2 copy makes it uncompressed", run_tex_bc5_keep},
 };
 
 static int filter_matches(const char *filter, const char *id) {
@@ -2052,7 +2051,7 @@ static void jmetrics(jbuf_t *b, const char *id, const conf_res_t *r) {
         if (m & CM_WD_NAMED) JM_ITEM(b, first, "\"wd_named\": %d", r->wd_named);
         if (m & CM_WD_MAX_AGE_MS) JM_ITEM(b, first, "\"wd_max_age_ms\": %d", r->wd_max_age_ms);
         if (m & CM_WD_CRUMB_OK) JM_ITEM(b, first, "\"wd_crumb_ok\": %d", r->wd_crumb_ok);
-    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits") || !strcmp(id, "buf.fill") || !strcmp(id, "tex.lone_rt") || !strcmp(id, "gfx.depth_equal") || !strcmp(id, "pipe.bake_once")) {
+    } else if (!strcmp(id, "tex.layers") || !strcmp(id, "queue.waits") || !strcmp(id, "buf.fill") || !strcmp(id, "tex.lone_rt") || !strcmp(id, "gfx.depth_equal") || !strcmp(id, "tex.bc5_keep") || !strcmp(id, "pipe.bake_once")) {
         if (m & CM_BAD_COUNT) JM_ITEM(b, first, "\"bad_count\": %d", r->bad_count);
         if (!strcmp(id, "pipe.bake_once") && (m & CM_BAD_COUNT) && pn_vkb_conf_cold_miss() >= 0) JM_ITEM(b, first, "\"cold_miss\": %d", pn_vkb_conf_cold_miss());
     } else if (!strcmp(id, "tex.rt_linger")) {

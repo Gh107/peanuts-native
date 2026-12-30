@@ -822,6 +822,16 @@ pub const fn astc_compose_swizzle(nvn_fmt: i32, guest_swz: [u8; 4]) -> [u8; 4] {
     out
 }
 
+/// Whether an ASTC-transcoded image of the format has a channel in another one's place, which a copy or a blit into an
+/// image of the format's own channels would leave there: `BC5_UNORM` alone, whose G is in alpha.
+pub fn astc_moves_channels(nvn_fmt: i32) -> bool {
+    const R: u8 = 3;
+    let own = astc_compose_swizzle(nvn_fmt, [0; 4]);
+    (R..)
+        .zip(own)
+        .any(|(place, from)| from >= R && from != place)
+}
+
 /// Returns `true` when viewing an ASTC-transcoded BC4/BC5 image crosses UNORM/SNORM signedness,
 /// preventing UNORM data from being silently served as SNORM (or vice versa).
 pub const fn astc_view_sign_mismatch(img_nvn_fmt: i32, view_nvn_fmt: i32) -> bool {

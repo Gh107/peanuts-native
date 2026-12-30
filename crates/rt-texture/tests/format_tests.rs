@@ -740,8 +740,8 @@ fn bcn_astc_format_bpb_and_dispatch_plan() {
 #[test]
 fn bcn_astc_bc4_bc5_dispatch_swizzle_and_sign_guard() {
     use rt_texture::{
-        PnAstcDispatchIn, astc_compose_swizzle, astc_view_sign_mismatch, plan_astc_dispatch,
-        pn_tex_astc_swizzle, pn_tex_astc_view_sign_mismatch,
+        PnAstcDispatchIn, astc_compose_swizzle, astc_moves_channels, astc_view_sign_mismatch,
+        plan_astc_dispatch, pn_tex_astc_swizzle, pn_tex_astc_view_sign_mismatch,
     };
 
     // BC4_UNORM (0x49, 8 bpb) Path A and Path B.
@@ -828,6 +828,10 @@ fn bcn_astc_bc4_bc5_dispatch_swizzle_and_sign_guard() {
     // Non-BC4/BC5 passthrough.
     assert_eq!(astc_compose_swizzle(0x42, [ID, G, B, A]), [ID, G, B, A]);
     assert_eq!(astc_compose_swizzle(0x4D, [R, G, B, O]), [R, G, B, O]);
+
+    // Of all formats only BC5_UNORM has a channel elsewhere: BC4's R, and the constants, are where a blit finds them.
+    let moved: Vec<i32> = (0..=0xff).filter(|f| astc_moves_channels(*f)).collect();
+    assert_eq!(moved, [0x4B]);
 
     // Invalid swizzle values (> 6) pass through unchanged.
     assert_eq!(astc_compose_swizzle(0x49, [7, 8, 255, R]), [7, 8, 255, R]);

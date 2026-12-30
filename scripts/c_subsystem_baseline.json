@@ -72,7 +72,7 @@
     "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2363,
+    "engine/gfx/vk_android/vka_conformance.c": 2362,
     "engine/gfx/vk_android/vka_ctl.c": 575,
     "engine/gfx/vk_android/vka_ctlenv.h": {
       "ceiling": 68,
