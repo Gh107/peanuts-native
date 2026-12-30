@@ -1139,7 +1139,8 @@ fn the_feeder_ring_carries_a_shallow_queue_over_a_burst() {
         });
         let under = output.under.load(SeqCst);
         assert!(
-            if ring { under == 0 } else { under >= 18 },
+            // without it how many depends on when the game's thread runs between the calls
+            if ring { under == 0 } else { under > 0 },
             "{under} underruns"
         );
     }
