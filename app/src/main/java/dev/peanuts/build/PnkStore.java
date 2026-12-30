@@ -942,6 +942,7 @@ public final class PnkStore {
             }
             copyNamed(kit, new File(kit, "seeds"), tmp, SEEDS);
             copyModule(kit, new File(kit, "profile"), tmp, true);
+            if (meta.tierLevel < 2) copyCheats(kit, tmp);
 
             if (dest.exists()) {
                 moveReplacing(dest, backup);
@@ -2088,6 +2089,21 @@ public final class PnkStore {
         }
     }
 
+    /**
+     * The cheat files a signed kit's `cheats` rows name (profile/cheats/&lt;first 16 digits of the main build ID&gt;.txt), without which the build stops at the profile's
+     * step. They write into the game's memory, so from a kit that is not signed none is placed, not even over the app's own
+     */
+    private static void copyCheats(File kitRoot, File tmpDest) throws IOException {
+        File[] files = new File(kitRoot, "profile/cheats").listFiles((dir, name) -> name.matches("[0-9A-F]{16}\\.txt"));
+        if (files == null) return;
+        for (File f : files) {
+            if (!isReadableInside(kitRoot, f)) continue;
+            File target = confinedChild(tmpDest, "cheats/" + f.getName());
+            Files.createDirectories(target.getParentFile().toPath());
+            Files.copy(f.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     /** game.tsv and patches.tsv only at the profile's top: anywhere else they would replace the checked ones in the game's folder */
     private static void reserved(String rel, boolean profile) throws IOException {
         String name = rel.substring(rel.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
@@ -2722,7 +2738,6 @@ public final class PnkStore {
             "DM_VK_PRESENT_SGSR",
             "DM_VK_INSTANCE",
             "DM_VK_CUBE_EVERY",
-            "DM_VK_BIND_REUSE",
             "DM_VK_VEGETATION",
             "DM_VK_GIDENT",
             "DM_VK_LIGHT_ATLAS_PREFETCH")));

@@ -892,6 +892,24 @@ public final class PnkImporterJvmTest {
         PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
         check(Files.readString(new File(folderB, "game.tsv").toPath(), StandardCharsets.UTF_8).contains("present_interval"), "the same kit without the code row is placed");
 
+        // The cheat files of a signed kit reach the build (its profile step stops without them); an unsigned kit's never do, not even over the app's own
+        Files.deleteIfExists(new File(shadersDirC, "evil.py").toPath());   // (kit A is refused with it, as checked above)
+        String cheat = "cheats/0123456789ABCDEF.txt";
+        for (String id : new String[] {idA, idB}) {
+            File kit = PnkStore.kitDir(pnkRoot, id);
+            Files.createDirectories(new File(kit, "profile/cheats").toPath());
+            Files.writeString(new File(kit, "profile/" + cheat).toPath(), "[of the kit]\n", StandardCharsets.UTF_8);
+            Files.writeString(new File(kit, "profile/cheats/notes.txt").toPath(), "x\n", StandardCharsets.UTF_8);
+        }
+        Files.createDirectories(new File(folderB, "cheats").toPath());
+        Files.writeString(new File(folderB, cheat).toPath(), "[of the app]\n", StandardCharsets.UTF_8);
+        PnkStore.placeForPack(pnkRoot, packRepo, idA, false);
+        PnkStore.placeForPack(pnkRoot, packRepo, idB, true);
+        check("[of the kit]\n".equals(Files.readString(new File(packRepo, "games/" + idA + "/" + cheat).toPath(), StandardCharsets.UTF_8)), "a signed kit's cheat file is placed");
+        check(!new File(packRepo, "games/" + idA + "/cheats/notes.txt").exists(), "and nothing else beside it");
+        check("[of the app]\n".equals(Files.readString(new File(folderB, cheat).toPath(), StandardCharsets.UTF_8)), "an unsigned kit's cheat file is not");
+        for (String id : new String[] {idA, idB}) PnkStore.deleteQuietly(new File(PnkStore.kitDir(pnkRoot, id), "profile/cheats"));
+
         // A remote APK's folder without patches.tsv: the app's own SHA-256 is the one compared (appPatchesSha256), and none at all says so
         File patchesB = new File(kdB, "profile/patches.tsv");
         Files.writeString(patchesB.toPath(), "own\n", StandardCharsets.UTF_8);

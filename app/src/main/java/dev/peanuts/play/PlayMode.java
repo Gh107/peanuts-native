@@ -32,7 +32,7 @@ import java.util.List;
  *     signed catalog accepts, a game token with 4 hours left) and it runs without mods and cheats (contract 4: its mods value, the one Local compares, is
  *     ModsFingerprint.NONE). Otherwise it plays as it would without online, and {@link #online} says why, for the quick menu.</li>
  * <li>The game token is renewed in the launcher's process (Nextendo.prepare): when the launcher comes to the front ({@link #renew}) and at each Play
- *     ({@link #launching}). The game's process only reads it.</li>
+ *     ({@link #launching}). A start waits for it ({@link #hold}), so one from a front end or a shortcut has a fresh one too. The game's process only reads it.</li>
  * </ul>
  */
 public final class PlayMode {
@@ -111,7 +111,11 @@ public final class PlayMode {
         boolean mods = !LocalStart.on();   // with a Local start, Local reads the same mods
         Handler ui = new Handler(Looper.getMainLooper());
         OnlineProvider p = activeProvider;
+        dev.peanuts.online.OnlineStatus.Reason why = online.status.reason;
+        // No pass, or not known yet: worth a wait. Else only what is due soon, and an account the service turned away is asked about again
+        long wait = why == dev.peanuts.online.OnlineStatus.Reason.NO_GAME_TOKEN || why == dev.peanuts.online.OnlineStatus.Reason.BUILD_UNKNOWN ? 8_000 : 3_000;
         new Thread(() -> {
+            if (p != null) dev.peanuts.online.OnlineBeat.renew(a.getApplicationContext(), titleId, uid, p.id(), wait);
             try { Nextendo.installed(a, titleId, dev.peanuts.local.RoomBrowser.local(a, titleId, false).display); }
             catch (RuntimeException e) { Log.w(TAG, "the installed version could not be read: " + e); }
             List<String> l = null;
