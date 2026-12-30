@@ -198,6 +198,10 @@ static void sparse_format_properties(VkPhysicalDevice pd, VkFormat f, VkImageTyp
     *n = (mix(f) >> 9 & 3) != 0;
 }
 static VkResult create_sampler(VkDevice d, const VkSamplerCreateInfo *i, const VkAllocationCallbacks *a, VkSampler *o) {
+    // The bare one is of the pass that keeps a BC5 texture's content (contents.rs `unmix`), which the old C did not have: none here, so the image is cleared as
+    // it was then. The conformance scenario tex.bc5_keep covers the pass.
+    if (!i->pNext && !i->magFilter && !i->minFilter && !i->mipmapMode && !i->addressModeU && !i->addressModeV && !i->addressModeW && !i->compareEnable && !i->borderColor
+        && i->mipLodBias == 0 && i->maxAnisotropy == 0 && i->minLod == 0 && i->maxLod == 0) return VK_ERROR_OUT_OF_HOST_MEMORY;
     put(11);
     put(i->sType); next_list(i->pNext); put(i->flags); put(i->magFilter); put(i->minFilter); put(i->mipmapMode); put(i->addressModeU); put(i->addressModeV); put(i->addressModeW);
     put_float(i->mipLodBias); put(i->anisotropyEnable); put_float(i->maxAnisotropy); put(i->compareEnable); put(i->compareOp); put_float(i->minLod); put_float(i->maxLod);
