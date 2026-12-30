@@ -270,6 +270,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android) the game closes within its first second, before the first picture: `Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR)` on `RenderThread` in `android::FileBlobCache::FileBlobCache`, called from the first shader the app's own window compiles. The next start works. → [The guest-memory probe took another thread's map away](../reference/memory.md#the-guest-memory-probe-took-another-threads-map-away)
 - (Android) the `memory maps` log line climbs for as long as the game runs, and `DM_VK_MAPS_HIST` puts thousands of `[anon:scudo:secondary]` maps of one size (76 or 92 KiB) at the top. At `vm.max_map_count` the next map fails. → [Every ended thread left its lookup cache behind (Android)](../reference/memory.md#every-ended-thread-left-its-lookup-cache-behind-android)
 - The game aborts when its first worker thread tries to map a stack outside the Android guest reservation. → [Relocate the legacy SDK thread-stack allocator](../reference/memory.md#relocate-the-legacy-sdk-thread-stack-allocator)
+- the game stops at a level load with `FATAL NVN command memory: the game's pool is empty and host-lent segments reached 1024 MB without being reclaimed by the game's blocks`. With `DM_NVN_CMDSTAT=1` the host-lent count climbs by thousands while the game's own grants are small and steady. → [Short lists that outgrow their chunk took a 256 KB segment each](../reference/memory.md#short-lists-that-outgrow-their-chunk-took-a-256-kb-segment-each)
 
 ## Threads
 
