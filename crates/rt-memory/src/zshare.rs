@@ -21,6 +21,7 @@ struct ZShareEnt {
 }
 
 /// Opaque zero-shared image memory table.
+#[derive(Default)]
 pub struct PnMemZShare {
     entries: Vec<ZShareEnt>,
     made: u64,
@@ -28,7 +29,7 @@ pub struct PnMemZShare {
 }
 
 impl PnMemZShare {
-    fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
             made: 0,
@@ -36,7 +37,7 @@ impl PnMemZShare {
         }
     }
 
-    fn ref_key(&mut self, key: &[u8], out_handle: Option<&mut u64>) -> i32 {
+    pub fn ref_key(&mut self, key: &[u8], out_handle: Option<&mut u64>) -> i32 {
         let Some(idx) = self
             .entries
             .iter()
@@ -57,7 +58,7 @@ impl PnMemZShare {
         ret
     }
 
-    fn add(&mut self, key: &[u8], handle: u64, size: u64) -> i32 {
+    pub fn add(&mut self, key: &[u8], handle: u64, size: u64) -> i32 {
         if key.len() > PN_MEM_ZSHARE_KEY_MAX || handle == 0 {
             return -1;
         }
@@ -77,7 +78,7 @@ impl PnMemZShare {
         idx
     }
 
-    fn unref(&mut self, handle: u64) -> i32 {
+    pub fn unref(&mut self, handle: u64) -> i32 {
         let Some(idx) = self.entries.iter().position(|e| e.handle == handle) else {
             return -1;
         };
@@ -90,7 +91,11 @@ impl PnMemZShare {
         }
     }
 
-    fn stats(&self) -> (u64, u64, u64, u64, u64, u64) {
+    pub fn note_own(&mut self) {
+        self.owned = self.owned.saturating_add(1);
+    }
+
+    pub fn stats(&self) -> (u64, u64, u64, u64, u64, u64) {
         let mut images = 0u64;
         let mut bytes = 0u64;
         let mut saved = 0u64;
@@ -251,7 +256,7 @@ pub unsafe extern "C" fn pn_mem_zshare_unref(t: *mut PnMemZShare, handle: u64) -
 pub unsafe extern "C" fn pn_mem_zshare_note_own(t: *mut PnMemZShare) {
     // SAFETY: caller passes null or a valid exclusive reference.
     if let Some(tab) = unsafe { t.as_mut() } {
-        tab.owned = tab.owned.saturating_add(1);
+        tab.note_own();
     }
 }
 
