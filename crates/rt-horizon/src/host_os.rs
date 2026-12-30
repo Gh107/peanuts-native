@@ -39,6 +39,9 @@ mod lifecycle;
 #[cfg(target_os = "android")]
 mod mii;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod misc;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod nv;
 /// cbindgen:ignore

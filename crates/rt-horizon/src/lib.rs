@@ -4,7 +4,7 @@
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`host_os/account.rs`).
-//! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
+//! - [`add_on`]: the add-on content (DLC) a game is told it has (`host_os/misc.rs`).
 //! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).

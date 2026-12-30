@@ -1,6 +1,6 @@
 // Local wireless over IP through the co-op module (crates/rt-multiplayer/src/local/node.rs; notices: engine/peanuts/coop).
 // Off unless DM_COOP is set (coop_env_node: DM_COOP = auto[:port] | join:<IPv4>[:port] | host:<port>, DM_UID, DM_COOP_INTERNET / DM_COOP_ROOM / DM_COOP_RELAY ...): unset,
-// dm_coop_node() is NULL and the nn::ldn / nn::socket / nn::pctl hooks (host_os/offline.rs, hle_net.c, hle_misc.c) keep their offline answers for every game, with no log line.
+// dm_coop_node() is NULL and the nn::ldn / nn::socket / nn::pctl hooks (host_os/offline.rs, host_os/net.rs, host_os/misc.rs) keep their offline answers for every game, with no log line.
 // With a node, the nn::ldn calls are coop_ldn_* and the game's datagram sockets (descriptors COOP_FD_BASE.., made while the LDN is initialized) are coop_vnet_*; every other
 // descriptor stays offline. Nothing here names a game: any title that uses nn::ldn reaches the same calls.
 #pragma once

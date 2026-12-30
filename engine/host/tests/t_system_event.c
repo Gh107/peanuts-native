@@ -2,6 +2,8 @@
 // hook. Hold worker startup and advance its fallback clock explicitly so event
 // destruction and address / handle reuse always happen before the first tick.
 #include "../hle_thread.c"
+#define HOOKS_MISC
+#include "../../../tests/native/host_hooks.h"
 #include <assert.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -55,7 +57,6 @@ uint64_t now_ns(void) { return clock_ns; }
 uint64_t guest_ns(void) { return now_ns(); }
 int dm_detclock_enabled(void) { return 0; }
 int dm_guest_as_contains(uintptr_t addr) { (void)addr; return 0; }
-int dm_aoc_usable(int index) { (void)index; return 1; }
 int dm_sdk_major(void) { return 20; }
 int dm_sdk_ounce(void) { return 0; }
 int dm_game_imports(const char *prefix) { (void)prefix; return 1; }
@@ -136,12 +137,9 @@ static void copied_read_end(void) {
     uint64_t r[32] = {copy}; assert(svc_thread(0x16, r) && !r[0]);
     pthread_mutex_lock(&G); assert(!h_peek(copy, O_EVENT_R)); pthread_mutex_unlock(&G);
 }
-// Resolve exactly the SDK imports the service watcher calls, through the host's normal force-hook table.
+// Resolve exactly the SDK imports the service watcher calls, from the table the loader reads (host_os/misc/shop.rs).
 static void *purchase_hook(const char *name) {
-    unsigned long bytes = 0;
-    const hle_force_ent *entries = (const hle_force_ent *)plat_table("swforce", &bytes);
-    for (size_t i = 0; i < bytes / sizeof *entries; i++) if (!strcmp(entries[i].name, name)) return (void *)entries[i].fn;
-    fprintf(stderr, "missing purchased-item hook: %s\n", name); abort();
+    return service_hook(pn_hle_misc_force, sizeof pn_hle_misc_force / sizeof *pn_hle_misc_force, name);
 }
 typedef struct { void *guest; test_event *(*get)(void); test_event *event; } purchase_reader;
 static void *purchase_read(void *arg) {

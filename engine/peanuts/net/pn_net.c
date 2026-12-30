@@ -703,7 +703,7 @@ PN_FORCE("_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE", WHY ": no p
 PN_FORCE("_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_", WHY ": server name with the environment put in", Result, pn_nsd_ResolveEx, char *out, const char *in) { return nsd_resolve(out, in); }
 PN_FORCE("_ZN2nn3nsd7ResolveEPNS0_4FqdnERKS1_", WHY ": server name with the environment put in", Result, pn_nsd_Resolve, char *out, const char *in) { return nsd_resolve(out, in); }
 
-// pctl: communication with others. Upstream answers "never" (hle_misc.c: networking out of scope, unless DM_COOP), and Animal Crossing: New Horizons then
+// pctl: communication with others. Upstream answers "never" (host_os/misc.rs: networking out of scope, unless DM_COOP), and Animal Crossing: New Horizons then
 // refuses its online play with "enable Communicate with Others in Parental Controls". Online, the answer is a console's without parental controls: allowed,
 // no system UI. The game's own bool return; the argument (show the system's UI) is not taken.
 static unsigned pctl_free(const char *what) {

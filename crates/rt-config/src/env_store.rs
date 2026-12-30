@@ -470,6 +470,16 @@ pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
+/// `DM_AOC_DIR`: the folder with the player's add-on content (`rt-horizon` `host_os`).
+pub fn add_on_dir() -> Option<&'static CStr> {
+    pn_env_get("DM_AOC_DIR")
+}
+
+/// `DM_AOC_OWNED`: 0 for a run without the add-on content.
+pub fn add_ons_owned() -> Option<&'static CStr> {
+    pn_env_get("DM_AOC_OWNED")
+}
+
 /// `DM_UE_MALLOC`: the `ue_malloc` rows of the game's profile (`rt-horizon` `ue_malloc.rs`).
 pub fn ue_malloc_rows() -> Option<&'static CStr> {
     pn_env_get("DM_UE_MALLOC")

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The services of crates/rt-horizon/src/host_os for the C host's own tests (engine/host/tests), which run them with the real loader.c, hle_net.c and co-op module: the hooks from the
+// The services of crates/rt-horizon/src/host_os for the C host's own tests (engine/host/tests), which run them with the real loader.c and co-op module: the hooks from the
 // tables the loader reads, under the names they had in C. The library is the one with the feature c-services (engine/host/tests/Makefile SVC_LINK).
 #pragma once
 #include "hle.h"
+void pn_rt_env_refresh(void);   // the Rust reads the environment as it was at the first look, or at the last call of this
 static void *service_hook(const hle_force_ent *table, size_t n, const char *name) {
     for (size_t i = 0; i < n; i++) if (!strcmp(table[i].name, name)) return table[i].fn;
     die("%s is not registered", name);
@@ -36,4 +37,8 @@ SERVICE(pn_hle_offline_force, int, plain_h_sk_Accept2, "_ZN2nn6socket6AcceptEiP8
 SERVICE(pn_hle_offline_force, void, plain_h_nifm_LocalMode, "_ZN2nn4nifm19SetLocalNetworkModeEb", (unsigned on), (on))
 SERVICE(pn_hle_offline_force, Result, plain_h_fr_PlayHist2, "_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_", (const void *u, const void *k, const void *a, const void *b), (u, k, a, b))
 SERVICE(pn_hle_offline_force, Result, plain_h_fr_BlockedAvail, "_ZN2nn7friends32CheckBlockedUserListAvailabilityEPbRKNS_7account3UidE", (uint8_t *out, const void *uid), (out, uid))
+#endif
+
+#ifdef HOOKS_MISC
+extern const hle_force_ent pn_hle_misc_force[141];
 #endif

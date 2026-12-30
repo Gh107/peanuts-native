@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_misc.c.
-//! The add-on content (DLC) a game is told it has (`hle_misc.c` `aoc_load`): which entries of `DM_AOC_DIR` name one, their order,
-//! and the part of the list a game asks for. Reading the folder, the two switches, whether an entry opens (`hle_fs.c`) and the log
-//! stay in C.
+//! The add-on content (DLC) a game is told it has (`host_os/misc/add_on.rs`): which entries of `DM_AOC_DIR` name one, their order,
+//! and the part of the list a game asks for.
 //!
 //! "Add-on content" in `peanuts-docs/reference/services.md` has the story.
 
@@ -66,6 +65,12 @@ impl PnAddOns {
         let rest = self.taken().get(from.max(0) as usize..).unwrap_or(&[]);
         &rest[..rest.len().min(most.max(0) as usize)]
     }
+
+    /// The list for the log, "1,2,5".
+    pub fn text(&self) -> String {
+        let numbers: Vec<_> = self.taken().iter().map(c_int::to_string).collect();
+        numbers.join(",")
+    }
 }
 
 /// An entry of the folder: its index joins the list if it names one.
@@ -117,12 +122,7 @@ pub unsafe extern "C" fn pn_hz_add_on_text(list: &PnAddOns, out: *mut c_char, ca
     if cap == 0 {
         return;
     }
-    let text = list
-        .taken()
-        .iter()
-        .map(c_int::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
+    let text = list.text();
     let n = text.len().min(cap - 1);
     // SAFETY: `cap` bytes per contract, and n + 1 of them are written.
     unsafe {

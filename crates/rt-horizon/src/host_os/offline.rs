@@ -15,16 +15,16 @@ use crate::app_error::pn_hz_app_error_line;
 use rt_config::log::log;
 use std::ffi::{c_char, c_int, c_void};
 
-const OK: u32 = 0;
-const FAIL: u32 = 0x2a2;
+pub const OK: u32 = 0;
+pub const FAIL: u32 = 0x2a2;
 
 // ---------- The calls that look at none of their arguments, whatever they have ----------
 
-extern "C" fn nothing() {}
-extern "C" fn succeed() -> u32 {
+pub extern "C" fn nothing() {}
+pub extern "C" fn succeed() -> u32 {
     OK
 }
-extern "C" fn unavailable() -> u32 {
+pub extern "C" fn unavailable() -> u32 {
     FAIL
 }
 
@@ -39,12 +39,12 @@ unsafe fn zero<T: Default>(out: *mut T) {
     }
 }
 
-unsafe extern "C" fn none_1st<T: Default, const RESULT: u32>(out: *mut T) -> u32 {
+pub unsafe extern "C" fn none_1st<T: Default, const RESULT: u32>(out: *mut T) -> u32 {
     // SAFETY: the game's.
     unsafe { zero(out) };
     RESULT
 }
-unsafe extern "C" fn none_2nd<T: Default, const RESULT: u32>(_: usize, out: *mut T) -> u32 {
+pub unsafe extern "C" fn none_2nd<T: Default, const RESULT: u32>(_: usize, out: *mut T) -> u32 {
     // SAFETY: the game's.
     unsafe { zero(out) };
     RESULT
@@ -172,7 +172,7 @@ extern "C" fn play_history() -> u32 {
 // ---------- ngc: newer SDK overloads. The host has no word list: no profanity in anything ----------
 // The China-region checks (Cruis'n Blast's name entry after a race) go to the ngct:u service through nn::ngc::t::Match.
 
-unsafe extern "C" fn no_profanity(
+pub unsafe extern "C" fn no_profanity(
     _filter: usize,
     out: *mut u32,
     _mask: u32,

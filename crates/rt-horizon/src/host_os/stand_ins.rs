@@ -17,14 +17,14 @@ macro_rules! not_here {
 }
 
 not_here! {
-    "diag_flush_repeats" "dm_applet_enter" "dm_applet_leave" "dm_audio_suspend" "dm_cheats_exit" "dm_gfx_suspend"
+    "diag_flush_repeats" "dm_aoc_usable" "dm_applet_enter" "dm_applet_leave" "dm_audio_suspend" "dm_cheats_exit" "dm_gfx_suspend"
     "dm_guest_sleep_ns" "dm_main_build_id" "dm_nifm_local_mode" "dm_pcmout_append" "dm_pcmout_close"
     "dm_pcmout_open" "dm_pcmout_released" "dm_pcmout_start" "dm_pcmout_wait" "dm_rec_finish" "dm_sk_geterr"
     "dm_sk_poll" "dm_sk_ret" "dm_sk_select" "dm_sk_seterr" "dm_sk_udp_open" "dm_sk_udp_recv" "dm_sk_udp_send"
     "dm_thread_service_connect" "eos_standin_on" "front_text_input" "front_user_select" "guest_clock_freeze_for"
     "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_dup_readable_handle"
     "hle_new_event" "hle_signal_event_handle" "hle_signal_system_event" "hle_signal_system_event_binding"
-    "hle_system_event_binding" "module_sym" "now_ns" "nro_find" "nro_import_stub" "nro_load" "nro_refused"
+    "hle_system_event_binding" "module_of" "module_sym" "now_ns" "nro_find" "nro_import_stub" "nro_load" "nro_refused"
     "nro_unload" "plat_after_ns" "plat_clock_ns" "plat_on_signal" "plat_sha256"
 }
 

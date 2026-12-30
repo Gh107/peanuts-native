@@ -94,7 +94,7 @@ the rest after it is unambiguous. Tools take these wherever they take the matchi
   compares it (DKB update 458752: 77,342 files, 8.55 GiB, all equal; base and DLC too).
 - `DM_AOC_DIR/<index>.nup` (a file or a symbolic link to the `.nup`): add-on content `<index>` is the addon package whose
   title ID's low 12 bits equal `<index>` (pack_android.py's index is `tid - app - 0x1000`, the same number). Checked
-  before `<index>.img` and `<index>/`. The add-on list (`hle_misc.c` `aoc_load`) counts `<index>.nup` as it counts `<index>.img`
+  before `<index>.img` and `<index>/`. The add-on list (`host_os/misc/add_on.rs`) counts `<index>.nup` as it counts `<index>.img`
   (before 2026-11-08 it skipped it, so a `.nup` game's add-on was linked but not reported as owned).
 
 ## A .nup used where it is
