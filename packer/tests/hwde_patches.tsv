@@ -1,0 +1,181 @@
+format	1
+# Hyrule Warriors: Definitive Edition (0100AE00096EA000) 1.0.1: keep menu timing at 60 Hz with the supported Android caps.
+# Declarative port of games/0100AE00096EA000/patches.py using step_limit_only (read the host limit without selecting the engine frame-step or present mode).
+# Staged under packer/tests/ while games/0100AE00096EA000/patches.py remains intact pending deletion approval (patch_nso.py and test_patches.py forbid both files claiming the same build ID).
+# Checked on main 815a2c19d176789688ff33ea875c26c5: neither x16 nor x17 is live at any of the eight sites.
+# The pause update uses them in another state, after loading its own values; the shared layout site is a function entry.
+# Sixth-ticks per update of a 60 Hz timer (each supported cap divides 360): 20 -> 18, 30 -> 12, 40 -> 9, 45 -> 8, default (60 / Game owned) -> 6.
+step_limit_only	815a2c19d176789688ff33ea875c26c5
+# State 1 resets the original counter to zero when it opens (0x33dc9c).
+# While in that state only, pack the next even event number in the low half and accrued sixth-ticks in the high half.
+# [sp] carries the updated value for this call (-1 if state 1 did not run); [sp+0xc] holds its step. Neither stack slot is used by the original function.
+step_site	815a2c19d176789688ff33ea875c26c5	0x33e680	f30300aa
+step_label	815a2c19d176789688ff33ea875c26c5	at_33e680
+step_put	815a2c19d176789688ff33ea875c26c5	0x33e680	b:at_33e680	pause menu: initialize the opening scheduler scratch
+step_word	815a2c19d176789688ff33ea875c26c5	aa0003f3	mov x19,x0 (original)
+step_word	815a2c19d176789688ff33ea875c26c5	12800010	mov w16,#-1
+step_word	815a2c19d176789688ff33ea875c26c5	b90003f0	str w16,[sp]
+step_b	815a2c19d176789688ff33ea875c26c5	0x33e684	back
+step_site	815a2c19d176789688ff33ea875c26c5	0x33e70c	686a68b8
+step_label	815a2c19d176789688ff33ea875c26c5	at_33e70c
+step_put	815a2c19d176789688ff33ea875c26c5	0x33e70c	b:at_33e70c	pause menu: schedule opening events on a 60 Hz timeline
+step_word	815a2c19d176789688ff33ea875c26c5	b8686a68	ldr w8,[x19,x8] (original)
+step_word	815a2c19d176789688ff33ea875c26c5	7100011f	cmp w8,#0
+step_word	815a2c19d176789688ff33ea875c26c5	5400004a	b.ge +2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33e710	leave a negative sentinel to the game
+step_adrp	815a2c19d176789688ff33ea875c26c5	x16	state	host limit state page
+step_word	815a2c19d176789688ff33ea875c26c5	b9400210	ldr w16,[x16]
+step_word	815a2c19d176789688ff33ea875c26c5	7100521f	cmp w16,#20
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800250	mov w16,#18
+step_word	815a2c19d176789688ff33ea875c26c5	1400000e	b end (+14)
+step_word	815a2c19d176789688ff33ea875c26c5	71007a1f	cmp w16,#30
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800190	mov w16,#12
+step_word	815a2c19d176789688ff33ea875c26c5	1400000a	b end (+10)
+step_word	815a2c19d176789688ff33ea875c26c5	7100a21f	cmp w16,#40
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800130	mov w16,#9
+step_word	815a2c19d176789688ff33ea875c26c5	14000006	b end (+6)
+step_word	815a2c19d176789688ff33ea875c26c5	7100b61f	cmp w16,#45
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800110	mov w16,#8
+step_word	815a2c19d176789688ff33ea875c26c5	14000002	b end (+2)
+step_word	815a2c19d176789688ff33ea875c26c5	528000d0	mov w16,#6 (60 / Game owned)
+step_word	815a2c19d176789688ff33ea875c26c5	b9000ff0	str w16,[sp,#0xc]
+step_word	815a2c19d176789688ff33ea875c26c5	35000048	cbnz w8,dispatch
+step_word	815a2c19d176789688ff33ea875c26c5	52a00188	mov w8,#(12 << 16): first event is due
+step_label	815a2c19d176789688ff33ea875c26c5	dispatch
+step_word	815a2c19d176789688ff33ea875c26c5	b90003e8	str w8,[sp]
+step_word	815a2c19d176789688ff33ea875c26c5	53107d11	lsr w17,w8,#16
+step_word	815a2c19d176789688ff33ea875c26c5	7100323f	cmp w17,#12
+step_word	815a2c19d176789688ff33ea875c26c5	5400004a	b.ge +2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ecd0	no event is due
+step_word	815a2c19d176789688ff33ea875c26c5	53003d08	uxth w8,w8 (event to pass to the game)
+step_word	815a2c19d176789688ff33ea875c26c5	b968d670	ldr w16,[x19,#0x28d4]
+step_word	815a2c19d176789688ff33ea875c26c5	6b10051f	cmp w8,w16,lsl #1
+step_word	815a2c19d176789688ff33ea875c26c5	5400004a	b.ge +2
+step_word	815a2c19d176789688ff33ea875c26c5	14000003	b valid event (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	b90003e8	str w8,[sp]: stop accumulating if the last element was missing
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ecd0	back
+step_word	815a2c19d176789688ff33ea875c26c5	11000910	add w16,w8,#2
+step_word	815a2c19d176789688ff33ea875c26c5	51003231	sub w17,w17,#12
+step_word	815a2c19d176789688ff33ea875c26c5	2a114210	orr w16,w16,w17,lsl #16
+step_word	815a2c19d176789688ff33ea875c26c5	b90003f0	str w16,[sp]
+step_b	815a2c19d176789688ff33ea875c26c5	0x33e710	back
+# An intermediate event returns here. At 20 fps there can be two due events in one update.
+# Run both in order; the original last event changes state and returns to the tail instead of returning here.
+step_site	815a2c19d176789688ff33ea875c26c5	0x33ee3c	68d668b9
+step_label	815a2c19d176789688ff33ea875c26c5	at_33ee3c
+step_put	815a2c19d176789688ff33ea875c26c5	0x33ee3c	b:at_33ee3c	pause menu: dispatch every due opening event in order
+step_word	815a2c19d176789688ff33ea875c26c5	b968d668	ldr w8,[x19,#0x28d4] (original)
+step_word	815a2c19d176789688ff33ea875c26c5	7100051f	cmp w8,#1
+step_word	815a2c19d176789688ff33ea875c26c5	5400004c	b.gt +2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ee40	let the original one-item path finish
+step_word	815a2c19d176789688ff33ea875c26c5	b94003e8	ldr w8,[sp]
+step_word	815a2c19d176789688ff33ea875c26c5	7100011f	cmp w8,#0
+step_word	815a2c19d176789688ff33ea875c26c5	5400004a	b.ge +2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ecd0	no scheduler in this call
+step_b	815a2c19d176789688ff33ea875c26c5	dispatch	next due event
+# Only the state-1 tail stores the packed counter. When the game enters state 5, restore the original counter format before running its tail.
+step_site	815a2c19d176789688ff33ea875c26c5	0x33ed0c	090140b9
+step_label	815a2c19d176789688ff33ea875c26c5	at_33ed0c
+step_put	815a2c19d176789688ff33ea875c26c5	0x33ed0c	b:at_33ed0c	pause menu: carry the fractional opening time across updates
+step_word	815a2c19d176789688ff33ea875c26c5	b9400109	ldr w9,[x8] (original)
+step_word	815a2c19d176789688ff33ea875c26c5	b94003f1	ldr w17,[sp]
+step_word	815a2c19d176789688ff33ea875c26c5	7100023f	cmp w17,#0
+step_word	815a2c19d176789688ff33ea875c26c5	5400004a	b.ge +2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ed10	back
+step_word	815a2c19d176789688ff33ea875c26c5	b968ce70	ldr w16,[x19,#0x28cc]
+step_word	815a2c19d176789688ff33ea875c26c5	7100061f	cmp w16,#1
+step_word	815a2c19d176789688ff33ea875c26c5	54000040	b.eq +2
+step_word	815a2c19d176789688ff33ea875c26c5	14000004	b unpack (+4)
+step_word	815a2c19d176789688ff33ea875c26c5	b9400ff0	ldr w16,[sp,#0xc]
+step_word	815a2c19d176789688ff33ea875c26c5	0b104229	add w9,w17,w16,lsl #16
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ed24	back
+step_word	815a2c19d176789688ff33ea875c26c5	53003e29	uxth w9,w17
+step_word	815a2c19d176789688ff33ea875c26c5	51000929	sub w9,w9,#2
+step_b	815a2c19d176789688ff33ea875c26c5	0x33ed10	back
+# Map exactly 1.0 to 60/cap. Child groups receive the already-replaced step, so traversal never scales it twice. Other deltas are untouched.
+step_site	815a2c19d176789688ff33ea875c26c5	0x5d5b30	e80f1dfc
+step_label	815a2c19d176789688ff33ea875c26c5	at_5d5b30
+step_put	815a2c19d176789688ff33ea875c26c5	0x5d5b30	b:at_5d5b30	shared layout animation: normalize the one-frame step
+step_word	815a2c19d176789688ff33ea875c26c5	1e260010	fmov w16,s0
+step_word	815a2c19d176789688ff33ea875c26c5	52a7f011	movz w17,#0x3f80,lsl #16 (1.0f bits)
+step_word	815a2c19d176789688ff33ea875c26c5	6b11021f	cmp w16,w17
+step_word	815a2c19d176789688ff33ea875c26c5	54000361	b.ne tail (+27)
+step_adrp	815a2c19d176789688ff33ea875c26c5	x16	state	host limit state page
+step_word	815a2c19d176789688ff33ea875c26c5	b9400210	ldr w16,[x16]
+step_word	815a2c19d176789688ff33ea875c26c5	7100521f	cmp w16,#20
+step_word	815a2c19d176789688ff33ea875c26c5	540000a1	b.ne next case (+5)
+step_word	815a2c19d176789688ff33ea875c26c5	52800011	movz w17,#0x0000 (3.0f)
+step_word	815a2c19d176789688ff33ea875c26c5	72a80811	movk w17,#0x4040,lsl #16
+step_word	815a2c19d176789688ff33ea875c26c5	1e270220	fmov s0,w17
+step_word	815a2c19d176789688ff33ea875c26c5	14000013	b end (+19)
+step_word	815a2c19d176789688ff33ea875c26c5	71007a1f	cmp w16,#30
+step_word	815a2c19d176789688ff33ea875c26c5	540000a1	b.ne next case (+5)
+step_word	815a2c19d176789688ff33ea875c26c5	52800011	movz w17,#0x0000 (2.0f)
+step_word	815a2c19d176789688ff33ea875c26c5	72a80011	movk w17,#0x4000,lsl #16
+step_word	815a2c19d176789688ff33ea875c26c5	1e270220	fmov s0,w17
+step_word	815a2c19d176789688ff33ea875c26c5	1400000d	b end (+13)
+step_word	815a2c19d176789688ff33ea875c26c5	7100a21f	cmp w16,#40
+step_word	815a2c19d176789688ff33ea875c26c5	540000a1	b.ne next case (+5)
+step_word	815a2c19d176789688ff33ea875c26c5	52800011	movz w17,#0x0000 (1.5f)
+step_word	815a2c19d176789688ff33ea875c26c5	72a7f811	movk w17,#0x3fc0,lsl #16
+step_word	815a2c19d176789688ff33ea875c26c5	1e270220	fmov s0,w17
+step_word	815a2c19d176789688ff33ea875c26c5	14000007	b end (+7)
+step_word	815a2c19d176789688ff33ea875c26c5	7100b61f	cmp w16,#45
+step_word	815a2c19d176789688ff33ea875c26c5	540000a1	b.ne next case (+5)
+step_word	815a2c19d176789688ff33ea875c26c5	52955571	movz w17,#0xaaab (4/3f)
+step_word	815a2c19d176789688ff33ea875c26c5	72a7f551	movk w17,#0x3faa,lsl #16
+step_word	815a2c19d176789688ff33ea875c26c5	1e270220	fmov s0,w17
+step_word	815a2c19d176789688ff33ea875c26c5	14000001	b end (+1)
+step_word	815a2c19d176789688ff33ea875c26c5	fc1d0fe8	str d8,[sp,#-0x30]! (original)
+step_b	815a2c19d176789688ff33ea875c26c5	0x5d5b34	back
+# Both movement initializers zero elapsed (+0x2c4). Keep it in sixths until completion. Duration (+0x2c8) stays in the game's original units;
+# convert it at the comparison and at both interpolation sites.
+# The cursor paths read elapsed only at 0x2a0dd0 and in the high half of the paired loads at 0x2a3a68 and 0x2a3eec.
+# The separate word load at 0x2a3a54 reads the previous tile, not elapsed. Both paths after the comparison at 0x2a0de0 overwrite w9 before use.
+step_site	815a2c19d176789688ff33ea875c26c5	0x2a0dd8	08050011
+step_label	815a2c19d176789688ff33ea875c26c5	at_2a0dd8
+step_put	815a2c19d176789688ff33ea875c26c5	0x2a0dd8	b:at_2a0dd8	Adventure map: advance the cursor by fractional 60 Hz ticks
+step_adrp	815a2c19d176789688ff33ea875c26c5	x16	state	host limit state page
+step_word	815a2c19d176789688ff33ea875c26c5	b9400210	ldr w16,[x16]
+step_word	815a2c19d176789688ff33ea875c26c5	7100521f	cmp w16,#20
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800250	mov w16,#18
+step_word	815a2c19d176789688ff33ea875c26c5	1400000e	b end (+14)
+step_word	815a2c19d176789688ff33ea875c26c5	71007a1f	cmp w16,#30
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800190	mov w16,#12
+step_word	815a2c19d176789688ff33ea875c26c5	1400000a	b end (+10)
+step_word	815a2c19d176789688ff33ea875c26c5	7100a21f	cmp w16,#40
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800130	mov w16,#9
+step_word	815a2c19d176789688ff33ea875c26c5	14000006	b end (+6)
+step_word	815a2c19d176789688ff33ea875c26c5	7100b61f	cmp w16,#45
+step_word	815a2c19d176789688ff33ea875c26c5	54000061	b.ne next case (+3)
+step_word	815a2c19d176789688ff33ea875c26c5	52800110	mov w16,#8
+step_word	815a2c19d176789688ff33ea875c26c5	14000002	b end (+2)
+step_word	815a2c19d176789688ff33ea875c26c5	528000d0	mov w16,#6 (60 / Game owned)
+step_word	815a2c19d176789688ff33ea875c26c5	0b100108	add w8,w8,w16
+step_word	815a2c19d176789688ff33ea875c26c5	0b090529	add w9,w9,w9,lsl #1
+step_word	815a2c19d176789688ff33ea875c26c5	531f7929	lsl w9,w9,#1
+step_b	815a2c19d176789688ff33ea875c26c5	0x2a0ddc	back
+step_site	815a2c19d176789688ff33ea875c26c5	0x2a3b0c	64ca42bd
+step_label	815a2c19d176789688ff33ea875c26c5	at_2a3b0c
+step_put	815a2c19d176789688ff33ea875c26c5	0x2a3b0c	b:at_2a3b0c	Adventure map: compare elapsed and duration in the same units
+step_word	815a2c19d176789688ff33ea875c26c5	b942ca70	ldr w16,[x19,#0x2c8]
+step_word	815a2c19d176789688ff33ea875c26c5	0b100610	add w16,w16,w16,lsl #1
+step_word	815a2c19d176789688ff33ea875c26c5	531f7a10	lsl w16,w16,#1
+step_word	815a2c19d176789688ff33ea875c26c5	1e270204	fmov s4,w16 (original scvtf follows)
+step_b	815a2c19d176789688ff33ea875c26c5	0x2a3b10	back
+step_site	815a2c19d176789688ff33ea875c26c5	0x2a3f90	64ca42bd
+step_label	815a2c19d176789688ff33ea875c26c5	at_2a3f90
+step_put	815a2c19d176789688ff33ea875c26c5	0x2a3f90	b:at_2a3f90	Adventure map: compare elapsed and duration in the same units
+step_word	815a2c19d176789688ff33ea875c26c5	b942ca70	ldr w16,[x19,#0x2c8]
+step_word	815a2c19d176789688ff33ea875c26c5	0b100610	add w16,w16,w16,lsl #1
+step_word	815a2c19d176789688ff33ea875c26c5	531f7a10	lsl w16,w16,#1
+step_word	815a2c19d176789688ff33ea875c26c5	1e270204	fmov s4,w16 (original scvtf follows)
+step_b	815a2c19d176789688ff33ea875c26c5	0x2a3f94	back
+binding	what=Hyrule Warriors: Definitive Edition menu timing	now=build	goal=build	purpose=frame rate	why=the UI routines are specific to the reviewed 1.0.1 executable
