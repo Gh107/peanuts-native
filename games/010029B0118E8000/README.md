@@ -24,7 +24,7 @@ Android, 2026-12-07: Retroid Pocket G2 (Snapdragon G2 Gen 2, Adreno 735, 8 GB, A
 | Setting | Where | Why |
 |---|---|---|
 | The shaders of `SHADERS.BNDL` | `shader_split.py` `bnd2_shaders` | the 2,112 GLSLC outputs are in zlib resources of a Criterion Bundle 2 ([GLSLC outputs in Criterion's Bundle 2 resources](../../peanuts-docs/reference/shaders.md#glslc-outputs-in-criterions-bundle-2-resources)) |
-| `fps_target 60`, `present_interval display` | [`game.tsv`](game.tsv), `hle_fpslock.c` | 60 fps (30 on the Switch), see [Frame rate](#frame-rate) |
+| `fps_target 60`, `present_interval display` | [`game.tsv`](game.tsv), `host_os/fps_lock.rs` | 60 fps (30 on the Switch), see [Frame rate](#frame-rate) |
 | The frame limiter's spin cut (`main+0x4835a4`) | [`patches.tsv`](patches.tsv) | the engine's own 30 fps wait |
 | Metal encoding on its own thread (host default on the Mac since 0.1.11, as on iOS) | none (`nvn_rec.h`) | the game waits on its fence every frame; see [Frame rate](#frame-rate). The profile set `enc_thread on` until then |
 
@@ -34,7 +34,7 @@ The reader's [resource checks](../../peanuts-docs/reference/shaders.md#glslc-out
 
 ## Frame rate
 
-- **Current: 60 fps.** The engine has a 60 fps mode: a uint32 at `main+0xf0043c` (0 at boot) makes it take its frame time from the timer object at `[main+0xed96a8]` (+0x30 the frame in system ticks, +0x28 a tenth of it) and step the game by the floats at `[main+0xeffc60]` +0x30 (2D) and +0x50 (3D). All of these already hold 60 fps values when the game runs (320,000 ticks, 1/60 s): the host writes the mode switch (`hle_fpslock.c`, `MODE_U32`) and keeps the others at the target (`TICKS_U32`, `SECS_F32`; at 30 it writes 640,000 and 1/30). At 30 fps the frame limiter (`main+0x483530`) spins on the system tick (`main+0x86f070`) until `[x19+0x20]` ticks per frame have passed; the rewriter cuts its branch back (`main+0x4835a4`), and the host paces the presents (`present_interval display`; the game asks for interval 2). From masagrator's FPSLocker config for this build (FPSLocker-Warehouse, `patches/010029B0118E8000/799D1061182C1302.yaml`; the frame-time instruction found by theboy181); each value was checked in the running game before writing.
+- **Current: 60 fps.** The engine has a 60 fps mode: a uint32 at `main+0xf0043c` (0 at boot) makes it take its frame time from the timer object at `[main+0xed96a8]` (+0x30 the frame in system ticks, +0x28 a tenth of it) and step the game by the floats at `[main+0xeffc60]` +0x30 (2D) and +0x50 (3D). All of these already hold 60 fps values when the game runs (320,000 ticks, 1/60 s): the host writes the mode switch (`host_os/fps_lock/limit.rs`, `MODE_U32`) and keeps the others at the target (`TICKS_U32`, `SECS_F32`; at 30 it writes 640,000 and 1/30). At 30 fps the frame limiter (`main+0x483530`) spins on the system tick (`main+0x86f070`) until `[x19+0x20]` ticks per frame have passed; the rewriter cuts its branch back (`main+0x4835a4`), and the host paces the presents (`present_interval display`; the game asks for interval 2). From masagrator's FPSLocker config for this build (FPSLocker-Warehouse, `patches/010029B0118E8000/799D1061182C1302.yaml`; the frame-time instruction found by theboy181); each value was checked in the running game before writing.
 - **Resolved: 18.1 ms frames (55 fps) in races at 60.** The game calls `nvnSyncWait` twice a frame on a fence it places after its submission, so with Metal encoding on the submit thread the frame was the game's work (about 4 ms) plus the host's encoding (2.5 ms) plus the GPU (6.3 ms) in series. A lower frame-tick target (66, 80, 120 fps) and handheld mode (GPU 5.4 ms) changed nothing; with `DM_NVN_ENC_THREAD=1` the race frames hold 16.66 ms (p95 16.9–17.5). The profile's `enc_thread on` made that the Mac default for this game; since 0.1.11 it is the Mac default for every game (owner decision 2026-12-07, not run on a Mac after the change), and the row is gone.
 - Game speed at 60 was checked by play: races, the timer and the AI run at normal speed.
 
@@ -54,11 +54,11 @@ General changes first needed here; each applies to every game:
 
 - [GLSLC outputs in Criterion's Bundle 2 resources](../../peanuts-docs/reference/shaders.md#glslc-outputs-in-criterions-bundle-2-resources) (`shader_split.py`)
 - [A texture upgrade while a draw binds its arguments ends the pass](../../peanuts-docs/reference/rendering.md#a-texture-upgrade-while-a-draw-binds-its-arguments-ends-the-pass) (`nvn_mtl.m`)
-- `hle_fpslock.c`: frame times in system ticks, frame steps in seconds and a mode switch as frame-limit fields; `nvn_rec.h` `rec_on`, the encode thread this game first set with `enc_thread`
+- `host_os/fps_lock.rs`: frame times in system ticks, frame steps in seconds and a mode switch as frame-limit fields; `nvn_rec.h` `rec_on`, the encode thread this game first set with `enc_thread`
 
 ## Engine frame-limit row (`fps_lock`)
 
-Five `fps_lock` rows for main `799d1061182c1302e08e706b84ce76e5` (1.0.3; until 2026-12 rows of `hle_fpslock.c`'s `k_locks`): Criterion's frame timing. A uint32 in main's
+Five `fps_lock` rows for main `799d1061182c1302e08e706b84ce76e5` (1.0.3; until 2026-12 rows of `host_os/fps_lock.rs`'s `k_locks`): Criterion's frame timing. A uint32 in main's
 bss (`main+0xf0043c`, `mode_u32`) selects the engine's 60 fps mode, in which it takes its frame time from the timer object at `[main+0xed96a8]`: `+0x30` the frame in system ticks (19.2 MHz,
 640,000 at 30 fps; `ticks_u32` scale 19200000) and `+0x28` a tenth of it (scale 1920000); the game's own step, at `[main+0xeffc60]` `+0x30` (2D) and `+0x50` (3D), is a float of seconds per
 frame (`secs_f32`). Its limiter, a spin on the system tick at `main+0x483588..+0x4835a4`, is cut by the rewriter (`patches.py`). From masagrator's FPSLocker config for this build

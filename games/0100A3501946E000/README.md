@@ -9,7 +9,7 @@ Status: brought up on the Mac: the boot, the initial settings, the title, a new 
 
 | Setting | Where | Why |
 |---|---|---|
-| `fps_target 60` | [`game.tsv`](game.tsv), `hle_fpslock.c` | the host writes 60 into `t.MaxFPS` (`main+0x76fef58`) and 1 into `rhi.SyncInterval` (`main+0x75ad0d0`); see [Frame rate](#frame-rate) |
+| `fps_target 60` | [`game.tsv`](game.tsv), `host_os/fps_lock.rs` | the host writes 60 into `t.MaxFPS` (`main+0x76fef58`) and 1 into `rhi.SyncInterval` (`main+0x75ad0d0`); see [Frame rate](#frame-rate) |
 | FMallocBinned3 constructor call cut, `main+0xbecc08` `bl 0xc4d778` → `nop`, with gate `OBS_UE_MALLOC` on it (x0 = the new object) | the rewriter's engine-wide rule (`packer/ue_malloc.py`), no build ID | its pools are cut out of the engine region; see [Memory](#memory). Until 2026-10-30 this build's own cut, with the gate at `main+0xbecc0c` |
 | Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size, `main+0xbec3b0` | the rewriter's engine-wide rule (`packer/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default. Until 2026-10-31 `game_args -SwitchVirtualAddressSpaceSize=2048`, a 2 GB region |
 | Node area cut 1 GB → 62 MB (`sdk+0x346190` / `+0x34622c`) and regions of 4 MB and more aligned to 2 MB, as SDK 20 (`sdk+0x346384` / `+0x34638c` / `+0x346390`) | `packer/sdk_patches.py`, the SDK-wide rules (`MATCH_CUTS`) on `sdk` build `5bcf525f…` | the AddressRegionManager constructor at `sdk+0x346180`; the engine region then starts 62 MB into the alias region. Until 2026-10-30 a row for this build gave the node area cut only, and the region came at alias +0.75 GB (a run to the smoke route's end on each) |

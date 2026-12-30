@@ -4,7 +4,7 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -220,8 +220,11 @@ struct StringArena {
 static STARTUP_INIT: AtomicBool = AtomicBool::new(false);
 static STARTUP_PTRS: [AtomicPtr<c_char>; CONFIG_STR_COUNT] =
     [const { AtomicPtr::new(ptr::null_mut()) }; CONFIG_STR_COUNT];
-static STARTUP_LOCK: LazyLock<Mutex<StringArena>> =
-    LazyLock::new(|| Mutex::new(StringArena { storage: Vec::new() }));
+static STARTUP_LOCK: LazyLock<Mutex<StringArena>> = LazyLock::new(|| {
+    Mutex::new(StringArena {
+        storage: Vec::new(),
+    })
+});
 
 static LIVE_STRINGS: LazyLock<Mutex<[Option<String>; CONFIG_STR_COUNT]>> =
     LazyLock::new(|| Mutex::new([const { None }; CONFIG_STR_COUNT]));
@@ -413,7 +416,11 @@ pub unsafe extern "C" fn pn_rt_config_set_live_str(id: PnConfigStrId, val: *cons
             None
         } else {
             let s = unsafe { CStr::from_ptr(val) }.to_string_lossy();
-            if s.is_empty() { None } else { Some(s.into_owned()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.into_owned())
+            }
         };
         let mut guard = LIVE_STRINGS.lock().unwrap_or_else(|e| e.into_inner());
         guard[idx] = next;

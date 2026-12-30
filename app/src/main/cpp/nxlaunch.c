@@ -95,11 +95,11 @@ int32_t nxhost_auto_status(char *out, int32_t n);   // crates/rt-scheduler rate_
 #pragma weak nxhost_rumble_callback
 #pragma weak nxhost_rumble_route
 #pragma weak nxhost_fps_limit_set
-void nxhost_fps_limit_set(int fps);   // hle_fpslock.c: the frame limiter, live from the in-game panel
+void nxhost_fps_limit_set(int fps);   // rt-horizon host_os/fps_lock/limit.rs: the frame limiter, live from the in-game panel
 #pragma weak nxhost_fps_decouple_set
 void nxhost_fps_decouple_set(int on);
 #pragma weak nxhost_fps_hold60_set
-void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // hle_fpslock.c: sead's controller at the measured rate, live from the in-game panel
+void nxhost_fps_hold60_set(int on);   // rt-horizon host_os/fps_lock/limit.rs: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // rt-horizon host_os/fps_lock/limit.rs: sead's controller at the measured rate, live from the in-game panel
 #pragma weak nxhost_text_input_callback
 #pragma weak nxhost_user_select_callback
 #pragma weak nxhost_ctrl_callback

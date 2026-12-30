@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/fpslocker_rows.h.
-//! What the memory rows of a game's profile (`fps_rows`) write into its main at a frame rate. `hle_fpslock.c` applies them at
-//! each present; `fpslocker_rows.h` writes the one kind left out here, [`PnFpwKind::TimeStepPair`].
+//! What the memory rows of a game's profile (`fps_rows`) write into its main at a frame rate. `host_os/fps_lock/memory.rs` applies
+//! them at each present; `fps_pair.rs` writes the one kind left out here, [`PnFpwKind::TimeStepPair`].
 
 use std::ffi::{c_int, c_void};
 use std::ops::RangeInclusive;

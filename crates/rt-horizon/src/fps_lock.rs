@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_fpslock.c.
 //! What an engine's own frame rate limit ([`PnFpsKind`], a profile's `fps_lock` rows, Unreal Engine's variables) holds at a frame
-//! rate cap, and which caps it can hold (`hle_fpslock.c`, which finds the fields, writes them at each present and gives the
+//! rate cap, and which caps it can hold (`host_os/fps_lock.rs`, which finds the fields, writes them at each present and gives the
 //! game's own values back).
 //!
 //! A field is written only while it holds a value such a field has in play: engines set theirs after the start (RE Engine: 6000

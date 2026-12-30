@@ -22,8 +22,7 @@ typedef struct { char build[48]; uint64_t wfn, hfn; uint32_t w, h; } dm_pf_windo
 typedef uint64_t dm_pf_mesh_prepass_cut_t[4];   // {prepass key, colour key, map, has} - exactly the DM_GAME_MESH_PREPASS_CUT row shape (uint64_t[][4]), so the
                                                  // three vka_draw.c call sites can index g_profile.mesh_prepass_cut[i][0..3] the same way they index the old static array
 typedef struct { char build[48]; uint64_t params, pick, budget, preset; } dm_pf_drs_ctl_t;
-// Field names match engine/host/hle_fpslock.c's own steps_row_t exactly (ptr_off, mode, count, nderef, deref), so DM_RUNTIME_PROFILE's lock_find() can point
-// its local steps_row_t-shaped pointer straight at g_profile.fps_steps without a field-by-field translation at that call site.
+// The same as crates/rt-horizon/src/host_os/profile.rs's PnFpsStepsRow, which main.c hands over with a pointer.
 typedef struct { char build[48]; uint64_t ptr_off; uint32_t mode, count; uint32_t nderef; uint64_t deref[3]; } dm_pf_fps_steps_t;
 
 // One title's profile, loaded once at host start (nxhost_main, before anything else reads it) from DM_PROFILE_PATH (profile_rt_load).

@@ -10,7 +10,7 @@ Status: brought up on the Mac on 2026-10-31: the logos and the opening movie, th
 | Setting | Where | Why |
 |---|---|---|
 | `depth_mode zero` | `game.tsv` | the game selects near-zero NVN depth; offline pipeline bases must use the matching vertex entry |
-| `fps_target 60` | [`game.tsv`](game.tsv), `hle_fpslock.c` | the host writes 1 into `rhi.SyncInterval`; see [Frame rate](#frame-rate) |
+| `fps_target 60` | [`game.tsv`](game.tsv), `host_os/fps_lock.rs` | the host writes 1 into `rhi.SyncInterval`; see [Frame rate](#frame-rate) |
 | FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`packer/ue_malloc.py`), no build ID | its pools take 37 GB of the engine region; the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
 | Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size | the rewriter's engine-wide rule (`packer/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default |
 | Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `packer/sdk_patches.py` function-matched cuts (`MATCH_CUTS`), `sdk` build `a5cb2175…` | the same AddressRegionManager as the other Unreal games' SDKs; matched by the code, no fixed address |
@@ -20,7 +20,7 @@ Status: brought up on the Mac on 2026-10-31: the logos and the opening movie, th
 
 ## Frame rate
 
-- **Current:** 60 fps (30 on the Switch). The game's Switch device profile (`Nicola/Config/Switch/SwitchDeviceProfiles.ini`) sets `rhi.syncinterval=2`, the present interval 2 it asks for while `r.VSync=1` (`BaseSwitchEngine.ini`) locks presents to vsync; no config sets `FrameRateLimit` or `t.MaxFPS`. The host writes 1 into `rhi.SyncInterval` (`hle_fpslock.c`, found by its name as in every Unreal game) whenever the game sets it back, and the game then asks for present interval 1 itself.
+- **Current:** 60 fps (30 on the Switch). The game's Switch device profile (`Nicola/Config/Switch/SwitchDeviceProfiles.ini`) sets `rhi.syncinterval=2`, the present interval 2 it asks for while `r.VSync=1` (`BaseSwitchEngine.ini`) locks presents to vsync; no config sets `FrameRateLimit` or `t.MaxFPS`. The host writes 1 into `rhi.SyncInterval` (`host_os/fps_lock.rs`, found by its name as in every Unreal game) whenever the game sets it back, and the game then asks for present interval 1 itself.
 - Unreal steps the game by the time that really passed: from the same autosave, the same 0.6 s stick press scrolled the prologue's cave by 245 px at 60 fps and 240 px at 30 fps (`run/ab.sh`, phase correlation of the shots before and after).
 - `DM_FPS_TARGET=30` (`Documents/env.txt` on the iPhone) keeps the game's own 30 and saves power.
 - The texture streaming pool is the game's own concern here: its Switch profile sets `r.Streaming.PoolSize=850`, so `ue_texture_pool` is not set.

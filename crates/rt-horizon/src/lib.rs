@@ -21,9 +21,10 @@
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`host_os/net.rs`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`host_os/pl.rs`).
-//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
-//! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
-//! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
+//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`host_os/fps_lock.rs`).
+//! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`host_os/fps_lock/memory.rs`).
+//! - [`fps_pair`]: the step a game's clock advances by, and the rows that give it to the game.
+//! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`host_os/fps_lock.rs`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`host_os/fs.rs`).
 //! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
@@ -98,6 +99,8 @@ pub mod eventfd;
 pub mod font_file;
 pub mod fps_lock;
 pub mod fps_memory;
+/// cbindgen:ignore
+pub mod fps_pair;
 pub mod fps_rows;
 pub mod friends;
 /// cbindgen:ignore

@@ -92,7 +92,7 @@ public class DisplayTest {
         // a cap an engine limiter holds (its bit in the rates field) and one off the panel's refreshes: the fastest mode it falls on
         expect(RunningDisplayPolicy.effectiveCap("45 16 60 0"),45); expect(RunningDisplayPolicy.effectiveCap("45 0 60 0"),0);
         expect(RunningDisplayPolicy.effectiveCap("45 16 60 30"),30); expect(RunningDisplayPolicy.effectiveCap("45 16 0 0"),0);
-        // the lower of the frame limit and a cap an engine limiter holds (hle_fpslock.c dm_fps_cap_get): a 45 limit with an engine holding 40 is 40
+        // the lower of the frame limit and a cap an engine limiter holds (fps_lock/limit.rs dm_fps_cap_get): a 45 limit with an engine holding 40 is 40
         expect(RunningDisplayPolicy.effectiveCap("40 8 60 45"),40); expect(RunningDisplayPolicy.effectiveCap("45 16 60 60"),45); expect(RunningDisplayPolicy.effectiveCap("40 0 60 45"),45);
         // the 30 fps rule takes a 30 an engine limiter holds too (frame limit field 0, the cap's bit set): 60 Hz; not without the bit
         expect(mode("30 4 60 0",0),4); expect(mode("30 0 60 0",0),0);

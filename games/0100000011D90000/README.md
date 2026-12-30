@@ -91,7 +91,7 @@ Source: [Fl4sh9174 Switch emulator mods](https://github.com/Fl4sh9174/Switch-Emu
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock 94ceae325c205c4b9d6f7235552f28fd fps_i32 @0x4afc868` (1.3.0; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Unity's `Application.targetFrameRate`. Its icall
+`fps_lock 94ceae325c205c4b9d6f7235552f28fd fps_i32 @0x4afc868` (1.3.0; until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Unity's `Application.targetFrameRate`. Its icall
 registration (`main+0xe34e60`) resolves to `main+0xdc8e70` → `+0x5fa640`, which stores w0 at `main+0x4afc868`; the getter at `+0x5fa630` reads the same int32. The game sets 30 when
 entering the field; display pacing alone does not remove that cap. The reviewed `fps_memory` row writes the same field at the frame limit when the launcher passes it (`DM_FPSLOCKER`); the
 host then applies those rows, not this one, which still tells presentation and the launcher that the engine follows the cap.

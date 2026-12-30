@@ -43,7 +43,7 @@ packed on Linux with both add-on contents (41,516 shaders, all valid) and played
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock a16802625e7826bf83b6f9708e475b91 ticks_u32 @0x203eeb8 1 1000000000` (1.3.2; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Game Freak's engine keeps a table of frame times in ns by present
+`fps_lock a16802625e7826bf83b6f9708e475b91 ticks_u32 @0x203eeb8 1 1000000000` (1.3.2; until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Game Freak's engine keeps a table of frame times in ns by present
 interval at `main+0x203eeb0` (u64: 16666667, 33333334, 50000000, 66666667, 83333334; the same offset in Sword's and Shield's mains). The game runs in mode 1 (interval 2, 33333334 ns) and
 divides the measured frame time by its entry (Sword `main+0x680fc4`, `main+0x687fc8`). The community's 60 fps patch for 1.3.2 passes 1 to the present interval call (Sword `main+0x18a2c88`,
 Shield `main+0x18a2d18`) and makes the interval-2 entry 16666667; the row writes the entry's low word (the high word is 0, the scale is ns a second) and, being an engine row, makes

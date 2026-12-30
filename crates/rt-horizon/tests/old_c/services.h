@@ -30,6 +30,12 @@ NOT_HERE(coop_vnet_poll)
 #ifndef OWN_SCHED   // rt-scheduler's, which this library does not hold either
 NOT_HERE(pn_sched_latency_slip)
 #endif
+#ifndef OWN_RATES   // rt-scheduler's of the frame rate, rt-memory's, and the C host's
+NOT_HERE(pn_sched_latency_limit) NOT_HERE(pn_sched_latency_on) NOT_HERE(pn_sched_limit_next)
+NOT_HERE(pn_sched_rate_chosen) NOT_HERE(pn_sched_rate_held) NOT_HERE(pn_sched_rate_limit)
+NOT_HERE(pn_mem_fb_find_sim_time) NOT_HERE(pn_mem_fb_set_tick)
+__attribute__((weak)) void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // pn_hz_app_profile's, of the frame rate's gate
+#endif
 
 typedef struct { const char *name; void *fn; const char *why; int nothing; } old_hook;
 static old_hook old_hooks[256]; static int old_count;

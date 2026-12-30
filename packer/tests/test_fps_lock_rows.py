@@ -23,7 +23,7 @@ KINDS = ['FPS_F32', 'VSYNCS_I32', 'MS_F32', 'FPS_I32', 'TICKS_U32', 'SECS_F32', 
 
 # The k_locks rows as hle_fpslock.c had them before the move (l2-p5r-lock-dedupe, after Persona 5 Royal's row left): (build, what, ptr_off, field, kind, copies, scale,
 # nderef, deref), with the game whose profile now holds each. Donkey Kong Bananza's floor row (e25c90c1c136638885659fd55bf8a03b) has no profile here (a Switch 2 game:
-# the app runs Switch 1 games only) and is not carried over; t_fpslock.c keeps the floor kind's tests with its own rows
+# the app runs Switch 1 games only) and is not carried over; the archived t_fpslock.c has the floor kind's tests with its own rows
 REMOVED = [
     ('01006BB00C6F0000', '909e904af78ac1b8deefe97ab2ccdb51', 'Grezzo frame controller extra vsyncs', 0x1c97188, 0x4e2, 'EXTRA_VSYNCS_U8', 1, 0, 0, ()),
     ('01008CF01BAAC000', '9f221e1afa65ba5443e955158ab97da8', 'Grezzo frame governor enable', 0, 0x34bd894, 'EXTRA_VSYNCS_U8', 1, 0, 0, ()),

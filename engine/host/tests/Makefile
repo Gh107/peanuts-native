@@ -122,7 +122,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 # Android (PN_ASIF) with the real platform layer beside them (PLAT_LIB) and runs them in `run`, each even when one before it failed; any other computer leaves them out
 # and says so. A test's own definitions are taken before PLAT_LIB's (muldefs). CI's arm64 runner is where they run (rust-core.yml "C host tests").
 ARM64 = $(filter aarch64,$(shell uname -m))
-ARM64_T = t_bigstack t_condvar t_condvar_old t_fpslock t_heap_size t_net_bigstack t_notify_sched t_nro t_pollwait t_preempt t_resolution t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
+ARM64_T = t_bigstack t_condvar t_condvar_old t_heap_size t_net_bigstack t_notify_sched t_nro t_pollwait t_preempt t_resolution t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
 # Built, but not run: t_pollwait counts a back-off too early on Linux (the test or the host, not known yet), t_preempt was not done after a minute, t_svc_memory_dirty wants
 # a computer with 16 KiB pages
 ARM64_OPEN = t_pollwait t_preempt t_svc_memory_dirty
@@ -192,8 +192,6 @@ $(B)/t_gesture: t_gesture.c $(SVC_LIB) | $(B)
 $(B)/t_thread_leak: t_thread_leak.c $(RT_LIB) | $(B)
 	$(CLANG) -O1 -o $@ $< -Wl,--wrap=calloc,--wrap=free $(call RT_LINK,scheduler)
 run: $(B)/t_fps_pace   # t_fps_pace (#887)
-$(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon memory) $(PLAT_LIB)
 $(B)/t_fps_pace: t_fps_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)   # t_fps_pace (#887)
 	$(CLANG) -O1 -Wall -o $@ t_fps_pace.c $(call RT_LINK,scheduler)
 run: $(B)/t_uecvar
@@ -281,8 +279,8 @@ $(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 .PHONY: guest-layout
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout
-$(B)/t_resolution: t_resolution.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_resolution: t_resolution.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call SVC_LINK,horizon) $(PLAT_LIB)
 .PHONY: resolution
 resolution: $(B)/t_resolution
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps native || exit 1; done; done

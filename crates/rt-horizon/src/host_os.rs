@@ -33,6 +33,9 @@ mod codec_video;
 mod coop;
 mod entropy;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod fps_lock;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod friends;
 /// cbindgen:ignore

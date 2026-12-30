@@ -2,9 +2,9 @@
 // Copyright (C) 2026 davdxpx
 //! Typed Core Policy enums, subsystem configs, and immutable `PnEngineConfig` snapshot.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::epochs::{epoch_active, PnEpochGateId, PN_EPOCH_CURRENT};
+use crate::epochs::{PN_EPOCH_CURRENT, PnEpochGateId, epoch_active};
 use crate::vulkan::{
     PnDrawConfig, PnExecConfig, PnMemConfig, PnPresentConfig, PnPsoConfig, PnShaderConfig,
     PnTexConfig, PnVulkanDevConfig,
@@ -537,8 +537,7 @@ impl PnEngineConfig {
             PnNvnReplayThreadingPolicy::Inline
         };
 
-        self.host.thread_pacing = if epoch_active(b, PnEpochGateId::HostPowerAwareSpinFutex, h)
-        {
+        self.host.thread_pacing = if epoch_active(b, PnEpochGateId::HostPowerAwareSpinFutex, h) {
             PnThreadPacingPolicy::PowerSave
         } else {
             PnThreadPacingPolicy::Balanced

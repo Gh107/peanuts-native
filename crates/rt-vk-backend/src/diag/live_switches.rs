@@ -236,7 +236,7 @@ const LIVE: &[&str] = &[
     "DM_LSFG_MULT",
     "DM_LSFG_TARGET",
     "DM_LSFG_FLOW",
-    "DM_FPS_LIMIT", // the host's limiter (hle_fpslock.c)
+    "DM_FPS_LIMIT", // the host's limiter (rt-horizon host_os/fps_lock/limit.rs)
     "DM_VK_DISPATCH_ORDER",
     "DM_VK_NDSR",
     "DM_VK_NDSR_SHARP",

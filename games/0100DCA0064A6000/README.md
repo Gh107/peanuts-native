@@ -7,7 +7,7 @@ Update 1.4.0 (v327680) over the base game, SDK 7.3.2 (NVN 53). Next Level Games'
 
 | Setting | Where | Why |
 |---|---|---|
-| `fps_target 60` | [`game.tsv`](game.tsv), `hle_fpslock.c` | the host writes the frame limiter's 33.333 ms as a frame time; see [Frame rate](#frame-rate) |
+| `fps_target 60` | [`game.tsv`](game.tsv), `host_os/fps_lock/limit.rs` | the host writes the frame limiter's 33.333 ms as a frame time; see [Frame rate](#frame-rate) |
 | `present_interval display` | `game.tsv` | ignores the present interval 2 the game also asks for |
 | `mem_used 0x4600000` | `game.tsv` | the rewritten modules are larger than the default 64 MB of used memory |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000`, `sys_resource 0x0` | `game.tsv` | no virtual address memory (the NPDM declares no system resource): `main` sets a 2.94 GB heap |
@@ -21,7 +21,7 @@ No `patches.py`.
 <!-- Android preparation -->
 - Peanuts Dev offers 20, 30, 40, 45, 60, 90 and 120 FPS, with 30 FPS as the starting cap and Game owned available. The profile applies the existing build's frame-period constant through the Android timing rows and uses display pacing. [FPSLocker Warehouse build listing](https://github.com/masagrator/FPSLocker-Warehouse) · [nx2android port checklist](https://github.com/shirai91/nx2android/blob/main/docs/PORT_CHECKLIST.md)
 - On Thor, 90-frame lobby samples measured 19.94, 29.91 and 39.99 FPS at the 20, 30 and 40 caps. The 60 cap ran near 60 FPS. Measurements for the other caps and Game owned remain open.
-- **Current:** 60 fps (30 on the Switch). At the end of each frame the main thread calls its frame callbacks (`main+0xb7c308`) with the milliseconds since the frame began; the frame limiter among them (`main+0x7a3e70`) runs jobs or sleeps until 33.333 ms have passed, a float in read-only data (`main+0x13c94dc`, read only there), and the game steps by the time that really passed. The host writes the profile's `fps_target` there as a frame time (`hle_fpslock.c`): 16.167 ms at 60, half a millisecond under the vsync so the presents set the pace. At exactly 16.667 the work after the limiter made it 59.6 fps with a frame shown twice every 2.5 s.
+- **Current:** 60 fps (30 on the Switch). At the end of each frame the main thread calls its frame callbacks (`main+0xb7c308`) with the milliseconds since the frame began; the frame limiter among them (`main+0x7a3e70`) runs jobs or sleeps until 33.333 ms have passed, a float in read-only data (`main+0x13c94dc`, read only there), and the game steps by the time that really passed. The host writes the profile's `fps_target` there as a frame time (`host_os/fps_lock/limit.rs`): 16.167 ms at 60, half a millisecond under the vsync so the presents set the pace. At exactly 16.667 the work after the limiter made it 59.6 fps with a frame shown twice every 2.5 s.
 - On the Mac the lobby holds 60.0 fps (display interval p99 16.67 ms); the same 2 s walk and 1.5 s turn from the same save end at the same spot at 30 and 60 fps, and the title's animation matches at time scale 1.00 (`DM_NVN_REGLUM`). `DM_FPS_TARGET=30` keeps the game's 33.333 ms.
 - The limiter also has a phase lock, a nudge of at most 0.05 ms a frame from the layer's frame history, which stays off: the host's `nn::vi::ListFrameHistory` returns no entries.
 
@@ -94,7 +94,7 @@ General host changes first needed here; each applies to every game:
 - **Pixel-format-view usage on every depth-stencil texture** (`tex_desc`, PR #106): [Stencil-mode texture views read through `X32_Stencil8`](../../peanuts-docs/reference/rendering.md#stencil-mode-texture-views-read-through-x32_stencil8).
 - **Live dynamic-resolution images backed by shared physical storage** (`image_texture`): [Live resolution variants share physical image storage](../../peanuts-docs/reference/rendering.md#live-resolution-variants-share-physical-image-storage).
 - **The engine's `.dict` / `.data` / `.patch` archives** (`nlg_shaders`, `nlg_patch_section`): [01, Compressed RomFS content](../../peanuts-docs/agents/01-extract.md#compressed-romfs-content).
-- **The frame limiter's milliseconds written in game memory** (`hle_fpslock.c`, `fps_target` with `present_interval display`): [the profile keys](../README.md#keys).
+- **The frame limiter's milliseconds written in game memory** (`host_os/fps_lock/limit.rs`, `fps_target` with `present_interval display`): [the profile keys](../README.md#keys).
 - **Depth textures drawn through colour views on Android** (`zrt_attach`, `fmt_chan_mask`): [A depth texture drawn through a colour view (Android)](../../peanuts-docs/reference/rendering.md#a-depth-texture-drawn-through-a-colour-view-android). <!-- issue #413 -->
 
 ## Open
@@ -107,7 +107,7 @@ General host changes first needed here; each applies to every game:
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock 79e5950ffa85acf63e28c9aec051eac2 ms_f32 @0x13c94dc` (1.4.0; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Next Level Games' frame limiter. At the end of each
+`fps_lock 79e5950ffa85acf63e28c9aec051eac2 ms_f32 @0x13c94dc` (1.4.0; until 2026-12 a row of `host_os/fps_lock/limit.rs`'s `k_locks`): Next Level Games' frame limiter. At the end of each
 frame the main thread calls the frame callbacks (`main+0xb7c308`) with the milliseconds since the frame started; the limiter (`main+0x7a3e70`) runs jobs or sleeps until 33.333 ms have passed,
 the float at `main+0x13c94dc` (read only there, at `main+0x7a3ea8` and `main+0x7a3f18`), and the game steps by the time that really passed. The game asks for present interval 2 too, which the
 profile's `present_interval display` ignores; both are needed. The reviewed `fps_memory` row writes the same float at the frame limit when the launcher passes it (`DM_FPSLOCKER`); the host

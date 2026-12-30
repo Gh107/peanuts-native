@@ -73,7 +73,7 @@ General host changes first needed here; each applies to every game:
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock a3b75bcd3311385aeed67fbeeb79cbb7 ticks_u32 @0x203eeb8 1 1000000000` (1.3.2; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Game Freak's engine keeps a table of frame times in ns by present
+`fps_lock a3b75bcd3311385aeed67fbeeb79cbb7 ticks_u32 @0x203eeb8 1 1000000000` (1.3.2; until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Game Freak's engine keeps a table of frame times in ns by present
 interval at `main+0x203eeb0` (u64: 16666667, 33333334, 50000000, 66666667, 83333334; the same offset in Sword's and Shield's mains). The game runs in mode 1 (interval 2, 33333334 ns) and
 divides the measured frame time by its entry (Sword `main+0x680fc4`, `main+0x687fc8`). The community's 60 fps patch for 1.3.2 passes 1 to the present interval call (Sword `main+0x18a2c88`,
 Shield `main+0x18a2d18`) and makes the interval-2 entry 16666667; the row writes the entry's low word (the high word is 0, the scale is ns a second) and, being an engine row, makes
@@ -82,7 +82,7 @@ presentation follow the cap instead of the game's interval 2 (`nvn_present.c` `f
 
 ## Android (Peanuts Native)
 
-- Packed on macOS from update 1.3.2 (`v458752`, `main` `a3b75bcd3311385aeed67fbeeb79cbb7`, 41,516 shaders) and run on an **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740, 12 GB RAM, Android 13) on `dev` (`07cc0805`) at the profile's default `fps_target 60` (`hle_fpslock.c`, interval-2 frame time):
+- Packed on macOS from update 1.3.2 (`v458752`, `main` `a3b75bcd3311385aeed67fbeeb79cbb7`, 41,516 shaders) and run on an **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740, 12 GB RAM, Android 13) on `dev` (`07cc0805`) at the profile's default `fps_target 60` (`host_os/fps_lock.rs`, interval-2 frame time):
   - **Turnip `27.0.0-R2`** (Mesa `27.0.0-devel`, `git-2648b2059f`, driver ID `18`): empty pipeline cache and fresh save through the language, photo and name choices, the stadium opening, Postwick indoors (the living room, Hop's visit, the bedroom and the Bag), Hop and Wooloo outside, the Postwick river bridge and the pause menu: **59.7 to 60.1 fps**, `1,615` graphics + `72` compute pipelines (`0` failed, `359` on the frame path, `30,735` draws skipped waiting on the cold run), `940` pipeline keys written (`940` vertex, layout `3710792d`).
   - **Qualcomm `512.676`** (`69e13475cb`, `0x802a4035`, driver ID `8`): the same cold route from an empty cache and fresh save: **58.8 fps**, `949` graphics + `2` compute pipelines (`0` failed, `5` on the frame path, `57,496` draws skipped waiting), `951` pipeline keys written (`2` compute, `949` vertex, layout `3710792d`). On `512.676` the stadium crowd is not drawn and some indoor furniture and outdoor foliage drop triangles; Turnip `27.0.0-R2` draws all of them cleanly.
 - **Prewarm seed:** the 0.1.11 release seed (`release/prewarm-sha256.tsv`, `70a1a359…`) held 217 Turnip keys from a save at the Isle of Armor station (`0` Qualcomm `vin_static` keys). Merging the Turnip `27.0.0-R2` (`940`) and Qualcomm `512.676` (`951`) cold-route `.keys` ahead of that 217-key list gives `1,970` keys (`2` compute, `1,968` vertex): on a cold Turnip `27.0.0-R2` launch (`temp/0100ABF008968000` empty), startup prewarm prepares `1,021` pipelines in `14.8 s` on 4 threads before guest entry, leaving **`0` frame-path pipeline compiles, `0` draws skipped waiting and `0 ms` frame wait** at **60.1 fps** through the Postwick river.

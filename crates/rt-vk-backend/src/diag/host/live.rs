@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 unsafe extern "C" {
     // vka_framegen.c
     safe fn nxhost_framegen_set(on: c_int, multiplier: c_int, target_rate: c_int, flow_pct: c_int);
-    // hle_fpslock.c
+    // rt-horizon host_os/fps_lock.rs
     safe fn nxhost_fps_limit_set(fps: c_int);
 }
 

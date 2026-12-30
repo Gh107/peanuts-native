@@ -39,7 +39,7 @@ Status (2026-10-26): opening gameplay tested on the Mac with the capped memory l
 | `sys_resource 0x2800000` | `game.tsv` | the NPDM declares 40 MB of system resource |
 | Node-area and large-region alignment cuts | `packer/sdk_patches.py` SDK-wide rules, SDK build `86188952…` | the SDK-wide rules' cuts on this build: 62 MB node area, 2 MB region alignment (SDK 20's) |
 | `pad_layout full` | `game.tsv` | both sticks and the D-pad for the 3D game |
-| `fps_target 60`, `ue_fps_cvar Project.FrameRateLimit` | `game.tsv`, `hle_fpslock.c` | the host writes 60 into `Project.FrameRateLimit` and 1 into `rhi.SyncInterval`, which the rewriter finds by name (`packer/ue_cvar.py`); see [Frame rate](#frame-rate) |
+| `fps_target 60`, `ue_fps_cvar Project.FrameRateLimit` | `game.tsv`, `host_os/fps_lock.rs` | the host writes 60 into `Project.FrameRateLimit` and 1 into `rhi.SyncInterval`, which the rewriter finds by name (`packer/ue_cvar.py`); see [Frame rate](#frame-rate) |
 
 ## Frame rate
 
@@ -79,7 +79,7 @@ The NSP script's build directory is `<NSP folder>/010069C01AB82000_build`; analy
 
 - **Provisional Unreal profiles leave room for the initial heap** (`profile_guess.py`): [Provisional Unreal layout leaves no heap](../../peanuts-docs/reference/memory.md#provisional-unreal-layout-leaves-no-heap).
 - **Returning `IGN` image atomics** (the offline translator, `t_atomic_return.m`): [Bounds of image atomics](../../peanuts-docs/reference/shaders.md#bounds-of-image-atomics).
-- **A game's own frame-limit variable written instead of `t.MaxFPS`** (profile key `ue_fps_cvar`, `hle_fpslock.c`): [Unreal's frame limit and present interval, found by name](../../peanuts-docs/reference/frame-rate.md#unreals-frame-limit-and-present-interval-found-by-name).
+- **A game's own frame-limit variable written instead of `t.MaxFPS`** (profile key `ue_fps_cvar`, `host_os/fps_lock/limit.rs`): [Unreal's frame limit and present interval, found by name](../../peanuts-docs/reference/frame-rate.md#unreals-frame-limit-and-present-interval-found-by-name).
 - **Buffer-image reflection preserves its Metal texture type** (`nvn_refl.m`, `t_refl.m`): [Buffer image reflection keeps its texture type](../../peanuts-docs/reference/shaders.md#buffer-image-reflection-keeps-its-texture-type).
 
 ## Open

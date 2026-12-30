@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	adrp_add			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	at			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	cvar			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	dm_guest_write_prepare			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	dm_movie_playing			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	dm_thermal_capped			gone			the weak default for a build without the graphics layer, which no build is
+function	frostbite			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	gate_obs_present			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	limit_state_check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	main			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	run			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	sead_rate_check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	step_check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	step_page			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	steps_check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases
+function	thermal_check			gone			replaced by compare_fps_lock_service.c (tests/test_services_old_c.py test_fps_lock), which has its cases

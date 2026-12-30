@@ -100,7 +100,7 @@ General host changes first needed here; each applies to every game:
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock 909e904af78ac1b8deefe97ab2ccdb51 extra_vsyncs_u8 0x1c97188/0x4e2` (1.1.0, until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Grezzo's frame controller (`main+0xc910`, a virtual
+`fps_lock 909e904af78ac1b8deefe97ab2ccdb51 extra_vsyncs_u8 0x1c97188/0x4e2` (1.1.0, until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Grezzo's frame controller (`main+0xc910`, a virtual
 method; its decision at `main+0xca64..+0xcb28`). Each frame it counts the vsyncs the last frame missed (`[gfx+0x81ac]` minus `+0x4dc`), takes one off when that frame's CPU time (system tick,
 limit 13,333,332 ns at `main+0x1cab1f8`) and GPU time (`[gfx+0x81c0]`, limit 14,166,666 ns at `main+0x1cab1e8`) were both under their limits, clamps the count to [`+0x4e2` least, `+0x4e3`
 most] on the game manager and writes it to `+0x4e1` (and the extra world step to `+0x4e0`); `main+0x17800` then asks the window for interval `+0x4e1` + 1. The constructor (`main+0x7370`)

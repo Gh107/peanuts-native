@@ -228,9 +228,9 @@ public final class Native {
     static native int unpinThreads();
     /** The frame limit while the game runs (games whose speed follows the measured rate: Prefs.paced); 0 = none */
     static native void fpsLimitSet(int fps);
-    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; hle_fpslock.c nxhost_fps_decouple_set) */
+    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; rt-horizon host_os/fps_lock/sead.rs nxhost_fps_decouple_set) */
     static native void decoupleSet(boolean on);
-    /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; hle_fpslock.c nxhost_fps_hold60_set) */
+    /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; rt-horizon host_os/fps_lock/limit.rs nxhost_fps_hold60_set) */
     static native void hold60Set(boolean on);
     /** A cheat on or off while the game runs, by its key (Cheats.Entry.key: the name, "Name #2" for a duplicate's second entry), for a game started with its Cheats switch on
      *  (host_os/cheats.rs nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */

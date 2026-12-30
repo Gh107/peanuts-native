@@ -7,7 +7,7 @@ Update 16.0.2 (v2228224, Sunbreak included) over the base game, SDK 11.4.3. Capc
 
 | Setting | Where | Why |
 |---|---|---|
-| `fps_target 30` | [`game.tsv`](game.tsv), `hle_fpslock.c` (`main` build `c9a3dd77…`) | 30 by default; with 60 picked the host raises RE Engine's frame limit from 30 to 60; see [Frame rate](#frame-rate) |
+| `fps_target 30` | [`game.tsv`](game.tsv), `host_os/fps_lock/limit.rs` (`main` build `c9a3dd77…`) | 30 by default; with 60 picked the host raises RE Engine's frame limit from 30 to 60; see [Frame rate](#frame-rate) |
 | `present_interval display` | `game.tsv` | the game still asks for present interval 2; display mode ignores it. Both keys are needed for 60 |
 | [texture follow](../../peanuts-docs/reference/nvn-objects.md#cpu-written-textures-followed-for-every-game-texture-follow-android) (host default on Android since 0.1.11, `DM_VK_TEX_FOLLOW`) | none | RE Engine fills small textures from the CPU in place (the menu cursor's 8 × 8 BC1 texture: 32 bytes written into a CPU-visible pool, no packaged layout, no `WriteTexels`); without the upload the cursor highlight composited black on black and the menus looked frozen. The profile set `tex_flush_upload on` and `tex_dirty_upload on` until then; the Metal host (Mac, iOS) reads only the keys, so there these textures are no longer uploaded. Not run on a phone since the rows went. |
 | `mem_used 0x14800000` (328 MB) | `game.tsv` | the loaded modules take 0x13fa4000 (`main` alone 314 MB of text + ro + data), so `SetHeapSize(pool − 64 MB − bss)` (0xc9000000) failed at boot (`[mem] SetHeapSize … + modules … > app pool`). With 328 MB the heap is 2.88 GB |
@@ -16,7 +16,7 @@ Update 16.0.2 (v2228224, Sunbreak included) over the base game, SDK 11.4.3. Capc
 
 ## Frame rate
 
-- **Current:** the frame loop (`main+0x6b106c8`) sleeps until `[obj+0x430] / [obj+0x434]` sixtieths of a second have passed (`[+0x430]` = 60) and steps the game by the time that really passed (+0x41c), so a higher limit runs the game faster in frames at the same speed. The game sets the limit, a float at `[main+0x1295b3f0]+0x434` (the pointer is a global in `main`'s bss), to 30 after boot and asks for present interval 2. The host writes the profile's `fps_target` there (`hle_fpslock.c`, the address from masagrator's FPSLocker config for this build, FPSLocker-Warehouse `patches/0100B04011742000/C9A3DD7702075ECD.yaml`), and `present_interval display` ignores the interval.
+- **Current:** the frame loop (`main+0x6b106c8`) sleeps until `[obj+0x430] / [obj+0x434]` sixtieths of a second have passed (`[+0x430]` = 60) and steps the game by the time that really passed (+0x41c), so a higher limit runs the game faster in frames at the same speed. The game sets the limit, a float at `[main+0x1295b3f0]+0x434` (the pointer is a global in `main`'s bss), to 30 after boot and asks for present interval 2. The host writes the profile's `fps_target` there (`host_os/fps_lock/memory.rs`, the address from masagrator's FPSLocker config for this build, FPSLocker-Warehouse `patches/0100B04011742000/C9A3DD7702075ECD.yaml`), and `present_interval display` ignores the interval.
 - **Default 30 (issue #3014):** at 60 the GPU holds its highest clock and the phone heats up. On an AYN Thor (Adreno 740, Turnip 27.0.0-R2) the same field play drew 6.74 W at 60, 5.81 W at 30 and 6.47 W at 60 again, and the thermal limit cut the GPU's top clock to 348 MHz in 22 and 29 of 60 windows at 60 against none at 30; a POCO F7 player's sessions drew 7.94 W at 60 against 5.19 W at 30. The Frame rate cap row (Game settings, the in-game panel) still offers 60, and `DM_FPS_TARGET=60` sets it too. The Mac `DM_KEYS` routes below count frames at 30, so run them at the default.
 - The spin-wait search takes 166 loops in `main` (90 before its store rule; 72 of the new ones are one inlined countdown, `ldr w9,[x21,#0x24]; subs w9,w9,#1; b.ge; str w22,[x21,#0x24]; ldr; cbz`, whose reset makes the next pass leave). The game runs alike on the Mac with both rewrites from a fresh save (180 s headless from the boot each, the same host: 60 fps, frame p95 about 17.5 ms, the same red lines, no hang). Rewriting `main` takes 342 s of CPU (507 s before the x18 scan decoded in blocks) ([development.md, Power](../../peanuts-docs/development/development.md#power)).
 
@@ -107,7 +107,7 @@ General host changes first needed here; each applies to every game:
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock c9a3dd7702075ecd90101f4555389582 fps_f32 0x1295b3f0/0x434` (16.0.2; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): RE Engine's frame limit, a float at
+`fps_lock c9a3dd7702075ecd90101f4555389582 fps_f32 0x1295b3f0/0x434` (16.0.2; until 2026-12 a row of `host_os/fps_lock/limit.rs`'s `k_locks`): RE Engine's frame limit, a float at
 `[main+0x1295b3f0]+0x434` (the pointer is a global in main's bss). The frame loop (`main+0x6b106c8`) sleeps until `[+0x430]` / `[+0x434]` sixtieths of a second have passed (`[+0x430]` = 60)
 and steps the game by the time that really passed (`+0x41c`), so a higher limit runs the game faster in frames at the same speed. The game sets 30 after boot; it also asks for present
 interval 2, which the profile's `present_interval display` ignores. From masagrator's FPSLocker config for this build (FPSLocker-Warehouse, `patches/0100B04011742000/C9A3DD7702075ECD.yaml`).

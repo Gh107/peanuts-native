@@ -181,7 +181,6 @@
       "ceiling": 59,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/fpslocker_rows.h": 122,
     "engine/host/front.h": 40,
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
@@ -191,7 +190,6 @@
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_coop.h": 46,
-    "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
     "engine/host/hle_haptics.h": 13,
     "engine/host/hle_hid.c": 1085,
@@ -289,7 +287,6 @@
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
     "engine/host/tests/t_fps_pace.c": 51,
-    "engine/host/tests/t_fpslock.c": 365,
     "engine/host/tests/t_game_args.c": 19,
     "engine/host/tests/t_gesture.c": 87,
     "engine/host/tests/t_guest_layout.c": 62,
@@ -449,7 +446,7 @@
       "ceiling": 96,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/peanuts/profile/profile_rt.h": 141,
+    "engine/peanuts/profile/profile_rt.h": 140,
     "engine/peanuts/profile/test/dump_const.c": {
       "ceiling": 97,
       "exception": "upstream/dev intake ba5eb6f58a"

@@ -221,7 +221,7 @@ pub fn frames_held() -> Option<bool> {
     pn_env_get("DM_FPS_HOLD").map(|v| v != c"off")
 }
 
-/// `DM_FPS_TARGET`; 0: none. (In the Android host `hle_fpslock.c` answers, with the player's choice.)
+/// `DM_FPS_TARGET`; 0: none. (In the Android host `rt-horizon host_os/fps_lock.rs` answers, with the player's choice.)
 pub fn frame_rate_target() -> i32 {
     pn_env_get("DM_FPS_TARGET").map_or(0, number)
 }

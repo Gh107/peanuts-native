@@ -67,7 +67,7 @@ PROFILE_MOVES = {
     ),
     "engine/host/hle_oe.c": (
         ("engine/host/main.c",
-         'pn_hz_app_profile(&(PnAppProfile){.opmode = (int)DM_GAME_OPMODE, .perf_boost = DM_GAME_PERF_BOOST != 0, .display_versions = (const void *)g_profile.display_versions, .ndisplay_versions = g_profile.ndisplay_versions});'),
+         'pn_hz_app_profile(&(PnAppProfile){.opmode = (int)DM_GAME_OPMODE, .perf_boost = DM_GAME_PERF_BOOST != 0, .fps_target = (int)DM_GAME_FPS_TARGET, .fps_limit = (int)DM_GAME_FPS_LIMIT, .present_display = DM_GAME_PRESENT_DISPLAY != 0, .ue_fps_cvar = DM_GAME_UE_FPS_CVAR, .fps_steps = (const void *)g_profile.fps_steps, .nfps_steps = g_profile.nfps_steps, .display_versions = (const void *)g_profile.display_versions, .ndisplay_versions = g_profile.ndisplay_versions});'),
     ),
     "engine/host/hle_swkbd.c": (
         ("engine/host/main.c",

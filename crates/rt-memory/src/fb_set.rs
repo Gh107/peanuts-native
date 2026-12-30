@@ -116,7 +116,7 @@ pub fn decode_aarch64_adrp_add(word_idx: usize, adrp: u32, add: u32) -> Option<(
     u64::try_from(target).ok().map(|v| (reg, v))
 }
 
-/// Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
+/// Relocated `main` module geometry passed from `crates/rt-horizon/src/host_os/fps_lock.rs`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PnFbMainImage {
@@ -127,7 +127,7 @@ pub struct PnFbMainImage {
     pub span: usize,
 }
 
-/// Frostbite `SimulationTimeSettings` reflection match returned to `engine/host/hle_fpslock.c`.
+/// Frostbite `SimulationTimeSettings` reflection match returned to `crates/rt-horizon/src/host_os/fps_lock/frostbite.rs`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnFbSimTimeFound {
@@ -600,7 +600,7 @@ pub unsafe extern "C" fn pn_mem_fb_find_sim_time(
     .unwrap_or(0)
 }
 
-/// Per-frame `DM_FB_SET` tick called from `engine/host/hle_fpslock.c`.
+/// Per-frame `DM_FB_SET` tick called from `crates/rt-horizon/src/host_os/fps_lock/frostbite.rs`.
 ///
 /// Re-reads `DM_FB_SET` via `env_get` every 32 frames, scans `main_img` on a background thread
 /// for any newly requested `<Class>.<Field>` entries, applies matching values to live instances,

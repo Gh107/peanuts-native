@@ -392,7 +392,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         vka_fps_fg(2, 1);
         return 0;
     }
-    // The game's frame period is never shorter than the host's frame limit allows (hle_fpslock.c): a game that asks for interval 1 (16.7 ms) but is held to 30 fps has two
+    // The game's frame period is never shorter than the host's frame limit allows (host_os/fps_lock/limit.rs): a game that asks for interval 1 (16.7 ms) but is held to 30 fps has two
     // refreshes of a 60 Hz panel a frame, room for one generated frame, and its output rate is 60, not 120. Donkey Kong Bananza's presents ride the host's tick
     // (DM_PRESENT_INTERVAL=display, 8.3 ms at 120 Hz) whatever its limit
     int nxhost_fps_limit_get(void) __attribute__((weak)), nxhost_fps_decoupled(void) __attribute__((weak));
@@ -429,7 +429,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         if (retry_teardown) { vka_tex_drop(im); return 0; }
         if (!rebuilt) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
-    F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (hle_fpslock.c sead_rate), not only held by the limiter
+    F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (host_os/fps_lock/sead.rs gate), not only held by the limiter
     F.pacer.min_base = (float)FG_LIVE_U32(lsfg_min_fps, 30u);   // its floor (live)
     // DM_VK_FG_REFRESH_CAP=0: no cap (a driver whose display timing reports a refresh the panel does not run at)
     uint64_t rns = FG_LIVE_BOOL(fg_refresh_cap, 1) ? vka_refresh_ns() : 0;

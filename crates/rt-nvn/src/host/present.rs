@@ -41,7 +41,7 @@ unsafe extern "C" {
     // rt-horizon host_os/guest_clock.rs, ue_cvar.rs
     safe fn dm_detclock_enabled() -> c_int;
     safe fn dm_ue_cvar_tick();
-    // hle_fpslock.c
+    // rt-horizon host_os/fps_lock.rs
     safe fn dm_fps_lock_tick();
     safe fn dm_fps_step_fold();
     safe fn usleep(us: u32) -> c_int;

@@ -527,7 +527,7 @@ final class SidePanel extends FrameLayout {
             boolean startedOwned = act instanceof GameActivity && ((GameActivity) act).gameOwnedAtStart();
             boolean restart = act instanceof GameActivity ? ((GameActivity) act).fpsRestartRequired(chosen) : (chosen == FrameRateCaps.GAME_OWNED) != startedOwned;
             int runs = f.length > 3 ? Integer.parseInt(f[3]) : 0;
-            // a game whose frame step moves in whole vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
+            // a game whose frame step moves in whole vsyncs (rt-horizon host_os/fps_lock/limit.rs dm_fps_limit_step) runs 45 and 40 at 30, at full speed
             boolean other = now > 0 && chosen > 0 && runs > 0 && 60 % chosen != 0 && runs < chosen;
             if (restart && held(chosen) == null) line = "Restart the game to apply this.";
             else if (other) line = chosen + " fps runs at " + runs + " here, at full game speed.";

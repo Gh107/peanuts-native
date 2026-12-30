@@ -627,7 +627,7 @@ typedef enum PnEfd {
 } PnEfd;
 
 /**
- * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ * What an engine limit's field holds, as the old C numbered it.
  */
 enum PnFpsKind
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -696,7 +696,7 @@ enum PnFpwKind
     PnFpwKind_TargetI32,
     PnFpwKind_ZeroU16,
     /**
-     * A ratio and seconds in one doubleword, written by `fpslocker_rows.h`.
+     * A ratio and seconds in one doubleword, written by `fps_pair.rs`.
      */
     PnFpwKind_TimeStepPair,
     PnFpwKind_ConstantI32,
@@ -1909,6 +1909,24 @@ typedef struct PnHipcAnswer {
 } PnHipcAnswer;
 
 /**
+ * `dm_pf_fps_steps_t` of `profile_rt.h`: a framework that runs a whole number of steps a frame (`fps_lock.rs`).
+ */
+typedef struct PnFpsStepsRow {
+    char build[48];
+    /**
+     * The global pointer in main.
+     */
+    uint64_t ptr_off;
+    /**
+     * The places of its two fields.
+     */
+    uint32_t mode;
+    uint32_t count;
+    uint32_t nderef;
+    uint64_t deref[3];
+} PnFpsStepsRow;
+
+/**
  * `dm_pf_display_version_t` of `profile_rt.h`: the version a build of main is, both as C strings.
  */
 typedef struct PnDisplayVersion {
@@ -1925,6 +1943,27 @@ typedef struct PnAppProfile {
      * `perf_mode boost`: the performance mode is Boost in every operation mode.
      */
     bool perf_boost;
+    /**
+     * `fps_target`: the cap of the game's own engine limit, 0 for the game's own.
+     */
+    int32_t fps_target;
+    /**
+     * `fps_limit`: the host's frame limiter, 0 none, 1 Auto.
+     */
+    int32_t fps_limit;
+    /**
+     * `present_interval display`: one frame a tick of the host's, whatever interval the game asks for.
+     */
+    bool present_display;
+    /**
+     * The Unreal variable of the frame limit; NULL for none.
+     */
+    const char *ue_fps_cvar;
+    /**
+     * `nfps_steps` of them, NULL for none.
+     */
+    const struct PnFpsStepsRow *fps_steps;
+    uint32_t nfps_steps;
     /**
      * `ndisplay_versions` of them, NULL for none.
      */

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 //! Universal Epoch Gate registry and baseline window resolution across Vulkan, NVN, Host, and Packer.
 
-use std::ffi::{c_char, CStr};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ffi::{CStr, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Floor epoch `F`: newest retired epoch whose legacy code path has been removed.
@@ -245,11 +245,7 @@ pub const EPOCH_GATES: &[PnEpochGateInfo] = &[
 #[inline]
 pub const fn gate_hold_bit(gate_id: PnEpochGateId) -> u64 {
     let shift = gate_id as u32;
-    if shift >= 64 {
-        0
-    } else {
-        1u64 << shift
-    }
+    if shift >= 64 { 0 } else { 1u64 << shift }
 }
 
 /// Resolves whether a gate is active given a `baseline`, `holds` bitmask, and explicit `floor`.
