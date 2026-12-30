@@ -643,6 +643,11 @@ extern int g_vattr_clear;
 #define PN_VKB_MESH_IND_3D 3
 
 /**
+ * Non-indexed quad records converted together before the render pass.
+ */
+#define PN_VKB_QUAD_BATCH 256
+
+/**
  * `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
  */
 #define PN_VKB_OQS_COLOR 1
@@ -3551,6 +3556,8 @@ typedef struct PnVkbPredicateHost {
     const void *push_constants;
     const void *dispatch;
 } PnVkbPredicateHost;
+
+typedef int (*PnVkbQuadStorage)(uint64_t, uint64_t, struct PnVkbScratch*);
 
 /**
  * What DrawTexture samples: `vka_draw_source`.
@@ -7772,6 +7779,17 @@ bool pn_vkb_mesh_crosses(void);
 void pn_vkb_mesh_before_draw(const struct PnVkbMeshDraw *d);
 
 /**
+ * Collect distinct indirect quad addresses up to the next possible write.
+ *
+ * # Safety
+ * `host` and `draw` describe a live command stream and its return stack as for
+ * [`pn_vkb_mesh_before_draw`]. `out` is a writable array of PN_VKB_QUAD_BATCH addresses.
+ */
+int pn_vkb_quad_records(const struct PnVkbMeshHost *host,
+                        const struct PnVkbMeshDraw *draw,
+                        uint64_t (*out)[PN_VKB_QUAD_BATCH]);
+
+/**
  * Something is written that could be an indirect mesh draw's record.
  */
 void pn_vkb_mesh_write(void);
@@ -7861,6 +7879,20 @@ void pn_vkb_mesh_end_barrier(bool rw,
  * `h` points to it; what it names lives as long as the process, and the entries are the Vulkan functions they are named after.
  */
 void pn_vkb_predicate_host(const struct PnVkbPredicateHost *h);
+
+/**
+ * Prepare non-indexed indirect quad draws before the next render pass.
+ *
+ * # Safety
+ * As for pn_vkb_mesh_before_draw. The allocator supplies process-lifetime
+ * mapped spans of the requested size and alignment on the replay thread.
+ */
+void pn_vkb_quad_before_draw(const struct PnVkbMeshDraw *draw, PnVkbQuadStorage allocate);
+
+/**
+ * A prepared array quad uses its GPU record. Other expansions still need the CPU.
+ */
+bool pn_vkb_quad_ready(int32_t expand, bool array, uint64_t multi, uint64_t ind);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.

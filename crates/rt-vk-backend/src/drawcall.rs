@@ -512,6 +512,21 @@ impl Recorder<'_> {
     fn record(&mut self, c: &PnVkbCall, f: &PnVkbFacts, diagnostics: u32) -> u32 {
         let indexed = f.index_type >= 0;
         let widened = f.index_type == 0 && !c.bytes;
+        if c.expand == 1
+            && !indexed
+            && c.args != 0
+            && c.draws == 0
+            && let Some(q) = crate::exec::quads::arguments(c.args)
+        {
+            self.bind_own(
+                without_provenance_mut(q.indices as usize),
+                q.first,
+                q.size,
+                VK_UINT32,
+            );
+            self.indirect(true, without_provenance_mut(q.buffer as usize), q.offset);
+            return PN_VKB_CALL_DRAWN;
+        }
         // SAFETY: the draw's state, by the contract of the facts.
         let restart = unsafe { f.state.as_ref() }
             .filter(|s| c.expand == 0 && list_restart_on_cpu(s, f, widened, c.part))
