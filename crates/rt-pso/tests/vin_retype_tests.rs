@@ -185,3 +185,27 @@ fn distinct_input_pointer_types_for_the_same_float_vector() {
     assert_eq!(count(&out, 124), 1, "bit-cast the first input");
     assert_eq!(count(&out, 111), 1, "convert the second input");
 }
+
+#[test]
+fn resolves_grouped_input_locations_before_selecting_integer_loads() {
+    let mut m = module(None, false);
+    let at = m.iter().position(|&op| op == (4 << 16) | 71).unwrap();
+    m.splice(
+        at..at + 4,
+        [
+            ins(15, &[0, 2, 0x6e69_616d, 0, 20, 21]),
+            ins(73, &[27]),
+            ins(71, &[27, 30, 0]),
+            ins(74, &[27, 20]),
+        ]
+        .concat(),
+    );
+    modules::validate(&m, "vulkan1.1");
+    let out = vin_retype(&m, 1 | (1 << 16), 2).unwrap();
+    modules::validate(&out, "vulkan1.1");
+    assert_eq!(count(&out, 112), 1, "convert grouped unsigned input");
+    assert_eq!(count(&out, 124), 1, "bit-cast direct signed input");
+    assert!(out.windows(3).any(|x| x == [3 << 16 | 74, 27, 20]));
+    m.splice(at..at, ins(71, &[20, 30, 1]));
+    assert!(vin_retype(&m, 1, 2).is_err());
+}
