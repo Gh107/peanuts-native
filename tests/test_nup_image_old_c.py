@@ -24,7 +24,7 @@ class TestNupImageOldC(unittest.TestCase):
             subprocess.run([HOST_CC, "-O2", "-w", "-c", str(ROOT / "third_party/zstd/zstddeclib.c"), "-o", str(zstd)], check=True)
             # engine/host/plat/plat.h stops a target that is not Android arm64; only declarations are used here
             subprocess.run([HOST_CC, "-O1", "-g", "-Wall", "-Wno-unused-function", "-DDM_NUP_ZSTD", "-D__ANDROID__=1", "-D__aarch64__=1", "-D_ASM_X86_SIGCONTEXT_H", *DARWIN,
-                            f"-I{ROOT / 'engine/host'}", f"-I{ROOT / 'engine/host/tests'}", str(ROOT / "crates/rt-horizon/tests/old_c/compare_nup_image.c"),
+                            f"-I{ROOT / 'engine/host'}", f"-I{ROOT / 'tests/native'}", str(ROOT / "crates/rt-horizon/tests/old_c/compare_nup_image.c"),
                             str(zstd), str(host_hal_lib()), "-lpthread", "-ldl", "-lm", "-o", str(exe)], check=True)
             run = subprocess.run([str(exe), tmp], capture_output=True, text=True, errors="replace", timeout=300)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr[-2000:])
