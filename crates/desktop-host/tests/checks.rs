@@ -321,11 +321,28 @@ fn a_captured_frame_replays() {
         assert!(said.contains(line), "{line}: {said}");
     }
     assert!(folder.join("frame.nvncap.replay2.png").is_file());
-    // a byte of the live digest and of the live pixels changed: another frame
     let mut bytes = std::fs::read(&capture).unwrap();
     let chunk = |bytes: &[u8], tag: &[u8]| {
         bytes.windows(4).rposition(|w| w == tag).unwrap() + 32 // its head
     };
+    // with one more texture chunk, which ends inside its table of subresources
+    let head = size_of::<Texture>() + 40;
+    let size = (head + 8) as u64;
+    let mut short = vec![0; 32 + head + 8];
+    short[..4].copy_from_slice(b"TPIX");
+    short[8..16].copy_from_slice(&size.to_le_bytes());
+    short[16..24].copy_from_slice(&size.to_le_bytes());
+    short[24] = 1; // the first submission's
+    short[32 + head - 8] = 1; // one subresource
+    short.splice(..0, bytes[..16].iter().copied()); // after the file's start
+    short.extend(&bytes[16..]);
+    std::fs::write(&capture, short).unwrap();
+    let (ok, said) = replay("");
+    assert!(
+        !ok && said.contains("[RED] nxreplay: texture chunk shorter than its table"),
+        "{said}"
+    );
+    // a byte of the live digest and of the live pixels changed: another frame
     let (digest, pixels) = (chunk(&bytes, b"PRES") + 24, chunk(&bytes, b"LPIX"));
     bytes[digest] ^= 1;
     bytes[pixels + 5] ^= 9;
