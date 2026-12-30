@@ -276,7 +276,7 @@
     "engine/host/hle_offline.c": 265,
     "engine/host/hle_ro.c": 158,
     "engine/host/hle_sdk16.c": 523,
-    "engine/host/hle_sf.c": 182,
+    "engine/host/hle_sf.c": 191,
     "engine/host/hle_svc.c": 1038,
     "engine/host/hle_swkbd.c": 273,
     "engine/host/hle_table.c": 14,
