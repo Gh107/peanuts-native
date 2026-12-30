@@ -28,11 +28,11 @@ fn usage() -> &'static str {
     "peanuts-pack — Peanuts Native native build engine CLI
 
 Usage:
-  peanuts-pack build <input> [--out <dir>] [--keys <prod.keys>] [--update <ver>] [-J <n>] [--no-shaders] [--any-version] [--force-nup] [--dry-run] [--own-profile] [--made-by <str>] [--pnk <path>] [--profile-dir <dir>] [--sdk-patches <tsv>] [--repo-root <dir>] [--variant <name>] [--events <jsonl|legacy>] [--json]
+  peanuts-pack build <input> [--out <dir>] [--keys <prod.keys>] [--update <ver>] [-J <n>] [--no-shaders] [--any-version] [--force-nup] [--dry-run] [--own-profile] [--made-by <str>] [--pnk <path>] [--profile-dir <dir>] [--sdk-patches <tsv>] [--repo-root <dir>] [--variant <name>] [--xlate-lib <lib>] [--spirv-val-lib <lib>] [--shader-cache <dir>] [--no-val] [--check-shaders] [--events <jsonl|legacy>] [--json]
   peanuts-pack can-build <input> [--profile-dir <dir>] [--env KEY=VAL]... [--json]
   peanuts-pack probe <input>... --keys <prod.keys> [--json]
   peanuts-pack verify-nup <nup_path> [--list] [--json]
-  peanuts-pack bench [<input>] [--profile-dir <dir>] [--iterations <n>] [--json]
+  peanuts-pack bench [<input>] [--profile-dir <dir>] [--out <dir>] [--sdk-patches <tsv>] [--repo-root <dir>] [--xlate-lib <lib>] [--spirv-val-lib <lib>] [--shader-cache <dir>] [--no-val] [--no-shaders] [-J <n>] [--iterations <n>] [--json]
   peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file|nspdirect>] [--profile <game.tsv>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
   peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>]... [--match-rules <json>] [--game-tsv <game.tsv>] [--variant <name>] [--json]

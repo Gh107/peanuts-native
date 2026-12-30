@@ -18,6 +18,7 @@ rt-config = { path = "../rt-config" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+shader-chain = { path = "../shader-chain" }
 shader-split = { path = "../shader-split" }
 spv-passes = { path = "../spv-passes" }
 thiserror.workspace = true

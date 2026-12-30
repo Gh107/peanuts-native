@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use crc32fast::Hasher as Crc32Hasher;
@@ -481,9 +482,22 @@ impl ShardIndex {
         pairs_tags: &HashMap<String, Option<String>>,
         unlink_cut: bool,
     ) -> Vec<String> {
+        self.refresh_with_cancel(dir, stamp, pairs_tags, unlink_cut, None)
+            .unwrap_or_default()
+    }
+
+    /// As [`Self::refresh`], polling `cancel` between shard files.
+    pub fn refresh_with_cancel(
+        &mut self,
+        dir: &Path,
+        stamp: &ShardStamp,
+        pairs_tags: &HashMap<String, Option<String>>,
+        unlink_cut: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<String>, ShaderChainError> {
         let mut cut = Vec::new();
         let Ok(read_dir) = fs::read_dir(dir) else {
-            return cut;
+            return Ok(cut);
         };
         type ShardCandidate = (
             Option<SystemTime>,
@@ -493,6 +507,9 @@ impl ShardIndex {
         );
         let mut found: Vec<ShardCandidate> = Vec::new();
         for entry in read_dir.flatten() {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err(ShaderChainError::Cancelled);
+            }
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("rb") {
                 continue;
@@ -515,6 +532,9 @@ impl ShardIndex {
                 .then_with(|| shard_sort_key(&a.1).cmp(&shard_sort_key(&b.1)))
         });
         for (_, name, path, sig) in found {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err(ShaderChainError::Cancelled);
+            }
             match scan_shard(&path) {
                 Ok(entries) => {
                     self.scanned.insert(path.clone(), sig);
@@ -547,7 +567,7 @@ impl ShardIndex {
                 }
             }
         }
-        cut
+        Ok(cut)
     }
 
     pub fn get(&self, key: &str) -> Option<&ShardLocation> {

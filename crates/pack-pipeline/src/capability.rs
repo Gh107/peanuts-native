@@ -153,19 +153,6 @@ fn inspect_source_token(
             format!("profile {origin} uses #SNVN@ sources not yet supported by Rust shader-split"),
         );
     }
-    if lower.contains(".cpk@")
-        || lower.contains(".cpk/")
-        || lower.contains(".cpk#")
-        || (allow_bare_ext && lower.ends_with(".cpk"))
-    {
-        push_unique(missing_formats, "cpk");
-        push_unique(
-            reasons,
-            format!(
-                "profile {origin} uses CRI .cpk sources not yet supported by Rust shader-split"
-            ),
-        );
-    }
     if lower.contains("#pgso") {
         push_unique(missing_formats, "pgso");
         push_unique(
@@ -184,11 +171,7 @@ fn inspect_source_token(
             ),
         );
     }
-    if lower.contains("#hcps@")
-        || lower.contains("#slct@")
-        || lower.contains(".arh#")
-        || lower.contains(".arh@")
-        || (allow_bare_ext && lower.ends_with(".arh"))
+    if lower.contains("#slct@")
         || lower.contains(".wimdo")
         || lower.contains(".wishp")
         || lower.contains(".wismda")
@@ -532,6 +515,64 @@ mod tests {
         assert!(report.missing_formats.is_empty());
         assert!(!report.needs_oodle);
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn tier1_cpk_arh_hcps_are_native_while_slct_wimdo_and_ue3_stay_hybrid() {
+        for (tag, map_src, files_line) in [
+            ("cpk_at", "data.cpk@0x100", "data.cpk"),
+            ("cpk_slash", "data.cpk/shaders/a.bnsh", "data.cpk"),
+            ("cpk_hash", "data.cpk#a.bnsh", "data.cpk"),
+            ("arh_hash", "bf2.arh#shader.bin", "bf2.arh"),
+            ("arh_at", "bf2.arh@0x200", "bf2.arh"),
+            ("hcps", "shaders/pack#HCPS@0x40", "shaders/pack.bin"),
+        ] {
+            let d = temp_dir(tag);
+            let prof = d.join("prof");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(
+                prof.join("shader_map.tsv"),
+                format!(
+                    "package\tindex\tstage\tdm_ctl_sha16\tsource\nbase\t0\tfrag\t0123456789abcdef\t{map_src}\n"
+                ),
+            )
+            .unwrap();
+            fs::write(prof.join("shader_files.tsv"), format!("{files_line}\n")).unwrap();
+            let report = can_build(&d, Some(&prof), &BTreeMap::new());
+            assert_eq!(
+                report.mode,
+                CapabilityMode::Native,
+                "case={tag} reasons={:?}",
+                report.reasons
+            );
+            assert!(report.missing_formats.is_empty(), "case={tag}");
+            let _ = fs::remove_dir_all(d);
+        }
+
+        for (tag, map_src, want_fmt, want_oodle) in [
+            ("slct", "shaders/a#SLCT@0x10", "monolith_soft", false),
+            ("wimdo", "model/chr.wimdo", "monolith_soft", false),
+            ("ue3", "Game.pak#UE3@0x100", "ue3_oodle", true),
+        ] {
+            let d = temp_dir(tag);
+            let prof = d.join("prof");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(
+                prof.join("shader_map.tsv"),
+                format!(
+                    "package\tindex\tstage\tdm_ctl_sha16\tsource\nbase\t0\tvert\t0123456789abcdef\t{map_src}\n"
+                ),
+            )
+            .unwrap();
+            let report = can_build(&d, Some(&prof), &BTreeMap::new());
+            assert_eq!(report.mode, CapabilityMode::HybridPythonSplit, "case={tag}");
+            assert!(
+                report.missing_formats.contains(&want_fmt.to_string()),
+                "case={tag}"
+            );
+            assert_eq!(report.needs_oodle, want_oodle, "case={tag}");
+            let _ = fs::remove_dir_all(d);
+        }
     }
 
     #[test]

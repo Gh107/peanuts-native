@@ -171,6 +171,27 @@ pub fn write_library(
     entries: impl IntoIterator<Item = LibraryEntryInput>,
     cancel: Option<&AtomicBool>,
 ) -> Result<(u64, usize, usize), ShaderChainError> {
+    write_library_with_check(
+        path,
+        meta,
+        entries,
+        cancel,
+        None::<&dyn Fn(&Path) -> Result<(), ShaderChainError>>,
+    )
+}
+
+/// As [`write_library`], running `pre_rename_check(&tmp_path)` after `sync_all()` and before
+/// renaming `<path>.tmp` into place so corrupt or invalid libraries never replace a good file.
+pub fn write_library_with_check<F>(
+    path: &Path,
+    meta: &LibraryHeaderMeta,
+    entries: impl IntoIterator<Item = LibraryEntryInput>,
+    cancel: Option<&AtomicBool>,
+    pre_rename_check: Option<&F>,
+) -> Result<(u64, usize, usize), ShaderChainError>
+where
+    F: Fn(&Path) -> Result<(), ShaderChainError> + ?Sized,
+{
     let mut items: Vec<LibraryEntryInput> = entries.into_iter().collect();
     items.sort_by_key(|e| e.key);
     for w in items.windows(2) {
@@ -356,6 +377,15 @@ pub fn write_library(
             "written library size mismatch (expected {total_size}, actual {actual_size})"
         )));
     }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
+    if let Some(check) = pre_rename_check {
+        check(&tmp)?;
+    }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
     fs::rename(&tmp, path)?;
     guard.disarm();
     Ok((total_size, ne as usize, nm as usize))
@@ -369,6 +399,19 @@ pub fn write_index_json<'a>(
     game: &str,
     inputs: &str,
     shaders: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+) -> Result<(), ShaderChainError> {
+    write_index_json_with_cancel(path, chain, vk_chain, game, inputs, shaders, None)
+}
+
+/// As [`write_index_json`], polling `cancel` between entries.
+pub fn write_index_json_with_cancel<'a>(
+    path: &Path,
+    chain: &str,
+    vk_chain: &str,
+    game: &str,
+    inputs: &str,
+    shaders: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), ShaderChainError> {
     ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
@@ -387,6 +430,9 @@ pub fn write_index_json<'a>(
         w.write_all(b",\"shaders\":{")?;
         let mut first = true;
         for (key, value) in shaders {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(ShaderChainError::Cancelled);
+            }
             if !first {
                 w.write_all(b",")?;
             }
@@ -689,6 +735,20 @@ where
     D: Fn(&[u8], u8) -> Result<Vec<u8>, ShaderChainError> + Sync,
     V: Fn(&[u8]) -> Result<(), String> + Sync,
 {
+    verify_library_with_cancel(path, decompress, validator, None)
+}
+
+/// As [`verify_library`], polling `cancel` during entry scanning and parallel module checks.
+pub fn verify_library_with_cancel<D, V>(
+    path: &Path,
+    decompress: D,
+    validator: Option<V>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<String>, ShaderChainError>
+where
+    D: Fn(&[u8], u8) -> Result<Vec<u8>, ShaderChainError> + Sync,
+    V: Fn(&[u8]) -> Result<(), String> + Sync,
+{
     let reader = LibraryReader::open(path)?;
     let mut bad = Vec::new();
     let h = reader.header;
@@ -703,6 +763,9 @@ where
     let mut mbuf = [0u8; DMSH_VK_MOD_SIZE];
 
     for i in 0..h.entry_count as usize {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(ShaderChainError::Cancelled);
+        }
         f.seek(SeekFrom::Start(
             u64::from(h.entry_off) + (i * DMSH_VK_ENTRY_SIZE) as u64,
         ))?;
@@ -771,6 +834,9 @@ where
     let mod_errs: Vec<String> = jobs
         .par_iter()
         .filter_map(|(tag, at, stored_len, raw_size, codec)| {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Some(format!("{tag}: cancelled"));
+            }
             let mut rf = match File::open(path) {
                 Ok(rf) => rf,
                 Err(e) => return Some(format!("{tag}: open: {e}")),
@@ -799,6 +865,9 @@ where
         })
         .collect();
     bad.extend(mod_errs);
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
     Ok(bad)
 }
 

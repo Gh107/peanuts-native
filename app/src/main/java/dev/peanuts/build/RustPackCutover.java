@@ -149,6 +149,47 @@ public final class RustPackCutover {
         }
     }
 
+    /**
+     * Queries the native Rust capability probe ({@code PnkNative.nativeCanBuild}) via {@link RustPackBridge}.
+     * Returns {@code null} cleanly when the native library is unavailable or reports an error so callers
+     * can fall back to the pure-Java {@code decideSplit}/{@code decideRewrite}/{@code decideRewritePack} rules.
+     */
+    public static RustPackBridge.CanBuildResult tryCanBuild(
+            RustPackBridge bridge,
+            File input,
+            File profileDir,
+            Map<String, String> envOverrides,
+            LogSink sink) {
+        Objects.requireNonNull(bridge, "bridge");
+        if (input == null) {
+            emit(sink, "[rust-pack] can-build skipped: input is null");
+            return null;
+        }
+        try {
+            RustPackBridge.CanBuildResult rep = bridge.canBuild(input, profileDir, envOverrides);
+            emit(sink, "[rust-pack] can-build: mode=" + rep.mode
+                    + " input_kind=" + rep.inputKind
+                    + " needs_oodle=" + rep.needsOodle
+                    + " needs_runtime_capture=" + rep.needsRuntimeCapture);
+            return rep;
+        } catch (RustPackBridge.PackBridgeException e) {
+            emit(sink, "[rust-pack] can-build fallback (" + e.code + "): " + e.getMessage());
+            return null;
+        } catch (RuntimeException e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            emit(sink, "[rust-pack] can-build fallback (runtime_error): " + msg);
+            return null;
+        }
+    }
+
+    /** Convenience overload querying the default {@link RustPackBridge} native backend. */
+    public static RustPackBridge.CanBuildResult canBuild(
+            File input,
+            File profileDir,
+            Map<String, String> envOverrides) {
+        return tryCanBuild(new RustPackBridge(), input, profileDir, envOverrides, null);
+    }
+
     public static Decision decideSplit(
             File splitIn,
             Map<String, String> envOverrides,
