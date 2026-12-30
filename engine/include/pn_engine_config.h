@@ -2152,7 +2152,7 @@ typedef struct PnDebugConfig {
 /**
  * Startup Vulkan device, timeline, and GPU-floor configuration (`vka_dev.c`).
  *
- * Fields with `-1` default represent driver-probed / `vka_auto.h` sentinels.
+ * Fields with `-1` default represent driver-probed / `auto_defaults.rs` sentinels.
  */
 typedef struct PnVulkanDevConfig {
     /**
@@ -3329,7 +3329,7 @@ void pn_rt_config_set_live_str(PnConfigStrId id,
                                const char *val);
 
 /**
- * Checks whether a `vka_auto.h` switch key was explicitly set in startup env (`auto_env_set_mask`).
+ * Checks whether a `auto_defaults.rs` switch key was explicitly set in startup env (`auto_env_set_mask`).
  *
  * # Safety
  *

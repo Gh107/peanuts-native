@@ -10,6 +10,7 @@ fn log(line: &str) {
 
 pub mod adaptive;
 pub mod adpf;
+pub mod auto_defaults;
 pub mod bcn;
 pub mod budget;
 pub mod caps_off;

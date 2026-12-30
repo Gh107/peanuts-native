@@ -142,7 +142,7 @@ pub const PN_DBG_LIVE_MASK: u64 = PN_DBG_PRESENT_TRACE
     | PN_DBG_LSFG_DUMP
     | PN_DBG_TEX_STATS;
 
-/// Ordered list of the 22 `vka_auto.h` keys whose env presence is recorded in `PnVulkanDevConfig::auto_env_set_mask`.
+/// Ordered list of the 22 `auto_defaults.rs` keys whose env presence is recorded in `PnVulkanDevConfig::auto_env_set_mask`.
 pub const AUTO_ENV_KEYS: [&str; 23] = [
     "DM_VK_MESH",
     "DM_VK_VIN_DYN",
@@ -169,7 +169,7 @@ pub const AUTO_ENV_KEYS: [&str; 23] = [
     "DM_VK_PRESENT_QUEUE",
 ];
 
-/// Returns the bit index in `auto_env_set_mask` if `key` is a `vka_auto.h` switch.
+/// Returns the bit index in `auto_env_set_mask` if `key` is a `auto_defaults.rs` switch.
 #[inline]
 pub fn auto_env_key_bit(key: &str) -> Option<u32> {
     AUTO_ENV_KEYS
@@ -180,7 +180,7 @@ pub fn auto_env_key_bit(key: &str) -> Option<u32> {
 
 /// Startup Vulkan device, timeline, and GPU-floor configuration (`vka_dev.c`).
 ///
-/// Fields with `-1` default represent driver-probed / `vka_auto.h` sentinels.
+/// Fields with `-1` default represent driver-probed / `auto_defaults.rs` sentinels.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PnVulkanDevConfig {
@@ -875,7 +875,7 @@ impl Default for PnShaderConfig {
     }
 }
 
-/// Checks whether a `vka_auto.h` switch key was explicitly set in startup env (`auto_env_set_mask`).
+/// Checks whether a `auto_defaults.rs` switch key was explicitly set in startup env (`auto_env_set_mask`).
 ///
 /// # Safety
 ///
