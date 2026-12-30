@@ -128,6 +128,7 @@ impl PackManifest {
 }
 
 /// Writes `bytes` to `<path>.partial` and renames it atomically onto `path`.
+/// Removes `<path>.partial` on write or rename failure.
 pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let file_name = path
         .file_name()
@@ -137,8 +138,15 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&partial, bytes)?;
-    fs::rename(&partial, path)
+    if let Err(e) = fs::write(&partial, bytes) {
+        let _ = fs::remove_file(&partial);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&partial, path) {
+        let _ = fs::remove_file(&partial);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Writes `<pack_dir>/<module>.android.key` atomically with LF terminator.

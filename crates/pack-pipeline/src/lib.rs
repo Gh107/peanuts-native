@@ -15,6 +15,7 @@ pub mod oldkit;
 mod ops;
 pub mod orchestrator;
 pub mod pack_tsv;
+pub mod shader_engine;
 pub mod streaming_overlay;
 pub mod tables;
 pub mod trust;
@@ -32,4 +33,7 @@ pub use orchestrator::{
 pub use pack_tsv::{
     PACK_TSV_FORMAT, PackManifest, atomic_write_bytes, build_rows, compute_rewrite_keys,
     place_cheats, write_android_key,
+};
+pub use shader_engine::{
+    ShaderChainConfig, ShaderChainEngine, ShaderTranslator, XlateLibTranslator,
 };

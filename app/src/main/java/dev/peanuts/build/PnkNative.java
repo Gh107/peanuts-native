@@ -46,6 +46,12 @@ public final class PnkNative {
      */
     public static native String nativeGpu(String name, int driverId, String driver);
 
+    /**
+     * Evaluates build capability for {@code inputPath}, optional {@code profileDir}, and optional
+     * JSON object {@code envJson}, returning JSON matching {@code peanuts-pack can-build --json}.
+     */
+    public static native String nativeCanBuild(String inputPath, String profileDir, String envJson);
+
     /** Probing & verification of a `.pnk` archive for the 3-tier capability sheet (JSON). */
     public static native String nativeProbeKit(String pnkPath);
 
@@ -125,6 +131,18 @@ public final class PnkNative {
         if (!load()) return unavailableJson();
         try {
             return nativeGpu(name, driverId, driver);
+        } catch (UnsatisfiedLinkError e) {
+            return unavailableJson();
+        }
+    }
+
+    public static String canBuild(String inputPath, String profileDir, String envJson) {
+        if (!load()) return unavailableJson();
+        try {
+            return nativeCanBuild(
+                    inputPath == null ? "" : inputPath,
+                    profileDir == null ? "" : profileDir,
+                    envJson == null ? "" : envJson);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
         }

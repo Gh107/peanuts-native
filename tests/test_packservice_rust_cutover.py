@@ -303,6 +303,32 @@ public final class RustPackCutoverJvmTest {
             }
         }
 
+        // tryCanBuild contract: success, null input, and error fallback
+        List<String> cbLogs = new ArrayList<>();
+        RustPackBridge cbOkBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String canBuild(String in, String prof, String env) {
+                return "{\"mode\":\"native\",\"input_kind\":\"dir\",\"reasons\":[],\"missing_formats\":[],\"needs_oodle\":false,\"needs_runtime_capture\":false,\"native_import_available\":true}";
+            }
+            @Override public String splitShaders(String in, String out, String mode) { return "{}"; }
+            @Override public String extractArchive(String a, String o, String f) { return "{}"; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return "{}"; }
+            @Override public String compileProfile(String r, String o) { return "{}"; }
+        });
+        RustPackBridge.CanBuildResult cbRes = RustPackCutover.tryCanBuild(cbOkBridge, dirIn.toFile(), null, null, cbLogs::add);
+        check(cbRes != null && cbRes.isNative() && "dir".equals(cbRes.inputKind), "tryCanBuild should return native result");
+        check(RustPackCutover.tryCanBuild(cbOkBridge, null, null, null, cbLogs::add) == null, "tryCanBuild null input must return null");
+        RustPackBridge cbErrBridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String canBuild(String in, String prof, String env) {
+                return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"missing\"}";
+            }
+            @Override public String splitShaders(String in, String out, String mode) { return "{}"; }
+            @Override public String extractArchive(String a, String o, String f) { return "{}"; }
+            @Override public String rewriteNso(String n, String o, String m, String t) { return "{}"; }
+            @Override public String compileProfile(String r, String o) { return "{}"; }
+        });
+        check(RustPackCutover.tryCanBuild(cbErrBridge, dirIn.toFile(), null, null, cbLogs::add) == null, "tryCanBuild error must return null");
+        check(cbLogs.stream().anyMatch(l -> l.contains("can-build fallback")), "tryCanBuild fallback must log");
+
         System.out.println("cutover_ok");
     }
 }

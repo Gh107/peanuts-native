@@ -423,11 +423,11 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 ### Hyrule Warriors: Definitive Edition
 
-[Hyrule Warriors: Definitive Edition](../../games/0100AE00096EA000/README.md), `0100AE00096EA000`, [patches.py](../../games/0100AE00096EA000/patches.py).
+[Hyrule Warriors: Definitive Edition](../../games/0100AE00096EA000/README.md), `0100AE00096EA000`, [patches.tsv](../../games/0100AE00096EA000/patches.tsv).
 
 - **`build`**, frame rate, at goal, judgement: Hyrule Warriors: Definitive Edition menu timing. The UI routines are specific to the reviewed 1.0.1 executable
 
-- **1.0.1 `main`** `815a2c19…` ([patches.py:10](../../games/0100AE00096EA000/patches.py#L10))
+- **1.0.1 `main`** `815a2c19…` ([patches.tsv:4](../../games/0100AE00096EA000/patches.tsv#L4))
   - frame step `+0x2a0dd8`: Adventure map: advance the cursor by fractional 60 Hz ticks
   - frame step `+0x2a3b0c`: Adventure map: compare elapsed and duration in the same units
   - frame step `+0x2a3f90`: Adventure map: compare elapsed and duration in the same units

@@ -85,6 +85,10 @@ impl CancelToken {
     pub fn as_atomic(&self) -> &AtomicBool {
         &self.flag
     }
+
+    pub fn arc_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.flag)
+    }
 }
 
 /// Input to the shader-chain runner seam (implemented later by `crates/shader-chain`).
@@ -291,7 +295,7 @@ fn discover_profile_dir(req: &BuildRequest, title_id: &str) -> Option<PathBuf> {
     None
 }
 
-fn discover_dump_folder_version(dir: &Path, requested: Option<u64>) -> u64 {
+pub fn discover_dump_folder_version(dir: &Path, requested: Option<u64>) -> u64 {
     if let Some(v) = requested {
         return v;
     }
@@ -499,7 +503,7 @@ fn default_pack_dir(input: &Path, title_id: &str, multi: bool, out_opt: Option<&
     }
 }
 
-fn find_dump_exefs_and_romfs(dir: &Path, version: u64) -> (PathBuf, PathBuf) {
+pub fn find_dump_exefs_and_romfs(dir: &Path, version: u64) -> (PathBuf, PathBuf) {
     if version > 0 {
         let u = dir.join("updates").join(version.to_string());
         let exefs = if u.join("exefs").is_dir() {
@@ -786,20 +790,32 @@ impl BuildOrchestrator {
                 })
                 .filter(|p| p.is_file());
 
+            let (dump_exefs_opt, dump_romfs_opt) = if member.nup_path.is_none() {
+                let (e, r) = find_dump_exefs_and_romfs(&req.input, member.version);
+                (Some(e), Some(r))
+            } else {
+                (None, None)
+            };
+
             let dump_spec = if let Some(ref nup) = member.nup_path {
                 if let Some(ref sel) = member.nup_selector {
                     format!("{}#{sel}", nup.display())
                 } else {
                     nup.display().to_string()
                 }
+            } else if let Some(ref exefs) = dump_exefs_opt
+                && exefs.is_dir()
+            {
+                exefs.display().to_string()
             } else {
                 req.input.display().to_string()
             };
 
+            // For dump folders, `split_input_path` scans RomFS (`exefs` is handled by `rewrite_pack_modules`).
             let split_input_path: PathBuf = if let Some(ref nup) = member.nup_path {
                 nup.clone()
             } else {
-                find_dump_exefs_and_romfs(&req.input, member.version).1
+                dump_romfs_opt.clone().unwrap()
             };
 
             let shader_pkg_dir = staging_dir.join("shader-pkg");
@@ -1020,6 +1036,10 @@ impl BuildOrchestrator {
                     .unwrap_or("game.nup");
                 let sel = member.nup_selector.as_deref().unwrap_or("base");
                 format!("{fname}:{sel}/romfs")
+            } else if let Some(ref r) = dump_romfs_opt
+                && let Ok(rel) = r.strip_prefix(&req.input)
+            {
+                rel.to_string_lossy().replace('\\', "/")
             } else if member.version > 0 {
                 format!("updates/{}/romfs", member.version)
             } else {
@@ -1290,6 +1310,42 @@ mod tests {
             r.select_package(sel)
                 .unwrap_or_else(|e| panic!("selector {sel:?} rejected: {e}"));
         }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn find_dump_exefs_and_romfs_handles_base_update_and_fallback_layouts() {
+        let d = temp_dir("dump_layouts");
+        let base_e = d.join("base/exefs");
+        let base_r = d.join("base/romfs");
+        fs::create_dir_all(&base_e).unwrap();
+        fs::create_dir_all(&base_r).unwrap();
+
+        assert_eq!(discover_dump_folder_version(&d, None), 0);
+        assert_eq!(
+            find_dump_exefs_and_romfs(&d, 0),
+            (base_e.clone(), base_r.clone())
+        );
+
+        // Update dir with only exefs falls back to base/romfs.
+        let upd_e = d.join("updates/65536/exefs");
+        fs::create_dir_all(&upd_e).unwrap();
+        assert_eq!(discover_dump_folder_version(&d, None), 65536);
+        assert_eq!(
+            find_dump_exefs_and_romfs(&d, 65536),
+            (upd_e.clone(), base_r.clone())
+        );
+
+        // Update dir with both exefs and romfs picks both.
+        let upd_r = d.join("updates/65536/romfs");
+        fs::create_dir_all(&upd_r).unwrap();
+        assert_eq!(find_dump_exefs_and_romfs(&d, 65536), (upd_e, upd_r));
+
+        // Explicit flat layout dir (no base/exefs) resolves cleanly for callers checking `is_dir()`.
+        let flat = d.join("flat");
+        fs::create_dir_all(flat.join("exefs")).unwrap();
+        let (fe, fr) = find_dump_exefs_and_romfs(&flat, 0);
+        assert!(!fe.is_dir() && !fr.is_dir());
         let _ = fs::remove_dir_all(d);
     }
 
