@@ -60,7 +60,7 @@ fn view(mip: u16) -> [u16; 8] {
     [1, 256 | mip, 0, 0, 0, 0, 0, 0]
 }
 
-#[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct PnTestFrame {
     pub target: u64,
     pub graphics: u64,
@@ -303,13 +303,7 @@ fn texture(c: &mut Commands, phase: u32, t: u64, scaled: u64, rb: u64) {
 
 /// # Safety
 /// cmd points to 8192 writable bytes reserved for one self-test submission.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_test_commands(
-    cmd: *mut u8,
-    phase: u32,
-    f: PnTestFrame,
-    scaled: u64,
-) -> bool {
+pub unsafe fn pn_rg_test_commands(cmd: *mut u8, phase: u32, f: PnTestFrame, scaled: u64) -> bool {
     if cmd.is_null() || phase > 3 {
         return false;
     }
@@ -339,8 +333,7 @@ fn hue(frame: u32) -> [f32; 4] {
 /// # Safety
 /// rb is the completed self-test readback, 112 bytes for frame zero or
 /// 176 bytes for the texture tests. Only bytes written by the GPU are read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_rg_test_failures(
+pub unsafe fn pn_rg_test_failures(
     rb: *const u8,
     texture: bool,
     scale: u32,

@@ -134,7 +134,6 @@
     "engine/gfx/vk_android/vka_memu_order.h": 32,
     "engine/gfx/vk_android/vka_memu_spv.c": 50,
     "engine/gfx/vk_android/vka_memu_spv.h": 19,
-    "engine/gfx/vk_android/vka_nanscan.c": 149,
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_perf.c": 468,
@@ -160,11 +159,7 @@
     },
     "engine/gfx/vk_android/vka_rg_facts.c": 177,
     "engine/gfx/vk_android/vka_rt_config.c": 163,
-    "engine/gfx/vk_android/vka_selftest.c": {
-      "ceiling": 250,
-      "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"
-    },
-    "engine/gfx/vk_android/vka_selftest_spv.h": 444,
+    "engine/gfx/vk_android/vka_selftest_spv.h": 197,
     "engine/gfx/vk_android/vka_shader.c": 364,
     "engine/gfx/vk_android/vka_shadow.c": 83,
     "engine/gfx/vk_android/vka_shlib.h": 38,

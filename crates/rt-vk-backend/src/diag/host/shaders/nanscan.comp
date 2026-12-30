@@ -1,14 +1,14 @@
 #version 450
-// DM_VK_NANSCAN (vka_nanscan.c): counts the NaN and infinite texels of one level of a 3D texture (a shader input) and keeps the first one's position (x, y)
+// DM_VK_NANSCAN (../nanscan.rs): counts the NaN and infinite texels of one level / layer of a float attachment and keeps the first one's position
 layout(local_size_x = 8, local_size_y = 8) in;
 shared uint snz[4], smx[4];
-layout(set = 0, binding = 0) uniform sampler3D img;
+layout(set = 0, binding = 0) uniform sampler2DArray img;
 layout(set = 0, binding = 1) buffer O { uint nan; uint inf; uint first; uint pad; uint nz[4]; uint mx[4]; } o;   // nz, mx: DM_VK_TEX_STATS (texels with |c| > 1/1024, max |c| as float bits)
-layout(push_constant) uniform P { uvec2 size; uint depth; uint big; } pc;   // big: DM_VK_NANSCAN big='s float bits (0 = off): finite texels above it count as infinite
+layout(push_constant) uniform P { uvec2 size; uint layer; uint big; } pc;   // big: DM_VK_NANSCAN big='s float bits (0 = off): finite texels above it count as infinite
 void main() {
     uvec2 p = gl_GlobalInvocationID.xy;
-    bool in_ = p.x < pc.size.x && p.y < pc.size.y && gl_GlobalInvocationID.z < pc.depth;
-    vec4 v = in_ ? texelFetch(img, ivec3(p, gl_GlobalInvocationID.z), 0) : vec4(0.0);
+    bool in_ = p.x < pc.size.x && p.y < pc.size.y;
+    vec4 v = in_ ? texelFetch(img, ivec3(p, pc.layer), 0) : vec4(0.0);
     bool n = any(isnan(v)), i = any(isinf(v)) || (pc.big != 0u && any(greaterThan(abs(v), vec4(uintBitsToFloat(pc.big)))));
     if (n) atomicAdd(o.nan, 1u);
     if (i) atomicAdd(o.inf, 1u);

@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	draw_texture_regressions			moved	crates/rt-vk-backend/src/diag/host/selftest.rs::draw_texture_regressions	crates/desktop-host/tests/checks.rs::the_selftest_passes	
+function	lib_make			moved	crates/rt-vk-backend/src/diag/host/scene.rs::library	crates/desktop-host/tests/checks.rs::the_selftest_passes	
+function	nxhost_vk_selftest			moved	crates/rt-vk-backend/src/diag/host/selftest.rs::nxhost_vk_selftest	crates/desktop-host/tests/checks.rs::the_selftest_passes	
+function	rec			gone			replaced by List::put in crates/rt-vk-backend/src/diag/conf_submit.rs
+function	streamed_mip_test			moved	crates/rt-vk-backend/src/diag/host/selftest.rs::streamed_mip_test	crates/desktop-host/tests/checks.rs::the_selftest_passes	
+function	submit_texture			moved	crates/rt-vk-backend/src/diag/host/selftest.rs::submit_texture	crates/desktop-host/tests/checks.rs::the_selftest_passes	
+function	wait_submission			moved	crates/rt-vk-backend/src/diag/host/selftest.rs::wait_submission	crates/desktop-host/tests/checks.rs::the_selftest_passes	

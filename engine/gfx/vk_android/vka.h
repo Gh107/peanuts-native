@@ -73,6 +73,7 @@ static inline int vka_red_repeat(void) { return 1; }
     X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)   // transform feedback (vka_tf.c); NULL without the extension
 #define VKA_DECL(f) PFN_##f f;
+#define VKA_NAMED(f) if (!strcmp(name, #f)) return (void *)vk.f;   // vka_fn (vka_dev.c)
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
 // VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in vka_ctl.c.
@@ -691,7 +692,7 @@ int vka_nvn2(void);
 void vka_set_nvn2(int on);
 void vka_draw_force(int on);   // draws on whatever the memory (the selftest, whose memory may be a mapped allocation)
 int vka_draw_texture_on(void);
-// DM_VK_NANSCAN (vka_nanscan.c): NaN / infinite texels in each pass's float attachments, logged with the pass's shaders
+// DM_VK_NANSCAN (rt-vk-backend diag/host/nanscan.rs): NaN / infinite texels in each pass's float attachments, logged with the pass's shaders
 int vka_nan_on(void);
 // The command encoder thread (vka_enc.c, DM_VK_ENC): the replay thread's vkCmd* calls into its command buffer, made on a thread of their own
 extern int vka_desc_lock_on; extern _Atomic uint64_t vka_desc_lock_calls, vka_desc_lock_waits;   // DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)

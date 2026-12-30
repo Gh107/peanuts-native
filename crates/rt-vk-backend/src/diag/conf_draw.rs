@@ -22,7 +22,7 @@ use rt_ir::{
     OP_SET_RT, OP_VIEWPORTS, PBindProgram, PBindState, PClearColor, PClearDs, PCopyB2t, PDraw,
     PScissor, PSetRt, PViewports,
 };
-use rt_pso::module::library::{Entry, FS};
+use rt_pso::module::library::{Bind, Entry, FS};
 use rt_texture::format::{PnFormatPlan, PnTexDecode};
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -150,9 +150,71 @@ fn bake_decode() -> PnTexDecode {
     }
 }
 
-/// The shader library of the checks (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each.
-fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
+/// A shader library (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each, `name` is its game and its inputs. `data` lies
+/// behind the modules, [`behind`] them.
+pub(super) fn image(
+    chains: [[u8; 16]; 2],
+    name: &[u8],
+    entries: &[Entry],
+    binds: &[Bind],
+    modules: &[&[u8]],
+    data: &[u8],
+) -> Vec<u8> {
     const HEAD: usize = 128;
+    let bindings = HEAD + size_of_val(entries);
+    let records = bindings + size_of_val(binds);
+    let blob = (records + 16 * modules.len()).next_multiple_of(16);
+    let size = behind(modules) + data.len();
+    let mut o = Vec::with_capacity(blob + size);
+    let mut field = [0; 16];
+    field[..name.len()].copy_from_slice(name);
+    let words = |o: &mut Vec<u8>, w: &[u32]| o.extend(w.iter().flat_map(|w| w.to_le_bytes()));
+    o.extend_from_slice(b"MSVK");
+    words(&mut o, &[1]);
+    for field in [chains[0], chains[1], field, field] {
+        o.extend(field);
+    }
+    words(
+        &mut o,
+        &[
+            entries.len() as u32,
+            HEAD as u32,
+            binds.len() as u32,
+            bindings as u32,
+            modules.len() as u32,
+            records as u32,
+        ],
+    );
+    o.extend((blob as u64).to_le_bytes());
+    o.extend((size as u64).to_le_bytes());
+    o.resize(HEAD, 0);
+    // SAFETY: integers without a gap between them.
+    unsafe {
+        let raw = |p: *const u8, n| std::slice::from_raw_parts(p, n);
+        o.extend_from_slice(raw(entries.as_ptr().cast(), size_of_val(entries)));
+        o.extend_from_slice(raw(binds.as_ptr().cast(), size_of_val(binds)));
+    }
+    let mut at = 0;
+    for m in modules {
+        words(&mut o, &[at as u32, m.len() as u32, m.len() as u32, 0]);
+        at += m.len().next_multiple_of(16);
+    }
+    o.resize(blob, 0);
+    for m in modules {
+        o.extend_from_slice(m);
+        o.resize(o.len().next_multiple_of(16), 0);
+    }
+    o.extend_from_slice(data);
+    o
+}
+
+/// Where the data behind these modules lies in an [`image`]'s blob.
+pub(super) fn behind(modules: &[&[u8]]) -> usize {
+    modules.iter().map(|m| m.len().next_multiple_of(16)).sum()
+}
+
+/// The shader library of the checks.
+fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
     let entry = |(i, (_, stage, fout_types)): (usize, &(&[u8], u8, u16))| Entry {
         key: key(i as u64),
         stage: *stage,
@@ -163,51 +225,14 @@ fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
         ..Default::default()
     };
     let entries: Vec<Entry> = MODULES.iter().enumerate().map(entry).collect();
-    let n = MODULES.len();
-    let records = HEAD + size_of_val(&entries[..]);
-    let blob = records + 16 * n;
-    let size: usize = MODULES.iter().map(|m| m.0.len().next_multiple_of(16)).sum();
-    let mut o = Vec::with_capacity(blob + size);
-    let name = |s: &[u8]| {
-        let mut field = [0; 16];
-        field[..s.len()].copy_from_slice(s);
-        field
-    };
-    let words = |o: &mut Vec<u8>, w: &[u32]| o.extend(w.iter().flat_map(|w| w.to_le_bytes()));
-    o.extend_from_slice(b"MSVK");
-    words(&mut o, &[1]);
-    for field in [chains[0], chains[1], name(b"conform"), name(b"conform")] {
-        o.extend(field);
-    }
-    words(
-        &mut o,
-        &[
-            n as u32,
-            HEAD as u32,
-            0,
-            records as u32,
-            n as u32,
-            records as u32,
-        ],
-    );
-    o.extend((blob as u64).to_le_bytes());
-    o.extend((size as u64).to_le_bytes());
-    o.resize(HEAD, 0);
-    for e in &entries {
-        // SAFETY: integers without a gap between them.
-        let bytes = unsafe { &*std::ptr::from_ref(e).cast::<[u8; size_of::<Entry>()]>() };
-        o.extend_from_slice(bytes);
-    }
-    let mut at = 0;
-    for (m, _, _) in MODULES {
-        words(&mut o, &[at as u32, m.len() as u32, m.len() as u32, 0]);
-        at += m.len().next_multiple_of(16);
-    }
-    for (m, _, _) in MODULES {
-        o.extend_from_slice(m);
-        o.resize(o.len().next_multiple_of(16), 0);
-    }
-    o
+    image(
+        chains,
+        b"conform",
+        &entries,
+        &[],
+        &MODULES.map(|m| m.0),
+        &[],
+    )
 }
 
 /// The library the checks draw with, for good; its length goes to `size`.

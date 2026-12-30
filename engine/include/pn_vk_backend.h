@@ -5955,6 +5955,35 @@ typedef struct PnVkbWarmNotice {
     int shown;
 } PnVkbWarmNotice;
 
+/**
+ * The Vulkan device the replay runs on (`vka_dev.c`), all zeroes before it is made. The queue is shared by the submit and the
+ * present thread: `queue_lock` is its `pthread_mutex_t`.
+ */
+typedef struct PnVkbReplayDevice {
+    void *physical;
+    void *device;
+    void *queue;
+    void *queue_lock;
+    const char *name;
+    uint32_t family;
+    /**
+     * What a storage buffer's offset is aligned to.
+     */
+    uint64_t storage_align;
+    int push_descriptors;
+    int vertex_input;
+    int null_descriptors;
+    /**
+     * Guest memory is mapped where the game has it, or by an exported alias.
+     */
+    int placed;
+    int fd_alias;
+    /**
+     * `vkQueueSetPerfHintQCOM` is there.
+     */
+    int perf_hint;
+} PnVkbReplayDevice;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus

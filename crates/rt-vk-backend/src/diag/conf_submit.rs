@@ -163,6 +163,12 @@ impl List {
         self
     }
 
+    /// The list as the replay takes it.
+    #[cfg(any(target_os = "android", feature = "c-host"))]
+    pub(super) fn bytes(&self) -> *const u8 {
+        self.0.as_ptr().cast()
+    }
+
     fn wait(self, word: &AtomicU32, mode: u32, value: u32) -> Self {
         let val = word.as_ptr().addr() as u64;
         self.put(OP_WAIT_EVENT, PWaitEvent { val, mode, value })

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+//! The checks, captures and controls that work on the replay itself: they call back into its C (`engine/gfx/vk_android`), so
+//! they are there on Android, and for the desktop replay with the feature `c-host`. The rules they go by are beside this module.
+
+mod nanscan;
+mod replay;
+mod scene;
+mod selftest;
+mod vk;
+
+use super::PnVkbDiagHost;
+use rt_config::log::log;
+use std::ffi::{CStr, CString, c_char};
+
+/// The C replay's log line, `VLOG`.
+macro_rules! say {
+    ($($arg:tt)*) => { rt_config::log::log(format_args!("[vk] {}", format_args!($($arg)*))) };
+}
+/// `VRED`: something the replay cannot do.
+macro_rules! red {
+    ($($arg:tt)*) => { rt_config::log::log(format_args!("[RED] vk: {}", format_args!($($arg)*))) };
+}
+/// A shader beside this module as its words.
+macro_rules! spirv {
+    ($file:literal) => {{
+        const BYTES: &[u8] = include_bytes!($file);
+        static WORDS: [u32; BYTES.len() / 4] = super::words(BYTES);
+        &WORDS as &[u32]
+    }};
+}
+use {red, say, spirv};
+
+const fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
+    let mut words = [0; N];
+    let mut i = 0;
+    while i < N {
+        words[i] = u32::from_le_bytes([
+            bytes[4 * i],
+            bytes[4 * i + 1],
+            bytes[4 * i + 2],
+            bytes[4 * i + 3],
+        ]);
+        i += 1;
+    }
+    words
+}
+
+/// The version of the shader translator and of the Vulkan library this build expects (`DMSH_CHAIN`, `DMSH_VK_CHAIN`).
+fn library_chains() -> [CString; 2] {
+    const HEADERS: [(&str, &str); 2] = [
+        (
+            include_str!("../../../../engine/gfx/nvn/dmsh_chain.h"),
+            "#define DMSH_CHAIN \"",
+        ),
+        (
+            include_str!("../../../../engine/gfx/nvn/dmsh_chain_vk.h"),
+            "#define DMSH_VK_CHAIN \"",
+        ),
+    ];
+    HEADERS.map(|(header, define)| {
+        let value = header
+            .split_once(define)
+            .and_then(|(_, v)| v.split_once('"'));
+        CString::new(value.expect("the chain's version").0).expect("a version")
+    })
+}
+
+unsafe extern "C" fn line(text: *const c_char) {
+    // SAFETY: the diagnostics' line, a string.
+    log(format_args!(
+        "[vk] {}",
+        unsafe { CStr::from_ptr(text) }.to_string_lossy()
+    ));
+}
+
+/// What the diagnostics ask the replay for.
+static DIAG: PnVkbDiagHost = PnVkbDiagHost {
+    cfg: Some(replay::vka_rt_cfg),
+    live: Some(replay::vka_rt_live),
+    frame: Some(replay::frame),
+    log: Some(line),
+    ..PnVkbDiagHost::NONE
+};

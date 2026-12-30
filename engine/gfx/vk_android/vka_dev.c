@@ -82,8 +82,9 @@ static int vka_placed_probe(void) {
 }
 vka_fns vk;
 vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
-static int g_state;   // 0 not tried, 1 up, -1 failed
-static int g_fault_on;   // VK_EXT_device_fault enabled (fault_report)
+void *vka_fn(const char *name) { VKA_INSTANCE_FNS(VKA_NAMED) VKA_DEVICE_FNS(VKA_NAMED) return NULL; }   // the table's function of that name as it is now, and the device, for rt-vk-backend diag/host
+PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){V.pd, V.dev, V.q, &V.qmu, V.props.deviceName, V.qf, V.sb_align, V.push_desc, V.vin_dyn, V.null_desc, V.placed, V.fd_alias, V.perf_hint != NULL}; }
+static int g_state, g_fault_on;   // g_state: 0 not tried, 1 up, -1 failed; g_fault_on: VK_EXT_device_fault enabled (fault_report)
 static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
     for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++)

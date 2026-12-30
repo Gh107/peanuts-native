@@ -20,6 +20,7 @@ mod conf_memory;
 mod conf_power;
 mod conf_submit;
 mod conformance;
+mod device;
 mod dispatch;
 mod draws;
 mod encoder;
@@ -27,6 +28,9 @@ mod fault;
 mod fg_dump;
 mod gpu_marks;
 mod gpu_profile;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-host"))]
+mod host;
 mod live_keys;
 mod lost;
 mod nanscan;
@@ -47,6 +51,7 @@ pub use conf_draw::*;
 pub use conf_fill::*;
 pub use conf_submit::*;
 pub use conformance::*;
+pub use device::*;
 pub use dispatch::*;
 pub use draws::*;
 pub use encoder::*;
@@ -255,6 +260,10 @@ pub struct PnVkbDiagHost {
 }
 
 impl PnVkbDiagHost {
+    /// One that answers nothing.
+    // SAFETY: optional functions only, for which zero is none.
+    pub(crate) const NONE: Self = unsafe { std::mem::zeroed() };
+
     pub(crate) fn cfg(&self) -> Option<&PnEngineConfig> {
         // SAFETY: the host returns null or its configuration, which lives as long as the process.
         self.cfg.and_then(|f| unsafe { f().as_ref() })
