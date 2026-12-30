@@ -1467,6 +1467,26 @@ typedef struct PnOodle {
 } PnOodle;
 
 /**
+ * Zero-initialized by the host and accessed under its diagnostic mutex.
+ */
+typedef struct PnDiagRun {
+    uint8_t last[512];
+    size_t len;
+    uint64_t repeats;
+    uint64_t since;
+} PnDiagRun;
+
+/**
+ * Emit the summary before printing the next line. The first repeat also
+ * tells the host to install its exit handler.
+ */
+typedef struct PnDiagLine {
+    uint64_t summary;
+    size_t print_len;
+    bool repeated;
+} PnDiagLine;
+
+/**
  * How many completions and refusals there were.
  */
 typedef struct PnEosCounts {
@@ -3303,6 +3323,20 @@ bool pn_hz_oodle_find(const struct PnMainImage *m,
  */
 int pn_hz_oodle_compressor(const uint8_t *c,
                            int64_t n);
+
+/**
+ * Drain pending repeats without ending the run or acquiring a lock.
+ */
+uint64_t pn_hz_diag_flush(struct PnDiagRun *run);
+
+/**
+ * # Safety
+ * The host supplies a readable, disjoint message of `len` bytes.
+ */
+struct PnDiagLine pn_hz_diag_line(struct PnDiagRun *run,
+                                  const uint8_t *message,
+                                  size_t len,
+                                  uint64_t now);
 
 /**
  * Whether the stand-in answers. `sdk`: the game's modules include the EOS SDK (`loader.c` `eos_sdk_in_modules`: a refused online-SDK row in
