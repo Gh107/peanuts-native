@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 davdxpx
+# Manual CI matrix build for the desktop packer kit (Windows x64 and Linux x64):
+# builds peanuts-pack, libdmsh_xlate.{dll,so}, libSPIRV-Tools-shared.{dll,so}, unoodle(.exe),
+# copies packer/sdk_patches.tsv, writes manifest.json with SHA-256 checksums and chain versions,
+# and uploads the kit as a workflow artifact. Manual workflow_dispatch only (no release pushes).
+name: Packer Kit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build packer kit (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rid: win-x64
+            xlate_lib: libdmsh_xlate.dll
+            spv_lib: libSPIRV-Tools-shared.dll
+            unoodle_bin: unoodle.exe
+            pack_bin: peanuts-pack.exe
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            rid: linux-x64
+            xlate_lib: libdmsh_xlate.so
+            spv_lib: libSPIRV-Tools-shared.so
+            unoodle_bin: unoodle
+            pack_bin: peanuts-pack
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates -> target
+          save-if: false
+
+      - name: Install .NET 10 SDK (if missing)
+        shell: bash
+        run: |
+          if dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
+            dotnet --list-sdks
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            pwsh -NoProfile -Command "Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile \$env:RUNNER_TEMP\dotnet-install.ps1; & \$env:RUNNER_TEMP\dotnet-install.ps1 -Channel 10.0 -InstallDir \$env:USERPROFILE\.dotnet"
+            echo "$USERPROFILE/.dotnet" >> "$GITHUB_PATH"
+          else
+            curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+            bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir "$HOME/.dotnet"
+            echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          fi
+
+      - name: Install Linux build dependencies
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build patch clang zlib1g-dev
+
+      - name: Build peanuts-pack
+        shell: bash
+        run: |
+          cargo build --manifest-path crates/Cargo.toml -p peanuts-pack --release --locked --target "${{ matrix.target }}"
+          mkdir -p "${RUNNER_TEMP}/kit"
+          cp "crates/target/${{ matrix.target }}/release/${{ matrix.pack_bin }}" "${RUNNER_TEMP}/kit/${{ matrix.pack_bin }}"
+
+      - name: Build libdmsh_xlate (Windows)
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "xlate"
+          & ./packer/dmsh_xlate_native/build.ps1 -OutDir $out -Rid win-x64
+          Copy-Item -Force (Join-Path $out "libdmsh_xlate.dll") (Join-Path $env:RUNNER_TEMP "kit\libdmsh_xlate.dll")
+
+      - name: Build libdmsh_xlate (Linux)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          ./packer/dmsh_xlate_native/build.sh "${RUNNER_TEMP}/xlate" linux-x64
+          cp "${RUNNER_TEMP}/xlate/libdmsh_xlate.so" "${RUNNER_TEMP}/kit/libdmsh_xlate.so"
+
+      - name: Build libSPIRV-Tools-shared (Windows)
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "spvtools"
+          & ./packer/dmsh_xlate_native/build_spirv_tools.ps1 -WorkDir $work
+          Copy-Item -Force (Join-Path $work "libSPIRV-Tools-shared.dll") (Join-Path $env:RUNNER_TEMP "kit\libSPIRV-Tools-shared.dll")
+
+      - name: Build libSPIRV-Tools-shared (Linux)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          ./packer/dmsh_xlate_native/build_spirv_tools.sh "${RUNNER_TEMP}/spvtools"
+          cp "${RUNNER_TEMP}/spvtools/libSPIRV-Tools-shared.so" "${RUNNER_TEMP}/kit/libSPIRV-Tools-shared.so"
+
+      - name: Build unoodle (Windows)
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "kit\unoodle.exe"
+          & ./third_party/ooz/build-win.ps1 -OutExe $out
+
+      - name: Build unoodle (Linux)
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          sh ./third_party/ooz/build.sh "${RUNNER_TEMP}/kit/unoodle" g++
+
+      - name: Copy sdk_patches.tsv and write manifest.json
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PACK_BIN: ${{ matrix.pack_bin }}
+          XLATE_LIB: ${{ matrix.xlate_lib }}
+          SPV_LIB: ${{ matrix.spv_lib }}
+          UNOODLE_BIN: ${{ matrix.unoodle_bin }}
+        run: |
+          cp packer/sdk_patches.tsv "${RUNNER_TEMP}/kit/sdk_patches.tsv"
+          python - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+
+          kit = Path(os.environ["RUNNER_TEMP"]) / "kit"
+          hdr = Path("engine/gfx/nvn/dmsh_chain_vk.h").read_text(encoding="utf-8")
+          vk_chain = re.search(r'#define\s+DMSH_VK_CHAIN\s+"([0-9a-f]+)"', hdr).group(1)
+          vk_abi = re.search(r'#define\s+DMSH_VK_ABI\s+"([0-9a-f]+)"', hdr).group(1)
+
+          files = {}
+          for name in sorted(p.name for p in kit.iterdir() if p.is_file() and p.name != "manifest.json"):
+              data = (kit / name).read_bytes()
+              files[name] = {
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+
+          manifest = {
+              "target": os.environ["TARGET"],
+              "dmsh_vk_chain": vk_chain,
+              "dmsh_vk_abi": vk_abi,
+              "files": files,
+          }
+          (kit / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Upload packer kit artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packer-kit-${{ matrix.target }}
+          path: ${{ runner.temp }}/kit
+          if-no-files-found: error
+          retention-days: 14
