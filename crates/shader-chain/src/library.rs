@@ -708,6 +708,20 @@ impl LibraryReader {
     }
 }
 
+/// Upper bound for decompressing a single SPIR-V module payload (256 MiB).
+pub const MAX_MODULE_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
+/// Decompresses a `DMSH_VK_CODEC_ZSTD` module payload using `archives::zstd_decompress_with_limit`.
+pub fn zstd_decompress_module(stored: &[u8], codec: u8) -> Result<Vec<u8>, ShaderChainError> {
+    if codec != DMSH_VK_CODEC_ZSTD {
+        return Err(ShaderChainError::Format(format!(
+            "unexpected codec {codec}"
+        )));
+    }
+    archives::zstd_decompress_with_limit(stored, MAX_MODULE_DECOMPRESSED_BYTES)
+        .map_err(|e| ShaderChainError::Format(format!("zstd decompress: {e}")))
+}
+
 /// Decodes a module payload according to its codec (`CODEC_RAW` or `CODEC_ZSTD`).
 pub fn decode_module_bytes<F>(
     stored: &[u8],

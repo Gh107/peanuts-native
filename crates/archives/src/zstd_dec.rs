@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// Bounded Zstandard slice decompressor backed by the vendored single-file
-// `third_party/zstd/zstddeclib.c` streaming decoder.
+// Bounded Zstandard compressor and slice decompressor backed by the vendored
+// single-file `third_party/zstd/zstd.c` library.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::error::ArchiveError;
 
 /// Zstandard frame magic (`0xFD2FB528` little-endian).
 pub const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+
+#[repr(C)]
+struct ZstdCCtx {
+    _private: [u8; 0],
+}
 
 #[repr(C)]
 struct ZstdDStream {
@@ -31,6 +37,17 @@ struct ZstdOutBuffer {
 }
 
 unsafe extern "C" {
+    fn ZSTD_createCCtx() -> *mut ZstdCCtx;
+    fn ZSTD_freeCCtx(cctx: *mut ZstdCCtx) -> usize;
+    fn ZSTD_compressCCtx(
+        cctx: *mut ZstdCCtx,
+        dst: *mut c_void,
+        dst_capacity: usize,
+        src: *const c_void,
+        src_size: usize,
+        compression_level: c_int,
+    ) -> usize;
+    fn ZSTD_compressBound(src_size: usize) -> usize;
     fn ZSTD_createDStream() -> *mut ZstdDStream;
     fn ZSTD_freeDStream(zds: *mut ZstdDStream) -> usize;
     fn ZSTD_initDStream(zds: *mut ZstdDStream) -> usize;
@@ -186,6 +203,91 @@ impl Drop for DStreamGuard {
             }
         }
     }
+}
+
+struct CCtxGuard(*mut ZstdCCtx);
+
+impl CCtxGuard {
+    fn new() -> Result<Self, ArchiveError> {
+        // SAFETY: `ZSTD_createCCtx` takes no pointers and returns null only on OOM.
+        let ptr = unsafe { ZSTD_createCCtx() };
+        if ptr.is_null() {
+            return Err(ArchiveError::CorruptData {
+                format: "Zstd",
+                detail: "ZSTD_createCCtx allocation failed".to_string(),
+            });
+        }
+        Ok(Self(ptr))
+    }
+}
+
+impl Drop for CCtxGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was created by `ZSTD_createCCtx` and is freed once here.
+            unsafe {
+                ZSTD_freeCCtx(self.0);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static THREAD_CCTX: RefCell<Option<CCtxGuard>> = const { RefCell::new(None) };
+}
+
+/// Compresses `src` into a single RFC 8878 Zstandard frame at `level`.
+///
+/// Reuses a per-thread `ZSTD_CCtx` (mirroring `packer/shader_save.py`) so repeated
+/// calls on worker threads avoid re-allocating high-level compression tables.
+pub fn compress(src: &[u8], level: i32) -> Result<Vec<u8>, ArchiveError> {
+    // SAFETY: `ZSTD_compressBound` is a pure query returning 0 or an error code on overflow.
+    let bound = unsafe { ZSTD_compressBound(src.len()) };
+    if unsafe { ZSTD_isError(bound) } != 0 || bound == 0 || bound > isize::MAX as usize {
+        return Err(ArchiveError::SizeLimitExceeded {
+            format: "Zstd",
+            claimed: src.len() as u64,
+            limit: bound as u64,
+        });
+    }
+
+    let mut out = vec![0u8; bound];
+    let src_ptr = if src.is_empty() {
+        std::ptr::null()
+    } else {
+        src.as_ptr().cast::<c_void>()
+    };
+
+    let written = THREAD_CCTX.with(|slot| -> Result<usize, ArchiveError> {
+        let mut guard = slot.borrow_mut();
+        if guard.is_none() {
+            *guard = Some(CCtxGuard::new()?);
+        }
+        let cctx = guard.as_ref().expect("just initialized").0;
+        // SAFETY: `cctx` is valid and exclusively borrowed on this thread; `out` has
+        // `bound` writable bytes; `src_ptr` is either null (when `src.len() == 0`) or
+        // valid for `src.len()` readable bytes.
+        let res = unsafe {
+            ZSTD_compressCCtx(
+                cctx,
+                out.as_mut_ptr().cast::<c_void>(),
+                bound,
+                src_ptr,
+                src.len(),
+                level,
+            )
+        };
+        if unsafe { ZSTD_isError(res) } != 0 {
+            return Err(ArchiveError::CorruptData {
+                format: "Zstd",
+                detail: format!("ZSTD_compressCCtx failed: {}", zstd_error_name(res)),
+            });
+        }
+        Ok(res)
+    })?;
+
+    out.truncate(written);
+    Ok(out)
 }
 
 /// Decompresses single or concatenated Zstandard frames from `src`, strictly enforcing
@@ -384,5 +486,38 @@ mod tests {
             decompress_slice_with_limit(b"NOTZSTD!", 1024),
             Err(ArchiveError::CorruptData { format: "Zstd", .. })
         ));
+    }
+
+    #[test]
+    fn compress_round_trips_across_levels_and_sizes() {
+        let mut pseudo_random = vec![0u8; 4096];
+        let mut state: u32 = 0x1234_5678;
+        for b in &mut pseudo_random {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *b = (state >> 24) as u8;
+        }
+        let repetitive = b"OpCapability Shader; OpMemoryModel Logical GLSL450; ".repeat(6000);
+        assert!(repetitive.len() > 256 * 1024);
+
+        let payloads: [&[u8]; 4] = [b"", b"short zstd test", &pseudo_random, &repetitive];
+
+        for level in [1, 3, 6, 19] {
+            for payload in payloads {
+                let comp = compress(payload, level).unwrap();
+                assert!(comp.starts_with(&ZSTD_MAGIC));
+                let decomp = decompress_slice_with_limit(&comp, payload.len()).unwrap();
+                assert_eq!(decomp, payload);
+            }
+        }
+
+        let comp_rep = compress(&repetitive, 19).unwrap();
+        assert!(
+            comp_rep.len() < repetitive.len() / 10,
+            "expected strong compression on repetitive payload, got {} vs {}",
+            comp_rep.len(),
+            repetitive.len()
+        );
+        let comp_rand = compress(&pseudo_random, 3).unwrap();
+        assert!(comp_rand.len() >= pseudo_random.len());
     }
 }

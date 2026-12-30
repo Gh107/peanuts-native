@@ -26,11 +26,12 @@ use shader_chain::error::ShaderChainError;
 use shader_chain::job::{ShaderJobEntry, order_jobs};
 use shader_chain::library::{
     BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec, SPIRV_MAGIC,
-    verify_library, write_index_json, write_library,
+    decode_module_bytes, verify_library, write_index_json, write_library, write_library_with_check,
+    zstd_decompress_module,
 };
 use shader_chain::pipeline::{
-    FinishInput, FinishOutcome, FnCompressor, PipelineConfig, RawCompressor, TranslatorRes,
-    finish_shader, run_two_phase_pipeline,
+    DEFAULT_ZSTD_LEVEL, FinishInput, FinishOutcome, FnCompressor, ModuleCompressor, PipelineConfig,
+    RawCompressor, TranslatorRes, ZstdCompressor, finish_shader, run_two_phase_pipeline,
 };
 use shader_chain::shard::{
     SHARD_VERSION_V1, ShardAppender, ShardHead, ShardIndex, ShardStamp, ShardWriteItem, scan_shard,
@@ -897,4 +898,127 @@ fn regression_lazy_fallback_error_and_temp_guard_cancel_and_utf8() {
     let seen = "éééééééééé\n0000000000000001\tvs\n";
     let sel = shader_chain::delta::selection(seen, &map_keys);
     assert_eq!(sel, vec!["0000000000000001"]);
+}
+
+#[test]
+fn zstd_compressor_round_trip_and_raw_fallback() {
+    let comp = ZstdCompressor::default();
+    assert_eq!(comp.level(), DEFAULT_ZSTD_LEVEL);
+    assert_eq!(comp.codec(), DMSH_VK_CODEC_ZSTD);
+
+    // PipelineConfig::new defaults to ZstdCompressor
+    let pipe_cfg = PipelineConfig::new(1);
+    assert_eq!(pipe_cfg.compressor.codec(), DMSH_VK_CODEC_ZSTD);
+
+    // Build a valid compressible SPIR-V payload (repetitive OpNop words).
+    let mut spv_words = vec![SPIRV_MAGIC, 0x0001_0300, 0, 8, 0];
+    spv_words.resize(5 + 256, 1u32 << 16); // 256x OpNop (opcode 0, word count 1)
+    let mut spv = Vec::with_capacity(spv_words.len() * 4);
+    for w in spv_words {
+        spv.extend_from_slice(&w.to_le_bytes());
+    }
+
+    let (stored_zstd, codec_zstd) = comp.compress(&spv);
+    assert_eq!(codec_zstd, DMSH_VK_CODEC_ZSTD);
+    assert!(stored_zstd.len() < spv.len());
+    assert_eq!(
+        decode_module_bytes(&stored_zstd, codec_zstd, &zstd_decompress_module).unwrap(),
+        spv
+    );
+
+    // Incompressible / tiny payloads fall back to DMSH_VK_CODEC_RAW.
+    let tiny = b"abc";
+    let (stored_tiny, codec_tiny) = comp.compress(tiny);
+    assert_eq!(codec_tiny, DMSH_VK_CODEC_RAW);
+    assert_eq!(stored_tiny, tiny);
+
+    let mut rand_buf = vec![0u8; 4096];
+    let mut state: u32 = 0xDEAD_BEEF;
+    for b in &mut rand_buf {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *b = (state >> 24) as u8;
+    }
+    let (stored_rand, codec_rand) = comp.compress(&rand_buf);
+    assert_eq!(codec_rand, DMSH_VK_CODEC_RAW);
+    assert_eq!(stored_rand, rand_buf);
+
+    // Full write_library_with_check -> LibraryReader -> verify_library round-trip.
+    let td = TempDir::new("zstd_lib");
+    let lib_path = td.path.join("dmsh_vk.lib");
+    let entry = DmshVkEntry {
+        key: 0x10,
+        vin_types: 0,
+        stage: DMSH_VK_STAGE_FS,
+        mod_count: 1,
+        flags: 0,
+        mod_idx: 0,
+        bind_idx: 0,
+        bind_count: 0,
+        fout_types: 0,
+        local: [1, 1, 1],
+        fout_mask: 0,
+        uint_mask: 0,
+        shared: 0,
+        c1_off: 0,
+        c1_len: 0,
+        vin_mask: 0,
+        c1_off_hi: 0,
+        reserved: 0,
+    }
+    .to_bytes();
+    let meta = LibraryHeaderMeta::new_default("chain", "vkchain", "0100000000000000", "inp", "abi");
+    let pre_check = |tmp: &Path| -> Result<(), ShaderChainError> {
+        let probs = verify_library(
+            tmp,
+            zstd_decompress_module,
+            None::<fn(&[u8]) -> Result<(), String>>,
+        )?;
+        if !probs.is_empty() {
+            return Err(ShaderChainError::Format(probs.join("; ")));
+        }
+        Ok(())
+    };
+    let (_size, entries, mods) = write_library_with_check(
+        &lib_path,
+        &meta,
+        vec![LibraryEntryInput {
+            key: 0x10,
+            entry,
+            binds: Vec::new(),
+            c1: None,
+            modules: vec![ModuleWriteSpec {
+                variant: DMSH_VK_MOD_BASE,
+                decompressed_size: spv.len() as u32,
+                codec: codec_zstd,
+                payload: BlobSource::Bytes(stored_zstd),
+            }],
+        }],
+        None,
+        Some(&pre_check),
+    )
+    .expect("write_library_with_check");
+    assert_eq!(entries, 1);
+    assert_eq!(mods, 1);
+
+    let reader = LibraryReader::open(&lib_path).unwrap();
+    let raw_ent = reader.entry(0).unwrap();
+    assert_eq!(raw_ent.modules.len(), 1);
+    assert_eq!(raw_ent.modules[0].codec, DMSH_VK_CODEC_ZSTD);
+    assert_eq!(
+        decode_module_bytes(
+            &raw_ent.modules[0].stored,
+            raw_ent.modules[0].codec,
+            &zstd_decompress_module
+        )
+        .unwrap(),
+        spv
+    );
+
+    let probs = verify_library(
+        &lib_path,
+        zstd_decompress_module,
+        None::<fn(&[u8]) -> Result<(), String>>,
+    )
+    .unwrap();
+    assert!(probs.is_empty(), "verify_library problems: {probs:?}");
 }

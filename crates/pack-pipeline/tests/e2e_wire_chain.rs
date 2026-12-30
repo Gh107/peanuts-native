@@ -279,15 +279,17 @@ fn e2e_orchestrator_with_shader_chain_engine_and_shard_reuse() {
     assert_eq!(reader.abi(), "cccccccccccc");
     let bad = verify_library(
         &lib_path,
-        |_b, _c| {
-            Err(shader_chain::error::ShaderChainError::Format(
-                "no zstd".into(),
-            ))
-        },
+        shader_chain::library::zstd_decompress_module,
         None::<fn(&[u8]) -> Result<(), String>>,
     )
     .unwrap();
     assert!(bad.is_empty(), "library verification errors: {bad:?}");
+    let first_ent = reader.entry(0).unwrap();
+    assert_eq!(
+        first_ent.modules[0].codec,
+        shader_chain::abi::DMSH_VK_CODEC_ZSTD,
+        "ShaderChainEngine must default to DMSH_VK_CODEC_ZSTD on compressible SPIR-V"
+    );
 
     let idx_json: Value =
         serde_json::from_str(&fs::read_to_string(lib_dir.join("index.json")).unwrap()).unwrap();
