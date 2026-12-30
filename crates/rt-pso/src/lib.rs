@@ -9,6 +9,7 @@ pub mod cache_files;
 pub mod clip_dist;
 mod cs_img;
 pub mod compile_guard;
+pub mod contain;
 pub mod demote_kill;
 pub mod description;
 pub mod dual_src;

@@ -106,6 +106,11 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_COMPILE_CAREFUL_COMPUTE 5
 
 /**
+ * A careful graphics pipeline that does not write what its pixel shader never reads.
+ */
+#define PN_COMPILE_TRIMMED 6
+
+/**
  * Compiles recorded at once; the engine has fewer threads that compile.
  */
 #define PN_COMPILE_SLOTS 32
@@ -547,6 +552,11 @@ typedef struct PnVkaRes {
 } PnVkaRes;
 
 /**
+ * A fault hook of `crash.c`: the address, whether it was a write, the signal's context; 1: handled.
+ */
+typedef int (*PnFaultHook)(void*, int, void*);
+
+/**
  * The driver and the shaders the lists belong to.
  */
 typedef struct PnCompileDriver {
@@ -573,6 +583,11 @@ typedef struct PnCompileDriver {
     uint32_t vendor;
     uint32_t device;
     uint32_t version;
+    /**
+     * `crash.c`'s `dm_fault_hook_register`: called with [`contain::pn_compile_fault`] where a crash in the compiler ends
+     * the call only.
+     */
+    void (*hook)(PnFaultHook);
 } PnCompileDriver;
 
 /**

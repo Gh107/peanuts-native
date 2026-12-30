@@ -76,6 +76,7 @@ const unsigned char *dm_vk_prewarm_seed;   // (no seed)
 size_t dm_vk_prewarm_seed_len;
 void crash_set_wait_dump(void (*fn)(void)) { (void)fn; }
 void crash_set_compile_note(void (*fn)(int sig, uint64_t pc, uint64_t lr)) { (void)fn; }
+void dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc)) { (void)fn; }
 static PFN_vkVoidFunction VKAPI_CALL device_function(VkDevice d, const char *name) { (void)d; (void)name; return NULL; }
 #define vka_bindless_layout stub_bindless_layout
 #define vka_pfb_layout stub_pfb_layout
