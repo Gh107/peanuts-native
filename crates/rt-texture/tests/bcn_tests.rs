@@ -366,3 +366,38 @@ fn bc2_and_bc3_write_only_visible_colours_and_alpha() {
         }
     }
 }
+
+#[test]
+fn bc4_and_bc5_preserve_selector_rows_signed_channels_and_padding() {
+    // The first channel visits all eight entries twice. The second reverses them.
+    let mut src = [0u8; 16];
+    for i in 0..16 {
+        for bit in 0..3 {
+            let pos = i * 3 + bit;
+            let mask = 1 << (pos % 8);
+            let channel = if i & (1 << bit) == 0 { 8 } else { 0 };
+            src[channel + 2 + pos / 8] |= mask;
+        }
+    }
+    for (format, channels, lo, hi, palette) in [
+        (0x49, 1, 10, 60, [10, 60, 20, 30, 40, 50, 0, 255]),
+        (0x4a, 1, 226, 20, [226, 20, 236, 246, 0, 10, 129, 127]),
+        (0x4b, 2, 10, 60, [10, 60, 20, 30, 40, 50, 0, 255]),
+        (0x4c, 2, 226, 20, [226, 20, 236, 246, 0, 10, 129, 127]),
+    ] {
+        src[..2].copy_from_slice(&[lo, hi]);
+        src[8..10].copy_from_slice(&[lo, hi]);
+        let mut dst = [0xcc; 32];
+        assert!(decode_surface(format, 3, 4, 1, &src, 0, &mut dst, 8));
+        for (y, row) in dst.chunks_exact(8).enumerate() {
+            for x in 0..3 {
+                let index = (y * 4 + x) % 8;
+                assert_eq!(row[x * channels], palette[index]);
+                if channels == 2 {
+                    assert_eq!(row[x * channels + 1], palette[7 - index]);
+                }
+            }
+            assert!(row[3 * channels..].iter().all(|&b| b == 0xcc));
+        }
+    }
+}

@@ -194,7 +194,7 @@ fn bc1_rows(
     }
 }
 
-pub fn decode_bc4_unorm_block(src: &[u8; 8]) -> [u8; 16] {
+fn bc4_unorm_palette(src: &[u8; 8]) -> [u8; 8] {
     let a0 = src[0];
     let a1 = src[1];
     let mut pal = [0u8; 8];
@@ -211,18 +211,10 @@ pub fn decode_bc4_unorm_block(src: &[u8; 8]) -> [u8; 16] {
         pal[6] = 0;
         pal[7] = 255;
     }
-    let mut bits = 0u64;
-    for (i, &byte) in src[2..8].iter().enumerate() {
-        bits |= (byte as u64) << (i * 8);
-    }
-    let mut out = [0u8; 16];
-    for (k, dst) in out.iter_mut().enumerate() {
-        *dst = pal[((bits >> (k * 3)) & 7) as usize];
-    }
-    out
+    pal
 }
 
-pub fn decode_bc4_snorm_block(src: &[u8; 8]) -> [i8; 16] {
+fn bc4_snorm_palette(src: &[u8; 8]) -> [i8; 8] {
     let a0 = src[0] as i8;
     let a1 = src[1] as i8;
     let s0 = if a0 == -128 { -127 } else { a0 as i32 };
@@ -243,15 +235,43 @@ pub fn decode_bc4_snorm_block(src: &[u8; 8]) -> [i8; 16] {
         pal[6] = -127;
         pal[7] = 127;
     }
-    let mut bits = 0u64;
-    for (i, &byte) in src[2..8].iter().enumerate() {
-        bits |= (byte as u64) << (i * 8);
+    pal
+}
+
+/// BC3 alpha, BC4 and each BC5 channel use the same 48 selector bits.
+/// Write only the visible texels, skipping the other channels of each pixel.
+fn bc4_rows<const STEP: usize>(
+    src: &[u8; 8],
+    signed: bool,
+    dst: &mut [u8],
+    pitch: usize,
+    width: usize,
+    height: usize,
+) {
+    let palette = if signed {
+        bc4_snorm_palette(src).map(|v| v as u8)
+    } else {
+        bc4_unorm_palette(src)
+    };
+    let selectors = u64::from_le_bytes(*src) >> 16;
+    for y in 0..height {
+        let row = selectors >> (12 * y);
+        for x in 0..width {
+            dst[y * pitch + x * STEP] = palette[((row >> (3 * x)) & 7) as usize];
+        }
     }
-    let mut out = [0i8; 16];
-    for (k, dst) in out.iter_mut().enumerate() {
-        *dst = pal[((bits >> (k * 3)) & 7) as usize];
-    }
+}
+
+pub fn decode_bc4_unorm_block(src: &[u8; 8]) -> [u8; 16] {
+    let mut out = [0; 16];
+    bc4_rows::<1>(src, false, &mut out, 4, 4, 4);
     out
+}
+
+pub fn decode_bc4_snorm_block(src: &[u8; 8]) -> [i8; 16] {
+    let mut out = [0; 16];
+    bc4_rows::<1>(src, true, &mut out, 4, 4, 4);
+    out.map(|v| v as i8)
 }
 
 /// BC2 and BC3 always use the four-colour palette, with a separate alpha block.
@@ -267,12 +287,14 @@ fn bc23_rows(src: &[u8; 16], bc3: bool, dst: &mut [u8], pitch: usize, width: usi
         height,
     );
     if bc3 {
-        let alpha = decode_bc4_unorm_block(src[..8].try_into().unwrap());
-        for y in 0..height {
-            for x in 0..width {
-                dst[y * pitch + x * 4 + 3] = alpha[y * 4 + x];
-            }
-        }
+        bc4_rows::<4>(
+            src[..8].try_into().unwrap(),
+            false,
+            &mut dst[3..],
+            pitch,
+            width,
+            height,
+        );
     } else {
         for y in 0..height {
             let row = rd16(&src[y * 2..y * 2 + 2]);
@@ -1158,39 +1180,28 @@ fn decode_layout(
                 let pw = (width as usize - bx * 4).min(4);
                 match nvn_format {
                     0x49 | 0x4A => {
-                        let b8: &[u8; 8] = b.try_into().unwrap();
-                        let blk = if nvn_format == 0x49 {
-                            decode_bc4_unorm_block(b8)
-                        } else {
-                            let s = decode_bc4_snorm_block(b8);
-                            let mut u = [0u8; 16];
-                            for i in 0..16 {
-                                u[i] = s[i] as u8;
-                            }
-                            u
-                        };
-                        for y in 0..ph {
-                            let d_off = (by * 4 + y) * dst_stride + bx * 4;
-                            slice_dst[d_off..d_off + pw].copy_from_slice(&blk[y * 4..y * 4 + pw]);
-                        }
+                        let dst = &mut slice_dst[by * 4 * dst_stride + bx * 4..];
+                        bc4_rows::<1>(
+                            b.try_into().unwrap(),
+                            nvn_format == 0x4A,
+                            dst,
+                            dst_stride,
+                            pw,
+                            ph,
+                        );
                     }
                     0x4B | 0x4C => {
-                        let b16: &[u8; 16] = b.try_into().unwrap();
-                        let blk = if nvn_format == 0x4B {
-                            decode_bc5_unorm_block(b16)
-                        } else {
-                            let s = decode_bc5_snorm_block(b16);
-                            let mut u = [0u8; 32];
-                            for i in 0..32 {
-                                u[i] = s[i] as u8;
-                            }
-                            u
-                        };
-                        for y in 0..ph {
-                            let d_off = (by * 4 + y) * dst_stride + bx * 8;
-                            slice_dst[d_off..d_off + pw * 2]
-                                .copy_from_slice(&blk[y * 8..y * 8 + pw * 2]);
-                        }
+                        let dst = &mut slice_dst[by * 4 * dst_stride + bx * 8..];
+                        let signed = nvn_format == 0x4C;
+                        bc4_rows::<2>(b[..8].try_into().unwrap(), signed, dst, dst_stride, pw, ph);
+                        bc4_rows::<2>(
+                            b[8..].try_into().unwrap(),
+                            signed,
+                            &mut dst[1..],
+                            dst_stride,
+                            pw,
+                            ph,
+                        );
                     }
                     0x4F | 0x50 => {
                         let b16: &[u8; 16] = b.try_into().unwrap();
