@@ -109,7 +109,7 @@ static void host_preload(int argc, char **argv) {
         if (pthread_create(&th, NULL, keyrace_thread, NULL)) die("DM_TEST_KEYRACE cannot start its thread");
         pthread_detach(th);
     }
-    { void dm_term_install(void); dm_term_install(); }   // SIGTERM graceful exit (hle_lifecycle.c)
+    { void dm_term_install(void); dm_term_install(); }   // SIGTERM graceful exit (host_os/lifecycle.rs)
     { void crash_set_dump_hook(void (*)(void)); void svc_thread_dump(void); crash_set_dump_hook(svc_thread_dump); }   // Dump guest thread state on a crash
     { void crash_set_thread_line(int (*)(char *, size_t)); int svc_thread_crashed(char *, size_t); crash_set_thread_line(svc_thread_crashed); }   // and name the thread that crashed
     const char *names[argc + DM_GAME_NMOD]; int n = 0;

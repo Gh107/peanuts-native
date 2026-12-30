@@ -80,7 +80,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `rt-horizon ue_malloc/heap.rs` | `malloc_create_zone`, `malloc_zone_*`, `malloc_size`, `malloc_good_size` | the process heap (Scudo) and `malloc_usable_size` (`plat_zone_*`) | done |
 | `hle_audio.c`, `tests/t_audio_spsc.c` | `dispatch_semaphore` | POSIX `sem_t`, `sem_clockwait` (`plat_sem_*`) | done |
 | `hle_cheats.c` | `dispatch_queue` with blocks | a worker thread with a job list; the blocks became functions with a context (`plat_queue_*`) | done |
-| `hle_lifecycle.c` | `dispatch_after`, `DISPATCH_SOURCE_TYPE_SIGNAL` | a sleeping thread; a self-pipe signal handler and a reader thread (`plat_after_ns`, `plat_on_signal`) | done |
+| `host_os/lifecycle.rs` | `dispatch_after`, `DISPATCH_SOURCE_TYPE_SIGNAL` | a sleeping thread; a self-pipe signal handler and a reader thread (`plat_after_ns`, `plat_on_signal`) | done |
 | `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
 | `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
 | `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |

@@ -21,6 +21,9 @@ class TestServicesOldC(unittest.TestCase):
                        "-D_GNU_SOURCE", "-D__ANDROID__=1", "-DPN_HAS_RT_CONFIG=1", f"-I{profile}", f"-I{ROOT / 'engine/host'}", f"-I{ROOT / 'engine/include'}", f"-I{ROOT / 'engine/peanuts/profile'}",
                        f"-I{ROOT / 'tests/native'}", *args, c_host_lib("rt-horizon", "c-services"), "-lpthread", "-ldl", "-lm")
 
+    def test_lifecycle_and_the_c_library(self) -> None:
+        self.same("lifecycle")
+
 
 if __name__ == "__main__":
     unittest.main()
