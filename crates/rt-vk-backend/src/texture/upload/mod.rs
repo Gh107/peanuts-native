@@ -23,6 +23,7 @@ pub use whole::*;
 use super::vk::*;
 use super::{PnVkbKeptMemory, Tex};
 use crate::diag::cfmt::Hex;
+use rt_config::epochs::PnEpochGateId;
 use rt_ir::objects::PnNvnTexture;
 use rt_texture::finite;
 use rt_texture::image::PnTexImg;
@@ -122,11 +123,8 @@ impl Tex {
         if !finite::is_float(t.d.format) {
             return;
         }
-        let on = match self.live().map_or(-1, |l| l.upload_finite.load(Relaxed)) {
-            ..0 => self.dev.upload_finite,
-            on => on != 0,
-        };
-        if !on {
+        let switch = self.live().map_or(-1, |l| l.upload_finite.load(Relaxed));
+        if !self.gated(switch, PnEpochGateId::VkUploadFinite) {
             return;
         }
         // SAFETY: the caller's contract.

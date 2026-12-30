@@ -5481,10 +5481,6 @@ typedef struct PnVkbTexDevice {
     bool raw_views;
     bool families;
     /**
-     * The epoch gate `VkUploadFinite`: `DM_VK_UPLOAD_FINITE` when it is not set.
-     */
-    bool upload_finite;
-    /**
      * `DM_VK_MSAA_DOWN`, and the sample counts both colour and depth can be drawn with ([`rt_texture::new_image::msaa_down`]).
      */
     int32_t msaa_down;

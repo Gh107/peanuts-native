@@ -758,7 +758,7 @@ impl Tex {
     }
 
     /// A live switch that is on (1), off (0) or the default of `gate` (-1).
-    fn gated(&self, switch: i32, gate: PnEpochGateId) -> bool {
+    pub(super) fn gated(&self, switch: i32, gate: PnEpochGateId) -> bool {
         match switch {
             // SAFETY: a plain query.
             ..0 => unsafe { (self.host.limit.gate)(gate) != 0 },
