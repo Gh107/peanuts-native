@@ -11,7 +11,7 @@ use std::ptr::null_mut;
 type Data = *const c_void;
 type Out = *mut c_void;
 
-// coop.h
+// pn_multiplayer.h
 unsafe extern "C" {
     fn coop_ldn_initialize(node: Node) -> u32;
     fn coop_ldn_finalize(node: Node);

@@ -7,12 +7,35 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/**
- * Tag bytes on every frame and datagram (HMAC-SHA256 cut to 128 bits, as RFC 4868).
- */
-#define CAUTH_TAG 16
+#define COOP_ROLE_HOST 1
 
-#define CAUTH_NONCE 16
+#define COOP_ROLE_JOIN 2
+
+#define COOP_ROLE_AUTO 3
+
+#define COOP_LS_NONE 0
+
+#define COOP_LS_INITIALIZED 1
+
+#define COOP_LS_AP 2
+
+#define COOP_LS_AP_CREATED 3
+
+#define COOP_LS_STATION 4
+
+#define COOP_LS_STATION_CONNECTED 5
+
+#define COOP_LDN_INVALID_STATE 16587
+
+#define COOP_LDN_DEVICE_DISABLED 11467
+
+#define COOP_LDN_INVALID_ARGUMENT 49355
+
+#define COOP_LDN_CONNECT_NOT_FOUND 33483
+
+#define COOP_LDN_CONNECT_TIMEOUT 33995
+
+#define COOP_LDN_CONNECT_REJECTED 34507
 
 /**
  * Size of `nn::ldn::NetworkInfo` in bytes (`LDN_NETINFO`).
@@ -52,27 +75,12 @@
 /**
  * First virtual socket descriptor per node (`COOP_FD_BASE`).
  */
-#define PN_VNET_FD_BASE 256
+#define COOP_FD_BASE 256
 
 /**
  * Maximum simultaneous virtual sockets per node (`COOP_FD_MAX`).
  */
-#define PN_VNET_FD_MAX 32
-
-/**
- * Maximum payload bytes in a virtual UDP datagram (`COOP_DGRAM_MAX`).
- */
-#define PN_VNET_DGRAM_MAX 4096
-
-/**
- * Maximum queued datagrams per socket before the oldest is dropped (`COOP_QUEUE_MAX`).
- */
-#define PN_VNET_QUEUE_MAX 256
-
-/**
- * Returned by [`pn_hz_vnet_recvfrom_try`] when a blocking socket has no datagram queued yet.
- */
-#define PN_VNET_WAIT -1001
+#define COOP_FD_MAX 32
 
 /**
  * Size of a Horizon `FriendImpl` entry in bytes.
@@ -130,6 +138,24 @@
 #define PN_TRUST_SHA256_LEN 32
 
 /**
+ * The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the three fields read here. `pn_ssl.c` asserts all four.
+ */
+#define PN_TRUST_CRT_SIZE 744
+
+#define PN_TRUST_CRT_RAW_LEN 16
+
+#define PN_TRUST_CRT_PK 360
+
+#define PN_TRUST_CRT_NEXT 736
+
+/**
+ * Mbed TLS's own numbers, asserted there too.
+ */
+#define PN_TRUST_VERIFY_REQUIRED 2
+
+#define PN_TRUST_PIN_FORGIVES (8 | 4)
+
+/**
  * Which configured redirect target a host name resolves to.
  */
 typedef enum PnOnetRedirect {
@@ -166,125 +192,101 @@ typedef enum PnOnetSaStatus {
 } PnOnetSaStatus;
 
 /**
- * Per-node virtual UDP socket table owned behind an opaque pointer by `coop_node`.
+ * One co-op node. Thread-safe: one lock and one I/O thread.
  */
-typedef struct PnCoopVnet PnCoopVnet;
+typedef struct coop_node coop_node;
 
 /**
- * A key's hashed inner and outer pads, so that a message costs its own blocks plus two. The C side only keeps the room for it.
+ * What the host gives the node. Any of them may be null.
  */
-typedef struct PnCoopHmac {
-    uint64_t state[28];
-} PnCoopHmac;
-
-/**
- * A link's keys and sequence numbers. Each direction of each path has a key of its own: a frame cannot be reflected back or replayed as a datagram.
- */
-typedef struct PnCoopLink {
-    struct PnCoopHmac tcp_tx;
-    struct PnCoopHmac tcp_rx;
-    struct PnCoopHmac udp_tx;
-    struct PnCoopHmac udp_rx;
+typedef struct coop_hooks {
+    void *user;
     /**
-     * Frames and datagrams carry tags from here on.
+     * One line without a newline; null: silent.
      */
-    int keyed;
+    void (*log)(void *user, const char *line);
     /**
-     * Frames sent and received since keyed (never sent: part of each tag).
+     * Waits inside game calls (Scan, Connect, Poll, a blocking RecvFrom); null: a plain sleep.
      */
-    uint64_t seq_tx;
-    uint64_t seq_rx;
+    void (*sleep_ns)(void *user, int64_t ns);
     /**
-     * Datagrams: the last sent, the highest received and the replay window below it.
+     * Every state change and NetworkInfo update (nn::ldn's state-change event); called without the node's lock.
      */
-    uint64_t useq_tx;
-    uint64_t useq_max;
-    uint64_t uwin;
-} PnCoopLink;
+    void (*on_state)(void *user, int state);
+    /**
+     * main's build ID in hex, whose first 16 digits peers compare before a join; null: unknown, not compared.
+     */
+    const char *(*build)(void *user);
+    /**
+     * A fingerprint of the active gameplay mods or cheats, 0 for none, compared too; `what`: a short text for logs.
+     */
+    uint64_t (*mods)(void *user, char *what, size_t n);
+} coop_hooks;
 
 /**
- * Parsed fields of a DNS-SD TXT record (`p=`, `b=`, `m=`, `a=`, `x=`).
+ * A node's configuration, from [`env::coop_cfg_parse_ex`].
  */
-typedef struct PnCoopDiscTxt {
-    int proto;
-    char build[17];
-    uint64_t mods;
-    uint32_t txt_ip;
-    uint32_t txt_x[3];
-    int txt_nx;
-    int has_txt;
-} PnCoopDiscTxt;
-
-/**
- * One of this machine's local IPv4 addresses and its subnet mask (`caddr` in `coop_int.h`).
- */
-typedef struct PnCoopAddr {
-    uint32_t ip;
-    uint32_t mask;
-    int is_public;
-} PnCoopAddr;
-
-/**
- * Parsed `DM_COOP` / `DM_UID` / `DM_COOP_INTERNET` / `DM_COOP_ROOM` / `DM_COOP_RELAY` configuration.
- */
-typedef struct PnCoopCfgParsed {
+typedef struct coop_cfg {
+    /**
+     * `COOP_ROLE_*`. HOST listens on 127.0.0.1 while the game hosts (an SSH tunnel's end), JOIN dials one configured host, AUTO hosts on
+     * the LAN while the game hosts and dials the hosts the app found while it scans.
+     */
     int role;
+    /**
+     * Which addresses may connect or be dialled: loopback (0), LAN (1) or, with proven room codes, any (2).
+     */
     int scope;
+    /**
+     * Join: the host's IPv4, host order.
+     */
     uint32_t addr;
+    /**
+     * Host and auto: the TCP and UDP port (host: 0 lets the system pick; auto falls back to one it picks); join: the host's.
+     */
     uint16_t port;
+    /**
+     * Auto: dial found hosts while the game scans; 1 by default.
+     */
     int discovery;
+    /**
+     * Auto: listen on 127.0.0.1 only.
+     */
+    int bind_loopback;
+    /**
+     * `nn::account::Uid` as it lies in memory.
+     */
     uint8_t uid[16];
+    /**
+     * The LocalCommunicationId that replaces the SDK's -1 ("this application"); 0 keeps it.
+     */
+    uint64_t lcid;
+    /**
+     * `NodeInfo.Platform` (1: Switch 2).
+     */
     uint8_t platform;
+    /**
+     * Game datagrams over the control link instead of UDP.
+     */
+    int tcp_only;
+    /**
+     * 1: internet play (coop protocol 3).
+     */
     int auth;
+    /**
+     * The room code, normalized.
+     */
     char room[17];
+    /**
+     * The code was made here: the host shows it.
+     */
     int room_new;
+    /**
+     * The relay, host order; 0: none.
+     */
     uint32_t relay_ip;
     uint16_t relay_port;
-} PnCoopCfgParsed;
-
-/**
- * One connected node (host or station) supplied to [`pn_coop_ldn_host_rebuild`].
- */
-typedef struct PnCoopLdnNode {
-    int node;
-    uint8_t platform;
-    uint16_t lcv;
-    uint8_t uid[16];
-    uint8_t user[48];
-} PnCoopLdnNode;
-
-/**
- * Inputs from `coop_node` for building the host's `0x480`-byte `NetworkInfo`.
- */
-typedef struct PnCoopLdnHostInput {
-    const uint8_t *netcfg;
-    const uint8_t *session;
-    const uint8_t *server_random;
-    const uint8_t *adv;
-    uint16_t advn;
-    uint16_t sec_mode;
-    int policy;
-    uint32_t subnet;
-    uint64_t challenge;
-    const struct PnCoopLdnNode *nodes;
-    size_t node_count;
-} PnCoopLdnHostInput;
-
-/**
- * Token bucket in thousandths of a token; mirrors `bucket` in `engine/peanuts/coop/coop_int.h`.
- */
-typedef struct PnCoopBucket {
-    int64_t milli;
-    int64_t last;
-} PnCoopBucket;
-
-/**
- * Per-address auth-failure bucket entry; mirrors `fail_ip[i]` in `coop_node`.
- */
-typedef struct PnCoopFailIp {
-    uint32_t ip;
-    struct PnCoopBucket b;
-} PnCoopFailIp;
+    struct coop_hooks hooks;
+} coop_cfg;
 
 /**
  * Snapshot of a co-op node's room state captured under the node's lock.
@@ -325,6 +327,64 @@ typedef struct PnLocalRoomSnap {
 } PnLocalRoomSnap;
 
 /**
+ * Counters since the node was made, and what is up now.
+ */
+typedef struct coop_stats {
+    /**
+     * Host: station links up; station: links to hosts up.
+     */
+    int links;
+    /**
+     * Links whose game datagrams travel over UDP.
+     */
+    int udp_links;
+    /**
+     * Game datagrams sent and received per path.
+     */
+    uint64_t udp_tx;
+    uint64_t udp_rx;
+    uint64_t tcp_tx;
+    uint64_t tcp_rx;
+    /**
+     * Connections and UDP packets from addresses the scope refuses.
+     */
+    uint64_t refused_src;
+    uint64_t refused_join;
+    /**
+     * Malformed frames, packets and records: each closes its link or is dropped.
+     */
+    uint64_t bad_input;
+    /**
+     * Frames, datagrams and connections the rate limits dropped.
+     */
+    uint64_t rate_drops;
+    /**
+     * Hosts the app found.
+     */
+    int discovered;
+    /**
+     * Internet play: links that proved the room code, links that failed it, tags that did not verify, repeated datagrams.
+     */
+    uint64_t auth_ok;
+    uint64_t auth_fail;
+    uint64_t bad_tag;
+    uint64_t replays;
+    /**
+     * The host's room is open at the relay.
+     */
+    int relay_up;
+} coop_stats;
+
+/**
+ * Poll descriptor matching `coop_pollfd` and POSIX `struct pollfd`.
+ */
+typedef struct coop_pollfd {
+    int32_t fd;
+    int16_t events;
+    int16_t revents;
+} coop_pollfd;
+
+/**
  * Parsed host entries from `<name>\t<a.b.c.d>\t<port>` lines (at most `PN_LOCAL_HOSTS_MAX`).
  */
 typedef struct PnLocalHostList {
@@ -345,29 +405,6 @@ typedef struct PnLocalHostList {
      */
     uint16_t ports[PN_LOCAL_HOSTS_MAX];
 } PnLocalHostList;
-
-/**
- * Callback receiving one NUL-terminated log line without a trailing newline.
- */
-typedef void (*PnCoopLog)(void *user, const char *line);
-
-/**
- * Resolved source port and destination endpoint produced by [`pn_hz_vnet_sendto_prep`].
- */
-typedef struct PnCoopSendTarget {
-    uint16_t src_port;
-    uint16_t dst_port;
-    uint32_t dst_ip;
-} PnCoopSendTarget;
-
-/**
- * Poll descriptor matching `coop_pollfd` (`engine/peanuts/coop/coop.h`) and POSIX `struct pollfd`.
- */
-typedef struct PnCoopPollFd {
-    int32_t fd;
-    int16_t events;
-    int16_t revents;
-} PnCoopPollFd;
 
 /**
  * Upstream `GetPlayHistoryRegistrationKey` callback signature.
@@ -410,719 +447,443 @@ typedef struct PnOnetFcntlResult {
 } PnOnetFcntlResult;
 
 /**
- * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
+ * One connection's trust, inside `pn_ssl.c`'s connection.
  */
-typedef struct PnTrustPin {
-    char host[PN_TRUST_HOST_MAX];
-    uint8_t key[PN_TRUST_SHA256_LEN];
-} PnTrustPin;
-
-/**
- * Fixed-capacity table of server TLS SPKI pins. Zero-initialized at start.
- */
-typedef struct PnTrustPins {
-    uint32_t count;
-    struct PnTrustPin pins[PN_TRUST_PIN_MAX];
-} PnTrustPins;
+typedef struct pn_trust_t {
+    /**
+     * In: the connection goes to an address of the DNS redirect.
+     */
+    int redirected;
+    /**
+     * In: the server's name (the connection's SNI). A pinned key is taken only for the host it is pinned to.
+     */
+    char host[256];
+    /**
+     * Out: the handshake trusted the server by its pinned key.
+     */
+    int pinned;
+} pn_trust_t;
 
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
 
 /**
- * 1 when the first `n` bytes are the same. Constant time in `n`: no early exit on the first difference.
+ * Makes a node; it does nothing until the game initializes nn::ldn.
  *
  * # Safety
- * Both readable for `n` bytes.
+ * `c` is a configuration of [`env::coop_cfg_parse_ex`]; its hooks may be called from any thread until [`coop_destroy`].
  */
-int cct_eq(const void *a,
-           const void *b,
-           size_t n);
+struct coop_node *coop_create(const struct coop_cfg *c);
 
 /**
- * Zeroes a secret; volatile, so that the compiler keeps it.
+ * Finalizes and frees a node; null is no node.
  *
  * # Safety
- * `p` writable for `n` bytes.
+ * `n` is from [`coop_create`], and nobody uses it any more.
  */
-void cwipe(void *p, size_t n);
+void coop_destroy(struct coop_node *n);
 
 /**
- * Reads a room code as a player types it: upper or lower case, '-' and spaces between symbols, O for 0 and I / L for 1. 1 when it is 16 symbols.
+ * Host and auto: the port bound while the game hosts, else 0.
  *
  * # Safety
- * `text` null or NUL-terminated; `out` writable for 17 bytes.
+ * `n` is a live node.
  */
-int coop_room_normalize(const char *text,
-                        char *out);
+uint16_t coop_port(const struct coop_node *n);
 
 /**
- * A new room code: 80 bits from `random`, the system's random source (`cplat_random`).
+ * # Safety
+ * `n` is a live node.
+ */
+int coop_role(const struct coop_node *n);
+
+/**
+ * The room for the app, without [`calls::coop_ldn_network_info`]'s side effect. Null does nothing.
  *
  * # Safety
- * `out` writable for 17 bytes; `random` fills the bytes it is given.
+ * `n` and `s` are null or a live node and a snapshot to fill.
  */
-void coop_room_new(char *out, void (*random)(void *p, size_t n));
+void coop_room_snap(const struct coop_node *n, struct PnLocalRoomSnap *s);
 
 /**
- * A normalized room code as it is shown, XXXX-XXXX-XXXX-XXXX.
+ * # Safety
+ * `n` is a live node, `s` has room for the answer.
+ */
+void coop_get_stats(const struct coop_node *n, struct coop_stats *s);
+
+/**
+ * The hosts the app found (Android's NsdManager and its beacon, `dev.peanuts.local.LocalGame`), which an auto node dials while the game
+ * scans. The set replaces the last one, `count` 0 forgets them. Hosts outside the LAN and bad names are left out. How many are kept (at
+ * most 16), -1 without a node.
  *
  * # Safety
- * `norm` NUL-terminated; `out` writable for 20 bytes.
+ * `n` is null or a live node; the three lists have `count` entries, the names null or C strings.
  */
-void coop_room_format(const char *norm, char *out);
+int coop_disc_set(const struct coop_node *n,
+                  const char *const *names,
+                  const uint32_t *ips,
+                  const uint16_t *ports,
+                  int count);
 
 /**
- * The room's keys from its normalized code: `k_auth` (32 bytes) and `room_id` (16).
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_initialize(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+void coop_ldn_finalize(const struct coop_node *n);
+
+/**
+ * The nn::ldn state, `COOP_LS_*`.
  *
  * # Safety
- * `norm` NUL-terminated; the outputs writable for their bytes.
+ * `n` is a live node.
  */
-void croom_keys(const char *norm, uint8_t *k_auth, uint8_t *room_id);
+int coop_ldn_state(const struct coop_node *n);
 
 /**
- * A proof of the room code (32 bytes). The station proves it first and the host answers only after checking it, so a stranger who dials a host
- * learns nothing it could guess the code from offline. Both proofs bind both nonces; the station's also binds its HELLO (platform and Uid).
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_open_ap(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_close_ap(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node; a NetworkConfig, a SecurityConfig and a UserConfig.
+ */
+uint32_t coop_ldn_create_network(const struct coop_node *n,
+                                 const void *netcfg,
+                                 const void *sec,
+                                 const void *user);
+
+/**
+ * CreateNetworkPrivate: as CreateNetwork with the session and the server random of a SecurityParameter (16 bytes data, 16 bytes session
+ * id) that the stations know in advance; the address entries are not used (the node gives the addresses).
  *
  * # Safety
- * `k_auth` readable for 32 bytes, the nonces for 16, `hello` for `hello_size` (null when 0); `out` writable for 32.
+ * As [`coop_ldn_create_network`]; `secparam` is null or a SecurityParameter.
  */
-void cauth_proof(const uint8_t *k_auth,
-                 int host,
-                 const uint8_t *ns,
-                 const uint8_t *nh,
-                 const uint8_t *hello,
-                 size_t hello_size,
-                 uint8_t *out);
+uint32_t coop_ldn_create_network_private(const struct coop_node *n,
+                                         const void *netcfg,
+                                         const void *sec,
+                                         const void *secparam,
+                                         const void *user,
+                                         int _count,
+                                         const void *_addrs);
 
 /**
- * Both ends have proven the code: the link's keys, and every sequence number from its start.
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_destroy_network(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node; `data` is readable for `size` bytes.
+ */
+uint32_t coop_ldn_set_advertise(const struct coop_node *n, const void *data, uint64_t size);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_open_station(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_close_station(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node; `out` is null or has room for `max` NetworkInfos, `count` is null or a number to fill, `filter` is null or a
+ * ScanFilter.
+ */
+uint32_t coop_ldn_scan(const struct coop_node *n,
+                       void *out,
+                       int *count,
+                       int max,
+                       const void *filter,
+                       int _channel);
+
+/**
+ * # Safety
+ * `n` is a live node; `info` starts with the NetworkId of a scanned network; a SecurityConfig and a UserConfig.
+ */
+uint32_t coop_ldn_connect(const struct coop_node *n,
+                          const void *info,
+                          const void *sec,
+                          const void *user,
+                          int version,
+                          int _option);
+
+/**
+ * ConnectPrivate: scans, then connects to the network of the SecurityParameter's session.
  *
  * # Safety
- * `link` writable; `k_auth` readable for 32 bytes, the nonces for 16.
+ * `n` is a live node; `netcfg` and `secparam` are null or a NetworkConfig and a SecurityParameter; a SecurityConfig and a UserConfig.
  */
-void cauth_link_keys(struct PnCoopLink *link,
-                     const uint8_t *k_auth,
-                     const uint8_t *ns,
-                     const uint8_t *nh,
-                     int host);
+uint32_t coop_ldn_connect_private(const struct coop_node *n,
+                                  const void *netcfg,
+                                  const void *sec,
+                                  const void *secparam,
+                                  const void *user,
+                                  int version,
+                                  int _option);
 
 /**
- * A TCP frame's tag: the first 16 bytes of HMAC(key, `seq` || length || type || body). `seq` is each direction's frame count since the keys were
- * made, known to both ends and never sent, so a frame dropped, repeated or moved fails the next check.
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_disconnect(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node; `out` has room for a NetworkInfo.
+ */
+uint32_t coop_ldn_network_info(const struct coop_node *n, void *out);
+
+/**
+ * This node's virtual address and its mask; 0 without a network.
  *
  * # Safety
- * `k` a key of [`cauth_link_keys`]; `head` readable for 5 bytes, `body` for `n`; `tag` writable for 16 and not part of them.
+ * `n` is a live node; `ip` and `mask` are null or numbers to fill.
  */
-void cauth_frame_tag(const struct PnCoopHmac *k,
-                     uint64_t seq,
-                     const uint8_t *head,
-                     const uint8_t *body,
-                     size_t n,
-                     uint8_t *tag);
+uint32_t coop_ldn_ipv4(const struct coop_node *n, uint32_t *ip, uint32_t *mask);
 
 /**
- * A datagram's tag: over its whole header (with its sequence number) and body.
+ * # Safety
+ * `n` is a live node; `out` has room for a NetworkConfig.
+ */
+uint32_t coop_ldn_network_config(const struct coop_node *n, void *out);
+
+/**
+ * # Safety
+ * `n` is a live node; `out` has room for a SecurityParameter.
+ */
+uint32_t coop_ldn_security_parameter(const struct coop_node *n, void *out);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+int coop_ldn_disconnect_reason(const struct coop_node *n);
+
+/**
+ * # Safety
+ * `n` is a live node.
+ */
+uint32_t coop_ldn_set_accept_policy(const struct coop_node *n, int policy);
+
+/**
+ * Removes the station with this virtual address from the network.
  *
  * # Safety
- * `k` a key of [`cauth_link_keys`]; `packet` readable for `n` bytes; `tag` writable for 16 and not part of them.
+ * `n` is a live node.
  */
-void cauth_udp_tag(const struct PnCoopHmac *k,
-                   const uint8_t *packet,
-                   size_t n,
-                   uint8_t *tag);
+uint32_t coop_ldn_reject(const struct coop_node *n, uint32_t ip);
 
 /**
- * Datagrams arrive unordered: a 64-packet window below the highest sequence number seen. 0 for a number seen before or older than the window.
+ * AddAcceptFilterEntry: a station's MAC for the BlackList (2) and WhiteList (3) policies. A device is matched by the MAC's first 4 bytes,
+ * which name it in every network. Up to 32 entries; cleared at OpenAccessPoint.
  *
  * # Safety
- * `max` and `window` the link's own.
+ * `n` is a live node; `mac` is readable for 6 bytes.
  */
-int cauth_replay_ok(uint64_t *max,
-                    uint64_t *window,
-                    uint64_t seq);
+uint32_t coop_ldn_add_accept_filter(const struct coop_node *n,
+                                    const uint8_t *mac);
 
 /**
- * Parses a DNS-SD TXT record (length-prefixed `key=value` strings) into `out`.
- *
- * Clears `out` on entry when non-null. Returns `1` when `p`, `b`, and `m` are all valid (and any
- * present `a` / `x` keys are valid), else `0`.
- *
- * # Safety
- * `out` must be null or writable for a [`PnCoopDiscTxt`]. `txt` must be null or readable for `len` bytes.
- */
-int pn_coop_disc_txt_parse(const uint8_t *txt,
-                           size_t len,
-                           struct PnCoopDiscTxt *out);
-
-/**
- * Appends one NUL-terminated `key=value` string in DNS-SD TXT wire format (1-byte length prefix + bytes)
- * to `out` at offset `at`, returning the new offset (or `at` unchanged if it exceeds 255 bytes or `cap`).
+ * `DM_COOP=auto[:<port>] | join:<IPv4>[:<port>] | host:<port> | off`, `DM_UID=<32 hex digits>` (the first 16 are Uid word 0). Returns 1
+ * configured, 0 when `coop` is null, empty, "off" or "0", -1 invalid (`err` says why). Defaults: platform 1, discovery on, the constant
+ * nxnative Uid. Internet play: `internet` "1" turns it on (null, empty or "0": off, and then `room` and `relay` are ignored and join
+ * takes loopback, RFC 1918 and 169.254/16 addresses only). On, join takes public addresses; `room` is the host's code (a visitor must
+ * give it, a host without one gets a new one, `room_new`); `relay` is `<IPv4>[:<port>]` and needs `auto`.
  *
  * # Safety
- * `out` must be null or writable for `cap` bytes; `kv` must be null or NUL-terminated;
- * `out` and `kv` must not overlap.
+ * `c` has room for a configuration; the texts are null or C strings; `err` is null or writable for `errn` bytes.
  */
-size_t pn_coop_disc_txt_put(uint8_t *out,
-                            size_t cap,
-                            size_t at,
-                            const char *kv);
+int coop_cfg_parse_ex(struct coop_cfg *c,
+                      const char *coop,
+                      const char *uid,
+                      const char *internet,
+                      const char *room,
+                      const char *relay,
+                      char *err,
+                      size_t errn);
 
 /**
- * Builds a DNS-SD TXT record in wire format (`p=`, `b=`, `m=`, optional `a=` and `x=`), returning bytes written.
+ * [`coop_cfg_parse_ex`] without internet play.
  *
  * # Safety
- * `out` must be null or writable for `cap` bytes; `build` must be null or NUL-terminated;
- * `ip` must be null or readable for `nip` entries when `nip > 0`.
+ * As there.
  */
-size_t pn_coop_disc_txt_make(uint8_t *out,
-                             size_t cap,
-                             int proto,
-                             const char *build,
-                             uint64_t mods,
-                             const uint32_t *ip,
-                             int nip);
+int coop_cfg_parse(struct coop_cfg *c, const char *coop, const char *uid, char *err, size_t errn);
 
 /**
- * Ranks a host's LAN addresses for its DNS-SD record, best first (at most `max`).
- *
- * Keeps only private (RFC 1918) and link-local (169.254/16) IPv4 addresses, deduplicates by IP,
- * and stably sorts by: reachable network (`is_public == 0`) before Public (`is_public != 0`),
- * private before link-local, and the default-route IP first among equals.
+ * The Uid `DM_UID` names when `DM_COOP` is set: 1 and `out` filled, else 0 (the host keeps its constant).
  *
  * # Safety
- * `mine` must be null or readable for `n` entries when `n > 0`;
- * `out` must be null or writable for `max` entries when `max > 0`.
+ * `out` is writable for 16 bytes.
  */
-int pn_coop_disc_host_addrs(const struct PnCoopAddr *mine,
-                            int n,
-                            uint32_t route,
-                            uint32_t *out,
-                            int max);
+int coop_env_uid(uint8_t *out);
 
 /**
- * Assembles and orders candidate LAN addresses for a resolved DNS-SD instance:
- * deduplicates `[resp_ip, txt.txt_ip, txt.txt_x[0..txt.txt_nx]]`, filters to non-zero LAN-allowed
- * IPv4s (loopback, private, link-local), keeps up to `min(max, 4)` entries, and when more than one
- * remains promotes the first address on a local subnet (`mine[0..nm]`) to index 0 while preserving
- * the relative order of the rest.
+ * The process's node, made on the first call; null when `DM_COOP` is unset, off or invalid (logged once). `DM_COOP_TCP=1` sets
+ * `tcp_only` (a TCP-only path such as an SSH tunnel; a station's choice, the host follows it).
  *
  * # Safety
- * `txt` may be null or readable as [`PnCoopDiscTxt`]; `mine` may be null or readable for `nm` entries
- * when `nm > 0`; `out` may be null or writable for `max` entries when `max > 0`.
+ * `hooks` is null or as [`coop_create`] wants them.
  */
-int pn_coop_disc_cand_addrs(uint32_t resp_ip,
-                            const struct PnCoopDiscTxt *txt,
-                            const struct PnCoopAddr *mine,
-                            int nm,
-                            uint32_t *out,
-                            int max);
+struct coop_node *coop_env_node(const struct coop_hooks *hooks);
 
 /**
- * Validates a DNS-SD instance name from the network: non-null, non-empty, NUL-terminated strictly
- * before `max` bytes, and containing no ASCII control characters (`< 0x20`) or DEL (`0x7F`).
+ * Whether `fd` is an open virtual socket.
  *
  * # Safety
- * `s` must be null or readable up to the first NUL byte or `max` bytes, whichever comes first.
+ * `n` is a live node.
  */
-int pn_coop_disc_name_ok(const char *s, size_t max);
+int coop_vnet_is(const struct coop_node *n, int fd);
 
 /**
- * Formats `ip[0..n]` as comma-separated dotted IPv4 addresses into `out` (NUL-terminated when
- * `cap > 0`), returning the number of non-NUL bytes written (clamped to `cap - 1`, or `0` if `cap == 0`).
+ * Only AF_INET datagram sockets made while nn::ldn is initialized are virtual: -ENETDOWN for anything else.
  *
  * # Safety
- * `out` must be null or writable for `cap` bytes; `ip` must be null or readable for `n` entries when `n > 0`.
+ * `n` is a live node.
  */
-int pn_coop_disc_addr_list(char *out,
-                           size_t cap,
-                           const uint32_t *ip,
-                           int n);
+int coop_vnet_socket(const struct coop_node *n,
+                     int family,
+                     int kind,
+                     int proto);
 
 /**
- * Classifies a host-order IPv4 address into `COOP_ADDR_*`.
+ * # Safety
+ * `n` is a live node; `sa` is null or readable for `len` bytes.
  */
-int pn_coop_ldn_addr4_class(uint32_t ip);
+int coop_vnet_bind(const struct coop_node *n, int fd, const void *sa, uint32_t len);
 
 /**
- * Returns a static VPN hint suffix for public ranges commonly handed out by VPNs, or `""`.
+ * # Safety
+ * `n` is a live node.
  */
-const char *pn_coop_ldn_addr4_vpn(uint32_t ip);
+int coop_vnet_close(const struct coop_node *n, int fd);
 
 /**
- * Classifies a 16-byte IPv6 address into `COOP_ADDR_*`. Returns `COOP_ADDR_INVALID` when `a` is null.
+ * # Safety
+ * `n` is a live node; `v` is null or readable for `len` bytes.
+ */
+int coop_vnet_setsockopt(const struct coop_node *n,
+                         int fd,
+                         int level,
+                         int opt,
+                         const void *v,
+                         uint32_t len);
+
+/**
+ * # Safety
+ * `n` is a live node; `v` and `len` are null, or `v` is writable for `*len` bytes.
+ */
+int coop_vnet_getsockopt(const struct coop_node *n,
+                         int fd,
+                         int level,
+                         int opt,
+                         void *v,
+                         uint32_t *len);
+
+/**
+ * # Safety
+ * `n` is a live node; `sa` and `len` are null, or `sa` is writable for `*len` bytes.
+ */
+int coop_vnet_getsockname(const struct coop_node *n, int fd, void *sa, uint32_t *len);
+
+/**
+ * The default destination (AF_UNSPEC: none); only its datagrams are received.
  *
  * # Safety
- * `a` must be null or readable for 16 bytes.
+ * `n` is a live node; `sa` is null or readable for `len` bytes.
  */
-int pn_coop_ldn_addr6_class(const uint8_t *a);
+int coop_vnet_connect(const struct coop_node *n, int fd, const void *sa, uint32_t len);
 
 /**
- * Returns 1 when `cls` is allowed under `scope`, else 0.
+ * # Safety
+ * `n` is a live node; `sa` and `len` are null, or `sa` is writable for `*len` bytes.
  */
-int pn_coop_ldn_addr_allowed(int scope, int cls);
+int coop_vnet_getpeername(const struct coop_node *n, int fd, void *sa, uint32_t *len);
 
 /**
- * FNV-1a 64-bit hash of `nn::ldn::SecurityConfig` (0x44 bytes: u16 SecurityMode, u16 PassphraseSize,
- * u8 Passphrase[64]).
- *
- * Only the first `PassphraseSize` bytes of the passphrase are the game's; the rest is whatever its
- * buffer held (Mario Kart 8 Deluxe sets 32 of the 64), which differs from console to console.
- * Hashing all 0x44 bytes made host and station disagree and every join came back `CONNECT_REJECTED`.
- * A config whose unused bytes are zero hashes as before.
+ * FIONREAD (the next datagram's size) and FIONBIO.
  *
  * # Safety
- * `sec` must be null or readable for `4 + min(PassphraseSize, 64)` bytes (a 0x44-byte `SecurityConfig`).
+ * `n` is a live node; `data` is null or an int.
  */
-uint64_t pn_coop_ldn_sec_config_hash(const uint8_t *sec);
+int coop_vnet_ioctl(const struct coop_node *n, int fd, uint32_t request, void *data);
 
 /**
- * Computes the 6-byte locally administered unicast MAC for a node inside `subnet`.
+ * # Safety
+ * `n` is a live node.
+ */
+int coop_vnet_fcntl(const struct coop_node *n, int fd, int cmd, int v);
+
+/**
+ * # Safety
+ * `n` is a live node; `buf` is readable for `len` bytes, `sa` is null or readable for `salen`.
+ */
+int64_t coop_vnet_sendto(const struct coop_node *n,
+                         int fd,
+                         const void *buf,
+                         uint64_t len,
+                         int _flags,
+                         const void *sa,
+                         uint32_t salen);
+
+/**
+ * # Safety
+ * `n` is a live node; `buf` is writable for `len` bytes; `sa` and `salen` are null, or `sa` is writable for `*salen`.
+ */
+int64_t coop_vnet_recvfrom(const struct coop_node *n,
+                           int fd,
+                           void *buf,
+                           uint64_t len,
+                           int flags,
+                           void *sa,
+                           uint32_t *salen);
+
+/**
+ * Poll over virtual descriptors only (negative ones are ignored): POLLIN when a datagram is queued, POLLOUT always. Waits up to
+ * `timeout_ms` (negative: 100 ms) through the sleep hook. The ready count, or -errno.
  *
  * # Safety
- * `uid` must be readable for 16 bytes and `out_mac` writable for 6 bytes (no-op if either is null).
+ * `n` is a live node; `fds` has `nfds` entries.
  */
-void pn_coop_ldn_node_mac(uint32_t subnet, const uint8_t *uid, int node, uint8_t *out_mac);
+int coop_vnet_poll(const struct coop_node *n,
+                   struct coop_pollfd *fds,
+                   uint64_t nfds,
+                   int timeout_ms);
 
 /**
- * Copies up to `n` bytes to the first NUL into `out`, replacing control bytes (`< 0x20` or `0x7F`)
- * with `'?'` and always NUL-terminating `out`. High bytes (`0x80..=0xFF`) are preserved.
+ * Select over Horizon's fd_set (1024 bits as u64 words); every descriptor set must be virtual. Rewrites the sets to the ready ones.
  *
  * # Safety
- * `out` must be null or writable for `n + 1` bytes; `p` must be null or readable up to the first NUL or `n` bytes.
+ * `n` is a live node; each set is null or has `(min(nfds, 1024) + 63) / 64` words.
  */
-void pn_coop_ldn_name(char *out,
-                      const uint8_t *p,
-                      size_t n);
-
-/**
- * Parses a 32-hex-digit `nn::account::Uid` (not all zero) into two little-endian `u64` words.
- * Returns 0 on success, -1 on invalid input (leaving `out` untouched).
- *
- * # Safety
- * `s` must be null or NUL-terminated; `out` must be null or writable for 16 bytes.
- */
-int pn_coop_ldn_parse_uid(const char *s, uint8_t *out);
-
-/**
- * Parses `DM_COOP` / `DM_UID` / `DM_COOP_INTERNET` / `DM_COOP_ROOM` / `DM_COOP_RELAY` into `out`.
- * Returns 1 when configured, 0 when off/unset, -1 on error (writing a message into `err[errn]`).
- *
- * # Safety
- * `out` must be writable; string inputs must be null or NUL-terminated; `err` must be null or
- * writable for `errn` bytes; `random`, when provided, must fill the buffer it is given.
- */
-int pn_coop_ldn_cfg_parse(struct PnCoopCfgParsed *out,
-                          const char *coop,
-                          const char *uid,
-                          const char *internet,
-                          const char *room,
-                          const char *relay,
-                          void (*random)(void*, size_t),
-                          char *err,
-                          size_t errn);
-
-/**
- * Builds the host's `0x480`-byte `nn::ldn::NetworkInfo` from `input` into `out_info`.
- *
- * # Safety
- * `input` must be readable; non-null fields inside `input` must be readable for their sizes
- * (`netcfg` 0x20, `session` 16, `server_random` 16, `adv` `min(advn, 0x180)`, `nodes` `node_count`);
- * `out_info` must be writable for `0x480` bytes.
- */
-void pn_coop_ldn_host_rebuild(const struct PnCoopLdnHostInput *input,
-                              uint8_t *out_info);
-
-/**
- * Validates a `0x480`-byte `NetworkInfo` received from a host. Returns 1 if sane, 0 otherwise
- * (writing the reason into `why[wn]`). Disconnected node slots and trailing advertise bytes are zeroed.
- *
- * # Safety
- * `info` must be null or readable and writable for `0x480` bytes; `why` must be null or writable for `wn` bytes.
- */
-int pn_coop_ldn_info_sane(uint8_t *info,
-                          char *why,
-                          size_t wn);
-
-/**
- * Evaluates an `nn::ldn::ScanFilter` (`0x60` bytes) against a `NetworkInfo` (`0x480` bytes).
- * `lcid` replaces `~0u64` in the filter when non-zero. Returns 1 on match, 0 otherwise.
- *
- * # Safety
- * `info` must be null or readable for `0x480` bytes; `filter` must be null or readable for `0x60` bytes.
- */
-int pn_coop_ldn_filter_match(const uint8_t *info,
-                             const uint8_t *filter,
-                             uint64_t lcid);
-
-/**
- * Refills a per-second token bucket (thousandths of a token) and consumes `n` whole tokens if available.
- * Returns 1 if taken, 0 if rate-limited.
- *
- * # Safety
- * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
- */
-int pn_coop_mp_bucket_take(int64_t *milli,
-                           int64_t *last,
-                           int64_t now,
-                           int64_t rate,
-                           int64_t burst,
-                           int64_t n);
-
-/**
- * Refills a per-minute auth-failure budget (thousandths of a failure) and returns 1 if at least one failure remains.
- *
- * # Safety
- * `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
- */
-int pn_coop_mp_fail_left(int64_t *milli,
-                         int64_t *last,
-                         int64_t now,
-                         int64_t per_min);
-
-/**
- * Finds the per-IP auth-failure slot for `ip`, or evicts and resets the slot unseen the longest (lowest `b.last`).
- *
- * # Safety
- * `slots` must point to `count` initialized `PnCoopFailIp` entries.
- */
-size_t pn_coop_mp_fail_ip_slot(struct PnCoopFailIp *slots,
-                               size_t count,
-                               uint32_t ip);
-
-/**
- * Encodes the 24-byte identity block (zero-padded 16-byte build ID clamped to 16 bytes + 8-byte LE mods).
- *
- * # Safety
- * `build` must be null or a NUL-terminated C string; `out` must be writable for 24 bytes.
- */
-void pn_coop_mp_ident_put(const char *build,
-                          uint64_t mods,
-                          uint8_t *out);
-
-/**
- * Decodes a 24-byte identity block: all-zero build becomes `""`, otherwise must be 16 lowercase hex digits `[0-9a-f]`.
- * Returns 1 on success, 0 on invalid build ID (leaving outputs untouched).
- *
- * # Safety
- * `buf` must be readable for 24 bytes; `build_out` writable for 17 bytes; `mods_out` writable for `u64`.
- */
-int pn_coop_mp_ident_get(const uint8_t *buf,
-                         char *build_out,
-                         uint64_t *mods_out);
-
-/**
- * Returns 1 if a datagram of `blen` bytes fits within `UDP_SAFE_MAX` (1200) for direct or relay UDP framing.
- */
-int pn_coop_mp_udp_fits(int auth,
-                        size_t blen,
-                        int relay);
-
-/**
- * Builds a virtual datagram (12-byte header + payload) into `out`. Returns total bytes written, or 0 on overflow/small `cap`.
- *
- * # Safety
- * `payload` must be readable for `len` bytes (may be null when `len == 0`); `out` writable for `cap` bytes and non-overlapping.
- */
-size_t pn_coop_mp_dg_build(uint32_t sip,
-                           uint16_t sport,
-                           uint32_t dip,
-                           uint16_t dport,
-                           const uint8_t *payload,
-                           size_t len,
-                           uint8_t *out,
-                           size_t cap);
-
-/**
- * Parses and validates a virtual datagram header (`len >= 12 && len - 12 <= COOP_DGRAM_MAX`).
- * Returns 1 on success, 0 on invalid length or null buffer. Output pointers may be null if unwanted.
- *
- * # Safety
- * `buf` must be readable for `len` bytes; each non-null output pointer must be writable.
- */
-int pn_coop_mp_dg_parse(const uint8_t *buf,
-                        size_t len,
-                        uint32_t *src_ip,
-                        uint32_t *dst_ip,
-                        uint16_t *src_port,
-                        uint16_t *dst_port);
-
-/**
- * Encodes a TCP frame (4-byte LE length + 1-byte type + body + optional 16-byte HMAC tag) into `out`.
- * Advances `link.seq_tx` when `link` is keyed. Returns total wire bytes written, or 0 if invalid or `cap` is too small.
- *
- * # Safety
- * `link` must be null or a valid `PnCoopLink`; `body` readable for `len` (may be null when `len == 0`); `out` writable for `cap` and non-overlapping.
- */
-size_t pn_coop_mp_frame_encode(struct PnCoopLink *link,
-                               uint8_t msg_type,
-                               const uint8_t *body,
-                               size_t len,
-                               uint8_t *out,
-                               size_t cap);
-
-/**
- * Decodes and optionally authenticates the next TCP frame in `rx[..rx_len]`.
- * Returns `0` if incomplete, `1` if valid (advancing `link.seq_rx` when keyed), `-1` for bad frame length, `-2` for bad auth tag.
- *
- * # Safety
- * `link` must be null or a valid `PnCoopLink`; `rx` readable for `rx_len` bytes (may be null when `rx_len < 5`); non-null outputs writable.
- */
-int pn_coop_mp_frame_decode(struct PnCoopLink *link,
-                            const uint8_t *rx,
-                            size_t rx_len,
-                            uint8_t *msg_type_out,
-                            size_t *body_off_out,
-                            size_t *body_len_out,
-                            size_t *frame_len_out);
-
-/**
- * Encodes a `PCU1` (16-byte header) or `PCU3` (24-byte header + 16-byte tag) UDP packet in place.
- * The body of `blen` bytes must already sit at `buf + (auth ? 24 : 16)`.
- * Returns total wire length, or 0 if unkeyed/invalid/too small `cap`.
- *
- * # Safety
- * `buf` must be writable for `cap` bytes with body initialized at `buf + uhdr`; `link` valid when `auth != 0`.
- */
-size_t pn_coop_mp_udp_encode(int auth,
-                             struct PnCoopLink *link,
-                             uint8_t msg_type,
-                             uint64_t token,
-                             uint8_t *buf,
-                             size_t blen,
-                             size_t cap);
-
-/**
- * Parses a `PCU1` (protocol 2) UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
- *
- * # Safety
- * `buf` must be readable for `len` bytes; non-null output pointers writable.
- */
-int pn_coop_mp_udp_parse_v2(const uint8_t *buf,
-                            size_t len,
-                            uint8_t *msg_type_out,
-                            uint64_t *token_out,
-                            size_t *body_off_out,
-                            size_t *body_len_out);
-
-/**
- * Parses a `PCU3` (protocol 3) UDP packet header (before tag verification). Returns 1 on valid magic/length, 0 otherwise.
- *
- * # Safety
- * `buf` must be readable for `len` bytes; non-null output pointers writable.
- */
-int pn_coop_mp_udp_parse_v3_hdr(const uint8_t *buf,
-                                size_t len,
-                                uint8_t *msg_type_out,
-                                uint64_t *token_out,
-                                uint64_t *seq_out,
-                                size_t *body_off_out,
-                                size_t *body_len_out);
-
-/**
- * Verifies the trailing 16-byte HMAC tag and 64-packet replay window of a `PCU3` UDP packet.
- * Returns `1` if valid, `-1` if bad tag or unkeyed/invalid arguments, `-2` if replayed/too old.
- *
- * # Safety
- * `link` must be valid; `buf` readable for `len` bytes.
- */
-int pn_coop_mp_udp_verify_v3(struct PnCoopLink *link, const uint8_t *buf, size_t len, uint64_t seq);
-
-/**
- * Encodes a 32-byte `PKR1` relay hello message into `out`.
- *
- * # Safety
- * `room` must be null or readable for 16 bytes; `out` writable for 32 bytes.
- */
-void pn_coop_mp_relay_hello(uint8_t kind,
-                            const uint8_t *room,
-                            uint32_t id,
-                            uint32_t cookie,
-                            int want_udp,
-                            uint8_t *out);
-
-/**
- * Encodes a 16-byte `PKR1` `RLY_PING` message into `out`.
- *
- * # Safety
- * `out` must be writable for 16 bytes.
- */
-void pn_coop_mp_relay_ping(uint8_t *out);
-
-/**
- * Parses a 16-byte `PKR1` relay message. Returns 1 on valid magic/length, 0 otherwise.
- *
- * # Safety
- * `buf` must be readable for `len` bytes; non-null output pointers writable.
- */
-int pn_coop_mp_relay_parse_msg(const uint8_t *buf,
-                               size_t len,
-                               uint8_t *msg_type_out,
-                               uint8_t *code_out,
-                               uint32_t *arg_out,
-                               uint32_t *cookie_out);
-
-/**
- * Returns the static human-readable explanation string for a `RLY_E_*` error code.
- */
-const char *pn_coop_mp_relay_err(int code);
-
-/**
- * Encodes a 16-byte `PRU1` `RLY_XU_BIND` message into `out`.
- *
- * # Safety
- * `out` must be writable for 16 bytes.
- */
-void pn_coop_mp_x_bind_encode(uint64_t rtok, uint8_t *out);
-
-/**
- * Builds a `PCU3` `U_DGRAM` + tag in `dg_buf` (body already at `dg_buf + 24`) and wraps it in a 16-byte `PRU1` `RLY_XU_DATA` packet in `out`.
- * Returns total wire length written to `out`, or 0 on error/small `cap`.
- *
- * # Safety
- * `link` valid; `dg_buf` writable for `24 + blen + 16` with body at `dg_buf + 24`; `out` writable for `cap` and non-overlapping with `dg_buf`.
- */
-size_t pn_coop_mp_x_data_encode(struct PnCoopLink *link,
-                                uint64_t rtok,
-                                uint64_t token,
-                                uint8_t *dg_buf,
-                                size_t blen,
-                                uint8_t *out,
-                                size_t cap);
-
-/**
- * Parses a `PRU1` relay UDP packet header. Returns 1 on valid magic/length, 0 otherwise.
- *
- * # Safety
- * `buf` must be readable for `len` bytes; non-null output pointers writable.
- */
-int pn_coop_mp_x_parse(const uint8_t *buf,
-                       size_t len,
-                       uint8_t *msg_type_out,
-                       uint8_t *flags_out,
-                       uint64_t *rtok_out,
-                       size_t *inner_off_out,
-                       size_t *inner_len_out);
-
-/**
- * Computes the next relay-UDP bind timestamp: +5000 ms once active, +100 ms during initial fast window, +1000 ms otherwise.
- */
-int64_t pn_coop_mp_x_next_bind_ms(int64_t now,
-                                  int x_on,
-                                  int64_t x_fast);
-
-/**
- * Encodes a `M_HELLO` body (23 bytes without auth, 39 bytes with auth nonce). Returns bytes written, or 0 on null required pointers.
- *
- * # Safety
- * `uid` readable for 16 bytes; `nonce` readable for 16 bytes when `auth != 0`; `out` writable for 23 or 39 bytes.
- */
-size_t pn_coop_mp_hello_encode(uint16_t proto,
-                               uint8_t platform,
-                               const uint8_t *uid,
-                               int auth,
-                               const uint8_t *nonce,
-                               uint8_t *out);
-
-/**
- * Encodes a 32-byte `M_WELCOME` body into `out`. When `full == 0`, only magic and protocol are populated.
- *
- * # Safety
- * `build` null or NUL-terminated C string; `out` writable for 32 bytes.
- */
-void pn_coop_mp_welcome_encode(uint16_t proto,
-                               uint16_t udp_port,
-                               int full,
-                               const char *build,
-                               uint64_t mods,
-                               uint8_t *out);
-
-/**
- * Encodes a 22-byte `M_AUTH_CHAL` body (magic, protocol 3, host nonce) into `out`.
- *
- * # Safety
- * `nh` readable for 16 bytes; `out` writable for 22 bytes.
- */
-void pn_coop_mp_chal_encode(const uint8_t *nh, uint8_t *out);
-
-/**
- * Checks whether a 0x480-byte `NetworkInfo` lists station `node` (1..7) as connected with matching ID and subnet address.
- *
- * # Safety
- * `info` must be null or readable for 0x480 bytes.
- */
-int pn_coop_mp_info_lists(const uint8_t *info,
-                          int node);
-
-/**
- * Filters a host's `M_REFUSE` code so only valid `nn::ldn` Connect result codes reach the game.
- */
-uint32_t pn_coop_mp_refuse_code(uint32_t r);
-
-/**
- * Extracts and clamps a `M_KICK` disconnect reason byte into `[COOP_DR_BY_USER, COOP_DR_SIGNAL_LOST]`.
- *
- * # Safety
- * `buf` must be readable for `len` bytes (may be null when `len == 0`).
- */
-int pn_coop_mp_kick_reason(const uint8_t *buf,
-                           size_t len);
-
-/**
- * Compares local and peer build IDs (first 16 chars if both non-empty) and mod fingerprints.
- * Returns `0` compatible, `1` build differs, `2` mods differ.
- *
- * # Safety
- * `local_build` and `peer_build` must be null or NUL-terminated C strings.
- */
-int pn_coop_mp_peer_compat(const char *local_build,
-                           uint64_t local_mods,
-                           const char *peer_build,
-                           uint64_t peer_mods);
-
-/**
- * Selects a free host connection slot (returned as `>= 0`, or `-1`), counts unjoined links from `incoming_ip`,
- * and when full and `can_evict != 0`, selects the evictable unjoined link from the address with the most unjoined links (oldest first).
- *
- * # Safety
- * All array pointers must be readable for `count` elements (when `count > 0`); non-null output pointers writable.
- */
-int pn_coop_mp_accept_slot(const int *states,
-                           const int *nodes,
-                           const uint32_t *peer_ips,
-                           const int *relays,
-                           const int64_t *opened,
-                           size_t count,
-                           uint32_t incoming_ip,
-                           int can_evict,
-                           int *pending_out,
-                           int *evict_out);
-
-/**
- * Computes station dial retry backoff in milliseconds (`min(500 * fails, is_cfg ? 1000 : 5000)`).
- */
-int64_t pn_coop_mp_dial_backoff_ms(int fails, int is_cfg);
-
-/**
- * Formats a host-order IPv4 address as dotted-decimal NUL-terminated ASCII into `out` (up to 16 bytes).
- *
- * # Safety
- * `out` must be writable for 16 bytes.
- */
-void pn_coop_mp_ipstr(uint32_t ip,
-                      char *out);
-
-/**
- * Formats `"<ip>:<port> (<name>)"` (or `"<ip>:<port>"` when `name` is null/empty) into `out` with `snprintf` truncation.
- *
- * # Safety
- * `name` must be null or a NUL-terminated C string; `out` writable for `cap` bytes.
- */
-void pn_coop_mp_peer_tag(uint32_t ip,
-                         uint16_t port,
-                         const char *name,
-                         char *out,
-                         size_t cap);
+int coop_vnet_select(const struct coop_node *n,
+                     int nfds,
+                     uint64_t *rd,
+                     uint64_t *wr,
+                     uint64_t *ex,
+                     int timeout_ms);
 
 /**
  * Sanitizes a `NodeInfo` `userName` (at most `n` bytes, stopping at the first NUL) into `out`.
@@ -1166,204 +927,6 @@ int pn_mp_local_kick_target(const struct PnLocalRoomSnap *snap, int node, uint32
  * `out` must be non-null and writable for a `PnLocalHostList`.
  */
 int pn_mp_local_parse_hosts(const char *spec, struct PnLocalHostList *out);
-
-/**
- * Allocates a virtual socket table (`next_eph = 49152`) bound to the node's log hook.
- *
- * # Safety
- * `log_user` must remain valid for any `log_cb` invocation until [`pn_hz_vnet_free`] is called.
- */
-struct PnCoopVnet *pn_hz_vnet_new(PnCoopLog log_cb, void *log_user);
-
-/**
- * Frees a table from [`pn_hz_vnet_new`]; `NULL` is a no-op.
- *
- * # Safety
- * `v` is `NULL` or a live pointer returned by [`pn_hz_vnet_new`].
- */
-void pn_hz_vnet_free(struct PnCoopVnet *v);
-
-/**
- * Returns `1` when `fd` names an open virtual socket in `v`, else `0`.
- *
- * # Safety
- * `v` is `NULL` or a valid pointer from [`pn_hz_vnet_new`].
- */
-int32_t pn_hz_vnet_is(const struct PnCoopVnet *v, int32_t fd);
-
-/**
- * Opens a virtual `AF_INET` / `SOCK_DGRAM` socket when LDN is active.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access.
- */
-int32_t pn_hz_vnet_socket(struct PnCoopVnet *v,
-                          bool ldn_active,
-                          int32_t family,
-                          int32_t sock_type,
-                          int32_t proto);
-
-/**
- * Binds a virtual socket to a local port and optional virtual interface address.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
- */
-int32_t pn_hz_vnet_bind(struct PnCoopVnet *v,
-                        int32_t fd,
-                        const void *sa,
-                        uint32_t len,
-                        uint32_t subnet,
-                        uint32_t own_ip);
-
-/**
- * Closes a virtual socket, logging its counters and dropping queued datagrams.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access.
- */
-int32_t pn_hz_vnet_close(struct PnCoopVnet *v, int32_t fd);
-
-/**
- * Applies `SOL_SOCKET` options (`SO_BROADCAST`, `SO_RCVBUF`, `SO_SNDBUF`, `SO_RCVTIMEO`).
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `val`, when non-null, is readable for `len` bytes.
- */
-int32_t pn_hz_vnet_setsockopt(struct PnCoopVnet *v,
-                              int32_t fd,
-                              int32_t level,
-                              int32_t opt,
-                              const void *val,
-                              uint32_t len);
-
-/**
- * Reads `SOL_SOCKET` options (`SO_RCVTIMEO`, `SO_BROADCAST`, `SO_RCVBUF`, `SO_SNDBUF`, `SO_TYPE`, `SO_ERROR`).
- *
- * # Safety
- * `v` is `NULL` or valid; when both `val` and `len` are non-null, `val` is writable for `*len` bytes.
- */
-int32_t pn_hz_vnet_getsockopt(const struct PnCoopVnet *v,
-                              int32_t fd,
-                              int32_t level,
-                              int32_t opt,
-                              void *val,
-                              uint32_t *len);
-
-/**
- * Writes the local `sockaddr_in` of a virtual socket.
- *
- * # Safety
- * `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
- */
-int32_t pn_hz_vnet_getsockname(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len);
-
-/**
- * Implements `F_GETFL` and `F_SETFL`, preserving whichever `O_NONBLOCK` bit (`0x800` or `4`) the game used.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access.
- */
-int32_t pn_hz_vnet_fcntl(struct PnCoopVnet *v,
-                         int32_t fd,
-                         int32_t cmd,
-                         int32_t val);
-
-/**
- * Sets or clears (`AF_UNSPEC`) the default destination and source filter of a virtual UDP socket.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
- */
-int32_t pn_hz_vnet_connect(struct PnCoopVnet *v, int32_t fd, const void *sa, uint32_t len);
-
-/**
- * Writes the connected peer's `sockaddr_in`, or `-ENOTCONN` when unconnected.
- *
- * # Safety
- * `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
- */
-int32_t pn_hz_vnet_getpeername(const struct PnCoopVnet *v, int32_t fd, void *sa, uint32_t *len);
-
-/**
- * Handles `FIONREAD` (next datagram size) and `FIONBIO`, returning `-ENOTTY` otherwise.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `data`, when non-null, is valid for 4 bytes.
- */
-int32_t pn_hz_vnet_ioctl(struct PnCoopVnet *v, int32_t fd, uint32_t request, void *data);
-
-/**
- * Validates and prepares a virtual `sendto`, autobinding, updating counters and logging.
- * On success returns `len` as `i64` and fills `out_target` for `cmp_route`.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `buf` (`len > 0`), `sa` (`salen` bytes) and `out_target` are valid when non-null.
- */
-int64_t pn_hz_vnet_sendto_prep(struct PnCoopVnet *v,
-                               int32_t fd,
-                               bool ldn_ready,
-                               uint32_t subnet,
-                               const void *buf,
-                               uint64_t len,
-                               const void *sa,
-                               uint32_t salen,
-                               struct PnCoopSendTarget *out_target);
-
-/**
- * Attempts one non-blocking receive; returns bytes/`MSG_TRUNC` full len, `-EBADF`/`-EAGAIN`, or [`PN_VNET_WAIT`].
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `buf`, `sa`/`salen` and `out_rcvtimeo_ms` are writable when non-null.
- */
-int64_t pn_hz_vnet_recvfrom_try(struct PnCoopVnet *v,
-                                int32_t fd,
-                                bool io_on,
-                                void *buf,
-                                uint64_t len,
-                                int32_t flags,
-                                void *sa,
-                                uint32_t *salen,
-                                int64_t *out_rcvtimeo_ms);
-
-/**
- * Evaluates one `poll` pass across `nfds` entries, updating `revents` and returning the ready count.
- *
- * # Safety
- * `v` is `NULL` or valid; when `nfds > 0`, `fds` points to `nfds` valid [`PnCoopPollFd`] structs.
- */
-int32_t pn_hz_vnet_poll_once(const struct PnCoopVnet *v,
-                             struct PnCoopPollFd *fds,
-                             uint64_t nfds);
-
-/**
- * Evaluates one `select` pass over up to 1024 descriptors; returns ready count, `-EINVAL`, or `-EBADF`.
- *
- * # Safety
- * `v` is `NULL` or valid; non-null `*_in`/`*_out` pointers cover `(min(nfds, 1024) + 63) / 64` `u64` words.
- */
-int32_t pn_hz_vnet_select_once(const struct PnCoopVnet *v,
-                               int32_t nfds,
-                               const uint64_t *rd_in,
-                               const uint64_t *wr_in,
-                               const uint64_t *ex_in,
-                               uint64_t *rd_out,
-                               uint64_t *wr_out,
-                               uint64_t *ex_out);
-
-/**
- * Delivers an inbound virtual UDP datagram to the first matching bound socket in `v`.
- *
- * # Safety
- * `v` is `NULL` or valid with exclusive access; `data` is readable for `len` bytes when `len > 0`.
- */
-void pn_hz_vnet_deliver(struct PnCoopVnet *v,
-                        uint32_t src_ip,
-                        uint16_t src_port,
-                        uint32_t dst_ip,
-                        uint16_t dst_port,
-                        const uint8_t *data,
-                        size_t len);
 
 /**
  * Returns `1` when an online session is currently open, or `0` otherwise.
@@ -1693,88 +1256,23 @@ size_t pn_mp_online_presence_read(char *out, size_t cap);
 void pn_mp_online_presence_reset(void);
 
 /**
- * Decodes a pin string (`s`, length `n`) into 32 bytes at `out`.
+ * Sets the verification of an `mbedtls_ssl_config`: always required, with the host name of `mbedtls_ssl_set_hostname`. A
+ * redirected connection trusts its provider's CA and, for a self-signed server only, the key pinned to that server's name; any
+ * other trusts the phone's system CAs.
  *
  * # Safety
- * `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
+ * `conf` is an initialized `mbedtls_ssl_config`; `t` is filled in and outlives the handshake.
  */
-bool pn_mp_trust_decode_pin(const char *s,
-                            size_t n,
-                            uint8_t *out);
+void pn_trust_conf(void *conf,
+                   struct pn_trust_t *t);
 
 /**
- * Adds one `host` / `pin` entry to `pins`.
+ * What the server was verified against, for the log.
  *
  * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
+ * `t` was given to [`pn_trust_conf`].
  */
-bool pn_mp_trust_add_pin(struct PnTrustPins *pins,
-                         const char *host,
-                         size_t hn,
-                         const char *pin,
-                         size_t n);
-
-/**
- * Parses a comma-separated `host=pin` environment string into `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
- */
-void pn_mp_trust_add_pins_env(struct PnTrustPins *pins,
-                              const char *env);
-
-/**
- * Adds the legacy Nextendo default SPKI pins to `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`].
- */
-void pn_mp_trust_add_legacy_defaults(struct PnTrustPins *pins);
-
-/**
- * Returns true if `(host, sha256)` matches an entry in `pins`.
- *
- * # Safety
- * `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
- */
-bool pn_mp_trust_pins_match(const struct PnTrustPins *pins,
-                            const char *host,
-                            const uint8_t *sha256);
-
-/**
- * Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
- */
-bool pn_mp_trust_can_forgive(int depth, bool has_next, uint32_t flags, uint32_t forgive_mask);
-
-/**
- * Applies redirected-certificate pin-forgiveness policy.
- *
- * If eligible per [`pn_mp_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
- * to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
- *
- * # Safety
- * `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
- */
-bool pn_mp_trust_verify_redirected(const struct PnTrustPins *pins,
-                                   const char *host,
-                                   const uint8_t *sha256,
-                                   int depth,
-                                   bool has_next,
-                                   uint32_t *flags,
-                                   uint32_t forgive_mask);
-
-/**
- * True when `provider` selects legacy Nextendo defaults (NULL, empty, or `"nextendo"` case-insensitively).
- *
- * # Safety
- * When non-null, `provider` must be a NUL-terminated C string.
- */
-bool pn_mp_trust_is_legacy_provider(const char *provider);
-
-/**
- * Static NUL-terminated log label describing what a server certificate was verified against.
- */
-const char *pn_mp_trust_how(bool pinned, bool redirected, bool has_provider_ca);
+const char *pn_trust_how(const struct pn_trust_t *t);
 
 #ifdef __cplusplus
 }  // extern "C"

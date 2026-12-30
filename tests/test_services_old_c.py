@@ -40,7 +40,7 @@ class TestServicesOldC(unittest.TestCase):
         self.same("account")
 
     def test_offline_and_the_co_op_node(self) -> None:
-        self.same("offline", f"-I{ROOT / 'engine/peanuts/coop'}")
+        self.same("offline")
 
     def test_ro(self) -> None:
         self.same("ro")

@@ -186,7 +186,7 @@ after the game started, the card offers **Restart online**. Progress since the l
 | Independent cloud saves hub, backends (Rustendo, WebDAV / Nextcloud, synced folder) and ledger | `app/src/main/java/dev/peanuts/cloud/` |
 | Neutral env fallback, `OnlineProviderKind` JWT policy, JWT validation, redirect matching and SPKI pin decoder in Rust | `crates/rt-config/src/online.rs` |
 | Multiplayer runtime crate (`shared/`, `online/`, `local/`) and C header `engine/include/pn_multiplayer.h` | [crates/rt-multiplayer/README.md](../../../crates/rt-multiplayer/README.md) |
-| TLS SPKI pin table, provider CA selection and redirected-certificate pin-forgiveness policy in Rust | `crates/rt-multiplayer/src/online/trust.rs` |
+| TLS SPKI pin table, provider CA selection and redirected-certificate pin-forgiveness policy in Rust | `crates/rt-multiplayer/src/online/trust.rs`, `trust/tls.rs` |
 | Host online layer: sockets, TLS wiring, account, direct `id_token`, friends stubs | [engine/peanuts/net/README.md](../../../engine/peanuts/net/README.md) |
 | Rooms, room codes, player list and shared player ID | [Peanuts Local](../local/README.md), `app/src/main/java/dev/peanuts/local/` |
 | Co-op module over `nn::ldn`, `nn::socket` and `nn::pctl` | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |

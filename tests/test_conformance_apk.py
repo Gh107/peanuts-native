@@ -617,7 +617,6 @@ public class ConformanceDriver {
                 f"-I{ROOT / 'third_party/vulkan-headers/include'}",
                 f"-I{ROOT / 'engine/host'}",
                 f"-I{ROOT / 'engine/host/android'}",
-                f"-I{ROOT / 'engine/peanuts/coop'}",
             ]
             common = ["-fsyntax-only", "-std=gnu11", "-Wall", "-Wno-unused-function", "-Wno-format", "-D_GNU_SOURCE", "-DNX_COOP_VENDOR=1"]
 

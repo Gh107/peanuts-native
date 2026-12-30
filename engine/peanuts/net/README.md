@@ -19,13 +19,13 @@ code is left as the rewriter leaves it; what changes is the system it calls.
 | `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), nsd's server names, pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
 | `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses, plus minimal RSA-2048 signing and display-version helpers for `crates/rt-multiplayer/src/online/account.rs` |
 | `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `host_os/sf.rs`: `sf_new_session`) |
-| `pn_trust.c`, `pn_nextendo_ca.h` | Mbed TLS certificate verification wiring; delegates pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy to `crates/rt-multiplayer/src/online/trust.rs`; `pn_nextendo_ca.h` applies only in legacy Nextendo mode |
+| `crates/rt-multiplayer/src/online/trust/tls.rs`, `nextendo_ca.pem` beside it | which server certificates `pn_ssl.c` trusts: Mbed TLS certificate verification, the CAs and the pins of the start; `nextendo_ca.pem` applies only in legacy Nextendo mode |
 | `crates/rt-multiplayer/src/online/account.rs` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`), token renewal (`nxhost_nextendo_token` / `nxhost_online_id_token`), and the error applet on the host stack (`pn_account_force`) |
 | `crates/rt-multiplayer/src/online/friends.rs` | friends, play-history, session, and presence `pnforce` hooks (`pn_friends_force`), `pn_online_session` / `pn_online_players` aliases, and `AddPlayHistory` recording without filtering against the local display name |
 | `crates/rt-multiplayer/src/online/force.rs` | shared Android arm64 `ForceEntry` and `pn_force_big_stub!` big-stack trampoline helper for `pnforce` tables |
 | `pn_mbedtls_config.h` | Mbed TLS's threading, for the library and this folder alike |
 | `crates/rt-config/src/online.rs` | neutral env fallback (`pn_rt_online_env`), account check, JWT shape validation, redirect suffix/exact host list matching, SPKI pin decoder, and `OnlineProviderKind` token `kid`/`claim` policy |
-| `crates/rt-multiplayer/src/online/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules (`pn_mp_trust_*`) |
+| `crates/rt-multiplayer/src/online/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules |
 
 The SDK's socket API (Mario Kart 8 Deluxe's SDK 4.4, on musl) mixes numberings: socket option levels and names and
 `sockaddr` are FreeBSD's, but error numbers, `fcntl`'s `O_NONBLOCK`, poll events and `MSG_*` flags are Linux's. The
@@ -47,15 +47,14 @@ Active providers supply their server endpoints, NAT responder, CA certificate, a
   fallback) to resolve the NAT responder host (for example `nncs2`), and writes `PN_ONLINE_CA_FILE`, `PN_ONLINE_SERVER`,
   `PN_ONLINE_NAT`, `PN_ONLINE_REDIRECT_SUFFIXES`, and `PN_ONLINE_REDIRECT_EXACT`.
 - **Nextendo (legacy mode only):** Nextendo's historical redirect addresses (`51.178.29.194` and NAT responder
-  `164.132.111.120`, from Prelude-Nextendo's `source/nextendo_config.h`), `pn_nextendo_ca.h` (SHA-256 fingerprint
+  `164.132.111.120`, from Prelude-Nextendo's `source/nextendo_config.h`), `nextendo_ca.pem` (SHA-256 fingerprint
   `A6:54:C0:EF:…:C6:6D:49`), and its two default SPKI pins apply only when `PN_ONLINE_LEGACY_NEXTENDO=1` or the legacy
   `nextendo` provider is active without `PN_ONLINE_CA_FILE`.
 
-Every TLS connection verifies the server's certificate, with its host name (`pn_trust.c` calling
-`crates/rt-multiplayer/src/online/trust.rs`):
+Every TLS connection verifies the server's certificate, with its host name (`crates/rt-multiplayer/src/online/trust/tls.rs`):
 
 - **A connection to an address of the redirect** trusts the active provider's CA (`PN_ONLINE_CA_FILE`) or, in legacy mode,
-  Nextendo Network's root CA (`pn_nextendo_ca.h`). When a redirected host presents a self-signed certificate with no CA chain
+  Nextendo Network's root CA (`nextendo_ca.pem`). When a redirected host presents a self-signed certificate with no CA chain
   and no matching host name, it is accepted only if its SubjectPublicKeyInfo SHA-256 matches an explicit pin for that host
   (or `*`) from `PN_ONLINE_PIN` (hex or base64, optional `sha256/` prefix; legacy pins `770551f1…74b8` and `02baa0f9…b925`
   apply only in legacy mode). An expired certificate, or one not valid yet, still fails.
@@ -118,7 +117,7 @@ switch and may come from `env.txt`.
 | `PN_ONLINE_SERVER`, `PN_ONLINE_NAT` | dynamic DNS redirect host/IP and NAT check responder (legacy Nextendo IPs are used only in explicit legacy mode) |
 | `PN_ONLINE_REDIRECT_SUFFIXES` | comma-separated domain suffixes matched by `pn_rt_online_host_matches_redirect` for dynamic DNS redirection |
 | `PN_ONLINE_REDIRECT_EXACT` | comma-separated exact hostnames matched by `pn_rt_online_host_matches_redirect` for dynamic DNS redirection |
-| `PN_ONLINE_CA_FILE` | PEM file path for the active provider's root CA (`pn_trust.c`) |
+| `PN_ONLINE_CA_FILE` | PEM file path for the active provider's root CA (`online/trust/tls.rs`) |
 | `PN_ONLINE_PIN` | comma-separated `host=<pin>` or `*=<pin>` SHA-256 SPKI pins (64 hex chars or base64, optional `sha256/` prefix) |
 | `PN_ONLINE_LEGACY_NEXTENDO=1` | explicit legacy switch to keep Nextendo's historical default redirect addresses when no dynamic server is set |
 | `PN_NET_TRACE=1` | every socket and ssl call on the game's connections, with its result and the game's call site |
@@ -168,7 +167,7 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
   upstream's failures showed "An error has occurred" at character select), Mario Kart 8 Deluxe joins a Worldwide room and
   finishes a race against other players over Pia's peer-to-peer (about 750 KB each way). Mii heads draw nothing (the
   host's MiiModel stand-in, as offline).
-- 2026-11-16: server certificates are verified (`pn_trust.c`, above). Checked on the PC against the live servers with the same code
+- 2026-11-16: server certificates are verified (then in `pn_trust.c`, above). Checked on the PC against the live servers with the same code
   and Mbed TLS build: 14 of 14 cases as expected (Nextendo's account, `znc` and NAT-check hosts by its CA, Mario Kart's game server
   by its pinned key on both addresses; a wrong name, another self-signed key, an untrusted root and an expired certificate refused;
   Nextendo's CA and the pin refused off the redirect; github.com by the system's CAs). The AYN Thor's Android 13 store
@@ -213,7 +212,7 @@ The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_s
   moved ~4.2 MB each way (`4,214,916 / 4,149,556` and `4,153,060 / 4,210,372` bytes) with zero `[RED]` errors.
 - Open: a Poll that mixes the game's sockets with upstream's eventfds reports nothing for the eventfds; ssl calls on
   a connection after its Destroy fail (`cn_id`), which Mario Kart only does while tearing down.
-- Done in `crates/rt-multiplayer`: `peanuts_local.c`, `pn_friends.c`, and `pn_account.c` are retired into `local/room.rs`,
-  `online/friends.rs`, and `online/account.rs` (sharing `online/force.rs` for Android arm64 `pnforce` big-stack stubs). Only
-  `pn_net.c`, `pn_ssl.c`, and `pn_trust.c` remain in C under `engine/peanuts/net/`.
+- Done in `crates/rt-multiplayer`: `peanuts_local.c`, `pn_friends.c`, `pn_account.c` and `pn_trust.c` are retired into `local/room.rs`,
+  `online/friends.rs`, `online/account.rs` and `online/trust/tls.rs` (sharing `online/force.rs` for Android arm64 `pnforce` big-stack stubs). Only
+  `pn_net.c` and `pn_ssl.c` remain in C under `engine/peanuts/net/`.
 - Open, not tested on a device: standby and quitting in the middle of an online race.

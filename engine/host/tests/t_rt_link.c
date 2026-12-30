@@ -29,7 +29,7 @@ int main(void) {
     CHECK(!pn_pso_has_cap(NULL, 0, 1) && pn_hz_audren_effects((const uint8_t[64]){0}) == -1);
     CHECK(pn_tex_srgb_twin(37) == 43 && pn_bcn_is_nvn_format(0x41) && !pn_bcn_is_nvn_format(0));   // 37: R8G8B8A8_UNORM, 43 its sRGB view
     CHECK(pn_vkb_diag_begin() == 0 && pn_nvn_prog_owns(&(PnNvnProgram){.serial = 1}));
-    CHECK(pn_mp_online_session() == 0 && !pn_mp_trust_is_legacy_provider("rustendo"));
+    CHECK(pn_mp_online_session() == 0 && coop_env_uid((uint8_t[16]){0}) == 0);
     if (fails) return 1;
     printf("t_rt_link: ok (librt_host.a: all thirteen parts linked and answering)\n");
     return 0;

@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn dm_sk_udp_recv(fd: c_int, to: Out, n: u64, flags: c_int, from: Out, len: *mut u32) -> i64;
     fn dm_sk_poll(fds: Out, n: u64, ms: c_int) -> c_int;
     fn dm_sk_select(n: c_int, read: Data, write: Data, except: Data, timeout: Data) -> c_int;
-    // coop.h
+    // pn_multiplayer.h
     fn coop_vnet_socket(node: Node, family: c_int, kind: c_int, protocol: c_int) -> c_int;
     fn coop_vnet_bind(node: Node, fd: c_int, address: Data, len: u32) -> c_int;
     fn coop_vnet_connect(node: Node, fd: c_int, address: Data, len: u32) -> c_int;

@@ -2,11 +2,12 @@
 // crates/rt-horizon/src/host_os/offline.rs, offline/ldn.rs, offline/socket.rs and coop.rs against the C they were ported from (services.h): every hook many times with random
 // arguments, over a stand-in for the co-op module and for hle_net.c's sockets that traces each call with its arguments, without a co-op node and with one. engine/host/tests/t_net_coop.c
 // has them with the real module. Built and run by tests/test_services_old_c.py.
+#define OWN_COOP
 #include "services.h"
 #define NX_COOP_VENDOR 1
 #include <pthread.h>
 #include <stdatomic.h>
-#include "coop.h"
+#include "../include/pn_multiplayer.h"
 // Both sides call the co-op module and hle_net.c by the same names; the names of hle_coop.c are the old C's own here
 #define dm_coop_set_event old_dm_coop_set_event
 #define dm_coop_node old_dm_coop_node
@@ -49,39 +50,39 @@ static uint32_t answer(void) { static const uint32_t some[] = {0, 0, 0, 0x2CCB, 
 #define ON(name, ...) do { const void *a_[] = {__VA_ARGS__}; TRACE("<" name); for (size_t i_ = 0; i_ < sizeof a_ / sizeof *a_; i_++) arg(a_[i_]); TRACE(">"); } while (0)
 coop_node *coop_env_node(const coop_hooks *h) { TRACE("<node>"); hooks = *h; the_node = strcmp(getenv("DM_COOP"), "nonsense") ? (coop_node *)0x40 : NULL; return the_node; }
 static int role, state;
-int coop_role(coop_node *n) { ON("role", n); return role; }
-int coop_ldn_state(coop_node *n) { ON("state", n); return state; }
-void coop_room_snap(coop_node *n, PnLocalRoomSnap *s) { ON("snap", n, s); }
-int coop_disc_set(coop_node *n, const char *const *names, const uint32_t *ips, const uint16_t *ports, int count) { ON("discover", n, names, ips, ports, P(count)); return count; }
-#define LDN0(name) uint32_t coop_ldn_##name(coop_node *n) { ON(#name, n); return answer(); }
+int coop_role(const coop_node *n) { ON("role", n); return role; }
+int coop_ldn_state(const coop_node *n) { ON("state", n); return state; }
+void coop_room_snap(const coop_node *n, PnLocalRoomSnap *s) { ON("snap", n, s); }
+int coop_disc_set(const coop_node *n, const char *const *names, const uint32_t *ips, const uint16_t *ports, int count) { ON("discover", n, names, ips, ports, P(count)); return count; }
+#define LDN0(name) uint32_t coop_ldn_##name(const coop_node *n) { ON(#name, n); return answer(); }
 LDN0(initialize) LDN0(open_ap) LDN0(close_ap) LDN0(destroy_network) LDN0(open_station) LDN0(close_station) LDN0(disconnect)
-void coop_ldn_finalize(coop_node *n) { ON("finalize", n); }
-uint32_t coop_ldn_create_network(coop_node *n, const void *a, const void *b, const void *c) { ON("create", n, a, b, c); return answer(); }
-uint32_t coop_ldn_create_network_private(coop_node *n, const void *a, const void *b, const void *c, const void *d, int k, const void *e) { ON("create private", n, a, b, c, d, P(k), e); return answer(); }
-uint32_t coop_ldn_set_advertise(coop_node *n, const void *d, uint64_t k) { ON("advertise", n, d, P(k)); return answer(); }
-uint32_t coop_ldn_scan(coop_node *n, void *o, int *k, int max, const void *f, int ch) { ON("scan", n, o, k, P(max), f, P(ch)); return answer(); }
-uint32_t coop_ldn_connect(coop_node *n, const void *a, const void *b, const void *c, int v, int o) { ON("connect", n, a, b, c, P(v), P(o)); return answer(); }
-uint32_t coop_ldn_connect_private(coop_node *n, const void *a, const void *b, const void *c, const void *d, int v, int o) { ON("connect private", n, a, b, c, d, P(v), P(o)); return answer(); }
-uint32_t coop_ldn_network_info(coop_node *n, void *o) { ON("info", n, o); return answer(); }
-uint32_t coop_ldn_ipv4(coop_node *n, uint32_t *a, uint32_t *m) { ON("ipv4", n, a, m); return answer(); }
-uint32_t coop_ldn_network_config(coop_node *n, void *o) { ON("config", n, o); return answer(); }
-uint32_t coop_ldn_security_parameter(coop_node *n, void *o) { ON("parameter", n, o); return answer(); }
-int coop_ldn_disconnect_reason(coop_node *n) { ON("reason", n); return R(3) - 1; }
-uint32_t coop_ldn_set_accept_policy(coop_node *n, int p) { ON("policy", n, P(p)); return answer(); }
-uint32_t coop_ldn_reject(coop_node *n, uint32_t ip) { ON("reject", n, P(ip)); return answer(); }
-uint32_t coop_ldn_add_accept_filter(coop_node *n, const uint8_t mac[6]) { ON("filter", n); dump("", mac, 6); return answer(); }
+void coop_ldn_finalize(const coop_node *n) { ON("finalize", n); }
+uint32_t coop_ldn_create_network(const coop_node *n, const void *a, const void *b, const void *c) { ON("create", n, a, b, c); return answer(); }
+uint32_t coop_ldn_create_network_private(const coop_node *n, const void *a, const void *b, const void *c, const void *d, int k, const void *e) { ON("create private", n, a, b, c, d, P(k), e); return answer(); }
+uint32_t coop_ldn_set_advertise(const coop_node *n, const void *d, uint64_t k) { ON("advertise", n, d, P(k)); return answer(); }
+uint32_t coop_ldn_scan(const coop_node *n, void *o, int *k, int max, const void *f, int ch) { ON("scan", n, o, k, P(max), f, P(ch)); return answer(); }
+uint32_t coop_ldn_connect(const coop_node *n, const void *a, const void *b, const void *c, int v, int o) { ON("connect", n, a, b, c, P(v), P(o)); return answer(); }
+uint32_t coop_ldn_connect_private(const coop_node *n, const void *a, const void *b, const void *c, const void *d, int v, int o) { ON("connect private", n, a, b, c, d, P(v), P(o)); return answer(); }
+uint32_t coop_ldn_network_info(const coop_node *n, void *o) { ON("info", n, o); return answer(); }
+uint32_t coop_ldn_ipv4(const coop_node *n, uint32_t *a, uint32_t *m) { ON("ipv4", n, a, m); return answer(); }
+uint32_t coop_ldn_network_config(const coop_node *n, void *o) { ON("config", n, o); return answer(); }
+uint32_t coop_ldn_security_parameter(const coop_node *n, void *o) { ON("parameter", n, o); return answer(); }
+int coop_ldn_disconnect_reason(const coop_node *n) { ON("reason", n); return R(3) - 1; }
+uint32_t coop_ldn_set_accept_policy(const coop_node *n, int p) { ON("policy", n, P(p)); return answer(); }
+uint32_t coop_ldn_reject(const coop_node *n, uint32_t ip) { ON("reject", n, P(ip)); return answer(); }
+uint32_t coop_ldn_add_accept_filter(const coop_node *n, const uint8_t *mac) { ON("filter", n); dump("", mac, 6); return answer(); }
 static int sk(void) { static const int some[] = {0, 3, 0x100, -9, -35, -39, -48, -50, -65, -22, -66}; return PICK(some); }
-int coop_vnet_is(coop_node *n, int fd) { ON("is", n, P(fd)); return fd & 1; }
-int coop_vnet_socket(coop_node *n, int a, int b, int c) { ON("socket", n, P(a), P(b), P(c)); return sk(); }
-int coop_vnet_bind(coop_node *n, int fd, const void *a, uint32_t l) { ON("bind", n, P(fd), a, P(l)); return sk(); }
-int coop_vnet_connect(coop_node *n, int fd, const void *a, uint32_t l) { ON("vconnect", n, P(fd), a, P(l)); return sk(); }
-int coop_vnet_setsockopt(coop_node *n, int fd, int l, int o, const void *v, uint32_t k) { ON("setsockopt", n, P(fd), P(l), P(o), v, P(k)); return sk(); }
-int coop_vnet_getsockopt(coop_node *n, int fd, int l, int o, void *v, uint32_t *k) { ON("getsockopt", n, P(fd), P(l), P(o), v, k); return sk(); }
-int coop_vnet_getsockname(coop_node *n, int fd, void *a, uint32_t *k) { ON("name", n, P(fd), a, k); return sk(); }
-int coop_vnet_ioctl(coop_node *n, int fd, uint32_t r, void *d) { ON("ioctl", n, P(fd), P(r), d); return sk(); }
-int coop_vnet_fcntl(coop_node *n, int fd, int c, int v) { ON("fcntl", n, P(fd), P(c), P(v)); return sk(); }
-int64_t coop_vnet_sendto(coop_node *n, int fd, const void *b, uint64_t k, int f, const void *a, uint32_t l) { ON("sendto", n, P(fd), b, P(k), P(f), a, P(l)); return sk(); }
-int64_t coop_vnet_recvfrom(coop_node *n, int fd, void *b, uint64_t k, int f, void *a, uint32_t *l) { ON("recvfrom", n, P(fd), b, P(k), P(f), a, l); return sk(); }
+int coop_vnet_is(const coop_node *n, int fd) { ON("is", n, P(fd)); return fd & 1; }
+int coop_vnet_socket(const coop_node *n, int a, int b, int c) { ON("socket", n, P(a), P(b), P(c)); return sk(); }
+int coop_vnet_bind(const coop_node *n, int fd, const void *a, uint32_t l) { ON("bind", n, P(fd), a, P(l)); return sk(); }
+int coop_vnet_connect(const coop_node *n, int fd, const void *a, uint32_t l) { ON("vconnect", n, P(fd), a, P(l)); return sk(); }
+int coop_vnet_setsockopt(const coop_node *n, int fd, int l, int o, const void *v, uint32_t k) { ON("setsockopt", n, P(fd), P(l), P(o), v, P(k)); return sk(); }
+int coop_vnet_getsockopt(const coop_node *n, int fd, int l, int o, void *v, uint32_t *k) { ON("getsockopt", n, P(fd), P(l), P(o), v, k); return sk(); }
+int coop_vnet_getsockname(const coop_node *n, int fd, void *a, uint32_t *k) { ON("name", n, P(fd), a, k); return sk(); }
+int coop_vnet_ioctl(const coop_node *n, int fd, uint32_t r, void *d) { ON("ioctl", n, P(fd), P(r), d); return sk(); }
+int coop_vnet_fcntl(const coop_node *n, int fd, int c, int v) { ON("fcntl", n, P(fd), P(c), P(v)); return sk(); }
+int64_t coop_vnet_sendto(const coop_node *n, int fd, const void *b, uint64_t k, int f, const void *a, uint32_t l) { ON("sendto", n, P(fd), b, P(k), P(f), a, P(l)); return sk(); }
+int64_t coop_vnet_recvfrom(const coop_node *n, int fd, void *b, uint64_t k, int f, void *a, uint32_t *l) { ON("recvfrom", n, P(fd), b, P(k), P(f), a, l); return sk(); }
 static int error;
 void dm_sk_seterr(int e) { TRACE("<error %d>", e); error = e; }
 int dm_sk_geterr(void) { return error; }
@@ -140,10 +141,20 @@ static void every_hook(int rust, const void *a) {
         TRACE("\n");
     }
 }
-static void send_a_report(int rust, const void *a) {   // (its entry is arm64 code that moves x8 to x0)
+static void send(void *storage) {   // Send gives its answer in the caller's storage, whose address is in x8 on arm64; elsewhere the hook has it as its first argument
+    void *entry = hook(send_name);
+#ifdef __aarch64__
+    register void *x8 __asm__("x8") = storage; register void *x9 __asm__("x9") = entry;
+    __asm__ volatile("mov x0, xzr\n blr x9" : "+r"(x8), "+r"(x9) : : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+                     "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory");
+#else
+    ((void (*)(void *))entry)(storage);
+#endif
+}
+static void send_a_report(int rust, const void *a) {
     begin(rust, a);
-    if (rust) ((void (*)(void *))hook(send_name))(memory[1]); else prepo_complete_send(memory[1]);
-    no_context = 1; if (rust) ((void (*)(void *))hook(send_name))(memory[1]); else prepo_complete_send(memory[1]);
+    if (rust) send(memory[1]); else prepo_complete_send(memory[1]);
+    no_context = 1; if (rust) send(memory[1]); else prepo_complete_send(memory[1]);
 }
 static void the_node_s(int rust, const void *a) {   // hle_coop.c's own functions, for the C and the launcher that ask
     begin(rust, a);

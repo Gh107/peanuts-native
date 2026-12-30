@@ -7,6 +7,20 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 
+#ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
+#define NOT_HERE(name) __attribute__((weak)) void name(void) { abort(); }
+NOT_HERE(coop_disc_set) NOT_HERE(coop_env_node) NOT_HERE(coop_ldn_add_accept_filter) NOT_HERE(coop_ldn_close_ap)
+NOT_HERE(coop_ldn_close_station) NOT_HERE(coop_ldn_connect) NOT_HERE(coop_ldn_connect_private) NOT_HERE(coop_ldn_create_network)
+NOT_HERE(coop_ldn_create_network_private) NOT_HERE(coop_ldn_destroy_network) NOT_HERE(coop_ldn_disconnect) NOT_HERE(coop_ldn_disconnect_reason)
+NOT_HERE(coop_ldn_finalize) NOT_HERE(coop_ldn_initialize) NOT_HERE(coop_ldn_ipv4) NOT_HERE(coop_ldn_network_config)
+NOT_HERE(coop_ldn_network_info) NOT_HERE(coop_ldn_open_ap) NOT_HERE(coop_ldn_open_station) NOT_HERE(coop_ldn_reject)
+NOT_HERE(coop_ldn_scan) NOT_HERE(coop_ldn_security_parameter) NOT_HERE(coop_ldn_set_accept_policy) NOT_HERE(coop_ldn_set_advertise)
+NOT_HERE(coop_ldn_state) NOT_HERE(coop_role) NOT_HERE(coop_room_snap) NOT_HERE(coop_vnet_bind)
+NOT_HERE(coop_vnet_connect) NOT_HERE(coop_vnet_fcntl) NOT_HERE(coop_vnet_getsockname) NOT_HERE(coop_vnet_getsockopt)
+NOT_HERE(coop_vnet_ioctl) NOT_HERE(coop_vnet_is) NOT_HERE(coop_vnet_recvfrom) NOT_HERE(coop_vnet_sendto)
+NOT_HERE(coop_vnet_setsockopt) NOT_HERE(coop_vnet_socket)
+#endif
+
 typedef struct { const char *name; void *fn; const char *why; int nothing; } old_hook;
 static old_hook old_hooks[160]; static int old_count;
 #undef HLE_FORCE

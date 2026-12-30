@@ -49,7 +49,6 @@ class CoreRtSyntaxCompileTests(unittest.TestCase):
                 f"-I{ROOT / 'engine/gfx/nvn/include'}",
                 f"-I{ROOT / 'third_party/vulkan-headers/include'}",
                 f"-I{ROOT / 'engine/host'}",
-                f"-I{ROOT / 'engine/peanuts/coop'}",
             ]
             c_paths = [str(ROOT / rel) for rel in OWNED_C_FILES]
 

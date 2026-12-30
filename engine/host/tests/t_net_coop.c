@@ -1,8 +1,8 @@
 // Optional co-op host seam: real portable module, no server or game assets.
-// Build with NX_COOP_VENDOR=1 and the pinned module's ldn/vnet/mpnet/plat/auth/disc
-// sources. Each mode runs in a fresh process because the node is created once.
+// Build with NX_COOP_VENDOR=1. Each mode runs in a fresh process because the node is created once.
 #include "../hle_coop.h"
 #include "../../../tests/native/host_hooks.h"   // the plain SDK overloads (rt-horizon host_os/offline)
+void pn_rt_env_set_override(const char *key, const char *val);   // rt-config's: the node reads the environment once
 #define history_key(k,u,l) pn_hz_friend_key(k,u,l,coop_env_uid)
 #include <assert.h>
 
@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
         CHECK(signals == 0, "cleared event binding is not signalled");
         {   // the play history key: Ryujinx's layout, a UUID per user and player ID, zero HMAC
             uint8_t k2[0x40], k3[0x40];
-            setenv("DM_UID", "33333333333333334444444444444444", 1);
+            pn_rt_env_set_override("DM_UID", "33333333333333334444444444444444");
             CHECK(history_key(k2, uid, 0) == RES_OK && k2[4] == 0 && memcmp(k1 + 0x10, k2 + 0x10, 16) &&
                   history_key(k3, uid, 0) == RES_OK && !memcmp(k2, k3, 0x40), "another player ID gives another UUID; the same one the same key");
             uid[0] ^= 1;
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
             CHECK(pn_hz_friend_add(dm_coop_node() != NULL) == RES_OK && plain_h_fr_PlayHist2(uid, k1, NULL, NULL) == RES_OK, "AddPlayHistory succeeds with a node");
             uint8_t blocked_avail = 1;
             CHECK(plain_h_fr_BlockedAvail(&blocked_avail, uid) == RES_OK && blocked_avail == 0 && plain_h_fr_BlockedAvail(NULL, uid) == RES_OK, "CheckBlockedUserListAvailability clears output and returns RES_OK");
-            unsetenv("DM_UID");
+            pn_rt_env_set_override("DM_UID", NULL);
         }
         h_sk_Close(v); h_sk_Close(e); coop_ldn_finalize(n);
     }

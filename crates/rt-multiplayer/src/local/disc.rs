@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The rules are based on pokopia-native's C implementation in engine/peanuts/coop/coop_disc.c (MIT, the LICENSE in that folder).
+// The rules are based on pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE).
 //! Peanuts Co-op's DNS-SD LAN discovery rules: TXT record parsing and encoding, host LAN address ranking,
 //! candidate address assembly and subnet matching, instance name validation, and comma-separated IPv4 formatting
-//! (`engine/peanuts/coop/coop_disc.c`).
+//!.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 
-/// Maximum addresses kept per discovered host (`DISC_ADDRS` in `coop_int.h`).
+/// Maximum addresses kept per discovered host.
 const DISC_ADDRS: usize = 4;
 /// Maximum TXT record payload length accepted (one mDNS packet's worth).
 const MAX_TXT_LEN: usize = 1300;
@@ -17,7 +17,7 @@ const MAX_HOST_ADDRS: usize = 64;
 /// Maximum formatted key=value length in `pn_coop_disc_txt_make` (matches `char kv[80]` + NUL).
 const MAX_KV_LEN: usize = 79;
 
-/// One of this machine's local IPv4 addresses and its subnet mask (`caddr` in `coop_int.h`).
+/// One of this machine's local IPv4 addresses and its subnet mask.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnCoopAddr {
@@ -48,7 +48,7 @@ enum Addr4Class {
     Invalid,
 }
 
-/// Pure-Rust parity with `coop_addr4_class` in `engine/peanuts/coop/coop_ldn.c`.
+/// As `ldn.rs`'s `addr4_class`.
 fn addr4_class(ip: u32) -> Addr4Class {
     if ip == 0 || ip == 0xFFFF_FFFF || (ip >> 28) == 0xE || (ip >> 24) == 0 {
         return Addr4Class::Invalid;
@@ -237,7 +237,7 @@ fn pick_index(cand: &[u32], mine: &[PnCoopAddr]) -> usize {
 ///
 /// # Safety
 /// `out` must be null or writable for a [`PnCoopDiscTxt`]. `txt` must be null or readable for `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_txt_parse(
     txt: *const u8,
     len: usize,
@@ -338,7 +338,7 @@ pub unsafe extern "C" fn pn_coop_disc_txt_parse(
 /// # Safety
 /// `out` must be null or writable for `cap` bytes; `kv` must be null or NUL-terminated;
 /// `out` and `kv` must not overlap.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_txt_put(
     out: *mut u8,
     cap: usize,
@@ -359,7 +359,7 @@ pub unsafe extern "C" fn pn_coop_disc_txt_put(
 /// # Safety
 /// `out` must be null or writable for `cap` bytes; `build` must be null or NUL-terminated;
 /// `ip` must be null or readable for `nip` entries when `nip > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_txt_make(
     out: *mut u8,
     cap: usize,
@@ -455,7 +455,7 @@ pub unsafe extern "C" fn pn_coop_disc_txt_make(
 /// # Safety
 /// `mine` must be null or readable for `n` entries when `n > 0`;
 /// `out` must be null or writable for `max` entries when `max > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_host_addrs(
     mine: *const PnCoopAddr,
     n: c_int,
@@ -515,7 +515,7 @@ pub unsafe extern "C" fn pn_coop_disc_host_addrs(
 /// # Safety
 /// `txt` may be null or readable as [`PnCoopDiscTxt`]; `mine` may be null or readable for `nm` entries
 /// when `nm > 0`; `out` may be null or writable for `max` entries when `max > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_cand_addrs(
     resp_ip: u32,
     txt: *const PnCoopDiscTxt,
@@ -572,7 +572,7 @@ pub unsafe extern "C" fn pn_coop_disc_cand_addrs(
 ///
 /// # Safety
 /// `s` must be null or readable up to the first NUL byte or `max` bytes, whichever comes first.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_name_ok(s: *const c_char, max: usize) -> c_int {
     if s.is_null() || max == 0 {
         return 0;
@@ -596,7 +596,7 @@ pub unsafe extern "C" fn pn_coop_disc_name_ok(s: *const c_char, max: usize) -> c
 ///
 /// # Safety
 /// `out` must be null or writable for `cap` bytes; `ip` must be null or readable for `n` entries when `n > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_disc_addr_list(
     out: *mut c_char,
     cap: usize,

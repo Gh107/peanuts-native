@@ -5,9 +5,9 @@ engine/peanuts/coop/coop_mpnet.c they were ported from (crates/rt-multiplayer/te
 import unittest
 
 if __package__:
-    from .native_tools import ROOT, host_hal_lib, run_native
+    from .native_tools import ROOT, c_host_lib, run_native
 else:
-    from native_tools import ROOT, host_hal_lib, run_native
+    from native_tools import ROOT, c_host_lib, run_native
 
 OLD_C = ROOT / "crates/rt-multiplayer/tests/old_c"
 SANITIZE = ("-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
@@ -16,7 +16,7 @@ LIBS = ("-lpthread", "-ldl", "-lm")
 
 class TestCoopMpnetOldC(unittest.TestCase):
     def compare(self, *flags: str) -> None:
-        run_native(str(OLD_C / "compare_coop_mpnet.c"), *flags, "-Wall", "-Werror", f"-I{ROOT / 'engine/include'}", host_hal_lib(), *LIBS)
+        run_native(str(OLD_C / "compare_coop_mpnet.c"), *flags, "-Wall", "-Werror", c_host_lib("rt-multiplayer", "old-c"), *LIBS)
 
     def test_same_bytes_as_the_old_c(self) -> None:
         self.compare("-O2")

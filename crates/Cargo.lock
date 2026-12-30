@@ -713,6 +713,7 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "base64",
  "jni-sys",
+ "libc",
  "rt-config",
  "sha2",
 ]

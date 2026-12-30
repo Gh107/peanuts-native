@@ -198,7 +198,6 @@ class HalRtMigrationTests(unittest.TestCase):
                 f"-I{ROOT / 'engine/gfx/nvn'}",
                 f"-I{ROOT / 'engine/peanuts'}",
                 f"-I{ROOT / 'engine/host'}",
-                f"-I{ROOT / 'engine/peanuts/coop'}",
             ]
             c_files = [str(VKA_DIR / name) for name in TRACK_B_C_FILES]
             variants = (

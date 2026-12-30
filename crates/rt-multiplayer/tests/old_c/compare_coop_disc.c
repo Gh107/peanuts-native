@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "old_coop_disc.h"
-#include "pn_multiplayer.h"
+#include "rules.h"
 
 _Static_assert(sizeof(PnCoopAddr) == sizeof(old_caddr) && offsetof(PnCoopAddr, ip) == offsetof(old_caddr, ip) &&
                offsetof(PnCoopAddr, mask) == offsetof(old_caddr, mask) && offsetof(PnCoopAddr, is_public) == offsetof(old_caddr, is_public),

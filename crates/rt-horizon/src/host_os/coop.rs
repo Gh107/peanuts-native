@@ -11,10 +11,10 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
 
-/// `coop_node` of `coop.h`, null for none.
+/// `coop_node` of `pn_multiplayer.h` (rt-multiplayer `local/node.rs`), null for none.
 pub type Node = *mut c_void;
 
-/// `coop_hooks` of `coop.h`.
+/// `coop_hooks` of it.
 #[repr(C)]
 struct Hooks {
     user: *mut c_void,
@@ -25,7 +25,7 @@ struct Hooks {
     mods: unsafe extern "C" fn(*mut c_void, *mut c_char, usize) -> u64,
 }
 
-// coop.h
+// pn_multiplayer.h
 const FD_BASE: c_int = 0x100;
 const DEVICE_DISABLED: u32 = 0x2ccb;
 const ROLE_HOST: c_int = 1;

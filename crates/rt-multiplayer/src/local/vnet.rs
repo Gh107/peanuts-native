@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Ported from pokopia-native's co-op module (engine/peanuts/coop/coop_vnet.c, MIT, engine/peanuts/coop/LICENSE, credited in app/NOTICE.md) and Peanuts Native's extensions.
-//! Peanuts Co-op virtual network (vnet): the game's UDP sockets on the virtual `169.254.S.0/24`
-//! (`engine/peanuts/coop/coop_vnet.c`). Descriptors `0x100` and up, per node.
+// Ported from pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE, credited in app/NOTICE.md) and Peanuts Native's extensions.
+//! Peanuts Co-op virtual network (vnet): the game's UDP sockets on the virtual `169.254.S.0/24`.
+//! Descriptors `0x100` and up, per node.
 //!
 //! No host port is used: `Bind` only records the port, so instances on one machine all bind the
-//! same game port. The node's lock, timed wait loops and star routing (`cmp_route`) stay in C;
+//! same game port. The node's lock, timed wait loops and star routing are `node/`'s;
 //! this module owns the socket table, bounded per-socket datagram queues, BSD option/fcntl/ioctl
 //! state, poll/select evaluation, datagram delivery filtering and formatted diagnostic log lines.
 
@@ -72,7 +72,7 @@ const HEX_PREVIEW_MAX: usize = 192;
 /// Callback receiving one NUL-terminated log line without a trailing newline.
 pub type PnCoopLog = Option<unsafe extern "C" fn(user: *mut c_void, line: *const c_char)>;
 
-/// Poll descriptor matching `coop_pollfd` (`engine/peanuts/coop/coop.h`) and POSIX `struct pollfd`.
+/// Poll descriptor matching `coop_pollfd` and POSIX `struct pollfd`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnCoopPollFd {
@@ -137,6 +137,8 @@ pub struct PnCoopVnet {
     log_cb: PnCoopLog,
     log_user: *mut c_void,
 }
+// SAFETY: the log hook and its user may be used from any thread while the table lives (pn_hz_vnet_new).
+unsafe impl Send for PnCoopVnet {}
 
 /// Matches C `printf("%#x", v)`: `"0"` for zero, `"0x..."` otherwise.
 struct CHex(u32);
@@ -279,7 +281,7 @@ impl PnCoopVnet {
 ///
 /// # Safety
 /// `log_user` must remain valid for any `log_cb` invocation until [`pn_hz_vnet_free`] is called.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_new(
     log_cb: PnCoopLog,
     log_user: *mut c_void,
@@ -291,7 +293,7 @@ pub unsafe extern "C" fn pn_hz_vnet_new(
 ///
 /// # Safety
 /// `v` is `NULL` or a live pointer returned by [`pn_hz_vnet_new`].
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_free(v: *mut PnCoopVnet) {
     if !v.is_null() {
         // SAFETY: `v` came from `Box::into_raw` in `pn_hz_vnet_new`.
@@ -303,7 +305,7 @@ pub unsafe extern "C" fn pn_hz_vnet_free(v: *mut PnCoopVnet) {
 ///
 /// # Safety
 /// `v` is `NULL` or a valid pointer from [`pn_hz_vnet_new`].
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_is(v: *const PnCoopVnet, fd: i32) -> i32 {
     unsafe { v.as_ref() }.map_or(0, |v| i32::from(v.get(fd).is_some()))
 }
@@ -312,7 +314,7 @@ pub unsafe extern "C" fn pn_hz_vnet_is(v: *const PnCoopVnet, fd: i32) -> i32 {
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_socket(
     v: *mut PnCoopVnet,
     ldn_active: bool,
@@ -348,7 +350,7 @@ pub unsafe extern "C" fn pn_hz_vnet_socket(
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_bind(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -392,7 +394,7 @@ pub unsafe extern "C" fn pn_hz_vnet_bind(
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_close(v: *mut PnCoopVnet, fd: i32) -> i32 {
     let Some((v, idx)) = (unsafe { slot_mut(v, fd) }) else {
         return -EBADF;
@@ -413,7 +415,7 @@ pub unsafe extern "C" fn pn_hz_vnet_close(v: *mut PnCoopVnet, fd: i32) -> i32 {
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `val`, when non-null, is readable for `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_setsockopt(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -474,7 +476,7 @@ pub unsafe extern "C" fn pn_hz_vnet_setsockopt(
 ///
 /// # Safety
 /// `v` is `NULL` or valid; when both `val` and `len` are non-null, `val` is writable for `*len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_getsockopt(
     v: *const PnCoopVnet,
     fd: i32,
@@ -535,7 +537,7 @@ pub unsafe extern "C" fn pn_hz_vnet_getsockopt(
 ///
 /// # Safety
 /// `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_getsockname(
     v: *const PnCoopVnet,
     fd: i32,
@@ -553,7 +555,7 @@ pub unsafe extern "C" fn pn_hz_vnet_getsockname(
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_fcntl(v: *mut PnCoopVnet, fd: i32, cmd: i32, val: i32) -> i32 {
     let Some((v, idx)) = (unsafe { slot_mut(v, fd) }) else {
         return -EBADF;
@@ -594,7 +596,7 @@ pub unsafe extern "C" fn pn_hz_vnet_fcntl(v: *mut PnCoopVnet, fd: i32, cmd: i32,
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `sa`, when non-null, is readable for `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_connect(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -632,7 +634,7 @@ pub unsafe extern "C" fn pn_hz_vnet_connect(
 ///
 /// # Safety
 /// `v` is `NULL` or valid; when both `sa` and `len` are non-null, `sa` is writable for `*len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_getpeername(
     v: *const PnCoopVnet,
     fd: i32,
@@ -653,7 +655,7 @@ pub unsafe extern "C" fn pn_hz_vnet_getpeername(
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `data`, when non-null, is valid for 4 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_ioctl(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -687,12 +689,12 @@ pub unsafe extern "C" fn pn_hz_vnet_ioctl(
 }
 
 /// Validates and prepares a virtual `sendto`, autobinding, updating counters and logging.
-/// On success returns `len` as `i64` and fills `out_target` for `cmp_route`.
+/// On success returns `len` as `i64` and fills `out_target` for the routing.
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `buf` (`len > 0`), `sa` (`salen` bytes) and `out_target` are valid when non-null.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_sendto_prep(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -793,7 +795,7 @@ pub unsafe extern "C" fn pn_hz_vnet_sendto_prep(
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `buf`, `sa`/`salen` and `out_rcvtimeo_ms` are writable when non-null.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_recvfrom_try(
     v: *mut PnCoopVnet,
     fd: i32,
@@ -850,7 +852,7 @@ pub unsafe extern "C" fn pn_hz_vnet_recvfrom_try(
 ///
 /// # Safety
 /// `v` is `NULL` or valid; when `nfds > 0`, `fds` points to `nfds` valid [`PnCoopPollFd`] structs.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_poll_once(
     v: *const PnCoopVnet,
     fds: *mut PnCoopPollFd,
@@ -884,7 +886,7 @@ pub unsafe extern "C" fn pn_hz_vnet_poll_once(
 /// # Safety
 /// `v` is `NULL` or valid; non-null `*_in`/`*_out` pointers cover `(min(nfds, 1024) + 63) / 64` `u64` words.
 #[allow(clippy::too_many_arguments)]
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_select_once(
     v: *const PnCoopVnet,
     nfds: i32,
@@ -942,7 +944,7 @@ pub unsafe extern "C" fn pn_hz_vnet_select_once(
 ///
 /// # Safety
 /// `v` is `NULL` or valid with exclusive access; `data` is readable for `len` bytes when `len > 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_hz_vnet_deliver(
     v: *mut PnCoopVnet,
     src_ip: u32,

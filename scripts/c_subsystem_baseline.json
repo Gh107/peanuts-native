@@ -391,11 +391,6 @@
     "engine/host/tests/t_codec_video.c": 227,
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
-    "engine/host/tests/t_coop_links.c": {
-      "ceiling": 573,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
-    "engine/host/tests/t_coop_sec_hash.c": 21,
     "engine/host/tests/t_diag_dedup.c": 96,
     "engine/host/tests/t_fps_pace.c": 51,
     "engine/host/tests/t_fpslock.c": 365,
@@ -523,16 +518,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/mods/dbfz/tests/t_dbfz.c": 73,
-    "engine/peanuts/coop/coop.h": 198,
-    "engine/peanuts/coop/coop_disc.c": 446,
-    "engine/peanuts/coop/coop_int.h": 335,
-    "engine/peanuts/coop/coop_ldn.c": 494,
-    "engine/peanuts/coop/coop_mpnet.c": 1178,
-    "engine/peanuts/coop/coop_plat.c": {
-      "ceiling": 320,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
-    "engine/peanuts/coop/coop_vnet.c": 319,
     "engine/peanuts/import/nx_compat.h": 80,
     "engine/peanuts/import/nx_crypto.h": 33,
     "engine/peanuts/import/nx_direct.c": 766,
@@ -577,11 +562,7 @@
     "engine/peanuts/net/pn_mbedtls_config.h": 7,
     "engine/peanuts/net/pn_net.c": 788,
     "engine/peanuts/net/pn_net.h": 47,
-    "engine/peanuts/net/pn_nextendo_ca.h": 29,
     "engine/peanuts/net/pn_ssl.c": 502,
-    "engine/peanuts/net/pn_trust.c": 64,
-    "engine/peanuts/net/pn_trust.h": 20,
-    "engine/peanuts/net/tests/pn_trust_test.c": 38,
     "engine/peanuts/pack_worker/pack_worker.c": 97,
     "engine/peanuts/peanuts.c": {
       "ceiling": 1199,

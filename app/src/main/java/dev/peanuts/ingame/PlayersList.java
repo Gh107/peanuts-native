@@ -20,7 +20,7 @@ public final class PlayersList {
 
     public static final String KEEP_ON = "Keep this screen on, or everyone leaves the room.";
 
-    /** The module's disconnect reasons after phase=left (Peanuts Co-op coop.h COOP_DR_*, the values of nn::ldn::DisconnectReason); 0 is none */
+    /** The module's disconnect reasons after phase=left (Peanuts Co-op, crates/rt-multiplayer local/node.rs COOP_DR_*, the values of nn::ldn::DisconnectReason); 0 is none */
     static final int BY_USER = 1, BY_SYSTEM = 2, DESTROYED_BY_USER = 3, DESTROYED_BY_SYSTEM = 4, REJECTED = 5, SIGNAL_LOST = 6;
 
     /** One player's row: the node, whether it is this device, whether the viewer (the host) may remove it */

@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by crates/rt-multiplayer/src/local/ldn.rs's own test sec_config_hash_node_mac_and_name_sanitization
+function	ref_fnv64			gone			replaced by crates/rt-multiplayer/src/local/ldn.rs's own test sec_config_hash_node_mac_and_name_sanitization

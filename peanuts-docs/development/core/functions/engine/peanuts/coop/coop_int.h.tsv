@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	bucket_take			moved	crates/rt-multiplayer/src/local/node/link.rs::take	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	get16			moved	crates/rt-multiplayer/src/local/node/wire.rs::get16	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	get32			moved	crates/rt-multiplayer/src/local/node/wire.rs::get32	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	get64			moved	crates/rt-multiplayer/src/local/node/wire.rs::get64	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	put16			gone			replaced by Rust's to_le_bytes
+function	put32			gone			replaced by Rust's to_le_bytes
+function	put64			gone			replaced by Rust's to_le_bytes
+function	vip_is_bcast			moved	crates/rt-multiplayer/src/local/node.rs::is_broadcast	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	vip_of			moved	crates/rt-multiplayer/src/local/node.rs::vip	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	

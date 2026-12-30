@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The rules are based on pokopia-native's C implementation in engine/peanuts/coop/coop_mpnet.c (MIT, the LICENSE in that folder).
-//! Peanuts Co-op transport framing, wire validation, rate limits, and host slot/backoff policy (`engine/peanuts/coop/coop_mpnet.c`).
+// The rules are based on pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE).
+//! Peanuts Co-op transport framing, wire validation, rate limits, and host slot/backoff policy.
 //!
 //! Pure byte-level encoding, decoding, HMAC verification dispatch into [`super::auth`], token-bucket rate checks,
-//! and peer/slot selection live here. OS sockets, poll loops, threads, and logging remain in C.
+//! and peer/slot selection live here. OS sockets, poll loops, threads, and logging are `node/`'s.
 
 use std::ffi::{CStr, c_char, c_int};
 
@@ -69,7 +69,7 @@ const COOP_DR_BY_USER: c_int = 1;
 const COOP_DR_DESTROYED_BY_USER: c_int = 3;
 const COOP_DR_SIGNAL_LOST: c_int = 6;
 
-/// Token bucket in thousandths of a token; mirrors `bucket` in `engine/peanuts/coop/coop_int.h`.
+/// Token bucket in thousandths of a token.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct PnCoopBucket {
@@ -212,7 +212,7 @@ impl TruncBuf {
 ///
 /// # Safety
 /// `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_bucket_take(
     milli: *mut i64,
     last: *mut i64,
@@ -255,7 +255,7 @@ pub unsafe extern "C" fn pn_coop_mp_bucket_take(
 ///
 /// # Safety
 /// `milli` and `last` must be valid writable pointers (or null, in which case 0 is returned).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_fail_left(
     milli: *mut i64,
     last: *mut i64,
@@ -289,7 +289,7 @@ pub unsafe extern "C" fn pn_coop_mp_fail_left(
 ///
 /// # Safety
 /// `slots` must point to `count` initialized `PnCoopFailIp` entries.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_fail_ip_slot(
     slots: *mut PnCoopFailIp,
     count: usize,
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn pn_coop_mp_fail_ip_slot(
 ///
 /// # Safety
 /// `build` must be null or a NUL-terminated C string; `out` must be writable for 24 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_ident_put(build: *const c_char, mods: u64, out: *mut u8) {
     if out.is_null() {
         return;
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn pn_coop_mp_ident_put(build: *const c_char, mods: u64, o
 ///
 /// # Safety
 /// `buf` must be readable for 24 bytes; `build_out` writable for 17 bytes; `mods_out` writable for `u64`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_ident_get(
     buf: *const u8,
     build_out: *mut c_char,
@@ -375,7 +375,7 @@ pub unsafe extern "C" fn pn_coop_mp_ident_get(
 }
 
 /// Returns 1 if a datagram of `blen` bytes fits within `UDP_SAFE_MAX` (1200) for direct or relay UDP framing.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_mp_udp_fits(auth: c_int, blen: usize, relay: c_int) -> c_int {
     let hdr = if relay != 0 {
         RLY_X_HDR + MP_UDP_HDR3 + CAUTH_TAG
@@ -391,7 +391,7 @@ pub extern "C" fn pn_coop_mp_udp_fits(auth: c_int, blen: usize, relay: c_int) ->
 ///
 /// # Safety
 /// `payload` must be readable for `len` bytes (may be null when `len == 0`); `out` writable for `cap` bytes and non-overlapping.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_dg_build(
     sip: u32,
     sport: u16,
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn pn_coop_mp_dg_build(
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes; each non-null output pointer must be writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_dg_parse(
     buf: *const u8,
     len: usize,
@@ -468,7 +468,7 @@ pub unsafe extern "C" fn pn_coop_mp_dg_parse(
 ///
 /// # Safety
 /// `link` must be null or a valid `PnCoopLink`; `body` readable for `len` (may be null when `len == 0`); `out` writable for `cap` and non-overlapping.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_frame_encode(
     link: *mut PnCoopLink,
     msg_type: u8,
@@ -525,7 +525,7 @@ pub unsafe extern "C" fn pn_coop_mp_frame_encode(
 ///
 /// # Safety
 /// `link` must be null or a valid `PnCoopLink`; `rx` readable for `rx_len` bytes (may be null when `rx_len < 5`); non-null outputs writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_frame_decode(
     link: *mut PnCoopLink,
     rx: *const u8,
@@ -597,7 +597,7 @@ pub unsafe extern "C" fn pn_coop_mp_frame_decode(
 ///
 /// # Safety
 /// `buf` must be writable for `cap` bytes with body initialized at `buf + uhdr`; `link` valid when `auth != 0`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_udp_encode(
     auth: c_int,
     link: *mut PnCoopLink,
@@ -660,7 +660,7 @@ pub unsafe extern "C" fn pn_coop_mp_udp_encode(
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes; non-null output pointers writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_udp_parse_v2(
     buf: *const u8,
     len: usize,
@@ -699,7 +699,7 @@ pub unsafe extern "C" fn pn_coop_mp_udp_parse_v2(
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes; non-null output pointers writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_udp_parse_v3_hdr(
     buf: *const u8,
     len: usize,
@@ -743,7 +743,7 @@ pub unsafe extern "C" fn pn_coop_mp_udp_parse_v3_hdr(
 ///
 /// # Safety
 /// `link` must be valid; `buf` readable for `len` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_udp_verify_v3(
     link: *mut PnCoopLink,
     buf: *const u8,
@@ -775,7 +775,7 @@ pub unsafe extern "C" fn pn_coop_mp_udp_verify_v3(
 ///
 /// # Safety
 /// `room` must be null or readable for 16 bytes; `out` writable for 32 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_relay_hello(
     kind: u8,
     room: *const u8,
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn pn_coop_mp_relay_hello(
 ///
 /// # Safety
 /// `out` must be writable for 16 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_relay_ping(out: *mut u8) {
     if out.is_null() {
         return;
@@ -824,7 +824,7 @@ pub unsafe extern "C" fn pn_coop_mp_relay_ping(out: *mut u8) {
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes; non-null output pointers writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_relay_parse_msg(
     buf: *const u8,
     len: usize,
@@ -860,7 +860,7 @@ pub unsafe extern "C" fn pn_coop_mp_relay_parse_msg(
 }
 
 /// Returns the static human-readable explanation string for a `RLY_E_*` error code.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_mp_relay_err(code: c_int) -> *const c_char {
     let s = match code {
         RLY_E_NOROOM => c"no room with this code is open there (is the host hosting yet?)",
@@ -878,7 +878,7 @@ pub extern "C" fn pn_coop_mp_relay_err(code: c_int) -> *const c_char {
 ///
 /// # Safety
 /// `out` must be writable for 16 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_x_bind_encode(rtok: u64, out: *mut u8) {
     if out.is_null() {
         return;
@@ -896,7 +896,7 @@ pub unsafe extern "C" fn pn_coop_mp_x_bind_encode(rtok: u64, out: *mut u8) {
 ///
 /// # Safety
 /// `link` valid; `dg_buf` writable for `24 + blen + 16` with body at `dg_buf + 24`; `out` writable for `cap` and non-overlapping with `dg_buf`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_x_data_encode(
     link: *mut PnCoopLink,
     rtok: u64,
@@ -942,7 +942,7 @@ pub unsafe extern "C" fn pn_coop_mp_x_data_encode(
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes; non-null output pointers writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_x_parse(
     buf: *const u8,
     len: usize,
@@ -982,7 +982,7 @@ pub unsafe extern "C" fn pn_coop_mp_x_parse(
 }
 
 /// Computes the next relay-UDP bind timestamp: +5000 ms once active, +100 ms during initial fast window, +1000 ms otherwise.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_mp_x_next_bind_ms(now: i64, x_on: c_int, x_fast: i64) -> i64 {
     let step = if x_on != 0 {
         5000
@@ -998,7 +998,7 @@ pub extern "C" fn pn_coop_mp_x_next_bind_ms(now: i64, x_on: c_int, x_fast: i64) 
 ///
 /// # Safety
 /// `uid` readable for 16 bytes; `nonce` readable for 16 bytes when `auth != 0`; `out` writable for 23 or 39 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_hello_encode(
     proto: u16,
     platform: u8,
@@ -1033,7 +1033,7 @@ pub unsafe extern "C" fn pn_coop_mp_hello_encode(
 ///
 /// # Safety
 /// `build` null or NUL-terminated C string; `out` writable for 32 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_welcome_encode(
     proto: u16,
     udp_port: u16,
@@ -1062,7 +1062,7 @@ pub unsafe extern "C" fn pn_coop_mp_welcome_encode(
 ///
 /// # Safety
 /// `nh` readable for 16 bytes; `out` writable for 22 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_chal_encode(nh: *const u8, out: *mut u8) {
     if out.is_null() || nh.is_null() {
         return;
@@ -1080,7 +1080,7 @@ pub unsafe extern "C" fn pn_coop_mp_chal_encode(nh: *const u8, out: *mut u8) {
 ///
 /// # Safety
 /// `info` must be null or readable for 0x480 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_info_lists(info: *const u8, node: c_int) -> c_int {
     if info.is_null() || node <= 0 || node >= LDN_NODES {
         return 0;
@@ -1097,7 +1097,7 @@ pub unsafe extern "C" fn pn_coop_mp_info_lists(info: *const u8, node: c_int) -> 
 }
 
 /// Filters a host's `M_REFUSE` code so only valid `nn::ldn` Connect result codes reach the game.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_mp_refuse_code(r: u32) -> u32 {
     match r {
         COOP_LDN_CONNECT_NOT_FOUND
@@ -1114,7 +1114,7 @@ pub extern "C" fn pn_coop_mp_refuse_code(r: u32) -> u32 {
 ///
 /// # Safety
 /// `buf` must be readable for `len` bytes (may be null when `len == 0`).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_kick_reason(buf: *const u8, len: usize) -> c_int {
     let r = if len != 0 && !buf.is_null() {
         // SAFETY: `len != 0` and `buf` is non-null.
@@ -1134,7 +1134,7 @@ pub unsafe extern "C" fn pn_coop_mp_kick_reason(buf: *const u8, len: usize) -> c
 ///
 /// # Safety
 /// `local_build` and `peer_build` must be null or NUL-terminated C strings.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_peer_compat(
     local_build: *const c_char,
     local_mods: u64,
@@ -1168,7 +1168,7 @@ pub unsafe extern "C" fn pn_coop_mp_peer_compat(
 ///
 /// # Safety
 /// All array pointers must be readable for `count` elements (when `count > 0`); non-null output pointers writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_accept_slot(
     states: *const c_int,
     nodes: *const c_int,
@@ -1255,7 +1255,7 @@ pub unsafe extern "C" fn pn_coop_mp_accept_slot(
 }
 
 /// Computes station dial retry backoff in milliseconds (`min(500 * fails, is_cfg ? 1000 : 5000)`).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_mp_dial_backoff_ms(fails: c_int, is_cfg: c_int) -> i64 {
     let cap = if is_cfg != 0 { 1000 } else { DIAL_BACKOFF_MS };
     i64::from(fails.max(0))
@@ -1267,7 +1267,7 @@ pub extern "C" fn pn_coop_mp_dial_backoff_ms(fails: c_int, is_cfg: c_int) -> i64
 ///
 /// # Safety
 /// `out` must be writable for 16 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_ipstr(ip: u32, out: *mut c_char) {
     if out.is_null() {
         return;
@@ -1282,7 +1282,7 @@ pub unsafe extern "C" fn pn_coop_mp_ipstr(ip: u32, out: *mut c_char) {
 ///
 /// # Safety
 /// `name` must be null or a NUL-terminated C string; `out` writable for `cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_mp_peer_tag(
     ip: u32,
     port: u16,
