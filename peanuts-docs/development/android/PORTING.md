@@ -57,7 +57,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | File | Apple API | Android replacement | Status |
 |---|---|---|---|
 | `crates/rt-horizon/src/host_os/guest_clock.rs`, `nvn_dirty.c`, `nvn_present.c`, `nvn_entry.S` | `mach_absolute_time`, `mach_timebase_info`, `mach_wait_until` | `clock_gettime(CLOCK_MONOTONIC)`, timebase 1/1, `clock_nanosleep(TIMER_ABSTIME)` (`plat_abs_time`, `plat_timebase`, `plat_wait_until`) | done |
-| `hle_fs.c`, `hle_time.c`, `nvn_present.c` | `clock_gettime_nsec_np` | `clock_gettime` (`plat_clock_ns`) | done |
+| `hle_fs.c`, `host_os/time.rs`, `nvn_present.c` | `clock_gettime_nsec_np` | `clock_gettime` (`plat_clock_ns`) | done |
 | `main.c` | `sysctl(KERN_PROC_PID)` process start | `/proc/self/stat` starttime against `CLOCK_BOOTTIME` (`plat_process_age_ns`) | done |
 | `main.c` | `CFBundleGetValueForInfoDictionaryKey("DMCommit")` | `DM_BUILD_COMMIT`, which the launcher sets from the commit Gradle stamps into the APK (`plat_build_commit`) | done |
 | `hle_thread.c`, `probe.c` | `thread_suspend`, `thread_get_state`, `thread_resume` | `tgkill` with `SIGRTMIN + 2`: the handler copies the registers out of its `ucontext_t` and waits on a futex until the resume. One thread at a time, with a 500 ms timeout (`plat_thread_suspend` / `_get_regs` / `_resume`) | done |

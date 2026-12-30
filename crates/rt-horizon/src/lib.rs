@@ -13,7 +13,7 @@
 //! - [`audren_svc`]: that service's renderer, its updates and mix ([`audren_service`]).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
-//! - [`clock`]: elapsed time and user clock changes between snapshots (`hle_time.c`).
+//! - [`clock`]: elapsed time and user clock changes between snapshots (`host_os/time.rs`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).

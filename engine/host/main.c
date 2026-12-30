@@ -89,7 +89,7 @@ static void host_preload(int argc, char **argv) {
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
-    // Time zone: nn::time::ToCalendarTime (hle_time.c) and the guest libc's localtime_r / mktime (hle_table.c) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
+    // Time zone: nn::time::ToCalendarTime and the guest libc's localtime_r / mktime (rt-horizon/src/host_os/time.rs) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
     if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
     // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
     struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {

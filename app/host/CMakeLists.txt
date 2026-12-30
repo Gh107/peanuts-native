@@ -90,6 +90,9 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
+  foreach(service time)
+    target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
+  endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
@@ -168,11 +171,11 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
-# Hot Vulkan replay, NVN and SVC/thread/audio/time/sf TUs use -O3 with ThinLTO.
+# Hot Vulkan replay, NVN and SVC/thread/audio/sf TUs use -O3 with ThinLTO.
 # Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
 file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
 file(GLOB NVN_C CONFIGURE_DEPENDS ${GFX}/nvn/*.c)
-set_source_files_properties(${VKA_C} ${NVN_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c ${HOST}/hle_time.c ${HOST}/hle_sf.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
+set_source_files_properties(${VKA_C} ${NVN_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c ${HOST}/hle_sf.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
