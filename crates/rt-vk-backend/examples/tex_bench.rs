@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! What new BCn textures cost on this device: `tex_bench [frames] [new] [again] [distinct] [device]
-//! [encode]`
+//! [encode] [format] [side]`
 //! (`src/diag/tex_bench.rs`; how to run it on a phone: `peanuts-docs/reference/rendering.md`, "Many new BCn textures in one
 //! frame").
 
@@ -15,6 +15,8 @@ fn main() {
         &mut b.distinct,
         &mut b.device,
         &mut b.encode,
+        &mut b.format,
+        &mut b.side,
     ];
     for (to, arg) in to.into_iter().zip(std::env::args().skip(1)) {
         *to = arg.parse().expect("a number");

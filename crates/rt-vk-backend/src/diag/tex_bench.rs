@@ -64,6 +64,9 @@ pub struct TexBench {
     pub device: usize,
     /// 1: the CPU encodes BCn as ASTC on a GPU that has BCn as well. Into BC7 images when it has no ASTC, which nothing reads.
     pub encode: usize,
+    /// Only textures of this `NVNformat`, `side` texels wide and high; 0: those of a frame of the game.
+    pub format: usize,
+    pub side: usize,
 }
 
 impl Default for TexBench {
@@ -75,6 +78,8 @@ impl Default for TexBench {
             distinct: 2000,
             device: 0,
             encode: 0,
+            format: 0,
+            side: 0,
         }
     }
 }
@@ -578,6 +583,8 @@ struct Bench {
     end: usize,
     serial: u64,
     encode: bool,
+    /// Only this format, width and height.
+    only: Option<(i32, u32, u32)>,
 }
 
 /// A frame's images and the memory they lie in.
@@ -596,7 +603,7 @@ struct Made {
 impl Bench {
     /// The next texture of the mix, its storage at the ring's next place with the content of texture `which`.
     fn next(&mut self, which: usize) -> PnNvnTexture {
-        let (format, w, h) = MIX[which % MIX.len()];
+        let (format, w, h) = self.only.unwrap_or(MIX[which % MIX.len()]);
         // SAFETY: integers and pointers.
         let mut t: PnNvnTexture = unsafe { zeroed() };
         (t.d.target, t.d.format, t.d.width, t.d.height) = (target::D2, format, w, h);
@@ -794,6 +801,7 @@ pub fn run(b: &TexBench) {
         page,
         end: 0,
         serial: 0,
+        only: (b.format != 0).then_some((b.format as i32, b.side as u32, b.side as u32)),
     };
     println!(
         "{} frames of {} new textures and {} written again, {} different ones",
