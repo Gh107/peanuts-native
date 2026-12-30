@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rule is based on igawa6's C implementation in engine/host/movie_vui.h.
-//! The colour space an H.264 stream declares in its SPS's VUI, and the movie key `nv12-colorspace` (`hle_movie.c`
+//! The colour space an H.264 stream declares in its SPS's VUI, and the movie key `nv12-colorspace` (`host_os/movie.rs`
 //! `md_format`) of a declared one, by the rule of the SDK's own decoder.
 //!
 //! Read in Kirby Star Allies 4.0.0a's subsdk0 (NintendoSDK_movie, SDK 4.4.1): NVMM's decoder picks an NvColorSpace in
@@ -13,7 +13,7 @@
 //! Android's MediaCodec reports a default by resolution instead (BT.709 for HD) when the stream declares nothing: Devil May
 //! Cry 3's HD movies drew red with 3 (#975); their SPSs have no VUI, so they get 1.
 
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 /// The matrix a movie's pictures are converted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,10 +198,14 @@ pub unsafe extern "C" fn pn_hz_movie_h264_colour(
 /// The profile's `avc_low_latency`: an H.264 movie whose output order is its decode order is decoded in low latency mode.
 pub(crate) static AVC_LOW_LATENCY: AtomicBool = AtomicBool::new(true);
 
+/// The profile's `movie_nv12_colorspace`: the key `nv12-colorspace` of every movie, 0 for what the stream declares.
+pub(crate) static NV12_COLORSPACE: AtomicI32 = AtomicI32::new(0);
+
 /// What the profile says of movies. Called at the start of the game.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_movie_profile(avc_low_latency: i32) {
+pub extern "C" fn pn_hz_movie_profile(avc_low_latency: i32, nv12_colorspace: i32) {
     AVC_LOW_LATENCY.store(avc_low_latency != 0, Relaxed);
+    NV12_COLORSPACE.store(nv12_colorspace, Relaxed);
 }
 
 /// The key `nv12-colorspace` of a declared colour space: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020; `full` not 0 for the full range,

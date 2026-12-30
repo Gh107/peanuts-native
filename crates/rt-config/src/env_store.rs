@@ -681,6 +681,12 @@ pub fn codec_thread() -> bool {
     get_var("DM_CODEC_THREAD").is_none_or(|v| !v.starts_with('0'))
 }
 
+/// `DM_MOVIE_TRACE`, read once: every call of a movie decoder in the log (`rt-horizon` `host_os/movie.rs`).
+pub fn movie_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| pn_env_get("DM_MOVIE_TRACE").is_some())
+}
+
 /// `DM_MOVIE_SKIP`, a diagnostic: ends every movie after 4 packets (`all`: 2), or those of the session's second decoder and later (`1`: 1).
 pub fn movie_skip() -> u8 {
     match get_var("DM_MOVIE_SKIP").as_deref() {

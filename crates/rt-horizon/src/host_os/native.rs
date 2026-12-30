@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Locks, threads and semaphores of the sound and movie services, over the same system calls as the C host's.
 //!
-//! They are pthread's own, not `std`'s, as those of the rest of the host.
+//! They are pthread's own, not `std`'s: `hle_thread.c` takes a lock it is handed ([`HostMutex::lock_native`]) and can let go of it while
+//! a guest thread is paused, and a wait for one counts as host work ([`HostMutex::lock_work`]), so that a wake handoff between two guest
+//! threads of a core does not wait for a thread that is blocked here.
 
 use rt_config::log::Hex;
 use std::cell::UnsafeCell;
@@ -10,6 +12,7 @@ use std::ops::{Deref, DerefMut};
 
 unsafe extern "C" {
     // hle_thread.c
+    fn dm_host_lock(mutex: *mut libc::pthread_mutex_t);
     safe fn dm_host_work_add(n: c_int);
     safe fn dm_host_helper_qos(class: c_int);
     // plat.h
@@ -17,11 +20,17 @@ unsafe extern "C" {
     fn plat_sem_signal(semaphore: *mut c_void);
     fn plat_sem_wait_ns(semaphore: *mut c_void, ns: i64) -> c_int;
     fn plat_sem_destroy(semaphore: *mut c_void);
+    fn plat_cond_timedwait_rel(
+        condition: *mut libc::pthread_cond_t,
+        mutex: *mut libc::pthread_mutex_t,
+        time: *const libc::timespec,
+    ) -> c_int;
     /// `loader.c`: the module's name, its first field ([`Module`]); null for an address outside the game's modules, which it only compares.
     fn module_of(at: *const c_void) -> *const c_char;
 }
 
 /// `plat.h` `plat_qos_t`.
+pub(super) const QOS_USER_INITIATED: c_int = 0x19;
 pub(super) const QOS_USER_INTERACTIVE: c_int = 0x21;
 
 /// The first fields of `module_t` (`dm.h`).
@@ -86,6 +95,29 @@ impl<T> HostMutex<T> {
         unsafe { libc::pthread_mutex_lock(self.raw.get()) };
         HostGuard(self)
     }
+
+    fn try_lock(&self) -> Option<HostGuard<'_, T>> {
+        // SAFETY: as above.
+        let taken = unsafe { libc::pthread_mutex_trylock(self.raw.get()) } == 0;
+        // a guard is only made for a lock that is held: its drop unlocks
+        taken.then(|| HostGuard(self))
+    }
+
+    /// `dm.h` `dm_host_mutex_lock`: a wait for the lock is host work. Without contention the order of the guest's threads stays as it is.
+    pub(super) fn lock_work(&self) -> HostGuard<'_, T> {
+        self.try_lock().unwrap_or_else(|| {
+            let _work = HostWork::enter();
+            self.lock()
+        })
+    }
+
+    /// `hle_thread.c` `dm_host_lock`: for a lock that is held while the game's code runs. A guest thread that waits for it is in a native
+    /// wait, and one that is paused there lets go of the lock.
+    pub(super) fn lock_native(&self) -> HostGuard<'_, T> {
+        // SAFETY: as in `lock`; it returns with the lock held.
+        unsafe { dm_host_lock(self.raw.get()) };
+        HostGuard(self)
+    }
 }
 
 impl<T: Default> Default for HostMutex<T> {
@@ -145,6 +177,15 @@ impl HostCondition {
     pub(super) fn wait_until<T>(&self, held: &mut HostGuard<'_, T>, time: &libc::timespec) -> bool {
         // SAFETY: as in `wait`.
         unsafe { libc::pthread_cond_timedwait(self.0.get(), held.0.raw.get(), time) == 0 }
+    }
+
+    pub(super) fn wait_ns<T>(&self, held: &mut HostGuard<'_, T>, ns: u64) {
+        let time = libc::timespec {
+            tv_sec: (ns / 1_000_000_000) as _,
+            tv_nsec: (ns % 1_000_000_000) as _,
+        };
+        // SAFETY: as in `wait`.
+        unsafe { plat_cond_timedwait_rel(self.0.get(), held.0.raw.get(), &time) };
     }
 }
 

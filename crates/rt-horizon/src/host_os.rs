@@ -49,6 +49,9 @@ mod lifecycle;
 mod mii;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
 mod native;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
@@ -138,7 +141,12 @@ struct ForceEntry {
 /// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
 /// `big_stack.rs`), with up to eight register arguments and two more on the stack. For a hook that logs or needs room: a game's
 /// thread can have 4 KB (The Witcher 3). Off Android it is the hook itself.
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 macro_rules! on_big_stack {
     ($($stub:ident $symbol:literal $hook:path;)*) => {$(
         #[cfg(target_os = "android")]
@@ -162,7 +170,12 @@ macro_rules! on_big_stack {
         use $hook as $stub;
     )*};
 }
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 use on_big_stack;
 
 /// Hooks that want the address the game called from, for the log: a stub each, which hands it over in the register after the hook's own

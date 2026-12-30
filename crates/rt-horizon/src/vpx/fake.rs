@@ -65,6 +65,7 @@ unsafe extern "C" fn vpx_codec_decode(
             fake.planes = vec![luma; w * h];
             fake.planes.resize(w * h + 2 * cw * ch, 128);
             let at = fake.planes.as_ptr();
+            fake.image.format = I420_FORMAT;
             fake.image.width = width.into();
             fake.image.height = height.into();
             fake.image.planes[0] = at;
@@ -102,4 +103,16 @@ unsafe extern "C" fn vpx_codec_destroy(context: *mut Context) -> c_int {
     OPEN.fetch_sub(1, SeqCst);
     drop(unsafe { Box::from_raw(std::ptr::from_mut(of(context))) });
     0
+}
+#[unsafe(no_mangle)]
+extern "C" fn vpx_codec_control_(_: *mut Context, _: c_int, _: c_int) -> c_int {
+    0
+}
+#[unsafe(no_mangle)]
+extern "C" fn vpx_codec_version_str() -> *const c_char {
+    c"test".as_ptr()
+}
+#[unsafe(no_mangle)]
+extern "C" fn vpx_codec_err_to_string(_: c_int) -> *const c_char {
+    c"refused".as_ptr()
 }

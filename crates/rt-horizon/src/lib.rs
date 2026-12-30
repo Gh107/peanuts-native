@@ -44,7 +44,7 @@
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`movie_avc`).
 //! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`av1_decoder.rs`,
 //!   `movie_avc`).
-//! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
+//! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`host_os/movie.rs`,
 //!   `av1_decoder.rs`).
 //! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
@@ -151,6 +151,9 @@ mod movie_convert;
 pub mod movie_events;
 pub mod movie_picture;
 pub mod movie_stream;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie_vorbis;
 #[cfg(any(target_os = "android", all(test, unix)))]
 /// cbindgen:ignore
 mod npns;

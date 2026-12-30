@@ -1,40 +1,30 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""A movie's packets through the host as it is: picture sizes, Vorbis headers of any length (tests/native/t_movie_streams.c, with engine/host/hle_movie.c)."""
+"""A movie's Vorbis sound through the host's movie::Decoder with the real stb_vorbis (tests/native/t_movie_vorbis.c): what a Flush, a change of window size and headers of
+any length do. The rest of the decoder has its tests beside it (crates/rt-horizon/src/host_os/movie/tests.rs)."""
 
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 if __package__:
-    from .native_tools import HOST_CC, ROOT, host_hal_lib
+    from .native_tools import HOST_CC, ROOT, c_host_lib
 else:
-    from native_tools import HOST_CC, ROOT, host_hal_lib
-
-# hle_movie.c's color conversions, NEON code no x86_64 compiler takes: the test has its own
-FROM, TO = "// I420 → NV12 (", "// decode one packet into output slot slot"
+    from native_tools import HOST_CC, ROOT, c_host_lib
 
 
 @unittest.skipUnless(HOST_CC, "no host C compiler installed")
 class MovieStreams(unittest.TestCase):
-    def test_sizes_pages_and_records(self) -> None:
-        lib = host_hal_lib()
-        movie = (ROOT / "engine/host/hle_movie.c").read_text(encoding="utf-8")
-        at = movie.index("\n" + FROM) + 1
+    def test_vorbis(self) -> None:
+        lib = c_host_lib("rt-horizon", "c-media")
         with tempfile.TemporaryDirectory() as t:
-            tmp = Path(t)
-            (tmp / "engine/host").mkdir(parents=True)
-            (tmp / "engine/host/hle_movie.c").write_text(movie[:at] + movie[movie.index("\n" + TO, at) + 1:], encoding="utf-8")
-            (tmp / "arm_neon.h").write_text("", encoding="utf-8")
-            shutil.copy(ROOT / "engine/peanuts/profile/game_profile_generic.h", tmp / "game_profile.h")
-            include = [tmp, ROOT, *(ROOT / d for d in (
-                "engine/host/tests/stub_media", "engine/host", "crates/desktop-host/include", "engine/peanuts/profile", "engine/include", "third_party/libvpx",
-                "third_party/libvpx/config", "third_party/stb_vorbis"))]
-            subprocess.run([HOST_CC, "-std=gnu11", "-w", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-D__ANDROID__=1", "-D__aarch64__=1",
-                            "-D_GNU_SOURCE", "-include", ROOT / "crates/desktop-host/include/desktop_compat.h", *(f"-I{d}" for d in include),
-                            ROOT / "tests/native/t_movie_streams.c", lib, "-o", tmp / "streams", "-lpthread", "-ldl", "-lm"], check=True)
-            r = subprocess.run([tmp / "streams"], capture_output=True, text=True, errors="replace", timeout=120)
+            exe = Path(t) / "vorbis"
+            defines = [f"-DSTB_VORBIS_NO_{part}" for part in ("STDIO", "PULLDATA_API", "INTEGER_CONVERSION")]  # as app/host/CMakeLists.txt
+            # the other decoders' libraries are not linked: nothing here reaches them
+            subprocess.run([HOST_CC, "-std=gnu11", "-w", "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", *defines,
+                            ROOT / "tests/native/t_movie_vorbis.c", ROOT / "third_party/stb_vorbis/stb_vorbis.c", lib, "-o", exe,
+                            "-Wl,--unresolved-symbols=ignore-all", "-no-pie", "-lpthread", "-ldl", "-lm"], check=True)
+            r = subprocess.run([exe], capture_output=True, text=True, errors="replace", timeout=120)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
 
 

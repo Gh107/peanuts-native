@@ -74,7 +74,7 @@
 #define DM_GAME_NDRS_CTL (g_profile.ndrs_ctl)
 #define DM_GAME_PUSH_DESC_QCOM_OLD_OFF (g_profile.push_desc_qcom_old_off)   // game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)
 #define DM_GAME_AVC_LOW_LATENCY (g_profile.avc_low_latency)   // game.tsv avc_low_latency (rt-horizon movie_avc)
-#define DM_GAME_MOVIE_NV12_COLORSPACE ((int)g_profile.movie_nv12_colorspace)   // game.tsv movie_nv12_colorspace (hle_movie.c)
+#define DM_GAME_MOVIE_NV12_COLORSPACE ((int)g_profile.movie_nv12_colorspace)   // game.tsv movie_nv12_colorspace (rt-horizon host_os/movie.rs)
 #define DM_GAME_TAIL_DECLARED_SIZES (g_profile.tail_declared_sizes)   // game.tsv tail_declared_sizes on (vka_draw.c ssbo_desc, DM_NVN_TAIL_RELEASE)
 #define DM_GAME_IMAGE_RAW32 (g_profile.image_raw32)   // profile image_raw32 (vka_tex_desc.c id_view)
 #define DM_GAME_TBUF_COPY_OFF (g_profile.tbuf_copy_off)   // game.tsv tbuf_copy off (vka_draw.c tbuf_view)

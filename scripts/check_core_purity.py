@@ -85,7 +85,7 @@ PROFILE_MOVES = {
     ),
     "engine/host/plat/movie_avc_android.c": (
         ("engine/host/main.c",
-         'pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY);'),
+         'pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY, DM_GAME_MOVIE_NV12_COLORSPACE);'),
     ),
 }
 

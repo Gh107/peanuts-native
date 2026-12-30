@@ -442,7 +442,7 @@ unsafe extern "C" fn nvn_tex_mirror_t2t(
     if copied { 0 } else { -1 }
 }
 
-/// The movie decoder's output into the client's texture (`hle_movie.c`, DecoderMode 2): a whole frame into level 0, as `WriteTexels`
+/// The movie decoder's output into the client's texture (rt-horizon `host_os/movie.rs`, DecoderMode 2): a whole frame into level 0, as `WriteTexels`
 /// does. Gives the texture's format and size, or -1 for an object that is no texture. `from` may be null, to ask only.
 ///
 /// # Safety

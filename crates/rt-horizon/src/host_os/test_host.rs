@@ -2,6 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! What the sound and movie services call of the C host, for their tests on a computer (`c-media`).
 
+use super::native::HostMutex;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int, c_long, c_void};
@@ -207,6 +208,12 @@ extern "C" fn dm_host_work_add(n: c_int) {
 }
 #[unsafe(no_mangle)]
 extern "C" fn dm_host_helper_qos(_: c_int) {}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dm_host_lock(mutex: *mut libc::pthread_mutex_t) {
+    // SAFETY: a lock of the services'.
+    unsafe { libc::pthread_mutex_lock(mutex) };
+}
+
 /// plat_android.c's, on a computer.
 #[unsafe(no_mangle)]
 extern "C" fn plat_sem_create(value: c_long) -> *mut c_void {
@@ -244,3 +251,42 @@ unsafe extern "C" fn plat_sem_destroy(semaphore: *mut c_void) {
 
 #[unsafe(no_mangle)]
 extern "C" fn plat_thread_set_name(_: *const c_char) {}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn plat_cond_timedwait_rel(
+    condition: *mut libc::pthread_cond_t,
+    mutex: *mut libc::pthread_mutex_t,
+    time: *const libc::timespec,
+) -> c_int {
+    // SAFETY: the caller holds the lock.
+    unsafe {
+        let mut until = std::mem::zeroed::<libc::timespec>();
+        libc::clock_gettime(libc::CLOCK_REALTIME, &mut until);
+        let ns = until.tv_nsec + (*time).tv_nsec;
+        until.tv_sec += (*time).tv_sec + ns / 1_000_000_000;
+        until.tv_nsec = ns % 1_000_000_000;
+        libc::pthread_cond_timedwait(condition, mutex, &until)
+    }
+}
+
+#[test]
+fn a_wait_for_a_lock_is_host_work() {
+    static LOCK: HostMutex<u32> = HostMutex::new(0);
+    let _alone = alone();
+    let before = WAITS.load(SeqCst);
+    let held = LOCK.lock();
+    let waiter = std::thread::spawn(|| {
+        *LOCK.lock_work() += 1;
+        host_work()
+    });
+    wait_for("the wait counts", || WAITS.load(SeqCst) > before);
+    // SAFETY: no memory is involved.
+    unsafe { libc::usleep(1000) };
+    assert_eq!(*held, 0, "the one that waits does not open it");
+    drop(held);
+    assert_eq!(
+        waiter.join().unwrap(),
+        0,
+        "what the wait counted, it took back"
+    );
+    assert_eq!((*LOCK.lock_native(), host_work()), (1, 0));
+}

@@ -7,14 +7,13 @@ use super::stream::tests::{Kind, MENU, MadeVui, Sps, own, pps};
 use super::*;
 
 struct Player {
-    decoder: *mut Decoder,
+    decoder: Option<Box<Decoder>>,
     times: Vec<i64>,
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // SAFETY: its own decoder.
-        unsafe { mavc_free(self.decoder) };
+        self.decoder = None;
         assert_eq!(fake::ALIVE.get(), 0, "every codec was deleted");
     }
 }
@@ -26,25 +25,19 @@ impl Player {
     fn new() -> Self {
         fake::reset();
         Self {
-            decoder: mavc_new(),
+            decoder: Some(Decoder::new()),
             times: vec![],
         }
     }
 
     fn get(&mut self) -> &mut Decoder {
-        // SAFETY: its own decoder.
-        unsafe { &mut *self.decoder }
+        self.decoder.as_mut().unwrap()
     }
 
     fn take(&mut self, flush: bool) {
         let mut picture = [0u8; 16 * 16 * 3 / 2];
-        let mut time = 0;
         // SAFETY: room for a 16x16 picture.
-        while unsafe {
-            let (to, time) = (picture.as_mut_ptr(), &mut time);
-            mavc_take(self.get(), flush.into(), to, 16, 16, time)
-        } == 1
-        {
+        while let Some(time) = unsafe { self.get().take(flush, picture.as_mut_ptr(), 16, 16) } {
             self.times.push(time);
         }
     }
@@ -113,7 +106,7 @@ fn a_measured_bound() {
     // a seek while held: the held packets go, the measurement goes on from the new position
     player = Player::new();
     player.play(&MENU, &frames[..3], true, 0);
-    mavc_drop(player.get());
+    player.get().discard();
     player.play(&MENU, &frames, true, 0);
     player.take(true);
     assert!(fake::CONFIGURED.get() == 1 && player.in_order(frames.len()));
@@ -225,41 +218,29 @@ fn without_measuring() {
     assert!(player.in_order(frames.len()));
 }
 
-/// Calls no stream makes: nothing to read, an avcC record cut inside its SPS, and what the SPS says of its colour.
+/// Nothing to read, an avcC record cut inside its SPS, and what the SPS says of its colour.
 #[test]
 fn records_and_the_colour() {
     let mut player = Player::new();
-    let null = std::ptr::null();
-    let colour = |decoder| {
-        let (mut matrix, mut full) = (9, 9);
-        // SAFETY: a decoder or null.
-        let known = unsafe { mavc_colour(decoder, &mut matrix, &mut full) };
-        (known, matrix, full)
-    };
-    // SAFETY: the ranges are readable.
-    unsafe {
-        let a = player.decoder;
-        mavc_param_sets(player.get(), null, 5);
-        mavc_avcc(player.get(), null, 9);
-        assert_eq!(mavc_decode(player.get(), null, 5, 0), -1);
-        assert_eq!(colour(null.cast()), (0, 9, 9));
-        assert_eq!(colour(a), (0, 9, 9));
-        let sps = MENU.nal();
-        let record = [
-            &[1, 77, 0, 42, 0xff, 0xe1, 0, sps.len() as u8],
-            &sps[..],
-            &[0],
-        ]
-        .concat();
-        mavc_avcc(player.get(), record.as_ptr(), record.len() - 2);
-        assert_eq!(colour(a), (0, 9, 9));
-        mavc_avcc(player.get(), record.as_ptr(), record.len());
-        assert_eq!(colour(a), (1, 0, 0));
-        // 16x16 Baseline whose VUI declares BT.2020, full range
-        let wide = [
-            0, 0, 0, 1, 0x67, 66, 0, 30, 0xda, 0x7a, 0x6e, 0x12, 0x02, 0x12, 0x80,
-        ];
-        mavc_param_sets(player.get(), wide.as_ptr(), wide.len());
-        assert_eq!(colour(a), (1, 2, 1));
-    }
+    let decoder = player.get();
+    decoder.parameter_sets(&[]);
+    decoder.avcc(&[]);
+    assert_eq!(decoder.colour, None);
+    let sps = MENU.nal();
+    let record = [
+        &[1, 77, 0, 42, 0xff, 0xe1, 0, sps.len() as u8],
+        &sps[..],
+        &[0],
+    ]
+    .concat();
+    decoder.avcc(&record[..record.len() - 2]);
+    assert_eq!(decoder.colour, None);
+    decoder.avcc(&record);
+    assert_eq!(decoder.colour, Some((0, 0)));
+    // 16x16 Baseline whose VUI declares BT.2020, full range
+    let wide = [
+        0, 0, 0, 1, 0x67, 66, 0, 30, 0xda, 0x7a, 0x6e, 0x12, 0x02, 0x12, 0x80,
+    ];
+    decoder.parameter_sets(&wide);
+    assert_eq!(decoder.colour, Some((2, 1)));
 }

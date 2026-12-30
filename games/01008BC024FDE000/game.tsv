@@ -30,7 +30,7 @@ package	v196608
 shader_versions	v131072 v196608
 
 # ---- Files ----
-# subsdk0 is the SDK's movie library (movie::Extractor runs in it; the host replaces movie::Decoder, hle_movie.c)
+# subsdk0 is the SDK's movie library (movie::Extractor runs in it; the host replaces movie::Decoder, host_os/movie.rs)
 modules	main subsdk0 sdk
 romfs_marker	image_hd_body.bin
 zip_store	.bin:.mp4:.png:.metallib

@@ -83,7 +83,7 @@ extern uint8_t *dm_fps_state;   // frame step state page (loader.c install_fps_s
 static inline int dm_fps_elapsed_step(void) {
     return dm_fps_state && __atomic_load_n((const uint32_t *)(dm_fps_state + 0x3c), __ATOMIC_RELAXED) == 1;
 }
-int dm_movie_playing(void);   // hle_movie.c: a video decoder of the SDK's movie library handed out a picture in the last half second (the frame step then holds 30 fps)
+int dm_movie_playing(void);   // rt-horizon host_os/movie.rs: a video decoder of the SDK's movie library handed out a picture in the last half second (the frame step then holds 30 fps)
 void dm_audio_suspend(int on);
 uint64_t dm_audio_render_calls(void);   // Cumulative sound card callback count (the silent sink is not counted)
 void dm_audio_reset(void);   // iOS media services reset: recreate the outputs' streams (rt-horizon host_os/audio_out.rs)

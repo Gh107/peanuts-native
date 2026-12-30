@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c. What it reads of a stream first is [`stream`]'s.
-//! One owner calls the decoder serially; only `mavc_colour` may run beside it.
+//! One owner calls the decoder serially.
 //! MediaCodec outputs presentation order, so the queue contains only pictures
 //! already ready for the guest.
 pub(crate) mod ndk;
@@ -18,7 +18,7 @@ use std::{
     collections::VecDeque,
     ffi::CStr,
     ptr::{self, null_mut},
-    sync::atomic::{AtomicI32, Ordering::Relaxed},
+    sync::atomic::Ordering::Relaxed,
 };
 use stream::{Meter, Plan};
 
@@ -52,7 +52,9 @@ pub(crate) struct Decoder {
     low_latency: bool,
     auto: bool,
     sets: Sets,
-    colour: AtomicI32, // matrix | full << 2 of the last SPS, -1 before one: read off the decoder's thread
+    /// What the last SPS declares (`movie_colour.rs`): the matrix, 0 BT.601, 1 BT.709, 2 BT.2020, and 1 for the full range; `None` before one
+    /// has been read.
+    pub(crate) colour: Option<(i32, i32)>,
     dirty: bool,
     meter: Meter,
     mode: Reorder,
@@ -132,13 +134,16 @@ fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
         }
     }
 }
+// SAFETY: a codec in ByteBuffer mode is bound to no thread; it is used by one at a time.
+unsafe impl Send for Decoder {}
+
 impl Decoder {
     pub(crate) fn new() -> Box<Self> {
         Box::new(Self {
             low_latency: AVC_LOW_LATENCY.load(Relaxed),
             auto: avc_reorder_auto(),
             sets: Sets::default(),
-            colour: AtomicI32::new(-1),
+            colour: None,
             dirty: false,
             meter: Meter::default(),
             mode: Reorder::Original,
@@ -191,8 +196,7 @@ impl Decoder {
             let (mut matrix, mut full) = (0, 0);
             let read =
                 unsafe { pn_hz_movie_h264_colour(nal.as_ptr(), nal.len(), &mut matrix, &mut full) };
-            self.colour
-                .store(if read { matrix | full << 2 } else { -1 }, Relaxed)
+            self.colour = read.then_some((matrix, full));
         }
     }
     fn reset_io(&mut self) {
@@ -782,10 +786,6 @@ impl Decoder {
         self.rgba = true
     }
 
-    pub(crate) fn queued(&self) -> usize {
-        self.queue.len()
-    }
-
     /// The next picture in presentation order at `to`, padded with black or cropped to `w` by `h`, and its time; `flush` lets every queued
     /// picture out (the end of the stream). Without a size only the time.
     ///
@@ -845,87 +845,4 @@ impl Drop for Decoder {
         self.discard();
         self.close()
     }
-}
-
-// C ABI of hle_movie_avc.h, for hle_movie.c. The caller owns the decoder and gives the ranges it names.
-#[unsafe(no_mangle)]
-extern "C" fn mavc_new() -> *mut Decoder {
-    Box::into_raw(Decoder::new())
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_free(a: *mut Decoder) {
-    if !a.is_null() {
-        drop(unsafe { Box::from_raw(a) })
-    }
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_drop(a: &mut Decoder) {
-    a.discard()
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_queued(a: &Decoder) -> i32 {
-    a.queued() as i32
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_set_rgba(a: Option<&mut Decoder>) {
-    if let Some(a) = a {
-        a.set_rgba()
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_colour(a: *const Decoder, matrix: *mut i32, full: *mut i32) -> i32 {
-    if a.is_null() {
-        return 0;
-    }
-    // Only this field: the decoder's thread can be inside `mavc_decode`.
-    let colour = unsafe { &*ptr::addr_of!((*a).colour) }.load(Relaxed);
-    if colour < 0 {
-        return 0;
-    }
-    unsafe { (*matrix, *full) = (colour & 3, colour >> 2) };
-    1
-}
-unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] {
-    if n == 0 || p.is_null() {
-        return &[];
-    }
-    unsafe { std::slice::from_raw_parts(p, n) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_param_sets(a: &mut Decoder, p: *const u8, n: usize) {
-    a.parameter_sets(unsafe { bytes(p, n) })
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_avcc(a: &mut Decoder, p: *const u8, n: usize) {
-    if n == 0 || !p.is_null() {
-        a.avcc(unsafe { bytes(p, n) })
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_decode(a: &mut Decoder, p: *const u8, n: i32, pts: i64) -> i32 {
-    if n <= 0 {
-        return 0;
-    }
-    if p.is_null() || !a.decode(unsafe { bytes(p, n as usize) }, pts) {
-        return -1;
-    }
-    0
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_take(
-    a: &mut Decoder,
-    flush: i32,
-    dst: *mut u8,
-    w: i32,
-    h: i32,
-    pts: *mut i64,
-) -> i32 {
-    let (w, h) = (w.max(0) as usize, h.max(0) as usize);
-    let Some(time) = (unsafe { a.take(flush != 0, dst, w, h) }) else {
-        return 0;
-    };
-    if !pts.is_null() {
-        unsafe { *pts = time }
-    }
-    1
 }

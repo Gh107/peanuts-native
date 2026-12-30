@@ -206,7 +206,7 @@
     "engine/host/front.h": 44,
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
-    "engine/host/hle.h": 99,
+    "engine/host/hle.h": 93,
     "engine/host/hle_cheats.c": 1483,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
@@ -220,9 +220,6 @@
     "engine/host/hle_hid.c": 1085,
     "engine/host/hle_misc.c": 355,
     "engine/host/hle_mod.c": 10,
-    "engine/host/hle_movie.c": 980,
-    "engine/host/hle_movie_avc.h": 14,
-    "engine/host/hle_movie_yuv.h": 9,
     "engine/host/hle_net.c": 325,
     "engine/host/hle_oe.c": 472,
     "engine/host/hle_sdk16.c": 523,
@@ -359,10 +356,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_motion.c": 114,
-    "engine/host/tests/t_movie_vpx.c": {
-      "ceiling": 151,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 134,
     "engine/host/tests/t_net_eventfd.c": 97,

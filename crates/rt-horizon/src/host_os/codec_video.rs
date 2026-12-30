@@ -330,7 +330,7 @@ impl Decoder {
 
     fn open_vpx(&self) -> Coder {
         let (w, h) = (self.width.into(), self.height.into());
-        let coder = vpx::Decoder::open(self.codec == VP8, 2, w, h);
+        let coder = vpx::Decoder::open(self.codec == VP8, 2, w, h).ok();
         if coder.is_none() {
             log(format_args!(
                 "[RED] nn::codec {} decoder: libvpx init failed",
@@ -703,12 +703,12 @@ impl Decoder {
                 }
             }
             Coder::Vpx(Some(vpx)) if !data.is_empty() => {
-                if let Err(error) = vpx.decode(data) {
-                    a_few!(4, "[RED] nn::codec {name}: {error}");
+                if let Err((error, detail)) = vpx.decode(data) {
+                    a_few!(4, "[RED] nn::codec {name}: {error} ({detail})");
                 }
-                vpx.pictures(|picture| {
+                vpx.pictures(|picture, _| {
                     // SAFETY: a picture of the decoder's, valid until the next packet.
-                    let Some(picture) = (unsafe { Picture::of(picture) }) else {
+                    let Some(picture) = (unsafe { Picture::of(&picture) }) else {
                         return;
                     };
                     if out.len() < most {

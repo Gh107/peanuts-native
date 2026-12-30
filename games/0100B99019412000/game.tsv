@@ -2,7 +2,7 @@
 # Format: see dm/games/README.md
 # Nintendo's sead / agl / gsys engine on SDK 15.3.0 with NVN, the SDK's movie library (subsdk0) for its H.264 / AAC cutscenes (Movie/*.mp4 through movie::Extractor), and an AudioOut of its own for their sound.
 # The shaders are BNSH / BAHS in RomFS (zstd .zs files) and main, as in the other EPD-style games. Input is the pad only (main imports no touch screen); the provisional profile's guesses held,
-# with render_cond added and two host changes in the movie decoder (hle_movie.c: at most 32 audio outputs, one AAC frame per output)
+# with render_cond added and two host changes in the movie decoder (host_os/movie.rs: at most 32 audio outputs, one AAC frame per output)
 
 # ---- Identity ----
 title_id	0100B99019412000
