@@ -18,7 +18,7 @@ macro_rules! not_here {
 
 not_here! {
     "crash_dump_now" "diag_flush_repeats" "dm_applet_enter" "dm_applet_leave" "dm_audio_suspend" "dm_cheats_keys"
-    "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_as_contains" "dm_guest_heap_range"
+    "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_heap_range"
     "dm_guest_heap_read" "dm_guest_heap_write" "dm_guest_resume_all" "dm_guest_sleep_ns" "dm_guest_stop_all"
     "dm_guest_stopped_in" "dm_guest_write_prepare" "dm_guest_x18" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
     "dm_module_base" "dm_pad_raw" "dm_pcmout_append" "dm_pcmout_close" "dm_pcmout_open" "dm_pcmout_released"
@@ -69,3 +69,16 @@ not_here! {
     "coop_vnet_getsockname" "coop_vnet_getsockopt" "coop_vnet_ioctl" "coop_vnet_is" "coop_vnet_poll"
     "coop_vnet_recvfrom" "coop_vnet_sendto" "coop_vnet_setsockopt" "coop_vnet_socket" "guest_sym"
 }
+
+// A test without a guest address block has no guest stacks: the same answer as in `rt-scheduler`'s `big_stack.rs`, which asks.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+std::arch::global_asm!(
+    ".text",
+    ".weak dm_guest_as_contains",
+    "dm_guest_as_contains:",
+    #[cfg(target_arch = "x86_64")]
+    "xor eax, eax",
+    #[cfg(target_arch = "aarch64")]
+    "mov w0, #0",
+    "ret",
+);
