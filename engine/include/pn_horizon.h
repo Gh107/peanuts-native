@@ -3499,6 +3499,15 @@ void pn_hz_font_header(uint8_t *out,
                        size_t size);
 
 /**
+ * Swap button outlines in the CFF table before C updates the metrics and checksums.
+ *
+ * # Safety
+ * `cff` must be exclusively writable for `len` bytes and `glyphs` must
+ * point to four readable glyph IDs outside that range.
+ */
+bool pn_hz_font_swap_charstrings(uint8_t *cff, size_t len, const uint32_t *glyphs, int32_t pairs);
+
+/**
  * Whether a player can choose the cap `fps`: 0 (the game's own), 15, 20, 30, 40, 45 or 60.
  */
 bool pn_hz_fps_cap_ok(int fps);

@@ -262,6 +262,157 @@ pub unsafe extern "C" fn pn_hz_font_header(out: *mut u8, size: usize) {
     unsafe { out.cast::<[u8; 8]>().write_unaligned(header(size as u32)) };
 }
 
+/// CFF1 uses one-based, variable-width offsets. Validate every boundary
+/// before moving a glyph, including those of the glyphs that stay put.
+struct CffIndex<'a> {
+    offsets: &'a [u8],
+    width: usize,
+    data: &'a [u8],
+}
+
+fn cff_offset(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .iter()
+        .fold(0usize, |v, &b| v << 8 | usize::from(b))
+        .checked_sub(1)
+}
+
+fn cff_index(buf: &[u8]) -> Option<(CffIndex<'_>, &[u8])> {
+    let count = usize::from(short(buf, 0)?);
+    if count == 0 {
+        return Some((
+            CffIndex {
+                offsets: &[],
+                width: 1,
+                data: &[],
+            },
+            &buf[2..],
+        ));
+    }
+    let width = usize::from(*buf.get(2)?);
+    if !(1..=4).contains(&width) {
+        return None;
+    }
+    let (offsets, rest) = buf.get(3..)?.split_at_checked((count + 1) * width)?;
+    let mut bounds = offsets.chunks_exact(width);
+    if cff_offset(bounds.next()?)? != 0 {
+        return None;
+    }
+    let mut last = 0;
+    for bytes in bounds {
+        let next = cff_offset(bytes)?;
+        if next < last {
+            return None;
+        }
+        last = next;
+    }
+    let (data, tail) = rest.split_at_checked(last)?;
+    Some((
+        CffIndex {
+            offsets,
+            width,
+            data,
+        },
+        tail,
+    ))
+}
+
+/// Only operator 17 in the first Top DICT supplies the CharStrings offset.
+/// Skip other operands, including nibble-packed reals and escaped operators.
+fn charstrings_at(cff: &[u8]) -> Option<usize> {
+    let (_, top) = cff_index(cff.get(usize::from(*cff.get(2)?)..)?)?;
+    let (dicts, _) = cff_index(top)?;
+    let end = cff_offset(dicts.offsets.get(dicts.width..2 * dicts.width)?)?;
+    let mut dict = dicts.data.get(..end)?.iter().copied();
+    let mut operand = None;
+    while let Some(b) = dict.next() {
+        operand = match b {
+            17 => return operand,
+            28 => usize::try_from(i16::from_be_bytes([dict.next()?, dict.next()?])).ok(),
+            29 => usize::try_from(i32::from_be_bytes([
+                dict.next()?,
+                dict.next()?,
+                dict.next()?,
+                dict.next()?,
+            ]))
+            .ok(),
+            30 => {
+                dict.find(|b| b & 15 == 15 || b >> 4 == 15)?;
+                None
+            }
+            139..=246 => Some(usize::from(b - 139)),
+            247..=250 => Some(usize::from(b - 247) * 256 + usize::from(dict.next()?) + 108),
+            12 | 251..=254 => {
+                dict.next()?;
+                None
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
+fn swap_charstrings(cff: &mut [u8], glyphs: [u32; 4], pairs: i32) -> Option<()> {
+    let start = charstrings_at(cff)?;
+    let (index, _) = cff_index(cff.get(start..)?)?;
+    let mut strings = Vec::new();
+    strings
+        .try_reserve_exact(index.offsets.len() / index.width)
+        .ok()?;
+    let mut prev = 0;
+    for bytes in index.offsets.chunks_exact(index.width).skip(1) {
+        let end = cff_offset(bytes)?;
+        strings.push(&index.data[prev..end]);
+        prev = end;
+    }
+    for (i, pair) in glyphs.chunks_exact(2).enumerate() {
+        let (a, b) = (pair[0] as usize, pair[1] as usize);
+        if a >= strings.len() || b >= strings.len() {
+            return None;
+        }
+        if pairs & (1 << i) != 0 {
+            strings.swap(a, b);
+        }
+    }
+    // Rebuild in a separate buffer so a failed allocation leaves the font untouched.
+    let mut out = Vec::new();
+    out.try_reserve_exact(index.offsets.len() + index.data.len())
+        .ok()?;
+    let mut offset = 1u32;
+    out.extend_from_slice(&offset.to_be_bytes()[4 - index.width..]);
+    for string in &strings {
+        offset += string.len() as u32;
+        out.extend_from_slice(&offset.to_be_bytes()[4 - index.width..]);
+    }
+    for string in strings {
+        out.extend_from_slice(string);
+    }
+    cff[start + 3..][..out.len()].copy_from_slice(&out);
+    Some(())
+}
+
+/// Swap button outlines in the CFF table before C updates the metrics and checksums.
+///
+/// # Safety
+/// `cff` must be exclusively writable for `len` bytes and `glyphs` must
+/// point to four readable glyph IDs outside that range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_hz_font_swap_charstrings(
+    cff: *mut u8,
+    len: usize,
+    glyphs: *const u32,
+    pairs: i32,
+) -> bool {
+    // SAFETY: the host supplies the checked table and a separate four-element array.
+    let (data, ids) = unsafe {
+        (
+            std::slice::from_raw_parts_mut(cff, len),
+            glyphs.cast::<[u32; 4]>().read(),
+        )
+    };
+    swap_charstrings(data, ids, pairs).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -294,6 +445,34 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn charstrings_swap_rebuilds_offsets_only_after_validation() {
+        // Empty Name INDEX, Top DICT points at byte 13. Five glyphs, the
+        // first empty and the rest of unequal lengths.
+        let source = [
+            1, 0, 4, 1, 0, 0, 0, 1, 1, 1, 3, 152, 17, 0, 5, 1, 1, 1, 2, 4, 5, 7, 10, 20, 21, 30,
+            40, 41,
+        ];
+        let mut data = source;
+        let ids = [1, 2, 3, 4];
+        swap_charstrings(&mut data, ids, 2).unwrap();
+        assert_eq!(&data[16..], &[1, 1, 2, 4, 6, 7, 10, 20, 21, 40, 41, 30]);
+        swap_charstrings(&mut data, ids, 3).unwrap();
+        assert_eq!(&data[16..], &[1, 1, 3, 4, 5, 7, 20, 21, 10, 30, 40, 41]);
+        for n in 0..source.len() {
+            let mut truncated = source;
+            assert!(swap_charstrings(&mut truncated[..n], ids, 3).is_none());
+            assert_eq!(source, truncated);
+        }
+        for (at, byte) in [(10, 255), (11, 29), (15, 0), (16, 0), (19, 1), (21, 255)] {
+            let mut bad = source;
+            bad[at] = byte;
+            let before = bad;
+            assert!(swap_charstrings(&mut bad, ids, 3).is_none());
+            assert_eq!(bad, before);
+        }
+    }
 
     /// A font with these tables, each of 4 bytes after the directory.
     fn font(version: &[u8; 4], tags: &[&[u8; 4]]) -> Vec<u8> {
