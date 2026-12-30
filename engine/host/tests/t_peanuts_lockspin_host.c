@@ -26,7 +26,6 @@ int dm_detclock_enabled(void) { return 0; }
 #ifndef DM_TEST_OUNCE_STUB
 __attribute__((weak)) int dm_sdk_ounce(void) { return 0; }
 #endif
-__thread _Atomic int dm_host_work;
 pthread_key_t g_key18;
 #include <sys/uio.h>
 int plat_mem_read(uint64_t addr, void *out, size_t len) {

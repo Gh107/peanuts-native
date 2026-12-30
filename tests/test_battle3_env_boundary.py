@@ -94,7 +94,6 @@ class Battle3EnvBoundaryTests(unittest.TestCase):
                 f"-I{ROOT / 'third_party/vulkan-headers/include'}",
                 f"-I{ROOT / 'engine/host'}",
                 f"-I{ROOT / 'engine/peanuts/coop'}",
-                str(ROOT / "engine/gfx/nvn/nvn_texture.c"),
                 str(ROOT / "engine/peanuts/peanuts.c"),
                 str(ROOT / "engine/host/main.c"),
                 str(ROOT / "engine/host/hle_fs.c"),

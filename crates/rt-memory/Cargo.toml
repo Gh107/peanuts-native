@@ -19,3 +19,5 @@ libc = "0.2"
 [features]
 # sa_align/hook.rs, which calls back into the C host, off Android too: for its comparison with the old C
 c-host = []
+# dirty/host.rs, which calls back into the C host, off Android too: for the desktop replay and the tests that bring what it calls
+c-dirty = []

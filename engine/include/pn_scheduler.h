@@ -593,63 +593,6 @@ typedef struct PnFontRelease {
 } PnFontRelease;
 
 /**
- * What the host knows and the player sets. The calls are made from the threads that acquire and present.
- */
-typedef struct PnRateHost {
-    /**
-     * The monotonic clock, ns.
-     */
-    uint64_t (*now)(void);
-    /**
-     * Whether heat holds 30 fps (`DM_THERMAL_CAP`), and the thermal state.
-     */
-    bool (*thermal_cap)(void);
-    int32_t (*thermal)(void);
-    /**
-     * A movie is playing.
-     */
-    int32_t (*movie)(void);
-    /**
-     * The frame limit the frame step holds: 60, 30, 20, or 0.
-     */
-    int32_t (*limit_step)(void);
-    /**
-     * The player's cap, and a number that moves with it.
-     */
-    int32_t (*target)(void);
-    int32_t (*target_gen)(void);
-    /**
-     * Whether the host writes the cap into an engine's limiter, and whether that is only a floor or a step count.
-     */
-    int32_t (*engine)(void);
-    int32_t (*engine_floor)(void);
-    /**
-     * Whether late frames may be held longer than the cap's vsyncs.
-     */
-    bool (*holds)(void);
-    /**
-     * The GPU time of a frame in ms, negative when not known.
-     */
-    double (*gpu_ms)(uint64_t frame);
-} PnRateHost;
-
-/**
- * A present, for the frame step.
- */
-typedef struct PnRatePresent {
-    /**
-     * The window's count of presents, and the frame's number.
-     */
-    uint64_t present;
-    uint64_t frame;
-    /**
-     * When the frame started (0: not known), and how long its acquire waited for its time. ns.
-     */
-    uint64_t start;
-    uint64_t waited;
-} PnRatePresent;
-
-/**
  * Stateful hysteresis controller for automatic GPU clock floor scaling.
  */
 typedef struct PnGpuFloorController {
@@ -963,20 +906,6 @@ typedef struct PnPictureTurn {
      */
     float unit[6];
 } PnPictureTurn;
-
-/**
- * Where one present lands and where the beat stands after it (ns, the caller's clock).
- */
-typedef struct PnPresentPace {
-    /**
-     * The present's time: `now`, or later for an early one.
-     */
-    uint64_t slot;
-    /**
-     * The beat the next present counts from.
-     */
-    uint64_t beat;
-} PnPresentPace;
 
 /**
  * The swap chain image an acquire hands out, and the order the next acquire picks from.
@@ -1660,6 +1589,20 @@ typedef struct PnYieldWait {
     uint64_t early;
 } PnYieldWait;
 
+/**
+ * Where one present lands and where the beat stands after it (ns, the caller's clock).
+ */
+typedef struct PnPresentPace {
+    /**
+     * The present's time: `now`, or later for an early one.
+     */
+    uint64_t slot;
+    /**
+     * The beat the next present counts from.
+     */
+    uint64_t beat;
+} PnPresentPace;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -1848,61 +1791,6 @@ void pn_sched_rate_config(int32_t hz,
                           bool display);
 
 /**
- * Whether heat holds the frame rates above 30 at 30.
- *
- * # Safety
- * `host` must point to the host's calls.
- */
-bool pn_sched_rate_hot(const struct PnRateHost *host);
-
-/**
- * The frame rate the game runs at: its cap, or what its own interval asks for.
- *
- * # Safety
- * `host` as for [`pn_sched_rate_hot`]; `page`: null (no frame step) or the state page, 64 bytes at a multiple of 8, there as long
- * as the process.
- */
-int32_t pn_sched_rate_fps(const struct PnRateHost *host,
-                          uint8_t *page);
-
-/**
- * The vsyncs a frame is held, with the interval `game` set.
- *
- * # Safety
- * As for [`pn_sched_rate_fps`].
- */
-int32_t pn_sched_rate_interval(const struct PnRateHost *host, uint8_t *page, int32_t game);
-
-/**
- * The time a frame is held in ns (0: presents are not paced), with the interval `game` set.
- *
- * # Safety
- * As for [`pn_sched_rate_fps`].
- */
-uint64_t pn_sched_rate_period(const struct PnRateHost *host, uint8_t *page, int32_t game);
-
-/**
- * The period the acquiring thread declares to the system, for a present's `period`.
- *
- * # Safety
- * As for [`pn_sched_rate_fps`].
- */
-uint64_t pn_sched_rate_deadline(const struct PnRateHost *host,
-                                uint8_t *page,
-                                int32_t game,
-                                uint64_t period);
-
-/**
- * At each present, before its period is taken: the frame step, and the frame rate "Auto". true = Auto chose another rate.
- *
- * # Safety
- * As for [`pn_sched_rate_fps`]; `present` must point to the present.
- */
-bool pn_sched_rate_present(const struct PnRateHost *host,
-                           uint8_t *page,
-                           const struct PnRatePresent *present);
-
-/**
  * Initializes a [`PnGpuFloorController`] in place.
  *
  * # Safety
@@ -1984,16 +1872,6 @@ struct PnGpuTsMode pn_sched_gpu_ts_mode(const char *env,
                                         uint32_t profile);
 
 /**
- * Whether a value report (nvnCommandBufferReportValue) also records the GPU time at +8, as a counter report does:
- * `DM_NVN_REPORT_VALUE_TS` is `1`. For a game that times its GPU work from +8 of two value reports; off by default, since one
- * that packs value reports 4 bytes apart would have its next word overwritten.
- *
- * # Safety
- * `env` must be null or NUL-terminated.
- */
-bool pn_sched_report_value_ts(const char *env);
-
-/**
  * Guest clock ns as NVN's counter ticks: 614.4 MHz (384 per 625 ns), not the CPU's 19.2 MHz system counter. Same epoch.
  */
 uint64_t pn_sched_gpu_ticks_from_ns(uint64_t ns);
@@ -2056,11 +1934,6 @@ void pn_sched_latency_acquired(uint64_t now,
  * `next` points to a writable `u64`.
  */
 uint64_t pn_sched_latency_limit(uint64_t now, uint64_t *next, uint64_t period, uint64_t wake);
-
-/**
- * The game's present was handed over: until when its thread still waits, 0 = not at all.
- */
-uint64_t pn_sched_latency_handed(void);
 
 /**
  * The game's present got `ticket`. `draws`: since the start; `limit`: the frame limit.
@@ -2423,11 +2296,6 @@ void pn_sched_picture_uv(const float *unit,
                          int32_t th,
                          bool bottom_up,
                          float *out);
-
-/**
- * [`present_pace`] for the C side. The beat moves with a frame that was held (`drain`).
- */
-struct PnPresentPace pn_sched_present_pace(uint64_t beat, uint64_t now, uint64_t period);
 
 /**
  * [`window_image`] for the C side.

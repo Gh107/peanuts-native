@@ -434,7 +434,7 @@ mod platform {
     }
 
     // The C replay registers its entries in ELF sections (PLAT_TABLE in engine/host/plat/plat.h):
-    // swhle (libc passthroughs), swforce (forced HLE takeovers) and swnvn (the C NVN functions).
+    // swhle (libc passthroughs) and swforce (forced HLE takeovers).
     // The linker bounds each section with __start_<name>/__stop_<name>; a weak declaration lets a
     // binary without the section resolve them to null instead of failing the link.
     #[cfg(target_os = "linux")]
@@ -444,16 +444,12 @@ mod platform {
             ".weak __stop_swhle",
             ".weak __start_swforce",
             ".weak __stop_swforce",
-            ".weak __start_swnvn",
-            ".weak __stop_swnvn",
         );
         unsafe extern "C" {
             static __start_swhle: u8;
             static __stop_swhle: u8;
             static __start_swforce: u8;
             static __stop_swforce: u8;
-            static __start_swnvn: u8;
-            static __stop_swnvn: u8;
         }
         pub(super) fn bounds(name: &[u8]) -> (*const u8, *const u8) {
             match name {
@@ -464,10 +460,6 @@ mod platform {
                 b"swforce" => (
                     core::ptr::addr_of!(__start_swforce),
                     core::ptr::addr_of!(__stop_swforce),
-                ),
-                b"swnvn" => (
-                    core::ptr::addr_of!(__start_swnvn),
-                    core::ptr::addr_of!(__stop_swnvn),
                 ),
                 _ => (core::ptr::null(), core::ptr::null()),
             }
@@ -708,7 +700,7 @@ mod platform {
         }
     }
 
-    // ---- NVN GL interop (engine/gfx/nvn/nvn_internal.h) ----
+    // ---- NVN GL interop (crates/rt-nvn/src/host/textures.rs) ----
     // The replay's GL layer, vka_gl.c, needs EGL and is left out of this build. Since the NVN
     // split (#3472) the NVN files call it with no weak defaults, so these answer as a build
     // without a GL layer: no shareable GL texture, no GL fence.
@@ -771,7 +763,7 @@ mod platform {
     }
 
     // ---- Page-fault and host pre-write hooks (engine/host/crash.c on Android) ----
-    // nvn_dirty.c registers one of each when the first memory pool starts: a write into a
+    // rt-memory dirty/host.rs registers one of each when the first memory pool starts: a write into a
     // write-protected texture page raises SIGSEGV and the fault hook clears the protection, and
     // a host read()/write() into protected guest memory (a system call returns EFAULT rather
     // than raising a signal) calls the pre-write hooks first.
@@ -895,7 +887,56 @@ mod platform {
         }
     }
 
-    // ---- NVN tables ----
+    // ---- What the NVN front end (crates/rt-nvn/src/host) asks a game's host, and there is no game ----
+    /// A function that answers with one value, and one that does nothing.
+    macro_rules! answers {
+        ($($name:ident($($p:ident: $t:ty),*) -> $r:ty = $value:expr;)*) => {$(
+            #[unsafe(no_mangle)]
+            pub extern "C" fn $name($(_: $t),*) -> $r {
+                $value
+            }
+        )*};
+    }
+    answers! {
+        dm_sdk_major() -> c_int = 0;
+        dm_sdk_ounce() -> c_int = 0;
+        dm_sdk_nvn2_item(item: c_uint, out: *mut c_int) -> c_int = 0;
+        dm_glslc_gpu_code(major: *mut c_int, minor: *mut c_int) -> c_int = 0;
+        dm_codec_is_video_mem(mem: *const c_void, size: u64, stride: *mut u32) -> c_int = 0;
+        dm_native_image(handle: u32, mem: *mut *mut u8, size: *mut u64, w: *mut u32, h: *mut u32, stride: *mut u32) -> c_int = 0;
+        dm_chat_camera_image(handle: u32, mem: *mut *mut u8, size: *mut u64, w: *mut u32, h: *mut u32, stride: *mut u32) -> c_int = 0;
+        dm_guest_wait_take(all: *mut u64, longest: *mut u64, slept: *mut u64, native: *mut u64, what: *mut c_char, n: usize) -> c_int = 0;
+        dm_movie_playing() -> c_int = 0;
+        // Frames follow no limit of an engine, and none of the player's but DM_FPS_TARGET's.
+        dm_fps_lock_engine() -> c_int = 1;
+        dm_fps_lock_floor() -> c_int = 0;
+        dm_fps_limit_step() -> c_int = 0;
+        dm_fps_target_gen() -> c_int = 0;
+        dm_fps_target() -> c_int = rt_config::nvn::frame_rate_target();
+        dm_fps_hold60() -> c_int = 0;
+        nxhost_fps_limit_get() -> c_int = 0;
+        dm_fps_lock_tick() -> () = ();
+        dm_fps_step_fold() -> () = ();
+        dm_host_work_add(n: c_int) -> () = ();
+        dm_keys_stop() -> () = ();
+        dm_thread_native_wait(entering: c_int) -> () = ();
+    }
+
+    /// No frame step.
+    #[unsafe(no_mangle)]
+    pub static mut dm_fps_state: *mut u8 = ptr::null_mut();
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn dm_fs_time(open: *mut u64, read: *mut u64, bytes: *mut u64) {
+        // No game files.
+        for out in [open, read, bytes] {
+            if !out.is_null() {
+                unsafe { *out = 0 };
+            }
+        }
+    }
+
+    // ---- The game's modules, and the entries of nvn_entry.S ----
     #[unsafe(no_mangle)]
     pub static mut g_mod: *mut c_void = ptr::null_mut();
 

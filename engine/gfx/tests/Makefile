@@ -25,18 +25,18 @@ DESKTOP_HOST_LIB = $(DESKTOP_HOST_TARGET)/debug/examples/libtnv_link.a
 DESKTOP_HOST_GEN = $(DESKTOP_HOST_TARGET)/debug/desktop-host-generic
 DESKTOP_HOST_GAME_H = $(DESKTOP_HOST_GEN)/game_profile.h
 TNV_CFLAGS = -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -I../nvn/include -I$(DESKTOP_HOST_GEN) -I../../../engine/peanuts/profile
-TNV_LIBS = $(LIBS) $(if $(filter Linux,$(HOST_OS)),-ldl)
+TNV_LIBS = -Wl,-u,pn_nvn_init,-u,pn_nvn_force $(LIBS) $(if $(filter Linux,$(HOST_OS)),-ldl)
 .DEFAULT_GOAL := run
 $(GAME_H):
 	$(MAKE) -C ../../host game_profile GAME=$(GAME)
 # The run list: every t_*.c but those in NOT_RUN. `make run` builds them all (in parallel with -j), then runs them one after another, each through its check_ target: ./t_x by default,
 # with the environment its RUN_ENV gives it (check_t_x: RUN_ENV = ..., beside its build rule). A new test needs its source and its build rule; no list to add it to.
 # NOT_RUN: tests of code Android still builds (the NVN layer's nvn_*.c) that ran on the Mac and have no Linux build rule yet:
-# t_gfx_suspend / t_thermal were linked with the removed Metal replay (nvn_mtl.m) for the gpb_* calls and have no rule
+# t_thermal was linked with the removed Metal replay (nvn_mtl.m) for the gpb_* calls and has no rule
 # that links them with the Vulkan replay's (engine/gfx/vk_android) yet, t_host_stubs and
 # t_present_rescue_focus are helpers of those. Kept as sources for a Linux or on-device runner.
 # t_nvn links desktop-host's native-replay static archive (below), which builds the C replay once.
-NOT_RUN = t_gfx_suspend t_thermal t_host_stubs t_present_rescue_focus
+NOT_RUN = t_thermal t_host_stubs t_present_rescue_focus
 ifeq ($(strip $(NATIVE_REPLAY_HOST)),)
 HOST_SKIPPED = t_nvn
 endif
@@ -64,8 +64,7 @@ desktop-host-header:
 $(DESKTOP_HOST_LIB): desktop-host-lib
 	@test -f $@ || { echo "desktop-host build did not produce $@"; exit 1; }
 $(DESKTOP_HOST_GAME_H): desktop-host-header ;
-# t_nvn.c includes the NVN layer's sources and headers: a change to any of them rebuilds the test
-TNV_SRC = $(wildcard ../nvn/*.c ../nvn/*.h ../nvn/ir/*.h ../nvn/include/*.h ../tex/*.h ../../include/*.h ../../host/*.h ../../host/plat/*.h ../../peanuts/profile/*.h)
+TNV_SRC = $(wildcard ../nvn/*.h ../nvn/ir/*.h ../nvn/include/*.h ../tex/*.h ../../include/*.h ../../host/*.h ../../host/plat/*.h ../../peanuts/profile/*.h)
 t_nvn: t_nvn.c $(TNV_SRC) $(DESKTOP_HOST_GAME_H) $(DESKTOP_HOST_LIB)
 	$(CC) $(TNV_CFLAGS) -o $@ t_nvn.c $(DESKTOP_HOST_LIB) $(TNV_LIBS)
 # The replay writes its pipeline cache and adapter guard under $HOME, and needs a Vulkan driver (lavapipe: mesa-vulkan-drivers)

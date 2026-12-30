@@ -6,7 +6,7 @@
 use super::fault::{self, BUSY, CALLS, CLOCK, NONE, PROTECTED, Range, UNSEEN, find_range};
 use super::{Failed, error_text, find, pn_mem_dirty_block_bytes};
 use rt_config::log::{Hex, log};
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::fmt::{self, Write as _};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
@@ -74,7 +74,6 @@ fn say(line: fmt::Arguments) {
 
 /// For the crash report, about a write fault nobody claimed: every range that covers the address, ended ones too, with the page's
 /// state. A read-only page that no live range has as protected is a protection nobody owns.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_dirty_explain(at: *mut c_void) {
     let at = at.addr();
     let (mut found, mut next) = (0, 0);
@@ -125,15 +124,9 @@ pub extern "C" fn pn_mem_dirty_explain(at: *mut c_void) {
 }
 
 /// `DM_DIRTY_FAULT_SITES`: every `ms` milliseconds the 12 places with the most write faults, so that a game that writes the same bytes
-/// each frame can be traced to the routine. `name` writes an address as module and offset.
-///
-/// # Safety
-/// `name` must write a C string of at most the bytes it is given.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mem_dirty_fault_sites(
-    ms: u64,
-    name: unsafe extern "C" fn(at: u64, to: *mut c_char, n: usize),
-) {
+/// each frame can be traced to the routine. `named` writes an address as module and offset.
+#[cfg_attr(not(any(target_os = "android", feature = "c-dirty")), allow(dead_code))]
+pub(super) fn fault_sites(ms: u64, named: impl Fn(u64) -> String) {
     static LAST: Mutex<u64> = Mutex::new(0);
     let now = fault::now();
     let Ok(mut last) = LAST.lock() else { return };
@@ -159,14 +152,6 @@ pub unsafe extern "C" fn pn_mem_dirty_fault_sites(
     let mut most: Vec<_> = taken.into_iter().filter(|t| t.0 > 0).collect();
     most.sort_by_key(|t| std::cmp::Reverse(t.0));
     for (faults, pages, pc, lr) in most.into_iter().take(12) {
-        let named = |at: u64| {
-            let mut to = [0; 96];
-            // SAFETY: the caller's contract.
-            unsafe {
-                name(at, to.as_mut_ptr(), to.len());
-                CStr::from_ptr(to.as_ptr()).to_string_lossy().into_owned()
-            }
-        };
         log(format_args!(
             "[dirty]   {} (lr {}): {:.0} faults a second, {:.0} pages released a second",
             named(pc),

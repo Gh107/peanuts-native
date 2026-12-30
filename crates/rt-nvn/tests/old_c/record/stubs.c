@@ -13,7 +13,7 @@
 #include "nvn_tex.h"
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
+#include "rust_calls.h"
 #include "pn_scheduler.h"
 #else
 #include "old_nvn_cmdarena.h"
@@ -47,30 +47,37 @@ typedef struct { const char *name; void *fn; } nvn_impl;
 #define CTX(t) ((const tex_t *)(t))
 #define CB(c) ((cmd_t *)(c))
 static const char *env[8];   // NAME=value
-static const char *pn_env_get(const char *name) { size_t n = strlen(name); for (int i = 0; i < 8; i++) if (env[i] && !strncmp(env[i], name, n) && env[i][n] == '=') return env[i] + n + 1; return NULL; }
+#define pn_env_get switch_of
+static const char *switch_of(const char *name) { size_t n = strlen(name); for (int i = 0; i < 8; i++) if (env[i] && !strncmp(env[i], name, n) && env[i][n] == '=') return env[i] + n + 1; return NULL; }
 static int render_cond;
 #define DM_GAME_RENDER_COND render_cond
+#ifdef NEW
+#define cs_dump() test_frame(frame)
+#else
 uint64_t dm_nvn_frame_count(void) { return frame; }
-#define dm_ue_malloc_ue4_20() 0
+#endif
+static int dm_ue_malloc_ue4_20(void) { return 0; }
 static uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { (void)a; (void)n; return 0; }
 static void dm_guest_write_prepare(const void *p, size_t n) { (void)p; (void)n; }
 void gpb_pool_need(const void *p, uint64_t n, const char *why) { num(1); at(p); num(n); mix(why, strlen(why)); }
 
 // a code address of the game is its module's start: the two builds have the call at another place
-typedef struct { const char *name; uint8_t *base; } module_t;
+typedef struct { char name[16]; uint8_t *base; } module_t;
 static module_t *module_of(void *p) { static module_t m = {"main"}; m.base = p; return p ? &m : NULL; }
 #define PLAT_UC_PC(uc) (*(uint64_t *)&(uc)->uc_mcontext)
 #define PLAT_UC_LR(uc) PLAT_UC_PC(uc)
-static int plat_mem_read(uint64_t a, uint32_t *out, size_t n) { (void)a; (void)out; (void)n; return 1; }
+static int plat_mem_read(uint64_t a, void *out, size_t n) { (void)a; (void)out; (void)n; return 1; }
 static void dm_fault_hook_register(int (*hook)(void *, int, void *)) { (void)hook; }
 
 // the descriptor pools' bases: the odd ones have one
 enum { POOLS = 8 };
 static int base_of(int k, int texture) { return k & 1 ? 256 * k + 4096 * texture : 0; }
 #ifdef NEW
-#define NAMED pn_nvn_shp_live
+#define NAMED(n) test_shader_pools_live(n)
+#define MESHES pn_nvn_rec_meshes
+#define WAITS pn_nvn_rec_waits
 #else
-#define NAMED g_shp_n
+#define NAMED(n) (g_shp_n = (n))
 _Atomic int g_shp_n;
 typedef struct { int texture; } PnDescPools;
 static PnDescPools g_tpt = {1}, g_spt = {0};

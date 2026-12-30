@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! What a command buffer records: each NVN command as a record in the format of `rt_ir` (`engine/gfx/nvn/ir/ops.toml`), for the
-//! replay at submit (`engine/gfx/nvn/nvn_record.c`).
+//! replay at submit.
 //!
 //! - [`binds`]: programs, state objects, buffers, textures and images.
 //! - [`draws`]: draws, dispatches and transform feedback.
@@ -22,7 +22,7 @@
 //! Wonder's level 88 sorceress recorded 12.5 MB a frame, which used up the game's own pool. Every byte of a record is written,
 //! padding too: command memory holds whatever was there before.
 //!
-//! The address of the game's call is the return address of the C entry (`nvn_record.c`), for the commands that keep or log it.
+//! The address of the game's call is their last parameter (`host/commands.rs`), for the commands that keep or log it.
 
 mod binds;
 mod draws;
@@ -37,11 +37,11 @@ pub use nvn2::*;
 pub use sync::*;
 pub use targets::*;
 
-use crate::shader_pools::live_count;
+use crate::shader_pools::{Kind, live_count};
 use crate::{desc_pools, device_info, queues, samplers, state_objects, syncs, textures, window};
 use rt_ir::objects::PnNvnCommandBuffer;
 use rt_ir::{OP_END, Payload};
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
@@ -56,7 +56,7 @@ unsafe impl Sync for PnNvnImpl {}
 
 /// A table of implementations: the NVN names and their functions.
 macro_rules! implementations {
-    ($($name:literal => $call:path,)*) => {
+    ($($name:literal => $call:expr,)*) => {
         &[$($crate::record::PnNvnImpl { name: $name.as_ptr(), call: $call as *const std::ffi::c_void }),*]
     };
 }
@@ -95,7 +95,6 @@ pub(crate) static TABLES: [&[PnNvnImpl]; 15] = [
 ];
 
 /// What a switch says, asked when a command first needs it.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PnNvnRecSwitch {
     /// `DM_NVN_CMDSTAT`. The answer has called `pn_nvn_cs_setup`.
@@ -109,20 +108,19 @@ pub enum PnNvnRecSwitch {
 }
 
 /// What recording needs of the host, all of it out of the common way.
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnNvnRecHost {
     /// Makes room for `need` bytes at the write position: asks the game for command memory, or lends some.
     pub room: unsafe extern "C" fn(c: *mut PnNvnCommandBuffer, need: u32),
-    /// A command names `size` bytes at `at` while there are shader-code pools ([`crate::shader_pools`]); `kind` is a `SHK_*`.
-    pub named: extern "C" fn(kind: c_int, at: u64, size: u64),
+    /// A command names `size` bytes at `at` while there are shader-code pools ([`crate::shader_pools`]).
+    pub named: fn(kind: Kind, at: u64, size: u64),
     /// The GPU needs the memory (`gpb_pool_need`).
     pub place: extern "C" fn(at: *const c_void, size: u64, why: *const c_char),
     /// Writes a code address of the game as module and offset.
-    pub call_site: unsafe extern "C" fn(at: u64, to: *mut c_char, size: usize),
+    pub call_site: fn(at: u64) -> String,
     /// Whether the guest has not mapped some of `size` bytes.
     pub unmapped: unsafe extern "C" fn(at: usize, size: usize) -> u64,
-    pub switch: extern "C" fn(which: PnNvnRecSwitch) -> c_int,
+    pub switch: fn(which: PnNvnRecSwitch) -> bool,
 }
 
 static HOST: OnceLock<PnNvnRecHost> = OnceLock::new();
@@ -131,7 +129,6 @@ static HOST: OnceLock<PnNvnRecHost> = OnceLock::new();
 ///
 /// # Safety
 /// `host` must point to it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_setup(host: *const PnNvnRecHost) {
     // SAFETY: the caller's contract.
     let _ = HOST.set(unsafe { *host });
@@ -139,11 +136,7 @@ pub unsafe extern "C" fn pn_nvn_rec_setup(host: *const PnNvnRecHost) {
 
 /// A code address of the game as module and offset, for the log.
 pub(crate) fn call_site(caller: u64) -> String {
-    let mut site = [0u8; 128];
-    // SAFETY: room for the text.
-    unsafe { (host().call_site)(caller, site.as_mut_ptr().cast(), site.len()) };
-    let site = CStr::from_bytes_until_nul(&site).unwrap_or_default();
-    site.to_string_lossy().into_owned()
+    (host().call_site)(caller)
 }
 
 fn host() -> &'static PnNvnRecHost {
@@ -161,7 +154,7 @@ impl Switch {
     fn on(&self) -> bool {
         let mut on = self.1.load(Relaxed);
         if on < 0 {
-            on = i32::from((host().switch)(self.0) != 0);
+            on = i32::from((host().switch)(self.0));
             self.1.store(on, Relaxed);
         }
         on != 0
@@ -258,31 +251,15 @@ pub(crate) unsafe fn given<'a, T>(from: *const T, n: c_int) -> &'a [T] {
     unsafe { std::slice::from_raw_parts(from, n as usize) }
 }
 
-/// The ways a command names an address, as [`crate::shader_pools`] counts them.
-#[derive(Clone, Copy)]
-enum Named {
-    VertexBuffer = 4,
-    IndexBuffer,
-    Uniform,
-    Storage,
-    Indirect,
-    Copy,
-    Update,
-    Clear,
-    Report,
-    TransformFeedback,
-    Condition,
-}
-
 #[cold]
 #[inline(never)]
-fn named_slow(kind: Named, at: u64, size: u64) {
-    (host().named)(kind as c_int, at, size);
+fn named_slow(kind: Kind, at: u64, size: u64) {
+    (host().named)(kind, at, size);
 }
 
 /// A command names `size` bytes at `at` (0: to the end of their pool).
 #[inline(always)]
-fn named(kind: Named, at: u64, size: u64) {
+pub(crate) fn named(kind: Kind, at: u64, size: u64) {
     if at != 0 && live_count().load(Relaxed) != 0 {
         named_slow(kind, at, size);
     }
@@ -308,15 +285,17 @@ mod tests {
 
     /// The records `call` makes in a command buffer with room for them: op and payload.
     pub(super) fn commands(call: impl Fn(&mut PnNvnCommandBuffer)) -> Vec<(u32, Vec<u64>)> {
-        extern "C" fn named(_: c_int, _: u64, _: u64) {}
+        fn named(_: Kind, _: u64, _: u64) {}
         extern "C" fn place(_: *const c_void, _: u64, _: *const c_char) {}
-        extern "C" fn off(_: PnNvnRecSwitch) -> c_int {
-            0
+        fn off(_: PnNvnRecSwitch) -> bool {
+            false
         }
         unsafe extern "C" fn room(_: *mut PnNvnCommandBuffer, _: u32) {
             unreachable!("there is room");
         }
-        unsafe extern "C" fn call_site(_: u64, _: *mut c_char, _: usize) {}
+        fn call_site(_: u64) -> String {
+            String::new()
+        }
         unsafe extern "C" fn unmapped(_: usize, _: usize) -> u64 {
             0
         }

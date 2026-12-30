@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! NVN's texture builders and views, and what a game asks a texture (`engine/gfx/nvn/nvn_texture.c`, which has the calls that
+//! NVN's texture builders and views, and what a game asks a texture (`host/textures.rs`, which has the calls that
 //! reach the replay: Initialize, Finalize, the texture's address, and the texels).
 //!
 //! Fire Emblem Engage (Unity) asks a texture for its pool at start and maps that: with a stub's 0 it read a null pool and stopped.
@@ -630,7 +630,6 @@ pub struct PnNvnTexelRead {
 ///
 /// # Safety
 /// A non-null view must have readable flags and any fields selected by them.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_texel_read(
     format: c_int,
     view: *const PnNvnTextureView,

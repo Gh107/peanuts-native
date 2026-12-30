@@ -2,10 +2,10 @@
 enum { STEPS = 400000, EVENTS = 8, QUEUES = 4, POOLS = 3, WORDS = 64 };
 static void *find(const char *name) {
     num(0x100); for (const char *c = name; *c; c++) num((uint64_t)*c);
-    for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) if (!strcmp(i->name, name)) return i->fn;
 #ifdef NEW
     return rust_named(name);
 #else
+    for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) if (!strcmp(i->name, name)) return i->fn;
     die(name);
 #endif
 }

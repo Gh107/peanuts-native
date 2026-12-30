@@ -1,4 +1,4 @@
-// EGL and OpenGL ES forwarding on Android, and the GL side of NVN's GL interop (nvn_internal.h "GL interop").
+// EGL and OpenGL ES forwarding on Android, and the GL side of NVN's GL interop (rt-nvn host/textures.rs).
 // Some NVN games draw part of the frame with OpenGL through EGL: NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS draws its whole UI with Scaleform's GL renderer (90 GL ES 3.0 functions,
 // counted with packer/loader_census.py) into one texture that NVN samples over the 3D frame, with fences both ways. NVIDIA's GL driver (its subsdk2) is never loaded; main's EGL
 // imports and eglGetProcAddress bind to the functions here (the host's import table, hle.h swhle), which forward to the phone's own EGL and OpenGL ES. Nothing here runs, and the
@@ -276,7 +276,7 @@ static share_t *share_make(GLuint game, uint32_t w, uint32_t h) {
     return &g_sh[g_nsh - 1];
 }
 
-// nvn_texture.c and nvn_sync.c call these on the game thread's own stack; the parts that call into the system's drivers (gralloc, EGL, GL) run on its big host stack, as the hooked functions do
+// rt-nvn host/textures.rs and rt-nvn host/syncs.rs call these on the game thread's own stack; the parts that call into the system's drivers (gralloc, EGL, GL) run on its big host stack, as the hooked functions do
 #define BIG(fn, ret, ...) static ret fn(__VA_ARGS__) __attribute__((used)); GLSTUB(fn)
 BIG(tex_desc, int, uint32_t name, nvn_texdesc *d);
 BIG(sync_from_gl, uint64_t, const void *glsync);
@@ -287,7 +287,7 @@ uint64_t nvn_gl_sync_from_gl(const void *glsync) { return ((uint64_t (*)(const v
 int nvn_gl_sync_wait(uint64_t h, uint64_t timeout_ns) { return ((int (*)(uint64_t, uint64_t))(const void *)sync_wait_bs)(h, timeout_ns); }
 void nvn_gl_sync_free(uint64_t h) { ((void (*)(uint64_t))(const void *)sync_free_bs)(h); }
 
-// nvn_texture.c: the NVN description of the GL texture `name` (TextureBuilderSetGLTextureName), and the shared image made for it
+// rt-nvn host/textures.rs: the NVN description of the GL texture `name` (TextureBuilderSetGLTextureName), and the shared image made for it
 static int tex_desc(uint32_t name, nvn_texdesc *d) {
     pthread_once(&g_fn_once, fn_load);
     if (!G.CurrentContext || G.CurrentContext() == EGL_NO_CONTEXT || !G.GetTexLevelParameteriv) { GRED("TextureBuilderSetGLTextureName(%u) with no GL context current on the thread: not shared", name); return 0; }

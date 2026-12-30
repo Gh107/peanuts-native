@@ -63,9 +63,8 @@ static void step(void) {
     case 5: new_section(sections[below(SECTIONS)]); break;           // a control section reused
     case 6: random_bytes(areas[below(AREAS)], 64); break;
     case 7: placed[below(AREAS)] ^= 1; break;
-    case 8: shader_pool[below(AREAS)] ^= 1; break;
-    case 9: skip_len = below(3) ? 0 : below(0x100); skip_off = below(0x8a0); break;
-    case 10: { uint8_t key[6][8]; random_bytes(key[0], sizeof key); KEYS_SET(p, key, (uint8_t)below(64)); break; }
+    case 8: pool_over((int)below(AREAS)); break;
+    case 10: { uint8_t key[6][8]; random_bytes(key[0], sizeof key); uint8_t ok = (uint8_t)below(64); if (p->serial) KEYS_SET(p, key, ok); break; }   // (a capture's programs have one)
     case 11: ask(p); break;
     case 12: { const prog_t *b = bound[below(16)]; if (b) ask(b); break; }
     case 13: case 14: case 15: case 16: bind(p); break;
@@ -86,9 +85,15 @@ static void step(void) {
     } }
 }
 
+// The arguments: the diagnostics, the bytes of a control section a key leaves out
 int main(int argc, char **argv) {
-    (void)argv;
-    if (argc > 1) dump = "1", trace = "7";   // the second run: the diagnostics
+    if (argc < 4) return 1;
+    if (atoi(argv[1])) dump = "1", trace = "7";   // the diagnostics
+    skip_off = (uint64_t)atoi(argv[2]); skip_len = (uint64_t)atoi(argv[3]);
+#ifdef NEW
+    rust_switch("DM_NVN_SHDUMP", dump); rust_switch("DM_NVN_PROGTRACE", trace);
+    PnNvnProfile profile = {.key_skip_offset = skip_off, .key_skip_length = skip_len}; pn_nvn_profile(&profile);
+#endif
     big = malloc(BIG); if (!big) return 1;
     for (size_t i = 0; i < BIG; i++) big[i] = (uint8_t)(i * 2654435761u >> 24);
     for (int i = 0; i < SECTIONS; i++) { new_section(sections[i]); lens(sections[i]); }

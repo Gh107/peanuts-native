@@ -29,7 +29,7 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-__attribute__((weak)) void dm_guest_frame_tick(void) {}   // nvn_present.c's present calls it; the host's is in hle_os.c
+__attribute__((weak)) void dm_guest_frame_tick(void) {}   // rt-nvn host/frame.rs's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
 __attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // the stats block's corner chosen in the launcher (crates/rt-companion/src/graph.rs); absent in a build without engine/peanuts
 // ---------- The window ----------
@@ -631,7 +631,7 @@ static void *present_main(void *arg) {
         int shown = present_one(&it);
         vka_tex_drop(it.pin);   // the game's present's hold (vka_present_fill)
         prev_acq_ns = g_fg_acq_ns; prev_gpu_ns = g_fg_gpu_ns;
-        // Present already ticks dm_guest_frame_tick in nvn_present.c; only run peanuts_tick here.
+        // Present already ticks dm_guest_frame_tick in rt-nvn host/frame.rs; only run peanuts_tick here.
         if (shown && peanuts_tick) peanuts_tick();   // the companion's per-frame tick (engine/peanuts)
         if (!shown || !V.display_timing || g_sc.mailbox) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
@@ -716,7 +716,7 @@ static void present_wait(uint64_t tk) { pthread_mutex_lock(&g_pmu); while (g_pq_
 void gpb_present_flush(void) { pthread_mutex_lock(&g_pmu); uint64_t h = g_pq_in; pthread_mutex_unlock(&g_pmu); present_wait(h); }
 uint64_t gpb_acquire_fence(uint64_t presented) { return presented; }
 double gpb_presented_time(uint64_t n) { return g_pres[n % PRING].n == n ? g_pres[n % PRING].t : 0; }
-// The present tickets reserved and shown (the layer's frame history, hle_vi.c ListFrameHistory)
+// The present tickets reserved and shown (the layer's frame history, rt-horizon host_os/vi.rs ListFrameHistory)
 void gpb_present_progress(uint64_t *queued, uint64_t *done) { pthread_mutex_lock(&g_pmu); *queued = g_pq_in; *done = g_pq_done; pthread_mutex_unlock(&g_pmu); }
 int gpb_has_window(void) { return g_sc.surface != 0; }
 int gpb_display_hz(void) { return !g_sc.surface ? 0 : g_sc.rate.refresh ? (int)(1e9 / g_sc.rate.refresh + 0.5) : 60; }
@@ -766,7 +766,7 @@ void gpb_present_wait(uint64_t tk) {
     present_wait(tk);
     if (PN_SCHED(pn_sched_latency_on(), 0)) latency_frame();
 }
-// One line per statistics window of the game's thread (nvn_present.c tsummary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
+// One line per statistics window of the game's thread (rt-nvn host/frame.rs summary, after its on-screen line): the panel's period, what the acquire pacer ticks on, and how
 // many refreshes each game frame stayed on screen. iv_ms: the window's on-screen intervals (-1 discarded, 0 no reading); nominal_ns / tick_ns: the pacer's period on
 // the host's clock and the one it used at the last present
 int nxhost_peanuts_rt_state(void) __attribute__((weak)); unsigned peanuts_frame_polls(void) __attribute__((weak));

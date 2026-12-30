@@ -50,7 +50,7 @@ __attribute__((weak)) void pn_companion_bind_services_api(struct PnCoreHostApi *
 #include "peanuts_graph.h"
 #include "peanuts_audiosync.h"
 #include <time.h>
-__attribute__((weak)) int nvn_game_fps(void);   // engine/gfx/nvn/nvn_present.c: the game's own frame rate (60, 30 on present interval 2, or the host's cap)
+__attribute__((weak)) int nvn_game_fps(void);   // rt-nvn host/rate.rs: the game's own frame rate (60, 30 on present interval 2, or the host's cap)
 // a game that steps by measured time in a way the host cannot see (game.tsv audio_clock own; DM_AUDIO_CLOCK=own / frames overrides it): peanuts_tick counts
 // its frames by real time, as for an elapsed-time frame step or an Unreal main. Red Dead Redemption (RAGE TIME::Update adds the tick delta)
 static int audio_clock_own(void) { static int v = -1; if (v < 0) { const char *e = pn_env_get("DM_AUDIO_CLOCK"); v = e && *e ? !strcmp(e, "own") : DM_GAME_AUDIO_CLOCK_OWN; } return v; }
@@ -362,7 +362,7 @@ static pthread_mutex_t g_frame_mu = PTHREAD_MUTEX_INITIALIZER;
 // Guest memory for the runtime. Guest VA == host VA, so a read inside a mapped readable range is a memcpy; the ranges (the guest block's readable regions and the modules,
 // from /proc/self/maps) are cached and refreshed every 2 s (by the tick thread, before a tick) and after a miss. Outside them process_vm_readv (plat_mem_read) decides, as
 // before: a syscall per read was the runtime's whole cost (profiled: 15 % of the process in peanuts-tick, mostly process_vm_readv, for ~700 point reads a tick).
-// The cache holds what is READABLE, with neighbours joined: it took only the read-write regions, one entry each, up to 512. The GPU's dirty tracking (gfx/nvn/nvn_dirty.c)
+// The cache holds what is READABLE, with neighbours joined: it took only the read-write regions, one entry each, up to 512. The GPU's dirty tracking (rt-memory dirty/host.rs)
 // write-protects pages of the game's pools and lifts the protection again all the time, which cuts the guest block into many regions: the read-only ones were never in the
 // cache, so every read of a tracked page was a system call and, being "readable but not cached", made the whole of /proc/self/maps be read again every 500 ms; and a block
 // in more than 512 pieces lost the rest of its pieces the same way. Joined, the block is a handful of ranges whatever its pages' protection is.

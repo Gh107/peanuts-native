@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Based on igawa6's graphics suspend gate in engine/gfx/nvn/nvn_present.c.
+// Based on igawa6's graphics suspend gate (host/submit.rs has its calls).
 //! NVN and Vulkan share admission to the GPU. The host closes this gate before
 //! draining the GPU, leaving the submission lock and thread work counters in C.
 
@@ -57,20 +57,17 @@ impl Gate {
 static GATE: Gate = Gate::new();
 
 /// Admit a submit or present once graphics are running.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_gfx_enter() {
     GATE.enter();
 }
 
 /// Release one admission after a submit or present.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_gfx_leave() {
     GATE.leave();
 }
 
 /// Close admission and wait for admitted callers to leave, or reopen admission.
 /// The lifecycle thread serializes suspend and resume.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_gfx_suspend(on: bool) {
     GATE.suspend(on);
 }

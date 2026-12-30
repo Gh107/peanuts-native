@@ -17,3 +17,49 @@ function	pl_find			moved	crates/rt-memory/src/live_pools.rs::pn_mem_pool_live	cr
 function	pl_hash			gone			replaced by the hash map in crates/rt-memory/src/live_pools.rs
 function	pl_put			moved	crates/rt-memory/src/live_pools.rs::add	crates/rt-memory/src/live_pools.rs::a_pool_is_live_from_its_initialize_to_its_finalize	
 function	pool_check_big_align			moved	crates/rt-nvn/src/memory_pools.rs::pn_nvn_pool_added	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferBuilderGetMemoryOffset)			moved	crates/rt-nvn/src/host/pools.rs::builder_offset	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferBuilderGetSize)			moved	crates/rt-nvn/src/host/pools.rs::builder_size	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferBuilderSetDefaults)			moved	crates/rt-nvn/src/host/pools.rs::builder_defaults	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferBuilderSetDevice)			moved	crates/rt-nvn/src/host/pools.rs::builder_set_device	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferBuilderSetStorage)			moved	crates/rt-nvn/src/host/pools.rs::builder_set_storage	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferFinalize)			moved	crates/rt-nvn/src/host/pools.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferFlushMappedRange)			moved	crates/rt-nvn/src/host/pools.rs::flush	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferGetAddress)			moved	crates/rt-nvn/src/host/pools.rs::address	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferGetMemoryOffset)			moved	crates/rt-nvn/src/host/pools.rs::offset	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferGetMemoryPool)			moved	crates/rt-nvn/src/host/pools.rs::pool	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferGetSize)			moved	crates/rt-nvn/src/host/pools.rs::size	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferInitialize)			moved	crates/rt-nvn/src/host/pools.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferInvalidateMappedRange)			moved	crates/rt-nvn/src/host/pools.rs::flush	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferMap)			moved	crates/rt-nvn/src/host/pools.rs::map	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnBufferSetDebugLabel)			moved	crates/rt-nvn/src/host/pools.rs::label	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolFlushMappedRange)			moved	crates/rt-nvn/src/host/pools.rs::flush	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolGetBufferAddress)			moved	crates/rt-nvn/src/host/pools.rs::buffer_address	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolGetFlags)			moved	crates/rt-nvn/src/host/pools.rs::flags	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolGetSize)			moved	crates/rt-nvn/src/host/pools.rs::size	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolInvalidateMappedRange)			moved	crates/rt-nvn/src/host/pools.rs::invalidate	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolMap)			moved	crates/rt-nvn/src/host/pools.rs::map	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN(nvnMemoryPoolSetDebugLabel)			moved	crates/rt-nvn/src/host/pools.rs::label	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_NOPROTO(nvnBufferBuilderGetMemoryPool)			moved	crates/rt-nvn/src/host/pools.rs::builder_pool	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_NOPROTO(nvnMemoryPoolBuilderGetDevice)			moved	crates/rt-nvn/src/host/pools.rs::builder_device	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_NOPROTO(nvnMemoryPoolBuilderGetFlags)			moved	crates/rt-nvn/src/host/pools.rs::builder_flags	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_NOPROTO(nvnMemoryPoolBuilderGetMemory)			moved	crates/rt-nvn/src/host/pools.rs::builder_memory	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_NOPROTO(nvnMemoryPoolBuilderGetSize)			moved	crates/rt-nvn/src/host/pools.rs::builder_size	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolBuilderSetDefaults)			moved	crates/rt-nvn/src/host/pools.rs::builder_defaults	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolBuilderSetDevice)			moved	crates/rt-nvn/src/host/pools.rs::builder_set_device	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolBuilderSetFlags)			moved	crates/rt-nvn/src/host/pools.rs::builder_set_flags	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolBuilderSetStorage)			moved	crates/rt-nvn/src/host/pools.rs::builder_set_storage	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolFinalize)			moved	crates/rt-nvn/src/host/pools.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	NVN_SHARED(nvnMemoryPoolInitialize)			moved	crates/rt-nvn/src/host/pools.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	census_setup			moved	crates/rt-nvn/src/host/pools.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	dm_gfx_pool_fileback			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	guest_unmapped			moved	crates/rt-nvn/src/host/pools.rs::census	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_flushed			moved	crates/rt-nvn/src/host/pools.rs::nvn_flushed	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_pool_fin			moved	crates/rt-nvn/src/host/pools.rs::nvn_pool_fin	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_pool_live			moved	crates/rt-nvn/src/host/pools.rs::nvn_pool_live	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_pool_note			moved	crates/rt-nvn/src/host/pools.rs::nvn_pool_note	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_pool_registration_live			moved	crates/rt-memory/src/live_pools.rs::pn_mem_pool_registration_live	engine/gfx/tests/t_nvn.c::main	
+function	nvn_pool_use			moved	crates/rt-nvn/src/host/pools.rs::nvn_pool_use	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	pc_log			moved	crates/rt-nvn/src/host/pools.rs::census	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	vka_mem_bounds_insert			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	vka_mem_bounds_remove			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+branch	if (pn_env_get("DM_NVN_VLOG"))	NVN_SHARED(nvnMemoryPoolInitialize)		moved	crates/rt-nvn/src/host/pools.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	

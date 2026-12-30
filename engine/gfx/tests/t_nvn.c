@@ -1,18 +1,18 @@
 // NVN null device unit tests: look up addresses from nvnBootstrapLoader the way the game does and go all the way to present; all expected values are hand-calculated, without calling the implementation under test.
 // For build and run see engine/gfx/tests/Makefile (make -C engine/gfx/tests).
-// the NVN layer, one translation unit with the test as before
-#include "../nvn/nvn_slots.c"
-#include "../nvn/nvn_device.c"
-#include "../nvn/nvn_pool.c"
-#include "../nvn/nvn_shpool.c"
-#include "../nvn/nvn_vpool.c"
-#include "../nvn/nvn_dpool.c"
-#include "../nvn/nvn_texture.c"
-#include "../nvn/nvn_program.c"
-#include "../nvn/nvn_sync.c"
-#include "../nvn/nvn_cmdmem.c"
-#include "../nvn/nvn_record.c"
-#include "../nvn/nvn_present.c"
+// The NVN layer is crates/rt-nvn, in the archive the test links.
+#include "../../host/hle.h"
+#include "../nvn/nvn_protos.h"
+#include "../nvn/nvn_obj.h"
+#include "../nvn/nvn_gpu.h"
+#include "../nvn/nvn_dirty.h"
+#include "../../include/pn_scheduler.h"
+#include "../../include/pn_rt_env.h"
+#include <stdatomic.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+extern const hle_force_ent pn_nvn_force[];   // crates/rt-nvn/src/host.rs: the first is nvnBootstrapLoader
+void nvn_pool_note(const void *pool); uint64_t nvn_pool_live(const void *pool, unsigned *flags, int *sparse); int nvn_flushed(const void *p, uint64_t n);
 // desktop-host's Rust platform layer provides the host globals and shims below (g_t0_ns, dm_present_ns,
 // module_of, g_mod, g_nmod, now_ns, dm_guest_unmapped, dm_vi_layer_crop, dm_vi_frame_queued, crash_install).
 #include "../tex/nvn_deswizzle.h"
@@ -20,7 +20,7 @@ extern _Atomic uint64_t nvn_sync_low_n;   // crates/rt-nvn/src/syncs.rs
 #define nvn_swizzle(d, L, level, layer, src, pitch, dst) pn_tex_move_tiled(nvn_tiled_level(d, L, level, layer), dst, (uint8_t *)(src), pitch, false, 0, UINT32_MAX)
 #include <time.h>
 void crash_install(void);
-void nvn_present_config(int hz, int display_mode);
+#define nvn_pool_registration_live(t, gen) pn_mem_pool_registration_live((t)->pool, gen, (uintptr_t)(t)->mem, (t)->off, (t)->L.size)
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -68,15 +68,15 @@ int main(void) {
 #if defined(__linux__) && defined(__x86_64__)
     // The slots route non-command-buffer functions through the arm64 big-stack entry (nvn_entry.S);
     // x86_64 has no thunk, so call each real implementation directly.
-    for (unsigned i = 0; i < NVN_NFUNC; i++)
+    for (unsigned i = 0; i < PN_NVN_NAMES; i++)
         if (nvn_big_real[i] && nvn_slot[i].call != nvn_big_real[i]) nvn_slot[i].call = nvn_big_real[i];
 #endif
     // 1. Bootstrap address lookup: bootstrap gets GetProcAddress, then uses it to get all the names
-    PFNNVNBOOTSTRAPLOADERPROC boot = (PFNNVNBOOTSTRAPLOADERPROC)h_nvnBootstrapLoader;
+    PFNNVNBOOTSTRAPLOADERPROC boot = (PFNNVNBOOTSTRAPLOADERPROC)pn_nvn_force[0].fn;
     gpa = (PFNNVNDEVICEGETPROCADDRESSPROC)boot("nvnDeviceGetProcAddress");
     EXPECT("bootstrap GetProcAddress is non-null", 1, gpa != NULL);
-    int nonnull = 0; for (unsigned i = 0; i < NVN_NFUNC; i++) nonnull += gpa(NULL, nvn_names[i]) != NULL;
-    EXPECT("every name in the name table resolves (NVN_NFUNC)", NVN_NFUNC, nonnull);   // used to be hard-coded 523 and kept failing once the name table grew to 536
+    int nonnull = 0; for (unsigned i = 0; i < PN_NVN_NAMES; i++) nonnull += gpa(NULL, nvn_names[i]) != NULL;
+    EXPECT("every name in the name table resolves (PN_NVN_NAMES)", PN_NVN_NAMES, nonnull);   // used to be hard-coded 523 and kept failing once the name table grew to 536
     EXPECT("unknown name resolves to null", 0, gpa(NULL, "nvnNoSuchFunction") != NULL);
 
     // 2. Device
@@ -558,7 +558,7 @@ int main(void) {
         EXPECT("lists of 56..504 bytes stay in their 512 (no host segment)", (504 - 56) / 8 + 1, jumps_fit);
         P(nvnCommandBufferFinalize)(&c3); P(nvnMemoryPoolFinalize)(&mp);
     }
-    // 5e. A memory callback that calls a null function recovers through nvn_cmdmem.c's cmd_cb_fault, whose arm64 body reads the BLR/BL
+    // 5e. A memory callback that calls a null function recovers through rt-nvn host/cmd_memory.rs's cmd_cb_fault, whose arm64 body reads the BLR/BL
     //     opcode and LR from the signal context; that context is not available on x86_64, so its six checks are skipped.
     SKIP(6, "5e null-callback recovery: cmd_cb_fault reads the arm64 BLR opcode and LR from the fault context");
 
@@ -801,7 +801,7 @@ int main(void) {
                 nvn_swizzle(&tt->d, &tt->L, 0, (unsigned)z, lin, lp, want); (void)lr;
                 NVNtextureView vw; P(nvnTextureViewSetDefaults)(&vw); P(nvnTextureViewSetLayers)(&vw, z, 1);
                 NVNcopyRegion rg = {x, y, 0, w, h, 1};
-                write_texels(tt, cs[c].layers > 1 ? (const view_t *)&vw : NULL, &rg, src, 0, 0);
+                P(nvnTextureWriteTexels)((const NVNtexture *)tt, cs[c].layers > 1 ? &vw : NULL, &rg, src);
                 n++; if (memcmp(want, wtmem, tt->L.size)) bad++;
             }
             P(nvnTextureFinalize)(&t);
@@ -1034,7 +1034,7 @@ int main(void) {
 
     // 6e. Present pacing (real-device semantics): present returns immediately; blocking happens at acquire - swapchain of 3, interval 1, 60 Hz, the 4th acquire waits until texture 0 has been displayed for a full period
     {
-        nvn_present_config(60, 0);
+        pn_sched_rate_config(60, 0);
         NVNwindowBuilder wb2; NVNwindow w2; P(nvnWindowBuilderSetDevice)(&wb2, &dev); P(nvnWindowBuilderSetDefaults)(&wb2);
         NVNtexture *sc3[3] = {&sc[0], &sc[1], &sc[0]};
         P(nvnWindowBuilderSetTextures)(&wb2, 3, sc3); P(nvnWindowInitialize)(&w2, &wb2); P(nvnWindowSetPresentInterval)(&w2, 1);
@@ -1048,7 +1048,7 @@ int main(void) {
         P(nvnQueuePresentTexture)(&q, &w2, ix);
         P(nvnWindowAcquireTexture)(&w2, NULL, &ix);
         EXPECT("5th acquire returns texture 1", 1, ix);
-        nvn_present_config(0, 0);
+        pn_sched_rate_config(0, 0);
     }
 
     // 6f. Present-thread stall: gpb_present_test_stall belonged to the removed Metal replay and the Vulkan replay has no stall hook,

@@ -16,6 +16,9 @@ int main(int argc, char **argv) {
     if (argc < 7) return 1;
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull; int steps = atoi(argv[2]); unsigned most = (unsigned)atoi(argv[3]); uint64_t pages = (uint64_t)atoi(argv[4]), fails = (uint64_t)atoi(argv[5]);
     switches = strcmp(argv[6], "-") ? argv[6] : NULL;
+#ifdef NEW
+    tell_switches();
+#endif
     uint8_t *arena = mmap((void *)ARENA, pages * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0); if (arena != (void *)ARENA) return 1;
     struct sigaction sa = {.sa_sigaction = on_segv, .sa_flags = SA_SIGINFO}; sigaction(SIGSEGV, &sa, NULL);
     static struct { uint8_t *at; size_t n; } pool[MOST]; unsigned live = 0; static struct { const void *span; uint8_t *at; size_t n; uint64_t stamp; } tex[STAMPS]; memset(tex, 0, sizeof tex);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Syncs and events (`engine/gfx/nvn/nvn_sync.c`).
+//! Syncs and events.
 //!
 //! A sync names a fence of the host's, and what kind of fence it is decides which wait it gets ([`PnNvnSyncHost`]): a submission's
 //! may be released at the frame's tail, before the GPU is through with it (`DM_NVN_TAIL_RELEASE`); a window's acquire never is,
@@ -67,7 +67,6 @@ static HOST: OnceLock<PnNvnSyncHost> = OnceLock::new();
 ///
 /// # Safety
 /// `host` must point to it.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_setup(host: *const PnNvnSyncHost) {
     // SAFETY: the caller's contract.
     let _ = HOST.set(unsafe { *host });
@@ -90,7 +89,7 @@ pub static nvn_sync_low_n: AtomicU64 = AtomicU64::new(0);
 #[unsafe(no_mangle)]
 pub static nvn_sync_wait_n: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
-/// The time threads were blocked in `nvnSyncWait` since the last frame, in ns (`nvn_present.c`, `@sync_ms`).
+/// The time threads were blocked in `nvnSyncWait` since the last frame, in ns (`host/frame.rs`, `@sync_ms`).
 /// cbindgen:ignore
 #[allow(non_upper_case_globals)] // a C name
 #[unsafe(no_mangle)]
@@ -320,7 +319,6 @@ fn fence_for(own: u64, all: u64) -> u64 {
 ///
 /// # Safety
 /// `own` is the queue's last fence, an atomic, or null; `s` is the game's; `caller` its call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_fence(own: *const u64, s: *mut PnNvnSync, caller: u64) {
     if low(0, s, caller) {
         return;
@@ -344,7 +342,6 @@ pub unsafe extern "C" fn pn_nvn_sync_fence(own: *const u64, s: *mut PnNvnSync, c
 ///
 /// # Safety
 /// `queue` and `s` are the game's; `own` is the queue's last fence, an atomic, or null; `caller` is its call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_queue_wait(
     queue: *const c_void,
     own: *mut u64,
@@ -401,7 +398,6 @@ pub(crate) unsafe fn recorded(s: *mut PnNvnSync) {
 ///
 /// # Safety
 /// `s` is the game's, there until the wait is over; `caller` is its call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_wait(s: *const PnNvnSync, timeout: u64, caller: u64) -> c_int {
     if low(2, s, caller) {
         return ALREADY_SIGNALED;
@@ -473,7 +469,6 @@ pub unsafe extern "C" fn pn_nvn_sync_replayed(s: *mut PnNvnSync, reserved: u64, 
 ///
 /// # Safety
 /// `s` is the game's.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sync_acquired(s: *mut PnNvnSync, fence: u64) {
     // SAFETY: the caller's contract.
     unsafe {

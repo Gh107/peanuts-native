@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Programs, state objects, buffers, textures and images.
 
-use super::{BufferRange, Named, PnNvnImpl, given, implementations, log_first, named};
+use super::{BufferRange, Kind, PnNvnImpl, given, implementations, log_first, named};
 use super::{record, start};
 use crate::programs::{PN_NVN_PROG_MAGIC, pn_nvn_prog_bind, pn_nvn_prog_copy};
 use rt_config::log::log;
@@ -170,7 +170,7 @@ unsafe extern "C" fn bind_vertex_buffers(
         return;
     }
     for r in ranges {
-        named(Named::VertexBuffer, r.address, r.size);
+        named(Kind::VertexBuffer, r.address, r.size);
     }
     if let [r] = ranges
         && let (Ok(index), Ok(size)) = (u32::try_from(first), u32::try_from(r.size))
@@ -211,7 +211,7 @@ unsafe extern "C" fn bind_uniform_buffer(
     address: u64,
     size: u64,
 ) {
-    named(Named::Uniform, address, size);
+    named(Kind::Uniform, address, size);
     if (0..6).contains(&stage)
         && (0..16).contains(&slot)
         && let Ok(size) = u32::try_from(size)
@@ -250,7 +250,7 @@ unsafe extern "C" fn bind_storage_buffer(
             "[RED] storage buffer bound at slot {slot} of stage {stage}: the host keeps 16 a stage, the bind is dropped"
         );
     }
-    named(Named::Storage, address, size);
+    named(Kind::Storage, address, size);
     bind_buffer(c, OP_BIND_SSBO, stage, slot, BufferRange { address, size });
 }
 

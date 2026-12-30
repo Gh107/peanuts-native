@@ -13,7 +13,7 @@
 // VP8, VP9, H.264 and AV1 decoders share it all (cv_dec_*). Not served: encrypted input and alias pools.
 // SDK 22 (Fire Emblem Fortune's Weave's movie module, subsdk2) reaches the same protocol through other names: ByTransferMemory / ByRemoteMemory initializers, a preference with an image tiling mode,
 // a pool without its mode, and a submission event returned rather than written out. Its player can take pictures the GPU route: GetDecoderImagePoolNativeImageHandle's handle goes through
-// nvnNativeImage to an RGBA texture (nvn_texture.c "Native images"), so a pool whose handle was asked for keeps each picture as RGBA in the pool's own memory, which the texture is made over
+// nvnNativeImage to an RGBA texture (rt-nvn host/native_images.rs), so a pool whose handle was asked for keeps each picture as RGBA in the pool's own memory, which the texture is made over
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 #include <pthread.h>
@@ -121,7 +121,7 @@ static void spt_unarm(void *e) { pthread_mutex_lock(&g_spt_mu); for (int k = 0; 
 // Fire Emblem Fortune's Weave releases on the main thread. At 2560x1440 on Pad 3 a 2 ms copy replaces a 7-13 ms conversion, using 14.7 MB per pending picture.
 static void cv_img_free(vpx_image_t *im) { if (!im) return; free(im->user_priv); im->user_priv = NULL; vpx_img_free(im); }
 // Release and stamp tracked pages in one batch before writing. On Pad 3 a 2560x1440 frame otherwise took 2,500 faults and 16-17 ms on the releasing thread.
-// Fire Emblem Fortune's Weave hit 8.3 million faults in one 110 s movie (nvn_dirty.c).
+// Fire Emblem Fortune's Weave hit 8.3 million faults in one 110 s movie (rt-memory dirty/host.rs).
 __attribute__((weak)) void pn_mem_dirty_hold(const void *addr, size_t len);
 __attribute__((weak)) void pn_mem_dirty_unhold(void);
 #define CV_HOLD_PAGES(a, n) do { if (&pn_mem_dirty_hold) pn_mem_dirty_hold((a), (n)); } while (0)
@@ -260,7 +260,7 @@ HLE_FORCE("_ZN2nn5codec36GetDecoderImagePoolNativeImageHandleEPKNS0_25VideoDecod
     p->native = 1;
     return (uint32_t)p->slot << 8 | i;
 }
-// A native image handle's picture for nvn_texture.c: 1 and its memory, size and layout; 0 for a handle no pool holds
+// A native image handle's picture for rt-nvn host/native_images.rs: 1 and its memory, size and layout; 0 for a handle no pool holds
 int dm_native_image(uint32_t handle, uint8_t **mem, uint64_t *size, uint32_t *w, uint32_t *h, uint32_t *stride) {
     uint32_t slot = handle >> 8, i = handle & 0xff; int ok = 0;
     pthread_mutex_lock(&g_cv_mu);

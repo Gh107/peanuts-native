@@ -19,6 +19,9 @@ int main(int argc, char **argv) {
     if (argc < 7) return 1;
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull;
     unsigned objects = (unsigned)atoi(argv[2]), finalized = (unsigned)atoi(argv[3]), shared = (unsigned)atoi(argv[4]); int large = atoi(argv[5]); range = atoi(argv[6]) ? argv[6] : NULL;
+#ifdef NEW
+    rust_switch("DM_NVN_TEXPOOL_RANGE", range);
+#endif
     pool_t memory = {.mem = storage}, none = {0}; NVNtexture t = {0}; NVNsampler s = {0}; NVNsamplerBuilder b = {0};
     uint64_t skipped = 0, tried = 0;
     for (int i = 1; i <= STEPS; i++) {

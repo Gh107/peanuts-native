@@ -16,6 +16,8 @@ fn of_c(t: &str) -> char {
         "uint64_t",
         "int64_t",
         "NVNbufferAddress",
+        "NVNnativeWindow",
+        "NVNtextureAddress",
         "NVNtextureHandle",
         "NVNimageHandle",
         "NVNcommandHandle",
@@ -47,6 +49,15 @@ fn of_rust(t: &str) -> char {
 
 /// `module::function` to its result and parameters.
 fn functions(module: &str, text: &str, to: &mut HashMap<String, String>) {
+    let aliases: HashMap<_, _> = text
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("type ")?
+                .strip_suffix(';')?
+                .split_once(" = ")
+        })
+        .collect();
+    let of_rust = |t: &str| of_rust(aliases.get(t.trim()).unwrap_or(&t));
     let mut inner = String::new();
     for part in text.split_inclusive('\n') {
         if let Some(name) = part
@@ -69,6 +80,7 @@ fn functions(module: &str, text: &str, to: &mut HashMap<String, String>) {
             continue;
         };
         let name = head.split(['(', '<']).next().unwrap();
+        let rest = &rest[rest.find(" fn ").unwrap()..];
         let open = rest.find('(').unwrap();
         let close = open + rest[open..].find(')').unwrap();
         let end = close + rest[close..].find('{').unwrap();
@@ -125,6 +137,7 @@ fn an_implementation_takes_what_the_game_passes() {
     let (mut functions_of, mut tables) = (HashMap::new(), Vec::new());
     let mut files = [
         "desc_pools",
+        "programs",
         "state_objects",
         "textures",
         "samplers",
@@ -135,12 +148,16 @@ fn an_implementation_takes_what_the_game_passes() {
     ]
     .map(|file| here.join(format!("src/{file}.rs")))
     .to_vec();
-    for file in fs::read_dir(here.join("src/record")).unwrap() {
-        files.push(file.unwrap().path());
+    for folder in ["src/record", "src/host"] {
+        for file in fs::read_dir(here.join(folder)).unwrap() {
+            files.push(file.unwrap().path());
+        }
     }
     for file in files {
         let text = fs::read_to_string(&file).unwrap().replace("\r\n", "\n");
-        let module = format!("{}/", file.file_stem().unwrap().to_str().unwrap());
+        let folder = file.parent().unwrap().file_name().unwrap();
+        let [folder, name] = [folder, file.file_stem().unwrap()].map(|n| n.to_str().unwrap());
+        let module = format!("{folder}/{name}/");
         functions(&module, &text, &mut functions_of);
         for line in text.lines() {
             let entry = line
@@ -149,20 +166,42 @@ fn an_implementation_takes_what_the_game_passes() {
                 .and_then(|l| l.split_once("\" => "));
             if let Some((name, call)) = entry {
                 let call = call.trim_end_matches(',').split("::<").next().unwrap();
-                tables.push((format!("nvn{name}"), format!("{module}{call}")));
+                // The address of the game's call is a parameter more than the game passes.
+                let more = call
+                    .strip_prefix("with_caller!(")
+                    .and_then(|c| c.strip_suffix(')'));
+                let (call, n) = more.map_or((call, None), |c| {
+                    let (call, n) = c.split_once(", ").unwrap();
+                    (call, n.parse::<usize>().ok())
+                });
+                tables.push((format!("nvn{name}"), format!("{module}{call}"), n));
             }
         }
     }
 
     let mut checked = 0;
-    for (name, call) in &tables {
-        let ours = functions_of.get(call);
-        let ours = ours.unwrap_or_else(|| panic!("{name}: no function {call}"));
+    for (name, call, with_caller) in &tables {
+        // One of another module of the crate, by its own name.
+        let own = call.rsplit('/').next().unwrap();
+        let mut others = functions_of
+            .iter()
+            .filter(|(f, _)| f.ends_with(&format!("/{own}")));
+        let ours = functions_of
+            .get(call)
+            .or_else(|| others.next().map(|(_, sort)| sort));
+        let mut ours = ours
+            .unwrap_or_else(|| panic!("{name}: no function {call}"))
+            .clone();
+        if let Some(n) = with_caller {
+            assert_eq!((ours.pop(), ours.len()), (Some('8'), *n), "{name}: {call}");
+        }
         // The newer interfaces have no prototype.
-        if let Some(theirs) = prototypes.get(name) {
-            assert_eq!(ours, theirs, "{name}: {call}");
+        // This one's returns nothing in the header; New Pokémon Snap reads the storage back with it.
+        let wrong = name == "nvnMemoryPoolBuilderGetMemory";
+        if let Some(theirs) = prototypes.get(name).filter(|_| !wrong) {
+            assert_eq!(&ours, theirs, "{name}: {call}");
             checked += 1;
         }
     }
-    assert!(tables.len() >= 345 && checked >= 270, "{checked} checked");
+    assert!(tables.len() >= 465 && checked >= 375, "{checked} checked");
 }

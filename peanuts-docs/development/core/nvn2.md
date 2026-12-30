@@ -42,7 +42,7 @@ All existing Switch 1 object layouts and command IR payload structs remain uncha
 | `nvnCommandBufferSetZCullZF32CompressionEnable` | Safe no-op | Host manages target compression independently. |
 | `nvnCommandBufferSetColorReductionEnable` | Safe no-op | Host manages target compression independently. |
 | `nvnCommandBufferSetColorReductionThresholds` | Safe no-op | Host manages target compression independently. |
-| `nvnCommandBufferEvaluateDlss` | C trampoline to Rust | `engine/gfx/nvn/nvn_record.c` forwards with return address to `pn_nvn_rec_dlss`. |
+| `nvnCommandBufferEvaluateDlss` | C trampoline to Rust | `crates/rt-nvn/src/record/mod.rs` forwards with return address to `pn_nvn_rec_dlss`. |
 
 ### DLSS builder, network, and parameters (`crates/rt-nvn/src/record/nvn2.rs`)
 
@@ -106,9 +106,9 @@ Instead of snapshotting bytes at record time, both functions set `PN_NVN_PUSH_DE
 
 | C Holdout | What Stays in C Today | Migration Step |
 |---|---|---|
-| `engine/gfx/nvn/nvn_program.c` | Minimal wrappers calling `pn_nvn_prog_builder_{defaults,set_device,set_shaders,init}` | Migrated builder state, validation, and initialization to `crates/rt-nvn/src/programs.rs` (`PnNvnProgramBuilder`, exact `prog_builder_t` ABI). `nvn_program.c` shrunk from 84 to 83 lines, with `old_c/programs` log parity preserved via callback. |
-| `engine/gfx/nvn/nvn_record.c` | `nvnCommandBufferEvaluateDlss` one-line trampoline (passes `__builtin_return_address(0)` to `pn_nvn_rec_dlss`) | Stays as a minimal caller-address trampoline until `rt-nvn` drops `caller` logging or exposes an AArch64 naked stub. |
-| `engine/gfx/nvn/nvn_device.c` | `dm_sdk_nvn2_item` weak hook filling SDK-constant items when `a.from == PnNvnDeviceFrom_Sdk` | Move SDK table lookup into `crates/rt-nvn/src/device_info.rs` once the loader exports the item reader through a host callback table. |
+| `crates/rt-nvn/src/host/programs.rs` | Minimal wrappers calling `pn_nvn_prog_builder_{defaults,set_device,set_shaders,init}` | Migrated builder state, validation, and initialization to `crates/rt-nvn/src/programs.rs` (`PnNvnProgramBuilder`, exact `prog_builder_t` ABI). `crates/rt-nvn/src/host/programs.rs` shrunk from 84 to 83 lines, with `old_c/programs` log parity preserved via callback. |
+| `crates/rt-nvn/src/record/mod.rs` | `nvnCommandBufferEvaluateDlss` one-line trampoline (passes `__builtin_return_address(0)` to `pn_nvn_rec_dlss`) | Stays as a minimal caller-address trampoline until `rt-nvn` drops `caller` logging or exposes an AArch64 naked stub. |
+| `crates/rt-nvn/src/host/device.rs` | `dm_sdk_nvn2_item` weak hook filling SDK-constant items when `a.from == PnNvnDeviceFrom_Sdk` | Move SDK table lookup into `crates/rt-nvn/src/device_info.rs` once the loader exports the item reader through a host callback table. |
 | `crates/rt-pso/src/memu/`, `memu_vs.rs`, `memu_spv.rs` and `engine/gfx/vk_android/vka_memu*.c` | Rust converts task and mesh modules, builds the vertex shader and adapts pixel inputs. C collects counters and submits batches. | Fold arena and batch planning into `crates/rt-vk-backend/src/exec/meshes.rs`. |
 | `engine/gfx/vk_android/vka_dlss.c` | Thin GSR2 3-pass and FSR 1 Vulkan descriptor/pipeline execution shell (SPIR-V blobs shared in place) | Orchestration moved to `crates/rt-vk-backend/src/exec/upscale.rs`. One ledger row (`dpass` calling `vka_dyn_invalidate` for `vka_draw.c::push_same`) stays open until the C draw-push cache path has its own test. |
 | `engine/gfx/vk_android/vka_fsr3.c` | Thin FSR 3.1 9-pass Vulkan compute pipeline/descriptor/image execution shell (SPIR-V blobs shared in place) | Orchestration (resource sizing, SPD mip counts, history/frame/jitter/exposure/reset state, recreate triggers, UBO packing, Lanczos-2 LUT, wave/quad selection, and dispatch planning) moved to `crates/rt-vk-backend/src/exec/upscale.rs`. One ledger row (`pass` calling `vka_dyn_invalidate` for `vka_draw.c::push_same`) stays open until the C draw-push cache path has its own test. |

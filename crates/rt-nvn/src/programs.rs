@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Programs: a stage's shader key, the keys `nvnProgramSetShaders` made, and the copy of a program a `BindProgram` record
-//! names (`engine/gfx/nvn/nvn_program.c`).
+//! names (`host/programs.rs` has the calls).
 //!
 //! **Keys.** They are kept by the program's serial, which `SetShaders` gives and a copy of the `NVNprogram` carries, not by
 //! the object's address: a game may copy its program objects after `SetShaders` and draw with the copies (Ori and the Will
@@ -269,7 +269,6 @@ pub struct PnNvnProgramBuilder {
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_defaults(b: *mut PnNvnProgramBuilder) {
     if b.is_null() {
         return;
@@ -282,7 +281,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_defaults(b: *mut PnNvnProgramBuilde
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_set_device(
     b: *mut PnNvnProgramBuilder,
     dev: *mut c_void,
@@ -300,7 +298,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_set_device(
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_set_shaders(
     b: *mut PnNvnProgramBuilder,
     n: i32,
@@ -325,7 +322,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_set_shaders(
 ///
 /// # Safety
 /// `p` must be null or point to a writable [`PnNvnProgram`]; `b` must be null or point to a readable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_init(
     p: *mut PnNvnProgram,
     b: *const PnNvnProgramBuilder,
@@ -363,7 +359,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_init(
 ///
 /// # Safety
 /// `b` must be null or point to a readable [`PnNvnProgramBuilder`]; each output pointer must be null or writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_extract(
     b: *const PnNvnProgramBuilder,
     dev: *mut *mut c_void,
@@ -415,7 +410,6 @@ pub unsafe extern "C" fn pn_nvn_prog_set(
 ///
 /// # Safety
 /// `p` must point to a program object or to a copy's program; `key` must have room for 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_key(p: *const PnNvnProgram, stage: u32, key: *mut u8) -> bool {
     // SAFETY: the caller's contract.
     let (magic, nstage, serial) = unsafe { ((*p).magic, (*p).nstage, (*p).serial) };
@@ -451,7 +445,6 @@ pub unsafe extern "C" fn pn_nvn_prog_key_ready(p: *const PnNvnProgram, stage: u3
 ///
 /// # Safety
 /// `p` as for [`pn_nvn_prog_key`]; `stage` below 6; `key` must point to 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_key_made(p: *const PnNvnProgram, stage: u32, key: *const u8) {
     // SAFETY: the caller's contract.
     let (serial, key) = unsafe { ((*p).serial, key.cast::<StageKey>().read_unaligned()) };
@@ -473,7 +466,6 @@ pub unsafe extern "C" fn pn_nvn_prog_owns(p: *const PnNvnProgram) -> bool {
 ///
 /// # Safety
 /// `p` must point to a program object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_drop(p: *const PnNvnProgram) {
     // SAFETY: the caller's contract.
     let serial = unsafe { (*p).serial };
@@ -485,7 +477,6 @@ pub unsafe extern "C" fn pn_nvn_prog_drop(p: *const PnNvnProgram) {
 ///
 /// # Safety
 /// `p` must point to a program object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNvnProgramCopy {
     // SAFETY: the caller's contract.
     let p = unsafe { *p };
@@ -514,7 +505,6 @@ pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNv
 ///
 /// # Safety
 /// `p` must point to a program object; `copy` must be writable and aligned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_copy(p: *const PnNvnProgram, copy: *mut PnNvnProgramCopy) {
     // SAFETY: the caller's contract.
     let p = unsafe { *p };
@@ -571,7 +561,6 @@ pub unsafe extern "C" fn pn_nvn_ctl_lens(control: *const c_void, nctl: *mut u32,
 ///
 /// # Safety
 /// `control` must point to a control section.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ctl_size(control: *const c_void) -> u32 {
     // SAFETY: the caller's contract.
     unsafe { read_section(control) }.0.whole
@@ -581,7 +570,6 @@ pub unsafe extern "C" fn pn_nvn_ctl_size(control: *const c_void) -> u32 {
 ///
 /// # Safety
 /// `sd` must point to a stage whose control section is null or readable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
     // SAFETY: the caller's contract.
     let sd = unsafe { *sd };
@@ -603,7 +591,6 @@ pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
 /// # Safety
 /// `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
 /// 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_stage_key(
     sd: *const PnNvnShaderData,
     ncode: u32,
@@ -647,7 +634,6 @@ pub struct PnNvnShaderDataExt {
 /// # Safety
 /// For 1 to 6 stages, `stages` must point to that many readable entries. `set` must accept
 /// `program` and consume the plain array synchronously without retaining its address.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_set_extended(
     program: *mut PnNvnProgram,
     n: i32,

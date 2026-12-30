@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! The state a command sets by value.
 
-use super::{Named, PnNvnImpl, PnNvnRecSwitch, host, implementations, log_first, named, on};
+use super::{Kind, PnNvnImpl, PnNvnRecSwitch, host, implementations, log_first, named, on};
 use super::{record, start};
 use crate::desc_pools::pn_nvn_dp_base;
 use rt_config::log::{Hex, log};
@@ -210,7 +210,7 @@ unsafe extern "C" fn set_sampler_pool(c: &mut PnNvnCommandBuffer, pool: *const c
 }
 
 fn render_condition() -> bool {
-    (host().switch)(PnNvnRecSwitch::RenderCondition) != 0
+    (host().switch)(PnNvnRecSwitch::RenderCondition)
 }
 
 /// With the profile's `render_cond` it is recorded and evaluated at replay; without, everything draws.
@@ -231,7 +231,7 @@ unsafe extern "C" fn set_render_enable_conditional(
     mode: c_int,
     address: u64,
 ) {
-    named(Named::Condition, address, 0);
+    named(Kind::Condition, address, 0);
     if render_condition() {
         let r = record::<PRenderCond>(c, OP_RENDER_COND);
         (r.mode, r.addr) = (mode & 1, address);

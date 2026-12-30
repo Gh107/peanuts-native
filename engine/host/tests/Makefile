@@ -60,6 +60,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_sf
 	$(B)/t_vorbis
 	$(B)/t_vorbis_divides
+	$(B)/t_nv
 	$(B)/t_motion
 	$(B)/t_pad_motion
 	TMPDIR="$(abspath $(B))" $(B)/t_hid
@@ -419,8 +420,13 @@ $(B)/t_svc_memory_16k: $(MEM_DEPS) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) $(MEM_FLAGS) -fsanitize=address,undefined -DTEST_PAGE_16K -o $@ t_svc_memory.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
 $(B)/t_svc_memory_tsan: $(MEM_DEPS) | $(B)
 	$(CLANG) $(MEM_FLAGS) -fsanitize=thread -o $@ t_svc_memory.c $(call RT_LINK,memory horizon)
-$(B)/t_svc_memory_dirty: $(MEM_DEPS) ../../gfx/nvn/nvn_dirty.c ../../gfx/nvn/nvn_dirty.h $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c ../../gfx/nvn/nvn_dirty.c $(call RT_LINK,memory horizon) $(PLAT_LIB)
+# with the dirty tracker's hooks, which call the host (rt-memory c-dirty)
+RT_DIRTY = $(RT_TARGET)/c-dirty/release/librt_host.a
+.PHONY: rt-dirty-cargo
+rt-dirty-cargo:
+	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/c-dirty -p rt-host --features rt-memory/c-dirty
+$(B)/t_svc_memory_dirty: $(MEM_DEPS) rt-dirty-cargo ../../gfx/nvn/nvn_dirty.h $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) $(MEM_FLAGS) -DTEST_REAL_DIRTY -o $@ t_svc_memory.c $(subst $(RT_LIB),$(RT_DIRTY),$(call RT_LINK,memory horizon)) $(PLAT_LIB)
 .PHONY: memory memory-tsan memory-dirty memory-profile
 memory: $(B)/t_svc_memory $(B)/t_svc_memory_unlimited $(B)/t_svc_memory_16k $(B)/t_svc_memory_switchpool
 	$(B)/t_svc_memory
@@ -589,7 +595,7 @@ android-rcgpu-vk: $(B)/t_android_rcgpu_vk
 run: $(B)/t_android_sampfilter
 $(B)/t_android_sampfilter: t_android_sampfilter.c ../../include/pn_texture.h $(RT_LIB) ../../gfx/nvn/nvn_obj.h ../../gfx/nvn/include/nvn.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I../../gfx/nvn/include -o $@ $< $(call RT_LINK,texture)
-# the viewport range of SetViewports and SetViewportSwizzles records (nvn_vprange.h; nvn_record.c, vka_dstate.c vka_state_op)
+# the viewport range of SetViewports and SetViewportSwizzles records (nvn_vprange.h; rt-nvn record/mod.rs, vka_dstate.c vka_state_op)
 run: $(B)/t_android_vprange
 $(B)/t_android_vprange: t_android_vprange.c ../../gfx/nvn/nvn_vprange.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all -I../../gfx/nvn/include -o $@ $<

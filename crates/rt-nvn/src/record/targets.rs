@@ -8,7 +8,7 @@
 //! other data (a texture 1869367126 high).
 
 use super::{
-    Named, PnNvnImpl, PnNvnRecSwitch, Switch, call_site, host, implementations, log_first, named,
+    Kind, PnNvnImpl, PnNvnRecSwitch, Switch, call_site, host, implementations, log_first, named,
 };
 use super::{record, start};
 use rt_config::log::log;
@@ -105,7 +105,6 @@ unsafe fn set_view(to: &mut View, has: &mut u8, view: *const View) {
 ///
 /// # Safety
 /// As the game's call: `n` colours and their views, each of the arrays and entries null or readable. `caller` is that call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_targets(
     c: *mut PnNvnCommandBuffer,
     n: c_int,
@@ -196,7 +195,6 @@ unsafe extern "C" fn clear_depth_stencil(
 ///
 /// # Safety
 /// As the game's call: `view` null or readable, the others readable. `caller` is that call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_clear_texture(
     c: *mut PnNvnCommandBuffer,
     texture: *const PnNvnTexture,
@@ -219,7 +217,7 @@ pub unsafe extern "C" fn pn_nvn_rec_clear_texture(
 
 /// A buffer filled with a 32-bit value, in order within the submission.
 unsafe extern "C" fn clear_buffer(c: &mut PnNvnCommandBuffer, address: u64, size: u64, value: u32) {
-    named(Named::Clear, address, size);
+    named(Kind::Clear, address, size);
     let r = record::<PClearBuf>(c, OP_CLEAR_BUF);
     (r.addr, r.size, r.value) = (address, size, value);
 }
@@ -243,8 +241,8 @@ unsafe extern "C" fn copy_buffer_to_buffer(
     size: u64,
     _flags: c_int,
 ) {
-    named(Named::Copy, src, size);
-    named(Named::Copy, dst, size);
+    named(Kind::Copy, src, size);
+    named(Kind::Copy, dst, size);
     let r = record::<PCopyB2b>(c, OP_COPY_B2B);
     (r.src, r.dst, r.size) = (src, dst, size);
 }
@@ -259,7 +257,7 @@ unsafe extern "C" fn update_uniform_buffer(
     data: *const u8,
 ) {
     let dst = buffer.wrapping_add_signed(offset);
-    named(Named::Update, dst, n as u64);
+    named(Kind::Update, dst, n as u64);
     let at = start(c, OP_UPDATE_UB, size_of::<PUpdateUb>() + n);
     // SAFETY: room for the fields and the data; the game gives `n` bytes.
     unsafe {
@@ -328,7 +326,6 @@ fn place_mirrored(t: &PnNvnTexture) {
 ///
 /// # Safety
 /// As the game's call: `texture` and `view` null or readable, `region` readable. `caller` is that call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_copy_buffer(
     c: *mut PnNvnCommandBuffer,
     to_texture: bool,
@@ -342,7 +339,7 @@ pub unsafe extern "C" fn pn_nvn_rec_copy_buffer(
     // SAFETY: the caller's contract.
     unsafe {
         let (c, t, region) = (&mut *c, texture.as_ref(), region.read_unaligned());
-        named(Named::Copy, buffer, copy_span(c, t, &region));
+        named(Kind::Copy, buffer, copy_span(c, t, &region));
         let op = if to_texture {
             t.into_iter().for_each(place_mirrored);
             OP_COPY_B2T
@@ -360,7 +357,6 @@ pub unsafe extern "C" fn pn_nvn_rec_copy_buffer(
 ///
 /// # Safety
 /// As the game's call: the views null or readable, the others readable. `caller` is that call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_copy_texture(
     c: *mut PnNvnCommandBuffer,
     src: *const PnNvnTexture,
@@ -384,7 +380,6 @@ pub unsafe extern "C" fn pn_nvn_rec_copy_texture(
 ///
 /// # Safety
 /// As the game's call: the views null or readable, the textures readable. `caller` is that call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_downsample(
     c: *mut PnNvnCommandBuffer,
     src: *const PnNvnTexture,

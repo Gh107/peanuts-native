@@ -7,3 +7,26 @@ function	NVN(nvnDeviceGetTextureHandle)			moved	crates/rt-nvn/src/device_info.rs
 function	nvn_api			moved	crates/rt-nvn/src/device_info.rs::pn_nvn_api	crates/rt-nvn/src/device_info.rs::the_api_version_follows_the_sdk	
 function	nvn_new_serial			moved	crates/rt-nvn/src/device_info.rs::nvn_new_serial	crates/rt-nvn/src/device_info.rs::captured_serials_and_parallel_allocations_share_one_sequence	Keep captured and live serials in one sequence
 function	nvn_serial_floor			moved	crates/rt-nvn/src/device_info.rs::nvn_serial_floor	crates/rt-nvn/src/device_info.rs::captured_serials_and_parallel_allocations_share_one_sequence	Keep captured and live serials in one sequence
+function	NVN(nvnDeviceBuilderSetDefaults)			moved	crates/rt-nvn/src/host/device.rs::builder_defaults	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceBuilderSetFlags)			moved	crates/rt-nvn/src/host/device.rs::builder_flags	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceFinalize)			moved	crates/rt-nvn/src/host/device.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceFinalizeCommandHandle)			moved	crates/rt-nvn/src/host/device.rs::finalize_handle	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetCurrentTimestampInNanoseconds)			moved	crates/rt-nvn/src/host/device.rs::timestamp	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetDepthMode)			moved	crates/rt-nvn/src/host/device.rs::depth_mode	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetInteger)			moved	crates/rt-nvn/src/host/device.rs::integer	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetProcAddress)			moved	crates/rt-nvn/src/host/device.rs::proc_address	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetTimestampInNanoseconds)			moved	crates/rt-nvn/src/host/device.rs::report_ns	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceGetWindowOriginMode)			moved	crates/rt-nvn/src/host/device.rs::origin	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceInitialize)			moved	crates/rt-nvn/src/host/device.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceInstallDebugCallback)			moved	crates/rt-nvn/src/host/device.rs::debug_callback	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceRegisterFastClearColor)			moved	crates/rt-nvn/src/host/device.rs::fast_clear_color	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceRegisterFastClearDepth)			moved	crates/rt-nvn/src/host/device.rs::fast_clear_depth	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceSetDepthMode)			moved	crates/rt-nvn/src/host/device.rs::set_depth_mode	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceSetIntermediateShaderCache)			moved	crates/rt-nvn/src/host/device.rs::intermediate_cache	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN(nvnDeviceSetWindowOriginMode)			moved	crates/rt-nvn/src/host/device.rs::set_origin	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	NVN_NOPROTO(nvnSetExternalDebuggerEnabledNVX)			moved	crates/rt-nvn/src/host/device.rs::debugger_enabled	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	api_find			moved	crates/rt-nvn/src/host/device.rs::api	tests/test_nvn_old_c.py::NvnOldC.test_device_info	
+function	dm_glslc_gpu_code			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_sdk_major			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_sdk_nvn2_item			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_sdk_ounce			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs

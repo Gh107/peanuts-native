@@ -32,3 +32,10 @@ function	NVN_NOPROTO(nvnSyncInitializeFromFencedGLSync)			moved	crates/rt-nvn/sr
 function	ev_signal			moved	crates/rt-nvn/src/syncs.rs::signal	tests/test_nvn_old_c.py::NvnOldC.test_sync	
 function	nvn_host_signal_sync			moved	crates/rt-nvn/src/syncs.rs::nvn_host_signal_sync	tests/test_nvn_old_c.py::NvnOldC.test_sync	
 function	sync_low			moved	crates/rt-nvn/src/syncs.rs::low	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	NVN(nvnQueueFenceSync)			moved	crates/rt-nvn/src/host/syncs.rs::fence_sync	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	NVN(nvnQueueFinalize)			moved	crates/rt-nvn/src/host/syncs.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	NVN(nvnQueueInitialize)			moved	crates/rt-nvn/src/host/syncs.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	NVN(nvnQueueWaitSync)			moved	crates/rt-nvn/src/host/syncs.rs::wait_sync	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	NVN(nvnSyncWait)			moved	crates/rt-nvn/src/syncs.rs::pn_nvn_sync_wait	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	queue_wait			moved	crates/rt-nvn/src/host/syncs.rs::queue_wait	tests/test_nvn_old_c.py::NvnOldC.test_sync	
+function	sync_setup			moved	crates/rt-nvn/src/host/syncs.rs::setup	tests/test_nvn_old_c.py::NvnOldC.test_sync	

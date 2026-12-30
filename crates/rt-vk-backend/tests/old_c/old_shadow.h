@@ -151,7 +151,7 @@ static int shadow_cached_wanted(void) {
     return vka_hal_shadow_cached();
 }
 
-// DM_DIRTY_CHUNK for nvn_dirty.c's checks (a weak default there answers 0 without the replay)
+// DM_DIRTY_CHUNK for rt-memory dirty/host.rs's checks (a weak default there answers 0 without the replay)
 int vka_dirty_chunk_skip(void) {
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
     struct PnLiveControls *l = vka_rt_live();

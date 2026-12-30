@@ -31,7 +31,7 @@ void vka_shadow_init(void) {
     }
     if (!atomic_exchange_explicit(&g_shadow_active, on, memory_order_release) && on) VLOG("shadow buffer pool: active (coherent host-visible slabs)");
 }
-int vka_dirty_chunk_skip(void) {   // DM_DIRTY_CHUNK for nvn_dirty.c's checks (a weak default there answers 0 without the replay)
+int vka_dirty_chunk_skip(void) {   // DM_DIRTY_CHUNK for rt-memory dirty/host.rs's checks (a weak default there answers 0 without the replay)
     int v = SH_LIVE(dirty_chunk);
     return v >= 0 ? v != 0 : vka_hal_dirty_chunk();
 }

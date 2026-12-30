@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The descriptor pools' ranges in the host's texture and sampler tables (`engine/gfx/nvn/nvn_dpool.c` "Descriptor pools"):
+//! The descriptor pools' ranges in the host's texture and sampler tables:
 //! each pool gets a base and its registrations go to base + ID, so two pools that use the same IDs do not meet.
 //!
 //! ASTLIBRA Revision keeps hundreds of small texture and sampler pools live during play (257 and 272 entries: NVN's 256
@@ -589,7 +589,6 @@ impl Tables {
 /// entries and uses them in turn, one a frame: they are numbered from 0, 1048576 and 2097152, past the IDs Vulkan's set 1
 /// addresses. The switch gives each texture pool at most that many IDs, so that several large pools fit below 2^20, and
 /// drops its IDs from there, or from its own size, with a red line (16384 for that game, whose IDs stay below 500).
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_init(
     texture: bool,
     pool: *const c_void,
@@ -609,7 +608,6 @@ pub extern "C" fn pn_nvn_dp_init(
 
 /// The host ID of a registration, -1 to drop it: a reserved ID of a small pool, a pool given up for a newer one (its IDs
 /// would overwrite the first pool's), or one past `range` (as for [`pn_nvn_dp_init`]).
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_reg(texture: bool, pool: *const c_void, id: i32, range: i32) -> i32 {
     tables(|t| {
         let got = t.id(texture, pool.addr(), id).id;
@@ -624,7 +622,6 @@ pub extern "C" fn pn_nvn_dp_reg(texture: bool, pool: *const c_void, id: i32, ran
 ///
 /// # Safety
 /// `first` must be null or writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_dp_base(
     texture: bool,
     pool: *const c_void,
@@ -640,13 +637,11 @@ pub unsafe extern "C" fn pn_nvn_dp_base(
 }
 
 /// The pool's Finalize.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_release(texture: bool, pool: *const c_void) {
     tables(|t| t.of(texture).0.release(pool.addr()));
 }
 
 /// A captured descriptor pool's bases, as its Initialize gave them (`vka_replay.c`, which runs without the game).
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_dp_put(pool: *const c_void, tex_base: i32, samp_base: i32) {
     tables(|t| {
         t.textures.put(pool.addr(), tex_base);

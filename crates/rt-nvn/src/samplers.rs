@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! NVN's sampler builders and samplers (`engine/gfx/nvn/nvn_texture.c`, which has `nvnSamplerInitialize`). Both hold the
+//! NVN's sampler builders and samplers (`host/textures.rs`, which has `nvnSamplerInitialize`). Both hold the
 //! parameters after 8 bytes of their own, and every getter reads them there: a sampler's are where agl hashes them to keep one
 //! entry of a sampler pool per state.
 //!
@@ -13,9 +13,9 @@ use std::ffi::{c_int, c_void};
 
 /// `NVNsamplerBuilder` (its first 8 bytes are the device) and `NVNsampler` (a magic).
 #[repr(C)]
-struct Sampler {
+pub(crate) struct Sampler {
     head: *mut c_void,
-    p: PnTexSampler,
+    pub(crate) p: PnTexSampler,
 }
 
 /// SDKs through 10 (NVN 53) reserve 0x60 bytes. agl hashes the entire
@@ -25,7 +25,6 @@ struct Sampler {
 /// # Safety
 /// `out` must provide the SDK's writable sampler storage and `builder` a
 /// readable sampler builder, with initialized parameters and no overlap.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_sampler_init(
     out: *mut c_void,
     builder: *const c_void,

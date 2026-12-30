@@ -324,7 +324,6 @@ mod native {
         let vk_dir = root.join("engine/gfx/vk_android");
         let mut sources = collect_c(&vk_dir);
         sources.retain(|p| p.file_name().is_some_and(|n| n != "vka_gl.c"));
-        sources.extend(collect_c(&root.join("engine/gfx/nvn")));
         sources.extend(collect_c(&root.join("engine/gfx/tex")));
         sources.push(root.join("engine/host/hle_coop.c"));
         sources.push(root.join("crates/rt-config/profile_storage.c"));
@@ -412,10 +411,7 @@ mod native {
             for sym in [
                 "dm_coop_node_made",
                 "dm_fps_cap_get",
-                "dm_fps_hold60",
                 "dm_fs_save_busy",
-                "dm_thread_native_wait",
-                "nxhost_fps_limit_get",
                 "nxhost_peanuts_rt_state",
                 "peanuts_frame_polls",
                 "peanuts_ovl_corner",

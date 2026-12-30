@@ -1,6 +1,6 @@
 // Engine frame limits kept in game memory (FPSLocker's evaluate_write entries): some engines cap their own frame rate with a value the host can raise. The target is the profile's
 // fps_target (DM_FPS_TARGET overrides; 0 = leave the game's own limit), the same key that drives Tears of the Kingdom's frame step (loader.c install_fps_state). Called on every present
-// (nvn_present.c); the game sets the values after boot and may set them again, so each is written whenever it differs. Fixed addresses: each row runs only on the main build it was found in (AGENTS.md).
+// (rt-nvn host/present.rs); the game sets the values after boot and may set them again, so each is written whenever it differs. Fixed addresses: each row runs only on the main build it was found in (AGENTS.md).
 // Unreal Engine needs no row: the rewriter finds its console variables by their registered names in any build (packer/ue_cvar.py, main's fixups UE_CVAR:<name>), and the host writes
 // the frame limit, the profile's ue_fps_cvar (t.MaxFPS, or a game's own variable its settings apply to t.MaxFPS: SHIN MEGAMI TENSEI V: Vengeance's Project.FrameRateLimit), and the
 // present interval, rhi.SyncInterval (nvn.SyncInterval in UE 4.18's Switch RHI: DRAGON QUEST XI S). Each is a TAutoConsoleVariable whose +0x10 points to its value, the game thread's
@@ -555,7 +555,7 @@ static int fps_limit_start(void) {
 // also count while the limit is 30 or less. The hold logs when it starts and when the device has cooled (a limit lowered to 30 or less while hot logs as itself)
 int dm_thermal_capped(void);
 #ifndef DM_TEST_THERMAL
-__attribute__((weak)) int dm_thermal_capped(void) { return 0; }   // nvn_present.c; host unit tests have no graphics layer (t_fpslock has its own)
+__attribute__((weak)) int dm_thermal_capped(void) { return 0; }   // rt-nvn host/rate.rs; host unit tests have no graphics layer (t_fpslock has its own)
 #endif
 static int limit_raw(void) {
     int l = atomic_load(&g_fps_limit); if (l < 0) l = fps_limit_start();
@@ -661,7 +661,7 @@ static int hold60_on(void) {
     if (atomic_compare_exchange_strong(&g_hold60, &was, v) && v) LOG("main: hold 60 fps on (DM_FPS_HOLD60=1): one framework step a frame where the game's own mode would drop to 30 fps");
     return atomic_load(&g_hold60);
 }
-// The host's frame step (nvn_present.c fstep_hold, a game with FRAME_STEP stubs: Ocarina of Time) takes Hold 60 fps as fps_hold off: frames are not held longer than the cap's
+// The host's frame step (rt-nvn host/rate.rs frames_may_be_held, a game with FRAME_STEP stubs: Ocarina of Time) takes Hold 60 fps as fps_hold off: frames are not held longer than the cap's
 // vsyncs, each shown as soon as it is ready, and a late frame's time is paid back one extra step a frame (game time = real time down to 30 fps) instead of the hold going to 2
 int dm_fps_hold60(void) { return PLAT_ANDROID && hold60_on(); }
 static PnFpsSteps g_st[NROWS];

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! What a frame took, for the log (`engine/gfx/nvn/nvn_present.c`): it only measures, no game sees any of it.
+//! What a frame took, for the log (`host/frame.rs` reads it): it only measures, no game sees any of it.
 //!
 //! - Every [`WINDOW`] frames a summary: the timings' median, 95th percentile and maximum, how many frames were longer than
 //!   the target's period, and how long frames stayed on the screen.
@@ -553,7 +553,6 @@ fn waits(n: &PnNvnFrame) -> String {
 }
 
 /// `DM_SLOWFRAME`, before the first row.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_setup(slow: bool) {
     stats().slow = slow;
 }
@@ -562,7 +561,6 @@ pub extern "C" fn pn_nvn_fs_setup(slow: bool) {
 ///
 /// # Safety
 /// `path` must be null or a C string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_open(listed: u64, with_calls: bool, path: *const c_char) {
     let mut s = stats();
     (s.listed, s.with_calls) = (listed, with_calls);
@@ -582,7 +580,6 @@ pub unsafe extern "C" fn pn_nvn_fs_open(listed: u64, with_calls: bool, path: *co
 }
 
 /// Writes out what the file does not have yet. 0: done.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_flush() -> i32 {
     let flushed = stats().tsv.as_mut().is_some_and(|tsv| tsv.flush().is_ok());
     i32::from(!flushed)
@@ -592,7 +589,6 @@ pub extern "C" fn pn_nvn_fs_flush() -> i32 {
 ///
 /// # Safety
 /// `name` must be a C string that lives as long as the process.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_row(frame: u64, name: *const c_char, v: f64) {
     // SAFETY: the caller's contract.
     stats().row(frame, unsafe { text(name) }, v);
@@ -602,7 +598,6 @@ pub unsafe extern "C" fn pn_nvn_fs_row(frame: u64, name: *const c_char, v: f64) 
 ///
 /// # Safety
 /// `n` must point to them, with its C strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_frame(n: *const PnNvnFrame) {
     // SAFETY: the caller's contract.
     stats().frame(unsafe { &*n });
@@ -616,7 +611,6 @@ pub unsafe extern "C" fn pn_nvn_fs_frame(n: *const PnNvnFrame) {
 ///
 /// # Safety
 /// `extra` must write a C string of at most the bytes it is given.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_gpu(
     frame: u64,
     gpu: f64,
@@ -656,7 +650,6 @@ pub unsafe extern "C" fn pn_nvn_fs_gpu(
 }
 
 /// A present: how many vsyncs it is held and its ticket (0: it showed nothing), by the window's count of presents.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_present(present: u64, hold: i32, ticket: u64) {
     let mut s = stats();
     let at = present as usize % KEPT;
@@ -672,14 +665,12 @@ pub extern "C" fn pn_nvn_fs_present(present: u64, hold: i32, ticket: u64) {
 /// A present's screen time is asked for by its ticket, which counts for the whole run, not by the window's count of presents:
 /// that starts again at 1 when the game makes its window again (Final Fantasy Resonance when the operation mode changes). From
 /// then on every frame read as "no reading" and the on-screen line stopped.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_ticket(present: u64) -> u64 {
     stats().tickets[present as usize % KEPT]
 }
 
 /// When present `n` and the one before it came on screen, in seconds (negative: dropped by the system, 0: not known), as rows
 /// of `frame`. `start` is the process's start on the same clock, in ms.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_on_screen(
     frame: u64,
     n: u64,
@@ -710,7 +701,6 @@ pub extern "C" fn pn_nvn_fs_on_screen(
 }
 
 /// Judges a frame 8 frames ago, with `DM_SLOWFRAME`. `target` is the frame rate presentation aims at.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_judge(frame: u64, window: bool, target: i32) {
     let mut s = stats();
     if s.slow {
@@ -724,7 +714,6 @@ pub extern "C" fn pn_nvn_fs_judge(frame: u64, window: bool, target: i32) {
 ///
 /// # Safety
 /// `counts` must point to that many aligned counters, which other threads raise atomically, and `names` to as many C strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_calls(
     frame: u64,
     counts: *mut u64,
@@ -746,7 +735,6 @@ pub unsafe extern "C" fn pn_nvn_fs_calls(
 ///
 /// # Safety
 /// `ticks` must point to `n` aligned counters, which other threads raise atomically, and `names` to as many C strings.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_prof(
     frame: u64,
     ticks: *mut u64,
@@ -799,13 +787,11 @@ pub unsafe extern "C" fn pn_nvn_fs_prof(
 }
 
 /// Whether a summary is due after this many frames.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_due(frames: u64) -> bool {
     frames % WINDOW as u64 == 0
 }
 
 /// The summary's line of the timings.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_timings(frame: u64) {
     let mut line = String::new();
     for (name, timing) in TIMINGS.iter().zip(&stats().timings) {
@@ -828,7 +814,6 @@ pub extern "C" fn pn_nvn_fs_timings(frame: u64) {
 ///
 /// # Safety
 /// `host` must point to the host's state, `times` to room for 300 values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_fs_shown(
     frame: u64,
     host: *const PnNvnFrameHost,
@@ -849,7 +834,6 @@ pub unsafe extern "C" fn pn_nvn_fs_shown(
 }
 
 /// The summary's line of what a frame's submits cost and drew, from the counts since the start; the timings start again.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_fs_submits(frame: u64, cpu: u64, draws: u64) {
     let mut s = stats();
     let (frame_was, cpu_was, draws_was) = std::mem::replace(&mut s.summary, (frame, cpu, draws));

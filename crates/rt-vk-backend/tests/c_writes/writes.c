@@ -201,7 +201,7 @@ static PnTexGw *gw_get(void) { return ledger; }
 enum { GML_N = 2 };
 static struct { int used; } g_gml[GML_N];
 static int g_gml_init = 1;
-int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRegion *sr, const tex_t *d, unsigned dl, unsigned ds, const NVNcopyRegion *dr) {   // nvn_texture.c's
+int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRegion *sr, const tex_t *d, unsigned dl, unsigned ds, const NVNcopyRegion *dr) {   // rt-nvn host/textures.rs's
     PnTexStored from = {s->d, s->L, s->mem, sl, ss, {sr->xoffset, sr->yoffset, sr->zoffset}, {sr->width, sr->height, sr->depth}};
     PnTexStored to = {d->d, d->L, d->mem, dl, ds, {dr->xoffset, dr->yoffset, dr->zoffset}, {dr->width, dr->height, dr->depth}};
     return pn_tex_mirror_copy(&from, &to, dm_guest_write_prepare) ? 0 : -1;

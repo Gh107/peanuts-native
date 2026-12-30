@@ -8,6 +8,7 @@ use rt_nvn::record::{
     PN_NVN_PUSH_BLOCK, PN_NVN_PUSH_DEFERRED, PnNvnRecHost, PnNvnRecSwitch, pn_nvn_rec_meshes,
     pn_nvn_rec_setup,
 };
+use rt_nvn::shader_pools::Kind;
 use rt_nvn::slots::{
     PN_NVN_NAMES, PnNvnEntries, nvn_big_real, nvn_names, nvn_slot, pn_nvn_lookup, pn_nvn_slots_fill,
 };
@@ -22,15 +23,17 @@ const DLSS_PARAMS_BYTES: usize = 0x100;
 
 static INIT: Once = Once::new();
 
-extern "C" fn dummy_named(_: c_int, _: u64, _: u64) {}
+fn dummy_named(_: Kind, _: u64, _: u64) {}
 extern "C" fn dummy_place(_: *const c_void, _: u64, _: *const c_char) {}
-extern "C" fn dummy_switch(_: PnNvnRecSwitch) -> c_int {
-    0
+fn dummy_switch(_: PnNvnRecSwitch) -> bool {
+    false
 }
 unsafe extern "C" fn dummy_room(_: *mut PnNvnCommandBuffer, _: u32) {
     panic!("test command buffer ran out of space");
 }
-unsafe extern "C" fn dummy_call_site(_: u64, _: *mut c_char, _: usize) {}
+fn dummy_call_site(_: u64) -> String {
+    String::new()
+}
 unsafe extern "C" fn dummy_unmapped(_: usize, _: usize) -> u64 {
     0
 }
@@ -54,11 +57,9 @@ fn init() {
             big_stack: BIG_STACK,
             profiled: PROFILED,
         };
-        // SAFETY: static valid host/entries structs for process lifetime.
-        unsafe {
-            pn_nvn_rec_setup(&host);
-            pn_nvn_slots_fill(null(), 0, &entries, false);
-        }
+        // SAFETY: a host.
+        unsafe { pn_nvn_rec_setup(&host) };
+        pn_nvn_slots_fill(&entries, false);
     });
 }
 

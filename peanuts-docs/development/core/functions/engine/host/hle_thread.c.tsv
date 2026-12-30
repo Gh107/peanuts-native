@@ -13,3 +13,5 @@ function	yield_learn			moved	crates/rt-scheduler/src/yield_wait.rs::learn	crates
 function	yield_pace_on			moved	crates/rt-scheduler/src/yield_wait.rs::parse	crates/rt-scheduler/src/yield_wait.rs::the_switch_is_read_as_c_did	
 function	yield_sleep_ns			moved	crates/rt-scheduler/src/yield_wait.rs::sleep	crates/rt-scheduler/src/yield_wait.rs::sleeps_are_an_eighth_of_the_wait_between_10_us_and_the_cap	
 function	yield_wait			moved	crates/rt-scheduler/src/yield_wait.rs::paced	crates/rt-scheduler/src/yield_wait.rs::a_frame_limiter_ends_on_time_once_its_period_is_learned	
+function	dm_guest_work_qos			gone			dead: nothing called it
+function	dm_yield_top			gone			dead: nothing called it

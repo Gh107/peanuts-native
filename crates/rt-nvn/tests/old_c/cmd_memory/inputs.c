@@ -19,11 +19,7 @@ static void out_of_memory(NVNcommandBuffer *c, NVNcommandBufferMemoryEvent event
     if (kind == 0) return;
     if (kind == 2) { h_nvnCommandBufferAddCommandMemory(c, &game->pool, (ptrdiff_t)guest(256), 256); return; }   // often too little
     if (kind == 3) { h_nvnCommandBufferAddCommandMemory(c, NULL, 0, below(3) ? 0 : 512); return; }
-    if (kind == 4) {   // a null call: the hook answers only a branch to 0 from the callback itself
-        ucontext_t uc; memset(&uc, 0, sizeof uc); fault_lr = (uint64_t)(uintptr_t)out_of_memory + 8;
-        num((uint64_t)fault_hook((void *)8, 0, &uc)); num((uint64_t)fault_hook(NULL, 1, &uc)); fault_lr += 0x200; num((uint64_t)fault_hook(NULL, 0, &uc)); fault_lr -= 0x200;
-        num((uint64_t)fault_hook(NULL, 0, &uc)); num(PLAT_UC_PC(&uc) == fault_lr); return;
-    }
+    if (kind == 4) return;
     if (kind == 5) h_nvnCommandBufferAddCommandMemory(c, &game->pool, (ptrdiff_t)guest(64), 64);
     size_t n = need + 64 + below(4096); h_nvnCommandBufferAddCommandMemory(c, &game->pool, (ptrdiff_t)guest(n), n);
 }
@@ -38,9 +34,6 @@ static void hash_list(uint64_t handle) {   // the records of a list, across its 
         s += h.size;
     }
 }
-#ifdef NEW
-static int counted(PnNvnRecSwitch which) { return which == PnNvnRecSwitch_Counted && cs_on(); }
-#endif
 static void finish(void) {
     printf("ended at step %llu, sum %016llx\n", (unsigned long long)steps, (unsigned long long)sum);
     printf("callbacks %llu, lists read %llu, records %llu, copies %llu, grants from an empty pool %llu; lent %llu KB\n", (unsigned long long)seen[0], (unsigned long long)seen[1], (unsigned long long)seen[2],
@@ -56,7 +49,7 @@ int main(int argc, char **argv) {
     if (memory != (void *)GUEST || game != (void *)GAME || count > MOST || mmap((void *)LENT, 2ull << 30, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)LENT) return 1;
     *(pool_t *)&game->pool = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L'), .mem = memory, .size = GUEST_SIZE}; *(pool_t *)&game->empty = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L')};
 #ifdef NEW
-    static const PnNvnRecHost host = {RUST_NONE, .room = cmd_room, .unmapped = dm_guest_unmapped, .switch_ = counted}; pn_nvn_rec_setup(&host);
+    rust_switch("DM_NVN_CMDSTAT", stat_env); rust_switch("DM_NVN_CBLOG", log_env);
 #endif
     for (unsigned i = 0; i < count; i++) h_nvnCommandBufferInitialize(&game->commands[i], NULL);
     for (steps = 1; steps <= total; steps++) {

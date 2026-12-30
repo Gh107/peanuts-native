@@ -1,3 +1,4 @@
 kind	name	function	commit	fate	where	test	why
 function	cvar			gone			replaced by the PnUeCvar list the test hands to pn_hz_ue_cvar_main
 function	dm_guest_write_prepare			gone			replaced by prepare in the same file, which the test hands to pn_hz_ue_cvar_main
+function	dm_ue_cvar_tick			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs

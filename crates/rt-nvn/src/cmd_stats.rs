@@ -89,7 +89,6 @@ pub(crate) fn dropped(bytes: u64) {
 }
 
 /// Whether they are on, before the first count.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_cs_setup(on: bool) {
     ON.store(on, Relaxed);
 }
@@ -113,7 +112,6 @@ pub(crate) fn record(size: u32) {
 }
 
 /// The line, when it is due at this frame.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_cs_frame(frame: u64) {
     let Some(mut counts) = counts() else {
         return;

@@ -1,4 +1,4 @@
-// Sparse residency images: a large texture of a sparse virtual pool (nvn_vpool.c) gets memory only behind the 64 KB tiles the game maps (peanuts-docs/reference/nvn-objects.md
+// Sparse residency images: a large texture of a sparse virtual pool (rt-nvn host/virtual_pools.rs) gets memory only behind the 64 KB tiles the game maps (peanuts-docs/reference/nvn-objects.md
 // "Sparse texture arrays made at their full size").
 // Before, such a texture was a dense image of every level with a mapped page: Mario Kart World 1.8.0's 8192x8192 x68 ASTC 8x8 arrays with a few mapped tiles in level 0 took
 // 1.45 GB each with 128 MiB mapped, and its 6 GB array was refused (-2), at 147 MB of free memory before the first frame.

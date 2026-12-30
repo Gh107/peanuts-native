@@ -2,6 +2,7 @@
 #include "dm.h"
 #include "front.h"
 #include "../include/pn_memory.h"
+#include "../include/pn_nvn.h"
 #include "game_args.h"
 #include "../gfx/nvn/dmsh_chain.h"
 #include <stdatomic.h>
@@ -38,7 +39,6 @@ static void guest_main(void) {
     LOG(">>> nnMain"); ((fn2)req("nnMain"))((uint64_t)g_argc, (uint64_t)g_argv);
     LOG("nnMain returned");
 }
-
 struct dm_flags g_flag;
 uint64_t g_t0_ns;
 static void flags_init(void) {
@@ -52,7 +52,6 @@ static uint64_t proc_start_mono_ns(void) {
     uint64_t mono = now_ns(); int64_t age = plat_process_age_ns();
     return age > 0 ? mono - (uint64_t)age : mono;
 }
-
 // Host loading: read the NSO, relocate, forced take-over, probes / tick gate / keys, start prefetch. By default it runs synchronously in main; dm_host_preload_start(same arguments), at the very start of the process, runs it on a background thread.
 static pthread_key_t g_race_keys[512];
 static unsigned g_race_n, g_race_want;
@@ -87,6 +86,7 @@ static void host_preload(int argc, char **argv) {
     g_t0_ns = proc_start_mono_ns();
     fastboot_apply();
     pn_hz_host_os_init(DM_GAME_ENV);   // the game's getenv, getentropy (rt-horizon/src/host_os.rs)
+    pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");

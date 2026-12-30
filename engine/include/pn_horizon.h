@@ -5356,7 +5356,7 @@ void pn_hz_ue_cvar_main(const uint8_t *base,
                         PnGuestPrepare prepare);
 
 /**
- * Every present (`nvn_present.c`, whose own empty one is weak): raises the pool the game set too small. Nothing in a program that
+ * Every present (`rt-nvn` `host/present.rs`): raises the pool the game set too small. Nothing in a program that
  * loaded no main.
  */
 void dm_ue_cvar_tick(void);

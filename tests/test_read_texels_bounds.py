@@ -75,7 +75,7 @@ static tex_t *texture(int target, int format, int flags, uint32_t w, uint32_t h,
     for (uint64_t i = 0; i < t->L.size; i++) t->mem[i] = (uint8_t)(i * 7 + 1);
     return t;
 }
-static size_t g_row, g_pitch;   // dst's pitches, as nvn_texture.c read_texels passes them
+static size_t g_row, g_pitch;   // dst's pitches, as rt-nvn host/textures.rs read_strided passes them
 static size_t dst_size(const tex_t *t, NVNcopyRegion r) {
     int bw, bh, bpb = nvn_fmt_bpb(t->d.format, &bw, &bh);
     g_row = (size_t)((r.width + bw - 1) / bw) * bpb; g_pitch = g_row * (size_t)(((r.height > 0 ? r.height : 1) + bh - 1) / bh);

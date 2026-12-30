@@ -7,6 +7,8 @@ pub mod env_store;
 pub mod epochs;
 pub mod live;
 pub mod log;
+/// cbindgen:ignore
+pub mod nvn;
 pub mod online;
 pub mod parse;
 pub mod policy;

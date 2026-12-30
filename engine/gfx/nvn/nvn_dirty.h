@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "../../include/pn_memory.h"
 
-void nvn_dirty_add_range(const void *mem, size_t size);   // A memory pool begins (the first call sets the tracker up and registers its hooks: nvn_dirty.c)
+void nvn_dirty_add_range(const void *mem, size_t size);   // A memory pool begins (the first call sets the tracker up and registers its hooks: rt-memory dirty/host.rs)
 void nvn_dirty_fault_sites_tick(void);                    // DM_DIRTY_FAULT_SITES, once per prepared submission
 int vka_dirty_chunk_skip(void);                           // DM_DIRTY_CHUNK
 #define nvn_dirty_remove_range pn_mem_dirty_remove
