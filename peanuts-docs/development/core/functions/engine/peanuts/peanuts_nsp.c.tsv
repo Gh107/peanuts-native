@@ -1,12 +1,12 @@
 kind	name	function	commit	fate	where	test	why
-function	count_tree			moved	crates/rt-horizon/src/nsp/mod.rs::index	engine/peanuts/import/tests/nsp_test.c::main	
+function	count_tree			moved	crates/archives/src/nx/table_raw.rs::count	engine/peanuts/import/tests/nsp_test.c::main	Shares the table traversal with the importer.
 function	crypt_ok			moved	crates/rt-horizon/src/nsp/mod.rs::check	engine/peanuts/import/tests/nsp_test.c::main	
 function	fd_part			moved	crates/rt-horizon/src/romfs_image.rs::descriptor	crates/rt-horizon/src/romfs_image.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
-function	index_of			moved	crates/rt-horizon/src/nsp/mod.rs::index	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	
+function	index_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	Builds the directory index from checked tables.
 function	keys_ready			moved	crates/rt-horizon/src/nsp/mod.rs::open	engine/peanuts/import/tests/nsp_test.c::main	
 function	leaf			moved	crates/rt-horizon/src/nsp/mod.rs::leaf	engine/peanuts/import/tests/nsp_test.c::main	
 function	main_build_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	engine/peanuts/import/tests/nsp_test.c::main	
-function	name_ok			moved	crates/rt-horizon/src/nsp/mod.rs::index	engine/peanuts/import/tests/nsp_test.c::main	
+function	name_ok			moved	crates/archives/src/nx/table_raw.rs::name_ok	engine/peanuts/import/tests/nsp_test.c::main	Checks individual RomFS path components.
 function	nsp_destroy			moved	crates/rt-horizon/src/nsp/mod.rs::drop	engine/peanuts/import/tests/nsp_test.c::main	
 function	nsp_shared_release			moved	crates/rt-horizon/src/nsp/mod.rs::release	engine/peanuts/import/tests/nsp_test.c::main	
 function	open_nca			moved	crates/rt-horizon/src/nsp/mod.rs::open	engine/peanuts/import/tests/nsp_test.c::main	

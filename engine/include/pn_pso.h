@@ -1165,6 +1165,16 @@ void pn_pso_vka_drv_fill(const struct PnVkaBstate *s, int st, int bank, int pool
 void pn_pso_vka_support_fill(uint8_t *d, size_t n);
 
 /**
+ * The unlisted neural upscaler must be an HMMA compute shader with exactly
+ * one input texture, writable image, read-only buffer and push bank.
+ *
+ * # Safety
+ * Non-null entry must be readable and non-null bindings must supply
+ * entry.bind_count consecutive records, as for pn_pso_vka_walk.
+ */
+bool pn_pso_vka_ndsr(const struct PnVkaEntry *entry, const struct PnVkaBind *bindings);
+
+/**
  * # Safety
  * For a file larger than 32 bytes, header and uuid must point to at least
  * 32 and 16 readable bytes respectively. Discovery only reads the prefix.

@@ -332,3 +332,34 @@ fn worker_batches_stop_at_the_last_fully_backed_piece() {
         }
     }
 }
+
+#[test]
+fn decoded_parts_validate_block_bounds_and_pitch_before_writing() {
+    use rt_texture::upload::{decode_rows, part_texel_rows};
+
+    let last = u32::MAX.div_ceil(4);
+    assert_eq!(
+        part_texel_rows(u32::MAX, last - 1, last),
+        Some((u32::MAX - 3, u32::MAX))
+    );
+    assert_eq!(part_texel_rows(5, 1, 3), None);
+    assert_eq!(part_texel_rows(5, 2, 1), None);
+    let src = [0u8; 24];
+    let mut dst = [0x55; 80];
+    for (end, sp, dp) in [(3, 8, 16), (2, usize::MAX, 16), (2, 8, usize::MAX)] {
+        assert!(!decode_rows(0x42, 4, 5, 0, end, &src, sp, &mut dst, dp));
+        assert_eq!(dst, [0x55; 80]);
+    }
+    assert!(decode_rows(
+        0x42,
+        4,
+        5,
+        1,
+        2,
+        &src[..8],
+        0,
+        &mut dst[..16],
+        0
+    ));
+    assert_eq!(&dst[16..], &[0x55; 64]);
+}

@@ -1,7 +1,8 @@
 # Imagination PowerVR Validation Ledger
 
-One PowerVR device has run the test builds so far: a Google Pixel 10 (`Tensor G5`, PowerVR D-Series DXT-48-1536 MC1,
-driver ID 7, driver version `0x6a5136`, Vulkan 1.4.344). Its reports led to the `PowerVr` HAL backend.
+Two PowerVR devices have run the test builds so far: a Google Pixel 11 Pro (`Tensor G6`, C-Series CXTP-48-1536 MC1, one
+conformance report) and a Google Pixel 10 (`Tensor G5`, PowerVR D-Series DXT-48-1536 MC1,
+driver ID 7, driver version `0x6a5136`, Vulkan 1.4.344). The reports of the Pixel 10 led to the `PowerVr` HAL backend.
 
 ## Conformance progression on the Google Pixel 10
 
@@ -52,3 +53,4 @@ all improved.
 | 2026-12-21 | conformance, Standard and simulated Mali + SMO AB | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`) | `core-0.1.5+` (`c0368e3d2`) | none | 12/12 PASS in both Standard (`124.26 FPS`) and SimMali (`122.89 FPS`, `tex.bcn_copy` `61.26 ms`, diff `0/255`). SMO `b6e615d9e`+ `DM_VK_BCN_ASTC=1`: `ok=139`, `144.8 MiB` saved, `-0.17 W`, `0` `[RED]` | baselines updated | `tests/conformance/baselines/powervr.json`, `tests/conformance/baselines/powervr-sim.json` |
 | 2026-12-21 | SMO `B3_CLEAR_ONLY` ABBA and *Metroid Dread* (`010093801237C000`) AB | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`) | `core-0.1.6` (`24ce8a91a1`) | SMO run 5 baseline intermittent `SIGBUS (BUS_ADRALN)` at `pc=0x1 lr=main+0x749060` in `InitSystem` | SMO runs 2 to 4 flat (`35.98 -> 36.26 to 36.54 FPS`, quiet begins `40.3 to 40.6` vs `40.3 to 40.7/f`). *Metroid Dread* built in `1m42s` and ran cleanly (`42.55 -> 44.5 FPS`, `p95 35.01 -> 33.84 ms`, `0` `[RED]`, `BCn->ASTC ok=0, skip(fmt=2) fmt: 0x50=2`) | recorded; monitor intermittent `InitSystem` `SIGBUS` | none |
 | 2026-12-28 | conformance (`18/18` incl. `pipe.bake_once`) + SMO `L6_OVERWRITE` proof-health | Google Pixel 10 (`Tensor G5`, PowerVR DXT-48-1536 MC1) | system (`26.1@6967606`, `0x6a5136`, Vulkan `1.4.344`) | `99ec44e3d` + L6 fixes | L6 proofs refused (`65/68`, `dont_care` collapsed to `0`) | 18/18 PASS with default `225152` (`133.46 FPS`) and L6 `225184` (`126.51 FPS`); `pipe.bake_once` `0 of 16384 blocks wrong`. In SMO (`SHADOW=1`), `fbl=0`, `unavailable=0`, `stale_gen=0`, and PowerVR returned `samples=0` (`0/16384`, `0/22400`, `0/5600`, `0/1400`) on precise occlusion queries for fullscreen draws | keep `L6_OVERWRITE` opt-in; HAL-gate off on PowerVR before any future default promotion | none |
+| 2026-12-30 | conformance, Standard | Google Pixel 11 Pro (`Tensor G6`, PowerVR C-Series CXTP-48-1536 MC1, `11,646` MB RAM, Android 17 / API 37) | system (`26.1@6967606`, `0x6a5136`, Vulkan `1.4.344`) | `core-0.1.7` (`e56428b22a54`) | none | the first report of this GPU: `18` of `18` pass (`17.6 s`), BC1 to BC5 on the GPU, BC6H and BC7 decoded. `perf.soak` `158.45 fps` (`cpu 2.513 / gpu 6.311 ms`, no growth), `133.46` on the Pixel 10. It runs on the `PowerVr` backend with `ExportedAlias`, `2.4 GB` available at the start | clean; a game log of a PowerVR phone would help most | none |

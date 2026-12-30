@@ -109,12 +109,6 @@ static uint32_t ctl_f32_bits(float v) {
     memcpy(&bits, &v, sizeof bits);
     return bits;
 }
-static bool ctl_parse_bool(const char *val, bool def) {
-    if (!val || !*val) return def;
-    if (!strcasecmp(val, "0") || !strcasecmp(val, "false") || !strcasecmp(val, "off") || !strcasecmp(val, "no")) return false;
-    return true;
-}
-
 static uint32_t ctl_parse_u32(const char *val, uint32_t def) {
     if (!val || !*val) return def;
     long v = strtol(val, NULL, 10);
@@ -128,7 +122,7 @@ static uint32_t ctl_parse_f32_bits(const char *val, float def) {
 static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, const char *val) {
     if (!live || !key) return;
     if (!strcmp(key, "DM_LSFG")) {
-        atomic_store_explicit(&live->lsfg_enabled, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->lsfg_enabled, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_LSFG_MULT")) {
         uint32_t m = ctl_parse_u32(val, 2u);
         if (m < 2u) m = 2u;
@@ -146,7 +140,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_LSFG_MIN_FPS")) {
         atomic_store_explicit(&live->lsfg_min_fps, ctl_parse_u32(val, 30u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_FSR")) {
-        atomic_store_explicit(&live->fsr_enabled, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->fsr_enabled, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_VK_FSR_SHARP")) {
         atomic_store_explicit(&live->fsr_sharp_stops_bits, ctl_parse_f32_bits(val, 0.25f), memory_order_release);
     } else if (!strcmp(key, "DM_VK_FSR3_SHARP")) {
@@ -165,7 +159,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_VK_GSR2_CLARITY")) {
         atomic_store_explicit(&live->gsr2_clarity, ctl_parse_u32(val, 2u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_DLSS")) {
-        bool on = ctl_parse_bool(val, false);
+        bool on = pn_live_control_bool(val, false);
         int32_t mode = 3;
         if (val && *val) {
             if (!strcasecmp(val, "true") || !strcasecmp(val, "on") || !strcasecmp(val, "yes")) mode = 1;
@@ -177,17 +171,17 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
     } else if (!strcmp(key, "DM_VK_DLSS_SHARP")) {
         atomic_store_explicit(&live->dlss_sharp, ctl_parse_u32(val, 15u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PRESENT_NEAREST")) {
-        atomic_store_explicit(&live->present_nearest, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->present_nearest, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PRESENT_SGSR")) {
-        atomic_store_explicit(&live->present_sgsr, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->present_sgsr, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_VK_CRT")) {
         atomic_store_explicit(&live->crt_mode, ctl_parse_u32(val, 0u), memory_order_release);
     } else if (!strcmp(key, "DM_VK_CRT_LINES")) {
         atomic_store_explicit(&live->crt_lines_bits, ctl_parse_f32_bits(val, 0.0f), memory_order_release);
     } else if (!strcmp(key, "DM_VK_OVERLAY")) {
-        atomic_store_explicit(&live->overlay_visible, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->overlay_visible, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_VK_STRETCH")) {
-        atomic_store_explicit(&live->picture_stretch, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->picture_stretch, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PICTURE_SIZE")) {
         uint32_t ps = ctl_parse_u32(val, 100u);
         if (ps < 50u) ps = 50u;
@@ -201,9 +195,9 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
         }
         atomic_store_explicit(&live->picture_aspect_packed, packed, memory_order_release);
     } else if (!strcmp(key, "DM_VK_PRETRANSFORM")) {
-        atomic_store_explicit(&live->pretransform, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->pretransform, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_VK_PRESENT_DEADLINE")) {
-        atomic_store_explicit(&live->present_deadline, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->present_deadline, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_DRS")) {
         uint32_t packed = 0u;
         int lo = 0, hi = 0;
@@ -212,7 +206,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
         }
         atomic_store_explicit(&live->drs_range_packed, packed, memory_order_release);
     } else if (!strcmp(key, "DM_DYNAMIC_RESOLUTION")) {
-        atomic_store_explicit(&live->dynamic_resolution, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->dynamic_resolution, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_OPMODE")) {
         uint32_t op = 0u;
         if (val && *val) {
@@ -223,7 +217,7 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
         }
         atomic_store_explicit(&live->opmode, op, memory_order_release);
     } else if (!strcmp(key, "DM_RUMBLE")) {
-        atomic_store_explicit(&live->rumble_enabled, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->rumble_enabled, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_RUMBLE_GAIN")) {
         atomic_store_explicit(&live->rumble_gain_bits, ctl_parse_f32_bits(val, 1.0f), memory_order_release);
     } else if (!strcmp(key, "DM_PAD_DEADZONE")) {
@@ -237,11 +231,11 @@ static void ctl_sync_live_key(struct PnLiveControls *live, const char *key, cons
         atomic_store_explicit(&live->pad_anti_deadzone_l_bits, ctl_f32_bits(l), memory_order_release);
         atomic_store_explicit(&live->pad_anti_deadzone_r_bits, ctl_f32_bits(r), memory_order_release);
     } else if (!strcmp(key, "DM_PAD_LABELLED")) {
-        atomic_store_explicit(&live->pad_labelled, ctl_parse_bool(val, false), memory_order_release);
+        atomic_store_explicit(&live->pad_labelled, pn_live_control_bool(val, false), memory_order_release);
     } else if (!strcmp(key, "DM_MOTION")) {
-        atomic_store_explicit(&live->motion_enabled, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->motion_enabled, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_PAD_MOTION")) {
-        atomic_store_explicit(&live->pad_motion_enabled, ctl_parse_bool(val, true), memory_order_release);
+        atomic_store_explicit(&live->pad_motion_enabled, pn_live_control_bool(val, true), memory_order_release);
     } else if (!strcmp(key, "DM_MOTION_SENS")) {
         atomic_store_explicit(&live->motion_sens_bits, ctl_parse_f32_bits(val, 1.0f), memory_order_release);
     } else {
@@ -450,20 +444,13 @@ static int shot_buf(VkDeviceSize n) {
     }
     g_ssize = n; return 1;
 }
-static int shot_bpp(VkFormat f) {
-    switch (f) {
-    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return 4;
-    case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
-    default: return 0;
-    }
-}
 void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, int cy, int cw, int ch) {   // present thread, before vkEndCommandBuffer
     g_rec_shot.on = 0;
     if (!atomic_load_explicit(&g_shot_want, memory_order_relaxed) || !im || !im->inited) return;
     atomic_store(&g_shot_want, 0);
     { char sp[64]; void vka_tex_dump_record(VkCommandBuffer, const char *); if (vka_env_str("DM_VK_IMG_DUMP", sp, sizeof sp)) vka_tex_dump_record(cb, sp); }   // DM_VK_IMG_DUMP (vka_tex_desc.c)
     if (!fmt) fmt = im->f.vk;   // the window texture's format (vka_present.c present_fmt): the copy gives the bits, read in that format
-    int bpp = shot_bpp(fmt);
+    int bpp = pn_vkb_shot_bpp(fmt);
     if (!bpp || im->samples != 1 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { VLOG("ctl: screenshot: the window texture's format %d is not one the writer takes (RGBA8, BGRA8, RGB10A2, RGBA16F)", im->f.vk); return; }
     if (cx < 0 || cy < 0 || cw <= 0 || ch <= 0 || (uint32_t)(cx + cw) > im->w || (uint32_t)(cy + ch) > im->h) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; }
     if (!shot_buf((VkDeviceSize)cw * ch * bpp)) { VLOG("ctl: screenshot: no host-visible buffer of %d x %d", cw, ch); return; }
@@ -496,12 +483,6 @@ static void *shot_main(void *arg) {
     }
     free(flt); free(z); free(j->rgb); free(j); return NULL;
 }
-static uint8_t half8(uint16_t h) {   // an RGBA16F channel, clamped to [0, 1] and sRGB-encoded roughly (gamma 1/2.2)
-    uint32_t e = h >> 10 & 31, m = h & 1023; if (h & 0x8000) return 0;
-    float v = e == 0 ? m / 16777216.0f : e == 31 ? 1.0f : (1.0f + m / 1024.0f) * (float)(1u << e) / 32768.0f;
-    if (!(v > 0)) return 0; if (v >= 1) return 255;
-    return (uint8_t)(powf(v, 1 / 2.2f) * 255 + 0.5f);
-}
 void vka_ctl_shot_done(VkFence fence) {   // present thread, after the present's submission
     { void vka_tex_dump_done(VkFence, const char *); ctl_dir(); vka_tex_dump_done(fence, g_ctl_dir); }   // DM_VK_IMG_DUMP's files beside the screenshot
     if (!g_rec_shot.on) return;
@@ -510,29 +491,7 @@ void vka_ctl_shot_done(VkFence fence) {   // present thread, after the present's
     int w = g_rec_shot.w, h = g_rec_shot.h, fmt = g_rec_shot.fmt, swap_rb = vka_swap_rb();
     shot_job *j = calloc(1, sizeof *j); uint8_t *rgb = j ? malloc((size_t)w * h * 3) : NULL;
     if (!rgb) { free(j); return; }
-    for (int y = 0; y < h; y++) {
-        int sy = g_rec_shot.flip ? h - 1 - y : y; uint8_t *d = rgb + (size_t)y * w * 3;
-        if (fmt == VK_FORMAT_R16G16B16A16_SFLOAT) {
-            const uint16_t *s = (const uint16_t *)g_smap + (size_t)sy * w * 4;
-            for (int x = 0; x < w; x++) {
-                uint8_t r = half8(s[4 * x]), g = half8(s[4 * x + 1]), b = half8(s[4 * x + 2]);
-                d[3 * x] = swap_rb ? b : r; d[3 * x + 1] = g; d[3 * x + 2] = swap_rb ? r : b;
-            }
-        } else {
-            const uint8_t *s = (const uint8_t *)g_smap + (size_t)sy * w * 4;
-            for (int x = 0; x < w; x++, s += 4) {
-                if (fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
-                    uint32_t p; memcpy(&p, s, 4);
-                    uint8_t r = (uint8_t)((p & 1023) >> 2), g = (uint8_t)((p >> 10 & 1023) >> 2), b = (uint8_t)((p >> 20 & 1023) >> 2);
-                    d[3 * x] = swap_rb ? b : r; d[3 * x + 1] = g; d[3 * x + 2] = swap_rb ? r : b;
-                } else if (fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB) {
-                    d[3 * x] = swap_rb ? s[0] : s[2]; d[3 * x + 1] = s[1]; d[3 * x + 2] = swap_rb ? s[2] : s[0];
-                } else {
-                    d[3 * x] = swap_rb ? s[2] : s[0]; d[3 * x + 1] = s[1]; d[3 * x + 2] = swap_rb ? s[0] : s[2];
-                }
-            }
-        }
-    }
+    if (!pn_vkb_shot_rgb(g_smap, w, h, fmt, g_rec_shot.flip, swap_rb, rgb)) { free(rgb); free(j); return; }
     j->rgb = rgb; j->w = w; j->h = h; j->frame = g_rec_shot.frame;
     pthread_mutex_lock(&g_smu);
     if (g_shot_path[0]) snprintf(j->path, sizeof j->path, "%s", g_shot_path);

@@ -328,6 +328,10 @@
 
 #define PN_MII_SHAPE_FILE 85515
 
+#define NXIN_SENSOR_LAG_OK_NS 20000000
+
+#define PN_MOTION_STALE_NS 300000000
+
 /**
  * The time between two samples: the sensor's 200 Hz.
  */
@@ -489,6 +493,17 @@
  * The most words of a vtable any layout has.
  */
 #define PN_UE_SLOTS 32
+
+/**
+ * Leave room for eight packets already in flight when the event clears.
+ */
+#define PN_VIDEO_HOLD 12
+
+#define PN_VIDEO_PACKETS 64
+
+#define PN_VIDEO_READY (PN_VIDEO_HOLD - 8)
+
+#define PN_VIDEO_PACKET_READY (PN_VIDEO_PACKETS - 8)
 
 /**
  * A Metal buffer over one picture needs a 16 KiB page boundary.
@@ -752,6 +767,12 @@ typedef enum PnKeyDiagKind {
     PnKeyDiagKind_UnknownKey = 1,
     PnKeyDiagKind_Overflow = 2,
 } PnKeyDiagKind;
+
+typedef enum PnMotionSource {
+    PnMotionSource_Controller,
+    PnMotionSource_Phone,
+    PnMotionSource_Hid,
+} PnMotionSource;
 
 typedef enum PnOePushResult {
     PnOePushResult_Pushed = 0,
@@ -1224,6 +1245,29 @@ typedef struct PnChatCameraImage {
     uint32_t stride;
 } PnChatCameraImage;
 
+typedef struct PnCheatPolicy {
+    /**
+     * Masters run first (0), followed by enabled plain entries (1). Skip -1.
+     */
+    int8_t half;
+    bool toggle;
+    bool consume;
+    bool save;
+} PnCheatPolicy;
+
+/**
+ * Live flags from a loaded cheat. A failed access is not a dead program.
+ */
+typedef struct PnCheatFlags {
+    bool master;
+    bool on;
+    bool broken;
+    bool dead;
+    bool label;
+    bool once;
+    bool restore_once;
+} PnCheatFlags;
+
 /**
  * What a file holds beside its entries.
  */
@@ -1465,6 +1509,26 @@ typedef struct PnOodle {
     uint64_t destroy;
     uint64_t decode_some;
 } PnOodle;
+
+/**
+ * Zero-initialized by the host and accessed under its diagnostic mutex.
+ */
+typedef struct PnDiagRun {
+    uint8_t last[512];
+    size_t len;
+    uint64_t repeats;
+    uint64_t since;
+} PnDiagRun;
+
+/**
+ * Emit the summary before printing the next line. The first repeat also
+ * tells the host to install its exit handler.
+ */
+typedef struct PnDiagLine {
+    uint64_t summary;
+    size_t print_len;
+    bool repeated;
+} PnDiagLine;
 
 /**
  * How many completions and refusals there were.
@@ -2066,6 +2130,49 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * A zeroed estimator for one Android sensor queue. Carry the preceding
+ * window only across adjacent windows, never across a long sleep.
+ */
+typedef struct PnSensorSkew {
+    uint64_t start;
+    int64_t current;
+    int64_t previous;
+    bool have_current;
+    bool have_previous;
+} PnSensorSkew;
+
+/**
+ * What the game finds on one npad.
+ */
+typedef struct PnPad {
+    /**
+     * The player there, -1 for none.
+     */
+    int32_t player;
+    /**
+     * The style the game is told, 0 for none.
+     */
+    uint32_t style;
+    /**
+     * The players whose controllers this one is made of; 0 without a player.
+     */
+    uint32_t sources;
+} PnPad;
+
+/**
+ * The host takes one snapshot of the npad, activity times and shake interval per read.
+ */
+typedef struct PnMotionRead {
+    struct PnPad pad;
+    int32_t phone_mode;
+    uint64_t used[PN_PAD_PLAYERS];
+    uint64_t now_ns;
+    uint64_t guest_ns;
+    uint64_t shake_start;
+    uint64_t shake_end;
+} PnMotionRead;
+
+/**
  * nn::hid::SixAxisSensorState: acceleration in G, angular velocity in revolutions/s, angle in revolutions, and the
  * controller's three axes in the world.
  */
@@ -2136,6 +2243,18 @@ typedef struct PnAv1Rows {
     double mean;
     double spread;
 } PnAv1Rows;
+
+/**
+ * Geometry of the NV12 chroma plane and sampling steps in dav1d's source planes.
+ */
+typedef struct PnAv1PicturePlan {
+    int32_t chroma_width;
+    int32_t chroma_height;
+    int32_t column_step;
+    int32_t row_step;
+    bool monochrome;
+    int32_t colour;
+} PnAv1PicturePlan;
 
 typedef struct PnMovieEvent {
     void *decoder;
@@ -2383,24 +2502,6 @@ typedef struct PnPadSlots {
      */
     uint64_t pressed[PN_PAD_PLAYERS];
 } PnPadSlots;
-
-/**
- * What the game finds on one npad.
- */
-typedef struct PnPad {
-    /**
-     * The player there, -1 for none.
-     */
-    int32_t player;
-    /**
-     * The style the game is told, 0 for none.
-     */
-    uint32_t style;
-    /**
-     * The players whose controllers this one is made of; 0 without a player.
-     */
-    uint32_t sources;
-} PnPad;
 
 /**
  * What decides who is on which npad.
@@ -2687,6 +2788,12 @@ typedef struct PnUeHost {
     int gate;
 } PnUeHost;
 
+typedef struct PnVideoQueue {
+    bool ready;
+    bool full;
+    bool signal;
+} PnVideoQueue;
+
 typedef struct PnVideoLayout {
     uint64_t bytes;
     uint32_t stride;
@@ -2711,6 +2818,8 @@ typedef struct ForceEntry {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+extern const struct ForceEntry pn_audio_device_force[10];
 
 extern const struct ForceEntry pn_mii_force[17];
 
@@ -3128,6 +3237,12 @@ struct PnChatCameraImage pn_hz_chat_camera_image(const struct PnChatCameraStore 
 uint32_t pn_hz_cheat_width(const char *value_type);
 
 /**
+ * A pending restore runs once like a set action. Neither is persisted.
+ * Safe mode defers masters until the player makes a choice.
+ */
+struct PnCheatPolicy pn_hz_cheat_policy(struct PnCheatFlags flags, bool safe);
+
+/**
  * A never-decrease cheat writes its previous maximum back only on a strict
  * decrease. In particular neither a new nor a remembered NaN triggers a write.
  */
@@ -3319,6 +3434,20 @@ bool pn_hz_oodle_find(const struct PnMainImage *m,
  */
 int pn_hz_oodle_compressor(const uint8_t *c,
                            int64_t n);
+
+/**
+ * Drain pending repeats without ending the run or acquiring a lock.
+ */
+uint64_t pn_hz_diag_flush(struct PnDiagRun *run);
+
+/**
+ * # Safety
+ * The host supplies a readable, disjoint message of `len` bytes.
+ */
+struct PnDiagLine pn_hz_diag_line(struct PnDiagRun *run,
+                                  const uint8_t *message,
+                                  size_t len,
+                                  uint64_t now);
 
 /**
  * Whether the stand-in answers. `sdk`: the game's modules include the EOS SDK (`loader.c` `eos_sdk_in_modules`: a refused online-SDK row in
@@ -3515,6 +3644,15 @@ void pn_hz_font_header(uint8_t *out,
                        size_t size);
 
 /**
+ * Swap button outlines in the CFF table before C updates the metrics and checksums.
+ *
+ * # Safety
+ * `cff` must be exclusively writable for `len` bytes and `glyphs` must
+ * point to four readable glyph IDs outside that range.
+ */
+bool pn_hz_font_swap_charstrings(uint8_t *cff, size_t len, const uint32_t *glyphs, int32_t pairs);
+
+/**
  * Whether a player can choose the cap `fps`: 0 (the game's own), 15, 20, 30, 40, 45 or 60.
  */
 bool pn_hz_fps_cap_ok(int fps);
@@ -3569,6 +3707,13 @@ int pn_hz_fps_limit_step(int limit);
  * time hook can use arbitrary rates and does not call this.
  */
 int pn_hz_fps_steps_cap(int target, int limit);
+
+/**
+ * Whole frames per second for the sead interval controller. Carry the
+ * difference between elapsed time and the step the game actually takes.
+ * A long pause cannot become a burst of extra game time after loading.
+ */
+int32_t pn_hz_sead_rate(double dt, double *debt);
 
 /**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
@@ -4003,6 +4148,8 @@ int pn_hz_hook_guard(const char *dir,
  */
 void pn_hz_host_os_init(const char *profile_env);
 
+extern void hle_bind_system_event(void *event, int32_t autoclear);
+
 /**
  * What the game's profile says of its inline keyboards, before the game runs: `ikb_appear_delay`, the `Calc`s from `Appear` to the
  * text, and `ikb_word_guard`, whether the released callback comes only after words were set.
@@ -4363,6 +4510,49 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *direction);
 
 /**
+ * Excess lag of the fastest batch in the last half to one second.
+ * The caller shifts every timestamp in this batch by the same amount.
+ */
+int64_t pn_hz_sensor_skew_feed(struct PnSensorSkew *s, uint64_t now, int64_t lag);
+
+void pn_hz_motion_clear(int32_t player, enum PnMotionSource source);
+
+/**
+ * Publish a sample. Return true only when a diagnostic sample was written to log.
+ *
+ * # Safety
+ * acc and rot each point to three floats. map is a valid controller mapping. log is null
+ * or points to space for one motion, distinct from the inputs.
+ */
+bool pn_hz_motion_push(int32_t player,
+                       enum PnMotionSource source,
+                       uint64_t now,
+                       uint64_t sample_ns,
+                       const float *acc,
+                       const float *rot,
+                       const struct PnMotionMap *map,
+                       float sensitivity,
+                       struct PnMotion *log);
+
+/**
+ * # Safety
+ * read must point to a valid snapshot.
+ */
+bool pn_hz_motion_rest(const struct PnMotionRead *read);
+
+/**
+ * Write all requested entries newest first, repeating the oldest retained reading beyond 40.
+ *
+ * # Safety
+ * read must point to a valid snapshot. For positive n, out must be writable for n entries
+ * and must not alias read.
+ */
+int32_t pn_hz_motion_states(const struct PnMotionRead *read,
+                            uint32_t handle,
+                            struct PnSixAxisState *out,
+                            int32_t n);
+
+/**
  * The state of a connected sensor at a 5 ms tick. Without a live motion the controller lies flat: gravity (0, 0, -1), no
  * rotation. `shake_ns` is the time since a shake began, below 0 for none: it moves from side to side, in cycles that end
  * where they began.
@@ -4445,6 +4635,15 @@ struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay
  * The decoder keeps the first `n` bytes of `p` readable throughout the probe.
  */
 struct PnAv1Rows pn_hz_av1_rows(const uint8_t *p, size_t n, size_t row, size_t stride);
+
+/**
+ * Dav1dPixelLayout orders the four layouts I400, I420, I422, I444.
+ * Unspecified matrix coefficients follow VideoToolbox at the 720-line boundary.
+ */
+struct PnAv1PicturePlan pn_hz_av1_picture_plan(int32_t width,
+                                               int32_t height,
+                                               int32_t layout,
+                                               uint32_t matrix);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`
@@ -4571,6 +4770,18 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             uint32_t sequence,
                             int64_t granule,
                             bool first);
+
+/**
+ * Samples per channel between consecutive window centres. The mode uses
+ * ilog(mode_count - 1) bits after the packet type bit. A missing byte (-1)
+ * or unused mode leaves the previous window intact, as in hle_movie.c.
+ */
+size_t pn_hz_movie_vorbis_window(int32_t first,
+                                 int32_t mode_count,
+                                 uint64_t long_modes,
+                                 int32_t short_,
+                                 int32_t long_,
+                                 int32_t *previous);
 
 /**
  * Convert planar Vorbis samples to interleaved signed PCM. Rust float casts
@@ -5498,6 +5709,18 @@ int dm_ue_malloc_ue4_20(void);
  */
 void dm_ue_malloc_install(const struct PnUeModule *main,
                           const struct PnUeHost *host);
+
+/**
+ * With a worker, held pictures can stall decoding but cannot fill the
+ * separate packet queue. Without one, packets and pictures share capacity.
+ * Only signal for a submission or a transition back to ready. Some players
+ * count each signal as permission for one more packet.
+ */
+struct PnVideoQueue pn_hz_video_queue(bool threaded,
+                                      int32_t held,
+                                      int32_t queued,
+                                      bool took,
+                                      bool was_ready);
 
 /**
  * The SDK supplies 16-bit dimensions. Widen before rounding the row and multiplying by height.

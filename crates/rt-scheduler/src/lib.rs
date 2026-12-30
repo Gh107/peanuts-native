@@ -54,6 +54,13 @@ pub mod rate_auto;
 pub mod tail;
 pub mod thread_name;
 pub mod thread_sched;
+/// cbindgen:ignore
+#[cfg(all(
+    unix,
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    any(test, target_os = "android", target_os = "linux")
+))]
+mod thread_slots;
 pub mod wait_buckets;
 pub mod watchdog;
 pub mod window_rate;

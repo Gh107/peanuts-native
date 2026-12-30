@@ -206,6 +206,12 @@ pub fn ue_texture_pool() -> Option<i32> {
     get_var("DM_UE_TEXTURE_POOL").map(|value| atoi(&value))
 }
 
+/// Whether the player's RAM saver is on: the launcher's switch lets texture memory go to storage too. The shader kind alone is the
+/// default on a phone with little RAM.
+pub fn ram_saver() -> bool {
+    get_var("DM_MEM_FILEBACK_KINDS").is_some_and(|kinds| kinds.contains("texture"))
+}
+
 #[test]
 fn a_number_as_c_reads_it() {
     for (text, number) in [

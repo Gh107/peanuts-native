@@ -626,7 +626,7 @@ public final class Pack {
             try {
                 DumpLayout.Direct.Manifest m = DumpLayout.Direct.read(game);
                 for (DumpLayout.Direct.Aoc a : m.aoc.values()) {
-                    if (a.file.isFile()) out.put(a.index + Nup.EXT_NSP, a.file.getAbsolutePath());
+                    if (a.file.isFile()) out.put(a.index + Nup.EXT_NSP, a.target());
                     else if (skipped != null) skipped.add("add-on " + a.index + ": missing file " + a.file + ": the game runs without it");
                 }
             } catch (IOException e) {

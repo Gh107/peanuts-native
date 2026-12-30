@@ -2,7 +2,7 @@
 // 0) unimpl_stubs: named stubs for unimplemented imports, the k-th = movz x9,#k; b unimpl_entry (static code; iOS does not allow runtime generation)
 // 1) unimpl_entry: stub entry for unimplemented imports, x9 = stub number; save x0-x8+lr and call unimpl_c(idx, regs).
 // 2) dm_gate_stubs + dm_gate: the rewriter replaces svc / cntpct reads with a gate block that pushes the guest's x29 / x30 and calls the address in the thread's KGATE slot, which is
-//    this thread's stub (thread.c guest_gate_stack). The stub passes the top of the thread's gate stack to dm_gate, which saves x0-x30 there, calls gate_dispatch(ret, regs) on that stack,
+//    this thread's stub (thread_slots/gate.rs guest_gate_stack). The stub passes the top of the thread's gate stack to dm_gate, which saves x0-x30 there, calls gate_dispatch(ret, regs) on that stack,
 //    writes the registers back and returns. Horizon's kernel never writes a thread's stack during an SVC; the gate stack keeps it so.
     .text
     .globl _unimpl_stubs
@@ -31,16 +31,16 @@ _unimpl_entry:
     ldp x29, x30, [sp], #96
     ret
 
-// The gate stacks' tops, one per gate slot (thread.c guest_gate_stack). Page-aligned, so that stub k reaches its entry with adrp and an immediate offset alone
+// The gate stacks' tops, one per gate slot (thread_slots/gate.rs guest_gate_stack). Page-aligned, so that stub k reaches its entry with adrp and an immediate offset alone
     .globl _dm_gate_top
-    .zerofill __DATA,__bss,_dm_gate_top,8192,12      // 8 × 1024 (= thread.c GATE_SLOTS)
+    .zerofill __DATA,__bss,_dm_gate_top,8192,12      // 8 × 1024 (= thread_slots/gate.rs COUNT)
 
 // Stub k (16 bytes) serves gate slot k: x29 = the return point (the gate block holds the guest's x29 at [sp] and reloads it after the gate), x30 = the slot's gate stack top
     .globl _dm_gate_stubs
     .p2align 4
 _dm_gate_stubs:
     .set k, 0
-    .rept 1024                // = thread.c GATE_SLOTS
+    .rept 1024                // = thread_slots/gate.rs COUNT
     mov x29, x30
     adrp x30, _dm_gate_top@PAGE
     ldr x30, [x30, #(8 * k)]
@@ -102,7 +102,7 @@ _dm_gate:
     add x10, x30, #800
     cmp x9, x10
     b.hs 1f
-    sub x10, x10, #0x100000   // = thread.c GATE_STACK_SIZE
+    sub x10, x10, #0x100000   // = thread_slots/gate.rs SIZE
     cmp x9, x10
     b.lo 1f
     mov sp, x30

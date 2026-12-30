@@ -17,11 +17,15 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 
 /// [`pos_invariant`] for a module about to be made, counted: the log says how many at each power of two.
 pub(crate) fn pos_invariant_made(w: &[u32]) -> Option<Vec<u32>> {
-    let o = std::panic::catch_unwind(|| pos_invariant(w)).ok().flatten()?;
+    let o = std::panic::catch_unwind(|| pos_invariant(w))
+        .ok()
+        .flatten()?;
     let n = MADE.fetch_add(1, Ordering::Relaxed) + 1;
     if n.is_power_of_two() {
         use std::io::Write as _;
-        let line = format!("[dm] shader: {n} vertex modules made position-invariant (DM_VK_POS_INVARIANT)\n");
+        let line = format!(
+            "[dm] shader: {n} vertex modules made position-invariant (DM_VK_POS_INVARIANT)\n"
+        );
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
     Some(o)
@@ -40,9 +44,10 @@ pub fn pos_invariant(w: &[u32]) -> Option<Vec<u32>> {
     if w.len() < 5 || w[0] != 0x0723_0203 {
         return None;
     }
-    let mut at: Vec<(usize, Vec<u32>)> = Vec::new(); // after the instruction ending at word .0, the instruction .1
-    // Invariant may decorate the target directly or arrive through a decoration
-    // group. Keep borrowed applications until the full annotation section is known.
+    // A target is an ID or a (struct ID, member) pair. Both BuiltIn Position
+    // and Invariant can arrive through a group, even through different groups.
+    let mut positions = Vec::new();
+    let mut group_ids = Vec::new();
     let mut have = Vec::new();
     let mut groups = Vec::new();
     let mut i = 5;
@@ -53,33 +58,59 @@ pub fn pos_invariant(w: &[u32]) -> Option<Vec<u32>> {
         }
         let a = &w[i + 1..i + len];
         match (op, a) {
-            (OP_DECORATE, [id, DEC_BUILTIN, BI_POSITION, ..]) => at.push((i + len, vec![3 << 16 | OP_DECORATE, *id, DEC_INVARIANT])),
-            (OP_MEMBER_DECORATE, [st, m, DEC_BUILTIN, BI_POSITION, ..]) => {
-                at.push((i + len, vec![4 << 16 | OP_MEMBER_DECORATE, *st, *m, DEC_INVARIANT]))
+            (OP_DECORATE, [_, DEC_BUILTIN, BI_POSITION, ..]) => positions.push((i + len, &a[..1])),
+            (OP_MEMBER_DECORATE, [_, _, DEC_BUILTIN, BI_POSITION, ..]) => {
+                positions.push((i + len, &a[..2]))
             }
+            (OP_DECORATION_GROUP, [id]) => group_ids.push(*id),
             (OP_DECORATE, [id, DEC_INVARIANT, ..]) => have.push(std::slice::from_ref(id)),
             (OP_MEMBER_DECORATE, [_, _, DEC_INVARIANT, ..]) => have.push(&a[..2]),
-            (OP_GROUP_DECORATE, [group, ids @ ..]) => groups.push((group, ids, 1)),
-            (OP_GROUP_MEMBER_DECORATE, [group, pairs @ ..]) => groups.push((group, pairs, 2)),
+            (OP_GROUP_DECORATE, [group, ids @ ..]) => groups.push((i + len, group, ids, 1)),
+            (OP_GROUP_MEMBER_DECORATE, [group, pairs @ ..]) => {
+                groups.push((i + len, group, pairs, 2))
+            }
             _ => {}
         }
         i += len;
     }
-    for (group, targets, width) in groups {
-        if have.contains(&std::slice::from_ref(group)) {
+    let mut at = positions;
+    for (end, group, targets, width) in groups {
+        let key = std::slice::from_ref(group);
+        if have.contains(&key) {
             have.extend(targets.chunks_exact(width));
         }
+        if at.iter().any(|&(_, target)| target == key) {
+            // Decorating the group would duplicate Invariant on targets that
+            // already have it. Emit annotations only for the remaining ones.
+            if targets.len() % width != 0 {
+                return None;
+            }
+            at.extend(targets.chunks_exact(width).map(|target| (end, target)));
+        }
     }
-    at.retain(|(_, ins)| !have.contains(&&ins[1..ins.len() - 1]));
+    at.retain(|&(_, target)| {
+        if (target.len() == 1 && group_ids.contains(&target[0])) || have.contains(&target) {
+            return false;
+        }
+        have.push(target);
+        true
+    });
+    at.sort_unstable_by_key(|&(end, _)| end);
     if at.is_empty() {
         return None;
     }
     let mut o = Vec::with_capacity(w.len() + 4 * at.len());
     let mut from = 0;
-    for (end, ins) in &at {
-        o.extend_from_slice(&w[from..*end]);
-        o.extend_from_slice(ins);
-        from = *end;
+    for (end, target) in at {
+        o.extend_from_slice(&w[from..end]);
+        o.push(if target.len() == 1 {
+            3 << 16 | OP_DECORATE
+        } else {
+            4 << 16 | OP_MEMBER_DECORATE
+        });
+        o.extend_from_slice(target);
+        o.push(DEC_INVARIANT);
+        from = end;
     }
     o.extend_from_slice(&w[from..]);
     Some(o)

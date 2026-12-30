@@ -34,6 +34,7 @@ pub mod instance;
 pub mod kept_targets;
 pub mod meshes;
 pub mod predicate;
+pub(crate) mod quads;
 pub mod queries;
 mod ran;
 mod rect;

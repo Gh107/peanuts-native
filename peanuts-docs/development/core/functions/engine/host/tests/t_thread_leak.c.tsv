@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	t_calloc			gone			replaced by the linker wrapper __wrap_calloc in the same test to count calls from Rust.
+function	t_free			gone			replaced by the linker wrapper __wrap_free in the same test to count calls from Rust.

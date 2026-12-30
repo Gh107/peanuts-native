@@ -317,22 +317,37 @@ fn low_mem_part_min_and_join_floor_helpers() {
 #[test]
 fn ue_texture_pool_ram_tier_scaling() {
     // LowMem (< 6 GiB) caps 1000 MB to 300 MB
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 4096), 300);
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 5147), 300);
-    // Mid (6..10 GiB) caps 1000 MB to 400 MB
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 7391), 400);
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 8192), 400);
+    assert_eq!(effective_ue_texture_pool_mb(1000, false, false, 4096), 300);
+    assert_eq!(effective_ue_texture_pool_mb(1000, false, false, 5147), 300);
+    // Mid (6..10 GiB) caps 1000 MB to 400 MB with the RAM saver only
+    for total in [7391, 8192] {
+        assert_eq!(
+            effective_ue_texture_pool_mb(1000, false, false, total),
+            1000
+        );
+        assert_eq!(effective_ue_texture_pool_mb(1000, false, true, total), 400);
+        assert_eq!(effective_ue_texture_pool_mb(250, false, true, total), 250);
+        assert_eq!(effective_ue_texture_pool_mb(1000, true, true, total), 1000);
+    }
+    assert_eq!(effective_ue_texture_pool_mb(1000, false, true, 4096), 300);
+    assert_eq!(effective_ue_texture_pool_mb(1000, false, true, 11265), 1000);
     // High (>= 10 GiB) keeps 1000 MB untouched
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 11265), 1000);
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 15109), 1000);
+    assert_eq!(
+        effective_ue_texture_pool_mb(1000, false, false, 11265),
+        1000
+    );
+    assert_eq!(
+        effective_ue_texture_pool_mb(1000, false, false, 15109),
+        1000
+    );
     // Unknown RAM, disabled (0), smaller profile values, and explicit env overrides pass through
-    assert_eq!(effective_ue_texture_pool_mb(1000, false, 0), 1000);
-    assert_eq!(effective_ue_texture_pool_mb(0, false, 4096), 0);
-    assert_eq!(effective_ue_texture_pool_mb(0, false, 8192), 0);
-    assert_eq!(effective_ue_texture_pool_mb(250, false, 4096), 250);
-    assert_eq!(effective_ue_texture_pool_mb(250, false, 8192), 250);
-    assert_eq!(effective_ue_texture_pool_mb(1000, true, 4096), 1000);
-    assert_eq!(effective_ue_texture_pool_mb(1000, true, 8192), 1000);
+    assert_eq!(effective_ue_texture_pool_mb(1000, false, false, 0), 1000);
+    assert_eq!(effective_ue_texture_pool_mb(0, false, false, 4096), 0);
+    assert_eq!(effective_ue_texture_pool_mb(0, false, false, 8192), 0);
+    assert_eq!(effective_ue_texture_pool_mb(250, false, false, 4096), 250);
+    assert_eq!(effective_ue_texture_pool_mb(250, false, false, 8192), 250);
+    assert_eq!(effective_ue_texture_pool_mb(1000, true, false, 4096), 1000);
+    assert_eq!(effective_ue_texture_pool_mb(1000, true, false, 8192), 1000);
 }
 
 #[test]

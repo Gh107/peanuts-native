@@ -2413,3 +2413,13 @@ pub unsafe extern "C" fn pn_live_controls_generation(ctl: *const PnLiveControls)
     }))
     .unwrap_or(0)
 }
+
+/// Live controls compare the whole value. Empty values restore the switch default.
+pub fn live_control_bool(bytes: &[u8], fallback: bool) -> bool {
+    if bytes.is_empty() {
+        return fallback;
+    }
+    ![b"0".as_slice(), b"false", b"off", b"no"]
+        .iter()
+        .any(|word| bytes.eq_ignore_ascii_case(word))
+}

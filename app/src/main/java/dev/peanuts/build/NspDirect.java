@@ -32,8 +32,14 @@ public final class NspDirect {
         public final int index;
         public final String titleId;
         public final File file;
+        private final String pick;
 
         public Aoc(int index, String titleId, File file) {
+            this(index, titleId, file, "");
+        }
+
+        private Aoc(int index, String titleId, File file, String pick) {
+            this.pick = pick;
             this.index = index;
             this.titleId = titleId;
             this.file = file;
@@ -48,7 +54,13 @@ public final class NspDirect {
         public final File update;
         public final Map<Integer, Aoc> aoc;
 
-        Manifest(File dir, String titleId, long version, File base, File update, Map<Integer, Aoc> aoc) {
+        private final String pick;
+        private final Map<String, long[]> sources;
+
+        Manifest(File dir, String titleId, long version, File base, File update, Map<Integer, Aoc> aoc,
+                 String pick, Map<String, long[]> sources) {
+            this.pick = pick;
+            this.sources = sources;
             this.dir = dir;
             this.titleId = titleId;
             this.version = version;
@@ -61,15 +73,15 @@ public final class NspDirect {
         public String romfsSpec() throws IOException {
             if (base == null) throw new IOException(dir + "/" + MANIFEST + ": no base file");
             String b = base.getAbsolutePath();
-            if (update != null && !update.getAbsolutePath().equals(b)) return "nsp:" + b + "|" + update.getAbsolutePath();
-            return "nsp:" + b;
+            if (update != null && !update.getAbsolutePath().equals(b)) b += "|" + update.getAbsolutePath();
+            return "nsp:" + b + (pick.isEmpty() ? "" : "|pick/" + pick);
         }
 
         /** Host/native spec for one add-on index: {@code nsp:<file>|aoc/<index>}. */
         public String aocSpec(int index) throws IOException {
             Aoc a = aoc.get(index);
             if (a == null) throw new IOException(dir + "/" + MANIFEST + ": no add-on " + index);
-            return "nsp:" + a.file.getAbsolutePath() + "|aoc/" + index;
+            return "nsp:" + a.file.getAbsolutePath() + "|aoc/" + index + (a.pick.isEmpty() ? "" : "|pick/" + a.pick);
         }
 
         /** Missing base or update files (required to read the game's RomFS). */
@@ -118,7 +130,8 @@ public final class NspDirect {
     public static Manifest read(File dir) throws IOException {
         File f = new File(dir, MANIFEST);
         if (!f.isFile()) throw new IOException(f + " does not exist");
-        String fmt = null, titleId = "";
+        String fmt = null, titleId = "", pick = "";
+        Map<String, long[]> sources = new LinkedHashMap<>();
         long version = 0;
         File base = null, update = null;
         Map<Integer, Aoc> aoc = new LinkedHashMap<>();
@@ -135,19 +148,33 @@ public final class NspDirect {
                     break;
                 case "base": base = new File(c[1]); break;
                 case "update": update = new File(c[1]); break;
+                case "pick": pick = c[1]; break;
+                case "source":
+                    if (c.length != 4) throw new IOException(f + ": bad source row");
+                    try {
+                        sources.put(canon(new File(c[3])), new long[]{Long.parseLong(c[1]), Long.parseLong(c[2])});
+                    } catch (NumberFormatException e) { throw new IOException(f + ": bad source size or time", e); }
+                    break;
                 case "aoc":
                     if (c.length >= 4) {
                         int idx;
                         try { idx = Integer.parseInt(c[1].trim()); } catch (NumberFormatException e) { throw new IOException(f + ": bad aoc index " + c[1]); }
-                        aoc.put(idx, new Aoc(idx, c[2].trim().toUpperCase(Locale.ROOT), new File(c[3])));
+                        aoc.put(idx, new Aoc(idx, c[2].trim().toUpperCase(Locale.ROOT), new File(c[3]), c.length >= 5 ? c[4] : ""));
                     }
                     break;
                 default: break;
             }
         }
-        if (!"1".equals(fmt)) throw new IOException(f + ": unsupported format " + fmt);
+        if ("2".equals(fmt)) {
+            if (!titleId.matches("[0-9A-F]{16}") || !pick.matches(titleId + "/" + version + "/[0-9a-f]{32}/" + (update == null ? "-" : "[0-9a-f]{32}")))
+                throw new IOException(f + ": invalid program selection");
+            for (Aoc a : aoc.values()) {
+                if (!a.titleId.matches("[0-9A-F]{16}") || !a.pick.matches(titleId + "/[0-9]+/" + a.titleId + "/[0-9a-f]{32}"))
+                    throw new IOException(f + ": invalid add-on selection");
+            }
+        } else if (!"1".equals(fmt)) throw new IOException(f + ": unsupported format " + fmt);
         if (base == null) throw new IOException(f + ": missing base row");
-        return new Manifest(dir, titleId, version, base, update, aoc);
+        return new Manifest(dir, titleId, version, base, update, aoc, pick, sources);
     }
 
     /** Host DM_ROMFS value for a direct folder. */
@@ -330,7 +357,7 @@ public final class NspDirect {
 
     /** Whether the importer made this file: any other is the player's */
     private static boolean made(Path direct, Path f, Set<String> dumps) {
-        return MADE.matcher(direct.relativize(f).toString()).matches() && !DUMP.matcher(f.getFileName().toString()).matches() && !dumps.contains(canon(f.toFile()));
+        return MADE.matcher(direct.relativize(f).toString().replace(File.separatorChar, '/')).matches() && !DUMP.matcher(f.getFileName().toString()).matches() && !dumps.contains(canon(f.toFile()));
     }
 
     /** A file of the player's in the folders a new import empties, or null. A hidden file that is no dump (.nomedia) does not count */
@@ -345,7 +372,7 @@ public final class NspDirect {
     }
 
     private static File playersFile(Path direct, File f, Set<String> dumps) {
-        if (f.isFile()) return made(direct, f.toPath(), dumps) || f.isHidden() && !DUMP.matcher(f.getName()).matches() ? null : f;
+        if (f.isFile()) return made(direct, f.toPath(), dumps) || (f.isHidden() || f.getName().equals(".nomedia")) && !DUMP.matcher(f.getName()).matches() ? null : f;
         File[] kids = f.listFiles();
         if (kids != null) for (File k : kids) {
             File found = playersFile(direct, k, dumps);
@@ -377,26 +404,27 @@ public final class NspDirect {
     }
 
     /**
-     * True when {@code directDir} already holds a valid direct extraction for the exact same input set
-     * and its manifest is at least as new as every input file.
+     * True when {@code directDir} already holds a valid direct extraction for the same title and input set
+     * and the lengths and modification times captured at extraction still match.
      */
-    public static boolean upToDate(File directDir, List<File> inputs) {
+    public static boolean upToDate(File directDir, String titleId, List<File> inputs) {
         if (!isDirect(directDir) || inputs == null || inputs.isEmpty()) return false;
         try {
             Manifest m = read(directDir);
-            if (!code(m).isFile()) return false;
+            if (!m.titleId.equalsIgnoreCase(titleId) || !code(m).isFile()) return false;
             // an import that was killed while it swapped the versions: the next one puts them right (nx_direct.c)
             if (new File(directDir, MANIFEST + ".partial").exists()) return false;
-            File manFile = new File(directDir, MANIFEST);
-            long manTime = manFile.lastModified();
+            // Format 1 can still play, but a rebuild must capture its content selection.
+            if (m.pick.isEmpty() || !m.sources.keySet().containsAll(m.referencedPaths())) return false;
             Set<String> want = new LinkedHashSet<>();
             for (File f : inputs) {
                 if (f == null || !f.isFile()) return false;
-                if (f.lastModified() > manTime) return false;
-                want.add(canon(f));
+                String path = canon(f);
+                long[] stamp = m.sources.get(path);
+                if (stamp == null || stamp[0] != f.length() || stamp[1] != f.lastModified() / 1000) return false;
+                want.add(path);
             }
-            Set<String> have = m.referencedPaths();
-            return have.equals(want);
+            return m.sources.keySet().equals(want);
         } catch (IOException e) {
             return false;
         }

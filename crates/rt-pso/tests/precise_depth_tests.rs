@@ -101,3 +101,33 @@ fn both_depth_stores_are_precise() {
     ids.sort_unstable();
     assert_eq!(ids, [20, 24, 25]);
 }
+
+#[test]
+fn depth_range_operations_follow_values_and_bounds_only_for_glsl() {
+    for op in [37, 40, 43, 79, 80, 81] {
+        let mut w = module(&[], true);
+        w.splice(
+            7..7,
+            ins(11, &[26, 0x4c53_4c47, 0x6474_732e, 0x3035_342e, 0]),
+        );
+        let store = w.len() - 5;
+        let mut args = vec![7, 25, 26, op, 24, 27];
+        if matches!(op, 43 | 81) {
+            args.insert(5, 10);
+        }
+        w.splice(
+            store..store + 3,
+            [
+                ins(129, &[7, 27, 10, 11]),
+                ins(12, &args),
+                ins(62, &[3, 25]),
+            ]
+            .concat(),
+        );
+        let out = precise_depth(&w).unwrap();
+        assert_eq!(marked(&out), [24, 27, 20]);
+        assert!(precise_depth(&out).is_none());
+        w[9] = 0; // The same opcode from a different instruction set.
+        assert!(precise_depth(&w).is_none());
+    }
+}

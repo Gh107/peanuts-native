@@ -180,6 +180,7 @@ static struct { VkDevice dev; void *inst, *pq; uint32_t pqf; bool display_timing
 static struct PnLiveControls live;
 static struct PnLiveControls *vka_rt_live(void) { return &live; }
 static const struct PnEngineConfig *vka_rt_cfg(void) { return NULL; }
+#define PRES_LIVE() vka_rt_live()
 #define PRES_LIVE_BOOL(field, def) (atomic_load(&live.field) ? 1 : 0)
 static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits, float def) { uint32_t u = atomic_load(bits); float f; memcpy(&f, &u, 4); return f; }
 static int present_nearest(void) { return PRES_LIVE_BOOL(present_nearest, 0); }
@@ -219,6 +220,7 @@ static VkFormatProperties fp;
 static int scale(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int crt, int sgsr, int fsr, int ownfmt, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
     int blit = 1;
 #ifdef NEW
+    PnVkbPresentOptions opts = pn_vkb_present_options(g_vkp, PRES_LIVE(), g_pre);
     g_sc.images[idx] = (uint64_t)g_simg[idx]; g_sc.views[idx] = (uint64_t)g_sview[idx];
     g_sc.format = g_swap_fmt; g_sc.width = g_ext.width; g_sc.height = g_ext.height; g_sc.turn = g_pre;
 #endif
@@ -247,11 +249,11 @@ static void init(void) {
 #define TURNED_READY(f) pn_vkb_present_turned_ready(g_vkp, f)
 #define TURNED_FAILED() pn_vkb_present_turned_failed(g_vkp)
 #define FSR_FREE(k) pn_vkb_present_fsr_free(g_vkp, k)
-#define FSR_OFF(k) do { if (!fsr_wanted()) pn_vkb_present_fsr_free(g_vkp, k); } while (0)
+#define FSR_OFF(k) do { if (!pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE())) pn_vkb_present_fsr_free(g_vkp, k); } while (0)
 #define SGSR_FAILED() pn_vkb_present_sgsr_failed(g_vkp)
 static void overlay(VkCommandBuffer cb, unsigned k, uint32_t idx) {
     const PnVkbPresentTarget to = {cb, k, (uint64_t)g_simg[idx], (uint64_t)g_sview[idx], g_swap_fmt, g_ext.width, g_ext.height, g_pre};
-    if (ovl_wanted()) pn_vkb_present_overlay(g_vkp, &to);
+    if (pn_vkb_present_overlay_visible(PRES_LIVE())) pn_vkb_present_overlay(g_vkp, &to);
 }
 #else
 static void init(void) {}
@@ -310,10 +312,21 @@ int main(int argc, char **argv) {
         im.w = 320 + (uint32_t)rnd(1700); im.h = 180 + (uint32_t)rnd(1000); im.inited = rnd(12) != 0; im.aspect = VK_IMAGE_ASPECT_COLOR_BIT; im.samples = 1; im.usage = rnd(12) ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
         no_view = !rnd(15); g_pfmt = rnd(3) ? 0 : VK_FORMAT_R8G8B8A8_UNORM; fp.optimalTilingFeatures = rnd(5) ? VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT : 0;
         int cx = rnd(2) ? 0 : (int)rnd(100), cy = rnd(2) ? 0 : (int)rnd(60), cw = 1 + (int)rnd(im.w - cx), ch = 1 + (int)rnd(im.h - cy);
-        int quarter = rot_quarter(g_pre), ew = (int)(quarter ? g_ext.height : g_ext.width), eh = (int)(quarter ? g_ext.width : g_ext.height);
+#ifdef NEW
+        PnVkbPresentOptions opts = pn_vkb_present_options(g_vkp, PRES_LIVE(), g_pre);
+        int quarter = opts.quarter_turn;
+#else
+        int quarter = rot_quarter(g_pre);
+#endif
+        int ew = (int)(quarter ? g_ext.height : g_ext.width), eh = (int)(quarter ? g_ext.width : g_ext.height);
         int dw = rnd(2) ? ew : 1 + (int)rnd(ew), dh = rnd(2) ? eh : 1 + (int)rnd(eh), dx = (int)rnd(ew - dw + 1), dy = (int)rnd(eh - dh + 1);
         vka_img *shown = rnd(30) ? &im : NULL;
-        int usable = shown && im.inited && im.usage && g_sview[idx], crt = usable && crt_mode(), sgsr = usable && !crt && sgsr_wanted(), fsr = usable && fsr_wanted();
+        int usable = shown && im.inited && im.usage && g_sview[idx];
+#ifdef NEW
+        int crt = usable && opts.crt, sgsr = usable && !crt && opts.sgsr, fsr = usable && opts.fsr;
+#else
+        int crt = usable && crt_mode(), sgsr = usable && !crt && sgsr_wanted(), fsr = usable && fsr_wanted();
+#endif
         call("frame"); put64(crt); put64(sgsr); put64(fsr);
         put64((uint64_t)scale(cb, k, idx, shown, crt, sgsr, fsr, g_pfmt != 0, cx, cy, cw, ch, dx, dy, dw, dh));
         overlay(cb, k, idx);

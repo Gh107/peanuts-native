@@ -113,6 +113,128 @@ pub unsafe extern "C" fn pn_vkb_cap_picture(
     true
 }
 
+/// Bytes per pixel accepted by the live screenshot command, or zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_shot_bpp(format: i32) -> u32 {
+    match format {
+        R8G8B8A8_UNORM
+        | R8G8B8A8_SRGB
+        | B8G8R8A8_UNORM
+        | B8G8R8A8_SRGB
+        | A2B10G10R10_UNORM_PACK32 => 4,
+        R16G16B16A16_SFLOAT => 8,
+        _ => 0,
+    }
+}
+
+// The screenshot command uses gamma 2.2, unlike the capture writer's sRGB curve.
+// Signed values go to black and positive non-finite values go to white.
+fn shot_half(bits: u16) -> u8 {
+    if bits >= 0x8000 {
+        return 0;
+    }
+    if bits >= 0x3c00 {
+        return 255;
+    }
+    (half_to_f32(bits).powf(1.0 / 2.2) * 255.0 + 0.5) as u8
+}
+
+/// Convert a copied window texture to tightly packed RGB for the PNG worker.
+///
+/// # Safety
+/// For a supported format, pixels and out must cover width * height pixels of
+/// pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_shot_rgb(
+    pixels: *const u8,
+    width: u32,
+    height: u32,
+    format: i32,
+    flip: bool,
+    swap_rb: bool,
+    out: *mut u8,
+) -> bool {
+    let size = pn_vkb_shot_bpp(format) as usize;
+    if size == 0 || width == 0 || height == 0 {
+        return false;
+    }
+    let row = width as usize * size;
+    let Some(n) = row
+        .checked_mul(height as usize)
+        .filter(|&n| n <= isize::MAX as usize)
+    else {
+        return false;
+    };
+    let rgb: Rgb = if format == R16G16B16A16_SFLOAT {
+        |p| [0, 2, 4].map(|i| shot_half(u16::from_le_bytes([p[i], p[i + 1]])))
+    } else if let Some((_, rgb)) = shown(format) {
+        rgb
+    } else {
+        return false;
+    };
+    // SAFETY: the copy has finished and the caller allocated an independent RGB buffer.
+    let (pixels, out) = unsafe {
+        (
+            std::slice::from_raw_parts(pixels, n),
+            std::slice::from_raw_parts_mut(out, n / size * 3),
+        )
+    };
+    for (y, dst) in out.chunks_exact_mut(width as usize * 3).enumerate() {
+        let sy = if flip { height as usize - 1 - y } else { y };
+        for (to, p) in dst
+            .chunks_exact_mut(3)
+            .zip(pixels[sy * row..].chunks_exact(size))
+        {
+            let [r, g, b] = rgb(p);
+            to.copy_from_slice(&if swap_rb { [b, g, r] } else { [r, g, b] });
+        }
+    }
+    true
+}
+
+#[test]
+fn shot_formats_and_orientation() {
+    let mut rgb = [0; 6];
+    let bgra = [1, 2, 3, 0, 4, 5, 6, 0];
+    // SAFETY: two packed input pixels and two RGB output pixels.
+    assert!(unsafe {
+        pn_vkb_shot_rgb(
+            bgra.as_ptr(),
+            1,
+            2,
+            B8G8R8A8_SRGB,
+            true,
+            true,
+            rgb.as_mut_ptr(),
+        )
+    });
+    assert_eq!(rgb, [4, 5, 6, 1, 2, 3]);
+    assert_eq!(pn_vkb_shot_bpp(R8_UNORM), 0);
+    let packed = (4u32 | 8 << 10 | 12 << 20).to_le_bytes();
+    // SAFETY: one packed pixel and space for two.
+    assert!(unsafe {
+        pn_vkb_shot_rgb(
+            packed.as_ptr(),
+            1,
+            1,
+            A2B10G10R10_UNORM_PACK32,
+            false,
+            false,
+            rgb.as_mut_ptr(),
+        )
+    });
+    assert_eq!(&rgb[..3], &[1, 2, 3]);
+}
+
+#[test]
+fn shot_gamma_and_limits() {
+    assert_eq!(pn_vkb_shot_bpp(R16G16B16A16_SFLOAT), 8);
+    assert_eq!(
+        [0, 0xbc00, 0x3800, 0x3c00, 0x7fff].map(shot_half),
+        [0, 0, 186, 255, 255]
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

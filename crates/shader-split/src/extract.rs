@@ -9,11 +9,13 @@
 mod cpck;
 pub mod fenrir;
 pub mod monogame;
+mod parallel;
 mod raw;
 pub mod rgg;
 pub mod saber;
 mod zip;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
@@ -189,36 +191,14 @@ fn slice_span<'a>(
     Ok(&d[at..end])
 }
 
-/// Finds all occurrences of a 4-byte or 8-byte pattern in `haystack`.
-fn find_all(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    let first = needle[0];
-    while i <= haystack.len() - needle.len() {
-        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
-            out.push(i);
-            i += needle.len();
-        } else {
-            i += 1;
-        }
-    }
-    out
+/// Shader signatures are nonempty. Yield non-overlapping matches without storing every offset.
+fn find_all<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    memchr::memmem::find_iter(haystack, needle)
 }
 
-/// Finds all overlapping occurrences (1-byte step, matching Python `re.finditer` on non-overlapping
-/// fixed literal? Note: `re.finditer` advances by match length! So `find_all` above matches `re.finditer`!).
 fn find_first(haystack: &[u8], needle: &[u8], start: usize, end: usize) -> Option<usize> {
-    let hi = end.min(haystack.len());
-    if start >= hi || hi - start < needle.len() {
-        return None;
-    }
-    haystack[start..hi]
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|pos| start + pos)
+    let range = haystack.get(start..end.min(haystack.len()))?;
+    memchr::memmem::find(range, needle).map(|pos| start + pos)
 }
 
 fn glslc_layout(d: &[u8], h: usize) -> (usize, usize, usize, usize) {
@@ -1665,6 +1645,16 @@ fn scan_sarc<R: Read + Seek>(
     Ok(())
 }
 
+// HAL .cmp and .cmpbin files begin with the decoded length and a standard frame. A word before
+// a frame in other file types can be an unrelated hash, so check the extension too.
+fn sized_frame(data: &[u8], label: &str) -> bool {
+    data.len() >= 8
+        && (data[4..8] == ZSTD_MAGIC || data[4..8] == archives::lz4_frame::MAGIC)
+        && label.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("cmp") || ext.eq_ignore_ascii_case("cmpbin")
+        })
+}
+
 fn scan_blob_inner(
     d: &[u8],
     label: &str,
@@ -1691,10 +1681,54 @@ fn scan_blob_inner(
         b[0] -= stored;
     }
 
-    let mut owned_buf: Option<Vec<u8>> = None;
-    let mut cur_depth = depth;
+    if sized_frame(d, label) && !d.starts_with(&ZSTD_MAGIC) {
+        let decoded = decode_sized_frame(d, label, depth, left, max_blob_bytes)?;
+        scan_payload(Cow::Owned(decoded), label, out, depth + 1, left, max_blob_bytes)
+    } else {
+        scan_payload(Cow::Borrowed(d), label, out, depth, left, max_blob_bytes)
+    }
+}
+
+// A size prefix applies only to the outer frame, never to another frame
+// encountered while unwrapping it. Parallel scans use the same decoder.
+fn decode_sized_frame(
+    data: &[u8],
+    label: &str,
+    depth: usize,
+    left: &mut Option<[usize; 2]>,
+    max_blob_bytes: usize,
+) -> Result<Vec<u8>, SplitError> {
+    let size = u32_le(data, 0).unwrap() as usize;
+    if depth >= NEST_DEPTH_LIMIT || size > max_blob_bytes
+        || left.as_ref().is_some_and(|b| size > b[1])
+    {
+        return Err(bad(label, "size-prefixed frame exceeds archive budget"));
+    }
+    let frame = &data[4..];
+    let decoded = if frame.starts_with(&ZSTD_MAGIC) {
+        zstd_decompress_with_limit(frame, size)?
+    } else {
+        archives::lz4_frame::decompress(frame, size, max_blob_bytes)?
+    };
+    if decoded.len() != size {
+        return Err(bad(label, "frame length differs from size prefix"));
+    }
+    if let Some(b) = left.as_mut() {
+        b[1] -= size;
+    }
+    Ok(decoded)
+}
+
+fn scan_payload(
+    mut payload: Cow<'_, [u8]>,
+    label: &str,
+    out: &mut ShaderCollector,
+    mut cur_depth: usize,
+    left: &mut Option<[usize; 2]>,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
     loop {
-        let cur = owned_buf.as_deref().unwrap_or(d);
+        let cur = payload.as_ref();
         if cur.starts_with(&ZSTD_MAGIC) {
             if cur_depth + 1 > NEST_DEPTH_LIMIT {
                 return Err(bad(
@@ -1723,7 +1757,7 @@ fn scan_blob_inner(
             if let Some(b) = left.as_mut() {
                 b[1] -= dec.len();
             }
-            owned_buf = Some(dec);
+            payload = Cow::Owned(dec);
             cur_depth += 1;
         } else if cur.starts_with(b"#EMZ") {
             // Dimps EMZ wraps a raw deflate stream. Charge nested members before inflating.
@@ -1752,7 +1786,7 @@ fn scan_blob_inner(
             if let Some(b) = left.as_mut() {
                 b[1] -= size;
             }
-            owned_buf = Some(decoded);
+            payload = Cow::Owned(decoded);
             cur_depth += 1;
         } else if cur.starts_with(&YAZ0_MAGIC) && cur.len() >= 16 {
             if cur_depth + 1 > NEST_DEPTH_LIMIT {
@@ -1772,7 +1806,7 @@ fn scan_blob_inner(
                 b[1] -= claimed;
             }
             let dec = decompress_slice_with_limit(cur, max_blob_bytes)?;
-            owned_buf = Some(dec);
+            payload = Cow::Owned(dec);
             cur_depth += 1;
         } else if cur.starts_with(&NSO_MAGIC) {
             if cur_depth + 1 > NEST_DEPTH_LIMIT {
@@ -1802,14 +1836,14 @@ fn scan_blob_inner(
             if let Some(b) = left.as_mut() {
                 b[1] -= img.len();
             }
-            owned_buf = Some(img);
+            payload = Cow::Owned(img);
             cur_depth += 1;
         } else {
             break;
         }
     }
 
-    let data: &[u8] = owned_buf.as_deref().unwrap_or(d);
+    let data: &[u8] = payload.as_ref();
     if data.starts_with(b"FZLC") {
         let limit = left.as_ref().map_or(max_blob_bytes, |b| max_blob_bytes.min(b[1]));
         let decoded = decode_fzlc(data, label, limit)?;
@@ -1910,10 +1944,8 @@ fn scan_blob_inner(
             return Ok(());
         }
     }
-    if data.windows(4).any(|w| w == GLSLC_MAGIC) {
-        out.extend(extract_glslc(data, label, false)?)?;
-    }
-    if data.windows(6).any(|w| w == b"MGFX\x0a\x28") {
+    out.extend(extract_glslc(data, label, false)?)?;
+    if memchr::memmem::find(data, b"MGFX\x0a\x28").is_some() {
         let _ = monogame::scan_mgfx10(data, label, out)?;
     }
     if label.to_ascii_lowercase().ends_with(".nvn") {
@@ -1941,11 +1973,14 @@ fn is_ue_inline_candidate(data: &[u8], label: &str) -> bool {
     {
         return true;
     }
-    data.windows(4).any(|w| w == UE_PACKAGE_TAG || w == b"LSLG")
+    memchr::memmem::find(data, &UE_PACKAGE_TAG).is_some() || memchr::memmem::find(data, b"LSLG").is_some()
 }
 
 fn is_known_non_shader_media_ext(rel: &str) -> bool {
-    let lower = rel.to_ascii_lowercase();
+    let Some(dot) = rel.rfind('.') else {
+        return false;
+    };
+    let suffix = &rel[dot..];
     const EXTS: &[&str] = &[
         ".tfc",
         // Video
@@ -1956,7 +1991,7 @@ fn is_known_non_shader_media_ext(rel: &str) -> bool {
         // Wwise soundbanks
         ".pck", ".pcsmt", ".pcbeb",
     ];
-    EXTS.iter().any(|ext| lower.ends_with(ext))
+    EXTS.iter().any(|ext| suffix.eq_ignore_ascii_case(ext))
 }
 
 /// Scans a seekable stream (`File`, `RomFS` entry, `PFS0` entry, `NUP` file node, or an entry another
@@ -2019,7 +2054,10 @@ fn scan_stream<R: Read + Seek>(
         );
     }
 
-    if total_size >= 0x2c && parse_pak_footer(&mut reader, total_size).is_ok() {
+    // Avoid seeking to the end and back for every recognized size-prefixed frame.
+    if total_size >= 0x2c && !sized_frame(&head[..head_len], label)
+        && parse_pak_footer(&mut reader, total_size).is_ok()
+    {
         reader.seek(SeekFrom::Start(0))?;
         return scan_ue_pak(reader, label, None, out, max_blob_bytes);
     }
@@ -2159,18 +2197,14 @@ fn scan_directory_file_list(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
-    let by_lower: HashMap<String, usize> = files
-        .iter()
-        .enumerate()
-        .map(|(idx, (_, rel))| (rel.to_ascii_lowercase(), idx))
-        .collect();
+    let pkh_index = saber::index_pkh(files.iter().map(|(_, rel)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
     for (idx, (abs, rel)) in files.iter().enumerate() {
         if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
-            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+            if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
                 let pkh_path = &files[pkh_idx].0;
                 let pkh_meta = std::fs::metadata(pkh_path)?;
                 if pkh_meta.len() <= max_blob_bytes as u64 {
@@ -2233,11 +2267,7 @@ pub fn scan_switch_romfs<R: Read + Seek>(
     })?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let by_lower: HashMap<String, usize> = entries
-        .iter()
-        .enumerate()
-        .map(|(idx, (rel, _))| (rel.to_ascii_lowercase(), idx))
-        .collect();
+    let pkh_index = saber::index_pkh(entries.iter().map(|(rel, _)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, entry)) in entries.iter().enumerate() {
@@ -2246,7 +2276,7 @@ pub fn scan_switch_romfs<R: Read + Seek>(
         }
         let label = format!("/{rel}");
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
-            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+            if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
                 let pkh_entry = &entries[pkh_idx].1;
                 if pkh_entry.size <= max_blob_bytes as u64 {
                     let mut pkh_bytes = vec![0u8; pkh_entry.size as usize];
@@ -2315,6 +2345,20 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    scan_nup_subtree_with_workers(nup, pkg, subtree, label_prefix, out, max_blob_bytes, 1)
+}
+
+/// Respect the packer's per-job CPU and memory plan. Keep a single reader even
+/// for picked files and join all scoped threads before the translator starts.
+pub fn scan_nup_subtree_with_workers<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    pkg: &NupPackage,
+    subtree: NupSubtree,
+    label_prefix: Option<&str>,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+    workers: usize,
+) -> Result<(), SplitError> {
     let start_dir = match subtree {
         NupSubtree::Root => pkg.root_dir,
         NupSubtree::Exefs => pkg.exefs_dir,
@@ -2351,11 +2395,35 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let by_lower: HashMap<String, usize> = files
-        .iter()
-        .enumerate()
-        .map(|(idx, (rel, _))| (rel.to_ascii_lowercase(), idx))
-        .collect();
+    // ExeFS carries main-module state across files. Avoid copying a large
+    // selected-key set into every worker for partial splits.
+    let parallel = workers > 1 && subtree == NupSubtree::Romfs
+        && out.config().selected_keys.is_none()
+        && files.iter().filter(|(rel, f)| parallel::candidate(rel, f.size, max_blob_bytes))
+            .nth(1).is_some();
+    if !parallel {
+        return scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, None);
+    }
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(workers.min(4))
+        .thread_name(|i| format!("shader-split-{i}"))
+        .build_scoped(|thread| thread.run(), |pool| {
+            scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, Some(pool))
+        })
+        .map_err(|e| bad("NUP shader workers", e.to_string()))?
+}
+
+fn scan_nup_files<R: Read + Seek>(
+    nup: &mut NupReader<R>,
+    files: &[(String, archives::nup::NupFileRecord)],
+    subtree: NupSubtree,
+    label_prefix: Option<&str>,
+    out: &mut ShaderCollector,
+    max_blob_bytes: usize,
+    pool: Option<&rayon::ThreadPool>,
+) -> Result<(), SplitError> {
+    let mut batch = parallel::Batch::default();
+    let pkh_index = saber::index_pkh(files.iter().map(|(rel, _)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, f)) in files.iter().enumerate() {
@@ -2382,8 +2450,24 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 _ => format!("/{rel}"),
             },
         };
+        if let Some(pool) = pool {
+            if parallel::candidate(rel, f.size, max_blob_bytes) {
+                batch.reserve_input(pool, f.size as usize, out, max_blob_bytes)?;
+                let data = match read_nup_file_bytes(nup, rel, f, max_blob_bytes) {
+                    Ok(data) => data,
+                    Err(error) => {
+                        // Report a malformed earlier shader before a later read error.
+                        batch.flush(pool, out, max_blob_bytes)?;
+                        return Err(error);
+                    }
+                };
+                batch.push(pool, label, data, out, max_blob_bytes)?;
+                continue;
+            }
+            batch.flush(pool, out, max_blob_bytes)?;
+        }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
-            if let Some(&pkh_idx) = by_lower.get(&pkh_key) {
+            if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
                 let (pkh_rel, pkh_node) = &files[pkh_idx];
                 if pkh_node.size <= max_blob_bytes as u64 {
                     let pkh_bytes = read_nup_file_bytes(nup, pkh_rel, pkh_node, max_blob_bytes)?;
@@ -2417,21 +2501,14 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 }
             }
         }
+        // Probe the header and possible pak footers in memory for small raw entries.
+        // Larger files and containers over the blob budget still stream from the NUP.
         match f.codec {
-            NupCodec::Raw => {
+            NupCodec::Raw if f.size > max_blob_bytes.min(64 * 1024) as u64 => {
                 let bounded = BufReader::new(nup.open_file_node(f)?);
                 scan_reader(bounded, f.size, rel, &label, out, max_blob_bytes)?;
             }
-            NupCodec::Zstd => {
-                if f.size > max_blob_bytes as u64 {
-                    return Err(bad(
-                        rel,
-                        format!(
-                            "file size {} exceeds bounded scan limit {max_blob_bytes}",
-                            f.size
-                        ),
-                    ));
-                }
+            NupCodec::Raw | NupCodec::Zstd => {
                 let decoded = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
                 scan_stream(
                     Cursor::new(decoded),
@@ -2444,6 +2521,9 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 )?;
             }
         }
+    }
+    if let Some(pool) = pool {
+        batch.flush(pool, out, max_blob_bytes)?;
     }
     Ok(())
 }

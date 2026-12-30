@@ -7,14 +7,15 @@
 // offset from its section, decrypted as it is read.
 
 use super::container::Container;
+use super::flat_raw;
 pub use super::flat_raw::RomfsEnt;
-use super::flat_raw::{self, Bad, Kid};
 use super::keys::Keys;
 use super::nca::{CRYPT_BKTR, CRYPT_CTR, CRYPT_NONE, CRYPT_XTS, FS_ROMFS, Nca};
-use super::read_at::{u32le, u64le};
+#[cfg(test)]
+use super::read_at::u64le;
+use super::table_raw::{self, Layout, Tables};
 use super::titles::{Title, TitleKind, titles};
 use super::{NxError, Result};
-use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::Path;
 
 /// The files a spec may name (nx_direct.c DIRECT_MAX_FILES)
@@ -30,175 +31,71 @@ pub struct DirectRomfs {
     _containers: Vec<Container>,
 }
 
-#[derive(Default)]
-struct Node {
-    dir: bool,
-    off: u64,
-    size: u64,
-    // Keep byte order without shifting every later sibling on each insertion.
-    kids: BTreeMap<Vec<u8>, Node>,
+struct Index {
+    entries: Vec<RomfsEnt>,
+    offs: Vec<u64>,
+    names: Vec<u8>,
 }
 
-impl Node {
-    fn add(&mut self, name: Vec<u8>, node: Node) -> Result<&mut Node> {
-        match self.kids.entry(name) {
-            Entry::Vacant(e) => Ok(e.insert(node)),
-            Entry::Occupied(e) => Err(NxError(format!(
-                "repeated name {}",
-                String::from_utf8_lossy(e.key())
-            ))),
-        }
-    }
-}
-
-/// A name as the C reader keeps it: up to its first NUL
-fn cstr(b: &[u8]) -> Vec<u8> {
-    b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())].to_vec()
-}
-
-struct Walk<'a> {
-    dm: &'a [u8],
-    fm: &'a [u8],
-    data: u64,
-    dirs_left: u64,
-    files_left: u64,
-}
-
-fn walk(c: &mut Walk, dir: &mut Node, d: u32, depth: u32) -> Result<()> {
-    let err = |m: &str| NxError(m.to_string());
-    if depth > 64 {
-        return Err(err("RomFS too deep"));
-    }
-    if d as u64 + 0x18 > c.dm.len() as u64 {
-        return Err(err("RomFS directory entry out of range"));
-    }
-    let (mut child, mut file) = (u32le(c.dm, d as usize + 8), u32le(c.dm, d as usize + 12));
-    while file != u32::MAX {
-        let f = file as usize;
-        if f as u64 + 0x20 > c.fm.len() as u64 {
-            return Err(err("RomFS file entry out of range"));
-        }
-        if c.files_left == 0 {
-            return Err(err("RomFS has more files than its table holds"));
-        }
-        c.files_left -= 1;
-        let nl = u32le(c.fm, f + 0x1C) as usize;
-        if f + 0x20 + nl > c.fm.len() {
-            return Err(err("RomFS file name out of range"));
-        }
-        dir.add(
-            cstr(&c.fm[f + 0x20..f + 0x20 + nl]),
-            Node {
-                dir: false,
-                off: c
-                    .data
-                    .checked_add(u64le(c.fm, f + 8))
-                    .ok_or_else(|| err("RomFS file entry out of range"))?,
-                size: u64le(c.fm, f + 16),
-                ..Node::default()
-            },
-        )?;
-        file = u32le(c.fm, f + 4);
-    }
-    while child != u32::MAX {
-        let s = child as usize;
-        if s as u64 + 0x18 > c.dm.len() as u64 {
-            return Err(err("RomFS directory entry out of range"));
-        }
-        if c.dirs_left == 0 {
-            return Err(err("RomFS has more directories than its table holds"));
-        }
-        c.dirs_left -= 1;
-        let nl = u32le(c.dm, s + 0x14) as usize;
-        if s + 0x18 + nl > c.dm.len() {
-            return Err(err("RomFS directory name out of range"));
-        }
-        let k = dir.add(
-            cstr(&c.dm[s + 0x18..s + 0x18 + nl]),
-            Node {
-                dir: true,
-                ..Node::default()
-            },
-        )?;
-        walk(c, k, child, depth + 1)?;
-        child = u32le(c.dm, s + 4);
-    }
-    Ok(())
-}
-
-/// The RomFS section's tree (nx_romfs_tree)
-fn romfs_tree(n: &Nca, s: usize) -> Result<Node> {
-    let sec = n.sections[s]
-        .as_ref()
+fn index(n: &Nca, sec: usize) -> Result<Index> {
+    let section = n
+        .sections
+        .get(sec)
+        .and_then(Option::as_ref)
         .filter(|x| x.fs_type == FS_ROMFS)
-        .ok_or_else(|| NxError(format!("{}: section {s} is not a RomFS", n.id)))?;
-    let mut h = [0u8; 0x50];
-    n.read(s, sec.data_off, &mut h)?;
-    if u64le(&h, 0) != 0x50 {
-        return Err(NxError(format!(
-            "{}: section {s} has no RomFS header (wrong key or base?)",
-            n.id
-        )));
-    }
-    let (dmo, dms, fmo, fms) = (
-        u64le(&h, 0x18),
-        u64le(&h, 0x20),
-        u64le(&h, 0x38),
-        u64le(&h, 0x40),
-    );
-    // tables no larger than the image that holds them, checked before they are allocated
-    let end = n.read_end(s)?;
-    if dms > 512 << 20 || fms > 512 << 20 || dms > end || fms > end {
-        return Err(NxError(format!("{}: RomFS tables too large", n.id)));
-    }
-    let at = |o: u64| {
-        sec.data_off
-            .checked_add(o)
-            .ok_or_else(|| NxError(format!("{}: RomFS table out of range", n.id)))
-    };
-    let (mut dm, mut fm) = (vec![0u8; dms as usize], vec![0u8; fms as usize]);
-    n.read(s, at(dmo)?, &mut dm)?;
-    n.read(s, at(fmo)?, &mut fm)?;
-    let mut root = Node {
-        dir: true,
-        ..Node::default()
-    };
-    let mut c = Walk {
+        .ok_or_else(|| NxError(format!("{}: section {sec} is not a RomFS", n.id)))?;
+    let mut header = [0; 80];
+    n.read(sec, section.data_off, &mut header)?;
+    let error = |e: &std::ffi::CStr| NxError(format!("{}: {}", n.id, e.to_string_lossy()));
+    let layout = Layout::parse(&header, section.data_off, n.read_end(sec)?).map_err(error)?;
+    let (mut dm, mut fm) = (vec![0; layout.dms as usize], vec![0; layout.fms as usize]);
+    n.read(sec, layout.dm, &mut dm)?;
+    n.read(sec, layout.fm, &mut fm)?;
+    let tables = Tables {
         dm: &dm,
         fm: &fm,
-        data: at(u64le(&h, 0x48))?,
-        dirs_left: dms / 0x18,
-        files_left: fms / 0x20,
+        layout: &layout,
     };
-    walk(&mut c, &mut root, 0, 0)?;
-    Ok(root)
-}
-
-fn kids(d: &Node) -> impl Iterator<Item = Kid<'_, &Node>> {
-    d.kids.iter().map(|(name, k)| Kid {
-        node: k,
-        name,
-        dir: k.dir,
-        size: k.size,
-        off: k.off,
+    let plan = tables.plan().map_err(error)?;
+    let mut entries = vec![RomfsEnt::default(); plan.entries];
+    let mut offs = vec![0; plan.entries];
+    let mut names = vec![0; plan.names];
+    let mut scratch = vec![0; plan.entries + plan.width];
+    tables
+        .fill(&mut entries, &mut offs, &mut names, &mut scratch)
+        .map_err(error)?;
+    Ok(Index {
+        entries,
+        offs,
+        names,
     })
 }
 
-/// The tree as one flat index (build_flat_index)
-fn flatten(root: &Node) -> Result<(Vec<RomfsEnt>, Vec<u64>, Vec<u8>)> {
-    let c = flat_raw::count(root, kids).map_err(|b| {
-        NxError(match b {
-            Bad::Name => "RomFS contains an invalid entry name".into(),
-            Bad::TooMany => "RomFS has too many entries".into(),
-        })
-    })?;
-    let mut e = vec![RomfsEnt::default(); c.entries as usize];
-    let mut offs = vec![0u64; c.entries as usize];
-    let mut names = vec![0u8; c.names as usize];
-    let mut queue = vec![root; c.dirs as usize];
-    flat_raw::fill(root, kids, &mut queue, &mut e, &mut offs, &mut names)
-        .ok_or_else(|| NxError("RomFS has too many entries".into()))?;
-    Ok((e, offs, names))
+/// Native NX exposes logical files from the same validated RomFS index as
+/// direct loading. Each directory's children occupy a contiguous range.
+pub fn romfs_files(n: &Nca, sec: usize) -> Result<Vec<(String, u64, u64)>> {
+    let idx = index(n, sec)?;
+    let mut files = Vec::new();
+    let mut dirs = vec![(0, String::new())];
+    while let Some((id, prefix)) = dirs.pop() {
+        let dir: RomfsEnt = idx.entries[id];
+        for i in dir.first as usize..(dir.first + dir.size) as usize {
+            let ent = idx.entries[i];
+            let at = ent.name_off as usize;
+            let name = std::str::from_utf8(&idx.names[at..at + ent.name_len as usize])
+                .map_err(|_| NxError("non-UTF8 RomFS path".into()))?;
+            if name.contains(['\0', '\\']) {
+                return Err(NxError("invalid RomFS component".into()));
+            }
+            let path = format!("{prefix}{name}");
+            if ent.is_dir != 0 {
+                dirs.push((i, format!("{path}/")));
+            } else {
+                files.push((path, idx.offs[i], ent.size));
+            }
+        }
+    }
+    Ok(files)
 }
 
 fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> {
@@ -247,10 +144,16 @@ fn open_nca(c: &Container, keys: &Keys, id: &str, role: &str) -> Result<Nca> {
 
 impl DirectRomfs {
     pub fn open(spec: &str, keys: &Keys) -> Result<Self> {
+        use super::selection_raw::{self, Error as SelectionError, Kind as ContentKind, Record};
         let parts = spec
             .strip_prefix("nsp:")
             .filter(|p| p.len() < 2048)
             .ok_or_else(|| NxError("not a dump spec (expected nsp:<file>[|<file>...])".into()))?;
+        let (parts, pick) = parts
+            .split_once("|pick/")
+            .map_or((parts, None), |(files, pick)| {
+                (files, Some(pick.as_bytes()))
+            });
         let mut aoc: Option<u32> = None;
         let mut cs: Vec<(Container, Vec<Title>)> = Vec::new();
         let list: Vec<&str> = parts.split('|').collect();
@@ -287,12 +190,47 @@ impl DirectRomfs {
         if cs.is_empty() {
             return Err(NxError("no file in dump spec".into()));
         }
-        let (nca, sec) = if let Some(a) = aoc {
-            let (c, t) = cs
-                .iter()
-                .flat_map(|(c, ts)| ts.iter().map(move |t| (c, t)))
-                .find(|(_, t)| t.kind == TitleKind::AddOn && (t.title_id & 0xfff) as u32 == a)
-                .ok_or_else(|| NxError(format!("no add-on content {a} in the dump")))?;
+        let records = cs.iter().flat_map(|(c, ts)| {
+            ts.iter().map(move |t| {
+                let kind = match t.kind {
+                    TitleKind::Base => ContentKind::Base,
+                    TitleKind::Update => ContentKind::Update,
+                    TitleKind::AddOn => ContentKind::Addon,
+                };
+                let id = if t.kind == TitleKind::AddOn {
+                    &t.data
+                } else {
+                    &t.program
+                };
+                Record {
+                    item: (c, t),
+                    kind,
+                    app: if t.kind == TitleKind::Base {
+                        t.title_id
+                    } else {
+                        t.app_id
+                    },
+                    title: t.title_id,
+                    version: t.version,
+                    content: id.as_bytes(),
+                }
+            })
+        });
+        let choice = selection_raw::choose(records, 0, false, aoc, pick).map_err(|e| {
+            NxError(match e {
+                SelectionError::Invalid => "invalid direct selection".into(),
+                SelectionError::WrongApp(_, app) => {
+                    format!("ambiguous dump for {app:016X}, rebuild direct")
+                }
+                SelectionError::Ambiguous => "ambiguous dump, rebuild direct".into(),
+                SelectionError::Missing => match aoc {
+                    Some(a) => format!("no add-on content {a} in the dump"),
+                    None => "no base or update of a game in the dump".into(),
+                },
+                SelectionError::Changed => "direct game content changed, rebuild the game".into(),
+            })
+        })?;
+        let (nca, sec) = if let Some((c, t)) = choice.addon {
             let n = open_nca(c, keys, &t.data, "add-on data")?;
             let s = n
                 .find_section(FS_ROMFS)
@@ -302,18 +240,7 @@ impl DirectRomfs {
             n.prepare(s)?;
             (n, s)
         } else {
-            let all = || cs.iter().flat_map(|(c, ts)| ts.iter().map(move |t| (c, t)));
-            let base = all().find(|(_, t)| t.kind == TitleKind::Base);
-            let app = base.map_or(0, |(_, t)| t.title_id);
-            let upd = all()
-                .filter(|(_, t)| t.kind == TitleKind::Update && (app == 0 || t.app_id == app))
-                .fold(None, |best: Option<(&Container, &Title)>, x| match best {
-                    Some(b) if b.1.version >= x.1.version => Some(b),
-                    _ => Some(x),
-                });
-            if base.is_none() && upd.is_none() {
-                return Err(NxError("no base or update of a game in the dump".into()));
-            }
+            let (base, upd) = (choice.base, choice.update);
             let b = base
                 .map(|(c, t)| open_nca(c, keys, &t.program, "base program"))
                 .transpose()?;
@@ -351,8 +278,11 @@ impl DirectRomfs {
             top.prepare(sec)?;
             (top, sec)
         };
-        let tree = romfs_tree(&nca, sec)?;
-        let (entries, offs, names) = flatten(&tree)?;
+        let Index {
+            entries,
+            offs,
+            names,
+        } = index(&nca, sec)?;
         Ok(Self {
             nca,
             sec,
@@ -375,17 +305,11 @@ impl DirectRomfs {
             .get(idx)
             .filter(|e| e.is_dir == 0)
             .ok_or_else(|| NxError("invalid RomFS file entry".into()))?;
-        if off >= e.size || buf.is_empty() {
-            return Ok(0);
+        let (at, n) = table_raw::range(self.offs[idx], e.size, off, buf.len())
+            .ok_or_else(|| NxError("invalid RomFS file entry".into()))?;
+        if n != 0 {
+            self.nca.read(self.sec, at, &mut buf[..n])?;
         }
-        let n = buf.len().min((e.size - off) as usize);
-        self.nca.read(
-            self.sec,
-            self.offs[idx]
-                .checked_add(off)
-                .ok_or_else(|| NxError("invalid RomFS file entry".into()))?,
-            &mut buf[..n],
-        )?;
         Ok(n)
     }
 }
@@ -401,22 +325,44 @@ mod tests {
 
     #[test]
     fn directory_index_orders_bytes_and_rejects_file_directory_collisions() {
-        let mut root = Node {
-            dir: true,
-            ..Node::default()
-        };
-        for name in [b"\xff".as_slice(), b"ab", b"a"] {
-            root.add(name.to_vec(), Node::default()).unwrap();
+        let mut dm = [0; 52];
+        dm[8] = 24;
+        dm[28..40].fill(255);
+        dm[44] = 1;
+        dm[48] = b'd';
+        let mut fm = [0; 108];
+        for (i, name) in [b"\xff".as_slice(), b"ab", b"a"].iter().enumerate() {
+            let k = i * 36;
+            let next = if i == 2 { u32::MAX } else { (k + 36) as u32 };
+            fm[k + 4..k + 8].copy_from_slice(&next.to_le_bytes());
+            fm[k + 28] = name.len() as u8;
+            fm[k + 32..k + 32 + name.len()].copy_from_slice(name);
         }
-        let duplicate = Node {
-            dir: true,
-            ..Node::default()
+        let layout = Layout {
+            dm: 0,
+            dms: 52,
+            fm: 0,
+            fms: 108,
+            data: 0,
+            end: 256,
         };
-        assert!(matches!(root.add(b"a".to_vec(), duplicate), Err(e) if e.0 == "repeated name a"));
-        let (entries, _, names) = flatten(&root).unwrap();
-        for (i, name) in [b"a".as_slice(), b"ab", b"\xff"].iter().enumerate() {
-            assert_eq!(flat_raw::find(&entries, &names, name), Some(i + 1));
-            assert_eq!(entries[i + 1].is_dir, 0);
+        let mut entries = [RomfsEnt::default(); 5];
+        let mut names = [0; 5];
+        for &name in b"da" {
+            dm[48] = name;
+            let t = Tables {
+                dm: &dm,
+                fm: &fm,
+                layout: &layout,
+            };
+            let result = t.fill(&mut entries, &mut [0; 5], &mut names, &mut [0; 9]);
+            if name == b'a' {
+                assert_eq!(result, Err(c"repeated name in RomFS"));
+            } else {
+                result.unwrap();
+                assert_eq!(&names, b"aabd\xff");
+                assert_eq!(flat_raw::find(&entries, &names, b"\xff"), Some(4));
+            }
         }
     }
 

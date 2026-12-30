@@ -3,8 +3,8 @@
 //! The components a pixel shader's colour outputs can write, by location (formerly `vka_spv_fout_comps` in
 //! `engine/gfx/vk_android/vka_spvpatch.c`), for the colour write mask. A whole-variable store writes all of the
 //! variable's components, a chain with a constant index its component, any other use of the variable (a chain with
-//! a variable index, a copy, a call) all of them; a component the variable does not have is never written. A module
-//! with split or aggregate outputs is left to the caller's full write mask.
+//! a variable index, a copy, a call) all of them; a component the variable does not have is never written. A Component
+//! decoration shifts the variable's mask within its location. Aggregate outputs require the caller's full mask.
 
 use crate::spv::*;
 use crate::words::table;
@@ -24,7 +24,7 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
     let mut isc: Vec<bool> = table(bound)?;
     // Dual-source outputs share a Location but can have different widths.
     // Track the width of the variable a store actually addresses.
-    let mut width: Vec<u8> = table(bound)?;
+    let mut layout: Vec<(u8, u8)> = table(bound)?; // width, first component
     loc.fill(u32::MAX);
     let mut comp = [0u8; 8];
     let ok = |id: u32| (id as usize) < bound;
@@ -38,6 +38,16 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             if w[i + 2] == DEC_LOCATION {
                 loc[w[i + 1] as usize] = w[i + 3];
             } else if w[i + 2] == DEC_COMPONENT {
+                if w[i + 3] > 3 {
+                    return None;
+                }
+                layout[w[i + 1] as usize].1 = w[i + 3] as u8;
+            }
+        } else if matches!(op, OP_GROUP_DECORATE | OP_GROUP_MEMBER_DECORATE) && len >= 3 {
+            // The table only describes direct decorations. Never interpret
+            // grouped component offsets as unshifted stores.
+            let group = w[i + 1] as usize;
+            if group >= bound || loc[group] != u32::MAX || layout[group].1 != 0 {
                 return None;
             }
         } else if op == OP_MEMBER_DECORATE
@@ -80,12 +90,13 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             if l < 8 {
                 // Arrays and structures can cover multiple locations. A zero
                 // mask would suppress all of their stores.
-                if !(1..=4).contains(&n) {
+                let first = layout[id].1;
+                if !(1..=4).contains(&n) || n + u32::from(first) > 4 {
                     return None;
                 }
-                width[id] = n as u8;
+                layout[id].0 = n as u8;
                 if len > 4 {
-                    comp[l as usize] |= ((1u32 << n) - 1) as u8; // an initializer writes them all
+                    comp[l as usize] |= (((1u32 << n) - 1) as u8) << first; // an initializer writes them all
                 }
             }
         }
@@ -104,13 +115,14 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
             for k in 1..len {
                 let id = w[i + k];
                 // a Location decorated after the variable may be 8 or more: not counted
-                if !ok(id) || width[id as usize] == 0 || loc[id as usize] >= 8 {
+                if !ok(id) || layout[id as usize].0 == 0 || loc[id as usize] >= 8 {
                     continue;
                 }
                 let l = loc[id as usize] as usize;
-                let n = u32::from(width[id as usize]);
+                let (width, first) = layout[id as usize];
+                let n = u32::from(width);
                 let all = ((1u32 << n) - 1) as u8;
-                comp[l] |= if chain && k == 3 {
+                let written = if chain && k == 3 {
                     let x = w[i + 4];
                     if ok(x) && isc[x as usize] && cval[x as usize] < n {
                         1u8 << cval[x as usize]
@@ -120,6 +132,7 @@ pub fn fout_comps(w: &[u32]) -> Option<[u8; 8]> {
                 } else {
                     all
                 };
+                comp[l] |= written << first;
             }
         }
         i += len;

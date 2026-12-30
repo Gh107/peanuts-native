@@ -17,7 +17,7 @@ const HASH_BITS: usize = 12;
 const HASH_SIZE: usize = 1 << HASH_BITS;
 
 #[path = "lz4_raw.rs"]
-mod lz4_raw;
+pub(crate) mod lz4_raw;
 
 /// Decompresses a raw LZ4 block into `dst` (which is cleared first), verifying exact `uncompressed_size`.
 pub fn decompress_lz4_block_into(

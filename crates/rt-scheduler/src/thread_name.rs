@@ -14,7 +14,7 @@ pub unsafe extern "C" fn pn_sched_thread_name_ascii(out: *mut c_char, mut name: 
     let mut buf = [0u8; 16];
     let mut n = 0;
     while !name.is_null() && n < 15 {
-        let byte = unsafe { name.read() } as u8;
+        let byte = unsafe { name.cast::<u8>().read() };
         if byte == 0 {
             break;
         }

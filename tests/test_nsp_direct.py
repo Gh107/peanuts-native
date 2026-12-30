@@ -228,6 +228,23 @@ class NativeDirectRomfsTests(unittest.TestCase):
         self._verify_tree(f'{self.root / "direct_card" / "nsp-direct.tsv"}:romfs', self.expected['card'])
         self._verify_tree(f'{self.root / "direct_plain" / "nsp-direct.tsv"}:aoc/1', self.expected['dlc1'])
 
+    def test_live_file_survives_eviction_and_clear(self):
+        nsp_romfs.clear_cache()
+        src = self.root / 'direct_plain' / nsp_romfs.MANIFEST
+        rel, expected = next((k, v) for k, v in self.expected['plain'].items() if len(v) > 32)
+        view, _ = nsp_romfs.resolve(f'{src}:romfs')
+        with view.open_raw(view.find(rel)) as f:
+            for i in range(nsp_romfs._MAX_CACHE):
+                dst = self.root / f'cache{i}' / nsp_romfs.MANIFEST
+                dst.parent.mkdir(exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+                os.utime(dst, (1700000000 + i,) * 2)
+                other, _ = nsp_romfs.resolve(f'{dst}:romfs')
+            self.assertEqual(f.read(16), expected[:16])
+            nsp_romfs.clear_cache()
+            self.assertEqual(view.find(rel), other.find(rel))
+            self.assertEqual(f.read(16), expected[16:32])
+
     def test_seek_chunked_read_and_mmap_spill(self):
         # Pick the largest file in lz4 fixture (exercises multi-chunk LZ4 + seek + mmap spill)
         rel, want = max(self.expected['lz4'].items(), key=lambda kv: len(kv[1]))
@@ -250,6 +267,18 @@ class NativeDirectRomfsTests(unittest.TestCase):
                 needle = want[100:132]
                 self.assertEqual(mm.find(needle), want.find(needle))
         self.assertNotIn(f, romfs._fd_ranges)
+
+    def test_selection_is_checked_against_the_source(self):
+        src = self.root / 'direct_plain' / nsp_romfs.MANIFEST
+        m = nsp_romfs.parse_manifest(src)
+        self.assertIn('|pick/', m.romfs_spec())
+        self.assertIn('|aoc/1|pick/', m.aoc_spec(1))
+        dst = self.root / 'stale' / nsp_romfs.MANIFEST
+        dst.parent.mkdir(exist_ok=True)
+        wrong = m.pick[:-1] + ('0' if m.pick[-1] != '0' else '1')
+        dst.write_text(src.read_text().replace(m.pick, wrong))
+        with self.assertRaises(OSError):
+            nsp_romfs.resolve(f'{dst}:romfs')
 
     def test_whole_reads_slices_without_a_copy(self):
         # #1821: a range scan of the shader split takes all of an archive with romfs.mmap.whole; from a direct NSP that reads the slices it is asked

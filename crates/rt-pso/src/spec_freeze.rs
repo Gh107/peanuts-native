@@ -23,8 +23,9 @@ pub fn spec_freeze(w: &[u32], spec_id: u32, value: u32) -> Option<Vec<u32>> {
 /// The module with every specialization constant made a plain constant, each SpecId in `values` taking its value
 /// (32-bit and bool constants; a 64-bit one keeps its default) and the others their defaults, and the SpecId
 /// decorations gone: the module a pipeline runs whose VkSpecializationInfo sets `values`. `None` when the module has
-/// no SpecId (or, with `need_all`, lacks one of `values`), has a specialization operation, more
+/// no SpecId (or, with `need_all`, lacks one of `values`), has an unsupported specialization operation, more
 /// than 16 SpecIds, or the words are not a module. Composites keep the IDs of their folded constituents.
+/// Scalar 32-bit integer add, subtract and multiply expressions use the specialized operand values.
 pub fn spec_fold(w: &[u32], values: &[(u32, u32)], need_all: bool) -> Option<Vec<u32>> {
     fold(w, values, need_all, false)
 }
@@ -36,6 +37,7 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
     let mut ids = [(0, 0); MAX_SPEC];
     let mut count = 0; // (constant id, SpecId), in decoration order
     let mut lane = false;
+    let mut arithmetic = false;
     let mut i = 5;
     while i < w.len() {
         let len = (w[i] >> 16) as usize;
@@ -56,9 +58,12 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
                 || (BI_SUBGROUP_EQ_MASK..=BI_SUBGROUP_LT_MASK).contains(&w[i + 3]))
         {
             lane = true;
-        } else if op == OP_SPEC_CONSTANT_OP
-            || (op == OP_SPEC_CONSTANT_COMPOSITE && (need_lane || len < 3))
-        {
+        } else if op == OP_SPEC_CONSTANT_OP {
+            if need_lane || len != 6 || !matches!(w[i + 3], OP_IADD | OP_I_SUB | OP_I_MUL) {
+                return None;
+            }
+            arithmetic = true;
+        } else if op == OP_SPEC_CONSTANT_COMPOSITE && (need_lane || len < 3) {
             return None;
         }
         i += len;
@@ -75,6 +80,10 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
     let mut o = Vec::new();
     o.try_reserve_exact(w.len()).ok()?;
     o.extend_from_slice(&w[..5]);
+    // SPIR-V declares dependencies before their users. Save only 32-bit
+    // integer literals, and only in modules that contain arithmetic.
+    let mut int_types = Vec::new();
+    let mut literals = std::collections::BTreeMap::new();
     let mut next = 5;
     while next < w.len() {
         let i = next;
@@ -84,10 +93,34 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
         if op == OP_DECORATE && len >= 4 && w[i + 2] == DEC_SPEC_ID {
             continue;
         }
+        if arithmetic {
+            match op {
+                OP_TYPE_INT if len == 4 && w[i + 2] == 32 => int_types.push(w[i + 1]),
+                OP_CONSTANT if len == 4 && int_types.contains(&w[i + 1]) => {
+                    literals.insert(w[i + 2], w[i + 3]);
+                }
+                OP_SPEC_CONSTANT_OP => {
+                    if !int_types.contains(&w[i + 1]) {
+                        return None;
+                    }
+                    let lhs = *literals.get(&w[i + 4])?;
+                    let rhs = *literals.get(&w[i + 5])?;
+                    let value = match w[i + 3] {
+                        OP_IADD => lhs.wrapping_add(rhs),
+                        OP_I_SUB => lhs.wrapping_sub(rhs),
+                        OP_I_MUL => lhs.wrapping_mul(rhs),
+                        _ => return None,
+                    };
+                    literals.insert(w[i + 2], value);
+                    o.extend_from_slice(&[4 << 16 | OP_CONSTANT, w[i + 1], w[i + 2], value]);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         let at = o.len();
         o.extend_from_slice(&w[i..i + len]);
-        // Every scalar is now an ordinary constant, and no OpSpecConstantOp
-        // survived the first walk. This also works for nested composites.
+        // The constituents, including folded expressions, keep their IDs.
         if op == OP_SPEC_CONSTANT_COMPOSITE {
             o[at] = (w[i] & 0xffff_0000) | OP_CONSTANT_COMPOSITE;
             continue;
@@ -109,6 +142,9 @@ fn fold(w: &[u32], values: &[(u32, u32)], need_all: bool, need_lane: bool) -> Op
         let new_op = if op == OP_SPEC_CONSTANT {
             if mine && len == 4 {
                 o[at + 3] = value;
+            }
+            if arithmetic && len == 4 && int_types.contains(&w[i + 1]) {
+                literals.insert(w[i + 2], o[at + 3]);
             }
             OP_CONSTANT
         } else if mine {

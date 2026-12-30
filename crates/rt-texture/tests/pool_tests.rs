@@ -183,3 +183,33 @@ fn reported_ids_respect_submission_and_current_slots_across_word_edges() {
         assert_eq!(reads.reported_ids(k, 96, &words).next(), None);
     }
 }
+
+#[test]
+fn feedback_flags_are_independent_across_word_edges_and_restarts() {
+    use rt_texture::pool::POOL_IDS;
+    let mut reads = Reads::new();
+    reads.start();
+    for id in [62, 63, 64, POOL_IDS - 1] {
+        reads.slot_holds(id, true);
+        assert!(reads.note(id, true));
+        reads.made(id, 1);
+    }
+    reads.slot_holds(63, false);
+    assert!(!reads.note(63, true));
+    assert!(reads.note(62, true));
+    assert!(!reads.note(65, true));
+    reads.made(63, 1);
+    for id in [64, 62, POOL_IDS - 1, 63] {
+        assert!(reads.take_wanted(id));
+        assert!(!reads.take_wanted(id));
+    }
+    let (k, _) = reads.place(1, POOL_IDS).unwrap();
+    reads.free(k);
+    let line = reads.report().unwrap();
+    assert!(
+        line.contains("4 slots made") && line.contains("1 of them for an ID made before"),
+        "{line}"
+    );
+    reads.start();
+    assert!(!reads.note(62, true));
+}

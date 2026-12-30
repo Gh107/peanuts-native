@@ -97,7 +97,12 @@ GUEST_WSI(DECLARE)
 #undef DECLARE
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
-static void load_noalloc(void);
+// Hades: Hades' renderer passes a VkCommandBuffer to vkResetCommandPool (after its first frames; NVIDIA's driver ignores it, Turnip
+// dereferences it as a pool: SIGSEGV). Pools and command buffers are tracked; a command buffer given as a pool is reset on its own, an unknown handle is ignored.
+static void report_reset(uint64_t handle, bool buffer) {
+    if (buffer) { VLOG("guest vkResetCommandPool: handle 0x%llx is a command buffer: reset as one", (unsigned long long)handle); }
+    else { VLOG("guest vkResetCommandPool: unknown handle 0x%llx ignored", (unsigned long long)handle); }
+}
 static void load_proxy(void);
 static void open_loader(void) {
     loader = vka_driver_open();
@@ -120,7 +125,8 @@ static void open_loader(void) {
 #undef LOAD
     if (!gipa || !create_instance || !enumerate_extensions) die("[RED] guest Vulkan: selected loader lacks Vulkan instance dispatch");
     enumerate_instance_version = (PFN_vkEnumerateInstanceVersion)gipa(NULL, "vkEnumerateInstanceVersion");
-    load_noalloc();
+    if (!pn_vkb_guest_load_commands(loader, dlsym, report_reset))
+        die("[RED] guest Vulkan: selected loader lacks the command pool functions");
     load_proxy();
     VLOG("guest Vulkan: Android loader (%s), mapping VI surfaces to the game window", vka_driver_tag() ? vka_driver_tag() : "system");
 }
@@ -197,11 +203,6 @@ static pthread_mutex_t *queue_lock(VkQueue q) {
 #define PX_DECL(f) static PFN_##f px_##f;
 PROXY_FNS(PX_DECL)
 #undef PX_DECL
-static void load_proxy(void) {
-#define PX_LOAD(f) px_##f = (PFN_##f)dlsym(loader, #f); if (!px_##f) die("[RED] guest Vulkan: selected loader lacks " #f);
-    PROXY_FNS(PX_LOAD)
-#undef PX_LOAD
-}
 static GSurf *surf_of(VkSurfaceKHR h) { for (GSurf *s = surfaces; s; s = s->next) if ((uint64_t)(uintptr_t)s == (uint64_t)h) return s; return NULL; }
 static GSwap *swap_of(VkSwapchainKHR h) { for (GSwap *s = swaps; s; s = s->next) if ((uint64_t)(uintptr_t)s == (uint64_t)h) return s; return NULL; }
 static uint64_t now_epoch(void) { uint64_t e; ANativeWindow *w = vka_guest_acquire_window(&e); if (!w) return 0; ANativeWindow_release(w); vka_guest_end_wsi(); return e; }
@@ -651,72 +652,13 @@ NA_CREATE(NA_C) NA_DESTROY(NA_D) NA_DESTROY_SELF(NA_S)
 #undef NA_C
 #undef NA_D
 #undef NA_S
-// Hades: Hades' renderer passes a VkCommandBuffer to vkResetCommandPool (after its first frames; NVIDIA's driver ignores it, Turnip
-// dereferences it as a pool: SIGSEGV). Pools and command buffers are tracked; a command buffer given as a pool is reset on its own, an unknown handle is ignored.
-typedef struct { uint64_t key; int kind; } track_slot;   // kind 1 = pool, 2 = command buffer
-#define TRACK_N 65536
-static track_slot track[TRACK_N];
-static pthread_mutex_t track_mu = PTHREAD_MUTEX_INITIALIZER;
-static unsigned track_at(uint64_t k) { return (unsigned)((k >> 4) * 0x9E3779B97F4A7C15ull >> 48) & (TRACK_N - 1); }
-static void track_put(uint64_t k, int kind) {
-    if (!k) return;
-    pthread_mutex_lock(&track_mu);
-    for (unsigned i = track_at(k), n = 0; n < TRACK_N; i = (i + 1) & (TRACK_N - 1), n++)
-        if (track[i].key == k || track[i].key == 0 || track[i].kind == 0) { track[i].key = k; track[i].kind = kind; break; }
-    pthread_mutex_unlock(&track_mu);
-}
-static int track_get(uint64_t k) {
-    int kind = 0;
-    pthread_mutex_lock(&track_mu);
-    for (unsigned i = track_at(k), n = 0; n < TRACK_N && track[i].key; i = (i + 1) & (TRACK_N - 1), n++)
-        if (track[i].key == k) { kind = track[i].kind; break; }
-    pthread_mutex_unlock(&track_mu);
-    return kind;
-}
-static void track_del(uint64_t k) {   // a tombstone (kind 0) keeps the probe chain
-    pthread_mutex_lock(&track_mu);
-    for (unsigned i = track_at(k), n = 0; n < TRACK_N && track[i].key; i = (i + 1) & (TRACK_N - 1), n++)
-        if (track[i].key == k) { track[i].kind = 0; break; }
-    pthread_mutex_unlock(&track_mu);
-}
-static PFN_vkCreateCommandPool tr_create_pool; static PFN_vkDestroyCommandPool tr_destroy_pool; static PFN_vkResetCommandPool tr_reset_pool;
-static PFN_vkAllocateCommandBuffers tr_alloc_cbs; static PFN_vkFreeCommandBuffers tr_free_cbs; static PFN_vkResetCommandBuffer tr_reset_cb;
-static VkResult tr_vkCreateCommandPool(VkDevice d, const VkCommandPoolCreateInfo *ci, const VkAllocationCallbacks *a, VkCommandPool *out) {
-    (void)a; VkResult r = tr_create_pool(d, ci, NULL, out);
-    if (r == VK_SUCCESS) track_put((uint64_t)*out, 1);
-    return r;
-}
-static void tr_vkDestroyCommandPool(VkDevice d, VkCommandPool p, const VkAllocationCallbacks *a) {
-    (void)a; if (p) track_del((uint64_t)p); tr_destroy_pool(d, p, NULL);   // (its command buffers stay in the table: a later lookup of a freed one is ignored by the driver's reuse only)
-}
-static VkResult tr_vkAllocateCommandBuffers(VkDevice d, const VkCommandBufferAllocateInfo *ai, VkCommandBuffer *out) {
-    VkResult r = tr_alloc_cbs(d, ai, out);
-    if (r == VK_SUCCESS) for (uint32_t i = 0; i < ai->commandBufferCount; i++) track_put((uint64_t)(uintptr_t)out[i], 2);
-    return r;
-}
-static void tr_vkFreeCommandBuffers(VkDevice d, VkCommandPool p, uint32_t n, const VkCommandBuffer *cbs) {
-    for (uint32_t i = 0; i < n; i++) if (cbs[i]) track_del((uint64_t)(uintptr_t)cbs[i]);
-    tr_free_cbs(d, p, n, cbs);
-}
-static VkResult tr_vkResetCommandPool(VkDevice d, VkCommandPool p, VkCommandPoolResetFlags f) {
-    int kind = track_get((uint64_t)p);
-    if (kind == 1) return tr_reset_pool(d, p, f);
-    static int told[3];
-    if (kind == 2) {
-        if (told[2]++ < 3) VLOG("guest vkResetCommandPool: handle 0x%llx is a command buffer: reset as one", (unsigned long long)p);
-        return tr_reset_cb((VkCommandBuffer)(uintptr_t)p, 0);
-    }
-    if (told[0]++ < 3) VLOG("guest vkResetCommandPool: unknown handle 0x%llx ignored", (unsigned long long)p);
-    return VK_SUCCESS;
-}
-static void load_noalloc(void) {
-    tr_create_pool = (PFN_vkCreateCommandPool)dlsym(loader, "vkCreateCommandPool"); tr_destroy_pool = (PFN_vkDestroyCommandPool)dlsym(loader, "vkDestroyCommandPool");
-    tr_reset_pool = (PFN_vkResetCommandPool)dlsym(loader, "vkResetCommandPool"); tr_alloc_cbs = (PFN_vkAllocateCommandBuffers)dlsym(loader, "vkAllocateCommandBuffers");
-    tr_free_cbs = (PFN_vkFreeCommandBuffers)dlsym(loader, "vkFreeCommandBuffers"); tr_reset_cb = (PFN_vkResetCommandBuffer)dlsym(loader, "vkResetCommandBuffer");
-    if (!tr_create_pool || !tr_destroy_pool || !tr_reset_pool || !tr_alloc_cbs || !tr_free_cbs || !tr_reset_cb) die("[RED] guest Vulkan: selected loader lacks the command pool functions");
+static void load_proxy(void) {
 #define NA_L(f) na_real_##f = (__typeof__(na_real_##f))dlsym(loader, #f);
     NA_CREATE(NA_L) NA_DESTROY(NA_L) NA_DESTROY_SELF(NA_L)
 #undef NA_L
+#define PX_LOAD(f) px_##f = (PFN_##f)dlsym(loader, #f); if (!px_##f) die("[RED] guest Vulkan: selected loader lacks " #f);
+    PROXY_FNS(PX_LOAD)
+#undef PX_LOAD
 }
 
 // Hades: the WSI entries, the instance and the VI surface run on the big host stack too (loader and driver code, deep on a fiber).
@@ -788,9 +730,8 @@ static void *wrapped(const char *name) {
     if (!strcmp(name, "vkCreateGraphicsPipelines")) return (void *)fp_vkCreateGraphicsPipelines_bs;
     if (!strcmp(name, "vkGetInstanceProcAddr")) return guest_vkGetInstanceProcAddr;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return guest_vkGetDeviceProcAddr;
-#define TR_W(f) if (!strcmp(name, #f)) return (void *)tr_##f;
-    TR_W(vkCreateCommandPool) TR_W(vkDestroyCommandPool) TR_W(vkResetCommandPool) TR_W(vkAllocateCommandBuffers) TR_W(vkFreeCommandBuffers)
-#undef TR_W
+    void *command = pn_vkb_guest_command(name);
+    if (command) return command;
 #define NA_W(f) if (!strcmp(name, #f)) return na_real_##f ? (void *)na_##f : NULL;
     NA_CREATE(NA_W) NA_DESTROY(NA_W) NA_DESTROY_SELF(NA_W)
 #undef NA_W

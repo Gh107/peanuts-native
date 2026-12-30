@@ -72,12 +72,26 @@
 
 ## RomFS images
 
+### Opening a direct dump builds a second RomFS tree
+
+- **Symptom:** Large direct dumps allocate a temporary node and name for each entry before the first read.
+- **Cause:** The importer and host flattened a full tree and discarded it immediately after indexing.
+- **Fix:** Check the metadata and file extents in Rust, count entries and names, then write the sorted index directly from the tables.
+- **Found on:** Synthetic direct RomFS fixtures with up to 80,000 files.
+
 ### RomFS folder transfers fail or leave stale game files
 
 - **Symptom:** `devicectl` copying a large RomFS folder fails with POSIX error 24 (`EMFILE`) or spends most of its time on small files; deleting an old folder during iOS startup hits the launch watchdog. A push after changing extracted files can also keep sending old assets if an image is reused solely because it exists.
 - **Cause:** a folder transfer performs hundreds of thousands of file operations. The image cache must track its source tree, and magic plus total length cannot establish that an image's index is valid. Accepting that weak check before deleting the working folder loses the fallback when mounting later rejects the index.
 - **Fix:** `packer/romfs_image.py` packs one `DMROMFS1` file: a 32-byte header, file bytes, then the index and name pool. Each directory has a sorted, contiguous run of child entries; the host binary-searches each path component and reads file ranges with `pread` through one descriptor per mount. Overlay folders keep precedence and directory listings merge both sources. The shared `engine/host/romfs_image.h` loader checks the full index before either mounting or iOS folder cleanup: length, entry and name bounds, file ranges, a rooted breadth-first directory tree, and sorted, unique child names. It supports an empty root too. Invalid images fall back to the folders on iOS; an explicit invalid `DM_ROMFS` image is refused with a `[RED]` line. The index check detects interrupted sequential transfers and structural damage, not same-length corruption inside file contents. The packer publishes by rename only after the source stays stable. Its reuse stamp tracks source names and file metadata including ctime, the packer and image identity; the push helper always checks it, and `--repack` forces a rebuild. Usage: Quick reinstalls.
 - **Found on:** [Tears of the Kingdom](../../games/0100F2C0115B6000/README.md#files-and-shaders), whose 304,000-file transfer and startup deletion failures are reported in [PR #369](https://github.com/seedds/nxnative/pull/369). [ANIMAL WELL](../../games/010020D01AD24000/README.md#files) provides the empty-image boot case. Synthetic packer/host tests cover actual file reads, case aliases, overlay merging, corrupt indexes and changed sources; the macOS Foundation test executes iOS's locator to check that rejected images preserve its folder.
+
+### Reopening a direct dump selects different content
+
+- **Symptom:** A direct build can use the wrong application or add-on after a source file changes or contains multiple titles.
+- **Cause:** The old manifest stored paths and add-on indexes. A reader could select content again in container order.
+- **Fix:** Format 2 records the application, update version and program IDs, plus the title, version and data ID of each add-on. Readers check the selected IDs on open. Format 1 remains readable and upgrades on rebuild.
+- **Found on:** Synthetic NSP and XCI fixtures and the direct manifest JVM test.
 
 ### A stale `DM_ROMFS` path crashes the game soon after `nnMain`
 
@@ -274,6 +288,20 @@
 
 ## Packing on the phone
 
+### NUP shader splitting uses one core and leaves memory resident during translation
+
+- **Symptom:** One core does most of the Rust split. The pack process stays large as the translator workers start.
+- **Cause:** The NUP reader scanned each file before reading the next. Pair generation held copies of the shader labels and keys, and the same process went on to translation before mimalloc necessarily returned freed pages.
+- **Fix:** Keep the reader on one thread. Scan independent RomFS shader files with up to four workers within the job's worker limit, then merge in path order. A batch holds up to 16 files and budgets 32 MiB for input and declared frame output together. Nested archives, ExeFS and partial splits stay serial. Move vertex and pixel keys into the variation pairs and collect freed pages when the split returns, including on fallback.
+- **Found on:** Kirby and the Forgotten Land on Android. The pack process held about 220 MiB more early in translation after the Rust split than after the Python split. Check the change on the phone by sampling the pack process separately from its translator workers.
+
+### Opening a NUP repeatedly during preparation
+
+- **Symptom:** Preparing a picked NUP spends time reading the same directory entries and verifying the same input again before rewriting modules.
+- **Cause:** The Android pack bridge reopened the archive between module reads. Directory lookups scanned siblings, and checking for NRR files required a separate walk through the Java reader.
+- **Fix:** Keep the verified reader for the rewrite, cache up to 64 KiB of table data per Rust reader, and binary-search sorted directory entries using byte order. Check for NRR files in Rust. A positive result or a failed scan keeps the Python rewrite path. Shader splitting can still fall back independently when the profile needs an unsupported container.
+- **Found on:** [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md) on Android. With update 65536, rewrite setup took 2.64 s before the changes and 0.74 s after them, measured from the worker count log to the start of the Rust rewrite. This interval includes other setup work. The split still used Python for HAL containers.
+
 ### An older packer stage lacks a Rust decoder
 
 - **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder or the Rust AES decoder.
@@ -458,6 +486,13 @@
 - **Fix:** general, for every tool that reads a `.nup` through `romfs.py`. A `_Zstd` read that ends within `PEEK` (1 MiB) of the file's start and before its end decompresses only up to the read's end (`_prefix`: the frame streamed until that many bytes come out). A read past that point, or one that reaches the end, loads the file whole as before, and the prefix is dropped. The full scan's probe also prints `progress: <files>/<all files>` at most twice a second when it is given 1,000 files or more, so the card counts them. The scan's own count then starts again from 0.
 - **Check:** `packer/tests/test_nup.py` (`test_magic_read_decodes_a_prefix`: a 4-byte read and a read at offset 100 load nothing whole, a read to the end loads once, chunked reads across `PEEK` give the same bytes); `packer/tests/test_split_targeted.py` (`test_the_full_zip_probe_prints_progress`). Not timed on the phone or on a real `.nup`.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../games/0400486024DEC000/README.md#found-on-this-game); applies to every game prepared from a `.nup`.
+
+### Direct loading cannot find program zero after a package import
+
+- **Symptom:** Opening a direct NSP or XCI can report a missing program NCA when another import has selected a different program.
+- **Cause:** Direct opens shared the package scanner, including its process-wide program selection and its reads of display names and publishers.
+- **Fix:** Use the Rust CNMT parser with program zero and no maximum-index output for direct opens. Skip the display labels. Extraction still reads the selected control file separately.
+- **Found on:** Synthetic direct fixtures after selecting program 3 for the package importer.
 
 ### A direct-mode split copied a whole archive for each of its range jobs (Android)
 
@@ -769,6 +804,13 @@
 - **Fix:** `_RUNTIME_DM_SPLIT` lists those six and `DM_SPLIT_MAINS`, and the hash leaves them out. The variables that change what a file's scan gives (`DM_SPLIT_DECODER`, `DM_SPLIT_DIRECT`, `DM_SPLIT_SELECTED`, `DM_SPLIT_TARGETED`, and any new one) stay in it. `scan_file` reads none of the seven, and `scan_digest` (the resume cache) never took them.
 - **Check:** `tests/test_split_reuse.py` (`test_runtime_dm_split_vars_preserve_reuse_part`: the seven do not change `part`, each of the four does).
 - **Found on:** reading the code; no build log shows it yet. Applies to every game built with split reuse.
+
+### Open files lose their direct RomFS reader after cache eviction
+
+- **Symptom:** A file opened by Prepare stops reading after enough other direct mounts or a cache clear.
+- **Cause:** The cache closed the native handle while live views still referenced its index.
+- **Fix:** Drop only the cache reference and let each open file or view keep its reader alive until release.
+- **Found on:** Synthetic NSP fixtures in `tests/test_nsp_direct.py` using both reader libraries.
 
 ### A direct NSP/XCI build stops at "rename ... .staging/updates/<version> ... Operation not permitted" (Android)
 

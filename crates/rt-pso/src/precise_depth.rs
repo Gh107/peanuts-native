@@ -5,13 +5,19 @@
 //! `engine/gfx/vk_android/vka_spvpatch.c`): a later EQUAL pass may compare this depth with one another shader
 //! calculated, so the guest's separate multiplies and adds, and its explicit fused multiply-adds, must stay as they
 //! are. The scalar SSA expression of each direct store to the FragDepth variable is followed through FNegate, copies,
-//! selects and phis; each FAdd, FSub, FMul, FDiv and GLSL Fma in it without NoContraction gets one, inserted before
+//! selects, phis and GLSL floating-point min/max/clamp operations; each FAdd, FSub, FMul, FDiv and GLSL Fma in it without NoContraction gets one, inserted before
 //! the FragDepth BuiltIn decoration, in the order found.
 
 use crate::spv::*;
 
 /// The C rewrite leaves a module with a larger id bound alone.
 const MAX_BOUND: u32 = 0x3f_ffff;
+
+const GLSL_FMIN: u32 = 37;
+const GLSL_FMAX: u32 = 40;
+const GLSL_FCLAMP: u32 = 43;
+const GLSL_NMIN: u32 = 79;
+const GLSL_NCLAMP: u32 = 81;
 
 #[derive(Clone, Copy, Default)]
 struct Expr {
@@ -85,9 +91,14 @@ pub fn precise_depth(w: &[u32]) -> Option<Vec<u32>> {
         }
         let (first, stride, arithmetic) = match op {
             OP_F_ADD | OP_F_SUB | OP_FMUL | OP_F_DIV if len == 5 => (3, 1, true),
-            OP_EXT_INST if len == 8 && glsl != 0 && w[i + 3] == glsl && w[i + 4] == GLSL_FMA => {
-                (5, 1, true)
-            }
+            // A range operation can select any of its arguments. Follow the
+            // value and bounds without decorating the selection itself.
+            OP_EXT_INST if len >= 5 && glsl != 0 && w[i + 3] == glsl => match (w[i + 4], len) {
+                (GLSL_FMA, 8) => (5, 1, true),
+                (GLSL_FMIN | GLSL_FMAX | GLSL_NMIN | GLSL_NMAX, 7)
+                | (GLSL_FCLAMP | GLSL_NCLAMP, 8) => (5, 1, false),
+                _ => (0, 1, false),
+            },
             OP_F_NEGATE | OP_COPY_OBJECT if len == 4 => (3, 1, false),
             OP_SELECT if len == 6 => (4, 1, false),
             OP_PHI if len >= 5 => (3, 2, false),

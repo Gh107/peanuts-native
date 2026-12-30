@@ -348,3 +348,40 @@ pub unsafe extern "C" fn pn_vkb_cap_aspect(image: *const PnTexImg, plane: u32) -
     // SAFETY: as documented.
     block(unsafe { &*image }, plane).aspect
 }
+
+/// Bytes of staging storage for the first count image copies. Each subresource
+/// is padded separately to 16 bytes, unlike the packed payload on disk.
+///
+/// # Safety
+/// A non-null subs must point to count readable subresource records.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_cap_staging_bytes(subs: *const PnVkbCapSub, count: u32) -> u64 {
+    if count == 0 || subs.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller supplies the array built by pn_vkb_cap_subs.
+    let copies = unsafe { std::slice::from_raw_parts(subs, count as usize) };
+    copies.iter().fold(0u64, |offset, sub| {
+        offset.wrapping_add(sub.bytes.wrapping_add(15) & !15)
+    })
+}
+
+#[test]
+fn capture_staging_pads_each_subresource() {
+    let subs = [1, 16, 17, 0, 1u64 << 32].map(|bytes| PnVkbCapSub {
+        bytes,
+        ..Default::default()
+    });
+    for (n, want) in [0, 16, 32, 64, 64, (1u64 << 32) + 64]
+        .into_iter()
+        .enumerate()
+    {
+        // SAFETY: every prefix fits within the five records.
+        assert_eq!(
+            unsafe { pn_vkb_cap_staging_bytes(subs.as_ptr(), n as u32) },
+            want
+        );
+    }
+    // SAFETY: an empty table needs no storage.
+    assert_eq!(unsafe { pn_vkb_cap_staging_bytes(std::ptr::null(), 0) }, 0);
+}

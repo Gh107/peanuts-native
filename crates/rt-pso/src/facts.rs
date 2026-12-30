@@ -136,6 +136,19 @@ pub fn fs_facts(w: &[u32]) -> Option<PnPsoFsFacts> {
             OP_DECORATE if len >= 4 && x[2] == DEC_SPEC_ID && x[3] == SPEC_ALPHA_FUNC => {
                 alpha_spec_decorated.insert(x[1]);
             }
+            OP_GROUP_DECORATE if len >= 3 => {
+                // Group decorations precede their applications. Resolve the
+                // targets here, then check storage class at OpVariable as usual.
+                let group = x[1];
+                if let Some(&bi) = builtin.get(&group) {
+                    for &target in &x[2..] {
+                        builtin.insert(target, bi);
+                    }
+                }
+                if alpha_spec_decorated.contains(&group) {
+                    alpha_spec_decorated.extend(x[2..].iter().copied());
+                }
+            }
             OP_TYPE_IMAGE | OP_TYPE_SAMPLED_IMAGE if len >= 2 => image_types.push(x[1]),
             OP_TYPE_RUNTIME_ARRAY if len >= 3 => {
                 runtime_arrays.push(x[1]);

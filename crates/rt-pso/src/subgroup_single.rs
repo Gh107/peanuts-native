@@ -9,7 +9,8 @@
 //! single-invocation subgroup yields invocation id 0, subgroup size 1, ballot
 //! predicate in bit 0, masks for eq/le/ge equal to 1 and lt/gt equal to 0,
 //! shuffles/broadcasts returning their own value, all/any returning the
-//! predicate, and elect/all-equal returning true. Unused GroupNonUniform
+//! predicate, elect/all-equal returning true, and reductions and inclusive
+//! scans returning their sole input. Unused GroupNonUniform
 //! capabilities and dead built-in declarations are removed when no unrewritten
 //! subgroup operations or built-ins remain.
 
@@ -23,6 +24,13 @@ fn bi_kind(b: u32) -> u8 {
         BI_SUBGROUP_SIZE | BI_SUBGROUP_EQ_MASK | BI_LE | BI_GE => 2,
         _ => 0,
     }
+}
+
+// OpGroupNonUniformIAdd through OpGroupNonUniformLogicalXor. Reduce and
+// InclusiveScan operate on just the current lane. ExclusiveScan needs a
+// type-specific identity, and clustered operations have another operand.
+fn single_arithmetic(ins: &[u32]) -> bool {
+    ins.len() == 6 && (349..=364).contains(&(ins[0] & 0xffff)) && ins[4] <= 1
 }
 
 /// Rewrites subgroup built-ins and operations in `w` for a subgroup of one invocation.
@@ -44,6 +52,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     let (mut t_u32, mut t_v4u, mut t_bool) = (0u32, 0u32, 0u32);
     let mut first_fn = nw;
     let (mut any, mut keep_sg) = (false, false);
+    let mut arithmetic = false;
     let mut ids = Ids::default();
 
     let mut i = 5;
@@ -83,6 +92,8 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             first_fn = i;
         } else if (OP_GNU_ELECT..=OP_GNU_SHUFFLE_DOWN).contains(&op) {
             any = true;
+        } else if single_arithmetic(&w[i..i + len]) {
+            arithmetic = true;
         } else if (349..=366).contains(&op) {
             keep_sg = true;
         }
@@ -108,16 +119,21 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
     if !any {
         any = bi.iter().any(|&v| v != 0);
     }
-    if !any {
+    if !any && !arithmetic {
         return Ok((Vec::new(), false));
     }
     // A built-in that stays keeps the capabilities its decoration needs.
     keep_sg |= bi_keep.contains(&true);
-    if t_u32 == 0 {
+    if any && t_u32 == 0 {
         return Err("no 32-bit unsigned type".into());
     }
 
     let mut fresh = || -> Result<u32, String> {
+        // An arithmetic-only module needs just OpCopyObject. Keep the original
+        // declaration order and IDs for shaders that use the other operations.
+        if !any {
+            return Ok(0);
+        }
         let id = nb;
         nb = nb.checked_add(1).ok_or("out of memory")?;
         Ok(id)
@@ -201,7 +217,7 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
             }
         }
 
-        if i == first_fn {
+        if any && i == first_fn {
             if mk_bool != 0 {
                 o.extend_from_slice(&[(2 << 16) | OP_TYPE_BOOL, mk_bool]);
             }
@@ -280,6 +296,12 @@ pub fn subgroup_single(w: &[u32]) -> Result<(Vec<u32>, bool), String> {
                     c0
                 };
                 o.extend_from_slice(&[(4 << 16) | OP_COPY_OBJECT, ins[1], ins[2], v]);
+                changed = true;
+                i += len;
+                continue;
+            }
+            if single_arithmetic(ins) {
+                o.extend_from_slice(&[(4 << 16) | OP_COPY_OBJECT, ins[1], ins[2], ins[5]]);
                 changed = true;
                 i += len;
                 continue;

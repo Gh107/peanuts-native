@@ -157,6 +157,33 @@ fn a_swap_leaves_what_it_put_back_and_not_what_was_known_before() {
 }
 
 #[test]
+fn a_changing_snapshot_is_not_a_persistent_mismatch() {
+    let c = cache();
+    let (lo, hi) = (at(0), at(1));
+    c.begin(lo, PAGE, 3);
+    c.end(lo, PAGE, 3);
+    let mut out = [PnMemProtRun::default(); 1];
+    assert_eq!(c.runs(lo, hi, &mut out), Some(1));
+    let mut next = 1;
+    let (n, note) = check(
+        &c,
+        (lo, hi),
+        &mut out,
+        1,
+        |text| {
+            text[0] = PnMemProtRun { lo, hi, prot: 0 };
+            c.begin(lo, PAGE, next);
+            c.end(lo, PAGE, next);
+            next = 4 - next;
+            1
+        },
+        || {},
+    );
+    assert!(note.is_none());
+    assert_eq!((n, out[0].prot), (1, 0));
+}
+
+#[test]
 fn a_change_nobody_told_of_is_found_by_the_checks_and_ends_the_cache() {
     let mut w = World::new();
     w.read(0, PAGES);

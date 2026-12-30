@@ -134,6 +134,8 @@ uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *b, VkDeviceSize
 static void guest_bytes(uint64_t addr, uint64_t n, uint8_t *out) { for (uint64_t i = 0; i < n; i++) out[i] = (uint8_t)((addr + i) * 0x9e3779b1u >> 13); }
 static void hash_bytes(const uint8_t *p, uint64_t n) { uint64_t h = n; for (uint64_t i = 0; i < n; i += i < 2048 || n - i <= 2048 ? 1 : n - i < 2048 + 251 ? n - i - 2048 : 251) h = (h ^ p[i]) * 0x100000001b3ull; hash(h); }   // (of a long one both ends and some between)
 static struct { uint8_t *p; uint64_t n, off; } scratch[8]; static int n_scratch; static uint64_t scratch_at;
+// The mesh-only corpus never asks for the quad index buffer.
+int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) { abort(); }
 int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     EVENT(40, "scratch"); hash(n); hash(align);
     if (next.no_scratch && !--next.no_scratch) return 0;
