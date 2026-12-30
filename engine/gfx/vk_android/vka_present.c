@@ -172,7 +172,7 @@ static void swap_destroy(bool surface_too) {
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
 }
 static bool swap_create(void) {
-    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE()), nxhost_framegen_enabled())) return false;
+    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE()), g_fg_on || nxhost_framegen_enabled())) return false;
     g_clock.last_desired = 0;
     return true;
 }
@@ -276,7 +276,7 @@ static double present_gate_wait_ms(void) {
 static int present_one(const pq_item *it) {
     if (!g_sc.surface || vka_hung()) return 0;
     { static int rw = -1; int w = pn_vkb_present_pretransform(PRES_LIVE()); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
-    { static int was = -1; int fg = nxhost_framegen_enabled(); bool pq = pq_wanted(); if ((!g_sc.own_queue && pq) || pn_vkb_fg_live_toggle_needs_renew(was, fg, g_sc.own_queue, pq)) { g_sc.renew = true; } was = fg; }   // DM_VK_PRESENT_QUEUE or frame generation switched live
+    { static int was = -1; int fg = nxhost_framegen_enabled(), settled = fg == !!g_fg_on; bool pq = pq_wanted(); if ((!g_sc.own_queue && pq) || (settled && pn_vkb_fg_live_toggle_needs_renew(was, fg, g_sc.own_queue, pq))) { g_sc.renew = true; } if (settled) was = fg; }   // DM_VK_PRESENT_QUEUE or frame generation switched live; off counts once no frame is made with it any more
     if (!g_sc.handle || g_sc.renew) { if (g_sc.handle) { swap_destroy(false); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
