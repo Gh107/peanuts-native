@@ -6,6 +6,9 @@
 use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::fmt;
 
+mod ndsr;
+pub use ndsr::pn_pso_vka_ndsr;
+
 /// NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute,
 /// 6 task, 7 mesh (NVN2).
 const VKA_NSTAGE: usize = 8;
