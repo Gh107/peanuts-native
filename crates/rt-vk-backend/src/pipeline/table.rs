@@ -245,8 +245,13 @@ fn wait_for(host: &Host, e: &Entry) {
     WAITED_NS.fetch_add(host.now() - since, Relaxed);
 }
 
-/// Into the prewarm's list, unless the pipeline is one of a shader the library does not have. `ns`: what the build took.
-fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[u8], ns: u64) {
+/// The library's keys of a pipeline's shaders, and above 0 with the layout its vertex shader captures with if it is that
+/// variant. `None`: the library does not have one of them.
+fn of_library(
+    host: &Host,
+    kind: u8,
+    slots: [Option<&PnVkbPipelineShader>; 5],
+) -> Option<([u64; 5], c_int, PnTfLayout)> {
     let mut layout = PnTfLayout::default();
     let mut keys = slots.map(key_of);
     let capture = match (kind, slots[0], host.c.capture) {
@@ -258,11 +263,19 @@ fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[
         s.is_none_or(|s| !s.is_variant() || i == 0 && capture > 0)
     };
     if !slots.iter().enumerate().all(of_library) {
-        return;
+        return None;
     }
     if capture > 0 {
         keys[0] = slots[0].map_or(0, |s| s.entry().key);
     }
+    Some((keys, capture, layout))
+}
+
+/// Into the prewarm's list, unless the pipeline is one of a shader the library does not have. `ns`: what the build took.
+fn note(host: &Host, kind: u8, slots: [Option<&PnVkbPipelineShader>; 5], key: &[u8], ns: u64) {
+    let Some((keys, capture, layout)) = of_library(host, kind, slots) else {
+        return;
+    };
     prewarm::made(kind, keys, key, (capture > 0).then_some(&layout), ns);
 }
 
@@ -280,6 +293,23 @@ pub fn note_draw(host: &Host, d: &Draw, since: u64, ns: u64, linked: bool, place
     let ms = (host.now() - since) as f64 / 1e6;
     let most = host.cfg().map_or(64, |c| c.pso.prewarm_why);
     prewarm::explain(kind, &slots.map(key_of), key, ms, linked, place, most);
+}
+
+/// The first draw with a pipeline whose vertex input is dynamic state: into the prewarm's list in the other form too, with
+/// the input of this draw, for the drivers without that state. Another input the same pipeline is drawn with later is not
+/// there: those drivers make that one when they meet it.
+fn note_input(host: &Host, s: &Shaders, key: &Key) {
+    if s[MESH].is_some() || key.vertex.vin_static != 0 {
+        return;
+    }
+    let Some(vs) = s[0] else { return };
+    let Some(input) = crate::key::dynamic_input(&vs.shader) else {
+        return;
+    };
+    let slots = [s[0], s[1], s[2], s[3], s[4]];
+    if let Some((keys, ..=0, _)) = of_library(host, PN_PREWARM_GRAPHICS, slots) {
+        prewarm::made_with_input(keys, &key.state, input);
+    }
 }
 
 /// A record without masks, with the integer ones (16 bytes) or with all five (an older host skips such a one). Without
@@ -616,6 +646,11 @@ pub unsafe extern "C" fn pn_vkb_draw_pipeline(
                 found = find();
             }
         }
+    }
+    if let (Some((_, e)), Some(host)) = (found, host())
+        && e.first_draw()
+    {
+        _ = catch_unwind(AssertUnwindSafe(|| note_input(host, &sh, key)));
     }
     LAST.set(found);
     if mode == 0 {

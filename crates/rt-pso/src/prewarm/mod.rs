@@ -57,7 +57,7 @@ pub struct PnPrewarmHost {
     pub repeat: u32,
 }
 
-/// What there is to make ahead: the list's records, those the runs before used, and their capture pipelines.
+/// What there is to make ahead: the list's records for this driver, those the runs before used, and their capture pipelines.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Known {
     pub records: u32,
@@ -110,6 +110,8 @@ struct Prewarm {
     files: OnceLock<Files>,
     list: Mutex<List>,
     loaded: OnceLock<Loaded>,
+    /// How many of its records this driver can use.
+    fitting: AtomicU32,
     /// Where the records to make start in `loaded`, in their order.
     places: OnceLock<Vec<usize>>,
     used: Mutex<Used>,
@@ -244,9 +246,19 @@ impl Prewarm {
             count: l.count,
         };
         drop(l);
+        let fitting = list::all(&loaded.bytes).filter(|(_, r, key)| f.fits(r, key));
+        let fitting = fitting.count() as u32;
+        self.fitting.store(fitting, Relaxed);
         log(format!(
-            "prewarm list {path}: {} pipeline keys ({own} of earlier runs on this device, {seeded} more from the profile's seed list{said})",
-            loaded.count
+            "prewarm list {path}: {} pipeline keys ({own} of earlier runs on this device, {seeded} more from the profile's seed list{said}){}",
+            loaded.count,
+            match loaded.count - fitting {
+                0 => String::new(),
+                other => format!(
+                    ", {other} of them only for drivers {} vertex input dynamic state: not for this one",
+                    if f.static_input { "with" } else { "without" }
+                ),
+            }
         ));
         _ = self.loaded.set(loaded);
     }
@@ -400,6 +412,16 @@ impl Prewarm {
         }
     }
 
+    /// A record of a pipeline this run drew with, as a driver with the other form of vertex input makes it: only for the
+    /// list, which other devices read too.
+    fn made_elsewhere(&self, r: Record, key: &[u8]) {
+        if self.list_path().is_none() {
+            return;
+        }
+        let mut l = lock(&self.list);
+        l.dirty |= l.add(r, key);
+    }
+
     fn made_capture(&self, r: Record, key: &[u8], layout: PnTfLayout) {
         static SAID: Few = Few::new();
         if self.list_path().is_none() || !learning() {
@@ -497,10 +519,13 @@ impl Prewarm {
         if !on || !ready {
             return;
         }
+        let Some(files) = self.files.get() else {
+            return;
+        };
         let from = self.loaded.get().map_or(0, |l| l.bytes.len());
         let l = lock(&self.list);
         for (_, r, key) in list::all(&l.bytes()[from..]) {
-            if r.bad == 0 {
+            if r.bad == 0 && files.fits(&r, key) {
                 self.use_one(r.hash(key), true);
             }
         }
@@ -574,7 +599,9 @@ impl Prewarm {
             } else {
                 loaded.count.min(most)
             };
-            list::in_order(loaded, n as usize)
+            list::in_order(loaded, n as usize, |r, key| {
+                self.files.get().is_none_or(|f| f.fits(r, key))
+            })
         };
         let hash =
             |at: &usize| Record::read(&loaded.bytes[*at..]).map_or(0, |(r, key, _)| r.hash(key));
@@ -736,7 +763,7 @@ pub fn is_ready() -> bool {
 
 pub fn known() -> Known {
     Known {
-        records: STATE.loaded.get().map_or(0, |l| l.count),
+        records: STATE.fitting.load(Relaxed),
         used: lock(&STATE.used).before.len() as u32,
         captures: STATE.captures().len() as u32,
     }
@@ -798,6 +825,21 @@ pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout
         Some(layout) => STATE.made_capture(r, key, *layout),
         None => STATE.made(r, key, ns),
     }
+}
+
+/// The game drew with a vertex pipeline of these shaders whose vertex input is dynamic state here: into the list as a driver
+/// without that state makes it, `vertex` in its key. The list, and a profile's made from it, then serves both kinds of
+/// driver: with keys of the one kind only, Super Mario Odyssey's first start on a Mali-G615 made 12 of 1,525 pipelines
+/// ahead and drew its first scene black.
+pub fn made_with_input(shaders: [u64; 5], state: &PnVkbKey, vertex: PnVkbKeyVertex) {
+    let key = Key::with_input(*state, vertex);
+    let r = Record {
+        kind: PN_PREWARM_GRAPHICS,
+        len: KEY as u32,
+        shaders,
+        ..Record::default()
+    };
+    STATE.made_elsewhere(r, key.bytes());
 }
 
 /// A pipeline was made ahead from the record of `hash` in `ns`. The game has not asked for it yet ([`used`]).
@@ -919,6 +961,56 @@ impl Files {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    /// A list with a pipeline in both forms of vertex input, as a run with the dynamic state writes it.
+    #[test]
+    fn a_driver_makes_the_records_of_its_own_form_of_vertex_input() {
+        let r = |len: usize| Record {
+            len: len as u32,
+            shaders: [1, 2, 0, 0, 0],
+            ..Record::default()
+        };
+        let mut state = PnVkbKey::default();
+        (state.ncolor, state.samples, state.topo) = (1, 1, 3);
+        let input = Key::with_input(state, PnVkbKeyVertex::default());
+        let dynamic = Key::of(&input.bytes()[..size_of::<PnVkbKey>()]);
+        let dynamic = &dynamic.bytes()[..DYNAMIC_KEY];
+        for static_input in [false, true] {
+            let s = Prewarm::default();
+            _ = s.files.set(Files {
+                list: "/nonexistent/prewarm-test".into(),
+                static_input,
+                ..Files::default()
+            });
+            s.made(r(DYNAMIC_KEY), dynamic, 1);
+            s.made_elsewhere(r(KEY), input.bytes());
+            s.made_elsewhere(r(KEY), input.bytes());
+            assert_eq!(
+                s.new.load(Relaxed),
+                1,
+                "the other form is none of this run's"
+            );
+            let file = lock(&s.list).file(0).unwrap().0;
+            let s = Prewarm {
+                files: s.files,
+                ..Prewarm::default()
+            };
+            s.read_list(s.files.get().unwrap(), &file, true);
+            assert_eq!(s.loaded.get().unwrap().count, 2);
+            assert_eq!(s.fitting.load(Relaxed), 1);
+            // (one place: a record of the other form must not take it)
+            let order = s.plan(&Plan {
+                most: 1,
+                only: false,
+                pick_percent: 12,
+                pick_ms: 50,
+            });
+            assert_eq!(order.count, 1);
+            let (_, r, key) = s.record(0).unwrap();
+            assert!(r.usable(key));
+            assert_eq!(key.len(), if static_input { KEY } else { DYNAMIC_KEY });
+        }
+    }
 
     #[test]
     fn a_one_record_budget_follows_cost_only_when_enabled() {

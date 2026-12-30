@@ -202,7 +202,7 @@ impl PnVkbVertex {
         self.attributes(f, state, host);
         self.bindings(f, state);
         if f.flags & PN_VKB_DRAW_VERTEX_DYNAMIC == 0 {
-            self.fill_key();
+            self.key = self.input_key();
         }
         self.retyped
     }
@@ -353,13 +353,19 @@ impl PnVkbVertex {
         self.nbindings = n as u32;
     }
 
-    fn fill_key(&mut self) {
-        self.key = PnVkbKeyVertex {
+    /// The input last described as the part of a key it is without vertex input dynamic state, when `shader` is the vertex
+    /// shader it was described for.
+    pub(crate) fn as_key(&self, shader: *const PnVkbShader) -> Option<PnVkbKeyVertex> {
+        (!shader.is_null() && self.vertex == shader).then(|| self.input_key())
+    }
+
+    fn input_key(&self) -> PnVkbKeyVertex {
+        let mut key = PnVkbKeyVertex {
             vin_static: 1,
             ..Default::default()
         };
         for a in &self.attributes[..self.nattributes as usize] {
-            self.key.va[a.location as usize] = PnVkbKeyAttribute {
+            key.va[a.location as usize] = PnVkbKeyAttribute {
                 fmt: a.format,
                 offset: a.offset,
                 binding: a.binding as u8,
@@ -368,7 +374,7 @@ impl PnVkbVertex {
             };
         }
         for b in &self.bindings[..self.nbindings as usize] {
-            self.key.vb[b.binding as usize] = PnVkbKeyBinding {
+            key.vb[b.binding as usize] = PnVkbKeyBinding {
                 stride: b.stride,
                 divisor: if b.rate == VK_RATE_INSTANCE {
                     b.divisor
@@ -379,6 +385,7 @@ impl PnVkbVertex {
                 pad: [0; 3],
             };
         }
+        key
     }
 
     /// Takes the described input into what the command buffer holds; what to set and bind now, as `PN_VKB_DYN_VERTEX_*`.

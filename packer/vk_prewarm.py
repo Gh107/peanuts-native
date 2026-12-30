@@ -3,8 +3,9 @@
 
 A profile's seed list, games/<id>/vk_prewarm.bin, is compiled into the Android host (games/game.py seed) and gives a first start the keys of our own runs, so the
 pipelines of the game's first scenes are made while it plays its logos and menus instead of all at once at its first 3D frame. It is made from the <cache>.keys files
-that phone runs of the current host write beside their pipeline cache (DM_VK_PCACHE=<file> writes <file>.keys), one run per driver (the system driver and Turnip may
-take different vertex input paths, so their keys differ), the earliest-needed keys first.
+that phone runs of the current host write beside their pipeline cache (DM_VK_PCACHE=<file> writes <file>.keys), one run per driver, the earliest-needed keys first. A
+driver with vertex input dynamic state (Turnip) and one without it (Mali r44p1) take different keys for the same pipeline: a run on the first writes both, one on the
+second only its own.
 
 Usage:
   vk_prewarm.py show <list>...                      counts by kind, the header's key layout

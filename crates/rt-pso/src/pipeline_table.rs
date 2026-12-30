@@ -15,7 +15,7 @@
 use crate::grown::Grown;
 use crate::prewarm::record::{DYNAMIC_KEY, KEY, Key};
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 /// What a graphics pipeline is told apart by: its shaders' addresses by stage, its layout, and the state. A key with
@@ -175,6 +175,8 @@ pub struct Entry {
     record: AtomicU64,
     /// The draws skipped while it was missing.
     skipped: AtomicU32,
+    /// A draw asked for it.
+    drawn: AtomicBool,
 }
 
 static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
@@ -189,6 +191,7 @@ impl Entry {
             ahead: ahead.is_some(),
             record: AtomicU64::new(ahead.unwrap_or(0)),
             skipped: AtomicU32::new(0),
+            drawn: AtomicBool::new(false),
         }
     }
 
@@ -242,6 +245,11 @@ impl Entry {
 
     pub fn maker(&self) -> u32 {
         self.maker.load(Relaxed)
+    }
+
+    /// True for the first draw that asks for it.
+    pub fn first_draw(&self) -> bool {
+        !self.drawn.load(Relaxed) && !self.drawn.swap(true, Relaxed)
     }
 
     /// The record it was made ahead from, once; 0: none, or it was used before.
