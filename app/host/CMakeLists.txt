@@ -58,9 +58,8 @@ file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
 list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: crates/rt-horizon/src/movie_avc stands in
 list(APPEND HOST_C ${HOST}/plat/plat_android.c)
-# Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by engine/host/hle_coop.c and inert unless DM_COOP is set. The module is a pinned
-# third-party source the tree vendors separately (third_party/pokopia-coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). Where it is absent
-# the host builds as before: NX_COOP_VENDOR=0, dm_coop_node() is NULL and every hook keeps its offline answer
+# Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by crates/rt-horizon/src/host_os/coop.rs and inert unless DM_COOP is set. The module is a
+# pinned source the tree vendors (engine/peanuts/coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). The Rust core calls it, so no host links without it
 # Tested dependency: Dittobyte/Recompia runtime/third_party/pokopia-coop at 75dae2f2ccdada74e6b8ba12ea7de30560a84221.
 # Preserve the MIT originals' notices and Recompia extension attribution. Vendoring/licence changes are a separate maintainer-owned version bump.
 set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)")   # PEANUTS: Peanuts Co-op
@@ -90,7 +89,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account ro sf time)
+  foreach(service account offline ro sf time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
@@ -109,26 +108,20 @@ endfunction()
 if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop.h" AND EXISTS "${ROOT}/engine/peanuts/coop/coop.h")   # PEANUTS: a build tree configured with an earlier default
   set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)" FORCE)   # PEANUTS
 endif()   # PEANUTS
-set(NX_COOP_VENDOR 0)
-if(EXISTS "${NX_COOP_VENDOR_DIR}/coop.h")
-  set(COOP_C)
-  if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop_int.h")
-    message(FATAL_ERROR "Incomplete co-op module: missing coop_int.h in NX_COOP_VENDOR_DIR")
+set(COOP_C)
+foreach(part coop.h coop_int.h coop_ldn.c coop_vnet.c coop_mpnet.c coop_plat.c coop_disc.c)
+  if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/${part}")
+    message(FATAL_ERROR "Incomplete co-op module: missing ${part} in NX_COOP_VENDOR_DIR (${NX_COOP_VENDOR_DIR})")
   endif()
-  if(EXISTS "${NX_COOP_VENDOR_DIR}/coop_auth.c")
-    message(FATAL_ERROR "The co-op module in NX_COOP_VENDOR_DIR is older than rt-multiplayer's local/auth.rs, whose functions differ: it cannot be linked")
+  if(part MATCHES "[.]c$")
+    list(APPEND COOP_C "${NX_COOP_VENDOR_DIR}/${part}")
   endif()
-  foreach(part ldn vnet mpnet plat disc)
-    if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop_${part}.c")
-      message(FATAL_ERROR "Incomplete co-op module: missing coop_${part}.c in NX_COOP_VENDOR_DIR")
-    endif()
-    list(APPEND COOP_C "${NX_COOP_VENDOR_DIR}/coop_${part}.c")
-  endforeach()
-  list(APPEND HOST_C ${COOP_C})
-  set(NX_COOP_VENDOR 1)
-else()
-  message(STATUS "co-op module not found at ${NX_COOP_VENDOR_DIR}: local wireless stays offline (NX_COOP_VENDOR=0)")
+endforeach()
+if(EXISTS "${NX_COOP_VENDOR_DIR}/coop_auth.c")
+  message(FATAL_ERROR "The co-op module in NX_COOP_VENDOR_DIR is older than rt-multiplayer's local/auth.rs, whose functions differ: it cannot be linked")
 endif()
+list(APPEND HOST_C ${COOP_C})
+set(NX_COOP_VENDOR 1)   # for the hooks that are still C (engine/host/hle_coop.h)
 # Audio (AAudio, in hle_audio.c), AAC and H.264 (AMediaCodec), input, motion and rumble: engine/host/android
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})

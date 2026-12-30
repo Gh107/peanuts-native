@@ -57,7 +57,7 @@ HLE_FORCE("nnsslFinalize", "releases one initialization reference, if any (cut)"
 static int sk_enetdown(void) { return dm_coop_node_made() ? SK_ENETDOWN : SK_ENETDOWN_OFF; }
 static __thread int t_skerr = SK_ENETDOWN_OFF;
 static int sk_fail(void) { t_skerr = sk_enetdown(); return -1; }
-int dm_sk_geterr(void) { return t_skerr; }   // hle_coop.c: the co-op module's socket error code
+int dm_sk_geterr(void) { return t_skerr; }   // host_os/coop.rs: the co-op module's socket error code
 #define SKF(m, cname, ...) HLE_FORCE(m, "bsd socket service (cut): returns -1/ENETDOWN", int, cname, __VA_ARGS__)
 // The calls that wait run on the host's big stack: only there a garbage collector that stops all threads (IL2CPP's, SetThreadActivity) can count one that waits as stopped and read its
 // registers (hle_thread.c nat_ctx_ok). It waited for the call to end instead: up to 100 ms at each collection, and for good behind an EventFdRead nobody writes to
@@ -183,7 +183,7 @@ static int coop_mixed_poll(coop_node *cn, PnPollFd *p, uint64_t n, int ms) {
         left -= 2;
     }
 }
-int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain pollfd form
+int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also host_os/offline.rs's plain pollfd form
     { coop_node *cn = dm_coop_node(); if (cn) { PnPollFd *q = fds; for (uint64_t i = 0; i < n; i++) if (q[i].fd >= COOP_FD_BASE && coop_vnet_is(cn, q[i].fd)) return coop_mixed_poll(cn, q, n, ms); } }
     PnPollFd *p = fds; int any = 0;
     pthread_mutex_lock(&g_efd_mu);

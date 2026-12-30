@@ -26,7 +26,6 @@ OWNED_C_FILES = (
     "engine/gfx/nvn/nvn_cmdmem.c",
     "engine/gfx/vk_android/vka_present.c",
     "engine/gfx/vk_android/vka_conformance.c",
-    "engine/host/hle_coop.c",
 )
 
 
@@ -150,23 +149,15 @@ class CoreRtStructuralTests(unittest.TestCase):
         )
 
     def test_idle_coop_local_play_fix(self) -> None:
-        coop_c = (ROOT / "engine/host/hle_coop.c").read_text(encoding="utf-8")
+        coop = (ROOT / "crates/rt-horizon/src/host_os/coop.rs").read_text(encoding="utf-8")
         present_c = (ROOT / "engine/gfx/vk_android/vka_present.c").read_text(encoding="utf-8")
 
-        m_coop = re.search(
-            r"int dm_coop_active_play\(void\)\s*\{.*?\n\}",
-            coop_c,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(m_coop, "dm_coop_active_play() missing in hle_coop.c")
-        coop_body = m_coop.group(0)
-        self.assertIn("dm_coop_node_made()", coop_body)
-        self.assertNotIn("dm_coop_node()", coop_body)
-        self.assertIn("COOP_LS_AP_CREATED", coop_body)
-        self.assertIn("COOP_LS_STATION_CONNECTED", coop_body)
-        self.assertIn("COOP_ROLE_HOST", coop_body)
-        self.assertIn("COOP_ROLE_JOIN", coop_body)
-        self.assertIn("#else\nint dm_coop_active_play(void) { return 0; }", coop_c)
+        body = coop[coop.index("fn dm_coop_active_play()"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("dm_coop_node_made()", body)
+        self.assertNotIn("dm_coop_node()", body)
+        for state in ("AP_CREATED", "STATION_CONNECTED", "ROLE_HOST", "ROLE_JOIN"):
+            self.assertIn(state, body)
 
         self.assertIn("int dm_coop_active_play(void) __attribute__((weak));", present_c)
         m_lp = re.search(r"static int local_play\(void\)\s*\{.*?\n\}", present_c, re.DOTALL)

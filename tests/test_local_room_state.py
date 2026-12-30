@@ -22,16 +22,14 @@ class Wiring(unittest.TestCase):
         self.assertIn('RoomState.parse(localRoom())', b)
 
     def test_reading_the_room_never_makes_the_node(self):
-        # the app may ask before the start's environment holds DM_COOP; dm_coop_node()'s pthread_once would then leave the run without a node
-        h = (REPO / 'engine/host/hle_coop.c').read_text(encoding='utf-8')
-        self.assertIn('atomic_store(&g_node_made, g_node);', h)
-        self.assertIn('coop_node *dm_coop_node_made(void) { return atomic_load(&g_node_made); }', h)
-        self.assertIn('int dm_coop_room_snap(PnLocalRoomSnap *s) { coop_node *n = dm_coop_node_made();', h)
-        self.assertIn('uint32_t dm_coop_room_reject(uint32_t ip) { coop_node *n = dm_coop_node_made();', h)
-        self.assertIn('int dm_coop_room_disc_set(const char *const *names, const uint32_t *ips, const uint16_t *ports, int count) { coop_node *n = dm_coop_node_made();', h)
-        for line in h.splitlines():
-            if 'dm_coop_room_' in line:
-                self.assertNotIn('dm_coop_node()', line)
+        # the app may ask before the start's environment holds DM_COOP; dm_coop_node() makes the node once, which would then leave the run without one
+        h = (REPO / 'crates/rt-horizon/src/host_os/coop.rs').read_text(encoding='utf-8')
+        self.assertIn('MADE.store(node, SeqCst);', h)
+        for name in ('dm_coop_room_snap', 'dm_coop_room_reject', 'dm_coop_room_disc_set'):
+            body = h[h.index(f'fn {name}('):]
+            body = body[:body.index('\n}\n')]
+            self.assertIn('dm_coop_node_made()', body)
+            self.assertNotIn('dm_coop_node()', body)
         rs = (REPO / 'crates/rt-multiplayer/src/local/room.rs').read_text(encoding='utf-8')
         self.assertIn('dm_coop_room_snap(s)', rs)
         self.assertIn('dm_coop_room_reject(ip)', rs)

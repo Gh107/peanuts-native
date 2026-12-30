@@ -22,7 +22,7 @@ HOST = ROOT / "engine/host"
 class NetWaits(unittest.TestCase):
     def test_every_call_that_waits_is_on_the_big_stack(self) -> None:
         waits = 0
-        for name in ("hle_net.c", "hle_offline.c"):
+        for name in ("hle_net.c",):
             source = (HOST / name).read_text(encoding="utf-8")
             self.assertTrue(name != "hle_net.c" or re.search(r"#define SKW\(m, cname, \.\.\.\) HLE_FORCE_BIG\(m,", source))
             hooks = re.split(r"\n(?=(?:SKF|SKW|SSF|HLE_FORCE|HLE_FORCE_BIG)\()", source)
@@ -31,6 +31,12 @@ class NetWaits(unittest.TestCase):
                 if re.search(r"\b(dm_sk_poll|dm_sk_select|dm_sk_udp_recv|efd_wait|sk_idle)\(", body):
                     waits += 1
                     self.assertRegex(hook, r"^(SKW|HLE_FORCE_BIG)\(", f"{name}: a call that waits: {hook[:90]}")
+        # the plain overloads are Rust's: what waits there is registered through its big stack stub
+        table = (ROOT / "crates/rt-horizon/src/host_os/offline.rs").read_text(encoding="utf-8")
+        for waiting in ("poll", "select", "receive_from", "receive"):
+            self.assertNotRegex(table, rf"=> socket::{waiting},")
+            waits += len(re.findall(rf"=> {waiting}_big,", table))
+            self.assertRegex(table, rf'{waiting}_big "\w+" socket::{waiting};')
         self.assertEqual(waits, 14, "Poll and Select in their four and two forms, EventFdRead and EventFdWrite, and the six receives")
 
     def test_every_call_on_the_big_stack_has_a_name_of_its_own(self) -> None:

@@ -3,8 +3,8 @@
 Games go online through the active Peanuts Online provider (for example Rustendo, OpenPak, or parked Nextendo in legacy mode).
 Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and only for a game whose profile has
 an `online_play` row matching an enabled provider (`dev.peanuts.online.OnlineProviders`). Off, every network call keeps
-upstream's offline answers (`engine/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Local wireless over IP (`DM_COOP`,
-`hle_coop.c`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
+upstream's offline answers (`engine/host/hle_net.c`, `host_os/offline.rs`, `host_os/account.rs`). Local wireless over IP (`DM_COOP`,
+`host_os/coop.rs`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
 after `SetLocalNetworkMode(true)`) is the co-op module's virtual socket, every other socket is Android's, and each call tells them
 apart by descriptor (the virtual ones, from `COOP_FD_BASE`, are never handed out for the internet).
 

@@ -2,11 +2,11 @@
 
 The library leaves the extra cups' pages out while a console without the same mods may join: it has no track 123. Since 0.2.0 every plain start of a
 game with Play together carries DM_COOP=auto (Peanuts Local's ready start), so "DM_COOP is set" no longer says that, and the pages were gone in every
-start. The rule now: the pages stay while local wireless is off as engine/host/hle_coop.c node_make reads DM_COOP, or while the start has a mods value that
-is not zero as hle_coop.c c_mods reads DM_COOP_MODS (the co-op module lets in only a console with the same value).
+start. The rule now: the pages stay while local wireless is off as crates/rt-horizon/src/host_os/coop.rs make reads DM_COOP, or while the start has a mods value that
+is not zero as coop.rs mods reads DM_COOP_MODS (the co-op module lets in only a console with the same value).
 
-GitHub CI runs tests, not engine/mods/ctgp/tests, so this file runs the library's own unit tests too. The contract test builds the host's reading
-from the production lines of hle_coop.c and holds pages() to it over a table of values, so a change on either side fails here, not on a player's cup
+GitHub CI runs tests, not engine/mods/ctgp/tests, so this file runs the library's own unit tests too. The contract test holds pages() to the
+host's own readings (rt-config env_store.rs coop and coop_mods) over a table of values, so a change on either side fails here, not on a player's cup
 select."""
 from pathlib import Path
 import os
@@ -18,23 +18,25 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CTGP = ROOT / 'engine/mods/ctgp'
-HLE_COOP = ROOT / 'engine/host/hle_coop.c'
+READS = ROOT / 'crates/rt-config/src/env_store.rs'
 ARMED_START = ROOT / 'app/src/main/java/dev/peanuts/local/ArmedStart.java'
 CC = shutil.which('clang') or shutil.which('cc')
 POSIX = os.name == 'posix'   # the library's tests use pthread and setenv
 
 
 def host_reading(src):
-    """hle_coop.c's two readings as C expressions over `e`: node_make's "local wireless is off" and c_mods' value"""
-    off = re.search(r'static void node_make\(void\) \{\s*const char \*e = pn_env_get\("DM_COOP"\);\s*if \((.+?)\) return;', src)
-    mods = re.search(r'const char \*e = pn_env_get\("DM_COOP_MODS"\);\s*uint64_t v = (.+?);\n', src)
-    return off and off.group(1), mods and mods.group(1)
+    """env_store.rs's two readings as C expressions over `e`: coop's "local wireless is off" and coop_mods' value"""
+    coop = re.search(r'pn_env_get\("DM_COOP"\)\.filter\(\|v\| !matches!\(v\.to_bytes\(\), ([^)]+)\)\)', src)
+    off = coop and ' || '.join(['!e'] + [f'!strcmp(e, {v})' for v in re.findall(r'b("[^"]*")', coop[1])])
+    mods = src[src.index('pub fn coop_mods()'):]
+    hexadecimal = 'digits.len() != 16 || !digits.iter().all(u8::is_ascii_hexdigit)' in mods[:mods.index('\n}\n')]
+    return off, hexadecimal and 'e && strlen(e) == 16 && strspn(e, "0123456789abcdefABCDEF") == 16 ? strtoull(e, NULL, 16) : 0'
 
 
 class HostReading(unittest.TestCase):
     def test_found(self):
-        off, mods = host_reading(HLE_COOP.read_text(encoding='utf-8'))
-        self.assertTrue(off and mods, 'hle_coop.c no longer reads DM_COOP in node_make or DM_COOP_MODS in c_mods as this test expects: '
+        off, mods = host_reading(READS.read_text(encoding='utf-8'))
+        self.assertTrue(off and mods, 'env_store.rs no longer reads DM_COOP in coop or DM_COOP_MODS in coop_mods as this test expects: '
                                       'make engine/mods/ctgp/mk8_cups.c pages() read them the same way, then update host_reading()')
 
 
@@ -47,7 +49,7 @@ class Library(unittest.TestCase):
         self.assertIn('t_mk8_cups: ok', r.stdout)
 
     def test_pages_follow_the_host(self):
-        off, mods = host_reading(HLE_COOP.read_text(encoding='utf-8'))
+        off, mods = host_reading(READS.read_text(encoding='utf-8'))
         self.assertTrue(off and mods, 'see HostReading')
         coop = ['NULL', '""', '"off"', '"0"', '"auto"', '"auto:11452"', '"host:11452"', '"join:127.0.0.1"', '"OFF"', '"1"', '" off"', '"no"', '"false"',
                 '"none"']   # the last ones: values a later off rule might take
@@ -81,7 +83,7 @@ int main(void) {{
                             '-include', (ROOT / 'engine/include/pn_rt_env.h').as_posix(), '-o', str(exe), str(src),
                             '-lpthread'], check=True)
             r = subprocess.run([str(exe)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, 'mk8_cups.c pages() and hle_coop.c read local wireless differently:\n' + r.stdout)
+        self.assertEqual(r.returncode, 0, 'mk8_cups.c pages() and the host read local wireless differently:\n' + r.stdout)
 
 
 class Launcher(unittest.TestCase):

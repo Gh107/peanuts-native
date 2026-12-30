@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The descriptor range, the choice of the receiving socket and the queue limits follow seedds/nxnative (MIT, commit 72047f1a).
-//! The game's own UDP sockets while the host is offline (`DM_NET_LOOPBACK`, `hle_net.c`, `hle_offline.c`): IPv4 datagrams that never leave the
+//! The game's own UDP sockets while the host is offline (`DM_NET_LOOPBACK`, `hle_net.c`, `host_os/offline.rs`): IPv4 datagrams that never leave the
 //! process. CryEngine 3 wakes its network thread through one on 127.0.0.1 and starts no level without it (Crysis 3 Remastered). No socket of the
 //! system is opened, and an address outside 127.0.0.0/8 fails with ENETDOWN.
 //!

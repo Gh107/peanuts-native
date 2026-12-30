@@ -132,7 +132,7 @@ static void test_gates(int with_table) {
         g_page = 0; setenv("DM_COOP", "1", 1);   // local wireless play: never the extra cups
         page_turn(0, 11); assert(page_button(12) == 12 && g_page == 0);
         reg_frame(r); r[8] = 12; g_gate(r, P(K_PAGE, 3, 0, 0, 0)); assert(r[8] == 12); reg_frame(r); r[19] = (uint64_t)(uintptr_t)screen; g_gate(r, P(K_PAGE, 2, 0, 0, 0)); assert(r[1] == 5);
-        // local wireless that is off, as hle_coop.c reads it (a player's own DM_COOP=off, which also ends the ready start): the extra cups
+        // local wireless that is off, as host_os/coop.rs reads it (a player's own DM_COOP=off, which also ends the ready start): the extra cups
         const char *off[] = {"off", "0", ""};
         for (int i = 0; i < 3; i++) { g_page = 0; setenv("DM_COOP", off[i], 1); page_turn(0, 11); assert(page_button(12) == 37 && g_page == 3); }
         // Peanuts Local's ready start (every plain start since 0.2.0, issue #2546): DM_COOP=auto with the start's mods value. Only a console with the same

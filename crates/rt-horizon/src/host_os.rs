@@ -14,6 +14,9 @@ mod account;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod applet;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod coop;
 mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
@@ -37,6 +40,9 @@ mod mii;
 #[cfg(target_os = "android")]
 mod nvdrv;
 mod objmap;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod offline;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-opus"))]
 mod opus;

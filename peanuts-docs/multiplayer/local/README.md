@@ -115,8 +115,8 @@ contain the devices' network addresses.
 | The app: Play together, the room beacon and Rooms nearby, room codes, the compatibility check, the player ID | `app/src/main/java/dev/peanuts/local/` |
 | The in-game Players tab | `app/src/main/java/dev/peanuts/ingame/PlayersTab.java`, `PlayersList.java` |
 | The start lines the app writes (`DM_COOP`, `DM_UID`, `DM_COOP_MODS`, `DM_COOP_DISCOVERY`) | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md), How it is used |
-| The host: nn::ldn, nn::socket and nn::pctl over the Co-op module | `engine/host/hle_coop.c` |
-| The room for the app, the host's kick | `crates/rt-multiplayer/src/local/room.rs` (`coop_room_snap` in `coop_ldn.c`, `hle_coop.c`) |
+| The host: nn::ldn, nn::socket and nn::pctl over the Co-op module | `crates/rt-horizon/src/host_os/coop.rs` |
+| The room for the app, the host's kick | `crates/rt-multiplayer/src/local/room.rs` (`coop_room_snap` in `coop_ldn.c`, `host_os/coop.rs`) |
 | The transport between the devices, its protocol | [engine/peanuts/coop/README.md](../../../engine/peanuts/coop/README.md) |
 | Tests | JVM tests in `app/src/jvmtest/java/dev/peanuts/local/`, `tests/test_local_*.py`, and the host tests `coop-sec-hash`, `net-coop` and `peanuts-local` (`make -C engine/host/tests`) |
 

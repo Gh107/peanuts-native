@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_coop_set_event			gone			dead: the stand-in of a build without the co-op module, which had one caller, hle_offline.c

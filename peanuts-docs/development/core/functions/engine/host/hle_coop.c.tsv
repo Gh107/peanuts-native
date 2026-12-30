@@ -1,0 +1,19 @@
+kind	name	function	commit	fate	where	test	why
+function	bsd_to_linux			moved	crates/rt-horizon/src/host_os/coop.rs::linux_error	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	c_build			moved	crates/rt-horizon/src/host_os/coop.rs::build	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	c_log			moved	crates/rt-horizon/src/host_os/coop.rs::on_log	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	c_mods			moved	crates/rt-horizon/src/host_os/coop.rs::mods	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	c_sleep			moved	crates/rt-horizon/src/host_os/coop.rs::on_sleep	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	c_state			moved	crates/rt-horizon/src/host_os/coop.rs::on_state	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_active_play			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_active_play	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_has_node			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_has_node	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_node			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_node	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_node_made			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_node_made	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_ret			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_ret	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_room_disc_set			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_room_disc_set	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_room_reject			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_room_reject	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_room_snap			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_room_snap	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_set_event			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_set_event	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_trace			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_trace	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	dm_coop_vfd			moved	crates/rt-horizon/src/host_os/coop.rs::dm_coop_vfd	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	node_make			moved	crates/rt-horizon/src/host_os/coop.rs::make	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	

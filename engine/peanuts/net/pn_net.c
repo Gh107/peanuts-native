@@ -148,7 +148,7 @@ unsigned pn_net_connect_failed(void) { return atomic_load(&g_connect_failed); }
 int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g]); }
 
 // ---------- Peanuts Co-op beside online play: one start with both ----------
-// Local wireless over IP (DM_COOP, engine/host/hle_coop.c) serves the game's local play on the same socket calls. With both on, a datagram socket the game makes while
+// Local wireless over IP (DM_COOP, crates/rt-horizon/src/host_os/coop.rs) serves the game's local play on the same socket calls. With both on, a datagram socket the game makes while
 // its LDN is open (an access point or a station, or after SetLocalNetworkMode(true)) is the co-op module's virtual socket, as it is without online play; every other
 // socket is Android's, on the internet. A game is in one of the two modes at a time: its local play opens the LDN before it makes its sockets and closes it after.
 // The virtual descriptors (COOP_FD_BASE.., DM_COOP_FD_MAX of them) are never handed out here (fd_new), so each call tells the two apart by number; a virtual

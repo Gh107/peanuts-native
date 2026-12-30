@@ -6,7 +6,7 @@
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`host_os/account.rs`).
 //! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
 //! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
-//! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
+//! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
 //! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`host_os/sf.rs`).
@@ -64,7 +64,7 @@
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
-//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
+//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `host_os/offline.rs`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
