@@ -14,7 +14,9 @@
 //! The gyro is integrated into the orientation, and the measured gravity pulls its tilt back while the acceleration is
 //! near 1 G (Mahony). Yaw drifts freely, as on the console without a recenter.
 //!
-//! The C side keeps the sources, their locks, times and histories, and reads the switches.
+//! [live] keeps the sources and their histories. The C side reads the switches and clocks.
+
+pub mod live;
 
 use std::f32::consts::PI;
 use std::ffi::{CStr, c_char};

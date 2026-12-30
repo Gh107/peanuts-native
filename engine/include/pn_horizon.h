@@ -328,6 +328,8 @@
 
 #define PN_MII_SHAPE_FILE 85515
 
+#define PN_MOTION_STALE_NS 300000000
+
 /**
  * The time between two samples: the sensor's 200 Hz.
  */
@@ -752,6 +754,12 @@ typedef enum PnKeyDiagKind {
     PnKeyDiagKind_UnknownKey = 1,
     PnKeyDiagKind_Overflow = 2,
 } PnKeyDiagKind;
+
+typedef enum PnMotionSource {
+    PnMotionSource_Controller,
+    PnMotionSource_Phone,
+    PnMotionSource_Hid,
+} PnMotionSource;
 
 typedef enum PnOePushResult {
     PnOePushResult_Pushed = 0,
@@ -2066,6 +2074,37 @@ typedef struct PnMotion {
 } PnMotion;
 
 /**
+ * What the game finds on one npad.
+ */
+typedef struct PnPad {
+    /**
+     * The player there, -1 for none.
+     */
+    int32_t player;
+    /**
+     * The style the game is told, 0 for none.
+     */
+    uint32_t style;
+    /**
+     * The players whose controllers this one is made of; 0 without a player.
+     */
+    uint32_t sources;
+} PnPad;
+
+/**
+ * The host takes one snapshot of the npad, activity times and shake interval per read.
+ */
+typedef struct PnMotionRead {
+    struct PnPad pad;
+    int32_t phone_mode;
+    uint64_t used[PN_PAD_PLAYERS];
+    uint64_t now_ns;
+    uint64_t guest_ns;
+    uint64_t shake_start;
+    uint64_t shake_end;
+} PnMotionRead;
+
+/**
  * nn::hid::SixAxisSensorState: acceleration in G, angular velocity in revolutions/s, angle in revolutions, and the
  * controller's three axes in the world.
  */
@@ -2367,24 +2406,6 @@ typedef struct PnPadSlots {
      */
     uint64_t pressed[PN_PAD_PLAYERS];
 } PnPadSlots;
-
-/**
- * What the game finds on one npad.
- */
-typedef struct PnPad {
-    /**
-     * The player there, -1 for none.
-     */
-    int32_t player;
-    /**
-     * The style the game is told, 0 for none.
-     */
-    uint32_t style;
-    /**
-     * The players whose controllers this one is made of; 0 without a player.
-     */
-    uint32_t sources;
-} PnPad;
 
 /**
  * What decides who is on which npad.
@@ -4338,6 +4359,43 @@ void pn_hz_motion_fill(const struct PnMotion *motion,
                        float *gyro,
                        float *angle,
                        float *direction);
+
+void pn_hz_motion_clear(int32_t player, enum PnMotionSource source);
+
+/**
+ * Publish a sample. Return true only when a diagnostic sample was written to log.
+ *
+ * # Safety
+ * acc and rot each point to three floats. map is a valid controller mapping. log is null
+ * or points to space for one motion, distinct from the inputs.
+ */
+bool pn_hz_motion_push(int32_t player,
+                       enum PnMotionSource source,
+                       uint64_t now,
+                       uint64_t sample_ns,
+                       const float *acc,
+                       const float *rot,
+                       const struct PnMotionMap *map,
+                       float sensitivity,
+                       struct PnMotion *log);
+
+/**
+ * # Safety
+ * read must point to a valid snapshot.
+ */
+bool pn_hz_motion_rest(const struct PnMotionRead *read);
+
+/**
+ * Write all requested entries newest first, repeating the oldest retained reading beyond 40.
+ *
+ * # Safety
+ * read must point to a valid snapshot. For positive n, out must be writable for n entries
+ * and must not alias read.
+ */
+int32_t pn_hz_motion_states(const struct PnMotionRead *read,
+                            uint32_t handle,
+                            struct PnSixAxisState *out,
+                            int32_t n);
 
 /**
  * The state of a connected sensor at a 5 ms tick. Without a live motion the controller lies flat: gravity (0, 0, -1), no

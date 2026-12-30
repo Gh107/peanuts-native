@@ -667,23 +667,10 @@ HLE_FORCE_BIG("_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultI
 // guest clock, as the sensor's 200 Hz, and numbered by time, so a history read returns the samples at those times. Super Mario Odyssey reads all 16 entries of GetSixAxisSensorStates
 // whatever count comes back (main+0x93fd84), takes the newest entry's acceleration for its swing detection (main+0x626244) and its angular velocity, angle and direction (main+0x5d72d4)
 typedef PnSixAxisState SixAxisState;
-enum { SIX_PERIOD_NS = PN_SIX_AXIS_PERIOD_NS };
-static int shaking(uint64_t t) { return t >= atomic_load(&g_shake_t0) && t < atomic_load(&g_shake_end); }
-// Live motion (dm_motion_set: a controller's gyro and accelerometer, front_mac.m / DmGamepad.m through motion_apple.h; dm_motion_set_switch: the iPhone's own, already in the
-// Switch frame, DmGamepad.m): while a player's samples keep arriving (within
-// MOTION_STALE_NS on the host clock) their six-axis sensor reports them (crates/rt-horizon/src/motion.rs) instead of lying flat; a shake (DM_BTN_SHAKE) still
-// adds its side-to-side acceleration.
-// Every history entry is the newest sample, numbered by time. DM_MOTION=0 ignores live motion; DM_MOTION_AXES / DM_MOTION_ACC_SIGN map Apple's axes (PnMotionMap);
-// DM_MOTION_SENS scales the phone's rotation rates (a controller's are real turns); DM_MOTION_LOG=1 logs player 1's mapped sample once a second, for checking the axes
-enum { MOTION_STALE_NS = 300000000 };
-// hist: the last MOTION_HIST samples with their times (hist_n of them, the newest at hist_w - 1), for the history a game reads (motion_live_hist, six_states)
-enum { MOTION_HIST = 64 };
-typedef struct { pthread_mutex_t mu; PnMotion st; uint64_t last_ns, received_ns, logged; struct { PnMotion st; uint64_t t; } hist[MOTION_HIST]; uint32_t hist_w, hist_n; } live_motion;
-static live_motion g_motion[DM_PLAYERS] = {[0 ... DM_PLAYERS - 1] = {.mu = PTHREAD_MUTEX_INITIALIZER}};
-static live_motion g_hid_motion[DM_PLAYERS] = {[0 ... DM_PLAYERS - 1] = {.mu = PTHREAD_MUTEX_INITIALIZER}};
-static live_motion g_phone_motion = {.mu = PTHREAD_MUTEX_INITIALIZER};
+// Keep the transport entry points, switches and log here. motion/live.rs owns each source's orientation,
+// timestamps and sample ring. DM_MOTION_AXES and DM_MOTION_ACC_SIGN map controller samples to the Switch frame.
 static pthread_once_t g_motion_once = PTHREAD_ONCE_INIT;
-static PnMotionMap g_motion_map; static float g_motion_gain = 0.5f, g_motion_dz = -1; static _Atomic float g_motion_sens = 1; static int g_motion_off, g_motion_log, g_phone_mode;
+static PnMotionMap g_motion_map; static _Atomic float g_motion_sens = 1; static int g_motion_off, g_motion_log, g_phone_mode;
 static void motion_env(void) {
     const char *e = pn_env_get("DM_MOTION"); g_motion_off = e && !atoi(e);
     if (!pn_hz_motion_map(pn_env_get("DM_MOTION_AXES"), &g_motion_map)) LOG("[hid] DM_MOTION_AXES='%s' is not like \"x,-z,y\": using x,y,z", pn_env_get("DM_MOTION_AXES"));
@@ -692,123 +679,38 @@ static void motion_env(void) {
     g_motion_log = (e = pn_env_get("DM_MOTION_LOG")) && atoi(e);
     e = pn_env_get("DM_PHONE_MOTION"); g_phone_mode = !e || !strcmp(e, "auto") ? -1 : !!atoi(e);
 }
-static void motion_set(int p, const float acc[3], const float rot[3], int source, uint64_t sample_ns) {
-    if (p < 0 || p >= DM_PLAYERS || (source == 1 && p)) return;
+static void publish_motion(int p, const float acc[3], const float rot[3], PnMotionSource source, uint64_t sample_ns) {
     pthread_once(&g_motion_once, motion_env); if (g_motion_off) return;
-    static const PnMotionMap identity = {{0, 1, 2}, {1, 1, 1}, 1, 1};
-    // Each transport owns its orientation. HID batches carry three sample times; arrival time controls freshness, never their integration intervals.
-    live_motion *m = source == 1 ? &g_phone_motion : source == 2 ? &g_hid_motion[p] : &g_motion[p];
-    uint64_t now = now_ns(), t = sample_ns ? sample_ns : now;
-    if (!t || t > now || now - t > MOTION_STALE_NS) return;
-    pthread_mutex_lock(&m->mu);
-    if (!m->last_ns || now - m->received_ns > MOTION_STALE_NS) { m->st = pn_hz_motion_start(); m->last_ns = 0; m->hist_n = 0; /* the history starts again too */ }
-    if (m->last_ns && t <= m->last_ns) { pthread_mutex_unlock(&m->mu); return; }
-    float dt = m->last_ns && t > m->last_ns ? (float)((double)(t - m->last_ns) / 1e9) : 0;
-    float rs[3] = {rot[0], rot[1], rot[2]};
-    pn_hz_motion_shape(rs, source == 1 ? atomic_load(&g_motion_sens) : 1, g_motion_dz >= 0 ? g_motion_dz : source == 1 ? 0.5f * (float)M_PI / 180 : 0);
-    pn_hz_motion_update(&m->st, source ? &identity : &g_motion_map, acc, rs, dt, g_motion_gain);
-    if (g_motion_log && !p && t - m->logged > 1000000000ull) {
-        m->logged = t;
+    PnMotion m;
+    if (pn_hz_motion_push(p, source, now_ns(), sample_ns, acc, rot, &g_motion_map, atomic_load(&g_motion_sens), g_motion_log ? &m : NULL))
         LOG("[hid] motion player 1 (%s): acc %+.2f %+.2f %+.2f G, gyro %+.3f %+.3f %+.3f rev/s (flat and still should read acc 0 0 -1)",
-            source == 1 ? "phone" : source == 2 ? "controller HID" : "controller", m->st.acc[0], m->st.acc[1], m->st.acc[2], m->st.gyro[0], m->st.gyro[1], m->st.gyro[2]);
-    }
-    m->last_ns = t; m->received_ns = now;
-    m->hist[m->hist_w % MOTION_HIST].st = m->st; m->hist[m->hist_w % MOTION_HIST].t = t; m->hist_w++; if (m->hist_n < MOTION_HIST) m->hist_n++;   // the history (motion_live_hist)
-    pthread_mutex_unlock(&m->mu);
+            source == PnMotionSource_Phone ? "phone" : source == PnMotionSource_Hid ? "controller HID" : "controller",
+            m.acc[0], m.acc[1], m.acc[2], m.gyro[0], m.gyro[1], m.gyro[2]);
 }
 void dm_motion_sens(float f) { pthread_once(&g_motion_once, motion_env); if (f > 0) atomic_store(&g_motion_sens, f); }   // live, from the in-game panel (after the env's value)
-void dm_motion_set(int p, const float acc[3], const float rot[3]) { motion_set(p, acc, rot, 0, 0); }
-void dm_motion_set_switch(int p, const float acc[3], const float rot[3]) { motion_set(p, acc, rot, 1, 0); }
-void dm_motion_set_switch_at(int p, const float acc[3], const float rot[3], uint64_t t) { motion_set(p, acc, rot, 1, t); }   // with the sample's own time on the host clock (0: now)
-void dm_motion_set_hid(int p, const float acc[3], const float rot[3], uint64_t t) { if (t) motion_set(p, acc, rot, 2, t); }
+void dm_motion_set(int p, const float acc[3], const float rot[3]) { publish_motion(p, acc, rot, PnMotionSource_Controller, 0); }
+void dm_motion_set_switch(int p, const float acc[3], const float rot[3]) { publish_motion(p, acc, rot, PnMotionSource_Phone, 0); }
+void dm_motion_set_switch_at(int p, const float acc[3], const float rot[3], uint64_t t) { publish_motion(p, acc, rot, PnMotionSource_Phone, t); }   // with the sample's own time on the host clock (0: now)
+void dm_motion_set_hid(int p, const float acc[3], const float rot[3], uint64_t t) { if (t) publish_motion(p, acc, rot, PnMotionSource_Hid, t); }
 void dm_motion_clear(int p) {
     if (p < 0 || p >= DM_PLAYERS) return;
-    pthread_mutex_lock(&g_motion[p].mu); g_motion[p].last_ns = 0; pthread_mutex_unlock(&g_motion[p].mu);
+    pn_hz_motion_clear(p, PnMotionSource_Controller);
     atomic_store(&g_pad_used[p], 0);   // another controller's from now on
 }
-void dm_motion_clear_hid(int p) {
-    if (p < 0 || p >= DM_PLAYERS) return;
-    pthread_mutex_lock(&g_hid_motion[p].mu); g_hid_motion[p].last_ns = 0; pthread_mutex_unlock(&g_hid_motion[p].mu);
-}
-static uint64_t motion_copy(live_motion *m, PnMotion *out) {   // copies a source while it is fresh; returns its timestamp
-    uint64_t t;
-    pthread_mutex_lock(&m->mu);
-    t = m->last_ns && now_ns() - m->received_ns <= MOTION_STALE_NS ? m->last_ns : 0;
-    if (t) *out = m->st;
-    pthread_mutex_unlock(&m->mu);
-    return t;
-}
-// The source of player p's motion (pn_hz_pad_motion_from), a copy of its state in *out; NULL for none
-static live_motion *motion_source(int p, PnMotion *out) {
-    if (p < 0 || p >= DM_PLAYERS) return NULL;
+void dm_motion_clear_hid(int p) { pn_hz_motion_clear(p, PnMotionSource_Hid); }
+
+static PnMotionRead motion_snapshot(uint32_t h) {
     pthread_once(&g_motion_once, motion_env);
-    PnMotion phone, st[DM_PLAYERS];
-    bool own = !p && g_phone_mode && motion_copy(&g_phone_motion, &phone);
-    if (!p && g_phone_mode > 0) { *out = phone; return own ? &g_phone_motion : NULL; }
-    // Match the button path: in a one-player game, a controller in another slot also drives player 1.
-    uint32_t src = player_sources(p), fresh = 0; live_motion *of[DM_PLAYERS];
-    uint64_t used[DM_PLAYERS];
-    for (int i = 0; i < DM_PLAYERS; i++) {
-        used[i] = atomic_load(&g_pad_used[i]);
-        of[i] = &g_motion[i];
-        if (!(src >> i & 1)) continue;
-        if (!motion_copy(of[i], &st[i])) of[i] = &g_hid_motion[i];
-        if (of[i] == &g_motion[i] || motion_copy(of[i], &st[i])) fresh |= 1u << i;
-    }
-    int from = pn_hz_pad_motion_from(src, fresh, used, own);
-    if (from < 0) return NULL;
-    *out = from == PN_PAD_DEVICE ? phone : st[from];
-    return from == PN_PAD_DEVICE ? &g_phone_motion : of[from];
+    PnMotionRead read = {.pad = pad_on(h >> 8 & 0xff), .phone_mode = g_phone_mode, .now_ns = now_ns(), .guest_ns = guest_ns(),
+                         .shake_start = atomic_load(&g_shake_t0), .shake_end = atomic_load(&g_shake_end)};
+    for (int i = 0; i < DM_PLAYERS; i++) read.used[i] = atomic_load(&g_pad_used[i]);
+    return read;
 }
-static int motion_live(int p, PnMotion *out) { return motion_source(p, out) != NULL; }
-// the history of a player's live motion, as a console's six-axis history holds it: out[i] is the sample that was current i * SIX_PERIOD_NS ago (out[0] the
-// newest; times before the oldest kept sample give that one). Every entry used to be the newest sample, so a game that reads the states since its last frame (The Legend
-// of Zelda: Breath of the Wild: GetSixAxisSensorStates once a frame at 30 fps, the phone's gyroscope at 109 Hz on an AYN Thor) got one of the three or four samples of the
-// frame and the turn of the others never reached it. Returns how many were filled: 0 when the source is not fresh. The source is chosen as motion_live chooses it
-static int motion_hist(live_motion *m, PnMotion *out, int n) {
-    pthread_mutex_lock(&m->mu);
-    uint64_t now = now_ns();
-    int ok = m->last_ns && now - m->received_ns <= MOTION_STALE_NS && m->hist_n;
-    if (ok) {
-        uint32_t k = 0;   // how many samples back from the newest
-        for (int i = 0; i < n; i++) {
-            uint64_t ti = now > (uint64_t)i * SIX_PERIOD_NS ? now - (uint64_t)i * SIX_PERIOD_NS : 0;
-            while (k + 1 < m->hist_n && m->hist[(m->hist_w - 1 - k) % MOTION_HIST].t > ti) k++;
-            out[i] = m->hist[(m->hist_w - 1 - k) % MOTION_HIST].st;
-        }
-    }
-    pthread_mutex_unlock(&m->mu);
-    return ok ? n : 0;
-}
-static int motion_live_hist(int p, PnMotion *out, int n) {
-    PnMotion now;
-    live_motion *m = n > 0 ? motion_source(p, &now) : NULL;
-    return m ? motion_hist(m, out, n) : 0;
-}
-// One state, of a live motion or (ms NULL) of the controller lying flat
-static void six_sample(SixAxisState *s, int64_t samp, const PnMotion *ms, int shakes) {
-    uint64_t t = (uint64_t)samp * SIX_PERIOD_NS;
-    int64_t shake = shakes && shaking(t) ? (int64_t)(t - atomic_load(&g_shake_t0)) : -1;
-    pn_hz_six_axis_state(s, samp, ms, shake);
-}
-// SixAxisSensorHandle: the console's own numbering, which the SDK's sensor fusion makes its handles in too (sensor_handles.rs). A handle reads as connected while its controller is connected
-// in that style; otherwise its entries are zero (not connected) and the count 0.
-// Only player 1's controller shakes (DM_BTN_SHAKE comes from the keyboard, the iPhone and DM_KEYS, all player 1)
-static int six_connected(uint32_t h) { return (style_of(h >> 8 & 0xff) & pn_hz_six_axis_styles(h)) != 0; }
-static int six_states(SixAxisState *out, int n, uint32_t h) {
+static int read_sensor(SixAxisState *out, int n, uint32_t h) {
     if (n <= 0) return 0;
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_poll(0, now_ns()), (void)0);
-    if (!six_connected(h)) { memset(out, 0, sizeof *out * (size_t)n); return 0; }
-    int64_t samp = (int64_t)(guest_ns() / SIX_PERIOD_NS);
-    int pl = pad_on(h >> 8 & 0xff).player, shakes = pl == 0;
-    PnMotion ms;
-    if (motion_live(pl, &ms)) {
-        enum { HN = 40 }; PnMotion hs[HN]; int hn = n > 1 ? motion_live_hist(pl, hs, n < HN ? n : HN) : 0;   // each entry is the sample of its time (motion_live_hist), not the newest
-        for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, i < hn ? &hs[i] : hn ? &hs[hn - 1] : &ms, shakes);
-        return n;
-    }
-    for (int i = 0; i < n; i++) six_sample(&out[i], samp - i, NULL, shakes);
-    return n;
+    PnMotionRead read = motion_snapshot(h);
+    return pn_hz_motion_states(&read, h, out, n);
 }
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", "six-axis sensor handles: two for handheld / dual Joy-Cons, one otherwise",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
@@ -846,7 +748,7 @@ HLE_FORCE("_ZN2nn3hid24SetNmousePointerPositionENS0_12NmouseHandleEii", "Joy-Con
 HLE_FORCE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", "six-axis sensor states: every requested entry, newest first",
           int, h_hid_SixStates, SixAxisState *out, int n, const uint32_t *h) {
     { static _Atomic int said; if (n > 0 && !atomic_exchange(&said, 1)) LOG("hid: the game reads %d six-axis state%s at a time%s", n, n == 1 ? "" : "s", n == 1 ? "" : " (each the sample of its time)"); }   // once, for a motion report
-    return six_states(out, n, *h); }
+    return read_sensor(out, n, *h); }
 // Vibration handles as libnx hid.c _hidGetVibrationDeviceHandles makes them (pads.rs). Only the styles this host connects are exposed.
 static uint32_t vib_targets(uint32_t h) {
     uint32_t style = pn_hz_pad_vib_style(h);
@@ -991,11 +893,10 @@ HLE_FORCE("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", "gesture states,
 
 // Six-axis details: the current state, at rest unless shaking, fusion off
 HLE_FORCE("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", "six-axis sensor; always sampling on the host", void, h_hid_SixStop, const uint32_t *h) { (void)h; }
-HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor current state", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) { six_states(s, 1, *h); }
+HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor current state", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) { read_sensor(s, 1, *h); }
 HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six-axis sensor at rest: yes unless player 1's is shaking or a live controller is turning", unsigned, h_hid_SixRest, const uint32_t *h) {
-    int pl = pad_on(*h >> 8 & 0xff).player; PnMotion ms;
-    if (motion_live(pl, &ms)) return fabsf(ms.gyro[0]) + fabsf(ms.gyro[1]) + fabsf(ms.gyro[2]) < 0.01f && !(pl == 0 && shaking(guest_ns()));
-    return pl != 0 || !shaking(guest_ns());
+    PnMotionRead read = motion_snapshot(*h);
+    return pn_hz_motion_rest(&read);
 }
 // The console's own six-axis sensor (SevenSixAxisSensor, the body's orientation in handheld mode; The Legend of Zelda: Breath of the Wild): takes a work buffer and is switched through the hid service. The host provides none: switching succeeds, 0 states
 HLE_FORCE("_ZN2nn3hid28InitializeSevenSixAxisSensorEPvm", "console six-axis sensor initialization; not provided by the host", Result, h_hid_SevenInit, void *buf, size_t n) { (void)buf; (void)n; return RES_OK; }
