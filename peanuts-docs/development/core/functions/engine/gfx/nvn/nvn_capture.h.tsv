@@ -1,2 +1,9 @@
 kind	name	function	commit	fate	where	test	why
 function	cap_buf_free			moved	crates/rt-nvn/src/capture.rs::pn_nvn_cap_buf_free	crates/rt-nvn/src/capture.rs::the_file_has_its_chunks_one_after_the_other	
+function	cap_addr			moved	crates/rt-vk-backend/src/diag/capture/memory.rs::encoded	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_addr_off			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::address	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_addr_region			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::address	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_is_addr			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::is_address	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_obj			moved	crates/rt-vk-backend/src/diag/capture/objects.rs::encoded	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_obj_index			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::object	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	cap_obj_kind			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::object	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	

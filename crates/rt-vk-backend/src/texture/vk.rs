@@ -515,7 +515,7 @@ pub(crate) struct BufferImageCopy {
 /// `VkMemoryRequirements`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct MemoryRequirements {
+pub(crate) struct MemoryRequirements {
     pub size: u64,
     pub alignment: u64,
     pub types: u32,
@@ -524,7 +524,7 @@ pub(super) struct MemoryRequirements {
 /// `VkImageFormatProperties`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct ImageFormatProperties {
+pub(crate) struct ImageFormatProperties {
     pub extent: [u32; 3],
     pub levels: u32,
     pub layers: u32,
@@ -535,7 +535,7 @@ pub(super) struct ImageFormatProperties {
 /// `VkFormatProperties`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct FormatProperties {
+pub(crate) struct FormatProperties {
     pub linear: u32,
     pub optimal: u32,
     pub buffer: u32,

@@ -78,8 +78,7 @@ fn shown(format: i32) -> Option<(usize, Rgb)> {
 /// # Safety
 ///
 /// `pixels` has the pixels, `out` has room for `(width * 4 + 1) * height` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_picture(
+pub unsafe fn pn_vkb_cap_picture(
     pixels: *const u8,
     width: u32,
     height: u32,

@@ -3151,7 +3151,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     pthread_mutex_unlock(&g_tmu);
 }
 
-// ---------- The frame capture (vka_capture.c, DM_NVN_CAPTURE) and its replayer (vka_replay.c) ----------
+// ---------- The frame capture (rt-vk-backend diag/host/capture.rs, DM_NVN_CAPTURE) and its replayer (rt-vk-backend diag/host/frame_replay.rs) ----------
 // Read under the texture lock: a registry entry (0 = none registered at id; *n = the table's size), a sampler entry, whether the CPU wrote a serial before its image existed,
 // and an image a texture would share at its first use (same storage and shape: vka_tex_get), with a reference the caller drops (vka_tex_drop)
 int vka_cap_treg(int index, tex_t *t, view_t *v, uint8_t *has_v, uint8_t *img, int *n, int *host_id) {   // PEANUTS(upstream-candidate)

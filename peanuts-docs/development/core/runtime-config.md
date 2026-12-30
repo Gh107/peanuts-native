@@ -58,7 +58,7 @@ Under `engine/gfx/` and `engine/host/` no env read is left outside the four allo
 - **Rust runtime crates**: discovers every `.rs` source under `crates/rt-*` except `crates/rt-config/` (`13` files across `rt-gpu-hal`, `rt-framegen`, and `rt-companion`) and fails on any `std::env::var`, `env::var_os`, or `env::vars*` usage.
 - **C/C++ sources, deny-by-default**: every `.c`, `.cc`, `.cpp`, `.h`, `.hpp`, and `.inc` file under `engine/gfx/` and `engine/host/` is checked without a list (`DENY_ROOTS`), plus the Peanuts host services, coop, net, profile, and mod library files named in `MIGRATED_C_FILES` (`engine/peanuts/`, `engine/mods/`). After stripping comments and string literals (`CodeStripper`) it rejects any `getenv()`, `secure_getenv()`, or `VKA_ENV*` call.
 - **The `VKA_ENV` boundary**: `vka.h` (declares the cached readers and their macros) and `vka_ctl.c` (implements them on `pn_env_get`) may use the `VKA_ENV` kind; `getenv()` stays forbidden there.
-- **Allowlist**: exceptions live in `scripts/hotpath_env_allowlist.tsv` (`<path or glob>` TAB `<reason>`, at most 20 entries): unit tests (`engine/**/tests/**`), the conformance runner (`vka_conformance.c`), the driver loader (`vka_driver.c`: it opens the driver before rt-config exists and sets Turnip's `FD_DEV_FEATURES`), and the replay tool (`vka_replay.c`). An entry that matches no checked file, or a file without an env read left, fails the check, so the list only shrinks. The run ends with `allowlist <n>/20 entries`.
+- **Allowlist**: exceptions live in `scripts/hotpath_env_allowlist.tsv` (`<path or glob>` TAB `<reason>`, at most 20 entries): unit tests (`engine/**/tests/**`), the conformance runner (`vka_conformance.c`), the driver loader (`vka_driver.c`: it opens the driver before rt-config exists and sets Turnip's `FD_DEV_FEATURES`), and the replay tool (`rt-vk-backend diag/host/frame_replay.rs`). An entry that matches no checked file, or a file without an env read left, fails the check, so the list only shrinks. The run ends with `allowlist <n>/20 entries`.
 
 ## `PnEngineConfig` C99 ABI architecture
 
@@ -106,7 +106,7 @@ typedef struct PnEngineConfig {
     struct PnPsoConfig pso;                /* vka_pso.c / vka_shlib.c */
     struct PnDrawConfig draw;              /* vka_draw.c */
     struct PnTexConfig tex;                /* vka_tex.c */
-    struct PnExecConfig exec;              /* vka_exec.c / vka_nanscan.c */
+    struct PnExecConfig exec;              /* vka_exec.c / rt-vk-backend diag/host/nanscan.rs */
     struct PnMemConfig mem;                /* vka_mem.c / vka_fd_alias.h */
     struct PnShaderConfig shader;          /* vka_shader.c / vka_spvpatch.c */
 } PnEngineConfig;
@@ -161,7 +161,7 @@ Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `P
    - Fixed-capacity shader-key tables: `disp_obj_keys[64]` (`disp_obj_nkeys`), `sb_peek_keys[64]` (`sb_peek_nkeys`, `sb_peek_words[8]`, `sb_peek_nwords`), `ub_peek_keys[64]` (`ub_peek_nkeys`, `ub_peek_words[8]`, `ub_peek_nwords`), `tex_peek_keys[64]` (`tex_peek_nkeys`), `draw_skip_keys[64]` (`draw_skip_nkeys`).
 5. **`PnTexConfig` (`vka_tex.c`)**:
    - `sparse_plain_all` (`-1`), `zerolog_limit` (`0`), `tex_linger_fresh` (`-1`), `samp_slots` (`32768`), `img_decl_remake` (`-1`), `img_family` (`true`), `sparse_plain_track` (`true`), `tex_linger` (`true`), `pool_fb` (`true`), `share_miss` (`false`), `sparse_res` (`true`).
-6. **`PnExecConfig` (`vka_exec.c`, `vka_nanscan.c`)**:
+6. **`PnExecConfig` (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`)**:
    - `nanscan_serial` (`0`), `nanscan_fs` (`0`), `nanscan_from_frame` (`-1`), `skip_warn_pct` (`5`), `ts_log` (`0`), `rc_log_lines` (`0`), `nanscan_level` (`0..=2`), `nanscan_big_bits` (`0.0`), `nanscan_lines` (`0` -> `200`), `nanscan_step` (`64`), `nanscan_draws_from` (`0`), `nanscan_draws_to` (`u32::MAX`), `occlusion` (`true`), `mesh_scan_always` (`false`).
 7. **`PnMemConfig` (`vka_mem.c`, `vka_fd_alias.h`)**:
    - `mem_fileback_ram_gb` (`9`), `place_part_mb` (`1024`), `giveback_async` (`-1`), `mem_fileback` (`-1`), `placed` (`true`), `prefault` (`true`), `release_part` (`true`), `defer_free` (`false`), `lc_global` (`true`), `vwin` (`true`), `fd_alias` (`true`), `pool_blocks` (`true`).

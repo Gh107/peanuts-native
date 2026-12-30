@@ -18,7 +18,7 @@
 //   CPU sets is a gate instead: replayed at once, the GPU waits (vka_qsched.h "Waits for the CPU"; DM_VK_EVENT_WAIT=2 parks it as in v0.2.8).
 // The game runs at most DM_VK_WORKER_FRAMES (default 1) presents ahead of the worker. DM_VK_WORKER=0 replays inline on the submitting thread, as before (waits pass).
 #include "vka.h"
-#include "vka_capture.h"
+#include "vka_hal.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
 #include "../nvn/nvn_gpu.h"
@@ -35,7 +35,7 @@
 #define WRK_CFG(field, def) (def)
 #define WRK_LIVE(field, def) (def)
 #endif
-void vka_exec_sub_frame(uint64_t f);
+uint64_t vka_frame(void); void vka_exec_sub_frame(uint64_t f);
 void vka_rp_gate(uint64_t g, VkEvent ev);   // vka_exec.c
 static uint64_t wns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 // Where the time goes (logged every 300 presents): the worker busy replaying, idle waiting for a job; the game waiting for room in the queue

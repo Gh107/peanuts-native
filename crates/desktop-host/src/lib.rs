@@ -919,6 +919,10 @@ mod platform {
         dm_host_work_add(n: c_int) -> () = ();
         dm_keys_stop() -> () = ();
         dm_thread_native_wait(entering: c_int) -> () = ();
+        // No game's threads to stop, and no main module.
+        dm_guest_stop_all(ns: u64) -> c_int = 0;
+        dm_guest_resume_all() -> () = ();
+        dm_main_build_id() -> *const c_char = c"".as_ptr();
     }
 
     /// The player's cap is `DM_FPS_TARGET`'s. Only the front end asks, which is linked with the replay.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! `nvnMemoryPoolMapVirtual`, and the names the replay reads virtual pools by (`vka_mem.c`, `vka_draw.c`, `vka_tex.c`,
-//! `vka_capture.c`). What they are: `rt-memory` `virtual_pools`.
+//! `rt-vk-backend diag/host/capture.rs`). What they are: `rt-memory` `virtual_pools`.
 
 use crate::memory_pools::{pn_nvn_mapping_uses, pn_nvn_pool_used};
 use crate::record::{PnNvnImpl, implementations, named};

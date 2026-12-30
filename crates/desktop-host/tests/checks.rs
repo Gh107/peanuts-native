@@ -4,15 +4,50 @@
 //! its switches are read once.
 #![cfg(all(target_os = "linux", target_arch = "x86_64", feature = "native-replay"))]
 
-use std::ffi::{c_int, c_void};
-use std::path::Path;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
 const ICD: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
 
 unsafe extern "C" {
     fn nxhost_vk_selftest(window: *mut c_void, frames: c_int) -> c_int;
+    fn nxhost_replay(argc: c_int, argv: *const *const c_char) -> c_int;
+    fn vka_init() -> c_int;
+    fn profile_rt_load(path: *const c_char) -> *const c_char;
+    fn nvn_new_serial() -> u64;
+    fn pn_tex_layout(d: *const Description, switch2: bool, out: *mut [u64; 5]);
+    fn gpb_tex_init(t: *const Texture);
+    fn gpb_tex_cpu_written(t: *const Texture);
+    fn gpb_pool_add(mem: *const u8, size: u64);
+    fn gpb_pool_need(mem: *const u8, size: u64, why: *const c_char);
+    fn gpb_queue_activate(queue: u64);
+    fn gpb_sub_begin();
+    fn gpb_exec(list: *const u64);
+    fn gpb_sub_commit() -> u64;
+    fn gpb_finish();
+    fn nvn_cap_submit(n: c_int, handles: *const u64);
+    fn nvn_cap_submit_end();
+    fn nvn_cap_present(t: *const Texture, crop: *const c_int);
+    fn mmap(at: *mut u8, n: usize, access: c_int, flags: c_int, fd: c_int, from: i64) -> *mut u8;
+}
+
+/// `PnNvnTexDesc`: target, format, flags, samples, width, height, depth, levels, stride, block height.
+type Description = [u32; 10];
+
+/// `PnNvnTexture`
+#[repr(C)]
+struct Texture {
+    magic: [u8; 4],
+    d: Description,
+    built: [u8; 4],
+    layout: [u64; 5],
+    mem: *mut u8,
+    pool: *mut c_void,
+    offset: i64,
+    packaged: [u8; 8],
+    serial: u64,
 }
 
 /// What a process of its own says and whether it ended well; `None` where there is no software driver.
@@ -94,4 +129,190 @@ fn the_nan_scan_counts_a_passs_texels() {
     };
     let line = "4096 texels; above 1/1024 x 50.0% y 50.0% z 50.0% w 50.0%; max x 1 y 1 z 1 w 1";
     assert!(ok && said.contains(line), "{said}");
+}
+
+/// A profile as a pack has it, for its title ID: a capture is of a title.
+fn profile() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out =
+        std::env::temp_dir().join(format!("desktop-checks-{}.profile.bin", std::process::id()));
+    let mut python = Command::new("python3");
+    python.arg(root.join("engine/peanuts/profile/gen_runtime_profile.py"));
+    python.args(["profile", "0100000000010000"]).arg(&out);
+    assert!(python.output().unwrap().status.success());
+    out
+}
+
+fn texture(mem: *mut u8, d: Description) -> &'static Texture {
+    let mut layout = [0; 5];
+    // SAFETY: a description and room for its layout; the texture stays.
+    unsafe {
+        pn_tex_layout(&d, false, &mut layout);
+        let t = Box::leak(Box::new(Texture {
+            magic: *b"TEX\0",
+            d,
+            built: [0; 4],
+            layout,
+            mem,
+            pool: null_mut(),
+            offset: 0,
+            packaged: [0; 8],
+            serial: nvn_new_serial(),
+        }));
+        gpb_tex_init(t);
+        t
+    }
+}
+
+/// A command list of (op, payload words).
+fn list(records: &[(u64, &[u32])]) -> &'static [u64] {
+    let mut o = vec![];
+    for (op, words) in records {
+        let word = |w: &[u32]| u64::from(w[0]) | u64::from(w.get(1).copied().unwrap_or(0)) << 32;
+        o.push(op | (8 + 8 * words.len().div_ceil(2) as u64) << 32);
+        o.extend(words.chunks(2).map(word));
+    }
+    o.push(8 << 32); // OP_END
+    o.leak()
+}
+
+/// The frame `DM_NVN_CAPTURE` asks for: two submissions of clears and copies into one target, the CPU writing the source
+/// between them.
+#[test]
+#[ignore = "run by a_captured_frame_replays"]
+fn frame() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    let path = CString::new(std::env::var("DM_PROFILE_PATH").unwrap()).unwrap();
+    let halves = |t: &Texture| {
+        let at = std::ptr::from_ref(t).addr() as u64;
+        [at as u32, (at >> 32) as u32]
+    };
+    // SAFETY: memory, textures and lists that stay.
+    unsafe {
+        assert!(profile_rt_load(path.as_ptr()).is_null());
+        assert_eq!(vka_init(), 1);
+        let base = mmap(
+            std::ptr::without_provenance_mut(0x40_0000_0000),
+            4 << 20,
+            3,
+            0x22,
+            -1,
+            0,
+        );
+        gpb_pool_add(base, 4 << 20);
+        gpb_pool_need(base, 4 << 20, c"a test".as_ptr());
+        let texels = base.add(1 << 20).cast::<u32>();
+        (0..64 * 64).for_each(|i| texels.add(i).write(0xff00_0000 | (i as u32 * 977)));
+        let source = texture(texels.cast(), [1, 0x25, 0x10, 0, 64, 64, 1, 1, 256, 0]);
+        gpb_tex_cpu_written(source);
+        let target = texture(base, [1, 0x25, 9, 0, 320, 180, 1, 1, 0, 0]);
+        let queue = nvn_new_serial();
+        let one = 1f32.to_bits();
+        for submit in 0..2u32 {
+            let ([from, from_hi], [to, to_hi]) = (halves(source), halves(target));
+            let mut pass = [0; 62];
+            pass[..4].copy_from_slice(&[1, 0, to, to_hi]);
+            let mut copy = [0; 26];
+            copy[..4].copy_from_slice(&[from, from_hi, to, to_hi]);
+            let at = 100 + 70 * submit;
+            copy[13..25].copy_from_slice(&[0, 0, 0, 64, 64, 1, at, 50, 0, 64, 64, 1]);
+            let commands = list(&[
+                (8, &pass),                                     // OP_SET_RT
+                (12, &[0, 0, 65536, 65536]),                    // OP_SCISSOR
+                (9, &[0, 15, one * (1 - submit), 0, one, one]), // OP_CLEAR_COLOR
+                (12, &[16, 16, 40, 24]),
+                (9, &[0, 15, 0, one, 0, one]),
+                (36, &copy), // OP_COPY_T2T
+            ]);
+            texels.add(100).write(0x0101_0101 + submit);
+            gpb_tex_cpu_written(source);
+            nvn_cap_submit(1, &(commands.as_ptr().expose_provenance() as u64));
+            gpb_queue_activate(queue);
+            gpb_sub_begin();
+            gpb_exec(commands.as_ptr());
+            gpb_sub_commit();
+            nvn_cap_submit_end();
+        }
+        nvn_cap_present(target, null());
+        gpb_finish();
+    }
+}
+
+#[test]
+#[ignore = "run by a_captured_frame_replays"]
+fn replayer() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    let line = format!("nxreplay {}", std::env::var("REPLAY").unwrap());
+    let words: Vec<CString> = line
+        .split_whitespace()
+        .map(|w| CString::new(w).unwrap())
+        .collect();
+    let words: Vec<_> = words.iter().map(|w| w.as_ptr()).collect();
+    // SAFETY: strings, as many as said. It does not come back.
+    unsafe { nxhost_replay(words.len() as c_int, words.as_ptr()) };
+}
+
+#[test]
+fn a_captured_frame_replays() {
+    let (profile, folder) = (profile(), std::env::temp_dir());
+    let folder = folder.join(format!("desktop-checks-{}-capture", std::process::id()));
+    let capture = folder.join("frame.nvncap");
+    let ask = format!("1:1:{}", capture.display());
+    let env = [
+        ("DM_NVN_CAPTURE", &ask[..]),
+        ("DM_PROFILE_PATH", profile.to_str().unwrap()),
+    ];
+    let Some((ok, said)) = alone("frame", &env) else {
+        return;
+    };
+    assert!(
+        ok && said.contains("frame 1: 2 submits, 2 segments, 1 regions, 2 textures"),
+        "{said}"
+    );
+    let replay = |what: &str| {
+        let line = format!("{} {what}", capture.display());
+        alone("replayer", &[("REPLAY", &line), env[1]]).unwrap()
+    };
+    let (ok, said) = replay("--warm 2 --list --dump-gpu");
+    assert!(ok, "{said}");
+    for line in [
+        "2 textures, 0 programs, 0 descriptor pools, 2 submits; 1 CPU-written textures marked",
+        "pool blocks after the frame: 0 of 1024 differ from the live run",
+        "320x180x1 layers 1 levels 1 VkFormat 37 NVN format 0x25 gpu-written",
+        "MATCH: the replayed frame equals the live frame",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    assert!(folder.join("frame.nvncap.replay2.png").is_file());
+    // a byte of the live digest and of the live pixels changed: another frame
+    let mut bytes = std::fs::read(&capture).unwrap();
+    let chunk = |bytes: &[u8], tag: &[u8]| {
+        bytes.windows(4).rposition(|w| w == tag).unwrap() + 32 // its head
+    };
+    let (digest, pixels) = (chunk(&bytes, b"PRES") + 24, chunk(&bytes, b"LPIX"));
+    bytes[digest] ^= 1;
+    bytes[pixels + 5] ^= 9;
+    std::fs::write(&capture, bytes).unwrap();
+    let (ok, said) = replay("");
+    assert!(
+        !ok && said.contains(
+            "1 pixels differ from the live frame (largest byte difference 9, x 1-1 y 0-0)"
+        ),
+        "{said}"
+    );
+    let (ok, said) = replay("--max-pixels 1");
+    assert!(
+        ok && said.contains("MATCH within --max-pixels 1: at most 1 pixels differ"),
+        "{said}"
+    );
+    std::fs::write(&capture, b"no capture, but long enough").unwrap();
+    let (ok, said) = replay("");
+    assert!(
+        !ok && said.contains("[RED] nxreplay: ") && said.contains("not a capture of format 1"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(folder).unwrap();
+    std::fs::remove_file(profile).unwrap();
 }

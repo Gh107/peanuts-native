@@ -10,7 +10,7 @@
 //! - [`desc_pools`]: the descriptor pools' ranges in the host's texture and sampler tables.
 //! - [`device_info`]: what `nvnDeviceGetInteger` answers.
 //! - [`flushed_textures`]: the textures the CPU fills in place, until a flush says so.
-//! - [`capture`]: where a record holds an address or a pointer, and the file of a frame capture (`nvn_capture.h`).
+//! - [`capture`]: where a record holds an address or a pointer, and the file of a frame capture (its format: `rt-vk-backend` `diag/host/frame_replay/file.rs`).
 //! - [`frame_stats`]: what a frame took, for the log.
 //! - `host`: what a game's calls do that reach the replay or the rest of the host, in a host only.
 //! - [`memory_pools`]: the census of the memory pools and their alignment, for the log.

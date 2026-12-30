@@ -3,7 +3,10 @@
 //! The checks, captures and controls that work on the replay itself: they call back into its C (`engine/gfx/vk_android`), so
 //! they are there on Android, and for the desktop replay with the feature `c-host`. The rules they go by are beside this module.
 
+mod capture;
+mod frame_replay;
 mod nanscan;
+mod png;
 mod replay;
 mod scene;
 mod selftest;
@@ -66,12 +69,22 @@ fn library_chains() -> [CString; 2] {
     })
 }
 
-unsafe extern "C" fn line(text: *const c_char) {
+/// A C string that is read only; null reads as empty.
+///
+/// # Safety
+///
+/// `of` is null or a string.
+unsafe fn text(of: *const c_char) -> String {
+    if of.is_null() {
+        return String::new();
+    }
+    // SAFETY: the caller's string.
+    unsafe { CStr::from_ptr(of) }.to_string_lossy().into_owned()
+}
+
+unsafe extern "C" fn line(said: *const c_char) {
     // SAFETY: the diagnostics' line, a string.
-    log(format_args!(
-        "[vk] {}",
-        unsafe { CStr::from_ptr(text) }.to_string_lossy()
-    ));
+    log(format_args!("[vk] {}", unsafe { text(said) }));
 }
 
 /// What the diagnostics ask the replay for.

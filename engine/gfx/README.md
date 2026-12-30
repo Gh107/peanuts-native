@@ -62,7 +62,6 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `nvn/nvn_entry.S` | Entries for the unimplemented stub, the timing wrapper and the large host stack |
 | `nvn/nvn_tex.h` | The C names for the texture storage of `crates/rt-texture` (`layout.rs`, `linear.rs`): size, alignment and level offsets |
 | `nvn/nvn_dirty.h` | Dirty pages of game memory by write protection, to decide whether a texture's contents have changed: the C names of `crates/rt-memory/src/dirty/` |
-| `nvn/nvn_capture.h` | The frame capture file format and the C names of `crates/rt-nvn/src/capture.rs` (record relocation, the file's writer), shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
 | `nvn/nvn_hmap.h` | Hash table |
 | `nvn/dmsh_abi.h`, `nvn/dmsh_abi_vk.h`, `nvn/dmsh_chain.h`, `nvn/dmsh_chain_vk.h` | The shader library ABI and the chain versions (see above) |
 | `nvn/include/nvn.h` | NVN interface declarations (third party; for the license see the file header) |

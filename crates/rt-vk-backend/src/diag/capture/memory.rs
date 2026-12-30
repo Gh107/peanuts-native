@@ -90,7 +90,8 @@ fn encoded(region: u32, offset: u64) -> u64 {
     0xCA << 56 | u64::from(region) << 36 | offset
 }
 
-fn hash(p: &[u8]) -> u64 {
+/// Of a block of 4 KiB, or what is left of a region.
+pub(in crate::diag) fn hash(p: &[u8]) -> u64 {
     let mut h = 0x9E37_79B9_7F4A_7C15 ^ p.len() as u64;
     let words = p.chunks_exact(8);
     let rest = words.remainder();
@@ -105,20 +106,20 @@ fn hash(p: &[u8]) -> u64 {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct RegionHead {
-    index: u32,
-    kind: u32,
-    old_lo: u64,
-    size: u64,
+pub(in crate::diag) struct RegionHead {
+    pub index: u32,
+    pub kind: u32,
+    pub old_lo: u64,
+    pub size: u64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct ChangeHead {
-    region: u32,
-    pad: u32,
-    offset: u64,
-    len: u64,
+pub(in crate::diag) struct ChangeHead {
+    pub region: u32,
+    pub pad: u32,
+    pub offset: u64,
+    pub len: u64,
 }
 
 // SAFETY: no gap between the fields.

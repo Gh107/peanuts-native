@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Frame captures (`DM_NVN_CAPTURE`, `engine/gfx/vk_android/vka_capture.c`; the format is in `engine/gfx/nvn/nvn_capture.h`):
+//! Frame captures (`DM_NVN_CAPTURE`, `crates/rt-vk-backend/src/diag/host/capture.rs`; the format is in `crates/rt-vk-backend/src/diag/host/frame_replay/file.rs`):
 //! where a record holds an address or a pointer, and the capture's file.
 //!
 //! A capture holds the frame's command records, and those hold host addresses. [`pn_nvn_cap_record`] walks them: the capture
-//! puts a region and an offset, or an object's index, in their place, and the replayer (`vka_replay.c`) the new addresses. A
+//! puts a region and an offset, or an object's index, in their place, and the replayer (`rt-vk-backend diag/host/frame_replay.rs`) the new addresses. A
 //! field the walk does not name would go into the file as a host pointer, so an op it does not know fails the capture. The
 //! fields are the command schema's own ([`rt_ir::gen`]), and a test holds the walk to its list of pointers.
 
@@ -306,7 +306,7 @@ pub unsafe extern "C" fn pn_nvn_cap_texture(
 }
 
 /// The layout of all the walk knows, as text: a capture holds it, and a replayer built for another one refuses the capture. The
-/// objects without a type here have their sizes checked in `nvn_capture.h`.
+/// objects without a type here have their sizes as numbers in it.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_cap_layout() -> *const c_char {
     static LAYOUT: OnceLock<CString> = OnceLock::new();

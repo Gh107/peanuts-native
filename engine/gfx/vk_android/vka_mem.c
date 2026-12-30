@@ -1928,7 +1928,7 @@ void vka_mem_join_due(void) {
         pthread_mutex_unlock(&g_pl);
     }
 }
-// The live memory pools (the frame capture's regions, vka_capture.c): at most max of them, the count returned
+// The live memory pools (the frame capture's regions, rt-vk-backend diag/host/capture.rs): at most max of them, the count returned
 int vka_pools(uint64_t *lo, uint64_t *size, int max) {
     pthread_mutex_lock(&g_pmu);
     int n = g_npool; for (int i = 0; i < n && i < max; i++) { lo[i] = g_pool[i].mem; size[i] = g_pool[i].size; }

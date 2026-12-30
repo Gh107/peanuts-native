@@ -2659,7 +2659,7 @@ typedef struct PnTexConfig {
 } PnTexConfig;
 
 /**
- * Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `vka_nanscan.c`).
+ * Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`).
  */
 typedef struct PnExecConfig {
     /**

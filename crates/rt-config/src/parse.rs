@@ -140,7 +140,7 @@ pub(crate) fn parse_c_i64(s: &str) -> Option<i64> {
         .map(|v| v as i64)
 }
 
-/// Parses `DM_VK_NANSCAN_DRAWS=<from>[-<to>]` matching `strtoul` semantics in `vka_nanscan.c`.
+/// Parses `DM_VK_NANSCAN_DRAWS=<from>[-<to>]` matching `strtoul` semantics in `rt-vk-backend diag/host/nanscan.rs`.
 fn parse_nanscan_draws(s: &str) -> (u32, u32) {
     let s = s.trim();
     let digits_len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
@@ -918,7 +918,7 @@ impl PnEngineConfig {
             self.tex.tex_mip_writeback = parse_c_bool(&v).unwrap_or(false);
         }
 
-        // ---- PnExecConfig (`vka_exec.c`, `vka_nanscan.c`) ----
+        // ---- PnExecConfig (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`) ----
         if let Some(v) = get_nonempty("DM_VK_MESH_SCAN_ALWAYS") {
             self.exec.mesh_scan_always = parse_c_bool(&v).unwrap_or(false);
         }

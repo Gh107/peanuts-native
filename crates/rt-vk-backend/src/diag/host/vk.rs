@@ -2,15 +2,28 @@
 // Copyright (C) 2026 davdxpx
 //! Vulkan as the replay calls it: its table's functions, with what it put around the driver's (the watchdog, the counted
 //! allocations). Each is looked up at its call, as what is around one can change; nothing here is on the draw path.
-#![allow(non_snake_case)] // Vulkan's names
+#![allow(non_snake_case, clippy::too_many_arguments)] // Vulkan's names and signatures
 
+use crate::memory::vk::SubmitInfo;
 pub(crate) use crate::texture::vk::*;
 use std::ffi::{CStr, c_char, c_void};
+use std::ptr::null;
 
 pub(super) type Handle = *mut c_void;
 type Alloc = *const c_void;
 
+pub(super) const DEVICE_LOST: i32 = -4;
 pub(super) const LAYOUT_GENERAL: i32 = 1;
+pub(super) const ONE_TIME_SUBMIT: u32 = 1;
+pub(super) const BUFFER_TRANSFER_SRC: u32 = 1;
+pub(super) const BUFFER_TRANSFER_DST: u32 = 2;
+/// Host-visible and coherent.
+pub(super) const HOST_MEMORY: u32 = 2 | 4;
+pub(super) const MEMORY_HOST_CACHED: u32 = 8;
+pub(super) const STAGE_ALL: u32 = 0x1_0000;
+pub(super) const STAGE_HOST: u32 = 0x4000;
+pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
+pub(super) const ACCESS_MEMORY_WRITE: u32 = 0x1_0000;
 pub(super) const ASPECT_COLOR: u32 = 1;
 pub(super) const VIEW_3D: i32 = 2;
 pub(super) const VIEW_2D_ARRAY: i32 = 5;
@@ -43,6 +56,25 @@ macro_rules! functions {
 }
 
 functions! {
+    vkCreateCommandPool(device: Handle, info: *const CommandPoolInfo, a: Alloc, out: *mut u64) -> i32;
+    vkAllocateCommandBuffers(device: Handle, info: *const CommandBufferInfo, out: *mut Handle) -> i32;
+    vkResetCommandBuffer(cmd: Handle, flags: u32) -> i32;
+    vkBeginCommandBuffer(cmd: Handle, info: *const BeginInfo) -> i32;
+    vkEndCommandBuffer(cmd: Handle) -> i32;
+    vkQueueSubmit(queue: Handle, n: u32, info: *const SubmitInfo, fence: u64) -> i32;
+    vkCreateFence(device: Handle, info: *const FenceInfo, a: Alloc, out: *mut u64) -> i32;
+    vkDestroyFence(device: Handle, fence: u64, a: Alloc);
+    vkWaitForFences(device: Handle, n: u32, fences: *const u64, all: u32, ns: u64) -> i32;
+    vkCreateBuffer(device: Handle, info: *const BufferInfo, a: Alloc, out: *mut u64) -> i32;
+    vkDestroyBuffer(device: Handle, buffer: u64, a: Alloc);
+    vkGetBufferMemoryRequirements(device: Handle, buffer: u64, out: *mut MemoryRequirements);
+    vkAllocateMemory(device: Handle, info: *const AllocateInfo, a: Alloc, out: *mut u64) -> i32;
+    vkFreeMemory(device: Handle, memory: u64, a: Alloc);
+    vkBindBufferMemory(device: Handle, buffer: u64, memory: u64, offset: u64) -> i32;
+    vkMapMemory(device: Handle, memory: u64, offset: u64, size: u64, flags: u32, out: *mut *mut c_void) -> i32;
+    vkCmdPipelineBarrier(cmd: Handle, from: u32, to: u32, flags: u32, n: u32, memory: *const MemoryBarrier, buffers: u32, b: *const c_void, images: u32, i: *const c_void);
+    vkCmdCopyBufferToImage(cmd: Handle, buffer: u64, image: u64, layout: i32, n: u32, copies: *const BufferImageCopy);
+    vkCmdCopyImageToBuffer(cmd: Handle, image: u64, layout: i32, buffer: u64, n: u32, copies: *const BufferImageCopy);
     vkGetPhysicalDeviceFeatures2(physical: Handle, out: *mut Features);
     vkCreateDescriptorSetLayout(device: Handle, info: *const SetLayoutInfo, a: Alloc, out: *mut u64) -> i32;
     vkCreatePipelineLayout(device: Handle, info: *const PipelineLayoutInfo, a: Alloc, out: *mut u64) -> i32;
@@ -53,6 +85,21 @@ functions! {
     vkCmdPushDescriptorSetKHR(cmd: Handle, point: i32, layout: u64, set: u32, n: u32, writes: *const WriteSet);
     vkCmdPushConstants(cmd: Handle, layout: u64, stages: u32, offset: u32, size: u32, bytes: *const c_void);
     vkCmdDispatch(cmd: Handle, x: u32, y: u32, z: u32);
+}
+
+/// What was written by then is there for the CPU to read.
+///
+/// # Safety
+///
+/// `cmd` is being recorded.
+pub(super) unsafe fn to_host(cmd: Handle, from: u32, written: u32) {
+    let b = MemoryBarrier {
+        src_access: written,
+        dst_access: ACCESS_HOST_READ,
+        ..Default::default()
+    };
+    // SAFETY: the caller's.
+    unsafe { vkCmdPipelineBarrier(cmd, from, STAGE_HOST, 0, 1, &b, 0, null(), 0, null()) }
 }
 
 /// `VkPhysicalDeviceFeatures2`

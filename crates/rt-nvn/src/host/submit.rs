@@ -26,7 +26,7 @@ unsafe extern "C" {
     fn gpb_exec_rest(handles: *const u64, n: c_int);
     fn gpb_exec(handle: *const u8);
     safe fn gpb_sub_commit() -> u64;
-    // vka_capture.c (`DM_NVN_CAPTURE`)
+    // rt-vk-backend diag/host/capture.rs (`DM_NVN_CAPTURE`)
     fn nvn_cap_submit(n: c_int, handles: *const u64);
     safe fn nvn_cap_submit_end();
 }

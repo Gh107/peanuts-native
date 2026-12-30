@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The replay's device as the checks and diagnostics read it.
+//! The replay's device and game as the checks and diagnostics read it.
 
 use std::ffi::{c_char, c_int, c_void};
 
-/// The Vulkan device the replay runs on (`vka_dev.c`), all zeroes before it is made. The queue is shared by the submit and the
+/// The Vulkan device the replay runs on (`vka_dev.c`), all zeroes before it is made, and the game. The queue is shared by the submit and the
 /// present thread: `queue_lock` is its `pthread_mutex_t`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -25,4 +25,7 @@ pub struct PnVkbReplayDevice {
     pub fd_alias: c_int,
     /// `vkQueueSetPerfHintQCOM` is there.
     pub perf_hint: c_int,
+    /// The title ID of the profile, and the epoch of defaults its game takes (`DM_GAME_BASELINE`).
+    pub game: *const c_char,
+    pub baseline: u32,
 }

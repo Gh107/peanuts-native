@@ -93,7 +93,7 @@ class Violation:
 
 
 # Known limits: backslash-continued string literals, C++ raw strings, and a call split from its "(" across lines are not handled;
-# reads that walk environ directly (vka_capture.c's capture metadata, for one) are not detected.
+# reads that walk environ directly (rt-vk-backend diag/host/capture.rs's capture metadata, for one) are not detected.
 class CodeStripper:
     """Strips C/C++/Rust comments, char literals, and string/raw-string literals while preserving line numbers."""
 
