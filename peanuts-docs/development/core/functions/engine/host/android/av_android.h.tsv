@@ -26,3 +26,9 @@ function	nxb_u			moved	crates/rt-horizon/src/movie_colour.rs::u	crates/rt-horizo
 function	nxb_ue			moved	crates/rt-horizon/src/movie_colour.rs::ue	crates/rt-horizon/src/movie_avc/stream/tests.rs::sizes_and_decode_order	
 function	nxw_u			moved	crates/rt-horizon/src/movie_avc/stream.rs::u	crates/rt-horizon/src/movie_avc/stream/tests.rs::an_sps_with_a_bound	
 function	nxw_ue			moved	crates/rt-horizon/src/movie_avc/stream.rs::ue	crates/rt-horizon/src/movie_avc/stream/tests.rs::an_sps_with_a_bound	
+function	nx_mc_failed			moved	crates/rt-horizon/src/av1_decoder.rs::failed	crates/rt-horizon/src/av1_decoder/tests.rs::what_is_a_failure	
+function	nx_mck_clear			gone			replaced by Kept::default
+function	nx_mck_drop			gone			replaced by Kept::packet
+function	nx_mck_free			gone			replaced by the drop of Kept
+function	nx_mck_packet			moved	crates/rt-horizon/src/av1_decoder.rs::packet	crates/rt-horizon/src/av1_decoder/tests.rs::packets_since_the_key_frame	
+function	nx_mck_picture			gone			replaced by the field given of Kept

@@ -126,14 +126,24 @@ impl HostCondition {
         Self(UnsafeCell::new(libc::PTHREAD_COND_INITIALIZER))
     }
 
-    pub(super) fn broadcast(&self) {
+    pub(super) fn signal(&self) {
         // SAFETY: an initialized condition.
+        unsafe { libc::pthread_cond_signal(self.0.get()) };
+    }
+
+    pub(super) fn broadcast(&self) {
+        // SAFETY: as above.
         unsafe { libc::pthread_cond_broadcast(self.0.get()) };
+    }
+
+    pub(super) fn wait<T>(&self, held: &mut HostGuard<'_, T>) {
+        // SAFETY: as above, with the lock held.
+        unsafe { libc::pthread_cond_wait(self.0.get(), held.0.raw.get()) };
     }
 
     /// Whether it was woken (perhaps for nothing) before the time on [`realtime_in`]'s clock.
     pub(super) fn wait_until<T>(&self, held: &mut HostGuard<'_, T>, time: &libc::timespec) -> bool {
-        // SAFETY: an initialized condition, with the lock held.
+        // SAFETY: as in `wait`.
         unsafe { libc::pthread_cond_timedwait(self.0.get(), held.0.raw.get(), time) == 0 }
     }
 }

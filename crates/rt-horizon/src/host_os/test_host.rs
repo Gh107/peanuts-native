@@ -11,13 +11,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The services keep one state for the process: one test of them at a time.
-pub(super) fn alone() -> MutexGuard<'static, ()> {
+pub(crate) fn alone() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Waits up to five seconds for something another thread does.
-pub(super) fn wait_for(what: &str, done: impl Fn() -> bool) {
+pub(crate) fn wait_for(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(5), "{what}");
@@ -26,7 +26,7 @@ pub(super) fn wait_for(what: &str, done: impl Fn() -> bool) {
 }
 
 /// Runs a test of this file again in a process of its own, with switches that are read once.
-pub(super) fn in_a_process(test: &str, switches: &[(&str, &str)]) {
+pub(crate) fn in_a_process(test: &str, switches: &[(&str, &str)]) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--ignored", "--nocapture"])
         .envs(switches.iter().copied())
@@ -241,3 +241,6 @@ unsafe extern "C" fn plat_sem_destroy(semaphore: *mut c_void) {
         drop(Box::from_raw(semaphore.cast::<libc::sem_t>()));
     }
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn plat_thread_set_name(_: *const c_char) {}

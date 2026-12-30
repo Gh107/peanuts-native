@@ -87,13 +87,13 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account audio audio_stream audren offline ro sf swkbd time)
+  foreach(service account audio audio_stream audren codec_video offline ro sf swkbd time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
-  foreach(sym pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner

@@ -42,10 +42,10 @@
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`movie_avc`).
-//! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`hle_movie_av1.c`,
+//! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`av1_decoder.rs`,
 //!   `movie_avc`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
-//!   `hle_movie_av1.c`).
+//!   `av1_decoder.rs`).
 //! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
@@ -81,6 +81,9 @@ pub mod audren;
 pub mod audren_mix;
 pub mod audren_service;
 pub mod audren_svc;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod av1_decoder;
 pub mod chat_camera;
 pub mod cheat_file;
 pub mod cheat_vm;
@@ -151,6 +154,9 @@ pub mod movie_stream;
 #[cfg(any(target_os = "android", all(test, unix)))]
 /// cbindgen:ignore
 mod npns;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod vpx;
 // The host links the importer section reader on Android. Standalone tests
 // include the same module from engine/host/tests/nsp_host.rs.
 pub mod nro;

@@ -31,7 +31,7 @@ use std::sync::atomic::{
     Ordering::{Acquire, Relaxed, Release, SeqCst},
 };
 
-/// `<aaudio/AAudio.h>`; `engine/host/tests/t_media_abi.c` checks the numbers.
+/// `<aaudio/AAudio.h>`, with the numbers of the NDK 28 headers.
 pub(super) type Handle = *mut c_void;
 type Builder = *mut c_void;
 type DataCallback = unsafe extern "C" fn(Handle, *mut c_void, *mut c_void, i32) -> i32;

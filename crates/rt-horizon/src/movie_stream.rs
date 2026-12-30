@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_movie.c.
-//! What the host reads of a movie's streams itself (`hle_movie.c`, `hle_movie_av1.c`): the picture size of a VP8 or VP9 key
+//! What the host reads of a movie's streams itself (`hle_movie.c`, `av1_decoder.rs`): the picture size of a VP8 or VP9 key
 //! frame, the AV1 sequence header a hardware decoder is set up from, and the Ogg page `stb_vorbis` wants around a bare Vorbis
 //! packet. The decoders, their threads, the events, the game's objects and the log stay in C.
 //!

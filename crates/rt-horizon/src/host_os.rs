@@ -23,6 +23,9 @@ mod audio_out;
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod audio_renderer;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod codec_video;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod coop;
 mod entropy;
@@ -80,7 +83,7 @@ mod stand_ins;
 mod swkbd;
 /// cbindgen:ignore
 #[cfg(all(test, feature = "c-media"))]
-mod test_host;
+pub(crate) mod test_host;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod time;

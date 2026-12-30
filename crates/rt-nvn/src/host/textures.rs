@@ -64,7 +64,7 @@ unsafe extern "C" {
     /// The NVN texture of that serial shows the GL texture's image, and no longer.
     safe fn nvn_gl_tex_bind(serial: u64, name: u32);
     safe fn nvn_gl_tex_release(serial: u64);
-    // hle_codec_video.c
+    // rt-horizon host_os/codec_video/pools.rs
     safe fn dm_codec_is_video_mem(mem: *const c_void, size: u64, stride: *mut u32) -> c_int;
     // plat_android.c
     fn plat_mem_read(at: u64, to: *mut c_void, len: usize) -> c_int;

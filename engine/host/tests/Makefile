@@ -70,7 +70,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_pack_modules
 	$(B)/t_uecvar
 	$(B)/t_game_args
-	$(B)/t_android_av
 	$(B)/t_android_input
 	$(B)/t_android_shlib
 	$(B)/t_android_imgmem
@@ -154,7 +153,7 @@ arm64-skipped:
 run: $(if $(ARM64),arm64-tests,arm64-skipped)
 # Tests with no build today (NO_HOST_BUILD), on any machine: #2355 removed the Mac host they were built for. They need AudioToolbox or VideoToolbox, clonefile, Bionic's
 # <link.h> (t_altstack), a file system without upper and lower case, or gen/vpx/libvpx.a, which has no rule since #2355
-NO_HOST_BUILD = t_altstack t_codec_video t_fs t_fs_case t_movie_vpx t_save_sync
+NO_HOST_BUILD = t_altstack t_fs t_fs_case t_movie_vpx t_save_sync
 .PHONY: no-host-build no-host-build-skipped map-limit
 no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD))
 run: $(B)/t_pack_modules
@@ -326,9 +325,6 @@ $(B)/t_movie_vui: t_movie_vui.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_movie_vui.c $(call RT_LINK,horizon)
 $(B)/t_movie_vpx: t_movie_vpx.c ../hle_movie.c $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis -Wl,-dead_strip $(WEAK_HOST) -o $@ t_movie_vpx.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) -framework AudioToolbox
-$(B)/t_codec_video: t_codec_video.c ../hle_codec_video.c ../hle_movie.c ../hle_movie_avc.h ../hle_movie_yuv.h $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-tautological-compare -fsanitize=address,undefined $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis $(WEAK_HOST) -o $@ t_codec_video.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) \
-		-framework AudioToolbox -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 ../gen/vpx/libvpx.a: FORCE
 	$(MAKE) -C .. GAME=$(GAME) gen/vpx/libvpx.a
 .PHONY: FORCE
@@ -431,10 +427,8 @@ coverage:
 	LLVM_PROFILE_FILE="$(call cov_profile,$(B)/cov)" $(MAKE) -i B=$(B)/cov SAN="$(COV_FLAGS)" run
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
-# The Android host's pure parts (engine/host/android): a failed hardware decoder; gamepad / touch / sensor mapping
-run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
-$(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_av.c
+# The Android host's pure parts (engine/host/android): gamepad / touch / sensor mapping
+run: $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,horizon scheduler)
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library

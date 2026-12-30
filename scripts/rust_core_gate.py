@@ -421,7 +421,7 @@ def steps(py: str, cargo_flags: list[str], args: argparse.Namespace) -> list[tup
         ("rust", "Tests of the host's services (rt-horizon host_os)",
          ["cargo", "test", *(f for f in cargo_flags if f != "--workspace"), "--locked", "-p", "rt-horizon", "--features", "c-services", "host_os::"]),
         ("rust", "Tests of the host's sound and movies (rt-horizon host_os)",
-         ["cargo", "test", *(f for f in cargo_flags if f != "--workspace"), "--locked", "-p", "rt-horizon", "--features", "c-media", "--", "host_os::", "movie_"]),
+         ["cargo", "test", *(f for f in cargo_flags if f != "--workspace"), "--locked", "-p", "rt-horizon", "--features", "c-media", "--", "host_os::", "movie_", "av1_decoder::"]),
         ("rust", "Rust workspace clippy (-D warnings)", ["cargo", "clippy", *cargo_flags, "--all-targets", "--", "-D", "warnings"]),
         ("rust", "Rust dependencies vendorable (no binaries, licences, size)", [py, "scripts/check_rust_vendor.py"]),
         ("rust", "Rust core Python & JVM unit tests", [py, "-m", "unittest", "-v", *UNITTEST_MODULES]),

@@ -5,7 +5,7 @@
 //! MediaCodec outputs presentation order, so the queue contains only pictures
 //! already ready for the guest.
 pub(crate) mod ndk;
-mod stream;
+pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
 use crate::movie_colour::{AVC_LOW_LATENCY, pn_hz_movie_h264_colour};
@@ -48,7 +48,7 @@ enum Reorder {
     Holding(Sets),
     Bound { limit: i32, over: bool },
 }
-struct Decoder {
+pub(crate) struct Decoder {
     low_latency: bool,
     auto: bool,
     sets: Sets,
@@ -98,40 +98,6 @@ fn layout(w: i32, h: i32) -> PnHzYuvLayout {
         height: h,
     }
 }
-#[unsafe(no_mangle)]
-extern "C" fn mavc_new() -> *mut Decoder {
-    Box::into_raw(Box::new(Decoder {
-        low_latency: AVC_LOW_LATENCY.load(Relaxed),
-        auto: avc_reorder_auto(),
-        sets: Sets::default(),
-        colour: AtomicI32::new(-1),
-        dirty: false,
-        meter: Meter::default(),
-        mode: Reorder::Original,
-        failed: false,
-        held: vec![],
-        held_bytes: 0,
-        scratch: vec![],
-        codec: null_mut(),
-        name: String::new(),
-        width: 0,
-        height: 0,
-        layout: layout(0, 0),
-        bt709: false,
-        full: false,
-        rgba: false,
-        queue: VecDeque::with_capacity(QUEUE),
-        pending: 0,
-        sent: false,
-        done: false,
-        in_order: false,
-        misses: 0,
-        red: false,
-        red_fmt: false,
-        why: String::new(),
-    }))
-}
-
 // Annex B start codes or four-byte big-endian lengths.
 fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
     let next = |i: usize| {
@@ -167,6 +133,38 @@ fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
     }
 }
 impl Decoder {
+    pub(crate) fn new() -> Box<Self> {
+        Box::new(Self {
+            low_latency: AVC_LOW_LATENCY.load(Relaxed),
+            auto: avc_reorder_auto(),
+            sets: Sets::default(),
+            colour: AtomicI32::new(-1),
+            dirty: false,
+            meter: Meter::default(),
+            mode: Reorder::Original,
+            failed: false,
+            held: vec![],
+            held_bytes: 0,
+            scratch: vec![],
+            codec: null_mut(),
+            name: String::new(),
+            width: 0,
+            height: 0,
+            layout: layout(0, 0),
+            bt709: false,
+            full: false,
+            rgba: false,
+            queue: VecDeque::with_capacity(QUEUE),
+            pending: 0,
+            sent: false,
+            done: false,
+            in_order: false,
+            misses: 0,
+            red: false,
+            red_fmt: false,
+            why: String::new(),
+        })
+    }
     fn keep(&mut self, nal: &[u8]) {
         if nal.len() > 512 {
             warn_once!(
@@ -212,7 +210,8 @@ impl Decoder {
         }
         self.reset_io();
     }
-    fn discard(&mut self) {
+    /// A flush or seek: queued pictures are dropped.
+    pub(crate) fn discard(&mut self) {
         self.held.clear();
         self.held_bytes = 0;
         self.meter.restart();
@@ -668,7 +667,8 @@ impl Decoder {
             ))
         }
     }
-    fn decode(&mut self, data: &[u8], pts: i64) -> bool {
+    /// One access unit; false when it cannot be decoded.
+    pub(crate) fn decode(&mut self, data: &[u8], pts: i64) -> bool {
         let mut bytes = std::mem::take(&mut self.scratch);
         bytes.clear();
         let mut slice = None;
@@ -732,14 +732,130 @@ impl Decoder {
     }
 }
 
-// C ABI of hle_movie_avc.h. The caller owns the decoder, provides the
-// indicated input ranges and reserves w*h*4 (RGBA) or w*h*3/2 (NV12).
+impl Decoder {
+    /// SPS and PPS as Initialize or Configure give them, with or without Annex B start codes.
+    pub(crate) fn parameter_sets(&mut self, sets: &[u8]) {
+        nals(sets, |nal| {
+            if matches!(nal[0] & 31, 7 | 8) {
+                self.keep(nal)
+            }
+        })
+    }
+
+    /// SPS and PPS from an AVCDecoderConfigurationRecord (the MP4 avcC box).
+    pub(crate) fn avcc(&mut self, p: &[u8]) {
+        let n = p.len();
+        if n < 7 || p[0] != 1 {
+            warn_once!(
+                self.red,
+                "[RED] movie: unrecognized avcC record ({n} bytes, version {})",
+                p.first().map_or(-1, |&v| v as i32)
+            );
+            return;
+        }
+        let mut i = 5;
+        for mask in [31, 255] {
+            if i >= n {
+                break;
+            }
+            let count = p[i] & mask;
+            i += 1;
+            for _ in 0..count {
+                if i + 2 > n {
+                    break;
+                }
+                let len = u16::from_be_bytes([p[i], p[i + 1]]) as usize;
+                i += 2;
+                if i + len > n {
+                    return;
+                }
+                if len > 0 {
+                    self.keep(&p[i..i + len])
+                }
+                i += len;
+            }
+        }
+    }
+
+    /// Pictures come out as RGBA (4 `w` bytes a row) instead of NV12: the native texture mode.
+    pub(crate) fn set_rgba(&mut self) {
+        self.rgba = true
+    }
+
+    pub(crate) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// The next picture in presentation order at `to`, padded with black or cropped to `w` by `h`, and its time; `flush` lets every queued
+    /// picture out (the end of the stream). Without a size only the time.
+    ///
+    /// # Safety
+    /// `to` has room for `w * h * 4` bytes (RGBA) or `w * h * 3 / 2` (NV12); it need not be initialized.
+    pub(crate) unsafe fn take(
+        &mut self,
+        flush: bool,
+        to: *mut u8,
+        w: usize,
+        h: usize,
+    ) -> Option<i64> {
+        if flush && matches!(self.mode, Reorder::Holding(_)) {
+            self.finish(true, None);
+        }
+        self.drain(0);
+        if self.queue.is_empty() && flush {
+            self.end(1)
+        }
+        let pic = self.queue.pop_front()?;
+        if w == 0 || h == 0 {
+            return Some(pic.pts);
+        }
+        let (cw, ch) = (w.min(pic.w), h.min(pic.h));
+        let pad = cw < w || ch < h;
+        let y = pic.bytes.as_ptr();
+        // SAFETY: a queued picture is NV12 without gaps; the caller's contract for `to`.
+        unsafe {
+            let uv = y.add(pic.w * pic.h);
+            if self.rgba {
+                if pad {
+                    for i in 0..w * h {
+                        to.add(i * 4).cast::<[u8; 4]>().write([0, 0, 0, 255])
+                    }
+                }
+                nv12_to_rgba(y, uv, pic.w, (cw, ch), to, w * 4, self.bt709, self.full);
+            } else {
+                if pad {
+                    to.write_bytes(16, w * h);
+                    to.add(w * h).write_bytes(128, w * h / 2)
+                }
+                for r in 0..ch {
+                    ptr::copy_nonoverlapping(y.add(r * pic.w), to.add(r * w), cw)
+                }
+                let width = ((cw + 1) & !1).min(w);
+                for r in 0..ch.div_ceil(2).min(h / 2) {
+                    ptr::copy_nonoverlapping(uv.add(r * pic.w), to.add(w * h + r * w), width)
+                }
+            }
+        }
+        Some(pic.pts)
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.discard();
+        self.close()
+    }
+}
+
+// C ABI of hle_movie_avc.h, for hle_movie.c. The caller owns the decoder and gives the ranges it names.
+#[unsafe(no_mangle)]
+extern "C" fn mavc_new() -> *mut Decoder {
+    Box::into_raw(Decoder::new())
+}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_free(a: *mut Decoder) {
     if !a.is_null() {
-        let mut a = unsafe { Box::from_raw(a) };
-        a.discard();
-        a.close()
+        drop(unsafe { Box::from_raw(a) })
     }
 }
 #[unsafe(no_mangle)]
@@ -748,12 +864,12 @@ extern "C" fn mavc_drop(a: &mut Decoder) {
 }
 #[unsafe(no_mangle)]
 extern "C" fn mavc_queued(a: &Decoder) -> i32 {
-    a.queue.len() as i32
+    a.queued() as i32
 }
 #[unsafe(no_mangle)]
 extern "C" fn mavc_set_rgba(a: Option<&mut Decoder>) {
     if let Some(a) = a {
-        a.rgba = true
+        a.set_rgba()
     }
 }
 #[unsafe(no_mangle)]
@@ -766,61 +882,23 @@ unsafe extern "C" fn mavc_colour(a: *const Decoder, matrix: *mut i32, full: *mut
     if colour < 0 {
         return 0;
     }
-    unsafe {
-        *matrix = colour & 3;
-        *full = colour >> 2;
-    }
+    unsafe { (*matrix, *full) = (colour & 3, colour >> 2) };
     1
+}
+unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] {
+    if n == 0 || p.is_null() {
+        return &[];
+    }
+    unsafe { std::slice::from_raw_parts(p, n) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_param_sets(a: &mut Decoder, p: *const u8, n: usize) {
-    if n > 0 && !p.is_null() {
-        nals(unsafe { std::slice::from_raw_parts(p, n) }, |nal| {
-            if matches!(nal[0] & 31, 7 | 8) {
-                a.keep(nal)
-            }
-        })
-    }
+    a.parameter_sets(unsafe { bytes(p, n) })
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_avcc(a: &mut Decoder, p: *const u8, n: usize) {
-    if n > 0 && p.is_null() {
-        return;
-    }
-    let p = if n == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(p, n) }
-    };
-    if n < 7 || p[0] != 1 {
-        warn_once!(
-            a.red,
-            "[RED] movie: unrecognized avcC record ({n} bytes, version {})",
-            p.first().map_or(-1, |&v| v as i32)
-        );
-        return;
-    }
-    let mut i = 5;
-    for mask in [31, 255] {
-        if i >= n {
-            break;
-        }
-        let count = p[i] & mask;
-        i += 1;
-        for _ in 0..count {
-            if i + 2 > n {
-                break;
-            }
-            let len = u16::from_be_bytes([p[i], p[i + 1]]) as usize;
-            i += 2;
-            if i + len > n {
-                return;
-            }
-            if len > 0 {
-                a.keep(&p[i..i + len])
-            }
-            i += len;
-        }
+    if n == 0 || !p.is_null() {
+        a.avcc(unsafe { bytes(p, n) })
     }
 }
 #[unsafe(no_mangle)]
@@ -828,14 +906,10 @@ unsafe extern "C" fn mavc_decode(a: &mut Decoder, p: *const u8, n: i32, pts: i64
     if n <= 0 {
         return 0;
     }
-    if p.is_null() {
+    if p.is_null() || !a.decode(unsafe { bytes(p, n as usize) }, pts) {
         return -1;
     }
-    if a.decode(unsafe { std::slice::from_raw_parts(p, n as usize) }, pts) {
-        0
-    } else {
-        -1
-    }
+    0
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_take(
@@ -846,49 +920,12 @@ unsafe extern "C" fn mavc_take(
     h: i32,
     pts: *mut i64,
 ) -> i32 {
-    if flush != 0 && matches!(a.mode, Reorder::Holding(_)) {
-        a.finish(true, None);
-    }
-    a.drain(0);
-    if a.queue.is_empty() && flush != 0 {
-        a.end(1)
-    }
-    let Some(pic) = a.queue.pop_front() else {
+    let (w, h) = (w.max(0) as usize, h.max(0) as usize);
+    let Some(time) = (unsafe { a.take(flush != 0, dst, w, h) }) else {
         return 0;
     };
     if !pts.is_null() {
-        unsafe { *pts = pic.pts }
-    }
-    if w <= 0 || h <= 0 {
-        return 1;
-    }
-    let (w, h) = (w as usize, h as usize);
-    let (cw, ch) = (w.min(pic.w), h.min(pic.h));
-    let pad = cw < w || ch < h;
-    let y = pic.bytes.as_ptr();
-    let uv = unsafe { y.add(pic.w * pic.h) };
-    // Write through raw pointers: the guest destination can be uninitialized.
-    unsafe {
-        if a.rgba {
-            if pad {
-                for i in 0..w * h {
-                    dst.add(i * 4).cast::<u32>().write_unaligned(0xff000000)
-                }
-            }
-            nv12_to_rgba(y, uv, pic.w, (cw, ch), dst, w * 4, a.bt709, a.full);
-        } else {
-            if pad {
-                dst.write_bytes(16, w * h);
-                dst.add(w * h).write_bytes(128, w * h / 2)
-            }
-            for r in 0..ch {
-                ptr::copy_nonoverlapping(y.add(r * pic.w), dst.add(r * w), cw)
-            }
-            let width = ((cw + 1) & !1).min(w);
-            for r in 0..ch.div_ceil(2).min(h / 2) {
-                ptr::copy_nonoverlapping(uv.add(r * pic.w), dst.add(w * h + r * w), width)
-            }
-        }
+        unsafe { *pts = time }
     }
     1
 }

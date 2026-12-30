@@ -642,6 +642,54 @@ pub fn avc_reorder_auto() -> bool {
     pn_env_get("DM_AVC_REORDER_AUTO").is_none_or(|v| !v.to_bytes().starts_with(b"0"))
 }
 
+/// `DM_MOVIE_RGBA_NEON=0`, read once: a movie's picture goes to RGBA a pixel at a time (`rt-horizon` `movie_convert.rs`).
+pub fn movie_rgba_neon() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        pn_env_get("DM_MOVIE_RGBA_NEON").is_none_or(|v| !v.to_bytes().starts_with(b"0"))
+    })
+}
+
+/// `DM_AV1_DAV1D`: which decoder AV1 movies get (`rt-horizon` `av1_decoder.rs`).
+pub fn av1_dav1d() -> Option<&'static CStr> {
+    pn_env_get("DM_AV1_DAV1D")
+}
+
+/// `DM_DAV1D_THREADS`.
+pub fn dav1d_threads() -> Option<i32> {
+    get_var("DM_DAV1D_THREADS").filter(|v| !v.is_empty()).map(|v| atoi(&v))
+}
+
+/// `DM_DAV1D_FRAME_DELAY`: the frames dav1d has in flight.
+pub fn dav1d_frame_delay() -> Option<i32> {
+    get_var("DM_DAV1D_FRAME_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
+}
+
+/// `DM_AV1_MC_FAIL`, a diagnostic: the packet of each stream at which the hardware decoder is taken as failed; 0 for none.
+pub fn av1_fail_at() -> u64 {
+    pn_env_get("DM_AV1_MC_FAIL").map_or(0, |v| strtoll(v) as u64)
+}
+
+/// `DM_CODEC_STATS`, read once: a line every 5 s of where a movie's pictures lose time (`rt-horizon` `host_os/codec_video.rs`).
+pub fn codec_stats() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| get_var("DM_CODEC_STATS").is_some_and(|v| !v.is_empty() && !v.starts_with('0')))
+}
+
+/// `DM_CODEC_THREAD=0`: a movie's packets decode on the thread that submits them.
+pub fn codec_thread() -> bool {
+    get_var("DM_CODEC_THREAD").is_none_or(|v| !v.starts_with('0'))
+}
+
+/// `DM_MOVIE_SKIP`, a diagnostic: ends every movie after 4 packets (`all`: 2), or those of the session's second decoder and later (`1`: 1).
+pub fn movie_skip() -> u8 {
+    match get_var("DM_MOVIE_SKIP").as_deref() {
+        Some("all") => 2,
+        Some("1") => 1,
+        _ => 0,
+    }
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

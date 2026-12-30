@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The stand-in is based on igawa6's engine/host/tests/t_android_mavc.c.
-//! A MediaCodec for the tests, for one thread: it keeps as many pictures as its SPS allows, then gives them out by their times.
+//! A MediaCodec for the tests, for one thread. An H.264 decoder keeps as many pictures as its SPS allows, then gives them out by their times;
+//! an AV1 decoder keeps [`AV1_KEEPS`], and its pictures have the last byte of their packet as luma.
 
 use super::*;
 use std::cell::{Cell, RefCell};
@@ -30,6 +31,11 @@ thread_local! {
     pub static MADE: Cell<u32> = const { Cell::new(0) };
     pub static CONFIGURED: Cell<u32> = const { Cell::new(0) };
     pub static LAST: RefCell<Config> = RefCell::default();
+    pub static AV1_KEEPS: Cell<usize> = const { Cell::new(0) };
+    /// The name of the phone's AV1 decoder; `None`: it has none.
+    pub static AV1_NAME: Cell<Option<&'static CStr>> = const { Cell::new(Some(c"c2.test.av1.decoder")) };
+    /// After so many pictures out, taking one is an error.
+    pub static FAILS_AFTER: Cell<Option<u32>> = const { Cell::new(None) };
     /// Decoders that are not deleted.
     pub static ALIVE: Cell<i32> = const { Cell::new(0) };
 }
@@ -46,8 +52,10 @@ struct Fake {
     keep: usize,
     format_sent: bool,
     end: Option<bool>, // asked for, given
-    waiting: Vec<i64>,
-    ready: VecDeque<i64>,
+    waiting: Vec<(i64, u8)>,
+    ready: VecDeque<(i64, u8)>,
+    av1: bool,
+    given: u32,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -56,7 +64,7 @@ impl Fake {
     fn give(&mut self, keep: usize) {
         while self.waiting.len() > keep {
             let first = (0..self.waiting.len())
-                .min_by_key(|&i| self.waiting[i])
+                .min_by_key(|&i| self.waiting[i].0)
                 .unwrap();
             self.ready.push_back(self.waiting.swap_remove(first));
         }
@@ -123,10 +131,18 @@ extern "C" fn AMediaFormat_getRect(
     false
 }
 #[unsafe(no_mangle)]
-extern "C" fn AMediaCodec_createDecoderByType(_: *const c_char) -> Codec {
+unsafe extern "C" fn AMediaCodec_createDecoderByType(mime: *const c_char) -> Codec {
+    let av1 = unsafe { text(mime) } == "video/av01";
+    if av1 && AV1_NAME.get().is_none() {
+        return null_mut();
+    }
     MADE.set(MADE.get() + 1);
     ALIVE.set(ALIVE.get() + 1);
-    Box::into_raw(Box::<Fake>::default()).cast()
+    let fake = Fake {
+        av1,
+        ..Fake::default()
+    };
+    Box::into_raw(Box::new(fake)).cast()
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn AMediaCodec_configure(
@@ -139,11 +155,15 @@ unsafe extern "C" fn AMediaCodec_configure(
     let (c, config) = unsafe { (codec(c), format(f.cast_mut()).clone()) };
     CONFIGURED.set(CONFIGURED.get() + 1);
     LAST.replace(config.clone());
-    let Some(kept) = crate::movie_avc::stream::tests::kept(config.sps()) else {
+    c.keep = if c.av1 {
+        AV1_KEEPS.get()
+    } else if config.int("low-latency") != 0 {
+        0
+    } else if let Some(kept) = crate::movie_avc::stream::tests::kept(config.sps()) {
+        kept as usize
+    } else {
         return -1;
     };
-    let low_latency = config.int("low-latency") != 0;
-    c.keep = if low_latency { 0 } else { kept as usize };
     c.config = config;
     c.output = vec![0; c.picture()];
     c.input = vec![0; 1 << 16];
@@ -172,8 +192,9 @@ unsafe extern "C" fn AMediaCodec_flush(c: Codec) -> i32 {
     0
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn AMediaCodec_getName(_: Codec, name: *mut *mut c_char) -> i32 {
-    unsafe { *name = c"c2.test.avc.decoder".as_ptr().cast_mut() };
+unsafe extern "C" fn AMediaCodec_getName(c: Codec, name: *mut *mut c_char) -> i32 {
+    let av1 = AV1_NAME.get().filter(|_| unsafe { codec(c) }.av1);
+    unsafe { *name = av1.unwrap_or(c"c2.test.avc.decoder").as_ptr().cast_mut() };
     0
 }
 #[unsafe(no_mangle)]
@@ -206,7 +227,7 @@ unsafe extern "C" fn AMediaCodec_queueInputBuffer(
         c.give(0);
         c.end = Some(false);
     } else if size > 0 {
-        c.waiting.push(pts as i64);
+        c.waiting.push((pts as i64, c.input[size - 1]));
         c.give(c.keep);
     }
     0
@@ -218,7 +239,16 @@ unsafe extern "C" fn AMediaCodec_dequeueOutputBuffer(c: Codec, info: *mut Info, 
         c.format_sent = true;
         return FORMAT_CHANGED;
     }
-    let (size, pts, flags) = if let Some(pts) = c.ready.pop_front() {
+    if !c.ready.is_empty() && FAILS_AFTER.get().is_some_and(|n| c.given >= n) {
+        return -10000;
+    }
+    let (size, pts, flags) = if let Some((pts, luma)) = c.ready.pop_front() {
+        c.given += 1;
+        if c.av1 {
+            let samples = c.output.len() * 2 / 3;
+            c.output[..samples].fill(luma);
+            c.output[samples..].fill(128);
+        }
         (c.picture() as i32, pts, 0)
     } else if c.end == Some(false) {
         c.end = Some(true);
