@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	check			gone			replaced by crates/rt-horizon/src/host_os/nv.rs the_memory_record_is_as_long_as_the_sdks, the same cases
+function	dm_sdk_major			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	guest_sym			gone			replaced by crates/rt-horizon/src/host_os/nv.rs the_memory_record_is_as_long_as_the_sdks, the same cases
+function	main			gone			replaced by crates/rt-horizon/src/host_os/nv.rs the_memory_record_is_as_long_as_the_sdks, the same cases

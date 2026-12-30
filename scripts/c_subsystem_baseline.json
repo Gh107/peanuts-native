@@ -9,7 +9,6 @@
     "app/host/dav1d_config/config.h": 105,
     "app/host/nxconformance.c": 52,
     "app/host/nxreplay.c": 4,
-    "engine/gfx/hle_nv.c": 43,
     "engine/gfx/hle_vi.c": 149,
     "engine/gfx/nvn/dmsh_abi.h": 104,
     "engine/gfx/nvn/dmsh_abi_vk.h": 224,
@@ -460,7 +459,6 @@
     "engine/host/tests/t_notify_sched.c": 100,
     "engine/host/tests/t_nro.c": 131,
     "engine/host/tests/t_nup_dump.c": 66,
-    "engine/host/tests/t_nv.c": 34,
     "engine/host/tests/t_nvn_progsnap.c": 162,
     "engine/host/tests/t_oe.c": {
       "ceiling": 289,

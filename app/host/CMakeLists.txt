@@ -82,6 +82,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_friends_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_sdkinit_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_glslc_force) # swforce table
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_nv_force) # swforce table
   foreach(rt ${PN_RT_PARTS})
     target_compile_definitions(${tgt} PRIVATE PN_HAS_RT_${rt}=1)
   endforeach()
