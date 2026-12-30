@@ -3,6 +3,8 @@
 //! Little-endian dmsh_vk.lib v1 records (engine/gfx/nvn/dmsh_abi_vk.h).
 //! The replay supplies its ABI compatibility table.
 
+/// cbindgen:ignore
+mod access;
 #[cfg(unix)]
 /// cbindgen:ignore
 mod reader;

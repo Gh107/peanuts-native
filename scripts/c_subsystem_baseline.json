@@ -109,7 +109,7 @@
     "engine/gfx/vk_android/vka_capture.c": 350,
     "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
-    "engine/gfx/vk_android/vka_compwake.h": 16,
+    "engine/gfx/vk_android/vka_compwake.h": 11,
     "engine/gfx/vk_android/vka_conformance.c": 2363,
     "engine/gfx/vk_android/vka_ctl.c": 575,
     "engine/gfx/vk_android/vka_ctlenv.h": {
@@ -169,7 +169,7 @@
     "engine/gfx/vk_android/vka_memu_abi.h": 56,
     "engine/gfx/vk_android/vka_memu_draw.inc": 154,
     "engine/gfx/vk_android/vka_memu_helpers_spv.h": 368,
-    "engine/gfx/vk_android/vka_memu_order.h": 32,
+    "engine/gfx/vk_android/vka_memu_order.h": 23,
     "engine/gfx/vk_android/vka_memu_spv.c": 50,
     "engine/gfx/vk_android/vka_memu_spv.h": 19,
     "engine/gfx/vk_android/vka_nanscan.c": 149,
@@ -207,7 +207,7 @@
     "engine/gfx/vk_android/vka_shadow.c": 83,
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 319,
-    "engine/gfx/vk_android/vka_sparse_plain.h": 13,
+    "engine/gfx/vk_android/vka_sparse_plain.h": 11,
     "engine/gfx/vk_android/vka_tex.c": {
       "ceiling": 3195,
       "exception": "Lazy resolution-scale opt-out on first storage image binding (mark rs_no=1 and avoid double remake after RS_WHY_STORAGE downscale, +2)"

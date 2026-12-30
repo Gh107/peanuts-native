@@ -7,7 +7,5 @@
 // A profile.bin written before the default changed holds 0 for every game that did not set the key, so it takes the new default too.
 enum { VKA_SPARSE_PLAIN_UNSET = 0, VKA_SPARSE_PLAIN_ON = 1, VKA_SPARSE_PLAIN_OFF = 2 };
 // The default DM_VK_SPARSE_PLAIN_ALL falls back to (a set DM_VK_SPARSE_PLAIN_ALL=0 / 1 wins over it): on unless the profile says off.
-static inline int sparse_plain_all_default(unsigned profile) {
-    return profile != VKA_SPARSE_PLAIN_OFF ? 1 : 0;
-}
+int sparse_plain_all_default(unsigned profile);
 #endif
