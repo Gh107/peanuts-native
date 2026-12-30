@@ -26,7 +26,8 @@ fn block(
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn attach<R: Read + io::Seek>(pak: &mut archives::uepak::UePakReader<R>) {
+pub(super) fn new_block_decoder()
+-> Option<Box<dyn FnMut(&[u8], &mut [u8]) -> io::Result<usize> + Send + Sync>> {
     use std::{
         env,
         path::Path,
@@ -43,12 +44,9 @@ pub(super) fn attach<R: Read + io::Seek>(pak: &mut archives::uepak::UePakReader<
     // this path; Python already coordinates that case using rewrite_wait.
     let var = |k| env::var(k).unwrap_or_default();
     let command = var("DM_UE_HOST");
-    let Some(worker) = command
+    let worker = command
         .strip_prefix("/system/bin/linker64 ")
-        .map(str::to_owned)
-    else {
-        return;
-    };
+        .map(str::to_owned)?;
     let lib = var("DM_UE_HOST_LIB");
     let modules = var("DM_UE_MODULES");
     if !Path::new(&worker).is_absolute()
@@ -59,28 +57,35 @@ pub(super) fn attach<R: Read + io::Seek>(pak: &mut archives::uepak::UePakReader<
         || !Path::new(&modules).is_dir()
         || !var("PN_REWRITE_BESIDE_DONE").is_empty()
     {
-        return;
+        return None;
     }
     let mut child = None;
-    pak.set_oodle_decoder(move |src,dst| {
+    Some(Box::new(move |src, dst| {
         if child.is_none() {
             // Pass paths as argv, with no shell or source interpolation.
             const LOAD: &str = "import ctypes,sys\nh=ctypes.CDLL(sys.argv[1])\na=(ctypes.c_char_p*3)(b'nxhost',sys.argv[2].encode(),None)\nsys.exit(h.nxhost_main(2,a))";
             child = Some(Host(Command::new("/system/bin/linker64")
-                .args([&worker,"-I","-c",LOAD,&lib,&modules])
-                .env("DM_OODLE_SERVE","1")
+                .args([&worker, "-I", "-c", LOAD, &lib, &modules])
+                .env("DM_OODLE_SERVE", "1")
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-                .spawn().map_err(|e|io::Error::new(e.kind(),format!("Oodle host start: {e}")))?));
+                .spawn().map_err(|e| io::Error::new(e.kind(), format!("Oodle host start: {e}")))?));
         }
         let host = &mut child.as_mut().unwrap().0;
-        block(host.stdin.as_mut().unwrap(),host.stdout.as_mut().unwrap(),src,dst)
+        block(host.stdin.as_mut().unwrap(), host.stdout.as_mut().unwrap(), src, dst)
             .map_err(|e| {
                 // An invalid length can leave the worker blocked writing a
                 // response we will never read. Drop will reap this child.
                 let _ = host.kill();
-                io::Error::new(e.kind(),format!("Oodle host block: {e}"))
+                io::Error::new(e.kind(), format!("Oodle host block: {e}"))
             })
-    });
+    }))
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn attach<R: Read + io::Seek>(pak: &mut archives::uepak::UePakReader<R>) {
+    if let Some(decoder) = new_block_decoder() {
+        pak.set_oodle_decoder(decoder);
+    }
 }
 
 #[cfg(test)]

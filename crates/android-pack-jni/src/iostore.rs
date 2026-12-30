@@ -13,7 +13,7 @@ fn read_chunk(
     mut read: impl FnMut(u64, u32, u8, &mut [u8]) -> bool,
 ) -> io::Result<()> {
     let bad = || io::Error::from(io::ErrorKind::InvalidData);
-    if skip >= block_size || table.len() % 12 != 0 {
+    if block_size == 0 || skip >= block_size || table.len() % 12 != 0 {
         return Err(bad());
     }
     let mut scratch = Vec::new();
@@ -109,5 +109,35 @@ mod tests {
             assert!(read_chunk(bad, 4, 2, &mut out, |_, _, _, _| true).is_err());
         }
         assert!(read_chunk(&blocks, 4, 2, &mut out, |_, _, _, _| false).is_err());
+        assert!(read_chunk(&blocks, 0, 0, &mut out, |_, _, _, _| true).is_err());
+    }
+
+    #[test]
+    fn simulated_6gb_logical_offset_uses_bounded_reads() {
+        // Simulate Final Fantasy Resonance's ~5.98 GB .ucas (> u32::MAX).
+        let base = 6_420_976_000u64;
+        let next = base + 4096;
+        let mut table = Vec::new();
+        let push_row = |t: &mut Vec<u8>, at: u64, stored: u32, raw: u32, method: u8| {
+            let mut row = [0u8; 12];
+            row[..5].copy_from_slice(&at.to_le_bytes()[..5]);
+            row[5..8].copy_from_slice(&stored.to_le_bytes()[..3]);
+            row[8..11].copy_from_slice(&raw.to_le_bytes()[..3]);
+            row[11] = method;
+            t.extend_from_slice(&row);
+        };
+        push_row(&mut table, base, 4096, 4096, 0);
+        push_row(&mut table, next, 4096, 4096, 0);
+        let mut out = [0u8; 6];
+        let mut calls = Vec::new();
+        read_chunk(&table, 4096, 4093, &mut out, |at, stored, method, buf| {
+            assert_eq!((stored, method, buf.len()), (4096, 0, 4096));
+            calls.push(at);
+            buf.fill(if at == base { b'1' } else { b'2' });
+            true
+        })
+        .unwrap();
+        assert_eq!(calls, vec![base, next]);
+        assert_eq!(&out, b"111222");
     }
 }

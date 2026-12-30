@@ -807,3 +807,129 @@ fn linkdata_handles_buffered_gaps_backwards_offsets_and_loose_chunks() {
     assert_eq!(parallel.rows, serial.rows);
     assert_eq!(parallel.shaders, serial.shaders);
 }
+
+#[test]
+fn iostore_oversized_ucas_streams_bounded_chunks_and_refuses_encrypted() {
+    use archives::uepak::{IOSTORE_CHUNK_SHADER_CODE, IOSTORE_CHUNK_SHADER_LIBRARY, IOSTORE_TOC_MAGIC};
+
+    let make_id = |n: u64, kind: u8| -> [u8; 12] {
+        let mut id = [0u8; 12];
+        id[..8].copy_from_slice(&n.to_le_bytes());
+        id[11] = kind;
+        id
+    };
+    let vs_code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x7100_0001]);
+    let vs_ctl = build_nvn_ctl(vs_code.len() as u32, None, 0, 701);
+    let ps_code = build_nvn_gfx_code(ShaderStage::Ps, 1, &[0x7100_0002]);
+    let ps_ctl = build_nvn_ctl(ps_code.len() as u32, None, 0, 702);
+    let rec_vs = build_lslg_record(b"SV", &vs_ctl, &vs_code);
+    let rec_ps = build_lslg_record(b"SP", &ps_ctl, &ps_code);
+    let group_data = [rec_vs.as_slice(), rec_ps.as_slice()].concat();
+    let pad = vec![0xCCu8; SMALL_MAX_BLOB + 4096];
+
+    let lib_id = make_id(1, IOSTORE_CHUNK_SHADER_LIBRARY);
+    let grp_id = make_id(2, IOSTORE_CHUNK_SHADER_CODE);
+    let mut lib = Vec::new();
+    lib.extend_from_slice(&1u32.to_le_bytes()); // version
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 map hash
+    lib.extend_from_slice(&[0u8; 20]);
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 shader hashes
+    lib.extend_from_slice(&[0u8; 40]);
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 group ID
+    lib.extend_from_slice(&grp_id);
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 map entry
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 shader entries (VS=0, PS=3)
+    lib.extend_from_slice(&0u64.to_le_bytes());
+    lib.extend_from_slice(&(3u64 | ((rec_vs.len() as u64) << 34)).to_le_bytes());
+    lib.extend_from_slice(&1u32.to_le_bytes()); // 1 group entry
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes());
+    lib.extend_from_slice(&(group_data.len() as u32).to_le_bytes());
+    lib.extend_from_slice(&(group_data.len() as u32).to_le_bytes());
+    lib.extend_from_slice(&2u32.to_le_bytes()); // 2 indices
+    lib.extend_from_slice(&0u32.to_le_bytes());
+    lib.extend_from_slice(&1u32.to_le_bytes());
+
+    let build_toc = |encrypted: bool| -> (Vec<u8>, Vec<u8>) {
+        let bs = 4096u32;
+        let pad_blocks = pad.len() / bs as usize;
+        let mut ucas = pad.clone();
+        let lib_off = ucas.len() as u64;
+        ucas.extend_from_slice(&lib);
+        let lib_blk_pad = (bs as usize - (lib.len() % bs as usize)) % bs as usize;
+        ucas.extend(std::iter::repeat_n(0u8, lib_blk_pad));
+        let grp_off = ucas.len() as u64;
+        ucas.extend_from_slice(&group_data);
+        let grp_blk_pad = (bs as usize - (group_data.len() % bs as usize)) % bs as usize;
+        ucas.extend(std::iter::repeat_n(0u8, grp_blk_pad));
+        let lib_blocks = (lib.len() + lib_blk_pad) / bs as usize;
+        let grp_blocks = (group_data.len() + grp_blk_pad) / bs as usize;
+        let total_blocks = pad_blocks + lib_blocks + grp_blocks;
+
+        let mut toc = vec![0u8; 144];
+        toc[..16].copy_from_slice(&IOSTORE_TOC_MAGIC);
+        toc[16] = 8;
+        let put = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        put(&mut toc, 20, 144);
+        put(&mut toc, 24, 2); // entry_count
+        put(&mut toc, 28, total_blocks as u32);
+        put(&mut toc, 32, 12);
+        put(&mut toc, 36, 0);
+        put(&mut toc, 40, 32);
+        put(&mut toc, 44, bs);
+        put(&mut toc, 52, 1);
+        if encrypted {
+            toc[80] = 2;
+        }
+        toc.extend_from_slice(&lib_id);
+        toc.extend_from_slice(&grp_id);
+        toc.extend_from_slice(&lib_off.to_be_bytes()[3..]);
+        toc.extend_from_slice(&(lib.len() as u64).to_be_bytes()[3..]);
+        toc.extend_from_slice(&grp_off.to_be_bytes()[3..]);
+        toc.extend_from_slice(&(group_data.len() as u64).to_be_bytes()[3..]);
+        for bi in 0..total_blocks {
+            let at = (bi as u64) * (bs as u64);
+            let mut row = [0u8; 12];
+            row[..5].copy_from_slice(&at.to_le_bytes()[..5]);
+            row[5..8].copy_from_slice(&bs.to_le_bytes()[..3]);
+            row[8..11].copy_from_slice(&bs.to_le_bytes()[..3]);
+            toc.extend_from_slice(&row);
+        }
+        assert!(ucas.len() > SMALL_MAX_BLOB);
+        (toc, ucas)
+    };
+
+    let (toc, ucas) = build_toc(false);
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Game/Game.utoc", &toc), ("Game/Game.ucas", &ucas)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.packages()[0].clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut out, SMALL_MAX_BLOB).unwrap();
+    assert_eq!(out.unique_count(), 2);
+
+    let (etoc, eucas) = build_toc(true);
+    let enc_image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Game/Game.utoc", &etoc), ("Game/Game.ucas", &eucas)],
+    }]);
+    let mut enup = NupReader::open(Cursor::new(enc_image)).unwrap();
+    let epkg = enup.packages()[0].clone();
+    let mut eout = ShaderCollector::new(SplitConfig::default());
+    let err = scan_nup_subtree(&mut enup, &epkg, NupSubtree::Romfs, &mut eout, SMALL_MAX_BLOB)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("encrypted IoStore"), "{err}");
+}
