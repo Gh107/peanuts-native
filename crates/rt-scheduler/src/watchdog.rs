@@ -221,26 +221,35 @@ impl Drop for SlotGuard {
 struct QCallTrack {
     seq: Option<u64>,
     looks: u32,
+    last_look_ms: u64,
 }
 
 impl QCallTrack {
-    fn observe(&mut self, snap: Option<u64>, needed_looks: u32) -> bool {
-        match snap {
-            None => {
-                self.seq = None;
-                self.looks = 0;
-                false
-            }
-            Some(seq) if self.seq == Some(seq) => {
-                self.looks = self.looks.saturating_add(1);
-                self.looks >= needed_looks
-            }
-            Some(seq) => {
-                self.seq = Some(seq);
-                self.looks = 1;
-                false
-            }
+    const EMPTY: Self = Self {
+        seq: None,
+        looks: 0,
+        last_look_ms: 0,
+    };
+
+    fn observe(&mut self, now_ms: u64, snap: Option<u64>, needed_looks: u32) -> bool {
+        if snap.is_none() {
+            *self = Self::EMPTY;
+            return false;
         }
+        // The first sighting starts this call's own interval. Neither a recent
+        // idle poll nor a look at the other queue call can delay it.
+        if self.seq != snap {
+            self.seq = snap;
+            self.looks = 1;
+            self.last_look_ms = now_ms;
+            return false;
+        }
+        if now_ms.saturating_sub(self.last_look_ms) < PN_QCALL_LOOK_STEP_MS {
+            return false;
+        }
+        self.last_look_ms = now_ms;
+        self.looks = self.looks.saturating_add(1);
+        self.looks >= needed_looks
     }
 }
 
@@ -258,7 +267,6 @@ pub fn qcall_needed_looks(hang_ns: u64) -> u32 {
 /// Tracks active `vkQueueSubmit` and `vkQueuePresentKHR` calls across watchdog looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QCallWatch {
-    last_look_ms: Option<u64>,
     submit: QCallTrack,
     present: QCallTrack,
 }
@@ -266,15 +274,8 @@ pub struct QCallWatch {
 impl QCallWatch {
     pub const fn new() -> Self {
         Self {
-            last_look_ms: None,
-            submit: QCallTrack {
-                seq: None,
-                looks: 0,
-            },
-            present: QCallTrack {
-                seq: None,
-                looks: 0,
-            },
+            submit: QCallTrack::EMPTY,
+            present: QCallTrack::EMPTY,
         }
     }
 
@@ -290,20 +291,12 @@ impl QCallWatch {
         present: Option<u64>,
     ) -> Option<&'static CStr> {
         if hung || (submit.is_none() && present.is_none()) {
-            self.last_look_ms = Some(now_ms);
-            self.submit.observe(None, PN_QCALL_HANG_LOOKS);
-            self.present.observe(None, PN_QCALL_HANG_LOOKS);
-            return None;
-        }
-        if let Some(last) = self.last_look_ms
-            && now_ms.saturating_sub(last) < PN_QCALL_LOOK_STEP_MS
-        {
+            *self = Self::new();
             return None;
         }
         let needed = qcall_needed_looks(hang_ns);
-        self.last_look_ms = Some(now_ms);
-        let submit_stuck = self.submit.observe(submit, needed);
-        let present_stuck = self.present.observe(present, needed);
+        let submit_stuck = self.submit.observe(now_ms, submit, needed);
+        let present_stuck = self.present.observe(now_ms, present, needed);
         if submit_stuck {
             Some(c"vkQueueSubmit")
         } else if present_stuck {
@@ -431,6 +424,30 @@ mod tests {
         assert_eq!(
             p.check(12 * 500, false, DEFAULT_HANG_NS, None, Some(7)),
             Some(c"vkQueuePresentKHR")
+        );
+    }
+
+    #[test]
+    fn qcall_times_each_sequence_from_its_own_first_sighting() {
+        let mut w = QCallWatch::new();
+        let hang = 500_000_000;
+        assert_eq!(w.check(0, false, hang, None, None), None);
+        assert_eq!(w.check(50, false, hang, Some(1), None), None);
+        assert_eq!(w.check(100, false, hang, Some(1), Some(2)), None);
+        assert_eq!(w.check(500, false, hang, Some(1), Some(2)), None);
+        assert_eq!(
+            w.check(550, false, hang, Some(1), Some(2)),
+            Some(c"vkQueueSubmit")
+        );
+        assert_eq!(
+            w.check(600, false, hang, Some(3), Some(2)),
+            Some(c"vkQueuePresentKHR")
+        );
+        // A replacement submit gets its own full interval.
+        assert_eq!(w.check(1050, false, hang, Some(3), None), None);
+        assert_eq!(
+            w.check(1100, false, hang, Some(3), None),
+            Some(c"vkQueueSubmit")
         );
     }
 
