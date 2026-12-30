@@ -986,13 +986,20 @@ impl Lowered {
         let mut out = Vec::with_capacity(self.ds.len());
         let mut marks = self.ds.iter().rev().peekable();
         // per key, what the later marks with it do
-        let mut seen: Vec<(u64, u8)> = Vec::new();
+        // Short stretches have few targets. Keep their lookup inline and
+        // bound the scan when a submission touches many distinct images.
+        let mut seen = [(0u64, 0u8); 8];
+        let mut used = 0;
+        let mut extra: Option<std::collections::HashMap<u64, u8>> = None;
         let mut unknown_val = 0u8;
         for &(i, ref op) in self.ops.iter().rev() {
             match op {
                 PlanOp::TfEnd if past_tf => {}
                 PlanOp::Work | PlanOp::TfEnd => {
-                    seen.clear();
+                    used = 0;
+                    if let Some(map) = &mut extra {
+                        map.clear();
+                    }
                     unknown_val = 0;
                 }
                 PlanOp::Draw { .. } | PlanOp::Clear { .. } => {
@@ -1002,12 +1009,29 @@ impl Lowered {
                     };
                     let v = match key(m) {
                         Some(k) => {
-                            let at = seen.iter().position(|&(x, _)| x == k).unwrap_or_else(|| {
-                                seen.push((k, 0));
-                                seen.len() - 1
-                            });
-                            seen[at].1 |= val(m);
-                            seen[at].1 | unknown_val
+                            let bits = val(m);
+                            let prior = if let Some(at) = seen[..used].iter().position(|x| x.0 == k)
+                            {
+                                seen[at].1 |= bits;
+                                seen[at].1
+                            } else if used < seen.len() {
+                                if bits != 0 {
+                                    seen[used] = (k, bits);
+                                    used += 1;
+                                }
+                                bits
+                            } else if bits == 0 {
+                                extra
+                                    .as_ref()
+                                    .and_then(|map| map.get(&k))
+                                    .copied()
+                                    .unwrap_or(0)
+                            } else {
+                                let entry = extra.get_or_insert_default().entry(k).or_default();
+                                *entry |= bits;
+                                *entry
+                            };
+                            prior | unknown_val
                         }
                         None => {
                             if taint_unknown {
@@ -3690,6 +3714,23 @@ mod tests {
         let mut fresh = QueueState::default();
         let p = lower_seg(&[draw()], &mut fresh).unwrap().plan(turnip());
         assert!(!p.quiet_on_targets(0));
+    }
+
+    #[test]
+    fn b3_tracks_loud_targets_beyond_the_inline_set() {
+        let mut ops = Vec::new();
+        for color in 1..=32 {
+            ops.extend([set_rt(color, 9), draw()]);
+        }
+        ops.push(bind(0x1234, 1));
+        for color in (2..=32).step_by(2) {
+            ops.extend([set_rt(color, 9), draw()]);
+        }
+        let lowered = lower_seg(&ops, &mut QueueState::default()).unwrap();
+        let plan = lowered.marks();
+        for color in 1..=32 {
+            assert_eq!(plan.quiet_on_targets(color * 2 - 1), color % 2 == 1);
+        }
     }
 
     #[test]
