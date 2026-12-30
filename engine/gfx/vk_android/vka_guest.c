@@ -97,6 +97,8 @@ GUEST_WSI(DECLARE)
 #undef DECLARE
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
+// Hades: Hades' renderer passes a VkCommandBuffer to vkResetCommandPool (after its first frames; NVIDIA's driver ignores it, Turnip
+// dereferences it as a pool: SIGSEGV). Pools and command buffers are tracked; a command buffer given as a pool is reset on its own, an unknown handle is ignored.
 static void report_reset(uint64_t handle, bool buffer) {
     if (buffer) { VLOG("guest vkResetCommandPool: handle 0x%llx is a command buffer: reset as one", (unsigned long long)handle); }
     else { VLOG("guest vkResetCommandPool: unknown handle 0x%llx ignored", (unsigned long long)handle); }
