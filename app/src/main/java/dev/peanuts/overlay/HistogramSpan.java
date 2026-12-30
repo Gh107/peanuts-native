@@ -109,8 +109,8 @@ final class HistogramSpan extends ReplacementSpan {
                     : (float) FrameStats.bucketOf(c) / (FrameStats.BUCKETS - 1);
             float point = base - stroke / 2 - (h - stroke) * height;
             if (columns) {
-                float gap = step > 3 ? 1 : 0;
-                canvas.drawRect(x + i * step, point, x + (i + 1) * step - gap, base, p);
+                float gap = step > 3 ? 1 : 0, bar = h * (FrameStats.bucketOf(c) * 8 / FrameStats.BUCKETS + 1) / 8;   // 5/8 high on pace, as rt-companion graph.rs paints them
+                canvas.drawRect(x + i * step, base - bar, x + (i + 1) * step - gap, base, p);
             } else if (i > 0) canvas.drawLine(x + (i - 1) * step, prev, x + i * step, point, p);
             prev = point;
         }

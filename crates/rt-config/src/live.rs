@@ -346,6 +346,8 @@ pub struct PnLiveControls {
     pub ub_inc: AtomicI32,
     /// `DM_VK_REUP_SAME`: `-1` = epoch gate `VkReupSame`, `0` = off, `1` = on.
     pub reup_same: AtomicI32,
+    /// `DM_VK_UPLOAD_FINITE`: `-1` = epoch gate `VkUploadFinite`, `0` = off, `1` = on.
+    pub upload_finite: AtomicI32,
     /// `DM_VK_REUP_LOG`: texture re-upload log interval in ms (`<= 0` = off, default `0`).
     pub reup_log_ms: AtomicI32,
     /// `DM_VK_TS_GAIN`: percentage scale for GPU segment timestamp deltas (`10..=400`, default `100`).
@@ -816,6 +818,7 @@ impl PnLiveControls {
             ub_slot_memo: AtomicBool::new(false),
             enc_binds: AtomicBool::new(false),
             reup_same: AtomicI32::new(-1),
+            upload_finite: AtomicI32::new(-1),
             reup_log_ms: AtomicI32::new(0),
             ts_gain_pct: AtomicU32::new(100),
             cube_every: AtomicU32::new(1),
@@ -1608,6 +1611,9 @@ impl PnLiveControls {
             }
             "DM_VK_REUP_SAME" => {
                 self.reup_same.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
+            }
+            "DM_VK_UPLOAD_FINITE" => {
+                self.upload_finite.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
             }
             "DM_VK_REUP_LOG" => {
                 self.reup_log_ms.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);

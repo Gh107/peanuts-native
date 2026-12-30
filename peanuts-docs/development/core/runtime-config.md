@@ -282,6 +282,7 @@ The runtime defines an active compatibility window `[PN_EPOCH_FLOOR .. PN_EPOCH_
 | 14 | `VkReupSame` | `Vulkan` | 3 | `0` | `1ULL << 14` | Skip re-uploading unchanged written texture ranges (`DM_VK_REUP_SAME`) |
 | 15 | `VkUbInc` | `Vulkan` | 3 | `0` | `1ULL << 15` | Incremental uniform-buffer shadows (`DM_VK_UB_INC`) |
 | 16 | `VkQuadDeriv` | `Vulkan` | 4 | `0` | `1ULL << 16` | Quad shuffles through fine derivatives where the fragment stage runs as one lane (`DM_VK_QUAD_DERIV`) |
+| 17 | `VkUploadFinite` | `Vulkan` | 4 | `0` | `1ULL << 17` | Non-finite texels of float textures uploaded from guest storage go in as 0 (`DM_VK_UPLOAD_FINITE`) |
 
 ### O(1) gate evaluation and `.pnk` pins
 

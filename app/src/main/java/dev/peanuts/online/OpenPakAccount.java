@@ -281,6 +281,7 @@ final class OpenPakAccount {
             });
             cacheFriendAccountIds(j);
         }
+        if (nexToken(read(uid)) == null) api.log.line(true, "openpak: no Switch identity: " + sw.outcome + " (HTTP " + sw.code() + ")");
         NextendoAccount.Answer me = authed(uid, "GET", ME_PATH, null);
         if (me.ok() && me.reply != null && me.reply.json != null) {
             Map<String, Object> mj = me.reply.json;

@@ -733,6 +733,7 @@ DM_VK_UNPLACE_ASYNC	developer	Graphics			text			both
 DM_VK_UNPLACE_REMAP	developer	Diagnostics			text			both						
 DM_VK_UPGRADE_INPUTS	developer	Diagnostics			text			both						
 DM_VK_UPGRADE_VALIDATE	developer	Graphics			text			both						
+DM_VK_UPLOAD_FINITE	developer	Graphics			text		1	both						
 DM_VK_UPLOAD_INFLIGHT_MB	developer	Graphics			text			both						
 DM_VK_UPLOAD_MT	developer	Graphics			text			both						
 DM_VK_UPLOAD_MT_BCN	developer	Graphics			text		1 when full native BCn is unavailable (bcn_fallback), 0 with full BCn	both						
