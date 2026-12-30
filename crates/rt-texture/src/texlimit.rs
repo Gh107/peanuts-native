@@ -222,7 +222,9 @@ impl PnTexLimitState {
 
     /// A pinned limit replaces the rules: nothing they measured stays.
     pub fn pin(&mut self) {
-        (self.pressed, self.falling) = (false, false);
+        // A previous trim also affects the prune floor, protected frames and
+        // the high-water mark used when automatic budgeting resumes.
+        *self = Self::default();
     }
 
     /// What a prune brings the images to ([`target`]): without a margin while the limit falls in steps.
