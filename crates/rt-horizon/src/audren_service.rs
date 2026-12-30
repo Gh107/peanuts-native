@@ -2,7 +2,7 @@
 // The service is based on igawa6's C implementation in engine/host/hle_audren_svc.c.
 //! The audio renderer service (`audren:u`) for an SDK with no renderer of its own: its requests, the render threads and the
 //! log. SDK 1.3.1 links only the renderer's IPC client, so the host cannot run the SDK's renderer on the CPU as it does for
-//! every later SDK (`hle_audren.c`). The client connects through sm, which the host answers (`hle_sf.c`), builds each
+//! every later SDK (`hle_audren.c`). The client connects through sm, which the host answers (`host_os/sf.rs`), builds each
 //! update's input itself and checks every byte count of the output. What an update changes and how a frame is mixed is
 //! [`audren_svc`](crate::audren_svc)'s.
 //!

@@ -12,7 +12,7 @@ usize_is_size_t = true
 [export]
 exclude = ["CAUTH_TAG", "CAUTH_NONCE", "PN_VNET_DGRAM_MAX", "PN_VNET_QUEUE_MAX", "PN_VNET_WAIT"]
 
-# the names engine/host/hle_coop.c, hle_net.c and engine/peanuts/net/pn_ssl.c know
+# the names rt-horizon host_os/coop.rs, engine/host/hle_net.c and engine/peanuts/net/pn_ssl.c know
 [export.rename]
 "PnTrust" = "pn_trust_t"
 "CoopNode" = "coop_node"

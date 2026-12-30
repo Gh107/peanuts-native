@@ -459,7 +459,7 @@ def place_nros(coll, out, extra=()):   # the collection's nro.tsv into the pack 
 
 # NROs from mods (--mod-nro): code a mod's code loads at run time with nn::ro (Cobalt's plugins, sd:/engage/mods/<mod>/<name>.nro; Skyline's,
 # romfs/skyline/plugins/). The game's NRRs do not list them, so they are not collected from the RomFS: each is rewritten like the game's NROs and listed in the pack's
-# nro.tsv with its SHA-256, by which the host's LoadModule finds it (hle_ro.c). A file that is no NRO is left out with a line, as the console's loader refuses it
+# nro.tsv with its SHA-256, by which the host's LoadModule finds it (crates/rt-horizon/src/host_os/ro.rs). A file that is no NRO is left out with a line, as the console's loader refuses it
 def mod_nros(paths):
     """({name: path}, [nro.tsv rows]) of the --mod-nro files: names mnro<i> in the order given (the mods' priority order), one per SHA-256"""
     got, rows, seen = {}, [], set()

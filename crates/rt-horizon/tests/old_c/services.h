@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A service of crates/rt-horizon/src/host_os against the C it was ported from (archive/c-reference/engine/host), for the compare_*_service.c beside this file. Both sides get the same
+// calls in a process of their own (same_trace.h) and the same stand-ins for the rest of the host, which trace what they are asked. The hooks are taken from the tables by the
+// names a game imports. A stand-in a comparison does not bring stops it (host_os/stand_ins.rs). Built and run by tests/test_services_old_c.py.
+#pragma once
+#include "same_trace.h"
+#include "hle.h"
+#include "../include/pn_rt_env.h"
+
+#ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
+#define NOT_HERE(name) __attribute__((weak)) void name(void) { abort(); }
+NOT_HERE(coop_disc_set) NOT_HERE(coop_env_node) NOT_HERE(coop_ldn_add_accept_filter) NOT_HERE(coop_ldn_close_ap)
+NOT_HERE(coop_ldn_close_station) NOT_HERE(coop_ldn_connect) NOT_HERE(coop_ldn_connect_private) NOT_HERE(coop_ldn_create_network)
+NOT_HERE(coop_ldn_create_network_private) NOT_HERE(coop_ldn_destroy_network) NOT_HERE(coop_ldn_disconnect) NOT_HERE(coop_ldn_disconnect_reason)
+NOT_HERE(coop_ldn_finalize) NOT_HERE(coop_ldn_initialize) NOT_HERE(coop_ldn_ipv4) NOT_HERE(coop_ldn_network_config)
+NOT_HERE(coop_ldn_network_info) NOT_HERE(coop_ldn_open_ap) NOT_HERE(coop_ldn_open_station) NOT_HERE(coop_ldn_reject)
+NOT_HERE(coop_ldn_scan) NOT_HERE(coop_ldn_security_parameter) NOT_HERE(coop_ldn_set_accept_policy) NOT_HERE(coop_ldn_set_advertise)
+NOT_HERE(coop_ldn_state) NOT_HERE(coop_role) NOT_HERE(coop_room_snap) NOT_HERE(coop_vnet_bind)
+NOT_HERE(coop_vnet_connect) NOT_HERE(coop_vnet_fcntl) NOT_HERE(coop_vnet_getsockname) NOT_HERE(coop_vnet_getsockopt)
+NOT_HERE(coop_vnet_ioctl) NOT_HERE(coop_vnet_is) NOT_HERE(coop_vnet_recvfrom) NOT_HERE(coop_vnet_sendto)
+NOT_HERE(coop_vnet_setsockopt) NOT_HERE(coop_vnet_socket)
+#endif
+
+typedef struct { const char *name; void *fn; const char *why; int nothing; } old_hook;
+static old_hook old_hooks[160]; static int old_count;
+#undef HLE_FORCE
+#undef HLE_FORCE_BIG
+#define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); \
+    __attribute__((constructor)) static void enter_##cname(void) { old_hooks[old_count++] = (old_hook){mangled, (void *)cname, why, !strcmp(#ret, "void")}; } static ret cname(__VA_ARGS__)
+#define HLE_FORCE_BIG HLE_FORCE
+// glibc writes a null %p as (nil), the phone's C library and Rust as 0x0
+#undef LOG
+#define LOG(fmt, ...) do { char *line_, *nil_; if (asprintf(&line_, "[dm] " fmt "\n", ##__VA_ARGS__) < 0) abort(); \
+    while ((nil_ = strstr(line_, "(nil)"))) { memcpy(nil_, "0x0", 3); memmove(nil_ + 3, nil_ + 5, strlen(nil_ + 5) + 1); } fputs(line_, stderr); free(line_); } while (0)
+
+static int is_rust; static const hle_force_ent *rust_table;
+static void *hook(const char *name) {
+    void *hit = NULL;
+    for (int i = 0; i < old_count; i++) if (!strcmp(old_hooks[i].name, name)) hit = is_rust ? rust_table[i].fn : old_hooks[i].fn;
+    if (!hit) { TRACE("%s is not registered\n", name); abort(); }
+    return hit;
+}
+// The same names with the same reasons, in the same order, and no more of them
+static void same_table(const hle_force_ent *table, size_t bytes) {
+    rust_table = table;
+    if (old_count != (int)(bytes / sizeof *table)) { printf("%d hooks in the old C, %zu in Rust\n", old_count, bytes / sizeof *table); exit(1); }
+    for (int i = 0; i < old_count; i++)
+        if (strcmp(old_hooks[i].name, table[i].name) || strcmp(old_hooks[i].why, table[i].why)) { printf("DIFF hook %d: %s (%s), not %s (%s)\n", i, table[i].name, table[i].why, old_hooks[i].name, old_hooks[i].why); failures++; }
+}
+static void dump(const char *what, const void *p, size_t n) { TRACE("%s", what); for (size_t i = 0; i < n; i++) TRACE(" %02x", ((const uint8_t *)p)[i]); TRACE("\n"); }
+static void env(const char *name, const char *value) { if (value) setenv(name, value, 1); else unsetenv(name); pn_env_refresh(); }
+#define R(n) ((int)(rnd() % (unsigned)(n)))
+#define PICK(list) (list)[R(sizeof(list) / sizeof *(list))]
+// What must hold on both sides, whatever the other does
+#define CHECK(c, ...) do { if (!(c)) { TRACE("FAIL line %d: ", __LINE__); TRACE(__VA_ARGS__); TRACE("\n"); _exit(3); } } while (0)
+static int done(const char *what) { if (!failures) printf("%s: %d hooks, %ld bytes of traces the same\n", what, old_count, traced_bytes); return failures != 0; }

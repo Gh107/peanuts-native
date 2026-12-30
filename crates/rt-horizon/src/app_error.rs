@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! What a game's own error screen says (`hle_offline.c` ShowApplicationError), for the log: the host shows no applet, and a
+//! What a game's own error screen says (`host_os/offline.rs` ShowApplicationError), for the log: the host shows no applet, and a
 //! game that closes after it left no reason behind.
 
 use std::ffi::c_char;

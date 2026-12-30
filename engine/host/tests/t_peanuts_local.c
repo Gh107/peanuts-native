@@ -40,7 +40,7 @@ int main(void) {
           u[5] == 0xFFFD, "a stray byte, a cut-off sequence, a surrogate and a lead byte past U+10FFFF as U+FFFD");
     CHECK(pn_local_utf16("ab\xf0\x9f\x98\x80", u, 3) == 2, "a pair that does not fit is left out whole");
 
-    // the co-op log lines without the devices' own addresses (pn_local_ipv4_at, hle_coop.c's c_log)
+    // the co-op log lines without the devices' own addresses (pn_local_ipv4_at, host_os/coop.rs's on_log)
     char lm[160];
 #define MASKED(in) ({ const char *s_ = (in); size_t k_ = 0; for (const char *p_ = s_; *p_ && k_ + 6 < sizeof lm;) { size_t n_ = pn_local_ipv4_at(s_, p_);         if (n_) { memcpy(lm + k_, "<lan>", 5); k_ += 5; p_ += n_; } else lm[k_++] = *p_++; } lm[k_] = 0; lm; })
     char a1[64], a2[64], a3[64];

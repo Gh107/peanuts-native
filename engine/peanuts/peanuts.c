@@ -466,7 +466,7 @@ static void rt_heap_range(void *u, uint64_t *base, uint64_t *open_len) { (void)u
 static uint64_t rt_code_block_find(size_t size);
 // The block is guest code for the host's thread pause from now on (hle_thread.c dm_guest_code_range): a game thread running the helper is stopped as one running the game
 void dm_guest_code_range(uint64_t lo, uint64_t hi);
-__attribute__((weak)) int dm_account_start_save_dir(const char *base, char *out, size_t cap);   // hle_account.c; absent in this file's PC test
+__attribute__((weak)) int dm_account_start_save_dir(const char *base, char *out, size_t cap);   // host_os/account.rs; absent in this file's PC test
 static _Atomic uint64_t g_helper_lo, g_helper_hi;   // the block handed out last (the load plan's mailbox is in it): companions may read, write and point into it
 static uint64_t rt_code_block(void *u, size_t size) {
     (void)u;
@@ -972,7 +972,7 @@ static void rt_start(void) {
     mkdir(data_dir, 0700);
     c.data_dir = data_dir;
     // The save folder of the user the game starts with (upstream's users, Settings › Users: the first user's is DM_SAVE, another's DM_SAVE_user_<uid>,
-    // hle_account.c). A game that lets the player pick another user later, in its own selector, still shows the companion the starting user's save
+    // host_os/account.rs). A game that lets the player pick another user later, in its own selector, still shows the companion the starting user's save
     c.save_dir = pn_env_get("DM_SAVE");
     { static char sd[1100]; size_t L = c.save_dir ? strlen(c.save_dir) : 0;
       if (L && dm_account_start_save_dir) {

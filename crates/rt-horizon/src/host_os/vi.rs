@@ -378,9 +378,7 @@ extern "C" fn extended_interval(_: *mut c_void, a: c_int, b: c_int) -> Result {
 }
 
 #[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = "swforce")]
-static pn_vi_force: [super::ForceEntry; 28] = super::takeovers![
+super::takeovers! { pn_vi_force:
     c"_ZN2nn2vi10InitializeEv" => nothing, c"display service init; the host has no vi service";
     c"_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE" => open_default, c"open default display; the host returns a static object";
     c"_ZN2nn2vi11OpenDisplayEPPNS0_7DisplayEPKc" => open, c"open the host display by name";
@@ -409,7 +407,7 @@ static pn_vi_force: [super::ForceEntry; 28] = super::takeovers![
     c"_ZN2nn2vi52SetLayerNextHdrExtendedContentLuminanceRangeMetadataEPNS0_5LayerEtt" => accepted, c"layer HDR metadata: SDR output, nothing to apply";
     c"_ZN2nn2vi52SetLayerNextHdrStandardContentLuminanceRangeMetadataEPNS0_5LayerEtt" => accepted, c"layer HDR metadata: SDR output, nothing to apply";
     c"_ZN2nn2vi39SetLayerNextHdrAdjustableBezierMetadataEPNS0_5LayerEfff" => accepted, c"layer HDR metadata: SDR output, nothing to apply";
-];
+}
 
 #[cfg(test)]
 mod tests {

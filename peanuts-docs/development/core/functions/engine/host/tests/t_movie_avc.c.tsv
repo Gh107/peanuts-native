@@ -1,0 +1,22 @@
+kind	name	function	commit	fate	where	test	why
+function	ahead			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	dm_guest_thread_spawn			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	dm_host_helper_qos			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	dm_host_lock			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	drain			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	loop_order			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	main			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	now_ns			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	put			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	queue_picture			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	rendered			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	sequence_boundaries			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	sps			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	submit_picture			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	synthetic_avc			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	synthetic_decode			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	synthetic_free			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	take			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	terminal_inputs			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	tex_slots			gone			dead: a test of the VideoToolbox decoder, which no build has
+function	ue			gone			dead: a test of the VideoToolbox decoder, which no build has

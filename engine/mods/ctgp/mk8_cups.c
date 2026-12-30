@@ -511,9 +511,9 @@ int mk8_cups_menu_text(const char **pane, uint32_t *label) {
     return 1;
 }
 
-// The extra cups' pages are there, but not in local wireless play with a console that may lack the mod: it has no track 123. Local wireless is on as hle_coop.c
-// node_make reads DM_COOP (unset, empty, "off" and "0" are off). Since 0.2.0 every plain start of this game has it on (Peanuts Local's ready start, DM_COOP=auto),
-// which hid the extra cups in every start (GitHub issue #2546). Such a start carries its mods value (DM_COOP_MODS, read as hle_coop.c c_mods reads it), and the
+// The extra cups' pages are there, but not in local wireless play with a console that may lack the mod: it has no track 123. Local wireless is on as host_os/coop.rs
+// make reads DM_COOP (unset, empty, "off" and "0" are off). Since 0.2.0 every plain start of this game has it on (Peanuts Local's ready start, DM_COOP=auto),
+// which hid the extra cups in every start (GitHub issue #2546). Such a start carries its mods value (DM_COOP_MODS, read as host_os/coop.rs mods reads it), and the
 // co-op module lets in only a console with the same value, which covers the cups table and every track file: with a value that is not zero the pages stay. Zero
 // is also the value of a console with no mods at all, which may then join (a DM_COOP line typed by hand, without the launcher's value): they go as before
 static int pages(void) {

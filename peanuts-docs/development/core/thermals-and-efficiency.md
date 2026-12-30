@@ -47,7 +47,7 @@ Forensic comparison between `v0.1.5-1` and `upstream/dev` isolated **ten ranked 
 | 6 | Thor bottom-screen `StatsView` ON by default (`f58d64f1a`, `v0.1.8-1`) | `StatsView.java`, `Overlay.java`, `SocTemp.java` | Draws 30 FPS scrolling graph + 250 ms UI ticks + 1 to 2 s sysfs reads whenever `gpuBusy < 85%` |
 | 7 | File-backed shader pools off >= 9 GiB (`DM_MEM_FILEBACK_RAM_GB=9`) + `g_hole` (`2e6f21868`) | `vka_mem.c` | Keeps shader pools in anonymous RSS on 12/16 GB phones and retains unmapped holes until pool finalize |
 | 8 | Depth-feedback splits (`1f6823867`), `UBWC_RAWVIEW`, `TILED_WB`, `VIEW_RELIST` | `vka_draw.c`, `vka_tex.c` | Extra RenderPass breaks and compression-disabled raw views raising DDR bandwidth |
-| 9 | Always-on `DM_COOP=auto` (`LocalStart.java`), `CS_WARM=1`, `CS_LANE=2`, `DESC_LOCK=1` | `LocalStart.java`, `hle_coop.c`, `vka_present.c` | `local_play()` returns `1` on single-player `nn::ldn` games, silently disabling panel-refresh pacing |
+| 9 | Always-on `DM_COOP=auto` (`LocalStart.java`), `CS_WARM=1`, `CS_LANE=2`, `DESC_LOCK=1` | `LocalStart.java`, `host_os/coop.rs`, `vka_present.c` | `local_play()` returns `1` on single-player `nn::ldn` games, silently disabling panel-refresh pacing |
 | 10 | Larger `BindProgram` (`24 -> 192 B`), 32K sampler table, `sw_*` caches, segment timestamps | `hle_nvn.c`, `vka_pso.c`, `vka_exec.c` | Increases baseline CPU cache footprint and per-draw metadata overhead |
 
 ### 1. Hot-path `getenv()` and per-game branching overhead

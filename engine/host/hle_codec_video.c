@@ -23,7 +23,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx/vp8dx.h"
 #include "hle_movie_yuv.h"
-#include "hle_movie_avc.h"   // H.264 on VideoToolbox
+#include "hle_movie_avc.h"   // H.264 (rt-horizon movie_avc)
 #include "hle_movie_av1.h"   // AV1 on VideoToolbox
 
 #define CV_MAGIC 0x56436d44u        // 'DmCV'
@@ -354,7 +354,7 @@ HLE_FORCE("_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoo
 }
 
 // One host decoder for every codec the SDK has a decoder type for (Vp8 / Vp9 / H264 / Av1DecoderType: the same layout, its event at +8 in the SDK, all calls taken over here):
-// VP8 and VP9 through libvpx, H.264 through VideoToolbox and AV1 through VideoToolbox or dav1d (hle_movie_avc.c, hle_movie_av1.c, whose NV12 pictures are copied into the pool as I420)
+// VP8 and VP9 through libvpx, H.264 through MediaCodec and AV1 through dav1d (rt-horizon movie_avc, hle_movie_av1.c, whose NV12 pictures are copied into the pool as I420)
 static void cv_open(cv_dec *d) {   // (re)creates the codec state: a new stream starts at the next key frame
     if (d->codec == CV_AV1) {
         if (!d->av1) d->av1 = mav1_new(); else mav1_reset(d->av1);

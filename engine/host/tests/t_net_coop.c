@@ -1,18 +1,9 @@
 // Optional co-op host seam: real portable module, no server or game assets.
 // Build with NX_COOP_VENDOR=1. Each mode runs in a fresh process because the node is created once.
-#include "../hle.h"
+#include "../hle_coop.h"
+#include "../../../tests/native/host_hooks.h"   // the plain SDK overloads (rt-horizon host_os/offline)
 void pn_rt_env_set_override(const char *key, const char *val);   // rt-config's: the node reads the environment once
-// Keep plain SDK overloads in this seam without registering unrelated services.
-#pragma push_macro("HLE_FORCE")
-#undef HLE_FORCE
-#define HLE_FORCE(mangled, why, ret, cname, ...) static ret plain_##cname(__VA_ARGS__)
-#pragma push_macro("HLE_FORCE_BIG")   // the nn::err stand-ins run on the big stack, which this test does not link
-#undef HLE_FORCE_BIG
-#define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret plain_##cname(__VA_ARGS__)
-#include "../hle_offline.c"
 #define history_key(k,u,l) pn_hz_friend_key(k,u,l,coop_env_uid)
-#pragma pop_macro("HLE_FORCE_BIG")
-#pragma pop_macro("HLE_FORCE")
 #include <assert.h>
 
 // Close a real virtual socket at the exact validation-to-poll boundary.
@@ -27,9 +18,9 @@ static int test_coop_poll(coop_node *n, coop_pollfd *p, uint64_t count, int ms) 
 #define coop_vnet_poll test_coop_poll
 #include "../hle_net.c"
 #undef coop_vnet_poll
-#include "../hle_coop.c"
 
 module_t *g_mod;
+const char *dm_main_build_id(void) { return dm_main_build(); }   // hle.c
 int g_nmod;
 static uint64_t current_binding = 1;
 static int signals, checks, failures;
@@ -63,7 +54,7 @@ int main(int argc, char **argv) {
         CHECK(h_sk_Socket(2, 2, 17) == -1 && t_skerr == SK_ENETDOWN_OFF, "C++ socket stays offline (ENETDOWN 50, as before)");   // SK_ENETDOWN_OFF without a node
         CHECK(h_nsk_Socket(2, 2, 17) == -1 && t_skerr == SK_ENETDOWN_OFF, "C socket stays offline (ENETDOWN 50, as before)");   // SK_ENETDOWN_OFF without a node
         CHECK(plain_h_ldn_WlCtl(0) == RES_FAIL, "no node: SetWirelessControllerRestriction fails, as the other nn::ldn calls");
-        CHECK(plain_h_sk_Errno() == 50, "GetLastErrno without a node: 50, as before");   // hle_offline.c SK_ENETDOWN_OFF
+        CHECK(plain_h_sk_Errno() == 50, "GetLastErrno without a node: 50, as before");   // host_os/offline/socket.rs
         int fd = h_sk_EventFd(1, 4); PnPollFd p = {fd, PN_SK_POLLIN, 0};
         CHECK(fd >= PN_EFD_BASE && dm_sk_poll(&p, 1, 0) == 1 && p.revents == PN_SK_POLLIN, "eventfd still works offline");
         h_sk_Close(fd);
@@ -116,12 +107,14 @@ int main(int argc, char **argv) {
         uint64_t rd[16] = {0}, wr[16] = {0}; int64_t tv[2] = {0, 0}; bit(rd, e); bit(wr, v);
         CHECK(dm_sk_select(1024, rd, wr, NULL, tv) == 2 && has(rd, e) && has(wr, v), "mixed select reports both descriptor kinds");
         CHECK(h_nsk_Close(c) == 0 && !dm_coop_vfd(c), "C close releases the virtual socket");
-        dm_coop_set_event(&one); c_state(NULL, 1);
-        CHECK(signals == 1, "LDN state signals the attached binding");
-        current_binding++; c_state(NULL, 1);
-        CHECK(signals == 1, "closed/reused guest event cannot receive a stale callback");
-        dm_coop_set_event(NULL); c_state(NULL, 0);
-        CHECK(signals == 1, "cleared event binding is not signalled");
+        dm_coop_set_event(&one); coop_ldn_open_station(n);
+        CHECK(signals > 0, "LDN state signals the attached binding");
+        signals = 0;
+        current_binding++; coop_ldn_close_station(n);
+        CHECK(signals == 0, "closed/reused guest event cannot receive a stale callback");
+        current_binding--;
+        dm_coop_set_event(NULL); coop_ldn_open_station(n);
+        CHECK(signals == 0, "cleared event binding is not signalled");
         {   // the play history key: Ryujinx's layout, a UUID per user and player ID, zero HMAC
             uint8_t k2[0x40], k3[0x40];
             pn_rt_env_set_override("DM_UID", "33333333333333334444444444444444");
@@ -133,20 +126,6 @@ int main(int argc, char **argv) {
             uint8_t blocked_avail = 1;
             CHECK(plain_h_fr_BlockedAvail(&blocked_avail, uid) == RES_OK && blocked_avail == 0 && plain_h_fr_BlockedAvail(NULL, uid) == RES_OK, "CheckBlockedUserListAvailability clears output and returns RES_OK");
             pn_rt_env_set_override("DM_UID", NULL);
-        }
-        {   // the launcher's mods fingerprint (hle_coop.c c_mods, DM_COOP_MODS)
-            char what[64] = "x";
-            unsetenv("DM_COOP_MODS");
-            CHECK(c_mods(NULL, what, sizeof what) == 0 && !what[0], "no DM_COOP_MODS: no mods");
-            setenv("DM_COOP_MODS", "00f1e2d3c4b5a697", 1);
-            CHECK(c_mods(NULL, what, sizeof what) == 0x00f1e2d3c4b5a697ull && !strcmp(what, "DM_COOP_MODS"), "16 hex digits: the fingerprint");
-            setenv("DM_COOP_MODS", "0000000000000000", 1);
-            CHECK(c_mods(NULL, what, sizeof what) == 0 && !what[0], "sixteen zeros: no mods");
-            const char *bad[] = {"", "f1e2d3c4b5a697", "00f1e2d3c4b5a6970", "00f1e2d3c4b5a69g", " 0f1e2d3c4b5a697", "0x f1e2d3c4b5a69"};
-            int all = 1;
-            for (int i = 0; i < 6; i++) { setenv("DM_COOP_MODS", bad[i], 1); all &= c_mods(NULL, what, sizeof what) == 0; }
-            CHECK(all, "not exactly 16 hex digits: no mods");
-            unsetenv("DM_COOP_MODS");
         }
         h_sk_Close(v); h_sk_Close(e); coop_ldn_finalize(n);
     }

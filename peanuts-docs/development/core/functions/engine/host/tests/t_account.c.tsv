@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_applet_enter			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_applet_leave			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	hle_signal_system_event			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	main			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	put			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C

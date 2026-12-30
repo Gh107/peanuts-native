@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The layout is based on igawa6's C implementation in engine/host/hle.h.
-//! One request to a service the host answers itself (`sf_req` in `engine/host/hle.h`), as `hle_sf.c` hands it to the service.
+//! One request to a service the host answers itself (`sf_req` in `engine/host/hle.h`), as `host_os/sf.rs` hands it to the service.
 
 use std::ffi::{CStr, c_char};
 

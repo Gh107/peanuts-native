@@ -1,0 +1,21 @@
+kind	name	function	commit	fate	where	test	why
+function	a_ldr			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	a_mov0			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	a_str			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	a_strb			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	bytes_eq			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	cancel_second			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_applet_enter			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_applet_leave			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	front_text_input			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	guest_clock_freeze_for			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	guest_sym			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	ikb_on_rel			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	ikb_on_u16			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	ikb_on_u8			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	main			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	mkarg			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	stub			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	tc_check			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	tc_check_ud			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+branch	#if defined(DM_GAME_IKB_WORD_GUARD) && DM_GAME_IKB_WORD_GUARD	main		gone			replaced by tests/test_services_old_c.py, which has its cases against the old C

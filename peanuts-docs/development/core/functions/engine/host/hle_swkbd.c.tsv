@@ -6,3 +6,42 @@ function	swkbd_a64_strb_x0			moved	crates/rt-horizon/src/swkbd.rs::setter	crates
 function	swkbd_put			moved	crates/rt-horizon/src/swkbd.rs::pn_hz_swkbd_put	crates/rt-horizon/src/swkbd.rs::the_text_stays_in_the_games_string	
 function	swkbd_u16_to_u8			moved	crates/rt-horizon/src/swkbd.rs::to_utf8	crates/rt-horizon/src/swkbd.rs::texts_go_to_utf8_and_back	
 function	swkbd_u8_to_u16			moved	crates/rt-horizon/src/swkbd.rs::to_utf16	crates/rt-horizon/src/swkbd.rs::no_character_is_cut	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard10InitializeEPv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::inline_initialize	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard11SetUtf8ModeEb)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_utf8_mode	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard12GetMaxHeightEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::max_height	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard12SetCursorPosEi)			moved	crates/rt-horizon/src/host_os/swkbd.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard12SetInputTextERKNS0_9InputTextE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_text	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard15SetUserWordInfoERKNS0_12UserWordInfoE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_words	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard17UnsetUserWordInfoEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::unset_words	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_enter	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_changed	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard24SetDecidedCancelCallbackEPFvvE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_cancel	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard25SetCustomizedDictionariesERKNS0_23CustomizedDictionarySetE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard26IsUsedTouchPointByKeyboardEii)			moved	crates/rt-horizon/src/host_os/swkbd.rs::no	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard27SetDecidedEnterCallbackUtf8EPFvPKNS0_19DecidedEnterArgUtf8EE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_enter_utf8	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard27SetFinishedKeyboardCallbackEPFvvE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_finished	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard27UnsetCustomizedDictionariesEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard28SetChangedStringCallbackUtf8EPFvPKNS0_20ChangedStringArgUtf8EE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_changed_utf8	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard29SetFinishedInitializeCallbackEPFvvE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_finished_initialize	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard31SetReleasedUserWordInfoCallbackEPFvvE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::set_released	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard4CalcEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::calc	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::appear	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard8FinalizeEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::inline_finalize	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard8GetImageEPvm)			moved	crates/rt-horizon/src/host_os/swkbd.rs::no	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard9DisappearEv)			moved	crates/rt-horizon/src/host_os/swkbd.rs::disappear	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboardD1Ev)			moved	crates/rt-horizon/src/host_os/swkbd.rs::inline_finalize	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE(_ZNK2nn5swkbd14InlineKeyboard13GetWindowSizeEPiS2_)			moved	crates/rt-horizon/src/host_os/swkbd.rs::window_size	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	HLE_FORCE_BIG(_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE)			moved	crates/rt-horizon/src/host_os/swkbd.rs::show	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	ikb_slot			moved	crates/rt-horizon/src/host_os/swkbd.rs::with	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	ikb_tell			moved	crates/rt-horizon/src/host_os/swkbd.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	swkbd_ikb_hook			gone			replaced by the table of hooks, which the comparison reads
+function	swkbd_layout_from_sdk			moved	crates/rt-horizon/src/host_os/swkbd.rs::layout	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	swkbd_layout_read			moved	crates/rt-horizon/src/host_os/swkbd.rs::layout	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	swkbd_show			moved	crates/rt-horizon/src/host_os/swkbd.rs::show	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+function	swkbd_text_check			moved	crates/rt-horizon/src/host_os/swkbd.rs::text_check	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+branch	#ifdef DM_GAME_IKB_APPEAR_DELAY	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE)		moved	crates/rt-horizon/src/host_os/swkbd.rs::appear	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+branch	#ifdef DM_TEST_HOOKS			gone			replaced by the table of hooks, which the comparison reads
+branch	#ifndef DM_GAME_IKB_WORD_GUARD			moved	crates/rt-horizon/src/inline_keyboard.rs::pn_hz_ikb_profile	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+branch	if (DM_GAME_IKB_APPEAR_DELAY > 1)	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard6AppearERKNS0_9AppearArgE)		moved	crates/rt-horizon/src/host_os/swkbd.rs::appear	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+branch	if (DM_GAME_IKB_WORD_GUARD && g_ikb[i].has_words)	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard15SetUserWordInfoERKNS0_12UserWordInfoE)		moved	crates/rt-horizon/src/host_os/swkbd.rs::set_words	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	
+branch	if (i >= 0 && (!DM_GAME_IKB_WORD_GUARD || g_ikb[i].has_words))	HLE_FORCE(_ZN2nn5swkbd14InlineKeyboard17UnsetUserWordInfoEv)		moved	crates/rt-horizon/src/host_os/swkbd.rs::unset_words	tests/test_services_old_c.py::TestServicesOldC.test_swkbd	

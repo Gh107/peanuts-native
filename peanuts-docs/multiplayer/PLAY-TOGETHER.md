@@ -21,7 +21,7 @@ Online** together, with nothing to choose before Play: the game decides by what 
 | Area | Owner |
 |---|---|
 | Co-op module vendored in `third_party/pokopia-coop` (with `PEANUTS.md`: source, commit, checksums, licence notice, what was left out) | davdxpx |
-| Local: `hle_coop.c`, nn::ldn, sockets and pctl hooks, per-device player ID, mods fingerprint | davdxpx |
+| Local: `host_os/coop.rs`, nn::ldn, sockets and pctl hooks, per-device player ID, mods fingerprint | davdxpx |
 | Local: Host / Join with a room code, rooms nearby (NsdManager), Players tab | davdxpx |
 | Frontend for both: `PlayMode`, the game page, Settings › Online, the online consent screen | davdxpx |
 | Online host: `engine/peanuts/net`, Mbed TLS (#56, #57) | elliott-groves (rework), steward |

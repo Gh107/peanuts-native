@@ -65,6 +65,14 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          'pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);'),
     ),
+    "engine/host/hle_swkbd.c": (
+        ("engine/host/main.c",
+         'pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);'),
+        ("engine/peanuts/profile/game_profile_generic.h",
+         '#define DM_GAME_IKB_APPEAR_DELAY ((int)g_profile.ikb_appear_delay)'),
+        ("engine/peanuts/profile/game_profile_generic.h",
+         '#define DM_GAME_IKB_WORD_GUARD (g_profile.ikb_word_guard)'),
+    ),
     "engine/host/hle_uecvar.c": (
         ("engine/host/main.c",
          'if (!n) n = pn_hz_pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);'),

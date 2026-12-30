@@ -3,8 +3,8 @@
 Games go online through the active Peanuts Online provider (for example Rustendo, OpenPak, or parked Nextendo in legacy mode).
 Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and only for a game whose profile has
 an `online_play` row matching an enabled provider (`dev.peanuts.online.OnlineProviders`). Off, every network call keeps
-upstream's offline answers (`engine/host/hle_net.c`, `hle_offline.c`, `hle_account.c`). Local wireless over IP (`DM_COOP`,
-`hle_coop.c`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
+upstream's offline answers (`engine/host/hle_net.c`, `host_os/offline.rs`, `host_os/account.rs`). Local wireless over IP (`DM_COOP`,
+`host_os/coop.rs`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
 after `SetLocalNetworkMode(true)`) is the co-op module's virtual socket, every other socket is Android's, and each call tells them
 apart by descriptor (the virtual ones, from `COOP_FD_BASE`, are never handed out for the internet).
 
@@ -18,7 +18,7 @@ code is left as the rewriter leaves it; what changes is the system it calls.
 |---|---|
 | `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), nsd's server names, pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
 | `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses, plus minimal RSA-2048 signing and display-version helpers for `crates/rt-multiplayer/src/online/account.rs` |
-| `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `hle_sf.c`: `sf_new_session`) |
+| `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `host_os/sf.rs`: `sf_new_session`) |
 | `crates/rt-multiplayer/src/online/trust/tls.rs`, `nextendo_ca.pem` beside it | which server certificates `pn_ssl.c` trusts: Mbed TLS certificate verification, the CAs and the pins of the start; `nextendo_ca.pem` applies only in legacy Nextendo mode |
 | `crates/rt-multiplayer/src/online/account.rs` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`), token renewal (`nxhost_nextendo_token` / `nxhost_online_id_token`), and the error applet on the host stack (`pn_account_force`) |
 | `crates/rt-multiplayer/src/online/friends.rs` | friends, play-history, session, and presence `pnforce` hooks (`pn_friends_force`), `pn_online_session` / `pn_online_players` aliases, and `AddPlayHistory` recording without filtering against the local display name |
@@ -95,7 +95,7 @@ available (`OnlineArea.anyProvider`). Forks and unofficial builds using OAuth mu
 
 The country (`PN_ONLINE_COUNTRY`, falling back to `PN_NEXTENDO_COUNTRY`): an ISO 3166-1 alpha-2 code for the flag Mario Kart
 8 Deluxe shows by a player's name (`account.rs` answers `LoadCachedNintendoAccountInfo` with it). The player's name is not
-online play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
+online play's: games take it from Settings › Users (`DM_USERS`, `host_os/account.rs`) online and offline.
 
 A locally generated id_token (`account.rs`) carries the game's installed version in its `tv` claim: the profile's display
 version for this exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know.

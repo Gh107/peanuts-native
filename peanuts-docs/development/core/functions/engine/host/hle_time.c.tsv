@@ -1,5 +1,43 @@
 kind	name	function	commit	fate	where	test	why
 function	same_source			moved	crates/rt-horizon/src/clock.rs::same_source	crates/rt-horizon/src/clock.rs::steady_precedes_network_and_missing_time_preserves_output	Both comparisons need the full 16-byte source ID.
-function	user_clock			moved	crates/rt-horizon/src/clock.rs::pn_clock_reading	crates/rt-horizon/src/clock.rs::user_and_steady_cross_the_second_together
-function	snap64			moved	crates/rt-horizon/src/clock.rs::pn_clock_point_log	crates/rt-horizon/src/clock.rs::point_log_includes_all_sixteen_source_bytes
+function	user_clock			moved	crates/rt-horizon/src/clock.rs::pn_clock_reading	crates/rt-horizon/src/clock.rs::user_and_steady_cross_the_second_together	
+function	snap64			moved	crates/rt-horizon/src/clock.rs::pn_clock_point_log	crates/rt-horizon/src/clock.rs::point_log_includes_all_sixteen_source_bytes	
 function	h_time_GetContext			moved	crates/rt-horizon/src/clock.rs::pn_clock_context	crates/rt-horizon/src/clock.rs::sleep_renews_the_point_without_changing_the_offset	The SDK entry keeps the mutex, host readings and log.
+function	HLE_FORCE(_ZN2nn4time10InitializeEv)			moved	crates/rt-horizon/src/host_os/time.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeE)			moved	crates/rt-horizon/src/host_os/time.rs::to_posix	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeERKNS0_12TimeZoneRuleE)			moved	crates/rt-horizon/src/host_os/time.rs::to_posix	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_)			moved	crates/rt-horizon/src/host_os/time.rs::snapshot	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time13ClockSnapshot31CreateWithAdjustableSystemClockEPS1_)			moved	crates/rt-horizon/src/host_os/time.rs::snapshot	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time13IsInitializedEv)			moved	crates/rt-horizon/src/host_os/time.rs::always	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE)			moved	crates/rt-horizon/src/host_os/time.rs::to_calendar	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeERKNS0_12TimeZoneRuleE)			moved	crates/rt-horizon/src/host_os/time.rs::to_calendar	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time16LoadTimeZoneRuleEPNS0_12TimeZoneRuleERKNS0_12LocationNameE)			moved	crates/rt-horizon/src/host_os/time.rs::load_rule	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time18ToPosixTimeFromUtcERKNS0_12CalendarTimeE)			moved	crates/rt-horizon/src/host_os/time.rs::to_posix_utc	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE)			moved	crates/rt-horizon/src/host_os/time.rs::steady_now	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_)			moved	crates/rt-horizon/src/host_os/time.rs::span_between	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE)			moved	crates/rt-horizon/src/host_os/time.rs::user_time	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time23StandardUserSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE)			moved	crates/rt-horizon/src/host_os/time.rs::user_context	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time23StandardUserSystemClock3nowEv)			moved	crates/rt-horizon/src/host_os/time.rs::user_now	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time23StandardUserSystemClock9to_time_tERKNSt3__16chrono10time_pointINS0_17SystemClockTraitsENS3_8durationIlNS2_5ratioILl1ELl1EEEEEEE)			moved	crates/rt-horizon/src/host_os/time.rs::to_time_t	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time25AdjustableUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE)			moved	crates/rt-horizon/src/host_os/time.rs::user_time	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time25AdjustableUserSystemClock6AdjustEv)			moved	crates/rt-horizon/src/host_os/time.rs::adjust	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time26StandardNetworkSystemClock20IsAccuracySufficientEv)			moved	crates/rt-horizon/src/host_os/time.rs::never	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time28AdjustableNetworkSystemClock6AdjustEv)			moved	crates/rt-horizon/src/host_os/time.rs::adjust	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec)			moved	crates/rt-horizon/src/host_os/time.rs::monotonic_timespec	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time38GetStandardSteadyClockCurrentTimePointEPNS0_20SteadyClockTimePointE)			moved	crates/rt-horizon/src/host_os/time.rs::steady_now	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time41GetStandardUserSystemClockCurrentTimespecEP8timespec)			moved	crates/rt-horizon/src/host_os/time.rs::real_timespec	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time43GetAdjustableUserSystemClockCurrentTimespecEP8timespec)			moved	crates/rt-horizon/src/host_os/time.rs::real_timespec	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockSnapshotES3_)			moved	crates/rt-horizon/src/host_os/time.rs::user_change	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(localtime)			moved	crates/rt-horizon/src/host_os/time.rs::local_time	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(localtime_r)			moved	crates/rt-horizon/src/host_os/time.rs::local_time_r	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE(mktime)			moved	crates/rt-horizon/src/host_os/time.rs::make_time	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	HLE_FORCE_BIG(_ZN2nn4time39ClaimPeriodicBenefitWithUserSystemClockEPNS0_27PeriodicBenefitClaimContextERKNS0_13ClockSnapshotERKNS_8TimeSpanES8_PKNS0_25CheckCalendarTimeCallbackE)			moved	crates/rt-horizon/src/host_os/time.rs::claim_benefit	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	fixed_time			moved	crates/rt-horizon/src/host_os/time.rs::fixed_time	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	h_time_mono_timespec			moved	crates/rt-horizon/src/host_os/time.rs::monotonic_timespec	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	h_time_timespec			moved	crates/rt-horizon/src/host_os/time.rs::real_timespec	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	host_now			moved	crates/rt-horizon/src/host_os/time.rs::now	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	host_rt_ns			moved	crates/rt-horizon/src/host_os/time.rs::host_ns	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	rt_anchor			moved	crates/rt-horizon/src/host_os/time.rs::host_ns	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	time_note			moved	crates/rt-horizon/src/host_os/time.rs::note	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	user_clock_init			moved	crates/rt-horizon/src/host_os/time.rs::user_offset	tests/test_services_old_c.py::TestServicesOldC.test_time	
+function	user_now			moved	crates/rt-horizon/src/host_os/time.rs::user_now	tests/test_services_old_c.py::TestServicesOldC.test_time	

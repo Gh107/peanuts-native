@@ -4,7 +4,7 @@
 //! `<name>\t<a.b.c.d>\t<port>` host-list parsing, and Android `nxhost_peanuts_local_*` entry points.
 //!
 //! Locking the co-op node (`coop_room_snap`), invoking `coop_ldn_reject` and `coop_disc_set`, and
-//! `NX_COOP_VENDOR` wiring live in `node.rs` and `hle_coop.c`.
+//! `NX_COOP_VENDOR` wiring live in `node.rs` and `host_os/coop.rs`.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt::Write as _;

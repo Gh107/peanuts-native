@@ -303,8 +303,8 @@ static VkFence acq_fence(unsigned k) {
     if (use == PN_ACQ_FENCE_RESET && vk.vkResetFences(V.dev, 1, &g_fr[k].acqf)) return VK_NULL_HANDLE;
     return use == PN_ACQ_FENCE_NONE ? VK_NULL_HANDLE : g_fr[k].acqf;
 }
-int dm_coop_active_play(void) __attribute__((weak));                // engine/host/hle_coop.c: 1 only when a room/peers or explicit co-op session are active
-struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // engine/host/hle_coop.c: absent in a build without the co-op module
+int dm_coop_active_play(void) __attribute__((weak));                // crates/rt-horizon/src/host_os/coop.rs: 1 only when a room/peers or explicit co-op session are active
+struct coop_node *dm_coop_node_made(void) __attribute__((weak));   // crates/rt-horizon/src/host_os/coop.rs: absent in a build without the co-op module
 static int local_play(void) {
     if (&dm_coop_active_play) return dm_coop_active_play();
     return &dm_coop_node_made && dm_coop_node_made();

@@ -1,6 +1,6 @@
 // Synthetic modules exercise real relocation and nn::ro calls; no game files or executable guest code required.
 #include "../loader.c"
-#include "../hle_ro.c"
+#include "../../../tests/native/host_hooks.h"   // rt-horizon host_os/ro.rs
 void dm_thread_service_connect(void) {}   // threads started so far have nothing to wait for here
 #include <assert.h>
 #include <stddef.h>
@@ -97,7 +97,7 @@ int main(void) {
     g_mod[last] = g_mod[2]; memset(&g_mod[2], 0, sizeof g_mod[2]); g_nmod = g_mod_capacity;
     load(2);
     assert(handles[1].module == &g_mod[last] && &g_mod[1] == first_slot);
-    assert(nro_find(g_mod[last].sha256) == &g_mod[last]);
+    PnNro found; assert(nro_find(g_mod[last].sha256, &found) && found.module == &g_mod[last]);
     assert((uint64_t)guest_sym("shared") == second && images[0].slots[0] == second + 8);
     h_ro_UnloadModule(&handles[1]); assert(!g_mod[last].loaded && !guest_sym("shared"));
 
@@ -116,12 +116,12 @@ int main(void) {
     eos_on = 1;
     assert(h_ro_RegisterModuleInfo(NULL, nrr) == 0);
     ro_module eh = {0};
-    assert(h_ro_LoadModule(&eh, raw[0], NULL, 32, 1) == 0 && eh.module == &g_eos_module && eh.state == 1 && eh.image == raw[0] && !g_mod[1].loaded);
+    assert(h_ro_LoadModule(&eh, raw[0], NULL, 32, 1) == 0 && eh.module && eh.state == 1 && eh.image == raw[0] && !g_mod[1].loaded);
     assert(h_ro_LookupModuleSymbol(&p, &eh, "EOS_Platform_Create") == 0 && p == (uintptr_t)&missing);
     assert(h_ro_LookupModuleSymbol(&p, &eh, "shared") != 0);
     assert(h_ro_LookupModuleSymbol(&p, &eh, "EOS_NotAnExport") != 0);   // an EOS_* name the SDK does not export: not defined, as on Horizon
     assert(h_ro_LookupSymbol(&p, "EOS_Initialize") == 0 && p == (uintptr_t)&missing);
-    h_ro_UnloadModule(&eh); assert(eh.state == 0 && !eh.module && g_eos_loads == 0);
+    h_ro_UnloadModule(&eh); assert(eh.state == 0 && !eh.module);
     assert(h_ro_LookupSymbol(&p, "EOS_Initialize") != 0);
     eos_on = 0;
     for (int i = 0; i < g_nmod; i++) { free(g_mod[i].symh); free(g_mod[i].pristine); }

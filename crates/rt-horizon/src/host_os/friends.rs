@@ -14,21 +14,6 @@ unsafe extern "C" {
     fn hle_signal_system_event(ev: Ptr);
 }
 
-// Hosts without the optional co-op module or account service have no node or user.
-#[cfg(target_os = "android")]
-core::arch::global_asm!(
-    ".text",
-    ".p2align 2",
-    ".weak dm_coop_node",
-    "dm_coop_node:",
-    "mov x0, xzr",
-    "ret",
-    ".weak dm_account_start_uid",
-    "dm_account_start_uid:",
-    "mov w0, wzr",
-    "ret"
-);
-
 #[repr(C, align(16))]
 struct Event([u8; 256]);
 static mut NOTIFY: Event = Event([0; 256]);

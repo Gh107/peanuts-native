@@ -55,8 +55,8 @@ SCALAR = {
     'SPARSE_PLAIN_ALL': ('sparse_plain_all', 'int'),   # rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip (game.tsv sparse_plain_all)
     'BASELINE': ('baseline', 'int'),   # vka_ctl.c gate_default (game.tsv baseline, the default-gate epoch the game was checked at)
     'ADDRESS_SPACE': ('address_space', 'int'),   # hle_svc.c mem_init_once, guest_layout.h (game.tsv address_space, the NPDM's address space type)
-    'IKB_APPEAR_DELAY': ('ikb_appear_delay', 'int'),   # hle_swkbd.c h_ikb_Appear (game.tsv ikb_appear_delay)
-    'IKB_WORD_GUARD': ('ikb_word_guard', 'int'),   # hle_swkbd.c h_ikb_UnsetWords (game.tsv ikb_word_guard)
+    'IKB_APPEAR_DELAY': ('ikb_appear_delay', 'int'),   # host_os/swkbd.rs appear (game.tsv ikb_appear_delay)
+    'IKB_WORD_GUARD': ('ikb_word_guard', 'int'),   # host_os/swkbd.rs unset_words (game.tsv ikb_word_guard)
     'AUDIO_CLOCK_OWN': ('audio_clock_own', 'int'),   # peanuts.c peanuts_tick, the audio follower (game.tsv audio_clock own)
     'DEPTH_MODE': ('depth_mode', 'int'),   # rt-vk-backend pipeline/programs.rs (game.tsv depth_mode: 0 not set, 1 gl, 2 zero)
     'MEM_FILEBACK': ('mem_fileback', 'int'),   # vka_mem.c fb_kinds (game.tsv mem_fileback)
@@ -436,8 +436,8 @@ FIELD_NOTES = {
     'baseline': 'game.tsv baseline (vka_ctl.c gate_default: below a default gate\'s epoch the game keeps its old default)',
     'gpu_ts_segment': "game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (crates/rt-scheduler/src/gpu_timestamps.rs)",
     'address_space': "game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)",
-    'ikb_appear_delay': 'game.tsv ikb_appear_delay (hle_swkbd.c h_ikb_Appear)',
-    'ikb_word_guard': 'game.tsv ikb_word_guard (hle_swkbd.c h_ikb_UnsetWords)',
+    'ikb_appear_delay': 'game.tsv ikb_appear_delay (host_os/swkbd.rs appear)',
+    'ikb_word_guard': 'game.tsv ikb_word_guard (host_os/swkbd.rs unset_words)',
     'audio_clock_own': 'game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)',
     'depth_mode': 'game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (rt-vk-backend pipeline/programs.rs, the first launch\'s shader parts)',
     'mem_fileback': 'game.tsv mem_fileback on (vka_mem.c fb_kinds)',

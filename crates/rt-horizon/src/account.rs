@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_account.c.
-//! The users of the console as a game sees them (`hle_account.c`): who `DM_USERS` and `DM_USER` name, where each one's save is,
-//! whom the user selector offers, and which profile picture a game can decode. The SDK's entry points, the switches, the files,
-//! the launcher's picker and the log stay in C.
+//! The users of the console as a game sees them (`nn::account`): who `DM_USERS` and `DM_USER` name, where each one's save is,
+//! whom the user selector offers, and which profile picture a game can decode. The SDK's entry points, the pictures' files,
+//! the launcher's picker and the log are `host_os/account.rs`'s.
 //!
 //! "More than one user, each with a save of its own" and "Users' profile pictures" in `peanuts-docs/reference/services.md`
 //! have the story.

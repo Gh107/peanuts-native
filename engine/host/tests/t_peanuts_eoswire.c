@@ -1,5 +1,5 @@
-// The offline EOS stand-in's wiring in the host, with the real hle.c (named stubs, unimpl_c), loader.c (nro_import_stub, the refused rows), hle_ro.c (nn::ro) and
-// rt-horizon's eos.rs (the switch, the answers, the log), whose own tests drive it alone; t_peanuts_nroarena.c has the detection from nro.tsv. Each case runs in a child of its own,
+// The offline EOS stand-in's wiring in the host, with the real hle.c (named stubs, unimpl_c), loader.c (nro_import_stub, the refused rows), rt-horizon's host_os/ro.rs (nn::ro) and
+// eos.rs (the switch, the answers, the log), whose own tests drive it alone; t_peanuts_nroarena.c has the detection from nro.tsv. Each case runs in a child of its own,
 // since the stand-in reads DM_EOS_STANDIN once:
 //   1. no switch: an EOS_* stub bound before the modules were known answers 0 until the game's modules include the SDK, then the stand-in's answer (hle.c asks at the call);
 //   2. a name from an nn::ro lookup is the game's buffer, which it reuses: the stub keeps its own copy (the stand-in's answer and the stub hash are the first name's);
@@ -13,7 +13,7 @@
 #define dm_slot_get(s) NULL
 #include "../hle.c"
 #include "../loader.c"
-#include "../hle_ro.c"
+#include "../../../tests/native/host_hooks.h"
 #include <assert.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -72,7 +72,7 @@ static int case_default(void) {
     // 3. nn::ro with the stand-in on: the NRR registers, the load succeeds without loading anything, the SDK's exports are its stubs, nothing else is defined in it
     ro_module eh = {0}; uintptr_t p = 0;
     CHECK(h_ro_RegisterModuleInfo(NULL, nrr) == 0, "RegisterModuleInfo of the SDK's NRR succeeds");
-    CHECK(h_ro_LoadModule(&eh, sdk_image, NULL, 0, 1) == 0 && eh.module == &g_eos_module && eh.state == 1, "LoadModule of the refused SDK succeeds: the handle names the stand-in");
+    CHECK(h_ro_LoadModule(&eh, sdk_image, NULL, 0, 1) == 0 && eh.module && eh.state == 1, "LoadModule of the refused SDK succeeds: the handle names the stand-in");
     CHECK(h_ro_LookupModuleSymbol(&p, &eh, "EOS_Platform_Create") == 0 && p, "LookupModuleSymbol EOS_Platform_Create: a stub");
     uint64_t plat_create = p;
     CHECK(h_ro_LookupModuleSymbol(&p, &eh, "EOS_NotAnExport") != 0, "LookupModuleSymbol of an EOS_* name the SDK does not export fails, as on Horizon");

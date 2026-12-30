@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	au_add			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	avc_picture_sequence			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	avc_reorder_depth			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	avc_u			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	avc_ue			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	close_session			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	each_nal			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	keep_ps			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	mavc_queued			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	next_sc			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	on_frame			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	open_session			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	ps_only			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc
+function	take_rgba			gone			dead: the VideoToolbox decoder, which no build compiles; replaced on the phone by crates/rt-horizon/src/movie_avc

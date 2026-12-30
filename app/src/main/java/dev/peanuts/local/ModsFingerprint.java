@@ -23,7 +23,7 @@ import java.util.TreeMap;
 
 /**
  * Peanuts Local's mods value, DM_COOP_MODS (CONTRACT C6): one 64-bit number for everything that changes the game's code or what it runs for this start, so
- * two devices whose games differ refuse each other at the join (the module compares the values, hle_coop.c c_mods). Each item by a stable identity of its
+ * two devices whose games differ refuse each other at the join (the module compares the values, host_os/coop.rs mods). Each item by a stable identity of its
  * content, never its display name: the same mod copied to another device, under another folder name, gives the same value. Plain Java: ModsFingerprintJvmTest.
  *
  * <h3>Canonical form, version 1</h3>

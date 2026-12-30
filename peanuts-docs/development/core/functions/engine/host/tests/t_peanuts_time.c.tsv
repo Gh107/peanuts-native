@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	first_read			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	get64			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	guest_clock_read_wait			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	guest_ns			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	main			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	plat_clock_ns			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	put64			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	run			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	span_s			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C

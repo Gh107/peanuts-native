@@ -1,2 +1,23 @@
 kind	name	function	commit	fate	where	test	why
-function	bluetooth_answer			moved	crates/rt-horizon/src/sf.rs::bluetooth	crates/rt-horizon/src/sf.rs::get_core_distinguishes_sessions_and_domain_objects
+function	bluetooth_answer			moved	crates/rt-horizon/src/sf.rs::bluetooth	crates/rt-horizon/src/sf.rs::get_core_distinguishes_sessions_and_domain_objects	
+function	HLE_FORCE(_ZN2nn2sf4hipc24CloseClientSessionHandleENS_3svc6HandleE)			moved	crates/rt-horizon/src/host_os/sf.rs::close	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc29FinalizeHipcServiceResolutionEv)			moved	crates/rt-horizon/src/host_os/sf.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc31InitializeHipcServiceResolutionEv)			moved	crates/rt-horizon/src/host_os/sf.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc6client16DuplicateSessionEPNS_3svc6HandleES4_)			moved	crates/rt-horizon/src/host_os/sf.rs::duplicate	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc6client18DuplicateSessionExEPNS_3svc6HandleES4_j)			moved	crates/rt-horizon/src/host_os/sf.rs::duplicate	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc6client22ConvertSessionToDomainEPNS0_4cmif18CmifDomainObjectIdENS_3svc6HandleE)			moved	crates/rt-horizon/src/host_os/sf.rs::to_domain	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn2sf4hipc6client22QueryPointerBufferSizeEPtNS_3svc6HandleE)			moved	crates/rt-horizon/src/host_os/sf.rs::pointer_buffer_size	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn6applet22EndUsingCameraResourceEv)			moved	crates/rt-horizon/src/host_os/sf.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn6applet24BeginUsingCameraResourceEv)			moved	crates/rt-horizon/src/host_os/sf.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn6camera3sdk19CreateCameraContextEPNS_5gsdrv18UniqueNativeHandleE)			moved	crates/rt-horizon/src/host_os/sf.rs::camera_context	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE(_ZN2nn6camera3sdk20DestroyCameraContextEv)			moved	crates/rt-horizon/src/host_os/sf.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE_BIG(_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm)			moved	crates/rt-horizon/src/host_os/sf.rs::send	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	HLE_FORCE_BIG(_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc)			moved	crates/rt-horizon/src/host_os/sf.rs::connect	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	camera_answer			moved	crates/rt-horizon/src/host_os/sf.rs::camera	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	dm_audren_served			moved	crates/rt-horizon/src/host_os/sf.rs::dm_audren_served	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	dm_sf_host_session			gone			dead: no caller since the C it was made for went
+function	sf_new			moved	crates/rt-horizon/src/host_os/sf.rs::open	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	sf_new_object			moved	crates/rt-horizon/src/host_os/sf.rs::sf_new_object	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	sf_new_session			moved	crates/rt-horizon/src/host_os/sf.rs::sf_new_session	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	sf_session_slot			moved	crates/rt-horizon/src/host_os/sf.rs::sf_session_slot	tests/test_services_old_c.py::TestServicesOldC.test_sf	
+function	sf_slot			moved	crates/rt-horizon/src/host_os/sf.rs::session	tests/test_services_old_c.py::TestServicesOldC.test_sf	

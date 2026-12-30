@@ -10,7 +10,6 @@ static int unexpected, checks, fails;
 void *guest_sym(const char *name) { (void)name; unexpected++; return NULL; }
 module_t *module_of(const void *p) { (void)p; unexpected++; return NULL; }
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; unexpected++; }
-uint32_t dm_sf_host_session(const char *name) { (void)name; unexpected++; return 0; }   // hle_sf.c: the camera library's context (h_cam_Context), not reached here
 // hle_fs.c: whether an add-on's DM_AOC_DIR entry opens; here index 2 does not (a .nup without that add-on, a cut-off image), the rest do
 static int usable_calls;
 int dm_aoc_usable(int index) { usable_calls++; return index != 2; }

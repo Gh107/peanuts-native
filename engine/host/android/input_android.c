@@ -276,7 +276,7 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
     if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
 }
 // The launcher lays the controls out and sends the feel before the host's environment and log exist (Native.start): both are logged with the next touch.
-// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
+// DM_TOUCH_LOG=1 (acceptance diagnostics, as host_os/touch.rs): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
 // set the game's environment (nxhost_input_env_changed): a touch before that (the controls exist during the GPU check) is not logged, and a getenv on the UI thread could
 // race the readiness thread's setenv. Then read once and kept
 static int g_env_ready, g_touch_log = -1;   // under g_mu
@@ -386,7 +386,7 @@ void nxhost_touch_controls_state(uint64_t *pressed, int max, float stick[4]) {
 // ---- Text input: the launcher's input box for the keyboard applet (front_text_input) ----
 // The box takes the window's focus, so the game screen never gets the key-up of the pad button or the touch-up of the tap that opened it: everything the game saw held
 // is let go when the box comes up, and pad and touch events are dropped until it goes (on the Mac the input box clears the keys the same way, front_mac.m), so nothing
-// stays pressed and nothing typed or pressed in the box reaches the game. The guest clock keeps running, as on the Switch (hle_swkbd.c)
+// stays pressed and nothing typed or pressed in the box reaches the game. The guest clock keeps running, as on the Switch (host_os/swkbd.rs)
 static nxhost_text_input_fn _Atomic g_ti_fn; static void *_Atomic g_ti_ctx;
 void nxhost_text_input_callback(nxhost_text_input_fn fn, void *ctx) {
     atomic_store(&g_ti_ctx, ctx); atomic_store(&g_ti_fn, fn);

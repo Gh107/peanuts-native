@@ -4,7 +4,7 @@ Usage: nro_collect.py <RomFS> <out dir> [<nrr name>] [--exefs <ExeFS>]
 Writes <out dir>/<name>.nro for each registered NRO found and <out dir>/nro.tsv (name, SHA-256, size, NRR, where it was found); exits 1 when a registered hash is not found.
 An online SDK (ONLINE_SDKS: Epic Online Services, by its export EOS_Platform_Create) is listed with the name 'refused' and not written: the host refuses to load it.
 <nrr name> picks one NRR (default: every NRR; Super Smash Bros. Ultimate 13.0.5 ships 14, one per release, cross2_130004.nrr the newest, with the 98 current hashes).
-The game passes nn::ro::LoadModule the NRO's bytes; the host finds the rewritten copy by that SHA-256 (hle_ro.c), so the names here are only labels: nro<index> in hash order.
+The game passes nn::ro::LoadModule the NRO's bytes; the host finds the rewritten copy by that SHA-256 (host_os/ro.rs), so the names here are only labels: nro<index> in hash order.
 Where: a loose file whose bytes at +0x10 are NRO0 (Hades and Hades II ship their EOS SDK so); a .nrolz file with a big-endian size followed by a raw LZ4 block;
 the .nro files among the current files of an archive with an index (Super Smash Bros. Ultimate's data.arc,
 read by packer/smash_arc.py: 98 NROs, while the NRRs of every older release also register 666 superseded copies the archive still holds, which are left out); else a scan of the
@@ -34,7 +34,7 @@ def nrr_hashes(romfs, only=None):
             if not f.endswith('.nrr') or (only and f != only): continue
             d = open(os.path.join(dp, f), 'rb').read()
             if d[:4] != b'NRR0': continue
-            # version 1 (byte +5; Mario Tennis Fever, SDK 20.5) has a header 0x180 longer: the hash table's offset and count at +0x4c0 (hle_ro.c reads it the same way)
+            # version 1 (byte +5; Mario Tennis Fever, SDK 20.5) has a header 0x180 longer: the hash table's offset and count at +0x4c0 (host_os/ro.rs reads it the same way)
             off, cnt = struct.unpack_from('<II', d, 0x4c0 if d[5] == 1 else 0x340)
             for i in range(cnt): out.setdefault(d[off + 32 * i:off + 32 * i + 32], f)
     return out
@@ -183,7 +183,7 @@ def main():
     for h in sorted(found):
         where, how, body = found[h]
         what = online_sdk(body)
-        if what:   # listed, not written: the host refuses to load it (hle_ro.c)
+        if what:   # listed, not written: the host refuses to load it (host_os/ro.rs)
             rows.append(f'refused\t{h.hex()}\t{len(body)}\t{want[h]}\t{how} {where} ({what})'); refused += 1; continue
         name = f'nro{i}'; i += 1
         open(os.path.join(out, name + '.nro'), 'wb').write(body)

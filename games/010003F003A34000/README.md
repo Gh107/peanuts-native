@@ -7,7 +7,7 @@ Update 1.0.2 (`v131072`) over the base game, SDK 5.4.151. Game Freak's engine, t
 
 **Status (current): plays on Android with Turnip and with Qualcomm's driver.** On an AYN Thor (Adreno 740, Android 13), packed from the base game and 1.0.2, with Turnip T30 (26.3.0) it plays the new-game intro, the naming (software keyboard), Oak's lab and the first save at 30 fps, the Switch's rate, with the firmware's shared fonts and the phone's motion for the throws. On the system driver (Qualcomm 676.53) it runs at the same rate; its black 3D scene (below) was the driver losing depth / stencil state at a new render pass, fixed in the host. The title screen and Oak's lab draw there since.
 
-The host already has two fixes made on this game: the user clock difference asked at the first save (`engine/host/hle_time.c`) and the AudioOut setup moved to a host thread for the stack it takes at startup (`engine/host/hle_audio.c`), both from Banana Native's PR #36.
+The host already has two fixes made on this game: the user clock difference asked at the first save (`crates/rt-horizon/src/host_os/time.rs`) and the AudioOut setup moved to a host thread for the stack it takes at startup (`engine/host/hle_audio.c`), both from Banana Native's PR #36.
 
 No companion exists for this title in eden-duo-companions.
 

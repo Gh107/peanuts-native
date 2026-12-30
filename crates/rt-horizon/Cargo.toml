@@ -22,3 +22,5 @@ c-host = []
 mod-host = []
 # and host_os/opus.rs, whose comparison brings the C it calls
 c-opus = []
+# the services of host_os (time, ro, sf, account, ...) off Android too: for their comparisons with the old C and the C host's own tests, which bring what they call of the C
+c-services = []

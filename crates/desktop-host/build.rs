@@ -323,7 +323,6 @@ mod native {
         let mut sources = collect_c(&vk_dir);
         sources.retain(|p| p.file_name().is_some_and(|n| n != "vka_gl.c"));
         sources.extend(collect_c(&root.join("engine/gfx/tex")));
-        sources.push(root.join("engine/host/hle_coop.c"));
         sources.push(root.join("crates/rt-config/profile_storage.c"));
         for src in &sources {
             println!("cargo:rerun-if-changed={}", src.display());
@@ -407,6 +406,7 @@ mod native {
             // frame pacing and overlay, the co-op module): an ELF link leaves them null; ld64
             // must be told each one may stay undefined. A new one fails the link by name.
             for sym in [
+                "dm_coop_active_play",
                 "dm_coop_node_made",
                 "dm_fps_cap_get",
                 "dm_fs_save_busy",

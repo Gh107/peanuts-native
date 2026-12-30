@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_swkbd.c.
-//! The inline keyboards a game keeps (`nn::swkbd::InlineKeyboard`, `hle_swkbd.c`): what `Appear`, `Disappear` and the other
+//! The inline keyboards a game keeps (`nn::swkbd::InlineKeyboard`, `host_os/swkbd.rs`): what `Appear`, `Disappear` and the other
 //! calls leave for the next `Calc`, and what that `Calc` does. The lock, the setters, the per-game word guard, the box the
-//! player types into, the calls into the game and the log stay in C.
+//! player types into, the calls into the game and the log are there too.
 //!
 //! On hardware a resident applet draws the keyboard and `Calc` collects its results. The host has no such applet: `Appear`
 //! arms one request, and a `Calc` after it asks for the text and hands it to the game's callbacks.
@@ -16,6 +16,7 @@
 
 use std::ffi::{c_char, c_void};
 use std::mem::offset_of;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 use crate::swkbd::{pn_hz_swkbd_utf8, pn_hz_swkbd_utf16};
 
@@ -120,8 +121,25 @@ pub struct PnIkbCalc {
     pub start: [c_char; 1504],
 }
 
+/// [`pn_hz_ikb_profile`]
+static APPEAR_DELAY: AtomicI32 = AtomicI32::new(0);
+static WORD_GUARD: AtomicBool = AtomicBool::new(false);
+
+/// What the game's profile says of its inline keyboards, before the game runs: `ikb_appear_delay`, the `Calc`s from `Appear` to the
+/// text, and `ikb_word_guard`, whether the released callback comes only after words were set.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_ikb_profile(appear_delay: i32, word_guard: i32) {
+    APPEAR_DELAY.store(appear_delay, Relaxed);
+    WORD_GUARD.store(word_guard != 0, Relaxed);
+}
+
+/// The two of [`pn_hz_ikb_profile`].
+pub fn inline_keyboard_profile() -> (i32, bool) {
+    (APPEAR_DELAY.load(Relaxed), WORD_GUARD.load(Relaxed))
+}
+
 impl PnIkb {
-    const FREE: Self = Self {
+    pub const FREE: Self = Self {
         kb: std::ptr::null(),
         cancel: None,
         fin_init: None,

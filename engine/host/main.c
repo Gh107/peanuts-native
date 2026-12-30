@@ -72,8 +72,7 @@ static void fastboot_apply(void) {
 }
 static void host_preload(int argc, char **argv) {
     pn_env_refresh();
-#ifdef DM_RUNTIME_PROFILE   // PEANUTS: generic host (-PnxGenericHost=true) loads the title profile before DM_GAME_* reads (mismatch is fatal).
-    // DM_PROFILE_PATH sits beside DM_ROMFS; DM_PROFILE_SEED (optional) points to vk_prewarm.bin.
+#ifdef DM_RUNTIME_PROFILE   // PEANUTS: generic host (-PnxGenericHost=true) loads the title profile (DM_PROFILE_PATH; optional DM_PROFILE_SEED: vk_prewarm.bin) before DM_GAME_* reads.
     { const char *pp = pn_env_get("DM_PROFILE_PATH");
       if (!pp || !*pp) die("[RED] DM_RUNTIME_PROFILE build with no DM_PROFILE_PATH: the generic host has no game profile to load");
       const char *err = profile_rt_load(pp);
@@ -86,11 +85,12 @@ static void host_preload(int argc, char **argv) {
     g_t0_ns = proc_start_mono_ns();
     fastboot_apply();
     pn_hz_host_os_init(DM_GAME_ENV);   // the game's getenv, getentropy (rt-horizon/src/host_os.rs)
+    pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);   // the inline keyboard (rt-horizon/src/host_os/swkbd.rs)
     pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
-    // Time zone: nn::time::ToCalendarTime (hle_time.c) and the guest libc's localtime_r / mktime (hle_table.c) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
+    // Time zone: nn::time::ToCalendarTime and the guest libc's localtime_r / mktime (rt-horizon/src/host_os/time.rs) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
     if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
     // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
     struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {
@@ -110,7 +110,7 @@ static void host_preload(int argc, char **argv) {
         if (pthread_create(&th, NULL, keyrace_thread, NULL)) die("DM_TEST_KEYRACE cannot start its thread");
         pthread_detach(th);
     }
-    { void dm_term_install(void); dm_term_install(); }   // SIGTERM graceful exit (hle_lifecycle.c)
+    { void dm_term_install(void); dm_term_install(); }   // SIGTERM graceful exit (host_os/lifecycle.rs)
     { void crash_set_dump_hook(void (*)(void)); void svc_thread_dump(void); crash_set_dump_hook(svc_thread_dump); }   // Dump guest thread state on a crash
     { void crash_set_thread_line(int (*)(char *, size_t)); int svc_thread_crashed(char *, size_t); crash_set_thread_line(svc_thread_crashed); }   // and name the thread that crashed
     const char *names[argc + DM_GAME_NMOD]; int n = 0;

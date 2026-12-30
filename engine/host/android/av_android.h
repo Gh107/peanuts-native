@@ -162,7 +162,7 @@ static inline size_t avc_sps_with_bound(const uint8_t *nal, size_t n, unsigned r
 
 // ---------- H.264 SPS: decode order equal to output order ----------   //
 // 1 when no picture of the stream can be reordered: pic_order_cnt_type 2 (H.264 8.2.1.3: output order is decode order, in any profile) or Baseline profile, as
-// hle_movie_avc.c's avc_reorder_depth gives depth 0 on the Mac; 0 otherwise or for an SPS it cannot read. MediaCodec keeps a stream's last pictures until end of
+// depth 0 needs no reorder queue; 0 otherwise or for an SPS it cannot read. MediaCodec keeps a stream's last pictures until end of
 // stream unless it is told the stream has no reordering (low latency), and a player that waits for every picture without sending end of stream (Donkey Kong
 // Country Returns HD's Unity player, its 119 s GI.mp4: Main profile, POC type 2) then waits for good on the movie's last frame
 static inline int avc_sps_in_order(const uint8_t *nal, size_t n) {

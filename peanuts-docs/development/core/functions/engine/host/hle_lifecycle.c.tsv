@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_host_shutdown			moved	crates/rt-horizon/src/host_os/lifecycle.rs::dm_host_shutdown	tests/test_services_old_c.py::TestServicesOldC.test_lifecycle_and_the_c_library	
+function	dm_term_install			moved	crates/rt-horizon/src/host_os/lifecycle.rs::dm_term_install	tests/test_services_old_c.py::TestServicesOldC.test_lifecycle_and_the_c_library	
+function	on_sigterm			moved	crates/rt-horizon/src/host_os/lifecycle.rs::on_sigterm	tests/test_services_old_c.py::TestServicesOldC.test_lifecycle_and_the_c_library	
+function	shutdown_late			moved	crates/rt-horizon/src/host_os/lifecycle.rs::too_late	tests/test_services_old_c.py::TestServicesOldC.test_lifecycle_and_the_c_library	

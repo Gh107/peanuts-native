@@ -114,9 +114,7 @@ extern "C" fn dump_memory_info() {
 }
 
 #[cfg(target_os = "android")]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = "swforce")]
-static pn_nv_force: [super::ForceEntry; 8] = super::takeovers![
+super::takeovers! { pn_nv_force:
     c"_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_" => set_allocator,
         c"NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do; the SDK's movie library may use the allocator";
     c"_ZN2nv28SetGraphicsDevtoolsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_" => set_devtools_allocator,
@@ -133,7 +131,7 @@ static pn_nv_force: [super::ForceEntry; 8] = super::takeovers![
         c"NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do; pool figures from nv::InitializeGraphics, no driver statistics";
     c"_ZN2nv22DumpGraphicsMemoryInfoEv" => dump_memory_info,
         c"NVN has been replaced wholesale with a host null device, so the driver glue layer has nothing to do; the dump goes to the host log";
-];
+}
 
 #[cfg(test)]
 mod tests {

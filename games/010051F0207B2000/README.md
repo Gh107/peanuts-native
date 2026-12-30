@@ -44,7 +44,7 @@ Measured on the AYN Thor (Turnip T30) with a copy of the issue's save, all 269 t
 | fix | 67 minutes after its save | none | none | unchanged |
 | fix, Qualcomm's driver | 7 minutes after that save | none | none | (not saved) |
 
-The Thor did not deep-sleep while plugged into the PC, so a start after a real sleep was not measured on it; `t_peanuts_time` runs that case.
+The Thor did not deep-sleep while plugged into the PC, so a start after a real sleep was not measured on it; `compare_time_service.c` (`tests/test_services_old_c.py`) runs that case.
 
 Time of day (Settings › System, `DM_TIME`) sets the console's clock, which this game treats as the user changing it, as on a Switch: it warns and shifts its times by the change. Leave it on the phone's clock for this game.
 

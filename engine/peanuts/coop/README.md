@@ -19,12 +19,12 @@ The code is Rust, `crates/rt-multiplayer/src/local/`; this folder keeps the lice
 
 ## How it is used
 
-- `engine/host/hle_coop.c` wires it to the host's nn::ldn, nn::socket and nn::pctl hooks. Nothing happens unless `DM_COOP` is set
+- `crates/rt-horizon/src/host_os/coop.rs` wires it to the host's nn::ldn, nn::socket and nn::pctl hooks. Nothing happens unless `DM_COOP` is set
   (`engine/host/hle_coop.h`): without it every hook keeps its offline answer.
 - `librt_host.a` holds it; `NX_COOP_VENDOR=1` (`app/host/CMakeLists.txt`, the host tests) wires the hooks to it.
 - Peanuts Local (`dev.peanuts.local`) writes the start lines: `DM_COOP=auto` to host or `join:<address>:<port>` to join, `DM_UID` (each
   device its own player), `DM_COOP_MODS` (the mods value) and `DM_COOP_DISCOVERY=0`. `crates/rt-multiplayer/src/local/room.rs` reads the room for the
-  app (`Bridge.localRoom`, the in-game Players tab) and carries out the host's kick (via `coop_room_snap` and `hle_coop.c`).
+  app (`Bridge.localRoom`, the in-game Players tab) and carries out the host's kick (via `coop_room_snap` and `host_os/coop.rs`).
 
 ## The protocol
 

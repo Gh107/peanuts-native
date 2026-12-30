@@ -1,2 +1,16 @@
 kind	name	function	commit	fate	where	test	why
 function	eos_defined			moved	crates/rt-horizon/src/eos.rs::pn_hz_eos_defined	crates/rt-horizon/src/eos.rs::only_the_sdks_exports_are_defined	
+function	HLE_FORCE(_ZN2nn2ro10InitializeEv)			moved	crates/rt-horizon/src/host_os/ro.rs::initialize	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi)			moved	crates/rt-horizon/src/host_os/ro.rs::load	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmib)			moved	crates/rt-horizon/src/host_os/ro.rs::load	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro12LookupSymbolEPmPKc)			moved	crates/rt-horizon/src/host_os/ro.rs::symbol	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro12UnloadModuleEPNS0_6ModuleE)			moved	crates/rt-horizon/src/host_os/ro.rs::unload	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro13GetBufferSizeEPmPKv)			moved	crates/rt-horizon/src/host_os/ro.rs::buffer_size	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro16LookupNextSymbolEPmPKc)			moved	crates/rt-horizon/src/host_os/ro.rs::next_symbol	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro18LookupModuleSymbolEPmPKNS0_6ModuleEPKc)			moved	crates/rt-horizon/src/host_os/ro.rs::module_symbol	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv)			moved	crates/rt-horizon/src/host_os/ro.rs::register	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro20InitializeForRuntimeEv)			moved	crates/rt-horizon/src/host_os/ro.rs::initialize_for_runtime	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro20UnregisterModuleInfoEPNS0_16RegistrationInfoE)			moved	crates/rt-horizon/src/host_os/ro.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	HLE_FORCE(_ZN2nn2ro8FinalizeEv)			moved	crates/rt-horizon/src/host_os/ro.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	eos_standin_load			moved	crates/rt-horizon/src/host_os/ro.rs::stand_in	tests/test_services_old_c.py::TestServicesOldC.test_ro	
+function	module_from			moved	crates/rt-horizon/src/host_os/ro.rs::loaded	tests/test_services_old_c.py::TestServicesOldC.test_ro	

@@ -100,6 +100,10 @@ jobs:
           make -C engine/host/tests -k -j4 run > /dev/null 2>&1 || true
       - name: The host's tests, one after the other (some measure time)
         run: make -C engine/host/tests -k run
+      # on x86_64 in rust_core_gate.py too; here for their arm64 entry stubs
+      - name: The host's services against the C they replaced
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest -v tests/test_services_old_c.py
       - name: The graphics layer's tests
         if: ${{ !cancelled() }}
         run: make -C engine/gfx/tests -k run

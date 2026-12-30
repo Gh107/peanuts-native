@@ -56,9 +56,8 @@ endforeach()
 # The host: every C file of engine/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
-list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: crates/rt-horizon/src/movie_avc stands in
 list(APPEND HOST_C ${HOST}/plat/plat_android.c)
-# Local wireless (nn::ldn) over IP: crates/rt-multiplayer's local/node.rs, wired by engine/host/hle_coop.c (NX_COOP_VENDOR=1) and inert unless DM_COOP is set. It is ported
+# Local wireless (nn::ldn) over IP: crates/rt-multiplayer's local/node.rs, wired by crates/rt-horizon/src/host_os/coop.rs and inert unless DM_COOP is set. It is ported
 # from pokopia-native's co-op module, whose notice stays in engine/peanuts/coop/LICENSE
 # The Rust core (crates/rt-*) in one static library every host links: librt_host.a (crates/rt-host), which holds each runtime crate and one copy of std and of the
 # crates they share (a static library per crate brought its own std, allocator and panic handler, and the linker kept whichever it met first). Gradle's nxRustAndroid
@@ -88,6 +87,10 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
+  foreach(service account offline ro sf swkbd time)
+    target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
+  endforeach()
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
@@ -142,10 +145,10 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx: the Vulkan replay (engine/gfx/vk_android). The NVN front is in crates/rt-nvn
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
-# Hot Vulkan replay and SVC/thread/audio/time/sf TUs use -O3 with ThinLTO.
+# Hot Vulkan replay and SVC/thread/audio TUs use -O3 with ThinLTO.
 # Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
 file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
-set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c ${HOST}/hle_time.c ${HOST}/hle_sf.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
+set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
