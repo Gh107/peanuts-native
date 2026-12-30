@@ -7,18 +7,22 @@
 // packer/shader_split.py (davdxpx, igawa6).
 
 pub mod arh;
+pub mod bdt;
+pub mod bea;
 pub mod cpk;
 mod cpck;
 pub mod fenrir;
+pub mod kpka;
 pub mod ktgl;
 pub mod monogame;
+pub mod mtarc;
 mod linkdata;
-#[cfg(any(target_os = "android", test))]
 mod oodle;
 mod parallel;
 mod raw;
 pub mod rgg;
 pub mod saber;
+pub mod trinity;
 pub mod ue3;
 mod zip;
 
@@ -1480,10 +1484,7 @@ fn scan_iostore_nup<R: Read + Seek>(
         return Ok(handled);
     }
 
-    #[cfg(target_os = "android")]
     let mut oodle = oodle::new_block_decoder();
-    #[cfg(not(target_os = "android"))]
-    let mut oodle: Option<OodleDecoder> = None;
     // Latest mount-order container owns duplicate shader library chunk IDs.
     let mut lib_chunks: Vec<(usize, usize)> = Vec::new();
     for (m_idx, m) in mounted.iter().enumerate() {
@@ -1685,7 +1686,6 @@ pub fn scan_ue_pak<R: Read + Seek>(
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     let mut pak = UePakReader::open_with_key(reader, key)?;
-    #[cfg(target_os = "android")]
     if pak.first_unsupported_compression().is_some_and(|s| s.eq_ignore_ascii_case("Oodle")) {
         oodle::attach(&mut pak);
     }
@@ -2327,6 +2327,25 @@ fn scan_payload(
     if data.starts_with(b"PK\x03\x04") {
         return zip::scan(Cursor::new(data), data.len() as u64, label, out, cur_depth, left, max_blob_bytes);
     }
+    if data.starts_with(&archives::mtarc::MTARC_MAGIC) {
+        return mtarc::scan_mtarc_reader(
+            Cursor::new(data),
+            data.len() as u64,
+            label,
+            out,
+            max_blob_bytes,
+        );
+    }
+    if data.len() >= 0x30 && data.starts_with(&archives::bea::BEA_MAGIC) {
+        return bea::scan_bea_reader(
+            Cursor::new(data),
+            data.len() as u64,
+            label,
+            out,
+            cur_depth,
+            max_blob_bytes,
+        );
+    }
     if data.starts_with(b"SARC") {
         return scan_sarc(Cursor::new(data),label,max_blob_bytes, |bytes, name| {
             scan_blob_inner(bytes,name,out,cur_depth+1,left,max_blob_bytes)
@@ -2470,6 +2489,9 @@ pub fn scan_reader<R: Read + Seek>(
 enum StreamKind {
     Zip,
     Cpk,
+    Kpka,
+    MtArc,
+    Bea,
     Idrk,
     Ue3,
     Unity,
@@ -2489,6 +2511,15 @@ fn stream_kind<R: Read + Seek>(
     }
     if head.starts_with(&archives::cpk::CPK_MAGIC) {
         return Ok(StreamKind::Cpk);
+    }
+    if head.starts_with(&archives::kpka::KPKA_MAGIC) {
+        return Ok(StreamKind::Kpka);
+    }
+    if head.starts_with(&archives::mtarc::MTARC_MAGIC) {
+        return Ok(StreamKind::MtArc);
+    }
+    if head.starts_with(&archives::bea::BEA_MAGIC) {
+        return Ok(StreamKind::Bea);
     }
     if head.starts_with(&archives::ktgl::IDRK_MAGIC)
         || head.starts_with(&archives::ktgl::PDRK_MAGIC)
@@ -2556,6 +2587,15 @@ fn scan_stream<R: Read + Seek>(
         }
         StreamKind::Cpk => {
             return cpk::scan_cpk_reader(reader, label, out, max_blob_bytes, None);
+        }
+        StreamKind::Kpka => {
+            return kpka::scan_kpka_entries(reader, total_size, label, out, max_blob_bytes, None);
+        }
+        StreamKind::MtArc => {
+            return mtarc::scan_mtarc_reader(reader, total_size, label, out, max_blob_bytes);
+        }
+        StreamKind::Bea => {
+            return bea::scan_bea_reader(reader, total_size, label, out, 0, max_blob_bytes);
         }
         StreamKind::Idrk => {
             return ktgl::scan_idrk_reader(&mut reader, total_size, label, out, max_blob_bytes);
@@ -2674,6 +2714,29 @@ pub fn scan_directory(
     scan_directory_file_list(&files, out, max_blob_bytes)
 }
 
+fn kpka_merge_entries(
+    view: &mut HashMap<u64, (usize, archives::kpka::KpkaEntry)>,
+    file_idx: usize,
+    entries: &[archives::kpka::KpkaEntry],
+) {
+    for &e in entries {
+        view.insert(e.hash, (file_idx, e));
+    }
+}
+
+fn kpka_group_by_file(
+    view: HashMap<u64, (usize, archives::kpka::KpkaEntry)>,
+) -> BTreeMap<usize, Vec<archives::kpka::KpkaEntry>> {
+    let mut by_file: BTreeMap<usize, Vec<archives::kpka::KpkaEntry>> = BTreeMap::new();
+    for (idx, entry) in view.into_values() {
+        by_file.entry(idx).or_default().push(entry);
+    }
+    for ents in by_file.values_mut() {
+        ents.sort_by_key(|e| e.offset);
+    }
+    by_file
+}
+
 fn scan_directory_file_list(
     files: &[(std::path::PathBuf, String)],
     out: &mut ShaderCollector,
@@ -2681,9 +2744,111 @@ fn scan_directory_file_list(
 ) -> Result<(), SplitError> {
     let pkh_index = saber::index_pkh(files.iter().map(|(_, rel)| rel.as_str()));
     let ard_index = arh::index_ard(files.iter().map(|(_, rel)| rel.as_str()));
+    let bhd5_index = bdt::index_bhd5(files.iter().map(|(_, rel)| rel.as_str()));
+    let trpfd_index = trinity::index_trpfd(files.iter().map(|(_, rel)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
     let mut paired_arh: HashSet<usize> = HashSet::new();
     let mut paired_ard: HashSet<usize> = HashSet::new();
+    let mut paired_bdt: HashSet<usize> = HashSet::new();
+    let mut paired_trinity: HashSet<usize> = HashSet::new();
+    let mut kpka_view: HashMap<u64, (usize, archives::kpka::KpkaEntry)> = HashMap::new();
+    let mut kpka_files: HashSet<usize> = HashSet::new();
+
+    for (idx, (path, rel)) in files.iter().enumerate() {
+        if rel.len() >= 4 && rel[rel.len() - 4..].eq_ignore_ascii_case(".pak") {
+            let mut head = [0u8; 4];
+            let is_kpka = File::open(path)
+                .and_then(|mut f| f.read(&mut head))
+                .is_ok_and(|n| n == 4 && head == archives::kpka::KPKA_MAGIC);
+            if is_kpka {
+                let meta = std::fs::metadata(path)?;
+                let reader = BufReader::new(File::open(path)?);
+                let pak = archives::kpka::KpkaReader::open(reader, meta.len())?;
+                kpka_merge_entries(&mut kpka_view, idx, pak.entries());
+                kpka_files.insert(idx);
+            }
+        }
+    }
+    for (idx, ents) in kpka_group_by_file(kpka_view) {
+        let (path, rel) = &files[idx];
+        let meta = std::fs::metadata(path)?;
+        let reader = BufReader::new(File::open(path)?);
+        let label = format!("/{rel}");
+        kpka::scan_kpka_entries(reader, meta.len(), &label, out, max_blob_bytes, Some(&ents))?;
+    }
+
+    for (bdt_idx, (bdt_path, bdt_rel)) in files.iter().enumerate() {
+        let Some(bhd_key) = bdt::bhd5_sibling_key(bdt_rel) else {
+            continue;
+        };
+        let Some(&bhd_idx) = bhd5_index.get(&bhd_key) else {
+            continue;
+        };
+        let mut head = [0u8; 4];
+        let is_bdf3 = File::open(bdt_path)
+            .and_then(|mut f| f.read(&mut head))
+            .is_ok_and(|n| n == 4 && head == archives::bdt::BDF3_MAGIC);
+        if !is_bdf3 {
+            continue;
+        }
+        let (bhd_path, _) = &files[bhd_idx];
+        let bhd_meta = std::fs::metadata(bhd_path)?;
+        let bdt_meta = std::fs::metadata(bdt_path)?;
+        let bhd_r = BufReader::new(File::open(bhd_path)?);
+        let bdt_r = BufReader::new(File::open(bdt_path)?);
+        let label = format!("/{bdt_rel}");
+        bdt::scan_bdt_with_bhd5_reader(
+            bhd_r,
+            bhd_meta.len(),
+            bdt_r,
+            bdt_meta.len(),
+            &label,
+            out,
+            max_blob_bytes,
+        )?;
+        paired_bdt.insert(bdt_idx);
+        paired_bdt.insert(bhd_idx);
+    }
+
+    for (fs_idx, (fs_path, fs_rel)) in files.iter().enumerate() {
+        let Some(fd_key) = trinity::trpfd_sibling_key(fs_rel) else {
+            continue;
+        };
+        let Some(&fd_idx) = trpfd_index.get(&fd_key) else {
+            continue;
+        };
+        let mut head = [0u8; 8];
+        let is_onepack = File::open(fs_path)
+            .and_then(|mut f| f.read(&mut head))
+            .is_ok_and(|n| n == 8 && head == archives::trinity::ONEPACK_MAGIC);
+        if !is_onepack {
+            continue;
+        }
+        let (fd_path, _) = &files[fd_idx];
+        let fd_meta = std::fs::metadata(fd_path)?;
+        check_blob_limit(&files[fd_idx].1, fd_meta.len(), max_blob_bytes)?;
+        let fd_bytes = std::fs::read(fd_path)?;
+        let fs_meta = std::fs::metadata(fs_path)?;
+        let fs_r = BufReader::new(File::open(fs_path)?);
+        let label = format!("/{fs_rel}");
+        let report = trinity::scan_trinity_reader(
+            &fd_bytes,
+            fs_r,
+            fs_meta.len(),
+            &label,
+            out,
+            0,
+            max_blob_bytes,
+        )?;
+        if report.lost_count > 0 {
+            if let Some(first) = &report.first_lost {
+                eprintln!("[RED] {label}: {} unreadable Trinity file(s); first: {first}", report.lost_count);
+            }
+        }
+        paired_trinity.insert(fs_idx);
+        paired_trinity.insert(fd_idx);
+    }
+
     // Pre-pair .arh/.ard case-insensitively before scanning so uppercase `.ARH` is never visited
     // before its sibling `.ard`, and fail closed on orphan ARH1/ARH2 indexes without an `.ard`.
     for (arh_rel_idx, (arh_path, arh_rel)) in files.iter().enumerate() {
@@ -2730,6 +2895,9 @@ fn scan_directory_file_list(
         if paired_pkh.contains(&idx)
             || paired_arh.contains(&idx)
             || paired_ard.contains(&idx)
+            || paired_bdt.contains(&idx)
+            || paired_trinity.contains(&idx)
+            || kpka_files.contains(&idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
@@ -2800,9 +2968,107 @@ pub fn scan_switch_romfs<R: Read + Seek>(
 
     let pkh_index = saber::index_pkh(entries.iter().map(|(rel, _)| rel.as_str()));
     let ard_index = arh::index_ard(entries.iter().map(|(rel, _)| rel.as_str()));
+    let bhd5_index = bdt::index_bhd5(entries.iter().map(|(rel, _)| rel.as_str()));
+    let trpfd_index = trinity::index_trpfd(entries.iter().map(|(rel, _)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
     let mut paired_arh: HashSet<usize> = HashSet::new();
     let mut paired_ard: HashSet<usize> = HashSet::new();
+    let mut paired_bdt: HashSet<usize> = HashSet::new();
+    let mut paired_trinity: HashSet<usize> = HashSet::new();
+    let mut kpka_view: HashMap<u64, (usize, archives::kpka::KpkaEntry)> = HashMap::new();
+    let mut kpka_files: HashSet<usize> = HashSet::new();
+
+    for (idx, (rel, entry)) in entries.iter().enumerate() {
+        if entry.size >= 16 && rel.len() >= 4 && rel[rel.len() - 4..].eq_ignore_ascii_case(".pak") {
+            let mut head = [0u8; 4];
+            romfs.open_entry(entry)?.read_exact(&mut head)?;
+            if head == archives::kpka::KPKA_MAGIC {
+                let reader = BufReader::new(romfs.open_entry(entry)?);
+                let pak = archives::kpka::KpkaReader::open(reader, entry.size)?;
+                kpka_merge_entries(&mut kpka_view, idx, pak.entries());
+                kpka_files.insert(idx);
+            }
+        }
+    }
+    for (idx, ents) in kpka_group_by_file(kpka_view) {
+        let (rel, entry) = &entries[idx];
+        let reader = BufReader::new(romfs.open_entry(entry)?);
+        let label = format!("/{rel}");
+        kpka::scan_kpka_entries(reader, entry.size, &label, out, max_blob_bytes, Some(&ents))?;
+    }
+
+    for (bdt_idx, (bdt_rel, bdt_entry)) in entries.iter().enumerate() {
+        let Some(bhd_key) = bdt::bhd5_sibling_key(bdt_rel) else {
+            continue;
+        };
+        let Some(&bhd_idx) = bhd5_index.get(&bhd_key) else {
+            continue;
+        };
+        if bdt_entry.size < 4 {
+            continue;
+        }
+        let mut head = [0u8; 4];
+        romfs.open_entry(bdt_entry)?.read_exact(&mut head)?;
+        if head != archives::bdt::BDF3_MAGIC {
+            continue;
+        }
+        let (bhd_rel, bhd_entry) = &entries[bhd_idx];
+        check_blob_limit(bhd_rel, bhd_entry.size, max_blob_bytes)?;
+        let mut bhd_bytes = vec![0u8; bhd_entry.size as usize];
+        romfs.open_entry(bhd_entry)?.read_exact(&mut bhd_bytes)?;
+        let bhd_entries = archives::bdt::parse_bhd5(&bhd_bytes)?;
+        let bdt_r = BufReader::new(romfs.open_entry(bdt_entry)?);
+        let label = format!("/{bdt_rel}");
+        bdt::scan_bdt_entries_reader(
+            bdt_r,
+            bdt_entry.size,
+            bhd_entries,
+            &label,
+            out,
+            max_blob_bytes,
+        )?;
+        paired_bdt.insert(bdt_idx);
+        paired_bdt.insert(bhd_idx);
+    }
+
+    for (fs_idx, (fs_rel, fs_entry)) in entries.iter().enumerate() {
+        let Some(fd_key) = trinity::trpfd_sibling_key(fs_rel) else {
+            continue;
+        };
+        let Some(&fd_idx) = trpfd_index.get(&fd_key) else {
+            continue;
+        };
+        if fs_entry.size < 8 {
+            continue;
+        }
+        let mut head = [0u8; 8];
+        romfs.open_entry(fs_entry)?.read_exact(&mut head)?;
+        if head != archives::trinity::ONEPACK_MAGIC {
+            continue;
+        }
+        let (fd_rel, fd_entry) = &entries[fd_idx];
+        check_blob_limit(fd_rel, fd_entry.size, max_blob_bytes)?;
+        let mut fd_bytes = vec![0u8; fd_entry.size as usize];
+        romfs.open_entry(fd_entry)?.read_exact(&mut fd_bytes)?;
+        let fs_r = BufReader::new(romfs.open_entry(fs_entry)?);
+        let label = format!("/{fs_rel}");
+        let report = trinity::scan_trinity_reader(
+            &fd_bytes,
+            fs_r,
+            fs_entry.size,
+            &label,
+            out,
+            0,
+            max_blob_bytes,
+        )?;
+        if report.lost_count > 0 {
+            if let Some(first) = &report.first_lost {
+                eprintln!("[RED] {label}: {} unreadable Trinity file(s); first: {first}", report.lost_count);
+            }
+        }
+        paired_trinity.insert(fs_idx);
+        paired_trinity.insert(fd_idx);
+    }
 
     for (arh_idx, (arh_rel, arh_entry)) in entries.iter().enumerate() {
         let Some(ard_key) = arh::ard_sibling_key(arh_rel) else {
@@ -2844,6 +3110,9 @@ pub fn scan_switch_romfs<R: Read + Seek>(
         if paired_pkh.contains(&idx)
             || paired_arh.contains(&idx)
             || paired_ard.contains(&idx)
+            || paired_bdt.contains(&idx)
+            || paired_trinity.contains(&idx)
+            || kpka_files.contains(&idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
@@ -3003,6 +3272,10 @@ fn scan_nup_files<R: Read + Seek>(
     let pkh_index = saber::index_pkh(files.iter().map(|(rel, _)| rel.as_str()));
     let arh_index = arh::index_arh(files.iter().map(|(rel, _)| rel.as_str()));
     let ard_index = arh::index_ard(files.iter().map(|(rel, _)| rel.as_str()));
+    let bhd5_index = bdt::index_bhd5(files.iter().map(|(rel, _)| rel.as_str()));
+    let bdt_index = bdt::index_bdt(files.iter().map(|(rel, _)| rel.as_str()));
+    let trpfd_index = trinity::index_trpfd(files.iter().map(|(rel, _)| rel.as_str()));
+    let trpfs_index = trinity::index_trpfs(files.iter().map(|(rel, _)| rel.as_str()));
     let iostore_handled = if subtree == NupSubtree::Romfs {
         let mut valid_tocs = HashSet::new();
         for (rel, rec) in files {
@@ -3053,6 +3326,13 @@ fn scan_nup_files<R: Read + Seek>(
         if arh::arh_sibling_key(rel).is_some_and(|key| arh_index.contains_key(&key)) {
             continue;
         }
+        if bdt::bhd5_sibling_key(rel).is_some_and(|key| bhd5_index.contains_key(&key))
+            || bdt::bdt_sibling_key(rel).is_some_and(|key| bdt_index.contains_key(&key))
+            || trinity::trpfd_sibling_key(rel).is_some_and(|key| trpfd_index.contains_key(&key))
+            || trinity::trpfs_sibling_key(rel).is_some_and(|key| trpfs_index.contains_key(&key))
+        {
+            continue;
+        }
         let mut input = nup.open_file_node(f)?;
         let mut head = [0; 16];
         let n = f.size.min(16) as usize;
@@ -3067,6 +3347,132 @@ fn scan_nup_files<R: Read + Seek>(
     let mut paired_pkh: HashSet<usize> = HashSet::new();
     let mut paired_arh: HashSet<usize> = HashSet::new();
     let mut paired_ard: HashSet<usize> = HashSet::new();
+    let mut paired_bdt: HashSet<usize> = HashSet::new();
+    let mut paired_trinity: HashSet<usize> = HashSet::new();
+    let mut kpka_view: HashMap<u64, (usize, archives::kpka::KpkaEntry)> = HashMap::new();
+    let mut kpka_files: HashSet<usize> = HashSet::new();
+
+    for (idx, (rel, node)) in files.iter().enumerate() {
+        if node.size >= 16
+            && node.codec == NupCodec::Raw
+            && rel.len() >= 4
+            && rel[rel.len() - 4..].eq_ignore_ascii_case(".pak")
+        {
+            let mut head = [0u8; 4];
+            nup.open_file_node(node)?.read_exact(&mut head)?;
+            if head == archives::kpka::KPKA_MAGIC {
+                let reader = BufReader::new(nup.open_file_node(node)?);
+                let pak = archives::kpka::KpkaReader::open(reader, node.size)?;
+                kpka_merge_entries(&mut kpka_view, idx, pak.entries());
+                kpka_files.insert(idx);
+            }
+        }
+    }
+    for (idx, ents) in kpka_group_by_file(kpka_view) {
+        let (rel, node) = &files[idx];
+        let reader = BufReader::new(nup.open_file_node(node)?);
+        let pak_label = match label_prefix {
+            Some(pfx) => {
+                let trimmed = pfx.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    format!("/{rel}")
+                } else {
+                    format!("{trimmed}/{rel}")
+                }
+            }
+            None => format!("/{rel}"),
+        };
+        kpka::scan_kpka_entries(reader, node.size, &pak_label, out, max_blob_bytes, Some(&ents))?;
+    }
+
+    for (bdt_idx, (bdt_rel, bdt_node)) in files.iter().enumerate() {
+        let Some(bhd_key) = bdt::bhd5_sibling_key(bdt_rel) else {
+            continue;
+        };
+        let Some(&bhd_idx) = bhd5_index.get(&bhd_key) else {
+            continue;
+        };
+        if bdt_node.size < 4 || bdt_node.codec != NupCodec::Raw {
+            continue;
+        }
+        let mut head = [0u8; 4];
+        nup.open_file_node(bdt_node)?.read_exact(&mut head)?;
+        if head != archives::bdt::BDF3_MAGIC {
+            continue;
+        }
+        let (bhd_rel, bhd_node) = &files[bhd_idx];
+        let bhd_bytes = read_nup_file_bytes(nup, bhd_rel, bhd_node, max_blob_bytes)?;
+        let entries = archives::bdt::parse_bhd5(&bhd_bytes)?;
+        let bdt_r = BufReader::new(nup.open_file_node(bdt_node)?);
+        let bdt_label = match label_prefix {
+            Some(pfx) => {
+                let trimmed = pfx.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    format!("/{bdt_rel}")
+                } else {
+                    format!("{trimmed}/{bdt_rel}")
+                }
+            }
+            None => format!("/{bdt_rel}"),
+        };
+        bdt::scan_bdt_entries_reader(
+            bdt_r,
+            bdt_node.size,
+            entries,
+            &bdt_label,
+            out,
+            max_blob_bytes,
+        )?;
+        paired_bdt.insert(bdt_idx);
+        paired_bdt.insert(bhd_idx);
+    }
+
+    for (fs_idx, (fs_rel, fs_node)) in files.iter().enumerate() {
+        let Some(fd_key) = trinity::trpfd_sibling_key(fs_rel) else {
+            continue;
+        };
+        let Some(&fd_idx) = trpfd_index.get(&fd_key) else {
+            continue;
+        };
+        if fs_node.size < 8 || fs_node.codec != NupCodec::Raw {
+            continue;
+        }
+        let mut head = [0u8; 8];
+        nup.open_file_node(fs_node)?.read_exact(&mut head)?;
+        if head != archives::trinity::ONEPACK_MAGIC {
+            continue;
+        }
+        let (fd_rel, fd_node) = &files[fd_idx];
+        let fd_bytes = read_nup_file_bytes(nup, fd_rel, fd_node, max_blob_bytes)?;
+        let fs_r = BufReader::new(nup.open_file_node(fs_node)?);
+        let fs_label = match label_prefix {
+            Some(pfx) => {
+                let trimmed = pfx.trim_end_matches('/');
+                if trimmed.is_empty() {
+                    format!("/{fs_rel}")
+                } else {
+                    format!("{trimmed}/{fs_rel}")
+                }
+            }
+            None => format!("/{fs_rel}"),
+        };
+        let report = trinity::scan_trinity_reader(
+            &fd_bytes,
+            fs_r,
+            fs_node.size,
+            &fs_label,
+            out,
+            0,
+            max_blob_bytes,
+        )?;
+        if report.lost_count > 0 {
+            if let Some(first) = &report.first_lost {
+                eprintln!("[RED] {fs_label}: {} unreadable Trinity file(s); first: {first}", report.lost_count);
+            }
+        }
+        paired_trinity.insert(fs_idx);
+        paired_trinity.insert(fd_idx);
+    }
 
     for (arh_idx, (arh_rel, arh_node)) in files.iter().enumerate() {
         let Some(ard_key) = arh::ard_sibling_key(arh_rel) else {
@@ -3142,6 +3548,9 @@ fn scan_nup_files<R: Read + Seek>(
             || paired_pkh.contains(&idx)
             || paired_arh.contains(&idx)
             || paired_ard.contains(&idx)
+            || paired_bdt.contains(&idx)
+            || paired_trinity.contains(&idx)
+            || kpka_files.contains(&idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
