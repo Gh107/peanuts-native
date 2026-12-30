@@ -97,7 +97,7 @@ fn detect_input_kind(input: &Path) -> &'static str {
         .map(|s| s.to_ascii_lowercase())
         .as_deref()
     {
-        Some("nup") => "nup",
+        Some("nup" | "nx") => "nup",
         Some("nsp") => "nsp",
         Some("xci") => "xci",
         Some("nsz") => "nsz",

@@ -11,6 +11,13 @@
 
 ## Build tools
 
+### Removing an NX archive does not release its space
+
+- **Symptom:** After the last reader closes a deleted archive, the game still occupies storage until the process exits.
+- **Cause:** The mount cache held a strong reference to the last view and its open file.
+- **Fix:** Keep a weak reference keyed by the open file's identity. Concurrent readers can share the index while the last close releases the file.
+- **Found on:** Review of the [NX reader](../development/android/NUP.md#reading-nx-archives). The synthetic reader test checks the last close.
+
 ### Homebrew .NET is on PATH but apphosts cannot find the runtime
 
 - **Symptom:** the shader translator (a standalone .NET apphost) stops with exit code 131 and `.NET location: Not found`, even though `dotnet` is on `PATH`.

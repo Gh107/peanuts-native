@@ -110,10 +110,14 @@ fn roots(pack: &[u8], romfs: Option<&[u8]>, want: u64) -> Vec<PathBuf> {
         roots.push(path(&[pack, b"/../../peanuts"].concat()).to_owned());
     }
     if let Some(romfs) = romfs.filter(|_| want != 0) {
-        // a dump spec (peanuts_nsp.h): beside its first dump; a .nup: beside the container
+        // a dump spec (peanuts_nsp.h): beside its first dump; a .nup or .nx: beside the container
         let file = match romfs.strip_prefix(b"nsp:") {
             Some(dumps) => dumps.split(|b| *b == b'|').next().unwrap_or_default(),
-            None => &romfs[..find(romfs, b".nup:").unwrap_or(romfs.len())],
+            None => {
+                &romfs[..find(romfs, b".nup:")
+                    .or_else(|| find(romfs, b".nx:"))
+                    .unwrap_or(romfs.len())]
+            }
         };
         if let Some(slash) = file.iter().rposition(|b| *b == b'/') {
             let work = format!("/{want:016X}-work/peanuts");
@@ -245,7 +249,12 @@ mod tests {
                 .pop()
                 .unwrap()
         };
-        for romfs in ["/g/a.nup:base/romfs", "nsp:/g/a.nsp|/h/b.nsp", "/g/romfs"] {
+        for romfs in [
+            "/g/a.nx:update/7/romfs",
+            "/g/a.nup:base/romfs",
+            "nsp:/g/a.nsp|/h/b.nsp",
+            "/g/romfs",
+        ] {
             assert_eq!(of(romfs), Path::new("/g/0100000000000002-work/peanuts"));
         }
         assert_eq!(of("nsp:fd:7|/h/b.nsp"), Path::new("/p/pack/../peanuts"));

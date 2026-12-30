@@ -28,6 +28,7 @@ struct Entry {
 }
 const ZSTD: u8 = 4;
 const NSP: u8 = 8;
+const NX: u8 = 64;
 
 // nup_image.h supplies the same operations to the host and standalone tests.
 #[repr(C)]
@@ -43,6 +44,7 @@ pub(crate) struct Ops {
         unsafe extern "C" fn(*const c_char, u64, *const c_char, *mut c_char, usize) -> *mut Image,
     describe: unsafe extern "C" fn(*const Image) -> *const c_char,
     dump_read: unsafe extern "C" fn(*const Image, *const Entry, u64, *mut c_void, usize) -> i32,
+    nx_read: unsafe extern "C" fn(*const Image, u64, *mut c_void, usize) -> i32,
 }
 
 struct Layer {
@@ -325,7 +327,9 @@ pub(crate) unsafe extern "C" fn pn_nup_romfs_read(
     }
     drop(handles);
     let ok = unsafe {
-        if e.flags & NSP != 0 {
+        if e.flags & NX != 0 {
+            (layer.ops.nx_read)(layer.image, e.a + off, buf, n)
+        } else if e.flags & NSP != 0 {
             (layer.ops.dump_read)(layer.image, e, off, buf, n)
         } else {
             (layer.ops.read)(layer.fd, buf, n, (e.a + off) as i64)

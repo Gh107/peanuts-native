@@ -5,6 +5,20 @@ with no unpacking. The `.nup` is only ever read by the app and the pack tools: i
 [`scripts/nup_meta.py`](#setting-an-icon), and only when the user runs it. The rewritten code goes into the
 pack as it does for a folder.
 
+## Reading NX archives
+
+The reader in `crates/nx-romfs/src/nx` projects a single Switch 1 application into the same package index used by the
+packer and the host. The format reference is [NXFormat 1.0.4](https://github.com/fab918/nxformat/blob/5945353a297884108240dd496ad00462961942a4/docs/SPEC.md)
+([MIT](https://github.com/fab918/nxformat/blob/5945353a297884108240dd496ad00462961942a4/LICENSE)).
+The reader supports extracted trees and native snapshots with plaintext DNCAs. It resolves a patch against the
+base named in the catalog before applying its compression map. Encrypted sections and ambiguous dependencies fail the mount.
+
+Offsets in the package view are logical. Read through the view, including for metadata and the companion's RomFS.
+Raw reads check the enclosing 16 KiB slices. Compressed reads check the decoded block and cache up to 8 MiB per view.
+A cold mount can stream native files to compute missing digests. Concurrent mounts can share a view on Android.
+Closing the last handle releases the file. The host accepts selectors such as `Game.nx:update/65536/romfs`.
+NX is read-only. Imports still produce NUP.
+
 ## The format in one paragraph
 
 Superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the

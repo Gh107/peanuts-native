@@ -477,6 +477,8 @@ name = "nx-romfs"
 version = "0.3.0-alpha.1"
 dependencies = [
  "archives",
+ "jni-sys",
+ "sha2",
 ]
 
 [[package]]
@@ -487,6 +489,7 @@ dependencies = [
  "base64",
  "ed25519-dalek",
  "hex",
+ "nx-romfs",
  "pnk",
  "pnk-format",
  "pnk-profile",

@@ -1,5 +1,4 @@
-// A package of a .nup file or a plaintext NSP as a RomFS image (peanuts-docs/development/android/NUP.md). crates/rt-horizon/src/nup_image.rs opens it and keeps
-// its decompressed files. The host opens it from Rust (host_os/fs/image.rs); this is the same for the C of the tests (nsp_test, nsp_compare, nup_test).
+// NUP, NX and plaintext NSP images for the C tests. The host uses rt-horizon/src/nup_image.rs directly.
 #ifndef PN_NUP_IMAGE_H   // no #pragma once: nup_test compiles this file by itself
 #define PN_NUP_IMAGE_H
 #include <stdint.h>
@@ -8,6 +7,7 @@
 #include "romfs_image.h"
 #include "plat/plat.h"
 
+int nup_nx_read(const romfs_img *image, uint64_t off, void *dst, size_t len);
 #define IMG_ENT_ZSTD 4   // in memory only (a NUP image): a = the compressed file's number, for nup_z_get
 #define NUP_NONE 0xFFFFFFFFu
 
@@ -26,8 +26,7 @@ typedef struct {
     uint64_t budget, disk_min;   // bytes the cache may hold; files of disk_min and more go to a temporary file (0: none)
     const char *temp;            // its folder, or NULL
 } nup_platform;
-// Android and tests link zstddeclib.c
-#ifdef DM_NUP_ZSTD
+#ifdef DM_NUP_ZSTD   // Android and tests link zstddeclib.c
 size_t ZSTD_decompress(void *dst, size_t dst_cap, const void *src, size_t src_size);
 unsigned ZSTD_isError(size_t code);
 const char *ZSTD_getErrorName(size_t code);
@@ -74,7 +73,8 @@ const struct pn_nup_ops {
     __typeof__(&pn_nsp_open) dump_open;
     __typeof__(&pn_nsp_describe) describe;
     __typeof__(&pn_nsp_read) dump_read;
+    __typeof__(&nup_nx_read) nx_read;
 } pn_nup_images = {nup_split, nup_image_open, romfs_image_close, romfs_image_read, nup_z_get, nup_z_put,
-                   pn_nsp_is_spec, pn_nsp_open, pn_nsp_describe, pn_nsp_read};
+                   pn_nsp_is_spec, pn_nsp_open, pn_nsp_describe, pn_nsp_read, nup_nx_read};
 #endif
 #endif

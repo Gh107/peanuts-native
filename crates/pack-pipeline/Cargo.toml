@@ -8,6 +8,7 @@ authors = ["davdxpx"]
 description = "Shared pack build orchestration, capability probe, event reporting, and asset processing pipeline"
 
 [dependencies]
+nx-romfs = { path = "../nx-romfs" }
 archives = { path = "../archives" }
 hex.workspace = true
 pnk.workspace = true
