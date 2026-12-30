@@ -3,7 +3,7 @@
 // contain: a driver that really crashes, below a handler that asks the hook as crash.c does. On arm64 it is the jump the
 // phones take, on x86-64 its twin.
 #![cfg(all(
-    target_os = "linux",
+    any(target_os = "linux", target_os = "android"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
