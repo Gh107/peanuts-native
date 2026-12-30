@@ -70,7 +70,7 @@ unsafe extern "C" {
         priority: c_int,
         stack: usize,
     ) -> *mut c_void;
-    /// The first address of the range the guest has not mapped, 0 for none.
+    /// How many pages of the range the guest has not mapped.
     safe fn dm_guest_unmapped(from: usize, n: usize) -> u64;
     // rt-nvn
     fn nvn_host_write_texture(

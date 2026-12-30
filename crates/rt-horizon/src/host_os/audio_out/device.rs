@@ -27,7 +27,7 @@ use std::cell::{Cell, UnsafeCell};
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64,
+    AtomicBool, AtomicU32,
     Ordering::{Acquire, Relaxed, Release, SeqCst},
 };
 
@@ -107,15 +107,6 @@ const RING: u32 = 8192;
 /// The most frames the feeder takes at once.
 const CHUNK: u32 = 240;
 const RING_CHANNELS: i32 = 8;
-
-/// Cumulative callbacks of the sound card (the front end's lifecycle check: they must go on after a resume).
-static CALLBACKS: AtomicU64 = AtomicU64::new(0);
-
-/// The silent sink is not counted.
-#[unsafe(no_mangle)]
-pub extern "C" fn dm_audio_render_calls() -> u64 {
-    CALLBACKS.load(Relaxed)
-}
 
 /// An output's stream on the device, open or not: each start tries to open one that is not.
 pub(super) struct Device {
@@ -533,7 +524,6 @@ pub(super) unsafe extern "C" fn render(
     unsafe {
         let device = &*device.cast::<Device>();
         let output = &*device.output;
-        CALLBACKS.fetch_add(1, Relaxed);
         output.callbacks.fetch_add(1, Relaxed);
         let frames = frames as u32;
         output.count_callback(frames);

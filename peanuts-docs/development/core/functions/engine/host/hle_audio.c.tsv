@@ -102,7 +102,7 @@ function	au_watchdog_start			moved	crates/rt-horizon/src/host_os/audio_out.rs::s
 function	backend_stop			moved	crates/rt-horizon/src/host_os/audio_out.rs::stop	crates/rt-horizon/src/host_os/audio_out/tests.rs::suspend_resume_and_close_while_it_plays	
 function	conceal_on			moved	crates/rt-config/src/env_store.rs::audio_conceal	crates/rt-horizon/src/host_os/audio_out/tests.rs::concealment_and_the_depth_rule	
 function	device_channels			moved	crates/rt-horizon/src/host_os/audio_out.rs::device_channels	crates/rt-horizon/src/host_os/audio_out/tests.rs::six_channels_on_a_stereo_device	
-function	dm_audio_render_calls			moved	crates/rt-horizon/src/host_os/audio_out/device.rs::dm_audio_render_calls	crates/rt-horizon/src/host_os/audio_out/tests.rs::suspend_resume_and_close_while_it_plays	
+function	dm_audio_render_calls			gone			dead: nothing called it
 function	dm_audio_reset			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_audio_reset	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
 function	dm_audio_suspend			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_audio_suspend	crates/rt-horizon/src/host_os/audio_out/tests.rs::suspend_resume_and_close_while_it_plays	
 function	dm_guest_suspended			gone			dead: the weak answer for the C's own tests
