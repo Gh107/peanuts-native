@@ -26,7 +26,7 @@ not_here! {
     "dm_thread_service_connect" "dm_thread_service_request" "eos_standin_on" "front_text_input" "front_user_select"
     "gate_obs_attached" "gate_obs_max" "gate_obs_present" "gate_obs_set" "guest_clock_freeze_for"
     "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_dup_readable_handle"
-    "hle_new_event" "hle_signal_event_handle" "hle_signal_system_event" "hle_signal_system_event_binding"
+    "hle_hid_connected_npad" "hle_new_event" "hle_signal_event_handle" "hle_signal_system_event" "hle_signal_system_event_binding"
     "hle_system_event_binding" "module_of" "module_sym" "now_ns" "nro_find" "nro_import_stub" "nro_load" "nro_refused"
     "nro_unload" "nx_container_close" "nx_container_find" "nx_container_open_rt" "nx_dump_titles" "nx_nca_close"
     "nx_nca_find_section" "nx_nca_open" "nx_nca_set_update_base" "nx_node_find" "nx_node_free" "nx_node_read"
