@@ -67,7 +67,7 @@ unsafe extern "C" {
     // vka_pso.c
     pub fn gpb_pso_line(to: *mut c_char, n: usize);
     pub safe fn vka_pso_save(force: c_int);
-    // vka_shader.c, vka_driver.c
+    // vka_shader.c, custom_driver/loader.rs
     pub fn vka_shader_lib_path() -> *const c_char;
     pub fn vka_driver_tag() -> *const c_char;
     pub fn vka_prog_shaders(p: *const PnNvnProgram, out: *mut PnVkbProgramShaders) -> c_int;

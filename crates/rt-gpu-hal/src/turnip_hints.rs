@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_driver.c.
-//! The environment variable Turnip needs on an Adreno 740 (`DM_VK_TU_UBWC_HINT`, on by default), handed to C by rt-vk-backend's
+//! The environment variable Turnip needs on an Adreno 740 (`DM_VK_TU_UBWC_HINT`, on by default), selected by rt-vk-backend's
 //! `pn_vkb_ubwc_hint`.
 //!
 //! The texture unit's UBWC flag hint is one register for every driver on that GPU, so Turnip has to set it as the system's driver
-//! does: Qualcomm's v6xx leave it off, v7xx set it. `vka_driver.c` has what goes wrong otherwise.
+//! does: Qualcomm's v6xx leave it off, v7xx set it. A mismatch can corrupt compressed buffers when Android composites on the GPU.
 
 use core::ffi::CStr;
 

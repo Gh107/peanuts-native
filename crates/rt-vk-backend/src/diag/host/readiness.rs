@@ -42,7 +42,7 @@ const VULKAN_1_2: u32 = 1 << 22 | 2 << 12;
 const VULKAN_1_3: u32 = 1 << 22 | 3 << 12;
 
 unsafe extern "C" {
-    // vka_driver.c: the custom driver when DM_VK_DRIVER names one (opened once per process: the replay gets the same library)
+    // custom_driver/loader.rs: the custom driver when DM_VK_DRIVER names one (opened once per process: the replay gets the same library)
     safe fn vka_driver_open() -> *mut c_void;
 }
 

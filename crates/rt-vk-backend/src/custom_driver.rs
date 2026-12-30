@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_driver.c.
-//! Which custom GPU driver `DM_VK_DRIVER` names (`vka_driver.c`): its folder and library, the library a driver zip's `meta.json` names,
-//! and the name the driver goes by in the pipeline cache's file. The files, the hooks' folder and the loading stay in C.
+//! Which custom GPU driver `DM_VK_DRIVER` names: its folder and library, the library a driver zip's `meta.json` names,
+//! and the name the driver goes by in the pipeline cache's file. The loader opens it once per process.
+
+#[cfg(all(unix, any(target_os = "android", feature = "c-driver")))]
+mod loader;
 
 use core::ffi::{CStr, c_char};
 use core::slice;
@@ -70,6 +73,19 @@ fn text(field: &[c_char]) -> &[u8] {
     // SAFETY: the same bytes; c_char and u8 have one size.
     let bytes = unsafe { slice::from_raw_parts(field.as_ptr().cast::<u8>(), field.len()) };
     bytes.split(|b| *b == 0).next().unwrap_or(&[])
+}
+
+impl Default for PnVkbDriver {
+    fn default() -> Self {
+        PnVkbDriver {
+            dir: [0; 1024],
+            name: [0; 256],
+            shared: false,
+            turnip: false,
+            supports_query_wait_skip: false,
+            supports_host_ptr_import: false,
+        }
+    }
 }
 
 impl PnVkbDriver {
@@ -176,8 +192,6 @@ pub unsafe extern "C" fn pn_vkb_driver_library(
     let hpi = bool_field(meta, b"\"supportsHostPtrImport\"");
     driver.supports_query_wait_skip = qws;
     driver.supports_host_ptr_import = hpi;
-    QUERY_WAIT_SKIP.store(qws, Relaxed);
-    HOST_PTR_IMPORT.store(hpi, Relaxed);
     match library_name(meta) {
         Some(name)
             if !name.is_empty() && name.len() < driver.name.len() && !name.contains(&b'/') =>
@@ -230,25 +244,17 @@ pub unsafe extern "C" fn pn_vkb_driver_tag(
 mod tests {
     use super::*;
 
-    fn driver() -> PnVkbDriver {
-        PnVkbDriver {
-            dir: [0; 1024],
-            name: [0; 256],
-            shared: false,
-            turnip: false,
-            supports_query_wait_skip: false,
-            supports_host_ptr_import: false,
-        }
-    }
-
     fn place(value: &str) -> (PnVkbDriverKind, PnVkbDriver) {
-        let (value, mut d) = (std::ffi::CString::new(value).unwrap(), driver());
+        let (value, mut d) = (
+            std::ffi::CString::new(value).unwrap(),
+            PnVkbDriver::default(),
+        );
         // SAFETY: a string and a driver.
         (unsafe { pn_vkb_driver_place(value.as_ptr(), &mut d) }, d)
     }
 
     fn library(meta: &[u8]) -> Option<String> {
-        let mut d = driver();
+        let mut d = PnVkbDriver::default();
         // SAFETY: the bytes and a driver.
         unsafe { pn_vkb_driver_library(meta.as_ptr().cast(), meta.len(), &mut d) }
             .then(|| String::from_utf8(text(&d.name).to_vec()).unwrap())
@@ -291,7 +297,7 @@ mod tests {
         );
         // SAFETY: null is allowed.
         assert_eq!(
-            unsafe { pn_vkb_driver_place(core::ptr::null(), &mut driver()) },
+            unsafe { pn_vkb_driver_place(core::ptr::null(), &mut PnVkbDriver::default()) },
             PnVkbDriverKind::System
         );
     }
@@ -359,15 +365,18 @@ mod tests {
     #[test]
     fn meta_json_parses_turnip_capability_flags() {
         let meta = br#"{"schemaVersion": 1, "libraryName": "libvulkan_freedreno.so", "supportsQueryWaitSkip": true, "supportsHostPtrImport" : true}"#;
-        let mut d = driver();
+        let mut d = PnVkbDriver::default();
         // SAFETY: valid bytes and driver struct.
         assert!(unsafe { pn_vkb_driver_library(meta.as_ptr().cast(), meta.len(), &mut d) });
         assert!(d.turnip);
         assert!(d.supports_query_wait_skip);
         assert!(d.supports_host_ptr_import);
+        // Parsing a candidate does not give its features to the system fallback.
+        assert!(!query_wait_skip());
+        assert!(!host_ptr_import());
 
         let false_meta = br#"{"libraryName": "vulkan.ad07xx.so", "supportsQueryWaitSkip": false, "supportsHostPtrImport": trueish}"#;
-        let mut d2 = driver();
+        let mut d2 = PnVkbDriver::default();
         // SAFETY: valid bytes and driver struct.
         assert!(unsafe {
             pn_vkb_driver_library(false_meta.as_ptr().cast(), false_meta.len(), &mut d2)

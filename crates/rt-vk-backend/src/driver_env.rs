@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! What the process environment gets before a custom Vulkan driver is opened (`vka_driver.c`).
+//! What the process environment gets before a custom Vulkan driver is opened.
 
 use core::ffi::{CStr, c_char};
 use core::ptr::null;
@@ -75,7 +75,28 @@ pub unsafe extern "C" fn pn_vkb_driver_env(
 ) -> *const PnVkbEnv {
     // SAFETY: a string per contract.
     let lib = unsafe { CStr::from_ptr(library) }.to_string_lossy();
-    let (list, line) = driver_env_for(&lib, hints, crate::custom_driver::query_wait_skip());
+    // SAFETY: note is writable for cap bytes per contract.
+    unsafe {
+        driver_env(
+            &lib,
+            hints,
+            crate::custom_driver::query_wait_skip(),
+            note,
+            cap,
+        )
+    }
+}
+
+/// # Safety
+/// `note` must be writable for `cap` bytes.
+pub(crate) unsafe fn driver_env(
+    lib: &str,
+    hints: bool,
+    skip: bool,
+    note: *mut c_char,
+    cap: usize,
+) -> *const PnVkbEnv {
+    let (list, line) = driver_env_for(lib, hints, skip);
     if let Some(line) = line {
         // SAFETY: `cap` bytes per contract.
         unsafe { append_note(&line, note, cap) };
