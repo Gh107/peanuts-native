@@ -106,6 +106,11 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_COMPILE_CAREFUL_COMPUTE 5
 
 /**
+ * A careful graphics pipeline that does not write what its pixel shader never reads.
+ */
+#define PN_COMPILE_TRIMMED 6
+
+/**
  * Compiles recorded at once; the engine has fewer threads that compile.
  */
 #define PN_COMPILE_SLOTS 32
@@ -547,6 +552,11 @@ typedef struct PnVkaRes {
 } PnVkaRes;
 
 /**
+ * A fault hook of `crash.c`: the address, whether it was a write, the signal's context; 1: handled.
+ */
+typedef int (*PnFaultHook)(void*, int, void*);
+
+/**
  * The driver and the shaders the lists belong to.
  */
 typedef struct PnCompileDriver {
@@ -573,6 +583,11 @@ typedef struct PnCompileDriver {
     uint32_t vendor;
     uint32_t device;
     uint32_t version;
+    /**
+     * `crash.c`'s `dm_fault_hook_register`: called with [`contain::pn_compile_fault`] where a crash in the compiler ends
+     * the call only.
+     */
+    void (*hook)(PnFaultHook);
 } PnCompileDriver;
 
 /**
@@ -1284,6 +1299,47 @@ uint32_t *pn_pso_memu_cs(const uint32_t *w,
                          size_t *out_nw,
                          char *err,
                          size_t errn);
+
+/**
+ * # Safety
+ * Same buffer requirements as pn_pso_memu_layout_of.
+ */
+int vka_memu_layout_of(const uint32_t *w,
+                       size_t nw,
+                       struct PnMemuLayout *layout,
+                       char *err,
+                       size_t errn);
+
+/**
+ * # Safety
+ * Same buffer requirements as vka_memu_cs_ex.
+ */
+uint32_t *vka_memu_cs(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
+
+/**
+ * # Safety
+ * Same buffer requirements as pn_pso_memu_cs. Free the returned module with free().
+ */
+uint32_t *vka_memu_cs_ex(const uint32_t *w,
+                         size_t nw,
+                         uint32_t flags,
+                         size_t *out_nw,
+                         char *err,
+                         size_t errn);
+
+/**
+ * # Safety
+ * When n is nonzero, b must be writable for n bytes.
+ */
+void vka_memu_stats_fmt(char *b,
+                        size_t n,
+                        uint64_t draws,
+                        uint64_t batches,
+                        uint64_t splits,
+                        uint64_t skipped,
+                        uint64_t prepared,
+                        uint64_t dropped,
+                        uint64_t barriers);
 
 /**
  * C ABI of [`memu_fs_flat`]: returns a `malloc`'d SPIR-V buffer (caller calls `free`), or null.

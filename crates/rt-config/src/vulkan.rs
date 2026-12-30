@@ -405,6 +405,8 @@ pub struct PnPsoConfig {
     pub pso_link_now: bool,
     /// `DM_VK_PSO_CAREFUL`: a pipeline left out because the driver's compiler crashed in it is made once more without optimization and with its constants set (default `true`).
     pub pso_careful: bool,
+    /// `DM_VK_PSO_CONTAIN`: with a driver known to crash in its compiler, a crash there ends the one compile, not the game (default `true`).
+    pub pso_contain: bool,
     /// `DM_VK_PSO_PREP_COVER`: include pixel-input cover pairs in prepare step (default `true`).
     pub pso_prep_cover: bool,
     /// `DM_VK_PSO_PARTS_DELTA`: write runtime parts to `.parts.delta` (default `true`).
@@ -448,6 +450,7 @@ impl Default for PnPsoConfig {
             shaderwatch: false,
             pso_link_now: true,
             pso_careful: true,
+            pso_contain: true,
             pso_prep_cover: true,
             pso_parts_delta: true,
             pso_prep_guard: true,

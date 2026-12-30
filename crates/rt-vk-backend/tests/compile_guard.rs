@@ -12,9 +12,9 @@ use rt_pso::compile_guard::{
     self, Compile, Entry, PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE,
     PN_COMPILE_HITS, PN_COMPILE_LIST_MAX, PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE,
     PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver, app_build, build_of, careful,
-    careful_made, claim, clear, driver_code, judge, list_bytes, merge, module_at, new_process,
-    open, open_in, phone, pn_compile_crashed, pn_compile_ended, pn_compile_hold, pn_compile_open,
-    read_list, set_driver, shared_base, vendor_compiler,
+    careful_made, claim, clear, contain_crashes, driver_code, judge, list_bytes, merge, module_at,
+    new_process, open, open_in, phone, pn_compile_crashed, pn_compile_ended, pn_compile_hold,
+    pn_compile_open, read_list, set_driver, shared_base, vendor_compiler,
 };
 use rt_vk_backend::pipeline::compile::{self, PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF};
 
@@ -63,6 +63,7 @@ impl Run {
             vendor: 1,
             device: 2,
             version: self.driver,
+            hook: None,
         };
         // SAFETY: valid pointers for the call.
         unsafe { pn_compile_open(self.base.as_ptr(), on, &d) };
@@ -637,8 +638,10 @@ fn start_as(r: &Run, entry: u64, version: u32, library: u64) {
         vendor: version,
         device: version,
         version,
+        hook: None,
     };
     vendor_compiler(true);
+    contain_crashes(false); // (tests/contain.rs)
     // SAFETY: valid pointers for the call.
     unsafe { open_in(ARM_MAPS, base.to_str().unwrap(), &d, |_| true) };
     vendor_compiler(false);

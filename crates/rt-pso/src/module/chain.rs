@@ -802,6 +802,32 @@ impl Maker {
         gs_link::unmet(&self.base(before)?, &self.base(pixel)?)
     }
 
+    /// What else is known of the two for the log ([`interface::facts`]).
+    pub fn facts(&self, before: &Shader, pixel: &Shader) -> Option<String> {
+        interface::facts(&self.base(before).ok()?, &self.base(pixel).ok()?)
+    }
+
+    /// The module of `before` by `recipe` without the outputs that the pixel shader never reads, and their locations.
+    pub fn trimmed(
+        &self,
+        before: &Shader,
+        recipe: &PnModuleRecipe,
+        pixel: &Shader,
+    ) -> Result<(Vec<u32>, u32), String> {
+        let unread = gs_link::unread(&self.base(before)?, &self.base(pixel)?)?;
+        if unread == 0 {
+            return Err("none is unread".into());
+        }
+        let made = self.words(before, recipe, None, None).words?;
+        let w = made.ok_or("its module cannot be made again")?;
+        interface::without(&w, unread).map(|w| (w, unread))
+    }
+
+    /// A vertex shader that only feeds the pixel shader ([`interface::feeding`]).
+    pub fn feeding(&self, pixel: &Shader) -> Result<Vec<u32>, String> {
+        interface::feeding(&self.base(pixel)?).ok_or_else(|| "its inputs are not understood".into())
+    }
+
     /// A library module, or the uint-mixed one with the profile's centroid input.
     fn stored(
         &self,

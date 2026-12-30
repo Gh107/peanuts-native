@@ -11,17 +11,22 @@
 //!   compile beside them. `DM_VK_PSO_SLOTS=2` or more (live) lets the calls run at once again. With another driver nothing
 //!   waits here.
 //!
+//! - For the same drivers a crash inside the compiler ends the call with `VK_ERROR_UNKNOWN` ([`rt_pso::contain`],
+//!   `DM_VK_PSO_CONTAIN`): the pipeline is left out as after a crash that ended the game, and [`crashed`] tells the caller.
+//!
 //! **Lock order:** the turn is the last lock. A thread may come here with a slot of the background gate,
 //! the cache's saves or a claimed library entry in hand; between taking the turn and giving it back there is only the
 //! driver's function and the crash guard's slot (a few atomics), never another lock of the engine; only a thread that
-//! was let in beside a hang takes the guard's list, whose holders never come here. The turn is not held from
-//! [`enter`] on: a build may wait there for a part that another thread is compiling.
+//! was let in beside a hang, or whose compile crashed, takes the guard's list, whose holders never come here. The turn is
+//! not held from [`enter`] on: a build may wait there for a part that another thread is compiling.
 //!
 //! A cache-only try that may be put off ([`PN_COMPILE_NOWAIT`]) does not wait: it is answered as a miss, and the pipeline
 //! is queued.
 
 use super::vk::{Compute, FED_CACHE_HIT, FED_VALID, Fed, Feedback, Graphics};
 use rt_pso::compile_guard::{self, *};
+use rt_pso::contain::{self, Crash, Create};
+use rt_pso::module::host::Few;
 use rt_pso::prep_guard;
 use rt_pso::turn::{self, HANG, TURN};
 use std::cell::{Cell, RefCell};
@@ -55,9 +60,13 @@ struct Scope {
     nowait: bool,
     /// The lock was taken when the scope began: every cache-only try in it misses.
     busy: bool,
+    /// The driver crashed in it: it is in the guard's list and stays there.
+    crashed: bool,
 }
 
 thread_local! {
+    /// The crash in this thread's last call that makes a pipeline.
+    static CRASHED: Cell<Option<Crash>> = const { Cell::new(None) };
     /// The innermost last: a pipeline whose link fails is compiled whole within its own compile.
     static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
 }
@@ -109,9 +118,39 @@ fn tell_wait(since: Instant) {
     }
 }
 
+/// Whether the driver crashed in this thread's last call that makes a pipeline, since [`enter`].
+pub(super) fn crashed() -> bool {
+    CRASHED.get().is_some()
+}
+
+/// The driver crashed in the call that just came back: its pipeline is left out from now on.
+fn tell_crash(crash: Crash, scope: Option<Scope>) {
+    static SAID: Few = Few::new();
+    if let Some(s) = scope {
+        compile_guard::contained(&s.what, crash.pc);
+        SCOPES.with_borrow_mut(|all| {
+            if let Some(s) = all.last_mut() {
+                s.crashed = true;
+            }
+        });
+    }
+    if SAID.within(64) {
+        let what = scope.map_or("a pipeline of the engine's own".into(), |s| {
+            s.what.to_string()
+        });
+        say(&format!(
+            "[RED] vk: crash in the driver's compiler contained, {} in this run: address {:#x} at {}, compiling {what}; that call fails and the game goes on",
+            contain::count(),
+            crash.at,
+            compile_guard::place(crash.pc)
+        ));
+    }
+}
+
 /// Runs `call` with this thread's compile recorded, and alone where the driver needs it. `try_only`: it compiles nothing
 /// (cache-only) and may be answered with None instead.
 fn alone<T>(try_only: bool, call: impl FnOnce() -> T) -> Option<T> {
+    CRASHED.set(None);
     let scope = SCOPES.with_borrow(|s| s.last().copied());
     let since = Instant::now();
     let pass = if !active() {
@@ -140,6 +179,9 @@ fn alone<T>(try_only: bool, call: impl FnOnce() -> T) -> Option<T> {
     }
     let slot = scope.and_then(|s| compile_guard::claim(&s.what));
     let r = call();
+    if let Some(crash) = CRASHED.get() {
+        tell_crash(crash, scope);
+    }
     if let Some(i) = slot {
         compile_guard::clear(i);
     }
@@ -158,8 +200,6 @@ struct CreateHead {
     flags: u32,
 }
 
-type Create =
-    unsafe extern "C" fn(*mut c_void, u64, u32, *const c_void, *const c_void, *mut u64) -> c_int;
 type NewCache = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> c_int;
 type CacheData = unsafe extern "C" fn(*mut c_void, u64, *mut usize, *mut c_void) -> c_int;
 type Merge = unsafe extern "C" fn(*mut c_void, u64, u32, *const u64) -> c_int;
@@ -278,7 +318,8 @@ unsafe extern "C" fn create<const I: usize>(
         let f: Create = next::<_, I>();
         let make = |info| {
             let since = Instant::now();
-            let r = f(dev, cache, n, info, alloc, out);
+            let (r, crash) = contain::call(f, dev, cache, n, info, alloc, out);
+            CRASHED.set(crash);
             IN_DRIVER.set(IN_DRIVER.get() + since.elapsed().as_nanos() as u64);
             r
         };
@@ -390,9 +431,10 @@ pub fn pn_compile_busy() -> bool {
 /// without the pipeline, as it does without one the driver refused. The first refusal of each is one `[RED]` line. `kind`
 /// may carry [`PN_COMPILE_NOWAIT`], which adds the answer [`PN_COMPILE_BUSY`].
 pub fn enter(kind: u32, shaders: &[u64], state: &[u8]) -> c_int {
+    CRASHED.set(None);
     let (nowait, again) = (kind & PN_COMPILE_NOWAIT != 0, kind & PN_COMPILE_AGAIN != 0);
     let kind = kind & !(PN_COMPILE_NOWAIT | PN_COMPILE_AGAIN);
-    if !(compile_guard::on() || active()) || kind > PN_COMPILE_CAREFUL_COMPUTE {
+    if !(compile_guard::on() || active()) || kind > PN_COMPILE_TRIMMED {
         return PN_COMPILE_OFF;
     }
     let what = Compile::of(kind, shaders, state);
@@ -400,7 +442,14 @@ pub fn enter(kind: u32, shaders: &[u64], state: &[u8]) -> c_int {
         return PN_COMPILE_LEFT_OUT;
     }
     let busy = nowait && busy();
-    SCOPES.with_borrow_mut(|s| s.push(Scope { what, nowait, busy }));
+    SCOPES.with_borrow_mut(|s| {
+        s.push(Scope {
+            what,
+            nowait,
+            busy,
+            crashed: false,
+        })
+    });
     if busy { PN_COMPILE_BUSY } else { NOTED }
 }
 
@@ -424,7 +473,7 @@ pub fn leave(token: c_int, done: bool) {
     let Some(scope) = SCOPES.with_borrow_mut(Vec::pop) else {
         return;
     };
-    if done {
+    if done && !scope.crashed {
         compile_guard::made(&scope.what);
         if compile_guard::look_due() {
             super::cache::soon(compile_guard::look_again);

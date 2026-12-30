@@ -31,14 +31,18 @@
 //! says nothing about the phone's. Nor does it add a careful pipeline below an installed driver, which may have changed
 //! what the compiler was given: the system's driver tries its own careful one first. The system's driver reads that list; an installed one does once it has crashed there
 //! itself ([`LEADS_ON`]), as it may as well hold a compiler of its own.
+//!
+//! Where a crash in the compiler ends the one call and not the game (`contain.rs`), the pipeline goes into the same lists
+//! at once ([`contained`]).
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt::{self, Write as _};
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::{Mutex, Once};
 
+use crate::contain;
 use crate::prep_guard::{bytes, open_rw, put, words};
 
 /// What a slot holds. A linked pipeline and its optimized twin are told apart: the linked one stays when only the other
@@ -51,13 +55,16 @@ pub const PN_COMPILE_COMPUTE: u32 = 3;
 /// recorded as one of its own: a crash in it leaves it out too.
 pub const PN_COMPILE_CAREFUL: u32 = 4;
 pub const PN_COMPILE_CAREFUL_COMPUTE: u32 = 5;
-const KINDS: [&str; 6] = [
+/// A careful graphics pipeline that does not write what its pixel shader never reads.
+pub const PN_COMPILE_TRIMMED: u32 = 6;
+const KINDS: [&str; 7] = [
     "graphics pipeline",
     "optimized graphics pipeline",
     "shader parts",
     "compute pipeline",
     "careful graphics pipeline",
     "careful compute pipeline",
+    "careful graphics pipeline without its unread outputs",
 ];
 /// Compiles recorded at once; the engine has fewer threads that compile.
 pub const PN_COMPILE_SLOTS: usize = 32;
@@ -65,8 +72,15 @@ pub const PN_COMPILE_SLOTS: usize = 32;
 /// takes it again: this many starts is more than anybody makes, so the crashes come to an end.
 pub const PN_COMPILE_LIST_MAX: usize = 4096;
 /// Careful pipelines of a kind left out after which no more of it are tried, unless one was made on this driver: each
-/// costs a start.
-const CAREFUL_TRIES: usize = 2;
+/// costs a start, or once a crash was contained in this run the time and the memory of one more compile. (That containing
+/// is on is not enough: the driver may crash where it cannot be.) The one without unread outputs is only tried then.
+fn careful_tries(kind: u32) -> usize {
+    match kind {
+        _ if contain::count() != 0 => 24,
+        PN_COMPILE_TRIMMED => 0,
+        _ => 2,
+    }
+}
 /// Hits at which a pipeline is left out: what a crash in the driver's code on its own thread gives at once.
 pub const PN_COMPILE_HITS: u32 = 2;
 /// A pipeline's stages at most.
@@ -80,13 +94,24 @@ const fn careful_bit(kind: u32) -> u64 {
     match kind {
         PN_COMPILE_CAREFUL => 1 << 63,
         PN_COMPILE_CAREFUL_COMPUTE => 1 << 62,
+        PN_COMPILE_TRIMMED => 1 << 58,
         _ => 0,
     }
 }
-const CAREFUL_MADE: u64 = careful_bit(PN_COMPILE_CAREFUL) | careful_bit(PN_COMPILE_CAREFUL_COMPUTE);
+const CAREFUL_KINDS: [u32; 3] = [
+    PN_COMPILE_CAREFUL,
+    PN_COMPILE_CAREFUL_COMPUTE,
+    PN_COMPILE_TRIMMED,
+];
+const CAREFUL_MADE: u64 = careful_bit(PN_COMPILE_CAREFUL)
+    | careful_bit(PN_COMPILE_CAREFUL_COMPUTE)
+    | careful_bit(PN_COMPILE_TRIMMED);
 /// Set in the first word of an installed driver's list: it passes its compiles on to the phone's library.
 const LEADS_ON: u64 = 1 << 59;
-const FLAGS: u64 = CAREFUL_MADE | LEADS_ON;
+/// Set too: a compile hung after a contained crash, which may have left a lock of the driver's taken. Crashes are no longer
+/// contained with this driver build then: one that ends the game is worth more than a game that stands still.
+const HUNG_AFTER: u64 = 1 << 57;
+const FLAGS: u64 = CAREFUL_MADE | LEADS_ON | HUNG_AFTER;
 /// The page: magic, stamp, state, crash (signal and thread), the crash's place, whether compiles overlapped where they
 /// must not, 2 free; then the slots.
 pub const PN_COMPILE_WORDS: usize = 512;
@@ -447,6 +472,8 @@ static DRIVER_ENTRY: AtomicU64 = AtomicU64::new(0);
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
 /// [`vendor_compiler`].
 static VENDOR: AtomicBool = AtomicBool::new(false);
+/// [`contain_crashes`].
+static CONTAIN: AtomicBool = AtomicBool::new(true);
 static LIST: Mutex<Live> = Mutex::new(Live {
     own: Kept::NONE,
     phone: Kept::NONE,
@@ -506,6 +533,20 @@ impl Kept {
         true
     }
 
+    /// Adds what was found of one pipeline, to the end of the file where that says the same: a game may have thousands.
+    fn add(&mut self, what: &Compile, hits: u32) {
+        let known = self.list.iter().any(|e| e.what.key == what.key);
+        let at_the_end = !known && self.list.len() < PN_COMPILE_LIST_MAX;
+        merge(&mut self.list, &[(*what, hits)]);
+        if let Some(e) = self.list.last_mut() {
+            e.told = true; // (the crash was)
+        }
+        let file = || File::options().append(true).open(&self.path).ok();
+        if !(at_the_end && file().is_some_and(|f| append(&f, what, hits))) {
+            self.write();
+        }
+    }
+
     fn out(&self) -> impl Iterator<Item = &Entry> {
         self.list.iter().filter(|e| e.hits >= PN_COMPILE_HITS)
     }
@@ -521,9 +562,9 @@ impl Live {
     fn show(&self) {
         let made = self.own.flags | self.phone.flags;
         let out = |kind| self.out().filter(|e| e.what.kind == kind).count();
-        let hopeless = [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE]
+        let hopeless = CAREFUL_KINDS
             .into_iter()
-            .filter(|k| made & careful_bit(*k) == 0 && out(*k) >= CAREFUL_TRIES)
+            .filter(|k| made & careful_bit(*k) == 0 && out(*k) >= careful_tries(*k))
             .fold(0, |all, k| all | careful_bit(k));
         HOPELESS.store(hopeless, Ordering::Release);
         let any = !(self.own.list.is_empty() && self.phone.list.is_empty());
@@ -658,12 +699,21 @@ pub struct PnCompileDriver {
     pub vendor: u32,
     pub device: u32,
     pub version: u32,
+    /// `crash.c`'s `dm_fault_hook_register`: called with [`contain::pn_compile_fault`] where a crash in the compiler ends
+    /// the call only.
+    pub hook: Option<unsafe extern "C" fn(contain::PnFaultHook)>,
 }
 
 /// The driver's compiler is the phone maker's and known to crash (`compile_lock` in rt-gpu-hal's `defaults.rs`): the
 /// phone's list is kept too. Before [`pn_compile_open`].
 pub fn vendor_compiler(on: bool) {
     VENDOR.store(on, Ordering::Relaxed);
+}
+
+/// `DM_VK_PSO_CONTAIN`: with [`vendor_compiler`], a crash in the compiler ends the call only (`contain.rs`). Before
+/// [`pn_compile_open`].
+pub fn contain_crashes(on: bool) {
+    CONTAIN.store(on, Ordering::Relaxed);
 }
 
 /// Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
@@ -685,6 +735,7 @@ pub unsafe extern "C" fn pn_compile_open(
     };
     PAGE.store(std::ptr::null_mut(), Ordering::Release);
     LISTED.store(false, Ordering::Release);
+    contain::set(false);
     let base = text(base);
     // SAFETY: valid or null per contract.
     let Some(d) = (unsafe { driver.as_ref() }).filter(|_| on && !base.is_empty()) else {
@@ -732,6 +783,13 @@ pub unsafe fn open_in(maps: &str, base: &str, d: &PnCompileDriver, lock: fn(&Fil
         (Kept::read(path, mix(shaders, p.build)), p.own_driver)
     });
     let driver = format!("{}, driver version {:#x}", text(d.name), d.version);
+    let on = CONTAIN.load(Ordering::Relaxed) && VENDOR.load(Ordering::Relaxed);
+    if let Some(register) = d.hook.filter(|_| on) {
+        static HOOKED: Once = Once::new();
+        // SAFETY: crash.c's function, which takes a hook of this type.
+        HOOKED.call_once(|| unsafe { register(contain::pn_compile_fault) });
+    }
+    contain::set(on);
     open_lists(base, stamp, phones, driver, lock);
 }
 
@@ -749,8 +807,29 @@ fn store(to: &Code, code: &[(u64, u64)]) {
 }
 
 fn within(code: &Code, at: u64) -> bool {
-    code.iter()
-        .any(|r| r[0].load(Ordering::Relaxed) <= at && at < r[1].load(Ordering::Relaxed))
+    start(code, at).is_some()
+}
+
+/// The first address of the library of `code` that holds `at`.
+fn start(code: &Code, at: u64) -> Option<u64> {
+    let mut all = code.iter().map(|r| {
+        let word = |i: usize| r[i].load(Ordering::Relaxed);
+        word(0)..word(1)
+    });
+    all.find(|r| r.contains(&at)).map(|r| r.start)
+}
+
+/// Whether `at` is the driver's code, or the phone's own. For the fault hook too: only atomics.
+pub fn in_driver(at: u64) -> bool {
+    within(&DRIVER_CODE, at) || within(&PHONE_CODE, at)
+}
+
+/// Where [`in_driver`]'s address lies, as the crash report says it.
+pub fn place(at: u64) -> String {
+    let of = |code, name: &str| start(code, at).map(|s| format!("{name}+{:#x}", at - s));
+    of(&PHONE_CODE, "the phone's driver")
+        .or_else(|| of(&DRIVER_CODE, "the driver"))
+        .unwrap_or_else(|| format!("{at:#x}"))
 }
 
 /// [`pn_compile_open`] with its stamp made and `lock` to take the file for this process.
@@ -793,6 +872,15 @@ fn open_lists(
     INSTALLED.store(leads, Ordering::Relaxed);
     if !leads || live.own.flags & LEADS_ON != 0 {
         live.phone = std::mem::replace(&mut phones, Kept::NONE);
+    }
+    if contain::on() {
+        let hung = live.own.flags & HUNG_AFTER != 0;
+        contain::set(!hung);
+        say(if hung {
+            "[RED] vk: a compile hung after a contained crash in an earlier run: a crash in the driver's compiler ends the game again"
+        } else {
+            "[vk] a crash in the driver's compiler ends the one compile, not the game (DM_VK_PSO_CONTAIN=0: off)"
+        });
     }
     live.show();
     let name = format!("{base}.inflight");
@@ -839,8 +927,9 @@ fn open_lists(
     for kind in [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE] {
         if !careful(kind) {
             say(&format!(
-                "[RED] vk: compile guard: the driver crashes in the {}s too ({CAREFUL_TRIES} left out, none made): no more are tried",
-                KINDS[kind as usize]
+                "[RED] vk: compile guard: the driver crashes in the {}s too ({} left out, none made): no more are tried",
+                KINDS[kind as usize],
+                careful_tries(kind)
             ));
         }
     }
@@ -914,8 +1003,16 @@ pub fn overlap(yes: bool) {
 
 /// `thread` hangs in the driver: its pipeline gets its hit now, since the run may end with the player's Stop. Its slot
 /// then says nothing more, so a kill does not count the same hang again; when it comes back after all, the suspicion goes
-/// ([`made`]).
+/// ([`made`]). After a contained crash the hang is no word about this pipeline ([`HUNG_AFTER`]).
 pub fn hung(thread: u32) {
+    let after = contain::count() != 0;
+    if after && let Ok(mut live) = LIST.lock() {
+        live.own.flags |= HUNG_AFTER;
+        live.save();
+        say(
+            "[RED] vk: that is after a contained crash, which may have left a lock of the driver's taken: from the next start on a crash in its compiler ends the game again",
+        );
+    }
     let Some(page) = page() else { return };
     let slots = page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT].chunks_exact(SLOT);
     for slot in slots {
@@ -930,11 +1027,35 @@ pub fn hung(thread: u32) {
             continue; // it came back just now
         }
         os::sync(page);
-        if let Ok(mut live) = LIST.lock() {
+        if !after && let Ok(mut live) = LIST.lock() {
             merge(&mut live.own.list, &[(what, 1)]);
             live.save();
         }
     }
+}
+
+/// The driver crashed at `pc` in `what` on this thread, which goes on (`contain.rs`): what the next start would have found
+/// in the page of a run that ended there. Before the slot is cleared.
+pub fn contained(what: &Compile, pc: u64) {
+    let beside = page().is_some_and(|p| p.0[W_OVERLAP].load(Ordering::Acquire) != 0);
+    let hits = if beside { 1 } else { PN_COMPILE_HITS };
+    let phones = page().is_some_and(|p| of_phone(p, what, pc)) && add_to_phones(what);
+    let Ok(mut live) = LIST.lock() else { return };
+    if phones && INSTALLED.load(Ordering::Relaxed) {
+        // (its file has it; from the next start on this driver reads that one)
+        live.phone.list.push(Entry {
+            what: *what,
+            hits,
+            told: true,
+        });
+        if live.own.flags & LEADS_ON == 0 {
+            live.own.flags |= LEADS_ON;
+            live.own.write();
+        }
+    } else {
+        live.own.add(what, hits);
+    }
+    live.show();
 }
 
 /// This thread's id.
@@ -958,7 +1079,7 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
     };
     if !std::mem::replace(&mut e.told, true) {
         say(&format!(
-            "[RED] vk: {} left out: earlier runs ended while the driver compiled it ({driver}); {}. To try again: Settings > Storage > \
+            "[RED] vk: {} left out: the driver crashed or the run ended while it was compiled in an earlier run ({driver}); {}. To try again: Settings > Storage > \
              Game temporary files, or one run with DM_VK_PSO_PREP_GUARD=0",
             what,
             match what.kind {
@@ -974,8 +1095,8 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
     true
 }
 
-/// Whether careful pipelines of `kind` ([`PN_COMPILE_CAREFUL`], [`PN_COMPILE_CAREFUL_COMPUTE`]) are worth a try on this
-/// driver ([`CAREFUL_TRIES`]): one compiler may take the one and crash in the other.
+/// Whether careful pipelines of `kind` ([`CAREFUL_KINDS`]) are worth a try on this
+/// driver ([`careful_tries`]): one compiler may take the one and crash in the other.
 pub fn careful(kind: u32) -> bool {
     HOPELESS.load(Ordering::Acquire) & careful_bit(kind) == 0
 }
@@ -1073,18 +1194,35 @@ fn tell_in_flight(page: &Page, thread: u32, place: u64, mut tell: impl FnMut(&[u
     }
 }
 
-/// Adds the pipeline to the phone's list, false where it would not be read again. For the crash handler: `lseek` and one
+/// Adds an entry to a list's file, false where it would not be read again. For the crash handler too: `lseek` and one
 /// `write`.
-fn add_to_phones(what: &Compile) -> bool {
+fn append(mut f: &File, what: &Compile, hits: u32) -> bool {
     let mut b = [0; 8 * SLOT];
-    for (to, w) in b.chunks_exact_mut(8).zip(what.pack(PN_COMPILE_HITS)) {
+    for (to, w) in b.chunks_exact_mut(8).zip(what.pack(hits)) {
         to.copy_from_slice(&w.to_ne_bytes());
     }
+    // (after a stamp and whole entries only: a run that was still ending may have left half of one)
+    let whole = f.seek(SeekFrom::End(0)).is_ok_and(|n| n % 64 == 16);
+    whole && f.write_all(&b).is_ok()
+}
+
+fn add_to_phones(what: &Compile) -> bool {
     // SAFETY: null, or a file `open_lists` gave that is never freed.
     let list = unsafe { PHONE_LIST.load(Ordering::Acquire).as_ref() };
-    // (after a stamp and whole entries only: a run that was still ending may have left half of one)
-    let whole = |mut f: &File| f.seek(SeekFrom::End(0)).is_ok_and(|n| n % 64 == 16);
-    list.is_some_and(|mut f| whole(f) && f.write_all(&b).is_ok())
+    list.is_some_and(|f| append(f, what, PN_COMPILE_HITS))
+}
+
+/// Whether the crash at `pc` in this thread's `what` goes for every driver: only what surely is the phone's compiler, with
+/// this pipeline alone in it. (With `DM_VK_PSO_SLOTS` of 2 or more nobody notes an overlap: the slots in use tell, one that
+/// is being written too.)
+fn of_phone(page: &Page, what: &Compile, pc: u64) -> bool {
+    let alone = || {
+        let slots = page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT].chunks_exact(SLOT);
+        let used = slots.filter(|s| s[0].load(Ordering::Acquire) != 0);
+        used.count() == 1 && page.0[W_OVERLAP].load(Ordering::Acquire) == 0
+    };
+    let careful = careful_bit(what.kind) != 0;
+    within(&PHONE_CODE, pc) && alone() && !(careful && INSTALLED.load(Ordering::Relaxed))
 }
 
 /// The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Then
@@ -1101,20 +1239,9 @@ pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
         return;
     }
     let thread = os::thread();
-    let in_phone = |at| within(&PHONE_CODE, at);
-    let in_driver = |at| within(&DRIVER_CODE, at) || in_phone(at);
-    // (only what surely is the phone's compiler, with this pipeline alone in it, goes for every driver. With
-    // `DM_VK_PSO_SLOTS` of 2 or more nobody notes an overlap: the slots in use tell, one that is being written too)
-    let alone = || {
-        let slots = page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT].chunks_exact(SLOT);
-        let used = slots.filter(|s| s[0].load(Ordering::Acquire) != 0);
-        used.count() == 1 && page.0[W_OVERLAP].load(Ordering::Acquire) == 0
-    };
-    let careful = |c: &Compile| careful_bit(c.kind) != 0;
     let own = in_flight(page)
         .find(|(_, t)| *t == thread)
-        .filter(|(c, _)| !(careful(c) && INSTALLED.load(Ordering::Relaxed)))
-        .filter(|_| in_phone(pc) && alone())
+        .filter(|(c, _)| of_phone(page, c, pc))
         .filter(|_| STATE.load(Ordering::SeqCst) != ENDED);
     let place = if own.is_some_and(|(what, _)| add_to_phones(&what)) {
         PHONE

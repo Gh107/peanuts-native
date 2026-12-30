@@ -3,14 +3,16 @@
 //! A graphics pipeline's create info, whole: the whole pipeline and every part it can be linked from take theirs from it
 //! ([`super::parts`]). What it holds is decided in `rt_pso::description` and by the draw's key.
 
-use super::driver::{log, red};
+use super::driver::{create, destroy, log, red};
 use super::layouts::PnVkbLayout;
 use super::make::Host;
 use super::modules::{Owner, compute, module};
 use super::vk::{self, *};
 use crate::diag;
 use crate::facts::PnVkbShader;
-use rt_pso::description::{dynamic_states, is_topology, retyped_outputs, unwritten_targets};
+use rt_pso::description::{
+    dynamic_states, is_discard, is_topology, retyped_outputs, unwritten_targets,
+};
 use rt_pso::heavy::pn_heavy_has;
 use rt_pso::module::host::Few;
 use rt_pso::module::kept::Kept;
@@ -43,6 +45,9 @@ const SPEC_GL_DEPTH: u32 = 0;
 const SPEC_ALPHA_FUNC: u32 = 1;
 /// `VK_SHADER_STAGE_GEOMETRY_BIT`
 const GEOMETRY_STAGE: u32 = 8;
+/// `VK_SHADER_STAGE_VERTEX_BIT`, `VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST`
+const VERTEX_STAGE: u32 = 1;
+const TRIANGLES: u32 = 3;
 /// `VKA_FS_RETYPE`
 const RETYPED: i32 = 4;
 
@@ -700,25 +705,103 @@ impl<'a> Description<'a> {
         }
     }
 
-    /// What it is made of, for the log line of one the driver's compiler ends the process in.
-    pub fn told(&self) -> String {
-        let (sh, k) = (self.shaders, &self.key.state);
+    /// The last shader before the pixel shader, and that one.
+    fn pair(&self) -> Option<(Owner<'a>, Owner<'a>)> {
+        let sh = self.shaders;
         let before = [GEOMETRY, EVALUATION, VERTEX, MESH]
             .into_iter()
             .find_map(|at| sh[at]);
-        let pair = before
-            .zip(sh[PIXEL])
-            .and_then(|(b, p)| b.owner().zip(p.owner()));
-        let unmet = pair
-            .zip(maker())
-            .map(|((b, p), m)| m.unmet(&b.shader, &p.shader));
+        before?.owner().zip(sh[PIXEL]?.owner())
+    }
+
+    /// Takes a new module for the last stage before the pixel shader, one that does not write what that one never reads.
+    /// The module it had, for [`Self::untrim`], and the locations left out. Of a careful description only.
+    pub fn trim(&mut self) -> Result<(u64, u32), String> {
+        let (before, pixel) = self.pair().ok_or("no pixel shader")?;
+        let at = self.stages().len() - 2;
+        let recipe = before.kept.careful_recipe(self.stages[at].module);
+        let recipe = recipe.ok_or("that stage is one of ours")?;
+        let (words, unread) =
+            maker()
+                .ok_or("no device")?
+                .trimmed(&before.shader, &recipe, &pixel.shader)?;
+        let module = create(&words).map_err(|r| format!("vkCreateShaderModule {r}"))?;
+        let had = std::mem::replace(&mut self.stages[at].module, module);
+        Ok((had, unread))
+    }
+
+    /// Puts back the module that stage had: the new one is for one pipeline.
+    pub fn untrim(&mut self, had: u64) {
+        let at = self.stages().len() - 2;
+        destroy(std::mem::replace(&mut self.stages[at].module, had));
+    }
+
+    /// The stages before the pixel shader without it, and it behind a vertex shader that only feeds it, each made by itself
+    /// and thrown away: which of the two the driver's compiler crashes in. Nothing is drawn with them.
+    pub fn halves(&self, make: impl Fn(&Graphics) -> String) -> Vec<String> {
+        let n = self.stages().len();
+        let Some((_, pixel)) = self.pair().filter(|_| !self.mesh) else {
+            return Vec::new();
+        };
+        let nothing = Rasterization {
+            discard: 1,
+            ..self.rasterization
+        };
+        let states = self.states.iter().copied();
+        let states: Vec<u32> = states.filter(|s| !is_discard(*s)).collect();
+        let dynamic = Dynamic {
+            count: states.len() as u32,
+            states: states.as_ptr(),
+            ..Default::default()
+        };
+        let first = make(&Graphics {
+            stage_count: n as u32 - 1,
+            rasterization: &nothing,
+            dynamic: &dynamic,
+            ..self.info
+        });
+        let feeding = maker().ok_or("no device".into());
+        let feeding = feeding.and_then(|m| m.feeding(&pixel.shader));
+        let second = match feeding.and_then(|w| create(&w).map_err(|r| r.to_string())) {
+            Ok(module) => {
+                let stages = [vk::stage(VERTEX_STAGE, module), self.stages[n - 1]];
+                let assembly = InputAssembly {
+                    topology: TRIANGLES,
+                    ..Default::default()
+                };
+                let input = VertexInput::default();
+                let r = make(&Graphics {
+                    stage_count: 2,
+                    stages: stages.as_ptr(),
+                    input: &input,
+                    assembly: &assembly,
+                    tessellation: null(),
+                    ..self.info
+                });
+                destroy(module);
+                r
+            }
+            Err(why) => format!("not tried ({why})"),
+        };
+        vec![
+            format!("the stages before the pixel shader alone: {first}"),
+            format!("the pixel shader alone: {second}"),
+        ]
+    }
+
+    /// What it is made of, for the log line of one the driver's compiler crashes in.
+    pub fn told(&self) -> String {
+        let (sh, k) = (self.shaders, &self.key.state);
+        let pair = self.pair().zip(maker());
+        let unmet = pair.map(|((b, p), m)| m.unmet(&b.shader, &p.shader));
+        let facts = pair.and_then(|((b, p), m)| m.facts(&b.shader, &p.shader));
         let shaders: Vec<String> = sh
             .iter()
             .flatten()
             .map(|s| format!("{:016x}", s.key()))
             .collect();
         format!(
-            "shaders {}, colour formats {:?}, depth {}, pixel module {}, {} samples, topology {}{}",
+            "shaders {}, colour formats {:?}, depth {}, pixel module {}, {} samples, topology {}{}{}",
             shaders.join(" "),
             &k.cfmt[..usize::from(k.ncolor).min(8)],
             k.dfmt,
@@ -730,7 +813,8 @@ impl<'a> Description<'a> {
                     "; locations written and not read {unread:#x}, read and not written {unwritten:#x}, of another type {other:#x}"
                 ),
                 _ => String::new(),
-            }
+            },
+            facts.map_or(String::new(), |f| format!("; {f}"))
         )
     }
 

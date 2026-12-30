@@ -149,6 +149,7 @@ const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
     "DM_VK_PSO_ASYNC",
     "DM_VK_PSO_PREP",
     "DM_VK_PSO_CAREFUL",
+    "DM_VK_PSO_CONTAIN",
     "DM_VK_PSO_LINK_NOW",
     "DM_PROFILE_PAIRS",
     "DM_PROFILE_PROGRAMS",
@@ -319,6 +320,7 @@ fn battle1_key_coverage_is_complete_and_unique() {
         "DM_VK_PSO_ASYNC",
         "DM_VK_PSO_PREP",
         "DM_VK_PSO_CAREFUL",
+        "DM_VK_PSO_CONTAIN",
         "DM_VK_PSO_LINK_NOW",
         "DM_VK_PSO_PREP_COVER",
         "DM_VK_PSO_PARTS_KEEP_MB",
@@ -534,6 +536,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     assert!(!cfg.pso.shaderwatch);
     assert!(cfg.pso.pso_link_now);
     assert!(cfg.pso.pso_careful);
+    assert!(cfg.pso.pso_contain);
     assert!(cfg.pso.pso_prep_cover);
     assert!(cfg.pso.pso_parts_delta);
     assert!(cfg.pso.pso_prep_guard);
@@ -766,6 +769,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     env.insert("DM_VK_CS_WARM".into(), "1,max=64,stop=250".into());
     env.insert("DM_VK_PSO_ASYNC".into(), "9".into());
     env.insert("DM_VK_PSO_CAREFUL".into(), "0".into());
+    env.insert("DM_VK_PSO_CONTAIN".into(), "0".into());
     env.insert("DM_VK_PSO_LINK_NOW".into(), "0".into());
     env.insert("DM_VK_PSO_PREP".into(), "2".into());
     env.insert("DM_VK_PSO_PREP_COVER".into(), "0".into());
@@ -931,6 +935,7 @@ fn startup_env_parses_all_subsystem_overrides_and_sentinels() {
     assert_eq!(cfg.pso.pso_async, 4);
     assert!(!cfg.pso.pso_link_now);
     assert!(!cfg.pso.pso_careful);
+    assert!(!cfg.pso.pso_contain);
     assert_eq!(cfg.pso.pso_prep, 2);
     assert!(!cfg.pso.pso_prep_cover);
     assert_eq!(cfg.pso.pso_prep_depth0, 1);
