@@ -33,6 +33,9 @@ mod opus;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod vi;
 
 #[cfg(any(target_os = "android", feature = "c-host"))]
 use std::ffi::c_int;
