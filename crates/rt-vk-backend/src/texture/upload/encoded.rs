@@ -205,6 +205,9 @@ impl Tex {
             room: 0,
         };
         let on_cpu = self.converts_bcn();
+        if on_cpu {
+            self.room_to_keep();
+        }
         self.this_batch();
         let mut bytes = 0;
         for i in 0..total {

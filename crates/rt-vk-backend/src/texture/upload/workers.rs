@@ -8,8 +8,8 @@
 //! empty, never the parts of the next.
 
 use super::super::lock;
+use super::kept::encode_or_find;
 use super::whole::copy_rows;
-use rt_texture::astc_blocks::encode_rows;
 use rt_texture::upload::{Rows, decode_rows, part_texel_rows};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -124,13 +124,8 @@ impl Part {
             blocks.set_len(size);
             let to = self.to.wrapping_add(self.rows.y0 as usize * self.pitch);
             let to = std::slice::from_raw_parts_mut(to, n * self.pitch);
-            encode_rows(
-                format,
-                [w as usize, h as usize],
-                &blocks,
-                self.rows.pitch,
-                to,
-            )
+            let size = [w as usize, h as usize];
+            encode_or_find(format, size, &blocks, self.rows.pitch, to)
         }
     }
 }
@@ -259,6 +254,7 @@ fn start(enter: unsafe extern "C" fn(*const c_char)) -> bool {
 mod tests {
     use super::*;
     use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
+    use rt_texture::astc_blocks::encode_rows;
     use rt_texture::layout::{pn_tex_layout, tiled_level};
 
     unsafe extern "C" fn enter(_: *const c_char) {}

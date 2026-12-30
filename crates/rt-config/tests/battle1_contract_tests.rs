@@ -1415,6 +1415,7 @@ fn live_controls_full_matrix_round_trip_and_clear() {
         ("DM_VK_EAGER_TEX", "1"),
         ("DM_VK_UPLOAD_MT", "0"),
         ("DM_VK_UPLOAD_MT_MIN", "65536"),
+        ("DM_VK_ASTC_KEEP_MB", "96"),
         ("DM_VK_NANSCAN_DUMP", "0x81x1024"),
         ("DM_VK_IMG_DEAD", "0"),
         ("DM_VK_B2T_MIRROR", "0"),
