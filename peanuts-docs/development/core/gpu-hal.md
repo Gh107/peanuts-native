@@ -1,6 +1,6 @@
 # Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `rt-vk-backend diag/host/perf`.
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `rt-vk-backend diag/host/perf`.
 
 ```text
   Vulkan Physical Device + /proc/meminfo
@@ -269,7 +269,7 @@ Switch NVN games allocate textures, vertex buffers, and command data inside gues
 
 ### `ShadowBufferPool` architecture (`crates/rt-vk-backend/src/memory/shadow.rs`)
 
-The pool mirrors guest memory ranges into host-visible Vulkan buffers, its slabs (`Slab`). `vka_shadow.c` keeps the switch, so that a device without the pool pays one load a call, and hands the pool the device and the live controls. A slab's memory is of the guest memory's type (`V.guest_type`) or another coherent one; `DM_VK_SHADOW_CACHED` prefers a host-cached type, whose copies are flushed and invalidated where it is not coherent. With `V.bda` set a slab has a device address.
+The pool mirrors guest memory ranges into host-visible Vulkan buffers, its slabs (`Slab`). `shadow/host.rs` keeps the switch, so that a device without the pool pays one load a call, and hands the pool the device and the live controls. A slab's memory is of the guest memory's type (`V.guest_type`) or another coherent one; `DM_VK_SHADOW_CACHED` prefers a host-cached type, whose copies are flushed and invalidated where it is not coherent. With `V.bda` set a slab has a device address.
 
 A slab's `[lo, hi)` is divided into chunks of `256 KiB` (64 pages of `4 KiB`). Each `Chunk` has:
 

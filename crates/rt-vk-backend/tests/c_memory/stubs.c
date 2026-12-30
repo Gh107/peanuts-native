@@ -103,7 +103,7 @@ void svc_guest_range(uint8_t **base, size_t *size) { *base = GUEST; *size = GUES
 uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { (void)a, (void)n; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 #ifdef NEW
-int vka_dirty_chunk_skip(void) { return 0; }   // vka_shadow.c
+int vka_dirty_chunk_skip(void) { return 0; }   // memory/shadow/host.rs
 #endif
 int nvn_shader_pools_deferred(void) { return 0; }
 int nvn_sparse_has(void) { return 0; }

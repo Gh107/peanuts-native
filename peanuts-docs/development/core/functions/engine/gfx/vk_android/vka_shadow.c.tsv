@@ -13,3 +13,23 @@ function	sh_range		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::r
 function	shadow_cached_wanted		6eb43bedc2	gone			replaced by the same check in vka_shadow_alloc
 function	sync_chunk_pages		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::copy	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_tracked_slab_costs_nothing_until_it_is_written	
 function	vka_shadow_cost		3f1d42f1a4	gone			replaced by the time in vka_shadow_stats, and its pages
+function	vka_dirty_chunk_skip			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_dirty_chunk_skip	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_alloc			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_alloc	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_begin_sub			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_begin_sub	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_cap_page			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_cap_page	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_cap_prepare			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_cap_prepare	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_commit			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_commit	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_discard			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_discard	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_free_seg			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_free_seg	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_init			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_init	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_mark_pending			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_mark_pending	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_note_read			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_note_read	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_note_read_all			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_note_read_all	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_note_store			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_note_store	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_note_write			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_note_write	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_on			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_on	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_replay_reset			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_replay_reset	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_stats			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_stats	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_sync_post			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_sync_post	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+function	vka_shadow_sync_pre			moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_sync_pre	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
+branch	if (!pn_vkb_shadow_alloc(lo, hi, v >= 0 ? v != 0 : vka_hal_shadow_cached(), &s))	vka_shadow_alloc		moved	crates/rt-vk-backend/src/memory/shadow/host.rs::vka_shadow_alloc	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	

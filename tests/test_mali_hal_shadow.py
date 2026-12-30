@@ -17,7 +17,6 @@ VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 
 OWNED_C_FILES = (
     "vka_hal.c",
-    "vka_shadow.c",
     "vka_dev.c",
     "vka_mem.c",
     "vka_exec.c",
@@ -27,7 +26,6 @@ OWNED_C_FILES = (
 ALL_OWNED_FILES = (
     "engine/gfx/vk_android/vka_hal.h",
     "engine/gfx/vk_android/vka_hal.c",
-    "engine/gfx/vk_android/vka_shadow.c",
     "engine/gfx/vk_android/vka_dev.c",
     "engine/gfx/vk_android/vka_mem.c",
     "engine/gfx/vk_android/vka_exec.c",
@@ -46,10 +44,6 @@ class TestMaliHalShadow(unittest.TestCase):
             self.assertEqual(data.count(b"\r"), 0, f"CR bytes found in {rel}")
 
     def test_no_hotpath_env_calls(self) -> None:
-        src = (VKA_DIR / "vka_shadow.c").read_text(encoding="utf-8")
-        self.assertNotIn("getenv(", src, "vka_shadow.c must never call getenv()")
-        self.assertNotIn("VKA_ENV", src, "vka_shadow.c must never call VKA_ENV*()")
-
         hal_src = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
         self.assertEqual(hal_src.count("getenv("), 0, "vka_hal.c must never call getenv()")
         self.assertNotIn("VKA_ENV", hal_src, "vka_hal.c must never call VKA_ENV*()")
@@ -153,16 +147,13 @@ class TestMaliHalShadow(unittest.TestCase):
         draw_src = (VKA_DIR / "vka_draw.c").read_text(encoding="utf-8")
         self.assertIn("vka_shadow_note_write(dst, sz);", draw_src)
 
-        shadow_src = (VKA_DIR / "vka_shadow.c").read_text(encoding="utf-8")
         for sym in (
-            "vka_hal_shadow_cached()",
-            "SH_LIVE(shadow_cached)",
             ".guest_write = dm_guest_write_prepare",
             "vk.vkFlushMappedMemoryRanges",
             "vk.vkInvalidateMappedMemoryRanges",
             "nonCoherentAtomSize",
         ):
-            self.assertIn(sym, shadow_src)
+            self.assertIn(sym, mem_src)
         # the rules are the crate's, with its own tests (memory/shadow/tests.rs) and the C they were (test_shadow_old_c.py)
         shadow_rs = (ROOT / "crates/rt-vk-backend/src/memory/shadow.rs").read_text(encoding="utf-8")
         for sym in ("span", "now", "protect", "since_span", "bounds_since"):
@@ -228,12 +219,12 @@ class TestMaliHalShadow(unittest.TestCase):
 
             if NDK_NM and NDK_NM.is_file():
                 nm = subprocess.run(
-                    [str(NDK_NM), "-u", str(obj_dir / "vka_shadow.c.o")],
+                    [str(NDK_NM), "-u", str(obj_dir / "vka_hal.c.o")],
                     capture_output=True,
                     text=True,
                     check=True,
                 )
-                self.assertNotIn("getenv", nm.stdout, "vka_shadow.c.o imports getenv")
+                self.assertNotIn("getenv", nm.stdout, "vka_hal.c.o imports getenv")
 
     @unittest.skipUnless(HOST_CC is not None, "No host C compiler installed")
     def test_host_hal_and_bcn_unit_behavior(self) -> None:

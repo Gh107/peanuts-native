@@ -391,7 +391,6 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn("pull_request:", wf)
         for required_path in (
             "engine/gfx/vk_android/vka_hal.*",
-            "engine/gfx/vk_android/vka_shadow.c",
             "engine/gfx/vk_android/vka_framegen.c",
             "engine/gfx/vk_android/lsfg/**",
             "app/src/conformance/**",

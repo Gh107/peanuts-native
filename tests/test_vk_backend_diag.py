@@ -56,7 +56,7 @@ class DiagnosticsOff(unittest.TestCase):
                     before = next(x for x in lines[i - 2:i] if 'g_diag' in x) if m[0] in ('pn_vkb_overlap_now(', 'pn_vkb_overlap_wait(') else code[:m.start()]
                     self.assertRegex(before, r'\bg_diag\b[^&]*& PN_VKB_DIAG_(OVERLAP|ACCESS)(\)| \? )', f'{f.name}:{i + 1}: {m[0]}')
         self.assertEqual({k: sorted(v) for k, v in calls.items()}, {
-            'pn_vkb_overlap_read': ['vka_draw.c'], 'pn_vkb_overlap_args': ['vka_draw.c'], 'pn_vkb_overlap_write': ['vka_shadow.c'],
+            'pn_vkb_overlap_read': ['vka_draw.c'], 'pn_vkb_overlap_args': ['vka_draw.c'],
             'pn_vkb_overlap_mark': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_queued': ['vka_exec.c'], 'pn_vkb_overlap_now': ['vka_exec.c'], 'pn_vkb_overlap_wait': ['vka_exec.c'],
             'pn_vkb_overlap_op': ['vka_draw.c', 'vka_exec.c'], 'pn_vkb_overlap_record': ['vka_exec.c'],
             'pn_vkb_overlap_present': ['vka_present.c']})
@@ -66,6 +66,9 @@ class DiagnosticsOff(unittest.TestCase):
         self.assertEqual(sorted(found), ['pn_vkb_overlap_span', 'pn_vkb_overlap_stamp', 'pn_vkb_overlap_times'])
         for name in found:
             self.assertRegex(text, r'if on\(PN_VKB_DIAG_ACCESS\) \{\n(\s*//.*\n)?\s*(unsafe \{ )?' + name + r'\(')
+        # and the shadow pool's
+        text = (ROOT / 'crates/rt-vk-backend/src/memory/shadow/host.rs').read_text(encoding='utf-8')
+        self.assertEqual(len(re.findall(r'if on\(PN_VKB_DIAG_ACCESS\) \{\n\s*pn_vkb_overlap_write\(', text)), text.count('pn_vkb_overlap_write('))
 
     def test_the_tail_release_costs_nothing_while_it_is_off(self):
         found = set()

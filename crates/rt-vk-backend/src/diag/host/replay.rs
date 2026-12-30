@@ -84,7 +84,7 @@ unsafe extern "C" {
     pub fn vka_pool_bda(at: u64, bda: *mut u64) -> c_int;
     pub fn vka_mem_mapped(n: usize) -> *mut c_void;
     pub fn vka_pools(lo: *mut u64, size: *mut u64, max: c_int) -> c_int;
-    // vka_shadow.c
+    // memory/shadow/host.rs
     pub safe fn vka_shadow_on() -> c_int;
     pub safe fn vka_shadow_cap_prepare();
     pub fn vka_shadow_cap_page(at: usize, len: usize) -> *const u8;
