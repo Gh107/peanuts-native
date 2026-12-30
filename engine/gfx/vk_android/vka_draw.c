@@ -2845,15 +2845,18 @@ static PnRgPrepassPair g_pp_dep[64];
 static void prepass_unlisted(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_t key, uint64_t ind, const vka_shader *fs, uint64_t f, uint64_t dep) {
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host reads the profile's own table instead of a static const initialized from the macro
     const uint64_t (*cut)[4] = g_profile.mesh_prepass_cut;
+    const size_t count = g_profile.nmesh_prepass_cut;
 #else
     static const uint64_t cut[][4] = DM_GAME_MESH_PREPASS_CUT;
+    // An empty static profile has one zero row. A reported pair always has distinct keys.
+    const size_t count = sizeof cut / sizeof cut[0];
 #endif
     if (!ind || !dep) return;
     static PnRgPrepassLog log;
     PnRgMeshDraw draw = {.key = key, .ind = ind, .dep = dep, .frame = f, .fs = fs ? fs->key : 0};
     uint32_t matches = pn_rg_prepass_unlisted(&log, draw, depth_only(d, rt, has_rt),
                                                d->ds.df == NVN_DEPTH_FUNC_EQUAL,
-                                               (const uint64_t *)cut, DM_GAME_NMESH_PREPASS_CUT);
+                                               (const uint64_t *)cut, count);
     while (matches) {
         unsigned k = (unsigned)__builtin_ctz(matches);
         matches &= matches - 1;
