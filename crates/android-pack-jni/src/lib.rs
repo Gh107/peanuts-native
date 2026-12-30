@@ -22,6 +22,8 @@
 //! - `nativeSetTrust`
 
 pub mod feed;
+mod iostore;
+mod shader_save;
 mod jvm;
 pub mod nsp_direct;
 pub mod oldkit;
@@ -962,6 +964,39 @@ fn nup_dlc_index(addon_tid: u64, app_tid: u64) -> Option<u64> {
     }
 }
 
+// Match shader_split.py's capture order and source names. Leave missing
+// or invalid captures to the existing profile check and fallback path.
+fn scan_captures(dir: &Path, collector: &mut ShaderCollector, limit: usize) -> Result<(), PnkError> {
+    let io = |e: std::io::Error| PnkError::new("split", format!("GLSLC capture: {e}"));
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or_else(|| PnkError::new("split", "invalid capture name"))?;
+        if name.ends_with(".glslc") && !name.starts_with("._") {
+            if !entry.file_type().map_err(io)?.is_file() {
+                return Err(PnkError::new("split", "expected a regular GLSLC capture"));
+            }
+            files.push(name.to_owned());
+        }
+    }
+    files.sort_unstable();
+    let mut bytes = Vec::new();
+    for name in files {
+        bytes.clear();
+        let file = File::open(dir.join(&name)).map_err(io)?;
+        file.take(limit as u64 + 1).read_to_end(&mut bytes).map_err(io)?;
+        if bytes.len() > limit {
+            return Err(PnkError::new("split", "GLSLC capture exceeds scan limit"));
+        }
+        let label = format!("/glslc_capture/{name}");
+        shader_split::extract_glslc(&bytes, &label, true)
+            .and_then(|items| collector.extend(items))
+            .map_err(|e| PnkError::new("split", e.to_string()))?;
+    }
+    Ok(())
+}
+
 fn scan_nup_input(
     input_path: &Path,
     selector: &str,
@@ -995,6 +1030,13 @@ fn scan_nup_input(
         None
     };
     for &st in subtrees {
+        if st == NupSubtree::Romfs && subtrees.contains(&NupSubtree::Exefs)
+            && matches!(pkg.kind, NupPackageKind::Base | NupPackageKind::Update)
+        {
+            if let Some(dir) = std::env::var_os("DM_GLSLC_CAPTURE").filter(|s| !s.is_empty()) {
+                scan_captures(Path::new(&dir), collector, DEFAULT_MAX_BLOB_BYTES)?;
+            }
+        }
         let label = prefix.as_deref().filter(|_| st == NupSubtree::Romfs);
         scan_nup_subtree_with_workers(
             &mut nup, &pkg, st, label, collector, DEFAULT_MAX_BLOB_BYTES, workers,
@@ -2666,6 +2708,29 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSetTrust(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_keep_sorted_sources_and_enforce_the_scan_limit() {
+        use shader_split::synth::{build_glslc_single, build_nvn_ctl, build_nvn_gfx_code};
+        let dir = std::env::temp_dir().join(format!("pn-captures-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let code = build_nvn_gfx_code(shader_split::ShaderStage::Vs, 0, &[123]);
+        let ctl = build_nvn_ctl(code.len() as u32, None, 0, 333);
+        let data = build_glslc_single(&ctl, &code);
+        fs::write(dir.join("z.glslc"), &data).unwrap();
+        fs::write(dir.join("a.glslc"), &data).unwrap();
+        fs::write(dir.join("._a.glslc"), b"metadata").unwrap();
+        fs::write(dir.join("notes.txt"), b"notes").unwrap();
+        let mut out = ShaderCollector::new(SplitConfig::default());
+        scan_captures(&dir, &mut out, data.len()).unwrap();
+        assert_eq!(out.seen_count(), 2);
+        assert_eq!(out.unique_count(), 1);
+        assert!(out.unique_shaders().values().next().unwrap().source.starts_with("/glslc_capture/a.glslc"));
+        assert!(scan_captures(&dir, &mut out, data.len() - 1).is_err());
+        fs::write(dir.join("a.glslc"), b"incomplete").unwrap();
+        assert!(scan_captures(&dir, &mut out, data.len()).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_gpu_and_its_driver_go_by_the_reports_names() {

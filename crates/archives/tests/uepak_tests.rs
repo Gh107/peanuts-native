@@ -840,3 +840,29 @@ fn uepak_first_unsupported_compression_checks_live_entries_only() {
     );
     assert_eq!(reader_unused_slot.first_unsupported_compression(), None);
 }
+
+#[test]
+fn mounted_oodle_decoder_is_exact_and_local_to_one_reader() {
+    let data = b"synthetic";
+    let entries = [UePakBuildEntry {
+        path: "test", data,
+        compression: UePakBuildCompression::Custom { id: 3, name: "Oodle" },
+        encrypted: false, block_size: 4096,
+    }];
+    let pak = build_uepak_v8("../../../", &entries, false, None).unwrap();
+    let open = || UePakReader::open(Cursor::new(&pak)).unwrap();
+    let mut r = open();
+    assert!(r.first_unsupported_compression().is_some());
+    r.set_oodle_decoder(|src, dst| {
+        assert!(src.starts_with(&[0x8c, 0x0a]));
+        dst.copy_from_slice(&src[2..]);
+        Ok(dst.len())
+    });
+    assert!(r.first_unsupported_compression().is_none());
+    assert_eq!(r.read_entry_bounded("test", 32).unwrap(), data);
+    assert!(open().read_entry_bounded("test", 32).is_err());
+    r.set_oodle_decoder(|_, dst| Ok(dst.len() - 1));
+    assert!(r.read_entry_bounded("test", 32).is_err());
+    r.set_oodle_decoder(|_, _| panic!("must check bounds first"));
+    assert!(r.read_entry_bounded("test", 1).is_err());
+}

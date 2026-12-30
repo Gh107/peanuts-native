@@ -132,7 +132,7 @@ fn ctl_sum(ctl: &[u8]) -> [u8; 32] {
 pub struct ShaderCollector {
     config: SplitConfig,
     uniq: BTreeMap<String, DeduplicatedShader>,
-    seen: Vec<(String, ShaderStage, String)>,
+    seen: Vec<(String, [Option<String>; 2])>,
     bahs_vars: HashMap<String, String>,
     extra_pso_pairs: BTreeSet<(String, String)>,
     spirv: Vec<ExtractedSpirv>,
@@ -188,7 +188,12 @@ impl ShaderCollector {
         let sig = shader_sig(&item.ctl, &item.code, self.config.key_skip);
         // Only vertex and pixel stages participate in the variation pairs below.
         if matches!(item.stage, ShaderStage::Vs | ShaderStage::Ps) {
-            self.seen.push((item.source.clone(), item.stage, key.clone()));
+            // Consecutive stages of a variation share one source label. A
+            // repeated stage still replaces the previous key in source order.
+            if self.seen.last().is_none_or(|(source, _)| *source != item.source) {
+                self.seen.push((item.source.clone(), [None, None]));
+            }
+            self.seen.last_mut().unwrap().1[usize::from(item.stage == ShaderStage::Ps)] = Some(key.clone());
         }
         self.total_seen += 1;
         if main_own(&item.source) {
@@ -387,31 +392,42 @@ impl ShaderCollector {
         }
 
         // 2. Variation pairs (var_pairs + separable_pairs).
-        // Move the occurrence strings into the groups. A stage map and a second
-        // copy of every source and key used to coexist until the split returned.
-        let mut var_groups: BTreeMap<String, [Option<String>; 2]> = BTreeMap::new();
-        for (source, stage, key) in self.seen {
-            let group = if source.contains("#var") {
-                Some(source)
+        // Resolve BAHS labels only after all files have been merged. Stable
+        // sorting keeps the last VS and PS even for nonconsecutive copies,
+        // without building a second tree containing every variation.
+        let mut groups = self.seen;
+        groups.retain_mut(|(source, _)| {
+            if source.contains("#var") {
+                true
+            } else if let Some(group) = self.bahs_vars.get(source) {
+                source.clone_from(group);
+                true
             } else {
-                self.bahs_vars.get(&source).cloned()
-            };
-            if let Some(group) = group {
-                var_groups.entry(group).or_default()[usize::from(stage == ShaderStage::Ps)] = Some(key);
+                false
             }
-        }
-
+        });
+        drop(self.bahs_vars);
+        groups.sort_by(|a, b| a.0.cmp(&b.0));
         let mut pairs = BTreeSet::new();
         let mut pso_pairs = self.extra_pso_pairs;
-        for (group, stages) in var_groups {
+        for group in groups.chunk_by_mut(|a, b| a.0 == b.0) {
+            let mut stages = [None, None];
+            for (_, keys) in group.iter_mut() {
+                for (stage, key) in stages.iter_mut().zip(keys) {
+                    if key.is_some() {
+                        *stage = key.take();
+                    }
+                }
+            }
             if let [Some(vs), Some(ps)] = stages {
-                if group.contains("#BAHS#prog") {
+                if group[0].0.contains("#BAHS#prog") {
                     pso_pairs.insert((vs, ps));
                 } else {
                     pairs.insert((vs, ps));
                 }
             }
         }
+        drop(groups);
         // Remove pairs already in `pairs` from `pso_pairs` (`prog - pairs` in `shader_split.py`).
         for pair in &pairs {
             pso_pairs.remove(pair);

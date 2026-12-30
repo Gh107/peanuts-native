@@ -277,9 +277,51 @@
 ### NUP shader splitting uses one core and leaves memory resident during translation
 
 - **Symptom:** One core does most of the Rust split. The pack process stays large as the translator workers start.
-- **Cause:** The NUP reader scanned each file before reading the next. Pair generation held copies of the shader labels and keys, and the same process went on to translation before mimalloc necessarily returned freed pages.
-- **Fix:** Keep the reader on one thread. Scan independent RomFS shader files with up to four workers within the job's worker limit, then merge in path order. A batch holds up to 16 files and budgets 32 MiB for input and declared frame output together. Nested archives, ExeFS and partial splits stay serial. Move vertex and pixel keys into the variation pairs and collect freed pages when the split returns, including on fallback.
-- **Found on:** Kirby and the Forgotten Land on Android. The pack process held about 220 MiB more early in translation after the Rust split than after the Python split. Check the change on the phone by sampling the pack process separately from its translator workers.
+- **Cause:** The NUP reader scanned each file before reading the next. Freeing input buffers on different workers from the allocating reader left pages resident even with a bounded queue. Pair generation held copies of the shader labels and keys, and the same process went on to translation before mimalloc necessarily returned freed pages.
+- **Fix:** Keep the reader on one thread. Scan independent RomFS shader files with up to four workers within the job's worker limit, then merge in path order. The reader can queue up to eight files while workers scan earlier files, with 16 MiB for queued input and declared frame output together. Return one input buffer of up to 8 MiB to the reader at ordered merge and count its capacity against the same budget. A LINKDATA entry costing more than half the window can share its KTGL chunks across the same pool. Scan large expansions in 2 MiB windows or one chunk if larger. Keep seven bytes of overlap and preserve the original GLSLC offsets. Restore the full input for nested archives. Nested archives, ExeFS and partial splits stay serial. Move vertex and pixel keys into the variation pairs and collect freed pages when the split returns, including on fallback.
+- **Found on:** Kirby and the Forgotten Land on Android. The pack process held about 220 MiB more early in translation after the Rust split than after the Python split. On Fire Emblem: Three Houses, reusing the input buffer brought the sampled split peak across all app processes from 1,925 to 738 MiB in two Android builds with the same 1,372 unique shaders. Translation then set the peak. Sample the pack process separately from its translator workers.
+
+### Shader reflections stay resident alongside the translator workers
+
+- **Symptom:** The pack process grows while worker memory stays roughly level. After preparation the idle process still holds memory during play.
+- **Cause:** The parent kept a Python object tree for each completed shader in addition to the on-disk shard. Gathering the library ran before the workers exited. The embedded interpreter can retain cycles through script globals after the tool returns.
+- **Fix:** Keep compact JSON heads and the fields needed for pairing, close workers before gathering reflections and serialize the two indexes in Rust from bounded batches of those heads. The Python writer remains available for incompatible records. Collect script cycles after unloading each tool. Compare the pack process separately during translation, saving and play.
+- **Found on:** Final Fantasy Resonance on Android. Check with `test_vk_android_results.py`, `test_shader_save.py` and `test_android_packrunner.py`. Set `PEANUTS_PACK_TEST_LIB` to the desktop build of the pack library for native parity tests.
+
+#### Android preparation measurements for Rust 9 and Rust 10
+
+One first preparation per test app on iPA2693 (Android 17, 16 GB, Adreno 840, Qualcomm system driver `0x8034a02c`). Both apps used the existing input, four translator workers and no mods. No import, cache clearing, warm repeat or Turnip run. These single runs show observed differences. The operating system cache state was uncontrolled.
+
+| Measurement | Fire Emblem 9 | Fire Emblem 10 | Resonance 9 | Resonance 10 |
+|---|---:|---:|---:|---:|
+| Update | 327680 | 327680 | 65536 | 65536 |
+| Unique shaders | 1,372 | 1,372 | 73,496 | 73,496 |
+| Preparation to ready (s) | 63.595 | 64.601 | 469.300 | 482.554 |
+| Identify and rewrite (s) | 4.025 | 4.027 | 24.120 | 24.125 |
+| Rust rewrite alone (s) | 3.492 | 3.607 | 23.945 | 23.682 |
+| Scan and split (s) | 26.123 | 27.143 | 29.193 | 28.219 |
+| Translate and save (s) | 9.056 | 9.052 | 399.349 | 413.543 |
+| Index writing alone (s) | 0.079 | 0.049 | 9.858 | 6.137 |
+| Final pack (s) | 1.008 | 1.006 | 4.025 | 4.023 |
+| Preparation peak RSS (MiB) | 1,631.7 | 1,383.7 | 2,701.8 | 2,809.7 |
+| Mean CPU, one core at 100% | 191.8% | 191.4% | 339.9% | 332.2% |
+| Peak skin temperature (°C) | 29.620 | 29.003 | 32.585 | 31.967 |
+| Activity creation to first GPU report (s) | 2.846 | 2.911 | 68.221 | 65.173 |
+| Peak RSS over the next 20 s (MiB) | 3,016.9 | 3,015.1 | 3,569.0 | 2,191.7 |
+| Four consecutive 5 s windows (fps) | 59.2, 49.0, 60.0, 59.3 | 59.0, 49.1, 59.8, 59.4 | 41.2, 59.9, 59.7, 59.4 | 33.9, 60.0, 59.7, 59.5 |
+
+Build history supplies stage durations. Rewrite and index timers overlap their parent stages. Process RSS was sampled about once per second and summed across the app UID, so it can include shared pages more than once and miss short peaks. No thermal pauses occurred. The first GPU report is a proxy for first frame. First presentation was not timestamped.
+
+- Fire Emblem: Three Houses used Rust for the full split. It took 1.6% longer to prepare and peaked 15.2% lower. The launcher alone accounted for about half of that memory difference at the peak.
+- Final Fantasy Resonance used Python to coordinate the split after the whole-file limit rejected the 5.98 GB container. Rust 10 used the bounded IoStore reader. Index writing took 37.7% less time. Total preparation took 2.8% longer and peak RSS rose 4.0%. While all four workers were active, peak RSS fell from 2,701.8 to 2,189.8 MiB. After worker exit, the packer gathered all decoded reflections while retaining the compact heads. This overlap may explain the new peak. About 12 seconds after ready, the pack process held 216.7 MiB versus 1,571.3 MiB previously.
+- On-device comparisons of each title's two shader libraries matched outside the 16-byte Vulkan version field. The complete files differed. Neither comparison establishes cache equivalence.
+
+### A large LINKDATA archive or runtime capture sends a NUP split to Python
+
+- **Symptom:** The first split reports an oversized file. After the game compiles its runtime shaders a later split reports `DM_GLSLC_CAPTURE`.
+- **Cause:** The Rust reader applied the single-file limit to an entire indexed archive. Even with an indexed reader, a later oversized KTSL sound bank could discard the completed scan and send the whole job to Python. The Android gate also sent every runtime capture to Python.
+- **Fix:** Skip `.ktsl2stbin` sound banks before opening them. Probe oversized unpaired entries for streaming support before scanning any shader in the subtree. Read LINKDATA through the sibling index, enforcing bounds per entry and per decoded KTGL chunk. For full base and update NUP scans, insert sorted GLSLC captures between ExeFS and RomFS. Keep the profile check and the existing fallback for invalid inputs or unsupported modes. Unreal pak readers can use the isolated Android Oodle host for individual blocks when rewritten modules are available. For IoStore an oversized `.ucas` still hands the split to Python. The shader mount scans `.utoc` IDs in pages of 4,096, retaining only library and group ranges. The newest patch owns duplicate IDs. Rust assembles one logical chunk from the selected block rows, using the existing RomFS, partition and decoder callbacks. The log reports `bounded IoStore Rust reader` or the Python reader. Directory and export scans retain full chunk numbering.
+- **Found on:** Fire Emblem: Three Houses on Android. Its 6.9 GB archive exceeded the 512 MiB limit and nine runtime shaders required a second pass.
 
 ### An older packer stage lacks a Rust decoder
 

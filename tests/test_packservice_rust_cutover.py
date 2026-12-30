@@ -71,6 +71,10 @@ public final class RustPackCutoverJvmTest {
         check(directDec.eligible && "nspdirect".equals(directDec.mode), "a direct NSP folder should be eligible in mode nspdirect");
         check(!RustPackCutover.decideSplit(nupFile.toFile(), "nspdirect", null, false).eligible, "nspdirect needs a folder");
         check(RustPackCutover.decideSplit(nupFile.toFile(), "nup:update/65536", null, false).eligible, ".nup should be eligible");
+        var captures = java.util.Map.of("DM_GLSLC_CAPTURE", tmp.toString());
+        check(RustPackCutover.decideSplit(nupFile.toFile(), "nup:update/65536", captures, false).eligible, "full update captures");
+        check(!RustPackCutover.decideSplit(nupFile.toFile(), "nup:romfs", captures, false).eligible, "no partial captures");
+        check(!RustPackCutover.decideSplit(dirIn.toFile(), "directory", captures, false).eligible, "directory captures stay in Python");
         check(RustPackCutover.decideSplit(romfsFile.toFile(), null, false).eligible, ".romfs should be eligible");
         check(RustPackCutover.decideSplit(pfsFile.toFile(), null, false).eligible, ".pfs0 should be eligible");
         check(RustPackCutover.decideSplit(nspFile.toFile(), null, false).eligible, ".nsp should be eligible");

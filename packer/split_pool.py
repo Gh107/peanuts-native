@@ -21,15 +21,21 @@ sys.path[:] = path
 def serve():
     init, args = pickle.load(r)
     if init: init(*args)
+    del init, args
     w.write(pickle.dumps((True, 'ready'))); w.flush()
     while True:
         try: fn, a = pickle.load(r)
         except EOFError: break
         try: out = (True, fn(*a))
         except BaseException as e: out = (False, e, traceback.format_exc())
-        try: data = pickle.dumps(out)
+        del a
+        # Serialize the complete reply before writing. A bad result can still
+        # be replaced with an error without corrupting the next message.
+        try: data = pickle.dumps(out, protocol=pickle.HIGHEST_PROTOCOL)
         except Exception as e: data = pickle.dumps((False, RuntimeError(f'{getattr(fn, "__name__", fn)}: its answer does not pickle: {e!r}'), traceback.format_exc()))
+        del out, fn
         w.write(data); w.flush()
+        del data
 if script:   # a tool that is a script (PipePool argv): run as __main__ with the caller's arguments; it calls PIPE_POOL_SERVE() where its setup ends, and does not return
     sys.argv[:], g = script
     runpy.run_path(tool, run_name='__main__', init_globals=dict(g, PIPE_POOL_SERVE=serve))
@@ -100,9 +106,15 @@ class PipePool:
                 while not self.jobs and not self.closed: self.cv.wait()
                 if not self.jobs: return
                 f, fn, a = self.jobs.popleft()
-            if not f.set_running_or_notify_cancel(): continue
+            if not f.set_running_or_notify_cancel():
+                del f, fn, a
+                continue
             try:
-                w.write(pickle.dumps((fn, a))); w.flush()
+                # Both ends run the same interpreter. Stream large package
+                # records straight to the pipe without building a second copy.
+                pickle.dump((fn, a), w, protocol=pickle.HIGHEST_PROTOCOL)
+                w.flush()
+                del fn, a
                 ok, *rest = self._answer(p, r)
             except BaseException as e:   # the worker is gone: this job fails; the queued ones go to the other workers, or fail when it was the last
                 f.set_exception(e)
@@ -117,6 +129,10 @@ class PipePool:
                 e, tb = rest
                 e.__cause__ = RuntimeError('in the pool worker:\n' + tb)
                 f.set_exception(e)
+                del e, tb
+            # An idle pipe thread otherwise owns the previous result and its
+            # Future through the next translation, even after the caller saved it.
+            del rest, f
 
     def submit(self, fn, *a):
         f = cf.Future()
@@ -126,8 +142,8 @@ class PipePool:
         return f
 
     def map(self, fn, it):
-        fs = [self.submit(fn, x) for x in it]
-        return (f.result() for f in fs)
+        fs = collections.deque(self.submit(fn, x) for x in it)
+        return (fs.popleft().result() for _ in range(len(fs)))
 
     def shutdown(self, cancel=False):
         """Ends the workers once the queued jobs are done; cancel: at once, the queued jobs cancelled and the running ones ended with their workers"""

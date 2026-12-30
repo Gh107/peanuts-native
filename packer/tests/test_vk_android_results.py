@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[2]
 TOOLS = REPO / 'packer'
 NAMES = (
     'ResultCut', '_StoredCache', 'Stored', 'stored_bytes', 'result_path', 'result_file', 'result_head',
-    '_make_head', '_set_eh', 'write_result', 'write_shard', 'scan_shard', '_shard_sort_key', 'refresh_shards', '_drop_cut_keys',
+    '_make_head', '_compact_head', '_set_eh', 'write_result', 'write_shard', 'scan_shard', '_shard_sort_key', 'refresh_shards', '_drop_cut_keys',
     'read_result', 'sync_results', 'run_batch', 'worker_batch', '_tmp_owner_gone', 'fin', 'Stop', 'pairs_tag',
     '_NoOpVal', 'entry_parts', 'dim_byte', 'key_int', 'translate_keys',
 )
@@ -240,6 +240,10 @@ class Results(unittest.TestCase):
             (k2, 'ok', '', ({'stage': 'ps'}, [(0, 4, b'\x01\x02\x03\x04', 0, None)]), {'in1'}, 'b' * 16),
         ]
         self.ns['write_shard'](sp, items)
+        compact = self.ns['SHARD_LOC'][k1][2]
+        self.assertNotIn('refl', compact)
+        self.assertNotIn('modules', compact)
+        self.assertEqual(json.loads(compact['encoded'])['refl'], {'stage': 'ps'})
         entries, cut = self.ns['scan_shard'](sp)
         self.assertFalse(cut)
         self.assertEqual([h['key'] for h, _ in entries], [k1, k2])
