@@ -46,7 +46,6 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/peanuts_graph.h",
     "engine/peanuts/peanuts_jni.c",
     "engine/peanuts/peanuts_local.h",
-    "engine/peanuts/peanuts_memory_probe.h",
     "engine/peanuts/peanuts_nsp.h",
     "engine/peanuts/peanuts_nup.h",
     "engine/peanuts/peanuts_services.c",

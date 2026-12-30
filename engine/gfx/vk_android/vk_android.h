@@ -52,11 +52,11 @@ __attribute__((visibility("default"))) void nxhost_picture_place(float x, float 
 __attribute__((visibility("default"))) int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
 // 1 = the present has drawn the overlay (the launcher hides its own views), 0 = not yet, -1 = it does not (the launcher's views show it)
 __attribute__((visibility("default"))) int nxhost_overlay_state(void);
-// The readiness check (vka_readiness.c): what the Vulkan device and driver report, as "key=value" lines in buf (n bytes, at least 64), on the driver the replay would load
+// The readiness check (rt-vk-backend diag/host/readiness.rs): what the Vulkan device and driver report, as "key=value" lines in buf (n bytes, at least 64), on the driver the replay would load
 // (DM_VK_DRIVER, read at the first call in the process: set it before). Its own instance, no device; callable before nxhost_main. 0 = facts written, 1 = an "error=" line
 // says why the facts stop there, -1 = no buffer
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n);
-// Standalone HAL capability probe (vka_readiness.c): emits privacy-safe JSON ("format": "peanuts-hal-probe/1") without calling vka_init(), so Vulkan 1.1/1.2 and
+// Standalone HAL capability probe (rt-vk-backend diag/host/readiness.rs): emits privacy-safe JSON ("format": "peanuts-hal-probe/1") without calling vka_init(), so Vulkan 1.1/1.2 and
 // non-placed devices still emit a complete driver profile. 0 = JSON written, 1 = error JSON written, -1 = invalid buffer
 __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, int cap);
 // Standalone synthetic conformance suite (vka_conformance.c): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes

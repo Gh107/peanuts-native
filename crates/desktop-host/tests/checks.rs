@@ -34,6 +34,8 @@ unsafe extern "C" {
     fn dm_gfx_ctl(line: *const c_char) -> c_int;
     fn dm_gfx_ctl_env(key: *const c_char, value: *const c_char);
     fn nxhost_env_str(key: *const c_char, out: *mut c_char, n: usize) -> c_int;
+    fn nxhost_vk_readiness(to: *mut c_char, n: c_int) -> c_int;
+    fn nxhost_vk_hal_probe(to: *mut c_char, n: c_int) -> c_int;
     fn vka_perf_thread(nice: c_int);
     fn vka_perf_frame(period_s: f64);
     fn gpb_frame_extra(frame: u64, to: *mut c_char, n: usize);
@@ -579,6 +581,48 @@ fn the_frames_threads_join_the_hint_session() {
         "[vk] pass ends up to frame ",
         "waited: game waited for the replay worker 0.0, replay recording ",
         "busiest threads over ",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+}
+
+#[test]
+#[ignore = "run by a_drivers_facts_and_profile"]
+fn facts() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    // SAFETY: room for the answers, strings then.
+    unsafe {
+        for ask in [nxhost_vk_readiness, nxhost_vk_hal_probe] {
+            let mut b = vec![0 as c_char; 1 << 16];
+            assert_eq!(ask(b.as_mut_ptr(), b.len() as c_int), 0);
+            println!("{}", CStr::from_ptr(b.as_ptr()).to_string_lossy());
+            assert_eq!(ask(b.as_mut_ptr(), 100), -1, "too few bytes");
+            assert_eq!(ask(b.as_mut_ptr(), 63), -1);
+            assert_eq!(ask(null_mut(), 100), -1);
+        }
+    }
+}
+
+#[test]
+fn a_drivers_facts_and_profile() {
+    let Some((ok, said)) = alone("facts", &[]) else {
+        return;
+    };
+    assert!(ok, "{said}");
+    for line in [
+        "gpu.name=llvmpipe",
+        "ext.VK_KHR_push_descriptor=1",
+        "ext.complete=1",
+        "memory.placedProbe=",
+        "driver.id=13",
+        "feature.textureCompressionBC=1",
+        "queue.graphicsCompute=1",
+        "sparse.format.astc8x8=0",
+        "  \"format\": \"peanuts-hal-probe/1\",",
+        "  \"driver_id\": 13,",
+        "      \"BC1_RGBA_UNORM\": {\"sampled\": true,",
+        "    \"maxComputeWorkGroupCount\": [65535, 65535, 65535],",
     ] {
         assert!(said.contains(line), "{line}: {said}");
     }

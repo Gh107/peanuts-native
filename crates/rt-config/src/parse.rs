@@ -1668,7 +1668,7 @@ pub unsafe extern "C" fn pn_rt_config_hal_force_flags_env(
     });
 }
 
-/// Reads `DM_VK_FD_ALIAS` without latching global config (used by `vka_readiness.c` / `vka_fd_alias.h`).
+/// Reads `DM_VK_FD_ALIAS` without latching global config (used by `rt-vk-backend diag/host/readiness.rs` / `vka_fd_alias.h`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_config_fd_alias_env() -> bool {
     catch_unwind(|| env_nonempty("DM_VK_FD_ALIAS").is_none_or(|s| s != "0")).unwrap_or(true)

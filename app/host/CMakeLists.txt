@@ -96,7 +96,7 @@ function(pn_rt_link tgt)
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
-      nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request
+      nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request nxhost_vk_readiness nxhost_vk_hal_probe
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency

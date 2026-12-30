@@ -18,16 +18,16 @@ ONLINE_ENV = ROOT / 'app/src/main/java/dev/peanuts/online/OnlineEnv.java'
 
 class ConformanceHalWiringTests(unittest.TestCase):
     def test_hal_probe_does_not_call_vka_init(self):
-        src = (VKA / 'vka_readiness.c').read_text(encoding='utf-8')
-        self.assertIn('int nxhost_vk_hal_probe(char *json_buf, int cap)', src)
-        code_only = re.sub(r'//.*', '', src)
-        self.assertNotIn('vka_init(', code_only)
-        body = src[src.index('int nxhost_vk_hal_probe('):]
-        for needle in ('\\"peanuts-hal-probe/1\\"', 'selected_backend', 'memory_strategy', 'probe_memory_impl('):
-            self.assertIn(needle, body)
-        for needle in ('peanuts_placed_probe', 'vka_fd_probe', 'VK_FORMAT_R8G8_USCALED',
-                       'VK_FORMAT_BC1_RGBA_UNORM_BLOCK', 'VK_FORMAT_ASTC_4x4_UNORM_BLOCK'):
-            self.assertIn(needle, src)
+        facts = ROOT / 'crates/rt-vk-backend/src/diag/host/readiness'
+        src = {p.stem: re.sub(r'//.*', '', p.read_text(encoding='utf-8')) for p in (facts.with_suffix('.rs'), facts / 'probe.rs', facts / 'profile.rs')}
+        self.assertIn('fn nxhost_vk_hal_probe(to: *mut c_char, cap: c_int) -> c_int', src['profile'])
+        for text in src.values():
+            self.assertNotIn('vka_init', text)
+        for needle in ('\\"peanuts-hal-probe/1\\"', 'selected_backend', 'memory_strategy', 'probe_memory(',
+                       '("R8G8_USCALED", 18)', '("BC1_RGBA_UNORM", 133)', '("ASTC_4x4_UNORM", 157)'):
+            self.assertIn(needle, src['profile'])
+        for needle in ('pn_vkb_placed_works', 'pn_vkb_alias_works'):
+            self.assertIn(needle, src['probe'])
         self.assertIn('nxhost_vk_hal_probe(char *json_buf, int cap)', (VKA / 'vk_android.h').read_text(encoding='utf-8'))
 
     def test_vka_rp_stats_exposed(self):

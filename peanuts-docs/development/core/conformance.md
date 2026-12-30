@@ -1,6 +1,6 @@
 # Standalone Conformance & Hardware Compatibility Lab (`nxconformance`)
 
-The Standalone Conformance & Hardware Compatibility Lab provides a deterministic, game-free verification harness for Peanuts Native's Vulkan HAL, memory aliasing fallbacks, BC1 to BC7 software decoders, render-graph coalescing, thermal/memory adaptation, and Lossless Scaling frame-generation pipeline. It pairs the native CLI binary `app/host/nxconformance.c` and Android flavor `dev.peanuts.android.conformance` (`ConformanceActivity.java`) with `engine/gfx/vk_android/vka_conformance.c` and `vka_readiness.c` (`nxhost_vk_hal_probe`).
+The Standalone Conformance & Hardware Compatibility Lab provides a deterministic, game-free verification harness for Peanuts Native's Vulkan HAL, memory aliasing fallbacks, BC1 to BC7 software decoders, render-graph coalescing, thermal/memory adaptation, and Lossless Scaling frame-generation pipeline. It pairs the native CLI binary `app/host/nxconformance.c` and Android flavor `dev.peanuts.android.conformance` (`ConformanceActivity.java`) with `engine/gfx/vk_android/vka_conformance.c` and `rt-vk-backend diag/host/readiness.rs` (`nxhost_vk_hal_probe`).
 
 ```text
   +-----------------------------------+      +------------------------------------+
@@ -16,7 +16,7 @@ The Standalone Conformance & Hardware Compatibility Lab provides a deterministic
                                          |
                                          v
   +-------------------------------------------------------------------------------+
-  | Pre-Init HAL Probe: nxhost_vk_hal_probe() (engine/gfx/vk_android/vka_readiness.c)
+  | Pre-Init HAL Probe: nxhost_vk_hal_probe() (crates/rt-vk-backend/src/diag/host/readiness.rs)
   | Runs BEFORE vka_init() -> embeds "peanuts-hal-probe/1" even on Vulkan 1.1/1.2 |
   +--------------------------------------+----------------------------------------+
                                          |
@@ -48,7 +48,7 @@ Real Switch game testing (`device_smoke.py` and gameplay playtests) remains mand
 Two first-class entry points invoke `nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out)` and `nxhost_conformance_run(...)`:
 
 ```c
-// engine/gfx/vk_android/vka_readiness.c
+// crates/rt-vk-backend/src/diag/host/readiness.rs
 int nxhost_vk_hal_probe(char *json_buf, int cap);
 
 // engine/gfx/vk_android/vka_conformance.c
@@ -121,7 +121,7 @@ Every run emits a privacy-safe JSON document containing zero Switch keys, title 
 | `perf_micro_soak` | `fps_avg`, `cpu_frame_ms`, `gpu_frame_ms`, `power_w_avg`, `temp_delta_c`, `rss_delta_mb` | Populated from `perf.soak` (`null` when filtered out) |
 | `results[]` | `id`, `version`, `category`, `status`, `path`, `simulated`, `ms`, `rss_peak_mb`, `mem_available_end_mb`, `detail`, plus optional `rp_delta`, `bar_full_delta`, `bar_scoped_delta`, `bar_kept_delta` | `rss_peak_mb` tracks `fmax(VmHWM, rss_before, rss_after)` |
 
-### Embedded `peanuts-hal-probe/1` payload (`vka_readiness.c`)
+### Embedded `peanuts-hal-probe/1` payload (`rt-vk-backend diag/host/readiness.rs`)
 
 `nxhost_vk_hal_probe()` opens `libvulkan.so` (or active custom driver), creates a minimal `VkInstance`, and inspects the physical device without calling `vka_init()`:
 
@@ -290,7 +290,7 @@ When a conformance scenario fails or degrades, the scenario ID and `detail` stri
 
 | Failing Scenario | Diagnostic `detail` Clues | Engine Subsystem & Investigation Path |
 |---|---|---|
-| `hal.probe` | `no Vulkan library`, `vkCreateInstance`, `truncated` | `vka_readiness.c`: driver loader failure, missing Vulkan ICD, or oversized extension list (`> 131072` B) |
+| `hal.probe` | `no Vulkan library`, `vkCreateInstance`, `truncated` | `rt-vk-backend diag/host/readiness.rs`: driver loader failure, missing Vulkan ICD, or oversized extension list (`> 131072` B) |
 | `hal.adaptive` | `bcn_mask mismatch`, `adapt step* failed` | `crates/rt-gpu-hal` (`hal.rs`, `adaptive.rs`) and `vka_hal.c`: FFI struct layout or hysteresis regression |
 | `mem.alias` | `vka_addr failed`, `ok1/m1/ok2/m2` mismatch | `crates/rt-vk-backend/src/memory/shadow.rs` (`ShadowBufferPool`), `crates/rt-memory/src/dirty/host.rs` write-protect re-arming, or `vka_mem.c` FD/placed alias |
 | `mem.leak_10k` | `placed_delta > 0` or `rss_delta > 4.0 MiB` | `vka_mem.c` / `vka_tex.c`: leaked pool registration or Vulkan memory allocation per `tex_t` lifecycle |

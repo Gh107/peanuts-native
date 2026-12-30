@@ -10,6 +10,7 @@ mod live;
 mod nanscan;
 mod perf;
 mod png;
+mod readiness;
 mod replay;
 mod scene;
 mod screenshot;
@@ -90,6 +91,31 @@ unsafe fn text(of: *const c_char) -> String {
     }
     // SAFETY: the caller's string.
     unsafe { CStr::from_ptr(of) }.to_string_lossy().into_owned()
+}
+
+/// What a C function writes into `size` bytes.
+fn written(size: usize, write: impl FnOnce(*mut c_char, usize)) -> String {
+    let mut b = vec![0; size];
+    write(b.as_mut_ptr(), size);
+    // SAFETY: a string then, or the zeroes.
+    unsafe { text(b.as_ptr()) }
+}
+
+/// Puts a text into a caller's `n` bytes, cut to them.
+///
+/// # Safety
+///
+/// `out` has `n` bytes.
+unsafe fn put(out: *mut c_char, n: usize, said: &str) {
+    if n == 0 {
+        return;
+    }
+    let kept = said.len().min(n - 1);
+    // SAFETY: the caller's.
+    unsafe {
+        out.copy_from_nonoverlapping(said.as_ptr().cast(), kept);
+        out.add(kept).write(0);
+    }
 }
 
 unsafe extern "C" fn line(said: *const c_char) {

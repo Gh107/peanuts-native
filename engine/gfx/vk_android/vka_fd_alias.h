@@ -1,5 +1,5 @@
 // Guest memory's Vulkan side is crates/rt-vk-backend's (src/memory/segment.rs, and alias.rs for exported memory the host maps over the guest's pages itself): here a device
-// is put into the form it takes, the replay's (vka_mem.c, vka_dev.c) or one that is only being looked at (vka_readiness.c)
+// is put into the form it takes, the replay's (vka_mem.c, vka_dev.c) or one that is only being looked at (rt-vk-backend diag/host/readiness.rs)
 #pragma once
 #include <unistd.h>   // (gettid, for vka_dev.c)
 #include "../../include/pn_vk_backend.h"

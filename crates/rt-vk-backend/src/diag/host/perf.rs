@@ -8,7 +8,7 @@ mod long_frame;
 mod pace;
 
 use super::replay::{vka_frame, vka_rt_cfg, vka_rt_live};
-use super::{lock, red, say, text};
+use super::{lock, put, red, say, text, written};
 use rt_config::{PnEngineConfig, PnLiveControls};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::OnceLock;
@@ -79,31 +79,6 @@ fn start_of(path: &str, most: u64) -> Option<CString> {
     file.take(most).read_to_end(&mut read).ok()?;
     read.truncate(read.iter().position(|c| *c == 0).unwrap_or(read.len()));
     CString::new(read).ok()
-}
-
-/// What a C function writes into `size` bytes.
-fn written(size: usize, write: impl FnOnce(*mut c_char, usize)) -> String {
-    let mut b = vec![0; size];
-    write(b.as_mut_ptr(), size);
-    // SAFETY: a string then, or the zeroes.
-    unsafe { text(b.as_ptr()) }
-}
-
-/// Puts a text into a caller's `n` bytes, cut to them.
-///
-/// # Safety
-///
-/// `out` has `n` bytes.
-unsafe fn put(out: *mut c_char, n: usize, said: &str) {
-    if n == 0 {
-        return;
-    }
-    let kept = said.len().min(n - 1);
-    // SAFETY: the caller's.
-    unsafe {
-        out.copy_from_nonoverlapping(said.as_ptr().cast(), kept);
-        out.add(kept).write(0);
-    }
 }
 
 fn ms(ns: u64) -> f64 {

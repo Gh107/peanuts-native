@@ -11,7 +11,7 @@ import java.util.Map;
  * The readiness check's decisions (app/README.md "Readiness check"): what this phone and its GPU driver report, against what the host needs for every game
  * ({@link #HOST}, the checks vka_dev.c makes) and what the game's profile asks for (its req rows, games/README.md "Keys"). Each requirement is "required" (the game
  * will not run, or will draw nothing, without it) or "degraded" (it runs, with something missing or at lower detail). The facts are "key=value" lines: the host's
- * nxhost_vk_readiness (vka_readiness.c, on the driver the game would load: whatever it reports, a custom driver's too) and the launcher's own (ram_gib, android.sdk).
+ * nxhost_vk_readiness (rt-vk-backend diag/host/readiness.rs, on the driver the game would load: whatever it reports, a custom driver's too) and the launcher's own (ram_gib, android.sdk).
  * Nothing here knows a vendor or a game: the numbers come from the driver and the profile. No Android classes: the JVM test runs it on the Mac.
  * The screen (ReadinessActivity) and the start-up check (GameActivity) show these; the screen's pass / warning / fail cards with a fix button, Run again and the shareable
  * report are adapted from the author's earlier readiness check.

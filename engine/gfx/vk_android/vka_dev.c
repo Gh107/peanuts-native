@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <time.h>
 #include "vka_fd_alias.h"
-#include "../../peanuts/peanuts_memory_probe.h"   // guest-buffer remap probe (#47)
 #include "vka_compwake.h"
 #include "vk_android.h"   // vka_guest_enabled
 #include "vka_auto.h"
@@ -721,7 +720,7 @@ static int init_once(void) {
     }
     // PEANUTS begin: an advertised placed-map feature can still reject guest pool remaps (#47, PanVK).
     if (placed && V.placed) {
-        char why[160]; V.placed = peanuts_placed_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
+        char why[160]; const PnVkbSegDevice pd = vka_seg_device(&vk, V.pd, V.dev, &V.memp, V.guest_type, V.bda, 0); V.placed = pn_vkb_placed_works(&pd, V.placed_align, why, sizeof why);
         VLOG("guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;

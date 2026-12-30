@@ -6165,16 +6165,6 @@ bool pn_vkb_diag_commit(uint64_t fence);
 void pn_vkb_diag_done(uint64_t fence);
 
 /**
- * Quote a readiness report field, preserving UTF-8 and escaping JSON control
- * characters. Return the length before the NUL, or room if the field was cut.
- *
- * # Safety
- * A non-null input is a C string. For nonzero room, out is an exclusive
- * buffer of that many bytes, disjoint from the input.
- */
-size_t pn_vkb_json_string(char *out, size_t room, const char *input);
-
-/**
  * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
  * 1 missed, 0 did not, -1 not measured.
  */
@@ -8355,6 +8345,18 @@ bool pn_vkb_gident_import(const struct PnVkbSegDevice *d,
                           uint64_t host_ptr,
                           uint64_t size,
                           struct PnVkbSeg *out);
+
+/**
+ * Whether guest memory can be placed on this device, whose `guest_type` is the type it would have. `align`: the driver's smallest
+ * alignment of a placed map. `why`: the answer in words, up to `cap` bytes.
+ *
+ * # Safety
+ * `dev` is null or a device whose functions are the ones they are named after; `why` has room for `cap` bytes.
+ */
+bool pn_vkb_placed_works(const struct PnVkbSegDevice *dev,
+                         size_t align,
+                         char *why,
+                         size_t cap);
 
 /**
  * Makes a buffer of `len` bytes over its own memory of the guest's type. `fits`: the memory will be mapped over exactly those

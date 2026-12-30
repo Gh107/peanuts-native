@@ -204,7 +204,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `robust_buffer_access` | `DM_VK_ROBUST_BUFFER` | on `MaliStock` only; the others are not measured |
 | `fixed_topology_gs` | `DM_VK_GS_FIXED_TOPOLOGY` | on `MaliStock`: a pipeline with a geometry shader has its primitive topology in it instead of set by the draw. A Mali-G57 (r40p0) draws nothing where both meet; newer drivers of Arm's are not measured |
 
-No code outside `vka_dev.c` and the HAL tests the driver: `vka_readiness.c` (which probes before device setup) takes its backend and memory strategy from `vka_hal_backend_name_of` and `vka_hal_mem_strategy_name_of`, and the conformance report its Vulkan implementation from `vka_hal_vulkan_impl` (`scripts/check_driver_branches.py`, baseline empty). `vka_auto.h` builds the `[auto]` log lines from the same fields.
+No code outside `vka_dev.c` and the HAL tests the driver: `rt-vk-backend diag/host/readiness.rs` (which probes before device setup) takes its backend and memory strategy from `vka_hal_backend_name_of` and `vka_hal_mem_strategy_name_of`, and the conformance report its Vulkan implementation from `vka_hal_vulkan_impl` (`scripts/check_driver_branches.py`, baseline empty). `vka_auto.h` builds the `[auto]` log lines from the same fields.
 
 `chunk_pass_default` on Qualcomm's driver: the Adreno 810 (device name with `Adreno (TM) 810`, any driver version) does not split inside a pass, after one phone's logs with 512.800.74 ([adreno.md](validation/adreno.md)). From 2026-12-21 (`c17f3406a8`) to 2026-12-23 no Adreno on this driver did. That cost speed on the Adreno 740:
 
@@ -263,7 +263,7 @@ None of the six changes compiled shaders. `PANVK_UBO_PUSH` does, and is part of 
 
 Switch NVN games allocate textures, vertex buffers, and command data inside guest-mapped memory pools and alias resources at arbitrary offsets. `pn_hal_evaluate` selects one of three `PnMemStrategy` paths in strict precedence:
 
-1. **`PnMemStrategy_PlacedMap` (`0`)**: Selected when `has_placed` is verified by `peanuts_placed_probe()`, which executes a real `vkMapMemory2KHR` remap at a reserved virtual address (catching drivers like PanVK that advertise `VK_EXT_map_memory_placed` yet reject guest pool remaps). Also detects drivers with unadvertised `vkMapMemory2` placed support (`vka_placed_probe()`).
+1. **`PnMemStrategy_PlacedMap` (`0`)**: Selected when `has_placed` is verified by `pn_vkb_placed_works()`, which executes a real `vkMapMemory2KHR` remap at a reserved virtual address (catching drivers like PanVK that advertise `VK_EXT_map_memory_placed` yet reject guest pool remaps). Also detects drivers with unadvertised `vkMapMemory2` placed support (`vka_placed_probe()`).
 2. **`PnMemStrategy_ExportedAlias` (`1`)**: Selected when `has_placed` is false and `vka_fd_probe()` succeeds using `VK_KHR_external_memory_fd` (`ExportedAlias`, standard on modern `QualcommStock` devices such as AYN Thor, Poco F6, and Infinix Note 60 Pro). On `MaliStock` the HAL's `ahb_alias` default (`DM_VK_AHB_ALIAS`) takes the same path over AHardwareBuffers instead of an exported fd (`vka_fd_alias.h`), when a startup probe finds the GPU and the CPU seeing each other's writes through the alias; otherwise it stays on `ShadowBufferPool`.
 3. **`PnMemStrategy_ShadowBufferPool` (`2`)**: Selected when neither placed mapping nor FD aliasing is usable, or when `force_shadow` (`DM_VK_FORCE_SHADOW=1`) is active for conformance testing.
 

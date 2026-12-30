@@ -71,7 +71,7 @@
     "engine/gfx/vk_android/vka_compwake.h": 16,
     "engine/gfx/vk_android/vka_conformance.c": 2363,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
-    "engine/gfx/vk_android/vka_dev.c": 2110,
+    "engine/gfx/vk_android/vka_dev.c": 2109,
     "engine/gfx/vk_android/vka_dlss.c": 153,
     "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
     "engine/gfx/vk_android/vka_draw.c": {
@@ -139,10 +139,6 @@
     "engine/gfx/vk_android/vka_rcgpu.h": 33,
     "engine/gfx/vk_android/vka_readback.h": 114,
     "engine/gfx/vk_android/vka_readback.inc": 289,
-    "engine/gfx/vk_android/vka_readiness.c": {
-      "ceiling": 845,
-      "exception": "enable VK_KHR_portability_subset when offered by the driver"
-    },
     "engine/gfx/vk_android/vka_resscale.inc": {
       "ceiling": 159,
       "exception": "upstream/dev intake cd676cc6d6; drop eager NVN_TEXTURE_FLAGS_IMAGE on upscale while preserving storage use on downscale (+1)"
@@ -519,7 +515,6 @@
     "engine/peanuts/peanuts_graph.h": 13,
     "engine/peanuts/peanuts_jni.c": 123,
     "engine/peanuts/peanuts_local.h": 58,
-    "engine/peanuts/peanuts_memory_probe.h": 52,
     "engine/peanuts/peanuts_nsp.h": 65,
     "engine/peanuts/peanuts_nup.h": 41,
     "engine/peanuts/peanuts_services.c": 155,

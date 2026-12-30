@@ -85,7 +85,7 @@ static void *driver_open(void) {
     VLOG("custom GPU driver: %s%s (hooks in %s), pipeline cache vk_pipelines-%s" VKA_PCACHE_GEN ".bin", d.dir, d.name, hook, g_tag);
     return lib;
 }
-// Opened once per process: the readiness check (vka_readiness.c) may open it before the replay's vka_init does, and both get the same library (adrenotools would
+// Opened once per process: the readiness check (rt-vk-backend diag/host/readiness.rs) may open it before the replay's vka_init does, and both get the same library (adrenotools would
 // otherwise load the custom driver into a second namespace)
 void *vka_driver_open(void) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;

@@ -3242,7 +3242,7 @@ void pn_rt_config_hal_force_flags_env(bool *force_shadow,
                                       bool *force_bcn_fallback);
 
 /**
- * Reads `DM_VK_FD_ALIAS` without latching global config (used by `vka_readiness.c` / `vka_fd_alias.h`).
+ * Reads `DM_VK_FD_ALIAS` without latching global config (used by `rt-vk-backend diag/host/readiness.rs` / `vka_fd_alias.h`).
  */
 bool pn_rt_config_fd_alias_env(void);
 

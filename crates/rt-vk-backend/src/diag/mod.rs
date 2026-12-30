@@ -264,6 +264,7 @@ pub struct PnVkbDiagHost {
 impl PnVkbDiagHost {
     /// One that answers nothing.
     // SAFETY: optional functions only, for which zero is none.
+    #[cfg(any(target_os = "android", feature = "c-host"))]
     pub(crate) const NONE: Self = unsafe { std::mem::zeroed() };
 
     pub(crate) fn cfg(&self) -> Option<&PnEngineConfig> {
