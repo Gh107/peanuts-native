@@ -33,7 +33,7 @@
 //!   services, the keyboard, ...), in the Android host only.
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).
-//! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
+//! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`host_os/swkbd.rs`).
 //! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
@@ -59,7 +59,7 @@
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
-//! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
+//! - [`swkbd`]: what the software keyboard reads of a game and writes back (`host_os/swkbd.rs`).
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.

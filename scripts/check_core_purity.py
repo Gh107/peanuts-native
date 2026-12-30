@@ -65,6 +65,14 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          'pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);'),
     ),
+    "engine/host/hle_swkbd.c": (
+        ("engine/host/main.c",
+         'pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);'),
+        ("engine/peanuts/profile/game_profile_generic.h",
+         '#define DM_GAME_IKB_APPEAR_DELAY ((int)g_profile.ikb_appear_delay)'),
+        ("engine/peanuts/profile/game_profile_generic.h",
+         '#define DM_GAME_IKB_WORD_GUARD (g_profile.ikb_word_guard)'),
+    ),
     "engine/host/hle_uecvar.c": (
         ("engine/host/main.c",
          'if (!n) n = pn_hz_pack_modules(argv[1], pm, sizeof pm, names, DM_GAME_NMOD);'),
@@ -185,8 +193,8 @@ def scan_added_core_lines(diff_text: str) -> list[str]:
     in_block = False
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
-    # Git may recognize the retired source as the old-C fixture in a test.
-    fixtures = set(re.findall(r"^rename from (.+)\nrename to (?:crates|engine)/.*/tests?/old_c/", diff_text, re.M))
+    # Git may recognize the retired source as the old-C fixture in a test, or it went to the archive, which no build has.
+    fixtures = set(re.findall(r"^rename from (.+)\nrename to (?:(?:crates|engine)/.*/tests?/old_c/|archive/c-reference/)", diff_text, re.M))
     moves = {
         entry for source, entries in PROFILE_MOVES.items()
         if source in fixtures or f"\n--- a/{source}\n+++ /dev/null\n" in diff_text

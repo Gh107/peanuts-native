@@ -78,6 +78,7 @@ diff --git a/engine/host/hle_os.c b/engine/host/hle_os.c
                             f"@@ -0,0 +1 @@\n+{code}\ndiff --git a/{source} b/test.h\n"
                             f"rename from {source}\nrename to crates/demo/tests/old_c/test.h\n")
                     self.assertEqual(guard.scan_added_core_lines(diff), [])
+                    self.assertEqual(guard.scan_added_core_lines(diff.replace("crates/demo/tests/old_c/test.h", f"archive/c-reference/{source}")), [])
                     self.assertTrue(guard.scan_added_core_lines(diff.replace("tests/old_c", "src")))
 
     def test_game_notes_are_docs_but_the_profile_is_not(self):

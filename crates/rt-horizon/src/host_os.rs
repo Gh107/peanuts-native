@@ -60,6 +60,9 @@ mod sf;
 mod stand_ins;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod swkbd;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod time;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]

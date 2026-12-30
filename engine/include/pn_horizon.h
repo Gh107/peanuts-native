@@ -4010,6 +4010,13 @@ int pn_hz_hook_guard(const char *dir,
 void pn_hz_host_os_init(const char *profile_env);
 
 /**
+ * What the game's profile says of its inline keyboards, before the game runs: `ikb_appear_delay`, the `Calc`s from `Appear` to the
+ * text, and `ikb_word_guard`, whether the released callback comes only after words were set.
+ */
+void pn_hz_ikb_profile(int32_t appear_delay,
+                       int32_t word_guard);
+
+/**
  * The place of `kb` in the table, given to it if it has none; -1 when the table is full.
  *
  * # Safety
