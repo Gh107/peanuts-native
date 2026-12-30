@@ -77,6 +77,13 @@ public interface OnlineProvider {
     NextendoAccount.Answer playHistory(Context c, String uid);
     NextendoAccount.Answer profileCountry(Context c, String uid, String cc, Confirmed confirm);
 
+    /** Live online player and lobby counts for this provider (call off the UI thread). */
+    default OnlineLiveCounts liveCounts(Context c, String uid) { return OnlineLiveCounts.EMPTY; }
+    /** Current lobby membership reported by the provider for this user (call off the UI thread). */
+    default OnlineLobby myLobby(Context c, String uid) { return OnlineLobby.NONE; }
+    /** Unique supported game count from the latest feed catalog (union with verified provider catalog when available). */
+    default int catalogGameCount(Context c) { return OnlineProviders.feedGameCount(this); }
+
     /** A session heartbeat result with optional renewed tokens and friends snapshot to pass into the running host. */
     final class BeatResult {
         final NextendoAccount.Outcome outcome;

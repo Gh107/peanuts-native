@@ -18,5 +18,6 @@ public enum OnlineCapability {
     CLOUD_SAVES,
     CUSTOM_SERVER,
     SIGNED_CATALOG,
-    IN_GAME_FRIENDS
+    IN_GAME_FRIENDS,
+    CURRENT_LOBBY
 }

@@ -11,8 +11,11 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import dev.peanuts.online.NextendoProvider;
 import dev.peanuts.online.NextendoText;
 import dev.peanuts.online.OnlineArea;
+import dev.peanuts.online.OnlineCapability;
+import dev.peanuts.online.OnlineLobby;
 import dev.peanuts.online.OnlineProvider;
 import dev.peanuts.online.OnlineProviders;
 import dev.peanuts.online.OnlineStatus;
@@ -32,8 +35,14 @@ public final class OnlineCard {
         @Override public View view(Context c) { return OnlineCard.view(c, () -> { }); }
         @Override public boolean playing() { return wanted() && PlayMode.online().on() && NextendoText.onlineNow(dev.peanuts.Bridge.onlineStateSafe()); }
         @Override public java.util.List<String> players() { return NextendoText.players(dev.peanuts.Bridge.onlinePlayersSafe()); }
+        @Override public LobbyInfo lobby() { return OnlineCard.lobbyInfo(); }
+        @Override public void poll(Context c, Runnable again) { OnlineCard.pollLobby(c, again); }
     };
 
+    private static final long LOBBY_POLL_MS = 6_000L;
+    private static volatile OnlineLobby cachedLobby = OnlineLobby.NONE;
+    private static volatile boolean lobbyPolling;
+    private static long lobbyCheckedAt;
     private static Boolean couldNow;
     private static Context app;
     private static long checkedAt;
@@ -49,7 +58,49 @@ public final class OnlineCard {
         OnlineRun run = PlayMode.online();
         Context c = app;
         OnlineProvider p = activeProvider();
-        return run.why + "/" + (run.on() ? NextendoText.connection(dev.peanuts.Bridge.onlineStateSafe()) : couldNow) + "/" + (c == null || p == null ? null : p.reach(c));
+        String lobbyPart = run.on() && cachedLobby.inLobby ? "/" + cachedLobby.fingerprint() : "";
+        return run.why + "/" + (run.on() ? NextendoText.connection(dev.peanuts.Bridge.onlineStateSafe()) : couldNow)
+                + "/" + (c == null || p == null ? null : p.reach(c)) + lobbyPart;
+    }
+
+    static PlayersTab.Card.LobbyInfo lobbyInfo() {
+        if (!wanted() || !PlayMode.online().on() || !cachedLobby.inLobby) return null;
+        OnlineLobby cur = cachedLobby;
+        Context c = app;
+        OnlineProvider p = activeProvider();
+        String uid = PlayMode.user();
+        long myPid = (c != null && p != null && uid != null) ? p.pid(c, uid) : 0;
+        java.util.List<PlayersTab.Card.LobbyMember> members = new java.util.ArrayList<>();
+        for (OnlineLobby.Member m : cur.orderedMembers()) {
+            boolean isHost = cur.hostPid > 0 && m.pid == cur.hostPid;
+            boolean isSelf = myPid > 0 && m.pid == myPid;
+            members.add(new PlayersTab.Card.LobbyMember(m.name, isHost, isSelf));
+        }
+        return new PlayersTab.Card.LobbyInfo(cur.code, cur.isHost, cur.players, cur.maxPlayers, members);
+    }
+
+    static void pollLobby(Context c, Runnable again) {
+        if (c == null || !wanted() || !PlayMode.online().on()) return;
+        OnlineProvider p = activeProvider();
+        if (p == null || !p.has(OnlineCapability.CURRENT_LOBBY) || lobbyPolling) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (lobbyCheckedAt != 0 && now - lobbyCheckedAt < LOBBY_POLL_MS) return;
+        lobbyCheckedAt = now;
+        lobbyPolling = true;
+        Context appCtx = c.getApplicationContext();
+        String uid = PlayMode.user();
+        String providerId = p.id();
+        new Thread(() -> {
+            OnlineLobby next = OnlineLobby.NONE;
+            try { next = NextendoProvider.fetchLobby(appCtx, uid, providerId); }
+            catch (RuntimeException e) { next = OnlineLobby.NONE; }
+            finally { lobbyPolling = false; }
+            OnlineLobby prev = cachedLobby;
+            cachedLobby = next;
+            if (!prev.fingerprint().equals(next.fingerprint()) && again != null) {
+                new Handler(Looper.getMainLooper()).post(again);
+            }
+        }, "pn-online-lobby").start();
     }
 
     static View view(Context c, Runnable again) {

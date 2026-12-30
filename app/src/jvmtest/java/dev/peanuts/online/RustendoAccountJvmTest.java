@@ -204,6 +204,15 @@ public final class RustendoAccountJvmTest {
         all.add(OnlineText.chooseService("Animal Crossing"));
         all.add(OnlineText.reportOnlineLine(p));
         all.add(OnlineText.reportHint(p));
+        all.add(OnlineText.supportedGames(1));
+        all.add(OnlineText.supportedGames(15));
+        all.add(OnlineText.onlinePlayers(1, 0));
+        all.add(OnlineText.onlinePlayers(5, 1));
+        all.add(OnlineText.onlinePlayers(8, 3));
+        all.add(OnlineText.liveNow(4));
+        all.add(OnlineText.playedSessionsLine(1, "today"));
+        all.add(OnlineText.playedSessionsLine(5, "yesterday"));
+        check(OnlineText.supportedGames(0) == null && OnlineText.liveNow(0) == null && OnlineText.onlinePlayers(0, 0) == null, "zero counts return null");
         check("Not tested yet".equals(OnlineText.testedChip(0, 0)), "0/0 chip");
         check("Not tested yet".equals(OnlineText.testedChip(0, 2)), "0/2 chip");
         check("Partly tested".equals(OnlineText.testedChip(1, 2)), "1/2 chip");
@@ -237,6 +246,26 @@ public final class RustendoAccountJvmTest {
         java.util.concurrent.atomic.AtomicBoolean unverified = new java.util.concurrent.atomic.AtomicBoolean();
         Map<String, byte[]> savedBlobs = new java.util.concurrent.ConcurrentHashMap<>();
         Map<String, String> savedInfos = new java.util.concurrent.ConcurrentHashMap<>();
+        AtomicInteger lobbyActive = new AtomicInteger(0);
+
+        // Generate a real 2048-bit RSA keypair to verify RS256 JWS catalog signing end-to-end.
+        java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        java.security.KeyPair kp = kpg.generateKeyPair();
+        java.security.interfaces.RSAPublicKey rsaPub = (java.security.interfaces.RSAPublicKey) kp.getPublic();
+        java.security.PrivateKey rsaPriv = kp.getPrivate();
+        String nB64 = b64Unsigned(rsaPub.getModulus());
+        String eB64 = b64Unsigned(rsaPub.getPublicExponent());
+        String jwksBody = "{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"alg\":\"RS256\",\"kid\":\"test-key-1\",\"n\":\"" + nB64 + "\",\"e\":\"" + eB64 + "\"}]}";
+        long catIat = 1_700_000_000L;
+        long catExp = catIat + 86_400L;
+        String catPayload = "{\"iss\":\"rustendo\",\"typ\":\"game_catalog\",\"iat\":" + catIat + ",\"exp\":" + catExp + ",\"version\":1,"
+                + "\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"status\":\"supported\",\"required_version\":\"4.0.1\",\"accepted_versions\":[\"4.0.1\",\"4.0.2\"]},"
+                + "{\"title_id\":\"01006F8002326000\",\"name\":\"Animal Crossing\",\"status\":\"in_progress\",\"required_version\":\"3.0.3\"}]}";
+        String catJws = signRs256("{\"alg\":\"RS256\",\"kid\":\"test-key-1\",\"typ\":\"JWT\"}", catPayload, rsaPriv);
+        // Deliberately poison outer unsigned `games` to prove client reads strictly from verified JWS payload.
+        String catResponse = "{\"version\":1,\"generated_at\":" + catIat + ",\"expires_at\":" + catExp
+                + ",\"games\":[{\"title_id\":\"DEADBEEFDEADBEEF\",\"name\":\"Spoofed\",\"status\":\"supported\"}],\"signature\":\"" + catJws + "\"}";
 
         HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = srv.getAddress().getPort();
@@ -252,7 +281,7 @@ public final class RustendoAccountJvmTest {
 
             if ("/oauth/token".equals(path)) {
                 if (body.contains("grant_type=authorization_code")) {
-                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves\"}");
+                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves activity\"}");
                 } else if (body.contains("grant_type=refresh_token")) {
                     int n = refreshCount.incrementAndGet();
                     send(ex, 200, "{\"access_token\":\"at" + (n + 1) + "\",\"refresh_token\":\"rt" + (n + 1) + "\",\"expires_in\":3600}");
@@ -302,7 +331,24 @@ public final class RustendoAccountJvmTest {
                 check(auth != null && auth.startsWith("Bearer at"), "recent-players requires bearer");
                 send(ex, 200, "{\"players\":[{\"pid\":55,\"username\":\"racer\",\"app_id\":\"0100152000022000\",\"game\":\"Mario Kart 8 Deluxe\",\"last_seen\":1700000500},"
                         + "{\"pid\":56,\"name\":\"villager\",\"title_id\":\"01006F8002326000\",\"jeu\":\"Animal Crossing\",\"seen_at\":1700000400}]}");
-            } else if (path.startsWith("/api/friends/")) {
+            } else if ("/api/friends/history".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "history requires bearer");
+                send(ex, 200, "{\"pid\":42001,\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"last_played\":1699999000,\"sessions\":5}]}");
+            } else if ("/api/status/live".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "status/live requires bearer");
+                send(ex, 200, "{\"total_online\":7,\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"players\":4,\"in_lobby\":2,\"lobbies\":1}]}");
+            } else if ("/api/my-lobby".equals(path)) {
+                check(auth != null && auth.startsWith("Bearer at"), "my-lobby requires bearer");
+                if (lobbyActive.get() == 0) {
+                    send(ex, 200, "{\"in_lobby\":false}");
+                } else {
+                    send(ex, 200, "{\"in_lobby\":true,\"lobby_id\":\"lob-1\",\"title_id\":\"0100152000022000\",\"host_pid\":99,\"is_host\":false,\"players\":2,\"max_players\":12,\"joinable\":true,\"code\":\"ABC-123\",\"members\":[{\"pid\":42001,\"username\":\"david_r\"},{\"pid\":99,\"username\":\"\\u202Ealex\\u200B\"}]}");
+                }
+            } else if ("/.well-known/jwks.json".equals(path)) {
+                send(ex, 200, jwksBody);
+            } else if ("/api/catalog/games".equals(path)) {
+                send(ex, 200, catResponse);
+            } else if ("/api/friends/".equals(path) || path.startsWith("/api/friends/")) {
                 send(ex, 200, "{\"ok\":true}");
             } else if ("/api/developers/network-config".equals(path)) {
                 check(auth != null && auth.startsWith("Bearer at"), "network-config requires bearer");
@@ -372,7 +418,7 @@ public final class RustendoAccountJvmTest {
             String uid = "0123456789abcdef0123456789abcdef";
 
             // Authorize URL uses /oauth/authorize
-            check("identity game friends presence saves".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
+            check("identity game friends presence saves activity".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
             try (NextendoSignIn si = new NextendoSignIn(new java.security.SecureRandom())) {
                 String url = si.page(base, RustendoAccount.AUTHORIZE_PATH, "peanuts-test", RustendoAccount.DEFAULT_SCOPES);
                 check(url.startsWith(base + "/oauth/authorize?"), "authorize path");
@@ -451,7 +497,17 @@ public final class RustendoAccountJvmTest {
             check("villager".equals(recents.get(1).name) && "01006F8002326000".equals(recents.get(1).titleId)
                     && "Animal Crossing".equals(recents.get(1).game) && recents.get(1).seenAt == 1700000400L, "legacy recent fields");
 
-            // Missing friends scope fails closed without HTTP call
+            // Play history (/api/friends/history, requires activity scope)
+            check(acct.granted(uid, RustendoAccount.SCOPE_ACTIVITY), "activity granted by default");
+            check(acct.granted(uid, NextendoHistory.SCOPE), "history alias maps to activity");
+            NextendoAccount.Answer hist = acct.playHistory(uid);
+            check(hist.ok(), "play history ok");
+            List<NextendoHistory.Played> played = NextendoHistory.parse(hist.reply.json);
+            check(played.size() == 1 && "0100152000022000".equals(played.get(0).titleId) && played.get(0).sessions == 5, "rustendo history parsed");
+            List<NextendoHistory.Played> legacyHist = NextendoHistory.parse(NextendoJson.object("{\"history\":[{\"title_id\":\"01006F8002326000\",\"name\":\"ACNH\",\"seconds\":120,\"last_played\":1699990000}]}"));
+            check(legacyHist.size() == 1 && legacyHist.get(0).seconds == 120 && legacyHist.get(0).sessions == 0, "legacy history key still works");
+
+            // Missing friends/activity scope fails closed without HTTP call
             String noFriendsUid = "fedcba9876543210fedcba9876543210";
             Map<String, Object> noFriendsRec = new LinkedHashMap<>();
             noFriendsRec.put(RustendoAccount.REFRESH, "rt_nof");
@@ -460,9 +516,54 @@ public final class RustendoAccountJvmTest {
             check(acct.friendsLists(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "lists need friends scope");
             check(acct.friendsBlocked(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "blocked needs friends scope");
             check(acct.friendsRecent(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "recent needs friends scope");
+            check(acct.playHistory(noFriendsUid).outcome == NextendoAccount.Outcome.NOT_GRANTED, "history needs activity scope");
             check(acct.friendSend(noFriendsUid, "SW-1234-5678-9012", new Confirmed(NextendoFriends.SEND, 0, "SW-1234-5678-9012")).outcome == NextendoAccount.Outcome.NOT_GRANTED, "send needs friends scope");
             check(acct.friendAct(noFriendsUid, NextendoFriends.BLOCK, 99, new Confirmed(NextendoFriends.BLOCK, 99, null)).outcome == NextendoAccount.Outcome.NOT_GRANTED, "act needs friends scope");
             records.write(noFriendsUid, new LinkedHashMap<>());
+
+            // Live player counts (/api/status/live) and OpenPak title map adapter
+            OnlineLiveCounts live = acct.fetchLiveCounts(uid);
+            check(live.totalOnline == 7 && live.forTitle("0100152000022000") != null
+                    && live.forTitle("0100152000022000").players == 4
+                    && live.forTitle("0100152000022000").lobbies == 1, "rustendo live counts parsed");
+            OnlineLiveCounts opLive = OnlineLiveCounts.fromTitleMap(Collections.singletonMap("01006a800016e000", 3));
+            check(opLive.totalOnline == 3 && opLive.forTitle("01006A800016E000").players == 3, "openpak live counts wrapped");
+
+            // Current lobby (/api/my-lobby) + sanitization + host-first ordering + wire JSON round-trip
+            check(!acct.fetchMyLobby(uid).inLobby, "not in lobby");
+            lobbyActive.set(1);
+            OnlineLobby lob = acct.fetchMyLobby(uid);
+            check(lob.inLobby && "lob-1".equals(lob.lobbyId) && "ABC-123".equals(lob.code)
+                    && lob.hostPid == 99 && !lob.isHost && lob.players == 2 && lob.maxPlayers == 12, "lobby parsed");
+            List<OnlineLobby.Member> ord = lob.orderedMembers();
+            check(ord.size() == 2 && ord.get(0).pid == 99 && "alex".equals(ord.get(0).name), "host ordered first and bidi marks stripped");
+            OnlineLobby roundTrip = OnlineLobby.fromWireJson(lob.toWireJson());
+            check(roundTrip.fingerprint().equals(lob.fingerprint()), "lobby wire JSON round-trip");
+
+            // Signed RS256 game catalog + JWKS verification + security rejections + OnlineStatus integration
+            List<String> savedJwks = new ArrayList<>();
+            RustendoCatalog.Catalog cat = acct.fetchCatalog(Collections.emptyMap(), 0, savedJwks::add);
+            check(cat != null && savedJwks.size() == 1, "catalog fetched and JWKS saved");
+            check(cat.supportedCount() == 1 && cat.game("DEADBEEFDEADBEEF") == null, "only signed payload trusted, outer games ignored");
+            OnlineStatus.Game mkGame = cat.game("0100152000022000");
+            OnlineStatus.Game acGame = cat.game("01006F8002326000");
+            check(mkGame != null && mkGame.enabled && mkGame.accepted.contains("4.0.2"), "accepted versions from catalog");
+            check(acGame != null && !acGame.enabled, "in_progress game marked disabled in catalog");
+            OnlineStatus catAccept = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo:mk8dx@4.0.1", false, true, mkGame, "4.0.2", 3 * 3600_000L, 15 * 60_000L, null, null);
+            check(catAccept.available(), "catalog overrides pin to allow 4.0.2");
+            OnlineStatus catDisabled = OnlineStatus.decideForProvider("rustendo", true, true, "rustendo:acnh@3.0.3", false, true, acGame, "3.0.3", 3 * 3600_000L, 15 * 60_000L, null, null);
+            check(catDisabled.reason == OnlineStatus.Reason.NOT_VERIFIED, "catalog disabled title stops online start");
+            // Tampered, wrong-alg, wrong-typ, expired, and rollback JWS envelopes must all be rejected
+            Map<String, java.security.interfaces.RSAPublicKey> jwksMap = RustendoCatalog.parseJwks(NextendoJson.object(jwksBody));
+            String[] segs = catJws.split("\\.");
+            String tampered = segs[0] + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(catPayload.replace("4.0.2", "9.9.9").getBytes(StandardCharsets.UTF_8)) + "." + segs[2];
+            check(RustendoCatalog.verify(Collections.singletonMap("signature", tampered), jwksMap, clock.get(), 0, (w, t) -> {}) == null, "tampered payload rejected");
+            String noneAlg = signRs256("{\"alg\":\"none\",\"kid\":\"test-key-1\"}", catPayload, rsaPriv);
+            check(RustendoCatalog.verify(Collections.singletonMap("signature", noneAlg), jwksMap, clock.get(), 0, (w, t) -> {}) == null, "alg none rejected");
+            String wrongTyp = signRs256("{\"alg\":\"RS256\",\"kid\":\"test-key-1\"}", catPayload.replace("game_catalog", "id_token"), rsaPriv);
+            check(RustendoCatalog.verify(Collections.singletonMap("signature", wrongTyp), jwksMap, clock.get(), 0, (w, t) -> {}) == null, "wrong typ rejected");
+            check(RustendoCatalog.verify(Collections.singletonMap("signature", catJws), jwksMap, catExp * 1000L + 1, 0, (w, t) -> {}) == null, "expired catalog rejected");
+            check(RustendoCatalog.verify(Collections.singletonMap("signature", catJws), jwksMap, clock.get(), catIat * 1000L + 1000L, (w, t) -> {}) == null, "rollback catalog rejected");
 
             // Cloud saves (/api/saves, scsi.rs contract)
             byte[] fakeZip = "PK-fake-cloud-save".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -500,8 +601,7 @@ public final class RustendoAccountJvmTest {
             // Verify zero calls to unsupported endpoints
             Set<String> forbidden = new HashSet<>(Arrays.asList(
                     "/service-catalog/v1/game-catalog",
-                    "/api/friends/favorite",
-                    "/api/friends/history"
+                    "/api/friends/favorite"
             ));
             for (String p : seenPaths) {
                 String clean = p.contains("?") ? p.substring(0, p.indexOf('?')) : p;
@@ -511,6 +611,22 @@ public final class RustendoAccountJvmTest {
         } finally {
             srv.stop(0);
         }
+    }
+
+    private static String b64Unsigned(java.math.BigInteger v) {
+        byte[] b = v.toByteArray();
+        if (b.length > 1 && b[0] == 0) b = Arrays.copyOfRange(b, 1, b.length);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(b);
+    }
+
+    private static String signRs256(String headerJson, String payloadJson, java.security.PrivateKey priv) throws Exception {
+        java.util.Base64.Encoder enc = java.util.Base64.getUrlEncoder().withoutPadding();
+        String input = enc.encodeToString(headerJson.getBytes(StandardCharsets.UTF_8))
+                + "." + enc.encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
+        java.security.Signature sig = java.security.Signature.getInstance("SHA256withRSA");
+        sig.initSign(priv);
+        sig.update(input.getBytes(StandardCharsets.US_ASCII));
+        return input + "." + enc.encodeToString(sig.sign());
     }
 
     public static void main(String[] args) throws Exception {

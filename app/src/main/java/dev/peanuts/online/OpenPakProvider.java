@@ -38,6 +38,9 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     private static final int NET_CFG_SCHEMA = 3;
     private static final String CEILING_PREF = "openpak_ceiling_version";
     private static final long NET_CFG_TTL_MS = 6 * 3600_000L;
+    private static final long LIVE_COUNTS_TTL_MS = 60_000L;
+    private static volatile long liveCachedAt;
+    private static volatile OnlineLiveCounts liveCached = OnlineLiveCounts.EMPTY;
 
     private static final Set<OnlineCapability> CAPS = Collections.unmodifiableSet(EnumSet.of(
             OnlineCapability.FRIENDS,
@@ -395,4 +398,14 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
     }
 
     @Override public NextendoAccount.Outcome endSession(Context c, String uid) { return NextendoAccount.Outcome.OK; }
+
+    @Override public OnlineLiveCounts liveCounts(Context c, String uid) {
+        if (!enabled()) return OnlineLiveCounts.EMPTY;
+        long now = System.currentTimeMillis();
+        if (liveCachedAt != 0 && now - liveCachedAt < LIVE_COUNTS_TTL_MS) return liveCached;
+        OnlineLiveCounts got = OnlineLiveCounts.fromTitleMap(core(c).fetchLiveCounts());
+        liveCached = got;
+        liveCachedAt = now;
+        return got;
+    }
 }

@@ -5,7 +5,10 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Registry of all online service providers known to this build. Ready for additional single-game or community
@@ -80,5 +83,23 @@ public final class OnlineProviders {
 
     public static void cancelAnySignIn() {
         for (OnlineProvider p : ALL) if (p.enabled() && p.waitingForBrowser()) p.cancelSignIn();
+    }
+
+    /** Unique title IDs whose {@code online_play} row in the latest merged feed catalog supports {@code p}. */
+    static Set<String> feedTitleIds(OnlineProvider p) {
+        if (p == null) return Collections.emptySet();
+        Set<String> out = new LinkedHashSet<>();
+        try {
+            for (Map.Entry<String, String> e : dev.peanuts.app.Profile.onlinePlayRows().entrySet()) {
+                if (OnlinePlayRow.parse(e.getValue()).supports(p.id())) out.add(e.getKey());
+            }
+        } catch (Throwable ignored) {
+            // profile index not ready yet
+        }
+        return out;
+    }
+
+    static int feedGameCount(OnlineProvider p) {
+        return feedTitleIds(p).size();
     }
 }

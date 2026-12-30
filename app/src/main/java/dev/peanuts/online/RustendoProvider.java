@@ -49,20 +49,32 @@ public final class RustendoProvider implements OnlineProvider {
     private static final long FRONT_MS = 60_000L;
     private static final long NETWORK_RETRY_MS = 10_000L;
     private static final long FRIENDS_POLL_MS = 60_000L;
+    private static final long LIVE_COUNTS_TTL_MS = 60_000L;
     private static final Map<String, Long> LAST_FRIENDS_SYNC = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, CachedLive> LIVE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final AtomicBoolean CATALOG_BUSY = new AtomicBoolean();
+
+    private static final class CachedLive {
+        final long at;
+        final OnlineLiveCounts counts;
+        CachedLive(long at, OnlineLiveCounts counts) { this.at = at; this.counts = counts; }
+    }
 
     private static final Set<OnlineCapability> CAPS = Collections.unmodifiableSet(EnumSet.of(
             OnlineCapability.OAUTH_SIGN_IN,
             OnlineCapability.FRIENDS,
             OnlineCapability.BLOCK_LIST,
             OnlineCapability.RECENT_PLAYERS,
+            OnlineCapability.PLAY_HISTORY,
             OnlineCapability.PRESENCE,
             OnlineCapability.COUNTRY_FLAG,
             OnlineCapability.DYNAMIC_NET_CONFIG,
             OnlineCapability.LIVE_COUNTS,
             OnlineCapability.CLOUD_SAVES,
             OnlineCapability.CUSTOM_SERVER,
-            OnlineCapability.IN_GAME_FRIENDS
+            OnlineCapability.SIGNED_CATALOG,
+            OnlineCapability.IN_GAME_FRIENDS,
+            OnlineCapability.CURRENT_LOBBY
     ));
 
     private static final Handler UI = new Handler(Looper.getMainLooper());
@@ -247,9 +259,52 @@ public final class RustendoProvider implements OnlineProvider {
         Map<String, Object> r = OnlineStore.read(c, ID, uid);
         Map<String, Object> g = RustendoAccount.game(r);
         long left = g == null ? 0 : Math.max(0, NextendoJson.num(g, RustendoAccount.UNTIL, 0) - now);
+        RustendoCatalog.Catalog cat = catalog(c);
+        OnlineStatus.Game catGame = cat == null ? null : cat.game(titleId);
         return OnlineStatus.decideForProvider(ID, configured(c), RustendoAccount.refreshToken(r) != null,
-                Nextendo.onlinePlay(titleId), false, false, null,
+                Nextendo.onlinePlay(titleId), false, cat != null, catGame,
                 OnlineStore.installed(c, titleId), left, MIN_TOKEN_MS, RustendoAccount.refusal(r, now), Nextendo.latestVersion(titleId));
+    }
+
+    @Override public int catalogGameCount(Context c) {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>(OnlineProviders.feedTitleIds(this));
+        RustendoCatalog.Catalog cat = catalog(c);
+        if (cat != null) ids.addAll(cat.supportedTitleIds());
+        return ids.size();
+    }
+
+    private static RustendoCatalog.Catalog catalog(Context c) {
+        File f = OnlineStore.plain(c, ID, RustendoCatalog.CATALOG_FILE);
+        return f == null ? null : RustendoCatalog.read(f, System.currentTimeMillis());
+    }
+
+    private static boolean catalogDue(Context app, long now) {
+        RustendoCatalog.Catalog cur = RustendoCatalog.read(OnlineStore.plain(app, ID, RustendoCatalog.CATALOG_FILE), now);
+        return cur == null || cur.due(now);
+    }
+
+    private static void refreshCatalog(Context app, RustendoAccount acct) {
+        if (!CATALOG_BUSY.compareAndSet(false, true)) return;
+        try {
+            long now = System.currentTimeMillis();
+            File catFile = OnlineStore.plain(app, ID, RustendoCatalog.CATALOG_FILE);
+            File jwksFile = OnlineStore.plain(app, ID, RustendoCatalog.JWKS_FILE);
+            RustendoCatalog.Catalog kept = catFile == null ? null : RustendoCatalog.read(catFile, now);
+            long keptGen = kept == null ? 0 : kept.generatedAt;
+            String rawJwks = RustendoCatalog.readJwks(jwksFile);
+            Map<String, java.security.interfaces.RSAPublicKey> cachedKeys =
+                    rawJwks == null ? Collections.emptyMap() : RustendoCatalog.parseJwks(NextendoJson.object(rawJwks));
+            RustendoCatalog.Catalog fresh = acct.fetchCatalog(cachedKeys, keptGen, json -> {
+                try { RustendoCatalog.writeJwks(jwksFile, json); }
+                catch (IOException e) { Log.w(TAG, "rustendo jwks not cached: " + e.getClass().getSimpleName()); }
+            });
+            if (fresh != null) {
+                try { RustendoCatalog.write(catFile, fresh); }
+                catch (IOException e) { Log.w(TAG, "rustendo catalog not cached: " + e.getClass().getSimpleName()); }
+            }
+        } finally {
+            CATALOG_BUSY.set(false);
+        }
     }
 
     @Override public boolean busy() { return BUSY.get(); }
@@ -264,8 +319,9 @@ public final class RustendoProvider implements OnlineProvider {
         boolean idDue = signed && (RustendoAccount.idToken(r, now) == null || NextendoJson.num(r, RustendoAccount.ID_UNTIL, 0) - now < ID_RENEW_BELOW_MS);
         boolean recheck = signed && !tokenDue && RustendoAccount.recheck(r, now);
         boolean netDue = enabled() && netConfigDue(app, titleId, now);
+        boolean catDue = enabled() && catalogDue(app, now);
         RustendoAccount a = core(app);
-        if (!enabled() || !Nextendo.launcherProcess(app) || (!tokenDue && !idDue && !recheck && !netDue)
+        if (!enabled() || !Nextendo.launcherProcess(app) || (!tokenDue && !idDue && !recheck && !netDue && !catDue)
                 || a.api.waiting() || !BUSY.compareAndSet(false, true)) {
             OnlineStatus s = status(app, uid, titleId);
             UI.post(() -> done.accept(s));
@@ -275,6 +331,7 @@ public final class RustendoProvider implements OnlineProvider {
             try {
                 if (tokenDue) a.gameToken(uid);   // first: a start waits for it, and each call below may take its whole timeout
                 if (netDue) refreshNetConfig(app, a, uid, titleId);
+                if (catDue) refreshCatalog(app, a);
                 if (idDue) a.fetchIdToken(uid);
                 if (tokenDue || idDue || recheck) a.checkOnline(uid);
             } catch (RuntimeException e) {
@@ -447,6 +504,7 @@ public final class RustendoProvider implements OnlineProvider {
         acct.fetchIdToken(uid);
         acct.checkOnline(uid);
         refreshNetConfig(app, acct, uid, null);
+        refreshCatalog(app, acct);
         OnlineStatus.Reason r = refused(app, uid);
         if (r != null) return Nextendo.NO_GAME_TOKEN + ":" + r.name();
         return g.ok() ? null : Nextendo.NO_GAME_TOKEN + ":" + g.outcome.name();
@@ -500,8 +558,30 @@ public final class RustendoProvider implements OnlineProvider {
     @Override public NextendoAccount.Answer friendsSend(Context c, String uid, String code, Confirmed confirm) { return core(c).friendSend(uid, code, confirm); }
     @Override public NextendoAccount.Answer friendsAct(Context c, String uid, String action, long pid, Confirmed confirm) { return core(c).friendAct(uid, action, pid, confirm); }
     @Override public NextendoAccount.Answer friendsFavorite(Context c, String uid, long pid, boolean on, Confirmed confirm) { return NextendoFriends.refused(); }
-    @Override public NextendoAccount.Answer playHistory(Context c, String uid) { return NextendoFriends.refused(); }
+    @Override public NextendoAccount.Answer playHistory(Context c, String uid) { return core(c).playHistory(uid); }
     @Override public NextendoAccount.Answer profileCountry(Context c, String uid, String cc, Confirmed confirm) { return core(c).setCountry(uid, cc, confirm); }
+
+    @Override public OnlineLiveCounts liveCounts(Context c, String uid) {
+        if (!enabled() || !signedIn(c, uid)) return OnlineLiveCounts.EMPTY;
+        long now = System.currentTimeMillis();
+        CachedLive cached = LIVE_CACHE.get(uid);
+        if (cached != null && now - cached.at < LIVE_COUNTS_TTL_MS) return cached.counts;
+        OnlineLiveCounts got = core(c).fetchLiveCounts(uid);
+        LIVE_CACHE.put(uid, new CachedLive(now, got));
+        return got;
+    }
+
+    @Override public OnlineLobby myLobby(Context c, String uid) {
+        if (!enabled() || !signedIn(c, uid)) return OnlineLobby.NONE;
+        return core(c).fetchMyLobby(uid);
+    }
+
+    /** Refreshes the verified catalog on the caller's background thread when it is missing or due. */
+    void refreshCatalogIfDue(Context c) {
+        Context app = c.getApplicationContext();
+        if (!enabled() || !Nextendo.launcherProcess(app)) return;
+        if (catalogDue(app, System.currentTimeMillis())) refreshCatalog(app, core(app));
+    }
 
     @Override public BeatResult beat(Context c, String uid, String titleId, String givenToken, String givenIdToken) {
         return beat(c, uid, titleId, givenToken, givenIdToken, null, null);

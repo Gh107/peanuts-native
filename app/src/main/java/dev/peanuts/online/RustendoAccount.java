@@ -39,6 +39,11 @@ final class RustendoAccount {
     static final String FRIENDS_PATH = "/api/friends";
     static final String FRIENDS_BLOCKED_PATH = "/api/friends/blocked";
     static final String RECENT_PLAYERS_PATH = "/api/recent-players";
+    static final String FRIENDS_HISTORY_PATH = "/api/friends/history";
+    static final String STATUS_LIVE_PATH = "/api/status/live";
+    static final String MY_LOBBY_PATH = "/api/my-lobby";
+    static final String CATALOG_PATH = RustendoCatalog.CATALOG_PATH;
+    static final String JWKS_PATH = RustendoCatalog.JWKS_PATH;
     static final String NET_CONFIG_PATH = "/api/developers/network-config";
     static final String TLS_PINS_PATH = "/api/tls-pins";
 
@@ -46,8 +51,8 @@ final class RustendoAccount {
     static final String INFO_HEADER = "x-save-info";
     static final int MAX_SAVE_BYTES = 40 * 1024 * 1024;
     static final String SCOPE_IDENTITY = "identity", SCOPE_GAME = "game", SCOPE_FRIENDS = "friends",
-            SCOPE_PRESENCE = "presence", SCOPE_SAVES = "saves";
-    static final String DEFAULT_SCOPES = "identity game friends presence saves";
+            SCOPE_PRESENCE = "presence", SCOPE_SAVES = "saves", SCOPE_ACTIVITY = "activity";
+    static final String DEFAULT_SCOPES = "identity game friends presence saves activity";
 
     // Record keys
     static final String REFRESH = "refresh", SCOPE = "scope", NAME = "name", PID = "pid", FRIEND_CODE = "friendCode",
@@ -224,6 +229,7 @@ final class RustendoAccount {
         Set<String> have = new HashSet<>(Arrays.asList(raw.split("[ ,+]+")));
         if ("game.matchmaking".equals(scope)) return have.contains(SCOPE_GAME) || have.contains("game.matchmaking");
         if ("profil".equals(scope)) return have.contains(SCOPE_IDENTITY) || have.contains("profile") || have.contains("profil");
+        if ("history".equals(scope)) return have.contains(SCOPE_ACTIVITY);
         return have.contains(scope);
     }
 
@@ -678,6 +684,45 @@ final class RustendoAccount {
     NextendoAccount.Answer friendsRecent(String uid) {
         if (!granted(uid, SCOPE_FRIENDS)) return of(NextendoAccount.Outcome.NOT_GRANTED);
         return authed(uid, "GET", RECENT_PLAYERS_PATH, null, null);
+    }
+
+    NextendoAccount.Answer playHistory(String uid) {
+        if (!granted(uid, SCOPE_ACTIVITY)) return of(NextendoAccount.Outcome.NOT_GRANTED);
+        return authed(uid, "GET", FRIENDS_HISTORY_PATH, null, null);
+    }
+
+    OnlineLiveCounts fetchLiveCounts(String uid) {
+        if (!granted(uid, SCOPE_FRIENDS)) return OnlineLiveCounts.EMPTY;
+        NextendoAccount.Answer a = authed(uid, "GET", STATUS_LIVE_PATH, null, null);
+        if (!a.ok() || a.reply == null || a.reply.json == null) return OnlineLiveCounts.EMPTY;
+        return OnlineLiveCounts.parseRustendo(a.reply.json);
+    }
+
+    OnlineLobby fetchMyLobby(String uid) {
+        if (!granted(uid, SCOPE_GAME)) return OnlineLobby.NONE;
+        NextendoAccount.Answer a = authed(uid, "GET", MY_LOBBY_PATH, null, null);
+        if (!a.ok() || a.reply == null || a.reply.json == null) return OnlineLobby.NONE;
+        return OnlineLobby.parse(a.reply.json);
+    }
+
+    RustendoCatalog.Catalog fetchCatalog(
+            Map<String, java.security.interfaces.RSAPublicKey> cachedJwks,
+            long keptGeneratedAt,
+            Consumer<String> saveJwksJson) {
+        NextendoAccount.Answer catAns = once("GET", CATALOG_PATH, null, null, null);
+        if (!catAns.ok() || catAns.reply == null || catAns.reply.json == null) return null;
+        String kid = RustendoCatalog.peekKid(catAns.reply.json);
+        boolean needJwks = cachedJwks == null || cachedJwks.isEmpty()
+                || (kid != null && !kid.isEmpty() && !cachedJwks.containsKey(kid));
+        Map<String, java.security.interfaces.RSAPublicKey> keys = cachedJwks;
+        if (needJwks) {
+            NextendoAccount.Answer jwksAns = once("GET", JWKS_PATH, null, null, null);
+            if (!jwksAns.ok() || jwksAns.reply == null || jwksAns.reply.json == null) return null;
+            keys = RustendoCatalog.parseJwks(jwksAns.reply.json);
+            if (keys.isEmpty()) return null;
+            if (saveJwksJson != null) saveJwksJson.accept(NextendoJson.write(jwksAns.reply.json));
+        }
+        return RustendoCatalog.verify(catAns.reply.json, keys, api.now(), keptGeneratedAt, api.log);
     }
 
     NextendoAccount.Answer friendSend(String uid, String friendCode, Confirmed c) {
