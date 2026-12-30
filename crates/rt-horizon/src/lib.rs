@@ -44,6 +44,7 @@
 //!   `movie_avc`).
 //! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
 //!   `hle_movie_av1.c`).
+//! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
 //! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`hle_oe.c`).
@@ -142,6 +143,7 @@ pub mod movie_stream;
 mod npns;
 // The host links the importer section reader on Android. Standalone tests
 // include the same module from engine/host/tests/nsp_host.rs.
+pub mod nro;
 /// cbindgen:ignore
 #[cfg(any(
     target_os = "android",

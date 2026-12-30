@@ -90,7 +90,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service time)
+  foreach(service ro time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table

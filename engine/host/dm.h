@@ -100,7 +100,6 @@ void load_modules(const char *dir, const char **names, int n);
 const char *dm_module_dir(void);   // the folder load_modules read the modules and the rewriter's tables from (the cheat engine reads main.changed.tsv there)
 const char *dm_main_dir(void);   // the folder main and its tables were loaded from: dm_module_dir, or its variant folder <dir>/<DM_PATCH_VARIANT> (loader.c)
 void run_module_inits(void);
-module_t *nro_find(const uint8_t sha256[32]);   // the mapped NRO with this hash (loader.c)
 int nro_refused(const uint8_t sha256[32]);      // an NRO the pack refused (an online SDK, nro.tsv "refused")
 void *nro_import_stub(const char *name);       // what an import of name binds to when no module defines it, taken under the module lock (loader.c)
 int eos_standin_on(void);                      // the offline Epic Online Services stand-in answers (rt-horizon eos.rs): the game's modules include the SDK, DM_EOS_STANDIN overrides

@@ -5,6 +5,3 @@
 global:hle_ent_*
 global:hle_force_*
 [pointer-overflow]
-# Test fixture: t_nro.c:48 gives the module init and fini offsets below its base (host functions under a heap buffer), so base + init (hle_ro.c:75) and base + fini (hle_ro.c:89) wrap; a real NRO's DT_INIT and DT_FINI lie inside it
-fun:h_ro_LoadModule
-fun:h_ro_UnloadModule

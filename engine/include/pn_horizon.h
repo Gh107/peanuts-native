@@ -2174,6 +2174,28 @@ typedef struct PnHzYuvLayout {
 } PnHzYuvLayout;
 
 /**
+ * An NRO of the pack. The addresses hold for the whole run.
+ */
+typedef struct PnNro {
+    /**
+     * `loader.c`'s own (`module_t`).
+     */
+    void *module;
+    const char *name;
+    uint8_t *base;
+    /**
+     * DT_INIT and DT_FINI, 0 for none.
+     */
+    uint64_t init;
+    uint64_t fini;
+    /**
+     * The bytes of its file by nro.tsv.
+     */
+    uint32_t size;
+    bool loaded;
+} PnNro;
+
+/**
  * An open NSP: `read` fills `n` bytes from `offset` and answers 0 if it cannot.
  */
 typedef struct PnNspFile {
@@ -4574,6 +4596,11 @@ void pn_hz_movie_vorbis_pcm(int16_t *out,
                             const float *const *planes,
                             size_t frames,
                             size_t channels);
+
+/**
+ * The NRO of the pack with this SHA-256 (32 bytes): 1 with it in `out`, 0 when there is none.
+ */
+extern int nro_find(const uint8_t *sha256, struct PnNro *out);
 
 /**
  * Makes the TOC of `file` in memory from `alloc`, which the caller frees. False if the file is not such an NSP or cannot be read, with

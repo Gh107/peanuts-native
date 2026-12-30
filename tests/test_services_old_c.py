@@ -30,6 +30,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_touch(self) -> None:
         self.same("touch")
 
+    def test_ro(self) -> None:
+        self.same("ro")
+
 
 if __name__ == "__main__":
     unittest.main()

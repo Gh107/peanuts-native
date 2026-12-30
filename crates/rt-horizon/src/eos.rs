@@ -3,7 +3,7 @@
 // The rules are igawa6's, from engine/host/hle_eos.c and engine/host/eos_standin.h.
 //! An offline stand-in for the Epic Online Services SDK, the `EOS_*` C API a game takes from `rom:/nro/EOSSDK-Switch-Shipping.nro`.
 //!
-//! The host never loads the SDK (`hle_ro.c`, `nro_collect.py` `ONLINE_SDKS`). The stand-in answers its calls as the SDK does on a console with
+//! The host never loads the SDK (`host_os/ro.rs`, `nro_collect.py` `ONLINE_SDKS`). The stand-in answers its calls as the SDK does on a console with
 //! no network, for every game whose modules include it. On such a console the SDK is all there: `EOS_Platform_Create` gives a platform, every
 //! `EOS_Platform_Get*Interface` gives an interface, and the calls fail through the interface's own paths. So here:
 //!
@@ -25,7 +25,7 @@
 //!
 //! The calls arrive through the unimplemented-import stubs (`hle.c` `unimpl_c`): an `EOS_*` import no module defines is a named stub, and with
 //! the stand-in on that stub answers from here. `nn::ro`'s side (LoadModule of the SDK succeeding without loading it, LookupModuleSymbol giving
-//! the same stubs) is in `hle_ro.c`. One log line names each stood-in call, with its answer, the first time it is called; the first completions a
+//! the same stubs) is in `host_os/ro.rs`. One log line names each stood-in call, with its answer, the first time it is called; the first completions a
 //! Tick calls are logged too.
 
 use std::ffi::{CStr, c_char, c_void};

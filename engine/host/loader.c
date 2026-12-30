@@ -471,7 +471,7 @@ static void relocate(module_t *m) {
     if (nint > 8) LOG("%s: %d bound to an earlier module's definition in all", m->name, nint);
 }
 
-// ---- NRO modules (nn::ro, hle_ro.c) ----
+// ---- NRO modules (nn::ro, rt-horizon host_os/ro.rs) ----
 // A game may load modules at run time: nn::ro::LoadModule hands over an NRO image it read from its files (Super Smash Bros. Ultimate: the fighters' code, 98 NROs in data.arc, whose
 // exports main imports: 1,045 lua2cpp::create_agent_* functions). iOS runs no code loaded at run time, so the NROs are rewritten offline like the other modules (packer/nro_collect.py,
 // patch_nso.py) and listed in <patched dir>/nro.tsv with their SHA-256. All are mapped at start (code read-only + execute from then on); none takes part in symbol lookups until the game
@@ -485,7 +485,7 @@ static int g_eos_sdk;   // the game's modules include the Epic Online Services S
 // does not count) or an NRO that exports EOS_Platform_Create (an older nro.tsv, written before the refusal). The offline EOS stand-in is on for such a game (rt-horizon eos.rs)
 int eos_sdk_in_modules(void) { return g_eos_sdk; }
 static int g_no_nro_tsv;   // the pack has no nro.tsv (preload_nros): 1 until the ro service first asks, then 2 (one line)
-int nro_refused(const uint8_t sha256[32]) {   // asked by ro::RegisterModuleInfo and ro::LoadModule (hle_ro.c)
+int nro_refused(const uint8_t sha256[32]) {   // asked by ro::RegisterModuleInfo and ro::LoadModule (host_os/ro.rs)
     if (g_no_nro_tsv == 1 && __atomic_exchange_n(&g_no_nro_tsv, 2, __ATOMIC_RELAXED) == 1)
         LOG("[RED] NRO: the game uses the ro service (an NRR or NRO) but the pack has no nro.tsv: no NRO loads and no online SDK is known as refused; prepare the game again");
     for (int i = 0; i < g_nrefused && i < 16; i++) if (!memcmp(g_refused[i], sha256, 32)) return 1;
@@ -546,9 +546,10 @@ static void preload_nros(const char *dir, FILE *f) {
     LOG("NRO: %d modules mapped (%s), loaded when the game asks; initialized data %.1f MB, snapshotted on first load", g_nmod - n0, path, data / 1048576.0);
 }
 
-module_t *nro_find(const uint8_t sha256[32]) {
-    for (int i = 0; i < g_nmod; i++) if (g_mod[i].nro && !memcmp(g_mod[i].sha256, sha256, 32)) return &g_mod[i];
-    return NULL;
+int nro_find(const uint8_t *sha256, PnNro *out) {
+    module_t *m = g_mod; while (m < g_mod + g_nmod && !(m->nro && !memcmp(m->sha256, sha256, 32))) m++;
+    if (m < g_mod + g_nmod) *out = (PnNro){m, m->name, m->base, m->init, m->fini, m->nro_size, m->loaded};
+    return m < g_mod + g_nmod;
 }
 
 // Bind the symbol relocations of module k again: those whose symbol nm defines (load) or whose slot points into nm (unload). Returns how many changed
@@ -588,8 +589,7 @@ void nro_load(module_t *m) {
     LOG("NRO %s loaded (load %u, base %p): %u imports of the modules loaded before bound to it", m->name, m->loads, m->base, n);
 }
 
-// The address an import of `name` binds to when no module defines it (an HLE function or a named stub), for an nn::ro lookup made while guest threads run: the stub table
-// grows under the module write lock, as at an NRO load (hle_ro.c, the offline EOS stand-in's LookupModuleSymbol)
+// What an import of `name` binds to when no module defines it, for host_os/ro.rs while guest threads run: the stub table grows under the module write lock, as at an NRO load
 void *nro_import_stub(const char *name) {
     pthread_rwlock_wrlock(&g_modules_mu);
     uint64_t v = resolve_import(NULL, name);
@@ -1095,7 +1095,7 @@ void load_modules(const char *dir, const char **names, int n) {
     xmod_apply_all(mdir, 1);   // and the addresses of another module it keeps as data, over what relocate() wrote there
     __atomic_store_n(&dm_mods_ready, 1, __ATOMIC_RELEASE);   // hle_fpslock.c: its by-name scans read relocated data
     force_check();
-    preload_nros(dir, nros);   // mapped now, relocated when the game loads them (hle_ro.c)
+    preload_nros(dir, nros);   // mapped now, relocated when the game loads them (host_os/ro.rs)
     { void pn_hz_count_seal(uint64_t); pn_hz_count_seal(now_ns() - g_t0_ns); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable
     if (pn_env_get("DM_SYMCHECK")) LOG("DM_SYMCHECK: %lu symbol lookups at load time, hash and linear disagree %lu", g_symchk_n, g_symchk_bad);
     if (g_flag.bootprof) LOG("① breakdown: mapping (read + copy + seal pages) %.1f ms, dynamic section parsing %.1f ms, gate registration %.1f ms, relocation + forced takeover %.1f ms, total %.1f ms",
@@ -1121,7 +1121,7 @@ void run_module_inits(void) {
             continue;
         }
 
-        if (!m->init || m->nro) continue;   // an NRO's init runs when the game loads it (hle_ro.c)
+        if (!m->init || m->nro) continue;   // an NRO's init runs when the game loads it (host_os/ro.rs)
         LOG("%s: DT_INIT +%#llx (init_array %llu entries)", m->name, m->init, m->init_arraysz / 8);
         ((void (*)(void))(m->base + m->init))();
         if (g_hook_pack) svc_hook_views_check();   // a hook module writes its hooks in its init, through views it may keep (hle_svc.c)

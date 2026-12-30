@@ -235,7 +235,7 @@
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/dm.h": 248,
+    "engine/host/dm.h": 247,
     "engine/host/dm_input.h": 63,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
@@ -273,7 +273,6 @@
     "engine/host/hle_net.c": 325,
     "engine/host/hle_oe.c": 472,
     "engine/host/hle_offline.c": 265,
-    "engine/host/hle_ro.c": 158,
     "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_sf.c": 191,
     "engine/host/hle_svc.c": 1038,

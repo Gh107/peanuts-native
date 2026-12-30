@@ -38,6 +38,9 @@ mod objmap;
 #[cfg(any(target_os = "android", feature = "c-opus"))]
 mod opus;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod ro;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
 /// cbindgen:ignore
