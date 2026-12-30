@@ -33,3 +33,16 @@ macro_rules! weak {
         )
     };
 }
+
+#[cfg(target_arch = "aarch64")]
+macro_rules! jump {
+    ($to:literal) => {
+        concat!("b ", $to)
+    };
+}
+#[cfg(target_arch = "x86_64")]
+macro_rules! jump {
+    ($to:literal) => {
+        concat!("jmp ", $to)
+    };
+}

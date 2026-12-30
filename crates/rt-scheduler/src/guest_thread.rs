@@ -247,19 +247,6 @@ extern "C" fn self_test() {
     ));
 }
 
-#[cfg(target_arch = "aarch64")]
-macro_rules! jump {
-    ($to:literal) => {
-        concat!("b ", $to)
-    };
-}
-#[cfg(target_arch = "x86_64")]
-macro_rules! jump {
-    ($to:literal) => {
-        concat!("jmp ", $to)
-    };
-}
-
 core::arch::global_asm!(
     ".text",
     weak!("dm_guest_thread_spawn"),
