@@ -412,6 +412,39 @@ pub unsafe extern "C" fn pn_hz_movie_ogg_page(
     len
 }
 
+/// Samples per channel between consecutive window centres. The mode uses
+/// ilog(mode_count - 1) bits after the packet type bit. A missing byte (-1)
+/// or unused mode leaves the previous window intact, as in hle_movie.c.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_movie_vorbis_window(
+    first: i32,
+    mode_count: i32,
+    long_modes: u64,
+    short: i32,
+    long: i32,
+    previous: &mut i32,
+) -> usize {
+    // Vorbis carries a six-bit mode count minus one.
+    let current = if (1..=64).contains(&mode_count) && first >= 0 {
+        let mask = (mode_count as u32).next_power_of_two() - 1;
+        let mode = (first as u32 >> 1) & mask;
+        if mode >= mode_count as u32 {
+            0
+        } else if long_modes & (1 << mode) != 0 {
+            long
+        } else {
+            short
+        }
+    } else {
+        0
+    };
+    let samples = (i64::from(*previous) + i64::from(current)) / 4;
+    if current != 0 {
+        *previous = current;
+    }
+    samples as usize
+}
+
 /// Convert planar Vorbis samples to interleaved signed PCM. Rust float casts
 /// truncate and saturate. A non-number becomes silence.
 ///
@@ -444,6 +477,28 @@ pub unsafe extern "C" fn pn_hz_movie_vorbis_pcm(
 #[cfg(test)]
 mod vorbis_tests {
     use super::*;
+
+    #[test]
+    fn vorbis_windows_follow_the_packet_mode() {
+        let mut prev = 0;
+        let mut samples = |byte| pn_hz_movie_vorbis_window(byte, 3, 0b010, 256, 2048, &mut prev);
+        assert_eq!(samples(0), 64); // overlap priming, no PCM yet
+        assert_eq!(samples(0xfa), 576); // ignore bits above the mode
+        assert_eq!(samples(2), 1024);
+        assert_eq!(samples(6), 512); // mode three is absent
+        assert_eq!(samples(-1), 512);
+        assert_eq!(samples(4), 576); // previous valid mode was long
+        assert_eq!(samples(0), 128);
+        assert_eq!(
+            pn_hz_movie_vorbis_window(0xfe, 1, 1, 256, 2048, &mut prev),
+            576
+        );
+        assert_eq!(
+            pn_hz_movie_vorbis_window(126, 64, 1 << 63, 256, 2048, &mut prev),
+            1024
+        );
+    }
+
     #[test]
     fn pcm_is_interleaved_clipped_and_truncated() {
         let left = [0.5f32, -0.5, -1.0, 2.0];
