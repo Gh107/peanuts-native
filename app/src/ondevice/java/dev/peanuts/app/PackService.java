@@ -39,6 +39,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import dev.peanuts.build.BuildMemory;   // PEANUTS
+import dev.peanuts.build.PnkNative;
 import dev.peanuts.build.RustPackBridge;
 import dev.peanuts.build.RustPackCutover;
 import java.util.List;
@@ -1774,27 +1775,10 @@ public final class PackService extends Service {
         try {
             Nup.Ref ref = Nup.parse(upRomfs);
             if (ref == null) return false;
-            File nupFile = new File(ref.path);
-            if (!nupFile.isFile()) return true;
-            Nup n = Nup.open(nupFile);
-            Nup.Pkg p = n.resolve(ref.selector);
-            if (p == null || p.romfsDir == Nup.NONE) return false;
-            Nup.Node root = n.dir(p.romfsDir);
-            if (root == null) return false;
-            java.util.ArrayDeque<Nup.Node> stack = new java.util.ArrayDeque<>();
-            stack.push(root);
-            while (!stack.isEmpty()) {
-                Nup.Node cur = stack.pop();
-                for (Nup.Node child : n.children(cur)) {
-                    if (child.dir) {
-                        stack.push(child);
-                    } else if (child.name.endsWith(".nrr")) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        } catch (IOException | RuntimeException e) {
+            String path = RustPackCutover.rustNupSpec(ref.path, envSnapshot());
+            return path == null || !PnkNative.load()
+                    || PnkNative.nativeNupHasNrr(path, ref.selector == null ? "" : ref.selector);
+        } catch (RuntimeException | UnsatisfiedLinkError e) {
             return true;
         }
     }

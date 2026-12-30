@@ -397,6 +397,27 @@ fn nup_walk_batches_metadata_reads_across_window_boundaries() {
 }
 
 #[test]
+fn nup_suffix_scan_stays_in_the_selected_tree_and_skips_payloads() {
+    let bytes = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[("main", b"main")],
+        romfs: &[("dir.nrr/nested/file.nrr", b"data"), ("file.nrr.bak", b"backup")],
+    }]);
+    let mut nup = NupReader::open(CountingReader::new(Cursor::new(bytes))).unwrap();
+    let pkg = nup.packages()[0].clone();
+    assert!(nup.contains_file_suffix(pkg.romfs_dir, ".nrr").unwrap());
+    assert!(!nup.contains_file_suffix(pkg.exefs_dir, ".nrr").unwrap());
+    assert!(!nup.contains_file_suffix(pkg.romfs_dir, "dir.nrr").unwrap());
+    assert!(!nup.contains_file_suffix(pkg.romfs_dir, ".NRR").unwrap());
+    assert!(nup.contains_file_suffix(u32::MAX, ".nrr").is_err());
+    let blob = nup.superblock().blob_offset;
+    assert!(nup.into_inner().inner.position() <= blob);
+}
+
+#[test]
 fn nup_layered_lookup_and_tamper_detection() {
     let tid = 0x0100_1510_0B51_4000u64;
     let dlc_tid = 0x0100_1510_0B51_5001u64;

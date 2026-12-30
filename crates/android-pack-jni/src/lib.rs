@@ -1819,6 +1819,32 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewriteNso(
     })
 }
 
+// The Python rewriter handles NRRs. Only a successful negative scan may select Rust.
+fn nup_has_nrr(path: &Path, selector: &str) -> Result<bool, PnkError> {
+    let file = File::open(path).map_err(|e| PnkError::new("io", e.to_string()))?;
+    let mut nup = NupReader::open(BufReader::new(file)).map_err(map_archive_err)?;
+    let root = nup.select_package(selector).map_err(map_archive_err)?.romfs_dir;
+    if root == NUP_NONE {
+        return Ok(false);
+    }
+    nup.contains_file_suffix(root, ".nrr").map_err(map_archive_err)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeNupHasNrr(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    input: jstring,
+    selector: jstring,
+) -> jboolean {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let path = jstring_to_rust(env, input)?;
+        let selector = jstring_to_rust(env, selector)?;
+        nup_has_nrr(Path::new(&path), &selector)
+    }));
+    (!matches!(result, Ok(Ok(false)))) as jboolean
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewritePack(
     env: *mut JNIEnv,

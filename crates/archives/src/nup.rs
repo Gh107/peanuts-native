@@ -839,6 +839,31 @@ impl<R: Read + Seek> NupReader<R> {
         Ok(u32::from_le_bytes(b.try_into().unwrap()))
     }
 
+    /// Search the verified directory tree without materializing sibling lists or reading payloads.
+    pub fn contains_file_suffix(&mut self, root: u32, suffix: &str) -> Result<bool, ArchiveError> {
+        let mut pending = vec![root];
+        let mut seen = vec![false; self.dir_count as usize];
+        while let Some(id) = pending.pop() {
+            let dir = self.read_dir(id)?;
+            // Callers may also pass an arbitrary directory outside the checked package roots.
+            if std::mem::replace(&mut seen[id as usize], true) {
+                return Err(ArchiveError::CorruptData {
+                    format: "NUP",
+                    detail: format!("directory {id} reached twice"),
+                });
+            }
+            for i in 0..dir.kid_count as u64 {
+                let child = self.read_kid_id(dir.first_kid as u64 + i)?;
+                if (child as u64) < self.dir_count {
+                    pending.push(child);
+                } else if self.read_file_node(child)?.name.ends_with(suffix) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Lists direct child nodes of `dir_id` on disk via `Read + Seek`.
     pub fn list_dir_nodes(&mut self, dir_id: u32) -> Result<Vec<NupNode>, ArchiveError> {
         let dir = self.read_dir(dir_id)?;

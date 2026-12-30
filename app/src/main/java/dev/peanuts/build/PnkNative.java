@@ -61,6 +61,9 @@ public final class PnkNative {
     /** Rewrites one NSO/NRO executable module natively in Rust (JSON). */
     public static native String nativeRewriteNso(String nsoPath, String outDir, String moduleName, String target);
 
+    /** True if the selected RomFS has an NRR or the scan could not rule one out. */
+    public static native boolean nativeNupHasNrr(String path, String selector);
+
     /** Rewrites all selected modules from an `exefs/` directory or `.nup` (`path` or `path#selector`) natively in Rust (JSON). */
     public static native String nativeRewritePack(
             String dumpPath,
