@@ -233,6 +233,7 @@ impl QuadKernel {
         }
         let (k, _) = t.make_kernel(&KernelInfo {
             code: super::quadind::QUADIND,
+            sampler: 0,
             writes_image: false,
             constants: 4,
             in_frame: true,
@@ -250,7 +251,7 @@ impl QuadKernel {
         n: u32,
     ) -> bool {
         let Some(t) = super::tex() else { return false };
-        if !t.bind_buffers(cmd, &self.0, records, &To::Buffer(note)) {
+        if !t.bind_buffers(cmd, &self.0, &End::Buffer(*records), &End::Buffer(note)) {
             return false;
         }
         t.bind_kernel(cmd, &self.0);

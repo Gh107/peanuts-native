@@ -402,6 +402,7 @@ pub(crate) struct PushRange {
 
 /// `VkDescriptorBufferInfo`.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct BufferPart {
     pub buffer: u64,
     pub offset: u64,
