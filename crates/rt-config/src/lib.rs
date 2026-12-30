@@ -22,15 +22,15 @@ pub mod vulkan;
 
 pub use env_store::{pn_rt_env_get, pn_rt_env_init, pn_rt_env_refresh, pn_rt_env_set_override};
 pub use epochs::{
-    EPOCH_GATES, PN_EPOCH_CURRENT, PN_EPOCH_FLOOR, PnBaselineWindowStatus, PnEpochGateId,
-    PnEpochGateInfo, PnEpochSubsystem, epoch_active, gate_id_from_env_key, pn_epoch_active,
-    pn_epoch_current, pn_epoch_floor, pn_epoch_gate_info, pn_epoch_hold_bit,
-    pn_epoch_legacy_default, pn_epoch_legacy_log_once, pn_epoch_window_status,
+    epoch_active, gate_id_from_env_key, pn_epoch_active, pn_epoch_current, pn_epoch_floor,
+    pn_epoch_gate_info, pn_epoch_hold_bit, pn_epoch_legacy_default, pn_epoch_legacy_log_once,
+    pn_epoch_window_status, EPOCH_GATES, PN_EPOCH_CURRENT, PN_EPOCH_FLOOR, PnBaselineWindowStatus,
+    PnEpochGateId, PnEpochGateInfo, PnEpochSubsystem,
 };
 pub use live::{
-    ALL_LIVE_KEYS, PnLiveControls, pn_live_controls_apply_kv, pn_live_controls_debug_flags,
-    pn_live_controls_from_env, pn_live_controls_generation, pn_live_controls_init,
-    pn_live_controls_sync_env,
+    pn_live_controls_apply_kv, pn_live_controls_debug_flags, pn_live_controls_from_env,
+    pn_live_controls_generation, pn_live_controls_init,
+    pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
 };
 pub use online::{
     decode_pin_sha256, host_matches_redirect_lists, online_has_account, pn_rt_online_decode_pin,
@@ -39,49 +39,50 @@ pub use online::{
     token_claim_for_provider, token_kid_for_provider, valid_id_token,
 };
 pub use parse::{
-    PnConfigParseError, pn_engine_config_from_env, pn_rt_config_fadd_reduce_env,
-    pn_rt_config_fd_alias_env, pn_rt_config_force_no_null_desc_env,
-    pn_rt_config_force_no_vstores_env, pn_rt_config_gident_active, pn_rt_config_gident_env,
-    pn_rt_config_hal_force_flags_env, pn_rt_config_img_park_frames_env,
-    pn_rt_config_light_atlas_prefetch_env, pn_rt_config_lsfg_env, pn_rt_config_pool_handles_env,
-    pn_rt_config_pool_swap_late_live_env, pn_rt_config_rawload_env, pn_rt_config_red_repeat_env,
-    pn_rt_config_selftest_frames_env, pn_rt_config_set_gident_active, pn_rt_config_thermal_cap_env,
-    pn_rt_config_tu_oq_wfi2_env,
+    pn_engine_config_from_env, pn_rt_config_fadd_reduce_env, pn_rt_config_fd_alias_env,
+    pn_rt_config_force_no_null_desc_env, pn_rt_config_force_no_vstores_env,
+    pn_rt_config_gident_active, pn_rt_config_gident_env, pn_rt_config_hal_force_flags_env,
+    pn_rt_config_img_park_frames_env, pn_rt_config_light_atlas_prefetch_env, pn_rt_config_lsfg_env,
+    pn_rt_config_pool_handles_env, pn_rt_config_pool_swap_late_live_env,
+    pn_rt_config_rawload_env, pn_rt_config_red_repeat_env, pn_rt_config_selftest_frames_env,
+    pn_rt_config_set_gident_active, pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env,
+    PnConfigParseError,
 };
 pub use policy::{
+    pn_engine_config_default, pn_engine_config_for_baseline, pn_engine_config_is_zero_idle_cost,
     PnActiveFeatures, PnAdpfPolicy, PnAudioClockPolicy, PnBarrierModePolicy, PnCorePreemptPolicy,
     PnDebugConfig, PnDisplayDefaults, PnEngineConfig, PnEngineFamily, PnGameIdentity,
     PnGpuFloorPolicy, PnGpuPolicyConfig, PnHostPolicyConfig, PnMemoryLayout, PnNvnPolicyConfig,
     PnNvnReplayThreadingPolicy, PnOpModePolicy, PnPacingPolicy, PnPowerPolicyConfig,
     PnPresentIntervalPolicy, PnPsoAsyncPolicy, PnPsoPrepPolicy, PnRenderPassPolicy,
     PnSparseTexturePolicy, PnTexLingerPolicy, PnTexResidencyPolicy, PnTexSoftMipsPolicy,
-    PnTexUploadTrackPolicy, PnThreadPacingPolicy, pn_engine_config_default,
-    pn_engine_config_for_baseline, pn_engine_config_is_zero_idle_cost,
+    PnTexUploadTrackPolicy, PnThreadPacingPolicy,
 };
 pub use session::{
-    PnControllerLayout, PnCoopMode, PnGameLanguage, PnLaunchSession, pn_launch_session_default,
+    pn_launch_session_default, PnControllerLayout, PnCoopMode, PnGameLanguage, PnLaunchSession,
 };
 pub use strings::{
-    CONFIG_STR_COUNT, PnConfigStrId, PnConfigStrTable, pn_rt_config_live_str,
-    pn_rt_config_set_live_str, pn_rt_config_str, pn_rt_config_str_or, refresh_strings_from_env,
-    refresh_strings_with,
+    pn_rt_config_live_str, pn_rt_config_set_live_str, pn_rt_config_str, pn_rt_config_str_or,
+    refresh_strings_from_env, refresh_strings_with, PnConfigStrId, PnConfigStrTable,
+    CONFIG_STR_COUNT,
 };
 pub use vulkan::{
-    AUTO_ENV_KEYS, PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE,
-    PN_DBG_DEV_MASK, PN_DBG_DISP_OBJ, PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP,
-    PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DONE_LAST, PN_DBG_DRAW_MASK, PN_DBG_DRAW_SKIP_KEY,
-    PN_DBG_EAGER_TEX, PN_DBG_EVENT_LOG, PN_DBG_FS_LOG, PN_DBG_GMEM_REACH, PN_DBG_GPL_PROBE,
-    PN_DBG_GPU_FLOOR_LOG, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR,
-    PN_DBG_LIVE_MASK, PN_DBG_LSFG_DUMP, PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN,
-    PN_DBG_NANSCAN_DUMP, PN_DBG_NVN_CAPTURE, PN_DBG_NVN_SHDUMP, PN_DBG_PARTLOG, PN_DBG_PEEK_DUMP,
-    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_MASK, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_PSO_MASK,
-    PN_DBG_RANGE_WATCH, PN_DBG_RC_LOG, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_PEEK,
-    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SHARE_MISS, PN_DBG_SHLIB_CHECK, PN_DBG_SKIP_FS,
-    PN_DBG_STATS_OVERLAY, PN_DBG_SYNCLOG, PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG, PN_DBG_TEX_MASK,
-    PN_DBG_TEX_PEEK, PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_TS_LOG,
-    PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE, PN_DBG_XP_TS, PN_DBG_ZEROLOG, PN_DBG_ZLOG, PnDrawConfig,
-    PnExecConfig, PnMemConfig, PnPresentConfig, PnPsoConfig, PnShaderConfig, PnTexConfig,
-    PnVulkanDevConfig, auto_env_key_bit, pn_rt_config_auto_key_is_set,
+    auto_env_key_bit, pn_rt_config_auto_key_is_set, AUTO_ENV_KEYS, PN_DBG_BIND_LOG, PN_DBG_BISECT,
+    PN_DBG_BOOT_PROF, PN_DBG_COMPILE_TRACE, PN_DBG_DEV_MASK, PN_DBG_DISPATCH_LOG,
+    PN_DBG_DISPATCH_SKIP, PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DISP_OBJ, PN_DBG_DONE_LAST,
+    PN_DBG_DRAW_MASK, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX, PN_DBG_EVENT_LOG, PN_DBG_FS_LOG,
+    PN_DBG_GMEM_REACH, PN_DBG_GPL_PROBE, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST,
+    PN_DBG_GPU_FLOOR_LOG, PN_DBG_GUEST_DBG, PN_DBG_GUEST_FPCR, PN_DBG_LIVE_MASK,
+    PN_DBG_LSFG_DUMP, PN_DBG_MEMLOG_IMG, PN_DBG_MESH_LOG, PN_DBG_NANSCAN, PN_DBG_NANSCAN_DUMP,
+    PN_DBG_NVN_CAPTURE, PN_DBG_NVN_SHDUMP, PN_DBG_PARTLOG, PN_DBG_PEEK_DUMP,
+    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_MASK, PN_DBG_PRESENT_TRACE, PN_DBG_PROF,
+    PN_DBG_PSO_MASK, PN_DBG_RANGE_WATCH, PN_DBG_RC_LOG, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG,
+    PN_DBG_SB_PEEK, PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SHARE_MISS, PN_DBG_SHLIB_CHECK,
+    PN_DBG_SKIP_FS, PN_DBG_STATS_OVERLAY, PN_DBG_SYNCLOG, PN_DBG_TBUF_LOG, PN_DBG_TEST_HANG,
+    PN_DBG_TEX_MASK, PN_DBG_TEX_PEEK, PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL,
+    PN_DBG_TS_LOG, PN_DBG_UB_PEEK, PN_DBG_VK_VALIDATE, PN_DBG_XP_TS, PN_DBG_ZEROLOG, PN_DBG_ZLOG,
+    PnDrawConfig, PnExecConfig, PnMemConfig, PnPresentConfig, PnPsoConfig, PnShaderConfig,
+    PnTexConfig, PnVulkanDevConfig,
 };
 
 #[cfg(test)]
@@ -142,39 +143,19 @@ mod tests {
         assert!(pn_epoch_active(1, PnEpochGateId::VkImgDeclRemake as u32, 0));
         assert!(!pn_epoch_active(1, PnEpochGateId::VkImgDead as u32, 0));
         assert!(!pn_epoch_active(1, PnEpochGateId::VkImgGpuOnce as u32, 0));
-        assert!(!pn_epoch_active(
-            1,
-            PnEpochGateId::NvnDropPoolFtOnFinalize as u32,
-            0
-        ));
+        assert!(!pn_epoch_active(1, PnEpochGateId::NvnDropPoolFtOnFinalize as u32, 0));
 
         // Baseline 2: epochs 1 and 2 active, epoch 3 & 4 inactive.
         assert!(pn_epoch_active(2, PnEpochGateId::VkImgDeclRemake as u32, 0));
         assert!(pn_epoch_active(2, PnEpochGateId::VkImgDead as u32, 0));
-        assert!(pn_epoch_active(
-            2,
-            PnEpochGateId::VkTexLingerFresh as u32,
-            0
-        ));
+        assert!(pn_epoch_active(2, PnEpochGateId::VkTexLingerFresh as u32, 0));
         assert!(!pn_epoch_active(2, PnEpochGateId::VkImgGpuOnce as u32, 0));
-        assert!(!pn_epoch_active(
-            2,
-            PnEpochGateId::PackerTargetedShaderSplit as u32,
-            0
-        ));
+        assert!(!pn_epoch_active(2, PnEpochGateId::PackerTargetedShaderSplit as u32, 0));
 
         // Baseline 3: epochs 1..3 active, epoch 4 inactive.
         assert!(pn_epoch_active(3, PnEpochGateId::VkImgGpuOnce as u32, 0));
-        assert!(!pn_epoch_active(
-            3,
-            PnEpochGateId::VkChunkBaseline600 as u32,
-            0
-        ));
-        assert!(!pn_epoch_active(
-            3,
-            PnEpochGateId::HostPowerAwareSpinFutex as u32,
-            0
-        ));
+        assert!(!pn_epoch_active(3, PnEpochGateId::VkChunkBaseline600 as u32, 0));
+        assert!(!pn_epoch_active(3, PnEpochGateId::HostPowerAwareSpinFutex as u32, 0));
 
         // Baseline 4 (current): all Vulkan, NVN, Host, and Packer gates active.
         for gate in EPOCH_GATES {
@@ -189,31 +170,11 @@ mod tests {
         let hold_chunk = pn_epoch_hold_bit(PnEpochGateId::VkChunkBaseline600 as u32);
         let hold_nvn = pn_epoch_hold_bit(PnEpochGateId::NvnDropPoolFtOnFinalize as u32);
         let holds = hold_chunk | hold_nvn;
-        assert!(!pn_epoch_active(
-            4,
-            PnEpochGateId::VkChunkBaseline600 as u32,
-            holds
-        ));
-        assert!(!pn_epoch_active(
-            4,
-            PnEpochGateId::NvnDropPoolFtOnFinalize as u32,
-            holds
-        ));
-        assert!(pn_epoch_active(
-            4,
-            PnEpochGateId::VkUbwcEnabled as u32,
-            holds
-        ));
-        assert!(pn_epoch_active(
-            4,
-            PnEpochGateId::HostCoopZeroIdle as u32,
-            holds
-        ));
-        assert!(pn_epoch_active(
-            4,
-            PnEpochGateId::PackerRewriterSpinWait as u32,
-            holds
-        ));
+        assert!(!pn_epoch_active(4, PnEpochGateId::VkChunkBaseline600 as u32, holds));
+        assert!(!pn_epoch_active(4, PnEpochGateId::NvnDropPoolFtOnFinalize as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::VkUbwcEnabled as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::HostCoopZeroIdle as u32, holds));
+        assert!(pn_epoch_active(4, PnEpochGateId::PackerRewriterSpinWait as u32, holds));
 
         // Invalid C integer gate IDs must never cause UB and must safely return false / 0.
         assert!(!pn_epoch_active(4, 0, 0));
@@ -262,7 +223,10 @@ mod tests {
             epoch_window_status_with_floor(1, 2, 4),
             PnBaselineWindowStatus::BelowFloor
         );
-        assert_eq!(pn_epoch_window_status(0), PnBaselineWindowStatus::InWindow);
+        assert_eq!(
+            pn_epoch_window_status(0),
+            PnBaselineWindowStatus::InWindow
+        );
         assert_eq!(
             pn_epoch_window_status(PN_EPOCH_CURRENT),
             PnBaselineWindowStatus::InWindow
@@ -279,21 +243,17 @@ mod tests {
             old_default: -1,
             retired: true,
         };
-        assert!(unsafe {
-            pn_epoch_gate_info(PnEpochGateId::PackerTargetedShaderSplit as u32, &mut info)
-        });
+        assert!(unsafe { pn_epoch_gate_info(PnEpochGateId::PackerTargetedShaderSplit as u32, &mut info) });
         assert_eq!(info.subsystem, PnEpochSubsystem::Packer);
         assert_eq!(info.epoch, 4);
         assert!(!info.retired);
-        assert!(!unsafe {
-            pn_epoch_gate_info(PnEpochGateId::VkImgDeclRemake as u32, std::ptr::null_mut())
-        });
+        assert!(!unsafe { pn_epoch_gate_info(PnEpochGateId::VkImgDeclRemake as u32, std::ptr::null_mut()) });
         assert!(!unsafe { pn_epoch_gate_info(9999, &mut info) });
     }
 
     #[test]
     fn epoch_legacy_default_lookup() {
-        use std::ffi::{CString, c_char};
+        use std::ffi::{c_char, CString};
 
         let cases = [
             ("DM_VK_IMG_DECL_REMAKE", 1u32, 0.0f64),
@@ -311,35 +271,23 @@ mod tests {
             let mut old = -99.0f64;
             let mut ep = 99u32;
 
-            assert!(
-                unsafe { pn_epoch_legacy_default(ckey.as_ptr(), 0, &mut old, &mut ep) },
-                "{key} baseline 0"
-            );
+            assert!(unsafe { pn_epoch_legacy_default(ckey.as_ptr(), 0, &mut old, &mut ep) }, "{key} baseline 0");
             assert_eq!(old, expected_old, "{key} old_default");
             assert_eq!(ep, epoch, "{key} epoch");
 
             old = -99.0;
             ep = 99;
-            assert!(
-                unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch - 1, &mut old, &mut ep) },
-                "{key} below epoch"
-            );
+            assert!(unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch - 1, &mut old, &mut ep) }, "{key} below epoch");
             assert_eq!(old, expected_old);
             assert_eq!(ep, epoch);
 
             old = -99.0;
             ep = 99;
-            assert!(
-                !unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch, &mut old, &mut ep) },
-                "{key} at epoch"
-            );
+            assert!(!unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch, &mut old, &mut ep) }, "{key} at epoch");
             assert_eq!(old, -99.0);
             assert_eq!(ep, 99);
 
-            assert!(
-                !unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch + 1, &mut old, &mut ep) },
-                "{key} above epoch"
-            );
+            assert!(!unsafe { pn_epoch_legacy_default(ckey.as_ptr(), epoch + 1, &mut old, &mut ep) }, "{key} above epoch");
             assert_eq!(old, -99.0);
             assert_eq!(ep, 99);
         }
@@ -349,10 +297,7 @@ mod tests {
         let mut ep = 99u32;
         for bad in ["UNKNOWN_GATE_KEY", "DM_VK_", ""] {
             let cbad = CString::new(bad).unwrap();
-            assert!(
-                !unsafe { pn_epoch_legacy_default(cbad.as_ptr(), 0, &mut old, &mut ep) },
-                "{bad}"
-            );
+            assert!(!unsafe { pn_epoch_legacy_default(cbad.as_ptr(), 0, &mut old, &mut ep) }, "{bad}");
             assert_eq!(old, -99.0);
             assert_eq!(ep, 99);
         }
@@ -360,12 +305,8 @@ mod tests {
         // Null pointer guards.
         let valid = CString::new("DM_VK_IMG_DEAD").unwrap();
         assert!(!unsafe { pn_epoch_legacy_default(std::ptr::null(), 0, &mut old, &mut ep) });
-        assert!(!unsafe {
-            pn_epoch_legacy_default(valid.as_ptr(), 0, std::ptr::null_mut(), &mut ep)
-        });
-        assert!(!unsafe {
-            pn_epoch_legacy_default(valid.as_ptr(), 0, &mut old, std::ptr::null_mut())
-        });
+        assert!(!unsafe { pn_epoch_legacy_default(valid.as_ptr(), 0, std::ptr::null_mut(), &mut ep) });
+        assert!(!unsafe { pn_epoch_legacy_default(valid.as_ptr(), 0, &mut old, std::ptr::null_mut()) });
         assert_eq!(old, -99.0);
         assert_eq!(ep, 99);
 
@@ -377,18 +318,9 @@ mod tests {
 
         // Once-per-gate log deduplication (pure mask helper + invalid-arg guards).
         let mask = AtomicU64::new(0);
-        assert!(crate::epochs::gate_log_once_bit(
-            &mask,
-            PnEpochGateId::VkImgDead
-        ));
-        assert!(!crate::epochs::gate_log_once_bit(
-            &mask,
-            PnEpochGateId::VkImgDead
-        ));
-        assert!(crate::epochs::gate_log_once_bit(
-            &mask,
-            PnEpochGateId::VkQuadDeriv
-        ));
+        assert!(crate::epochs::gate_log_once_bit(&mask, PnEpochGateId::VkImgDead));
+        assert!(!crate::epochs::gate_log_once_bit(&mask, PnEpochGateId::VkImgDead));
+        assert!(crate::epochs::gate_log_once_bit(&mask, PnEpochGateId::VkQuadDeriv));
         assert!(!unsafe { pn_epoch_legacy_log_once(std::ptr::null()) });
         assert!(!unsafe { pn_epoch_legacy_log_once(bad_utf8.as_ptr()) });
         let unknown = CString::new("UNKNOWN_GATE_KEY").unwrap();
@@ -470,20 +402,14 @@ thermal_cap_30fps = true
 
         // Verify all 15 subsystem policies.
         assert_eq!(cfg.gpu.tex_residency, PnTexResidencyPolicy::FixedMb);
-        assert_eq!(
-            cfg.gpu.tex_upload_track,
-            PnTexUploadTrackPolicy::FlushAndDirty
-        );
+        assert_eq!(cfg.gpu.tex_upload_track, PnTexUploadTrackPolicy::FlushAndDirty);
         assert_eq!(cfg.gpu.tex_linger, PnTexLingerPolicy::GpuDrawn);
         assert_eq!(cfg.gpu.tex_soft_mips, PnTexSoftMipsPolicy::Drop2);
         assert_eq!(cfg.gpu.render_pass, PnRenderPassPolicy::ClassicRp);
         assert_eq!(cfg.gpu.barrier_mode, PnBarrierModePolicy::StrictLegacy);
         assert_eq!(cfg.gpu.pso_prep, PnPsoPrepPolicy::ForcedIgnoreRam);
         assert_eq!(cfg.gpu.pso_async, PnPsoAsyncPolicy::SyncOnFrame);
-        assert_eq!(
-            cfg.gpu.sparse_textures,
-            PnSparseTexturePolicy::ForceEmulated
-        );
+        assert_eq!(cfg.gpu.sparse_textures, PnSparseTexturePolicy::ForceEmulated);
         assert_eq!(cfg.gpu.chunk_draws, 300);
         assert_eq!(cfg.nvn.replay_threading, PnNvnReplayThreadingPolicy::Inline);
         assert_eq!(cfg.nvn.dirty_block_kb, 128);
@@ -565,33 +491,18 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());
         assert_eq!(size_of::<PnGpuFloorPolicy>(), size_of::<u8>());
         assert_eq!(size_of::<PnConfigStrId>(), size_of::<u32>());
-        assert_eq!(
-            size_of::<PnVulkanDevConfig>() % align_of::<PnVulkanDevConfig>(),
-            0
-        );
+        assert_eq!(size_of::<PnVulkanDevConfig>() % align_of::<PnVulkanDevConfig>(), 0);
         assert_eq!(size_of::<PnPresentConfig>(), 28);
         assert_eq!(align_of::<PnPresentConfig>(), 4);
-        assert_eq!(
-            size_of::<PnPresentConfig>() % align_of::<PnPresentConfig>(),
-            0
-        );
+        assert_eq!(size_of::<PnPresentConfig>() % align_of::<PnPresentConfig>(), 0);
         assert_eq!(size_of::<PnPsoConfig>() % align_of::<PnPsoConfig>(), 0);
         assert_eq!(size_of::<PnDrawConfig>() % align_of::<PnDrawConfig>(), 0);
         assert_eq!(size_of::<PnTexConfig>() % align_of::<PnTexConfig>(), 0);
         assert_eq!(size_of::<PnExecConfig>() % align_of::<PnExecConfig>(), 0);
         assert_eq!(size_of::<PnMemConfig>() % align_of::<PnMemConfig>(), 0);
-        assert_eq!(
-            size_of::<PnShaderConfig>() % align_of::<PnShaderConfig>(),
-            0
-        );
-        assert_eq!(
-            size_of::<PnEngineConfig>() % align_of::<PnEngineConfig>(),
-            0
-        );
-        assert_eq!(
-            size_of::<PnLaunchSession>() % align_of::<PnLaunchSession>(),
-            0
-        );
+        assert_eq!(size_of::<PnShaderConfig>() % align_of::<PnShaderConfig>(), 0);
+        assert_eq!(size_of::<PnEngineConfig>() % align_of::<PnEngineConfig>(), 0);
+        assert_eq!(size_of::<PnLaunchSession>() % align_of::<PnLaunchSession>(), 0);
     }
 
     fn find_cbindgen() -> Option<PathBuf> {
@@ -639,18 +550,9 @@ thermal_cap_30fps = true
         assert_eq!(cfg_cool.memory.sys_resource, 0x1000_0000);
         assert_eq!(cfg_from_default.memory.address_space_bits, 36);
         assert_eq!(cfg_cool.memory.address_space_bits, 36);
-        assert_eq!(
-            cfg_from_default.pacing.present_interval,
-            PnPresentIntervalPolicy::Game
-        );
-        assert_eq!(
-            cfg_cool.pacing.present_interval,
-            PnPresentIntervalPolicy::Game
-        );
-        assert_eq!(
-            cfg_from_default.host.audio_clock,
-            PnAudioClockPolicy::Frames
-        );
+        assert_eq!(cfg_from_default.pacing.present_interval, PnPresentIntervalPolicy::Game);
+        assert_eq!(cfg_cool.pacing.present_interval, PnPresentIntervalPolicy::Game);
+        assert_eq!(cfg_from_default.host.audio_clock, PnAudioClockPolicy::Frames);
         assert_eq!(cfg_cool.host.audio_clock, PnAudioClockPolicy::Frames);
         assert!(cfg_from_default.memory.alloc_big_align);
         assert!(cfg_cool.memory.alloc_big_align);
@@ -660,15 +562,11 @@ thermal_cap_30fps = true
 
         let flush_toml = "format = \"pnk-runtime/1\"\n[pacing]\nfps_step_elapsed = true\n[display_defaults]\nop_mode = \"auto\"\n[policies.gpu]\ntex_upload_track = \"flush\"\n";
         let cfg_flush = PnEngineConfig::from_runtime_toml(flush_toml).expect("flush runtime.toml");
-        assert_eq!(
-            cfg_flush.gpu.tex_upload_track,
-            PnTexUploadTrackPolicy::Flush
-        );
+        assert_eq!(cfg_flush.gpu.tex_upload_track, PnTexUploadTrackPolicy::Flush);
         assert_eq!(cfg_flush.display.op_mode, PnOpModePolicy::Auto);
         assert!(cfg_flush.pacing.fps_step_elapsed);
 
-        let legacy_console =
-            "format = \"pnk-runtime/1\"\n[display_defaults]\nop_mode = \"console\"\n";
+        let legacy_console = "format = \"pnk-runtime/1\"\n[display_defaults]\nop_mode = \"console\"\n";
         assert!(PnEngineConfig::from_runtime_toml(legacy_console).is_err());
     }
 
@@ -679,10 +577,7 @@ thermal_cap_30fps = true
             .parent()
             .and_then(|p| p.parent())
             .expect("crates/rt-config lives two levels below repo root");
-        let header_path = repo_root
-            .join("engine")
-            .join("include")
-            .join("pn_engine_config.h");
+        let header_path = repo_root.join("engine").join("include").join("pn_engine_config.h");
         assert!(
             header_path.is_file(),
             "missing checked-in header at {}",
@@ -760,10 +655,7 @@ thermal_cap_30fps = true
         for gate in [PnEpochGateId::VkReupSame, PnEpochGateId::VkUbInc] {
             assert!(!pn_epoch_active(2, gate as u32, 0));
             assert!(pn_epoch_active(3, gate as u32, 0));
-            assert_eq!(
-                find_gate(gate).map(|g| (g.epoch, g.old_default)),
-                Some((3, 0))
-            );
+            assert_eq!(find_gate(gate).map(|g| (g.epoch, g.old_default)), Some((3, 0)));
         }
         let old = pn_engine_config_for_baseline(2, 0);
         assert!(!old.gpu.reup_same && !old.gpu.ub_inc);
@@ -786,11 +678,7 @@ thermal_cap_30fps = true
             c.shader.quad_deriv
         };
         assert!(!quad(3, 0, "") && quad(4, 0, ""));
-        assert!(!quad(
-            4,
-            pn_epoch_hold_bit(PnEpochGateId::VkQuadDeriv as u32),
-            ""
-        ));
+        assert!(!quad(4, pn_epoch_hold_bit(PnEpochGateId::VkQuadDeriv as u32), ""));
         assert!(quad(3, 0, "1") && !quad(4, 0, "0"));
         assert!(!quad(3, 0, "-1") && quad(4, 0, "-1"));
 
@@ -823,7 +711,7 @@ thermal_cap_30fps = true
         assert_eq!(ctl.readback_log.load(Ordering::Relaxed), 0);
         assert!(ctl.apply_kv("DM_VK_READBACK_LOG", Some("1")));
         assert_eq!(ctl.readback_log.load(Ordering::Relaxed), 1);
-        ctl.apply_kv("DM_VK_READBACK_LOG", Some("0.5")); // (int)strtod, as VKA_ENV read it
+        ctl.apply_kv("DM_VK_READBACK_LOG", Some("0.5"));   // (int)strtod, as VKA_ENV read it
         assert_eq!(ctl.readback_log.load(Ordering::Relaxed), 0);
         ctl.apply_kv("DM_VK_READBACK_LOG", None);
         assert_eq!(ctl.readback_log.load(Ordering::Relaxed), 0);
@@ -858,9 +746,7 @@ thermal_cap_30fps = true
 
         let parse_mailbox = |val: Option<&str>| {
             let mut cfg = PnEngineConfig::default();
-            cfg.apply_env_with(|k| {
-                (k == "DM_VK_MAILBOX").then(|| val.unwrap_or_default().to_owned())
-            });
+            cfg.apply_env_with(|k| (k == "DM_VK_MAILBOX").then(|| val.unwrap_or_default().to_owned()));
             cfg.present.mailbox
         };
 

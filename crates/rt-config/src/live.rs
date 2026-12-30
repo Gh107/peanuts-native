@@ -4,7 +4,7 @@
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 use crate::parse::{
@@ -15,11 +15,11 @@ use crate::policy::PnOpModePolicy;
 use crate::vulkan::{
     PN_DBG_BIND_LOG, PN_DBG_BISECT, PN_DBG_DISPATCH_LOG, PN_DBG_DISPATCH_SKIP,
     PN_DBG_DISPATCH_SKIP_KEY, PN_DBG_DONE_LAST, PN_DBG_DRAW_SKIP_KEY, PN_DBG_EAGER_TEX,
-    PN_DBG_GPL_PROBE, PN_DBG_GPU_FLOOR_LOG, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST, PN_DBG_LSFG_DUMP,
-    PN_DBG_MEMLOG_IMG, PN_DBG_NANSCAN_DUMP, PN_DBG_PARTLOG, PN_DBG_POOL_SLOT_BIND,
-    PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG, PN_DBG_SB_WATCH,
-    PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_SYNCLOG, PN_DBG_TBUF_LOG, PN_DBG_TEX_STATS,
-    PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
+    PN_DBG_GPL_PROBE, PN_DBG_GPUPROF, PN_DBG_GPUPROF_LIST, PN_DBG_GPU_FLOOR_LOG,
+    PN_DBG_LSFG_DUMP, PN_DBG_MEMLOG_IMG, PN_DBG_NANSCAN_DUMP, PN_DBG_PARTLOG,
+    PN_DBG_POOL_SLOT_BIND, PN_DBG_PRESENT_TRACE, PN_DBG_PROF, PN_DBG_RT_LOG, PN_DBG_SAMP_LOG,
+    PN_DBG_SB_WATCH, PN_DBG_SHADER_STATS, PN_DBG_SKIP_FS, PN_DBG_SYNCLOG, PN_DBG_TBUF_LOG,
+    PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
 /// Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
@@ -984,16 +984,14 @@ impl PnLiveControls {
         match key {
             // ---- Quick-menu / original 40 keys ----
             "DM_LSFG" => {
-                self.lsfg_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.lsfg_enabled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_LSFG_MULT" => {
                 let m = v.and_then(parse_c_u32).unwrap_or(2).clamp(2, 4);
                 self.lsfg_mult.store(m, Ordering::Release);
             }
             "DM_LSFG_TARGET" => {
-                self.lsfg_target
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.lsfg_target.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_LSFG_FLOW" => {
                 let fl = match v.and_then(parse_c_u32) {
@@ -1003,30 +1001,25 @@ impl PnLiveControls {
                 self.lsfg_flow_pct.store(fl, Ordering::Release);
             }
             "DM_LSFG_MIN_FPS" => {
-                self.lsfg_min_fps
-                    .store(v.and_then(parse_c_u32).unwrap_or(30), Ordering::Release);
+                self.lsfg_min_fps.store(v.and_then(parse_c_u32).unwrap_or(30), Ordering::Release);
             }
             "DM_VK_FSR" => {
-                self.fsr_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.fsr_enabled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_FSR_SHARP" => {
                 let s = v.and_then(parse_c_f32).unwrap_or(0.25);
-                self.fsr_sharp_stops_bits
-                    .store(s.to_bits(), Ordering::Release);
+                self.fsr_sharp_stops_bits.store(s.to_bits(), Ordering::Release);
             }
             "DM_VK_FSR3_SHARP" => {
                 let s = v.and_then(parse_c_f32).unwrap_or(0.5);
                 self.fsr3_sharp_bits.store(s.to_bits(), Ordering::Release);
             }
             "DM_VK_NDSR" => {
-                self.ndsr_mode
-                    .store(v.and_then(parse_c_u32).unwrap_or(4), Ordering::Release);
+                self.ndsr_mode.store(v.and_then(parse_c_u32).unwrap_or(4), Ordering::Release);
             }
             "DM_VK_NDSR_SHARP" => {
                 let s = v.and_then(parse_c_f32).unwrap_or(0.25);
-                self.ndsr_sharp_stops_bits
-                    .store(s.to_bits(), Ordering::Release);
+                self.ndsr_sharp_stops_bits.store(s.to_bits(), Ordering::Release);
             }
             "DM_VK_NDSR_INPUT" => {
                 let mode = match v.map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -1037,42 +1030,33 @@ impl PnLiveControls {
                 self.ndsr_input_mode.store(mode, Ordering::Release);
             }
             "DM_VK_GSR2_CLARITY" => {
-                self.gsr2_clarity
-                    .store(v.and_then(parse_c_u32).unwrap_or(2), Ordering::Release);
+                self.gsr2_clarity.store(v.and_then(parse_c_u32).unwrap_or(2), Ordering::Release);
             }
             "DM_VK_DLSS" => {
-                self.dlss_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
-                self.dlss_mode
-                    .store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
+                self.dlss_enabled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.dlss_mode.store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
             }
             "DM_VK_DLSS_SHARP" => {
-                self.dlss_sharp
-                    .store(v.and_then(parse_c_u32).unwrap_or(15), Ordering::Release);
+                self.dlss_sharp.store(v.and_then(parse_c_u32).unwrap_or(15), Ordering::Release);
             }
             "DM_VK_PRESENT_NEAREST" => {
-                self.present_nearest
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.present_nearest.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_PRESENT_SGSR" => {
-                self.present_sgsr
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.present_sgsr.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_CRT" => {
-                self.crt_mode
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.crt_mode.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_CRT_LINES" => {
                 let l = v.and_then(parse_c_f32).unwrap_or(0.0);
                 self.crt_lines_bits.store(l.to_bits(), Ordering::Release);
             }
             "DM_VK_OVERLAY" => {
-                self.overlay_visible
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.overlay_visible.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_STRETCH" => {
-                self.picture_stretch
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.picture_stretch.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_PICTURE_SIZE" => {
                 let ps = v.and_then(parse_c_u32).unwrap_or(100).clamp(50, 100);
@@ -1081,38 +1065,27 @@ impl PnLiveControls {
             "DM_VK_PICTURE_ASPECT" => {
                 let packed = v
                     .and_then(|s| s.split_once(':'))
-                    .and_then(|(a, b)| {
-                        Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?))
-                    })
+                    .and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?)))
                     .filter(|&(aw, ah)| aw > 0 && ah > 0)
-                    .map_or(0, |(aw, ah)| {
-                        (((aw as u32) & 0xFFFF) << 16) | ((ah as u32) & 0xFFFF)
-                    });
+                    .map_or(0, |(aw, ah)| (((aw as u32) & 0xFFFF) << 16) | ((ah as u32) & 0xFFFF));
                 self.picture_aspect_packed.store(packed, Ordering::Release);
             }
             "DM_VK_PRETRANSFORM" => {
-                self.pretransform
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pretransform.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PRESENT_DEADLINE" => {
-                self.present_deadline
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.present_deadline.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_DRS" => {
                 let packed = v
                     .and_then(|s| s.split_once(','))
-                    .and_then(|(a, b)| {
-                        Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?))
-                    })
+                    .and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?)))
                     .filter(|&(lo, hi)| lo > 0 && hi > 0)
-                    .map_or(0, |(lo, hi)| {
-                        (((lo as u32) & 0xFFFF) << 16) | ((hi as u32) & 0xFFFF)
-                    });
+                    .map_or(0, |(lo, hi)| (((lo as u32) & 0xFFFF) << 16) | ((hi as u32) & 0xFFFF));
                 self.drs_range_packed.store(packed, Ordering::Release);
             }
             "DM_DYNAMIC_RESOLUTION" => {
-                self.dynamic_resolution
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.dynamic_resolution.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_OPMODE" => {
                 let op = match v.map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -1124,20 +1097,13 @@ impl PnLiveControls {
                 self.opmode.store(op, Ordering::Release);
             }
             "DM_RUMBLE" => {
-                self.rumble_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.rumble_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_RUMBLE_GAIN" => {
-                self.rumble_gain_bits.store(
-                    v.and_then(parse_c_f32).unwrap_or(1.0).to_bits(),
-                    Ordering::Release,
-                );
+                self.rumble_gain_bits.store(v.and_then(parse_c_f32).unwrap_or(1.0).to_bits(), Ordering::Release);
             }
             "DM_PAD_DEADZONE" => {
-                self.pad_deadzone_bits.store(
-                    v.and_then(parse_c_f32).unwrap_or(0.1).to_bits(),
-                    Ordering::Release,
-                );
+                self.pad_deadzone_bits.store(v.and_then(parse_c_f32).unwrap_or(0.1).to_bits(), Ordering::Release);
             }
             "DM_PAD_ANTI_DEADZONE" => {
                 let (l, r) = if let Some(s) = v {
@@ -1148,71 +1114,53 @@ impl PnLiveControls {
                 } else {
                     (0.0, 0.0)
                 };
-                self.pad_anti_deadzone_l_bits
-                    .store(l.to_bits(), Ordering::Release);
-                self.pad_anti_deadzone_r_bits
-                    .store(r.to_bits(), Ordering::Release);
+                self.pad_anti_deadzone_l_bits.store(l.to_bits(), Ordering::Release);
+                self.pad_anti_deadzone_r_bits.store(r.to_bits(), Ordering::Release);
             }
             "DM_PAD_LABELLED" => {
-                self.pad_labelled
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.pad_labelled.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_MOTION" => {
-                self.motion_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.motion_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_PAD_MOTION" => {
-                self.pad_motion_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pad_motion_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_MOTION_SENS" => {
-                self.motion_sens_bits.store(
-                    v.and_then(parse_c_f32).unwrap_or(1.0).to_bits(),
-                    Ordering::Release,
-                );
+                self.motion_sens_bits.store(v.and_then(parse_c_f32).unwrap_or(1.0).to_bits(), Ordering::Release);
             }
 
             // ---- Present live controls ----
             "DM_LSFG_GEN_PREWAIT" => {
-                self.lsfg_gen_prewait
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.lsfg_gen_prewait.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_FRAME_RATE" => {
-                self.present_frame_rate
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.present_frame_rate.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_FRAME_RATE_HOLD" => {
-                self.present_frame_rate_hold_ms
-                    .store(v.and_then(parse_c_u32).unwrap_or(5000), Ordering::Release);
+                self.present_frame_rate_hold_ms.store(v.and_then(parse_c_u32).unwrap_or(5000), Ordering::Release);
             }
             "DM_VK_PRESENT_GATE_WAIT" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(-1.0);
-                self.present_gate_wait_ms_bits
-                    .store(ms.to_bits(), Ordering::Release);
+                self.present_gate_wait_ms_bits.store(ms.to_bits(), Ordering::Release);
             }
             "DM_VK_PRESENT_GRID" => {
-                self.present_grid
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.present_grid.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PRESENT_PREWAIT" => {
-                self.present_prewait
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.present_prewait.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_FG_GRID" => {
-                self.fg_grid
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.fg_grid.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_ACQ_CPU_WAIT" => {
-                self.acq_cpu_wait
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.acq_cpu_wait.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_SWAP_RB" => {
-                self.swap_rb
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.swap_rb.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PRESENT_QUEUE" => {
-                self.present_queue
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.present_queue.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PRESENT_TRACE" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1220,12 +1168,10 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_PRESENT_TRACE, on);
             }
             "DM_VK_PRESENT_BY_STORAGE" => {
-                self.present_by_storage
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.present_by_storage.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PACE_PANEL" => {
-                self.pace_panel
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pace_panel.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
 
             // ---- Device / GPU floor / Timeline live controls ----
@@ -1234,14 +1180,10 @@ impl PnLiveControls {
                 self.hang_s_bits.store(s.to_bits(), Ordering::Release);
             }
             "DM_VK_HANG_EXIT" => {
-                self.hang_exit
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.hang_exit.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_WATCHDOG" => {
-                let s = v
-                    .and_then(parse_c_f32)
-                    .filter(|s| s.is_finite() && *s > 0.0)
-                    .unwrap_or(0.0);
+                let s = v.and_then(parse_c_f32).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
                 self.watchdog_s_bits.store(s.to_bits(), Ordering::Release);
             }
             "DM_VK_TL_POLL" => {
@@ -1256,16 +1198,14 @@ impl PnLiveControls {
             }
             "DM_VK_UPLOAD_INFLIGHT_MB" => {
                 let mb = v.and_then(parse_c_f32).unwrap_or(256.0);
-                self.upload_inflight_mb_bits
-                    .store(mb.to_bits(), Ordering::Release);
+                self.upload_inflight_mb_bits.store(mb.to_bits(), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR" => {
                 let s = v.and_then(parse_c_i32).unwrap_or(100).clamp(0, 100);
                 self.gpu_floor_pct.store(s, Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_AUTO" => {
-                self.gpu_floor_auto
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.gpu_floor_auto.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_VIA" => {
                 let m = match v.map(|s| s.to_ascii_lowercase()).as_deref() {
@@ -1277,36 +1217,29 @@ impl PnLiveControls {
                 self.gpu_floor_via.store(m, Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_ADPF" => {
-                self.gpu_floor_adpf
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.gpu_floor_adpf.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_PERIOD" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(0.0);
-                self.gpu_floor_period_ms_bits
-                    .store(ms.to_bits(), Ordering::Release);
+                self.gpu_floor_period_ms_bits.store(ms.to_bits(), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_HI" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(-1.0);
-                self.gpu_floor_hi_ms_bits
-                    .store(ms.to_bits(), Ordering::Release);
+                self.gpu_floor_hi_ms_bits.store(ms.to_bits(), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_LO" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(5.0);
-                self.gpu_floor_lo_ms_bits
-                    .store(ms.to_bits(), Ordering::Release);
+                self.gpu_floor_lo_ms_bits.store(ms.to_bits(), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_OVER" => {
                 let ms = v.and_then(parse_c_f32).unwrap_or(0.5);
-                self.gpu_floor_over_ms_bits
-                    .store(ms.to_bits(), Ordering::Release);
+                self.gpu_floor_over_ms_bits.store(ms.to_bits(), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_SMOOTH" => {
-                self.gpu_floor_smooth
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.gpu_floor_smooth.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_CPU_GUARD" => {
-                self.gpu_floor_cpu_guard
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.gpu_floor_cpu_guard.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_GPU_FLOOR_LOG" => {
                 let lv = v.and_then(parse_c_u32).unwrap_or(0);
@@ -1314,26 +1247,21 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_GPU_FLOOR_LOG, lv > 0);
             }
             "PN_GPU_FLOOR_BEAT" => {
-                self.gpu_floor_beat
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.gpu_floor_beat.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "PN_GPU_FLOOR_BEAT_MS" => {
-                self.gpu_floor_beat_ms
-                    .store(v.and_then(parse_c_u32).unwrap_or(8), Ordering::Release);
+                self.gpu_floor_beat_ms.store(v.and_then(parse_c_u32).unwrap_or(8), Ordering::Release);
             }
 
             // ---- PSO live controls ----
             "DM_VK_PCACHE_SAVE_S" => {
-                self.pcache_save_s
-                    .store(v.and_then(parse_c_u32).unwrap_or(20), Ordering::Release);
+                self.pcache_save_s.store(v.and_then(parse_c_u32).unwrap_or(20), Ordering::Release);
             }
             "DM_VK_PCACHE_SAVE_BIG_S" => {
-                self.pcache_save_big_s
-                    .store(v.and_then(parse_c_u32).unwrap_or(150), Ordering::Release);
+                self.pcache_save_big_s.store(v.and_then(parse_c_u32).unwrap_or(150), Ordering::Release);
             }
             "DM_VK_PREWARM_KEEP" => {
-                self.prewarm_keep
-                    .store(v.and_then(parse_c_u32).unwrap_or(16384), Ordering::Release);
+                self.prewarm_keep.store(v.and_then(parse_c_u32).unwrap_or(16384), Ordering::Release);
             }
             "DM_VK_GPL_PROBE" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1341,46 +1269,35 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_GPL_PROBE, on);
             }
             "DM_VK_GPL_GIVEUP" => {
-                self.gpl_giveup
-                    .store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
+                self.gpl_giveup.store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
             }
             "DM_VK_GPL_OPT" => {
-                self.gpl_opt
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.gpl_opt.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PSO_SLOTS" => {
-                self.pso_slots
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.pso_slots.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PSO_PREFETCH" => {
-                self.pso_prefetch
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
-                self.pso_prefetch_mode
-                    .store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                self.pso_prefetch.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pso_prefetch_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_PSO_FIRST_ATLAS" => {
-                self.pso_first_atlas
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.pso_first_atlas.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_CS_ASYNC" => {
-                self.cs_async
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.cs_async.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_CS_ASYNC_RETYPE" => {
-                self.cs_async_retype
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.cs_async_retype.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PSO_ORDER" => {
-                self.pso_order
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pso_order.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_SKIP_NDVE" => {
-                self.skip_ndve
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.skip_ndve.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PUSH_DESC" => {
-                self.push_desc
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.push_desc.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
 
             // ---- Draw live controls ----
@@ -1392,8 +1309,7 @@ impl PnLiveControls {
                 self.draw_mode.store(m, Ordering::Release);
             }
             "DM_VK_TBUF_STATIC" => {
-                self.tbuf_static
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.tbuf_static.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_PROF" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1401,92 +1317,70 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_PROF, on);
             }
             "DM_VK_PACE_LOG" => {
-                self.pace_log_ms
-                    .store(v.and_then(parse_c_i32).unwrap_or(5000), Ordering::Release);
+                self.pace_log_ms.store(v.and_then(parse_c_i32).unwrap_or(5000), Ordering::Release);
             }
             "DM_VK_PACE_PROF" => {
-                self.pace_prof
-                    .store(v.and_then(parse_c_i32).unwrap_or(16), Ordering::Release);
+                self.pace_prof.store(v.and_then(parse_c_i32).unwrap_or(16), Ordering::Release);
             }
             "DM_VK_DYN_FILTER" => {
-                self.dyn_filter
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.dyn_filter.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PASS_KEEP" => {
-                self.pass_keep
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pass_keep.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VB_FILTER" => {
-                self.vb_filter
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.vb_filter.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VIN_SKIP" => {
-                self.vin_skip
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.vin_skip.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VATTR_CLEAR" => {
-                self.vattr_clear
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.vattr_clear.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_UB_DEFER" => {
-                self.ub_defer
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.ub_defer.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_UB_DEFER_OUTSIDE" => {
-                self.ub_defer_outside
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.ub_defer_outside.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BC_RT" => {
-                self.bc_rt
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bc_rt.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_RP_AREA" => {
-                self.rp_area
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.rp_area.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_LRZ_TOUCH" => {
-                self.lrz_touch
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.lrz_touch.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_DS_PASS" => {
-                self.ds_pass
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.ds_pass.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BAR_KEEP" => {
-                self.bar_keep
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bar_keep.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_RD_GW" => {
-                self.rd_gw
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.rd_gw.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_DRV_MEMO" => {
-                self.drv_memo
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.drv_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_DRV_STAMP" => {
-                self.drv_stamp
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.drv_stamp.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BIND_REUSE" => {
-                self.bind_reuse
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.bind_reuse.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_INSTANCE" => {
-                self.instance_coalesce
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.instance_coalesce.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TBUF" => {
-                self.tbuf_mode
-                    .store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                self.tbuf_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_TBUF_GW" => {
-                self.tbuf_gw
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.tbuf_gw.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TBUF_COPY" => {
-                self.tbuf_copy
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.tbuf_copy.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_TBUF_HOT" => {
                 let kb = v.and_then(parse_c_f32).unwrap_or(1.0);
@@ -1498,88 +1392,67 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_TBUF_LOG, n > 0);
             }
             "DM_VK_SB_GW" => {
-                self.sb_gw
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.sb_gw.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TEXU_ELEM" => {
-                self.texu_elem
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.texu_elem.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_CS_IMG_ALIAS" => {
-                self.cs_img_alias
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.cs_img_alias.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_PUSH_DELTA" => {
-                self.push_delta
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.push_delta.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_RGBA8UI_PLAIN" => {
-                self.rgba8ui_plain
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.rgba8ui_plain.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_DS_CLEAR_PASS" => {
-                self.ds_clear_pass
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.ds_clear_pass.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_SCRATCH_DEPTH" => {
-                self.scratch_depth
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.scratch_depth.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_TBUF_KEEP_PASS" => {
-                self.tbuf_keep_pass
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.tbuf_keep_pass.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TABLE_PREMAKE" => {
-                self.table_premake
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.table_premake.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VEGETATION" => {
-                self.vegetation
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.vegetation.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ARM_RES_ATOMIC" => {
-                self.arm_res_atomic
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.arm_res_atomic.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_MESH_PREPASS_SKIP" => {
-                self.mesh_prepass_skip
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.mesh_prepass_skip.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_MESH_PREPASS_DEPTH" => {
-                self.mesh_prepass_depth
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.mesh_prepass_depth.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_MESH_PREPASS_SIDE" => {
-                self.mesh_prepass_side
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.mesh_prepass_side.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_MDI_GPU" => {
-                self.mdi_gpu
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.mdi_gpu.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_DLOOP_KEEP" => {
-                self.dloop_keep
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.dloop_keep.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_DEPTH_FEEDBACK_SPLIT" => {
-                self.depth_feedback_split
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.depth_feedback_split.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BLEND_COPY" => {
-                self.blend_copy
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.blend_copy.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_OQ_SYSMEM" => {
-                self.oq_sysmem
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.oq_sysmem.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_IMG_RETYPE" => {
-                self.img_retype
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.img_retype.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_IMG_FLOAT" => {
-                self.img_float
-                    .store(v.and_then(parse_c_u32).unwrap_or(2), Ordering::Release);
+                self.img_float.store(v.and_then(parse_c_u32).unwrap_or(2), Ordering::Release);
             }
             "DM_VK_DISPATCH_LOG" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1587,8 +1460,7 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_DISPATCH_LOG, on);
             }
             "DM_VK_DISPATCH_ORDER" => {
-                self.dispatch_order
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.dispatch_order.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_SAMP_LOG" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1611,44 +1483,32 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_XP_TS, mask != 0);
             }
             "DM_VK_LOG_FROM" => {
-                self.log_from_frame.store(
-                    v.and_then(parse_c_u32).unwrap_or(0) as u64,
-                    Ordering::Release,
-                );
+                self.log_from_frame.store(v.and_then(parse_c_u32).unwrap_or(0) as u64, Ordering::Release);
             }
             "DM_VK_LOG_LINES" => {
-                self.log_lines_limit
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.log_lines_limit.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_RT_LOG" => {
                 let (w, h) = v
                     .and_then(|s| s.split_once('x').or_else(|| s.split_once('X')))
-                    .and_then(|(a, b)| {
-                        Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
-                    })
+                    .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
                     .unwrap_or((0, 0));
                 self.rt_log_w.store(w, Ordering::Release);
                 self.rt_log_h.store(h, Ordering::Release);
                 self.set_dbg_flag(PN_DBG_RT_LOG, w > 0 && h > 0);
             }
             "DM_VK_RT_LOG_LINES" => {
-                self.rt_log_lines
-                    .store(v.and_then(parse_c_i32).unwrap_or(400), Ordering::Release);
+                self.rt_log_lines.store(v.and_then(parse_c_i32).unwrap_or(400), Ordering::Release);
             }
             "DM_VK_RANGE_WATCH_FRAMES" => {
-                self.range_watch_frames
-                    .store(v.and_then(parse_c_u32).unwrap_or(3), Ordering::Release);
+                self.range_watch_frames.store(v.and_then(parse_c_u32).unwrap_or(3), Ordering::Release);
             }
             "DM_VK_BISECT" => {
                 let parsed = v.and_then(|s| {
                     let mut parts = s.split(':');
                     let st = parts.next()?.trim().parse::<i32>().ok()?;
-                    let mask =
-                        u64::from_str_radix(parts.next()?.trim().trim_start_matches("0x"), 16)
-                            .ok()?;
-                    let val_hex =
-                        u64::from_str_radix(parts.next()?.trim().trim_start_matches("0x"), 16)
-                            .ok()?;
+                    let mask = u64::from_str_radix(parts.next()?.trim().trim_start_matches("0x"), 16).ok()?;
+                    let val_hex = u64::from_str_radix(parts.next()?.trim().trim_start_matches("0x"), 16).ok()?;
                     if (0..8).contains(&st) {
                         Some((st, mask, val_hex))
                     } else {
@@ -1670,20 +1530,22 @@ impl PnLiveControls {
                     }
                 }
             }
-            "DM_VK_DISPATCH_SKIP" => match v.and_then(parse_dispatch_skip) {
-                Some((from, to)) => {
-                    self.dispatch_skip_from.store(from, Ordering::Release);
-                    self.dispatch_skip_to.store(to, Ordering::Release);
-                    self.dispatch_skip_active.store(true, Ordering::Release);
-                    self.set_dbg_flag(PN_DBG_DISPATCH_SKIP, true);
+            "DM_VK_DISPATCH_SKIP" => {
+                match v.and_then(parse_dispatch_skip) {
+                    Some((from, to)) => {
+                        self.dispatch_skip_from.store(from, Ordering::Release);
+                        self.dispatch_skip_to.store(to, Ordering::Release);
+                        self.dispatch_skip_active.store(true, Ordering::Release);
+                        self.set_dbg_flag(PN_DBG_DISPATCH_SKIP, true);
+                    }
+                    None => {
+                        self.dispatch_skip_active.store(false, Ordering::Release);
+                        self.dispatch_skip_from.store(0, Ordering::Release);
+                        self.dispatch_skip_to.store(u64::MAX, Ordering::Release);
+                        self.set_dbg_flag(PN_DBG_DISPATCH_SKIP, false);
+                    }
                 }
-                None => {
-                    self.dispatch_skip_active.store(false, Ordering::Release);
-                    self.dispatch_skip_from.store(0, Ordering::Release);
-                    self.dispatch_skip_to.store(u64::MAX, Ordering::Release);
-                    self.set_dbg_flag(PN_DBG_DISPATCH_SKIP, false);
-                }
-            },
+            }
             "DM_VK_SKIP_FS" => {
                 let mut keys = [0u64; 8];
                 let count = v.map_or(0, |s| parse_hex_list(s, &mut keys));
@@ -1696,59 +1558,46 @@ impl PnLiveControls {
 
             // ---- Tex live controls ----
             "DM_VK_BAR_SCOPED" => {
-                self.bar_scoped
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bar_scoped.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TEX_FOLLOW" => {
-                self.tex_follow_mode
-                    .store(v.and_then(parse_c_u32).unwrap_or(1), Ordering::Release);
+                self.tex_follow_mode.store(v.and_then(parse_c_u32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_SPARSE_RES" => {
                 let res_mb = v.and_then(|s| parse_opt_f32(s, "res_mb")).unwrap_or(32.0);
-                let dense_mb = v
-                    .and_then(|s| parse_opt_f32(s, "dense_mb"))
-                    .unwrap_or(128.0);
-                self.sparse_res_mb_bits
-                    .store(res_mb.to_bits(), Ordering::Release);
-                self.sparse_dense_mb_bits
-                    .store(dense_mb.to_bits(), Ordering::Release);
+                let dense_mb = v.and_then(|s| parse_opt_f32(s, "dense_mb")).unwrap_or(128.0);
+                self.sparse_res_mb_bits.store(res_mb.to_bits(), Ordering::Release);
+                self.sparse_dense_mb_bits.store(dense_mb.to_bits(), Ordering::Release);
             }
             "DM_VK_UBWC" => {
-                self.ubwc
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.ubwc.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ZSHARE" => {
-                self.zshare
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.zshare.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ZSHARE_MAX_MB" => {
                 let mb = v.and_then(parse_c_f32).unwrap_or(-1.0);
-                self.zshare_max_mb_bits
-                    .store(mb.to_bits(), Ordering::Release);
+                self.zshare_max_mb_bits.store(mb.to_bits(), Ordering::Release);
             }
             "DM_VK_BIGIMG_MB" => {
                 let mb = v.and_then(parse_c_f32).unwrap_or(64.0);
                 self.bigimg_mb_bits.store(mb.to_bits(), Ordering::Release);
             }
             "DM_VK_TEX_TRACK" => {
-                self.tex_track
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.tex_track.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BANDS" => {
-                self.bands
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bands.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TEX_SOFT" => {
-                self.tex_soft
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.tex_soft.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_TEX_SOFT_LEVELS" => {
                 let lv = v.and_then(parse_c_u32).unwrap_or(1).clamp(1, 3);
                 self.tex_soft_levels.store(lv, Ordering::Release);
             }
             "DM_VK_IMG_RESERVE_MB" => {
-                self.img_reserve_mb
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.img_reserve_mb.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_IMG_PSI" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(true);
@@ -1756,120 +1605,86 @@ impl PnLiveControls {
                 let ease = v.and_then(|s| parse_opt_f32(s, "ease")).unwrap_or(3.0);
                 let shrink = v.and_then(|s| parse_opt_f32(s, "shrink")).unwrap_or(25.0);
                 self.img_psi_enabled.store(on, Ordering::Release);
-                self.img_psi_hold_bits
-                    .store(hold.to_bits(), Ordering::Release);
-                self.img_psi_ease_bits
-                    .store(ease.to_bits(), Ordering::Release);
-                self.img_psi_shrink_bits
-                    .store(shrink.to_bits(), Ordering::Release);
+                self.img_psi_hold_bits.store(hold.to_bits(), Ordering::Release);
+                self.img_psi_ease_bits.store(ease.to_bits(), Ordering::Release);
+                self.img_psi_shrink_bits.store(shrink.to_bits(), Ordering::Release);
             }
             "DM_VK_IMG_GPU_ONCE" => {
-                self.img_gpu_once
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.img_gpu_once.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_REUP_SAME" => {
-                self.reup_same.store(
-                    v.and_then(parse_c_bool).map_or(-1, i32::from),
-                    Ordering::Release,
-                );
+                self.reup_same.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
             }
             "DM_VK_UPLOAD_FINITE" => {
-                self.upload_finite.store(
-                    v.and_then(parse_c_bool).map_or(-1, i32::from),
-                    Ordering::Release,
-                );
+                self.upload_finite.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
             }
             "DM_VK_REUP_LOG" => {
-                self.reup_log_ms
-                    .store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.reup_log_ms.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_TS_GAIN" => {
-                self.ts_gain_pct.store(
-                    v.and_then(parse_c_u32).unwrap_or(100).clamp(10, 400),
-                    Ordering::Release,
-                );
+                self.ts_gain_pct
+                    .store(v.and_then(parse_c_u32).unwrap_or(100).clamp(10, 400), Ordering::Release);
             }
             "DM_VK_CUBE_EVERY" => {
-                self.cube_every.store(
-                    v.and_then(parse_c_u32).unwrap_or(1).max(1),
-                    Ordering::Release,
-                );
+                self.cube_every
+                    .store(v.and_then(parse_c_u32).unwrap_or(1).max(1), Ordering::Release);
             }
             "DM_VK_PSO_MISS_BUDGET_MS" => {
-                self.pso_miss_budget_ms.store(
-                    v.and_then(parse_c_i32).map_or(-1, |x| x.max(-1)),
-                    Ordering::Release,
-                );
+                self.pso_miss_budget_ms
+                    .store(v.and_then(parse_c_i32).map_or(-1, |x| x.max(-1)), Ordering::Release);
             }
             "DM_VK_READBACK_LOG" => {
-                self.readback_log
-                    .store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.readback_log.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_NVN_OVERLAP_STATS" => {
-                self.nvn_overlap_stats
-                    .store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.nvn_overlap_stats.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_TF_PASS" => {
-                self.tf_pass
-                    .store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                self.tf_pass.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_NVN_TAIL_RELEASE" => {
-                self.nvn_tail_release
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.nvn_tail_release.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_NVN_RECORD_TWIN" => {
-                self.nvn_record_twin
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.nvn_record_twin.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GAR_MEMO" => {
-                self.gar_memo
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.gar_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_DEPTH_OFF_OP" => {
-                self.depth_off_op
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.depth_off_op.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_DEPTH_EQ_RELAX" => {
-                self.depth_eq_relax
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.depth_eq_relax.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_RG_SHADOW" => {
-                self.rg_shadow
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.rg_shadow.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_MEM_SHADOW" => {
-                self.mem_shadow
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.mem_shadow.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_VMIRROR" => {
-                self.vmirror
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.vmirror.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_UPLOAD_MT_BCN" => {
-                self.upload_mt_bcn
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.upload_mt_bcn.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_MEM_LIFETIME" => {
-                self.mem_lifetime
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.mem_lifetime.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_RG_RULES" => {
-                self.rg_rules
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.rg_rules.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_MEMLOG" => {
                 let secs = v.and_then(|s| parse_opt_f32(s, "img")).unwrap_or(0.0);
-                self.memlog_img_s_bits
-                    .store(secs.to_bits(), Ordering::Release);
+                self.memlog_img_s_bits.store(secs.to_bits(), Ordering::Release);
                 self.set_dbg_flag(PN_DBG_MEMLOG_IMG, secs > 0.0);
             }
             "DM_VK_IMG_LIMIT_MB" => {
-                self.img_limit_mb
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.img_limit_mb.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_PRUNE_MS" => {
-                self.prune_ms
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.prune_ms.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_EAGER_TEX" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1877,18 +1692,13 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_EAGER_TEX, on);
             }
             "DM_VK_UPLOAD_MT" => {
-                self.upload_mt
-                    .store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
+                self.upload_mt.store(v.and_then(parse_c_i32).unwrap_or(3), Ordering::Release);
             }
             "DM_VK_UPLOAD_MT_MIN" => {
-                self.upload_mt_min.store(
-                    v.and_then(parse_c_u32).unwrap_or(256 << 10),
-                    Ordering::Release,
-                );
+                self.upload_mt_min.store(v.and_then(parse_c_u32).unwrap_or(256 << 10), Ordering::Release);
             }
             "DM_VK_ASTC_KEEP_MB" => {
-                self.astc_keep_mb
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.astc_keep_mb.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_NANSCAN_DUMP" => {
                 let active = v.is_some();
@@ -1914,40 +1724,31 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_NANSCAN_DUMP, active);
             }
             "DM_VK_IMG_DEAD" => {
-                self.img_dead
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.img_dead.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_B2T_MIRROR" => {
-                self.b2t_mirror
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.b2t_mirror.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TILED_WB" => {
-                self.tiled_wb
-                    .store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                self.tiled_wb.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_CUBE_VIEW_FIX" => {
-                self.cube_view_fix
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.cube_view_fix.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_IMG_UPGRADE" => {
-                self.img_upgrade
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.img_upgrade.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VIEW_RELIST" => {
-                self.view_relist
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.view_relist.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_VIEW_LEARN" => {
-                self.view_learn
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.view_learn.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TEX_MEMO" => {
-                self.tex_memo
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.tex_memo.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_RAW32" => {
-                self.raw32
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.raw32.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_POOL_SLOT_BIND" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -1955,12 +1756,10 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_POOL_SLOT_BIND, on);
             }
             "DM_VK_GW_SORT_KEEP" => {
-                self.gw_sort_keep
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.gw_sort_keep.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ROWS" => {
-                self.rows
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.rows.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_DRAW_SKIP_KEY" => {
                 self.set_dbg_flag(PN_DBG_DRAW_SKIP_KEY, v.is_some());
@@ -1975,33 +1774,24 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_TEX_STATS_TABLE, v.is_some());
             }
             "DM_VK_STATS" => {
-                self.vk_stats
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.vk_stats.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_OQ_SPLIT_PASS" => {
-                self.oq_split_pass
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.oq_split_pass.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_REPLAY_NICE" => {
                 let want = v.and_then(parse_c_i32).unwrap_or(-8);
-                let nice = if !(-20..=19).contains(&want) {
-                    -8
-                } else {
-                    want
-                };
+                let nice = if !(-20..=19).contains(&want) { -8 } else { want };
                 self.replay_nice.store(nice, Ordering::Release);
             }
             "DM_VK_CHUNK" => {
-                self.chunk_draws
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.chunk_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_CHUNK_PASS" => {
-                self.chunk_pass_draws
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.chunk_pass_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_CHUNK_FIRST" => {
-                self.chunk_first_draws
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.chunk_first_draws.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_PARTLOG" => {
                 let on = v.and_then(parse_c_bool).unwrap_or(false);
@@ -2014,28 +1804,22 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_SYNCLOG, n > 0);
             }
             "DM_VK_PASS_CLEARS" => {
-                self.pass_clears
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.pass_clears.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_RC_QUERY_MEM" => {
-                self.rc_query_mem
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.rc_query_mem.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_MESH_EMU_MB" => {
-                self.mesh_emu_mb
-                    .store(v.and_then(parse_c_u32).unwrap_or(256), Ordering::Release);
+                self.mesh_emu_mb.store(v.and_then(parse_c_u32).unwrap_or(256), Ordering::Release);
             }
             "DM_VK_MESH_EMU_BAR" => {
-                self.mesh_emu_bar
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.mesh_emu_bar.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_MEMU_ARG_ALIGN" => {
-                self.memu_arg_align
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.memu_arg_align.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ENC" => {
-                self.enc_enabled
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.enc_enabled.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ENC_BATCH" => {
                 let bt = v.and_then(parse_c_i32).unwrap_or(4096).clamp(0, 1 << 20) as u32;
@@ -2054,8 +1838,7 @@ impl PnLiveControls {
                 self.enc_threads.store(n, Ordering::Release);
             }
             "DM_VK_BAR_NARROW" => {
-                self.bar_narrow
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bar_narrow.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_GPUPROF" => {
                 let every = v.and_then(parse_c_i32).unwrap_or(0);
@@ -2068,45 +1851,31 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_GPUPROF_LIST, on);
             }
             "DM_VK_GPUPROF_SPLIT" => {
-                self.gpuprof_split.store(
-                    v.and_then(parse_c_i32).unwrap_or(0).max(0),
-                    Ordering::Release,
-                );
+                self.gpuprof_split.store(v.and_then(parse_c_i32).unwrap_or(0).max(0), Ordering::Release);
             }
             "DM_VK_PLACE_JOIN_MB" => {
-                let mb = v
-                    .and_then(parse_c_i32)
-                    .map(|m| if m < 0 { -1 } else { m.min(2048) })
-                    .unwrap_or(-1);
+                let mb = v.and_then(parse_c_i32).map(|m| if m < 0 { -1 } else { m.min(2048) }).unwrap_or(-1);
                 self.place_join_mb.store(mb, Ordering::Release);
             }
             "DM_VK_COALESCE_PCT" => {
-                self.coalesce_pct
-                    .store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
+                self.coalesce_pct.store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
             }
             "DM_VK_MAPS" => {
-                self.maps_mode
-                    .store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
-                let cache = v
-                    .and_then(|s| parse_opt_f32(s, "cache"))
-                    .is_none_or(|c| c != 0.0);
+                self.maps_mode.store(v.and_then(parse_c_i32).unwrap_or(1), Ordering::Release);
+                let cache = v.and_then(|s| parse_opt_f32(s, "cache")).is_none_or(|c| c != 0.0);
                 self.maps_cache.store(cache, Ordering::Release);
             }
             "DM_VK_MAPS_HIST" => {
-                self.maps_hist_pct
-                    .store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
+                self.maps_hist_pct.store(v.and_then(parse_c_i32).unwrap_or(40), Ordering::Release);
             }
             "DM_VK_MAPS_BUDGET" => {
-                self.maps_budget_pct
-                    .store(v.and_then(parse_c_i32).unwrap_or(75), Ordering::Release);
+                self.maps_budget_pct.store(v.and_then(parse_c_i32).unwrap_or(75), Ordering::Release);
             }
             "DM_VK_UNPLACE_REMAP" => {
-                self.unplace_remap
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.unplace_remap.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_IMGMEM" => {
-                self.imgmem
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.imgmem.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_TEX_STATS" => {
                 let mut keys = [0u64; 8];
@@ -2118,16 +1887,13 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_TEX_STATS, count > 0);
             }
             "DM_VK_TEX_STATS_LINES" => {
-                self.tex_stats_lines
-                    .store(v.and_then(parse_c_i32).unwrap_or(200), Ordering::Release);
+                self.tex_stats_lines.store(v.and_then(parse_c_i32).unwrap_or(200), Ordering::Release);
             }
             "DM_VK_TEX_STATS_DRAWS" => {
-                self.tex_stats_draws
-                    .store(v.and_then(parse_c_u32).unwrap_or(1), Ordering::Release);
+                self.tex_stats_draws.store(v.and_then(parse_c_u32).unwrap_or(1), Ordering::Release);
             }
             "DM_VK_FORCE_NO_NULL_DESC" => {
-                self.force_no_null_desc
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.force_no_null_desc.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_LSFG_DUMP" => {
                 let n = v.and_then(parse_c_i32).unwrap_or(0);
@@ -2135,83 +1901,59 @@ impl PnLiveControls {
                 self.set_dbg_flag(PN_DBG_LSFG_DUMP, n > 0);
             }
             "DM_VK_FG_REFRESH_CAP" => {
-                self.fg_refresh_cap
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.fg_refresh_cap.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_ADPF_GPU" => {
-                self.adpf_gpu
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.adpf_gpu.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_UB_STATS" => {
-                self.ub_stats_ms
-                    .store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
+                self.ub_stats_ms.store(v.and_then(parse_c_i32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_UBM_HASH" => {
-                self.ubm_hash
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.ubm_hash.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_BG_TRIM" => {
-                self.bg_trim
-                    .store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
+                self.bg_trim.store(v.and_then(parse_c_bool).unwrap_or(true), Ordering::Release);
             }
             "DM_VK_IMG_COLD" => {
-                self.img_cold
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.img_cold.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_IMG_IDLE_WB" => {
-                self.img_idle_wb
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.img_idle_wb.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_VPOOL_SPILL" => {
-                self.vpool_spill
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.vpool_spill.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_TEX_WRITE_OWNED" => {
-                self.tex_write_owned
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.tex_write_owned.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_DRAW_TEXTURE" => {
-                self.draw_texture
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.draw_texture.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_UB_SLOT_MEMO" => {
-                self.ub_slot_memo
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.ub_slot_memo.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_ENC_BINDS" => {
-                self.enc_binds
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.enc_binds.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_UB_ROUND" => {
-                self.ub_round
-                    .store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
+                self.ub_round.store(v.and_then(parse_c_bool).unwrap_or(false), Ordering::Release);
             }
             "DM_VK_UB_INC" => {
-                self.ub_inc.store(
-                    v.and_then(parse_c_bool).map_or(-1, i32::from),
-                    Ordering::Release,
-                );
+                self.ub_inc.store(v.and_then(parse_c_bool).map_or(-1, i32::from), Ordering::Release);
             }
             "DM_VK_ADPF_SPAN" => {
-                let pct = v
-                    .and_then(parse_c_i32)
-                    .map(|p| if p < 0 { -1 } else { p.clamp(0, 100) })
-                    .unwrap_or(-1);
+                let pct = v.and_then(parse_c_i32).map(|p| if p < 0 { -1 } else { p.clamp(0, 100) }).unwrap_or(-1);
                 self.adpf_span_pct.store(pct, Ordering::Release);
             }
             "DM_VK_AFF_REPLAY" => {
-                self.aff_replay
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.aff_replay.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_AFF_ALL" => {
-                self.aff_all
-                    .store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
+                self.aff_all.store(v.and_then(parse_c_u32).unwrap_or(0), Ordering::Release);
             }
             "DM_VK_FSR3_WAVE" => {
-                let wave = v
-                    .and_then(parse_c_i32)
-                    .map(|i| i32::from(i != 0))
-                    .unwrap_or(-1);
+                let wave = v.and_then(parse_c_i32).map(|i| i32::from(i != 0)).unwrap_or(-1);
                 self.fsr3_wave.store(wave, Ordering::Release);
             }
             "DM_VK_FSR3_OUT" => {
@@ -2227,72 +1969,44 @@ impl PnLiveControls {
                 self.fsr3_out_h.store(h, Ordering::Release);
             }
             "DM_VK_UPSCALE_DEBUG" => {
-                let opt_i = |opt, def| {
-                    v.and_then(|s| parse_opt_f32(s, opt))
-                        .map(|f| f as i32)
-                        .unwrap_or(def)
-                };
-                self.upscale_debug_jx
-                    .store(opt_i("jx", 1), Ordering::Release);
-                self.upscale_debug_jy
-                    .store(opt_i("jy", 1), Ordering::Release);
-                self.upscale_debug_mx
-                    .store(opt_i("mx", 1), Ordering::Release);
-                self.upscale_debug_my
-                    .store(opt_i("my", 1), Ordering::Release);
-                self.upscale_debug_mv
-                    .store(opt_i("mv", 1), Ordering::Release);
-                self.upscale_debug_unjitter
-                    .store(opt_i("unjitter", 1), Ordering::Release);
-                self.upscale_debug_reset
-                    .store(opt_i("reset", 0), Ordering::Release);
+                let opt_i = |opt, def| v.and_then(|s| parse_opt_f32(s, opt)).map(|f| f as i32).unwrap_or(def);
+                self.upscale_debug_jx.store(opt_i("jx", 1), Ordering::Release);
+                self.upscale_debug_jy.store(opt_i("jy", 1), Ordering::Release);
+                self.upscale_debug_mx.store(opt_i("mx", 1), Ordering::Release);
+                self.upscale_debug_my.store(opt_i("my", 1), Ordering::Release);
+                self.upscale_debug_mv.store(opt_i("mv", 1), Ordering::Release);
+                self.upscale_debug_unjitter.store(opt_i("unjitter", 1), Ordering::Release);
+                self.upscale_debug_reset.store(opt_i("reset", 0), Ordering::Release);
             }
             "DM_VK_GSR2_TUNE" => {
-                self.gsr2_tune
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.gsr2_tune.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_SHADOW_CACHED" => {
-                self.shadow_cached
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.shadow_cached.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_DIRTY_CHUNK" => {
-                self.dirty_chunk
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.dirty_chunk.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GW_ROWS" => {
-                self.gw_rows
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.gw_rows.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_AHB_ALIAS" => {
-                self.ahb_alias
-                    .store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+                self.ahb_alias.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
             }
             "DM_VK_GSR2_OVR" => {
                 let opt_bits = |opt, def: f32| {
-                    v.and_then(|s| parse_opt_f32(s, opt))
-                        .unwrap_or(def)
-                        .to_bits()
+                    v.and_then(|s| parse_opt_f32(s, opt)).unwrap_or(def).to_bits()
                 };
-                self.gsr2_ovr_vrej_bits
-                    .store(opt_bits("vrej", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_vlo_bits
-                    .store(opt_bits("vlo", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_vk_bits
-                    .store(opt_bits("vk", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_sfcap_bits
-                    .store(opt_bits("sfcap", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_mvnear_bits
-                    .store(opt_bits("mvnear", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_boxmotw_bits
-                    .store(opt_bits("boxmotw", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_bsmov_bits
-                    .store(opt_bits("bsmov", f32::NAN), Ordering::Release);
-                self.gsr2_ovr_kfov_bits
-                    .store(opt_bits("kfov", 1.0), Ordering::Release);
-                self.gsr2_ovr_minlerp_bits
-                    .store(opt_bits("minlerp", 0.3), Ordering::Release);
-                self.gsr2_ovr_hmin_bits
-                    .store(opt_bits("hmin", 0.1), Ordering::Release);
+                self.gsr2_ovr_vrej_bits.store(opt_bits("vrej", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_vlo_bits.store(opt_bits("vlo", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_vk_bits.store(opt_bits("vk", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_sfcap_bits.store(opt_bits("sfcap", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_mvnear_bits.store(opt_bits("mvnear", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_boxmotw_bits.store(opt_bits("boxmotw", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_bsmov_bits.store(opt_bits("bsmov", f32::NAN), Ordering::Release);
+                self.gsr2_ovr_kfov_bits.store(opt_bits("kfov", 1.0), Ordering::Release);
+                self.gsr2_ovr_minlerp_bits.store(opt_bits("minlerp", 0.3), Ordering::Release);
+                self.gsr2_ovr_hmin_bits.store(opt_bits("hmin", 0.1), Ordering::Release);
             }
             _ => return false,
         }
@@ -2664,11 +2378,7 @@ pub unsafe extern "C" fn pn_live_controls_apply_kv(
         let v = if val.is_null() {
             None
         } else {
-            Some(
-                unsafe { CStr::from_ptr(val) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
+            Some(unsafe { CStr::from_ptr(val) }.to_string_lossy().into_owned())
         };
         let matched = unsafe { (*ctl).apply_kv(k, v.as_deref()) };
         if matched {

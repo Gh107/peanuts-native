@@ -32,9 +32,6 @@ fn an_early_read_table_follows_the_launchers_environment() {
     }
     pn_rt_env_refresh();
     let got = temp().unwrap();
-    assert_eq!(
-        std::path::Path::new(&got),
-        cache.join("pn-temp").join("0100000000010000")
-    );
+    assert_eq!(std::path::Path::new(&got), cache.join("pn-temp").join("0100000000010000"));
     let _ = std::fs::remove_dir_all(&base);
 }

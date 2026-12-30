@@ -4,7 +4,7 @@
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::policy::PnEngineConfig;
 
@@ -103,12 +103,8 @@ pub const PN_DBG_TEX_MASK: u64 = PN_DBG_SAMP_LOG
     | PN_DBG_MEMLOG_IMG;
 
 pub const PN_DBG_PRESENT_MASK: u64 = PN_DBG_PRESENT_TRACE | PN_DBG_TEST_HANG;
-pub const PN_DBG_DEV_MASK: u64 = PN_DBG_VK_VALIDATE
-    | PN_DBG_COMPILE_TRACE
-    | PN_DBG_GUEST_FPCR
-    | PN_DBG_TL_POLL
-    | PN_DBG_DONE_LAST
-    | PN_DBG_GPU_FLOOR_LOG;
+pub const PN_DBG_DEV_MASK: u64 =
+    PN_DBG_VK_VALIDATE | PN_DBG_COMPILE_TRACE | PN_DBG_GUEST_FPCR | PN_DBG_TL_POLL | PN_DBG_DONE_LAST | PN_DBG_GPU_FLOOR_LOG;
 pub const PN_DBG_PSO_MASK: u64 = PN_DBG_GPL_PROBE;
 
 /// Bitmask of all `PN_DBG_*` flags controlled dynamically via `PnLiveControls`.

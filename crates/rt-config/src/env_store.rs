@@ -746,9 +746,7 @@ pub fn fixed_time() -> Option<i64> {
 
 /// `DM_TIME_OFFSET=<seconds>`: how far the user clock is off the host's.
 pub fn time_offset() -> Option<i64> {
-    pn_env_get("DM_TIME_OFFSET")
-        .filter(|v| !v.is_empty())
-        .map(strtoll)
+    pn_env_get("DM_TIME_OFFSET").filter(|v| !v.is_empty()).map(strtoll)
 }
 
 /// `DM_TIME=YYYY-MM-DDTHH:MM[:SS]`: where the user clock starts.
@@ -773,9 +771,7 @@ pub fn keyboard_lag_ms() -> i32 {
 
 /// `DM_SWKBD_INLINE_DELAY`: the `Calc`s from the inline keyboard's `Appear` to its text, over the profile's `ikb_appear_delay`.
 pub fn inline_keyboard_delay() -> Option<i32> {
-    get_var("DM_SWKBD_INLINE_DELAY")
-        .filter(|v| !v.is_empty())
-        .map(|v| atoi(&v))
+    get_var("DM_SWKBD_INLINE_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
 }
 
 /// `DM_AUDIO`: a real output (the default), or with 0 a silent sink that takes the game's sound in real time (`rt-horizon`
@@ -804,9 +800,7 @@ pub fn audio_feed() -> Option<bool> {
 
 /// `DM_DBG_AU_FRAMES`: the frames of the device's buffer.
 pub fn audio_buffer_frames() -> Option<i32> {
-    get_var("DM_DBG_AU_FRAMES")
-        .map(|v| atoi(&v))
-        .filter(|&n| n > 0)
+    get_var("DM_DBG_AU_FRAMES").map(|v| atoi(&v)).filter(|&n| n > 0)
 }
 
 /// `DM_AUDIO_STALL_MS`, read once: how long a device may stay without a callback before the silent sink stands in for it, in ns.
@@ -868,16 +862,12 @@ pub fn av1_dav1d() -> Option<&'static CStr> {
 
 /// `DM_DAV1D_THREADS`.
 pub fn dav1d_threads() -> Option<i32> {
-    get_var("DM_DAV1D_THREADS")
-        .filter(|v| !v.is_empty())
-        .map(|v| atoi(&v))
+    get_var("DM_DAV1D_THREADS").filter(|v| !v.is_empty()).map(|v| atoi(&v))
 }
 
 /// `DM_DAV1D_FRAME_DELAY`: the frames dav1d has in flight.
 pub fn dav1d_frame_delay() -> Option<i32> {
-    get_var("DM_DAV1D_FRAME_DELAY")
-        .filter(|v| !v.is_empty())
-        .map(|v| atoi(&v))
+    get_var("DM_DAV1D_FRAME_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
 }
 
 /// `DM_AV1_MC_FAIL`, a diagnostic: the packet of each stream at which the hardware decoder is taken as failed; 0 for none.
@@ -888,9 +878,7 @@ pub fn av1_fail_at() -> u64 {
 /// `DM_CODEC_STATS`, read once: a line every 5 s of where a movie's pictures lose time (`rt-horizon` `host_os/codec_video.rs`).
 pub fn codec_stats() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        get_var("DM_CODEC_STATS").is_some_and(|v| !v.is_empty() && !v.starts_with('0'))
-    })
+    *ON.get_or_init(|| get_var("DM_CODEC_STATS").is_some_and(|v| !v.is_empty() && !v.starts_with('0')))
 }
 
 /// `DM_CODEC_THREAD=0`: a movie's packets decode on the thread that submits them.

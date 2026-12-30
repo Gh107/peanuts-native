@@ -18,8 +18,7 @@ pub fn valid_id_token(tok: &str) -> bool {
         return false;
     }
     let mut parts = tok.split('.');
-    let (Some(a), Some(b), Some(c), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
+    let (Some(a), Some(b), Some(c), None) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return false;
     };
@@ -239,16 +238,12 @@ pub unsafe extern "C" fn pn_rt_online_host_matches_redirect(
         let sfx = if suffixes_csv.is_null() {
             ""
         } else {
-            (unsafe { CStr::from_ptr(suffixes_csv) })
-                .to_str()
-                .unwrap_or("")
+            (unsafe { CStr::from_ptr(suffixes_csv) }).to_str().unwrap_or("")
         };
         let ex = if exact_csv.is_null() {
             ""
         } else {
-            (unsafe { CStr::from_ptr(exact_csv) })
-                .to_str()
-                .unwrap_or("")
+            (unsafe { CStr::from_ptr(exact_csv) }).to_str().unwrap_or("")
         };
         host_matches_redirect_lists(h, sfx, ex)
     })
@@ -402,27 +397,11 @@ mod tests {
         let b64 = "dwVR8TFS89VTcN5sA504Wc/w05iC8nxsn8bP2zJ9dLg=";
         let mut out = [0u8; 32];
         unsafe {
-            assert!(pn_rt_online_decode_pin(
-                b64.as_ptr().cast(),
-                b64.len(),
-                out.as_mut_ptr()
-            ));
+            assert!(pn_rt_online_decode_pin(b64.as_ptr().cast(), b64.len(), out.as_mut_ptr()));
             assert_eq!(out[0], 0x77);
-            assert!(!pn_rt_online_decode_pin(
-                ptr::null(),
-                b64.len(),
-                out.as_mut_ptr()
-            ));
-            assert!(!pn_rt_online_decode_pin(
-                b64.as_ptr().cast(),
-                0,
-                out.as_mut_ptr()
-            ));
-            assert!(!pn_rt_online_decode_pin(
-                b64.as_ptr().cast(),
-                b64.len(),
-                ptr::null_mut()
-            ));
+            assert!(!pn_rt_online_decode_pin(ptr::null(), b64.len(), out.as_mut_ptr()));
+            assert!(!pn_rt_online_decode_pin(b64.as_ptr().cast(), 0, out.as_mut_ptr()));
+            assert!(!pn_rt_online_decode_pin(b64.as_ptr().cast(), b64.len(), ptr::null_mut()));
         }
     }
 
@@ -434,16 +413,8 @@ mod tests {
         assert!(host_matches_redirect_lists("API.MINECRAFT.NET", sfx, exact));
         assert!(host_matches_redirect_lists("eu.battle.net", sfx, exact));
         assert!(!host_matches_redirect_lists("notminecraft.net", sfx, exact));
-        assert!(host_matches_redirect_lists(
-            "api.minecraftservices.com",
-            sfx,
-            exact
-        ));
-        assert!(!host_matches_redirect_lists(
-            "sub.api.minecraftservices.com",
-            sfx,
-            exact
-        ));
+        assert!(host_matches_redirect_lists("api.minecraftservices.com", sfx, exact));
+        assert!(!host_matches_redirect_lists("sub.api.minecraftservices.com", sfx, exact));
         assert!(!host_matches_redirect_lists("anything.example", "", ""));
     }
 
@@ -451,35 +422,16 @@ mod tests {
     fn maps_provider_token_kid_and_claim() {
         unsafe {
             let check = |prov: *const c_char, want_kid: &str, want_claim: &str| {
-                let got_kid = CStr::from_ptr(pn_rt_online_token_kid(prov))
-                    .to_str()
-                    .unwrap();
-                let got_claim = CStr::from_ptr(pn_rt_online_token_claim(prov))
-                    .to_str()
-                    .unwrap();
+                let got_kid = CStr::from_ptr(pn_rt_online_token_kid(prov)).to_str().unwrap();
+                let got_claim = CStr::from_ptr(pn_rt_online_token_claim(prov)).to_str().unwrap();
                 assert_eq!(got_kid, want_kid);
                 assert_eq!(got_claim, want_claim);
             };
-            assert_eq!(
-                OnlineProviderKind::from_id("openpak"),
-                OnlineProviderKind::OpenPak
-            );
-            assert_eq!(
-                OnlineProviderKind::from_id(" OpenPak "),
-                OnlineProviderKind::OpenPak
-            );
-            assert_eq!(
-                OnlineProviderKind::from_id("rustendo"),
-                OnlineProviderKind::Rustendo
-            );
-            assert_eq!(
-                OnlineProviderKind::from_id("nextendo"),
-                OnlineProviderKind::Nextendo
-            );
-            assert_eq!(
-                OnlineProviderKind::from_id(""),
-                OnlineProviderKind::Nextendo
-            );
+            assert_eq!(OnlineProviderKind::from_id("openpak"), OnlineProviderKind::OpenPak);
+            assert_eq!(OnlineProviderKind::from_id(" OpenPak "), OnlineProviderKind::OpenPak);
+            assert_eq!(OnlineProviderKind::from_id("rustendo"), OnlineProviderKind::Rustendo);
+            assert_eq!(OnlineProviderKind::from_id("nextendo"), OnlineProviderKind::Nextendo);
+            assert_eq!(OnlineProviderKind::from_id(""), OnlineProviderKind::Nextendo);
             check(c"openpak".as_ptr(), "openpak-baas-key-1", "openpak");
             check(c"OpenPak".as_ptr(), "openpak-baas-key-1", "openpak");
             check(c"rustendo".as_ptr(), "nextendo-baas-key-1", "nnex");
