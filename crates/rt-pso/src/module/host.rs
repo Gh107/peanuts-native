@@ -56,7 +56,7 @@ pub struct PnModuleHost {
     /// The length of the texture pool's table, made first if it is not there yet (0: none), and in `reads` whether a
     /// module's pool reads are reported.
     pub pool: Option<unsafe extern "C" fn(reads: *mut bool) -> u32>,
-    /// A handle table's record made its sampler's (`vka_tabpool_record`).
+    /// A handle table's record made its sampler's (`pn_pso_vka_tabpool_record`).
     pub table_record: Option<unsafe extern "C" fn(record: *mut c_void)>,
     /// Per-primitive inputs of a pixel shader made flat (`pn_pso_memu_fs_flat`), null: as it is, or refused with `err`.
     pub flat_inputs:

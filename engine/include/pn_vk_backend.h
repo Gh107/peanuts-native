@@ -1027,6 +1027,11 @@ extern int g_vattr_clear;
 #define PN_VKB_SWAPCHAIN_IMAGES 64
 
 /**
+ * Where the table is in bank 0's segment, as `DMSH_C0_SAMPLE_TABLE`.
+ */
+#define PN_VKB_SAMPLE_TABLE 1568
+
+/**
  * Mesh draws on a device without `VK_EXT_mesh_shader`.
  */
 #define PN_VKB_SKIP_MESH 0
@@ -9351,16 +9356,17 @@ bool pn_vkb_swapchain_refresh(struct PnVkbPresent *present,
                               bool frame_generation);
 
 /**
- * Writes the sample table and its index words, 32 bytes, for a pass of `samples` samples (a count that is none counts as 1).
- * `nvn2`: a Switch 2 game's.
+ * Fills a driver segment as the GPU's driver would ([`pn_pso_vka_drv_fill`]), the pixel stage's sample table with it.
  *
  * # Safety
  *
- * `out` must be valid for writes of 32 bytes.
+ * As [`pn_pso_vka_drv_fill`].
  */
-void pn_vkb_sample_rows(uint8_t *out,
-                        uint32_t samples,
-                        bool nvn2);
+void pn_vkb_drv_fill(const PnVkaBstate *s,
+                     int st,
+                     int bank,
+                     int pool,
+                     uint8_t *d);
 
 /**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the

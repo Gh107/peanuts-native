@@ -49,7 +49,7 @@ static uint32_t module_pool(bool *reads) {   // made first where a prewarm's or 
     *reads = vka_tex_pfb_flags() != 0;
     return vka_bindless_tex_slots();
 }
-static void module_table(void *record) { vka_tabpool_record(record); }
+static void module_table(void *record) { pn_pso_vka_tabpool_record(record); }
 static void module_open(void) {
 #ifdef DM_RUNTIME_PROFILE   // the generic host reads the profile's own lists instead of static const ones initialized from the macros
     const uint64_t *one_lane = g_profile.subgroup_one_lane, *centroid = g_profile.centroid_input;

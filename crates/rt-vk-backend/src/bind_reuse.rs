@@ -3903,7 +3903,7 @@ mod tests {
         k_re.reg_epoch += 1;
         assert!(c.lookup(true, 1, &k_re, &r_img_only, &mut out).is_none());
 
-        // Sampler-only descriptor (vka_bind.c sets what = VKA_R_TEX, tid = 0, sid != 0)
+        // Sampler-only descriptor (bind_walk.rs sets what = VKA_R_TEX, tid = 0, sid != 0)
         // ignores image_epoch and reg_epoch, but invalidates on samp_epoch.
         let r_samp_only = [PnVkbStageRes {
             what: VKA_R_TEX,

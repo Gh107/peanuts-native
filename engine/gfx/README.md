@@ -45,7 +45,7 @@ Original Switch shader package
 - **Several game versions**: `shader_split.py` takes comma-separated RomFS and `main` lists (base game first) and writes the union.
 - **Chain version and the `v-<V>/` directory**: `DMSH_VK_CHAIN` in `nvn/dmsh_chain_vk.h` (written by `packer/vk_android_build.py --header`) covers `DMSH_CHAIN` in `nvn/dmsh_chain.h` (the translator front half, `packer/dmsh_chain.py --header`, with the tool fingerprints of `packer/dmsh_chain.lock`), the Vulkan back half and `dmsh_abi_vk.h`. The replay loads `<pack folder>/shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib`, so a change to any file on the chain makes every phone translate every game again, unless a `dmsh_chain_same.tsv` or `vk_android_same.tsv` row proves the output byte-identical. A profile's inputs (its shader tables and `shader_*` / `nvn_*` keys) are not part of the version: they are in each shader's cache key, and the library's header records their digest.
 
-Binding conventions followed during translation (the NVN driver's layout, the same in every game: `packer/dmsh_build.py`, filled at run time by the replay's binding walker `vk_android/vka_bind.c`):
+Binding conventions followed during translation (the NVN driver's layout, the same in every game: `packer/dmsh_build.py`, filled at run time by the replay's binding walker `crates/rt-pso/src/bind_walk.rs`):
 
 - uniform buffer r is constant section `c[3 + r]` in the machine code;
 - the handle of combined texture r (`nvnCommandBufferBindTexture`) is at `c[2][0x20 + 8r]`, of image r at `c[2][0x120 + 8r]`, of separate texture r at `c[2][0x168 + 8r]` (the host's texture slot 128 + r) and of separate sampler r at `c[2][0x568 + 8r]`;

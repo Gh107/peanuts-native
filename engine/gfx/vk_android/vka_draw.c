@@ -1,4 +1,4 @@
-// Draws and dispatches of the Vulkan replay: nvn_mtl.m's draw path on Vulkan. vka_exec.c walks the records; state records land in the queue's vka_dstate (vka_state_op), and each draw resolves its program to shaders (vka_shader.c), opens the dynamic-rendering pass of the bound targets if none is open, takes a pipeline keyed on the state Vulkan cannot set dynamically here (vka_pso.c), writes set 0 from the binding records (vka_bind.c's walker: push descriptors when they fit, else a set from the submission slot's pool), sets the dynamic state and draws. The pass stays open across draws and closes at anything else (vka_rp_end), followed by a full barrier. What is not here yet, each logged once: SINT attachments and integer vertex formats (no variants), line loops and quads through indirect draws, tessellation's patch size, texel buffers, viewport swizzles other than a y flip PEANUTS: transform feedback from the vertex stage is captured (vka_tf.c); from a geometry stage, or of an indirect draw, it is not (logged once)
+// Draws and dispatches of the Vulkan replay: nvn_mtl.m's draw path on Vulkan. vka_exec.c walks the records; state records land in the queue's vka_dstate (vka_state_op), and each draw resolves its program to shaders (vka_shader.c), opens the dynamic-rendering pass of the bound targets if none is open, takes a pipeline keyed on the state Vulkan cannot set dynamically here (vka_pso.c), writes set 0 from the binding records (bind_walk.rs's walker: push descriptors when they fit, else a set from the submission slot's pool), sets the dynamic state and draws. The pass stays open across draws and closes at anything else (vka_rp_end), followed by a full barrier. What is not here yet, each logged once: SINT attachments and integer vertex formats (no variants), line loops and quads through indirect draws, tessellation's patch size, texel buffers, viewport swizzles other than a y flip PEANUTS: transform feedback from the vertex stage is captured (vka_tf.c); from a geometry stage, or of an indirect draw, it is not (logged once)
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_hal.h"
@@ -193,7 +193,7 @@ static int statics(void) {
     static int ok = -1; if (ok >= 0) return ok;
     ok = vka_static(65536, V.ub_align > V.sb_align ? V.ub_align : V.sb_align, &g_zero) && vka_static(65536, V.sb_align, &g_sink) && vka_static(VKA_SUPPORT_SIZE, V.ub_align, &g_support)
          && vka_static(sizeof g_vdef_words, 16, &g_vdef);
-    if (ok) { memset(g_zero.ptr, 0, 65536); memset(g_sink.ptr, 0, 65536); vka_support_fill(g_support.ptr, VKA_SUPPORT_SIZE); memcpy(g_vdef.ptr, g_vdef_words, sizeof g_vdef_words); }
+    if (ok) { memset(g_zero.ptr, 0, 65536); memset(g_sink.ptr, 0, 65536); pn_pso_vka_support_fill(g_support.ptr, VKA_SUPPORT_SIZE); memcpy(g_vdef.ptr, g_vdef_words, sizeof g_vdef_words); }
     g_vtx_host = (PnVkbVertexHost){V.max_vin_bindings, g_zero.buf, g_zero.off, g_vdef.buf, g_vdef.off, vtx_place};
     return ok;
 }
@@ -1204,7 +1204,7 @@ static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as th
     if (ok && UB.q.n) ub_apply(addr, out, n);   // PEANUTS
     return ok;
 }
-// PEANUTS begin(upstream-candidate): a uniform word read when the draw's bindings are resolved (vka_walk: a storage buffer's address or a texture handle the shader takes
+// PEANUTS begin(upstream-candidate): a uniform word read when the draw's bindings are resolved (walk: a storage buffer's address or a texture handle the shader takes
 // from its uniform buffer) is the word as the GPU will see it at the draw: guest RAM with the copies, fills and inline updates recorded before it that the GPU has not done
 // (vka_tex_gw_read), then the open pass's deferred updates. cpu_read overlays only the latter, so an update made before a pass break (the 150-draw part split, a target
 // change, or every update with DM_VK_UB_DEFER=0) went to the GPU as a copy and the read took the address the memory held before it. Tears of the Kingdom's Depths caves
@@ -1219,6 +1219,11 @@ static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
     int ok = gpu ? 1 : !plat_mem_read(addr, out, n);
     if (ok && UB.q.n) ub_apply(addr, out, n); return ok;
 }
+static int g_texu_elem = 1;   // see vka_bind.h
+static int walk(const vka_dstate *d, int st, const vka_shader *s, uint64_t dev_align, vka_res *out, int max, int *uses_pool, char *why, size_t whyn) {
+    return pn_pso_vka_walk(&d->b, st, (const PnVkaEntry *)s->e, (const PnVkaBind *)s->b, s->lib->h->ssbo_align, dev_align, g_texu_elem, rd_cb, NULL, out, max, uses_pool, why, whyn);
+}
+_Static_assert(DMSH_C0_SAMPLE_TABLE == PN_VKB_SAMPLE_TABLE && DMSH_C0_SAMPLE_BYTES == 16 && DMSH_C0_SAMPLE_INFO == DMSH_C0_SAMPLE_TABLE + 16, "pn_vkb_drv_fill writes both as one block");
 // PEANUTS end
 int vka_cpu_read(uint64_t addr, void *out, size_t n) { return cpu_read(addr, out, n); }
 // ---------- Diagnostics ----------
@@ -1255,8 +1260,8 @@ static void *diag_texture_image(int id, int32_t *state) {
 }
 static int diag_segment_word(const void *state, int bank, int word, uint32_t *out) {
     static uint8_t seg[DMSH_DRV_SIZE > DMSH_PUSH_SIZE ? DMSH_DRV_SIZE : DMSH_PUSH_SIZE];
-    if ((size_t)word * 4 + 4 > vka_drv_size(bank)) return 0;
-    vka_drv_fill(state, 1, bank, 0, seg);
+    if ((size_t)word * 4 + 4 > pn_pso_vka_drv_size(bank)) return 0;
+    pn_vkb_drv_fill(state, 1, bank, 0, seg);
     memcpy(out, seg + (size_t)word * 4, 4);
     return 1;
 }
@@ -1434,14 +1439,14 @@ static void drv_memo_reset(void) {
     pn_vkb_bind_reuse_reset();
     pn_vkb_ubo_slots_reset();
 }
-// What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission, default 1; 0: filled and compared every draw, as before). A c2 fill and compare is ~0.3 us a stage on the Mac (its 2.5 KB, 300 handle words)
+// What a graphics stage's segment is filled from (pn_vkb_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample PEANUTS(upstream-candidate): count; c2 from the stage's raw texture, sampler and image handles; the push bank from the pushed constants. The same key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission, default 1; 0: filled and compared every draw, as before). A c2 fill and compare is ~0.3 us a stage on the Mac (its 2.5 KB, 300 handle words)
 static void drv_key(const vka_dstate *d, int st, int bi_, int pool, uint64_t k[3]) {
     if (bi_ == 0) { k[0] = d->s_ssbo[st]; k[1] = d->b.base_instance; k[2] = d->b.samples; }
     else if (bi_ == 1) { k[0] = d->s_tex[st]; k[1] = (uint64_t)(pool & VKA_POOL_DYN); k[2] = 0; }   // PEANUTS: pool bits (vka_bind.h)
     else { k[0] = d->s_push; k[1] = k[2] = 0; }
 }
 static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptorBufferInfo *bi, c0_at *c0) {
-    size_t sz = vka_drv_size(bank); vka_span s;
+    size_t sz = pn_pso_vka_drv_size(bank); vka_span s;
     // One memo slot per segment kind: c0, c2 and the push bank. Any other driver bank (an all-zero c17-style read of DMSH_DRV_SIZE bytes) takes the fill below: sharing
     // the push bank's slot, an all-zero push block matched it and the 0x100-byte span was bound with a 0xA00-byte range (other draws' scratch, or past the buffer)
     int bi_ = bank == 0 ? 0 : bank == 2 ? 1 : bank == DMSH_PUSH_BANK ? 2 : -1;
@@ -1453,7 +1458,7 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
             ms[w].use = ++g_dm_use; g_dm_hit++; g_dm_stamp++;
             *bi = (VkDescriptorBufferInfo){ms[w].s.buf, ms[w].s.off, sz}; return 1;
         }
-        vka_drv_fill(&d->b, st, bank, pool, tmp);
+        pn_vkb_drv_fill(&d->b, st, bank, pool, tmp);
         for (int w = 0; w < DM_WAYS; w++) {
             if (ms[w].valid && !memcmp(g_dm_b[st][bi_][w], tmp, sz)) {
                 memcpy(ms[w].k, key, sizeof key); ms[w].use = ++g_dm_use; g_dm_hit++;
@@ -1468,7 +1473,7 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
         return 1;
     }
     if (!vka_scratch(sz, V.ub_align, &s)) return 0;
-    vka_drv_fill(&d->b, st, bank, pool, s.ptr);
+    pn_vkb_drv_fill(&d->b, st, bank, pool, s.ptr);
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz};
     if (bank == 0 && c0) { c0->buf = s.buf; c0->off = s.off; }
     return 1;
@@ -2047,12 +2052,12 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
 static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
-    vka_texu_elem = DRAW_LIVE_BOOL(texu_elem, 1);   // see vka_bind.h (live, A/B)
+    g_texu_elem = DRAW_LIVE_BOOL(texu_elem, 1);   // see vka_bind.h (live, A/B)
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // PEANUTS: (rs_fetch_fix sets it for the walk's draw or dispatch)
     g_wk.has_rw_img = 0;   // PEANUTS(upstream-candidate)
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
-        g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+        g_wk.n[st] = walk(d, st, s, V.sb_align, g_wk.r[st], VKA_DESC_MAX /* PEANUTS */, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
         if (g_wk.n[st] < 0) vka_ub_trk_mark_all();
         // PEANUTS(upstream-candidate) begin: fast-path check for rp_begin storeOp guard
         if (!g_wk.has_rw_img && !(st == 1 && d->rast_discard))
@@ -2339,12 +2344,12 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
             }
         }
         // PEANUTS end
-        // PEANUTS begin: the first entries of a table of handles the stage reads through the pool (vka_bind.h vka_tabpool_ids) are made here too, as the array's bindings
+        // PEANUTS begin: the first entries of a table of handles the stage reads through the pool (vka_bind.h VKA_BF_TABPOOL) are made here too, as the array's bindings
         // made them: the pool reads' feedback alone makes a texture, or names one made already (by a copy into it: a streamed texture) in its slot, a frame after its
         // first read (black for that frame). One made already gets its slot and is stamped used through the memo, as its binding did (the log's "texture pool reads:
         // ... slots made for a read" then stays near 0). DM_VK_TABLE_PREMAKE=0 (live): the feedback alone, as before
         if ((g_wk.pool[st] & VKA_POOL_READS) && DRAW_LIVE_BOOL(table_premake, 1)) {
-            int ids[512]; uint8_t dim = 1; int n = vka_tabpool_ids(&d->b, st, sh[st]->e, sh[st]->b, rd_cb, NULL, ids, 512, &dim);
+            int ids[512]; uint8_t dim = 1; int n = pn_pso_vka_tabpool_ids(&d->b, st, (const PnVkaEntry *)sh[st]->e, (const PnVkaBind *)sh[st]->b, rd_cb, NULL, ids, 512, &dim);
             for (int i = 0; i < n; i++) {
                 if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) return 1; }   // PEANUTS: per-submission premake memo
             }
@@ -3178,7 +3183,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     }
     uint64_t tstats = 0;   // DM_VK_TEX_STATS: this draw's fragment shader, its inputs' level 0 scanned and logged
     if (sh[1] && !d->rast_discard && ((vka_nan_on() >= 2 && vka_nan_probe(sh[1]->key)) || (vka_texstats_probe(sh[1]->key) && (tstats = sh[1]->key)))) {   // DM_VK_NANSCAN_FS: this draw's sampled textures, scanned before it
-        char why[8]; int n = vka_walk(&d->b, 1, sh[1]->e, sh[1]->b, sh[1]->lib->h->ssbo_align, 0, rd_cb, NULL, g_res, 512, NULL, why, sizeof why), m = 0;
+        char why[8]; int n = walk(d, 1, sh[1], 0, g_res, 512, NULL, why, sizeof why), m = 0;
         static vka_img *ims[64]; static int bs[64], ts[64];
         for (int i = 0; i < n && m < 64; i++) if (g_res[i].what == VKA_R_TEX && g_res[i].tid) { ims[m] = vka_tex_id_img(g_res[i].tid, g_cb); bs[m] = g_res[i].binding; ts[m++] = g_res[i].tid;
             static _Atomic int nd; if (tstats ? vka_texstats_desc_new(tstats, (int)g_res[i].binding, g_res[i].tid) : atomic_fetch_add(&nd, 1) < 32) { char why[320]; vka_tex_id_desc(g_res[i].tid, why, sizeof why); vka_img *im = ims[m - 1];

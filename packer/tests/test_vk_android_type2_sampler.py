@@ -1,6 +1,6 @@
 """handle type 2 (Ryujinx's SeparateSamplerId) on Vulkan. vk_android_build.py type2_sampler finds the uniform word that holds the sampler ID itself
 (the texture word in the driver table c2, the sampler ID in bank (high 16 bits of slots) - 1, word (handle >> 14) & 0x3fff), sampler_half binds it as SAMP_UBO and the caller marks it
-DMSH_VK_BF_SAMP_RAW, which vka_bind.c samp_of takes as the ID itself instead of a handle's high 12 bits. No game files needed."""
+DMSH_VK_BF_SAMP_RAW, which bind_walk.rs samp_of takes as the ID itself instead of a handle's high 12 bits. No game files needed."""
 import re
 import unittest
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BUILD = REPO / 'packer/vk_android_build.py'
 HEADER = REPO / 'engine/gfx/nvn/dmsh_abi_vk.h'
-BIND = REPO / 'engine/gfx/vk_android/vka_bind.c'
+BIND = REPO / 'crates/rt-pso/src/bind_walk.rs'
 
 
 def functions():   # type2_texture beside type2_sampler
@@ -65,7 +65,7 @@ class Type2Sampler(unittest.TestCase):
         self.assertLess(bit, 256, 'dmsh_vk_bind.flags is a uint8_t')
         src = BUILD.read_text()
         self.assertIn("if type2_sampler(nm): e['flags'] |= VK['BF_SAMP_RAW']", src)
-        self.assertIn('DMSH_VK_BF_SAMP_RAW', BIND.read_text())
+        self.assertIn('b.flags & PN_PSO_VKA_BF_SAMP_RAW', BIND.read_text())
 
 
 if __name__ == '__main__':
