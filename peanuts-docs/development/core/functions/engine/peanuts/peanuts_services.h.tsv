@@ -1,4 +1,5 @@
 kind	name	function	commit	fate	where	test	why
+function	pn_aoc_pick			moved	crates/rt-horizon/src/host_os/fs/content.rs::add_on	tests/test_services_old_c.py::test_fs	
 function	pn_aoc_spec			moved	crates/rt-companion/src/host/services.rs::add_on_spec	crates/rt-companion/src/host/services.rs::specs_of_add_on_content	
 function	pn_battery_parse			moved	crates/rt-companion/src/host/services.rs::parse_battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
 function	pn_battery_pushed_fresh			moved	crates/rt-companion/src/host/services.rs::is_fresh	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
