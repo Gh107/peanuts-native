@@ -720,6 +720,8 @@ public final class PnkImporterJvmTest {
                 + "build\t0\t1.0.0\tmain=1111222233334444\n"
                 + "build\tv458752\t-\tmain=aaaabbbbccccdddd\n",
                 StandardCharsets.UTF_8);
+        Files.writeString(new File(shadersDirC, "shader_seen.tsv").toPath(), "0123456789abcdef\n");
+        Files.writeString(new File(shadersDirC, "shader_pairs.tsv").toPath(), "");
         Files.writeString(new File(shadersDirC, "shader_map.tsv").toPath(), "s0\n", StandardCharsets.UTF_8);
         Files.write(new File(seedsDirC, "vk_prewarm.bin").toPath(), new byte[] {9, 8, 7});
         Files.write(new File(profDirC, "profile.bin").toPath(), new byte[] {'R', 'P', 'N', 'P', 1});
@@ -748,6 +750,8 @@ public final class PnkImporterJvmTest {
         PnkStore.placeForPack(pnkRoot, packRepo, idA, false);
         check(new File(apkGameDir, "patches.py").isFile(), "APK patches.py must be preserved");
         check("apk_patch\n".equals(Files.readString(new File(apkGameDir, "patches.tsv").toPath(), StandardCharsets.UTF_8)), "the APK's patches.tsv stays when the kit has none");
+        check(new File(apkGameDir, "shader_seen.tsv").isFile() && new File(apkGameDir, "shader_pairs.tsv").isFile(),
+                "selected keys and empty pairs are placed");
         check("s0\n".equals(Files.readString(new File(apkGameDir, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)),
                 "the kit's shaders/<set>/ tables replace the game's");
         check(new File(apkGameDir, "shader_pairs.tsv").isFile(), "every table of the shader set is placed");
@@ -873,6 +877,8 @@ public final class PnkImporterJvmTest {
         check(PnkStore.gameTsvProblem(0, (baseTsv + "window_fn\t0 0x100 0x200 1280 720\n").getBytes(StandardCharsets.UTF_8), baseBytes, idB) == null, "a signed kit may change them");
         check(PnkStore.gameTsvProblem(0, "title_id\t0100000000010000\n".getBytes(StandardCharsets.UTF_8), null, idB) != null, "a game.tsv of another game is refused");
         check(PnkStore.gameTsvProblem(0, new byte[] {(byte) 0xff, 'a'}, null, idB) != null, "a game.tsv that is not UTF-8 is refused");
+        check(PnkStore.gameTsvProblem(0, "guest_vulkan\tx\n".getBytes(StandardCharsets.UTF_8), null, idB) != null,
+                "malformed guest row cannot exempt a game from shader tables");
         check(PnkStore.gameTsvProblem(0, "Bad Key\tx\n".getBytes(StandardCharsets.UTF_8), null, idB) != null, "a row that is not a key is refused");
         check(PnkStore.gameTsvProblem(2, ("title_id\t" + idB + "\nwindow_fn\t0 1 2 3 4\n").getBytes(StandardCharsets.UTF_8), null, idB) != null,
                 "tier 2, a game the app lacks: no code rows at all");
@@ -987,6 +993,10 @@ public final class PnkImporterJvmTest {
             @Override public String installKit(String p, String d, boolean t) {
                 try {
                     Files.createDirectories(new File(d).toPath());
+                    if ("invalid".equals(text[0])) {
+                        Path profile = Files.createDirectories(new File(d, "profile").toPath());
+                        Files.writeString(profile.resolve("game.tsv"), "title_id\t0000000000000000\n");
+                    }
                     Files.writeString(new File(d, "what.tsv").toPath(), text[0], StandardCharsets.UTF_8);
                 } catch (IOException e) { throw new IllegalStateException(e); }
                 return "{\"ok\":true,\"id\":\"peanuts/c\",\"title_id\":\"" + idC + "\",\"version\":\"" + text[0] + "\",\"tier\":\"official\",\"tier_level\":0,"
@@ -1001,6 +1011,16 @@ public final class PnkImporterJvmTest {
         PnkStore.install(writes, probeC, workDir.resolve("x.pnk").toFile(), pnkRoot, true);
         check(PnkStore.previous(pnkRoot, idC) == null && PnkStore.goBack(pnkRoot, idC) == null, "a first kit has none before it");
         String identityOne = PnkStore.identity(pnkRoot, idC);
+        text[0] = "invalid";
+        try {
+            PnkStore.install(writes, probeC, workDir.resolve("x.pnk").toFile(), pnkRoot, true);
+            throw new AssertionError("accepted a profile for another game");
+        } catch (IOException expected) {
+            check(expected.getMessage().contains("game.tsv"), "profile error names its table");
+        }
+        check(identityOne.equals(PnkStore.identity(pnkRoot, idC)) && !new File(pnkRoot, idC + ".new").exists(),
+                "bad profile leaves the installed kit intact and removes staging");
+        text[0] = "one";
         PnkStore.install(writes, probeC, workDir.resolve("x.pnk").toFile(), pnkRoot, true);
         check(PnkStore.previous(pnkRoot, idC) == null, "the same kit again replaces nothing");
         text[0] = "two";

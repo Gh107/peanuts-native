@@ -32,6 +32,16 @@ use shader_split::synth::{
 use shader_split::ShaderStage;
 
 fn build_test_pnk(version: &str, baseline: u32, seeds_bytes: Option<&[u8]>, patches_bytes: Option<&[u8]>) -> Vec<u8> {
+    test_archive(version, baseline, seeds_bytes, patches_bytes, &[])
+}
+
+fn test_archive(
+    version: &str,
+    baseline: u32,
+    seeds_bytes: Option<&[u8]>,
+    patches_bytes: Option<&[u8]>,
+    tables: &[(&str, &[u8])],
+) -> Vec<u8> {
     let rt_str = format!(
         "format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = {baseline}\n"
     );
@@ -46,9 +56,22 @@ fn build_test_pnk(version: &str, baseline: u32, seeds_bytes: Option<&[u8]>, patc
         cap_lines.push_str("typed_patches = true\n");
         profile_impact = "code";
     }
+    if !tables.is_empty() {
+        let game = b"title_id\t0100000000010000\nprogram_id\t0100000000010000\nname\tTest\nmodules\tmain\n";
+        profile_files.push(("profile/game.tsv", game));
+        entries.push(("profile/game.tsv", game, false));
+        entries.extend(tables.iter().map(|&(path, bytes)| (path, bytes, false)));
+    }
     profile_files.sort_by(|a, b| a.0.cmp(b.0));
     let prof_sha = canonical_module_digest(&profile_files);
     let mut mod_lines = format!("profile = {{ sha256 = \"{prof_sha}\", impact = \"{profile_impact}\" }}\n");
+    if !tables.is_empty() {
+        let sha = pnk_format::canonical_tree_digest(tables).unwrap();
+        mod_lines.push_str(&format!(
+            "shaders = {{ sha256 = \"{}\", impact = \"shaders\" }}\n",
+            sha["shaders"]
+        ));
+    }
     if let Some(sb) = seeds_bytes {
         let seed_sha = canonical_module_digest(&[("seeds/vk_prewarm.bin", sb)]);
         mod_lines.push_str(&format!("seeds = {{ sha256 = \"{seed_sha}\", impact = \"play\" }}\n"));
@@ -1062,4 +1085,49 @@ fn jni_crate_feed_verification_and_streaming_overlay_plan() {
     assert_eq!(plan["rejected"].as_array().unwrap().len(), 1);
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn install_checks_build_tables_before_reporting_success() {
+    let tmp = std::env::temp_dir().join(format!("pnk_tables_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let pnk = tmp.join("test.pnk");
+    let map = "ps_main.bin\t0\tpixel\t0123456789abcdef\tmain\n";
+    for (i, (row, pairs, facts, problem)) in [
+        (map.to_string(), Some(""), "", ""),
+        (map.replace("\t0\t", "\t99\t"), Some(""), "", "shader_map.tsv:1"),
+        (String::from("# empty"), Some(""), "", "shader_map.tsv"),
+        (map.replace("main\n", "main\textra\n"), Some(""), "", "shader_map.tsv:1"),
+        (map.replace("pixel", "vertex"), Some(""), "", "shader_map.tsv:1"),
+        (map.replace('\n', "\r\n"), Some(""), "", "shader_map.tsv:1"),
+        (map.to_string(), Some("bad\tbad"), "", "shader_pairs.tsv:1"),
+        (
+            map.to_string(),
+            Some(""),
+            "0000000000000000\t{bad}",
+            "shader_facts.tsv:1",
+        ),
+        (map.to_string(), None, "", "shader_pairs.tsv"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut tables = vec![
+            ("shaders/base/shader_map.tsv", row.as_bytes()),
+            ("shaders/base/shader_facts.tsv", facts.as_bytes()),
+        ];
+        if let Some(pairs) = pairs {
+            tables.push(("shaders/base/shader_pairs.tsv", pairs.as_bytes()));
+        }
+        std::fs::write(&pnk, test_archive("1.0.0", 4, None, None, &tables)).unwrap();
+        let result = install_kit_file(&pnk, &tmp.join(i.to_string()), &TrustPolicy::default(), true);
+        if problem.is_empty() {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "tables", "{error}");
+            assert!(error.message.contains(problem), "{error}");
+        }
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
 }

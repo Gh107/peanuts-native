@@ -26,6 +26,7 @@ mod jvm;
 pub mod nsp_direct;
 pub mod oldkit;
 pub mod streaming_overlay;
+mod tables;
 pub mod trust;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -198,6 +199,8 @@ pub fn install_kit_file(
     allow_tier2: bool,
 ) -> Result<String, PnkError> {
     let res = pnk_install_kit_file(pnk_path, dest_dir, policy, allow_tier2)?;
+    // PnkStore installs into <id>.new and only swaps it into place on success.
+    tables::validate(dest_dir).map_err(|e| PnkError::new("tables", e))?;
     to_json_string(&res).map(wrap_ok_json)
 }
 
