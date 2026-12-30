@@ -70,6 +70,10 @@ pub mod account;
 pub mod add_on;
 pub mod amiibo;
 pub mod app_error;
+/// cbindgen:ignore
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "host_os/audio_device.rs"]
+mod audio_device;
 pub mod audren;
 pub mod audren_mix;
 pub mod audren_service;

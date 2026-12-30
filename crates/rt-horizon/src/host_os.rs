@@ -7,6 +7,9 @@
 //! tests bring clocks and tables of their own under the same names. The feature `c-host` links it for the comparison with
 //! the C it was ported from (`tests/test_host_os_old_c.py`).
 
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod audio_device;
 mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]

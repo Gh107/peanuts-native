@@ -78,6 +78,7 @@ endif()
 set(PN_RT_PARTS CONFIG GPU_HAL FRAMEGEN COMPANION RENDERGRAPH MEMORY SCHEDULER PSO TEXTURE VK_BACKEND NVN HORIZON MULTIPLAYER)
 # Links the Rust core into <tgt> and turns on its C bridges (PN_HAS_RT_*)
 function(pn_rt_link tgt)
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_audio_device_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_mii_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_friends_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_sdkinit_force) # swforce table
