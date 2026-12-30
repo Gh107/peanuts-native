@@ -436,3 +436,58 @@ fn nup_zstd_entry_decompresses_and_extracts_shaders() {
     let shader = collector.unique_shaders().values().next().unwrap();
     assert!(shader.source.starts_with("/Shader/Compressed.dksh#GLSLC@"));
 }
+
+fn scan_cmp(frame: &[u8], max: usize) -> Result<ShaderCollector, SplitError> {
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0004_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Shader/Test.CMP", frame)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut out, max)?;
+    Ok(out)
+}
+
+#[test]
+fn cmp_frames_preserve_embedded_shader_keys_and_offsets() {
+    let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9999_0001]);
+    let ctl = build_nvn_ctl(code.len() as u32, None, 0, 610);
+    let mut payload = vec![0; 16];
+    payload.extend(build_bnsh(&[&[(ShaderStage::Vs, &ctl, &code)]]));
+    let raw = scan_cmp(&payload, payload.len()).unwrap();
+    assert_eq!(raw.unique_count(), 1);
+    let mut zstd = (payload.len() as u32).to_le_bytes().to_vec();
+    zstd.extend(encode_zstd_raw_frame(&payload));
+    let mut lz4 = (payload.len() as u32).to_le_bytes().to_vec();
+    lz4.extend([4, 34, 77, 24, 96, 64, 130]);
+    let block = archives::compress_lz4_block(&payload);
+    lz4.extend((block.len() as u32).to_le_bytes());
+    lz4.extend(block);
+    lz4.extend([0; 4]);
+    assert!(lz4.len() < payload.len());
+    assert!(scan_cmp(&lz4, payload.len() - 1).is_err());
+    for mut frame in [zstd, lz4] {
+        let limit = frame.len().max(payload.len());
+        let got = scan_cmp(&frame, limit).unwrap();
+        assert_eq!(got.unique_count(), 1);
+        let (key, expected) = raw.unique_shaders().iter().next().unwrap();
+        let shader = &got.unique_shaders()[key];
+        assert_eq!(shader.source, expected.source);
+        assert!(shader.source.starts_with("/Shader/Test.CMP#BNSH@0x10"));
+        let mut sibling = ShaderCollector::new(SplitConfig::default());
+        shader_split::scan_blob(&frame, "/lyt/test.cmpbin", &mut sibling).unwrap();
+        assert!(sibling.unique_shaders().contains_key(key));
+        frame[0] ^= 1;
+        // A word before a frame in an unrelated file may be a hash instead of a size.
+        shader_split::scan_blob(&frame, "/other/test.quad", &mut sibling).unwrap();
+        assert!(scan_cmp(&frame, limit).is_err());
+        frame[0] ^= 1;
+        frame.pop();
+        assert!(scan_cmp(&frame, limit).is_err());
+    }
+}

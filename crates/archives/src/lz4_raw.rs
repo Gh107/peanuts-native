@@ -26,8 +26,20 @@ fn length(src: &mut &[u8], mut n: usize) -> Result<usize, Error> {
     Ok(n)
 }
 
-pub(crate) fn decode(mut src: &[u8], out: &mut [MaybeUninit<u8>]) -> Result<usize, Error> {
-    let mut pos: usize = 0;
+pub(crate) fn decode(src: &[u8], out: &mut [MaybeUninit<u8>]) -> Result<usize, Error> {
+    decode_after(src, out, 0)
+}
+
+/// Linked frame blocks may refer back to the already decoded prefix.
+/// Returns the new end, including the prefix. Copying never reads bytes as initialized u8.
+pub(crate) fn decode_after(
+    mut src: &[u8],
+    out: &mut [MaybeUninit<u8>],
+    mut pos: usize,
+) -> Result<usize, Error> {
+    if pos > out.len() {
+        return Err(Error::Invalid("LZ4 history exceeds output size"));
+    }
     while let Some((&token, rest)) = src.split_first() {
         src = rest;
         let n = length(&mut src, usize::from(token >> 4))?;

@@ -142,9 +142,27 @@ pub fn scan_sdc(
 
 /// Returns the lowercased sibling `.pkh` relative path for a `.pk` path (case-insensitive).
 pub fn pkh_sibling_key(rel: &str) -> Option<String> {
-    let lower = rel.to_ascii_lowercase();
-    let stem = lower.strip_suffix(".pk")?;
-    Some(format!("{stem}.pkh"))
+    if !rel.as_bytes().last_chunk::<3>()?.eq_ignore_ascii_case(b".pk") {
+        return None;
+    }
+    let mut key = rel.to_ascii_lowercase();
+    key.push('h');
+    Some(key)
+}
+
+/// Only .pkh files can match a .pk. Keep original indices without copying every path.
+pub(super) fn index_pkh<'a>(
+    paths: impl Iterator<Item = &'a str>,
+) -> std::collections::HashMap<String, usize> {
+    paths
+        .enumerate()
+        .filter(|(_, rel)| {
+            rel.as_bytes()
+                .last_chunk::<4>()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(b".pkh"))
+        })
+        .map(|(idx, rel)| (rel.to_ascii_lowercase(), idx))
+        .collect()
 }
 
 /// Scans a paired `.pk` / `.pkh` archive (big-endian `PKH\0` index of zlib streams) in file order,
