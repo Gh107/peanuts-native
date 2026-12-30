@@ -20,7 +20,7 @@ static void work_free(void *p) {
 #define posix_memalign work_alloc
 #define free work_free
 #include "../hle_audren.c"
-int dm_audren_served(void) { return 0; }   // the host's audio renderer service (hle_sf.c), not served here
+int dm_audren_served(void) { return 0; }   // the host's audio renderer service (host_os/sf.rs), not served here
 #undef posix_memalign
 #undef free
 

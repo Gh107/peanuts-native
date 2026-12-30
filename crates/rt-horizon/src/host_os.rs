@@ -44,6 +44,9 @@ mod ro;
 #[cfg(target_os = "android")]
 mod sdkinit;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod sf;
+/// cbindgen:ignore
 #[cfg(all(feature = "c-services", not(target_os = "android")))]
 mod stand_ins;
 /// cbindgen:ignore

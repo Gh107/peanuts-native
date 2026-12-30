@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_sf.c.
-//! The requests a game's own service clients send, and the answers they read (`hle_sf.c` SendSyncRequest). The sessions, what
-//! each service answers and the log stay in C.
+//! The requests a game's own service clients send, and the answers they read (`host_os/sf.rs` SendSyncRequest). The sessions, what
+//! each service answers and the log are there too.
 //!
 //! A message (Atmosphère, libnx) is the HIPC header {u16 type, the counts of X / A / B / W descriptors; u32 data words, receive
 //! list, special header flag}, the special header with the process ID and the handles, the descriptors, then the data words. Their

@@ -51,7 +51,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 run: $(B)/t_audren_hold $(B)/t_android_compwake   # (prerequisites of run; their lines in the recipe below run them)
 run: $(B)/t_touch_hist   # host_os/touch.rs touch_history (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
-run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
+run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
 	$(B)/t_touch
 	$(B)/t_touch_hist
 	$(B)/t_gesture
@@ -65,7 +65,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_audren_hold
 	$(B)/t_audio_spsc
 	$(B)/t_output_stream
-	$(B)/t_sf
 	$(B)/t_vorbis
 	$(B)/t_vorbis_divides
 	$(B)/t_nv
@@ -325,8 +324,6 @@ $(B)/t_altstack: t_altstack.c t_altstack_stub.c ../crash.c ../dm.h $(GAME_H) $(f
 	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_altstack.c t_altstack_stub.c ../crash.c $(PLAT_LIB)
 $(B)/t_pctl: t_pctl.c ../hle_misc.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_pctl.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_sf: t_sf.c ../hle_sf.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_sf.c $(call RT_LINK,horizon) -lpthread -lm
 $(B)/t_shared_font: t_shared_font.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_shared_font.c $(call RT_LINK,horizon) $(PLAT_LIB)
 run: $(B)/t_nv
@@ -912,14 +909,14 @@ peanuts-cheats-alias: $(B)/t_cheats_alias
 peanuts-host: peanuts-cheats-alias
 $(B)/t_cheats_alias: t_cheats.c t_peanuts_cheats_plat.c ../hle_cheats.c ../../peanuts/peanuts_cheats.h ../../peanuts/peanuts_cheats.inc ../dm.h ../dm_input.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -DPN_CODE=0 -DPN_TEST_ALIAS=1 -I.. $(GINC) -o $@ t_cheats.c t_peanuts_cheats_plat.c $(call RT_LINK,horizon)
-# t_peanuts_audren_svc: the audio renderer service of an SDK with no renderer of its own (crates/rt-horizon/src/audren_service.rs with hle_sf.c, included): a renderer on the
+# t_peanuts_audren_svc: the audio renderer service of an SDK with no renderer of its own (crates/rt-horizon/src/audren_service.rs with host_os/sf.rs): a renderer on the
 # session it moves to the client, an update there and its close
 .PHONY: peanuts-audren-svc
 peanuts-audren-svc: $(B)/t_peanuts_audren_svc
 	$(B)/t_peanuts_audren_svc
 peanuts-host: peanuts-audren-svc
-$(B)/t_peanuts_audren_svc: t_peanuts_audren_svc.c ../hle_sf.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined $(PN_ASIF) -D_GNU_SOURCE -I.. $(GINC) -o $@ t_peanuts_audren_svc.c $(call RT_LINK,horizon)
+$(B)/t_peanuts_audren_svc: t_peanuts_audren_svc.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined $(PN_ASIF) -D_GNU_SOURCE -DHOOKS_SF -I.. $(GINC) -o $@ t_peanuts_audren_svc.c $(call SVC_LINK,horizon)
 # SetThreadActivity / GetThreadContext3 against a guest thread blocked in a native wait (h_oe_PopMsg / dm_host_lock)
 .PHONY: pause-native-wait
 pause-native-wait: $(B)/t_pause_native_wait

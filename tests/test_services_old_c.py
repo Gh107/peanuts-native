@@ -30,6 +30,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_touch(self) -> None:
         self.same("touch")
 
+    def test_sf(self) -> None:
+        self.same("sf")
+
     def test_ro(self) -> None:
         self.same("ro")
 

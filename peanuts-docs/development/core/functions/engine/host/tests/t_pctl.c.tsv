@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_sf_host_session			gone			dead: no caller since the C it was made for went

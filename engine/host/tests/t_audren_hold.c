@@ -8,7 +8,7 @@
 #include <assert.h>
 #include <sys/wait.h>
 #include "../hle_audren.c"
-int dm_audren_served(void) { return 0; }   // the host's audio renderer service (hle_sf.c), not served here
+int dm_audren_served(void) { return 0; }   // the host's audio renderer service (host_os/sf.rs), not served here
 
 // The SDK, as far as an open, an update and a catch-up render reach it. The renderers' objects and systems are slots of these arrays
 static uint8_t objs[AR_MAX], systems[AR_MAX];

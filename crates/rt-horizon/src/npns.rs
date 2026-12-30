@@ -37,7 +37,7 @@ pub(super) unsafe extern "C" fn connect(out: *mut u32, name: *const c_char) -> u
     }
 
     unsafe extern "C" fn serve(request: *mut PnSfRequest) -> u32 {
-        // SAFETY: hle_sf.c supplies a live request and accepts a null write end for an unsignaled event.
+        // SAFETY: host_os/sf.rs supplies a live request and accepts a null write end for an unsignaled event.
         let r = unsafe { &mut *request };
         reply(r.cmd, &mut r.copy, || unsafe {
             hle_new_event(ptr::null_mut())
@@ -45,7 +45,7 @@ pub(super) unsafe extern "C" fn connect(out: *mut u32, name: *const c_char) -> u
     }
 
     // SAFETY: the SDK supplies the service name and writable handle. The matching
-    // swforce entry in hle_sf.c has this same Connect ABI.
+    // swforce entry in host_os/sf.rs has this same Connect ABI.
     unsafe {
         if !is_npns(name) {
             return match pn_upstream(CONNECT.as_ptr()) {

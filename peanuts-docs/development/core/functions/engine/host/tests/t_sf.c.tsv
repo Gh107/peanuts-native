@@ -1,2 +1,14 @@
 kind	name	function	commit	fate	where	test	why
 function	dm_audren_serve			gone			replaced by crates/rt-horizon/src/audren_service.rs::pn_hz_audren_svc_serve, linked by the test
+function	dm_pcmout_append			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_pcmout_close			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_pcmout_open			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_pcmout_released			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_pcmout_start			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	dm_pcmout_wait			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	guest_sym			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	hle_dup_readable_handle			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	hle_new_event			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	hle_signal_event_handle			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	main			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C
+function	request			gone			replaced by tests/test_services_old_c.py, which has its cases against the old C

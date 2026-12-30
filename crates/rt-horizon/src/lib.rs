@@ -9,7 +9,7 @@
 //! - [`app_error`]: what a game's own error screen says, for the log (`hle_offline.c`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
-//! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`hle_sf.c`).
+//! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`host_os/sf.rs`).
 //! - [`audren_svc`]: that service's renderer, its updates and mix ([`audren_service`]).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
@@ -27,9 +27,10 @@
 //!   in it (`hle_fs.c`).
 //! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
-//! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`hle_sf.c`).
-//! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table and the
-//!   hardware Opus decoders (`hle_codec.c`), in the Android host only.
+//! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
+//! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table, the
+//!   hardware Opus decoders and the services (accounts, time, modules loaded at run time, host sessions, the offline network
+//!   services, the keyboard, ...), in the Android host only.
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`hle_swkbd.c`).
@@ -56,7 +57,7 @@
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
 //! - `romfs_image`: a RomFS image file's index, read and checked (`romfs_image.h`).
 //! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
-//! - [`sf`]: one request to a service the host answers itself (`hle.h`, `hle_sf.c`).
+//! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`hle_swkbd.c`).
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
