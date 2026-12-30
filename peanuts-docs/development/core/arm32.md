@@ -5,13 +5,16 @@ needs that code as AArch64, so the AArch32 engine translates it ahead of time, a
 on the phone's own CPU (issue #3984). This page is the contract the translator, the interpreter and the runtime share.
 The code cites it by section, as `arm32.md §4.6`.
 
-What exists today is the first slice, two crates and their tests:
+The first slice is two crates and their tests:
 
 - `crates/arm32-core` (layer `base`): the guest's ISA types and `GuestState`, the decoder, the block IR with its
   lowering and interpreter, software floating point, the NEON evaluator, the artifact reader and its hash table, and
   the AArch64 entry trampoline, exit routine and dispatcher.
 - `crates/arm32-xlate` (layer `build`): entry discovery, dead-flag elimination, the AArch64 emitter, code generation
   and the artifact writer, with the differential tests that hold them to an oracle.
+
+The slice lands in four pull requests: the first holds the ISA types, `GuestState` and the decoder, and the IR, the
+interpreter, the translator and the differential tests come with the other three.
 
 Nothing loads a 32-bit game yet. The runtime crate (`rt-arm32`, layer `backend`, linked into `rt-host`), the fault
 handler, the guest layout planner and the Prepare entry point come in later slices; where this page describes their
@@ -282,6 +285,8 @@ register or flag by that instruction, so the reported state is the state before 
 8-byte aligned) write back their base register last. On a fault at a later access, loaded registers may be partly
 written, and earlier stores of a multi-access store may remain visible in guest memory, as ARMv8-A allows for a data
 abort. Retrying the instruction rewrites those addresses with the same values, because writeback has not happened yet.
+An `STM` with writeback whose base is in its list but not its lowest register runs like any other: the word it stores
+for the base is UNKNOWN, and the lowering stores the base's original value there.
 A guest data abort ends the process unless the game installed a user exception handler; whether 32-bit games install
 one is not checked yet.
 
@@ -565,6 +570,9 @@ The NEON standard mode is the ARM "standard FPSCR value" for Advanced SIMD, as #
 | `MCR` to `TPIDRURO` | `Halt Undefined` |
 | `MRC p15, 0, Rt, c14, c0, 0` (CNTFRQ) | `Const32 19200000` |
 | `MRRC p15, 0, Rt, Rt2, c14` (CNTPCT) / `MRRC p15, 1, ..., c14` (CNTVCT) | `ReadCounter`, low word to Rt, high word to Rt2 |
+| `MCR p15, 0, Rt, c7, c10, 4` (CP15DSB) | `Barrier Dsb`, option SY; Rt is not read |
+| `MCR p15, 0, Rt, c7, c10, 5` (CP15DMB) | `Barrier Dmb`, option SY; Rt is not read |
+| `MCR p15, 0, Rt, c7, c5, 4` (CP15ISB) | `Barrier Isb`, option SY; Rt is not read |
 | any other CP15 or CP14 access | `Halt Undefined` |
 
 `ReadCounter` is inline and touches no flags (#3624 goes through a trampoline instead):
@@ -923,15 +931,15 @@ programs. They compare r0 to r15, NZCV, Q and GE, the T bit, ITSTATE, FPSCR (mas
 the test page, and how the run stopped. The native leg runs on Linux and Android on AArch64; elsewhere the oracle
 and the interpreter run. Some corpus cases compare less, and say so: the two-thread cases run only natively and check
 their result directly, the `SVC` case leaves the oracle out, the fallback cases compare it only up to the fallback
-word, and CO-17 and the overlapping permutes compare it only on what the architecture fixes. Where the architecture
-fixes the answer, a case also checks it directly.
+word, and CO-17, the overlapping permutes and the `STM` that stores its base after a lower register compare it only
+on what the architecture fixes. Where the architecture fixes the answer, a case also checks it directly.
 
 - **Corpus** (`corpus.rs`): hand-written cases, one or more per carry-over vector below.
 - **Fuzzer** (`fuzz.rs`): seeded random straight-line A32 and T32 blocks, limited to what the Cortex-A57 implements
   at AArch32 EL0 (ARMv8.0 A32 and T32, VFP, Advanced SIMD and the ARMv8 AArch32 additions such as `LDA`/`STL`,
   `VRINT*`, `VCVT{A,N,P,M}`, `VSEL`, `VMAXNM`/`VMINNM`). `ARM32_FUZZ_SEED` and `ARM32_FUZZ_CASES` pick the seed and
   the cases per instruction set. Exclusives, `MRS`, `VMSR`, CP15, CRC32 and crypto are left out of it; the corpus
-  covers them but `MRS` and CP15.
+  covers them but `MRS` and the CP15 accesses other than the barriers.
 - **Crypto and CRC32** are decoded but take the fallback in this version (§6.5 reason 3). Whether the Switch's A57
   implements the crypto extension at AArch32 EL0 is not checked yet.
 

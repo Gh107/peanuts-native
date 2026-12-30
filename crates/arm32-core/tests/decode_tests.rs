@@ -364,6 +364,23 @@ fn a32_block_transfers() {
         a32(0xB4, 0xE803_0010),
         multi(false, 3, 0x0010, BlockMode::Da, false)
     ); // stmda r3, {r4}
+    // STM with writeback and Rn listed runs; when Rn is not the lowest register, the word stored for it is UNKNOWN
+    assert_eq!(
+        a32(0xB8, 0xE8A1_0003),
+        multi(false, 1, 0b11, BlockMode::Ia, true)
+    ); // stm r1!, {r0, r1}
+    assert_eq!(
+        a32(0xBC, 0xE92D_2001),
+        multi(false, 13, 0x2001, BlockMode::Db, true)
+    ); // push {r0, sp}
+    assert_eq!(
+        a32(0xC0, 0xE822_0006),
+        multi(false, 2, 0b110, BlockMode::Da, true)
+    ); // stmda r2!, {r1, r2}
+    assert_eq!(
+        a32(0xC4, 0xE8A1_0006),
+        multi(false, 1, 0b110, BlockMode::Ia, true)
+    ); // stm r1!, {r1, r2}
 }
 
 #[test]
@@ -544,6 +561,14 @@ fn t32_branches() {
 fn t32_system() {
     let none = ItState::NONE;
     assert_eq!(t32(0x08, 0xBE12, 0, none).0, Op::Bkpt { imm: 0x12 }); // bkpt #0x12
+    // inside `it eq` (ITSTATE 0x08) BKPT stays unconditional, and so does HLT, which decodes as UNDEFINED
+    let it_eq = ItState(0x08);
+    assert_eq!(
+        t32(0x08, 0xBE12, 0, it_eq),
+        (Op::Bkpt { imm: 0x12 }, Cond::Al, 2)
+    ); // bkpt #0x12
+    assert_eq!(t32(0x0A, 0xBA80, 0, it_eq), (Op::Undefined, Cond::Al, 2)); // hlt #0
+    assert_eq!(t32(0x0A, 0xBA80, 0, none), (Op::Undefined, Cond::Al, 2)); // hlt #0
     assert_eq!(t32(0x14, 0xBF10, 0, none).0, Op::Hint(Hint::Yield)); // yield
     assert_eq!(t32(0x16, 0xDF55, 0, none).0, Op::Svc { imm: 0x55 }); // svc #0x55
     assert_eq!(t32(0x18, 0xDE07, 0, none).0, Op::Udf { imm: 0x7 }); // udf #7
@@ -754,6 +779,9 @@ fn t32_16bit_loads_and_stores() {
     assert_eq!(t16(0x40, 0xB530), multi(false, 13, 0x4030, Db, true)); // push {r4, r5, lr}
     assert_eq!(t16(0x42, 0xBD30), multi(true, 13, 0x8030, Ia, true)); // pop {r4, r5, pc}
     assert_eq!(t16(0x48, 0xC006), multi(false, 0, 0b110, Ia, true)); // stmia r0!, {r1, r2}
+    // STM with Rn listed runs; when Rn is not the lowest register, the word stored for it is UNKNOWN
+    assert_eq!(t16(0x4E, 0xC103), multi(false, 1, 0b11, Ia, true)); // stm r1!, {r0, r1}
+    assert_eq!(t16(0x50, 0xC106), multi(false, 1, 0b110, Ia, true)); // stm r1!, {r1, r2}
     // LDM writes back only when Rn is not in the list
     assert_eq!(t16(0x4A, 0xC903), multi(true, 1, 0b11, Ia, false)); // ldmia r1, {r0, r1}
     assert_eq!(t16(0x4C, 0xCA03), multi(true, 2, 0b11, Ia, true)); // ldmia r2!, {r0, r1}
@@ -916,8 +944,12 @@ fn t32_32bit_loads_and_stores() {
         multi(true, 13, 0x8FF0, Ia, true)
     ); // pop.w {r4-r11, pc}
     assert_eq!(t32w(0xF0, 0xE910, 0x0006), multi(true, 0, 0b110, Db, false)); // ldmdb r0, {r1, r2}
+    assert_eq!(t32w(0xF4, 0xE8A1, 0x0005), multi(false, 1, 0b101, Ia, true)); // stm.w r1!, {r0, r2}
     // edited row: LDM may not load both LR and PC
     assert_eq!(t32w(0xEC, 0xE8BD, 0xC000), Op::Unpredictable); // pop.w {lr, pc}
+    // edited row, from the one above: the 32-bit STM with writeback and Rn listed is UNPREDICTABLE (LLVM refuses
+    // to assemble it)
+    assert_eq!(t32w(0xF4, 0xE8A1, 0x0003), Op::Unpredictable); // stm.w r1!, {r0, r1}
 }
 
 #[test]

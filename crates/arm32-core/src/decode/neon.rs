@@ -78,8 +78,8 @@ const fn odd(q: bool, regs: &[u8]) -> bool {
     false
 }
 
-/// The 64-bit constant of an Advanced SIMD modified immediate (`AdvSIMDExpandImm`). The reserved encodings (`cmode`
-/// = 1111 with op = 1, and a zero `imm8` where the manual makes that UNPREDICTABLE) are rejected by the decoder.
+/// The 64-bit constant of an Advanced SIMD modified immediate (`AdvSIMDExpandImm`). The decoder rejects the reserved
+/// encoding (`cmode` = 1111 with op = 1); a zero `imm8` is not rejected and expands like any other.
 pub fn adv_simd_expand_imm(op: bool, cmode: u8, imm8: u8) -> u64 {
     let i = u64::from(imm8);
     let rep32 = |x: u64| (x << 32) | x;

@@ -170,7 +170,9 @@ fn decode_16(hw: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
         }
         _ => Op::Unknown, // a 32-bit first halfword; never reached through decode_t32
     };
-    (op, None)
+    // BKPT runs whatever the IT condition; HLT decodes as UNDEFINED and halts whatever it, so both take AL
+    let unconditional = matches!(op, Op::Bkpt { .. }) || hw & 0xFFC0 == 0xBA80;
+    (op, unconditional.then_some(Cond::Al))
 }
 
 fn shift_add_sub_move_compare(hw: u32, s: bool, it: ItState) -> Op {
@@ -438,10 +440,8 @@ fn load_store_multiple_16(hw: u32) -> Op {
             wback: regs & rn_bit == 0,
         }
     } else {
-        // STM always writes back; storing Rn when it is not the lowest register stores an UNKNOWN value
-        if regs & rn_bit != 0 && regs & (rn_bit - 1) != 0 {
-            return Op::Unpredictable;
-        }
+        // STM always writes back; storing Rn when it is not the lowest register stores an UNKNOWN value there, and
+        // the instruction still runs
         Op::MemMulti {
             load: false,
             rn,

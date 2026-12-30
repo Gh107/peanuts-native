@@ -899,12 +899,13 @@ fn block_transfer(w: u32) -> Op {
     let regs = bits(w, 15, 0) as u16;
     let load = bit(w, 20);
     let wback = bit(w, 21);
-    let rn_bit = 1u16 << rn.index();
-    let rn_listed = regs & rn_bit != 0;
+    let rn_listed = regs & (1 << rn.index()) != 0;
     if regs == 0 || rn.is_pc() {
         return Op::Unpredictable;
     }
-    if wback && rn_listed && (load || regs & (rn_bit - 1) != 0) {
+    // LDM with writeback and Rn listed is UNPREDICTABLE. STM stores an UNKNOWN value for Rn when it is not the
+    // lowest register, and still runs.
+    if wback && rn_listed && load {
         return Op::Unpredictable;
     }
     let mode = match (bit(w, 24), bit(w, 23)) {
