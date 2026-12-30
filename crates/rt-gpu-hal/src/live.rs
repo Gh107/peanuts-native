@@ -347,6 +347,10 @@ pub extern "C" fn pn_hal_live_reset() {
             thermal_retry_ticks: 0,
         };
     }
+    // A new device starts its five-second interval with its own first frame.
+    if let Ok(mut last) = LAST_TICK.lock() {
+        *last = None;
+    }
     crate::heat::reset();
     crate::adaptive::publish_backoff_sample(crate::adaptive::PnBackoffSample::default());
     TRIM.store(0, Ordering::Relaxed);
@@ -814,6 +818,19 @@ mod tests {
         assert_eq!(adv2.thermal_level, PnThermalLevel::Cool);
         assert_eq!(adv2.gpu_floor_cap_pct, 100);
         crate::heat::ignore(false);
+        pn_hal_live_reset();
+    }
+
+    #[test]
+    fn a_restarted_device_starts_a_fresh_tick_interval() {
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *LAST_TICK.lock().unwrap() = Some(Instant::now() - TICK);
+        pn_hal_live_reset();
+        assert!(LAST_TICK.lock().unwrap().is_none());
+        assert!(!pn_hal_live_due());
+        assert!(LAST_TICK.lock().unwrap().is_some());
         pn_hal_live_reset();
     }
 
