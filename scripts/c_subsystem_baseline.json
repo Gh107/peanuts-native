@@ -197,7 +197,7 @@
       "exception": "upstream/dev intake cd676cc6d6; drop eager NVN_TEXTURE_FLAGS_IMAGE on upscale while preserving storage use on downscale (+1)"
     },
     "engine/gfx/vk_android/vka_rg_facts.c": 177,
-    "engine/gfx/vk_android/vka_rt_config.c": 163,
+    "engine/gfx/vk_android/vka_rt_config.c": 67,
     "engine/gfx/vk_android/vka_selftest.c": {
       "ceiling": 250,
       "exception": "PR #65 DrawTexture and UBO rounding via Rust; closing #endif for __ANDROID__"

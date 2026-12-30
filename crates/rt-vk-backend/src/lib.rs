@@ -36,6 +36,9 @@ pub mod no_memory;
 pub mod part_wait;
 pub mod pipeline;
 pub mod present;
+#[cfg(any(target_os = "android", test))]
+/// cbindgen:ignore
+mod runtime_config;
 pub mod sample_table;
 pub mod skip_warn;
 pub mod state;

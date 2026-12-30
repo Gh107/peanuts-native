@@ -113,11 +113,12 @@ class CoreRtStructuralTests(unittest.TestCase):
             "pn_live_controls_init(&g_pn_live);",
             "const struct PnEngineConfig *vka_rt_cfg(void)",
             "struct PnLiveControls *vka_rt_live(void)",
-            "int vka_rt_epoch_active(uint32_t gate_id)",
-            "pn_epoch_active(",
-            "int vka_rt_config_gpu_floor_beat_default(void)",
         ):
             self.assertIn(needle, rt_c)
+
+        reads = (ROOT / "crates/rt-vk-backend/src/runtime_config.rs").read_text(encoding="utf-8")
+        for needle in ("fn vka_rt_epoch_active(", "pn_epoch_active(", "fn vka_rt_config_gpu_floor_beat_default("):
+            self.assertIn(needle, reads)
 
         lint_res = subprocess.run(
             [
