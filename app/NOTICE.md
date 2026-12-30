@@ -125,8 +125,8 @@ what changed, if anything:
   ([third_party/stb_vorbis/LICENSE](../third_party/stb_vorbis/LICENSE)).
 - [Zstandard](https://github.com/facebook/zstd) 1.5.6's decompressor, which unpacks the shader library: "Copyright (c) Meta Platforms, Inc. and affiliates", BSD
   ([third_party/zstd/LICENSE](../third_party/zstd/LICENSE)).
-- `packer/zstd04.py`, the packer's reader of zstd v0.4 frames, is written from the format as Zstandard's `lib/legacy/zstd_v04.c` decodes it: "Copyright (c) Meta Platforms, Inc.
-  and affiliates", BSD ([third_party/zstd/LICENSE](../third_party/zstd/LICENSE)).
+- `packer/zstd04.py`, the packer's reader of zstd v0.4 frames, is written from the format as Zstandard's `lib/legacy/zstd_v04.c` decodes it: the same holder and BSD license
+  as Zstandard above ([third_party/zstd/LICENSE](../third_party/zstd/LICENSE)).
 - [libadrenotools](https://github.com/bylaws/libadrenotools) with liblinkernsbypass, which load a custom GPU driver: "Copyright (c) 2021, Billy Laws", BSD-2-Clause
   ([third_party/libadrenotools/LICENSE](../third_party/libadrenotools/LICENSE) and `lib/linkernsbypass/LICENSE`).
 - [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.8, online play's TLS: "Copyright The Mbed TLS Contributors", Apache-2.0 or GPL-2.0-or-later
