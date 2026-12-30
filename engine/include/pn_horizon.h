@@ -2137,6 +2137,18 @@ typedef struct PnAv1Rows {
     double spread;
 } PnAv1Rows;
 
+/**
+ * Geometry of the NV12 chroma plane and sampling steps in dav1d's source planes.
+ */
+typedef struct PnAv1PicturePlan {
+    int32_t chroma_width;
+    int32_t chroma_height;
+    int32_t column_step;
+    int32_t row_step;
+    bool monochrome;
+    int32_t colour;
+} PnAv1PicturePlan;
+
 typedef struct PnMovieEvent {
     void *decoder;
     int32_t event;
@@ -4445,6 +4457,15 @@ struct PnAv1Workers pn_hz_av1_workers(long cores, int32_t threads, int32_t delay
  * The decoder keeps the first `n` bytes of `p` readable throughout the probe.
  */
 struct PnAv1Rows pn_hz_av1_rows(const uint8_t *p, size_t n, size_t row, size_t stride);
+
+/**
+ * Dav1dPixelLayout orders the four layouts I400, I420, I422, I444.
+ * Unspecified matrix coefficients follow VideoToolbox at the 720-line boundary.
+ */
+struct PnAv1PicturePlan pn_hz_av1_picture_plan(int32_t width,
+                                               int32_t height,
+                                               int32_t layout,
+                                               uint32_t matrix);
 
 /**
  * The colour space the SPS NAL unit `sps` (with its header byte) declares: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020, and `full`

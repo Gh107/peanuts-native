@@ -266,8 +266,9 @@ static int grow(uint8_t **p, size_t *have, size_t want) {
 }
 // dav1d's planar picture as the NV12 the interface gives: the luma in place for 8 bits, else shifted down into y8; the chroma interleaved into uv (subsampled from 4:2:2 and 4:4:4, grey for 4:0:0)
 static int dav1d_nv12(mav1 *a, const Dav1dPicture *p, mav1_picture *out) {
-    int w = p->p.w, h = p->p.h, sh = p->p.bpc - 8, l = p->p.layout, cw = (w + 1) / 2, ch = (h + 1) / 2;
-    int sx = l != DAV1D_PIXEL_LAYOUT_I444, sy = l == DAV1D_PIXEL_LAYOUT_I420;
+    int w = p->p.w, h = p->p.h, sh = p->p.bpc - 8;
+    PnAv1PicturePlan plan = pn_hz_av1_picture_plan(w, h, p->p.layout, p->seq_hdr->mtrx);
+    int cw = plan.chroma_width, ch = plan.chroma_height;
     if (!grow(&a->uv, &a->nuv, (size_t)cw * 2 * ch) || (sh && !grow(&a->y8, &a->ny8, (size_t)w * h))) return 0;
     const uint8_t *y = p->data[0]; size_t ys = (size_t)p->stride[0];
     if (sh) {
@@ -276,16 +277,14 @@ static int dav1d_nv12(mav1 *a, const Dav1dPicture *p, mav1_picture *out) {
     }
     for (int r = 0; r < ch; r++) {
         uint8_t *o = a->uv + (size_t)r * cw * 2;
-        if (l == DAV1D_PIXEL_LAYOUT_I400) { memset(o, 128, (size_t)cw * 2); continue; }
-        const uint8_t *u = (const uint8_t *)p->data[1] + (ptrdiff_t)(sy ? r : 2 * r) * p->stride[1], *v = (const uint8_t *)p->data[2] + (ptrdiff_t)(sy ? r : 2 * r) * p->stride[1];
+        if (plan.monochrome) { memset(o, 128, (size_t)cw * 2); continue; }
+        const uint8_t *u = (const uint8_t *)p->data[1] + (ptrdiff_t)plan.row_step * r * p->stride[1], *v = (const uint8_t *)p->data[2] + (ptrdiff_t)plan.row_step * r * p->stride[1];
         for (int x = 0; x < cw; x++) {
-            int c = sx ? x : 2 * x;
+            int c = plan.column_step * x;
             o[2 * x] = sh ? (uint8_t)(((const uint16_t *)u)[c] >> sh) : u[c]; o[2 * x + 1] = sh ? (uint8_t)(((const uint16_t *)v)[c] >> sh) : v[c];
         }
     }
-    unsigned mc = p->seq_hdr->mtrx;   // matrix coefficients (AV1 6.4.2); unspecified, BT.601 below 720 lines and BT.709 from there, as VideoToolbox attaches to such a stream's pictures
-    if (mc == DAV1D_MC_UNKNOWN) mc = h < 720 ? DAV1D_MC_BT601 : DAV1D_MC_BT709;
-    *out = (mav1_picture){y, a->uv, ys, (size_t)cw * 2, w, h, mc == DAV1D_MC_BT709 ? 2 : mc == DAV1D_MC_BT2020_NCL || mc == DAV1D_MC_BT2020_CL ? 5 : 1, p->seq_hdr->color_range};
+    *out = (mav1_picture){y, a->uv, ys, (size_t)cw * 2, w, h, plan.colour, p->seq_hdr->color_range};
     return 1;
 }
 static int decode_dav1d(mav1 *a, const uint8_t *data, size_t n, mav1_picture *out) {
