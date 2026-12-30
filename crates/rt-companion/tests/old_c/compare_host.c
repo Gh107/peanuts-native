@@ -150,7 +150,7 @@ uint64_t vka_frame(void) { return 777; } double gpb_gpu_ms(uint64_t f) { (void)f
 // The test's RomFS is a folder: the image provider is asked whether the spec is one of its, and must never be opened
 static int no_split(const char *spec, char *file, size_t fn, char *sel, size_t sn) { return 0; }
 static int no_dump(const char *spec) { return 0; }
-const struct pn_nup_ops { void *split, *open, *close, *read, *pin, *unpin, *is_dump, *dump_open, *describe, *dump_read; } pn_nup_images = {.split = no_split, .is_dump = no_dump};
+const struct pn_nup_ops { void *split, *open, *close, *read, *pin, *unpin, *is_dump, *dump_open, *describe, *dump_read, *nx_read; } pn_nup_images = {.split = no_split, .is_dump = no_dump};
 
 // The host's crash handler as far as a fault goes (crash.c): the hooks first; a fault no hook takes ends the run
 static void on_fault(int sig, siginfo_t *si, void *uc) {

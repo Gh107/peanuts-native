@@ -22,6 +22,7 @@ use archives::sarc::{SARC_MAGIC, SarcReader};
 use archives::uepak::{ShaderCodeArchiveV2Reader, UePakReader, parse_pak_footer};
 use archives::unityfs::{UNITYFS_MAGIC, UnityFsReader, is_serialized_head};
 use archives::yaz0::{YAZ0_MAGIC, Yaz0Reader};
+use nx_romfs::nx::Package;
 use pnk::AppSupport;
 use pnk::ops::{
     ProbeKitResult, compile_profile_file as pnk_compile_profile_file,
@@ -335,7 +336,7 @@ pub fn rewrite_nso_file_with_variant(
 enum PackModuleSource {
     Dir(PathBuf),
     Nup {
-        reader: Box<NupReader<BufReader<File>>>,
+        reader: Box<NupReader<BufReader<Package>>>,
         pkg: NupPackage,
     },
 }
@@ -462,15 +463,16 @@ fn resolve_pack_source(dump_spec: &str) -> Result<PackModuleSource, PnkError> {
     let mut file = File::open(&nup_path)
         .map_err(|e| PnkError::new("io", format!("open {}: {e}", nup_path.display())))?;
     let head = read_prefix_from_file(&mut file, &nup_path, 4)?;
-    if !head.starts_with(&NUP_MAGIC) {
+    if !(head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR")) {
         return Err(PnkError::new(
             "archive_format",
             format!(
-                "rewrite_pack ({}): expected NUP container",
+                "rewrite_pack ({}): expected NUP or NX container",
                 nup_path.display()
             ),
         ));
     }
+    let file = Package::from_file(file).map_err(|e| PnkError::new("archive", e.to_string()))?;
     let nup = NupReader::open(BufReader::new(file))
         .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", nup_path.display())))?;
     let pkg = select_nup_exefs_package(&nup, &selector)?;
@@ -481,7 +483,7 @@ fn resolve_pack_source(dump_spec: &str) -> Result<PackModuleSource, PnkError> {
 }
 
 fn nup_lookup_exefs_file(
-    nup: &mut NupReader<BufReader<File>>,
+    nup: &mut NupReader<BufReader<Package>>,
     pkg: &NupPackage,
     mod_name: &str,
 ) -> Result<Option<NupFileRecord>, PnkError> {
@@ -1013,7 +1015,7 @@ fn scan_nup_input(
     include_addons: bool,
     collector: &mut ShaderCollector,
 ) -> Result<(), PnkError> {
-    let file = File::open(input_path)
+    let file = Package::open(input_path)
         .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
     let mut nup = NupReader::open(BufReader::new(file))
         .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", input_path.display())))?;
@@ -1268,7 +1270,7 @@ fn split_shaders_to_dir_with(
             "directory".to_string()
         } else if meta.is_file() {
             let head = read_header_prefix(input_path, 0x50)?;
-            if head.starts_with(&NUP_MAGIC) {
+            if head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR") {
                 scan_nup_input(
                     input_path,
                     "",
@@ -1355,7 +1357,7 @@ fn split_shaders_to_dir_with(
                     ));
                 }
                 let head = read_header_prefix(input_path, 4)?;
-                if head.starts_with(&NUP_MAGIC) {
+                if head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR") {
                     scan_nup_input(input_path, "", &[NupSubtree::Romfs], false, &mut collector)?;
                     "nup:romfs".to_string()
                 } else {
@@ -1748,9 +1750,9 @@ pub fn extract_archive_to_dir(
             total_bytes += written;
             extracted_files += 1;
         }
-    } else if head.starts_with(&NUP_MAGIC) {
+    } else if head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR") {
         format_name = "nup";
-        let f = File::open(archive_path)
+        let f = Package::open(archive_path)
             .map_err(|e| PnkError::new("io", format!("open {}: {e}", archive_path.display())))?;
         let mut nup = NupReader::open(BufReader::new(f)).map_err(map_archive_err)?;
         let pkg = nup.select_package("").map_err(map_archive_err)?.clone();
@@ -2246,8 +2248,8 @@ pub fn inspect_container_json(path: &Path) -> Result<String, PnkError> {
     }
     let head = read_header_prefix(path, 0x50)?;
 
-    if head.starts_with(&NUP_MAGIC) {
-        let f = File::open(path)
+    if head.starts_with(&NUP_MAGIC) || head.starts_with(b"NXAR") {
+        let f = Package::open(path)
             .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
         let mut nup = NupReader::open(BufReader::new(f)).map_err(map_archive_err)?;
         let pkg_count = nup.packages().len();
@@ -2507,7 +2509,7 @@ pub fn gpu_json(name: &str, driver_id: u32, driver: &str) -> String {
 /// Checks whether a `.nup` package contains any `.nrr` module registration record.
 /// Returns an error if the container cannot be read cleanly.
 pub fn nup_has_nrr(path: &Path, selector: &str) -> Result<bool, PnkError> {
-    let file = File::open(path).map_err(|e| PnkError::new("io", e.to_string()))?;
+    let file = Package::open(path).map_err(|e| PnkError::new("io", e.to_string()))?;
     let mut nup = NupReader::open(BufReader::new(file)).map_err(map_archive_err)?;
     let root = nup
         .select_package(selector)

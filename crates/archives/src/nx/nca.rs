@@ -8,6 +8,9 @@
 //
 // Threads: once a section is set up (open, set_base, prepare, set_check) any number of threads may read it at once.
 
+#[path = "nca/dnca.rs"]
+mod dnca;
+
 use super::container::{Container, Entry};
 use super::crypto::Aes128Key;
 use super::crypto::{ctr_apply, ctr_for, ecb_decrypt, xts_decrypt};
@@ -701,7 +704,7 @@ impl Nca {
     #[allow(dead_code)] // the importer's
     pub fn raw_size(&self, sec: usize) -> Result<Option<u64>> {
         let s = self.sec(sec)?;
-        Ok(if s.crypt_type == CRYPT_BKTR {
+        Ok(if s.crypt_type == CRYPT_BKTR || s.bktr.is_some() {
             s.bktr.as_ref().map(|b| b.total)
         } else {
             Some(s.size)
@@ -769,7 +772,8 @@ impl Nca {
 
     /// read_raw without the section's own check (the check's reads)
     pub fn read_unchecked(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {
-        if self.sec(sec)?.crypt_type == CRYPT_BKTR {
+        let section = self.sec(sec)?;
+        if section.crypt_type == CRYPT_BKTR || section.bktr.is_some() {
             self.bktr_read(sec, off, buf)
         } else {
             self.plain_read(sec, off, buf)
@@ -949,6 +953,8 @@ impl Nca {
                     NxError(format!("{}: patch section {sec} has no base", self.id))
                 })?;
                 base.read_raw(*base_sec, phys, part)?; // the base's raw bytes: its compression is the patched image's to undo
+            } else if s.crypt_type == CRYPT_NONE {
+                self.plain_read(sec, phys, part)?;
             } else {
                 let key = self.key()?;
                 let mut done = 0;

@@ -326,6 +326,13 @@ impl<'a> View<'a> {
     /// # Safety
     /// `to` is the caller's for `n` bytes, or memory that makes the system answer `EFAULT`; they are inside the file.
     pub unsafe fn read_dump(self, entry: &Entry, off: u64, to: *mut c_void, n: usize) -> bool {
+        if entry.has(nup_image::NX) {
+            if n == 0 {
+                return true;
+            }
+            // SAFETY: the mount holds the view and the caller checked the file range.
+            return unsafe { nup_image::nup_nx_read(self.0, entry.at + off, to, n) != 0 };
+        }
         // SAFETY: the caller's contract; an entry of this image.
         unsafe { nsp::pn_nsp_read((&raw const *self.0).cast(), entry.item.cast(), off, to, n) != 0 }
     }
@@ -418,7 +425,7 @@ impl<'a> View<'a> {
         }
         // SAFETY: four bytes of room; the file has as many.
         let read = unsafe {
-            if entry.has(FLAG_NSP) {
+            if entry.has(FLAG_NSP | nup_image::NX) {
                 self.read_dump(entry, 0, to, 4)
             } else {
                 romfs_image_read(self.0.fd, to, 4, entry.at as i64) != 0
@@ -632,6 +639,7 @@ pub struct ForCompanion {
         unsafe extern "C" fn(*const c_char, u64, *const c_char, *mut c_char, usize) -> *mut Raw,
     describe: unsafe extern "C" fn(*const Raw) -> *const c_char,
     dump_read: unsafe extern "C" fn(*const Raw, *const Item, u64, *mut c_void, usize) -> c_int,
+    nx_read: unsafe extern "C" fn(*const Raw, u64, *mut c_void, usize) -> c_int,
 }
 
 #[unsafe(no_mangle)]
@@ -646,6 +654,7 @@ pub static pn_nup_images: ForCompanion = ForCompanion {
     dump_open: open_dump_host,
     describe: nsp::pn_nsp_describe,
     dump_read: nsp::pn_nsp_read,
+    nx_read: nup_image::nup_nx_read,
 };
 
 /// What a path on an image leads to: a reader of the image and the entry, or the errno. `None` for any other mount, and for a path the mods' folders

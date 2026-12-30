@@ -7,8 +7,9 @@
 //! cooperative cancellation with cleanup, and a clean `ShaderChainRunner` seam
 //! for `crates/shader-chain`.
 
+use nx_romfs::nx::Package;
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -253,7 +254,7 @@ fn is_nup_file(path: &Path) -> bool {
             .and_then(|e| e.to_str())
             .map(|s| s.to_ascii_lowercase())
             .as_deref(),
-        Some("nup")
+        Some("nup" | "nx")
     )
 }
 
@@ -317,7 +318,7 @@ fn nup_split_mode(selector: Option<&str>) -> String {
 }
 
 fn discover_nup_aoc(nup_path: &Path, app_tid: u64) -> Vec<(u32, String)> {
-    let Ok(file) = File::open(nup_path) else {
+    let Ok(file) = Package::open(nup_path) else {
         return Vec::new();
     };
     let Ok(nup) = NupReader::open(BufReader::new(file)) else {
@@ -388,7 +389,7 @@ fn discover_nup_members(
     nup_path: &Path,
     req: &BuildRequest,
 ) -> Result<Vec<MemberSpec>, BuildError> {
-    let file = File::open(nup_path)?;
+    let file = Package::open(nup_path)?;
     let nup = NupReader::open(BufReader::new(file)).map_err(|e| BuildError::Pipeline {
         code: "nup_open".into(),
         message: e.to_string(),
@@ -1284,7 +1285,7 @@ mod tests {
         assert_eq!(members[2].version, 65536);
 
         // Verify NupReader::select_package accepts every emitted selector.
-        let r = NupReader::open(BufReader::new(File::open(&nup_path).unwrap())).unwrap();
+        let r = NupReader::open(BufReader::new(fs::File::open(&nup_path).unwrap())).unwrap();
         for m in &members {
             let sel = m.nup_selector.as_deref().unwrap();
             r.select_package(sel)

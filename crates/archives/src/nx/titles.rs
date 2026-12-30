@@ -48,7 +48,6 @@ fn hexid(b: &[u8]) -> String {
 }
 
 /// The title of a .cnmt's bytes; None for a system or delta meta, which is no title of the library
-#[cfg(test)]
 pub fn parse_cnmt(b: &[u8]) -> Option<Title> {
     parse_cnmt_of(b, 0, &mut 0)
 }

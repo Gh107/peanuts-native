@@ -11,6 +11,8 @@ description = "The importer on a computer (nximport_cli), and a game's RomFS rea
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+sha2.workspace = true
+jni-sys.workspace = true
 archives = { path = "../archives" }
 
 [features]

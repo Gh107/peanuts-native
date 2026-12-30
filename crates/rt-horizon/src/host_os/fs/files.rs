@@ -303,7 +303,7 @@ pub unsafe extern "C" fn read(
         COST.read(start, size);
         return OK;
     }
-    if entry.has(FLAG_NSP) {
+    if entry.has(FLAG_NSP | crate::nup_image::NX) {
         // SAFETY: the game's buffer, and a range inside the file.
         return unsafe { read_dump(got, &reader, &entry, off, to, size, of) };
     }
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn read(
 /// How often in a row a read whose buffer the graphics write-protected again is tried without a byte of progress.
 const TRIES: u32 = 8;
 
-/// A file of the dumps: its bytes come from the section reader, decrypted, patched and decompressed as they are read, by any number of threads at
+/// A file of the dumps or an NX view: its bytes come from the section reader, decrypted, patched and decompressed as they are read, by any number of threads at
 /// once. A read that fails (the dump gone, a damaged block) is a red line, the first eight times.
 unsafe fn read_dump(
     got: &mut usize,
@@ -347,6 +347,14 @@ unsafe fn read_dump(
         }
         static SAID: AtomicU32 = AtomicU32::new(0);
         if SAID.fetch_add(1, Relaxed) < 8 {
+            if entry.has(crate::nup_image::NX) {
+                let e = errno();
+                log(format_args!(
+                    "[RED] fs ReadFile: cannot read {size} bytes at {off} of {} (NX, errno={e})",
+                    reader.view().what().to_string_lossy()
+                ));
+                return FAIL;
+            }
             // SAFETY: this thread's last message.
             let why = unsafe { std::ffi::CStr::from_ptr(crate::nsp::pn_nsp_last_error()) };
             log(format_args!(
