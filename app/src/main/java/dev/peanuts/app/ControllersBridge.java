@@ -1,7 +1,14 @@
 package dev.peanuts.app;
 
 import android.content.Context;
+import android.view.InputDevice;
 import android.view.Window;
+
+import dev.peanuts.controllers.JoyCon;
+import dev.peanuts.controllers.PadPrefs;
+import dev.peanuts.controllers.PadSetup;
+
+import java.util.List;
 
 /** What the Controllers page (dev.peanuts.controllers) needs of this package, as CrtBridge: Prefs and PadFocus are package-private */
 public final class ControllersBridge {
@@ -28,8 +35,39 @@ public final class ControllersBridge {
     public static String padFirst(Context c) { return Prefs.padFirst(c); }
 
     /** The players' order a swap on the page made (descriptors, player 1's first), and a list of controllers put in it */
-    public static void padOrder(Context c, java.util.List<String> keys) { Prefs.padOrder(c, keys); }
-    public static <T> void inPadOrder(Context c, java.util.List<T> l, java.util.function.Function<T, String> key) { PadOrder.arranged(l, key, Prefs.padOrder(c)); }
+    public static void padOrder(Context c, List<String> keys) { Prefs.padOrder(c, keys); }
+    public static <T> void inPadOrder(Context c, List<T> l, java.util.function.Function<T, String> key) { PadOrder.arranged(l, key, Prefs.padOrder(c)); }
+
+    /**
+     * A controller's own setup (the Controllers page, per model) to the host: its button map and sticks, at once on its player. A Joy-Con sends the keys of an ordinary
+     * controller (JoyCons), so no map of its own; a pair has its left half's setup, and alone a right one's stick is the left stick
+     */
+    static void padSetup(Context c, int id) {
+        InputDevice d = InputDevice.getDevice(id);
+        if (d == null) return;
+        PadSetup s = PadPrefs.get(c, d);
+        JoyCon joy = PadPrefs.joyCon(d);
+        boolean right = joy == JoyCon.RIGHT;
+        Native.deviceSetup(id, joy != null ? "" : s.map, right ? s.dzRight : s.dzLeft, s.dzRight, right ? s.rangeRight : s.rangeLeft, s.rangeRight, s.invert());
+    }
+
+    /** The controllers of a list as a game started now gives them players: one for two Joy-Cons that play together, the left one's */
+    public static void pairs(Context c, List<InputDevice> all) {
+        JoyConPairs p = JoyCons.connected(c);
+        all.removeIf(d -> p.plays(d.getId()) != d.getId());
+    }
+
+    /** The name of a Joy-Con or a pair of them, null for any other controller */
+    public static String joyCon(Context c, InputDevice d) { return PadPrefs.joyCon(d) == null ? null : JoyCons.name(d, JoyCons.connected(c).half(d.getId())); }
+    /** A Joy-Con is connected that plays alone: its L and R are SL and SR */
+    public static boolean singleJoyCon(Context c) {
+        JoyConPairs p = JoyCons.connected(c);
+        for (int id : InputDevice.getDeviceIds()) if (PadPrefs.joyCon(InputDevice.getDevice(id)) != null && p.half(id) < 0) return true;
+        return false;
+    }
+
+    /** What padFirst and padOrder know a controller by, as the running game does (JoyCons.key) */
+    public static String key(Context c, InputDevice d) { return PadPrefs.joyCon(d) == null ? d.getDescriptor() : JoyCons.key(c, d, JoyCons.connected(c).half(d.getId())); }
 
     private static long swapAt;   // the last swap the running game took (Prefs.padOrderAt); static: its screen can be created again over the running game
     /** A running game takes the page's last swap, once: its own controller screen may move the players after it */

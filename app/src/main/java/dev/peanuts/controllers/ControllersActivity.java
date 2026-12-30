@@ -210,8 +210,10 @@ public final class ControllersActivity extends Activity implements InputManager.
         if (gamePlayers != null) {
             for (int p = 0; p < slots.length && p < gamePlayers.length; p++)
                 for (InputDevice d : all) if (d.getId() == gamePlayers[p]) { slots[p] = d; all.remove(d); break; }
+            ControllersBridge.pairs(this, all);
             spare.addAll(all);
         } else {
+            ControllersBridge.pairs(this, all);
             order(this, all);
             for (int i = 0; i < all.size(); i++) { if (i < slots.length) slots[i] = all.get(i); else spare.add(all.get(i)); }
         }
@@ -254,6 +256,7 @@ public final class ControllersActivity extends Activity implements InputManager.
     private static List<InputDevice> gamepads(Activity a) {
         List<InputDevice> all = new ArrayList<>();
         for (int id : a.getSystemService(InputManager.class).getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (PadPrefs.gamepad(d)) all.add(d); }
+        ControllersBridge.pairs(a, all);
         return all;
     }
 
@@ -268,10 +271,10 @@ public final class ControllersActivity extends Activity implements InputManager.
         List<InputDevice> all = gamepads(a);
         if (all.isEmpty()) return "No controller connected. Buttons, set-up, sticks and rumble for each one";
         order(a, all);
-        if (all.size() == 1) return "1 connected: " + name(all.get(0));
+        if (all.size() == 1) return "1 connected: " + played(a, all.get(0));
         if (all.size() > 3) return all.size() + " connected";
         StringBuilder b = new StringBuilder(all.size() + " connected: ");
-        for (int i = 0; i < all.size(); i++) b.append(i == 0 ? "" : ", ").append(name(all.get(i))).append(" is player ").append(i + 1);
+        for (int i = 0; i < all.size(); i++) b.append(i == 0 ? "" : ", ").append(played(a, all.get(i))).append(" is player ").append(i + 1);
         return b.toString();
     }
 
@@ -280,16 +283,17 @@ public final class ControllersActivity extends Activity implements InputManager.
         String first = ControllersBridge.padFirst(a);
         boolean tv = dev.peanuts.screens.Screens.onTv(a) || dev.peanuts.screens.Screens.tvConnected(a);
         Map<Integer, Integer> ranks = new HashMap<>();
-        for (InputDevice d : all) ranks.put(d.getId(), rank(d, first, tv));
+        for (InputDevice d : all) ranks.put(d.getId(), rank(d, first.equals(ControllersBridge.key(a, d)), tv));
         all.sort((x, y) -> {
             int rx = ranks.get(x.getId()), ry = ranks.get(y.getId());
             return rx != ry ? Integer.compare(rx, ry) : Integer.compare(x.getId(), y.getId());
         });
-        ControllersBridge.inPadOrder(a, all, InputDevice::getDescriptor);
+        ControllersBridge.inPadOrder(a, all, d -> ControllersBridge.key(a, d));
     }
 
-    /** Gamepad buttons plus a left stick (as GameActivity.pad) */
+    /** Gamepad buttons plus a left stick, or a Joy-Con (as GameActivity.pad) */
     private static boolean full(InputDevice d) {
+        if (PadPrefs.joyCon(d) != null) return true;
         try {
             if (d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) == null
                     || d.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) == null) return false;
@@ -302,8 +306,8 @@ public final class ControllersActivity extends Activity implements InputManager.
     }
 
     /** The chosen player 1; in the hands the handheld's own controls; external controllers; at a TV the handheld's own controls; internal phone devices last (as PadOrder.rank) */
-    private static int rank(InputDevice d, String first, boolean tv) {
-        if (first != null && !first.isEmpty() && first.equals(d.getDescriptor())) return 0;
+    private static int rank(InputDevice d, boolean first, boolean tv) {
+        if (first) return 0;
         boolean ext = d.isExternal();
         boolean ownCandidate = d.getVendorId() != 0 && (!ext || d.getVendorId() == PadKind.AYN && PadKind.aynOwn(d.getName()));
         if (!ownCandidate && !ext) return 5;
@@ -417,7 +421,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         int p = PUi.dp(c, 16);
         col.setPadding(p, p, p, p);
-        col.addView(PUi.text(c, "Player " + (player + 1) + (d == null ? "" : ": " + name(d)), 13, R.color.pn_text_2, 700), PUi.fill());
+        col.addView(PUi.text(c, "Player " + (player + 1) + (d == null ? "" : ": " + played(this, d)), 13, R.color.pn_text_2, 700), PUi.fill());
         col.addView(padView(c, d), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         col.addView(hint(c, line), PUi.fill());
         return col;
@@ -452,13 +456,13 @@ public final class ControllersActivity extends Activity implements InputManager.
             if (!spare.isEmpty()) {
                 PUi.add(right, PUi.section(this, "Connected, not playing"), land ? 0 : 16);
                 LinearLayout list = PUi.add(right, PUi.listCard(this), 6);
-                for (InputDevice s : spare) list.addView(item(name(s), PadPrefs.get(this, s).setUp ? "Set up" : "Not set up yet", null));
+                for (InputDevice s : spare) list.addView(item(played(this, s), PadPrefs.get(this, s).setUp ? "Set up" : "Not set up yet", null));
             }
             PUi.add(right, PUi.small(this, "Games that ask for players open the Players window at their start. What it decides there counts for that game."), 12);
         } else {
             PadSetup s = PadPrefs.get(this, d);
             PadKind k = PadPrefs.kind(d);
-            TextView name = PUi.text(this, name(d), 17, R.color.pn_text, 700);
+            TextView name = PUi.text(this, played(this, d), 17, R.color.pn_text, 700);
             name.setGravity(Gravity.CENTER);
             card.addView(name);
             String state = status(d);
@@ -478,19 +482,22 @@ public final class ControllersActivity extends Activity implements InputManager.
             PUi.add(card, row, 10);
 
             LinearLayout list = PUi.add(right, PUi.listCard(this), land ? 0 : 12);
-            list.addView(item("Test every button", "Every press only lights up, also B, L and R", v -> { mode = TEST; render(); }));
+            View first = item("Test every button", "Every press only lights up, also B, L and R", v -> { mode = TEST; render(); });
+            list.addView(first);
             list.addView(item("Controller type", type(d, k), null));
-            View buttons = item("Buttons", buttonsLine(s), v -> { mode = BUTTONS; render(); });
-            list.addView(buttons);
-            list.addView(item(s.setUp ? "Set up again" : "Set up", s.setUp ? "Press each button once" : "Not set up yet. Press each button once, about a minute", v -> startWizard(d)));
+            if (PadPrefs.joyCon(d) == null) {   // a Joy-Con's buttons are known (JoyCon)
+                first = item("Buttons", buttonsLine(s), v -> { mode = BUTTONS; render(); });
+                list.addView(first);
+                list.addView(item(s.setUp ? "Set up again" : "Set up", s.setUp ? "Press each button once" : "Not set up yet. Press each button once, about a minute", v -> startWizard(d)));
+            }
             list.addView(item("Sticks", "Dead zone " + PadSetup.percent(s.dzLeft) + " and " + PadSetup.percent(s.dzRight) + (s.invert() == 0 ? "" : ". Right stick inverted"), v -> { mode = STICKS; render(); }));
             rumbleActive = vibrator(d) != null;
             rumbleRow = setting("Rumble", rumbleActive ? PadSetup.RUMBLE_NAMES[s.rumble] : sentOnByAyn(d) ? "Not while the AYN Thor's mapping service passes it on" : "Not on this controller", rumbleActive ? v -> rumble(d) : null);
             list.addView(rumbleRow.view);
             motionRow = setting("Motion", motionLine(d), null);
             list.addView(motionRow.view);
-            buttons.setFocusedByDefault(true);   // a controller's first press after a touch lands here, not on Back
-            if (!buttons.isInTouchMode()) buttons.requestFocus();   // at once: a press right after this must not be undone by a late focus
+            first.setFocusedByDefault(true);   // a controller's first press after a touch lands here, not on Back
+            if (!first.isInTouchMode()) first.requestFocus();   // at once: a press right after this must not be undone by a late focus
         }
         LinearLayout all = PUi.add(right, PUi.listCard(this), 12);
         PUi.Setting r = new PUi.Setting(this, "", "Rumble in games", null);
@@ -510,7 +517,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         for (int i = 0; i < n.length; i++) {
             TextView t = (TextView) seg.getChildAt(i);
             if (compact) { t.setLayoutParams(new LinearLayout.LayoutParams(PUi.dp(this, 44), ViewGroup.LayoutParams.WRAP_CONTENT)); t.setPadding(0, 0, 0, 0); }
-            t.setContentDescription("Player " + (i + 1) + (slots[i] != null ? ", " + name(slots[i]) : ", no controller"));
+            t.setContentDescription("Player " + (i + 1) + (slots[i] != null ? ", " + played(this, slots[i]) : ", no controller"));
             if (slots[i] == null) continue;
             android.graphics.drawable.GradientDrawable bar = PUi.round(i == player ? PUi.col(this, R.color.pn_on_primary) : PUi.col(this, R.color.pn_text_2), PUi.dp(this, 2), 0, 0);
             bar.setSize(PUi.dp(this, 14), PUi.dp(this, 3));
@@ -550,6 +557,7 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     private String type(InputDevice d, PadKind k) {
         if (k == PadKind.HANDHELD) return "Handheld, the console's own controls";
+        if (PadPrefs.joyCon(d) != null) return "Joy-Con. Played as a pair, or sideways for one player: quick menu, Controls";
         if (k == PadKind.JOYCON && d.getProductId() != 0x2008) return "Pro Controller. One Joy-Con alone has half the buttons: skip the others in the set-up.";
         return "Pro Controller";
     }
@@ -727,6 +735,9 @@ public final class ControllersActivity extends Activity implements InputManager.
         return gyro ? "From the controller" : player == 0 ? "From this device" : "Not on this controller";
     }
 
+    /** A player's controller by name, a pair of Joy-Cons too */
+    private static String played(Context c, InputDevice d) { String joy = ControllersBridge.joyCon(c, d); return joy != null ? joy : name(d); }
+
     private static String name(InputDevice d) {
         if (d == null) return "Controller";
         if (PadPrefs.kind(d) == PadKind.HANDHELD) return deviceName();
@@ -762,7 +773,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         slots[other] = d;
         if (gamePlayers != null) { int id = gamePlayers[player]; gamePlayers[player] = gamePlayers[other]; gamePlayers[other] = id; }
         List<String> keys = new ArrayList<>();
-        for (InputDevice s : slots) if (s != null) keys.add(s.getDescriptor());
+        for (InputDevice s : slots) if (s != null) keys.add(ControllersBridge.key(this, s));
         ControllersBridge.padOrder(this, keys);
         player = other;   // the same controller stays shown
         render();

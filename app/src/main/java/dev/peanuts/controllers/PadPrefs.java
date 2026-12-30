@@ -3,6 +3,7 @@ package dev.peanuts.controllers;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.InputDevice;
+import android.view.MotionEvent;
 
 /**
  * Where each controller model's PadSetup is kept: the shared preferences "controllers", read again in the game's process when the file changed
@@ -40,6 +41,13 @@ public final class PadPrefs {
         if (sent != null) e.putString(what + sent, v).putString("last:" + what + sent, own.equals(sent) ? "sent" : "direct");
         if (sent != null && !own.equals(sent)) e.putString("by:" + what + sent, own);   // a genuine Pro and a clone of one name: only the one that came direct last takes the re-sent copy's changes
         e.commit();
+    }
+
+    /** The single Joy-Con a device is (JoyCon), null for any other */
+    public static JoyCon joyCon(InputDevice d) {
+        if (d == null) return null;
+        int stick = d.getProductId() == JoyCon.LEFT_ID ? MotionEvent.AXIS_X : MotionEvent.AXIS_RX;
+        return JoyCon.of(d.getVendorId(), d.getProductId(), d.getMotionRange(stick, InputDevice.SOURCE_JOYSTICK) != null);
     }
 
     public static PadKind kind(InputDevice d) { return PadKind.of(d.getVendorId(), d.getProductId(), d.getName(), d.isExternal()); }

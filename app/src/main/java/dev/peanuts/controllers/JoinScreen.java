@@ -20,6 +20,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
+import dev.peanuts.app.ControllersBridge;
 import dev.peanuts.PeanutsPrefs;
 import dev.peanuts.ingame.Look;
 
@@ -119,14 +120,16 @@ public final class JoinScreen extends FrameLayout {
         againRow.setVisibility(VISIBLE);
     }
 
-    /** The host's state (raw: its text) and whether the on-screen controls may take player 1 (the device has no controls of its own); nothing when neither changed */
+    /** The host's state (raw: its text) and whether the on-screen controls may take player 1 (the device has no controls of its own); nothing when neither changed, nor the Joy-Cons connected */
     public void update(JoinState s, String raw, boolean touchOffered) {
-        if (s == null || (raw + touchOffered).equals(shown)) return;
-        shown = raw + touchOffered;
-        this.touchOffered = touchOffered;
+        if (s == null) return;
         Context c = getContext();
+        String how = s.how(ControllersBridge.singleJoyCon(c)), now = raw + touchOffered + how;
+        if (now.equals(shown)) return;
+        shown = now;
+        this.touchOffered = touchOffered;
         sub.setText(s.wants(game));
-        how.setText(s.how());
+        this.how.setText(how);
         boolean can = s.canEnd;
         String missing = s.missing();
         cont.setEnabled(can);
@@ -210,9 +213,11 @@ public final class JoinScreen extends FrameLayout {
         String name;
         boolean touch = slot.player == 1 && s.touchFree && touchOffered;   // Play with touch: player 1 open, or held by a taken-over controller
         if (joined) {
+            InputDevice d = slot.device >= 0 ? InputDevice.getDevice(slot.device) : null;
+            String joy = d == null ? null : ControllersBridge.joyCon(c, d);
             PadKind k = slot.onScreen() ? PadKind.TOUCH : kind(slot.device, slot.name);
             card.addView(picture(c, k.art, Look.TEXT), pictureParams(c));
-            name = slot.onScreen() ? "On-screen controls" : k == PadKind.HANDHELD ? deviceName() : slot.name.isEmpty() ? "Controller" : slot.name;
+            name = slot.onScreen() ? "On-screen controls" : k == PadKind.HANDHELD ? deviceName() : joy != null ? joy : slot.name.isEmpty() ? "Controller" : slot.name;
         } else if (touch) {
             card.addView(picture(c, PadKind.TOUCH.art, Look.QUIET), pictureParams(c));
             name = "On-screen controls";

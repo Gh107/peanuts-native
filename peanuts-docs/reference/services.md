@@ -478,9 +478,18 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** "SL" and "SR" prompts that no button answers. The log has `hid supported controller styles 0x18`.
 - **Cause:** the host reported a full controller whatever styles the game supports, and no button was SL or SR.
-- **Fix:** when a game supports the left or right Joy-Con and no other style, every controller is a single Joy-Con there, the right one if the game takes it (`crates/rt-horizon/src/single_joy.rs`). Held sideways (`SetNpadJoyHoldType`), L and R are SL and SR, ZL and ZR are the Joy-Con's own R and ZR (L and ZL on the left one), A, B, X and Y keep their places, and the left stick is its stick. Plus and Minus are the one it has. Player 1 is on No1, in handheld mode too. The d-pad and the right stick do nothing in a sideways game, as a Joy-Con has neither, and motion is not turned for the sideways hold. The style events fire when a game changes its supported styles between the two kinds.
+- **Fix:** when a game supports the left or right Joy-Con and no other style, every controller is a single Joy-Con there, the right one if the game takes it (`crates/rt-horizon/src/single_joy.rs`). Held sideways (`SetNpadJoyHoldType`), L and R are SL and SR, ZL and ZR are the Joy-Con's own R and ZR (L and ZL on the left one), A, B, X and Y keep their places, and the left stick is its stick. Plus and Minus are the one it has. Player 1 is on No1, in handheld mode too. The d-pad and the right stick do nothing in a sideways game, as a Joy-Con has neither, and the host does not turn motion for the sideways hold. The style events fire when a game changes its supported styles between the two kinds.
 - **Check:** `cargo test -p rt-horizon single_joy`, and `tests/test_two_pads.py` for the C side.
 - **Found on:** Super Mario Party 1.0.0 (SDK 4.5.0).
+
+### Joy-Cons with wrong buttons, each half its own player
+
+- **Symptom:** two Joy-Cons connected to the phone by Bluetooth are two players, and A does what B should. The left one's direction buttons do nothing; SL and SR act as shoulder buttons of the other hand, and a half's stick is not turned for the sideways hold.
+- **Cause:** the kernel's hid-nintendo driver makes a gamepad of each half, and Android has no key layout for a Joy-Con. The generic layout goes by a button's place, not its letter, and has no names for the codes 0x220 to 0x223, the left one's direction buttons.
+- **Fix:** the app names a Joy-Con's buttons by their scan codes before a menu or the game sees them (`app/JoyCons.java`, `controllers/JoyCon.java`). A left and a right one make a pair, which plays as the left half's device: the right half's stick is the right stick, and the pair's motion is the right half's. A half without its other one, or each of them with the quick menu's **Joy-Cons** at **One each**, is a player's own held sideways: buttons, stick and motion turn with it. All of them go by one name to the host, so a pair keeps the player its first half had. When a pair is split, the handheld's own controls go behind the controllers unless they are player 1 (`PadOrder.ownLast`), so the two halves of player 1's pair are players 1 and 2.
+- **Open:** in the launcher and in windows of their own over the game Android's own keys count. A pair rumbles in its left half only. Motion of a sideways one in a game that supports only single Joy-Cons is not checked.
+- **Check:** `python3 -m unittest tests.test_controllers_motion`.
+- **Found on:** [Mario Kart 8 Deluxe](../../games/0100152000022000/README.md), Android 14.
 
 ### Accidental HOME button presses
 

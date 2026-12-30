@@ -74,9 +74,9 @@ public final class JoinState {
         return need <= 0 ? null : need == 1 ? "1 more player needed" : need + " more players needed";
     }
 
-    /** The line under the cards */
-    public String how() {
-        return max == 1 ? "Press L and R together on the controller you want to play with." : "Each player presses L and R together.";
+    /** The line under the cards. single: a Joy-Con that plays alone is connected */
+    public String how(boolean single) {
+        return (max == 1 ? "Press L and R together on the controller you want to play with." : "Each player presses L and R together.") + (single ? " On a single Joy-Con: SL and SR." : "");
     }
 
     public static String status(Slot s) { return s.joined() ? "Ready" : "Press L + R"; }
