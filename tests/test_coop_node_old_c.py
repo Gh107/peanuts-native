@@ -38,6 +38,7 @@ class Relay:
         self.dgram = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.dgram.bind(("127.0.0.1", self.port))
         self.rooms, self.waiting, self.ends, self.links, self.forwarded = {}, {}, {}, [], 0
+        self.open = threading.Event()   # a host's room is there
         for loop in (self.accept, self.datagrams):
             threading.Thread(target=loop, daemon=True).start()
 
@@ -67,6 +68,7 @@ class Relay:
         if kind == 1:   # a host's control link
             self.rooms[room] = s
             s.sendall(self.message(1))
+            self.open.set()
             try:
                 while s.recv(16):
                     s.sendall(self.message(5))
@@ -171,11 +173,13 @@ class TestCoopNodeOldC(unittest.TestCase):
             with self.subTest(env=env):
                 self.same("env", 0, **env)
 
-    def session(self, pair, host_mode="host:0", join_mode="join:127.0.0.1:{}", rooms=("-",), relay="-", tcp="0"):
-        """The exit codes of a visitor with each room code and of the host, and the logs"""
+    def session(self, pair, host_mode="host:0", join_mode="join:127.0.0.1:{}", rooms=("-",), relay="-", tcp="0", ready=None):
+        """The exit codes of a visitor with each room code and of the host, and the logs. ready: what the visitors wait for once the host is up"""
         with subprocess.Popen([self.exes[pair[0]], "host", host_mode, rooms[-1], relay, tcp], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as host:
             try:
                 port = host.stdout.readline().split()[-1]
+                if ready:
+                    ready.wait(60)
                 visits = [subprocess.run([self.exes[pair[1]], "join", join_mode.format(port), room, relay, tcp], capture_output=True, text=True, timeout=90) for room in rooms]
                 log = "".join(v.stderr for v in visits) + host.communicate(timeout=60)[1]
             finally:
@@ -202,7 +206,7 @@ class TestCoopNodeOldC(unittest.TestCase):
             for pair in PAIRS:
                 relay = Relay(udp)
                 with self.subTest(host=pair[0], visitor=pair[1], udp=udp):
-                    codes, log = self.session(pair, "auto", "auto", (ROOM,), f"127.0.0.1:{relay.port}", "0" if udp else "1")
+                    codes, log = self.session(pair, "auto", "auto", (ROOM,), f"127.0.0.1:{relay.port}", "0" if udp else "1", relay.open)
                     self.assertEqual(codes, [0, 0], log)
                     self.assertEqual(relay.forwarded > 100, udp, log)
                 relay.close()
