@@ -3,3 +3,4 @@ function	ogg_crc			moved	crates/rt-horizon/src/movie_stream.rs::crc	crates/rt-ho
 function	vp8_size			moved	crates/rt-horizon/src/movie_stream.rs::vp8_size	crates/rt-horizon/src/movie_stream.rs::vp8_key_frames	
 function	vp9_size			moved	crates/rt-horizon/src/movie_stream.rs::vp9_size	crates/rt-horizon/src/movie_stream.rs::vp9_key_frames_of_every_profile	
 function	md_colorspace			moved	crates/rt-horizon/src/movie_colour.rs::pn_hz_movie_colorspace	crates/rt-horizon/src/movie_colour.rs::the_key_of_every_colour_space	
+function	md_vorbis_blocksize			moved	crates/rt-horizon/src/movie_stream.rs::pn_hz_movie_vorbis_window	crates/rt-horizon/src/movie_stream.rs::vorbis_windows_follow_the_packet_mode

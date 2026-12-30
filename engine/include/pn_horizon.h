@@ -4661,6 +4661,18 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
                             bool first);
 
 /**
+ * Samples per channel between consecutive window centres. The mode uses
+ * ilog(mode_count - 1) bits after the packet type bit. A missing byte (-1)
+ * or unused mode leaves the previous window intact, as in hle_movie.c.
+ */
+size_t pn_hz_movie_vorbis_window(int32_t first,
+                                 int32_t mode_count,
+                                 uint64_t long_modes,
+                                 int32_t short_,
+                                 int32_t long_,
+                                 int32_t *previous);
+
+/**
  * Convert planar Vorbis samples to interleaved signed PCM. Rust float casts
  * truncate and saturate. A non-number becomes silence.
  *
