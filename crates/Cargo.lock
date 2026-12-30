@@ -43,7 +43,6 @@ dependencies = [
  "pnk-profile",
  "rewriter",
  "rt-config",
- "rt-pso",
  "serde",
  "serde_json",
  "sha2",

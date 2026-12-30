@@ -20,7 +20,6 @@ pnk-format.workspace = true
 pnk-profile.workspace = true
 rewriter = { path = "../rewriter" }
 rt-config = { path = "../rt-config" }
-rt-pso = { path = "../rt-pso" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 shader-split = { path = "../shader-split" }

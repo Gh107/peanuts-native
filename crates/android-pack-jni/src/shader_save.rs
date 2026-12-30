@@ -92,6 +92,99 @@ pub unsafe extern "C" fn peanuts_vk_append(
     append().unwrap_or(u64::MAX)
 }
 
+fn u16_at(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes(b[i..i + 2].try_into().unwrap())
+}
+fn u32_at(b: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+}
+fn u64_at(b: &[u8], i: usize) -> u64 {
+    u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+}
+fn c1_offset(e: &[u8]) -> u64 {
+    (u64::from(u32_at(e, 56)) << 32) | u64::from(u32_at(e, 44))
+}
+fn mod_offset(m: &[u8]) -> u64 {
+    (u64::from(u16_at(m, 14)) << 32) | u64::from(u32_at(m, 0))
+}
+fn slice_range(b: &[u8], start: u64, len: u64) -> Option<&[u8]> {
+    b.get(usize::try_from(start).ok()?..)?
+        .get(..usize::try_from(len).ok()?)
+}
+fn checked_table(data: &[u8], at: usize, stride: u64) -> Option<&[u8]> {
+    let start = u32_at(data, at + 4);
+    if start % 8 != 0 {
+        return None;
+    }
+    let count = u64::from(u32_at(data, at));
+    slice_range(data, start.into(), count.checked_mul(stride)?)
+}
+
+/// Validate dmsh_vk.lib v1 header, table alignment/bounds, entry ordering, and
+/// payload ranges without depending on runtime crate `rt-pso`.
+fn check_shader_library(data: &[u8]) -> Result<(), String> {
+    if data.len() < 128 {
+        return Err(format!("{} bytes: shorter than the header", data.len()));
+    }
+    let magic = u32_at(data, 0);
+    if magic != 0x4b56_534d {
+        return Err(format!("magic {magic:#x}, not a Vulkan shader library"));
+    }
+    let ver = u32_at(data, 4);
+    if ver != 1 {
+        return Err(format!("library format {ver}, this host reads 1"));
+    }
+    let entries = checked_table(data, 72, 64).ok_or("entry table out of the file")?;
+    let binds = checked_table(data, 80, 24).ok_or("binding table out of the file")?;
+    let modules = checked_table(data, 88, 16).ok_or("module table out of the file")?;
+    let blob =
+        slice_range(data, u64_at(data, 96), u64_at(data, 104)).ok_or("blob out of the file")?;
+    let nbinds = (binds.len() / 24) as u64;
+    let nmods = (modules.len() / 16) as u64;
+    let mut prev = None;
+    for (i, e) in entries.chunks_exact(64).enumerate() {
+        let key = u64_at(e, 0);
+        if prev.is_some_and(|p| key <= p) {
+            return Err(format!("entry {i} (key {key:016x}) out of order"));
+        }
+        prev = Some(key);
+        let b_end = u64::from(u32_at(e, 24))
+            .checked_add(u64::from(u16_at(e, 28)))
+            .ok_or_else(|| format!("entry {key:016x}: bindings overflow"))?;
+        if b_end > nbinds {
+            return Err(format!("entry {key:016x}: bindings past the table"));
+        }
+        let m_count = e[17];
+        let m_end = u64::from(u32_at(e, 20))
+            .checked_add(u64::from(m_count))
+            .ok_or_else(|| format!("entry {key:016x}: modules overflow"))?;
+        if m_count == 0 || m_end > nmods {
+            return Err(format!("entry {key:016x}: modules past the table"));
+        }
+        if slice_range(blob, c1_offset(e), u32_at(e, 48).into()).is_none() {
+            return Err(format!("entry {key:016x}: c1 bytes past the blob"));
+        }
+        if e[16] > 7 {
+            return Err(format!("entry {key:016x}: stage {}", e[16]));
+        }
+    }
+    for (i, m) in modules.chunks_exact(16).enumerate() {
+        let (size, stored) = (u32_at(m, 4), u32_at(m, 8));
+        if slice_range(blob, mod_offset(m), stored.into()).is_none() {
+            return Err(format!("module {i} past the blob"));
+        }
+        if m[13] > 1 {
+            return Err(format!("module {i}: codec {}", m[13]));
+        }
+        if size & 3 != 0 || size < 20 || (m[13] == 0 && stored != size) {
+            return Err(format!(
+                "module {i}: {size} bytes of SPIR-V, {stored} stored"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// # Safety
 /// The caller keeps a stable, readable mapping of len bytes for the check.
 #[unsafe(no_mangle)]
@@ -100,7 +193,7 @@ pub unsafe extern "C" fn peanuts_vk_validate(ptr: *const u8, len: usize) -> bool
         return false;
     }
     // SAFETY: mapping borrowed from the writer for this call only.
-    rt_pso::check_shader_library(unsafe { std::slice::from_raw_parts(ptr, len) }).is_ok()
+    check_shader_library(unsafe { std::slice::from_raw_parts(ptr, len) }).is_ok()
 }
 
 // The shard head already contains compact, escaped JSON. Preserve its field
@@ -248,5 +341,94 @@ mod tests {
         }
         assert!(write_spans(io::sink(), at - 17, &plan).is_err());
         assert!(write_spans(io::sink(), u64::MAX, &plan).is_err());
+    }
+
+    #[test]
+    fn check_shader_library_validates_header_tables_and_bounds() {
+        // 1 entry at 128 (64B), 0 binds at 192, 1 module at 192 (16B), blob at 208 (20B).
+        let mut data = vec![0u8; 228];
+        data[..4].copy_from_slice(b"MSVK");
+        data[4..8].copy_from_slice(&1u32.to_le_bytes());
+        data[72..76].copy_from_slice(&1u32.to_le_bytes());
+        data[76..80].copy_from_slice(&128u32.to_le_bytes());
+        data[80..84].copy_from_slice(&0u32.to_le_bytes());
+        data[84..88].copy_from_slice(&192u32.to_le_bytes());
+        data[88..92].copy_from_slice(&1u32.to_le_bytes());
+        data[92..96].copy_from_slice(&192u32.to_le_bytes());
+        data[96..104].copy_from_slice(&208u64.to_le_bytes());
+        data[104..112].copy_from_slice(&20u64.to_le_bytes());
+        // Entry: key=1, stage=0, mod_count=1, mod_start=0, c1_len=0
+        data[128..136].copy_from_slice(&1u64.to_le_bytes());
+        data[128 + 17] = 1;
+        // Module: off=0, size=20, stored=20, variant=0, codec=0
+        data[192 + 4..192 + 8].copy_from_slice(&20u32.to_le_bytes());
+        data[192 + 8..192 + 12].copy_from_slice(&20u32.to_le_bytes());
+        assert!(check_shader_library(&data).is_ok());
+
+        // Short header
+        assert!(check_shader_library(&data[..127]).is_err());
+        // Bad magic
+        let mut bad = data.clone();
+        bad[0] ^= 1;
+        assert!(check_shader_library(&bad).is_err());
+        // Bad version
+        let mut bad = data.clone();
+        bad[4] = 2;
+        assert!(check_shader_library(&bad).is_err());
+        // Unaligned table offset
+        let mut bad = data.clone();
+        bad[76..80].copy_from_slice(&129u32.to_le_bytes());
+        assert!(check_shader_library(&bad).is_err());
+        // Out-of-bounds bindings count
+        let mut bad = data.clone();
+        bad[128 + 28..128 + 30].copy_from_slice(&1u16.to_le_bytes());
+        assert!(check_shader_library(&bad).is_err());
+        // Out-of-bounds c1 length
+        let mut bad = data.clone();
+        bad[128 + 48..128 + 52].copy_from_slice(&21u32.to_le_bytes());
+        assert!(check_shader_library(&bad).is_err());
+        // Zero modules
+        let mut bad = data.clone();
+        bad[128 + 17] = 0;
+        assert!(check_shader_library(&bad).is_err());
+        // Bad stage
+        let mut bad = data.clone();
+        bad[128 + 16] = 8;
+        assert!(check_shader_library(&bad).is_err());
+        // Bad codec
+        let mut bad = data.clone();
+        bad[192 + 13] = 2;
+        assert!(check_shader_library(&bad).is_err());
+        // Raw module stored != size
+        let mut bad = data.clone();
+        bad[192 + 8..192 + 12].copy_from_slice(&16u32.to_le_bytes());
+        assert!(check_shader_library(&bad).is_err());
+        // Module past blob
+        let mut bad = data.clone();
+        bad[192..196].copy_from_slice(&4u32.to_le_bytes());
+        assert!(check_shader_library(&bad).is_err());
+
+        // Duplicate / out-of-order entry keys
+        let mut dup = vec![0u8; 292];
+        dup[..4].copy_from_slice(b"MSVK");
+        dup[4..8].copy_from_slice(&1u32.to_le_bytes());
+        dup[72..76].copy_from_slice(&2u32.to_le_bytes());
+        dup[76..80].copy_from_slice(&128u32.to_le_bytes());
+        dup[84..88].copy_from_slice(&256u32.to_le_bytes());
+        dup[88..92].copy_from_slice(&1u32.to_le_bytes());
+        dup[92..96].copy_from_slice(&256u32.to_le_bytes());
+        dup[96..104].copy_from_slice(&272u64.to_le_bytes());
+        dup[104..112].copy_from_slice(&20u64.to_le_bytes());
+        dup[128..136].copy_from_slice(&5u64.to_le_bytes());
+        dup[128 + 17] = 1;
+        dup[192..200].copy_from_slice(&5u64.to_le_bytes());
+        dup[192 + 17] = 1;
+        dup[256 + 4..256 + 8].copy_from_slice(&20u32.to_le_bytes());
+        dup[256 + 8..256 + 12].copy_from_slice(&20u32.to_le_bytes());
+        assert!(check_shader_library(&dup).is_err());
+        dup[192..200].copy_from_slice(&4u64.to_le_bytes());
+        assert!(check_shader_library(&dup).is_err());
+        dup[192..200].copy_from_slice(&6u64.to_le_bytes());
+        assert!(check_shader_library(&dup).is_ok());
     }
 }
