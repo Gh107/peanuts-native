@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The automatic defaults by driver: the C they were (old_auto.h) and crates/rt-gpu-hal/src/auto_defaults.rs must give the same rules, in the same order, and the same
+// The automatic defaults by driver: the C they were (archive/c-reference, vka_auto.h) and crates/rt-gpu-hal/src/auto_defaults.rs must give the same rules, in the same order, and the same
 // bytes of log text, for made-up defaults, every driver's own defaults, and buffers of every size
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "old_auto.h"
+#include "vka_auto.h"
 
 static uint64_t g_seed = 0x9e3779b97f4a7c15ull;
 static uint32_t rnd(void) { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 7; g_seed ^= g_seed << 17; return (uint32_t)(g_seed >> 16); }
