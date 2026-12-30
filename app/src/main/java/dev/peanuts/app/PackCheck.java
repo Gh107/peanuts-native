@@ -128,26 +128,29 @@ public final class PackCheck {
      * Rust one of core-0.1.0 to core-0.1.7 left out Unreal Engine 3's rules without a word. Reads each module once per APK (KeyCache)
      */
     public static boolean lacksRule(Context c, Pack p) {
-        String apk = apkStamp(c);
-        for (String m : p.modules) {
-            File f = new File(p.dir, m + ".patched.bin");
-            if (!f.isFile()) continue;
-            try {
-                String id = RewriteKey.sha256Hex("lacks 1\0" + apk + '\0' + f.getPath() + '\0' + f.length() + '\0' + f.lastModified());
-                synchronized (CODE_LOCK) {   // one module in memory at a time
-                    Boolean kept = apk == null ? null : keyCache(c).get(id);
-                    if (kept == null) {
-                        String lacks = dev.peanuts.build.PnkNative.packLacks(p.dir, m);
-                        if (lacks == null) continue;   // it cannot be told: asked again next time
-                        kept = !lacks.isEmpty();
-                        if (kept) android.util.Log.w("nxnative", p.titleId + ": the code of " + m + " lacks what this version's rewriter does (" + lacks + "): it is made again");
-                        if (apk != null) keyCache(c).put(id, kept);
-                    }
-                    if (kept) return true;
-                }
-            } catch (IOException e) { /* no SHA-256: it cannot be told */ }
-        }
+        for (String m : p.modules) if (lacksRule(c, p.dir, m)) return true;
         return false;
+    }
+
+    /** {@link #lacksRule(Context, Pack)} of one module; false when it cannot be told, which is asked again next time */
+    static boolean lacksRule(Context c, File pack, String m) {
+        File f = new File(pack, m + ".patched.bin");
+        String apk = apkStamp(c);
+        if (!f.isFile() || apk == null) return false;
+        try {
+            String id = RewriteKey.sha256Hex("lacks 1\0" + apk + '\0' + f.getPath() + '\0' + f.length() + '\0' + f.lastModified());
+            Boolean kept = keyCache(c).get(id);   // before the lock: another game's check can hold it for minutes
+            if (kept != null) return kept;
+            synchronized (CODE_LOCK) {   // one module in memory at a time
+                kept = keyCache(c).get(id);
+                if (kept != null) return kept;
+                String lacks = dev.peanuts.build.PnkNative.packLacks(pack, m);
+                if (lacks == null) return false;
+                if (!lacks.isEmpty()) android.util.Log.w("nxnative", pack.getName() + ": the code of " + m + " lacks what this version's rewriter does (" + lacks + ")");
+                keyCache(c).put(id, !lacks.isEmpty());
+                return !lacks.isEmpty();
+            }
+        } catch (IOException e) { return false; }   // no SHA-256
     }
 
     /** In a pack of a .pnk kit: the rewriter that made its code (RewriteKey.rewriter) */

@@ -1267,6 +1267,8 @@ public final class PackService extends Service {
                 // PEANUTS begin: a modded variant build's extra argv (--modules/--mod-exefs/--mod-patches), carried on the job as mod_args
                 // (Job.modArgs, dev.peanuts.build.ModdedBuild/Prepare.runModded). Empty for a normal job, so this never changes an unmodded argv.
                 argv = PackJobPlanner.buildRewriteArgv(dump.getPath(), v, pack.getPath(), j.program(), j.modArgs());
+                for (String m : Outputs.dropKeys(pack, x -> PackCheck.lacksRule(this, pack, x)))   // whichever rewriter runs, here or beside
+                    stepLog(j, "rewrite: the code of " + m + " lacks a rule of this version's rewriter: it is made again, not kept");
                 // PEANUTS end
                 break;
             case "split": {

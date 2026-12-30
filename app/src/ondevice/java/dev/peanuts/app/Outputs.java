@@ -89,6 +89,22 @@ final class Outputs {
         return out;
     }
 
+    /**
+     * Deletes the keys, a variant's too, of the modules whose code lacks a rule of this app's rewriter (PackCheck.lacksRule), as the rewrite step starts; → those
+     * modules. Such a key is the current one, so scripts/pack_android.py, which rewrites when the Rust rewriter cannot, would keep the module and the app ask for ever
+     */
+    static java.util.List<String> dropKeys(File pack, java.util.function.Predicate<String> lacks) throws IOException {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        File[] in = pack.listFiles(File::isDirectory);
+        for (String m : codeModules(pack)) {
+            if (!lacks.test(m)) continue;
+            if (in != null) for (File variant : in) Files.deleteIfExists(new File(variant, m + CODE_KEY).toPath());
+            Files.deleteIfExists(new File(pack, m + CODE_KEY).toPath());
+            out.add(m);
+        }
+        return out;
+    }
+
     /** Whether the pack folder holds the rewritten code of every module named (pack_android.py --keep-code needs each one's code, layout and key); false for none named */
     static boolean codeComplete(File pack, java.util.List<String> modules) {
         if (modules == null || modules.isEmpty()) return false;
