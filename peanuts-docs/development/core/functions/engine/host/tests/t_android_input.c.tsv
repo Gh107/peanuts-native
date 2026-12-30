@@ -1,3 +1,28 @@
 kind	name	function	commit	fate	where	test	why
 function	t_anti_dz			moved	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	
 function	t_sticks			moved	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	crates/rt-horizon/src/gamepad.rs::each_stick_has_its_own_dead_zone_and_range	
+function	around			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	between			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	ctl			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	held			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	key_button			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	main			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	pad_axis			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	pad_out			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	skew_take			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	stick			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_chord			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_feel			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_fit			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_keys			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_layout			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_map			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_map_over			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_motion			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_pad			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_sensor_skew			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_shake			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	t_touch			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	tap			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	tap_at			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C
+function	tap_between			gone			replaced by compare_launcher_service.c (tests/test_services_old_c.py test_launcher), which holds the Rust to this C

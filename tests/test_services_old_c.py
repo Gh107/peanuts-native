@@ -62,10 +62,14 @@ class TestServicesOldC(unittest.TestCase):
         self.same("ro")
 
     def test_fps_lock(self) -> None:
-        self.same("fps_lock", "-Wl,--wrap=clock_gettime")
+        self.same("fps_lock", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation")
 
     def test_hid(self) -> None:
         self.same("hid", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", ROOT / "crates/rt-horizon/tests/old_c/hid_front.c")
+
+    def test_launcher(self) -> None:
+        # (the archived C includes ../hle.h of the folder it was in)
+        self.same("launcher", f"-I{ROOT / 'engine/host/tests'}", f"-I{ROOT / 'tests/native/stub_input'}", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", "-Wno-unknown-pragmas", "-Wno-unused-variable")
 
     def test_oe(self) -> None:
         self.same("oe", "-Wno-misleading-indentation")

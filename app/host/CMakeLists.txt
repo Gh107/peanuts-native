@@ -95,6 +95,9 @@ function(pn_rt_link tgt)
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
   foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get nxhost_cheat_set nxhost_cheat_status nxhost_cheats_reload dm_fs_save_busy front_user_select front_controller_support front_text_input nxhost_exec_program_callback nxhost_graphics_mode_set
              nxhost_fps_decouple_set nxhost_fps_decoupled nxhost_fps_hold60_set nxhost_fps_limit_get nxhost_fps_limit_set dm_fps_cap_get dm_fps_lock_unreal dm_fps_plan_step_take
+      nxhost_input_device_added nxhost_input_device_removed nxhost_input_device_player nxhost_input_device_first nxhost_input_device_setup nxhost_input_key nxhost_input_axes nxhost_input_motion nxhost_input_touch nxhost_input_touch2 nxhost_input_env_changed
+      nxhost_touch_tune nxhost_touch_invert nxhost_touch_layout nxhost_touch_controls_enable nxhost_touch_controls_set nxhost_touch_dpad_shape nxhost_touch_controls_state nxhost_motion_start nxhost_motion_stop nxhost_motion_sens nxhost_motion_rotation
+      nxhost_rumble_callback nxhost_rumble_route nxhost_text_input_callback nxhost_user_select_callback nxhost_ctrl_callback nxhost_ctrl_state nxhost_ctrl_button nxhost_lifecycle nxhost_paused nxhost_trim_memory nxhost_audio_interrupt nxhost_audio_route_changed nxhost_fps_cap_set nxhost_fps_cap_status
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
       nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request nxhost_vk_readiness nxhost_vk_hal_probe nxhost_vk_conformance nxhost_conformance_run
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
@@ -105,9 +108,7 @@ function(pn_rt_link tgt)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()
 endfunction()
-# Input, motion and rumble: engine/host/android (audio, AAC and H.264 are crates/rt-horizon's)
-file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
-list(APPEND HOST_C ${HOST_ANDROID_C})
+# Input, motion, rumble, audio, AAC and H.264 are crates/rt-horizon's
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader (PEANUTS.md)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)

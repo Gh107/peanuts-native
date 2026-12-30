@@ -80,7 +80,7 @@ final class PadOrder {
     private boolean tv;
     private final LongSupplier clock;   // milliseconds, only going forward
     private final Map<Integer, Long> used = new HashMap<>();   // each device's last press (clock)
-    static final long USED_MS = 30_000;   // "just used": a press in the last 30 s, as the Players window keeps player 1 (input_android.c KEEP_NS)
+    static final long USED_MS = 30_000;   // "just used": a press in the last 30 s, as the Players window keeps player 1 (rt-horizon host_os/launcher/join.rs JUST_USED)
 
     PadOrder(Host host, String chosen, boolean tv) { this(host, chosen, tv, () -> System.nanoTime() / 1_000_000); }
     PadOrder(Host host, String chosen, boolean tv, LongSupplier clock) { this.host = host; this.chosen = chosen == null ? "" : chosen; this.tv = tv; this.clock = clock; }

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/android/input_map.c.
 //! A gamepad as Android reports it, its key and axis events, turned into the buttons and sticks of a Switch controller
-//! (`engine/host/android/input_android.c`): the default mapping, the player's own (`DM_PAD_MAP`, the launcher's Button
+//! (`crates/rt-horizon/src/host_os/launcher/devices.rs`): the default mapping, the player's own (`DM_PAD_MAP`, the launcher's Button
 //! mapping), the triggers and the hat as buttons, and the sticks' dead zones and range.
 //!
 //! Android names the face buttons by position as on an Xbox pad (`BUTTON_A` bottom, `B` right, `X` left, `Y` top). The
 //! Switch's layout is A right, B bottom, X top, Y left, so by default a pad maps by position.
 //!
-//! The players, the locks, the switches and the log stay in C. So do the on-screen controls (`input_map.c`), which
-//! `libpntouch.so` needs without Rust.
+//! The players, the locks, the switches and the log are the devices'; the on-screen controls are [`crate::touch_controls`].
 
 use std::ffi::{CStr, c_char};
 

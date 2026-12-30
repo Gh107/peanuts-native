@@ -3,7 +3,7 @@ package dev.peanuts.app;
 import android.view.Surface;
 
 /**
- * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (engine/host/android/input_android.h, engine/gfx/vk_android/vk_android.h).
+ * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (crates/rt-horizon/src/host_os/launcher.rs, engine/gfx/vk_android/vk_android.h).
  * Loaded only in the game and selftest processes, and only one game's pair per process: {@link #load} before any other call (each game has its own host,
  * libnxhost_&lt;title ID&gt;.so, with its profile compiled in, and its own shim libnxlaunch_&lt;title ID&gt;.so; the JNI names are the same in each).
  * Each call does nothing (false, -1) in a host without that entry point.
@@ -126,7 +126,7 @@ public final class Native {
     /** Display.getRotation(). */
     static native void motionRotation(int rotation);
 
-    /** 0 onPause, 1 onStop, 2 onStart, 3 onResume, 4 pause (the game suspended while its screen shows), 5 continue (input_android.h). */
+    /** 0 onPause, 1 onStop, 2 onStart, 3 onResume, 4 pause (the game suspended while its screen shows), 5 continue (rt-horizon host_os/launcher/lifecycle.rs). */
     static native void lifecycle(int event);
 
     /** Whether the host is paused (4 until 5; nxhost_paused): 1 or 0, -1 when this host has no such entry point. */

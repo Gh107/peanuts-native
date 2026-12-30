@@ -114,14 +114,19 @@ class Wiring(unittest.TestCase):
         # there, Try (the first button without a game) lights the controls instead of moving them; a game keeps This game / All games there
         self.assertIn('String label = k != T_SCOPE ? TOOL[k] : !host ? "Try" : forGame ? "This game" : "All games";', t)
         self.assertIn('if (trying) {   // Try:', t)
-        # Try and the preview take the game's own path (play) to the host's touch code (input_map.c in libpntouch.so), not a hit test of their own
+        # Try and the preview take the game's own path (play) to the host's touch code (rt-horizon touch_controls.rs in libpeanuts_pack.so), not a hit test of their own
         self.assertIn('return play(e);', t.split('if (trying) {   // Try:')[1][:400])
         self.assertIn('else if (tried != null) tried.touch(action, id, x, y, size);', t)
         self.assertNotIn('void light(', t)
         self.assertIn('else if (tried != null) tried.dpadShape(i, padWide[i], padTall[i], padCentre[i]);', t)   # Try presses a D-pad's own shape too
-        cmake = (ROOT / 'app/src/main/cpp/CMakeLists.txt').read_text(encoding='utf-8')
-        self.assertIn('add_library(pntouch SHARED touch_try.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/host/android/input_map.c)', cmake)
-        self.assertEqual((ROOT / 'app/build.gradle').read_text(encoding='utf-8').count("['nximport', 'pntouch']"), 2)   # both ways the app links its hosts
+        try_java = (VIEW.parent / 'TouchTry.java').read_text(encoding='utf-8')
+        self.assertIn('System.loadLibrary("peanuts_pack")', try_java)
+        rust = (ROOT / 'crates/android-pack-jni/src/touch_try.rs').read_text(encoding='utf-8')
+        self.assertIn('#[path = "../../rt-horizon/src/touch_controls.rs"]', rust)
+        natives = re.findall(r'\bnative \w+ (\w+)\(', try_java)
+        self.assertEqual(len(natives), 7)
+        for name in natives:
+            self.assertIn(f'fn Java_dev_peanuts_app_TouchTry_{name}(', rust)
 
     def test_the_default_grows_on_a_large_screen_only_untouched(self):
         t = VIEW.read_text(encoding='utf-8')

@@ -1034,6 +1034,62 @@ pub fn motion() -> Motion {
     }
 }
 
+/// `DM_PAD_MAP`: the launcher's button mapping (`rt-horizon` `host_os/launcher/`, as the switches down to `rumble`).
+pub fn pad_map() -> Option<&'static CStr> {
+    pn_env_get("DM_PAD_MAP").filter(|v| !v.is_empty())
+}
+
+/// `DM_PAD_DEADZONE`: a gamepad's radial dead zone, 0 to 0.9.
+pub fn pad_dead_zone() -> f32 {
+    pn_env_get("DM_PAD_DEADZONE").map_or(0.1, |v| atof(v) as f32)
+}
+
+/// `DM_PAD_ANTI_DEADZONE`: "<left>,<right>", or one number for both sticks.
+pub fn pad_anti_dead_zone() -> Option<&'static CStr> {
+    pn_env_get("DM_PAD_ANTI_DEADZONE").filter(|v| !v.is_empty())
+}
+
+/// `DM_PAD_LABELLED`: 1 all four face buttons by label, 2 A and B by label.
+pub fn pad_labelled() -> Option<i32> {
+    get_var("DM_PAD_LABELLED").map(|v| atoi(&v))
+}
+
+/// Whether the controllers' own motion sensors are off: `DM_MOTION=0` or `DM_PAD_MOTION=0`.
+pub fn pad_motion_off() -> bool {
+    ["DM_MOTION", "DM_PAD_MOTION"]
+        .iter()
+        .any(|key| pn_env_get(key) == Some(c"0"))
+}
+
+/// Whether the phone's gyroscope is off: `DM_MOTION=0` or `DM_PHONE_MOTION=0`.
+pub fn phone_motion_off() -> bool {
+    ["DM_MOTION", "DM_PHONE_MOTION"]
+        .iter()
+        .any(|key| pn_env_get(key) == Some(c"0"))
+}
+
+/// `DM_SHAKE_G`: how hard the phone is shaken for a shake, in G.
+pub fn shake_threshold() -> f32 {
+    pn_env_get("DM_SHAKE_G")
+        .map(atof)
+        .filter(|v| *v > 0.0)
+        .map_or(1.5, |v| v as f32)
+}
+
+/// `DM_TOUCH_LOG` as it is now: the launcher may change it with the game's environment.
+pub fn touch_controls_log() -> bool {
+    pn_env_get("DM_TOUCH_LOG").is_some()
+}
+
+/// `DM_RUMBLE_GAIN`, 0 to 3, and whether rumble is on (`DM_RUMBLE`; off for 0).
+pub fn rumble() -> (f32, bool) {
+    let gain = pn_env_get("DM_RUMBLE_GAIN").map(|v| atof(v) as f32);
+    let gain = gain
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| v.clamp(0.0, 3.0));
+    (gain, get_var("DM_RUMBLE").is_none_or(|v| atoi(&v) != 0))
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

@@ -7,3 +7,4 @@ function	motion_map_parse			moved	crates/rt-horizon/src/motion.rs::parse	crates/
 function	motion_reset			moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_start	crates/rt-horizon/src/motion.rs::the_first_sample_puts_gravity_down_in_every_pose	
 function	motion_shape			moved	crates/rt-horizon/src/motion.rs::shape	crates/rt-horizon/src/motion.rs::the_dead_zone_has_no_step_at_its_edge	
 function	motion_update			moved	crates/rt-horizon/src/motion.rs::update	crates/rt-horizon/src/motion.rs::the_gyro_turns_the_orientation	
+function	motion_phone_to_switch			moved	crates/rt-horizon/src/motion/phone.rs::in_switch_frame	tests/test_services_old_c.py::TestServicesOldC.test_launcher	

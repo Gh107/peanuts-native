@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/pad_slots.h.
-//! Which physical controller is which player (`engine/host/android/input_android.c` keeps the slots, under its lock).
+//! Which physical controller is which player (`crates/rt-horizon/src/host_os/launcher/devices.rs` keeps the slots, under its lock).
 //!
 //! Each controller holds one slot, slot p is player p + 1 ([`crate::pads`] gives its npad). A connecting controller takes, in this order:
 //! a free slot whose last holder had its name (the same controller reconnected gets its player back; a controller has no identity

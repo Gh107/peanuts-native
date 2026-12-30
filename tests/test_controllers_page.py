@@ -103,8 +103,8 @@ class Source(unittest.TestCase):
         self.assertIn('d.getVendorId() == PadKind.AYN && PadPrefs.kind(d) != PadKind.HANDHELD', src, "a controller AYN's service sends on says why it cannot rumble")
 
     def test_host_lays_the_controllers_map_over(self):
-        host = (REPO / 'engine/host/android/input_android.c').read_text(encoding='utf-8')
-        self.assertIn('pn_hz_gamepad_map_over(&g_setup[i].map, pad_map(), &own);', host)
+        host = (REPO / 'crates/rt-horizon/src/host_os/launcher/devices.rs').read_text(encoding='utf-8')
+        self.assertIn('pn_hz_gamepad_map_over(&mut devices.setups[i].map, common, &own)', host)
 
     def test_texts(self):
         for f in (PAGE, CTL / 'PadSetup.java', CTL / 'SetupSteps.java', CTL / 'PadPrefs.java'):

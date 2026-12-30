@@ -57,6 +57,7 @@ unsafe extern "C" {
     static dm_fps_limit_state: AtomicPtr<AtomicU32>;
 }
 
+pub(super) use limit::nxhost_fps_limit_get;
 pub(super) use sead::attach;
 
 // ---------- The game's memory ----------

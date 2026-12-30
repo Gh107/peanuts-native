@@ -164,19 +164,12 @@
       "ceiling": 45,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/android/input_android.c": 802,
-    "engine/host/android/input_android.h": {
-      "ceiling": 128,
-      "exception": "upstream/dev intake 98faea8224"
-    },
-    "engine/host/android/input_map.c": 239,
-    "engine/host/android/input_map.h": 75,
     "engine/host/crash.c": {
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/dm.h": 203,
-    "engine/host/dm_input.h": 63,
+    "engine/host/dm_input.h": 45,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
       "exception": "upstream/dev intake ba5eb6f58a"
@@ -196,7 +189,6 @@
     "engine/host/hle_thread.c": 1908,
     "engine/host/loader.c": 1129,
     "engine/host/main.c": 182,
-    "engine/host/motion_fusion.h": 15,
     "engine/host/nup_image.h": 80,
     "engine/host/plat/plat.h": {
       "ceiling": 180,
@@ -245,7 +237,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_imgmem.c": 51,
-    "engine/host/tests/t_android_input.c": 492,
     "engine/host/tests/t_android_linger.c": 20,
     "engine/host/tests/t_android_mapbudget.c": 97,
     "engine/host/tests/t_android_memu.c": 187,
@@ -295,7 +286,7 @@
       "ceiling": 124,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_motion.c": 114,
+    "engine/host/tests/t_motion.c": 105,
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 131,
     "engine/host/tests/t_net_eventfd.c": 97,

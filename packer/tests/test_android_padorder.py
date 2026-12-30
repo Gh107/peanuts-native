@@ -23,7 +23,7 @@ class Wiring(unittest.TestCase):
 
     def test_bindings(self):
         self.assertIn('Java_dev_peanuts_app_Native_deviceFirst', (REPO / 'app/src/main/cpp/nxlaunch.c').read_text())
-        self.assertIn('NXHOST_API int nxhost_input_device_first(int device, const char *name);', (REPO / 'engine/host/android/input_android.h').read_text())
+        self.assertIn('int nxhost_input_device_first(int device,', (REPO / 'engine/include/pn_horizon.h').read_text(encoding='utf-8'))
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

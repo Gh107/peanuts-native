@@ -55,7 +55,7 @@ uint64_t guest_ns(void) { return clock_ns / 2; } uint64_t dm_guest_frame(void) {
 void *guest_sym(const char *name) { (void)name; abort(); }
 static int event(const void *p) { return (int)(((const uint8_t *)p - events[0]) / 0x80); }
 void hle_bind_system_event(void *e, int clear) { TRACE("<bind e%d %d>", event(e), clear); } void hle_signal_system_event(void *e) { TRACE("<signal e%d>", event(e)); } int hle_signal_bound_system_event(void *e) { TRACE("<signal bound e%d>", event(e)); return 1; }
-bool pn_sched_latency_on(void) { return latency_on; } void pn_sched_latency_poll(uint32_t players, uint64_t now) { TRACE("<poll %x %llu>", players, (unsigned long long)now); }
+bool pn_sched_latency_on(void) { return latency_on; } void pn_sched_latency_pad(uint32_t p, uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry, uint64_t t) { (void)p; (void)b; (void)lx; (void)ly; (void)rx; (void)ry; (void)t; } void pn_sched_latency_poll(uint32_t players, uint64_t now) { TRACE("<poll %x %llu>", players, (unsigned long long)now); }
 int plat_mem_read(uint64_t a, void *out, size_t n) { uint64_t lo = (uint64_t)(uintptr_t)image; if (a < lo || n > sizeof image || a > lo + sizeof image - n) return -1; memcpy(out, (void *)(uintptr_t)a, n); return 0; }
 void dm_guest_write_prepare(void *p, size_t n) { TRACE("<write %d %zu>", (int)((uint8_t *)p - image), n); }
 void crash_dump_now(const char *why) { TRACE("<%s>\n", why); } void dm_gfx_shot_at(long n, const char *path) { TRACE("<shot %ld %s>\n", n, path); } void dm_gfx_ctl_env(const char *k, const char *v) { TRACE("<env %s=%s>\n", k, v); } int dm_gfx_ctl(const char *line) { int its = !strncmp(line, "capture", 7); if (its) TRACE("<%s>\n", line); return its; }

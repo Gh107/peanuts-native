@@ -96,7 +96,6 @@ class Battle3EnvBoundaryTests(unittest.TestCase):
                 str(ROOT / "engine/peanuts/peanuts.c"),
                 str(ROOT / "engine/host/main.c"),
                 str(ROOT / "engine/host/loader.c"),
-                str(ROOT / "engine/host/android/input_android.c"),
             ]
             res = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"STDERR:\n{res.stderr}")

@@ -63,7 +63,7 @@ static int plan; static int plan_now(void) { return plan; }
 #undef dm_fpslocker_plan_active
 int dm_fpslocker_plan_active(void) { return plan; }
 void dm_fps_lock_tick(void), dm_fps_step_fold(void), dm_fps_target_set(int, const char *), nxhost_fps_limit_set(int), nxhost_fps_decouple_set(int), nxhost_fps_hold60_set(int);
-void dm_ctl_cvar_f32(uint64_t, float), dm_ctl_cvar_i32(uint64_t, int32_t), dm_ctl_peek(uint64_t, int), dm_ctl_memdump(uint64_t, uint64_t, const char *);
+void hid_keys_init(void);
 int dm_fps_target(void), dm_fps_target_gen(void), dm_fps_lock_engine(void), dm_fps_lock_floor(void), dm_fps_lock_unreal(void), dm_fps_lock_rates(void), dm_fps_limit_step(void), dm_fps_hold60(void), dm_fps_cap_get(void), dm_fps_plan_step_take(uint64_t *);
 int nxhost_fps_limit_get(void), nxhost_fps_decoupled(void);
 #define EITHER(name) (is_rust ? name : old_##name)
@@ -89,7 +89,7 @@ int32_t pn_sched_rate_limit(int32_t l, int32_t own, bool h, bool one, bool clock
 int32_t pn_sched_rate_held(int32_t l) { TRACE("<held %d>", l); return l; }
 int32_t pn_sched_rate_chosen(int32_t l, int32_t own) { return l == 1 ? own + 50 : l; }
 uint64_t pn_sched_limit_next(uint64_t *next, uint64_t now, uint64_t period) { TRACE("<next %llu %llu>", (unsigned long long)*next, (unsigned long long)period); uint64_t w = *next > now ? *next : 0; *next = (w ? w : now) + period; return w; }
-bool pn_sched_latency_on(void) { return latency_on; } void pn_sched_latency_poll(uint32_t players, uint64_t now) { (void)players; (void)now; }
+bool pn_sched_latency_on(void) { return latency_on; } void pn_sched_latency_pad(uint32_t p, uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry, uint64_t t) { (void)p; (void)b; (void)lx; (void)ly; (void)rx; (void)ry; (void)t; } void pn_sched_latency_poll(uint32_t players, uint64_t now) { (void)players; (void)now; }
 uint64_t pn_sched_latency_limit(uint64_t now, uint64_t *next, uint64_t period, uint64_t wake) { (void)now; TRACE("<latency %llu>", (unsigned long long)period); *next += 5; return wake ? wake + 3 : 0; }
 int32_t pn_mem_fb_find_sim_time(const PnFbMainImage *m, PnFbSimTimeFound *f) {
     TRACE("<find %zx %zx %zx %zx>", m->text_end, m->ro_off, m->len, m->span); if (fb_result > 0) *f = (PnFbSimTimeFound){.rec_off = 0x3000, .ti_off = 0x40000, .off_rate = 0x34, .off_max = 0x38, .ncache = 3, .cache = {0x100, 0x108, 0x110}}; return fb_result;
@@ -187,12 +187,25 @@ static void plays(int rust, const void *a) {
     }
 }
 static char folder[64];
+// What DM_CTL asks of the game's memory: the C by its functions, the Rust by the lines of a file, as its thread reads them (compare_hid_service.c has the other lines)
+static FILE *asked; static char ctl[96];
+static void cvar_f32(uint64_t at, float v) { if (is_rust) fprintf(asked, "cvarf %llx %.9g\n", (unsigned long long)at, v); else old_dm_ctl_cvar_f32(at, v); }
+static void cvar_i32(uint64_t at, int v) { if (is_rust) fprintf(asked, "cvari %llx %d\n", (unsigned long long)at, v); else old_dm_ctl_cvar_i32(at, v); }
+static void peek(uint64_t at, int n) { if (is_rust) fprintf(asked, "peek %llx %d\n", (unsigned long long)at, n); else old_dm_ctl_peek(at, n); }
+static void memdump(uint64_t at, uint64_t n, const char *path) { if (is_rust) fprintf(asked, "memdump %llx %llu %s\n", (unsigned long long)at, (unsigned long long)n, path); else old_dm_ctl_memdump(at, n, path); }
 static void console(int rust, const void *a) {
-    (void)a; begin(rust, &(setup){.unreal = 1}); char p[200]; snprintf(p, sizeof p, "%s/%s", folder, "dump"); uint64_t base = (uint64_t)(uintptr_t)image; float odd[8] = {0, -0.f, 1e-7f, 123456789, 0.1f, INFINITY, NAN, 1e20f}; store(0x40, odd, sizeof odd);
-    EITHER(dm_ctl_cvar_f32)(0xa020, 0.3f); EITHER(dm_ctl_cvar_f32)(0, 5); EITHER(dm_ctl_cvar_i32)(0xa040, -3); EITHER(dm_ctl_cvar_i32)(SHUT, 1); look();
-    for (int n = -1; n < 12; n++) EITHER(dm_ctl_peek)(base + 0x40, n); EITHER(dm_ctl_peek)(base + 0x40, 100); EITHER(dm_ctl_peek)(16, 4); EITHER(dm_ctl_peek)(base + SHUT - 8, 8);
-    static const uint64_t sizes[] = {0, 100, 65536, 70000, 1 << 20}; for (int i = 0; i < 5; i++) { EITHER(dm_ctl_memdump)(base + (i == 4 ? SHUT - 70000 : 0), sizes[i], p); struct { uint64_t h; long n; } got = {1, 0}; FILE *f = fopen(p, "rb"); for (int c; (c = fgetc(f)) != EOF; got.n++) got.h = got.h * 31 + (unsigned)c; fclose(f); TRACE("%ld %llx\n", got.n, (unsigned long long)got.h); }
-    EITHER(dm_ctl_memdump)(base, 5, "/nowhere/x");
+    (void)a; begin(rust, &(setup){.unreal = 1}); char p[6][96]; for (int i = 0; i < 6; i++) snprintf(p[i], sizeof p[i], "%s/dump%d", folder, i), remove(p[i]);
+    uint64_t base = (uint64_t)(uintptr_t)image; float odd[8] = {0, -0.f, 1e-7f, 123456789, 0.1f, INFINITY, NAN, 1e20f}; store(0x40, odd, sizeof odd);
+    snprintf(ctl, sizeof ctl, "%s/ctl", folder); fclose(fopen(ctl, "wb")); env("DM_CTL", ctl); if (rust) hid_keys_init(), usleep(50000); else LOG("DM_CTL: reading key presses and screenshot requests from %s", ctl);
+    asked = fopen(ctl, "ab"); setvbuf(asked, NULL, _IOFBF, 1 << 16);
+    cvar_f32(0xa020, 0.3f); cvar_f32(0, 5); cvar_i32(0xa040, -3); cvar_i32(SHUT, 1);
+    for (int n = -1; n < 12; n++) peek(base + 0x40, n);
+    peek(base + 0x40, 100); peek(16, 4); peek(base + SHUT - 8, 8);
+    static const uint64_t sizes[] = {0, 100, 65536, 70000, 1 << 20}; for (int i = 0; i < 5; i++) memdump(base + (i == 4 ? SHUT - 70000 : 0), sizes[i], p[i]);
+    memdump(base, 5, "/nowhere/x"); memdump(base, 0, p[5]); fclose(asked);
+    for (int i = 0; i < 1000 && access(p[5], F_OK); i++) usleep(5000);
+    usleep(20000); look();
+    for (int i = 0; i < 5; i++) { uint64_t h = 1; long n = 0; FILE *f = fopen(p[i], "rb"); for (int c; (c = fgetc(f)) != EOF; n++) h = h * 31 + (unsigned)c; fclose(f); TRACE("%ld %llx\n", n, (unsigned long long)h); }
 }
 int main(void) {
     old_gate = gate_fn; image = mmap(NULL, IMAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); munmap(image, IMAGE); if (mmap(image, IMAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != image) return 2;

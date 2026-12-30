@@ -2,7 +2,7 @@ package dev.peanuts.controllers;
 
 /** Peaks between ticks and motor decay for one phone or controller. */
 public final class RumbleEnvelope {
-    // input_android.c rounds dm_haptics_level's logarithmic sharpness to 1/32 before sending it.
+    // rt-horizon host_os/launcher/rumble.rs rounds dm_haptics_level's logarithmic sharpness to 1/32 before sending it.
     private static final float LOW = 13f / 32, HIGH = 19f / 32;   // 160 Hz and 320 Hz
     private static final long RENEW_NS = 1_000_000_000L;
     private final Motor strong = new Motor();

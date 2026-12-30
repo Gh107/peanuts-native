@@ -17,10 +17,11 @@ macro_rules! not_here {
 }
 
 not_here! {
-    "crash_dump_now" "dm_audio_suspend" "dm_backtrace" "dm_fpslocker_plan_active"
+    "ALooper_pollOnce" "ALooper_prepare" "ALooper_wake" "ASensorEventQueue_disableSensor" "ASensorEventQueue_getEvents" "ASensorEventQueue_registerSensor" "ASensorManager_createEventQueue" "ASensorManager_destroyEventQueue" "ASensorManager_getDefaultSensor" "ASensorManager_getInstanceForPackage"
+    "crash_dump_now" "crash_watch_hold" "dm_audio_reset" "dm_audio_suspend" "dm_backtrace" "dm_fpslocker_plan_active"
     "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_as_contains" "dm_guest_frame" "dm_guest_heap_range"
     "dm_guest_heap_read" "dm_guest_heap_write" "dm_guest_resume_all" "dm_guest_sleep_ns" "dm_guest_stop_all"
-    "dm_guest_stopped_in" "dm_guest_write_prepare" "dm_guest_x18" "dm_gfx_ctl" "dm_gfx_ctl_env" "dm_gfx_shot_at" "dm_host_helper_qos" "dm_host_lock" "dm_host_work_add" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
+    "dm_guest_stopped_in" "dm_guest_suspend" "dm_guest_write_prepare" "dm_guest_x18" "dm_gfx_ctl" "dm_gfx_ctl_env" "dm_gfx_shot_at" "dm_host_helper_qos" "dm_host_lock" "dm_host_work_add" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
     "dm_module_base" "dm_movie_playing" "dm_pcmout_append" "dm_pcmout_close" "dm_pcmout_open" "dm_pcmout_released"
     "dm_pcmout_start" "dm_pcmout_wait" "dm_sdk_major" "dm_sdk_ounce" "dm_thermal_capped" "dm_thread_native_wait" "dm_thread_save_request"
     "dm_thread_service_connect" "dm_thread_service_request" "eos_standin_on" "front_controller_support" "front_text_input" "front_user_select"
@@ -34,8 +35,8 @@ not_here! {
     "plat_clock_ns" "plat_clone_changed" "plat_clone_tree" "plat_cond_timedwait_rel" "plat_device_model" "plat_getxattr"
     "plat_icache_invalidate" "plat_mem_read" "plat_mem_region" "plat_mem_write" "plat_on_signal" "plat_queue_async"
     "plat_queue_create" "plat_queue_drain" "plat_removexattr" "plat_rename_swap" "plat_sem_create" "plat_sem_destroy" "plat_sem_signal" "plat_sem_wait_ns" "plat_setxattr" "plat_sha256"
-    "plat_sha256_final" "plat_sha256_init" "plat_sha256_update" "plat_swap_recover" "plat_update_tree" "plat_wait_until"
-    "svc_guest_range" "vka_frame" "vka_panel_tick" "vka_vp_adjust_get" "ZSTD_createDStream" "ZSTD_decompress" "ZSTD_decompressStream"
+    "plat_sha256_final" "plat_sha256_init" "plat_sha256_update" "plat_swap_recover" "plat_update_tree" "plat_thread_set_name" "plat_wait_until"
+    "svc_guest_range" "vka_frame" "nvn_game_fps" "peanuts_lifecycle" "vka_panel_tick" "vka_pso_pause" "vka_vp_adjust_get" "ZSTD_createDStream" "ZSTD_decompress" "ZSTD_decompressStream"
     "ZSTD_freeDStream" "ZSTD_getErrorName" "ZSTD_getFrameContentSize" "ZSTD_isError"
 }
 
@@ -78,6 +79,6 @@ not_here! {
     "coop_vnet_bind" "coop_vnet_close" "coop_vnet_connect" "coop_vnet_fcntl" "coop_vnet_getpeername"
     "coop_vnet_getsockname" "coop_vnet_getsockopt" "coop_vnet_ioctl" "coop_vnet_is" "coop_vnet_poll"
     "coop_vnet_recvfrom" "coop_vnet_sendto" "coop_vnet_setsockopt" "coop_vnet_socket" "guest_sym"
-    "pn_mem_fb_find_sim_time" "pn_mem_fb_set_tick" "pn_sched_latency_limit" "pn_sched_latency_on" "pn_sched_latency_poll" "pn_sched_latency_slip"
+    "pn_mem_fb_find_sim_time" "pn_mem_fb_set_tick" "pn_sched_latency_limit" "pn_hal_os_trim" "pn_sched_latency_on" "pn_sched_latency_pad" "pn_sched_latency_poll" "pn_sched_latency_slip"
     "pn_sched_limit_next" "pn_sched_rate_chosen" "pn_sched_rate_held" "pn_sched_rate_limit"
 }

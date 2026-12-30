@@ -20,6 +20,8 @@
 //! - `nativeVerifyAndFilterFeed`
 //! - `nativePlanStreamingOverlay`
 //! - `nativeSetTrust`
+//!
+//! and the on-screen controls of the layout editor's Try (`touch_try`).
 
 pub mod feed;
 mod jvm;
@@ -27,6 +29,7 @@ pub mod nsp_direct;
 pub mod oldkit;
 pub mod streaming_overlay;
 mod tables;
+mod touch_try;
 pub mod trust;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};

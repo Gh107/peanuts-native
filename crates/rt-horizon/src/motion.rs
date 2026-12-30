@@ -17,6 +17,8 @@
 //! [live] keeps the sources and their histories. The C side reads the switches and clocks.
 
 pub mod live;
+/// cbindgen:ignore
+pub mod phone;
 
 use std::f32::consts::PI;
 use std::ffi::{CStr, c_char};

@@ -1,4 +1,4 @@
-"""The language a companion is told (engine/peanuts/peanuts.c rt_start: PnRtConfig.language) is the one the game is given: hle_oe.c's dm_lang_index, run for
+"""The language a companion is told (engine/peanuts/peanuts.c rt_start: PnRtConfig.language) is the one the game is given: rt-horizon's dm_lang_index, run for
 real against DM_LANG, and checked against the runtime's numbering (1 + Eden's Settings::Language, engine/peanuts/rt/shim/common/settings.h)."""
 import os
 import re
@@ -30,25 +30,13 @@ TAGS = [('fr-FR', 3), ('de_DE', 4), ('zh-TW', 17), ('zh-CN', 16), ('es-MX', 15),
 class CompanionLanguage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        lib = host_hal_lib()
+        lib = host_hal_lib('c-services')
         cls.temp = tempfile.TemporaryDirectory(prefix='companion-language-')
-        src = (ROOT / 'engine/host/hle_oe.c').read_text(encoding='utf-8')
-        begin = src.index('static int dm_lang(void) {')
-        end = src.index('int dm_lang_index(void) {', begin)
-        end = src.index('\n}\n', end) + 3
         harness = Path(cls.temp.name) / 'lang.c'
-        harness.write_text('''#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include "pn_horizon.h"
-#define LOG(...) ((void)0)
-#define pn_env_get getenv
-''' + src[begin:end] + '''
-int main(void) { printf("%d\\n", dm_lang_index()); return 0; }
-''', encoding='utf-8')
+        harness.write_text('#include <stdio.h>\nint dm_lang_index(void);\nint main(void) { printf("%d\\n", dm_lang_index()); return 0; }\n', encoding='utf-8')
         cls.exe = Path(cls.temp.name) / 'lang'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Wno-unused-function', '-I', str(ROOT / 'engine/include'), str(harness), str(lib), '-lpthread', '-ldl', '-lm',
-                        '-o', str(cls.exe)], check=True)
+        # what of the host the language does not reach is left out: ignore-all
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', str(harness), str(lib), '-lpthread', '-ldl', '-lm', '-Wl,--unresolved-symbols=ignore-all', '-o', str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):

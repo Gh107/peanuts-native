@@ -30,8 +30,13 @@ NOT_HERE(coop_vnet_poll)
 #ifndef OWN_SCHED   // rt-scheduler's, which this library does not hold either
 NOT_HERE(pn_sched_latency_slip)
 #endif
-#ifndef OWN_POLL   // its two that a read of the controllers asks
-NOT_HERE(pn_sched_latency_on) NOT_HERE(pn_sched_latency_poll)
+#ifndef OWN_POLL   // those of the controllers
+NOT_HERE(pn_sched_latency_on) NOT_HERE(pn_sched_latency_poll) NOT_HERE(pn_sched_latency_pad)
+#endif
+#ifndef OWN_PHONE   // rt-gpu-hal's, and Android's sensors
+NOT_HERE(pn_hal_os_trim)
+NOT_HERE(ALooper_pollOnce) NOT_HERE(ALooper_prepare) NOT_HERE(ALooper_wake) NOT_HERE(ASensorEventQueue_disableSensor) NOT_HERE(ASensorEventQueue_getEvents)
+NOT_HERE(ASensorEventQueue_registerSensor) NOT_HERE(ASensorManager_createEventQueue) NOT_HERE(ASensorManager_destroyEventQueue) NOT_HERE(ASensorManager_getDefaultSensor) NOT_HERE(ASensorManager_getInstanceForPackage)
 #endif
 #ifndef OWN_RATES   // rt-scheduler's of the frame rate, rt-memory's, and the C host's
 NOT_HERE(pn_sched_latency_limit) NOT_HERE(pn_sched_limit_next)

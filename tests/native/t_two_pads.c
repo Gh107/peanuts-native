@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Two controllers in one game, from the launcher's calls (engine/host/android/input_android.c) to what the game reads (rt-horizon host_os/hid.rs), and a game for single Joy-Cons
+// Two controllers in one game, from the launcher's calls (rt-horizon host_os/launcher.rs) to what the game reads (host_os/hid.rs), and a game for single Joy-Cons
 // only. Built by tests/test_two_pads.py
 #define HOOKS_HID
 #include "host_hooks.h"
 #include "dm_input.h"
 #include <math.h>
 #include <stdio.h>
-#include "android/input_android.h"
 enum { AKEYCODE_BUTTON_A = 96, AKEYCODE_BUTTON_B = 97, AKEYCODE_BUTTON_START = 108, AMOTION_AXIS_X = 0 };   // android/input.h and keycodes.h
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20, STYLE_FULLKEY = 1, STYLE_HANDHELD = 2, STYLE_JOYLEFT = 8, STYLE_JOYRIGHT = 16 };
 typedef PnNpadState NpadState;
@@ -99,7 +98,7 @@ static void aims(void) {   // a one-player game: the controller in use turns the
     game_for(1);
     for (int i = 0; i < 6; i++) {
         later(5000000);
-        nxhost_input_axis(ONE, AMOTION_AXIS_X, i & 1 ? 0.6f : 0.7f); later(1000);
+        nxhost_input_axes(ONE, (int[]){AMOTION_AXIS_X}, (float[]){i & 1 ? 0.6f : 0.7f}, 1); later(1000);
         dm_pad_set_player(1, 0, i & 1 ? 200 : -200, 0, 0, 0);   // (a stick at rest)
         dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0}); dm_motion_set(0, (float[]){0, 0, -1}, (float[]){0, 0, 0.5f});
         later(1000); dm_motion_set(1, (float[]){0, 0, -1}, (float[]){0, 0, 0});   // the idle one reports last

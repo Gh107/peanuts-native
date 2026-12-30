@@ -27,7 +27,7 @@
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`host_os/fps_lock.rs`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`host_os/fs.rs`).
-//! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
+//! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks.
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
 //! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table, the
@@ -40,7 +40,7 @@
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`host_os/hid/control.rs`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`host_os/oe.rs`, `host_os/system.rs`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from.
-//! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
+//! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (the phone's in `motion/phone.rs`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`movie_avc`).
 //! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`av1_decoder.rs`,
@@ -52,9 +52,9 @@
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
 //! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`host_os/oe.rs`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
-//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
-//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `host_os/hid/applet.rs`).
-//! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
+//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`host_os/launcher/devices.rs`).
+//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`host_os/launcher/join.rs`, `host_os/hid/applet.rs`).
+//! - [`pad_slots`]: which physical controller holds which player (`host_os/launcher/devices.rs`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`host_os/hid.rs`).
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
 //! - `romfs_image`: a RomFS image file's index, read and checked (`host_os/fs/image.rs`).
@@ -65,6 +65,7 @@
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
+//! - [`touch_controls`]: which on-screen control each touch drives.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`host_os/net.rs`, `host_os/offline.rs`).
 //!
@@ -219,6 +220,7 @@ pub mod single_joy;
 pub mod ssl_refs;
 pub mod swkbd;
 pub mod touch;
+pub mod touch_controls;
 pub mod udp_local;
 pub mod ue_cvar;
 pub mod ue_malloc;

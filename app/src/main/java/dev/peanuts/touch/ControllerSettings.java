@@ -26,7 +26,7 @@ public final class ControllerSettings {
     public static final float SWIPE = 1f;
     /** Invert right stick ("invert_y" up / down, "invert_x" left / right): the direction turned over for the game, in every stick mode */
     public static final boolean INVERT = false;
-    /** The two as the host takes them (input_map.h, NXIN_INVERT_RX / NXIN_INVERT_RY) */
+    /** The two as the host takes them (rt-horizon touch_controls.rs, invert: 1 / 2) */
     public static int invert(boolean x, boolean y) { return (x ? 1 : 0) | (y ? 2 : 0); }
     /** Spacing and offset: each of the four (pref spacing_x, spacing_y, offset_x, offset_y + "@landscape" or "@portrait") is -20 to 20 % of the view */
     public static final int SHIFT_MAX = 20;

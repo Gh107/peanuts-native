@@ -5,7 +5,7 @@
 This change covers two independent memory-handling improvements:
 
 1. **Consistent `used_beside_heap()` accounting (`engine/host/hle_svc.c`):** `SetHeapSize`, `MapPhysicalMemory`, and `GetInfo(I_UsedMem / I_UsedNonSys)` all compute non-heap used memory through a single helper. `SetHeapSize` keeps its `image_bytes()` guard against `APP_POOL` and checks `used_beside_heap()` against `g_ml.pool` when `g_ml.mode` is active.
-2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `input_android.c`):** `onTrimMemory`, `onLowMemory`, and `onResume` (when clearing a background/UI-hidden trim level `>= 20`) forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
+2. **Lock-free Android memory-pressure bridge (`GameActivity` -> `Native` -> `nxlaunch.c` -> `host_os/launcher.rs`):** `onTrimMemory`, `onLowMemory`, and `onResume` (when clearing a background/UI-hidden trim level `>= 20`) forward Android trim levels through a weak C hook (`pn_hal_os_trim`) with zero locks, zero heap allocations, and zero `/proc` I/O on the UI thread.
 
 ## 1. `used_beside_heap()` consistency in `hle_svc.c`
 
@@ -47,10 +47,10 @@ GameActivity.onResume()              -> 0 (only when mLastTrimLevel >= TRIM_MEMO
 Native.trimMemory(level)
     |
     v  JNI: Java_dev_peanuts_app_Native_trimMemory   [app/src/main/cpp/nxlaunch.c]
-nxhost_trim_memory(level)             [weak symbol; declared in input_android.h]
+nxhost_trim_memory(level)             [weak symbol; declared in engine/include/pn_horizon.h]
     |
-    v  [engine/host/android/input_android.c]
-pn_hal_os_trim(level)                 [weak symbol; implemented by runtime/HAL when linked]
+    v  [crates/rt-horizon/src/host_os/launcher.rs]
+pn_hal_os_trim(level)                 [crates/rt-gpu-hal]
 ```
 
 ### Level mapping
@@ -66,8 +66,7 @@ pn_hal_os_trim(level)                 [weak symbol; implemented by runtime/HAL w
 - **Zero locks:** no mutexes or Java synchronization on any hop between `GameActivity` and `pn_hal_os_trim`.
 - **Zero allocations:** no heap allocations in Java, JNI, or host forwarding code.
 - **Zero `/proc` I/O:** the bridge forwards the integer level directly without probing process memory files.
-- **Graceful absence:** both `nxhost_trim_memory` (in `nxlaunch.c`) and `pn_hal_os_trim` (in `input_android.c`) are weak symbols; hosts or runtimes that do not link an implementation turn the call into a no-op. `trimMemorySafe` guards on `started || hostRunning` and catches `UnsatisfiedLinkError` for older native libraries.
-- **C line-ceiling compliance:** `input_android.h` and `input_android.c` remain at their baseline ceilings by removing unused blank separator lines without packing statements or altering existing documentation comments.
+- **Graceful absence:** `nxhost_trim_memory` (in `nxlaunch.c`) is a weak symbol; a host without it turns the call into a no-op. `trimMemorySafe` guards on `started || hostRunning` and catches `UnsatisfiedLinkError` for older native libraries.
 
 ## Verification
 

@@ -28,7 +28,7 @@ use crate::pads::{
     pn_hz_pad_usable,
 };
 use crate::single_joy::pn_hz_single_joy_style;
-use pad::{PADS, dm_pad_set_player};
+use pad::PADS;
 use rt_config::log::{Hex, log};
 use std::ffi::{c_int, c_void};
 use std::ptr::null_mut;
@@ -36,7 +36,8 @@ use std::sync::atomic::{
     AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst,
 };
 
-pub(super) use pad::cheats_keys;
+pub(super) use motion::{dm_motion_clear, dm_motion_sens, dm_motion_set, dm_motion_set_switch_at};
+pub(super) use pad::{cheats_keys, dm_input_set, dm_pad_set_player};
 pub(super) use record::finish as finish_recording;
 
 unsafe extern "C" {

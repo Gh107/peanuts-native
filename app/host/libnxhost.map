@@ -1,4 +1,4 @@
-/* What libnxhost.so exports: the entry the Android front end calls (crates/rt-host/src/front_android.rs), the launcher interface (engine/host/android/input_android.h), the window and the
+/* What libnxhost.so exports: the entry the Android front end calls (crates/rt-host/src/front_android.rs), the launcher interface (crates/rt-horizon/src/host_os/launcher.rs), the window and the
    Vulkan selftest (engine/gfx/vk_android/vk_android.h); everything else stays inside */
 {
   global:
