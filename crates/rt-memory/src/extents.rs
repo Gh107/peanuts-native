@@ -15,7 +15,15 @@ pub struct PnMemExtents {
 }
 
 impl PnMemExtents {
-    fn new(units: u32) -> Self {
+    pub fn units(&self) -> u32 {
+        self.units
+    }
+
+    pub fn used(&self) -> u32 {
+        self.used
+    }
+
+    pub fn new(units: u32) -> Self {
         let mut free = Vec::with_capacity(16);
         if units > 0 {
             free.push((0, units));
@@ -27,7 +35,7 @@ impl PnMemExtents {
         }
     }
 
-    fn alloc(&mut self, n: u32, align: u32) -> i64 {
+    pub fn alloc(&mut self, n: u32, align: u32) -> i64 {
         if n == 0 || align == 0 || !align.is_power_of_two() {
             return -1;
         }
@@ -65,7 +73,7 @@ impl PnMemExtents {
         -1
     }
 
-    fn release(&mut self, a: u32, n: u32) -> i32 {
+    pub fn release(&mut self, a: u32, n: u32) -> i32 {
         if n == 0 || n > self.used {
             return -2;
         }

@@ -5530,7 +5530,7 @@ typedef struct PnImgBlockCand {
 } PnImgBlockCand;
 
 /**
- * Counters passed from `vka_imgmem.c` to format the `image memory:` stats line in Rust.
+ * Counters used to format the `image memory:` stats line in Rust.
  */
 typedef struct PnImgMemStats {
     uint64_t block_size;
@@ -9937,6 +9937,14 @@ bool pn_vkb_tex_shares(const vka_img *im,
                        const PnFormatPlan *f,
                        bool learn,
                        bool run);
+
+/**
+ * Limits and optional dedicated-allocation query from the replay's device.
+ *
+ * # Safety
+ * `requirements` is null or the device's vkGetImageMemoryRequirements2, valid for its lifetime.
+ */
+void pn_vkb_imgmem_device(uint64_t max_alloc, PnVkbFn requirements);
 
 /**
  * Picks the best shared block index from `blocks[0..count]` for an image needing `need_units`.
