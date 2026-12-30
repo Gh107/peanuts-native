@@ -193,11 +193,12 @@ pub fn sleep_ns(ns: i64) {
 /// # Safety
 /// `p` is writable for `n` bytes, at most 256.
 pub unsafe extern "C" fn random_c(p: *mut std::ffi::c_void, n: usize) {
-    // SAFETY: the caller's; up to 256 bytes always come whole
+    // SAFETY: the caller's; up to 256 bytes come whole
     #[cfg(target_os = "linux")]
-    unsafe {
-        libc::getrandom(p, n, 0);
-    }
+    let got = unsafe { libc::getrandom(p, n, 0) };
+    // keys and tokens must not go out as zeroes
+    #[cfg(target_os = "linux")]
+    assert_eq!(usize::try_from(got), Ok(n), "getrandom");
     // SAFETY: the caller's
     #[cfg(not(target_os = "linux"))]
     unsafe {

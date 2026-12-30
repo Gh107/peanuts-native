@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
+// Its relay UDP parts are Recompia's (GPL-3.0), credited in app/NOTICE.md.
 //! Internet play through a relay (`tools/coop-relay`): the host's control link that keeps its room open, and the relay UDP extension.
 //!
 //! A link's first 32 bytes say what it is; the relay answers in 16-byte messages, and once it pairs a visitor's link with one its host

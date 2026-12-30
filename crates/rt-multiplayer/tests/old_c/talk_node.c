@@ -149,6 +149,9 @@ static int raw_dial(uint16_t port) {
 static void put(int s, const void *p, size_t n) { if (n && send(s, p, n, MSG_NOSIGNAL) < 0) {} }
 static size_t frame(uint8_t *o, int type, const void *body, size_t n) { p32(o, (uint32_t)n + 1); o[4] = (uint8_t)type; if (n) memcpy(o + 5, body, n); return n + 5; }
 static void say(int s, int type, const void *body, size_t n) { static uint8_t o[0x5000]; put(s, o, frame(o, type, body, n)); }
+// A message and a PING in one send: a node that closes after the message would answer a PING of its own with a reset, which can overtake its answer
+static void put_ping(int s, const uint8_t *m, size_t n) { static uint8_t o[0xA000]; assert(n + 5 <= sizeof o); memcpy(o, m, n); put(s, o, n + frame(o + n, PING, NULL, 0)); }
+static void say_ping(int s, int type, const void *body, size_t n) { static uint8_t o[0x5000]; put_ping(s, o, frame(o, type, body, n)); }
 static int all(int s, uint8_t *p, size_t n) {
     while (n) { struct pollfd f = {s, POLLIN, 0}; if (poll(&f, 1, 8000) <= 0) { printf("  nothing came\n"); return 0; } ssize_t k = recv(s, p, n, 0); if (k <= 0) return 0; p += k; n -= (size_t)k; }
     return 1;
@@ -227,7 +230,7 @@ static int visitor(coop_node *n, int stage, uint64_t *token) {
     int s = raw_dial(coop_port(n)); size_t k;
     if (stage) { say(s, HELLO, hello, sizeof hello); hear(s, f, &k); }
     if (stage == 2) {
-        say(s, JOIN, join, sizeof join); say(s, PING, NULL, 0); hear(s, f, &k);   // the PONG: the JOIN was read
+        say_ping(s, JOIN, join, sizeof join); hear(s, f, &k);   // the PONG: the JOIN was read
         coop_ldn_network_info(n, info);
         if (hear(s, f, &k) == ACCEPT && token) memcpy(token, f + 1, 8);
     }
@@ -252,7 +255,7 @@ static int feed_host(void) {
         if (!k) break;
         printf("%s, variant %d\n", m[i].name, v);
         int s = visitor(n, m[i].stage, NULL);
-        put(s, o, k); say(s, PING, NULL, 0); to_end(s);
+        put_ping(s, o, k); to_end(s);
         show_log(); game_gets(n, fd); counts(n);
     }
     static const struct { const char *name; int at; uint8_t to; } wrong[] = {{"another network", 0x10, 0xEE}, {"another passphrase", 0x52, 0xEE}, {"an older version", 0x50, 0}, {"a newer version", 0x50, 2},
@@ -260,18 +263,18 @@ static int feed_host(void) {
     for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
         printf("%s\n", wrong[i].name);
         int s = visitor(n, wrong[i].at > 0, NULL);
-        if (wrong[i].at < 0) { memcpy(body, hello, 23); body[-wrong[i].at] = wrong[i].to; say(s, HELLO, body, 23); }
-        else { memcpy(body, join, sizeof join); body[wrong[i].at] = wrong[i].to; say(s, JOIN, body, sizeof join); }
-        say(s, PING, NULL, 0); to_end(s); show_log(); counts(n);
+        if (wrong[i].at < 0) { memcpy(body, hello, 23); body[-wrong[i].at] = wrong[i].to; say_ping(s, HELLO, body, 23); }
+        else { memcpy(body, join, sizeof join); body[wrong[i].at] = wrong[i].to; say_ping(s, JOIN, body, sizeof join); }
+        to_end(s); show_log(); counts(n);
     }
     printf("a full network\n");
     int s1 = visitor(n, 2, NULL), s2 = visitor(n, 2, NULL), s3 = visitor(n, 1, NULL);
-    say(s3, JOIN, join, sizeof join); say(s3, PING, NULL, 0); to_end(s3); to_end(s2); to_end(s1); show_log(); counts(n);
+    say_ping(s3, JOIN, join, sizeof join); to_end(s3); to_end(s2); to_end(s1); show_log(); counts(n);
     for (int p = 0; p < 4; p++) {   // the filter's policies, with this visitor's device on it
         printf("policy %d\n", p);
         uint8_t with[INFO]; int s = visitor(n, 2, NULL); coop_ldn_network_info(n, with); to_end(s);
         printf("  %#x %#x\n", coop_ldn_set_accept_policy(n, p), coop_ldn_add_accept_filter(n, with + 0x50 + 0x18 + 0x40 + 4));
-        s = visitor(n, 1, NULL); say(s, JOIN, join, sizeof join); say(s, PING, NULL, 0); to_end(s); show_log(); counts(n);
+        s = visitor(n, 1, NULL); say_ping(s, JOIN, join, sizeof join); to_end(s); show_log(); counts(n);
     }
     coop_ldn_set_accept_policy(n, 0);
     printf("UDP\n");
@@ -280,7 +283,7 @@ static int feed_host(void) {
         nap(55); int s = raw_dial(coop_port(n)), us = socket(AF_INET, SOCK_DGRAM, 0);
         say(s, HELLO, hello, sizeof hello); assert(all(s, r, 5) && all(s, w, 32));
         struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)(w[6] | w[7] << 8)), .sin_addr.s_addr = htonl(0x7F000001)};
-        say(s, JOIN, join, sizeof join); say(s, PING, NULL, 0); hear(s, body, &k); coop_ldn_network_info(n, info); assert(hear(s, body, &k) == ACCEPT); memcpy(&token, body + 1, 8);
+        say_ping(s, JOIN, join, sizeof join); hear(s, body, &k); coop_ldn_network_info(n, info); assert(hear(s, body, &k) == ACCEPT); memcpy(&token, body + 1, 8);
         for (int i = 0; i < 40; i++) {   // before the endpoint is proven, then after; types, tokens and lengths
             int type = i < 10 ? 3 : i < 20 ? 1 : 3; size_t len = i < 10 ? 16 + sizeof dg : i < 20 ? 16 : 16 + sizeof dg;
             memset(u, 0x33, sizeof u); memcpy(u, "PCU1", 4); u[4] = (uint8_t)type; memcpy(u + 8, &token, 8); memcpy(u + 16, dg, sizeof dg);
@@ -302,7 +305,7 @@ static int feed_host(void) {
         memcpy(body, p, len); len = mutate(body, len); size_t k = frame(o, type, body, len);
         if (rnd() % 8 == 0) o[rnd() % 4] = (uint8_t)rnd();
         printf(" %d: type %d, %zu bytes at stage %d\n", i, type, len, stage);
-        int s = visitor(n, stage, NULL); put(s, o, k); say(s, PING, NULL, 0); to_end(s);
+        int s = visitor(n, stage, NULL); put_ping(s, o, k); to_end(s);
         show_log(); game_gets(n, fd); counts(n);
     }
     printf("%#x\n", coop_ldn_destroy_network(n)); coop_ldn_finalize(n); show_log(); counts(n); coop_destroy(n);
@@ -323,15 +326,15 @@ static void station_case(int stage, const uint8_t *o, size_t k, const uint8_t *g
     int s = accept(l, NULL, NULL), fd = coop_vnet_socket(n, 2, 2, 17); uint8_t at[16] = {16, 2, 0x13, 0x88};
     coop_vnet_bind(n, fd, at, 16);
     hear(s, f, &len);
-    if (stage == 0) { put(s, o, k); say(s, PING, NULL, 0); to_end(s); goto end; }
+    if (stage == 0) { put_ping(s, o, k); to_end(s); goto end; }
     say(s, WELCOME, welcome, 32);
     pthread_create(&t, NULL, do_scan, &a); hear(s, f, &len);
-    if (stage == 1) { put(s, o, k); say(s, PING, NULL, 0); to_end(s); pthread_join(t, NULL); printf("  Scan %#x, %d found, %016llx\n", a.r, a.found, a.found > 0 ? (unsigned long long)fnv(a.info, INFO) : 0); goto end; }
+    if (stage == 1) { put_ping(s, o, k); to_end(s); pthread_join(t, NULL); printf("  Scan %#x, %d found, %016llx\n", a.r, a.found, a.found > 0 ? (unsigned long long)fnv(a.info, INFO) : 0); goto end; }
     sr[0] = 1; memcpy(sr + 1, welcome + 8, 24); memcpy(sr + 25, good, INFO); say(s, SCAN_RESP, sr, sizeof sr);
     pthread_join(t, NULL); assert(a.found == 1);
     pthread_create(&t, NULL, do_connect, &a); hear(s, f, &len);
     if (stage == 3) { ac[0] = 1; memset(ac + 1, 7, 8); memcpy(ac + 9, good, INFO); say(s, ACCEPT, ac, sizeof ac); pthread_join(t, NULL); printf("  Connect %#x\n", a.r); }
-    put(s, o, k); say(s, PING, NULL, 0);
+    put_ping(s, o, k);
     if (stage == 3) {
         // until the PONG or the end: all was read. A message that waits for its rest answers nothing
         for (int k = 1; k && k != PONG;) { struct pollfd p = {s, POLLIN, 0}; if (poll(&p, 1, 500) <= 0) break; k = hear(s, f, &len); }

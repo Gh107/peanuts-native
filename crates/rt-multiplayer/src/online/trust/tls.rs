@@ -6,6 +6,7 @@
 //! Linked where Mbed TLS is: on Android, and with the feature `mbedtls` for the tests that bring it.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 
@@ -163,6 +164,19 @@ unsafe extern "C" fn verify_cb(
     depth: c_int,
     flags: *mut u32,
 ) -> c_int {
+    // a panic leaves the flags as they are, and the connection is refused
+    // SAFETY: Mbed TLS's arguments as they came
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+        forgive_pinned(trust, crt, depth, flags);
+    }));
+    0
+}
+
+/// Clears the flags of a self-signed server whose key is pinned to its name.
+///
+/// # Safety
+/// Mbed TLS's arguments of [`verify_cb`].
+unsafe fn forgive_pinned(trust: *mut c_void, crt: *mut Crt, depth: c_int, flags: *mut u32) {
     // SAFETY: the PnTrust given to Mbed TLS with this function, which outlives the handshake; the certificate and flags are Mbed TLS's.
     let (trust, flags, has_next) = unsafe {
         let next = *field::<*const Crt>(crt, PN_TRUST_CRT_NEXT);
@@ -173,7 +187,7 @@ unsafe extern "C" fn verify_cb(
     if host.is_empty()
         || !super::can_forgive_redirected(depth, has_next, *flags, PN_TRUST_PIN_FORGIVES)
     {
-        return 0;
+        return;
     }
     let mut der = [0u8; 2048]; // written from its end
     // SAFETY: the certificate's own key, and the buffer's size.
@@ -185,7 +199,7 @@ unsafe extern "C" fn verify_cb(
         .filter(|n| (1..=der.len()).contains(n))
         .map(|n| &der[der.len() - n..])
     else {
-        return 0;
+        return;
     };
     if verify_redirected(
         &store().pins,
@@ -198,7 +212,6 @@ unsafe extern "C" fn verify_cb(
     ) {
         trust.pinned = 1;
     }
-    0
 }
 
 /// Sets the verification of an `mbedtls_ssl_config`: always required, with the host name of `mbedtls_ssl_set_hostname`. A
@@ -209,12 +222,15 @@ unsafe extern "C" fn verify_cb(
 /// `conf` is an initialized `mbedtls_ssl_config`; `t` is filled in and outlives the handshake.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_trust_conf(conf: *mut c_void, t: *mut PnTrust) {
-    let store = store();
     // SAFETY: the caller's; the chains stay for the process
     unsafe {
         (*t).pinned = 0;
         let redirected = (*t).redirected != 0;
         mbedtls_ssl_conf_authmode(conf, PN_TRUST_VERIFY_REQUIRED);
+        // without a chain nothing is trusted
+        let Ok(store) = catch_unwind(store) else {
+            return;
+        };
         mbedtls_ssl_conf_ca_chain(conf, store.anchors(redirected), null_mut());
         if redirected {
             mbedtls_ssl_conf_verify(conf, Some(verify_cb), t.cast());

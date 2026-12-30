@@ -643,7 +643,8 @@ impl State {
 impl Drop for State {
     fn drop(&mut self) {
         // the room code and its keys
-        self.cfg.room = [0; 17];
+        // SAFETY: the array's own bytes
+        unsafe { super::auth::cwipe(self.cfg.room.as_mut_ptr().cast(), self.cfg.room.len()) };
         wire::wipe(&mut self.k_auth);
         wire::wipe(&mut self.room_id);
     }
