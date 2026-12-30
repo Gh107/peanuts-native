@@ -133,6 +133,7 @@ static struct { VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q, p
 static struct PnLiveControls live; static struct PnEngineConfig config;
 static struct PnLiveControls *vka_rt_live(void) { return &live; }
 static const struct PnEngineConfig *vka_rt_cfg(void) { return &config; }
+#define PRES_LIVE() vka_rt_live()
 #define PRES_LIVE_BOOL(field, def) (atomic_load(&live.field) ? 1 : 0)
 static uint64_t now; static uint64_t now_ns(void) { return now; }
 static int framegen, swap_rb, idle_ends = 1; static int nxhost_framegen_enabled(void) { return framegen; }

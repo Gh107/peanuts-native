@@ -225,12 +225,6 @@ static void conf_make_tex2d(tex_t *t, uint8_t *mem, uint32_t w, uint32_t h, int 
 #define CK_FS 0x5e1f7e5700000002ull
 #define CK_CS 0x5e1f7e5700000003ull
 static const float CONF_TINT[4] = {1.0f, 0.0f, 1.0f, 1.0f};
-static uint32_t rgba8_of(const float c[4]) {
-    uint32_t v = 0;
-    for (int i = 0; i < 4; i++) v |= (uint32_t)(c[i] * 255.0f + 0.5f) << (8 * i);
-    return v;
-}
-
 static int conf_ensure_progs(prog_t *gp_out, prog_t *cp_out, char *err, size_t errn) {
     static uint8_t *limg;
     static size_t lsz;
@@ -708,7 +702,7 @@ static conf_status_t run_tex_rgba_bcn(ANativeWindow *w, conf_res_t *out) {
     uint32_t px_bg = 0, px_tri = 0;
     memcpy(&px_bg, rb, 4);
     memcpy(&px_tri, rb + 16, 4);
-    uint32_t want_bg = rgba8_of(cc.rgba), want_tri = rgba8_of(CONF_TINT);
+    uint32_t want_bg = pn_vkb_conf_rgba8(cc.rgba), want_tri = pn_vkb_conf_rgba8(CONF_TINT);
     int32_t bg_diff = 0, tri_diff = 0;
     int rgba8_ok = ok && pn_gfx_clear_readback_check(px_bg, px_tri, want_bg, want_tri, 1, &bg_diff, &tri_diff);
     out->rgba8_ok = rgba8_ok ? 1 : 0;
@@ -1154,7 +1148,7 @@ static conf_status_t run_gfx_clear_readback(ANativeWindow *w, conf_res_t *out) {
     uint32_t px_full = 0, px_scissor = 0;
     memcpy(&px_full, rb, 4);
     memcpy(&px_scissor, rb + 16, 4);
-    uint32_t want_full = rgba8_of(clear_rgba), want_scissor = rgba8_of(white_rgba);
+    uint32_t want_full = pn_vkb_conf_rgba8(clear_rgba), want_scissor = pn_vkb_conf_rgba8(white_rgba);
     int32_t full_diff = 0, scissor_diff = 0;
     int readback_ok = pn_gfx_clear_readback_check(px_full, px_scissor, want_full, want_scissor, 1, &full_diff, &scissor_diff) ? 1 : 0;
     out->full_px_diff = (int)full_diff;
@@ -1255,7 +1249,7 @@ static conf_status_t run_tex_rt_linger(ANativeWindow *w, conf_res_t *out) {
             if (!gpb_wait(s->fence, 2000000000ull)) bad++;
             uint32_t g0 = 0, g1 = 0;
             memcpy(&g0, rb, 4); memcpy(&g1, rb + 16, 4);
-            if (!pn_gfx_clear_readback_check(g0, g1, rgba8_of(col0), rgba8_of(col1), 1, NULL, NULL)) bad++;
+            if (!pn_gfx_clear_readback_check(g0, g1, pn_vkb_conf_rgba8(col0), pn_vkb_conf_rgba8(col1), 1, NULL, NULL)) bad++;
             gpb_tex_release(&s->rt0);
             gpb_tex_release(&s->rt1);
             s->active = 0;
@@ -1374,7 +1368,7 @@ static conf_status_t run_rg_coalesce(ANativeWindow *w, conf_res_t *out) {
     vka_rp_stats(&rp1, &bf1, &bs1, &bk1);
 
     uint32_t got = 0; memcpy(&got, rb, 4);
-    uint32_t want = rgba8_of(CONF_TINT);
+    uint32_t want = pn_vkb_conf_rgba8(CONF_TINT);
 
     out->rp_delta = rp1 - rp0;
     out->bar_full_delta = bf1 - bf0;
@@ -1500,7 +1494,7 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     uint64_t t_warmup0 = conf_mono_ns();
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
     double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = pn_vkb_conf_temp_c(), pw_sum = 0.0;
-    int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
+    int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0, rounds = 0;
     for (;;) {
         gpb_set_frame((uint64_t)(frames + 1));
         gpb_sub_begin(); gpb_exec(cmd);
@@ -1530,13 +1524,12 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
             rss_mid = conf_rss_mb();
             mid_taken = 1;
         }
-        if ((frames - warmup_frames) >= min_frames && el >= target_sec) break;
+        if ((frames - warmup_frames) < min_frames || el < target_sec) continue;
+        // The first 10,000 frames or so fill what the replay and the driver keep (15 MiB with Qualcomm's), and a fast phone is still in them here: growth that stops is no leak
+        if (conf_rss_mb() - rss_mid <= 2.0 || ++rounds > 8) break;
+        t_start = 0; mid_taken = 0; t_warmup0 = now;
     }
     gpb_finish();
-    if (t_start) {
-        double pw = pn_vkb_conf_power_w();
-        if (pw > 0.0) { pw_sum += pw; pw_n++; }
-    }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;

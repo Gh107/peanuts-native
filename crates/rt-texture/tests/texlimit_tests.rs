@@ -1568,3 +1568,20 @@ fn in_place_sweeps_preserve_discovery_order_for_equal_ages() {
     cold_plan(&images, 1000, 600, &mut out);
     assert_eq!(out, expected);
 }
+
+#[test]
+fn pin_ends_the_trim_episode_before_automatic_budgeting_resumes() {
+    let mut state = PnTexLimitState::default();
+    state.trim.update(PN_TEX_TRIM_CRITICAL, 4096 * MIB, 0);
+    assert!(state.log_due(1, 2));
+    state.pin();
+    assert_eq!(state, PnTexLimitState::default());
+    assert_eq!(state.trim.keep(0, keep_bytes(0)), PN_TEX_TL_FLOOR);
+
+    // After unpinning, an unrelated smaller scene starts its own trim.
+    assert_eq!(
+        state.trim.update(PN_TEX_TRIM_CRITICAL, 1024 * MIB, 0),
+        Some((256 * MIB).max(PN_TEX_TRIM_FLOOR_CRIT))
+    );
+    assert!(state.log_due(1, 2));
+}

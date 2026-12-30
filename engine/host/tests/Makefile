@@ -238,8 +238,8 @@ $(B)/t_touch_hist: t_touch_hist.c $(SVC_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_touch_hist.c $(call SVC_LINK,horizon)
 $(B)/t_gesture: t_gesture.c $(SVC_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_gesture.c $(call SVC_LINK,horizon)
-$(B)/t_thread_leak: t_thread_leak.c ../thread.c ../dm.h $(GAME_H) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_thread_leak.c $(PLAT_LIB)
+$(B)/t_thread_leak: t_thread_leak.c $(RT_LIB) | $(B)
+	$(CLANG) -O1 -o $@ $< -Wl,--wrap=calloc,--wrap=free $(call RT_LINK,scheduler)
 # zstd's decompressor for the NUP container tests (nup_image.h, built with DM_NUP_ZSTD as the Android host is; the Mac host is built without it)
 $(B)/zstddec.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
@@ -793,8 +793,10 @@ run: peanuts-host
 endif
 $(B)/t_peanuts_padgate: t_peanuts_padgate.c t_hid.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_hid.c ../dm_input.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_padgate.c t_hid_stubs.c t_peanuts_hid_stubs.c $(call RT_LINK,horizon) $(PLAT_LIB)
+# Keep guest_spin and helper_spin inside their guest sections. The pause
+# handler ignores PCs inside libgcc's out-of-line ARM64 atomic helpers.
 $(B)/t_peanuts_stopworld: t_peanuts_stopworld.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_stopworld.c $(call RT_LINK,scheduler) $(PLAT_LIB)
+	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) $(if $(ARM64),-mno-outline-atomics) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_stopworld.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 $(B)/t_peanuts_host: t_peanuts_host.c stub_android/android/log.h ../../peanuts/peanuts.c ../../peanuts/peanuts.h ../../peanuts/peanuts_frametime.h ../../peanuts/peanuts_graph.h ../../peanuts/rt/peanuts_rt.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_host.c -lpthread -lm
 # The ring test uses the same Rust frame times as the Android host.

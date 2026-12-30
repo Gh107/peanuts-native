@@ -186,6 +186,41 @@ fn build_oversized_unityfs_bundle() -> Vec<u8> {
 }
 
 #[test]
+fn small_raw_nup_probes_read_each_extent_once() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    struct CountPayload {
+        image: Cursor<Vec<u8>>,
+        blob: u64,
+        bytes: usize,
+    }
+    impl Read for CountPayload {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.image.read(buf)?;
+            self.bytes += n.min(self.image.position().saturating_sub(self.blob) as usize);
+            Ok(n)
+        }
+    }
+    impl Seek for CountPayload {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.image.seek(pos)
+        }
+    }
+
+    let payload = [0x55; 4096];
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1, version: 0, kind: NupPackageKind::Base, flags: 0,
+        exefs: &[], romfs: &[("asset.bin", &payload)],
+    }]);
+    let blob = u64::from_le_bytes(image[56..64].try_into().unwrap());
+    let mut nup = NupReader::open(CountPayload { image: Cursor::new(image), blob, bytes: 0 }).unwrap();
+    let pkg = nup.packages()[0].clone();
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+    assert_eq!(nup.into_inner().bytes, payload.len());
+}
+
+#[test]
 fn nup_streams_oversized_ue_pak_unityfs_and_skips_tfc_media() {
     let pak = build_oversized_ue_pak();
     let unityfs = build_oversized_unityfs_bundle();
@@ -435,4 +470,156 @@ fn nup_zstd_entry_decompresses_and_extracts_shaders() {
     assert_eq!(collector.unique_count(), 1);
     let shader = collector.unique_shaders().values().next().unwrap();
     assert!(shader.source.starts_with("/Shader/Compressed.dksh#GLSLC@"));
+}
+
+fn scan_cmp(frame: &[u8], max: usize) -> Result<ShaderCollector, SplitError> {
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0004_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Shader/Test.CMP", frame)],
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut out, max)?;
+    Ok(out)
+}
+
+#[test]
+fn cmp_frames_preserve_embedded_shader_keys_and_offsets() {
+    let code = build_nvn_gfx_code(ShaderStage::Vs, 0, &[0x9999_0001]);
+    let ctl = build_nvn_ctl(code.len() as u32, None, 0, 610);
+    let mut payload = vec![0; 16];
+    payload.extend(build_bnsh(&[&[(ShaderStage::Vs, &ctl, &code)]]));
+    let raw = scan_cmp(&payload, payload.len()).unwrap();
+    assert_eq!(raw.unique_count(), 1);
+    let mut zstd = (payload.len() as u32).to_le_bytes().to_vec();
+    zstd.extend(encode_zstd_raw_frame(&payload));
+    let mut lz4 = (payload.len() as u32).to_le_bytes().to_vec();
+    lz4.extend([4, 34, 77, 24, 96, 64, 130]);
+    let block = archives::compress_lz4_block(&payload);
+    lz4.extend((block.len() as u32).to_le_bytes());
+    lz4.extend(block);
+    lz4.extend([0; 4]);
+    assert!(lz4.len() < payload.len());
+    assert!(scan_cmp(&lz4, payload.len() - 1).is_err());
+    for mut frame in [zstd, lz4] {
+        let limit = frame.len().max(payload.len());
+        let got = scan_cmp(&frame, limit).unwrap();
+        assert_eq!(got.unique_count(), 1);
+        let (key, expected) = raw.unique_shaders().iter().next().unwrap();
+        let shader = &got.unique_shaders()[key];
+        assert_eq!(shader.source, expected.source);
+        assert!(shader.source.starts_with("/Shader/Test.CMP#BNSH@0x10"));
+        let mut sibling = ShaderCollector::new(SplitConfig::default());
+        shader_split::scan_blob(&frame, "/lyt/test.cmpbin", &mut sibling).unwrap();
+        assert!(sibling.unique_shaders().contains_key(key));
+        frame[0] ^= 1;
+        // A word before a frame in an unrelated file may be a hash instead of a size.
+        shader_split::scan_blob(&frame, "/other/test.quad", &mut sibling).unwrap();
+        assert!(scan_cmp(&frame, limit).is_err());
+        frame[0] ^= 1;
+        frame.pop();
+        assert!(scan_cmp(&frame, limit).is_err());
+    }
+}
+
+fn shader_pair(seed: u32) -> Vec<u8> {
+    let vs = build_nvn_gfx_code(ShaderStage::Vs, 0, &[seed, seed + 1]);
+    let vc = build_nvn_ctl(vs.len() as u32, None, 0, seed + 10);
+    let ps = build_nvn_gfx_code(ShaderStage::Ps, 1, &[seed + 2, seed + 3]);
+    let pc = build_nvn_ctl(ps.len() as u32, None, 0, seed + 20);
+    build_bnsh(&[&[(ShaderStage::Vs, &vc, &vs), (ShaderStage::Ps, &pc, &ps)]])
+}
+
+fn framed_pair(seed: u32) -> Vec<u8> {
+    wrap_cmp(&shader_pair(seed))
+}
+
+fn wrap_cmp(data: &[u8]) -> Vec<u8> {
+    let mut frame = (data.len() as u32).to_le_bytes().to_vec();
+    frame.extend(encode_zstd_raw_frame(data));
+    frame
+}
+
+fn scan_batch(files: &[(String, Vec<u8>)], workers: usize) -> Result<shader_split::SplitOutput, SplitError> {
+    let romfs: Vec<_> = files.iter().map(|(path, data)| (path.as_str(), data.as_slice())).collect();
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 0x0100_0000_0004_0000,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &romfs,
+    }]);
+    let mut nup = NupReader::open(Cursor::new(image)).unwrap();
+    let pkg = nup.select_package("base").unwrap().clone();
+    let mut out = ShaderCollector::new(SplitConfig::default());
+    // A later base copy must replace the earlier DLC copy, including across batches.
+    for prefix in [Some("/aoc/3"), None] {
+        shader_split::scan_nup_subtree_with_workers(
+            &mut nup, &pkg, NupSubtree::Romfs, prefix, &mut out, 16 << 20, workers,
+        )?;
+    }
+    assert_eq!(out.seen_count(), 4 * files.len());
+    out.finalize()
+}
+
+#[test]
+fn parallel_nup_matches_serial_across_batches_and_dlc() {
+    let mut files: Vec<_> = (0..37).rev()
+        .map(|i| (format!("assets/{i:02}.cmp"), framed_pair(200 + i % 5)))
+        .collect();
+    // An unrelated file between batches must still be processed in sorted order.
+    files.push(("assets/13a.bin".into(), shader_pair(300)));
+    let serial = scan_batch(&files, 1).unwrap();
+    assert_eq!(serial.pairs.len(), 6);
+    assert!(serial.rows.iter().all(|r| !r.source.starts_with("/aoc/")));
+    for workers in [2, 4, 32] {
+        let actual = scan_batch(&files, workers).unwrap();
+        assert_eq!(actual.shaders, serial.shaders);
+        assert_eq!(actual.rows, serial.rows);
+        assert_eq!(actual.order, serial.order);
+        assert_eq!(actual.facts, serial.facts);
+        assert_eq!(actual.pairs, serial.pairs);
+        assert_eq!(actual.pso_pairs, serial.pso_pairs);
+        assert_eq!(actual.spirv, serial.spirv);
+    }
+}
+
+#[test]
+fn parallel_nup_reports_first_bad_frame_in_path_order() {
+    let mut files: Vec<_> = (0..8)
+        .map(|i| (format!("assets/{i}.cmpbin"), framed_pair(200 + i)))
+        .collect();
+    for i in [2, 6] {
+        files[i].1[0] ^= 1;
+    }
+    let error = scan_batch(&files, 1).unwrap_err().to_string();
+    assert_eq!(scan_batch(&files, 4).unwrap_err().to_string(), error);
+}
+
+#[test]
+fn parallel_nup_preserves_nested_frame_depth_and_raw_shaders() {
+    let mut files = vec![
+        ("a.cmp".into(), framed_pair(110)),
+        ("b.cmp".into(), wrap_cmp(&encode_zstd_raw_frame(&shader_pair(120)))),
+        ("c.bnsh".into(), shader_pair(130)),
+    ];
+    let serial = scan_batch(&files, 1).unwrap();
+    let parallel = scan_batch(&files, 4).unwrap();
+    assert_eq!(parallel.shaders, serial.shaders);
+    assert_eq!(parallel.pairs, serial.pairs);
+
+    let mut nested = shader_pair(120);
+    for _ in 0..32 {
+        nested = encode_zstd_raw_frame(&nested);
+    }
+    files[1].1 = wrap_cmp(&nested);
+    let error = scan_batch(&files, 1).unwrap_err().to_string();
+    assert!(error.contains("nested more than"), "{error}");
+    assert_eq!(scan_batch(&files, 4).unwrap_err().to_string(), error);
 }

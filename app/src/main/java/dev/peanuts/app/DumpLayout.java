@@ -582,13 +582,25 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
     // self-contained direct NSP/XCI manifest reader so upstream JVM tests compile DumpLayout/Pack/RomfsCheck without dev.peanuts.*
     static final class Direct {
         static final String MANIFEST = "nsp-direct.tsv";
-        static final class Aoc { final int index; final String titleId; final File file; Aoc(int i, String t, File f) { index = i; titleId = t; file = f; } }
+        static final class Aoc {
+            final int index;
+            final String titleId, pick;
+            final File file;
+            Aoc(int i, String t, File f, String selection) { index = i; titleId = t; file = f; pick = selection; }
+            String target() {
+                return pick.isEmpty() ? file.getAbsolutePath() : "nsp:" + file.getAbsolutePath() + "|aoc/" + index + "|pick/" + pick;
+            }
+        }
         static final class Manifest {
             final long version; final File base, update; final Map<Integer, Aoc> aoc;
-            Manifest(long v, File b, File u, Map<Integer, Aoc> a) { version = v; base = b; update = u; aoc = a; }
+            final String pick;
+            Manifest(long v, File b, File u, Map<Integer, Aoc> a, String selection) {
+                version = v; base = b; update = u; aoc = a; pick = selection;
+            }
             String romfsSpec() {
                 String b = base.getAbsolutePath();
-                return update != null && !update.getAbsolutePath().equals(b) ? "nsp:" + b + "|" + update.getAbsolutePath() : "nsp:" + b;
+                if (update != null && !update.getAbsolutePath().equals(b)) b += "|" + update.getAbsolutePath();
+                return "nsp:" + b + (pick.isEmpty() ? "" : "|pick/" + pick);
             }
             List<File> missing() {
                 List<File> out = new ArrayList<>();
@@ -603,11 +615,13 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
         static Manifest read(File dir) throws IOException {
             File f = new File(dir, MANIFEST);
             if (!f.isFile()) throw new IOException(f + " does not exist");
-            String fmt = null; long ver = 0; File base = null, upd = null; Map<Integer, Aoc> aoc = new LinkedHashMap<>();
+            String fmt = null, titleId = "", pick = ""; long ver = 0; File base = null, upd = null; Map<Integer, Aoc> aoc = new LinkedHashMap<>();
             for (String raw : java.nio.file.Files.readAllLines(f.toPath(), java.nio.charset.StandardCharsets.UTF_8)) {
                 String line = raw.trim(); if (line.isEmpty() || line.startsWith("#")) continue;
                 String[] c = raw.split("\t", -1); if (c.length < 2) continue;
                 if ("format".equals(c[0])) fmt = c[1].trim();
+                else if ("title_id".equals(c[0])) titleId = c[1].trim().toUpperCase(Locale.ROOT);
+                else if ("pick".equals(c[0])) pick = c[1];
                 else if ("version".equals(c[0])) {
                     try { ver = Long.parseLong(c[1].trim()); } catch (NumberFormatException e) { throw new IOException(f + ": bad version " + c[1]); }
                 } else if ("base".equals(c[0])) base = new File(c[1]);
@@ -615,11 +629,19 @@ public final class DumpLayout {   // PEANUTS: the library previews the same snap
                 else if ("aoc".equals(c[0]) && c.length >= 4) {
                     int idx;
                     try { idx = Integer.parseInt(c[1].trim()); } catch (NumberFormatException e) { throw new IOException(f + ": bad aoc index " + c[1]); }
-                    aoc.put(idx, new Aoc(idx, c[2].trim().toUpperCase(Locale.ROOT), new File(c[3])));
+                    aoc.put(idx, new Aoc(idx, c[2].trim().toUpperCase(Locale.ROOT), new File(c[3]), c.length >= 5 ? c[4] : ""));
                 }
             }
-            if (!"1".equals(fmt) || base == null) throw new IOException(f + ": invalid direct NSP manifest");
-            return new Manifest(ver, base, upd, aoc);
+            if (base == null) throw new IOException(f + ": missing base row");
+            if ("2".equals(fmt)) {
+                if (!titleId.matches("[0-9A-F]{16}") || !pick.matches(titleId + "/" + ver + "/[0-9a-f]{32}/" + (upd == null ? "-" : "[0-9a-f]{32}")))
+                    throw new IOException(f + ": invalid program selection");
+                for (Aoc a : aoc.values()) {
+                    if (!a.titleId.matches("[0-9A-F]{16}") || !a.pick.matches(titleId + "/[0-9]+/" + a.titleId + "/[0-9a-f]{32}"))
+                        throw new IOException(f + ": invalid add-on selection");
+                }
+            } else if (!"1".equals(fmt)) throw new IOException(f + ": invalid direct NSP manifest");
+            return new Manifest(ver, base, upd, aoc, pick);
         }
         static boolean filesExist(File dir) { try { return read(dir).missing().isEmpty(); } catch (IOException | RuntimeException e) { return false; } }
         static List<File> missing(File dir) { try { return read(dir).missing(); } catch (IOException | RuntimeException e) { return List.of(new File(dir, MANIFEST)); } }

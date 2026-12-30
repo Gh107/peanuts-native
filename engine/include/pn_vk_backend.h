@@ -645,6 +645,11 @@ extern int g_vattr_clear;
 #define PN_VKB_MESH_IND_3D 3
 
 /**
+ * Non-indexed quad records converted together before the render pass.
+ */
+#define PN_VKB_QUAD_BATCH 256
+
+/**
  * `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
  */
 #define PN_VKB_OQS_COLOR 1
@@ -3556,6 +3561,8 @@ typedef struct PnVkbPredicateHost {
     const void *dispatch;
 } PnVkbPredicateHost;
 
+typedef int (*PnVkbQuadStorage)(uint64_t, uint64_t, struct PnVkbScratch*);
+
 /**
  * What DrawTexture samples: `vka_draw_source`.
  */
@@ -4842,6 +4849,21 @@ typedef struct PnVkbVkAppInfo {
     uint32_t engine_version;
     uint32_t api_version;
 } PnVkbVkAppInfo;
+
+/**
+ * Picture settings for the acquired image. The transform is the swapchain's actual turn,
+ * which may differ from what the player requested.
+ */
+typedef struct PnVkbPresentOptions {
+    int32_t size_pct;
+    bool quarter_turn;
+    bool rotated;
+    bool stretch;
+    bool nearest;
+    bool crt;
+    bool sgsr;
+    bool fsr;
+} PnVkbPresentOptions;
 
 /**
  * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
@@ -6314,6 +6336,15 @@ uint32_t pn_vkb_cap_subs(const vka_img *image,
 uint32_t pn_vkb_cap_aspect(const vka_img *image, uint32_t plane);
 
 /**
+ * Bytes of staging storage for the first count image copies. Each subresource
+ * is padded separately to 16 bytes, unlike the packed payload on disk.
+ *
+ * # Safety
+ * A non-null subs must point to count readable subresource records.
+ */
+uint64_t pn_vkb_cap_staging_bytes(const struct PnVkbCapSub *subs, uint32_t count);
+
+/**
  * An address in a record: a region and an offset take its place. `len`: the bytes the record uses there, 0 when not known.
  * Always 1.
  *
@@ -6354,6 +6385,36 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         int32_t format,
                         bool flip,
                         uint8_t *out);
+
+/**
+ * Bytes per pixel accepted by the live screenshot command, or zero.
+ */
+uint32_t pn_vkb_shot_bpp(int32_t format);
+
+/**
+ * Convert a copied window texture to tightly packed RGB for the PNG worker.
+ *
+ * # Safety
+ * For a supported format, pixels and out must cover width * height pixels of
+ * pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
+ */
+bool pn_vkb_shot_rgb(const uint8_t *pixels,
+                     uint32_t width,
+                     uint32_t height,
+                     int32_t format,
+                     bool flip,
+                     bool swap_rb,
+                     uint8_t *out);
+
+/**
+ * Quote a readiness report field, preserving UTF-8 and escaping JSON control
+ * characters. Return the length before the NUL, or room if the field was cut.
+ *
+ * # Safety
+ * A non-null input is a C string. For nonzero room, out is an exclusive
+ * buffer of that many bytes, disjoint from the input.
+ */
+size_t pn_vkb_json_string(char *out, size_t room, const char *input);
 
 /**
  * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
@@ -6491,6 +6552,14 @@ const char *pn_vkb_conf_arch(void);
 int pn_vkb_conf_apart(uint32_t a, uint32_t b);
 
 /**
+ * The expected RGBA8_UNORM pixel for a clear or a solid draw, red in the low byte.
+ *
+ * # Safety
+ * The colour points to four normalized floats.
+ */
+uint32_t pn_vkb_conf_rgba8(const float *colour);
+
+/**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only
  * a table lookup.
  */
@@ -6601,6 +6670,16 @@ void pn_vkb_fault_report(void *device,
                          const char *off);
 
 /**
+ * Expand R8 to grey, drop RGBA8 alpha, or center each half-float motion channel on grey.
+ *
+ * # Safety
+ * src supplies count packed pixels in the indicated format (four bytes for all
+ * other formats). rgb receives three bytes per pixel and max receives three
+ * aligned floats. The three ranges must be disjoint.
+ */
+void pn_vkb_fg_dump_rgb(const uint8_t *src, size_t count, int32_t format, uint8_t *rgb, float *max);
+
+/**
  * Hands over what the profile needs of the replay beside what [`crate::exec`] has: after the device, before the first
  * submission that has one. The first call counts.
  *
@@ -6704,6 +6783,22 @@ void pn_vkb_gp_report(const struct PnVkbGpFrame *f,
                       const uint64_t *times,
                       size_t n,
                       void (*log)(const char *line));
+
+/**
+ * Refresh the 64-entry cache after a live configuration change.
+ *
+ * # Safety
+ * text is NUL-terminated and keys points to 64 writable, disjoint u64 entries.
+ */
+uint32_t pn_vkb_live_keys(const char *text, uint64_t *keys);
+
+/**
+ * Either nonzero shader key may match the current list.
+ *
+ * # Safety
+ * keys supplies the count entries initialized by pn_vkb_live_keys.
+ */
+bool pn_vkb_live_key_hit(const uint64_t *keys, uint32_t count, uint64_t a, uint64_t b);
 
 /**
  * Before the device is made: reads what the runs before left and sets this one's path in `defaults`.
@@ -7058,6 +7153,14 @@ void pn_vkb_rc_report(uint64_t addr, uint64_t sub, uint32_t type);
 bool pn_vkb_rc_last(uint64_t addr, struct PnVkbRcReport *out);
 
 /**
+ * Median runtime in milliseconds, or the report's -1 sentinel for a missing timer.
+ *
+ * # Safety
+ * For a positive count, samples must be an exclusive array of count timings.
+ */
+double pn_vkb_replay_median(double *samples, int32_t count);
+
+/**
  * A pass opens with this render target ([`super::PN_VKB_DIAG_TEX_PEEK`]).
  *
  * # Safety
@@ -7195,6 +7298,15 @@ const char *pn_vkb_ubwc_hint(const char *gpu_model,
                              int32_t system_version,
                              char *note,
                              size_t cap);
+
+/**
+ * Boolean grammar of the live control file. An empty value restores the
+ * switch default. Unlike startup options, controls compare the entire value.
+ *
+ * # Safety
+ * A non-null value must point to a readable NUL-terminated string.
+ */
+bool pn_live_control_bool(const char *value, bool fallback);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
@@ -7767,6 +7879,17 @@ bool pn_vkb_mesh_crosses(void);
 void pn_vkb_mesh_before_draw(const struct PnVkbMeshDraw *d);
 
 /**
+ * Collect distinct indirect quad addresses up to the next possible write.
+ *
+ * # Safety
+ * `host` and `draw` describe a live command stream and its return stack as for
+ * [`pn_vkb_mesh_before_draw`]. `out` is a writable array of PN_VKB_QUAD_BATCH addresses.
+ */
+int pn_vkb_quad_records(const struct PnVkbMeshHost *host,
+                        const struct PnVkbMeshDraw *draw,
+                        uint64_t (*out)[PN_VKB_QUAD_BATCH]);
+
+/**
  * Something is written that could be an indirect mesh draw's record.
  */
 void pn_vkb_mesh_write(void);
@@ -7856,6 +7979,20 @@ void pn_vkb_mesh_end_barrier(bool rw,
  * `h` points to it; what it names lives as long as the process, and the entries are the Vulkan functions they are named after.
  */
 void pn_vkb_predicate_host(const struct PnVkbPredicateHost *h);
+
+/**
+ * Prepare non-indexed indirect quad draws before the next render pass.
+ *
+ * # Safety
+ * As for pn_vkb_mesh_before_draw. The allocator supplies process-lifetime
+ * mapped spans of the requested size and alignment on the replay thread.
+ */
+void pn_vkb_quad_before_draw(const struct PnVkbMeshDraw *draw, PnVkbQuadStorage allocate);
+
+/**
+ * A prepared array quad uses its GPU record. Other expansions still need the CPU.
+ */
+bool pn_vkb_quad_ready(int32_t expand, bool array, uint64_t multi, uint64_t ind);
 
 /**
  * Whether samples are counted on the GPU (1), or every report is the constant 1 (0). Decided at the first call.
@@ -8306,6 +8443,25 @@ int pn_vkb_lsfg31_load(char *why,
  * `out` is writable; `why` is null or has `size` writable bytes.
  */
 int pn_vkb_lsfg31_ready(PnLsfgShaderArchive *out, char *why, int size);
+
+/**
+ * Load all six required commands before any guest wrapper can run.
+ *
+ * # Safety
+ * The loader and its Vulkan symbols must stay live for the process. `resolve` must
+ * return the named Vulkan entry with its standard ABI or null, as dlsym does.
+ */
+bool pn_vkb_guest_load_commands(void *loader,
+                                void *(*resolve)(void*, const char*),
+                                void (*report)(uint64_t, bool));
+
+/**
+ * The five interceptors, called through their Vulkan prototypes only after loader setup.
+ *
+ * # Safety
+ * `name` points to a terminated function name.
+ */
+void *pn_vkb_guest_command(const char *name);
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);
@@ -9486,6 +9642,40 @@ const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *
                                                    struct PnVkbVkAppInfo *raised);
 
 /**
+ * A change to this setting requires a new swapchain.
+ *
+ * # Safety
+ * `live` is null or points to initialized live controls.
+ */
+bool pn_vkb_present_pretransform(const PnLiveControls *live);
+
+/**
+ * Both the launcher and the present thread need the overlay setting, even before a window exists.
+ *
+ * # Safety
+ * `live` is null or points to initialized live controls.
+ */
+bool pn_vkb_present_overlay_visible(const PnLiveControls *live);
+
+/**
+ * Needed before acquiring the image, to allocate or release FSR resources.
+ *
+ * # Safety
+ * `present` is null or the present thread's instance and `live` is null or initialized.
+ */
+bool pn_vkb_present_fsr_wanted(const struct PnVkbPresent *present, const PnLiveControls *live);
+
+/**
+ * Read the live choices once for the image being drawn.
+ *
+ * # Safety
+ * `present` is null or the present thread's instance and `live` is null or initialized.
+ */
+struct PnVkbPresentOptions pn_vkb_present_options(const struct PnVkbPresent *present,
+                                                  const PnLiveControls *live,
+                                                  uint32_t turn);
+
+/**
  * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no
  * block. false = the launcher draws it itself.
  *
@@ -9597,15 +9787,6 @@ bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
 void pn_vkb_swapchain_destroy(struct PnVkbPresent *present,
                               struct PnVkbSwapchain *swapchain,
                               bool surface_too);
-
-/**
- * Whether SGSR 1 present scaling is permitted (suppressed when `DM_VK_PRESENT_SCALE=device` is
- * explicitly enabled so the hardware display scaler is used instead).
- *
- * # Safety
- * `present` may be null or a valid pointer from [`pn_vkb_present_new`](super::pn_vkb_present_new).
- */
-int pn_vkb_present_sgsr_ok(const struct PnVkbPresent *present, bool live_sgsr);
 
 /**
  * Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags

@@ -220,3 +220,41 @@ impl Tex {
         }
     }
 }
+
+/// Shared quad index conversion uses the same storage-buffer pipeline layout
+/// as the texture conversions. Each invocation consumes one 64-byte record.
+pub(crate) struct QuadKernel(Kernel);
+
+impl QuadKernel {
+    pub(crate) fn new() -> Result<Self, i32> {
+        let t = super::tex().ok_or(-3)?;
+        if t.push.is_none() {
+            return Err(-8);
+        }
+        let (k, _) = t.make_kernel(&KernelInfo {
+            code: super::quadind::QUADIND,
+            writes_image: false,
+            constants: 4,
+            in_frame: true,
+            stop: null(),
+        })?;
+        Ok(Self(k))
+    }
+
+    pub(crate) fn convert(
+        &self,
+        cmd: Handle,
+        records: &BufferPart,
+        note: BufferPart,
+        limit: u32,
+        n: u32,
+    ) -> bool {
+        let Some(t) = super::tex() else { return false };
+        if !t.bind_buffers(cmd, &self.0, records, &To::Buffer(note)) {
+            return false;
+        }
+        t.bind_kernel(cmd, &self.0);
+        t.dispatch(cmd, &self.0, &limit, [n, 1]);
+        true
+    }
+}

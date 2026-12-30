@@ -428,19 +428,14 @@ HLE_FORCE("_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7Displa
 // #976, identical consecutive game log lines collapse into a repeat count (flushed at the next other line or every 10 s)
 // The text after LogMetaData (NN_LOG) goes straight into the host log, collapsing identical consecutive lines; an abort prints the call site and exits with a failure
 static pthread_mutex_t g_diag_mu = PTHREAD_MUTEX_INITIALIZER;
-static char g_diag_last[512];
-static size_t g_diag_last_n;
-static uint64_t g_diag_rep;
-static uint64_t g_diag_last_flush_ns;
-// Only the game's own lines are compared: host [dm] lines printed between two identical game lines do not break a run.
-static void diag_flush_locked(void) {
-    if (g_diag_rep) LOG("[game] (last message repeated %llu times)", (unsigned long long)g_diag_rep);
-    g_diag_rep = 0;
+static PnDiagRun g_diag;
+static void diag_log_repeats(uint64_t count) {
+    if (count) LOG("[game] (last message repeated %llu times)", (unsigned long long)count);
 }
 // The pending count is printed before the log ends: at an nn::diag abort, a crash (crash.c on_crash, try_only: the handler never blocks), the graceful exit and exit()
 void diag_flush_repeats(int try_only) {
     if (try_only ? pthread_mutex_trylock(&g_diag_mu) != 0 : pthread_mutex_lock(&g_diag_mu) != 0) return;
-    diag_flush_locked();
+    diag_log_repeats(pn_hz_diag_flush(&g_diag));
     pthread_mutex_unlock(&g_diag_mu);
 }
 static void diag_flush_atexit(void) { diag_flush_repeats(1); }   // exit() with other threads still running: never wait for the lock
@@ -448,29 +443,17 @@ static void diag_flush_atexit(void) { diag_flush_repeats(1); }   // exit() with 
 HLE_FORCE("_ZN2nn4diag6detail7PutImplERKNS0_11LogMetaDataEPKcm", "game log → host log", void, h_diag_Put, const void *meta, const char *s, size_t n) {
     (void)meta;
     if (!s) return;
-    while (n && (s[n - 1] == '\n' || s[n - 1] == '\0')) n--;
-    if (!n) return;
     pthread_mutex_lock(&g_diag_mu);
-    uint64_t now = now_ns();
-    if (n <= sizeof(g_diag_last) && n == g_diag_last_n && memcmp(g_diag_last, s, n) == 0) {
+    PnDiagLine line = pn_hz_diag_line(&g_diag, (const uint8_t *)s, n, now_ns());
+    if (line.repeated) {
         static int at_exit;
-        if (!at_exit) { at_exit = 1; atexit(diag_flush_atexit); }   // the first repeat: a count can now be pending when the process exits
-        g_diag_rep++;
-        if (now >= g_diag_last_flush_ns && now - g_diag_last_flush_ns >= 10000000000ULL) {
-            diag_flush_locked();
-            g_diag_last_flush_ns = now;
+        if (!at_exit) {
+            at_exit = 1;
+            atexit(diag_flush_atexit);
         }
-    } else {
-        diag_flush_locked();
-        if (n <= sizeof(g_diag_last)) {
-            memcpy(g_diag_last, s, n);
-            g_diag_last_n = n;
-        } else {
-            g_diag_last_n = 0;
-        }
-        g_diag_last_flush_ns = now;
-        LOG("[game] %.*s", (int)n, s);
     }
+    diag_log_repeats(line.summary);
+    if (line.print_len) LOG("[game] %.*s", (int)line.print_len, s);
     pthread_mutex_unlock(&g_diag_mu);
 }
 

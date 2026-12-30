@@ -210,7 +210,7 @@ class CoreRtStructuralTests(unittest.TestCase):
             "uint64_t t_warmup0 = conf_mono_ns();",
             "warmup_frames = 0",
             "frames >= WARMUP_FRAMES && (now - t_warmup0) >= WARMUP_MIN_NS",
-            "if ((frames - warmup_frames) >= min_frames && el >= target_sec) break;",
+            "if ((frames - warmup_frames) < min_frames || el < target_sec) continue;",
             "int measured_frames = t_start ? (frames - warmup_frames) : frames;",
             "int measured_phase = t_start != 0 && measured_frames > 0;",
         ):

@@ -130,7 +130,7 @@ pub extern "C" fn pn_budget_tiles(ps_key: u64) -> u32 {
         .ok()
         .and_then(|g| {
             g.as_ref()
-                .and_then(|l| l.state.hangs.iter().find(|h| h.0 == ps_key).map(|h| h.1))
+                .and_then(|l| l.active_hangs.iter().find(|h| h.0 == ps_key).map(|h| h.1))
         })
         .unwrap_or(0)
 }

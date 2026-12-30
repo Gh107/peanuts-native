@@ -4,6 +4,8 @@
 
 use rt_pso::pos_invariant;
 
+mod modules;
+
 pub(crate) fn module(body: &[&[u32]]) -> Vec<u32> {
     let mut w = vec![0x0723_0203, 0x0001_0300, 0, 20, 0];
     for &ins in body {
@@ -113,4 +115,68 @@ fn invariant_from_a_group_covers_only_its_listed_targets() {
     want.extend([4 << 16 | 72, 10, 1, 18]);
     assert_eq!(pos_invariant(&w), Some(want.clone()));
     assert_eq!(pos_invariant(&want), None);
+}
+
+#[test]
+fn grouped_position_only_marks_uncovered_targets() {
+    let positions = [2 << 16 | 73, 15];
+    let builtin = [4 << 16 | 71, 15, 11, 0];
+    let vars = [4 << 16 | 74, 15, 6, 7];
+    let members = [6 << 16 | 75, 15, 10, 0, 9, 1];
+    let direct = [3 << 16 | 71, 7, 18];
+    let invariants = [2 << 16 | 73, 16];
+    let invariant = [3 << 16 | 71, 16, 18];
+    let covered = [4 << 16 | 75, 16, 9, 1];
+    let w = module(&[
+        &positions,
+        &builtin,
+        &vars,
+        &members,
+        &direct,
+        &invariants,
+        &invariant,
+        &covered,
+    ]);
+    let want = module(&[
+        &positions,
+        &builtin,
+        &vars,
+        &[3 << 16 | 71, 6, 18],
+        &members,
+        &[4 << 16 | 72, 10, 0, 18],
+        &direct,
+        &invariants,
+        &invariant,
+        &covered,
+    ]);
+    assert_eq!(pos_invariant(&w), Some(want.clone()));
+    assert_eq!(pos_invariant(&want), None);
+    assert_eq!(pos_invariant(&module(&[&positions, &builtin])), None);
+}
+
+#[test]
+fn invariant_grouped_vertex_position_is_a_valid_module() {
+    let w = module(&[
+        &CAP,
+        &[3 << 16 | 14, 0, 1],
+        &[6 << 16 | 15, 0, 1, 0x6e69_616d, 0, 7],
+        &[2 << 16 | 73, 15],
+        &[4 << 16 | 71, 15, 11, 0],
+        &[3 << 16 | 74, 15, 7],
+        &[2 << 16 | 19, 2],
+        &[3 << 16 | 33, 3, 2],
+        &[3 << 16 | 22, 4, 32],
+        &[4 << 16 | 23, 5, 4, 4],
+        &[4 << 16 | 32, 6, 3, 5],
+        &[4 << 16 | 59, 6, 7, 3],
+        &[5 << 16 | 54, 2, 1, 0, 3],
+        &[2 << 16 | 248, 8],
+        &[1 << 16 | 253],
+        &[1 << 16 | 56],
+    ]);
+    modules::validate(&w, "vulkan1.1");
+    let out = pos_invariant(&w).unwrap();
+    modules::validate(&out, "vulkan1.1");
+    assert!(out.windows(3).any(|x| x == [3 << 16 | 71, 7, 18]));
+    assert_eq!(pos_invariant(&out), None);
 }

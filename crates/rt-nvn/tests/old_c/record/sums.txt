@@ -1,70 +1,70 @@
 ---- 1 300000 0 0
 239 functions, names 1078f3a6df46bd15
-30000 726b54b6fc37f86f
-60000 4e8af28abb3933be
-90000 599d82aceec6107c
-120000 2c0247aa2d9b17e1
-150000 05b208b918b8d729
-180000 037c85076ef5ce8c
-210000 3495dd9646521537
-240000 301cab20203123a2
-270000 1d943b1816ee8b1d
-300000 365ef8ce71feb58f
-callbacks 6873, records read 374693, commands 195599, lent 27392 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
-log: 824 lines, db059e51708f70d7
+30000 b479fe28c478f9f2
+60000 a943e57c6f75c80f
+90000 b52e5cfcc640453b
+120000 ccef8f4160ef22e1
+150000 2be8b16064c9c65b
+180000 86e70fe5ba4b6829
+210000 eaa5e676a9e95b51
+240000 6a8354e5997625d6
+270000 9e95de46a3c092a3
+300000 5424a0cbd8af00fc
+callbacks 10647, records read 378720, commands 195617, lent 5632 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
+log: 806 lines, 9836b23ec68a1a48
 ---- 2 300000 1 1 DM_NVN_REPORT_VALUE_TS=1 DM_NVN_CMDSTAT=1
 239 functions, names 1078f3a6df46bd15
-30000 d2a2c8647452979e
-60000 f6b3d7ab356716bd
-90000 a5f1aba4397015ec
-120000 8edd3639192fd9e4
-150000 3752b03a8d747513
-180000 8e91aa98bd06c5a5
-210000 72bdd98ee872fc43
-240000 fe11891fb4fc6080
-270000 0d0943c5beca8928
-300000 b2762bd7af7a855b
-callbacks 0, records read 380219, commands 195669, lent 204032 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
-log: 935 lines, 618c838efc511f7a
+30000 c9cbffbf2d876767
+60000 179bcadf6d2174c1
+90000 f55e2f97f1355176
+120000 3044fc858e462123
+150000 b0f573690ce2e3d3
+180000 8dca3619eaf7284d
+210000 83993145650c6e50
+240000 6ba8c5e77cfdf4fc
+270000 97d2bc058dd688ed
+300000 db568dcb719792ef
+callbacks 0, records read 389367, commands 195669, lent 126720 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
+log: 936 lines, 18b7ff8dc45489ab
 ---- 3 300000 1 0 DM_VK_B2T_MIRROR=0
 239 functions, names 1078f3a6df46bd15
-30000 67517d197cc2f8d9
-60000 5a52b4c00fdf2652
-90000 b5a752c44f93fdf0
-120000 69f0fe0ecbc72ee2
-150000 060a09eeb9b91d5e
-180000 95e43cedd0c93bda
-210000 f2387809f6cbbf54
-240000 1a27bd06d83c7be7
-270000 0b4fd8dfb563f813
-300000 92a5d0bed96b39a3
-callbacks 0, records read 341088, commands 195997, lent 204800 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
-log: 851 lines, 729c319a4f281734
+30000 c05c352216464df7
+60000 61b45c7534aa4ccd
+90000 7303148147330612
+120000 54d2b2e966aba3f6
+150000 dfcee74e6ae63d33
+180000 17fb08d33caa8123
+210000 87e0ef27e589626a
+240000 dbf7cbda31b0aa79
+270000 56642c8a59c511b4
+300000 fd3b928c3e8e6c35
+callbacks 0, records read 349370, commands 195997, lent 117760 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
+log: 852 lines, 7718be9d11896e6d
 ---- 4 300000 0 1 DM_NVN_CMDSTAT=1 DM_NVN_CBLOG=1
 239 functions, names 1078f3a6df46bd15
-30000 49620881443edf8b
-60000 f85f7e557141b0ce
-90000 31caa4bdb213d446
-120000 bbda68a274c9a290
-150000 bc3ee64cf997b0e2
-180000 4cfa0a365b3daec5
-210000 d9a652a8334a04d2
-240000 6353e4dbf41516be
-270000 4621158cba9f50a0
-300000 a111927208d065d3
-callbacks 7280, records read 389572, commands 195373, lent 25600 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
-log: 1091 lines, 2775b46401756603
+30000 b6c9965186c10264
+60000 65e53000a11b6532
+90000 987a09ccc0dd919d
+120000 cae288ad1a5107d4
+150000 9ea8c9d3a8ec9810
+180000 3323e0eb5b62abc5
+210000 93a0327e4a65aa5f
+240000 2437982513ff21d7
+270000 59a5b0305c9dcf8c
+300000 a6bd9c7e98ee8381
+callbacks 11029, records read 394168, commands 195235, lent 6656 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
+log: 1119 lines, 539cabea3644ea14
 ---- 5 300000 1 0 DM_NVN_REPORT_VALUE_TS=0 DM_VK_B2T_MIRROR=1
 239 functions, names 1078f3a6df46bd15
-30000 c1b99fb55377cb1f
-60000 90d70e20efb9305c
-90000 8b10d10587cfb9a9
-120000 c31e9d940b24533f
-150000 69f8ba5ee61e6ef1
-180000 9a5b904f24757d32
-210000 3560262d588f2cf5
-240000 1daccbc54f520d6a
-270000 5d521505c3bb7b88
-300000 956cf17a67aac211
-callbacks 7196, records read 357365, commands 195834, lent 26880 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
-log: 885 lines, 0f07df7de47df50c
+30000 062c28020ea42713
+60000 f5577bdfecd0dd5b
+90000 cf6f7f3de2105386
+120000 17cb8d73f0702c10
+150000 3739bc802558621f
+180000 1af65a0e346b0dce
+210000 d55c3f63b6c3e43b
+240000 3b7907914718d209
+270000 84cf2fc8913068d0
+300000 45e501e5dbe39b3d
+callbacks 10315, records read 365475, commands 195648, lent 6912 KB; not called: nvnCommandBufferAddControlMemory nvnCommandBufferFinalize nvnCommandBufferGetCommandMemoryFree nvnCommandBufferGetCommandMemorySize nvnCommandBufferGetCommandMemoryUsed nvnCommandBufferGetControlMemoryFree nvnCommandBufferGetControlMemorySize nvnCommandBufferGetControlMemoryUsed nvnCommandBufferSetCommandMemoryCallbackEnabled
+log: 883 lines, 8022acdc7b899dfb

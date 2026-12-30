@@ -236,6 +236,8 @@ pub fn file_name(vendor: u32, device: u32, driver: u32, tag: Option<&str>) -> St
 pub(crate) struct Live {
     pub(crate) path: PathBuf,
     pub(crate) state: GuardState,
+    /// Frozen for this device. Newly learned hang keys and larger tile counts apply on reopen.
+    pub(crate) active_hangs: Vec<(u64, u32)>,
     held: Option<u32>,
 }
 
@@ -338,6 +340,7 @@ pub unsafe extern "C" fn pn_guard_open(
         state.phases[PN_GUARD_PREWARM as usize].step
     );
     *g = Some(Live {
+        active_hangs: state.hangs.clone(),
         path,
         state,
         held: None,

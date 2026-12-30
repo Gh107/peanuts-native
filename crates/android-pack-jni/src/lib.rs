@@ -26,6 +26,7 @@ mod jvm;
 pub mod nsp_direct;
 pub mod oldkit;
 pub mod streaming_overlay;
+mod tables;
 pub mod trust;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -56,7 +57,7 @@ use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shader_split::{
-    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_nup_subtree_prefixed,
+    scan_blob, scan_directory, scan_file_path, scan_nup_subtree_with_workers,
     scan_pfs0, scan_switch_romfs, scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2,
     write_outputs, ShaderCollector, SplitConfig, DEFAULT_MAX_BLOB_BYTES,
 };
@@ -198,6 +199,8 @@ pub fn install_kit_file(
     allow_tier2: bool,
 ) -> Result<String, PnkError> {
     let res = pnk_install_kit_file(pnk_path, dest_dir, policy, allow_tier2)?;
+    // PnkStore installs into <id>.new and only swaps it into place on success.
+    tables::validate(dest_dir).map_err(|e| PnkError::new("tables", e))?;
     to_json_string(&res).map(wrap_ok_json)
 }
 
@@ -326,7 +329,7 @@ pub fn rewrite_nso_file_with_variant(
 enum PackModuleSource {
     Dir(PathBuf),
     Nup {
-        path: PathBuf,
+        reader: Box<NupReader<BufReader<File>>>,
         pkg: NupPackage,
     },
 }
@@ -450,20 +453,20 @@ fn resolve_pack_source(dump_spec: &str) -> Result<PackModuleSource, PnkError> {
         ));
     };
 
-    let head = read_header_prefix(&nup_path, 4)?;
+    let mut file = File::open(&nup_path)
+        .map_err(|e| PnkError::new("io", format!("open {}: {e}", nup_path.display())))?;
+    let head = read_prefix_from_file(&mut file, &nup_path, 4)?;
     if !head.starts_with(&NUP_MAGIC) {
         return Err(PnkError::new(
             "archive_format",
             format!("rewrite_pack ({}): expected NUP container", nup_path.display()),
         ));
     }
-    let file = File::open(&nup_path)
-        .map_err(|e| PnkError::new("io", format!("open {}: {e}", nup_path.display())))?;
     let nup = NupReader::open(BufReader::new(file))
         .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", nup_path.display())))?;
     let pkg = select_nup_exefs_package(&nup, &selector)?;
     Ok(PackModuleSource::Nup {
-        path: nup_path,
+        reader: Box::new(nup),
         pkg,
     })
 }
@@ -482,16 +485,12 @@ fn nup_lookup_exefs_file(
 }
 
 fn module_exists_in_source(
-    src: &PackModuleSource,
-    nup: &mut Option<NupReader<BufReader<File>>>,
+    src: &mut PackModuleSource,
     mod_name: &str,
 ) -> Result<bool, PnkError> {
     match src {
         PackModuleSource::Dir(dir) => Ok(dir.join(mod_name).is_file()),
-        PackModuleSource::Nup { pkg, .. } => {
-            let reader = nup
-                .as_mut()
-                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+        PackModuleSource::Nup { reader, pkg } => {
             Ok(nup_lookup_exefs_file(reader, pkg, mod_name)?.is_some())
         }
     }
@@ -506,8 +505,7 @@ fn build_id_from_head(head: &[u8]) -> Option<String> {
 }
 
 fn read_module_build_id(
-    src: &PackModuleSource,
-    nup: &mut Option<NupReader<BufReader<File>>>,
+    src: &mut PackModuleSource,
     mod_name: &str,
 ) -> Result<Option<String>, PnkError> {
     match src {
@@ -516,10 +514,7 @@ fn read_module_build_id(
             let head = read_header_prefix(&p, 0x60)?;
             Ok(build_id_from_head(&head))
         }
-        PackModuleSource::Nup { pkg, .. } => {
-            let reader = nup
-                .as_mut()
-                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+        PackModuleSource::Nup { reader, pkg } => {
             let Some(file_rec) = nup_lookup_exefs_file(reader, pkg, mod_name)? else {
                 return Ok(None);
             };
@@ -541,8 +536,7 @@ fn read_module_build_id(
 }
 
 fn read_module_bytes(
-    src: &PackModuleSource,
-    nup: &mut Option<NupReader<BufReader<File>>>,
+    src: &mut PackModuleSource,
     mod_name: &str,
 ) -> Result<Vec<u8>, PnkError> {
     match src {
@@ -568,10 +562,7 @@ fn read_module_bytes(
             }
             fs::read(&p).map_err(|e| PnkError::new("io", format!("read {}: {e}", p.display())))
         }
-        PackModuleSource::Nup { pkg, .. } => {
-            let reader = nup
-                .as_mut()
-                .ok_or_else(|| PnkError::new("archive", "missing NUP reader"))?;
+        PackModuleSource::Nup { reader, pkg } => {
             let file_rec = nup_lookup_exefs_file(reader, pkg, mod_name)?.ok_or_else(|| {
                 PnkError::new("io", format!("missing exefs/{mod_name} in NUP package"))
             })?;
@@ -612,8 +603,7 @@ fn read_module_bytes(
 }
 
 fn select_pack_modules(
-    src: &PackModuleSource,
-    nup: &mut Option<NupReader<BufReader<File>>>,
+    src: &mut PackModuleSource,
     game_modules: &[String],
     builds: &[rewriter::ProfileBuild],
     modules_csv: &str,
@@ -660,7 +650,7 @@ fn select_pack_modules(
 
     let mut have = Vec::new();
     for m in game_modules {
-        if module_exists_in_source(src, nup, m)? {
+        if module_exists_in_source(src, m)? {
             have.push(m.clone());
         }
     }
@@ -677,7 +667,7 @@ fn select_pack_modules(
         if !want.is_empty() && want == have {
             let mut all_match = true;
             for m in &want {
-                let Some(bid) = read_module_build_id(src, nup, m)? else {
+                let Some(bid) = read_module_build_id(src, m)? else {
                     all_match = false;
                     break;
                 };
@@ -781,23 +771,11 @@ pub fn rewrite_pack_modules(
     }
     let sdk_match_rules = rewriter::nso_match::builtin_sdk_match_rules();
 
-    let source = resolve_pack_source(dump_spec)?;
-    let mut nup_reader = match &source {
-        PackModuleSource::Nup { path, .. } => {
-            let file = File::open(path)
-                .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
-            Some(
-                NupReader::open(BufReader::new(file))
-                    .map_err(|e| PnkError::new("archive", format!("open NUP {}: {e}", path.display())))?,
-            )
-        }
-        PackModuleSource::Dir(_) => None,
-    };
-
+    let mut source = resolve_pack_source(dump_spec)?;
     let selected_modules =
-        select_pack_modules(&source, &mut nup_reader, &game_modules, &builds, modules_csv)?;
+        select_pack_modules(&mut source, &game_modules, &builds, modules_csv)?;
     for mod_name in &selected_modules {
-        if !module_exists_in_source(&source, &mut nup_reader, mod_name)? {
+        if !module_exists_in_source(&mut source, mod_name)? {
             return Err(PnkError::new(
                 "io",
                 format!("missing required module {mod_name:?} in {dump_spec}"),
@@ -839,7 +817,7 @@ pub fn rewrite_pack_modules(
                            written: &mut Vec<PathBuf>|
      -> Result<RewritePackModuleSummary, PnkError> {
         let m0 = Instant::now();
-        let raw = read_module_bytes(&source, &mut nup_reader, mod_name)?;
+        let raw = read_module_bytes(&mut source, mod_name)?;
         let input_sha256 = hex::encode(Sha256::digest(&raw));
         let module = load_module(&raw, mod_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
         drop(raw);
@@ -926,6 +904,10 @@ pub fn rewrite_pack_modules(
 fn read_header_prefix(path: &Path, max_len: usize) -> Result<Vec<u8>, PnkError> {
     let mut f = File::open(path)
         .map_err(|e| PnkError::new("io", format!("open {}: {e}", path.display())))?;
+    read_prefix_from_file(&mut f, path, max_len)
+}
+
+fn read_prefix_from_file(f: &mut File, path: &Path, max_len: usize) -> Result<Vec<u8>, PnkError> {
     let mut buf = vec![0u8; max_len];
     let mut total = 0usize;
     while total < max_len {
@@ -977,35 +959,29 @@ fn scan_nup_input(
         .select_package(selector)
         .map_err(|e| PnkError::new("archive", format!("select NUP package {selector:?}: {e}")))?
         .clone();
-    if pkg.kind == NupPackageKind::Addon {
+    // PackService sets J from the split's memory plan, including the cap
+    // when the Python rewriter runs alongside it. Other callers stay serial.
+    let workers = std::env::var("J")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    let prefix = if pkg.kind == NupPackageKind::Addon {
         let idx = nup
             .packages()
             .iter()
             .find(|p| matches!(p.kind, NupPackageKind::Base | NupPackageKind::Update))
             .and_then(|app_pkg| nup_dlc_index(pkg.title_id, app_pkg.title_id))
             .unwrap_or(pkg.title_id & 0xfff);
-        let pfx = format!("/aoc/{idx}");
-        for &st in subtrees {
-            if st == NupSubtree::Romfs {
-                scan_nup_subtree_prefixed(
-                    &mut nup,
-                    &pkg,
-                    st,
-                    Some(&pfx),
-                    collector,
-                    DEFAULT_MAX_BLOB_BYTES,
-                )
-                .map_err(|e| PnkError::new("split", e.to_string()))?;
-            } else {
-                scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
-                    .map_err(|e| PnkError::new("split", e.to_string()))?;
-            }
-        }
+        Some(format!("/aoc/{idx}"))
     } else {
-        for &st in subtrees {
-            scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
-                .map_err(|e| PnkError::new("split", e.to_string()))?;
-        }
+        None
+    };
+    for &st in subtrees {
+        let label = prefix.as_deref().filter(|_| st == NupSubtree::Romfs);
+        scan_nup_subtree_with_workers(
+            &mut nup, &pkg, st, label, collector, DEFAULT_MAX_BLOB_BYTES, workers,
+        )
+        .map_err(|e| PnkError::new("split", e.to_string()))?;
     }
     if include_addons && !matches!(pkg.kind, NupPackageKind::Addon | NupPackageKind::AddonUpdate) {
         let mut by_tid: BTreeMap<u64, NupPackage> = BTreeMap::new();
@@ -1025,13 +1001,14 @@ fn scan_nup_input(
         }
         for ((idx, _), addon_pkg) in &addons {
             let pfx = format!("/aoc/{idx}");
-            scan_nup_subtree_prefixed(
+            scan_nup_subtree_with_workers(
                 &mut nup,
                 addon_pkg,
                 NupSubtree::Romfs,
                 Some(&pfx),
                 collector,
                 DEFAULT_MAX_BLOB_BYTES,
+                workers,
             )
             .map_err(|e| PnkError::new("split", e.to_string()))?;
         }
@@ -1157,12 +1134,33 @@ pub fn split_shaders_to_dir_with_profile(
     split_shaders_to_dir_with(input_path, out_dir, mode_str, config)
 }
 
+// The pack service stays alive for translation. Its split thread can retain
+// freed pages after the last Rust allocation, with no later allocation to
+// trigger mimalloc's normal deferred purge. Collect after the split drops all
+// buffers, on both success and fallback, before starting the translator.
+#[cfg(target_os = "android")]
+struct ReleaseSplitPages;
+
+#[cfg(target_os = "android")]
+impl Drop for ReleaseSplitPages {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: Android links mimalloc v2 as GLOBAL. This collects only
+        // unused pages on the calling heap and does not invalidate live data.
+        unsafe { mi_collect(true) };
+    }
+}
+
 fn split_shaders_to_dir_with(
     input_path: &Path,
     out_dir: &Path,
     mode_str: &str,
     config: SplitConfig,
 ) -> Result<String, PnkError> {
+    #[cfg(target_os = "android")]
+    let _release = ReleaseSplitPages;
     let t0 = Instant::now();
     let meta = fs::metadata(input_path)
         .map_err(|e| PnkError::new("io", format!("split_shaders ({}): {e}", input_path.display())))?;
@@ -1399,6 +1397,10 @@ fn split_shaders_to_dir_with(
     )
     .map_err(|e| PnkError::new("split_io", e.to_string()))?;
 
+    // Include buffer destruction and the Android purge in the reported split time.
+    drop(split_out);
+    #[cfg(target_os = "android")]
+    drop(_release);
     let elapsed_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
     let res = SplitShadersResult {
         ok: true,
@@ -1838,6 +1840,32 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewriteNso(
         let sha = rewrite_nso_file(Path::new(&nso), Path::new(&out), &name, &tgt)?;
         Ok(format!("{{\"ok\":true,\"patched_sha256\":\"{sha}\"}}"))
     })
+}
+
+// The Python rewriter handles NRRs. Only a successful negative scan may select Rust.
+fn nup_has_nrr(path: &Path, selector: &str) -> Result<bool, PnkError> {
+    let file = File::open(path).map_err(|e| PnkError::new("io", e.to_string()))?;
+    let mut nup = NupReader::open(BufReader::new(file)).map_err(map_archive_err)?;
+    let root = nup.select_package(selector).map_err(map_archive_err)?.romfs_dir;
+    if root == NUP_NONE {
+        return Ok(false);
+    }
+    nup.contains_file_suffix(root, ".nrr").map_err(map_archive_err)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeNupHasNrr(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    input: jstring,
+    selector: jstring,
+) -> jboolean {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let path = jstring_to_rust(env, input)?;
+        let selector = jstring_to_rust(env, selector)?;
+        nup_has_nrr(Path::new(&path), &selector)
+    }));
+    (!matches!(result, Ok(Ok(false)))) as jboolean
 }
 
 #[unsafe(no_mangle)]

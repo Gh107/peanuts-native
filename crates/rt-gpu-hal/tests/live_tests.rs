@@ -309,6 +309,25 @@ fn the_controller_ticks_on_its_own_clock() {
 }
 
 #[test]
+fn moderate_pressure_keeps_an_unconsumed_trim_request() {
+    let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pn_hal_live_reset();
+    pn_hal_os_trim(0);
+    pn_hal_os_trim(15);
+    pn_hal_os_trim(5);
+    assert_eq!(pn_hal_os_trim_level(), 5);
+    assert_eq!(pn_hal_live_cache_trim(), 1);
+    assert!(pn_hal_os_trim_take_urgent());
+    assert!(!pn_hal_os_trim_take_urgent());
+
+    pn_hal_os_trim(5);
+    assert!(!pn_hal_os_trim_take_urgent());
+    pn_hal_os_trim(10);
+    pn_hal_os_trim(0);
+    assert!(!pn_hal_os_trim_take_urgent());
+}
+
+#[test]
 fn os_trim_updates_lock_free_atomics_and_combines_with_live_advice() {
     let _g = LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     pn_hal_live_reset();

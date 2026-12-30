@@ -175,13 +175,12 @@ impl Bands {
         } else {
             (bounds.start / bytes).min(u64::from(end)) as u32
         };
-        let band = self.rows as usize * self.pitch;
         std::iter::from_fn(move || {
             let mut first = None;
             while next < end {
                 let k = next;
                 if let Some(start) = first
-                    && (k + 1 - start) as usize * band > RUN.max(band)
+                    && !self.fits_run(start, k + 1)
                 {
                     return Some((start, k));
                 }
@@ -199,11 +198,9 @@ impl Bands {
 
     /// The end of the run of bands in one state that starts at `k`: at most 16 MiB of blocks.
     pub fn run(&self, states: &[u8], k: u32) -> u32 {
-        let band = self.rows as usize * self.pitch;
-        let most = RUN.max(band);
         let mut end = k + 1;
         while end < self.n
-            && (end + 1 - k) as usize * band <= most
+            && self.fits_run(k, end + 1)
             && states[end as usize] == states[k as usize]
         {
             end += 1;
@@ -211,9 +208,17 @@ impl Bands {
         end
     }
 
+    // The staging copy contains only live rows. In particular the last
+    // band need not include the padding up to a full storage band.
+    // Callers always accept the first band, even if it alone exceeds RUN.
+    fn fits_run(&self, start: u32, end: u32) -> bool {
+        let (lo, hi) = self.block_rows(start, end);
+        ((hi - lo) as usize).saturating_mul(self.pitch) <= RUN
+    }
+
     /// The block rows of bands `[k, end)`.
     pub fn block_rows(&self, k: u32, end: u32) -> (u32, u32) {
-        (k * self.rows, (end * self.rows).min(self.down))
+        (k * self.rows, end.saturating_mul(self.rows).min(self.down))
     }
 }
 
@@ -494,8 +499,12 @@ pub fn plan(i: &UploadIn, mut rows: impl FnMut(u32) -> Option<u32>) -> Option<Up
 /// The texel rows `[4 * y0, min(4 * y1, h))` a part of block rows `[y0, y1)` decodes into (the
 /// last block row cut at the level's height); `None` for none.
 pub fn part_texel_rows(h: u32, y0: u32, y1: u32) -> Option<(u32, u32)> {
-    let (t0, t1) = (y0.saturating_mul(4), y1.saturating_mul(4).min(h));
-    (t1 > t0).then_some((t0, t1))
+    // Only the final block can extend past the image. Validate the block
+    // interval before a worker allocates and deswizzles its source rows.
+    if y0 >= y1 || y1 > h.div_ceil(4) {
+        return None;
+    }
+    Some((y0 * 4, y1.saturating_mul(4).min(h)))
 }
 
 /// The first block rows of a level of a layer, `[y0, y1)`, in the storage, taken out of it to be decoded or not.
@@ -549,9 +558,8 @@ pub fn decode_rows(
     let Some((t0, t1)) = part_texel_rows(h, y0, y1) else {
         return false;
     };
-    if src.len() < (y1 - y0) as usize * src_pitch || dst.len() < (t1 - t0) as usize * dst_pitch {
-        return false;
-    }
+    // With a valid interval the decoder sees exactly y1 - y0 block rows.
+    // Its checked layout handles both pitches, including zero for tight rows.
     crate::bcn::decode_surface(nvn_format, w, t1 - t0, 1, src, src_pitch, dst, dst_pitch)
 }
 
@@ -683,6 +691,26 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn short_final_band_fits_exact_staging_budget() {
+        // Five 3 MiB bands and one 1 MiB tail. A second live tail row
+        // would need another staging allocation.
+        for (down, expected) in [(16, vec![(0, 6)]), (17, vec![(0, 5), (5, 6)])] {
+            let b = Bands {
+                rows: 3,
+                bytes: 3 << 20,
+                n: 6,
+                down,
+                pitch: 1 << 20,
+            };
+            let len = b.bytes * u64::from(b.n);
+            assert_eq!(b.run(&[1; 6], 0), expected[0].1);
+            let runs = b.dirty_runs(len, 0..len, |_, _| true);
+            assert_eq!(runs.collect::<Vec<_>>(), expected);
+            assert_eq!(b.block_rows(5, 6), (15, down));
         }
     }
 

@@ -667,6 +667,37 @@ fn export_chunks_keeps_one_entry_per_segment_and_tracks_remove_run() {
 }
 
 #[test]
+fn export_chunks_exact_fit_counts_visible_pieces_only() {
+    let mut m = GuestMap::default();
+    m.insert(export_seg(100, 200, 1000));
+    m.insert(export_seg(200, 300, 0));
+    m.insert(export_seg(300, 400, 3000));
+    let mut holes = PnHoles::default();
+    holes.add(100, 125);
+    holes.add(300, 400);
+    let (mut lo, mut hi, mut bda) = ([0; 1], [0; 1], [0; 1]);
+    // A virtual run pointing into a gap takes the merge path but adds no chunk.
+    for runs in [0, 1] {
+        let info = m.export_chunks(
+            Some(&holes),
+            &[500][..runs],
+            &[600],
+            &[600],
+            &mut lo,
+            &mut hi,
+            &mut bda,
+        );
+        assert_eq!((info.n_direct, info.n_out, info.n_segs), (1, 1, 3));
+        assert_eq!((lo, hi, bda), ([125], [200], [1025]));
+        assert!(!info.truncated);
+    }
+    holes.cut(399, 400);
+    let info = m.export_chunks(Some(&holes), &[], &[], &[], &mut lo, &mut hi, &mut bda);
+    assert!(info.truncated);
+    assert_eq!((lo, hi, bda), ([125], [200], [1025]));
+}
+
+#[test]
 fn export_chunks_holes_split_direct_segments_and_adjust_bda() {
     let mut m = GuestMap::default();
     m.insert(export_seg(0x10_0000, 0x10_5000, 0x80_0000));

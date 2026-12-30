@@ -47,6 +47,7 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
     // SPIR-V permits distinct pointer IDs with identical operands. Reuse the
     // per-ID location table for types, which have no Location of their own.
     const VEC4_INPUT_PTR: u32 = u32::MAX - 1;
+    let mut groups = Vec::new();
     let mut has_v4f_ptr = false;
     let mut p_in = [[0u32; 2]; 2]; // [uint/int][scalar/vec4] Input pointers that exist
     let mut first_fn = nw;
@@ -60,6 +61,8 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
         if op == OP_DECORATE && len >= 4 && w[i + 2] == DEC_LOCATION && (w[i + 1] as usize) < bound
         {
             loc[w[i + 1] as usize] = w[i + 3];
+        } else if op == OP_GROUP_DECORATE && len >= 3 {
+            groups.push(&w[i + 1..i + len]);
         } else if op == OP_TYPE_FLOAT && len >= 3 && w[i + 2] == 32 {
             t_f32 = w[i + 1];
         } else if op == OP_TYPE_INT && len >= 4 && w[i + 2] == 32 {
@@ -101,6 +104,25 @@ pub fn vin_retype(w: &[u32], umask: u32, smask: u32) -> Result<Vec<u32>, String>
             first_fn = i;
         }
         i += len;
+    }
+    // A Location can belong to a decoration group. Resolve applications
+    // after collecting all the annotations, without changing the group itself.
+    for group in groups {
+        let Some(&location) = loc.get(group[0] as usize) else {
+            return Err("invalid input decoration group".into());
+        };
+        if location == u32::MAX {
+            continue;
+        }
+        for &target in &group[1..] {
+            let l = loc
+                .get_mut(target as usize)
+                .ok_or("invalid input decoration target")?;
+            if *l != u32::MAX && *l != location {
+                return Err("conflicting input locations".into());
+            }
+            *l = location;
+        }
     }
     if t_f32 == 0 || t_v4f == 0 || !has_v4f_ptr {
         return Err("no vec4 float input type".into());

@@ -7,3 +7,6 @@ function	rm_guest_tree			gone			replaced by pn_hz_fs_delete_dir, which refuses t
 function	lb_gid			moved	crates/rt-horizon/src/font_file.rs::glyph	crates/rt-horizon/src/font_file.rs::button_glyph_uses_delta_or_range_offset
 function	lb_sum			moved	crates/rt-horizon/src/font_file.rs::checksum	crates/rt-horizon/src/font_file.rs::checksum_pads_the_tail_and_wraps
 function	lb_table			moved	crates/rt-horizon/src/font_file.rs::table	crates/rt-horizon/src/font_file.rs::table_range_and_record_offset_are_checked
+function	lb_index			moved	crates/rt-horizon/src/font_file.rs::cff_index	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation
+function	lb_off			moved	crates/rt-horizon/src/font_file.rs::cff_offset	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation
+function	lb_charstrings			moved	crates/rt-horizon/src/font_file.rs::charstrings_at	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation

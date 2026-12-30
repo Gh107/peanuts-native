@@ -145,7 +145,7 @@ static void t_npads(void) {
     arg[0] = 2; CHECK(h_hid_ShowCtrl0(arg) == RES_OK, "the overload without a result: OK when the minimum is met");
     CHECK(applet_opens == 5 && applet_depth == 0, "every answer opened and closed its applet");
     arg[0] = 1;
-    CHECK(six_connected(0x0100 | 3) && !six_connected(0x0200 | 3), "player 2 has a six-axis sensor, No3 none");
+    CHECK(h_hid_SixStates(&(SixAxisState){0}, 1, &(uint32_t){0x103}) && !h_hid_SixStates(&(SixAxisState){0}, 1, &(uint32_t){0x203}), "player 2 has a six-axis sensor, No3 none");
 
     g_signals = 0; ids((const uint32_t[]){0, NPAD_HANDHELD}, 2);
     CHECK(g_signals == 1 && g_signalled == ev1, "No2's style event signalled when the game stops supporting it");
@@ -704,7 +704,7 @@ static void t_motion_threads(void) {
     while (atomic_load(&motion_ready) != DM_PLAYERS) sched_yield();
     atomic_store(&motion_go, 1);
     for (int p = 0; p < DM_PLAYERS; p++) pthread_join(threads[p], NULL);
-    g_phone_motion.last_ns = 0;   // the following test starts with no live source
+    pn_hz_motion_clear(0, PnMotionSource_Phone);   // the following test starts with no live source
 }
 static void t_motion_live(void) {
     g_mode = 1; dm_pad_players(1);
@@ -734,7 +734,7 @@ static void t_motion_live(void) {
     dm_motion_clear(0);
     h_hid_SixStates(st, 1, &h);
     CHECK(st[0].acc[1] == -1 && fabsf(st[0].dir[5] - 1) < 1e-4f, "auto: disconnect falls back to the phone's own upright orientation");
-    motion_now += MOTION_STALE_NS + 1;
+    motion_now += PN_MOTION_STALE_NS + 1;
     h_hid_SixStates(st, 1, &h);
     CHECK(st[0].acc[2] == -1 && st[0].acc[1] == 0, "stale phone data falls back to flat");
 
@@ -771,7 +771,7 @@ static void t_motion_hid(void) {
     CHECK(st.acc[0] == 0 && fabsf(st.angle[2] - .01f) < 1e-6f, "HID: batch integrates two 5 ms intervals, independently of GC arrival time");
     dm_motion_set_hid(0, tilted, (float[]){0, 0, 0}, motion_now - 5000000);
     dm_motion_set_hid(0, tilted, turn, motion_now + 1);
-    dm_motion_set_hid(0, tilted, turn, motion_now - MOTION_STALE_NS - 1);
+    dm_motion_set_hid(0, tilted, turn, motion_now - PN_MOTION_STALE_NS - 1);
     h_hid_SixStates(&st, 1, &h);
     CHECK(st.acc[0] == 0 && st.gyro[2] > .99f && fabsf(st.angle[2] - .01f) < 1e-6f, "HID: reordered, future and stale samples cannot rewind or replace the orientation");
     motion_now += 1000000; dm_motion_set(0, tilted, turn);
@@ -783,13 +783,13 @@ static void t_motion_hid(void) {
     CHECK(st.acc[0] == 0 && st.acc[2] == -1 && st.angle[2] == 0, "HID: removing both controller sources returns to flat");
     dm_motion_set_hid(0, flat, turn, motion_now); h_hid_SixStates(&st, 1, &h);
     CHECK(st.acc[0] == 0 && st.angle[2] == 0, "HID: reconnect starts a new orientation");
-    motion_now += MOTION_STALE_NS + 1; dm_motion_set(0, tilted, turn); h_hid_SixStates(&st, 1, &h);
+    motion_now += PN_MOTION_STALE_NS + 1; dm_motion_set(0, tilted, turn); h_hid_SixStates(&st, 1, &h);
     CHECK(st.acc[0] == .5f, "HID: stale raw stream yields to live GC motion");
     dm_motion_set_hid(1, flat, turn, motion_now); h_hid_SixStates(&st, 1, &h);
     CHECK(st.acc[0] == .5f, "HID: another player's raw data stays on its own sensor");
     dm_motion_set_hid(0, flat, turn, motion_now); dm_motion_set_switch(0, (float[]){0, -1, 0}, (float[]){0, 0, 0}); g_phone_mode = 1;
     h_hid_SixStates(&st, 1, &h); CHECK(st.acc[1] == -1, "HID: forced phone selection still wins");
-    dm_motion_clear_hid(0); dm_motion_clear_hid(1); dm_motion_clear(0); g_phone_motion.last_ns = 0;
+    dm_motion_clear_hid(0); dm_motion_clear_hid(1); dm_motion_clear(0); pn_hz_motion_clear(0, PnMotionSource_Phone);
     dm_pad_players(1); g_phone_mode = -1;
 }
 

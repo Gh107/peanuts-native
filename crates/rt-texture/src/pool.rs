@@ -287,12 +287,14 @@ impl Rest {
     }
 }
 
-/// An ID's slot is to be written again with its image made.
-const WANTED: u8 = 1;
-/// Its slot was last written with the null view.
-const NULL: u8 = 2;
-/// A read made its image before.
-const MADE: u8 = 4;
+/// Feedback for 64 consecutive IDs. Keep the three flags together so a
+/// lookup touches one group even when the pool is sparsely populated.
+#[derive(Clone, Copy, Debug, Default)]
+struct Marks {
+    wanted: u64,
+    null: u64,
+    made: u64,
+}
 
 /// The bitmap of one submission on its way to the host.
 #[derive(Clone, Copy, Debug, Default)]
@@ -305,8 +307,7 @@ struct Copied {
 /// The IDs shaders read through the pool.
 #[derive(Debug, Default)]
 pub struct Reads {
-    /// Per texture ID.
-    marks: Vec<u8>,
+    marks: Vec<Marks>,
     ring: [Copied; READS_RING],
     taken: u64,
     put_off: u64,
@@ -336,7 +337,11 @@ impl Reads {
 
     /// The reads are reported from now on.
     pub fn start(&mut self) {
-        self.marks = vec![0; POOL_IDS as usize];
+        self.marks = vec![Marks::default(); POOL_IDS.div_ceil(64) as usize];
+    }
+
+    fn mark(&mut self, id: u32) -> Option<(&mut Marks, u64)> {
+        Some((self.marks.get_mut((id / 64) as usize)?, 1 << (id % 64)))
     }
 
     /// The submission `fence` read the pool, which has `ids` texture IDs: the place of the ring its bitmap goes to, and how
@@ -405,39 +410,47 @@ impl Reads {
     /// The texture `id` was read: whether its slot is to be written again. `has_image`: it has one now.
     pub fn note(&mut self, id: u32, has_image: bool) -> bool {
         self.read += 1;
-        let mark = &mut self.marks[id as usize];
-        if has_image && *mark & NULL == 0 {
+        let Some((mark, bit)) = self.mark(id) else {
+            return false;
+        };
+        if has_image && mark.null & bit == 0 {
             return false;
         }
-        self.wanted += u64::from(*mark & WANTED == 0);
-        *mark |= WANTED;
+        let first = mark.wanted & bit == 0;
+        mark.wanted |= bit;
+        self.wanted += u64::from(first);
         true
     }
 
     /// Whether the image of `id` is to be made for a read, as its slot is written now.
     pub fn take_wanted(&mut self, id: u32) -> bool {
-        let Some(mark) = self.marks.get_mut(id as usize) else {
+        let Some((mark, bit)) = self.mark(id) else {
             return false;
         };
-        let wanted = *mark & WANTED != 0;
-        *mark &= !WANTED;
+        let wanted = mark.wanted & bit != 0;
+        mark.wanted &= !bit;
         wanted
     }
 
     /// The slot of `id` holds the null view (`null`) or one of its image.
     pub fn slot_holds(&mut self, id: u32, null: bool) {
-        if let Some(mark) = self.marks.get_mut(id as usize) {
-            *mark = if null { *mark | NULL } else { *mark & !NULL };
+        if let Some((mark, bit)) = self.mark(id) {
+            if null {
+                mark.null |= bit;
+            } else {
+                mark.null &= !bit;
+            }
         }
     }
 
     /// An image of `bytes` was made for a read of `id`.
     pub fn made(&mut self, id: u32, bytes: u64) {
-        if let Some(mark) = self.marks.get_mut(id as usize) {
+        if let Some((mark, bit)) = self.mark(id) {
+            let again = mark.made & bit != 0;
+            mark.made |= bit;
             self.made += 1;
             self.made_bytes += bytes;
-            self.again += u64::from(*mark & MADE != 0);
-            *mark |= MADE;
+            self.again += u64::from(again);
         }
     }
 

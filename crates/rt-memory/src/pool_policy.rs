@@ -25,7 +25,7 @@ pub const LOW_MEM_CEIL_MB: u64 = 6 * 1024;
 pub const HIGH_MEM_FLOOR_MB: u64 = 10 * 1024;
 /// Default cap in MiB for Unreal `r.Streaming.PoolSize` on low-memory devices (`< 6 GiB`).
 pub(crate) const LOW_MEM_UE_TEXTURE_POOL_CAP_MB: u32 = 300;
-/// Default cap in MiB for Unreal `r.Streaming.PoolSize` on mid-memory devices (`6..10 GiB`).
+/// Cap in MiB for Unreal `r.Streaming.PoolSize` on mid-memory devices (`6..10 GiB`) with the RAM saver on.
 pub(crate) const MID_MEM_UE_TEXTURE_POOL_CAP_MB: u32 = 400;
 
 /// Device RAM tier used to tune allocation slack and deferral strictness.
@@ -178,11 +178,14 @@ pub fn low_mem_join_floor_mb(tier: PnRamTier) -> u64 {
 /// Effective Unreal `r.Streaming.PoolSize` target in MiB scaled for device RAM.
 ///
 /// Explicit env overrides (`env_explicit == true`), disabled values (`0`), and unknown RAM totals
-/// (`0`) pass through unchanged. On `LowMem` (`< 6 GiB`) and `Mid` (`6..10 GiB`) devices, larger
-/// profile targets are capped to `300 MiB` and `400 MiB` respectively; `High` stays untouched.
+/// (`0`) pass through unchanged. On `LowMem` (`< 6 GiB`) devices larger profile targets are capped to
+/// `300 MiB`. On `Mid` (`6..10 GiB`) they are capped to `400 MiB` with the RAM saver on only: the cap
+/// leaves whole surfaces blurry (Borderlands 3), and an 8 GB phone ran the profile's `1000 MiB` for
+/// eight minutes. `High` stays untouched.
 pub fn effective_ue_texture_pool_mb(
     configured_mb: u32,
     env_explicit: bool,
+    ram_saver: bool,
     total_ram_mb: u64,
 ) -> u32 {
     if env_explicit || configured_mb == 0 || total_ram_mb == 0 {
@@ -190,8 +193,8 @@ pub fn effective_ue_texture_pool_mb(
     }
     match classify_ram_tier(total_ram_mb) {
         PnRamTier::LowMem => configured_mb.min(LOW_MEM_UE_TEXTURE_POOL_CAP_MB),
-        PnRamTier::Mid => configured_mb.min(MID_MEM_UE_TEXTURE_POOL_CAP_MB),
-        PnRamTier::High => configured_mb,
+        PnRamTier::Mid if ram_saver => configured_mb.min(MID_MEM_UE_TEXTURE_POOL_CAP_MB),
+        PnRamTier::Mid | PnRamTier::High => configured_mb,
     }
 }
 

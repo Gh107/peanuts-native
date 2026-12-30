@@ -42,3 +42,13 @@ function	sgsr_ready			moved	crates/rt-vk-backend/src/present/passes.rs::ready	te
 function	refresh_poll			moved	crates/rt-vk-backend/src/present/swapchain.rs::pn_vkb_swapchain_refresh	tests/test_vk_backend_c_state.py::CState.test_swapchain	
 function	suboptimal			moved	crates/rt-vk-backend/src/present/swapchain.rs::pn_vkb_swapchain_suboptimal	tests/test_vk_backend_c_state.py::CState.test_swapchain	
 function	swap_idle			moved	crates/rt-vk-backend/src/present/swapchain.rs::idle	tests/test_vk_backend_c_state.py::CState.test_swapchain	
+function	rot_rotates			moved	crates/rt-vk-backend/src/present/swapchain.rs::turns	crates/rt-vk-backend/src/present/options.rs::turn_only_swaps_sides_at_90_and_270
+function	rot_quarter			moved	crates/rt-vk-backend/src/present/swapchain.rs::quarter	crates/rt-vk-backend/src/present/options.rs::turn_only_swaps_sides_at_90_and_270
+function	stretch_wanted			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_options	crates/rt-vk-backend/src/present/options.rs::live_picture_changes
+function	picture_size			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_options	crates/rt-vk-backend/src/present/options.rs::live_picture_changes
+function	rot_wanted			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_pretransform	crates/rt-vk-backend/src/present/options.rs::live_picture_changes
+function	present_nearest			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_options	crates/rt-vk-backend/src/present/options.rs::live_picture_changes
+function	sgsr_wanted			moved	crates/rt-vk-backend/src/present/options.rs::scalers	crates/rt-vk-backend/src/present/options.rs::device_scaling_and_sgsr_failure
+function	fsr_wanted			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_fsr_wanted	crates/rt-vk-backend/src/present/options.rs::device_scaling_and_sgsr_failure
+function	crt_mode			moved	crates/rt-vk-backend/src/present/passes.rs::crt_mode	crates/rt-vk-backend/src/present/options.rs::live_picture_changes
+function	ovl_wanted			moved	crates/rt-vk-backend/src/present/options.rs::pn_vkb_present_overlay_visible	crates/rt-vk-backend/src/present/options.rs::live_picture_changes

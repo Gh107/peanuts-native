@@ -89,6 +89,7 @@ typedef struct {
     uint8_t *bgra; size_t bgra_cap;              // native-texture mode: the picture with red and blue swapped, for a BGRA8 / BGRX8 client texture (md_out_tex)
     // Vorbis: the identification and setup headers from Configure's MediaData ("csd-0", "csd-1", as with Android's MediaCodec), the decoder (opened at the first packet), channels / rate, Ogg page sequence
     uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb;
+    uint64_t vb_long;   // bit i: mode i selects the long Vorbis block
     int16_t *hold; size_t hold_n, hold_cap; int vb_prev;   // decoded samples (interleaved values) not handed out yet, and the last packet's blocksize, 0 at a stream's start (md_vorbis)
     // AAC (Monster Hunter Rise's movies): AudioToolbox's converter, opened at the first packet from the AudioSpecificConfig (Configure's csd-0, kept in vhdr[0]); the packet being fed
     PnAac *aac;   // AMediaCodec (crates/rt-horizon/src/movie_aac.rs), opened at the first packet as on the Mac
@@ -351,6 +352,8 @@ static int md_vorbis_open(mdec_t *d) {
     n += ogg_page(d, buf + n, cap - n, d->vhdr[1], d->vhdr_n[1], 0);
     int used = 0, err = 0; d->vb = stb_vorbis_open_pushdata(buf, (int)n, &used, &err, NULL); free(buf);
     if (!d->vb) { if (!d->red_vb++) LOG("[RED] movie: Vorbis headers cannot be decoded (stb_vorbis error %d), outputting silence", err); return 0; }
+    d->vb_long = 0;
+    for (int i = 0; i < d->vb->mode_count; i++) if (d->vb->mode_config[i].blockflag) d->vb_long |= UINT64_C(1) << i;
     stb_vorbis_info in = stb_vorbis_get_info(d->vb); d->ch = in.channels; d->rate = (int)in.sample_rate;
     LOG("[movie] Vorbis: %d channels %d Hz", d->ch, d->rate);
     return 1;
@@ -366,12 +369,6 @@ static int md_vorbis_emit(mdec_t *d, int slot, size_t vals) {
     if (d->hold_n) memmove(d->hold, d->hold + vals, d->hold_n * sizeof *d->hold);
     return 1;
 }
-// A packet's blocksize, from the mode number after its type bit (at most 6 bits, so within the first byte); 0 for a mode the stream does not have
-static int md_vorbis_blocksize(const stb_vorbis *f, const uint8_t *p, int n) {
-    if (n < 1) return 0;
-    int mode = p[0] >> 1 & ((1 << ilog(f->mode_count - 1)) - 1);
-    return mode < f->mode_count ? f->blocksize[f->mode_config[mode].blockflag] : 0;
-}
 // one packet → PCM16 interleaved in the slot; returns 1 when there are samples (the first packet of a stream only primes the overlap and gives none)
 // stb_vorbis ends a packet's samples at its window's right_start, which depends on the next window, while the specification ends them at the window's centre. With blocksizes 256 / 2048, a long window
 // before a short one gives 1,472 samples, not 1,024, and the short one 128, not 576. The total is the same, but an output no longer matches the time of the next packet, and Smash's movie player played
@@ -384,8 +381,8 @@ static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
     uint8_t *page = malloc(room);
     if (!page) return 0;
     size_t len = ogg_page(d, page, room, p, n, 0);
-    int cur = md_vorbis_blocksize(d->vb, p, n), prev = d->vb_prev;
-    if (cur) d->vb_prev = cur;
+    size_t samples = pn_hz_movie_vorbis_window(n > 0 ? p[0] : -1, d->vb->mode_count, d->vb_long,
+                                                d->vb->blocksize[0], d->vb->blocksize[1], &d->vb_prev);
     int ch = 0, ns = 0; float **pcm = NULL;
     stb_vorbis_decode_frame_pushdata(d->vb, page, (int)len, &ch, &pcm, &ns); free(page);
     if (ns <= 0 || ch <= 0 || !pcm) return 0;
@@ -394,7 +391,7 @@ static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
     if (d->hold_cap < d->hold_n + vals) { int16_t *h = realloc(d->hold, (d->hold_n + vals) * sizeof *h); if (!h) return 0; d->hold = h; d->hold_cap = d->hold_n + vals; }
     pn_hz_movie_vorbis_pcm(d->hold + d->hold_n, (const float *const *)pcm, (size_t)ns, (size_t)ch);
     d->hold_n += vals;
-    return md_vorbis_emit(d, slot, (size_t)((prev + cur) / 4) * ch);
+    return md_vorbis_emit(d, slot, samples * ch);
 }
 // ---------- AAC ----------
 // The demuxer hands over raw AAC frames (1024 samples each) and the AudioSpecificConfig in csd-0. AudioToolbox takes the configuration as an MPEG-4 ES descriptor (the magic cookie built

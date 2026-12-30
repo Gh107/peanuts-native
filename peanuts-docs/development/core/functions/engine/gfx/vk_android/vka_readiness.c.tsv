@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	jput_esc			moved	crates/rt-vk-backend/src/diag/cfmt.rs::pn_vkb_json_string	crates/rt-vk-backend/src/diag/cfmt.rs::readiness_strings_fit_or_keep_a_terminated_prefix

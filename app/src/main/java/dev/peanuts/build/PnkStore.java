@@ -228,6 +228,15 @@ public final class PnkStore {
         try {
             PnkImporter.InstallResult result = importer.installKit(probe, pnk, fresh, allowTier2);
             if (!id.equalsIgnoreCase(result.titleId)) throw new IOException("the kit installed is of another game (" + result.titleId + ")");
+            for (String name : SHADER_TABLES) {
+                if (new File(fresh, "profile/" + name).isFile())
+                    throw new IOException("profile/" + name + ": place shader tables under shaders/<set>/");
+            }
+            File profile = new File(fresh, "profile/game.tsv");
+            if (profile.isFile()) {
+                String problem = gameTsvSyntax(Files.readAllBytes(profile.toPath()), id);
+                if (problem != null) throw new IOException(problem);
+            }
             String archiveSha = (pnk != null && pnk.isFile()) ? sha256File(pnk) : null;
             InstalledKit kit = writeMeta(fresh, id, probe, result, archiveSha);
             if (dest.exists()) moveReplacing(dest, old);
@@ -744,6 +753,18 @@ public final class PnkStore {
      */
     public static String gameTsvProblem(int tierLevel, byte[] kitGameTsv, byte[] base, String titleId) {
         if (kitGameTsv == null) return null;
+        String problem = gameTsvSyntax(kitGameTsv, titleId);
+        if (problem != null) return problem;
+        if (tierLevel < 2) return null;
+        Map<String, List<String>> mine = codeRows(kitGameTsv), theirs = codeRows(base);
+        for (String key : CODE_KEYS)
+            // a kit without the app's code_word rows is fine: every start takes them from the app (GenericProfile.appWords)
+            if (!(key.equals("code_word") && !mine.containsKey(key)) && !mine.getOrDefault(key, Collections.emptyList()).equals(theirs.getOrDefault(key, Collections.emptyList())))
+                return "it is not signed and changes the game's " + key + " rows in game.tsv, which change the game's code or write into its memory: only a signed kit may change them";
+        return null;
+    }
+
+    private static String gameTsvSyntax(byte[] kitGameTsv, String titleId) {
         String id = requireTitleId(titleId), text;
         try {
             text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
@@ -756,6 +777,7 @@ public final class PnkStore {
                 return String.format(Locale.ROOT, "its game.tsv has a control character (U+%04X) that would end a line for the packer", (int) ch);
         }
         int n = 0;
+        Set<String> guestRows = new HashSet<>();
         for (String l : text.split("\n", -1)) {
             n++;
             String line = l.endsWith("\r") ? l.substring(0, l.length() - 1) : l;
@@ -763,15 +785,14 @@ public final class PnkStore {
             String key = line.split("\t", -1)[0].trim();
             if (!key.matches("[a-z][a-z0-9_]*")) return "its game.tsv has a row that is not a key and its values (line " + n + ")";
             String value = line.indexOf('\t') < 0 ? "" : line.substring(line.indexOf('\t') + 1).trim();
+            if (key.equals("guest_spirv") || key.equals("guest_vulkan")) {
+                List<String[]> rows = Collections.singletonList(line.split("\t", -1));
+                String guest = key.equals("guest_spirv") ? formatGuestVulkan(rows, null) : formatGuestVulkan(null, rows);
+                if (guest == null || !guestRows.add(key)) return "game.tsv:" + n + ": invalid or repeated " + key;
+            }
             String bare = value.regionMatches(true, 0, "0x", 0, 2) ? value.substring(2) : value;
             if ((key.equals("title_id") || key.equals("program_id")) && !bare.equalsIgnoreCase(id)) return "its game.tsv is of another game (" + key + " " + value + ")";
         }
-        if (tierLevel < 2) return null;
-        Map<String, List<String>> mine = codeRows(kitGameTsv), theirs = codeRows(base);
-        for (String key : CODE_KEYS)
-            // a kit without the app's code_word rows is fine: every start takes them from the app (GenericProfile.appWords)
-            if (!(key.equals("code_word") && !mine.containsKey(key)) && !mine.getOrDefault(key, Collections.emptyList()).equals(theirs.getOrDefault(key, Collections.emptyList())))
-                return "it is not signed and changes the game's " + key + " rows in game.tsv, which change the game's code or write into its memory: only a signed kit may change them";
         return null;
     }
 
@@ -807,7 +828,7 @@ public final class PnkStore {
     /** The tables a kit's shader set may place (shaders/<set>/, at its top), the names shader_split.py and the shader tools write; anything else is not placed */
     static final Set<String> SHADER_TABLES = new HashSet<>(Arrays.asList(
             "shader_map.tsv", "shader_map.tsv.conflicts.tsv", "shader_facts.tsv", "shader_facts_manual.tsv", "shader_pairs.tsv", "shader_pairs_optional.tsv",
-            "shader_files.tsv", "shader_optional.tsv", "shader_edits.bin", "shader_edits_optional.bin", "shader_first.tsv", "pso_manifest.tsv", "pso_pairs.tsv",
+            "shader_files.tsv", "shader_seen.tsv", "shader_optional.tsv", "shader_edits.bin", "shader_edits_optional.bin", "shader_first.tsv", "pso_manifest.tsv", "pso_pairs.tsv",
             "pso_pairs_optional.tsv", "bf_want.tsv", "dual_want.tsv", "gl_capture.tsv", "vk_capture.tsv", "vk_delta.tsv", "geo_mesh.tsv"));
     /** The seeds a kit may place (seeds/, at its top): the Vulkan replay's prewarm seed */
     static final Set<String> SEEDS = new HashSet<>(Arrays.asList("vk_prewarm.bin"));
@@ -2140,7 +2161,9 @@ public final class PnkStore {
         for (File f : all) {
             String r = rel(srcDir, f);
             reserved(r, false);
-            if (r.contains("/") || !names.contains(r) || !isReadableInside(kitRoot, f)) continue;
+            if (r.contains("/") || !names.contains(r)) continue;
+            // Empty pair tables explicitly clear any pairs inherited from the base.
+            if (!isReadableInside(kitRoot, f) && !(r.equals("shader_pairs.tsv") && f.isFile() && f.canRead() && isInside(kitRoot, f))) continue;
             Files.copy(f.toPath(), confinedChild(tmpDest, r).toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
     }

@@ -17,6 +17,7 @@
 #include <stdatomic.h>
 #include "romfs_image.h"
 #include "nup_image.h"
+#include "../peanuts/peanuts_services.h"
 #include "../peanuts/peanuts_nsp.h"   // DM_ROMFS=nsp:<dump>[|<dump>]: the RomFS read straight from the player's dumps (an image whose file entries have IMG_ENT_NSP)
 #include "save_sync.h"
 // Every take-over in this file runs on the big host stack (rt-scheduler big_stack.rs): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
@@ -735,25 +736,24 @@ static size_t romfs_work_size(const char *dir) {
 }
 static int aoc_dir(char *dir, size_t n, int index) {
     const char *base = pn_env_get("DM_AOC_DIR"); struct stat st;
-    // <index>.nup: a NUP container (or a link to one) holding the add-on as an addon package; the mount picks it by index (nup_image.h "aoc/<index>").
-    // A link whose target is fd:<n>/<name> names the launcher's descriptor of a .nup used where it is (nup_image.h nup_fd_spec): nothing is at that target
+    // Try files and descriptor links before the image or folder fallback.
     for (int x = 0; x < 2; x++) {   // .nup, or .nsp: a plaintext NSP is read as a NUP file (rt-horizon nsp_toc.rs)
         const char *ext = x ? "nsp" : "nup";
         if (!(base && *base && snprintf(dir, n, "%s/%d.%s", base, index, ext) < (int)n)) break;
         if (!stat(dir, &st) && S_ISREG(st.st_mode)) return snprintf(dir, n, "%s/%d.%s:aoc/%d", base, index, ext, index) < (int)n;
-        char t[512]; ssize_t L = readlink(dir, t, sizeof t - 1); int fd;
-        if (L > 0 && (t[L] = 0, nup_fd_spec(t, &fd) > 0)) {
+        char t[1404]; ssize_t L = readlink(dir, t, sizeof t); int fd;
+        if (L <= 0 || (size_t)L >= sizeof t) continue;
+        t[L] = 0;
+        if (x && pn_aoc_pick(t, index)) return snprintf(dir, n, "%s", t) < (int)n;
+        if (nup_fd_spec(t, &fd) > 0) {
             int ok = snprintf(dir, n, "%s:aoc/%d", t, index) < (int)n;
 #ifdef DM_NSP_DIRECT
-            // <index>.nsp linked to the launcher's descriptor of a dump whose name does not end in ".nsp" (an XCI, "DLC.NSP"): no spec of upstream's reader
-            // (nup_is_spec), so img_open's second try never came; the dumps' reader takes the descriptor itself (peanuts_nsp.h "nsp:<file>|aoc/<index>")
+            // XCI descriptors need the direct reader.
             if (ok && x && !nup_is_spec(dir)) ok = snprintf(dir, n, "nsp:%s|aoc/%d", t, index) < (int)n;
 #endif
             return ok;
         }
     }
-    // an <index>.nsp that is the add-on's own dump (encrypted, not upstream's plaintext NSP) is found by the loop above too and read through the dumps'
-    // reader where the plaintext reader refuses it (img_open)
     if (base && *base && snprintf(dir, n, "%s/%d.img", base, index) < (int)n && !stat(dir, &st) && S_ISREG(st.st_mode)) return 1;
     return base && *base && snprintf(dir, n, "%s/%d", base, index) < (int)n && !stat(dir, &st) && S_ISDIR(st.st_mode);
 }
@@ -1542,36 +1542,6 @@ static const uint8_t LB_KEY[4] = {0xa6, 0x01, 0x85, 0x02};
 static uint32_t lb_be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint16_t lb_be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static void lb_put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static int lb_index(const uint8_t *p, const uint8_t *end, uint16_t *count, uint8_t *osz, const uint8_t **offs, const uint8_t **data, const uint8_t **after) {   // a CFF INDEX
-    if (p + 2 > end) return 0;
-    *count = lb_be16(p);
-    if (!*count) { *after = p + 2; return 1; }
-    if (p + 3 > end) return 0;
-    *osz = p[2];
-    if (*osz < 1 || *osz > 4) return 0;
-    *offs = p + 3; *data = *offs + (*count + 1) * *osz - 1; if (*data + 1 > end) return 0;
-    uint32_t last = 0; for (int b = 0; b < *osz; b++) last = last << 8 | (*offs)[*count * *osz + b];
-    *after = *data + last; return *after <= end;
-}
-static uint32_t lb_off(const uint8_t *offs, uint8_t osz, uint32_t k) { uint32_t v = 0; for (int b = 0; b < osz; b++) v = v << 8 | offs[k * osz + b]; return v; }
-static int lb_charstrings(const uint8_t *cff, size_t n, uint32_t *at) {   // the Top DICT's CharStrings offset (operator 17)
-    const uint8_t *end = cff + n, *offs, *data, *after; uint16_t cnt; uint8_t osz;
-    const uint8_t *p = cff + cff[2];
-    if (!lb_index(p, end, &cnt, &osz, &offs, &data, &after)) return 0;   // Name INDEX
-    if (!lb_index(after, end, &cnt, &osz, &offs, &data, &after) || !cnt) return 0;   // Top DICT INDEX
-    const uint8_t *d = data + lb_off(offs, osz, 0), *de = data + lb_off(offs, osz, 1); long ops[48]; int no = 0;
-    while (d < de) {
-        uint8_t b = *d++;
-        if (b >= 32 && b <= 246) { if (no < 48) ops[no++] = b - 139; }
-        else if (b >= 247 && b <= 250) { if (no < 48) ops[no++] = (b - 247) * 256 + *d + 108; d++; }
-        else if (b >= 251 && b <= 254) { if (no < 48) ops[no++] = -(b - 251) * 256 - *d - 108; d++; }
-        else if (b == 28) { if (no < 48) ops[no++] = (int16_t)lb_be16(d); d += 2; }
-        else if (b == 29) { if (no < 48) ops[no++] = (int32_t)lb_be32(d); d += 4; }
-        else if (b == 30) { while (d < de && (*d & 0x0f) != 0x0f && (*d & 0xf0) != 0xf0) d++; d++; if (no < 48) ops[no++] = 0; }
-        else { if (b == 12) d++; else if (b == 17 && no) { *at = (uint32_t)ops[no - 1]; return *at < n; } no = 0; }
-    }
-    return 0;
-}
 static int lb_swap_font(uint8_t *f, size_t n, int pairs) {   // 1 when this is the button font and its pairs were swapped (pairs: 1 A/B, 2 X/Y)
     if (n < 12 || memcmp(f, "OTTO", 4)) return 0;
     uint32_t map, len, g[4];
@@ -1584,22 +1554,7 @@ static int lb_swap_font(uint8_t *f, size_t n, int pairs) {   // 1 when this is t
     if (!pn_hz_font_table(f, n, "CFF ", &co, &cl, &crec) || !pn_hz_font_table(f, n, "hmtx", &ho, &hl, &hrec) || !pn_hz_font_table(f, n, "hhea", &eo, &el, NULL) || el < 36
         || !pn_hz_font_table(f, n, "head", &ao, &al, &arec) || al < 12) return 0;
     uint16_t nhm = lb_be16(f + eo + 34); for (int i = 0; i < 4; i++) if ((uint32_t)g[i] >= nhm || 4u * (uint32_t)g[i] + 4 > hl) return 0;
-    uint8_t *cff = f + co; uint32_t csat; if (!lb_charstrings(cff, cl, &csat)) return 0;
-    const uint8_t *offs, *data, *after; uint16_t cnt; uint8_t osz;
-    if (!lb_index(cff + csat, cff + cl, &cnt, &osz, &offs, &data, &after)) return 0;
-    for (int i = 0; i < 4; i++) if (g[i] >= cnt) return 0;
-    uint32_t total = lb_off(offs, osz, cnt) - 1; uint8_t *nd = malloc(total ? total : 1); uint32_t *no = malloc(sizeof *no * (cnt + 1u)); if (!nd || !no) { free(nd); free(no); return 0; }
-    uint32_t pos = 0;
-    for (uint32_t k = 0; k < cnt; k++) {
-        uint32_t src = k;
-        if (pairs & 1) src = k == (uint32_t)g[0] ? (uint32_t)g[1] : k == (uint32_t)g[1] ? (uint32_t)g[0] : src;
-        if (pairs & 2) src = k == (uint32_t)g[2] ? (uint32_t)g[3] : k == (uint32_t)g[3] ? (uint32_t)g[2] : src;
-        uint32_t a = lb_off(offs, osz, src) - 1, b = lb_off(offs, osz, src + 1) - 1; no[k] = pos; memcpy(nd + pos, data + 1 + a, b - a); pos += b - a;
-    }
-    no[cnt] = pos;
-    uint8_t *wo = (uint8_t *)(uintptr_t)offs;
-    for (uint32_t k = 0; k <= cnt; k++) { uint32_t v = no[k] + 1; for (int b = osz - 1; b >= 0; b--) { wo[k * osz + b] = (uint8_t)v; v >>= 8; } }
-    memcpy((uint8_t *)(uintptr_t)data + 1, nd, total); free(nd); free(no);
+    if (!pn_hz_font_swap_charstrings(f + co, cl, g, pairs)) return 0;
     uint8_t *hm = f + ho, t[4];
     for (int i = 0; i < 4; i += 2) if (pairs >> (i / 2) & 1) { memcpy(t, hm + 4 * g[i], 4); memcpy(hm + 4 * g[i], hm + 4 * g[i + 1], 4); memcpy(hm + 4 * g[i + 1], t, 4); }
     lb_put32(f + ao + 8, 0);

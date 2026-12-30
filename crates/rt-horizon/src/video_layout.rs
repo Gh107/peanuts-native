@@ -1,5 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Video decoder buffer layouts and timing samples. The pool and its locks stay in hle_codec_video.c.
+//! Video decoder buffer layouts, submission queue and timing samples. The pool and its locks stay in hle_codec_video.c.
+
+/// Leave room for eight packets already in flight when the event clears.
+pub const PN_VIDEO_HOLD: i32 = 12;
+pub const PN_VIDEO_PACKETS: i32 = 64;
+pub const PN_VIDEO_READY: i32 = PN_VIDEO_HOLD - 8;
+pub const PN_VIDEO_PACKET_READY: i32 = PN_VIDEO_PACKETS - 8;
+
+#[repr(C)]
+pub struct PnVideoQueue {
+    pub ready: bool,
+    pub full: bool,
+    pub signal: bool,
+}
+
+/// With a worker, held pictures can stall decoding but cannot fill the
+/// separate packet queue. Without one, packets and pictures share capacity.
+/// Only signal for a submission or a transition back to ready. Some players
+/// count each signal as permission for one more packet.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_video_queue(
+    threaded: bool,
+    held: i32,
+    queued: i32,
+    took: bool,
+    was_ready: bool,
+) -> PnVideoQueue {
+    let (load, threshold, capacity) = if threaded {
+        (queued, PN_VIDEO_PACKET_READY, PN_VIDEO_PACKETS)
+    } else {
+        (held.saturating_add(queued), PN_VIDEO_READY, PN_VIDEO_HOLD)
+    };
+    let ready = load < threshold;
+    PnVideoQueue {
+        ready,
+        full: load >= capacity,
+        signal: ready && (took || !was_ready),
+    }
+}
 
 /// A Metal buffer over one picture needs a 16 KiB page boundary.
 pub const PN_VIDEO_ALIGNMENT: u64 = 0x4000;
@@ -62,6 +100,34 @@ pub unsafe extern "C" fn pn_hz_video_timing(samples: *mut f32, n: u32) -> PnVide
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submission_readiness_tracks_the_active_queue() {
+        for threaded in [false, true] {
+            for held in 0..=28 {
+                for queued in 0..=64 {
+                    let (load, limit) = if threaded {
+                        (queued, 64)
+                    } else {
+                        (held + queued, 12)
+                    };
+                    let ready = load < limit - 8;
+                    let same = pn_hz_video_queue(threaded, held, queued, false, true);
+                    assert_eq!(same.ready, ready);
+                    assert_eq!(same.full, load >= limit);
+                    assert!(!same.signal);
+                    assert_eq!(
+                        pn_hz_video_queue(threaded, held, queued, true, true).signal,
+                        ready
+                    );
+                    assert_eq!(
+                        pn_hz_video_queue(threaded, held, queued, false, false).signal,
+                        ready
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn codec_percentiles_and_strict_late_threshold() {

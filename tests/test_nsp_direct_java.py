@@ -209,13 +209,32 @@ public final class NspDirectJvmTest {
         check(!NspDirect.canDirect(Arrays.asList(baseNsp, nszFile)), "canDirect false for NSZ");
         check(!NspDirect.canDirect(List.of(new File(root, "bad|name.nsp"))), "canDirect false for pipe");
 
+        // Existing format 1 games can play. A rebuild records the exact selection.
+        check(!NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "upgrade old manifest on rebuild");
+        String pick = "0100AAAA0000B000/131072/" + "a".repeat(32) + "/" + "b".repeat(32);
+        String addon = "0100AAAA0000B000/0/0100AAAA0000C001/" + "c".repeat(32);
+        String v2 = manifest.replace("format\t1", "format\t2").stripTrailing() + "\t" + addon + "\npick\t" + pick + "\n";
+        for (File f : Arrays.asList(baseNsp, updNsp, dlcNsp))
+            v2 += "source\t" + f.length() + "\t" + f.lastModified() / 1000 + "\t" + f + "\n";
+        Files.writeString(new File(direct, NspDirect.MANIFEST).toPath(), v2);
+        checkParity(direct, "selected");
+        check(!NspDirect.upToDate(direct, "0100AAAA0000C000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "same files, different game");
+        check(NspDirect.romfsSpec(direct).equals(wantSpec + "|pick/" + pick), "selected program");
+        check(DumpLayout.Direct.read(direct).aoc.get(1).target().equals(NspDirect.read(direct).aocSpec(1)), "same selected DLC");
+        long timestamp = updNsp.lastModified();
+        byte[] oldUpdate = Files.readAllBytes(updNsp.toPath());
+        Files.write(updNsp.toPath(), new byte[oldUpdate.length + 1000]);
+        check(updNsp.setLastModified(timestamp) && !NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "same timestamp, different size");
+        Files.write(updNsp.toPath(), oldUpdate);
+        check(updNsp.setLastModified(timestamp), "restore timestamp");
+
         // upToDate + referencedFiles (Free up space safety)
-        check(NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate true for same inputs");
-        check(!NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp)), "upToDate false when DLC list changed");
+        check(NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate true for same inputs");
+        check(!NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp)), "upToDate false when DLC list changed");
         File killed = new File(direct, NspDirect.MANIFEST + ".partial");
-        check(killed.createNewFile() && !NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate false after an import killed in its swap");
+        check(killed.createNewFile() && !NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "upToDate false after an import killed in its swap");
         check(NspDirect.unfinished(direct), "Home asks for a build after an import killed in its swap");
-        check(killed.delete() && NspDirect.upToDate(direct, Arrays.asList(baseNsp, updNsp, dlcNsp)), "and true once it is right again");
+        check(killed.delete() && NspDirect.upToDate(direct, "0100AAAA0000B000", Arrays.asList(baseNsp, updNsp, dlcNsp)), "and true once it is right again");
         File code = new File(direct, "updates/131072/exefs/main"), aside = new File(root, "main-aside");
         check(!NspDirect.unfinished(direct) && code.renameTo(aside) && NspDirect.unfinished(direct) && aside.renameTo(code) && !NspDirect.unfinished(direct), "unfinished without the version's code");
         check(!NspDirect.unfinished(root), "a folder that is no direct game is not unfinished");
@@ -223,6 +242,7 @@ public final class NspDirectJvmTest {
         check(refs.contains(NspDirect.canon(baseNsp)) && refs.contains(NspDirect.canon(updNsp)) && refs.contains(NspDirect.canon(dlcNsp)),
                 "referencedFiles protects base, update, and DLC");
 
+        Files.writeString(new File(direct, NspDirect.MANIFEST).toPath(), manifest);
         // 2. DumpLayout integration
         check(DumpLayout.versions(direct).equals(List.of(131072L)), "DumpLayout.versions finds 131072");
         check(DumpLayout.hasRomfs(direct, 131072L), "DumpLayout.hasRomfs true");
@@ -408,7 +428,12 @@ public final class NspDirectJvmTest {
             check(f.equals(NspDirect.playersFile(held, Arrays.asList(baseNsp))), "found though it is no input: " + f);
             check(f.delete(), "removed again");
         }
-        java.nio.file.Path alias = Files.createSymbolicLink(new File(root, "alias").toPath(), held.toPath());   // as /sdcard for /storage/emulated/0
+        java.nio.file.Path alias = new File(root, "alias").toPath();
+        if (File.separatorChar == '\\') {
+            // Windows directory junctions exercise the same alias without a symlink privilege.
+            Process junction = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", "alias", "held\\direct").directory(root).start();
+            check(junction.waitFor() == 0 && Files.isSameFile(alias, held.toPath()), "directory junction");
+        } else Files.createSymbolicLink(alias, held.toPath());   // as /sdcard for /storage/emulated/0
         Files.write(staged.toPath(), new byte[] {2});
         check(staged.equals(NspDirect.playersFile(held, Arrays.asList(alias.resolve(".staging/update.nsp").toFile()))), "an input under another name of the folder");
         for (File f : new File[] {inBase, inCode, foreign, old, deep, hidden}) { f.getParentFile().mkdirs(); Files.write(f.toPath(), new byte[] {2}); }
@@ -489,7 +514,7 @@ class NspDirectWiring(unittest.TestCase):
         self.assertIn('boolean ok = r.take.asAll(Importer.parts(inputs, importId(r)));', svc)
         self.assertIn('NspDirect.canDirect(inputs) && directTakes(r, inputs)) {', svc, 'a fresh build goes direct only for a choice direct gives')
         self.assertIn('boolean takeOk = directTakes(r, desired);', svc)
-        self.assertIn('if (takeOk && NspDirect.upToDate(r.base, desired)) {', svc, 'a direct game rebuilt with another choice becomes a .nup')
+        self.assertIn('if (takeOk && NspDirect.upToDate(r.base, r.titleId, desired)) {', svc, 'a direct game rebuilt with another choice becomes a .nup')
         self.assertIn('File nup = runNupImport(r, desired, dir, out, false, dir, packVolume);', svc, "the .nup from the direct folder's files, with the choice")
         self.assertIn('public boolean asAll(Collection<Reimport.Part> files) { return all() || !files.isEmpty() && holds(files, files); }',
                       self.read(BUILD / 'FileChoice.java'))

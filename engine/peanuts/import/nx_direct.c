@@ -31,15 +31,8 @@ static const char *leaf_of(const char *p) {
     return s ? s + 1 : p;
 }
 
-static int parse_tid16(const char *s, uint64_t *out) {
-    if (!s || strlen(s) != 16) return -1;
-    uint8_t b[8];
-    if (nx_hex(s, b, 8)) return -1;
-    uint64_t v = 0;
-    for (int i = 0; i < 8; i++) v = (v << 8) | b[i];
-    *out = v;
-    return 0;
-}
+uint64_t nx_dump_app(const char *s);
+const char *nx_direct_paths(const char *spec, char *paths);
 
 static int has_ncz(const NxContainer *c, char *out_name, size_t n) {
     for (int i = 0; i < c->n; i++) {
@@ -341,6 +334,39 @@ static int valid_manifest_path(const char *p) {
     return p && *p && !strpbrk(p, "|\n\r\t");
 }
 
+// Rust parses the RomFS header before the I/O shim allocates the two tables.
+// The completed index owns just one allocation at entries (nx_flat.rs).
+typedef struct { uint64_t dm, dms, fm, fms, data, end; } DumpLayout;
+typedef struct { NxRomfsEnt *entries; uint64_t *offsets; char *names; uint64_t count, bytes; } DumpIndex;
+const char *nx_table_layout(const uint8_t *header, uint64_t start, uint64_t end, DumpLayout *layout);
+const char *nx_table_index(const DumpLayout *layout, const uint8_t *dm, const uint8_t *fm, _Bool host, DumpIndex *out);
+
+static int dump_index(NxNca *n, int sec, DumpIndex *out) {
+    if (nx_sec_prepare(n, sec)) return -1;
+    const NxSection *s = &n->sec[sec];
+    uint64_t end = s->bktr ? s->bktr->total : s->size;
+    if (s->comp) {
+        if (s->comp->total > UINT64_MAX - s->data_off) { nx_err("RomFS section too large"); return -1; }
+        end = s->data_off + s->comp->total;
+    }
+    uint8_t header[0x50];
+    if (nx_sec_read(n, sec, s->data_off, header, sizeof header)) return -1;
+    DumpLayout l;
+    const char *error = nx_table_layout(header, s->data_off, end, &l);
+    if (error) { nx_err("%s: %s", n->id, error); return -1; }
+    uint8_t *dm = malloc((size_t)(l.dms + l.fms) + 1);
+    if (!dm) { nx_err("out of memory for RomFS tables"); return -1; }
+    uint8_t *fm = dm + l.dms;
+    int rc = -1;
+    if (!nx_sec_read(n, sec, l.dm, dm, (size_t)l.dms) && !nx_sec_read(n, sec, l.fm, fm, (size_t)l.fms)) {
+        error = nx_table_index(&l, dm, fm, 0, out);
+        if (error) nx_err("%s: %s", n->id, error);
+        else rc = 0;
+    }
+    free(dm);
+    return rc;
+}
+
 typedef struct DirectSrc {
     NxContainer c;
     NxTitle *ts;
@@ -350,7 +376,7 @@ typedef struct DirectSrc {
 
 typedef struct DirectAoc {
     int index;
-    uint64_t tid;
+    const NxTitle *title;
     const char *path;
 } DirectAoc;
 
@@ -359,12 +385,15 @@ static int cmp_aoc(const void *a, const void *b) {
     return x->index < y->index ? -1 : x->index > y->index ? 1 : 0;
 }
 
+typedef struct { const NxTitle *base, *update, *addon; } Selection;
+_Bool nx_direct_choose(NxTitle *const *titles, const int *counts, int n, int index, const char *pick, Selection *out);
+
 int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_inputs, const char *base_title_id,
                            void (*progress)(void *user, const char *step, long long done, long long total), void *user) {
     DirectSrc *src = NULL;
     DirectAoc *aocs = NULL;
     int naoc = 0, aoc_cap = 0, rc = -1;
-    uint64_t base_tid = 0;
+    uint64_t base_tid = nx_dump_app(base_title_id);
     NxNca base_prog, upd_prog;
     int has_base_prog = 0, has_upd_prog = 0;
     char stage[1300] = "";   // the new version's ExeFS goes here first: a failed or stopped extract leaves the earlier one as it was
@@ -373,7 +402,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
 
     if (!nx_keys.loaded) { nx_err("keys not loaded (nximport_keys)"); return -1; }
     if (!out_dir || !*out_dir) { nx_err("no output directory"); return -1; }
-    if (parse_tid16(base_title_id, &base_tid)) { nx_err("bad base title id %s", base_title_id ? base_title_id : "(null)"); return -1; }
+    if (!base_tid) { nx_err("bad base title id %s", base_title_id ? base_title_id : "(null)"); return -1; }
     if (n_inputs < 1 || !inputs) { nx_err("no inputs"); return -1; }
 
     for (int i = 0; i < n_inputs; i++) {
@@ -394,7 +423,7 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
         char ncz[256] = "";
         if (has_ncz(&src[i].c, ncz, sizeof ncz))
             NX_FAIL("%s is a compressed dump (NSZ / XCZ: it holds %s), which cannot be read directly: import it to a .nup", leaf_of(inputs[i]), ncz);
-        if (nx_container_titles(&src[i].c, &src[i].ts, &src[i].n)) goto fail;
+        if (nx_dump_titles(&src[i].c, &src[i].ts, &src[i].n)) goto fail;
     }
 
     const NxTitle *base = NULL, *upd = NULL;
@@ -441,15 +470,12 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     } else {
         NX_FAIL("the game %s has no RomFS section", base_title_id);
     }
+    if (!base) NX_FAIL("the base dump must be among the files for title %s", base_title_id);
     if (!crypt_supported(rom_nca, rom_sec, 1, role)) goto fail;
-    if (nx_sec_prepare(rom_nca, rom_sec)) goto fail;
-    {
-        NxNode *rtree = nx_romfs_tree(rom_nca, rom_sec);
-        if (!rtree) goto fail;
-        int empty = rtree->nkids == 0;
-        nx_node_free(rtree);
-        if (empty) NX_FAIL("the game %s has an empty RomFS", base_title_id);
-    }
+    DumpIndex check;
+    if (dump_index(rom_nca, rom_sec, &check)) goto fail;
+    free(check.entries);
+    if (check.count == 1) NX_FAIL("the game %s has an empty RomFS", base_title_id);
 
     // Validate any add-on content (DLC) in the inputs
     for (int i = 0; i < n_inputs; i++) {
@@ -465,19 +491,17 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
             if (open_direct_nca(&dn, t, t->data, "add-on data")) goto fail;
             int ds = nx_nca_find_section(&dn, NX_FS_ROMFS);
             if (ds < 0) { nx_nca_close(&dn); continue; }   // metadata-only DLC with no RomFS (unlock key)
-            if (!crypt_supported(&dn, ds, 0, "add-on") || nx_sec_prepare(&dn, ds)) { nx_nca_close(&dn); goto fail; }
-            NxNode *dt = nx_romfs_tree(&dn, ds);
+            int bad = !crypt_supported(&dn, ds, 0, "add-on") || dump_index(&dn, ds, &check);
             nx_nca_close(&dn);
-            if (!dt) goto fail;
-            nx_node_free(dt);
+            if (bad) goto fail;
+            free(check.entries);
             if (naoc == aoc_cap) {
                 int nc = aoc_cap ? aoc_cap * 2 : 8;
                 DirectAoc *na = realloc(aocs, sizeof *na * (size_t)nc);
                 if (!na) NX_FAIL("out of memory");
                 aocs = na; aoc_cap = nc;
             }
-            aocs[naoc].index = idx; aocs[naoc].tid = t->title_id; aocs[naoc].path = src[i].path;
-            naoc++;
+            aocs[naoc++] = (DirectAoc){ idx, t, src[i].path };
         }
     }
     if (naoc > 1) qsort(aocs, (size_t)naoc, sizeof *aocs, cmp_aoc);
@@ -538,11 +562,23 @@ int nximport_extract_exefs(const char *out_dir, const char **inputs, int n_input
     {   // nsp-direct.tsv, written atomically
         FILE *mf = fopen(mtmp, "wb");
         if (!mf) NX_FAIL("cannot create %s: %s", mtmp, strerror(errno));
-        fprintf(mf, "format\t1\ntitle_id\t%016llX\nversion\t%u\n", (unsigned long long)base_tid, ver);
-        if (base_path) fprintf(mf, "base\t%s\n", base_path);
+        fprintf(mf, "format\t2\ntitle_id\t%016llX\nversion\t%u\n", (unsigned long long)base_tid, ver);
+        fprintf(mf, "base\t%s\n", base_path);
         if (upd_path) fprintf(mf, "update\t%s\n", upd_path);
-        for (int i = 0; i < naoc; i++)
-            fprintf(mf, "aoc\t%d\t%016llX\t%s\n", aocs[i].index, (unsigned long long)aocs[i].tid, aocs[i].path);
+        fprintf(mf, "pick\t%016llX/%u/%s/%s\n", (unsigned long long)base_tid, ver, base->program, upd ? upd->program : "-");
+        for (int i = 0; i < naoc; i++) {
+            const NxTitle *t = aocs[i].title;
+            fprintf(mf, "aoc\t%d\t%016llX\t%s\t%016llX/%u/%016llX/%s\n", aocs[i].index, (unsigned long long)t->title_id,
+                    aocs[i].path, (unsigned long long)base_tid, t->version, (unsigned long long)t->title_id, t->data);
+        }
+        for (int i = 0; i < n_inputs; i++) {
+            struct stat st;
+            if (fstat(src[i].c.fd, &st)) {
+                fclose(mf); unlink(mtmp);
+                NX_FAIL("cannot get source size for %s", inputs[i]);
+            }
+            fprintf(mf, "source\t%lld\t%lld\t%s\n", (long long)st.st_size, (long long)st.st_mtime, inputs[i]);
+        }
         int ferr = ferror(mf) || fflush(mf) || fsync(fileno(mf));
         if (fclose(mf) || ferr) { unlink(mtmp); NX_FAIL("failed writing %s", mtmp); }
         // Only now, so that DumpLayout sees one version. The new manifest is the last step: whatever fails before it brings the earlier version back
@@ -592,39 +628,12 @@ struct NxRomfs {
     int has_base, has_upd;
     NxNca *top;
     int sec;
-    uint64_t n;
-    NxRomfsEnt *e;
-    uint64_t *offs;      // per-entry NCA section offset for files (0 for dirs)
-    char *names;
-    uint64_t pool_size;
+    DumpIndex index;
 };
 
-// The index and its lookup: crates/rt-host/src/nx_flat.rs, which reads an NxNode by these offsets
-_Static_assert(offsetof(NxNode, is_dir) == 8 && offsetof(NxNode, kids) == 16 && offsetof(NxNode, nkids) == 24 && offsetof(NxNode, size) == 32 && offsetof(NxNode, off) == 56, "nx_flat.rs Node");
-int nx_flat_count(const NxNode *root, uint64_t *entries, uint64_t *names, uint64_t *dirs);
-_Bool nx_flat_fill(const NxNode *root, const NxNode **queue, uint64_t dirs, NxRomfsEnt *e, uint64_t *offs, uint64_t entries, char *names, uint64_t names_len);
+_Static_assert(sizeof(NxRomfsEnt) == 24 && offsetof(NxRomfsEnt, is_dir) == 22, "nx_flat.rs RomfsEnt");
+int64_t nx_dump_range(uint64_t start, uint64_t size, uint64_t off, size_t len, uint64_t *at);
 int64_t nx_flat_find(const NxRomfsEnt *e, uint64_t entries, const char *names, uint64_t names_len, const char *path);
-
-static int build_flat_index(NxRomfs *r, const NxNode *root) {
-    uint64_t dirs = 0;
-    int bad = nx_flat_count(root, &r->n, &r->pool_size, &dirs);
-    if (bad) {
-        nx_err(bad == -1 ? "RomFS contains an invalid entry name" : "RomFS has too many entries");
-        return -1;
-    }
-    const NxNode **queue = calloc((size_t)dirs, sizeof *queue);
-    r->e = calloc((size_t)r->n, sizeof *r->e);
-    r->offs = calloc((size_t)r->n, sizeof *r->offs);
-    r->names = calloc((size_t)(r->pool_size ? r->pool_size : 1), 1);
-    int ok = queue && r->e && r->offs && r->names;
-    if (!ok) nx_err("out of memory");
-    else if (!nx_flat_fill(root, queue, dirs, r->e, r->offs, r->n, r->names, r->pool_size)) {
-        nx_err("the RomFS index is not of the size counted");
-        ok = 0;
-    }
-    free(queue);
-    return ok ? 0 : -1;
-}
 
 void nximport_romfs_close(NxRomfs *r) {
     if (!r) return;
@@ -634,15 +643,12 @@ void nximport_romfs_close(NxRomfs *r) {
         free(r->ts[i]);
         nx_container_close(&r->c[i]);
     }
-    free(r->e);
-    free(r->offs);
-    free(r->names);
+    free(r->index.entries);
     free(r);
 }
 
 NxRomfs *nximport_romfs_open(const char *spec) {
     NxRomfs *r = NULL;
-    NxNode *tree = NULL;
     char parts[2048];
     int aoc = -1;
 
@@ -655,7 +661,7 @@ NxRomfs *nximport_romfs_open(const char *spec) {
     if (!(r = calloc(1, sizeof *r))) { nx_err("out of memory"); goto fail; }
     for (int i = 0; i < DIRECT_MAX_FILES; i++) r->c[i].fd = -1;
 
-    strcpy(parts, spec + 4);
+    const char *pick = nx_direct_paths(spec + 4, parts);
     for (char *p = parts, *next; p; p = next) {
         if ((next = strchr(p, '|'))) *next++ = 0;
         if (!strncmp(p, "aoc/", 4) && p[4] && strspn(p + 4, "0123456789") == strlen(p + 4) && !next) {
@@ -671,32 +677,24 @@ NxRomfs *nximport_romfs_open(const char *spec) {
         char ncz[256] = "";
         if (has_ncz(c, ncz, sizeof ncz))
             NX_FAIL("%s is a compressed dump (NSZ / XCZ: %s), which cannot be read directly", leaf_of(p), ncz);
-        if (nx_container_titles(c, &r->ts[r->nc - 1], &r->nts[r->nc - 1])) goto fail;
+        if (nx_dump_titles(c, &r->ts[r->nc - 1], &r->nts[r->nc - 1])) goto fail;
     }
     if (!r->nc) NX_FAIL("no file in dump spec");
 
+    Selection selected;
+    if (!nx_direct_choose(r->ts, r->nts, r->nc, aoc, pick, &selected)) {
+        if (pick) NX_FAIL("the selected dump content changed or is missing");
+        if (aoc >= 0) NX_FAIL("no add-on content %d in the dump", aoc);
+        NX_FAIL("no base or update of a game in the dump");
+    }
     if (aoc >= 0) {
-        const NxTitle *t = NULL;
-        for (int i = 0; i < r->nc && !t; i++)
-            for (int k = 0; k < r->nts[i] && !t; k++)
-                if (r->ts[i][k].kind == 2 && (int)(r->ts[i][k].title_id & 0xfff) == aoc) t = &r->ts[i][k];
-        if (!t) NX_FAIL("no add-on content %d in the dump", aoc);
+        const NxTitle *t = selected.addon;
         if (open_direct_nca(&r->base, t, t->data, "add-on data")) goto fail;
         r->has_base = 1; r->top = &r->base; r->sec = nx_nca_find_section(r->top, NX_FS_ROMFS);
         if (r->sec < 0) NX_FAIL("add-on %016llx has no RomFS", (unsigned long long)t->title_id);
         if (!crypt_supported(r->top, r->sec, 0, "add-on")) goto fail;
     } else {
-        const NxTitle *base = NULL, *upd = NULL;
-        for (int i = 0; i < r->nc; i++)
-            for (int k = 0; k < r->nts[i]; k++)
-                if (r->ts[i][k].kind == 0 && !base) base = &r->ts[i][k];
-        uint64_t app = base ? base->title_id : 0;
-        for (int i = 0; i < r->nc; i++)
-            for (int k = 0; k < r->nts[i]; k++) {
-                const NxTitle *x = &r->ts[i][k];
-                if (x->kind == 1 && (!app || x->app_id == app) && (!upd || x->version > upd->version)) upd = x;
-            }
-        if (!base && !upd) NX_FAIL("no base or update of a game in the dump");
+        const NxTitle *base = selected.base, *upd = selected.update;
         int brom = -1, urom = -1;
         const char *role = "base";
         if (base) { if (open_direct_nca(&r->base, base, base->program, "base program")) goto fail; r->has_base = 1; brom = nx_nca_find_section(&r->base, NX_FS_ROMFS); }
@@ -716,46 +714,43 @@ NxRomfs *nximport_romfs_open(const char *spec) {
     }
 
     if (nx_sec_share(r->top, r->sec)) goto fail;
-    if (!(tree = nx_romfs_tree(r->top, r->sec))) goto fail;
-    if (build_flat_index(r, tree)) goto fail;
-    nx_node_free(tree);
+    if (dump_index(r->top, r->sec, &r->index)) goto fail;
     pthread_mutex_unlock(&g_direct_mu);
     return r;
 
 fail:
-    nx_node_free(tree);
     nximport_romfs_close(r);
     pthread_mutex_unlock(&g_direct_mu);
     return NULL;
 }
 
-uint64_t nximport_romfs_count(const NxRomfs *r) { return r ? r->n : 0; }
-const NxRomfsEnt *nximport_romfs_entries(const NxRomfs *r) { return r ? r->e : NULL; }
+uint64_t nximport_romfs_count(const NxRomfs *r) { return r ? r->index.count : 0; }
+const NxRomfsEnt *nximport_romfs_entries(const NxRomfs *r) { return r ? r->index.entries : NULL; }
 const char *nximport_romfs_names(const NxRomfs *r, uint64_t *pool_size) {
-    if (pool_size) *pool_size = r ? r->pool_size : 0;
-    return r ? r->names : NULL;
+    if (pool_size) *pool_size = r ? r->index.bytes : 0;
+    return r ? r->index.names : NULL;
 }
 
 int64_t nximport_romfs_find(const NxRomfs *r, const char *rel_path) {
-    if (!r || !r->n) return -1;
+    if (!r || !r->index.count) return -1;
     if (!rel_path) return 0;
-    return nx_flat_find(r->e, r->n, r->names, r->pool_size, rel_path);
+    return nx_flat_find(r->index.entries, r->index.count, r->index.names, r->index.bytes, rel_path);
 }
 
 int64_t nximport_romfs_read(const NxRomfs *r, uint64_t idx, uint64_t off, void *buf, size_t len) {
-    if (!r || idx >= r->n || r->e[idx].is_dir) { nx_err("invalid RomFS file entry"); return -1; }
-    uint64_t sz = r->e[idx].size;
-    if (off >= sz || !len) return 0;
-    if (len > sz - off) len = (size_t)(sz - off);
-    if (nx_sec_read_tc(r->top, r->sec, r->offs[idx] + off, buf, len, NULL)) return -1;
-    return (int64_t)len;
+    if (!r || idx >= r->index.count || r->index.entries[idx].is_dir) { nx_err("invalid RomFS file entry"); return -1; }
+    uint64_t at;
+    int64_t count = nx_dump_range(r->index.offsets[idx], r->index.entries[idx].size, off, len, &at);
+    if (count < 0) { nx_err("invalid RomFS file range"); return -1; }
+    if (count && nx_sec_read_tc(r->top, r->sec, at, buf, (size_t)count, NULL)) return -1;
+    return count;
 }
 
 int64_t nximport_romfs_read_file(const char *spec, const char *rel_path, void *buf, size_t max_len) {
     NxRomfs *r = nximport_romfs_open(spec);
     if (!r) return -1;
     int64_t idx = nximport_romfs_find(r, rel_path);
-    if (idx < 0 || r->e[idx].is_dir) {
+    if (idx < 0 || r->index.entries[idx].is_dir) {
         nx_err("%s: %s not found", spec, rel_path ? rel_path : "");
         nximport_romfs_close(r);
         return -1;

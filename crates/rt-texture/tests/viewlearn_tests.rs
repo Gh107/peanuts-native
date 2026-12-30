@@ -190,3 +190,17 @@ fn first_pair_and_eviction() {
     t.learn(RGBA8, R32F, 32, 32, false);
     assert_eq!(t.text(), format!("{RGBA8} {R32F} 32 32\n"));
 }
+
+#[test]
+fn a_persistent_use_promotes_a_run_only_pair_once_without_eviction() {
+    let mut t = ViewLearn::new(1);
+    t.learn(RGBA8, R32U, 8, 8, true);
+    assert_eq!(t.learn(RGBA8, R32U, 8, 8, false), Learned::Promoted);
+    for run in [true, false] {
+        assert_eq!(t.learn(RGBA8, R32U, 8, 8, run), Learned::Known);
+    }
+    let mut next = ViewLearn::new(1);
+    assert_eq!(next.read(&t.text()), (1, 0));
+    assert_eq!(next.formats(RGBA8, 8, 8, false, 8), [R32U]);
+    assert!(next.formats(RGBA8, 16, 8, false, 8).is_empty());
+}
