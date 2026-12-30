@@ -335,36 +335,51 @@ impl GuestMap {
         let n_segs = self.segs.len();
         let active_holes = holes.filter(|h| !h.is_empty());
 
-        let mut direct: Vec<(u64, u64, u64)> = Vec::new();
-        let mut direct_total = 0usize;
+        let nvr = v_lo.len().min(v_hi.len()).min(p_lo.len());
+        let mut direct = Vec::new();
+        let mut n_direct = 0;
+        let mut direct_overflow = false;
         if max > 0 {
-            for s in &self.segs {
-                if s.bda == 0 {
-                    continue;
+            // Without virtual runs the segment walk is already in output order.
+            // Emit it directly and stop at the first *visible* piece that does not fit.
+            let mut emit = |lo, hi, bda| {
+                if n_direct == max {
+                    return false;
                 }
-                if direct.len() >= max {
-                    direct_total += 1;
+                if nvr == 0 {
+                    out_lo[n_direct] = lo;
+                    out_hi[n_direct] = hi;
+                    out_bda[n_direct] = bda;
+                } else {
+                    direct.push((lo, hi, bda));
+                }
+                n_direct += 1;
+                true
+            };
+            'segments: for s in &self.segs {
+                if s.bda == 0 {
                     continue;
                 }
                 match active_holes {
                     Some(h) if h.over(s.lo, s.hi) => {
                         let mut at = s.lo;
                         while let Some(p) = h.next_piece(s.hi, &mut at) {
-                            direct_total += 1;
-                            if direct.len() < max {
-                                direct.push((p.lo, p.hi, s.bda.wrapping_add(p.lo - s.lo)));
+                            if !emit(p.lo, p.hi, s.bda.wrapping_add(p.lo - s.lo)) {
+                                direct_overflow = true;
+                                break 'segments;
                             }
                         }
                     }
                     _ => {
-                        direct_total += 1;
-                        direct.push((s.lo, s.hi, s.bda));
+                        if !emit(s.lo, s.hi, s.bda) {
+                            direct_overflow = true;
+                            break;
+                        }
                     }
                 }
             }
         }
 
-        let nvr = v_lo.len().min(v_hi.len()).min(p_lo.len());
         let mut virt: Vec<(u64, u64, u64)> = Vec::new();
         let mut virt_bytes = 0u64;
         let mut virt_overflow = false;
@@ -422,23 +437,15 @@ impl GuestMap {
             }
         }
 
-        let n_direct = direct.len();
         let n_virt = virt.len();
-        let n_out = if n_virt > 0 {
+        let n_out = if nvr > 0 {
             merge_chunks(&direct, &virt, out_lo, out_hi, out_bda, max)
         } else {
-            for (i, &(cl, ch, cb)) in direct.iter().enumerate() {
-                out_lo[i] = cl;
-                out_hi[i] = ch;
-                out_bda[i] = cb;
-            }
             n_direct
         };
-        let truncated = direct_total > max
+        let truncated = direct_overflow
             || virt_overflow
-            || (max > 0
-                && n_out == max
-                && (n_out < n_segs || n_out < n_direct.saturating_add(n_virt)));
+            || (max > 0 && n_out == max && n_out < n_direct.saturating_add(n_virt));
         PnChunksExport {
             n_out: n_out as i32,
             n_direct: n_direct as i32,
