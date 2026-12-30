@@ -48,6 +48,7 @@ pub use library::{
     ModuleWriteSpec, RawLibraryEntry, RawLibraryModule, SPIRV_MAGIC, decode_module_bytes,
     verify_library, verify_library_with_cancel, write_index_json, write_index_json_with_cancel,
     write_library, write_library_with_check, zstd_decompress_module,
+    zstd_decompress_module_with_limit,
 };
 pub use pipeline::{
     ClassifiedBinding, DEFAULT_ZSTD_LEVEL, DrvReadInfo, FinishInput, FinishOutcome, FinishedModule,

@@ -236,18 +236,32 @@ thread_local! {
     static THREAD_CCTX: RefCell<Option<CCtxGuard>> = const { RefCell::new(None) };
 }
 
+/// Normalizes a Zstd compression level to match libzstd 1.5.6 positive levels:
+/// `0` maps to `ZSTD_CLEVEL_DEFAULT` (`3`), and all other values clamp to `1..=22`.
+pub fn normalize_compression_level(level: i32) -> i32 {
+    if level == 0 { 3 } else { level.clamp(1, 22) }
+}
+
 /// Compresses `src` into a single RFC 8878 Zstandard frame at `level`.
 ///
 /// Reuses a per-thread `ZSTD_CCtx` (mirroring `packer/shader_save.py`) so repeated
 /// calls on worker threads avoid re-allocating high-level compression tables.
+/// `level` is normalized via [`normalize_compression_level`] (`0 -> 3`, clamped to `1..=22`).
 pub fn compress(src: &[u8], level: i32) -> Result<Vec<u8>, ArchiveError> {
-    // SAFETY: `ZSTD_compressBound` is a pure query returning 0 or an error code on overflow.
+    let level = normalize_compression_level(level);
+    // SAFETY: `ZSTD_compressBound` is a pure query returning an error code on overflow.
     let bound = unsafe { ZSTD_compressBound(src.len()) };
-    if unsafe { ZSTD_isError(bound) } != 0 || bound == 0 || bound > isize::MAX as usize {
+    if unsafe { ZSTD_isError(bound) } != 0 {
+        return Err(ArchiveError::CorruptData {
+            format: "Zstd",
+            detail: format!("ZSTD_compressBound failed: {}", zstd_error_name(bound)),
+        });
+    }
+    if bound == 0 || bound > isize::MAX as usize {
         return Err(ArchiveError::SizeLimitExceeded {
             format: "Zstd",
             claimed: src.len() as u64,
-            limit: bound as u64,
+            limit: isize::MAX as u64,
         });
     }
 
@@ -519,5 +533,11 @@ mod tests {
         );
         let comp_rand = compress(&pseudo_random, 3).unwrap();
         assert!(comp_rand.len() >= pseudo_random.len());
+
+        // Level normalization: 0 -> 3, negative -> 1, > 22 -> 22.
+        assert_eq!(normalize_compression_level(0), 3);
+        assert_eq!(normalize_compression_level(-5), 1);
+        assert_eq!(normalize_compression_level(99), 22);
+        assert_eq!(compress(b"hello", 0).unwrap(), compress(b"hello", 3).unwrap());
     }
 }

@@ -75,14 +75,20 @@ impl Default for ZstdCompressor {
 
 impl ZstdCompressor {
     pub fn new(level: i32) -> Self {
-        Self { level }
+        Self {
+            level: archives::normalize_zstd_level(level),
+        }
     }
 
     pub fn from_env() -> Self {
-        let level = std::env::var("DMSH_VK_ZSTD_LEVEL")
-            .ok()
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .unwrap_or(DEFAULT_ZSTD_LEVEL);
+        let level = match std::env::var("DMSH_VK_ZSTD_LEVEL") {
+            Ok(v) if !v.trim().is_empty() => v
+                .trim()
+                .parse::<i32>()
+                .map(archives::normalize_zstd_level)
+                .unwrap_or(DEFAULT_ZSTD_LEVEL),
+            _ => DEFAULT_ZSTD_LEVEL,
+        };
         Self::new(level)
     }
 

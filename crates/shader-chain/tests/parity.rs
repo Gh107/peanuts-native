@@ -1021,4 +1021,69 @@ fn zstd_compressor_round_trip_and_raw_fallback() {
     )
     .unwrap();
     assert!(probs.is_empty(), "verify_library problems: {probs:?}");
+
+    // Ensure verify_library and LibraryReader::hash_of enforce module.size as the Zstd cap.
+    let bomb_lib_path = td.path.join("dmsh_vk_bomb.lib");
+    let big_spv = vec![0xAAu8; 4096];
+    let big_zstd = archives::zstd_compress(&big_spv, 3).unwrap();
+    assert!(big_zstd.len() < 128);
+    let bomb_entry = DmshVkEntry {
+        key: 0x20,
+        vin_types: 0,
+        stage: DMSH_VK_STAGE_FS,
+        mod_count: 1,
+        flags: 0,
+        mod_idx: 0,
+        bind_idx: 0,
+        bind_count: 0,
+        fout_types: 0,
+        local: [1, 1, 1],
+        fout_mask: 0,
+        uint_mask: 0,
+        shared: 0,
+        c1_off: 0,
+        c1_len: 0,
+        vin_mask: 0,
+        c1_off_hi: 0,
+        reserved: 0,
+    }
+    .to_bytes();
+    write_library(
+        &bomb_lib_path,
+        &meta,
+        vec![LibraryEntryInput {
+            key: 0x20,
+            entry: bomb_entry,
+            binds: Vec::new(),
+            c1: None,
+            modules: vec![ModuleWriteSpec {
+                variant: DMSH_VK_MOD_BASE,
+                decompressed_size: 16,
+                codec: DMSH_VK_CODEC_ZSTD,
+                payload: BlobSource::Bytes(big_zstd),
+            }],
+        }],
+        None,
+    )
+    .unwrap();
+    let bomb_probs = verify_library(
+        &bomb_lib_path,
+        zstd_decompress_module,
+        None::<fn(&[u8]) -> Result<(), String>>,
+    )
+    .unwrap();
+    assert_eq!(bomb_probs.len(), 1);
+    assert!(
+        bomb_probs[0].contains("exceeds limit") || bomb_probs[0].contains("limit"),
+        "expected size-limit error, got: {bomb_probs:?}"
+    );
+    let bomb_reader = LibraryReader::open(&bomb_lib_path).unwrap();
+    let err = bomb_reader
+        .hash_of(0, &zstd_decompress_module)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("exceeds limit") || err.contains("limit"),
+        "expected size-limit error from hash_of, got: {err}"
+    );
 }

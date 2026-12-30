@@ -407,11 +407,16 @@ fn resolve_compressor(
         return Ok((Arc::new(RawCompressor), true, 0));
     }
     let level = match cfg.env_flags.get("DMSH_VK_ZSTD_LEVEL").map(String::as_str) {
-        Some(v) if !v.trim().is_empty() => v
-            .trim()
-            .parse::<i32>()
-            .map_err(|_| format!("invalid DMSH_VK_ZSTD_LEVEL value: {v:?}"))?,
-        _ => match std::env::var("DMSH_VK_ZSTD_LEVEL") {
+        Some(v) => {
+            if v.trim().is_empty() {
+                DEFAULT_ZSTD_LEVEL
+            } else {
+                v.trim()
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid DMSH_VK_ZSTD_LEVEL value: {v:?}"))?
+            }
+        }
+        None => match std::env::var("DMSH_VK_ZSTD_LEVEL") {
             Ok(v) if !v.trim().is_empty() => v
                 .trim()
                 .parse::<i32>()
@@ -419,7 +424,9 @@ fn resolve_compressor(
             _ => DEFAULT_ZSTD_LEVEL,
         },
     };
-    Ok((Arc::new(ZstdCompressor::new(level)), false, level))
+    let compressor = ZstdCompressor::new(level);
+    let normalized = compressor.level();
+    Ok((Arc::new(compressor), false, normalized))
 }
 
 fn resolve_validator_mode(cfg: &ShaderChainConfig) -> Result<ValidatorMode, String> {
@@ -1547,7 +1554,7 @@ impl ShaderChainRunner for ShaderChainEngine {
         }
 
         // 4. Optional validated delta manifest reuse from compatible older cached libraries.
-        if let Some(manifest) = load_delta_manifest(req.profile_dir.as_deref()) {
+        if !raw_mode && let Some(manifest) = load_delta_manifest(req.profile_dir.as_deref()) {
             let manifest_ok = manifest.game == req.title_id
                 && manifest.version == vk_chain
                 && manifest.inputs == inputs_digest;
