@@ -28,13 +28,14 @@
 //! each driver's own. For a compiler that is known to crash ([`vendor_compiler`]) there is one list more,
 //! `<the system's pipeline cache>.phone.skip`: the pipelines that crashed inside the phone's own library, whichever
 //! driver led there. The crash handler adds them itself, so nothing else can get in: a crash in the installed driver's own code
-//! says nothing about the phone's. The system's driver reads that list; an installed one does once it has crashed there
+//! says nothing about the phone's. Nor does it add a careful pipeline below an installed driver, which may have changed
+//! what the compiler was given: the system's driver tries its own careful one first. The system's driver reads that list; an installed one does once it has crashed there
 //! itself ([`LEADS_ON`]), as it may as well hold a compiler of its own.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt::{self, Write as _};
 use std::fs::File;
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
@@ -439,6 +440,8 @@ static DRIVER_CODE: Code = [const { [const { AtomicU64::new(0) }; 2] }; 4];
 /// The phone's library ([`Phone::code`]), and its list, open for the crash handler; none where the list is not kept.
 static PHONE_CODE: Code = [const { [const { AtomicU64::new(0) }; 2] }; 4];
 static PHONE_LIST: AtomicPtr<File> = AtomicPtr::new(std::ptr::null_mut());
+/// The driver is one the player installed.
+static INSTALLED: AtomicBool = AtomicBool::new(false);
 static DRIVER_ENTRY: AtomicU64 = AtomicU64::new(0);
 /// Set until the first compile is done: the driver may have loaded its compiler for it.
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
@@ -488,7 +491,7 @@ impl Kept {
         }
     }
 
-    fn write(&self) {
+    fn write(&self) -> bool {
         // A rename replaces the file whole: a death between the two calls leaves the old one.
         let tmp = format!("{}.tmp", self.path);
         if let Err(e) = std::fs::write(&tmp, list_bytes(&self.list, self.flags, self.stamp))
@@ -498,7 +501,9 @@ impl Kept {
                 "[RED] vk: {} not written ({e}): a pipeline the driver crashes on is not remembered",
                 self.path
             ));
+            return false;
         }
+        true
     }
 
     fn out(&self) -> impl Iterator<Item = &Entry> {
@@ -769,19 +774,23 @@ fn open_lists(
         phone: Kept::NONE,
         driver,
     };
+    if phone.is_none() {
+        store(&PHONE_CODE, &[]);
+    }
     let mut phones = Kept::NONE;
     let mut leads = false; // an installed driver, which may lead to the phone's library
     if let Some((kept, own)) = phone {
         (phones, leads) = (kept, !own);
         // (rewritten only when it is another build's, new or damaged: a run that is still ending may add to it)
         let whole = list_bytes(&phones.list, phones.flags, phones.stamp);
-        if std::fs::read(&phones.path).ok() != Some(whole) {
-            phones.write();
-        }
-        if let Ok(f) = File::options().append(true).open(&phones.path) {
+        let whole = std::fs::read(&phones.path).ok() == Some(whole) || phones.write();
+        // (what is added to a damaged one is not read again: without it a crash goes into the driver's own list)
+        let f = File::options().append(true).open(&phones.path);
+        if let Some(f) = f.ok().filter(|_| whole) {
             PHONE_LIST.store(Box::into_raw(Box::new(f)), Ordering::Release); // (kept to the process's end)
         }
     }
+    INSTALLED.store(leads, Ordering::Relaxed);
     if !leads || live.own.flags & LEADS_ON != 0 {
         live.phone = std::mem::replace(&mut phones, Kept::NONE);
     }
@@ -1064,7 +1073,8 @@ fn tell_in_flight(page: &Page, thread: u32, place: u64, mut tell: impl FnMut(&[u
     }
 }
 
-/// Adds the pipeline to the phone's list. For the crash handler: one `write`.
+/// Adds the pipeline to the phone's list, false where it would not be read again. For the crash handler: `lseek` and one
+/// `write`.
 fn add_to_phones(what: &Compile) -> bool {
     let mut b = [0; 8 * SLOT];
     for (to, w) in b.chunks_exact_mut(8).zip(what.pack(PN_COMPILE_HITS)) {
@@ -1072,11 +1082,13 @@ fn add_to_phones(what: &Compile) -> bool {
     }
     // SAFETY: null, or a file `open_lists` gave that is never freed.
     let list = unsafe { PHONE_LIST.load(Ordering::Acquire).as_ref() };
-    list.is_some_and(|mut f| f.write_all(&b).is_ok())
+    // (after a stamp and whole entries only: a run that was still ending may have left half of one)
+    let whole = |mut f: &File| f.seek(SeekFrom::End(0)).is_ok_and(|n| n % 64 == 16);
+    list.is_some_and(|mut f| whole(f) && f.write_all(&b).is_ok())
 }
 
 /// The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Then
-/// what was being compiled, for the log. Only atomics, `gettid` and `write`. A second crash changes nothing.
+/// what was being compiled, for the log. Only atomics and system calls. A second crash changes nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
     const SIGABRT: c_int = 6;
@@ -1089,13 +1101,20 @@ pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
         return;
     }
     let thread = os::thread();
-    let leads = PHONE_LIST.load(Ordering::Acquire);
-    let in_phone = |at| !leads.is_null() && within(&PHONE_CODE, at);
+    let in_phone = |at| within(&PHONE_CODE, at);
     let in_driver = |at| within(&DRIVER_CODE, at) || in_phone(at);
-    // (only what surely is the phone's compiler, with this pipeline alone in it, goes for every driver)
+    // (only what surely is the phone's compiler, with this pipeline alone in it, goes for every driver. With
+    // `DM_VK_PSO_SLOTS` of 2 or more nobody notes an overlap: the slots in use tell, one that is being written too)
+    let alone = || {
+        let slots = page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT].chunks_exact(SLOT);
+        let used = slots.filter(|s| s[0].load(Ordering::Acquire) != 0);
+        used.count() == 1 && page.0[W_OVERLAP].load(Ordering::Acquire) == 0
+    };
+    let careful = |c: &Compile| careful_bit(c.kind) != 0;
     let own = in_flight(page)
         .find(|(_, t)| *t == thread)
-        .filter(|_| in_phone(pc) && page.0[W_OVERLAP].load(Ordering::Acquire) == 0)
+        .filter(|(c, _)| !(careful(c) && INSTALLED.load(Ordering::Relaxed)))
+        .filter(|_| in_phone(pc) && alone())
         .filter(|_| STATE.load(Ordering::SeqCst) != ENDED);
     let place = if own.is_some_and(|(what, _)| add_to_phones(&what)) {
         PHONE

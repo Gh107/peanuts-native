@@ -1174,7 +1174,7 @@ void pn_compile_open(const char *base,
 
 /**
  * The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Then
- * what was being compiled, for the log. Only atomics, `gettid` and `write`. A second crash changes nothing.
+ * what was being compiled, for the log. Only atomics and system calls. A second crash changes nothing.
  */
 void pn_compile_crashed(int sig,
                         uint64_t pc,

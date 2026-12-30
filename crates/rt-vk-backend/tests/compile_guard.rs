@@ -817,3 +817,86 @@ fn a_careful_pipeline_the_phones_compiler_took_counts_for_the_other_driver() {
     start_with(&r, IN_PHONE);
     assert!(out(5) && careful(PN_COMPILE_CAREFUL));
 }
+
+/// An installed driver may change what the compiler is given: that its careful pipelines crash too says nothing about
+/// those of the system's driver.
+#[test]
+fn a_careful_crash_below_an_installed_driver_stays_with_it() {
+    let r = Run::new("careful-below");
+    for vs in [1, 3] {
+        for kind in [PN_COMPILE_PIPELINE, PN_COMPILE_CAREFUL] {
+            start_with(&r, IN_BRIDGE);
+            assert!(enter_kind(kind, vs, 0) >= 0);
+            pn_compile_crashed(SEGV, IN_PHONE, 0);
+        }
+    }
+    start_with(&r, IN_PHONE);
+    assert!(out(1) && out(3), "the pipelines themselves are left out");
+    assert!(careful(PN_COMPILE_CAREFUL), "careful ones are tried");
+    for vs in [1, 3] {
+        let t = enter_kind(PN_COMPILE_CAREFUL, vs, 0);
+        assert!(t >= 0, "{vs} is drawn in the careful form");
+        leave(t, true);
+    }
+    start_with(&r, IN_BRIDGE);
+    assert_eq!(enter_kind(PN_COMPILE_CAREFUL, 1, 0), PN_COMPILE_LEFT_OUT);
+    assert!(!careful(PN_COMPILE_CAREFUL), "this driver has none left");
+}
+
+/// `DM_VK_PSO_SLOTS=2`: nobody waits, and nobody notes that two are inside.
+#[test]
+fn a_crash_beside_another_compile_stays_out_of_the_phones_list() {
+    let r = Run::new("parallel");
+    let list = r.dir.join("vk_pipelines-fp0.bin.phone.skip");
+    start_with(&r, IN_BRIDGE);
+    let other = Compile::of(PN_COMPILE_PIPELINE, &[9], &[]);
+    let beside = std::thread::spawn(move || claim(&other)).join().unwrap();
+    assert!(beside.is_some() && enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_PHONE, 0);
+    assert_eq!(words(&list).len(), 2);
+    start_with(&r, IN_PHONE);
+    assert!(!out(1), "it may be healthy");
+    start_with(&r, IN_BRIDGE);
+    assert!(out(1), "in the driver's own list as before");
+}
+
+#[test]
+fn a_list_that_ends_in_half_an_entry_takes_none() {
+    for (name, late) in [("torn", false), ("torn-late", true)] {
+        let r = Run::new(name);
+        let list = r.dir.join("vk_pipelines-fp0.bin.phone.skip");
+        start_with(&r, IN_BRIDGE);
+        let tear = || {
+            let mut b = std::fs::read(&list).unwrap();
+            b.extend([1; 9]);
+            std::fs::write(&list, b).unwrap();
+        };
+        if late {
+            tear(); // (a run that was still ending)
+        } else {
+            tear();
+            std::fs::create_dir(r.dir.join("vk_pipelines-fp0.bin.phone.skip.tmp")).unwrap();
+            start_with(&r, IN_BRIDGE); // it cannot be written anew
+        }
+        let before = std::fs::read(&list).unwrap();
+        assert!(enter(1) >= 0);
+        pn_compile_crashed(SEGV, IN_PHONE, 0);
+        assert_eq!(std::fs::read(&list).unwrap(), before, "{name}");
+        start_with(&r, IN_BRIDGE);
+        assert!(out(1), "{name}: kept in the driver's own list instead");
+    }
+}
+
+#[test]
+fn another_builds_list_that_cannot_be_replaced_takes_none() {
+    let r = Run::new("stale");
+    let list = r.dir.join("vk_pipelines-fp0.bin.phone.skip");
+    std::fs::write(&list, [7; 16]).unwrap();
+    std::fs::create_dir(r.dir.join("vk_pipelines-fp0.bin.phone.skip.tmp")).unwrap();
+    start_with(&r, IN_BRIDGE);
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_PHONE, 0);
+    assert_eq!(std::fs::read(&list).unwrap(), [7; 16]);
+    start_with(&r, IN_BRIDGE);
+    assert!(out(1), "kept in the driver's own list instead");
+}
