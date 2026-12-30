@@ -1,78 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c.
+//! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c. What it reads of a stream first is [`stream`]'s.
 //! One owner calls the decoder serially; only `mavc_colour` may run beside it.
 //! MediaCodec outputs presentation order, so the queue contains only pictures
 //! already ready for the guest.
-mod ndk;
-use crate::movie_colour::pn_hz_movie_h264_colour;
+pub(crate) mod ndk;
+mod stream;
+#[cfg(test)]
+mod tests;
+use crate::movie_colour::{AVC_LOW_LATENCY, pn_hz_movie_h264_colour};
+use crate::movie_convert::nv12_to_rgba;
 use crate::movie_picture::*;
 use ndk::*;
+use rt_config::env_store::avc_reorder_auto;
+use rt_config::log::log;
 use std::{
     collections::VecDeque,
-    ffi::{CStr, c_char},
-    io::Write,
+    ffi::CStr,
     ptr::{self, null_mut},
     sync::atomic::{AtomicI32, Ordering::Relaxed},
 };
+use stream::{Meter, Plan};
 
 const QUEUE: usize = 16;
 const HOLD_LIMIT: usize = 48 << 20;
 const START: [u8; 4] = [0, 0, 0, 1];
 const MIME: &CStr = c"video/avc";
-
-// android/av_android.h owns the SPS parser, slice history and RGBA conversion.
-// The caller supplies its inline functions and game profile (hle_movie_avc.h).
-#[repr(C)]
-struct Meter {
-    header: [u32; 8],
-    refs: u32,
-    dimensions: [u32; 3],
-    vui: [i32; 3],
-    own_reorder: u32,
-    own_decbuf: u32,
-    pps_id: u32,
-    dpb: u32,
-    bottom: i32,
-    prev_msb: i32,
-    prev_lsb: i32,
-    poc: [i32; 64],
-    pts: [i64; 64],
-    history: i32,
-    depth_poc: i32,
-    depth_pts: i32,
-    pictures: i32,
-    bad: i32,
-}
-const _: () = {
-    use std::mem::offset_of;
-    assert!(size_of::<Meter>() == 880);
-    assert!(offset_of!(Meter, refs) == 32);
-    assert!(offset_of!(Meter, own_reorder) == 60);
-    assert!(offset_of!(Meter, dpb) == 72);
-    assert!(offset_of!(Meter, prev_msb) == 80);
-    assert!(offset_of!(Meter, prev_lsb) == 84);
-    assert!(offset_of!(Meter, history) == 856);
-    assert!(offset_of!(Meter, depth_poc) == 860);
-    assert!(offset_of!(Meter, depth_pts) == 864);
-    assert!(offset_of!(Meter, pictures) == 868);
-    assert!(offset_of!(Meter, bad) == 872);
-};
-
-type Size = unsafe extern "C" fn(*const u8, usize, *mut i32, *mut i32) -> i32;
-type InOrder = unsafe extern "C" fn(*const u8, usize) -> i32;
-type Rewrite = unsafe extern "C" fn(*const u8, usize, u32, u32, *mut u8, usize) -> usize;
-type Start = unsafe extern "C" fn(*mut Meter, *const u8, usize, *const u8, usize) -> i32;
-type Measure = unsafe extern "C" fn(*mut Meter, *const u8, usize, i64) -> i32;
-type Convert = unsafe extern "C" fn(*const u8, *const u8, i32, i32, i32, *mut u8, i32, i32, i32);
-struct Helpers {
-    size: Size,
-    in_order: InOrder,
-    rewrite: Rewrite,
-    start: Start,
-    measure: Measure,
-    convert: Convert,
-}
 
 #[derive(Default, Clone, PartialEq)]
 struct Sets {
@@ -96,7 +49,6 @@ enum Reorder {
     Bound { limit: i32, over: bool },
 }
 struct Decoder {
-    api: Helpers,
     low_latency: bool,
     auto: bool,
     sets: Sets,
@@ -126,10 +78,7 @@ struct Decoder {
     red_fmt: bool,
     why: String,
 }
-fn log(msg: std::fmt::Arguments<'_>) {
-    // One write, so that C's lines do not land in the middle of it.
-    let _ = std::io::stderr().write_all(format!("[dm] {msg}\n").as_bytes());
-}
+
 macro_rules! warn_once {
     ($flag:expr, $($arg:tt)*) => {
         if !$flag {
@@ -150,31 +99,14 @@ fn layout(w: i32, h: i32) -> PnHzYuvLayout {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_create(
-    low: i32,
-    auto: *const c_char,
-    size: Size,
-    in_order: InOrder,
-    rewrite: Rewrite,
-    start: Start,
-    measure: Measure,
-    convert: Convert,
-) -> *mut Decoder {
+extern "C" fn mavc_new() -> *mut Decoder {
     Box::into_raw(Box::new(Decoder {
-        api: Helpers {
-            size,
-            in_order,
-            rewrite,
-            start,
-            measure,
-            convert,
-        },
-        low_latency: low != 0,
-        auto: auto.is_null() || unsafe { *auto } != 48,
+        low_latency: AVC_LOW_LATENCY.load(Relaxed),
+        auto: avc_reorder_auto(),
         sets: Sets::default(),
         colour: AtomicI32::new(-1),
         dirty: false,
-        meter: unsafe { std::mem::zeroed() },
+        meter: Meter::default(),
         mode: Reorder::Original,
         failed: false,
         held: vec![],
@@ -283,9 +215,7 @@ impl Decoder {
     fn discard(&mut self) {
         self.held.clear();
         self.held_bytes = 0;
-        self.meter.history = 0;
-        self.meter.prev_msb = 0;
-        self.meter.prev_lsb = 0;
+        self.meter.restart();
         self.queue.clear();
         if !self.codec.is_null() && (self.pending > 0 || self.sent) {
             unsafe {
@@ -294,20 +224,21 @@ impl Decoder {
         }
         self.reset_io();
     }
-    fn open(&mut self, mut bound: Option<i32>) -> bool {
+    fn open(&mut self, bound: Option<u32>) -> bool {
         self.close();
         let Sets { sps, pps } = &self.sets;
         if sps.is_empty() || pps.is_empty() {
             warn_once!(self.red, "[RED] movie: AVC has no SPS / PPS, no pictures");
             return false;
         }
-        let (mut w, mut h) = (1920, 1080);
-        if unsafe { (self.api.size)(sps.as_ptr(), sps.len(), &mut w, &mut h) } == 0 {
+        let size = stream::size(sps);
+        if size.is_none() {
             warn_once!(
                 self.red,
                 "[RED] movie: AVC SPS size not readable, configuring 1920\u{d7}1080"
             );
         }
+        let (w, h) = size.unwrap_or((1920, 1080));
         let c = unsafe { AMediaCodec_createDecoderByType(MIME.as_ptr()) };
         if c.is_null() {
             warn_once!(
@@ -316,37 +247,22 @@ impl Decoder {
             );
             return false;
         }
-        let mut csd = [0u8; 604];
-        csd[..4].copy_from_slice(&START);
-        let mut n = 0;
-        if let Some(limit) = bound {
-            let buffering = (self.meter.refs + limit as u32).min(self.meter.dpb);
-            n = unsafe {
-                (self.api.rewrite)(
-                    sps.as_ptr(),
-                    sps.len(),
-                    limit as u32,
-                    buffering,
-                    csd[4..].as_mut_ptr(),
-                    600,
-                )
-            };
-            if n == 0 {
-                bound = None;
-                self.why =
-                    "as the stream's SPS gives it: the SPS could not take the measured bound".into()
-            }
+        let bounded = bound.and_then(|limit| {
+            let sps = stream::with_bound(sps, limit, self.meter.buffering(limit))?;
+            (sps.len() <= 600).then_some(sps)
+        });
+        if bound.is_some() && bounded.is_none() {
+            self.why =
+                "as the stream's SPS gives it: the SPS could not take the measured bound".into()
         }
-        if n == 0 {
-            n = sps.len();
-            csd[4..4 + n].copy_from_slice(sps)
-        }
+        let bound = bound.filter(|_| bounded.is_some());
+        let csd = [START.as_slice(), bounded.as_ref().unwrap_or(sps)].concat();
         self.mode = bound.map_or(Reorder::Original, |limit| Reorder::Bound {
-            limit,
+            limit: limit as i32,
             over: false,
         });
         let csd1 = [START.as_slice(), pps].concat();
-        let ordered = unsafe { (self.api.in_order)(sps.as_ptr(), sps.len()) } != 0;
+        let ordered = stream::in_order(sps);
         self.in_order = self.low_latency && ordered;
         self.misses = 0;
         // The format copies the parameter sets. Only a started codec is owned by self.
@@ -365,7 +281,7 @@ impl Decoder {
                 c"max-input-size".as_ptr(),
                 (w.saturating_mul(h).saturating_mul(3) / 2).max(1 << 20),
             );
-            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr().cast(), 4 + n);
+            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr().cast(), csd.len());
             AMediaFormat_setBuffer(f, c"csd-1".as_ptr(), csd1.as_ptr().cast(), csd1.len());
             if self.in_order {
                 AMediaFormat_setInt32(f, c"low-latency".as_ptr(), 1)
@@ -655,37 +571,31 @@ impl Decoder {
     // Hold the first DPB window only when the stream has no usable bound.
     fn start(&mut self) -> bool {
         let Sets { sps, pps } = &self.sets;
-        let reason = unsafe {
-            (self.api.start)(
-                &mut self.meter,
-                sps.as_ptr(),
-                sps.len(),
-                pps.as_ptr(),
-                pps.len(),
-            )
-        };
-        self.why = match reason {
-            0 if !self.auto => {
+        self.why = match self.meter.start(sps, pps) {
+            Plan::Measure if !self.auto => {
                 "as the stream's SPS gives it: not measured (DM_AVC_REORDER_AUTO=0)".into()
             }
-            0 if self.failed => {
+            Plan::Measure if self.failed => {
                 "as the stream's SPS gives it: a picture went past the measured bound".into()
             }
-            0 => {
+            Plan::Measure => {
                 self.close();
                 self.mode = Reorder::Holding(self.sets.clone());
                 self.dirty = false;
                 return true;
             }
-            1 => "none: output order = decode order (POC type 2 or Baseline)".into(),
-            3 => "as the stream's SPS gives it: the SPS has HRD parameters".into(),
-            4 => format!(
-                "the stream's own: bitstream_restriction max_num_reorder_frames {}",
-                self.meter.own_reorder
-            ),
-            5 => "as the stream's SPS gives it: POC type 1 is not measured".into(),
-            6 => "as the stream's SPS gives it: field pictures are not measured".into(),
-            _ => "as the stream's SPS gives it: SPS / PPS not readable for measuring".into(),
+            Plan::DecodeOrder => {
+                "none: output order = decode order (POC type 2 or Baseline)".into()
+            }
+            Plan::Hrd => "as the stream's SPS gives it: the SPS has HRD parameters".into(),
+            Plan::OwnBound(reorder) => {
+                format!("the stream's own: bitstream_restriction max_num_reorder_frames {reorder}")
+            }
+            Plan::PocType1 => "as the stream's SPS gives it: POC type 1 is not measured".into(),
+            Plan::Fields => "as the stream's SPS gives it: field pictures are not measured".into(),
+            Plan::Unreadable => {
+                "as the stream's SPS gives it: SPS / PPS not readable for measuring".into()
+            }
         };
         false
     }
@@ -695,9 +605,8 @@ impl Decoder {
             return true;
         };
         let m = &self.meter;
-        let depth = m.depth_poc.max(m.depth_pts);
-        let bound = (cut.is_none() && m.bad == 0 && m.pictures > 0 && depth < m.dpb as i32)
-            .then_some(depth);
+        let depth = m.depth();
+        let bound = m.bound().filter(|_| cut.is_none());
         self.why = if let Some(cut) = cut {
             format!("as the stream's SPS gives it: {cut}")
         } else if bound.is_some() {
@@ -705,16 +614,16 @@ impl Decoder {
                 "bound {depth}, measured over {} pictures{} (POC {}, packet times {}; the level's DPB {})",
                 m.pictures,
                 if whole { ", the whole stream" } else { "" },
-                m.depth_poc,
-                m.depth_pts,
-                m.dpb
+                m.by_order,
+                m.by_time,
+                m.level
             )
-        } else if m.bad != 0 {
+        } else if m.bad {
             "as the stream's SPS gives it: a slice header not readable for measuring".into()
         } else {
             format!(
                 "as the stream's SPS gives it: measured depth {depth} over {} pictures, not below the level's DPB {}",
-                m.pictures, m.dpb
+                m.pictures, m.level
             )
         };
         if self.held.is_empty() {
@@ -745,18 +654,18 @@ impl Decoder {
             self.dirty = true;
             return;
         }
-        let depth = unsafe { (self.api.measure)(&mut self.meter, v.as_ptr(), v.len(), pts) };
-        if !over && (depth < 0 || depth > limit) {
+        let depth = self.meter.picture(v, pts);
+        if !over && depth.is_none_or(|depth| depth > limit) {
             self.mode = Reorder::Bound { limit, over: true };
-            if depth < 0 {
+            let Some(depth) = depth else {
                 log(format_args!(
                     "[movie] AVC: a slice header not readable under the measured reorder bound {limit}: given up at the next IDR"
-                ))
-            } else {
-                log(format_args!(
-                    "[RED] movie: AVC picture reordered by {depth}, past the measured bound {limit}: pictures may be out of order until the next IDR, where the bound is given up"
-                ))
-            }
+                ));
+                return;
+            };
+            log(format_args!(
+                "[RED] movie: AVC picture reordered by {depth}, past the measured bound {limit}: pictures may be out of order until the next IDR, where the bound is given up"
+            ))
         }
     }
     fn decode(&mut self, data: &[u8], pts: i64) -> bool {
@@ -805,16 +714,14 @@ impl Decoder {
         };
         if matches!(self.mode, Reorder::Holding(_)) {
             if let Some(v) = slice {
-                unsafe {
-                    (self.api.measure)(&mut self.meter, v.as_ptr(), v.len(), pts);
-                }
+                self.meter.picture(v, pts);
             }
             self.held_bytes += packet.bytes.len();
             self.held.push(packet);
             if self.held_bytes > HOLD_LIMIT {
                 return self.finish(false, Some("too many bytes to hold while measuring"));
             }
-            if self.meter.bad != 0 || self.meter.pictures >= self.meter.dpb as i32 {
+            if self.meter.bad || self.meter.pictures >= self.meter.level as i32 {
                 return self.finish(false, None);
             }
             return true;
@@ -825,7 +732,7 @@ impl Decoder {
     }
 }
 
-// C ABI from hle_movie_avc.h. The caller owns the decoder, provides the
+// C ABI of hle_movie_avc.h. The caller owns the decoder, provides the
 // indicated input ranges and reserves w*h*4 (RGBA) or w*h*3/2 (NV12).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mavc_free(a: *mut Decoder) {
@@ -968,17 +875,7 @@ unsafe extern "C" fn mavc_take(
                     dst.add(i * 4).cast::<u32>().write_unaligned(0xff000000)
                 }
             }
-            (a.api.convert)(
-                y,
-                uv,
-                cw as i32,
-                ch as i32,
-                pic.w as i32,
-                dst,
-                (w * 4) as i32,
-                a.bt709 as i32,
-                a.full as i32,
-            );
+            nv12_to_rgba(y, uv, pic.w, (cw, ch), dst, w * 4, a.bt709, a.full);
         } else {
             if pad {
                 dst.write_bytes(16, w * h);
@@ -994,20 +891,4 @@ unsafe extern "C" fn mavc_take(
         }
     }
     1
-}
-
-// Only the standalone MediaCodec test inspects the reorder transitions.
-#[cfg(not(target_os = "android"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_test_state(a: &Decoder, sps: *const u8, n: usize) -> i32 {
-    match &a.mode {
-        Reorder::Holding(sets)
-            if !sps.is_null() && sets.sps == unsafe { std::slice::from_raw_parts(sps, n) } =>
-        {
-            1
-        }
-        Reorder::Bound { over: true, .. } => 2,
-        _ if a.failed => 3,
-        _ => 0,
-    }
 }

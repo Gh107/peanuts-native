@@ -13,6 +13,8 @@
 //! Android's MediaCodec reports a default by resolution instead (BT.709 for HD) when the stream declares nothing: Devil May
 //! Cry 3's HD movies drew red with 3 (#975); their SPSs have no VUI, so they get 1.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 /// The matrix a movie's pictures are converted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Matrix {
@@ -22,13 +24,14 @@ enum Matrix {
 }
 
 /// The bits of a NAL unit's payload, the highest of each byte first; `None` past the end.
-struct Bits<'a> {
-    nal: &'a [u8],
-    at: usize,
+pub(crate) struct Bits<'a> {
+    pub nal: &'a [u8],
+    /// In the NAL unit, not the payload.
+    pub at: usize,
 }
 
 impl Bits<'_> {
-    fn bit(&mut self) -> Option<u32> {
+    pub(crate) fn bit(&mut self) -> Option<u32> {
         let i = self.at / 8;
         // the 3 of 00 00 03 is no payload (H.264 7.4.1)
         if self.at % 8 == 0 && i >= 2 && self.nal.get(i - 2..=i) == Some(&[0, 0, 3]) {
@@ -39,17 +42,17 @@ impl Bits<'_> {
         Some(bit.into())
     }
 
-    fn flag(&mut self) -> Option<bool> {
+    pub(crate) fn flag(&mut self) -> Option<bool> {
         Some(self.bit()? == 1)
     }
 
     /// u(n), at most 32 bits.
-    fn u(&mut self, n: u32) -> Option<u32> {
+    pub(crate) fn u(&mut self, n: u32) -> Option<u32> {
         (0..n).try_fold(0, |v, _| Some(v << 1 | self.bit()?))
     }
 
     /// ue(v); `None` for more than 31 leading zeros too.
-    fn ue(&mut self) -> Option<u32> {
+    pub(crate) fn ue(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while !self.flag()? {
             zeros += 1;
@@ -60,14 +63,19 @@ impl Bits<'_> {
         Some((1 << zeros) - 1 + self.u(zeros)?)
     }
 
+    /// se(v).
+    pub(crate) fn se(&mut self) -> Option<i32> {
+        let code = self.ue()?;
+        let half = (code / 2 + (code & 1)) as i32;
+        Some(if code & 1 == 1 { half } else { -half })
+    }
+
     /// A scaling list of `size` entries (7.3.2.1.1.1), read over.
-    fn skip_scaling_list(&mut self, size: u32) -> Option<()> {
+    pub(crate) fn skip_scaling_list(&mut self, size: u32) -> Option<()> {
         let (mut last, mut next) = (8_i32, 8);
         for _ in 0..size {
             if next != 0 {
-                let code = self.ue()?;
-                let half = (code / 2 + (code & 1)) as i32; // se(v)
-                let delta = if code & 1 == 1 { half } else { -half };
+                let delta = self.se()?;
                 next = last.wrapping_add(delta).wrapping_add(256) % 256;
             }
             if next != 0 {
@@ -185,6 +193,15 @@ pub unsafe extern "C" fn pn_hz_movie_h264_colour(
         full.write(i32::from(its_full));
     }
     true
+}
+
+/// The profile's `avc_low_latency`: an H.264 movie whose output order is its decode order is decoded in low latency mode.
+pub(crate) static AVC_LOW_LATENCY: AtomicBool = AtomicBool::new(true);
+
+/// What the profile says of movies. Called at the start of the game.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_movie_profile(avc_low_latency: i32) {
+    AVC_LOW_LATENCY.store(avc_low_latency != 0, Relaxed);
 }
 
 /// The key `nv12-colorspace` of a declared colour space: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020; `full` not 0 for the full range,

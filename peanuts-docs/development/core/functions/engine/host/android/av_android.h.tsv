@@ -6,3 +6,23 @@ function	nx_yuv_to_nv12			moved	crates/rt-horizon/src/movie_picture.rs::copy_nv1
 function	rs_init			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::new	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	
 function	rs_need			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::need	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	
 function	rs_run			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::run	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	
+function	avc_level_dpb			moved	crates/rt-horizon/src/movie_avc/stream.rs::level_pictures	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_window	
+function	avc_pps_facts_read			moved	crates/rt-horizon/src/movie_avc/stream.rs::pps_facts	crates/rt-horizon/src/movie_avc/stream/tests.rs::what_is_measured	
+function	avc_rm_bound			moved	crates/rt-horizon/src/movie_avc/stream.rs::bound	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_measured_bound	
+function	avc_rm_decbuf			moved	crates/rt-horizon/src/movie_avc/stream.rs::buffering	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_decoders_sps	
+function	avc_rm_depth			moved	crates/rt-horizon/src/movie_avc/stream.rs::depth	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_measured_bound	
+function	avc_rm_picture			moved	crates/rt-horizon/src/movie_avc/stream.rs::picture	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_measured_bound	
+function	avc_rm_restart			moved	crates/rt-horizon/src/movie_avc/stream.rs::restart	crates/rt-horizon/src/movie_avc/stream/tests.rs::the_measured_bound	
+function	avc_rm_start			moved	crates/rt-horizon/src/movie_avc/stream.rs::start	crates/rt-horizon/src/movie_avc/stream/tests.rs::what_is_measured	
+function	avc_rm_window			gone			replaced by the field level of Meter
+function	avc_sps_facts_read			moved	crates/rt-horizon/src/movie_avc/stream.rs::read	crates/rt-horizon/src/movie_avc/stream/tests.rs::what_is_measured	
+function	avc_sps_in_order			moved	crates/rt-horizon/src/movie_avc/stream.rs::in_order	crates/rt-horizon/src/movie_avc/stream/tests.rs::sizes_and_decode_order	
+function	avc_sps_size			moved	crates/rt-horizon/src/movie_avc/stream.rs::size	crates/rt-horizon/src/movie_avc/stream/tests.rs::sizes_and_decode_order	
+function	avc_sps_with_bound			moved	crates/rt-horizon/src/movie_avc/stream.rs::with_bound	crates/rt-horizon/src/movie_avc/stream/tests.rs::an_sps_with_a_bound	
+function	nx_clamp8			moved	crates/rt-horizon/src/movie_convert.rs::byte	crates/rt-horizon/src/movie_convert.rs::nv12_colours	
+function	nx_nv12_to_rgba			moved	crates/rt-horizon/src/movie_convert.rs::nv12_to_rgba	crates/rt-horizon/src/movie_convert.rs::nv12_colours	
+function	nxb_se			moved	crates/rt-horizon/src/movie_colour.rs::se	crates/rt-horizon/src/movie_avc/stream/tests.rs::a_header_with_emulation_prevention	
+function	nxb_u			moved	crates/rt-horizon/src/movie_colour.rs::u	crates/rt-horizon/src/movie_avc/stream/tests.rs::sizes_and_decode_order	
+function	nxb_ue			moved	crates/rt-horizon/src/movie_colour.rs::ue	crates/rt-horizon/src/movie_avc/stream/tests.rs::sizes_and_decode_order	
+function	nxw_u			moved	crates/rt-horizon/src/movie_avc/stream.rs::u	crates/rt-horizon/src/movie_avc/stream/tests.rs::an_sps_with_a_bound	
+function	nxw_ue			moved	crates/rt-horizon/src/movie_avc/stream.rs::ue	crates/rt-horizon/src/movie_avc/stream/tests.rs::an_sps_with_a_bound	

@@ -55,7 +55,6 @@ endforeach()
 
 # The host: every C file of engine/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
-set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
 list(APPEND HOST_C ${HOST}/plat/plat_android.c)
 # Local wireless (nn::ldn) over IP: crates/rt-multiplayer's local/node.rs, wired by crates/rt-horizon/src/host_os/coop.rs and inert unless DM_COOP is set. It is ported
 # from pokopia-native's co-op module, whose notice stays in engine/peanuts/coop/LICENSE

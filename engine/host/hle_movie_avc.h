@@ -3,12 +3,6 @@
 #include <stddef.h>
 typedef struct mavc mavc;
 mavc *mavc_new(void);
-#ifdef PN_ANDROID_AVC
-#include "../include/pn_rt_env.h"
-#include "android/av_android.h"
-mavc *mavc_create(int, const char *, __typeof__(&avc_sps_size), __typeof__(&avc_sps_in_order), __typeof__(&avc_sps_with_bound), __typeof__(&avc_rm_start), __typeof__(&avc_rm_picture), __typeof__(&nx_nv12_to_rgba));
-#define mavc_new() mavc_create(DM_GAME_AVC_LOW_LATENCY, pn_env_get("DM_AVC_REORDER_AUTO"), avc_sps_size, avc_sps_in_order, avc_sps_with_bound, avc_rm_start, avc_rm_picture, nx_nv12_to_rgba)
-#endif
 void mavc_free(mavc *a);
 void mavc_param_sets(mavc *a, const uint8_t *p, size_t n);   // SPS / PPS (Configure's csd-0 / csd-1), with or without Annex B start codes
 void mavc_avcc(mavc *a, const uint8_t *p, size_t n);         // SPS / PPS from an AVCDecoderConfigurationRecord (the MP4 avcC box)

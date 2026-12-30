@@ -4658,6 +4658,11 @@ bool pn_hz_movie_h264_colour(const uint8_t *sps,
                              int32_t *full);
 
 /**
+ * What the profile says of movies. Called at the start of the game.
+ */
+void pn_hz_movie_profile(int32_t avc_low_latency);
+
+/**
  * The key `nv12-colorspace` of a declared colour space: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020; `full` not 0 for the full range,
  * which BT.2020 has no key of its own for. Never 0.
  */

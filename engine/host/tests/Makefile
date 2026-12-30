@@ -12,7 +12,7 @@ QUIET = $(if $(findstring -fsanitize,$(SAN)),,2>/dev/null)
 GINC = $(if $(strip $(GAME)),-I../gen/$(GAME) -I../../../games/$(GAME),$(error GAME is not set: make GAME=<base game title ID>: $(shell python3 ../../../games/game.py list | awk -F'\t' '{printf "%s (%s)  ", $$1, $$3}')))
 $(B)/t_fs $(B)/t_fs_case $(B)/t_fs_commit_list $(B)/t_fs_commit_list_tsan: ../romfs_image.h
 GAME_H = ../gen/$(GAME)/game_profile.h
-# hle_movie.c and android/av_android.h ask the Vulkan replay whether the swapchain swaps red and blue (vka_swap_rb, a weak reference the Android host defines); Mach-O links a weak
+# hle_movie.c asks the Vulkan replay whether the swapchain swaps red and blue (vka_swap_rb, a weak reference the Android host defines); Mach-O links a weak
 # reference to an undefined symbol only when it is named as allowed to stay undefined; an ELF link (Linux) leaves it null without a flag
 WEAK_HOST_Darwin = -Wl,-U,_vka_swap_rb
 WEAK_HOST = $(WEAK_HOST_$(shell uname -s))
@@ -71,7 +71,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_uecvar
 	$(B)/t_game_args
 	$(B)/t_android_av
-	$(B)/t_android_mavc $(QUIET)
 	$(B)/t_android_input
 	$(B)/t_android_shlib
 	$(B)/t_android_imgmem
@@ -432,21 +431,10 @@ coverage:
 	LLVM_PROFILE_FILE="$(call cov_profile,$(B)/cov)" $(MAKE) -i B=$(B)/cov SAN="$(COV_FLAGS)" run
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
-# The Android host's pure parts (engine/host/android): SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
+# The Android host's pure parts (engine/host/android): a failed hardware decoder; gamepad / touch / sensor mapping
 run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
-$(B)/t_android_av: t_android_av.c ../android/av_android.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c $(call RT_LINK,horizon)
-# rt-horizon movie_avc on Linux against a stand-in MediaCodec (stub_media/): the measured H.264 reorder bound
-run: $(B)/t_android_mavc
-MAVC_RS = $(RT_CRATES)/rt-horizon/src
-$(B)/libmavc_host.a: mavc_host.rs $(wildcard $(MAVC_RS)/movie_avc/*.rs) $(MAVC_RS)/movie_colour.rs $(MAVC_RS)/movie_picture.rs | $(B)
-	$(RUSTC) --edition 2024 --crate-type staticlib -C panic=abort -O $< -o $@
-MAVC_DEPS = t_android_mavc.c ../android/av_android.h ../hle_movie_avc.h ../../include/pn_rt_env.h $(B)/libmavc_host.a stub_media/media/NdkMediaCodec.h stub_media/media/NdkMediaFormat.h
-$(B)/t_android_mavc: $(MAVC_DEPS) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -Istub_media -D_GNU_SOURCE -I.. -DPN_ANDROID_AVC -DDM_GAME_AVC_LOW_LATENCY=1 -o $@ t_android_mavc.c $(B)/libmavc_host.a -lpthread -ldl -lm
-.PHONY: android-mavc
-android-mavc: $(B)/t_android_mavc
-	$(B)/t_android_mavc $(QUIET)
+$(B)/t_android_av: t_android_av.c ../android/av_android.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_av.c
 $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,horizon scheduler)
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library

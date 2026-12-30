@@ -140,9 +140,11 @@ pub mod movie_aac;
 pub mod movie_allocator;
 pub mod movie_av1;
 /// cbindgen:ignore
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "c-media"))]
 mod movie_avc;
 pub mod movie_colour;
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie_convert;
 pub mod movie_events;
 pub mod movie_picture;
 pub mod movie_stream;

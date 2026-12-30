@@ -637,6 +637,11 @@ pub fn audren_trace() -> bool {
     *ON.get_or_init(|| get_var("DM_AUDREN_TRACE").is_some())
 }
 
+/// `DM_AVC_REORDER_AUTO`: 0 leaves an H.264 stream the reorder bound its SPS gives (`rt-horizon` `movie_avc`); else the host measures it.
+pub fn avc_reorder_auto() -> bool {
+    pn_env_get("DM_AVC_REORDER_AUTO").is_none_or(|v| !v.to_bytes().starts_with(b"0"))
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {
