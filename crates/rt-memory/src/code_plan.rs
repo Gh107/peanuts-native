@@ -439,9 +439,49 @@ pub unsafe extern "C" fn pn_mem_code_words(
     n.max(0)
 }
 
+/// How much of a module is sealed as code: its text in whole 16 KiB pages, or, when its data begins on the last of them, in the
+/// device's own `page`s. Final Fantasy VIII Remastered's Math.nro is text, read-only data and data of 4 KiB each: sealed in
+/// 16 KiB, the first relocation of its data crashed the start.
+fn sealed(text_end: u64, data_off: u64, page: u64) -> u64 {
+    let whole = text_end.next_multiple_of(0x4000);
+    if data_off < text_end || data_off >= whole {
+        return whole;
+    }
+    text_end.next_multiple_of(page)
+}
+
+/// [`sealed`] on this device, for the loader.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_text_seal(text_end: u64, data_off: u64) -> u64 {
+    // SAFETY: a plain query.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(0x1000) as u64;
+    let end = sealed(text_end, data_off, page);
+    if (text_end..end).contains(&data_off) {
+        log(format_args!(
+            "[RED] a module's data begins at {data_off:#x}, on the last page of its code, and this device's pages are {} KiB: the module cannot be loaded",
+            page >> 10
+        ));
+    }
+    end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_on_the_codes_last_page_stays_writable() {
+        // the usual module, whatever the device's pages are
+        assert_eq!(sealed(0x9123, 0x14000, 0x1000), 0xC000);
+        assert_eq!(sealed(0xC000, 0xC000, 0x1000), 0xC000);
+        // text, read-only data and data of 4 KiB each
+        assert_eq!(sealed(0x1000, 0x2000, 0x1000), 0x1000);
+        assert_eq!(sealed(0x11F4, 0x3000, 0x1000), 0x2000);
+        // no help where a page is 16 KiB
+        assert_eq!(sealed(0x1000, 0x2000, 0x4000), 0x4000);
+        // a header that does not say where the data is
+        assert_eq!(sealed(0x1000, 0, 0x1000), 0x4000);
+    }
     use std::ffi::CString;
 
     const BID: &str = "00112233445566778899aabbccddeeff";
