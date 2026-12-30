@@ -117,6 +117,8 @@ macro_rules! info {
     };
 }
 
+pub(super) use info;
+
 info!(
     /// `VkSamplerCreateInfo`.
     SamplerInfo = 31 {
@@ -578,7 +580,7 @@ const _: () = {
 };
 
 type Alloc = *const c_void;
-type Create<T> = unsafe extern "C" fn(Handle, *const T, Alloc, *mut u64) -> i32;
+pub(super) type Create<T> = unsafe extern "C" fn(Handle, *const T, Alloc, *mut u64) -> i32;
 type Destroy = unsafe extern "C" fn(Handle, u64, Alloc);
 
 /// The Vulkan functions the textures call, from the replay's table once everything that wraps one is in it (the encoder, the
