@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
-#include "vka_present_rot.h"
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
@@ -128,10 +127,6 @@ static void drawing_init(void) {
         .end_rendering = (PnVkbFn)vk.vkCmdEndRendering,
         .view = sampled_view,
         .corner = peanuts_ovl_corner,
-        .turn_vertex = vka_rot_vert,
-        .turn_vertex_size = sizeof vka_rot_vert,
-        .turn_fragment = vka_rot_frag,
-        .turn_fragment_size = sizeof vka_rot_frag,
         .get_instance_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetInstanceProcAddr,
         .instance = V.inst,
         .present_queue = V.pq,

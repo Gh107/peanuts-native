@@ -1,7 +1,6 @@
 // Thin Vulkan resource primitives and C shims for NVN2's DLSS stand-in (orchestration lives in crates/rt-vk-backend/src/exec/upscale.rs).
-// Keeps the compiled FSR 1 (MIT) and Snapdragon GSR2 (BSD-3-Clause, engine/gfx/vk_android/gsr2/LICENSE) SPIR-V blobs shared in place.
+// Keeps the compiled Snapdragon GSR2 (BSD-3-Clause, engine/gfx/vk_android/gsr2/LICENSE) SPIR-V blobs shared in place.
 #include "vka.h"
-#include "vka_dlss_fsr.h"
 #include "gsr2/vka_gsr2_spv.h"
 #include <stdlib.h>
 #include <string.h>
@@ -124,14 +123,10 @@ static uint64_t dlss_src_view(vka_img *im, uint32_t lv, uint32_t asp, int fmt) {
 static vka_img *dlss_tex_image(const PnNvnTexture *t, void *cb) { return vka_tex_get((const tex_t *)t, cb); }
 
 static const PnVkbDlssHost dlss_host = {
-    .shaders = {
-        {vka_dlss_prep, sizeof vka_dlss_prep},
-        {vka_dlss_easu, sizeof vka_dlss_easu},
-        {vka_dlss_rcas, sizeof vka_dlss_rcas},
+    .gsr2 = {
         {vka_gsr2_convert, sizeof vka_gsr2_convert},
         {vka_gsr2_activate, sizeof vka_gsr2_activate},
         {vka_gsr2_upscale, sizeof vka_gsr2_upscale},
-        {vka_dlss_copy, sizeof vka_dlss_copy},
     },
     .push_desc = dlss_push_desc,
     .init = dlss_init,

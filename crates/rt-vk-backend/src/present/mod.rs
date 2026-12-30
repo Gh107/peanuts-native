@@ -16,7 +16,7 @@ mod pane;
 mod passes;
 mod scale;
 /// cbindgen:ignore
-mod shaders;
+pub(crate) mod shaders;
 mod swapchain;
 /// cbindgen:ignore
 mod vk;
@@ -75,11 +75,6 @@ pub struct PnVkbPresentHost {
     pub view: unsafe extern "C" fn(image: *mut c_void, format: i32, swap_rb: bool) -> u64,
     /// The corner chosen for an overlay block (0 the top left; `overlay.rs` `place`), null = the usual one.
     pub corner: Option<unsafe extern "C" fn(slot: c_int, usual: c_int) -> c_int>,
-    /// SPIR-V of `rot.vert` and `rot.frag`, which the replay's scaled copies draw with, too. Sizes in bytes.
-    pub turn_vertex: *const u32,
-    pub turn_vertex_size: usize,
-    pub turn_fragment: *const u32,
-    pub turn_fragment_size: usize,
     /// `vkGetInstanceProcAddr` and the `VkInstance`, for the window system's functions.
     pub get_instance_proc: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> PnVkbFn>,
     pub instance: *mut c_void,
@@ -279,8 +274,7 @@ impl PnVkbPresent {
 ///
 /// # Safety
 ///
-/// `host` points to a table whose functions are what they are named after and whose shaders outlive the process's Vulkan
-/// device.
+/// `host` points to a table whose functions are what they are named after.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_present_new(host: *const PnVkbPresentHost) -> *mut PnVkbPresent {
     // SAFETY: as documented.
@@ -315,9 +309,7 @@ pub unsafe extern "C" fn pn_vkb_present_turned_ready(
     let Some(p) = (unsafe { present.as_mut() }) else {
         return false;
     };
-    let host = p.host;
-    p.gpu()
-        .is_some_and(|gpu| p.turned.ready(&gpu, &host, format))
+    p.gpu().is_some_and(|gpu| p.turned.ready(&gpu, format))
 }
 
 /// Whether the turned copy failed for good.
@@ -351,7 +343,7 @@ pub unsafe extern "C" fn pn_vkb_present_turned(
     };
     let host = p.host;
     if let Some(gpu) = p.gpu()
-        && p.turned.ready(&gpu, &host, target.format)
+        && p.turned.ready(&gpu, target.format)
     {
         p.turned.draw(&gpu, &host, target, picture);
     }

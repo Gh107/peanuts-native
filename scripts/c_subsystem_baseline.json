@@ -42,7 +42,6 @@
       "ceiling": 535,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/fsr/dlss_srgb.h": 5,
     "engine/gfx/vk_android/fsr/ndsr_out.h": 24,
     "engine/gfx/vk_android/fsr3/fsr3_accumulate.h": 1994,
     "engine/gfx/vk_android/fsr3/fsr3_accumulate_sharpen.h": 1979,
@@ -80,8 +79,7 @@
     },
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": 2110,
-    "engine/gfx/vk_android/vka_dlss.c": 153,
-    "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
+    "engine/gfx/vk_android/vka_dlss.c": 148,
     "engine/gfx/vk_android/vka_draw.c": {
       "ceiling": 3847,
       "exception": "DM_VK_MSAA_DOWN: bindings of single-sampled 2x textures in tex_masks and img_retype; PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 8-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through; bind_reuse lock-free miss path: capture resolved vka_img* and buffer/unresolved flag during stage_writes (+17)",
@@ -95,7 +93,7 @@
       "platform_lines": 9,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 1107,
+    "engine/gfx/vk_android/vka_exec.c": 1105,
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
@@ -138,11 +136,7 @@
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_perf.c": 468,
-    "engine/gfx/vk_android/vka_present.c": {
-      "ceiling": 791,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/gfx/vk_android/vka_present_rot.h": 132,
+    "engine/gfx/vk_android/vka_present.c": 786,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 366,
     "engine/gfx/vk_android/vka_qsched.h": 91,

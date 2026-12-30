@@ -228,7 +228,7 @@ impl Overlay {
                 INITIALIZATION_FAILED,
             ));
         }
-        if !turned.ready(gpu, host, target.format) {
+        if !turned.ready(gpu, target.format) {
             return Err(NO_LAYOUT);
         }
         if self.pipeline == 0 || self.format != target.format {
@@ -240,7 +240,7 @@ impl Overlay {
                 return Ok(false);
             }
             self.pipeline = turned
-                .pipeline(gpu, host, target.format, true)
+                .pipeline(gpu, target.format, true)
                 .map_err(|r| ("pipeline", r))?;
             self.format = target.format;
         }

@@ -11,7 +11,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D dst;
 layout(push_constant) uniform P { uvec4 con0; ivec2 size; int itm; int enc; } pc;
-#include "dlss_srgb.h"
+#include "dlss_srgb.glsl"
 const float RCAS_LIMIT = 0.25 - 1.0 / 16.0;   // FSR_RCAS_LIMIT
 const float TINY = 1.0 / 1048576.0;
 // Clamped: RCAS reads a 3x3 neighbourhood
