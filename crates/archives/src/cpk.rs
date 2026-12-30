@@ -27,6 +27,8 @@ pub const DEFAULT_MAX_UTF_TABLE_BYTES: usize = 64 * 1024 * 1024;
 pub const DEFAULT_MAX_CPK_ENTRIES: usize = 1_000_000;
 /// Maximum columns permitted in a single `@UTF` table.
 const MAX_UTF_COLUMNS: usize = 4096;
+/// What the cells of one table may copy in all: many rows can name the same large string or data.
+const MAX_UTF_COPIED_BYTES: usize = 256 * 1024 * 1024;
 
 /// Unmasks an XOR-obfuscated CRI `@UTF` table (initial key `0x655f`, step `* 0x4115 & 0xffff`).
 pub fn unmask_utf(bytes: &[u8]) -> Vec<u8> {
@@ -373,6 +375,7 @@ pub fn parse_utf(d: &[u8], max_rows: usize) -> Result<UtfTable, ArchiveError> {
             claimed: row_count as u64,
             limit: max_rows as u64,
         })?;
+    let mut copied = 0usize;
     for i in 0..row_count {
         let row_start = rows_abs + i * row_width;
         let row_end = row_start + row_width;
@@ -393,6 +396,18 @@ pub fn parse_utf(d: &[u8], max_rows: usize) -> Result<UtfTable, ArchiveError> {
             }
             let (val, n) = read_utf_value(t, *typ, rp, strings_abs, data_abs)?;
             rp += n;
+            copied = copied.saturating_add(match &val {
+                UtfValue::String(s) => s.len(),
+                UtfValue::Data(d) => d.len(),
+                _ => 0,
+            });
+            if copied > MAX_UTF_COPIED_BYTES {
+                return Err(ArchiveError::SizeLimitExceeded {
+                    format: "CPK @UTF",
+                    claimed: copied as u64,
+                    limit: MAX_UTF_COPIED_BYTES as u64,
+                });
+            }
             row.insert(name.clone(), val);
         }
         rows.push(row);
@@ -1156,5 +1171,40 @@ mod tests {
         let parsed = parse_utf(&single, DEFAULT_MAX_CPK_ENTRIES).unwrap();
         assert_eq!(parsed.get(0, "C"), Some(&UtfValue::U32(0xdead_beef)));
         assert!(parsed.rows[0].is_empty());
+    }
+
+    #[test]
+    fn rows_that_name_the_same_cell_again_and_again_meet_a_limit() {
+        // One data column: every row names the same 1 MiB.
+        const CELL: usize = 1 << 20;
+        let make_table = |row_count: u32| {
+            let rows_off = 0x18 + 5;
+            let strings_off = rows_off + row_count as usize * 8;
+            let data_off = strings_off + 4;
+            let mut t = UTF_MAGIC.to_vec();
+            t.extend_from_slice(&((data_off + CELL) as u32).to_be_bytes());
+            t.extend_from_slice(&1u16.to_be_bytes());
+            t.extend_from_slice(&(rows_off as u16).to_be_bytes());
+            t.extend_from_slice(&(strings_off as u32).to_be_bytes());
+            t.extend_from_slice(&(data_off as u32).to_be_bytes());
+            t.extend_from_slice(&0u32.to_be_bytes());
+            t.extend_from_slice(&1u16.to_be_bytes());
+            t.extend_from_slice(&8u16.to_be_bytes());
+            t.extend_from_slice(&row_count.to_be_bytes());
+            t.push(0x5b);
+            t.extend_from_slice(&2u32.to_be_bytes());
+            for _ in 0..row_count {
+                t.extend_from_slice(&0u32.to_be_bytes());
+                t.extend_from_slice(&(CELL as u32).to_be_bytes());
+            }
+            t.extend_from_slice(b"T\0C\0");
+            t.resize(t.len() + CELL, 7);
+            t
+        };
+        assert_eq!(parse_utf(&make_table(2), 1000).unwrap().rows.len(), 2);
+        assert!(matches!(
+            parse_utf(&make_table(300), 1000),
+            Err(ArchiveError::SizeLimitExceeded { format: "CPK @UTF", .. })
+        ));
     }
 }
