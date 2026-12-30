@@ -1,7 +1,6 @@
 format	1
 # Hyrule Warriors: Definitive Edition (0100AE00096EA000) 1.0.1: keep menu timing at 60 Hz with the supported Android caps.
-# Declarative port of games/0100AE00096EA000/patches.py using step_limit_only (read the host limit without selecting the engine frame-step or present mode).
-# Staged under packer/tests/ while games/0100AE00096EA000/patches.py remains intact pending deletion approval (patch_nso.py and test_patches.py forbid both files claiming the same build ID).
+# Declarative frame-step table using step_limit_only (read the host limit without selecting the engine frame-step or present mode).
 # Checked on main 815a2c19d176789688ff33ea875c26c5: neither x16 nor x17 is live at any of the eight sites.
 # The pause update uses them in another state, after loading its own values; the shared layout site is a function entry.
 # Sixth-ticks per update of a 60 Hz timer (each supported cap divides 360): 20 -> 18, 30 -> 12, 40 -> 9, 45 -> 8, default (60 / Game owned) -> 6.

@@ -85,17 +85,18 @@ impl FrameStepCtx for MockCtx {
 }
 
 fn hwde_tsv_bytes() -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packer/tests/hwde_patches.tsv");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/0100AE00096EA000/patches.tsv");
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
 #[test]
 fn hwde_declarative_matches_expected_stream() {
     let bytes = hwde_tsv_bytes();
-    assert!(!bytes.contains(&b'\r'), "hwde_patches.tsv must be LF-only");
-    assert!(bytes.ends_with(b"\n"), "hwde_patches.tsv must end with LF");
+    assert!(!bytes.contains(&b'\r'), "patches.tsv must be LF-only");
+    assert!(bytes.ends_with(b"\n"), "patches.tsv must end with LF");
 
-    let tables = parse_patches_tsv_with_dir(&bytes, None).expect("parse hwde_patches.tsv");
+    let tables = parse_patches_tsv_with_dir(&bytes, None).expect("parse patches.tsv");
     assert_eq!(tables.frame_steps.len(), 1);
     let prog = tables.frame_steps.get(MAIN_BUILD).expect("HWDE main build");
     assert!(prog.reads_state(), "step_limit_only must set reads_state");
