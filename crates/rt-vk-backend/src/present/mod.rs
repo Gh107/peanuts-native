@@ -10,6 +10,7 @@ mod crop;
 mod fg_state;
 mod guest_crop;
 mod guest_ext;
+mod options;
 mod overlay;
 mod pane;
 mod passes;
@@ -34,13 +35,17 @@ pub use guest_ext::{
     PnVkbVkAppInfo, PnVkbVkExtension, pn_vkb_guest_app_info, pn_vkb_guest_extension,
     pn_vkb_guest_extensions, pn_vkb_guest_title,
 };
+pub use options::{
+    PnVkbPresentOptions, pn_vkb_present_fsr_wanted, pn_vkb_present_options,
+    pn_vkb_present_overlay_visible, pn_vkb_present_pretransform,
+};
 pub use overlay::{pn_vkb_present_overlay_set, pn_vkb_present_overlay_state};
 pub use pane::{nxhost_pane, pn_vkb_pane_record, pn_vkb_pane_slot};
 pub use scale::{clamp_present_scale, pn_vkb_present_scale_clamp};
 pub use swapchain::{
-    PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_present_sgsr_ok, pn_vkb_swapchain_destroy,
-    pn_vkb_swapchain_make, pn_vkb_swapchain_note_source, pn_vkb_swapchain_refresh,
-    pn_vkb_swapchain_suboptimal, pn_vkb_swapchain_surface,
+    PN_VKB_SWAPCHAIN_IMAGES, PnVkbSwapchain, pn_vkb_swapchain_destroy, pn_vkb_swapchain_make,
+    pn_vkb_swapchain_note_source, pn_vkb_swapchain_refresh, pn_vkb_swapchain_suboptimal,
+    pn_vkb_swapchain_surface,
 };
 
 use crate::framegen::vk::{Handle, ImageBarrier};

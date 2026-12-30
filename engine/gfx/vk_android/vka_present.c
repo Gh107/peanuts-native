@@ -18,9 +18,11 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     memcpy(&f, &bits, sizeof f);
     return f;
 }
+#define PRES_LIVE() vka_rt_live()
 #define PRES_LIVE_BOOL(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_acquire) ? 1 : 0) : (def); })
 #else
+#define PRES_LIVE() NULL
 #define PRES_LIVE_BOOL(field, def) (def)
 #endif
 #include <android/native_window.h>
@@ -144,20 +146,6 @@ static void drawing_init(void) {
 #endif
     g_vkp = pn_vkb_present_new(&host);
 }
-static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
-static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
-static int stretch_wanted(void) { return PRES_LIVE_BOOL(picture_stretch, 0); }   // Game settings › Display: Stretch to screen
-static int picture_size(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int pct = live ? (int)atomic_load_explicit(&live->picture_size_pct, memory_order_acquire) : 100;
-    return pn_sched_fit_size(pct);
-#else
-    return pn_sched_fit_size(100);
-#endif
-}   // the in-game panel's Picture size, % of the fitted (or stretched) size
-static int rot_wanted(void) { return PRES_LIVE_BOOL(pretransform, 1); }   // live: a change makes a new swapchain (present_one)
-static int present_nearest(void) { return PRES_LIVE_BOOL(present_nearest, 0); }
 static int present_trace_on(void) { return PRES_LIVE_BOOL(present_trace, 0); }
 static int present_grid_on(void) { return PRES_LIVE_BOOL(present_grid, 1); }
 static int pace_panel_on(void) { return PRES_LIVE_BOOL(pace_panel, 1); }
@@ -178,37 +166,9 @@ int vka_swap_rb(void) {
     return 0;
 #endif
 }
-// DM_VK_PRESENT_SGSR and DM_VK_FSR replace the blit, or the rotated copy, when the picture is scaled up; DM_VK_CRT replaces every other scaling. All are live
-static int sgsr_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    return pn_vkb_present_sgsr_ok(g_vkp, live && atomic_load_explicit(&live->present_sgsr, memory_order_acquire));
-#else
-    return 0;
-#endif
-}
-static int fsr_wanted(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    int fsr = live && atomic_load_explicit(&live->fsr_enabled, memory_order_acquire) ? 1 : 0;
-    return fsr || (pn_vkb_present_sgsr_failed(g_vkp) && sgsr_wanted());
-#else
-    return 0;
-#endif
-}
-static int crt_mode(void) {
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
-    uint32_t m = live ? atomic_load_explicit(&live->crt_mode, memory_order_acquire) : 0u;
-    return m >= 1u && m <= 5u ? (int)m : 0;
-#else
-    return 0;
-#endif
-}
 // The launcher's overlay (nxhost_overlay_set): drawn into the game's own images. DM_VK_OVERLAY=0 (live) leaves it to the launcher's views
-static int ovl_wanted(void) { return PRES_LIVE_BOOL(overlay_visible, 1); }
-int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) { return pn_vkb_present_overlay_set(slot, px, w, h, stride) && ovl_wanted(); }
-int nxhost_overlay_state(void) { return ovl_wanted() ? pn_vkb_present_overlay_state() : -1; }
+int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride) { return pn_vkb_present_overlay_set(slot, px, w, h, stride) && pn_vkb_present_overlay_visible(PRES_LIVE()); }
+int nxhost_overlay_state(void) { return pn_vkb_present_overlay_visible(PRES_LIVE()) ? pn_vkb_present_overlay_state() : -1; }
 
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
 static bool pq_wanted(void) { return g_sc.own_queue_ok && (V.pqf == V.qf || nxhost_framegen_enabled()) && PRES_LIVE_BOOL(present_queue, 1); }
@@ -217,7 +177,7 @@ static void swap_destroy(bool surface_too) {
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
 }
 static bool swap_create(void) {
-    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), fsr_wanted(), g_fg_on || nxhost_framegen_enabled())) return false;
+    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE()), g_fg_on || nxhost_framegen_enabled())) return false;
     g_clock.last_desired = 0;
     return true;
 }
@@ -320,7 +280,7 @@ static double present_gate_wait_ms(void) {
 }
 static int present_one(const pq_item *it) {
     if (!g_sc.surface || vka_hung()) return 0;
-    { static int rw = -1; int w = rot_wanted(); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
+    { static int rw = -1; int w = pn_vkb_present_pretransform(PRES_LIVE()); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
     if (!g_sc.own_queue && pq_wanted()) g_sc.renew = true;   // DM_VK_PRESENT_QUEUE switched on or now available
     if (!g_sc.handle || g_sc.renew) { if (g_sc.handle) { swap_destroy(false); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
@@ -346,7 +306,7 @@ static int present_one(const pq_item *it) {
     if (rb_fw != VK_SUCCESS) { vka_tex_drop(im); return 0; }
     pn_vkb_pane_slot(k);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
-    if (!fsr_wanted()) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
+    if (!pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE())) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     VkFence af = acq_fence(k);
     uint32_t idx; uint64_t t0 = now_ns();
     VkResult r = vk.vkAcquireNextImageKHR(V.dev, (VkSwapchainKHR)g_sc.handle, 1000000000ull, g_fr[k].acq, af, &idx);
@@ -374,18 +334,19 @@ static int present_one(const pq_item *it) {
     int cx = 0, cy = 0, cw = im ? (int)im->w : 1, ch = im ? (int)im->h : 1;
     if (it->has_crop && it->crop[2] > 0 && it->crop[3] > 0) { cx = it->crop[0]; cy = it->crop[1]; cw = it->crop[2]; ch = it->crop[3];
         if (im && im->rsc && !vka_rs_rect(im, &cx, &cy, &cw, &ch)) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; } }   // the game's crop in a scaled window texture's pixels (all of it when nothing is left of the crop)
-    pn_vkb_swapchain_note_source(g_vkp, &g_sc, im && !it->src ? (uint32_t)cw : 0, im && !it->src ? (uint32_t)ch : 0, fsr_wanted(), g_fg_on || nxhost_framegen_enabled());
-    int ew = (int)(rot_quarter(g_sc.turn) ? g_sc.height : g_sc.width), eh = (int)(rot_quarter(g_sc.turn) ? g_sc.width : g_sc.height);   // the display, as the user sees it
+    const struct PnLiveControls *live = PRES_LIVE();
+    PnVkbPresentOptions opts = pn_vkb_present_options(g_vkp, live, g_sc.turn);
+    pn_vkb_swapchain_note_source(g_vkp, &g_sc, im && !it->src ? (uint32_t)cw : 0, im && !it->src ? (uint32_t)ch : 0, opts.fsr, g_fg_on || nxhost_framegen_enabled());
+    int ew = (int)(opts.quarter_turn ? g_sc.height : g_sc.width), eh = (int)(opts.quarter_turn ? g_sc.width : g_sc.height);   // the display, as the user sees it
     // Fit (keep aspect) or stretch to the whole display (DM_VK_STRETCH), at DM_VK_PICTURE_SIZE % of that, placed by nxhost_picture_place; all live (the in-game panel
     // sends the switches through DM_CTL and gives the launcher's touch mapping the same rectangle, PictureFit.rect)
     // DM_VK_PICTURE_ASPECT=<w>:<h> (live; the launcher's Aspect ratio 4:3 sets 4:3): the picture's shape on screen when it is fitted, in place of the crop's own (a native 4:3
     // mod lays its 4:3 picture out in the game's 16:9 frame: shown at 4:3 it fills a 4:3 screen and gets side bars on a 16:9 one). Stretch still fills the screen
     int fw = cw;
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-    struct PnLiveControls *live = vka_rt_live();
     fw = pn_sched_fit_width(live ? atomic_load_explicit(&live->picture_aspect_packed, memory_order_acquire) : 0u, cw, ch);
 #endif
-    int fr[4]; pn_sched_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    int fr[4]; pn_sched_fit_rect(ew, eh, fw, ch, opts.stretch, opts.size_pct, g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;
     VkFormatProperties fp = {0};
@@ -396,9 +357,9 @@ static int present_one(const pq_item *it) {
     int blit = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
     // FSR in place of the blit or the rotated copy for a picture scaled up; switched on live, the swapchain has no attachment views yet: blitted once, and the next swapchain has them.
     // A view that failed on a swapchain made for FSR is not asked for again: each present would make a new swapchain (a queue idle) and fail the same way
-    int fsr = blit > 0 && fsr_wanted() && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    int fsr = blit > 0 && opts.fsr && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
-    if (!fsr && fsr_wanted() && im) { static int told; if (!told++) VLOG("FSR wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", blit, cw, ch, dw, dh,
+    if (!fsr && opts.fsr && im) { static int told; if (!told++) VLOG("FSR wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", blit, cw, ch, dw, dh,
                                                                    (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0); }
     if (fsr && !g_sc.views[idx]) {
         if (!g_sc.fsr) g_sc.renew = true;
@@ -406,18 +367,18 @@ static int present_one(const pq_item *it) {
         fsr = 0;
     }
     // the CRT look in place of every other scaling step; a texture it cannot sample keeps the present's own path
-    int crt = crt_mode() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    int crt = opts.crt && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sc.views[idx];
-    if (crt_mode() && im && !crt) { static int told; if (!told++) VLOG("CRT wanted but not used: usage %#x, linear filter %d, attachment view %d", (unsigned)im->usage,
+    if (opts.crt && im && !crt) { static int told; if (!told++) VLOG("CRT wanted but not used: usage %#x, linear filter %d, attachment view %d", (unsigned)im->usage,
                                                                         (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sc.views[idx] != 0); }
     // SGSR 1 for a picture scaled up, on the same conditions as FSR; a texture it cannot sample keeps the present's own path
-    int sgsr = !crt && sgsr_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    int sgsr = !crt && opts.sgsr && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
                && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sc.views[idx];
-    if (!crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !pn_vkb_present_sgsr_failed(g_vkp)) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
+    if (!crt && opts.sgsr && im && !sgsr && (dw > cw || dh > ch) && !pn_vkb_present_sgsr_failed(g_vkp)) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
                                                                                 (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sc.views[idx] != 0); }
     const PnVkbPresentTarget to = {cb, k, g_sc.images[idx], g_sc.views[idx], g_sc.format, g_sc.width, g_sc.height, g_sc.turn};
     PnVkbPresentPicture pic = {.part = {cx, cy, cw, ch}, .place = {dx, dy, dw, dh}, .bottom_up = vka_present_origin_ll(), .swap_rb = vka_swap_rb(),
-        .linear = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !present_nearest()};   // DM_VK_PRESENT_NEAREST: the launcher's Upscaler, nearest neighbor
+        .linear = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !opts.nearest};   // DM_VK_PRESENT_NEAREST: the launcher's Upscaler, nearest neighbor
     if (im) { pic.format = g_pfmt ? g_pfmt : pn_tex_raw_unorm_twin(im->f.vk); pic.serial = im->serial; pic.nvn_format = im->d.format; pic.width = im->w; pic.height = im->h; pic.image = im; }
     if (crt && pn_vkb_present_scaled(g_vkp, PnVkbPresentScaler_Crt, &to, &pic)) {
         blit = -1;
@@ -425,7 +386,7 @@ static int present_one(const pq_item *it) {
         blit = -1;
     } else if (fsr && pn_vkb_present_scaled(g_vkp, PnVkbPresentScaler_Fsr, &to, &pic)) {
         blit = -1;
-    } else if (rot_rotates(g_sc.turn) || vka_swap_rb() || (ownfmt && g_sc.views[idx])) {
+    } else if (opts.rotated || vka_swap_rb() || (ownfmt && g_sc.views[idx])) {
         int ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && g_sc.views[idx];
         if (ok) vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
         else if (im) VRED_ONCE("window texture serial %llu (format %#x) cannot be sampled for the rotated copy: presented black", (unsigned long long)im->serial, im->d.format);
@@ -444,10 +405,10 @@ static int present_one(const pq_item *it) {
         int y0 = cy, y1 = cy + ch; if (vka_present_origin_ll()) { y0 = cy + ch; y1 = cy; }   // lower-left origin: the window texture is stored bottom-up (the window's origin, vka_present_origin_ll)
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, y0, 0}, {cx + cw, y1, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
         vk.vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, (VkImage)g_sc.images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
-                          (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !present_nearest() ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+                          (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && !opts.nearest ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     } else if (im && !blit) VRED_ONCE("window texture serial %llu (format %#x) cannot be blitted to the swapchain: presented black", (unsigned long long)im->serial, im->d.format);
     if (blit >= 0) vka_img_barrier(cb, (VkImage)g_sc.images[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    if (ovl_wanted())   // the launcher's overlay over the picture (generated frames too)
+    if (pn_vkb_present_overlay_visible(PRES_LIVE()))   // the launcher's overlay over the picture (generated frames too)
         pn_vkb_present_overlay(g_vkp, &to);
     if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
     if (!it->src) pn_vkb_pane_record(g_vkp, cb, k, im, cx, cy, cw, ch, vka_present_origin_ll(), vka_swap_rb());
