@@ -3,6 +3,8 @@ package dev.peanuts.online;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
@@ -13,10 +15,10 @@ import android.os.Process;
  * (OnlineBeat) are made where the account lives, so every refresh of a sign-in stays in one process and two processes never spend the same refresh token.
  * call("beat", title ID, {uid, given}) and call("end", title ID, {uid}), answered at once ("OK"): the game's process ends right after it, so the offline goes
  * from a thread of this process; the answer's "outcome" is NextendoAccount.Outcome's name, a beat's "nx2" the
- * kept game token when it is not the one the running host was given. call("token", scope, {uid, rejected}): an access token for another part of Peanuts (Nextendo.accessToken), "token".
+ * kept game token when it is not the one the running host was given. call("renew", title ID, {uid, provider, wait}): a start's own renewal, answered when it is done. call("token", scope, {uid, rejected}): an access token for another part of Peanuts (Nextendo.accessToken), "token".
  */
 public final class NextendoProvider extends ContentProvider {
-    static final String BEAT = "beat", END = "end", TOKEN = "token", UID = "uid", PROVIDER = "provider",
+    static final String BEAT = "beat", END = "end", TOKEN = "token", RENEW = "renew", WAIT = "wait", UID = "uid", PROVIDER = "provider",
             OUTCOME = "outcome", NX2 = "nx2", ID_TOKEN = "id_token", REJECTED = "rejected", GIVEN = "given", GIVEN_ID = "given_id",
             PRESENCE_DESC = "presence_desc", PRESENCE_APP_FIELD = "presence_app_field", FRIENDS_SPEC = "friends_spec";
 
@@ -36,7 +38,7 @@ public final class NextendoProvider extends ContentProvider {
         if (!Nextendo.user(uid) || getContext() == null) return null;
         String providerId = extras.getString(PROVIDER, NextendoAdapter.ID);
         OnlineProvider provider = OnlineProviders.byId(providerId);
-        if (provider != null && !NextendoAdapter.ID.equals(provider.id())) {
+        if (provider != null && (RENEW.equals(method) || !NextendoAdapter.ID.equals(provider.id()))) {
             return answerProvider(provider, method, arg, uid, extras);
         }
         NextendoAccount a = Nextendo.core(getContext());
@@ -56,6 +58,14 @@ public final class NextendoProvider extends ContentProvider {
         return b;
     }
 
+    /** How long a start waits: hardly at all without working internet or while the service does not answer (the renewal still goes on for the next start) */
+    private long waitFor(OnlineProvider provider, long ms) {
+        ConnectivityManager cm = getContext().getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+        boolean internet = n != null && n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        return internet && provider.reach(getContext()) == NextendoText.Reach.OK ? ms : Math.min(ms, 1_000);
+    }
+
     private Bundle answerProvider(OnlineProvider provider, String method, String arg, String uid, Bundle extras) {
         Bundle b = new Bundle();
         if (BEAT.equals(method)) {
@@ -71,6 +81,9 @@ public final class NextendoProvider extends ContentProvider {
                 if (o != NextendoAccount.Outcome.OK) android.util.Log.i("peanuts-online", "end: " + o);
             }, "online-end").start();
             b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
+        } else if (RENEW.equals(method)) {   // on the caller's binder thread: the start waits for it (PlayMode.hold)
+            boolean ok = RenewWait.run(provider::busy, done -> provider.prepare(getContext(), uid, arg, s -> done.run()), waitFor(provider, extras.getLong(WAIT, 0)));
+            b.putString(OUTCOME, ok ? NextendoAccount.Outcome.OK.name() : "still renewing");
         } else {
             return null;
         }

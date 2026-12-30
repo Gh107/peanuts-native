@@ -260,7 +260,7 @@ public final class OnlineText {
             case ACCOUNT_UNKNOWN: return new NextendoText.Say("Sign in again", provider + " doesn't know " + user + "'s account anymore.", NextendoText.Way.SIGN_IN_AGAIN, SIGN_IN_AGAIN);
             case ONLINE_ELSEWHERE: return new NextendoText.Say("Online on another device", user + "'s " + provider + " account plays online somewhere else right now. Here it works a few minutes after that game ends.", NextendoText.Way.NONE, null);
             case ACCOUNT_REFUSED: return new NextendoText.Say("Held back by " + provider, provider + " holds " + user + "'s account back from online play right now. " + host + " says why.", NextendoText.Way.NEXTENDO, openSite(host));
-            case NO_GAME_TOKEN: return new NextendoText.Say("Renewing the online pass", user + "'s online pass needs renewing. Peanuts renews it while it has internet, then the game can go online.", NextendoText.Way.NONE, null);
+            case NO_GAME_TOKEN: return new NextendoText.Say("Renewing the online pass", user + "'s online pass ran out. Peanuts renews it when it has internet, then the game can go online. If this stays, check on " + provider + " that the account's e-mail is confirmed, or sign in again under Settings, Users.", NextendoText.Way.NONE, null);
             default: break;
         }
         if (mods > 0) return new NextendoText.Say("Off while mods or cheats are on",

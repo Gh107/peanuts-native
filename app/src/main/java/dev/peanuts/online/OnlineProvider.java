@@ -51,6 +51,8 @@ public interface OnlineProvider {
     // ---- Status & launch ----
     OnlineStatus status(Context c, String uid, String titleId);
     void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done);
+    /** Whether a renewal or a sign-in runs in this process: prepare answers at once then, without a new one */
+    default boolean busy() { return false; }
     List<String> envLines(Context c, String uid, String titleId);
 
     // ---- Auth lifecycle ----
