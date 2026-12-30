@@ -3244,6 +3244,15 @@ int64_t pn_clock_context(struct PnClockContext *ctx,
 struct PnClockPointLog pn_clock_point_log(const uint8_t (*point)[24]);
 
 /**
+ * Initialize a Horizon snapshot from one reading. The host fills the
+ * clock context, calendar and zone next. Offline network fields stay zero.
+ */
+void pn_clock_snapshot(uint8_t (*out)[208],
+                       int64_t user,
+                       const uint8_t (*point)[24],
+                       bool adjustable);
+
+/**
  * Compare steady points first. Across sources both network times must be present.
  * An unknown span leaves the SDK output untouched (issue #329).
  *

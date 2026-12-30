@@ -93,6 +93,21 @@ const NETWORK: usize = 0x48;
 const STEADY: usize = 0x90;
 const AUTO: usize = 0xcc;
 
+/// Initialize a Horizon snapshot from one reading. The host fills the
+/// clock context, calendar and zone next. Offline network fields stay zero.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_clock_snapshot(
+    out: &mut [u8; 0xd0],
+    user: i64,
+    point: &[u8; 24],
+    adjustable: bool,
+) {
+    out.fill(0);
+    out[0x40..NETWORK].copy_from_slice(&user.to_le_bytes());
+    out[STEADY..STEADY + point.len()].copy_from_slice(point);
+    out[0xcd] = if adjustable { 2 } else { 1 };
+}
+
 fn seconds(s: &Snapshot, at: usize) -> i64 {
     i64::from_le_bytes(s[at..at + 8].try_into().unwrap())
 }
@@ -199,6 +214,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn snapshot_initializes_every_byte_for_both_clock_types() {
+        let point = std::array::from_fn(|i| i as u8 + 1);
+        for (adjustable, kind) in [(false, 1), (true, 2)] {
+            let mut output = [0xff; 0xd0];
+            pn_clock_snapshot(&mut output, -123, &point, adjustable);
+            let mut expected = [0; 0xd0];
+            expected[0x40..0x48].copy_from_slice(&(-123_i64).to_le_bytes());
+            expected[0x90..0xa8].copy_from_slice(&point);
+            expected[0xcd] = kind;
+            assert_eq!(output, expected);
+        }
+    }
 
     #[test]
     fn user_and_steady_cross_the_second_together() {
