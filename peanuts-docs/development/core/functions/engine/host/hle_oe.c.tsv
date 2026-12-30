@@ -81,7 +81,7 @@ function	gfx_scale			moved	crates/rt-horizon/src/host_os/oe.rs::scale_now	tests/
 function	gfx_setting			moved	crates/rt-horizon/src/host_os/oe.rs::scale_setting	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	mq_ev_sync			moved	crates/rt-horizon/src/host_os/oe.rs::event_follows_queue	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	mq_push			moved	crates/rt-horizon/src/host_os/oe.rs::push	tests/test_services_old_c.py::TestServicesOldC.test_oe	
-function	nxhost_exec_program_callback			moved	crates/rt-horizon/src/host_os/oe/program.rs::nxhost_exec_program_callback	tests/test_services_old_c.py::TestServicesOldC.test_oe	
+function	nxhost_exec_program_callback			moved	crates/rt-horizon/src/host_os/launcher/applets.rs::nxhost_exec_program_callback	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	nxhost_graphics_mode_set			moved	crates/rt-horizon/src/host_os/oe.rs::nxhost_graphics_mode_set	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	oe_exec_answer			moved	crates/rt-horizon/src/host_os/oe/program.rs::ask	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	oe_exec_late			moved	crates/rt-horizon/src/host_os/oe/program.rs::too_late	tests/test_services_old_c.py::TestServicesOldC.test_oe	

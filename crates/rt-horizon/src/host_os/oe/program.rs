@@ -7,6 +7,7 @@
 use super::super::Text;
 use super::super::cheats::dm_cheats_exit;
 use super::super::game_log::diag_flush_repeats;
+use super::super::launcher::applets::{EXEC_PROGRAM, PnLaunchProgram};
 use super::super::native::{HostCondition, HostMutex, HostThread};
 use rt_config::env_store;
 use rt_config::log::log;
@@ -17,7 +18,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 unsafe extern "C" {
     /// `plat.h`: the callback on a host thread after `ns`.
@@ -83,29 +84,6 @@ pub extern "C" fn previous() -> c_int {
 
 // ---------- Starting another program ----------
 
-/// Nonzero: the launcher took the switch.
-type Launch =
-    unsafe extern "C" fn(ctx: *mut c_void, index: c_int, param: *const c_void, n: usize) -> c_int;
-static LAUNCH: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static LAUNCH_CTX: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-
-/// The launcher's. Called on a plain host thread after the host stopped audio and graphics: `index` is the program's (0 to 15), the parameter NULL
-/// and 0 for none. Nonzero: it took the switch, and the process ends (`_exit(0)`); the next program reads the parameter from `DM_LAUNCH_PARAM`.
-#[unsafe(no_mangle)]
-pub extern "C" fn nxhost_exec_program_callback(launch: Option<Launch>, ctx: *mut c_void) {
-    LAUNCH_CTX.store(ctx, SeqCst);
-    LAUNCH.store(
-        launch.map_or(null_mut(), |launch| launch as *mut c_void),
-        SeqCst,
-    );
-}
-
-fn launcher() -> Option<Launch> {
-    let launch = LAUNCH.load(SeqCst);
-    // SAFETY: one of `nxhost_exec_program_callback`.
-    (!launch.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Launch>(launch) })
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Asked {
     /// Nobody asks.
@@ -119,7 +97,7 @@ static ASKED: HostMutex<Asked> = HostMutex::new(Asked::No);
 static ANSWERED: HostCondition = HostCondition::new();
 
 struct Request {
-    launch: Launch,
+    launch: PnLaunchProgram,
     ctx: *mut c_void,
     index: c_int,
     parameter: Vec<u8>,
@@ -150,9 +128,10 @@ fn ask(request: &Request) {
     } else {
         bytes.as_ptr().cast()
     };
-    // SAFETY: the launcher's, with what it gave and the parameter's bytes.
-    let taken =
-        unsafe { (request.launch)(request.ctx, request.index, parameter, bytes.len()) } != 0;
+    let taken = request.launch.is_some_and(|launch| {
+        // SAFETY: the launcher's, with what it gave and the parameter's bytes.
+        unsafe { launch(request.ctx, request.index, parameter, bytes.len()) != 0 }
+    });
     if taken {
         plat_after_ns(1_500_000_000, too_late, null_mut());
     } else {
@@ -190,12 +169,13 @@ fn wait_for_the_end() -> ! {
 
 /// On the console it never returns. A save commit is atomic (`fs.rs`: a clone, then a rename), so the exit cannot leave half a save.
 pub unsafe extern "C" fn execute(index: c_int, parameter: *const u8, n: usize) {
-    let Some(launch) = launcher() else {
+    let (launch, ctx) = EXEC_PROGRAM.get();
+    if launch.is_none() {
         log(format_args!(
             "[RED] oe::ExecuteProgram({index}, {n} bytes of parameters): the host runs only this program; the game carries on"
         ));
         return;
-    };
+    }
     if !(0..=15).contains(&index) {
         log(format_args!(
             "[RED] oe::ExecuteProgram({index}, {n} bytes): not a program index; the game carries on"
@@ -237,7 +217,7 @@ pub unsafe extern "C" fn execute(index: c_int, parameter: *const u8, n: usize) {
     ));
     let request = Arc::new(Request {
         launch,
-        ctx: LAUNCH_CTX.load(SeqCst),
+        ctx,
         index,
         parameter: bytes,
         taken: HostMutex::new(None),
@@ -269,7 +249,7 @@ pub unsafe extern "C" fn execute(index: c_int, parameter: *const u8, n: usize) {
 /// again through the launcher, as [`execute`] with no parameter. It does not return when the launcher takes it; 0 when there is none or it refused.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_program_return(index: c_int) -> c_int {
-    if launcher().is_none() {
+    if EXEC_PROGRAM.get().0.is_none() {
         return 0;
     }
     let program = env_store::fs().program;

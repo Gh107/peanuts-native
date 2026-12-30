@@ -228,7 +228,7 @@ static void sensors(int rust, const void *a) {
 static void rumbles(void *ctx, int p, float i, float s) { (void)ctx; TRACE("<rumble %d %.4f %.4f>\n", p, i, s); }
 static void motors(int rust, const void *a) {
     begin(rust, a); env("DM_RUMBLE_GAIN", "1.5"); EITHER(nxhost_rumble_callback)(rumbles, NULL); EITHER(nxhost_rumble_route)(0, true); EITHER(nxhost_rumble_route)(1, true);
-    for (int i = 0; i < 40; i++) { PnVibrationUpdate u[2] = {{R(3), R(2), {(float)R(10) / 10, 160, (float)R(10) / 10, 320}}, {0, R(2), {(float)R(3) / 10, 80, 0, 320}}}; dm_haptics_send(u, 1 + R(2)); usleep(3000); }
+    for (int i = 0; i < 40; i++) { PnVibrationUpdate u[2] = {{R(3), R(2), {(float)R(10) / 10, 160, (float)R(10) / 10, 320}}, {0, R(2), {(float)R(3) / 10, 80, 0, 320}}}; dm_haptics_send(u, 1 + R(2)); usleep(40000); }   // (its thread must have told the launcher: a busy computer)
 }
 int main(void) {
     static const setup every[] = {{.mode = 1, .says = "is player"}, {.mode = 0, .map = "A=B,B=A,X=Y,junk", .log = "1", .says = "is not <Android button>=<Switch button> (names"}, {.mode = 1, .dead = "0.3", .anti = "0.1,0.95", .labelled = "2", .says = "A and B by label"}, {.mode = 0, .anti = "0.2", .map = "C=L,Z=R", .motion = "0", .says = "DM_PAD_ANTI_DEADZONE=0.200,0.200"}, {.mode = 1, .anti = "x", .log = "1", .map = "nothing", .says = "on-screen controls hold"}, {.mode = 0, .says = "the game swaps players"}};

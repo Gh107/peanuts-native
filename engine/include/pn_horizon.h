@@ -1806,6 +1806,13 @@ typedef int (*PnUserSelect)(void *context,
                             int preselected);
 
 /**
+ * Starts another program of the application (oe::ExecuteProgram, `oe/program.rs`). Called on a plain host thread after the host stopped audio and graphics: `index` is the program's (0 to
+ * 15), the parameter null and 0 for none. Nonzero: the launcher took the switch, and the process ends (`_exit(0)`); the next program reads the parameter from `DM_LAUNCH_PARAM`. 0: the
+ * game goes on.
+ */
+typedef int (*PnLaunchProgram)(void *context, int index, const void *parameter, size_t n);
+
+/**
  * Called from the game's thread with 1 when the screen opens and 0 when it ends, a short call each: the launcher shows or hides its own on its thread.
  */
 typedef void (*PnControllerScreen)(void *context, int open);
@@ -4047,6 +4054,8 @@ void nxhost_user_select_callback(PnUserSelect show, void *context);
  * `n` names and marks.
  */
 int android_user_select(const char *const *names, const int *offered, int n, int preselected);
+
+void nxhost_exec_program_callback(PnLaunchProgram launch, void *context);
 
 /**
  * Names a device, for its player when it comes back, and says whether its face buttons carry Nintendo's labels in Android's names; its first event connects it too. The player, or -1

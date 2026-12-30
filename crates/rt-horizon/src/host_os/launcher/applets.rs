@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The applets the launcher draws over the game, for `front_android.rs` of rt-host: the keyboard's input box and the user selector. The host calls the launcher from the
+//! The applets the launcher draws over the game, for `front_android.rs` of rt-host: the keyboard's input box and the user selector; and the next program it starts. The host calls the launcher from the
 //! thread of the game's that opened them (not attached to the VM), and that thread waits until it returns; meanwhile no input reaches the game ([`super::hold`]).
 
 use super::super::lock;
@@ -138,4 +138,22 @@ pub unsafe extern "C" fn android_user_select(
     dm_thread_native_wait(0);
     hold(false);
     picked
+}
+
+/// Starts another program of the application (oe::ExecuteProgram, `oe/program.rs`). Called on a plain host thread after the host stopped audio and graphics: `index` is the program's (0 to
+/// 15), the parameter null and 0 for none. Nonzero: the launcher took the switch, and the process ends (`_exit(0)`); the next program reads the parameter from `DM_LAUNCH_PARAM`. 0: the
+/// game goes on.
+pub type PnLaunchProgram = Option<
+    unsafe extern "C" fn(
+        context: *mut c_void,
+        index: c_int,
+        parameter: *const c_void,
+        n: usize,
+    ) -> c_int,
+>;
+pub static EXEC_PROGRAM: Callback<PnLaunchProgram> = Callback::new(None);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nxhost_exec_program_callback(launch: PnLaunchProgram, context: *mut c_void) {
+    EXEC_PROGRAM.set(launch, context);
 }
