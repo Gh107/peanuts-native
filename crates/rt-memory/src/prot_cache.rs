@@ -352,9 +352,15 @@ fn check(
         if t == 0 || out[..n] == text[..t] {
             return (n, None);
         }
+        // Only a stable cache snapshot can contradict the kernel. A concurrent
+        // mprotect can change the answer on every pass, including the last.
+        let before = (look == 3).then(|| out[..n].to_vec());
         let cached = cache.runs(lo, hi, out);
-        if look == 3 && cached.is_some() && out[..cached.unwrap_or(0)] != text[..t] {
-            n = cached.unwrap_or(0);
+        if let Some(before) = before {
+            if cached != Some(n) || out[..n] != before {
+                out[..t].copy_from_slice(&text[..t]);
+                return (t, None);
+            }
             let d = (0..n.min(t))
                 .find(|&i| out[i] != text[i])
                 .unwrap_or(n.min(t));
