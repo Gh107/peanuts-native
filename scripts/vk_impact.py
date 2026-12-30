@@ -56,7 +56,8 @@ def tree(work, sha, gid):
         if not (d / '.tools').is_file():
             # Older revisions may predate the Rust passes.
             parts += git('ls-tree', '--name-only', sha, '--', 'scripts', 'packer', 'engine', 'third_party',
-                         'crates/spv-passes/src', 'games/game.py', 'games/profile_guess.py').splitlines()
+                         'crates/spv-passes/src', 'crates/android-pack-jni/src/shader_save.rs',
+                         'games/game.py', 'games/profile_guess.py').splitlines()
         p = subprocess.Popen(['git', 'archive', '--format=tar', sha, *parts], cwd=REPO, stdout=subprocess.PIPE)
         with tarfile.open(fileobj=p.stdout, mode='r|') as t: t.extractall(d, filter='data')
         if p.wait(): raise RuntimeError(f'git archive {sha}: exit code {p.returncode}')

@@ -3081,6 +3081,12 @@ impl IoStoreTocHeader {
         let partition_count = u32_at(52);
         let encrypted = ((h[80] >> 1) & 1) != 0;
 
+        if header_size < 100 {
+            return Err(ArchiveError::CorruptData {
+                format: IOSTORE_FORMAT,
+                detail: format!("IoStore header size {header_size} < 100"),
+            });
+        }
         if block_entry_size != 12 {
             return Err(ArchiveError::CorruptData {
                 format: IOSTORE_FORMAT,

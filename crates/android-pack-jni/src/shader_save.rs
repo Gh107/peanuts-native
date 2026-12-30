@@ -249,7 +249,13 @@ fn reflection(
             continue;
         }
         // RawValue borrows this exact object from the input string.
-        let end = raw.get().as_ptr() as usize - json.as_ptr() as usize + raw.get().len() - 1;
+        let rel = (raw.get().as_ptr() as usize)
+            .checked_sub(json.as_ptr() as usize)
+            .ok_or_else(invalid)?;
+        let end = rel
+            .checked_add(raw.get().len())
+            .and_then(|n| n.checked_sub(1))
+            .ok_or_else(invalid)?;
         if json.as_bytes().get(end) != Some(&b'}') {
             return Err(invalid());
         }

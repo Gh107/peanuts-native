@@ -1396,6 +1396,16 @@ fn scan_iostore_nup<R: Read + Seek>(
     for file_idx in toc_indices {
         let (rel, rec) = &files[file_idx];
         if rec.codec != NupCodec::Raw {
+            let has_ucas = files.iter().any(|(other, _)| {
+                archives::uepak::iostore_toc_for_ucas(other)
+                    .is_some_and(|t| t.eq_ignore_ascii_case(rel))
+            });
+            if has_ucas {
+                return Err(bad(
+                    rel,
+                    "compressed NUP IoStore TOC requires Python reader",
+                ));
+            }
             check_blob_limit(rel, rec.size, max_blob_bytes)?;
             continue;
         }
@@ -1431,9 +1441,15 @@ fn scan_iostore_nup<R: Read + Seek>(
         }
     }
 
-    // If containers hold UE4/UE5 export bundles without shader library chunks,
-    // fail explicitly so Cutover falls back to Python's export-bundle reader.
+    // Fail closed on encrypted IoStore containers even without shader library
+    // chunks or export bundles so Cutover falls back to Python's key handling.
     if !any_shader_lib {
+        if let Some(m) = mounted.iter().find(|m| m.toc.header.encrypted) {
+            return Err(bad(
+                &files[m.file_idx].0,
+                "encrypted IoStore container requires Python decryption",
+            ));
+        }
         if let Some(m) = mounted.iter().find(|m| m.toc.has_export_bundles) {
             return Err(bad(
                 &files[m.file_idx].0,
@@ -1449,13 +1465,11 @@ fn scan_iostore_nup<R: Read + Seek>(
     let mut oodle: Option<OodleDecoder> = None;
     // Latest mount-order container owns duplicate shader library chunk IDs.
     let mut lib_chunks: Vec<(usize, usize)> = Vec::new();
-    for m in &mounted {
+    for (m_idx, m) in mounted.iter().enumerate() {
         for c_idx in m.toc.shader_library_indices() {
             let id = m.toc.chunks[c_idx].id;
             if let Some(&(owner_m, owner_c)) = chunk_owner.get(&id) {
-                if owner_m == mounted.iter().position(|x| x.file_idx == m.file_idx).unwrap()
-                    && owner_c == c_idx
-                {
+                if owner_m == m_idx && owner_c == c_idx {
                     lib_chunks.push((owner_m, owner_c));
                 }
             }

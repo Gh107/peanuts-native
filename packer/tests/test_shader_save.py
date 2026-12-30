@@ -206,3 +206,138 @@ class ShaderSave(unittest.TestCase):
             self.assertEqual(summary['st']['ok'], n_shaders)
             self.assertEqual(summary['mods'], n_shaders)
             self.assertLess(new_peak, old_peak, f'expected streaming peak {new_peak} < baseline {old_peak}')
+
+    def test_streaming_finalization_edge_cases_and_cleanup(self):
+        """Covers empty results, mixed ok/failed + standalone .r files, DMSH_VK_LOOSE=1,
+        and .tmp file cleanup on exception."""
+        import ast
+        import collections
+        import re
+        from unittest.mock import patch
+
+        src = (Path(__file__).resolve().parents[1] / 'vk_android_build.py').read_text(encoding='utf-8')
+        wanted = {
+            'ResultCut', '_StoredCache', 'Stored', 'stored_bytes', 'result_path', 'result_file',
+            '_make_head', '_compact_head', '_set_eh', 'write_result', 'write_shard', 'scan_shard',
+            '_shard_sort_key', 'refresh_shards', 'read_result', '_read_result_encoded', 'entry_parts',
+            'dim_byte', 'key_int', '_new_summary', '_record_summary', 'check_results_meta',
+            'write_library_stream', '_index_rows_iter',
+        }
+        consts = {'RESULT_MAGIC', 'SHARD_MAGIC', 'SHARD_CHUNK', 'BLOB_MAX'}
+        body = [
+            n for n in ast.parse(src).body
+            if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in wanted)
+            or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in consts for t in n.targets))
+        ]
+        kinds = {0: 0, 1: 1}
+        spv_bytes = b'\x03\x02\x23\x07' * 8
+
+        def sample_refl(k, st_name):
+            return {
+                'key': k, 'stage': st_name, 'source': f'{st_name}.bin#0',
+                'pc_paired': '', 'c1': 'cd' * 8, 'local': [1, 1, 1], 'shared': 0,
+                'notes': [], 'vs_pad': [], 'mesh': None, 'ps_prim': [],
+                'caps_dropped': [], 'caps_added': [], 'precise': 0, 'hmma_lds': 0,
+                'drv_reads': {}, 'tf': None, 'flags': 0, 'caps': ['Shader'], 'exts': [],
+                'vin': {}, 'fout': {}, 'uint_mask': 0, 'variants': [0], 'hmma_fns': [],
+                'bindings': [{'kind': 0, 'desc': 0, 'binding': 0, 'set': 0, 'flags': 0, 'count': 1, 'name': 'cb0'}],
+            }
+
+        class FakeGame:
+            id = '0100000000002000'
+
+        def make_ns(res_dir, out_dir, stage_of):
+            ns = {
+                'os': os, 'sys': sys, 're': re, 'json': json, 'struct': struct,
+                'collections': collections, 'time': __import__('time'),
+                'RES': str(res_dir), 'out': str(out_dir), 'TOOLS': 'vk0', 'INPUTS': 'in0',
+                'RAW': True, 'ZSTD_LEVEL': 0, 'VAL_ID': 'val0', 'CHAIN': 'c0', 'VKV': 'v0',
+                'ABI': 'a' * 12, 'GAME': FakeGame,
+                'ANSWERS': {'subgroup_size': 32, 'ssbo_align': 16},
+                'STAGE_OF': stage_of, 'STAGE': {'vs': delta.VK['STAGE_VS'], 'ps': delta.VK['STAGE_FS']},
+                'KIND': {0: 'CBUF', 1: 'TEX'}, 'KIND_NUM': kinds,
+                'abi': __import__('dmsh_abi'), 'VK': dict(delta.VK), 'zstd': None,
+                'delta': delta, 'shader_save': shader_save,
+                'PAIR_TAG': {}, 'SHARD_LOC': {}, '_SCANNED_SHARDS': {},
+                '_EH': {}, '_EH_OF': {}, '_HEX16': re.compile(r'[0-9a-f]{16}'),
+                'stage': lambda *a, **kw: None,
+            }
+            exec(compile(ast.Module(body=body, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
+            return ns
+
+        meta = {'chain': 'c0', 'vk_chain': 'v0', 'game': FakeGame.id, 'inputs': 'in0'}
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Empty results
+            res_e, out_e = Path(tmp) / 'res_e', Path(tmp) / 'out_e'
+            res_e.mkdir(); out_e.mkdir()
+            ns_e = make_ns(res_e, out_e, {})
+            st_e, bad_e, cut_e = ns_e['check_results_meta']([])
+            self.assertEqual((st_e, bad_e, cut_e), ({}, [], []))
+            sum_e = ns_e['_new_summary']()
+            ns_e['write_library_stream']([], st_e, sum_e)
+            shader_save._write_indexes_python(str(out_e), meta, None, [], {}, kinds)
+            self.assertEqual(json.loads((out_e / 'index.json').read_text())['shaders'], {})
+            self.assertEqual(json.loads((out_e / '_vk_build.json').read_text()), [])
+
+            # 2) Mixed ok shard + standalone ok .r + failed .r + DMSH_VK_LOOSE=1
+            res_m, out_m = Path(tmp) / 'res_m', Path(tmp) / 'out_m'
+            res_m.mkdir(); out_m.mkdir()
+            k_sh, k_r, k_fail = '0000000000000001', '0000000000000002', '0000000000000003'
+            stage_of = {k_sh: 'ps', k_r: 'vs', k_fail: 'ps'}
+            ns_m = make_ns(res_m, out_m, stage_of)
+            ns_m['write_shard'](str(res_m / 'b_0.rb'), [
+                (k_sh, 'ok', '', (sample_refl(k_sh, 'ps'), [(0, len(spv_bytes), spv_bytes, 0, None)]), None, '1' * 16),
+            ])
+            ns_m['write_result'](k_r, 'ok', '', (sample_refl(k_r, 'vs'), [(0, len(spv_bytes), spv_bytes, 0, None)]), None, eh='2' * 16)
+            ns_m['write_result'](k_fail, 'translation failed', 'boom', None, None)
+
+            with patch.dict(os.environ, {'DMSH_VK_LOOSE': '1'}):
+                ns_m2 = make_ns(res_m, out_m, stage_of)
+                st_m, bad_m, cut_m = ns_m2['check_results_meta']([k_sh, k_r, k_fail])
+                self.assertEqual(cut_m, [])
+                self.assertEqual(bad_m, [(k_fail, 'translation failed', 'boom')])
+                sum_m = ns_m2['_new_summary']()
+                ns_m2['_record_summary'](sum_m, k_fail, 'translation failed', 'boom')
+                ns_m2['write_library_stream']([k_sh, k_r, k_fail], st_m, sum_m)
+                bad_map = {k: err for k, _, err in bad_m}
+                shader_save._write_indexes_python(
+                    str(out_m), meta, None,
+                    ns_m2['_index_rows_iter']([k_sh, k_r, k_fail], st_m, bad_map),
+                    ns_m2['SHARD_LOC'], kinds,
+                )
+            self.assertEqual((out_m / 'spv' / f'{k_sh}.spv').read_bytes(), spv_bytes)
+            self.assertEqual((out_m / 'spv' / f'{k_r}.spv').read_bytes(), spv_bytes)
+            idx_m = json.loads((out_m / 'index.json').read_text())
+            self.assertEqual(sorted(idx_m['shaders']), [k_sh, k_r])
+            log_m = json.loads((out_m / '_vk_build.json').read_text())
+            self.assertEqual([r['st'] for r in log_m], ['ok', 'ok', 'translation failed'])
+
+            # 3) Cleanup removes .tmp on exception during Python index streaming
+            out_c = Path(tmp) / 'out_c'
+            out_c.mkdir()
+            def failing_rows():
+                yield (k_sh, 'ok', '', (sample_refl(k_sh, 'ps'), None))
+                raise RuntimeError('stop')
+            with self.assertRaisesRegex(RuntimeError, 'stop'):
+                shader_save._write_indexes_python(str(out_c), meta, None, failing_rows(), {}, kinds)
+            self.assertFalse((out_c / 'index.json.tmp').exists())
+            self.assertFalse((out_c / '_vk_build.json.tmp').exists())
+
+            # 4) Native Writer.indexes crosses the default 4 MiB batch boundary
+            lib_path = os.getenv('PEANUTS_PACK_TEST_LIB')
+            if lib_path:
+                out_n = Path(tmp) / 'out_n'
+                out_n.mkdir()
+                big_note = 'x' * (600 * 1024)
+                big_rows = []
+                big_shards = {}
+                for i in range(9):  # > 5 MiB total JSON across multiple 4 MiB flushes
+                    k = f'{i:016x}'
+                    refl = {'stage': 'ps', 'bindings': [{'kind': 'tex'}], 'note': big_note}
+                    enc = json.dumps({'key': k, 'st': 'ok', 'err': '', 'refl': refl, 'modules': []}, separators=(',', ':')).encode()
+                    big_shards[k] = ('s', 0, {'encoded': enc})
+                    big_rows.append((k, 'ok', '', None))
+                writer = shader_save.Writer(lib_path)
+                self.assertTrue(writer.indexes(out_n, meta, big_rows, big_shards, {'tex': 2}))
+                self.assertFalse((out_n / 'index.json.tmp').exists())
+                self.assertEqual(len(json.loads((out_n / 'index.json').read_text())['shaders']), 9)

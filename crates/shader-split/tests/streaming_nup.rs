@@ -932,4 +932,29 @@ fn iostore_oversized_ucas_streams_bounded_chunks_and_refuses_encrypted() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("encrypted IoStore"), "{err}");
+
+    // Encrypted .utoc with no shader library or export bundle chunks still fails closed.
+    let mut bare_toc = vec![0u8; 144];
+    bare_toc[..16].copy_from_slice(&IOSTORE_TOC_MAGIC);
+    bare_toc[16] = 8;
+    bare_toc[20..24].copy_from_slice(&144u32.to_le_bytes());
+    bare_toc[32..36].copy_from_slice(&12u32.to_le_bytes());
+    bare_toc[44..48].copy_from_slice(&4096u32.to_le_bytes());
+    bare_toc[52..56].copy_from_slice(&1u32.to_le_bytes());
+    bare_toc[80] = 2;
+    let bare_image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &[("Bare/Bare.utoc", &bare_toc), ("Bare/Bare.ucas", &[])],
+    }]);
+    let mut bnup = NupReader::open(Cursor::new(bare_image)).unwrap();
+    let bpkg = bnup.packages()[0].clone();
+    let mut bout = ShaderCollector::new(SplitConfig::default());
+    let berr = scan_nup_subtree(&mut bnup, &bpkg, NupSubtree::Romfs, &mut bout, SMALL_MAX_BLOB)
+        .unwrap_err()
+        .to_string();
+    assert!(berr.contains("encrypted IoStore"), "{berr}");
 }

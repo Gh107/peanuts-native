@@ -15,7 +15,7 @@
 #        vk_android_build.py --version   print DMSH_VK_CHAIN;  --digest   print the tools digest
 #        vk_android_build.py --check <dmsh_vk.lib>   read a library back as the replay does and run spirv-val on every module it holds
 # Environment: DM_GAME (required), XLATE (default the in-repo dmsh_xlate_bin), SPIRV_VAL (default spirv-val on PATH), J (concurrency, default 8), WORK (temporary folder),
-#   DMSH_VK_LOOSE=1 also writes each module as spv/<key>[_gl].spv beside the library (for spirv-dis)
+#   DMSH_VK_LOOSE=1 also writes each module as spv/<key>[_<variant>].spv beside the library (for spirv-dis)
 #   XLATE / SPIRV_VAL naming a shared library (.so / .dylib) call it in this process through ctypes instead of starting a program (the phone, android/ONDEVICE.md): XLATE the
 #   translator's libdmsh_xlate (dmsh_xlate_android, export dmsh_xlate_main), SPIRV_VAL SPIRV-Tools' libSPIRV-Tools-shared (spvValidateWithOptions, Vulkan 1.3 environment)
 #   DMSH_VK_RESULTS the result folder (default <output>/v-<V>/results), DMSH_VK_BATCH shaders per translator call (default 64), DMSH_VK_PROGRESS a file the progress is also
@@ -1187,6 +1187,7 @@ def scan_shard(path):
                 encoded = f.read(n)
                 h = json.loads(encoded)
                 if not isinstance(h, dict) or 'st' not in h or 'err' not in h or 'refl' not in h: return None, True
+                if h['st'] == 'ok' and not isinstance(h['refl'], dict): return None, True
                 mods = h.get('modules')
                 if not isinstance(mods, list): return None, True
                 mod_bytes = 0
@@ -2086,7 +2087,8 @@ def check_results_meta(order):
 
 def write_library_stream(order, status_of, summary):
     """Pass 1: stream one decoded reflection at a time to build dmsh_vk.lib tables and pieces.
-    Never retains decoded reflection dicts alongside SHARD_LOC. May raise ResultCut if a file was truncated."""
+    Never retains decoded reflection dicts alongside SHARD_LOC. May raise ResultCut if a file was truncated.
+    With DMSH_VK_LOOSE=1, decompressed SPIR-V is written per shader to spv/<key>[_<variant>].spv and dropped immediately."""
     started = time.monotonic()
     ok_keys = sorted((k for k in order if status_of[k] == 'ok'), key=key_int)
     loose = os.environ.get('DMSH_VK_LOOSE') == '1'
@@ -2149,33 +2151,40 @@ def write_library_stream(order, status_of, summary):
     path = os.path.join(out, VK['LIB_FILE'])
     tmp = path + '.tmp'
     started = shader_save.timing('tables', started)
-    writer = shader_save.native()
-    if writer is not None:
-        writer.write(tmp, data, pieces, Stored, blen, stage)
-        os.replace(tmp, path)
-        shader_save.timing('Rust write and range check', started)
-        return path, blob_off + blen
-    cache = _StoredCache(4)
     try:
-        with open(tmp, 'wb') as f:
-            f.write(data)
-            pos = 0
-            stage(f'saving the shaders: 0 of {blen >> 20:,} MB')
-            for off, b in pieces:
-                b = stored_bytes(b, cache)
-                f.write(b'\0' * (off - pos))
-                f.write(b)
-                pos = off + len(b)
-                stage(f'saving the shaders: {pos >> 20:,} of {blen >> 20:,} MB', 0.5)
-            stage('writing the shaders to the phone\'s storage')
-            assert pos == blen and f.tell() == blob_off + blen
-            f.flush()
-            os.fsync(f.fileno())
-    finally:
-        cache.close()
-    os.replace(tmp, path)
-    shader_save.timing('Python write', started)
-    return path, blob_off + blen
+        writer = shader_save.native()
+        if writer is not None:
+            writer.write(tmp, data, pieces, Stored, blen, stage)
+            os.replace(tmp, path)
+            shader_save.timing('Rust write and range check', started)
+            return path, blob_off + blen
+        cache = _StoredCache(4)
+        try:
+            with open(tmp, 'wb') as f:
+                f.write(data)
+                pos = 0
+                stage(f'saving the shaders: 0 of {blen >> 20:,} MB')
+                for off, b in pieces:
+                    b = stored_bytes(b, cache)
+                    f.write(b'\0' * (off - pos))
+                    f.write(b)
+                    pos = off + len(b)
+                    stage(f'saving the shaders: {pos >> 20:,} of {blen >> 20:,} MB', 0.5)
+                stage('writing the shaders to the phone\'s storage')
+                assert pos == blen and f.tell() == blob_off + blen
+                f.flush()
+                os.fsync(f.fileno())
+        finally:
+            cache.close()
+        os.replace(tmp, path)
+        shader_save.timing('Python write', started)
+        return path, blob_off + blen
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _index_rows_iter(order, status_of, bad_map):
@@ -2231,10 +2240,13 @@ except ResultCut as _rc:
 stage('finishing the saved shaders')
 _save_t = time.monotonic()
 _bad_map = {k: err for k, _, err in _bad_all}
-shader_save.write_indexes_stream(
-    out, {'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS},
-    lambda: _index_rows_iter(ORDER, _status, _bad_map), SHARD_LOC, KIND_NUM,
-)
+try:
+    shader_save.write_indexes_stream(
+        out, {'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS},
+        lambda: _index_rows_iter(ORDER, _status, _bad_map), SHARD_LOC, KIND_NUM,
+    )
+except ResultCut as _rc:
+    sys.exit(f'[RED] result file cut short while writing indexes ({_rc}): run again')
 SHARD_LOC.clear()
 _save_t = shader_save.timing('indexes', _save_t)
 # The new library read back and every entry hashed: vk_delta.tsv beside it (what a Mac build gives the profile: vk_android_build.py --publish-delta), and with a manifest of this

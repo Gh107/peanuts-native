@@ -71,13 +71,15 @@ pub(super) fn new_block_decoder()
                 .spawn().map_err(|e| io::Error::new(e.kind(), format!("Oodle host start: {e}")))?));
         }
         let host = &mut child.as_mut().unwrap().0;
-        block(host.stdin.as_mut().unwrap(), host.stdout.as_mut().unwrap(), src, dst)
-            .map_err(|e| {
-                // An invalid length can leave the worker blocked writing a
-                // response we will never read. Drop will reap this child.
-                let _ = host.kill();
-                io::Error::new(e.kind(), format!("Oodle host block: {e}"))
-            })
+        let res = block(host.stdin.as_mut().unwrap(), host.stdout.as_mut().unwrap(), src, dst);
+        if let Err(e) = res {
+            // An invalid length can leave the worker blocked writing a
+            // response we will never read. Clearing `child` drops and reaps it.
+            let _ = host.kill();
+            child = None;
+            return Err(io::Error::new(e.kind(), format!("Oodle host block: {e}")));
+        }
+        res
     }))
 }
 
