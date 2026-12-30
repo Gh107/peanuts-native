@@ -37,16 +37,35 @@ pub(super) struct Title {
     meta: *const Entry,
     labels: [u8; 512],
 }
+// Read-only prefixes of NxBktr and NxComp, valid once nx_sec_share succeeds.
+#[repr(C)]
+pub(super) struct Patch {
+    relocations: *const c_void,
+    count: u32,
+    subsections: *const c_void,
+    parts: u32,
+    pub total: u64,
+}
+#[repr(C)]
+pub(super) struct Compression {
+    entries: *const c_void,
+    count: u32,
+    pub total: u64,
+}
+const _: () = assert!(offset_of!(Patch, total) == 32 && offset_of!(Compression, total) == 16);
 #[repr(C)]
 pub(super) struct Section {
     header: [i32; 3],
     pub crypt: i32,
-    range_and_ctr: [u64; 5],
-    patch: *mut c_void,
+    offset: u64,
+    pub size: u64,
+    counter: [u8; 16],
+    pub data_off: u64,
+    pub patch: *const Patch,
     base: *mut Nca,
     base_section: i32,
     pub compressed: i32,
-    compression: *mut c_void,
+    pub compression: *const Compression,
     pub sparse: *mut c_void,
     check: *mut c_void,
 }
@@ -124,7 +143,6 @@ unsafe extern "C" {
         cache: *mut c_void,
     ) -> i32;
     pub fn nx_pfs0_tree(n: *mut Nca, sec: i32) -> *mut Node;
-    pub fn nx_romfs_tree(n: *mut Nca, sec: i32) -> *mut Node;
     pub fn nx_node_find(root: *mut Node, path: *const c_char) -> *mut Node;
     pub fn nx_node_read(f: *const Node, off: u64, buf: *mut c_void, n: usize) -> i32;
     pub fn nx_node_free(root: *mut Node);

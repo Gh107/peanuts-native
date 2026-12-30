@@ -72,6 +72,13 @@
 
 ## RomFS images
 
+### Opening a direct dump builds a second RomFS tree
+
+- **Symptom:** Large direct dumps allocate a temporary node and name for each entry before the first read.
+- **Cause:** The importer and host flattened a full tree and discarded it immediately after indexing.
+- **Fix:** Check the metadata and file extents in Rust, count entries and names, then write the sorted index directly from the tables.
+- **Found on:** Synthetic direct RomFS fixtures with up to 80,000 files.
+
 ### RomFS folder transfers fail or leave stale game files
 
 - **Symptom:** `devicectl` copying a large RomFS folder fails with POSIX error 24 (`EMFILE`) or spends most of its time on small files; deleting an old folder during iOS startup hits the launch watchdog. A push after changing extracted files can also keep sending old assets if an image is reused solely because it exists.

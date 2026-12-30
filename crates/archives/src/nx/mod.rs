@@ -13,6 +13,7 @@ pub mod keys;
 mod maps_raw;
 pub mod nca;
 pub mod read_at;
+mod table_raw;
 #[cfg(test)]
 pub(crate) mod testdump;
 pub mod titles;
