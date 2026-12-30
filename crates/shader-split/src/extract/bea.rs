@@ -23,13 +23,34 @@ pub fn scan_bea_reader<R: Read + Seek>(
     depth: usize,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
+    let mut budgets = None;
+    scan_bea_reader_with_budget(
+        reader,
+        total_size,
+        label,
+        out,
+        depth,
+        &mut budgets,
+        max_blob_bytes,
+    )
+}
+
+/// Same as [`scan_bea_reader`], threading the caller's nested expansion budget across entries.
+pub(super) fn scan_bea_reader_with_budget<R: Read + Seek>(
+    reader: R,
+    total_size: u64,
+    label: &str,
+    out: &mut ShaderCollector,
+    depth: usize,
+    left: &mut Option<[usize; 2]>,
+    max_blob_bytes: usize,
+) -> Result<(), SplitError> {
     let mut bea = BeaReader::open(reader, total_size)?;
     let entries = bea.entries().to_vec();
     for entry in entries {
         let data = bea.read_entry(&entry, max_blob_bytes)?;
         let mlabel = format!("{label}/{}", entry.path);
-        let mut budgets = None;
-        scan_blob_inner(&data, &mlabel, out, depth + 1, &mut budgets, max_blob_bytes)?;
+        scan_blob_inner(&data, &mlabel, out, depth + 1, left, max_blob_bytes)?;
     }
     Ok(())
 }

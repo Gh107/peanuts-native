@@ -29,7 +29,7 @@ fn mtspk_headed(d: &[u8], c: usize) -> bool {
         && zero == 0
         && nctl >= 0x708
         && nctl == nctl2
-        && total == nctl.saturating_add(ncode)
+        && nctl.checked_add(ncode) == Some(total)
         && Some(nctl) == u32_le(d, c + 0x20)
         && Some(ncode) == u32_le(d, c + 0x704)
 }
@@ -159,7 +159,7 @@ pub fn scan_mtarc_reader<R: Read + Seek>(
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
-    let mut arc = MtArcReader::open(reader, total_size)?;
+    let mut arc = MtArcReader::open_with_limit(reader, total_size, max_blob_bytes)?;
     let entries = arc.entries().to_vec();
     for entry in entries {
         let data = arc.read_entry(&entry, max_blob_bytes)?;

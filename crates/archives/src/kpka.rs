@@ -175,6 +175,12 @@ impl<R: Read + Seek> KpkaReader<R> {
             let bh = read_bounded_vec(&mut reader, "KPKA", table_end, 8, 8)?;
             let block_size = u32::from_le_bytes([bh[0], bh[1], bh[2], bh[3]]);
             let nb = u32::from_le_bytes([bh[4], bh[5], bh[6], bh[7]]) as usize;
+            if nb > 0 && block_size == 0 {
+                return Err(ArchiveError::CorruptData {
+                    format: "KPKA",
+                    detail: "block table declares non-zero blocks with block_size == 0".to_string(),
+                });
+            }
             if nb > DEFAULT_MAX_KPKA_BLOCKS {
                 return Err(ArchiveError::SizeLimitExceeded {
                     format: "KPKA",
@@ -285,11 +291,27 @@ impl<R: Read + Seek> KpkaReader<R> {
                 checked_sub_range("KPKA", self.total_size, off, stored as u64)?;
                 let raw =
                     read_bounded_vec(&mut self.reader, "KPKA", off, stored as u64, max_bytes)?;
+                let block_cap = (bt.block_size as usize).min(max_bytes);
                 if stored == bt.block_size {
+                    if raw.is_empty() {
+                        return Err(ArchiveError::CorruptData {
+                            format: "KPKA",
+                            detail: format!("entry {:016x}: empty raw block {idx}", entry.hash),
+                        });
+                    }
                     let take = raw.len().min(want - out.len());
                     out.extend_from_slice(&raw[..take]);
                 } else {
-                    let dec = decompress_slice_with_limit(&raw, max_bytes)?;
+                    let dec = decompress_slice_with_limit(&raw, block_cap)?;
+                    if dec.is_empty() {
+                        return Err(ArchiveError::CorruptData {
+                            format: "KPKA",
+                            detail: format!(
+                                "entry {:016x}: block {idx} decoded to 0 bytes",
+                                entry.hash
+                            ),
+                        });
+                    }
                     let take = dec.len().min(want - out.len());
                     out.extend_from_slice(&dec[..take]);
                 }
@@ -315,8 +337,8 @@ impl<R: Read + Seek> KpkaReader<R> {
                     entry.stored_size,
                     max_bytes,
                 )?;
-                if let Some(h) = head_limit {
-                    inflate_raw_prefix(&raw, h.min(max_bytes))
+                if head_limit.is_some() {
+                    inflate_raw_prefix(&raw, want)
                 } else {
                     decompress_to_vec_with_limit(&raw, max_bytes).map_err(|e| {
                         ArchiveError::CorruptData {
@@ -334,8 +356,8 @@ impl<R: Read + Seek> KpkaReader<R> {
                     entry.stored_size,
                     max_bytes,
                 )?;
-                if let Some(h) = head_limit {
-                    decompress_prefix_with_limit(&raw, h.min(max_bytes))
+                if head_limit.is_some() {
+                    decompress_prefix_with_limit(&raw, want)
                 } else {
                     decompress_slice_with_limit(&raw, max_bytes)
                 }

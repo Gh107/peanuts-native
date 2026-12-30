@@ -86,6 +86,10 @@ pub fn scan_bdt_entries_reader<R: Read + Seek>(
     let mut bdt = BdtReader::open(bdt_reader, bdt_size, entries);
     let ents = bdt.entries().to_vec();
     for entry in ents {
+        let head = bdt.peek_entry_head(&entry, 4)?;
+        if head != DCX_MAGIC && head != BND3_MAGIC {
+            continue;
+        }
         let elabel = format!("{label}#{:08x}", entry.hash);
         let raw = bdt.read_entry(&entry, max_blob_bytes)?;
         let data = if raw.starts_with(&DCX_MAGIC) {

@@ -293,12 +293,15 @@ pub fn parse_bnd3_entries(data: &[u8]) -> Result<Vec<Bnd3Entry>, ArchiveError> {
                 ),
             });
         }
-        let nul = data[nm_off..].iter().position(|&b| b == 0).ok_or_else(|| {
-            ArchiveError::InvalidName {
-                format: "BND3",
-                detail: format!("entry {i} name is not NUL-terminated"),
-            }
-        })?;
+        let name_window = &data[nm_off..(data.len()).min(nm_off.saturating_add(4096))];
+        let nul =
+            name_window
+                .iter()
+                .position(|&b| b == 0)
+                .ok_or_else(|| ArchiveError::InvalidName {
+                    format: "BND3",
+                    detail: format!("entry {i} name is not NUL-terminated within 4096 bytes"),
+                })?;
         let raw_name = decode_shift_jis_lossy(&data[nm_off..nm_off + nul]).replace('\\', "/");
         let name = raw_name
             .split_once("/Source/")
@@ -335,6 +338,17 @@ impl<R: Read + Seek> BdtReader<R> {
     #[inline]
     pub fn entries(&self) -> &[Bhd5Entry] {
         &self.entries
+    }
+
+    /// Peeks up to `max_head` bytes from the start of an entry without allocating the full payload.
+    pub fn peek_entry_head(
+        &mut self,
+        entry: &Bhd5Entry,
+        max_head: usize,
+    ) -> Result<Vec<u8>, ArchiveError> {
+        checked_sub_range("BDT", self.total_size, entry.offset, entry.size as u64)?;
+        let n = (entry.size as usize).min(max_head);
+        read_bounded_vec(&mut self.reader, "BDT", entry.offset, n as u64, max_head)
     }
 
     /// Streams a single entry's raw bytes from the `.bdt`, enforcing bounds and `max_bytes`.

@@ -168,14 +168,13 @@ pub(super) fn new_client() -> Option<OodleClient> {
 
 #[cfg(not(target_os = "android"))]
 fn discover_unoodle_from(
-    env_override: Option<&str>,
+    env_override: Option<&std::ffi::OsStr>,
     current_exe: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     if let Some(raw) = env_override {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
+        if !raw.is_empty() {
+            let p = PathBuf::from(raw);
             return p.is_file().then_some(p);
         }
     }
@@ -196,7 +195,7 @@ fn discover_unoodle_from(
 #[cfg(not(target_os = "android"))]
 pub(super) fn new_client() -> Option<OodleClient> {
     use std::process::{Command, Stdio};
-    let env_val = std::env::var("DM_UNOODLE").ok();
+    let env_val = std::env::var_os("DM_UNOODLE");
     let exe_path = std::env::current_exe().ok();
     let bin = discover_unoodle_from(env_val.as_deref(), exe_path.as_deref())?;
     Some(OodleClient {
@@ -278,18 +277,24 @@ mod tests {
 
         // Explicit env var wins.
         assert_eq!(
-            discover_unoodle_from(env_bin.to_str(), Some(&fake_exe)),
+            discover_unoodle_from(Some(env_bin.as_os_str()), Some(&fake_exe)),
             Some(env_bin.clone())
         );
         // Explicit env var pointing to a directory or missing path returns None (fail closed).
-        assert_eq!(discover_unoodle_from(dir.to_str(), Some(&fake_exe)), None);
         assert_eq!(
-            discover_unoodle_from(Some("/nonexistent/unoodle_missing_xyz"), Some(&fake_exe)),
+            discover_unoodle_from(Some(dir.as_os_str()), Some(&fake_exe)),
+            None
+        );
+        assert_eq!(
+            discover_unoodle_from(
+                Some(std::ffi::OsStr::new("/nonexistent/unoodle_missing_xyz")),
+                Some(&fake_exe)
+            ),
             None
         );
         // Empty env var falls back to sibling next to current_exe.
         assert_eq!(
-            discover_unoodle_from(Some(""), Some(&fake_exe)),
+            discover_unoodle_from(Some(std::ffi::OsStr::new("")), Some(&fake_exe)),
             Some(sib_bin.clone())
         );
         assert_eq!(discover_unoodle_from(None, Some(&fake_exe)), Some(sib_bin));

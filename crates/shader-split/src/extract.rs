@@ -2337,12 +2337,13 @@ fn scan_payload(
         );
     }
     if data.len() >= 0x30 && data.starts_with(&archives::bea::BEA_MAGIC) {
-        return bea::scan_bea_reader(
+        return bea::scan_bea_reader_with_budget(
             Cursor::new(data),
             data.len() as u64,
             label,
             out,
             cur_depth,
+            left,
             max_blob_bytes,
         );
     }
@@ -3353,24 +3354,34 @@ fn scan_nup_files<R: Read + Seek>(
     let mut kpka_files: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, node)) in files.iter().enumerate() {
-        if node.size >= 16
-            && node.codec == NupCodec::Raw
-            && rel.len() >= 4
-            && rel[rel.len() - 4..].eq_ignore_ascii_case(".pak")
-        {
-            let mut head = [0u8; 4];
-            nup.open_file_node(node)?.read_exact(&mut head)?;
-            if head == archives::kpka::KPKA_MAGIC {
-                let reader = BufReader::new(nup.open_file_node(node)?);
-                let pak = archives::kpka::KpkaReader::open(reader, node.size)?;
-                kpka_merge_entries(&mut kpka_view, idx, pak.entries());
-                kpka_files.insert(idx);
+        if node.size >= 16 && rel.len() >= 4 && rel[rel.len() - 4..].eq_ignore_ascii_case(".pak") {
+            match node.codec {
+                NupCodec::Raw => {
+                    let mut head = [0u8; 4];
+                    nup.open_file_node(node)?.read_exact(&mut head)?;
+                    if head == archives::kpka::KPKA_MAGIC {
+                        let reader = BufReader::new(nup.open_file_node(node)?);
+                        let pak = archives::kpka::KpkaReader::open(reader, node.size)?;
+                        kpka_merge_entries(&mut kpka_view, idx, pak.entries());
+                        kpka_files.insert(idx);
+                    }
+                }
+                NupCodec::Zstd => {
+                    let data = read_nup_file_bytes(nup, rel, node, max_blob_bytes)?;
+                    if data.starts_with(&archives::kpka::KPKA_MAGIC) {
+                        let pak = archives::kpka::KpkaReader::open(
+                            Cursor::new(&data),
+                            data.len() as u64,
+                        )?;
+                        kpka_merge_entries(&mut kpka_view, idx, pak.entries());
+                        kpka_files.insert(idx);
+                    }
+                }
             }
         }
     }
     for (idx, ents) in kpka_group_by_file(kpka_view) {
         let (rel, node) = &files[idx];
-        let reader = BufReader::new(nup.open_file_node(node)?);
         let pak_label = match label_prefix {
             Some(pfx) => {
                 let trimmed = pfx.trim_end_matches('/');
@@ -3382,7 +3393,31 @@ fn scan_nup_files<R: Read + Seek>(
             }
             None => format!("/{rel}"),
         };
-        kpka::scan_kpka_entries(reader, node.size, &pak_label, out, max_blob_bytes, Some(&ents))?;
+        match node.codec {
+            NupCodec::Raw => {
+                let reader = BufReader::new(nup.open_file_node(node)?);
+                kpka::scan_kpka_entries(
+                    reader,
+                    node.size,
+                    &pak_label,
+                    out,
+                    max_blob_bytes,
+                    Some(&ents),
+                )?;
+            }
+            NupCodec::Zstd => {
+                let data = read_nup_file_bytes(nup, rel, node, max_blob_bytes)?;
+                let len = data.len() as u64;
+                kpka::scan_kpka_entries(
+                    Cursor::new(data),
+                    len,
+                    &pak_label,
+                    out,
+                    max_blob_bytes,
+                    Some(&ents),
+                )?;
+            }
+        }
     }
 
     for (bdt_idx, (bdt_rel, bdt_node)) in files.iter().enumerate() {

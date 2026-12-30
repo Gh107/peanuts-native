@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use crate::error::ArchiveError;
 use crate::scanner::{checked_sub_range, read_bounded_vec};
@@ -20,11 +21,12 @@ pub const TRINITY_COMP_OODLE: i8 = 3;
 pub const DEFAULT_MAX_TRINITY_PACKS: usize = 2_000_000;
 pub const DEFAULT_MAX_TRINITY_FILES: usize = 10_000_000;
 const MAX_FB_STRING_BYTES: usize = 65_536;
+const MAX_TRINITY_TOTAL_NAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Parsed `.trpfd` descriptor mapping file hashes to pack names and sizes.
 #[derive(Debug, Clone)]
 pub struct TrinityDescriptor {
-    pub names: Vec<String>,
+    pub names: Vec<Arc<str>>,
     pub pack_of: HashMap<u64, usize>,
     pub sizes: Vec<u64>,
 }
@@ -33,7 +35,8 @@ pub struct TrinityDescriptor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrinityPackInfo {
     pub offset: u64,
-    pub name: String,
+    pub desc_idx: usize,
+    pub name: Arc<str>,
     pub size: u64,
 }
 
@@ -252,14 +255,53 @@ pub fn parse_trpfd(data: &[u8]) -> Result<TrinityDescriptor, ArchiveError> {
         DEFAULT_MAX_TRINITY_FILES,
     )?;
 
-    let name_refs = fb_refs(&mut cur, total, root, 1, DEFAULT_MAX_TRINITY_PACKS)?;
-    let mut names = Vec::with_capacity(name_refs.len());
+    let name_refs = fb_refs(
+        &mut cur,
+        total,
+        root,
+        1,
+        DEFAULT_MAX_TRINITY_PACKS.min(data.len() / 4),
+    )?;
+    let mut names: Vec<Arc<str>> = Vec::new();
+    names
+        .try_reserve_exact(name_refs.len())
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "Trinity",
+            claimed: name_refs.len() as u64,
+            limit: DEFAULT_MAX_TRINITY_PACKS as u64,
+        })?;
+    let mut name_cache: HashMap<u64, Arc<str>> = HashMap::new();
+    let mut total_name_bytes = 0usize;
     for s in name_refs {
-        names.push(fb_text(&mut cur, total, s)?);
+        if let Some(cached) = name_cache.get(&s) {
+            names.push(Arc::clone(cached));
+            continue;
+        }
+        let text = fb_text(&mut cur, total, s)?;
+        let next_total = total_name_bytes.saturating_add(text.len());
+        if next_total > MAX_TRINITY_TOTAL_NAME_BYTES {
+            return Err(ArchiveError::SizeLimitExceeded {
+                format: "Trinity",
+                claimed: next_total as u64,
+                limit: MAX_TRINITY_TOTAL_NAME_BYTES as u64,
+            });
+        }
+        total_name_bytes = next_total;
+        let arc: Arc<str> = text.into();
+        name_cache.insert(s, Arc::clone(&arc));
+        names.push(arc);
     }
 
-    let fi_refs = fb_refs(&mut cur, total, root, 2, DEFAULT_MAX_TRINITY_FILES)?;
-    let mut pack_of = HashMap::with_capacity(hashes.len().min(fi_refs.len()));
+    let max_files = DEFAULT_MAX_TRINITY_FILES.min(data.len() / 4);
+    let fi_refs = fb_refs(&mut cur, total, root, 2, max_files)?;
+    let mut pack_of = HashMap::new();
+    pack_of
+        .try_reserve(hashes.len().min(fi_refs.len()))
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "Trinity",
+            claimed: hashes.len().min(fi_refs.len()) as u64,
+            limit: max_files as u64,
+        })?;
     for (h, t) in hashes.into_iter().zip(fi_refs) {
         let pack_idx = match fb_field(&mut cur, total, t, 0)? {
             Some(p) => fb_u64(&mut cur, total, p)?,
@@ -270,8 +312,21 @@ pub fn parse_trpfd(data: &[u8]) -> Result<TrinityDescriptor, ArchiveError> {
         pack_of.insert(h, idx);
     }
 
-    let pi_refs = fb_refs(&mut cur, total, root, 3, DEFAULT_MAX_TRINITY_PACKS)?;
-    let mut sizes = Vec::with_capacity(pi_refs.len());
+    let pi_refs = fb_refs(
+        &mut cur,
+        total,
+        root,
+        3,
+        DEFAULT_MAX_TRINITY_PACKS.min(data.len() / 4),
+    )?;
+    let mut sizes = Vec::new();
+    sizes
+        .try_reserve_exact(pi_refs.len())
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "Trinity",
+            claimed: pi_refs.len() as u64,
+            limit: DEFAULT_MAX_TRINITY_PACKS as u64,
+        })?;
     for t in pi_refs {
         let sz = match fb_field(&mut cur, total, t, 0)? {
             Some(p) => fb_u64(&mut cur, total, p)?,
@@ -354,7 +409,8 @@ impl<R: Read + Seek> TrinityFsReader<R> {
             }
             packs.push(TrinityPackInfo {
                 offset: off,
-                name: desc.names[idx].clone(),
+                desc_idx: idx,
+                name: Arc::clone(&desc.names[idx]),
                 size: desc.sizes[idx],
             });
         }
@@ -394,6 +450,13 @@ impl<R: Read + Seek> TrinityFsReader<R> {
             1,
             DEFAULT_MAX_TRINITY_FILES,
         )?;
+        if file_refs.len() > hashes.len() {
+            return Err(fb_oob(format!(
+                "pack at {pack_offset:#x} has {} files but only {} hashes",
+                file_refs.len(),
+                hashes.len()
+            )));
+        }
         let mut entries = Vec::with_capacity(file_refs.len());
         for (k, t) in file_refs.into_iter().enumerate() {
             let compression = match fb_field(&mut self.reader, self.total_size, t, 1)? {
@@ -406,13 +469,8 @@ impl<R: Read + Seek> TrinityFsReader<R> {
             };
             let (st, sz) = fb_vec(&mut self.reader, self.total_size, t, 4)?;
             checked_sub_range("Trinity", self.total_size, st, sz as u64)?;
-            let hash = if let Some(&h) = hashes.get(k) {
-                h
-            } else {
-                fb_u64(&mut self.reader, self.total_size, h_start + (k as u64) * 8)?
-            };
             entries.push(TrinityFileEntry {
-                hash,
+                hash: hashes[k],
                 compression,
                 uncomp_size,
                 data_offset: st,
@@ -622,7 +680,10 @@ mod tests {
             ("pack1.trpak", &[(0x3333, 0, 3, b"xyz")]),
         ]);
         let desc = parse_trpfd(&fd).unwrap();
-        assert_eq!(desc.names, vec!["pack0.trpak", "pack1.trpak"]);
+        assert_eq!(
+            desc.names.iter().map(|s| s.as_ref()).collect::<Vec<_>>(),
+            vec!["pack0.trpak", "pack1.trpak"]
+        );
         let total = fs_buf.len() as u64;
         let mut r = TrinityFsReader::open(Cursor::new(fs_buf), total, &desc).unwrap();
         assert_eq!(r.packs().len(), 2);

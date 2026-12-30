@@ -70,16 +70,52 @@ fn inflate_exact_zlib(
         });
     }
     let mut dec = DecompressorOxide::new();
-    let mut out = vec![0u8; expected.saturating_add(1)];
+    let mut out = Vec::new();
+    out.try_reserve_exact(expected)
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "MTARC",
+            claimed: expected as u64,
+            limit: max_bytes as u64,
+        })?;
+    let mut chunk = [0u8; 16 * 1024];
+    let mut in_pos = 0usize;
     let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
         | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let (status, consumed, produced) = decompress(&mut dec, data, &mut out, 0, flags);
-    if status != miniz_oxide::inflate::TINFLStatus::Done {
-        return Err(ArchiveError::CorruptData {
-            format: "MTARC",
-            detail: format!("incomplete or invalid ARC zlib stream ({status:?})"),
-        });
-    }
+    let status = loop {
+        let mut produced_chunk = 0usize;
+        let (st, consumed, produced) = decompress(&mut dec, &data[in_pos..], &mut chunk, 0, flags);
+        in_pos += consumed;
+        produced_chunk += produced;
+        if produced_chunk > 0 {
+            if out.len().saturating_add(produced_chunk) > expected {
+                return Err(ArchiveError::CorruptData {
+                    format: "MTARC",
+                    detail: format!(
+                        "ARC zlib stream expands past stated size ({expected:#x} bytes)"
+                    ),
+                });
+            }
+            out.extend_from_slice(&chunk[..produced_chunk]);
+        }
+        if st == miniz_oxide::inflate::TINFLStatus::Done {
+            break st;
+        }
+        if (st as i32) < 0 {
+            return Err(ArchiveError::CorruptData {
+                format: "MTARC",
+                detail: format!("incomplete or invalid ARC zlib stream ({st:?})"),
+            });
+        }
+        if consumed == 0 && produced == 0 {
+            return Err(ArchiveError::CorruptData {
+                format: "MTARC",
+                detail: format!("incomplete ARC zlib stream ({st:?})"),
+            });
+        }
+    };
+    let consumed = in_pos;
+    let produced = out.len();
+    let _ = status;
     if !allow_trailing && consumed != data.len() {
         return Err(ArchiveError::CorruptData {
             format: "MTARC",
@@ -165,8 +201,18 @@ pub struct MtArcReader<R> {
 }
 
 impl<R: Read + Seek> MtArcReader<R> {
-    /// Opens an MT Framework ARC archive, reading only its directory table.
-    pub fn open(mut reader: R, total_size: u64) -> Result<Self, ArchiveError> {
+    /// Opens an MT Framework ARC archive using a default 512 MiB member probe budget.
+    pub fn open(reader: R, total_size: u64) -> Result<Self, ArchiveError> {
+        Self::open_with_limit(reader, total_size, 512 * 1024 * 1024)
+    }
+
+    /// Opens an MT Framework ARC archive, reading only its directory table and bounding
+    /// any v7 wide-table decompression probe by `max_blob_bytes`.
+    pub fn open_with_limit(
+        mut reader: R,
+        total_size: u64,
+        max_blob_bytes: usize,
+    ) -> Result<Self, ArchiveError> {
         if total_size < 8 {
             return Err(ArchiveError::TruncatedHeader {
                 format: "MTARC",
@@ -285,12 +331,13 @@ impl<R: Read + Seek> MtArcReader<R> {
                                 "MTARC",
                                 e.offset,
                                 e.stored_size as u64,
-                                64 * 1024 * 1024,
+                                max_blob_bytes,
                             ) else {
                                 return false;
                             };
-                            decompress_to_vec_zlib_with_limit(&raw, e.size.max(1))
-                                .is_ok_and(|out| out.len() == e.size)
+                            e.size <= max_blob_bytes
+                                && decompress_to_vec_zlib_with_limit(&raw, e.size.max(1))
+                                    .is_ok_and(|out| out.len() == e.size)
                         });
                     if wide_ok {
                         chosen = Some(wide_rows);
@@ -495,7 +542,7 @@ mod tests {
         assert!(MtArcReader::open(Cursor::new(bad), len).is_err());
 
         // Smash Bros .arc magic must NOT match MTARC.
-        let smash = b"\x9a\xef\xcd\xab\x00\x00\x00\x00";
+        let smash = 0xabcd_ef98_7654_3210u64.to_le_bytes();
         assert!(matches!(
             MtArcReader::open(Cursor::new(smash.as_slice()), smash.len() as u64),
             Err(ArchiveError::InvalidMagic {

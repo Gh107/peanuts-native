@@ -20,6 +20,8 @@ pub const ASST_MAGIC: [u8; 4] = *b"ASST";
 pub const DEFAULT_MAX_BEA_ENTRIES: usize = 1_000_000;
 /// Hard upper bound on a single `.bea` entry name length.
 const MAX_BEA_NAME_BYTES: usize = 65_536;
+/// Hard upper bound on cumulative decoded entry name bytes across one `.bea` archive.
+const MAX_BEA_TOTAL_NAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Single entry descriptor inside a `.bea` (`SCNE`) archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +78,26 @@ impl<R: Read + Seek> BeaReader<R> {
         let probe = read_bounded_vec(&mut reader, "BEA", arr, 4, 4)?;
         let inline = probe == ASST_MAGIC;
 
-        let mut entries = Vec::with_capacity(count);
+        let min_entry_bytes = if inline { 0x2cu64 } else { 8u64 };
+        let min_table_bytes = (count as u64).checked_mul(min_entry_bytes).ok_or_else(|| {
+            ArchiveError::IntegerOverflow {
+                format: "BEA",
+                detail: format!("entry count {count} * {min_entry_bytes} overflows u64"),
+            }
+        })?;
+        checked_sub_range("BEA", total_size, arr, min_table_bytes)?;
+
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(count)
+            .map_err(|_| ArchiveError::SizeLimitExceeded {
+                format: "BEA",
+                claimed: count as u64,
+                limit: DEFAULT_MAX_BEA_ENTRIES as u64,
+            })?;
+        let mut total_name_bytes = 0usize;
+        let mut name_cache: std::collections::HashMap<u64, std::sync::Arc<str>> =
+            std::collections::HashMap::new();
         let mut cur = arr;
         for i in 0..count {
             let o = if inline {
@@ -134,24 +155,48 @@ impl<R: Read + Seek> BeaReader<R> {
             }
 
             checked_sub_range("BEA", total_size, data_offset, csz)?;
-            checked_sub_range("BEA", total_size, name_off, 2)?;
-            let nl_bytes = read_bounded_vec(&mut reader, "BEA", name_off, 2, 2)?;
-            let name_len = u16::from_le_bytes([nl_bytes[0], nl_bytes[1]]) as usize;
-            if name_len > MAX_BEA_NAME_BYTES {
-                return Err(ArchiveError::SizeLimitExceeded {
-                    format: "BEA",
-                    claimed: name_len as u64,
-                    limit: MAX_BEA_NAME_BYTES as u64,
-                });
-            }
-            let nb = read_bounded_vec(
-                &mut reader,
-                "BEA",
-                name_off + 2,
-                name_len as u64,
-                MAX_BEA_NAME_BYTES,
-            )?;
-            let path = String::from_utf8_lossy(&nb).into_owned();
+            let path = if let Some(cached) = name_cache.get(&name_off) {
+                cached.to_string()
+            } else {
+                checked_sub_range("BEA", total_size, name_off, 2)?;
+                let nl_bytes = read_bounded_vec(&mut reader, "BEA", name_off, 2, 2)?;
+                let name_len = u16::from_le_bytes([nl_bytes[0], nl_bytes[1]]) as usize;
+                if name_len > MAX_BEA_NAME_BYTES {
+                    return Err(ArchiveError::SizeLimitExceeded {
+                        format: "BEA",
+                        claimed: name_len as u64,
+                        limit: MAX_BEA_NAME_BYTES as u64,
+                    });
+                }
+                let next_total = total_name_bytes.saturating_add(name_len);
+                if next_total > MAX_BEA_TOTAL_NAME_BYTES {
+                    return Err(ArchiveError::SizeLimitExceeded {
+                        format: "BEA",
+                        claimed: next_total as u64,
+                        limit: MAX_BEA_TOTAL_NAME_BYTES as u64,
+                    });
+                }
+                let name_data_off =
+                    name_off
+                        .checked_add(2)
+                        .ok_or_else(|| ArchiveError::IntegerOverflow {
+                            format: "BEA",
+                            detail: format!("entry {i} name data offset overflow"),
+                        })?;
+                checked_sub_range("BEA", total_size, name_data_off, name_len as u64)?;
+                let nb = read_bounded_vec(
+                    &mut reader,
+                    "BEA",
+                    name_data_off,
+                    name_len as u64,
+                    MAX_BEA_NAME_BYTES,
+                )?;
+                total_name_bytes = next_total;
+                let s: std::sync::Arc<str> = String::from_utf8_lossy(&nb).into_owned().into();
+                let owned = s.to_string();
+                name_cache.insert(name_off, s);
+                owned
+            };
             entries.push(BeaEntry {
                 path,
                 data_offset,
@@ -195,7 +240,7 @@ impl<R: Read + Seek> BeaReader<R> {
             max_bytes,
         )?;
         let data = if raw.starts_with(&ZSTD_MAGIC) {
-            decompress_slice_with_limit(&raw, max_bytes)?
+            decompress_slice_with_limit(&raw, entry.size as usize)?
         } else {
             raw
         };

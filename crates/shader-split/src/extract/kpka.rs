@@ -260,21 +260,33 @@ pub fn scan_kpka_entries<R: Read + Seek>(
         if e.size < 0x10 {
             continue;
         }
-        if e.compression() == 3 && !e.is_blocked() && !oodle_checked {
-            oodle_dec = oodle::new_block_decoder();
-            oodle_checked = true;
-        }
-        let head = {
+        if e.compression() == 3 && !e.is_blocked() {
+            if !oodle_checked {
+                oodle_dec = oodle::new_block_decoder();
+                oodle_checked = true;
+            }
             let hook: Option<KpkaOodleDecoder<'_>> = oodle_dec.as_mut().map(|f| f as _);
-            pak.read_entry(&e, Some(4), max_blob_bytes, hook)?
-        };
+            let data = pak.read_entry(&e, None, max_blob_bytes, hook)?;
+            if data.len() < 4 {
+                continue;
+            }
+            let head = &data[..4];
+            if head != SDF_MAGIC && head != OCIO_MAGIC {
+                continue;
+            }
+            let elabel = format!("{label}#{:016x}", e.hash);
+            if head == SDF_MAGIC {
+                out.extend(extract_sdf_shaders(&data, &elabel)?)?;
+            } else {
+                out.extend(extract_ocio_shaders(&data, &elabel)?)?;
+            }
+            continue;
+        }
+        let head = pak.read_entry(&e, Some(4), max_blob_bytes, None)?;
         if head != *SDF_MAGIC && head != *OCIO_MAGIC {
             continue;
         }
-        let data = {
-            let hook: Option<KpkaOodleDecoder<'_>> = oodle_dec.as_mut().map(|f| f as _);
-            pak.read_entry(&e, None, max_blob_bytes, hook)?
-        };
+        let data = pak.read_entry(&e, None, max_blob_bytes, None)?;
         let elabel = format!("{label}#{:016x}", e.hash);
         if head == *SDF_MAGIC {
             out.extend(extract_sdf_shaders(&data, &elabel)?)?;

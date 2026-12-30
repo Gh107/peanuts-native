@@ -305,7 +305,7 @@ pub fn compress(src: &[u8], level: i32) -> Result<Vec<u8>, ArchiveError> {
 }
 
 /// Decompresses up to `want` bytes from the beginning of a Zstandard frame without
-/// decoding the remainder of the stream. Returns fewer than `want` bytes if the frame ends early.
+/// decoding the remainder of the stream. Fails on corrupt or truncated frames (`ret != 0` at EOF).
 pub fn decompress_prefix_with_limit(src: &[u8], want: usize) -> Result<Vec<u8>, ArchiveError> {
     if want == 0 {
         return Ok(Vec::new());
@@ -318,19 +318,29 @@ pub fn decompress_prefix_with_limit(src: &[u8], want: usize) -> Result<Vec<u8>, 
         });
     }
     let stream = DStreamGuard::new()?;
-    let mut out = vec![0u8; want];
+    let chunk_cap = want.min(64 * 1024);
+    let mut out = Vec::new();
+    out.try_reserve_exact(chunk_cap)
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "Zstd",
+            claimed: want as u64,
+            limit: chunk_cap as u64,
+        })?;
+    let mut chunk = vec![0u8; chunk_cap];
     let mut in_buf = ZstdInBuffer {
         src: src.as_ptr().cast::<c_void>(),
         size: src.len(),
         pos: 0,
     };
-    let mut out_buf = ZstdOutBuffer {
-        dst: out.as_mut_ptr().cast::<c_void>(),
-        size: out.len(),
-        pos: 0,
-    };
-    while out_buf.pos < want {
-        // SAFETY: `stream.0` is valid; `in_buf` points into `src`; `out_buf` points into `out`.
+    while out.len() < want {
+        let prev_in = in_buf.pos;
+        let rem = want - out.len();
+        let mut out_buf = ZstdOutBuffer {
+            dst: chunk.as_mut_ptr().cast::<c_void>(),
+            size: rem.min(chunk.len()),
+            pos: 0,
+        };
+        // SAFETY: `stream.0` is valid; `in_buf` points into `src`; `out_buf` points into `chunk`.
         let ret = unsafe { ZSTD_decompressStream(stream.0, &mut out_buf, &mut in_buf) };
         if unsafe { ZSTD_isError(ret) } != 0 {
             return Err(ArchiveError::CorruptData {
@@ -338,14 +348,28 @@ pub fn decompress_prefix_with_limit(src: &[u8], want: usize) -> Result<Vec<u8>, 
                 detail: zstd_error_name(ret),
             });
         }
-        if ret == 0 && in_buf.pos == src.len() {
+        if out_buf.pos > 0 {
+            out.extend_from_slice(&chunk[..out_buf.pos]);
+        }
+        if out.len() >= want {
             break;
         }
-        if in_buf.pos == src.len() && out_buf.pos < want && ret != 0 {
-            break;
+        if in_buf.pos == src.len() {
+            if ret == 0 {
+                break;
+            }
+            return Err(ArchiveError::CorruptData {
+                format: "Zstd",
+                detail: "truncated Zstd frame in prefix decode".to_string(),
+            });
+        }
+        if in_buf.pos == prev_in && out_buf.pos == 0 {
+            return Err(ArchiveError::CorruptData {
+                format: "Zstd",
+                detail: "Zstd decoder made no progress".to_string(),
+            });
         }
     }
-    out.truncate(out_buf.pos);
     Ok(out)
 }
 
@@ -440,6 +464,31 @@ pub fn decompress_reader_with_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_decode_handles_single_short_concat_truncated_and_corrupt() {
+        let f1 = encode_zstd_raw_frame(b"abcd");
+        let f2 = encode_zstd_raw_frame(b"efgh");
+        let mut concat = f1.clone();
+        concat.extend_from_slice(&f2);
+
+        // Single frame prefix shorter than full payload.
+        assert_eq!(decompress_prefix_with_limit(&f1, 2).unwrap(), b"ab");
+        // Request larger than complete frame stops cleanly at frame end.
+        assert_eq!(decompress_prefix_with_limit(&f1, 10).unwrap(), b"abcd");
+        // Concatenated frames cross boundary.
+        assert_eq!(decompress_prefix_with_limit(&concat, 6).unwrap(), b"abcdef");
+        // Truncated frame errors instead of silently truncating.
+        assert!(matches!(
+            decompress_prefix_with_limit(&f1[..f1.len() - 1], 4),
+            Err(ArchiveError::CorruptData { format: "Zstd", .. })
+        ));
+        // Corrupt magic errors.
+        assert!(matches!(
+            decompress_prefix_with_limit(b"notzstd!", 4),
+            Err(ArchiveError::CorruptData { format: "Zstd", .. })
+        ));
+    }
 
     /// Encodes `payload` into a valid RFC 8878 Zstd frame using raw uncompressed blocks.
     fn encode_zstd_raw_frame(payload: &[u8]) -> Vec<u8> {

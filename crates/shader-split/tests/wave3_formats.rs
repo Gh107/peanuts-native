@@ -49,11 +49,10 @@ fn build_sdf_v1_single(stage_slot: usize, ctl: &[u8], code: &[u8]) -> Vec<u8> {
 }
 
 fn build_nvn2_ctl(code_len: u32, stage_byte: u8) -> Vec<u8> {
-    // Minimal NVN2 control section: magic 0x98761234, version word at +4 = 0, code_len at +0x44.
-    // Let's match nvn2_ctl() checks in types.rs by using a 0x60-byte header with code_len at +0x44.
+    // NVN2 control section: magic 0x98761234, version word 0xc9 at +4, code_len at +0x44, stage at +0x56.
     let mut ctl = vec![0u8; 0x60];
     ctl[0..4].copy_from_slice(&shader_split::types::CTL_MAGIC);
-    ctl[4..8].copy_from_slice(&0x0002_0001u32.to_le_bytes());
+    ctl[4..8].copy_from_slice(&0xc9u32.to_le_bytes());
     ctl[0x20..0x24].copy_from_slice(&0x60u32.to_le_bytes());
     ctl[0x44..0x48].copy_from_slice(&code_len.to_le_bytes());
     ctl[0x56] = stage_byte;
@@ -99,7 +98,7 @@ fn registry_matches_all_five_wave3_formats_and_skips_smash_arc() {
     );
     // Smash Bros data.arc magic must NOT match MT Framework ARC\0.
     assert!(
-        reg.find("data.arc", b"\x9a\xef\xcd\xab\x00\x00\x00\x00", 128)
+        reg.find("data.arc", &0xabcd_ef98_7654_3210u64.to_le_bytes(), 128)
             .is_none()
     );
 }
@@ -209,13 +208,15 @@ fn kpka_stream_and_patch_override_extract_sdf() {
 fn kpka_ocio_helper_ignores_non_nvn2_and_handles_nvn2() {
     let mut blob = vec![0u8; 0x58];
     let code = vec![0u8; 0x80];
-    let ctl = build_nvn2_ctl(code.len() as u32, 0);
+    let ctl = build_nvn2_ctl(code.len() as u32, 5); // stage 5 = compute
     blob[8..12].copy_from_slice(&(ctl.len() as u32).to_le_bytes());
     blob[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
     blob.extend_from_slice(&ctl);
     blob.extend_from_slice(&code);
-    // Does not panic on synthetic input regardless of NVN2 version tag rules.
-    let _ = kpka::extract_ocio_shaders(&blob, "/test.ocio").unwrap();
+    let extracted = kpka::extract_ocio_shaders(&blob, "/test.ocio").unwrap();
+    assert_eq!(extracted.len(), 1);
+    assert_eq!(extracted[0].stage, ShaderStage::Cs);
+    assert_eq!(extracted[0].source, "/test.ocio#OCIO@0");
 }
 
 #[test]
