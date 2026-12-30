@@ -35,22 +35,12 @@ static inline int keylist_match(uint32_t str_id, vka_keylist_cache *c, uint64_t 
     uint32_t g = atomic_load_explicit(&live->generation, memory_order_acquire);
     if (__builtin_expect(g != c->gen, 0)) {
         char buf[2048] = "";
-        c->nk = 0;
-        if (vka_rt_live_str(str_id, buf, sizeof buf) > 0) {
-            for (const char *q = buf; *q && c->nk < 64;) {
-                char *e = NULL;
-                unsigned long long k = strtoull(q, &e, 16);
-                if (e == q) break;
-                c->keys[c->nk++] = (uint64_t)k;
-                q = *e == ',' ? e + 1 : e;
-            }
-        }
+        vka_rt_live_str(str_id, buf, sizeof buf);
+        c->nk = pn_vkb_live_keys(buf, c->keys);
         c->gen = g;
     }
     if (__builtin_expect(c->nk == 0, 1)) return 0;
-    for (int i = 0; i < c->nk; i++) {
-        if ((k0 && c->keys[i] == k0) || (k1 && c->keys[i] == k1)) return 1;
-    }
+    return pn_vkb_live_key_hit(c->keys, c->nk, k0, k1);
 #else
     (void)str_id; (void)c; (void)k0; (void)k1;
 #endif

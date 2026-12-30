@@ -6761,6 +6761,22 @@ void pn_vkb_gp_report(const struct PnVkbGpFrame *f,
                       void (*log)(const char *line));
 
 /**
+ * Refresh the 64-entry cache after a live configuration change.
+ *
+ * # Safety
+ * text is NUL-terminated and keys points to 64 writable, disjoint u64 entries.
+ */
+uint32_t pn_vkb_live_keys(const char *text, uint64_t *keys);
+
+/**
+ * Either nonzero shader key may match the current list.
+ *
+ * # Safety
+ * keys supplies the count entries initialized by pn_vkb_live_keys.
+ */
+bool pn_vkb_live_key_hit(const uint64_t *keys, uint32_t count, uint64_t a, uint64_t b);
+
+/**
  * Before the device is made: reads what the runs before left and sets this one's path in `defaults`.
  * `temp`: the game's temporary folder, or `home` without one; `on` = `DM_VK_ADAPT`; `tag`: the driver's name when it is
  * one of the player's.
