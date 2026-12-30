@@ -50,5 +50,15 @@ fn a_hang_is_drawn_in_tiles_from_the_next_open() {
     assert_eq!(pn_budget_tiles(0xbb), PN_BUDGET_FIRST_TILES);
     assert_eq!(pn_budget_tiles(0xcc), 0);
     assert!(!pn_budget_hang(41), "previous device notes must be gone");
+    // A loaded key enables the lookup path. A second hang must still affect only
+    // the next device, for both the existing shader and a newly implicated one.
+    pn_budget_note(66, 0xbb);
+    pn_budget_note(66, 0xcc);
+    assert!(pn_budget_hang(65));
+    assert_eq!(pn_budget_tiles(0xbb), PN_BUDGET_FIRST_TILES);
+    assert_eq!(pn_budget_tiles(0xcc), 0);
+    open(&dir);
+    assert_eq!(pn_budget_tiles(0xbb), 4 * PN_BUDGET_FIRST_TILES);
+    assert_eq!(pn_budget_tiles(0xcc), PN_BUDGET_FIRST_TILES);
     let _ = std::fs::remove_dir_all(&d);
 }
