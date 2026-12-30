@@ -33,9 +33,13 @@ function	scalar_kind			moved	crates/rt-pso/src/memu/module.rs::scalar	tests/test
 function	sel			moved	crates/rt-pso/src/memu/build.rs::select	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
 function	ty			moved	crates/rt-pso/src/memu/build.rs::ty	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
 function	type_decl			moved	crates/rt-pso/src/memu/module.rs::is_type	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
+function	vka_memu_cs			moved	crates/rt-pso/src/memu/replay.rs::vka_memu_cs	engine/host/tests/t_android_memu.c::main
+function	vka_memu_cs_ex			moved	crates/rt-pso/src/memu/replay.rs::vka_memu_cs_ex	engine/host/tests/t_android_memu.c::main
 function	vka_memu_fs_flat			moved	crates/rt-pso/src/memu_spv.rs::memu_fs_flat	engine/host/tests/t_android_memu.c::main	
 function	vka_memu_fs_input_locs			moved	crates/rt-pso/src/memu_spv.rs::memu_fs_input_locs	engine/host/tests/t_android_memu.c::main	
+function	vka_memu_layout_of			moved	crates/rt-pso/src/memu/replay.rs::vka_memu_layout_of	engine/host/tests/t_android_memu.c::main
 function	vka_memu_rec_mesh			moved	crates/rt-pso/src/memu_vs.rs::record	crates/rt-pso/tests/memu_vs_tests.rs::locations_and_record_words	
+function	vka_memu_stats_fmt			moved	crates/rt-pso/src/memu/replay.rs::vka_memu_stats_fmt	crates/rt-pso/src/memu/replay.rs::replay_stats
 function	vka_memu_vs			moved	crates/rt-pso/src/memu_vs.rs::memu_vs	crates/rt-pso/tests/memu_vs_tests.rs::clip_distances_and_primitive_id	
 function	vka_memu_vs_locs			moved	crates/rt-pso/src/memu_vs.rs::locations	crates/rt-pso/tests/memu_vs_tests.rs::locations_and_record_words	
 function	words_block			moved	crates/rt-pso/src/memu/build.rs::words_block	tests/test_memu_old_c.py::TestMemuOldC.test_same_modules_and_refusals_as_the_old_c	
