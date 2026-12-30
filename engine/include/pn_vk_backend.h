@@ -4847,6 +4847,21 @@ typedef struct PnVkbVkAppInfo {
 } PnVkbVkAppInfo;
 
 /**
+ * Picture settings for the acquired image. The transform is the swapchain's actual turn,
+ * which may differ from what the player requested.
+ */
+typedef struct PnVkbPresentOptions {
+    int32_t size_pct;
+    bool quarter_turn;
+    bool rotated;
+    bool stretch;
+    bool nearest;
+    bool crt;
+    bool sgsr;
+    bool fsr;
+} PnVkbPresentOptions;
+
+/**
  * The surface and the swapchain of the launcher's window. Belongs to the present thread; all zero = there is none.
  */
 typedef struct PnVkbSwapchain {
@@ -9542,6 +9557,40 @@ const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *
                                                    struct PnVkbVkAppInfo *raised);
 
 /**
+ * A change to this setting requires a new swapchain.
+ *
+ * # Safety
+ * `live` is null or points to initialized live controls.
+ */
+bool pn_vkb_present_pretransform(const PnLiveControls *live);
+
+/**
+ * Both the launcher and the present thread need the overlay setting, even before a window exists.
+ *
+ * # Safety
+ * `live` is null or points to initialized live controls.
+ */
+bool pn_vkb_present_overlay_visible(const PnLiveControls *live);
+
+/**
+ * Needed before acquiring the image, to allocate or release FSR resources.
+ *
+ * # Safety
+ * `present` is null or the present thread's instance and `live` is null or initialized.
+ */
+bool pn_vkb_present_fsr_wanted(const struct PnVkbPresent *present, const PnLiveControls *live);
+
+/**
+ * Read the live choices once for the image being drawn.
+ *
+ * # Safety
+ * `present` is null or the present thread's instance and `live` is null or initialized.
+ */
+struct PnVkbPresentOptions pn_vkb_present_options(const struct PnVkbPresent *present,
+                                                  const PnLiveControls *live,
+                                                  uint32_t turn);
+
+/**
  * Sets block `slot` from `h` rows of `w` premultiplied RGBA8 pixels, `stride` bytes apart; null or an odd size = no
  * block. false = the launcher draws it itself.
  *
@@ -9653,15 +9702,6 @@ bool pn_vkb_swapchain_make(struct PnVkbPresent *present,
 void pn_vkb_swapchain_destroy(struct PnVkbPresent *present,
                               struct PnVkbSwapchain *swapchain,
                               bool surface_too);
-
-/**
- * Whether SGSR 1 present scaling is permitted (suppressed when `DM_VK_PRESENT_SCALE=device` is
- * explicitly enabled so the hardware display scaler is used instead).
- *
- * # Safety
- * `present` may be null or a valid pointer from [`pn_vkb_present_new`](super::pn_vkb_present_new).
- */
-int pn_vkb_present_sgsr_ok(const struct PnVkbPresent *present, bool live_sgsr);
 
 /**
  * Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags

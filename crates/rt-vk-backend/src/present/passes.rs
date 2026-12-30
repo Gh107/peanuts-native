@@ -767,7 +767,7 @@ const LOOKS: [[f32; 7]; 6] = [
     [180.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0],
 ];
 
-fn crt_mode(live: Option<&PnLiveControls>) -> usize {
+pub(super) fn crt_mode(live: Option<&PnLiveControls>) -> usize {
     let mode = live.map_or(0, |l| l.crt_mode.load(Acquire)) as usize;
     if mode < LOOKS.len() { mode } else { 0 }
 }

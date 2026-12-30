@@ -34,7 +34,7 @@ def program(new: bool) -> str:
     path = 'vka_present.c'
     if new:
         present = (ROOT / VKA / path).read_text(encoding='utf-8')
-        pieces = [('// ---------- What is drawn into the swapchain image', 'static int rot_rotates('), ('static bool pq_wanted(', '// ---------- The present queue'),
+        pieces = [('// ---------- What is drawn into the swapchain image', 'static int present_trace_on('), ('static bool pq_wanted(', '// ---------- The present queue'),
                   ("// The game's frame rate as the window's", 'static int g_fg_n;')]
     else:
         present = subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')

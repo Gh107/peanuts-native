@@ -191,11 +191,11 @@ pub struct PnVkbSwapchain {
 }
 
 /// Whether `turn` is one of the three turns, and whether it swaps the sides.
-fn turns(turn: u32) -> bool {
+pub(super) fn turns(turn: u32) -> bool {
     matches!(turn, TURN_90 | TURN_180 | TURN_270)
 }
 
-fn quarter(turn: u32) -> bool {
+pub(super) fn quarter(turn: u32) -> bool {
     matches!(turn, TURN_90 | TURN_270)
 }
 
@@ -644,8 +644,7 @@ impl PnVkbPresent {
     }
 
     fn turning_wanted(gpu: &Gpu) -> bool {
-        gpu.live()
-            .is_none_or(|l| l.pretransform.load(Ordering::Acquire))
+        super::options::pretransform(gpu.live())
     }
 
     fn make(
@@ -945,21 +944,6 @@ pub unsafe extern "C" fn pn_vkb_swapchain_destroy(
         sc.scaled_device = false;
         sc.scaled_reduced = false;
     }
-}
-
-/// Whether SGSR 1 present scaling is permitted (suppressed when `DM_VK_PRESENT_SCALE=device` is
-/// explicitly enabled so the hardware display scaler is used instead).
-///
-/// # Safety
-/// `present` may be null or a valid pointer from [`pn_vkb_present_new`](super::pn_vkb_present_new).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_present_sgsr_ok(
-    present: *const PnVkbPresent,
-    live_sgsr: bool,
-) -> std::ffi::c_int {
-    // SAFETY: null or live `PnVkbPresent` per contract.
-    let scale_device = unsafe { present.as_ref() }.is_some_and(|p| p.host.scale_device);
-    std::ffi::c_int::from(live_sgsr && !scale_device)
 }
 
 /// Records the active game output dimensions for `DM_VK_PRESENT_SCALE=device` and flags
