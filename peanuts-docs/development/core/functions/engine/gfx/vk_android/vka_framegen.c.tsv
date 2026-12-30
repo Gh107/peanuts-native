@@ -1,6 +1,9 @@
 kind	name	function	commit	fate	where	test	why
 function	device_ok		ba5eb6f58a	gone			replaced by device_miss and vka_fg_backend in ZeroFG intake
-function	raw_unorm_twin			moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered	
+function	raw_unorm_twin			moved	crates/rt-texture/src/format.rs::raw_unorm_twin	crates/rt-texture/tests/format_tests.rs::twins_and_texel_bytes_answer_what_the_c_functions_answered
 function	fg_lsfg_dll_path			gone			replaced by the loading thread of rt-vk-backend framegen, which gets the path with the device (pn_vkb_fg_device).
 function	out_new			gone			replaced by vka_fg_image_new in vka_framegen.c. The chain and its backends now use the same image constructor.
 function	half_f			moved	crates/rt-vk-backend/src/diag/fg_dump.rs::motion	crates/rt-vk-backend/src/diag/fg_dump.rs::motion_limits_ignore_sentinels
+function	device_has			moved	crates/rt-vk-backend/src/framegen/lsfg31.rs::readiness	tests/test_zerofg.py::ZeroFG.test_backend
+function	device_miss			moved	crates/rt-vk-backend/src/framegen/lsfg31.rs::pn_vkb_lsfg31_check	tests/test_zerofg.py::ZeroFG.test_backend
+function	lsfg_device			moved	crates/rt-vk-backend/src/framegen/mod.rs::pn_vkb_fg_device	tests/test_zerofg.py::ZeroFG.test_backend

@@ -11,8 +11,6 @@
 #include <time.h>
 #include <math.h>
 #ifdef NX_LSFG
-#include "lsfg/lsfg.h"
-#include "../../include/pn_framegen.h"   // closed-loop pacing and bounded wait
 #include "vka_fg_backend.h"   // what makes the generated frames: LSFG here
 #endif
 
@@ -106,51 +104,54 @@ static void unavailable(const char *why, const char *a) {
     VRED("frame generation unavailable: %s", g_reason);
 }
 
-// What the device has of what the shaders use: vka_dev.c enables every feature the GPU reports
-static PnLsfgReadinessInput device_has(void) {
-    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+extern const vka_fg_backend vka_fg_lsfg4;
+#ifdef NX_ZEROFG
+#include "zerofg/zerofg_c.h"
+_Static_assert(LSFG_MAX_GENERATIONS == PN_FG_ZFG_GENS, "ZeroFG output count");
+vka_img *vka_fg_image_new(VkExtent2D, int, VkImageView *);
+#endif
+
+// All generators see the same enabled features. Only LSFG needs the DLL and format queries.
+static void fg_device(int ask) {
+    VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+#ifdef NX_ZEROFG
+    if (ask != VKA_FG_ASK_LSFG && ask != VKA_FG_ASK_LSFG4) {
+        VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+        VkPhysicalDeviceVulkan11Properties p11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = &p13};
+        VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &p11};
+        vk.vkGetPhysicalDeviceProperties2(V.pd, &p2);
+        uint32_t inst = VK_API_VERSION_1_0;
+        if (vk.vkEnumerateInstanceVersion) vk.vkEnumerateInstanceVersion(&inst);
+        zfg_config config = {V.inst, V.pd, V.dev, vk.vkGetInstanceProcAddr, V.props.apiVersion,
+            f13.synchronization2, f2.features.shaderStorageImageExtendedFormats, f12.shaderFloat16,
+            p11.subgroupSize, f13.subgroupSizeControl ? p13.minSubgroupSize : p11.subgroupSize,
+            f13.subgroupSizeControl ? p13.maxSubgroupSize : p11.subgroupSize, p11.subgroupSupportedStages, p11.subgroupSupportedOperations};
+        pn_vkb_zfg_device(&config, inst, (PnVkbFn)zfg_create, (PnVkbFn)zfg_resize, (PnVkbFn)zfg_interpolate,
+                          (PnVkbFn)zfg_destroy, (PnVkbFn)vka_fg_image_new, (PnVkbFn)vka_img_barrier);
+    }
+#endif
+    if (ask == VKA_FG_ASK_ZEROFG) return;
+    const VkPhysicalDeviceLimits *l = &V.props.limits;
     VkFormatProperties rgba8, r8, rgba16f;
     vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8G8B8A8_UNORM, &rgba8);
     vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8_UNORM, &r8);
     vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R16G16B16A16_SFLOAT, &rgba16f);
-    const VkFormatFeatureFlags storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, linear = VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    return (PnLsfgReadinessInput){
-        .build_enabled = true,
-        .shader_float16 = f12.shaderFloat16 != 0,
-        .storage_extended_formats = f2.features.shaderStorageImageExtendedFormats != 0,
-        .storage_write_without_format = f2.features.shaderStorageImageWriteWithoutFormat != 0,
-        .storage_r8 = (r8.optimalTilingFeatures & storage) != 0, .linear_filter_r8 = (r8.optimalTilingFeatures & linear) != 0,
-        .storage_rgba8 = (rgba8.optimalTilingFeatures & storage) != 0, .linear_filter_rgba8 = (rgba8.optimalTilingFeatures & linear) != 0,
-        .storage_rgba16f = (rgba16f.optimalTilingFeatures & storage) != 0, .linear_filter_rgba16f = (rgba16f.optimalTilingFeatures & linear) != 0,
-        .has_null_descriptor = V.null_desc != 0,
-        .group_threads = V.props.limits.maxComputeWorkGroupInvocations, .shared_bytes = V.props.limits.maxComputeSharedMemorySize,
-        .force_no_null_desc = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc(),
-    };
-}
-// What it lacks for LSFG 3.1, NULL = nothing. Null descriptors are not needed: a 1x1 image takes their place
-static const char *device_miss(void) {
-    static const char *const lacks[] = {[PnLsfgReadiness_MissingFloat16] = "shaderFloat16", [PnLsfgReadiness_MissingStorageFormat] = "storage images of R8, RGBA8 or RGBA16F, or writes to them without a format",
-                                        [PnLsfgReadiness_MissingLinearFilter] = "filtered images of R8, RGBA8 or RGBA16F",
-                                        [PnLsfgReadiness_SmallGroups] = "threads in a compute group or shared memory (LSFG 3.1 needs 1024 threads and 12 KiB)"};
-    PnLsfgReadinessInput has = device_has();
-    if (has.force_no_null_desc) lsfg_chain_set_force_dummy(1);
-    PnLsfgReadiness r = pn_fg_evaluate_readiness(&has, NULL);
-    if (r == PnLsfgReadiness_ReadyDummyDescFallback) VLOG("lsfg: nullDescriptor unavailable%s, using 1x1 zeroed dummy descriptor fallback", has.force_no_null_desc ? " (DM_VK_FORCE_NO_NULL_DESC=1)" : "");
-    return r == PnLsfgReadiness_Ready || r == PnLsfgReadiness_ReadyDummyDescFallback ? NULL : lacks[r];
-}
-
-// ---------- LSFG 4, in Rust (crates/rt-vk-backend/src/framegen) ----------
-extern const vka_fg_backend vka_fg_lsfg4;
-static void lsfg_device(void) {   // (and the DLL of both LSFGs, which it reads)
-    PnLsfgReadinessInput has = device_has();
-    const VkPhysicalDeviceLimits *l = &V.props.limits;
-    VkQueueFamilyProperties qf[16]; uint32_t n = 16; vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &n, qf);
+    VkQueueFamilyProperties qf[16];
+    uint32_t n = 16;
+    vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &n, qf);
+    int dummy = atomic_load(&g_force_no_null_desc) > 0 || vka_rt_force_no_null_desc();
+    if (ask != VKA_FG_ASK_LSFG4 && dummy) lsfg_chain_set_force_dummy(1);
     pn_vkb_fg_device(&(PnVkbFgDevice){
         .get_proc = (PnVkbFn (*)(void *, const char *))vk.vkGetDeviceProcAddr, .dll = pn_env_get("DM_LSFG_DLL"),
-        .halves = has.shader_float16 && !pn_env_get("DM_LSFG_FP32"), .any_format_writes = has.storage_write_without_format,
-        .group_threads = has.group_threads, .shared_bytes = has.shared_bytes, .timestamp_bits = V.qf < n ? qf[V.qf].timestampValidBits : 0,
+        .halves = f12.shaderFloat16 && !pn_env_get("DM_LSFG_FP32"), .any_format_writes = f2.features.shaderStorageImageWriteWithoutFormat,
+        .float16 = f12.shaderFloat16, .extended_formats = f2.features.shaderStorageImageExtendedFormats, .null_descriptor = V.null_desc,
+        .force_dummy = dummy,
+        .formats = r8.optimalTilingFeatures & rgba8.optimalTilingFeatures & rgba16f.optimalTilingFeatures,
+        .group_threads = l->maxComputeWorkGroupInvocations, .shared_bytes = l->maxComputeSharedMemorySize,
+        .timestamp_bits = V.qf < n ? qf[V.qf].timestampValidBits : 0,
         .storage_images = l->maxPerStageDescriptorStorageImages,
         .uniform_align = l->minUniformBufferOffsetAlignment, .timestamp_ns = l->timestampPeriod,
     });
@@ -159,8 +160,7 @@ static void lsfg_device(void) {   // (and the DLL of both LSFGs, which it reads)
 // ---------- LSFG, the backend that reads the player's Lossless.dll ----------
 static struct { lsfg_modules mods; lsfg_chain *chain; } L;
 static int lsfg_load(char *why, int n) {
-    const char *miss = device_miss();
-    if (miss) { snprintf(why, (size_t)n, "the GPU lacks %s", miss); return 0; }
+    if (!pn_vkb_lsfg31_check(why, n)) return 0;
     return L.mods.n || pn_vkb_lsfg31_load(why, n);   // picked again in the same run (a switch back from ZeroFG in game): the DLL's modules are still here
 }
 _Static_assert(sizeof(lsfg_modules) == sizeof(PnLsfgShaderArchive) && offsetof(lsfg_modules, m) == offsetof(PnLsfgShaderArchive, modules), "the modules as Rust writes them");
@@ -188,7 +188,7 @@ static const vka_fg_backend LSFG = {"lsfg", NFG, 1, lsfg_load, lsfg_ready, lsfg_
 
 // The backend, picked once when frame generation first runs (DM_FG_BACKEND, vka_fg_backend.h); one log line says which and why
 #ifdef NX_ZEROFG
-extern const vka_fg_backend vka_fg_zerofg;   // vka_fg_zerofg.c
+extern const vka_fg_backend vka_fg_zerofg;
 #endif
 static const vka_fg_backend *const BACKENDS[VKA_FG_NBACKENDS] = {[VKA_FG_LSFG] = &LSFG, [VKA_FG_LSFG4] = &vka_fg_lsfg4,
 #ifdef NX_ZEROFG
@@ -203,7 +203,7 @@ static int load(void) {
     F.ask = ask;
     for (int b = 0; b < VKA_FG_NBACKENDS; b++) built[b] = BACKENDS[b] != NULL;
     if (ask == VKA_FG_ASK_UNKNOWN) VRED("frame generation: DM_FG_BACKEND=%s is not lsfg4, lsfg, zerofg or auto: auto", e);
-    if (ask != VKA_FG_ASK_ZEROFG) lsfg_device();
+    fg_device(ask);
     int n = pn_fg_backend_order(ask, built, order);
     if (!n) { unavailable("DM_FG_BACKEND=%s: not in this build", e); return 0; }
     char why[VKA_FG_NBACKENDS][200];
