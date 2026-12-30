@@ -60,7 +60,8 @@ void *vka_nan_record(VkCommandBuffer cb, const PnVkbNanScan *s, const uint8_t *b
     if (!v) return NULL;
     VkDeviceSize at = (VkDeviceSize)s->slot * sizeof *initial;
     vka_span out = blocks ? g_fetch_out : g_res;
-    if (!blocks) memcpy(out.ptr + at, initial, sizeof *initial);
+    if (!blocks)
+        memcpy(out.ptr + at, initial, sizeof *initial);
     VkDescriptorBufferInfo bi = {out.buf, out.off + at, blocks ? 64 * 16 : sizeof *initial};
     VkDescriptorImageInfo ii = {vka_samp_default(), v, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii},
