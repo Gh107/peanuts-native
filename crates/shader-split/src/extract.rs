@@ -2417,21 +2417,14 @@ pub fn scan_nup_subtree_prefixed<R: Read + Seek>(
                 }
             }
         }
+        // Probe the header and possible pak footers in memory for small raw entries.
+        // Larger files and containers over the blob budget still stream from the NUP.
         match f.codec {
-            NupCodec::Raw => {
+            NupCodec::Raw if f.size > max_blob_bytes.min(64 * 1024) as u64 => {
                 let bounded = BufReader::new(nup.open_file_node(f)?);
                 scan_reader(bounded, f.size, rel, &label, out, max_blob_bytes)?;
             }
-            NupCodec::Zstd => {
-                if f.size > max_blob_bytes as u64 {
-                    return Err(bad(
-                        rel,
-                        format!(
-                            "file size {} exceeds bounded scan limit {max_blob_bytes}",
-                            f.size
-                        ),
-                    ));
-                }
+            NupCodec::Raw | NupCodec::Zstd => {
                 let decoded = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
                 scan_stream(
                     Cursor::new(decoded),

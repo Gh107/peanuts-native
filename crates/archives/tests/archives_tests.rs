@@ -6,7 +6,7 @@
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use archives::nup::{
-    build_nup, NupBuildPackage, NupCodec, NupPackageKind, NupReader, NupSubtree, NUP_DIR_RECORD_SIZE,
+    build_nup, NupBuildPackage, NupCodec, NupNode, NupPackageKind, NupReader, NupSubtree, NUP_DIR_RECORD_SIZE,
     NUP_FILE_RECORD_SIZE, NUP_PACKAGE_RECORD_SIZE, NUP_TOC_HEADER_SIZE,
 };
 use archives::pfs0::{build_pfs0, Pfs0Reader};
@@ -369,6 +369,31 @@ fn romfs_malformed_and_cyclic_negative_tests() {
         r.find_file("../secret"),
         Err(ArchiveError::InvalidName { format: "RomFS", .. })
     ));
+}
+
+#[test]
+fn nup_walk_batches_metadata_reads_across_window_boundaries() {
+    // More than one window of child IDs, file records and variable length names.
+    let names: Vec<_> = (0..5000).map(|i| format!("{i:04}-asset-{i}")).collect();
+    let files: Vec<_> = names.iter().map(|s| (s.as_str(), &b"data"[..])).collect();
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1,
+        version: 0,
+        kind: NupPackageKind::Base,
+        flags: 0,
+        exefs: &[],
+        romfs: &files,
+    }]);
+    let mut reader = NupReader::open(CountingReader::new(Cursor::new(image))).unwrap();
+    let dir = reader.packages()[0].romfs_dir;
+    let nodes = reader.list_dir_nodes(dir).unwrap();
+    assert_eq!(nodes.len(), names.len());
+    for (node, expected) in nodes.iter().zip(&names) {
+        let NupNode::File(file) = node else { panic!("expected a file") };
+        assert_eq!(&file.name, expected);
+    }
+    let io = reader.into_inner();
+    assert!(io.seeks < 100, "opening and listing took {} seeks", io.seeks);
 }
 
 #[test]
