@@ -140,13 +140,12 @@ int main(int argc, char **argv) {
     fx_game(&k, dir, "plain", TID, 0, 0, &plain);
     fx_game(&k, dir, "lz4", TID, 1, 0, &comp);
     fx_game(&k, dir, "card", TID, 0, 1, &card);
-
     FxAddon dlc1, dlc_pers, dlc_xts;
     fx_addon(&k, dir, "dlc1", TID, 1, FX_TIK_COMMON, 3, &dlc1);
     fx_addon(&k, dir, "dlc_pers", TID, 2, FX_TIK_PERSONAL, 3, &dlc_pers);
     fx_addon(&k, dir, "dlc_xts", TID, 3, 0, 2, &dlc_xts);
 
-    // 1. nximport_extract_exefs with base + update + DLC
+    nximport_set_program(3);   // A separate package import selected another program. Direct always reads program zero.
     char out1[600], p[700];
     snprintf(out1, sizeof out1, "%s/direct_plain", dir);
     const char *in1[3] = { plain.base, plain.upd, dlc1.path };
@@ -239,10 +238,11 @@ int main(int argc, char **argv) {
         snprintf(q, sizeof q, "%s/main", src); CHECK(file_exists(q), "the source is left whole");
     }
 
-    // 2. Direct RomFS reads: plain, LZ4, XCI, DLC, and one-shot read_file
     char spec[1400];
     snprintf(spec, sizeof spec, "nsp:%s|%s", plain.base, plain.upd);
     CHECK(!verify_romfs_files(spec, plain.uf, plain.nuf), "plain base+update: every file matches fixture");
+    CHECK(nx_program == 3, "direct reads preserve the importer program");
+    nximport_set_program(0);
     snprintf(spec, sizeof spec, "nsp:%s|%s", comp.base, comp.upd);
     CHECK(!verify_romfs_files(spec, comp.uf, comp.nuf), "LZ4 base+update: every file matches fixture");
     snprintf(spec, sizeof spec, "nsp:%s|%s", card.base, card.upd);

@@ -162,8 +162,8 @@ typedef struct NxTitle {
     const NxContainer *c; const NxEntry *meta;
     char name[256], publisher[256];
 } NxTitle;
-extern int nx_program, nx_program_max;   // the program index a base's and an update's records are read for (nximport_set_program; 0: the game itself); nx_program_max,
-                                         // the highest program index (1-15) a base or update CNMT read since names (nximport_write_nup_take writes programs 1 to it)
+extern int nx_program, nx_program_max;   // requested import program and highest index (1-15) seen for nximport_write_nup_take
+int nx_dump_titles(NxContainer *c, NxTitle **out, int *count);   // program zero without display labels (malloc'd array)
 int nx_container_titles(NxContainer *c, NxTitle **out, int *count);   // every CNMT in the container (malloc'd array)
 int nx_title_control(const NxTitle *t, NxNca *control);               // opens the control NCA (-1 none)
 
