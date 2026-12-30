@@ -97,7 +97,10 @@ unsafe extern "C" fn vkcw_sleep(
 ) {
     // SAFETY: the mutex guards all three fields, including after spurious wakes.
     unsafe {
-        while *done >= *submitted {
+        loop {
+            if *done < *submitted {
+                break;
+            }
             *idle = 1;
             libc::pthread_cond_wait(cv, mu);
             *idle = 0;
