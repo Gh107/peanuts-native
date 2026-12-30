@@ -103,24 +103,55 @@
 #define PN_FRIEND_MAX 300
 
 /**
- * Maximum number of redirected address-to-host entries cached in [`PnOnetRedirectCache`].
+ * Room for a structure of Mbed TLS's, at least its size: the ones with a pthread mutex differ between C libraries.
  */
-#define PN_ONET_REDIRECT_MAX 32
+#define PN_MBED_SSL_ROOM 568
+
+#define PN_MBED_CONFIG_ROOM 392
+
+#define PN_MBED_ENTROPY_ROOM 896
+
+#define PN_MBED_DRBG_ROOM 400
+
+#define PN_MBED_PK_ROOM 16
 
 /**
- * Buffer capacity (including trailing NUL) for each cached redirected host name.
+ * The alignment of every room.
  */
-#define PN_ONET_HOST_MAX 128
+#define PN_MBED_ALIGN 16
 
 /**
- * Maximum descriptor count represented by a 1024-bit `fd_set`.
+ * Where `mbedtls_pk_context` keeps its RSA key (`mbedtls_pk_rsa`, which is inline).
  */
-#define PN_ONET_FD_SETSIZE 1024
+#define PN_MBED_PK_KEY 8
 
-/**
- * Guest `AF_INET` address family number.
- */
-#define PN_ONET_AF_INET 2
+#define PN_MBED_PK_RSA 1
+
+#define PN_MBED_MD_SHA256 9
+
+#define PN_MBED_IS_CLIENT 0
+
+#define PN_MBED_TRANSPORT_STREAM 0
+
+#define PN_MBED_PRESET_DEFAULT 0
+
+#define PN_MBED_NO_ENTROPY -52
+
+#define PN_MBED_NET_SEND_FAILED -78
+
+#define PN_MBED_NET_RECV_FAILED -76
+
+#define PN_MBED_CERT_VERIFY_FAILED -9984
+
+#define PN_MBED_WANT_READ -26880
+
+#define PN_MBED_WANT_WRITE -26752
+
+#define PN_MBED_CONN_EOF -29312
+
+#define PN_MBED_PEER_CLOSE_NOTIFY -30848
+
+#define PN_MBED_NEW_SESSION_TICKET -31488
 
 /**
  * Maximum number of host-to-SPKI-pin entries kept in one [`PnTrustPins`] table.
@@ -138,58 +169,27 @@
 #define PN_TRUST_SHA256_LEN 32
 
 /**
- * The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the three fields read here. `pn_ssl.c` asserts all four.
+ * The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the fields read here and in `online/host/ssl.rs`. The compiler checks them
+ * (`online/host/mbed.rs`).
  */
 #define PN_TRUST_CRT_SIZE 744
 
 #define PN_TRUST_CRT_RAW_LEN 16
+
+#define PN_TRUST_CRT_RAW 24
+
+#define PN_TRUST_CRT_SUBJECT 224
 
 #define PN_TRUST_CRT_PK 360
 
 #define PN_TRUST_CRT_NEXT 736
 
 /**
- * Mbed TLS's own numbers, asserted there too.
+ * Mbed TLS's own numbers, checked there too.
  */
 #define PN_TRUST_VERIFY_REQUIRED 2
 
 #define PN_TRUST_PIN_FORGIVES (8 | 4)
-
-/**
- * Which configured redirect target a host name resolves to.
- */
-typedef enum PnOnetRedirect {
-    /**
-     * Do not redirect; resolve the original host name directly.
-     */
-    PnOnetRedirect_None = 0,
-    /**
-     * Redirect to the configured `PN_ONLINE_SERVER` address.
-     */
-    PnOnetRedirect_Server = 1,
-    /**
-     * Redirect to the configured `PN_ONLINE_NAT` address (`nncs2-*.n.n.srv.nintendo.net`).
-     */
-    PnOnetRedirect_Nat = 2,
-} PnOnetRedirect;
-
-/**
- * Outcome of validating and decoding a guest `sockaddr_in` buffer.
- */
-typedef enum PnOnetSaStatus {
-    /**
-     * Valid `AF_INET` address decoded into `(port, addr)`.
-     */
-    PnOnetSaStatus_Ok = 0,
-    /**
-     * Null pointer or buffer length below 8 bytes (`EINVAL`).
-     */
-    PnOnetSaStatus_InvalidLen = 1,
-    /**
-     * Address family is not guest `AF_INET` (`EAFNOSUPPORT`).
-     */
-    PnOnetSaStatus_UnsupportedFamily = 2,
-} PnOnetSaStatus;
 
 /**
  * One co-op node. Thread-safe: one lock and one I/O thread.
@@ -410,59 +410,6 @@ typedef struct PnLocalHostList {
  * Upstream `GetPlayHistoryRegistrationKey` callback signature.
  */
 typedef uint32_t (*PnPlayHistoryKeyFn)(void*, const void*, int);
-
-/**
- * One cached IPv4 (network byte order) to redirected host name entry.
- */
-typedef struct PnOnetRedirectEntry {
-    uint32_t addr;
-    char host[PN_ONET_HOST_MAX];
-} PnOnetRedirectEntry;
-
-/**
- * Fixed-capacity table of redirected IPv4 addresses to their most recent host names.
- * Zero-initialized at start; the caller holds its mutex around mutations and lookups.
- */
-typedef struct PnOnetRedirectCache {
-    uint32_t count;
-    struct PnOnetRedirectEntry entries[PN_ONET_REDIRECT_MAX];
-} PnOnetRedirectCache;
-
-/**
- * Result of evaluating a guest `fcntl` command on an online socket.
- */
-typedef struct PnOnetFcntlResult {
-    /**
-     * Non-negative return value on success, or `-1` when the command is unsupported (`EINVAL`).
-     */
-    int ret;
-    /**
-     * Updated guest non-blocking state (meaningful when `set_nonblock` is true).
-     */
-    bool nonblock;
-    /**
-     * True when the caller must store `nonblock` back into the socket's state (`G_F_SETFL`).
-     */
-    bool set_nonblock;
-} PnOnetFcntlResult;
-
-/**
- * One connection's trust, inside `pn_ssl.c`'s connection.
- */
-typedef struct pn_trust_t {
-    /**
-     * In: the connection goes to an address of the DNS redirect.
-     */
-    int redirected;
-    /**
-     * In: the server's name (the connection's SNI). A pinned key is taken only for the host it is pinned to.
-     */
-    char host[256];
-    /**
-     * Out: the handshake trusted the server by its pinned key.
-     */
-    int pinned;
-} pn_trust_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1028,193 +975,6 @@ int pn_mp_online_friends_update_info(uint8_t *out_friends,
                                      int count);
 
 /**
- * FNV-1a 32-bit hash of a NUL-terminated C string (`pn_hash`).
- *
- * # Safety
- * When non-null, `s` must be a valid NUL-terminated C string.
- */
-uint32_t pn_mp_onet_hash(const char *s);
-
-/**
- * Decides whether `host` should be redirected to `server`, `nat`, or resolved directly.
- *
- * # Safety
- * Every non-null pointer must be a valid NUL-terminated C string.
- */
-enum PnOnetRedirect pn_mp_onet_redirect(const char *host,
-                                        const char *server,
-                                        const char *nat,
-                                        const char *redir_sfx,
-                                        const char *redir_exact);
-
-/**
- * Records `addr -> host` in `cache` (last lookup for `addr` wins).
- *
- * # Safety
- * `cache` must be null or writable for [`PnOnetRedirectCache`]; `host` must be null or a valid
- * NUL-terminated C string.
- */
-void pn_mp_onet_redirect_remember(struct PnOnetRedirectCache *cache,
-                                  uint32_t addr,
-                                  const char *host);
-
-/**
- * Looks up `addr` in `cache` and writes its NUL-terminated host name into `out[..cap]`.
- * Returns `true` when found and written.
- *
- * # Safety
- * `cache` must be null or readable; `out` must be null or writable for `cap` bytes.
- */
-bool pn_mp_onet_redirect_lookup(const struct PnOnetRedirectCache *cache,
-                                uint32_t addr,
-                                char *out,
-                                size_t cap);
-
-/**
- * Formats `addr_nbo` (network byte order) into `out[..cap]` as full dotted-quad if it matches
- * `server` or `nat`, or redacted `<octet0>.*.*.*` otherwise. Returns `out` (or `""` if `out` is
- * null or `cap == 0`).
- *
- * # Safety
- * Non-null `server`/`nat` must be NUL-terminated C strings; `out` must be writable for `cap` bytes.
- */
-const char *pn_mp_onet_log_ip(uint32_t addr_nbo,
-                              const char *server,
-                              const char *nat,
-                              char *out,
-                              size_t cap);
-
-/**
- * Validates a guest FreeBSD/Horizon `sockaddr_in` (`g`, length `glen`) and extracts network-order
- * `port` and `addr`.
- *
- * # Safety
- * When non-null, `g` must be readable for `glen` bytes, and `out_port`/`out_addr` writable.
- */
-enum PnOnetSaStatus pn_mp_onet_sa_in(const void *g,
-                                     uint32_t glen,
-                                     uint16_t *out_port,
-                                     uint32_t *out_addr);
-
-/**
- * Writes a 16-byte FreeBSD/Horizon `sockaddr_in` into `g` (up to `*glen` bytes) and sets
- * `*glen = 16`.
- *
- * # Safety
- * When both are non-null, `glen` must be readable/writable and `g` writable for `min(*glen, 16)` bytes.
- */
-void pn_mp_onet_sa_out(bool is_af_inet,
-                       uint16_t port,
-                       uint32_t addr,
-                       void *g,
-                       uint32_t *glen);
-
-/**
- * Maps a FreeBSD/Horizon socket option `(lvl, opt)` to Linux `(out_lvl, out_opt)`.
- * Returns `true` when mapped; leaves outputs untouched and returns `false` when unsupported.
- *
- * # Safety
- * Non-null `out_lvl` and `out_opt` must be writable.
- */
-bool pn_mp_onet_opt_linux(int lvl, int opt, int *out_lvl, int *out_opt);
-
-/**
- * Parses a 16-byte `SO_SNDTIMEO`/`SO_RCVTIMEO` `timeval { i64 sec, i64 usec }` into ceiling
- * milliseconds clamped `>= 0`.
- *
- * # Safety
- * When non-null, `val` must be readable for `len` bytes and `out_ms` must be writable.
- */
-bool pn_mp_onet_sockopt_timeout_ms(const void *val, uint32_t len, int64_t *out_ms);
-
-/**
- * Evaluates guest `fcntl` (`G_F_GETFL`/`G_F_SETFL`/`G_F_GETFD`/`G_F_SETFD`) on an online socket.
- */
-struct PnOnetFcntlResult pn_mp_onet_fcntl(int cmd,
-                                          int64_t arg,
-                                          int host_acc_mode,
-                                          bool cur_nonblock);
-
-/**
- * True when a guest `socket()` `type` argument requests non-blocking mode (FreeBSD `0x20000000`
- * or Linux `0x800`).
- */
-bool pn_mp_onet_sock_is_nonblock(int sock_type);
-
-/**
- * Translates guest `MSG_*` flags (Linux musl + FreeBSD `MSG_DONTWAIT = 0x80`) to Linux flags.
- */
-int pn_mp_onet_msg_flags_linux(int flags);
-
-/**
- * True when `flags` carries either Linux (`0x40`) or FreeBSD (`0x80`) `MSG_DONTWAIT`.
- */
-bool pn_mp_onet_msg_is_dontwait(int flags);
-
-/**
- * Converts a `select` `timeval { i64 sec, i64 usec }` pointer to truncated milliseconds, or `-1`
- * when `tv` is null.
- *
- * # Safety
- * When non-null, `tv` must be readable for two `i64` values (16 bytes).
- */
-int64_t pn_mp_onet_select_timeout_ms(const int64_t *tv);
-
-/**
- * Returns the `POLLIN`/`POLLOUT`/`POLLPRI` bitmask for descriptor `fd` across 1024-bit `fd_set`
- * arrays `(r, w, e)`.
- *
- * # Safety
- * Each non-null set pointer must be readable through word `fd >> 6` when `0 <= fd < 1024`.
- */
-int16_t pn_mp_onet_fdset_events(const uint64_t *r, const uint64_t *w, const uint64_t *e, int fd);
-
-/**
- * Sets descriptor `fd`'s bit in `(r, w, e)` according to `POLLIN`/`POLLOUT`/`POLLPRI` in `events`.
- *
- * # Safety
- * Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
- */
-void pn_mp_onet_fdset_set_events(int fd, int16_t events, uint64_t *r, uint64_t *w, uint64_t *e);
-
-/**
- * Zeroes the `(clamp(nfds, 0..=1024) + 63) / 64` words of each non-null `fd_set` in `(r, w, e)`.
- *
- * # Safety
- * Each non-null set pointer must be writable for `(clamp(nfds, 0..=1024) + 63) / 64` `u64` words.
- */
-void pn_mp_onet_fdset_clear(int nfds, uint64_t *r, uint64_t *w, uint64_t *e);
-
-/**
- * Applies one polled descriptor's `(events, revents)` into `(r, w, e)` and returns the number of
- * bits set (`0..=3`).
- *
- * # Safety
- * Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
- */
-int pn_mp_onet_fdset_apply_revents(int fd,
-                                   int16_t events,
-                                   int16_t revents,
-                                   uint64_t *r,
-                                   uint64_t *w,
-                                   uint64_t *e);
-
-/**
- * ORs upstream `select` results `(or_set, ow_set, oe_set)` into `(r, w, e)` across
- * `(clamp(nfds, 0..=1024) + 63) / 64` words and returns the total popcount of the merged `o*` bits.
- *
- * # Safety
- * Each non-null pointer pair must be readable/writable for `words` `u64` elements.
- */
-int pn_mp_onet_fdset_merge(int nfds,
-                           uint64_t *r,
-                           uint64_t *w,
-                           uint64_t *e,
-                           const uint64_t *or_set,
-                           const uint64_t *ow_set,
-                           const uint64_t *oe_set);
-
-/**
  * Initializes a `0xE0`-byte `UserPresenceImpl` buffer with `uid_16` and clears the pending description.
  *
  * # Safety
@@ -1255,27 +1015,36 @@ size_t pn_mp_online_presence_read(char *out, size_t cap);
  */
 void pn_mp_online_presence_reset(void);
 
-/**
- * Sets the verification of an `mbedtls_ssl_config`: always required, with the host name of `mbedtls_ssl_set_hostname`. A
- * redirected connection trusts its provider's CA and, for a self-signed server only, the key pinned to that server's name; any
- * other trusts the phone's system CAs.
- *
- * # Safety
- * `conf` is an initialized `mbedtls_ssl_config`; `t` is filled in and outlives the handshake.
- */
-void pn_trust_conf(void *conf,
-                   struct pn_trust_t *t);
-
-/**
- * What the server was verified against, for the log.
- *
- * # Safety
- * `t` was given to [`pn_trust_conf`].
- */
-const char *pn_trust_how(const struct pn_trust_t *t);
-
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
 
 #endif  /* PN_MULTIPLAYER_H */
+
+#if defined(MBEDTLS_SSL_H) && defined(MBEDTLS_ENTROPY_H) && defined(MBEDTLS_NET_SOCKETS_H) && defined(MBEDTLS_PRIVATE) && !defined(__cplusplus)
+#define PN_MBED_IS(what) _Static_assert(what, "Mbed TLS as crates/rt-multiplayer takes it: " #what)
+#define PN_MBED_FITS(type, room) PN_MBED_IS(sizeof(type) <= room && _Alignof(type) <= PN_MBED_ALIGN)
+PN_MBED_FITS(mbedtls_ssl_context, PN_MBED_SSL_ROOM);
+PN_MBED_FITS(mbedtls_ssl_config, PN_MBED_CONFIG_ROOM);
+PN_MBED_FITS(mbedtls_entropy_context, PN_MBED_ENTROPY_ROOM);
+PN_MBED_FITS(mbedtls_ctr_drbg_context, PN_MBED_DRBG_ROOM);
+PN_MBED_FITS(mbedtls_pk_context, PN_MBED_PK_ROOM);
+PN_MBED_IS(offsetof(mbedtls_pk_context, MBEDTLS_PRIVATE(pk_ctx)) == PN_MBED_PK_KEY);
+PN_MBED_IS(sizeof(mbedtls_x509_crt) == PN_TRUST_CRT_SIZE && _Alignof(mbedtls_x509_crt) <= 8);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, raw.len) == PN_TRUST_CRT_RAW_LEN);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, raw.p) == PN_TRUST_CRT_RAW);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, subject) == PN_TRUST_CRT_SUBJECT);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, pk) == PN_TRUST_CRT_PK);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, next) == PN_TRUST_CRT_NEXT);
+PN_MBED_IS(MBEDTLS_SSL_VERIFY_REQUIRED == PN_TRUST_VERIFY_REQUIRED);
+PN_MBED_IS((MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH) == PN_TRUST_PIN_FORGIVES);
+PN_MBED_IS(MBEDTLS_PK_RSA == PN_MBED_PK_RSA && MBEDTLS_MD_SHA256 == PN_MBED_MD_SHA256);
+PN_MBED_IS(MBEDTLS_SSL_IS_CLIENT == PN_MBED_IS_CLIENT && MBEDTLS_SSL_TRANSPORT_STREAM == PN_MBED_TRANSPORT_STREAM);
+PN_MBED_IS(MBEDTLS_SSL_PRESET_DEFAULT == PN_MBED_PRESET_DEFAULT);
+PN_MBED_IS(MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED == PN_MBED_NO_ENTROPY);
+PN_MBED_IS(MBEDTLS_ERR_NET_SEND_FAILED == PN_MBED_NET_SEND_FAILED && MBEDTLS_ERR_NET_RECV_FAILED == PN_MBED_NET_RECV_FAILED);
+PN_MBED_IS(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == PN_MBED_CERT_VERIFY_FAILED);
+PN_MBED_IS(MBEDTLS_ERR_SSL_WANT_READ == PN_MBED_WANT_READ && MBEDTLS_ERR_SSL_WANT_WRITE == PN_MBED_WANT_WRITE);
+PN_MBED_IS(MBEDTLS_ERR_SSL_CONN_EOF == PN_MBED_CONN_EOF && MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY == PN_MBED_PEER_CLOSE_NOTIFY);
+PN_MBED_IS(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == PN_MBED_NEW_SESSION_TICKET);
+#endif

@@ -15,11 +15,11 @@ else:
 
 TRUST = ROOT / 'crates/rt-multiplayer/tests/trust'
 MBED = ROOT / 'third_party/mbedtls'
-FLAGS = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(ROOT / 'engine/peanuts/net'), '-I', str(ROOT / 'engine/include'),
+FLAGS = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(ROOT / 'engine/peanuts/net'), '-I', str(ROOT / 'crates/rt-multiplayer/tests/old_c'),
          '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
 # a provider with a CA file and a wildcard pin in base64
 PROVIDER = r'''
-#include "pn_multiplayer.h"
+#include "online_rules.h"
 #include <mbedtls/x509_crt.h>
 uint32_t pn_trust_verify(pn_trust_t *t, mbedtls_x509_crt *chain);
 void pn_trust_set_system_dirs(const char *const *dirs);

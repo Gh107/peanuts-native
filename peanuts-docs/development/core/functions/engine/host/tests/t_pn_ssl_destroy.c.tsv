@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	conn_of			gone			replaced by pn_test_ssl_handshaken and pn_test_ssl_writing, crates/rt-multiplayer/src/online/host/ssl.rs
+function	dm_bigstack_caller			gone			dead: the stubs of the Rust hooks pass the call site
+function	dm_nifm_local_mode			gone			replaced by the library's own, which the test links with the services of rt-horizon
+function	dm_sk_geterr			gone			replaced by the library's own, which the test links with the services of rt-horizon
+function	dm_sk_poll			gone			replaced by the library's own, which the test links with the services of rt-horizon
+function	dm_sk_select			gone			replaced by the library's own, which the test links with the services of rt-horizon

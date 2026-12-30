@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Server TLS SPKI pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy.
-//! [`tls`] applies it to the connections of `nn::ssl` (`engine/peanuts/net/pn_ssl.c`), where Mbed TLS is linked.
+//! [`tls`] applies it to the connections of `nn::ssl` (`online/host/ssl.rs`), where Mbed TLS is linked.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::slice;

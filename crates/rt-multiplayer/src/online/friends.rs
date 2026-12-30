@@ -289,13 +289,6 @@ pub extern "C" fn pn_mp_online_session() -> c_int {
     catch_unwind(|| SESSION.load(Ordering::Acquire)).unwrap_or(0)
 }
 
-/// Alias declared in `engine/peanuts/net/pn_net.h` for `pn_ssl.c`.
-/// cbindgen:ignore
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_online_session() -> c_int {
-    pn_mp_online_session()
-}
-
 /// Marks the online session open or closed; closing clears play history.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mp_online_session_set(open: bool) {
@@ -395,7 +388,7 @@ pub unsafe extern "C" fn pn_mp_online_players(out: *mut c_char, cap: usize) -> u
     .unwrap_or(0)
 }
 
-/// Alias declared in `engine/peanuts/net/pn_net.h`, for `rt-companion`'s `host/bridge.rs`.
+/// Alias for `rt-companion`'s `host/bridge.rs`.
 /// cbindgen:ignore
 ///
 /// # Safety
@@ -458,7 +451,7 @@ fn record_play_history(other: *const c_void, _mine: *const c_void) {
 #[cfg(all(target_os = "android", target_arch = "aarch64"))]
 mod android_hooks {
     use super::*;
-    use crate::online::force::{ForceEntry, pn_force_big_stub};
+    use crate::online::force::{ForceEntry, pn_force_big_stub, pn_upstream};
     use crate::online::presence::{
         pn_mp_online_presence_commit, pn_mp_online_presence_init, pn_mp_online_presence_set_desc,
     };
@@ -470,7 +463,6 @@ mod android_hooks {
 
     unsafe extern "C" {
         fn dm_coop_has_node() -> c_int;
-        fn pn_upstream(name: *const c_char) -> *mut c_void;
     }
 
     fn seen(counter: &AtomicI32, what: &str) {
@@ -501,7 +493,7 @@ mod android_hooks {
                 // SAFETY: `pn_upstream` returns upstream's matching `GetPlayHistoryRegistrationKey` symbol.
                 Some(unsafe {
                     std::mem::transmute::<
-                        *mut c_void,
+                        *const c_void,
                         unsafe extern "C" fn(*mut c_void, *const c_void, c_int) -> u32,
                     >(ptr)
                 })
@@ -1184,9 +1176,9 @@ mod tests {
     fn aliases_record_helper_and_play_history_key_delegation() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         pn_mp_online_session_set(false);
-        assert_eq!(pn_online_session(), 0);
+        assert_eq!(pn_mp_online_session(), 0);
         pn_mp_online_session_set(true);
-        assert_eq!(pn_online_session(), 1);
+        assert_eq!(pn_mp_online_session(), 1);
 
         let mut mine = [0u8; NAME_B];
         mine[..5].copy_from_slice(b"David");

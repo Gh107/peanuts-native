@@ -10,27 +10,34 @@ apart by descriptor (the virtual ones, from `COOP_FD_BASE`, are never handed out
 
 ## How
 
-The online hooks are their own table (the `pnforce` section, `PN_FORCE` / `PN_FORCE_BIG` in `pn_net.h`), which
-`engine/host/loader.c`'s `force_lookup` asks before upstream's `swforce` (one `PEANUTS` hook). The game's own network
-code is left as the rewriter leaves it; what changes is the system it calls.
+The code is Rust, in `crates/rt-multiplayer/src/online`; this folder keeps the notes and Mbed TLS's configuration. The online
+hooks are their own table (the `pnforce` section, `online/force.rs`), which `engine/host/loader.c`'s `force_lookup` asks before
+upstream's `swforce` (one `PEANUTS` hook). The game's own network code is left as the rewriter leaves it; what changes is the
+system it calls. A hook that needs more room than a game's thread may have (8 KB) runs on the thread's big host stack: Android's
+resolver, its interface list, and all of `nn::ssl`.
 
 | File | What it serves |
 |---|---|
-| `pn_net.c` | nifm (the network is up, the phone's address), the SDK's socket calls on Android's sockets, the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), nsd's server names, pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
-| `pn_ssl.c` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses, plus minimal RSA-2048 signing and display-version helpers for `crates/rt-multiplayer/src/online/account.rs` |
+| `crates/rt-multiplayer/src/online/host/sockets.rs`, `poll.rs` | the SDK's socket calls on Android's sockets, Poll and Select |
+| `crates/rt-multiplayer/src/online/host/resolver.rs` | the resolver with dynamic DNS redirect (both forms of `addrinfo`, below), and nsd's server names |
+| `crates/rt-multiplayer/src/online/host/nifm.rs` | nifm (the network is up, the phone's address) and pctl's communication with others (allowed, as on a console without parental controls; upstream refuses it offline) |
+| `crates/rt-multiplayer/src/online/host/hooks.rs` | the names of all these in the `pnforce` table |
+| `crates/rt-multiplayer/src/online/host/ssl.rs` | `nn::ssl` and the `nnssl*` C interface on Mbed TLS (`third_party/mbedtls`), with the server certificate buffer and ALPN that the SDK's libcurl uses |
+| `crates/rt-multiplayer/src/online/host/mbed.rs`, `crates/rt-multiplayer/src/online/mbed_layout.rs` | Mbed TLS as the Rust calls it, the random numbers and the RSA-2048 signing key of `account.rs`; the sizes and numbers of Mbed TLS that the Rust writes down, which the compiler checks against its headers at each build |
+| `crates/rt-multiplayer/src/online/net.rs` | the rules of the socket calls and of the log: option and flag numbers, `sockaddr`, `fd_set`, what of an address or a request a log line shows |
 | `crates/rt-horizon/src/npns.rs` | `npns:u`, push notifications, as a console whose push channel never delivers anything (a host session of upstream's `host_os/sf.rs`: `sf_new_session`) |
-| `crates/rt-multiplayer/src/online/trust/tls.rs`, `nextendo_ca.pem` beside it | which server certificates `pn_ssl.c` trusts: Mbed TLS certificate verification, the CAs and the pins of the start; `nextendo_ca.pem` applies only in legacy Nextendo mode |
+| `crates/rt-multiplayer/src/online/trust/tls.rs`, `nextendo_ca.pem` beside it | which server certificates `ssl.rs` trusts: Mbed TLS certificate verification, the CAs and the pins of the start; `nextendo_ca.pem` applies only in legacy Nextendo mode |
 | `crates/rt-multiplayer/src/online/account.rs` | the network service account (PID, prefers direct provider `PN_ONLINE_ID_TOKEN`, else local RS256 token using `OnlineProviderKind` `kid` and claim from `crates/rt-config/src/online.rs`, with the game's installed version in `tv`), token renewal (`nxhost_nextendo_token` / `nxhost_online_id_token`), and the error applet on the host stack (`pn_account_force`) |
 | `crates/rt-multiplayer/src/online/friends.rs` | friends, play-history, session, and presence `pnforce` hooks (`pn_friends_force`), `pn_online_session` / `pn_online_players` aliases, and `AddPlayHistory` recording without filtering against the local display name |
-| `crates/rt-multiplayer/src/online/force.rs` | shared Android arm64 `ForceEntry` and `pn_force_big_stub!` big-stack trampoline helper for `pnforce` tables |
-| `pn_mbedtls_config.h` | Mbed TLS's threading, for the library and this folder alike |
+| `crates/rt-multiplayer/src/online/force.rs` | the `pnforce` table: whether online play is on, the lookup the loader asks, and the stubs for the big host stack and for the game's call site |
+| `pn_mbedtls_config.h` | Mbed TLS's threading |
 | `crates/rt-config/src/online.rs` | neutral env fallback (`pn_rt_online_env`), account check, JWT shape validation, redirect suffix/exact host list matching, SPKI pin decoder, and `OnlineProviderKind` token `kid`/`claim` policy |
 | `crates/rt-multiplayer/src/online/trust.rs` | host SPKI pin table, provider CA vs legacy Nextendo CA selection, and redirected-certificate pin-forgiveness rules |
 
 The SDK's socket API (Mario Kart 8 Deluxe's SDK 4.4, on musl) mixes numberings: socket option levels and names and
 `sockaddr` are FreeBSD's, but error numbers, `fcntl`'s `O_NONBLOCK`, poll events and `MSG_*` flags are Linux's. The
 host replaces the SDK's client functions, so it speaks the game's side of that API, not the bsd service's behind it
-(which yuzu / Eden / Lemon emulate). See the comment at the top of `pn_net.c`.
+(which yuzu / Eden / Lemon emulate). See `sockets.rs` and `net.rs`.
 
 The SDK has two forms of `addrinfo`. The C library's `struct addrinfo` has BSD's order (`ai_canonname` at +0x18, `ai_addr` at
 +0x20); `nn::socket::AddrInfo`, which the typed `GetAddrInfo` overload fills, has `ai_addr` at +0x18 and `ai_canonname` at +0x20, and a
@@ -127,19 +134,20 @@ switch and may come from `env.txt`.
 
 A game calls these from several threads at once, and closes or destroys what another thread still waits in:
 
-- A socket call holds the game's socket for the call (`fd_get` and `fd_put` in `pn_net.c`). A Close during a call frees the game's
+- A socket call holds the game's socket for the call (`Held` in `sockets.rs`). A Close during a call frees the game's
   number at once and shuts Android's socket down while it still holds the lock, so no new socket can have taken that number; the
   waiting call wakes with EBADF, and the last call's end closes Android's socket. Until then neither the slot nor Android's number is
   handed out again. Poll and Select hold each of their sockets the same way: one closed during the wait reports POLLNVAL (Poll) or
   readable (Select), never another socket's state.
-- An ssl connection (`pn_ssl.c`) has a reference count and a lock. Mbed TLS's context is used under the lock alone; the waits for
+- An ssl connection (`ssl.rs`) has a reference count and a lock. Mbed TLS's context is used under the lock alone; the waits for
   the socket, Poll's among them, let the lock go. Destroy frees the connection after the last call has left it, and shuts its socket
   down under the global lock. A second writer waits while another writer's record is half sent: Mbed TLS finishes a record only
   with its own writer's data.
-- Blocking waits release the game core in 100 ms slices (`pn_wait`), as `host_os/net.rs` does.
+- Blocking waits release the game core in 100 ms slices (`wait` in `host.rs`), as `host_os/net.rs` does.
 
 `engine/host/tests/t_pn_net_coop.c` and `t_pn_ssl_destroy.c` (built with the address and undefined-behaviour sanitizers) check these
-on Linux; each check failed against the code before its fix.
+on Linux; each check failed against the code before its fix. `tests/test_online_host_old_c.py` runs the C these were ported from
+and the Rust through the same calls, with servers on 127.0.0.0/8, and compares what they answer and log.
 
 ## The quick menu
 
@@ -212,7 +220,6 @@ The quick menu's Online card asks the host two things (`crates/rt-companion/src/
   moved ~4.2 MB each way (`4,214,916 / 4,149,556` and `4,153,060 / 4,210,372` bytes) with zero `[RED]` errors.
 - Open: a Poll that mixes the game's sockets with upstream's eventfds reports nothing for the eventfds; ssl calls on
   a connection after its Destroy fail (`cn_id`), which Mario Kart only does while tearing down.
-- Done in `crates/rt-multiplayer`: `peanuts_local.c`, `pn_friends.c`, `pn_account.c` and `pn_trust.c` are retired into `local/room.rs`,
-  `online/friends.rs`, `online/account.rs` and `online/trust/tls.rs` (sharing `online/force.rs` for Android arm64 `pnforce` big-stack stubs). Only
-  `pn_net.c` and `pn_ssl.c` remain in C under `engine/peanuts/net/`.
+- Done in `crates/rt-multiplayer`: all of the C of this folder. Its last two files, the sockets and `nn::ssl`, are `online/host`
+  since 2026-12-30; that is not checked on a device yet.
 - Open, not tested on a device: standby and quitting in the middle of an online race.

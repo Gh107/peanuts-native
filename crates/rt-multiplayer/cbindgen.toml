@@ -8,13 +8,43 @@ sys_includes = ["stddef.h", "stdint.h", "stdbool.h"]
 tab_width = 4
 style = "both"
 usize_is_size_t = true
+# The rooms, offsets and numbers of Mbed TLS that online/host/mbed.rs and online/trust/tls.rs write down, against its headers. app/host/CMakeLists.txt compiles
+# this with the library; whoever includes mbedtls/ssl.h and the others first gets it too
+trailer = """
+#if defined(MBEDTLS_SSL_H) && defined(MBEDTLS_ENTROPY_H) && defined(MBEDTLS_NET_SOCKETS_H) && defined(MBEDTLS_PRIVATE) && !defined(__cplusplus)
+#define PN_MBED_IS(what) _Static_assert(what, "Mbed TLS as crates/rt-multiplayer takes it: " #what)
+#define PN_MBED_FITS(type, room) PN_MBED_IS(sizeof(type) <= room && _Alignof(type) <= PN_MBED_ALIGN)
+PN_MBED_FITS(mbedtls_ssl_context, PN_MBED_SSL_ROOM);
+PN_MBED_FITS(mbedtls_ssl_config, PN_MBED_CONFIG_ROOM);
+PN_MBED_FITS(mbedtls_entropy_context, PN_MBED_ENTROPY_ROOM);
+PN_MBED_FITS(mbedtls_ctr_drbg_context, PN_MBED_DRBG_ROOM);
+PN_MBED_FITS(mbedtls_pk_context, PN_MBED_PK_ROOM);
+PN_MBED_IS(offsetof(mbedtls_pk_context, MBEDTLS_PRIVATE(pk_ctx)) == PN_MBED_PK_KEY);
+PN_MBED_IS(sizeof(mbedtls_x509_crt) == PN_TRUST_CRT_SIZE && _Alignof(mbedtls_x509_crt) <= 8);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, raw.len) == PN_TRUST_CRT_RAW_LEN);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, raw.p) == PN_TRUST_CRT_RAW);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, subject) == PN_TRUST_CRT_SUBJECT);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, pk) == PN_TRUST_CRT_PK);
+PN_MBED_IS(offsetof(mbedtls_x509_crt, next) == PN_TRUST_CRT_NEXT);
+PN_MBED_IS(MBEDTLS_SSL_VERIFY_REQUIRED == PN_TRUST_VERIFY_REQUIRED);
+PN_MBED_IS((MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH) == PN_TRUST_PIN_FORGIVES);
+PN_MBED_IS(MBEDTLS_PK_RSA == PN_MBED_PK_RSA && MBEDTLS_MD_SHA256 == PN_MBED_MD_SHA256);
+PN_MBED_IS(MBEDTLS_SSL_IS_CLIENT == PN_MBED_IS_CLIENT && MBEDTLS_SSL_TRANSPORT_STREAM == PN_MBED_TRANSPORT_STREAM);
+PN_MBED_IS(MBEDTLS_SSL_PRESET_DEFAULT == PN_MBED_PRESET_DEFAULT);
+PN_MBED_IS(MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED == PN_MBED_NO_ENTROPY);
+PN_MBED_IS(MBEDTLS_ERR_NET_SEND_FAILED == PN_MBED_NET_SEND_FAILED && MBEDTLS_ERR_NET_RECV_FAILED == PN_MBED_NET_RECV_FAILED);
+PN_MBED_IS(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == PN_MBED_CERT_VERIFY_FAILED);
+PN_MBED_IS(MBEDTLS_ERR_SSL_WANT_READ == PN_MBED_WANT_READ && MBEDTLS_ERR_SSL_WANT_WRITE == PN_MBED_WANT_WRITE);
+PN_MBED_IS(MBEDTLS_ERR_SSL_CONN_EOF == PN_MBED_CONN_EOF && MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY == PN_MBED_PEER_CLOSE_NOTIFY);
+PN_MBED_IS(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == PN_MBED_NEW_SESSION_TICKET);
+#endif"""
 
 [export]
-exclude = ["CAUTH_TAG", "CAUTH_NONCE", "PN_VNET_DGRAM_MAX", "PN_VNET_QUEUE_MAX", "PN_VNET_WAIT"]
+exclude = ["CAUTH_TAG", "CAUTH_NONCE", "PN_VNET_DGRAM_MAX", "PN_VNET_QUEUE_MAX", "PN_VNET_WAIT",
+           "PN_ONET_REDIRECT_MAX", "PN_ONET_HOST_MAX", "PN_ONET_FD_SETSIZE", "PN_ONET_AF_INET"]
 
-# the names rt-horizon host_os/coop.rs, host_os/net.rs and engine/peanuts/net/pn_ssl.c know
+# the names rt-horizon host_os/coop.rs and host_os/net.rs know
 [export.rename]
-"PnTrust" = "pn_trust_t"
 "CoopNode" = "coop_node"
 "CoopHooks" = "coop_hooks"
 "CoopCfg" = "coop_cfg"

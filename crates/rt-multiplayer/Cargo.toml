@@ -21,5 +21,7 @@ libc = "0.2"
 [features]
 # online/trust/tls.rs off Android too, for the tests that link Mbed TLS
 mbedtls = []
+# online/host off Android too, for the tests that bring the C host and Mbed TLS. Linux only
+c-host = ["mbedtls"]
 # the C names of local/'s rules, for the comparisons with the old C (tests/old_c)
 old-c = []

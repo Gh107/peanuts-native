@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	t_connect			gone			replaced by the online hooks themselves, tests/native/online_hooks.h, which t_pn_ssl_destroy.c calls
+function	t_socket_tcp			gone			replaced by the online hooks themselves, tests/native/online_hooks.h, which t_pn_ssl_destroy.c calls

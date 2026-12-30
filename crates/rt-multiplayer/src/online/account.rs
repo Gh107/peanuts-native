@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Peanuts Online network service account, token renewal, id_token generation, and error applet
-//! logging (`engine/peanuts/net/pn_account.c`).
+//! logging.
 
 #[cfg(any(all(target_os = "android", target_arch = "aarch64"), test))]
 use base64::Engine as _;
@@ -422,7 +422,8 @@ pub unsafe extern "C" fn nxhost_online_id_token(t: *const c_char) {
 #[cfg(all(target_os = "android", target_arch = "aarch64"))]
 mod android_hooks {
     use super::*;
-    use crate::online::force::{ForceEntry, pn_force_big_stub};
+    use crate::online::force::{ForceEntry, pn_force_big_stub, pn_upstream};
+    use crate::online::host::{display_version, fill_random, make_signing_key, sign_sha256};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -442,16 +443,6 @@ mod android_hooks {
     unsafe extern "C" {
         fn dm_applet_enter(name: *const c_char);
         fn dm_applet_leave();
-        fn pn_upstream(name: *const c_char) -> *mut c_void;
-        fn pn_random(unused: *mut c_void, out: *mut u8, n: usize) -> i32;
-        fn pn_rsa_ensure_key() -> i32;
-        fn pn_rsa_sign_sha256(
-            hash: *const u8,
-            sig: *mut u8,
-            sig_cap: usize,
-            sig_len: *mut usize,
-        ) -> i32;
-        fn pn_online_display_version() -> *const c_char;
     }
 
     struct AppletGuard;
@@ -520,8 +511,7 @@ mod android_hooks {
         ensure_init();
         let direct = !lock_account().id_tok.is_empty();
         if !direct {
-            // SAFETY: initializes the shared RSA-2048 signing key in `pn_ssl.c`.
-            let _ = unsafe { pn_rsa_ensure_key() };
+            make_signing_key();
         }
         RES_OK
     }
@@ -543,12 +533,7 @@ mod android_hooks {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         let prov = get_var("PN_ONLINE_PROVIDER");
-        let ver_ptr = unsafe { pn_online_display_version() };
-        let ver = if ver_ptr.is_null() {
-            None
-        } else {
-            unsafe { CStr::from_ptr(ver_ptr) }.to_str().ok()
-        };
+        let ver = display_version();
         let (direct, nex) = {
             let state = lock_account();
             (state.id_tok.clone(), state.nex.clone())
@@ -569,19 +554,8 @@ mod android_hooks {
             now_secs,
             prov.as_deref(),
             ver,
-            |buf| unsafe { pn_random(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len()) == 0 },
-            |hash| {
-                let mut sig = vec![0u8; 512];
-                let mut sig_len = 0usize;
-                let rc = unsafe {
-                    pn_rsa_sign_sha256(hash.as_ptr(), sig.as_mut_ptr(), sig.len(), &mut sig_len)
-                };
-                if rc != 0 || sig_len > sig.len() {
-                    return None;
-                }
-                sig.truncate(sig_len);
-                Some(sig)
-            },
+            |buf| fill_random(buf),
+            sign_sha256,
         );
         match token {
             Some(tok) if !out_buf.is_null() && (tok.len() as u64) < cap => {
@@ -648,7 +622,7 @@ mod android_hooks {
             RES_FAIL
         } else {
             // SAFETY: `pn_upstream` returns upstream's matching `LoadCachedNintendoAccountInfo`.
-            let up = unsafe { std::mem::transmute::<*mut c_void, LoadNaInfoFn>(ptr) };
+            let up = unsafe { std::mem::transmute::<*const c_void, LoadNaInfoFn>(ptr) };
             unsafe { up(info, u, buf, n) }
         };
         if !LOGGED.swap(true, Ordering::Relaxed) {

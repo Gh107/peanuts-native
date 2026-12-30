@@ -465,6 +465,57 @@ pub fn trust_env() -> TrustEnv {
     }
 }
 
+/// What the start says of online play itself (`rt-multiplayer` `online/host`). The launcher alone sets these.
+pub struct OnlineEnv {
+    /// `PN_ONLINE`: 1 asks for online play.
+    pub online: Option<&'static CStr>,
+    /// `PN_ONLINE_PROVIDER`: the provider's name.
+    pub provider: Option<&'static CStr>,
+    /// `PN_ONLINE_PID`, `PN_ONLINE_TOKEN`, `PN_ONLINE_ID_TOKEN`: the account. The first two with their older `PN_NEXTENDO_*` name.
+    pub pid: Option<&'static CStr>,
+    pub token: Option<&'static CStr>,
+    pub id_token: Option<&'static CStr>,
+    /// `PN_NEXTENDO_PID` as it is, and `PN_ONLINE_LEGACY_NEXTENDO`: they ask for the old provider's addresses.
+    pub legacy_pid: Option<&'static CStr>,
+    pub legacy: Option<&'static CStr>,
+    /// `PN_ONLINE_SERVER` and `PN_ONLINE_NAT`: where the DNS redirect goes, with their older `PN_NEXTENDO_*` names.
+    pub server: Option<&'static CStr>,
+    pub nat: Option<&'static CStr>,
+    /// `PN_ONLINE_REDIRECT_SUFFIXES` and `PN_ONLINE_REDIRECT_EXACT`: more names to redirect.
+    pub redirect_suffixes: Option<&'static CStr>,
+    pub redirect_exact: Option<&'static CStr>,
+}
+
+pub fn online_env() -> OnlineEnv {
+    // an empty value counts as none
+    let either = |key, older| {
+        pn_env_get(key)
+            .filter(|v| !v.is_empty())
+            .or_else(|| pn_env_get(older))
+    };
+    OnlineEnv {
+        online: pn_env_get("PN_ONLINE"),
+        provider: pn_env_get("PN_ONLINE_PROVIDER"),
+        pid: either("PN_ONLINE_PID", "PN_NEXTENDO_PID"),
+        token: either("PN_ONLINE_TOKEN", "PN_NEXTENDO_TOKEN"),
+        id_token: pn_env_get("PN_ONLINE_ID_TOKEN"),
+        legacy_pid: pn_env_get("PN_NEXTENDO_PID"),
+        legacy: pn_env_get("PN_ONLINE_LEGACY_NEXTENDO"),
+        server: either("PN_ONLINE_SERVER", "PN_NEXTENDO_SERVER"),
+        nat: either("PN_ONLINE_NAT", "PN_NEXTENDO_NAT"),
+        redirect_suffixes: pn_env_get("PN_ONLINE_REDIRECT_SUFFIXES"),
+        redirect_exact: pn_env_get("PN_ONLINE_REDIRECT_EXACT"),
+    }
+}
+
+/// `PN_NET_TRACE=1`, read once: a log line for each socket and ssl call of online play.
+pub fn net_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        pn_env_get("PN_NET_TRACE").is_some_and(|v| v.to_bytes().first() == Some(&b'1'))
+    })
+}
+
 /// `DM_ALLOC_BIG_ALIGN` (`rt-memory` `sa_align`).
 pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")

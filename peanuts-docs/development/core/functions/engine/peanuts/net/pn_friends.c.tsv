@@ -14,4 +14,4 @@ function	PN_FORCE_BIG(_ZN2nn7friends28DeclareOpenOnlinePlaySessionERKNS_7account
 function	PN_FORCE_BIG(_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE)			moved	crates/rt-multiplayer/src/online/friends.rs::fr_close	crates/rt-multiplayer/src/online/friends.rs::session_and_play_history_dedupe_cap_and_format	
 function	met			moved	crates/rt-multiplayer/src/online/friends.rs::record_play_history	crates/rt-multiplayer/src/online/friends.rs::aliases_record_helper_and_play_history_key_delegation	
 function	pn_online_players			moved	crates/rt-multiplayer/src/online/friends.rs::pn_online_players	crates/rt-multiplayer/src/online/friends.rs::aliases_record_helper_and_play_history_key_delegation	
-function	pn_online_session			moved	crates/rt-multiplayer/src/online/friends.rs::pn_online_session	crates/rt-multiplayer/src/online/friends.rs::aliases_record_helper_and_play_history_key_delegation	
+function	pn_online_session			moved	crates/rt-multiplayer/src/online/friends.rs::pn_mp_online_session	crates/rt-multiplayer/src/online/friends.rs::aliases_record_helper_and_play_history_key_delegation	

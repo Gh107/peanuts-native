@@ -85,7 +85,7 @@ function(pn_rt_link tgt)
   target_link_libraries(${tgt} PRIVATE "${PN_RT_HOST_LIB}")
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_fontll_force,-u,pn_fontll_init) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
-  target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
+  target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force,-u,pn_net_force,-u,pn_ssl_force) # pnforce tables
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
   foreach(service account audio audio_stream audren codec_video fs misc movie net offline ro sf swkbd time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
@@ -93,7 +93,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
-  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get nxhost_cheat_set nxhost_cheat_status nxhost_cheats_reload dm_fs_save_busy front_user_select front_controller_support front_text_input
+  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get nxhost_cheat_set nxhost_cheat_status nxhost_cheats_reload dm_fs_save_busy front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
       nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request nxhost_vk_readiness nxhost_vk_hal_probe nxhost_vk_conformance nxhost_conformance_run
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
@@ -114,11 +114,15 @@ endfunction()
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
 # Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch's log)
-file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/engine/peanuts/net/*.c)   # online play on Nextendo Network (PN_ONLINE=1, engine/peanuts/net), with Mbed TLS (third_party/mbedtls)
-file(GLOB PN_MBEDTLS_C CONFIGURE_DEPENDS ${ROOT}/third_party/mbedtls/library/*.c)   # see above
+# Mbed TLS for online play (PN_ONLINE=1, crates/rt-multiplayer/src/online/host, engine/peanuts/net/README.md)
+file(GLOB PN_MBEDTLS_C CONFIGURE_DEPENDS ${ROOT}/third_party/mbedtls/library/*.c)
 set_source_files_properties(${PN_MBEDTLS_C} PROPERTIES COMPILE_OPTIONS "-O2;-w")   # third-party code, as the others here
-set_source_files_properties(${PN_NET_C} ${PN_MBEDTLS_C} PROPERTIES INCLUDE_DIRECTORIES "${ROOT}/third_party/mbedtls/include;${ROOT}/engine/peanuts/net" COMPILE_DEFINITIONS "MBEDTLS_USER_CONFIG_FILE=\"pn_mbedtls_config.h\"")   # one configuration for the library and its users
-list(APPEND HOST_C ${PN_NET_C} ${PN_MBEDTLS_C})   # see above
+set_source_files_properties(${PN_MBEDTLS_C} PROPERTIES INCLUDE_DIRECTORIES "${ROOT}/third_party/mbedtls/include;${ROOT}/engine/peanuts/net" COMPILE_DEFINITIONS "MBEDTLS_USER_CONFIG_FILE=\"pn_mbedtls_config.h\"")
+# The sizes, offsets and numbers of Mbed TLS that the Rust writes down (online/mbed_layout.rs, online/trust/tls.rs): one of the library's files is compiled with
+# pn_multiplayer.h behind Mbed TLS's headers, which asserts each of them at its end
+set_source_files_properties(${ROOT}/third_party/mbedtls/library/version.c PROPERTIES COMPILE_OPTIONS
+  "-O2;-w;-include;mbedtls/ssl.h;-include;mbedtls/entropy.h;-include;mbedtls/ctr_drbg.h;-include;mbedtls/net_sockets.h;-include;${ROOT}/engine/include/pn_multiplayer.h")
+list(APPEND HOST_C ${PN_MBEDTLS_C})
 add_subdirectory(${ROOT}/engine/peanuts/rt ${CMAKE_CURRENT_BINARY_DIR}/peanuts_rt)   # the companion runtime (C++), linked into every host below
 # Mod libraries: each folder engine/mods/<name> is libpn_mod_<name>.so of its own (its .c files; its tests/ stay out), beside the host in the APK. The host links
 # none of them: it opens one only for an observation gate that the loaded modules name and nothing serves (crates/rt-horizon/src/mods.rs, dm_mod.h), from the names given

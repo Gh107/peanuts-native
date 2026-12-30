@@ -12,7 +12,7 @@ use std::ffi::{CStr, c_char, c_int};
 unsafe extern "C" {
     // hle_oe.c
     safe fn dm_opmode() -> c_int;
-    // engine/peanuts/net/pn_ssl.c, rt-multiplayer online/friends.rs
+    // rt-multiplayer online/host/ssl.rs and online/friends.rs
     fn pn_online_state(out: *mut c_char, cap: usize) -> usize;
     fn pn_online_players(out: *mut c_char, cap: usize) -> usize;
     // rt-multiplayer local/room.rs

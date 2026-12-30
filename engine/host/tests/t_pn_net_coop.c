@@ -1,19 +1,20 @@
-// online play (engine/peanuts/net) and local wireless over IP (host_os/coop.rs, the real co-op module) in one start: a datagram socket made while the LDN is open is the module's
+// online play (crates/rt-multiplayer/src/online/host) and local wireless over IP (host_os/coop.rs, the real co-op module) in one start: a datagram socket made while the LDN is open is the module's
 // virtual socket, every other socket is Android's; each call reaches the right one by descriptor, the internet's descriptors never take the virtual range, Poll mixes both,
 // a virtual socket's error is the online hooks' GetLastErrno, and the play history key is local wireless's. Mode "coop" with DM_COOP set, "online" without it.
 // Real sockets on 127.0.0.1 only; nothing leaves the machine. The offline sockets (host_os/net.rs) are the library's; t_pn_net_coop_hle.c has the play history key
-#include "../../peanuts/net/pn_net.h"
-#include <sys/types.h>
-#include <sys/socket.h>
-pid_t gettid(void);   // glibc declares these two only with _GNU_SOURCE, which the host headers do not take on Linux (plat.h's sigcontext)
-int accept4(int, struct sockaddr *, socklen_t *, int);
-#undef PN_FORCE
-#undef PN_FORCE_BIG
-#define PN_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)   // the online hooks as plain functions of this test
-#define PN_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
-#include "../../peanuts/net/pn_net.c"
+// Built for Linux with stand-ins for the NDK. The online hooks come from the table the loader asks (tests/native/online_hooks.h)
+#include "../hle.h"
+#include "../hle_coop.h"
+#include "../../../tests/native/online_hooks.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
 #include "../../include/pn_multiplayer.h"
-#include <stdio.h>
+int pn_test_online_calls(int g), pn_test_online_host_fd(int g), pn_test_online_hold(int g); void pn_test_online_let_go(int g, int host);   // online/host/sockets.rs for_tests
+void *pn_upstream(const char *name); size_t pn_online_players(char *out, size_t cap);
+#define pn_online_session pn_mp_online_session
+#define pn_sock_host pn_test_online_host_fd
 #define KEY "_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb"
 typedef struct { char name[64]; char lang[8]; } screen_name_t;
 static Result pn_fr_Open(const void *u) { (void)u; pn_mp_online_session_set(true); return RES_OK; } static Result pn_fr_Close(const void *u) { (void)u; pn_mp_online_session_set(false); return RES_OK; }
@@ -25,7 +26,6 @@ module_t *module_of(const void *p) { (void)p; return NULL; } void dm_thread_nati
 void dm_guest_sleep_ns(int64_t ns) { struct timespec t = {ns / 1000000000, ns % 1000000000}; nanosleep(&t, NULL); }
 uint64_t hle_system_event_binding(void *g) { return g ? 1 : 0; }
 int hle_signal_system_event_binding(uint64_t binding) { (void)binding; return 1; }
-int pn_ssl_pending(int g) { (void)g; return 0; }
 Result t_upstream_key(void *k, const void *u, int local);   // t_pn_net_coop_hle.c: upstream's GetPlayHistoryRegistrationKey
 const void *plat_table(const char *name, unsigned long *size) {   // upstream's swforce table, as pn_upstream reads it: the key alone
     static const hle_force_ent t[] = {{KEY, (void *)t_upstream_key, "play history key"}};
@@ -36,14 +36,14 @@ const void *plat_table(const char *name, unsigned long *size) {   // upstream's 
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)
 static int virt(int fd) { return fd >= COOP_FD_BASE && fd < COOP_FD_BASE + DM_COOP_FD_MAX && dm_coop_vfd(fd); }
-static int android(int fd) { return fd >= FD_FIRST && pn_sock_host(fd) >= 0; }
+static int android(int fd) { return fd >= 3 && pn_sock_host(fd) >= 0; }
 static int g_wait_fd; static long g_wait_r = -2;
 static void *blocked_recv(void *unused) { (void)unused; char b[8]; g_wait_r = pn_sk2_Recv(g_wait_fd, b, sizeof b, 0); return NULL; }
 static g_pollfd g_poll; static int g_poll_r = -2, g_select_r = -2; static uint64_t g_rd[16];
 static void *blocked_poll(void *unused) { (void)unused; g_poll_r = pn_sk_Poll(&g_poll, 1, -1); return NULL; }
 static void *blocked_select(void *unused) { (void)unused; g_select_r = pn_sk_Select(1024, g_rd, NULL, NULL, NULL); return NULL; }
-static int calls_on(int g) { pthread_mutex_lock(&g_fd_mu); int n = g >= 0 && g < FD_MAX ? g_use[g] : -1; pthread_mutex_unlock(&g_fd_mu); return n; }
-static int in_call(int g) {   // until a call on another thread holds g (pn_net.c fd_get), at most 10 s: a fixed sleep raced a loaded machine
+#define calls_on pn_test_online_calls
+static int in_call(int g) {   // until a call on another thread holds g (sockets.rs Held), at most 10 s: a fixed sleep raced a loaded machine
     for (int i = 0; i < 1000; i++) { if (calls_on(g) > 0) return 1; dm_guest_sleep_ns(10000000); }
     return 0;
 }
@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     setenv("DM_COOP_INTERNET", "0", 1);
     if (coop) setenv("DM_COOP", "join:127.0.0.1", 1); else unsetenv("DM_COOP");
     setenv("PN_ONLINE", "1", 1); setenv("PN_NEXTENDO_PID", "0123456789abcdef", 1); setenv("PN_NEXTENDO_TOKEN", "test", 1);
-    CHECK(pn_online() == 1, "PN_ONLINE=1 with an account is online, DM_COOP set or not, for any game");
+    CHECK(pn_force_lookup("nnsocketSocket") != NULL, "PN_ONLINE=1 with an account is online, DM_COOP set or not, for any game");
     coop_node *n = dm_coop_node();
     CHECK(!!n == coop, "a co-op node exactly when DM_COOP is set");
 
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
         CHECK(in_call(w), "the Recv is in its call (within 10 s)");
         dm_guest_sleep_ns(20000000);   // and in its wait: a Close before the wait is the same case, it only shortens the test
         // a second call in flight that the test ends itself: the Close wakes the Recv at once, so after it the socket's end would race the checks below
-        int held = fd_get(w);
+        int held = pn_test_online_hold(w);
         CHECK(held == wh, "a second call holds the socket");
         CHECK(pn_sk_Close(w) == 0, "Close while a Recv waits on the socket");
         pthread_join(th, NULL);
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         CHECK(fcntl(wh, F_GETFD) != -1, "Android's socket stays open while a call still holds it");
         int w2 = pn_sk_Socket(2, 2, 17);
         CHECK(w2 >= 0 && pn_sock_host(w2) != wh, "the held Android socket is not handed out again while a call runs");
-        int slot = w; fd_put(&slot);
+        pn_test_online_let_go(w, wh);
         CHECK(fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the last call's end closed Android's socket");
         pn_sk_Close(w2);
     }
@@ -90,12 +90,12 @@ int main(int argc, char **argv) {
         g_poll = (g_pollfd){w, POLLIN, 0};
         pthread_create(&th, NULL, blocked_poll, NULL);
         CHECK(in_call(w), "the Poll holds the socket while it waits (within 10 s)");
-        int held = fd_get(w);   // the test's own call: it keeps Android's number until the checks below are done
+        int held = pn_test_online_hold(w);   // the test's own call: it keeps Android's number until the checks below are done
         CHECK(pn_sk_Close(w) == 0, "Close while a Poll waits on the socket");
         pthread_join(th, NULL);
         CHECK(g_poll_r == 1 && g_poll.revents == POLLNVAL, "the Poll ends, its socket gone (POLLNVAL)");
         CHECK(calls_on(w) == 1 && held == wh, "the Poll's end gave its hold back");
-        int slot = w; fd_put(&slot);
+        pn_test_online_let_go(w, wh);
         CHECK(fcntl(wh, F_GETFD) == -1 && errno == EBADF, "the last call's end closed Android's socket");
 
         w = pn_sk_Socket(2, 2, 17); wh = pn_sock_host(w);

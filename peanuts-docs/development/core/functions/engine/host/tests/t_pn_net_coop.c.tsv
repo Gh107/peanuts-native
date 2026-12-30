@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	pn_ssl_pending			gone			replaced by the library's own, online/host/ssl.rs, which the test links with Mbed TLS
+function	calls_on			gone			replaced by pn_test_online_calls in crates/rt-multiplayer/src/online/host/sockets.rs

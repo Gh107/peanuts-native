@@ -383,7 +383,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// pn_net.c consults this separate table only when online. The ordinary swforce entry
+// rt-multiplayer's online/force.rs consults this separate table only when online. The ordinary swforce entry
 // must remain available for every other service and for offline play.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]

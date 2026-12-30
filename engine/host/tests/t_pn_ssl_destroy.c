@@ -1,22 +1,21 @@
-// online play's nn::ssl (engine/peanuts/net/pn_ssl.c, on the vendored Mbed TLS): a Connection destroyed while the game's other threads wait in it. A reader and
+// online play's nn::ssl (crates/rt-multiplayer/src/online/host/ssl.rs, on the vendored Mbed TLS): a Connection destroyed while the game's other threads wait in it. A reader and
 // a writer wait in the handshake to a server on 127.0.0.1 that never answers, and a Poll with no time limit beside them, which lets other calls on the
 // connection go on while it waits. Destroy ends all three (R_NO_SOCKET), and the connection is freed only after the last of them has left it. A second
 // writer waits while the first one's record is half sent, and the counters the quick menu's Online card reads count a failed handshake and a failed connect.
 // Built with the address sanitizer: a use after the free is an error, and so is a connection that is never freed (a leak at exit). Then a
 // handshake that failed stays failed. Linux only, as t_pn_net_coop.c; nothing leaves the machine
-#include "../../peanuts/net/pn_net.h"
-#include <sys/types.h>
+#include "../hle.h"
+#include "../../../tests/native/online_hooks.h"
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <sys/socket.h>
-pid_t gettid(void);   // glibc declares it only with _GNU_SOURCE, which the host headers do not take on Linux (plat.h's sigcontext)
-#undef PN_FORCE
-#undef PN_FORCE_BIG
-#define PN_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)   // the online hooks as plain functions of this test
-#define PN_FORCE_BIG(mangled, why, ret, cname, ...) const char cname##_bs[1] = {0}; static ret cname(__VA_ARGS__)   // _bs: what pn_ssl.c's BOTH table points at
-#include "../../peanuts/net/pn_ssl.c"   // pn_net.c is t_pn_ssl_destroy_net.c's (the two share names of their own)
-#include <stdio.h>
 #include <time.h>
-int t_socket_tcp(void);                                    // t_pn_ssl_destroy_net.c: the online hooks' Socket and Connect
-int t_connect(int g, const unsigned char *sa, unsigned n);
+#include <unistd.h>
+void pn_test_ssl_handshaken(const void *conn, bool on), pn_test_ssl_writing(const void *conn);   // online/host/ssl.rs for_tests: states a server here cannot bring about
+#define t_socket_tcp() pn_sk_Socket(2, 1, 6)
+#define t_connect pn_sk2_Connect
 
 module_t *g_mod;
 int g_nmod;
@@ -25,12 +24,8 @@ static int *errno_loc(void) { return &g_errno; }
 void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (void *)errno_loc : NULL; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_thread_native_wait(int entering) { (void)entering; }
-void *dm_bigstack_caller(void *ra) { return ra; }
 const void *plat_table(const char *name, unsigned long *size) { (void)name; *size = 0; return NULL; }
-int dm_sk_poll(void *fds, uint64_t n, int ms) { (void)fds; (void)n; (void)ms; return 0; }   // host_os/net.rs's: no descriptor here is upstream's
-int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv) { (void)nfds; (void)r; (void)w; (void)e; (void)tv; return 0; }
-int dm_sk_geterr(void) { return 0; }
-void dm_nifm_local_mode(int on) { (void)on; }
+const char *dm_main_build_id(void) { return ""; }   // hle.c: for a co-op node, which this test does not have
 
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)
@@ -42,7 +37,6 @@ static void *writer(void *u) { (void)u; int n = 0; g_write_r = cn_write(&t_conn,
 static void *poller(void *u) { (void)u; uint32_t got = 0, in = EV_READ; g_poll_r = cn_poll(&t_conn, &got, &in, UINT32_MAX); return NULL; }
 static void *asker(void *u) { (void)u; int n = -1; if (cn_pending(&t_conn, &n) == RES_OK) atomic_store(&g_asked, 1); return NULL; }
 static void *writer3(void *u) { (void)u; int n = 0; g_write3_r = cn_write(&t_conn3, "second", &n, 6); return NULL; }
-static conn_t *conn_of(const void *self) { pthread_mutex_lock(&g_mu); conn_t *r = NULL; for (int i = 0; i < MAXOBJ; i++) if (g_conn[i] && g_conn[i]->key == self) r = g_conn[i]; pthread_mutex_unlock(&g_mu); return r; }
 
 static int server(uint16_t *port) {   // a TCP server on 127.0.0.1 that takes connections and never answers
     int s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t l = sizeof a;
@@ -56,6 +50,7 @@ static int game_socket(uint16_t port) {   // the game's blocking TCP socket, con
 }
 
 int main(void) {
+    setenv("PN_ONLINE", "1", 1); setenv("PN_ONLINE_PID", "1", 1); setenv("PN_ONLINE_TOKEN", "test", 1); unsetenv("DM_COOP");
     uint16_t port = 0; int srv = server(&port);
     CHECK(srv >= 0, "a server on 127.0.0.1");
     if (srv < 0) return 1;
@@ -93,27 +88,25 @@ int main(void) {
         CHECK(closed && g3 >= 0 && t_connect(g3, sa, sizeof sa) == -1, "a connect to a closed port fails");
         pn_online_state(st, sizeof st);
         CHECK(!strcmp(st, "tls_ok 0 tls_failed 1 connect_failed 1 tls_open 0 session 0"), "the counters: and one failed connect");
-        if (g3 >= 0) pn_sock_close(g3);
+        if (g3 >= 0) pn_csk_Close(g3);
     }
     CHECK(cn_destroy(&t_conn2) == RES_OK, "Destroy frees it at once (no call in it)");
 
     // a second writer waits while the first one's record is half sent (Mbed TLS would finish that record with the second's call and drop the second's bytes);
     // the state is set by hand, as a test server that holds back a record would be a whole TLS peer. Destroy ends the wait
     CHECK(cn_create(&t_conn3, &t_ctx) == RES_OK, "a third Connection");
-    conn_t *c3 = conn_of(&t_conn3);
-    pthread_mutex_lock(&c3->mu); c3->handshaken = 1; c3->writing = 1; pthread_mutex_unlock(&c3->mu);   // a writer waits for the socket with its record half sent
+    pn_test_ssl_handshaken(&t_conn3, true); pn_test_ssl_writing(&t_conn3);   // a writer waits for the socket with its record half sent
     pthread_t w3; pthread_create(&w3, NULL, writer3, NULL);
     nanosleep(&(struct timespec){0, 100000000}, NULL);
     CHECK(g_write3_r == 1, "the second Write waits for its turn");
-    pthread_mutex_lock(&c3->mu); c3->handshaken = 0; pthread_mutex_unlock(&c3->mu);   // nothing was set up to close
+    pn_test_ssl_handshaken(&t_conn3, false);   // nothing was set up to close
     CHECK(cn_destroy(&t_conn3) == RES_OK, "Destroy while the second Write waits");
     pthread_join(w3, NULL);
     CHECK(g_write3_r == R_NO_SOCKET, "the waiting Write ends: the connection is gone");
     {   // tls_open: a connection with a finished handshake counts until its end (the handshake's count is set by hand: no TLS peer here)
         char st[96];
         CHECK(cn_create(&t_conn4, &t_ctx) == RES_OK, "a fourth Connection");
-        conn_t *c4 = conn_of(&t_conn4);
-        pthread_mutex_lock(&c4->mu); c4->handshaken = 1; atomic_fetch_add(&g_tls_open, 1); pthread_mutex_unlock(&c4->mu);
+        pn_test_ssl_handshaken(&t_conn4, true);
         pn_online_state(st, sizeof st);
         CHECK(strstr(st, " tls_open 1 ") != NULL, "an open connection counts");
         CHECK(cn_destroy(&t_conn4) == RES_OK, "Destroy");

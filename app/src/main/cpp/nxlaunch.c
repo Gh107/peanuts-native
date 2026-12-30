@@ -506,7 +506,7 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_stopping(JNIEnv *env, jclass 
     if (pn_compile_ended) pn_compile_ended();   // first: only atomics, the next takes a lock and writes a file
     if (pn_guard_stop) pn_guard_stop();
 }
-// PEANUTS begin: a Nextendo game token renewed during the run (engine/peanuts/net/pn_account.c nxhost_nextendo_token; Android's host only). Never logged here
+// PEANUTS begin: a Nextendo game token renewed during the run (crates/rt-multiplayer/src/online/account.rs nxhost_nextendo_token; Android's host only). Never logged here
 #pragma weak nxhost_nextendo_token
 void nxhost_nextendo_token(const char *token);
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_nextendoToken(JNIEnv *env, jclass cls, jstring token) {

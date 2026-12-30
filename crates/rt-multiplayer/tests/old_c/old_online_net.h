@@ -88,14 +88,6 @@ typedef struct {
     old_onet_red_ent entries[OLD_ONET_REDIRECT_MAX];
 } old_onet_red_cache;
 
-static uint32_t old_onet_hash(const char *s) {
-    uint32_t h = 2166136261u;
-    while (*s) {
-        h = (h ^ (uint8_t)*s++) * 16777619u;
-    }
-    return h;
-}
-
 static int old_onet_sa_in(const void *g, unsigned glen, uint16_t *port, uint32_t *addr) {
     if (!g || glen < 8) {
         return OLD_ONET_SA_EINVAL;

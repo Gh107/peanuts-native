@@ -611,23 +611,26 @@ net-coop: $(B)/t_net_coop
 	$(B)/t_net_coop enabled
 	$(B)/t_net_coop select-race
 
-# online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux with stand-ins for the NDK (stub_aaudio). Linux only: in `run` on a Linux host
-PN_NET = ../../peanuts/net
-$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(call SVC_LINK,horizon multiplayer) $(PLAT_LIB)
-# nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers. The server trust in Rust
-# calls Mbed TLS, which no other test links: a variant of rt-host of its own, as rt-mod-cargo's
-.PHONY: rt-tls-cargo
-rt-tls-cargo:
-	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/tls -p rt-host --features rt-multiplayer/mbedtls
+# online play (crates/rt-multiplayer/src/online/host, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux with stand-ins for the NDK (stub_aaudio). Linux only: in `run` on a Linux host
+# and nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), with the address and leak sanitizers. Both on the vendored Mbed TLS, which no other test links: a variant of
+# rt-host of its own, with the services of SVC_LIB beside online play (c-host)
+ONLINE_LIB = $(RT_TARGET)/online/release/librt_host.a
+ONLINE_LINK = $(MBED_OBJ) $(patsubst $(RT_LIB),$(ONLINE_LIB),$(call RT_LINK,horizon multiplayer)) -Wl,-u,pn_net_force,-u,pn_ssl_force
+$(ONLINE_LIB): rt-online-cargo ;
+.PHONY: rt-online-cargo
+rt-online-cargo:
+	CARGO_PROFILE_RELEASE_LTO=off $(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/online -p rt-host --features rt-horizon/c-services,rt-multiplayer/c-host
 MBED = ../../../third_party/mbedtls
-MBED_FLAGS = -I$(MBED)/include -I$(PN_NET) -DMBEDTLS_USER_CONFIG_FILE='"pn_mbedtls_config.h"'
+MBED_FLAGS = -I$(MBED)/include -I../../peanuts/net -DMBEDTLS_USER_CONFIG_FILE='"pn_mbedtls_config.h"'
 MBED_OBJ = $(patsubst $(MBED)/library/%.c,$(B)/mbedtls/%.o,$(wildcard $(MBED)/library/*.c))
 $(B)/mbedtls/%.o: $(MBED)/library/%.c | $(B)
 	@mkdir -p $(B)/mbedtls
 	$(CLANG) -O1 -w $(MBED_FLAGS) -c $< -o $@
-$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) rt-tls-cargo | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(MBED_OBJ) $(subst $(RT_LIB),$(RT_TARGET)/tls/release/librt_host.a,$(call RT_LINK,horizon multiplayer))
+ONLINE_H = ../../../tests/native/online_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c ../hle_coop.h $(ONLINE_H) $(GAME_H) $(MBED_OBJ) $(ONLINE_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(ONLINE_LINK) $(PLAT_LIB)
+$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c $(ONLINE_H) $(GAME_H) $(MBED_OBJ) $(ONLINE_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_ssl_destroy.c $(ONLINE_LINK) $(PLAT_LIB)
 .PHONY: pn-ssl-destroy
 pn-ssl-destroy: $(B)/t_pn_ssl_destroy
 	$(B)/t_pn_ssl_destroy
@@ -639,7 +642,7 @@ pn-net-coop: $(B)/t_pn_net_coop
 run: net-eventfd
 run: net-coop
 run: peanuts-local   # Peanuts Local's room lines and kick (t_peanuts_local.c; a host and a station on 127.0.0.1)
-ifeq ($(shell uname -s),Linux)   # pn_net.c is Android's host code (accept4, MSG_NOSIGNAL, SOCK_CLOEXEC): a Linux host builds it, the Mac does not
+ifeq ($(shell uname -s),Linux)   # online play is Android's host code (accept4, MSG_NOSIGNAL, SOCK_CLOEXEC): a Linux host builds it, the Mac does not
 run: pn-net-coop   # online play beside local wireless over IP (t_pn_net_coop.c)
 run: pn-ssl-destroy   # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c)
 endif

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// crates/rt-multiplayer/src/online/net.rs against the C it was ported from (old_online_net.h): identical FNV-1a hash,
+// crates/rt-multiplayer/src/online/net.rs against the C it was ported from (old_online_net.h): identical
 // DNS redirect classification and cache, IPv4 log redaction, guest sockaddr_in conversion, Linux socket option
 // mapping, fcntl/MSG_DONTWAIT/SOCK_NONBLOCK flag translation, timeval-to-ms conversions, and 1024-bit fd_set helpers.
 #include <fcntl.h>
@@ -12,7 +12,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include "old_online_net.h"
-#include "pn_multiplayer.h"
+#include "online_rules.h"
 
 _Static_assert(sizeof(old_onet_sockaddr_in) == 16 &&
                offsetof(old_onet_sockaddr_in, len) == 0 &&
@@ -79,38 +79,8 @@ static uint64_t rnd(void) {
 }
 
 static long nf;
-static long hash_cnt, redir_cnt, cache_cnt, logip_cnt, sa_cnt, opt_cnt, flags_cnt, tv_cnt, fdset_cnt;
+static long redir_cnt, cache_cnt, logip_cnt, sa_cnt, opt_cnt, flags_cnt, tv_cnt, fdset_cnt;
 #define CHECK(c, ...) do { if (!(c) && nf++ < 16) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-
-static void test_hash(void) {
-    static const char *const fixed[] = {
-        "", "a", "foobar", "nnsocketSocket",
-        "_ZN2nn6socket6SocketEiii",
-        "_ZN2nn4nifm18IsNetworkAvailableEv",
-        "_ZN2nn6socket11GetAddrInfoEPKcS2_PKNS0_8AddrInfoEPPS3_",
-        "\x80\xff\x01\x7f"
-    };
-    for (size_t i = 0; i < sizeof fixed / sizeof fixed[0]; i++) {
-        uint32_t a = old_onet_hash(fixed[i]);
-        uint32_t b = pn_mp_onet_hash(fixed[i]);
-        CHECK(a == b, "hash fixed[%zu]: C=%#x Rust=%#x", i, a, b);
-        hash_cnt++;
-    }
-    for (int r = 0; r < 2000; r++) {
-        char buf[128];
-        size_t len = (size_t)(rnd() % 120);
-        for (size_t i = 0; i < len; i++) {
-            uint8_t byte = (uint8_t)(1 + (rnd() % 255));
-            buf[i] = (char)byte;
-        }
-        buf[len] = 0;
-        uint32_t a = old_onet_hash(buf);
-        uint32_t b = pn_mp_onet_hash(buf);
-        CHECK(a == b, "hash rand len=%zu: C=%#x Rust=%#x", len, a, b);
-        hash_cnt++;
-    }
-    CHECK(pn_mp_onet_hash(NULL) == 2166136261u, "hash NULL returns offset basis");
-}
 
 static void test_redirect_and_cache(void) {
     static const char *const hosts[] = {
@@ -403,16 +373,15 @@ static void test_fdset(void) {
 }
 
 int main(void) {
-    test_hash();
     test_redirect_and_cache();
     test_log_ip();
     test_sockaddr();
     test_sockopt_fcntl_flags_timeval();
     test_fdset();
-    CHECK(hash_cnt >= 2000 && redir_cnt >= 2000 && cache_cnt >= 500 && logip_cnt >= 5000 &&
+    CHECK(redir_cnt >= 2000 && cache_cnt >= 500 && logip_cnt >= 5000 &&
           sa_cnt >= 5000 && opt_cnt >= 2000 && flags_cnt >= 2000 && tv_cnt >= 70 && fdset_cnt >= 2000,
           "a case was never tried");
-    printf("online net: %ld hash, %ld redirect, %ld cache, %ld log_ip, %ld sockaddr, %ld sockopt, %ld flags, %ld timeval, %ld fdset, %ld failures\n",
-           hash_cnt, redir_cnt, cache_cnt, logip_cnt, sa_cnt, opt_cnt, flags_cnt, tv_cnt, fdset_cnt, nf);
+    printf("online net: %ld redirect, %ld cache, %ld log_ip, %ld sockaddr, %ld sockopt, %ld flags, %ld timeval, %ld fdset, %ld failures\n",
+           redir_cnt, cache_cnt, logip_cnt, sa_cnt, opt_cnt, flags_cnt, tv_cnt, fdset_cnt, nf);
     return nf != 0;
 }

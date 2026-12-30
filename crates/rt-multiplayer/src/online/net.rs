@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Pure networking helpers for online play (`engine/peanuts/net/pn_net.c`): FNV-1a table hashing,
-//! DNS redirect host/suffix matching and address-to-host cache, IPv4 log redaction, FreeBSD/Horizon
-//! `sockaddr_in` conversion, FreeBSD-to-Linux socket option and message-flag translation, `fcntl`
-//! non-blocking command evaluation, `timeval`-to-millisecond conversions, and 1024-bit `fd_set`
-//! bitset helpers.
+//! The rules of online play's network calls, without the calls ([`super::host`]): DNS redirect host/suffix matching and
+//! address-to-host cache, IPv4 log redaction, FreeBSD/Horizon `sockaddr_in` conversion, FreeBSD-to-Linux socket option and
+//! message-flag translation, `fcntl` non-blocking command evaluation, `timeval`-to-millisecond conversions, 1024-bit `fd_set`
+//! bitset helpers, and what of an HTTP message the log may show.
 //!
-//! POSIX socket calls, `poll`/`getaddrinfo` worker threads, `pthread_once` env setup, `PN_FORCE`
-//! hooks, and logging stay in C.
+//! The feature `old-c` gives them their C names, for the comparisons with the C they were ported from (`tests/old_c`).
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::size_of;
@@ -26,9 +24,6 @@ pub const PN_ONET_FD_SETSIZE: c_int = 1024;
 
 /// Guest `AF_INET` address family number.
 pub const PN_ONET_AF_INET: u8 = 2;
-
-const FNV1A_OFFSET_BASIS: u32 = 2_166_136_261;
-const FNV1A_PRIME: u32 = 16_777_619;
 
 const NAT_PREFIX: &[u8] = b"nncs2-";
 const NAT_SUFFIX: &[u8] = b".n.n.srv.nintendo.net";
@@ -222,15 +217,6 @@ pub struct PnOnetFcntlResult {
     pub set_nonblock: bool,
 }
 
-/// FNV-1a 32-bit hash used by the `pnforce` symbol lookup table.
-pub fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut h = FNV1A_OFFSET_BASIS;
-    for &b in bytes {
-        h = (h ^ u32::from(b)).wrapping_mul(FNV1A_PRIME);
-    }
-    h
-}
-
 /// True when `host` equals `dom` or is a subdomain (`*.dom`), ASCII case-insensitively.
 pub fn host_is(host: &[u8], dom: &[u8]) -> bool {
     let h = host.len();
@@ -291,6 +277,78 @@ fn parse_ipv4_nbo(raw: &[u8]) -> Option<u32> {
 /// True when `addr_nbo` (network byte order) equals the parsed IPv4 literal of `server` or `nat`.
 pub fn is_configured_addr(addr_nbo: u32, server: &[u8], nat: &[u8]) -> bool {
     parse_ipv4_nbo(server) == Some(addr_nbo) || parse_ipv4_nbo(nat) == Some(addr_nbo)
+}
+
+/// Whether a server is named by its IPv4 address, as `inet_pton` reads one.
+pub fn is_ipv4(host: &[u8]) -> bool {
+    parse_ipv4_nbo(host).is_some()
+}
+
+/// What of an HTTP request's first line, or of its answer's, goes into the run log, which players share on issues: the method and
+/// the path, or the status line. No query (it can carry tokens), and each path segment that may name a player or an account as
+/// `<id>`. `None` for anything else.
+pub fn first_line(data: &[u8], request: bool) -> Option<String> {
+    const MOST: usize = 160 - 6;
+    let starts: &[&[u8]] = if request {
+        &[b"GET ", b"POST ", b"PUT ", b"DELETE "]
+    } else {
+        &[b"HTTP/"]
+    };
+    if !starts.iter().any(|start| data.starts_with(start)) {
+        return None;
+    }
+    let data = &data[..data.len().min(120)];
+    let ends = |c: &u8| matches!(c, b'\r' | b'\n') || (request && *c == b'?');
+    let mut rest = &data[..data.iter().position(ends).unwrap_or(data.len())];
+    let mut out = Vec::new();
+    while out.len() < MOST
+        && let [c, after @ ..] = rest
+    {
+        out.push(*c);
+        rest = after;
+        if request && *c == b'/' {
+            let end = after.iter().position(|c| matches!(c, b'/' | b' '));
+            let (segment, after) = after.split_at(end.unwrap_or(after.len()));
+            if names_someone(segment) {
+                out.extend(b"<id>");
+            } else {
+                out.extend(&segment[..segment.len().min(MOST - out.len())]);
+            }
+            rest = after;
+        }
+    }
+    let end = out.iter().position(|c| *c == 0).unwrap_or(out.len());
+    Some(String::from_utf8_lossy(&out[..end]).into_owned())
+}
+
+/// 5 or more digits, or 16 or more letters and digits in a row: an ID, a key, a token.
+fn names_someone(segment: &[u8]) -> bool {
+    let digits = segment.iter().filter(|c| c.is_ascii_digit()).count();
+    let mut words = segment.split(|c| !c.is_ascii_alphanumeric());
+    digits >= 5 || words.any(|word| word.len() >= 16)
+}
+
+/// [`first_line`] for the comparison with the C it was ported from.
+/// cbindgen:ignore
+///
+/// # Safety
+/// `data` has `n` bytes, `out` room for `cap`.
+#[cfg(feature = "old-c")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mp_onet_first_line(
+    data: *const u8,
+    n: usize,
+    request: bool,
+    out: *mut c_char,
+    cap: usize,
+) -> bool {
+    // SAFETY: the caller's.
+    let line = first_line(unsafe { std::slice::from_raw_parts(data, n) }, request);
+    if let Some(line) = &line {
+        // SAFETY: the caller's.
+        unsafe { write_cstr(out, cap, line.as_bytes()) };
+    }
+    line.is_some()
 }
 
 fn push_u8_dec(v: u8, buf: &mut [u8], pos: &mut usize) {
@@ -474,27 +532,11 @@ fn fdset_words(nfds: c_int) -> usize {
     }
 }
 
-/// FNV-1a 32-bit hash of a NUL-terminated C string (`pn_hash`).
-///
-/// # Safety
-/// When non-null, `s` must be a valid NUL-terminated C string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_onet_hash(s: *const c_char) -> u32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if s.is_null() {
-            return FNV1A_OFFSET_BASIS;
-        }
-        // SAFETY: caller guarantees `s` is a valid NUL-terminated C string.
-        fnv1a_32(unsafe { CStr::from_ptr(s).to_bytes() })
-    }))
-    .unwrap_or(FNV1A_OFFSET_BASIS)
-}
-
 /// Decides whether `host` should be redirected to `server`, `nat`, or resolved directly.
 ///
 /// # Safety
 /// Every non-null pointer must be a valid NUL-terminated C string.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_redirect(
     host: *const c_char,
     server: *const c_char,
@@ -523,7 +565,7 @@ pub unsafe extern "C" fn pn_mp_onet_redirect(
 /// # Safety
 /// `cache` must be null or writable for [`PnOnetRedirectCache`]; `host` must be null or a valid
 /// NUL-terminated C string.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_redirect_remember(
     cache: *mut PnOnetRedirectCache,
     addr: u32,
@@ -544,7 +586,7 @@ pub unsafe extern "C" fn pn_mp_onet_redirect_remember(
 ///
 /// # Safety
 /// `cache` must be null or readable; `out` must be null or writable for `cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_redirect_lookup(
     cache: *const PnOnetRedirectCache,
     addr: u32,
@@ -573,7 +615,7 @@ pub unsafe extern "C" fn pn_mp_onet_redirect_lookup(
 ///
 /// # Safety
 /// Non-null `server`/`nat` must be NUL-terminated C strings; `out` must be writable for `cap` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_log_ip(
     addr_nbo: u32,
     server: *const c_char,
@@ -600,7 +642,7 @@ pub unsafe extern "C" fn pn_mp_onet_log_ip(
 ///
 /// # Safety
 /// When non-null, `g` must be readable for `glen` bytes, and `out_port`/`out_addr` writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_sa_in(
     g: *const c_void,
     glen: u32,
@@ -637,7 +679,7 @@ pub unsafe extern "C" fn pn_mp_onet_sa_in(
 ///
 /// # Safety
 /// When both are non-null, `glen` must be readable/writable and `g` writable for `min(*glen, 16)` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_sa_out(
     is_af_inet: bool,
     port: u16,
@@ -673,7 +715,7 @@ pub unsafe extern "C" fn pn_mp_onet_sa_out(
 ///
 /// # Safety
 /// Non-null `out_lvl` and `out_opt` must be writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_opt_linux(
     lvl: c_int,
     opt: c_int,
@@ -703,7 +745,7 @@ pub unsafe extern "C" fn pn_mp_onet_opt_linux(
 ///
 /// # Safety
 /// When non-null, `val` must be readable for `len` bytes and `out_ms` must be writable.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_sockopt_timeout_ms(
     val: *const c_void,
     len: u32,
@@ -726,7 +768,7 @@ pub unsafe extern "C" fn pn_mp_onet_sockopt_timeout_ms(
 }
 
 /// Evaluates guest `fcntl` (`G_F_GETFL`/`G_F_SETFL`/`G_F_GETFD`/`G_F_SETFD`) on an online socket.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_mp_onet_fcntl(
     cmd: c_int,
     arg: i64,
@@ -744,19 +786,19 @@ pub extern "C" fn pn_mp_onet_fcntl(
 
 /// True when a guest `socket()` `type` argument requests non-blocking mode (FreeBSD `0x20000000`
 /// or Linux `0x800`).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_mp_onet_sock_is_nonblock(sock_type: c_int) -> bool {
     (sock_type & (BSD_SOCK_NONBLOCK | LINUX_SOCK_NONBLOCK)) != 0
 }
 
 /// Translates guest `MSG_*` flags (Linux musl + FreeBSD `MSG_DONTWAIT = 0x80`) to Linux flags.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_mp_onet_msg_flags_linux(flags: c_int) -> c_int {
     msg_flags_linux(flags)
 }
 
 /// True when `flags` carries either Linux (`0x40`) or FreeBSD (`0x80`) `MSG_DONTWAIT`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_mp_onet_msg_is_dontwait(flags: c_int) -> bool {
     (flags & (LINUX_MSG_DONTWAIT | BSD_MSG_DONTWAIT)) != 0
 }
@@ -766,7 +808,7 @@ pub extern "C" fn pn_mp_onet_msg_is_dontwait(flags: c_int) -> bool {
 ///
 /// # Safety
 /// When non-null, `tv` must be readable for two `i64` values (16 bytes).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_select_timeout_ms(tv: *const i64) -> i64 {
     catch_unwind(AssertUnwindSafe(|| {
         if tv.is_null() {
@@ -784,7 +826,7 @@ pub unsafe extern "C" fn pn_mp_onet_select_timeout_ms(tv: *const i64) -> i64 {
 ///
 /// # Safety
 /// Each non-null set pointer must be readable through word `fd >> 6` when `0 <= fd < 1024`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_fdset_events(
     r: *const u64,
     w: *const u64,
@@ -817,7 +859,7 @@ pub unsafe extern "C" fn pn_mp_onet_fdset_events(
 ///
 /// # Safety
 /// Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_fdset_set_events(
     fd: c_int,
     events: i16,
@@ -851,7 +893,7 @@ pub unsafe extern "C" fn pn_mp_onet_fdset_set_events(
 ///
 /// # Safety
 /// Each non-null set pointer must be writable for `(clamp(nfds, 0..=1024) + 63) / 64` `u64` words.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_fdset_clear(
     nfds: c_int,
     r: *mut u64,
@@ -881,7 +923,7 @@ pub unsafe extern "C" fn pn_mp_onet_fdset_clear(
 ///
 /// # Safety
 /// Each non-null set pointer must be readable/writable through word `fd >> 6` when `0 <= fd < 1024`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_fdset_apply_revents(
     fd: c_int,
     events: i16,
@@ -926,7 +968,7 @@ pub unsafe extern "C" fn pn_mp_onet_fdset_apply_revents(
 ///
 /// # Safety
 /// Each non-null pointer pair must be readable/writable for `words` `u64` elements.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_mp_onet_fdset_merge(
     nfds: c_int,
     r: *mut u64,
@@ -969,16 +1011,37 @@ mod tests {
     }
 
     #[test]
-    fn fnv1a_32_matches_known_vectors_and_null() {
-        assert_eq!(fnv1a_32(b""), 0x811c_9dc5);
-        assert_eq!(fnv1a_32(b"a"), 0xe40c_292c);
-        assert_eq!(fnv1a_32(b"foobar"), 0xbf9c_f968);
-        assert_eq!(fnv1a_32(b"nnsocketSocket"), 0xd879_6785);
-        unsafe {
-            assert_eq!(pn_mp_onet_hash(ptr::null()), FNV1A_OFFSET_BASIS);
-            assert_eq!(pn_mp_onet_hash(c"".as_ptr()), 0x811c_9dc5);
-            assert_eq!(pn_mp_onet_hash(c"foobar".as_ptr()), 0xbf9c_f968);
+    fn the_first_line_names_nobody() {
+        for (data, request, shown) in [
+            (
+                "GET /v1/users/1234567890/friends?token=abc HTTP/1.1\r\nHost: x\r\n",
+                true,
+                Some("GET /v1/users/<id>/friends"),
+            ),
+            (
+                "POST /api/nex-token HTTP/1.1\r\n",
+                true,
+                Some("POST /api/nex-token HTTP/1.1"),
+            ),
+            (
+                "PUT /a/0123456789abcdef0123/b HTTP/1.1\r\n",
+                true,
+                Some("PUT /a/<id>/b HTTP/1.1"),
+            ),
+            (
+                "DELETE /friends/987654 HTTP/1.1\r\n",
+                true,
+                Some("DELETE /friends/<id> HTTP/1.1"),
+            ),
+            ("HTTP/1.1 200 OK\r\n", false, Some("HTTP/1.1 200 OK")),
+            ("DELE", true, None),
+            ("PATCH /x HTTP/1.1\r\n", true, None),
+            ("GET /x HTTP/1.1\r\n", false, None),
+        ] {
+            assert_eq!(first_line(data.as_bytes(), request).as_deref(), shown);
         }
+        let long = format!("GET /{} HTTP/1.1", "a/".repeat(200));
+        assert!(first_line(long.as_bytes(), true).unwrap().len() < 160);
     }
 
     #[test]

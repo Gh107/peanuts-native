@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Which server certificates `nn::ssl`'s connections trust (`engine/peanuts/net/pn_ssl.c`): Mbed TLS checks the chain, always,
+//! Which server certificates `nn::ssl`'s connections trust (`online/host/ssl.rs`): Mbed TLS checks the chain, always,
 //! and a redirected connection may be trusted by its pinned key instead ([`super::verify_redirected`]).
 //!
 //! Linked where Mbed TLS is: on Android, and with the feature `mbedtls` for the tests that bring it.
@@ -15,13 +15,16 @@ use sha2::{Digest as _, Sha256};
 
 use super::{PnTrustPins, is_legacy_provider, trust_how_cstr, verify_redirected};
 
-/// The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the three fields read here. `pn_ssl.c` asserts all four.
+/// The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the fields read here and in `online/host/ssl.rs`. The compiler checks them
+/// (`online/host/mbed.rs`).
 pub const PN_TRUST_CRT_SIZE: usize = 744;
 pub const PN_TRUST_CRT_RAW_LEN: usize = 16;
+pub const PN_TRUST_CRT_RAW: usize = 24;
+pub const PN_TRUST_CRT_SUBJECT: usize = 224;
 pub const PN_TRUST_CRT_PK: usize = 360;
 pub const PN_TRUST_CRT_NEXT: usize = 736;
 
-/// Mbed TLS's own numbers, asserted there too.
+/// Mbed TLS's own numbers, checked there too.
 pub const PN_TRUST_VERIFY_REQUIRED: c_int = 2;
 pub const PN_TRUST_PIN_FORGIVES: u32 = 0x08 | 0x04; // BADCERT_NOT_TRUSTED, BADCERT_CN_MISMATCH
 
@@ -38,7 +41,7 @@ const SYSTEM_DIRS: [&CStr; 2] = [
     c"/system/etc/security/cacerts",
 ];
 
-/// One connection's trust, inside `pn_ssl.c`'s connection.
+/// One connection's trust, kept as long as the connection.
 #[repr(C)]
 pub struct PnTrust {
     /// In: the connection goes to an address of the DNS redirect.
@@ -50,7 +53,7 @@ pub struct PnTrust {
 }
 
 #[repr(C, align(8))]
-struct Crt([u8; PN_TRUST_CRT_SIZE]);
+pub(in crate::online) struct Crt([u8; PN_TRUST_CRT_SIZE]);
 
 type Verify = unsafe extern "C" fn(*mut c_void, *mut Crt, c_int, *mut u32) -> c_int;
 
@@ -90,7 +93,7 @@ impl Store {
     fn load(system_dirs: &[&CStr]) -> Self {
         let chain = || {
             let crt = Box::into_raw(Box::new(Crt([0; PN_TRUST_CRT_SIZE])));
-            // SAFETY: room for one certificate, as pn_ssl.c asserts.
+            // SAFETY: room for one certificate.
             unsafe { mbedtls_x509_crt_init(crt) };
             crt
         };
@@ -152,7 +155,7 @@ fn store() -> &'static Store {
 
 /// # Safety
 /// `at` is the offset of a `T` in Mbed TLS's certificate.
-unsafe fn field<T>(crt: *const Crt, at: usize) -> *const T {
+pub(in crate::online) unsafe fn field<T>(crt: *const Crt, at: usize) -> *const T {
     // SAFETY: the caller's
     unsafe { crt.cast::<u8>().add(at).cast() }
 }
@@ -182,7 +185,7 @@ unsafe fn forgive_pinned(trust: *mut c_void, crt: *mut Crt, depth: c_int, flags:
         let next = *field::<*const Crt>(crt, PN_TRUST_CRT_NEXT);
         (&mut *trust.cast::<PnTrust>(), &mut *flags, !next.is_null())
     };
-    // SAFETY: pn_ssl.c's snprintf ends the name.
+    // SAFETY: a name shorter than its room, which was zeroed.
     let host = unsafe { CStr::from_ptr(trust.host.as_ptr()) }.to_bytes();
     if host.is_empty()
         || !super::can_forgive_redirected(depth, has_next, *flags, PN_TRUST_PIN_FORGIVES)
@@ -220,7 +223,7 @@ unsafe fn forgive_pinned(trust: *mut c_void, crt: *mut Crt, depth: c_int, flags:
 ///
 /// # Safety
 /// `conf` is an initialized `mbedtls_ssl_config`; `t` is filled in and outlives the handshake.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_trust_conf(conf: *mut c_void, t: *mut PnTrust) {
     // SAFETY: the caller's; the chains stay for the process
     unsafe {
@@ -242,7 +245,7 @@ pub unsafe extern "C" fn pn_trust_conf(conf: *mut c_void, t: *mut PnTrust) {
 ///
 /// # Safety
 /// `t` was given to [`pn_trust_conf`].
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_trust_how(t: *const PnTrust) -> *const c_char {
     // SAFETY: the caller's
     let t = unsafe { &*t };
