@@ -135,9 +135,16 @@ jobs:
       - name: Install qemu-user
         if: steps.check.outputs.present == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
-      - name: Run arm32-xlate differential tests
+      # arm32-core as well: its tests against the CPU's own FP/SIMD unit and its entry trampoline build only on arm64
+      - name: Run the arm32-core and arm32-xlate tests
         if: steps.check.outputs.present == 'true'
-        run: cargo test --manifest-path crates/Cargo.toml -p arm32-xlate --locked
+        run: cargo test --manifest-path crates/Cargo.toml -p arm32-core -p arm32-xlate --locked
+      # the workspace clippy runs on x86_64, where the arm64-only code of both crates is left out
+      - name: clippy on their arm64-only code
+        if: ${{ !cancelled() && steps.check.outputs.present == 'true' }}
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path crates/Cargo.toml -p arm32-core -p arm32-xlate --all-targets --locked -- -D warnings
 
   c-headers:
     name: C headers under NDK clang
