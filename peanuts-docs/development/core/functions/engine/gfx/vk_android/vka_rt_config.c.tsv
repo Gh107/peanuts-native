@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_rt_auto_key_set			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_auto_key_set	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_config_gpu_floor_beat_default			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_config_gpu_floor_beat_default	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_debug_flags			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_debug_flags	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_epoch_active			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_epoch_active	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_fd_alias_enabled			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_fd_alias_enabled	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_force_no_null_desc			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_force_no_null_desc	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_hal_force_flags			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_hal_force_flags	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_live_str			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_live_str	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_lsfg_env			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_lsfg_env	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_red_repeat			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_red_repeat	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_selftest_frames			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_selftest_frames	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_str			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_str	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_str_or			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_str_or	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_thermal_cap			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_thermal_cap	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
