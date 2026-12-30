@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuilds the FSR 3.1 upscaler's SPIR-V in engine/gfx/vk_android/fsr3/*.h (vka_fsr3.c, DM_VK_DLSS=4) from AMD's FidelityFX SDK, unmodified, so anyone can check the committed shaders.
+"""Rebuilds the FSR 3.1 upscaler's SPIR-V in engine/gfx/vk_android/fsr3/*.h (rt-vk-backend diag/host/fsr3.rs, DM_VK_DLSS=4) from AMD's FidelityFX SDK, unmodified, so anyone can check the committed shaders.
 The SDK is pinned to tag v1.1.4 (FSR 3.1.4), commit SDK_COMMIT; its GLSL pass files (sdk/src/backends/vk/shaders/fsr3upscaler) are compiled with glslang against the SDK's
 GPU headers (sdk/include/FidelityFX/gpu) with one set of options (FLAGS: no half precision but in reprojection, HDR colour, render-size motion vectors, reversed depth, the
 reference Lanczos), plus the sharpening and the wave-free SPD variants (VARIANTS). Target SPIR-V 1.3 (vulkan1.1). Each header is glslang's --variable-name output with its

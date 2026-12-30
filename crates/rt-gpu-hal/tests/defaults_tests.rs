@@ -72,7 +72,7 @@ fn today(
         present_queue: t, // vka_dev.c, vka_present.c DM_VK_PRESENT_QUEUE
         present_gate_wait_ms: if t { 30 } else { 0 }, // vka_present.c
         zshare_big_color: t,                      // vka_tex.c vkz_max
-        fsr3_wave: t,                             // vka_fsr3.c
+        fsr3_wave: t,                             // rt-vk-backend diag/host/fsr3.rs
         ds_clear_pass: if t { 1 } else if q && !old { 2 } else { 0 }, // rt-vk-backend exec/clears.rs `outside`
         pso_miss_frame_budget_ms: if old { 6 } else { 0 }, // vka_draw.c: 6 ms on old Qualcomm stock with prewarm off
         classic_rp: false,           // vka_draw.c vka_classic_rp: dynamic rendering unless set

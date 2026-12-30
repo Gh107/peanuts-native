@@ -8,7 +8,7 @@ import java.util.List;
  * engine/gfx/vk_android/vka_dlss.c and vka_present.c read the lines live). Such a game's DLSS runs on vka's stand-in, so its Upscaler row picks the stand-in (DM_VK_DLSS:
  * GSR 2, FSR 1 or bilinear, per game as dlss_mode); under GSR 2, Motion clarity (DM_VK_GSR2_CLARITY c0..c4: steadier on the left, less ghosting on the right) and Temporal
  * sharpness (DM_VK_DLSS_SHARP, 0..30 in steps of 5, default 15; under FSR 1 the same lever as "FSR sharpness", under FSR 3.1 as "Sharpness": DM_VK_FSR3_SHARP = step / 30,
- * so the default 15 is RCAS strength 0.5; still characters' outlines shimmer less than at 0.8, see vka_fsr3.c).
+ * so the default 15 is RCAS strength 0.5; still characters' outlines shimmer less than at 0.8, see rt-vk-backend diag/host/fsr3.rs).
  *
  * The rule, for these games only:
  * <pre>
@@ -16,7 +16,7 @@ import java.util.List;
  *   0 GSR 2 (smooth images); unset or unknown     3
  *   1 FSR 1 (sharp, fast)                         2
  *   2 Bilinear (fastest, softest)                 1
- *   3 FSR 3.1 (sharp, steady)                     4      (vka_fsr3.c; its RCAS, DM_VK_FSR3_SHARP, from the sharpness slider)
+ *   3 FSR 3.1 (sharp, steady)                     4      (rt-vk-backend diag/host/fsr3.rs; its RCAS, DM_VK_FSR3_SHARP, from the sharpness slider)
  *
  *   stored ndsr_choice2 (GameUpscaler.MODES,      the present's scaling of the window to the screen
  *   the game's own, else the main screen's)       DM_VK_FSR   DM_VK_PRESENT_NEAREST   DM_VK_PRESENT_SGSR
