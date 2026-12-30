@@ -29,7 +29,7 @@ Non-goals:
 
 - Changing guest-visible address layouts or skipping CPU reads of texture storage.
 - Evicting already-resident placed pools behind the GPU's back without fence retirement.
-- Bypassing `vka_mem.c`'s `g_pl` serialization or `vka_imgmem.c`'s `g_imu` lock.
+- Bypassing `vka_mem.c`'s `g_pl` serialization or `imgmem_plan/allocator.rs`'s `g_imu` lock.
 
 ## 3. Architecture and State Machine
 
@@ -72,7 +72,7 @@ In `PnRamTier::LowMem`:
 
 - `decide_init` always forces deferral for ordinary pools, even if a caller passes `defer_ordinary = false`.
 - `allocation_size_with_slack` rounds strictly to the requested alignment using saturating arithmetic, preventing wrap-around on malformed inputs and adding zero spare padding.
-- `vka_imgmem.c` frees empty shared image-memory blocks (64 MiB) immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 64 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
+- `imgmem_plan/allocator.rs` frees empty shared image-memory blocks (64 MiB) immediately instead of parking one empty block per memory type. This should cut idle committed block memory on 4 GiB to 6 GiB phones (up to 64 MiB per active memory type), though real-device RSS deltas still need measurement on hardware.
 
 ### 3.2 `gmem_active` Gating for Texture-Only Pools
 
@@ -131,7 +131,7 @@ In `engine/gfx/vk_android/vka_mem.c`:
 - `mem_ram_tier()` caches `/proc/meminfo` once in an `_Atomic int` outside all locks.
 - `gpb_pool_add()` calls `pn_mem_pool_decide_init()` before taking `g_pmu` and never holds `g_pl` or `g_rw`.
 - `vka_mem_set_gmem_active()` touches only `GMEM_ACTIVE` (plus `VLOG` outside any table lock).
-- In `engine/gfx/vk_android/vka_imgmem.c`, `imem_zero_slack()` asks rt-memory for the RAM tier (`pn_mem_total_mb_cached()`) and is checked under `g_imu` right next to the existing `empties > 1` check. It performs no nested locking and releases `g_imu` before calling `vkFreeMemory`.
+- In `crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs`, `imem_zero_slack()` asks rt-memory for the RAM tier (`pn_mem_total_mb_cached()`) and is checked under `g_imu` right next to the existing `empties > 1` check. It performs no nested locking and releases `g_imu` before calling `vkFreeMemory`.
 
 Race condition protection between materialization and finalization is codified in `can_finalize_now`, `next_on_finalize`, and `finish_materialize`:
 
@@ -143,7 +143,7 @@ Race condition protection between materialization and finalization is codified i
 
 - `DM_VK_PLACED=0`: disables placed/deferred placement globally (existing behavior preserved).
 - `DM_VK_PLACE_PART_MB`: sets `part_min_bytes` (default `1024` MiB; `0` disables part placement and places pools whole).
-- Builds without `PN_HAS_RT_MEMORY` in `vka_imgmem.c`: `imem_zero_slack()` returns `0`, keeping the existing single-empty-block retention behavior unchanged.
+- Builds without `PN_HAS_RT_MEMORY` in `imgmem_plan/allocator.rs`: `imem_zero_slack()` returns `0`, keeping the existing single-empty-block retention behavior unchanged.
 - Unknown `/proc/meminfo` readings: `mem_ram_tier()` passes `0` to `pn_mem_pool_ram_tier`, which safely selects `PnRamTier::Mid`.
 - Null `cfg` pointer passed over C ABI: `pn_mem_pool_decide_init` and `pn_mem_pool_decide_lookup` return a default deferred plan (`should_materialize = false`) and never panic across the FFI boundary.
 
@@ -191,7 +191,7 @@ Consider a 5.5 GiB Android phone using Mali stock `AhbAlias` running a title tha
 
 1. **Initialization (`nvnMemoryPoolInitialize`):**
    - `mem_ram_tier()` parses `MemTotal` from `/proc/meminfo` once and caches `PnRamTier::LowMem` (`< 6144 MiB`).
-   - `vka_imgmem.c` caches `imem_zero_slack() == 1` so empty image-memory blocks are returned immediately instead of staying parked.
+   - `imgmem_plan/allocator.rs` caches `imem_zero_slack() == 1` so empty image-memory blocks are returned immediately instead of staying parked.
    - Pool A enters `StagingOnly` (zero `AHardwareBuffer` allocated, zero dmabuf fd consumed).
    - Pool B enters `Deferred` with `use_parts = true` and `part_gran_bytes = 16 MiB` (zero gralloc allocation yet).
    - Pool C enters `Deferred` (stays anonymous or file-backed if `DM_MEM_FILEBACK` applies).
@@ -205,7 +205,7 @@ Consider a 5.5 GiB Android phone using Mali stock `AhbAlias` running a title tha
 4. **Scene teardown and pool finalization:**
    - If a pool is still `Deferred` or `StagingOnly`, finalization skips GPU fence waits and unplace swaps entirely and transitions directly to `Finalized`.
    - If a pool is `Materializing` on another thread, `on_finalize` returns `Finalizing`, causing the finalizer to wait on `g_lzcv`. When materialization finishes, `finish_materialize` keeps `Finalizing` so the newly created backing is discarded cleanly instead of leaked as `Resident`.
-   - When the last small image inside a `vka_imgmem.c` block is freed, `imem_zero_slack()` causes the block to be freed back to the Vulkan driver immediately.
+   - When the last small image inside a `imgmem_plan/allocator.rs` block is freed, `imem_zero_slack()` causes the block to be freed back to the Vulkan driver immediately.
 
 ## 11. Failure Modes and Diagnostics
 
@@ -218,7 +218,7 @@ Consider a 5.5 GiB Android phone using Mali stock `AhbAlias` running a title tha
 | Null `PnPoolPolicyCfg *` across C ABI | `pn_mem_pool_decide_init` and `pn_mem_pool_decide_lookup` check `cfg.as_ref()` and run inside `guard()` | Safe default deferred `PnPoolPlan`; never aborts process |
 | `ShadowBufferPool` with `size >= part_min_bytes` | `parts_allowed` rejects `ShadowBufferPool` | `use_parts = false`, `part_gran_bytes = 0` |
 | Texture pool needed by raw global memory before latch flips | `is_gmem_bind = true` overrides `gate_tex_on_gmem && !gmem_active` | Pool materializes safely without missing data |
-| Build without `PN_HAS_RT_MEMORY` | `vka_imgmem.c` guards `#include "pn_memory.h"` and returns `0` from `imem_zero_slack()` | Existing single-empty-block retention behavior unchanged |
+| Build without `PN_HAS_RT_MEMORY` | `imgmem_plan/allocator.rs` guards `#include "pn_memory.h"` and returns `0` from `imem_zero_slack()` | Existing single-empty-block retention behavior unchanged |
 
 ## 12. Reference C Hook Shape
 
@@ -233,7 +233,7 @@ if (can_place(size)) {
 }
 ```
 
-And in `engine/gfx/vk_android/vka_imgmem.c`:
+And in `crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs`:
 
 ```c
 if (vke_empty(&b->free)) {

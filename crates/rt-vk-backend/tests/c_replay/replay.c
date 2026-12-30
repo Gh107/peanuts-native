@@ -17,7 +17,9 @@
 #define VK_NO_PROTOTYPES
 #include "vka.h"
 #include "vka_hal.h"
+#ifndef NEW
 #include "vka_present_rot.h"
+#endif
 #include "vka_mclear_spv.h"
 #include "vka_depthcopy_spv.h"
 #include "pn_engine_config.h"

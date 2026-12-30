@@ -52,11 +52,6 @@ void vka_rt_config_compat(uint32_t vendor, uint32_t device, uint32_t driver_id, 
         VLOG("%s", line);
 }
 
-int vka_rt_config_gpu_floor_beat_default(void) {
-    if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) return 0;
-    return (g_pn_cfg.power.gpu_floor == PnGpuFloorPolicy_FixedPct && g_pn_cfg.power.gpu_floor_beat_ms > 0) ? 1 : 0;
-}
-
 const struct PnEngineConfig *vka_rt_cfg(void) {
     if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) return NULL;
     return &g_pn_cfg;
@@ -67,97 +62,6 @@ struct PnLiveControls *vka_rt_live(void) {
     return &g_pn_live;
 }
 
-int vka_rt_epoch_active(uint32_t gate_id) {
-    if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) return 0;
-    return pn_epoch_active(g_pn_cfg.baseline_epoch, gate_id, g_pn_cfg.epoch_holds_mask) ? 1 : 0;
-}
-
-const char *vka_rt_str(uint32_t id) {
-    return pn_rt_config_str((PnConfigStrId)id);
-}
-
-const char *vka_rt_str_or(uint32_t id, const char *fallback) {
-    return pn_rt_config_str_or((PnConfigStrId)id, fallback);
-}
-
-size_t vka_rt_live_str(uint32_t id, char *out, size_t cap) {
-    return (size_t)pn_rt_config_live_str((PnConfigStrId)id, out, (uintptr_t)cap);
-}
-
-int vka_rt_auto_key_set(const char *key) {
-    if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE) || !key) return 0;
-    return pn_rt_config_auto_key_is_set(&g_pn_cfg, key) ? 1 : 0;
-}
-
-int vka_rt_selftest_frames(void) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        return g_pn_cfg.present.selftest_frames;
-    }
-    return pn_rt_config_selftest_frames_env();
-}
-
-uint64_t vka_rt_debug_flags(void) {
-    if (!__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) return 0;
-    return (g_pn_cfg.debug.flags & ~PN_DBG_LIVE_MASK)
-         | atomic_load_explicit(&g_pn_live.debug_flags, memory_order_relaxed);
-}
-
-int vka_rt_red_repeat(void) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        return g_pn_cfg.dev.red_repeat;
-    }
-    return (int)pn_rt_config_red_repeat_env();
-}
-
-int vka_rt_force_no_null_desc(void) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        return atomic_load_explicit(&g_pn_live.force_no_null_desc, memory_order_acquire) ? 1 : 0;
-    }
-    return pn_rt_config_force_no_null_desc_env() ? 1 : 0;
-}
-
-void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE) &&
-        atomic_load_explicit(&g_pn_live.generation, memory_order_acquire) > 2u) {
-        if (enabled) *enabled = atomic_load_explicit(&g_pn_live.lsfg_enabled, memory_order_acquire) ? 1 : 0;
-        if (mult) *mult = (int)atomic_load_explicit(&g_pn_live.lsfg_mult, memory_order_acquire);
-        if (target) *target = (int)atomic_load_explicit(&g_pn_live.lsfg_target, memory_order_acquire);
-        if (flow) *flow = (int)atomic_load_explicit(&g_pn_live.lsfg_flow_pct, memory_order_acquire);
-        return;
-    }
-    bool en = false;
-    int32_t m = 2, t = 0, f = 0;
-    pn_rt_config_lsfg_env(&en, &m, &t, &f);
-    if (enabled) *enabled = en ? 1 : 0;
-    if (mult) *mult = (int)m;
-    if (target) *target = (int)t;
-    if (flow) *flow = (int)f;
-}
-
-void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        if (force_shadow) *force_shadow = g_pn_cfg.dev.force_shadow ? 1 : 0;
-        if (force_bcn_fallback) *force_bcn_fallback = g_pn_cfg.dev.force_bcn_fallback ? 1 : 0;
-        return;
-    }
-    bool shadow = false, bcn = false;
-    pn_rt_config_hal_force_flags_env(&shadow, &bcn);
-    if (force_shadow) *force_shadow = shadow ? 1 : 0;
-    if (force_bcn_fallback) *force_bcn_fallback = bcn ? 1 : 0;
-}
-
-int vka_rt_fd_alias_enabled(void) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        return g_pn_cfg.mem.fd_alias ? 1 : 0;
-    }
-    return pn_rt_config_fd_alias_env() ? 1 : 0;
-}
-
-int vka_rt_thermal_cap(void) {
-    if (__atomic_load_n(&g_rt_init, __ATOMIC_ACQUIRE)) {
-        return g_pn_cfg.power.thermal_cap_30fps ? 1 : 0;
-    }
-    return pn_rt_config_thermal_cap_env() ? 1 : 0;
-}
+// The replay reads these through rt-vk-backend/src/runtime_config.rs.
 #endif
 #endif

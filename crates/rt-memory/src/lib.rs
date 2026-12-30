@@ -40,13 +40,13 @@
 //! - [`scratch_keep`]: how much idle upload and scratch memory the replay keeps, after the most it needed at once lately.
 //! - [`seg_linger`]: bounded placed-segment linger cache (`refs == 0` grace period) with churn
 //!   detection and adaptive async give-back hysteresis.
-//! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`vka_imgmem.c`).
+//! - [`extents`]: first-fit aligned free-extent allocator for image memory blocks (`imgmem_plan/allocator.rs`).
 //! - `fd_log`: the file descriptors the process has open, for the log (`DM_FD_LOG`).
 //! - [`mapbudget`]: process memory-maps budget policy and zero-allocation `/proc/self/maps` histogram (`vka_mem.c`).
 //! - [`guest_layout`]: the size of the guest block's alias region (`hle_svc.c`).
 //! - [`imgfam`]: live resolution-variant image families and shared allocation planning
-//!   (`vka_tex.c`, `vka_imgmem.c`).
-//! - [`zshare`]: zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
+//!   (`vka_tex.c`, `imgmem_plan/allocator.rs`).
+//! - [`zshare`]: zero-shared image memory bookkeeping (`imgmem_plan/allocator.rs`, `vka_tex.c`).
 //! - [`app_pool`]: the application pool the map limit counts against, and the total GetInfo reports.
 //! - [`sa_align`]: 64 KB alignment of the SDK allocator's large blocks, and its counters.
 //! - [`code_plan`]: code words a profile has written into main before it is sealed: frame rate plans and options (`loader.c`).

@@ -403,6 +403,7 @@ def frame_step_program(ops, blocks=None):
             elif k in ('b', 'bl'): ctx.emit(B(ctx.here(), at[op[1]] if isinstance(op[1], str) else op[1]) | (0x80000000 if k == 'bl' else 0))
             elif k == 'put': ctx.put(op[1], [B(op[1] + 4 * i, at[x]) if isinstance(x, str) else x for i, x in enumerate(op[2])], op[3])
             elif k == 'render_scale': ctx.render_scale = 1
+            elif k == 'limit_only': ctx.limit_only = 1
             elif k == 'reloc_block':
                 ws = next(wi); start = next(si)
                 assert ctx.here() == start, f'frame step block: at {ctx.here():#x}, not {start:#x}'
@@ -427,7 +428,7 @@ def frame_step_program(ops, blocks=None):
     # whether the stubs read the frame step state page (an adrp of it, a render-scale stub, a step_reloc_site's on/off test): only then does the rewriter reserve
     # the page and name it to the host (patch_nso.py "Frame step in whole vsyncs"); rows that never read it are stubs without a frame clock, written through the
     # same byte-checked sites and patch area (a build-gated code fix that does not fit at its site)
-    frame_step.reads_state = any(op[0] in ('render_scale', 'reloc_site') or (op[0] == 'adrp' and op[2] is None) for op in ops)
+    frame_step.reads_state = any(op[0] in ('render_scale', 'limit_only', 'reloc_site') or (op[0] == 'adrp' and op[2] is None) for op in ops)
     return frame_step
 
 
@@ -489,7 +490,7 @@ def read_patch_table(path, builds=None, modules=None):
             if [k] + c != ['format', PATCH_TABLE_FORMAT]: bad(n, f'the first row must be format<TAB>{PATCH_TABLE_FORMAT}')
             fmt = True; continue
         want = {'cut': 5, 'obs': 5, 'capability': 2, 'variant_cut': 6, 'match': (2, 4), 'match_function': 2, 'match_cut': 4, 'variant_rows': 5, 'variant_pin': 3,
-                'step_site': 3, 'step_label': 2, 'step_word': 3, 'step_adrp': 4, 'step_b': 3, 'step_put': 4, 'step_render_scale': 1,
+                'step_site': 3, 'step_label': 2, 'step_word': 3, 'step_adrp': 4, 'step_b': 3, 'step_put': 4, 'step_render_scale': 1, 'step_limit_only': 1,
                 'step_bl': 3, 'step_reloc_block': 4, 'step_reloc_alias': 3, 'step_reloc_site': 5, 'rule': (2, 3)}
         if k == 'binding':
             if not c: bad(n, 'binding without fields')
@@ -560,7 +561,7 @@ def read_patch_table(path, builds=None, modules=None):
         elif k.startswith('step_'):
             b = build(n, c[0])
             if builds[b] != 'main': bad(n, f'{k}: build {b} is a {builds[b]} build (frame step stubs are a main\'s)')
-            st = steps.setdefault(b, {'ops': [], 'labels': set(), 'used': set(), 'puts': 0, 'scale': False, 'files': [], 'at': {}})
+            st = steps.setdefault(b, {'ops': [], 'labels': set(), 'used': set(), 'puts': 0, 'scale': False, 'limit_only': False, 'files': [], 'at': {}})
             def site_at(o, what):   # a step_reloc_site row is a site and a put: no step_site or step_put row at its offset
                 if 'both' in st['at'].get(o, ()) or (what == 'both' and o in st['at']): bad(n, f'{k} {o:#x}: a step_reloc_site row and another site or put there')
                 st['at'].setdefault(o, set()).add(what)
@@ -596,6 +597,9 @@ def read_patch_table(path, builds=None, modules=None):
             elif k == 'step_render_scale':
                 if st['scale']: bad(n, 'step_render_scale repeated')
                 st['scale'] = True; st['ops'].append(('render_scale',))
+            elif k == 'step_limit_only':
+                if st['limit_only']: bad(n, 'step_limit_only repeated')
+                st['limit_only'] = True; st['ops'].append(('limit_only',))
             elif k == 'step_reloc_block':
                 rel, digest = c[1], c[2]
                 if not re.fullmatch(r'[0-9A-Za-z_][0-9A-Za-z_.-]*(?:/[0-9A-Za-z_][0-9A-Za-z_.-]*)*', rel) or '..' in rel.split('/'):

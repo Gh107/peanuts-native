@@ -796,8 +796,8 @@ fn cpk_containers_fast_fail_below_blob_limit() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, SplitError::MalformedContainer { ref reason, .. } if reason.contains("CPK")),
-        "expected CPK fast-fail error, got {err:?}"
+        matches!(err, SplitError::Archive(archives::ArchiveError::TruncatedHeader { format: "CPK @UTF", .. })),
+        "expected truncated CRI CPK error, got {err:?}"
     );
 
     let mut d3 = 0xa1b2_c3d4u32.to_le_bytes().to_vec();

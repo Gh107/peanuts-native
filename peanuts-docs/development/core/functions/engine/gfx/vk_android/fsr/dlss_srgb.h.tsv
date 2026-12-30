@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	dlss_srgb_enc			gone			replaced by fsr/dlss_srgb.glsl, the same GPU function included by both compute shaders

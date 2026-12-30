@@ -17,6 +17,7 @@ patch_row	step_adrp	0.2.0
 patch_row	step_b	0.2.0
 patch_row	step_bl	0.2.0
 patch_row	step_label	0.2.0
+patch_row	step_limit_only	0.3.0
 patch_row	step_put	0.2.0
 patch_row	step_reloc_alias	0.2.0
 patch_row	step_reloc_block	0.2.0

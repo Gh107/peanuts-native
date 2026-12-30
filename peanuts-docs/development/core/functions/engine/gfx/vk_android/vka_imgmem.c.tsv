@@ -1,2 +1,24 @@
 kind	name	function	commit	fate	where	test	why
 branch	if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || BLOCK > V.max_alloc || !vk.vkGetImageMemoryRequirements2)	sharable	b4146a36c6	gone			replaced by the same line with block_size(), as phones of the 8 GB class share smaller blocks
+function	block_drop			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::free	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	block_size			moved	crates/rt-vk-backend/src/texture/imgmem_plan.rs::pn_imgmem_block_bytes	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	dedicated			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::own	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	dedicated_req			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::dedicated	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	imem_zero_slack			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::zero_slack	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	sharable			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::regular	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	take			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::take	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	take_fullest			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::take	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_allocations			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_allocations	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_bind			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_bind	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_bind_fam			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_bind_fam	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_bind_zero			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_bind_zero	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_fam_use			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_fam_use	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_free			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_free	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_set_next_kind			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_set_next_kind	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_stats			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_stats	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_trim			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_trim	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_zbytes			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_zbytes	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_zbytes_nolock			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_zbytes_nolock	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	vka_imem_zowned			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::vka_imem_zowned	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+function	z_unref_locked			moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::release	tests/test_imgmem.py::ImageMemory.test_bind_and_release
+branch	if (!IMEM_LIVE_BOOL(imgmem, 1) || mr->size >= VKA_IMEM_MAX || mr->alignment > VKA_IMEM_MAX || type >= VK_MAX_MEMORY_TYPES || block_size() > V.max_alloc || !vk.vkGetImageMemoryRequirements2)	sharable		moved	crates/rt-vk-backend/src/texture/imgmem_plan/allocator.rs::regular	tests/test_imgmem.py::ImageMemory.test_bind_and_release

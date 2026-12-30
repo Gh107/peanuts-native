@@ -150,7 +150,6 @@ static int g_fg_on;
 static PnVkbSwapchain g_sc; static PnPresentClock g_clock;
 static VkImageView vka_view(vka_img *im, VkFormat f, VkImageViewType t, VkImageAspectFlags a, uint32_t l, uint32_t nl, uint32_t y, uint32_t ny, const VkComponentMapping *m) { abort(); }
 static int peanuts_ovl_corner(int slot, int usual) { return usual; }
-static const uint32_t vka_rot_vert[] = {1}, vka_rot_frag[] = {2};
 #else
 static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static int g_swap_mailbox; static VkExtent2D g_ext; static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
 static uint64_t g_refresh_ns, g_last_desired; static int g_recreate, g_sview_fsr, g_fps_set; static VkSurfaceTransformFlagBitsKHR g_pre = 1; static VkImageView g_sview[MAXIMG]; static unsigned g_refresh_n;

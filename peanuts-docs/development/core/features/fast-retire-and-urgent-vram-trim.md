@@ -5,7 +5,7 @@
 This change integrates five coordinated texture and VRAM lifecycle improvements in `engine/gfx/vk_android/`:
 
 1. **Retiring-bytes accounting and safe retirement draining (`vka_dev.c`, `vka_tex.c`):** Track bytes of unreferenced images waiting for GPU completion (`g_retiring_bytes`), drain ready `g_after` entries strictly outside `g_fmu` via `vka_after_drain()`, make `PnTexCache.recorded` atomic, and keep `PnTexCache.recorded` unconditionally as the retire floor in `pn_vkb_tex_unref()` until all submission/copy/bindless paths stamp `im->rec_fence`.
-2. **Urgent OS trim handling (`vka_dev.c`, `vka_imgmem.c`, `vka_tex.c`):** Consume `pn_hal_os_trim_take_urgent()` in `vka_tex_prepare()` outside `g_tmu` to drain completed destructions, release parked empty 64 MiB `iblock` allocations (`vka_imem_trim()`), and trim idle staging blocks (`vka_scratch_trim_urgent()`), then set `g_prune_urgent` under `g_tmu` before calling `pn_vkb_tex_prune()` to bypass the 60/15-frame throttle on both `sweep_dead()` and `measure` (`rt-vk-backend` `texture/limit.rs`).
+2. **Urgent OS trim handling (`vka_dev.c`, `imgmem_plan/allocator.rs`, `vka_tex.c`):** Consume `pn_hal_os_trim_take_urgent()` in `vka_tex_prepare()` outside `g_tmu` to drain completed destructions, release parked empty 64 MiB `iblock` allocations (`vka_imem_trim()`), and trim idle staging blocks (`vka_scratch_trim_urgent()`), then set `g_prune_urgent` under `g_tmu` before calling `pn_vkb_tex_prune()` to bypass the 60/15-frame throttle on both `sweep_dead()` and `measure` (`rt-vk-backend` `texture/limit.rs`).
 3. **File-back byte accounting (`vka_tex.c`):** Pass `vka_fileback_bytes()` (weak symbol, gated by startup-cached `DM_VK_IMG_FB_AVAIL`, default `1`) into `PnTexLimitIn.fb_bytes` inside `measure` (`rt-vk-backend` `texture/limit.rs`).
 4. **Live-only `MemShadow` diagnostics (`vka_tex.c`):** Call `pn_mem_sh_set_diag(0)` at init when `DM_VK_MEM_SHADOW == 0`, preserving stale-view rejection while dropping the diagnostic archive.
 5. **GPU BCn to ASTC 4x4 transcoding hookup (`vka.h`, `vka_dev.c`, `vka_hal.c`, `vka_tex.c`):** Probe `textureCompressionASTC_LDR`, `VK_FORMAT_ASTC_4x4_{UNORM,SRGB}_BLOCK`, and Path B `VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT` storage views; forward the probed flags to the HAL; route eligible BCn textures through `pn_vkb_astc_dispatch(...)` with a 512-entry pool demotion blacklist ring and automatic fallback to CPU BCn decoding on dispatch failure or incompatible aliasing/copies.
@@ -25,7 +25,7 @@ This change integrates five coordinated texture and VRAM lifecycle improvements 
 - `evaluate_and_store()` forwards `.has_astc_4x4 = V.astc_4x4 != 0` and `.has_astc_block_texel_view = V.astc_block_texel != 0` into `PnHalProbeInput` and stores `prof.bcn_astc_transcode` in `g_hal_bcn_astc`.
 - `vka_hal_bcn_astc()` exposes the evaluated decision without changing `vka_hal.h`.
 
-### 3. Empty image-block trimming (`vka_imgmem.c`, `vka.h`)
+### 3. Empty image-block trimming (`imgmem_plan/allocator.rs`, `vka.h`)
 
 - `vka_imem_trim(int drop_all_empty)` frees parked empty 64 MiB `iblock` allocations across all memory types. When `drop_all_empty != 0` or `pn_hal_live_cache_trim() >= 1` (or in zero-slack mode), the 1-empty-per-type reserve is ignored. `vkFreeMemory` runs strictly outside `g_imu`.
 

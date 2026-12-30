@@ -1,0 +1,27 @@
+[package]
+name = "pack-pipeline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Shared pack build orchestration, capability probe, event reporting, and asset processing pipeline"
+
+[dependencies]
+archives = { path = "../archives" }
+hex.workspace = true
+pnk.workspace = true
+pnk-format.workspace = true
+pnk-profile.workspace = true
+rewriter = { path = "../rewriter" }
+rt-config = { path = "../rt-config" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shader-split = { path = "../shader-split" }
+spv-passes = { path = "../spv-passes" }
+thiserror.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+ed25519-dalek.workspace = true

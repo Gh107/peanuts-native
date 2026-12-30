@@ -29,7 +29,7 @@ unsafe extern "C" {
     static vka_n_sbar: u64;
     // rt-framegen
     fn nxhost_fps(out: *mut f32, n: c_int) -> c_int;
-    // vka_exec.c, vka_mem.c, vka_imgmem.c, vka_tex.c, vka_shader.c, vka_draw.c
+    // vka_exec.c, vka_mem.c, imgmem_plan/allocator.rs, vka_tex.c, vka_shader.c, vka_draw.c
     fn vka_exec_counts(ops: *mut u64, submissions: *mut u64, recording_ns: *mut u64);
     fn vka_mem_placed_bytes(peak: *mut u64) -> u64;
     fn vka_imem_stats(to: *mut c_char, n: usize);

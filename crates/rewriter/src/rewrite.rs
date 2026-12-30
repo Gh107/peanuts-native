@@ -1449,6 +1449,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     // ---- Frame step in whole vsyncs (FRAME_STEP / step_* rows) ----
     let mut fs_state_off = 0usize;
     let mut render_scale = 0u8;
+    let mut limit_only = 0u8;
     let mut use_fs_state = false;
     if fs_clock {
         fs_state_off = key_page_off + 0x4000;
@@ -1476,6 +1477,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             fs_state_off: Option<i64>,
             used_state: bool,
             render_scale: u8,
+            limit_only: u8,
         }
         impl<'a> FrameStepCtx for Ctx<'a> {
             fn here(&self) -> i64 {
@@ -1527,6 +1529,9 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             fn set_render_scale(&mut self, val: u8) {
                 self.render_scale = val;
             }
+            fn set_limit_only(&mut self, val: u8) {
+                self.limit_only = val;
+            }
         }
         let mut ctx = Ctx {
             img: &mut img,
@@ -1539,10 +1544,12 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             fs_state_off: if fs_clock { Some(fs_state_off as i64) } else { None },
             used_state: false,
             render_scale: 0,
+            limit_only: 0,
         };
         prog.execute(&mut ctx)?;
         render_scale = ctx.render_scale;
-        use_fs_state = ctx.used_state || render_scale != 0;
+        limit_only = ctx.limit_only;
+        use_fs_state = ctx.used_state || render_scale != 0 || limit_only != 0;
         if fs_clock != use_fs_state {
             return Err(RewriteError::Internal("frame step reads_state".into()));
         }
@@ -1762,7 +1769,8 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         let _ = writeln!(fixups_tsv, "# TARGET_ANDROID\t1");
     }
     if fs_state_off != 0 && use_fs_state {
-        let _ = writeln!(fixups_tsv, "# FPS_STATE_OFF\t{fs_state_off:#x}");
+        let key = if limit_only != 0 { "FPS_LIMIT_STATE_OFF" } else { "FPS_STATE_OFF" };
+        let _ = writeln!(fixups_tsv, "# {key}\t{fs_state_off:#x}");
     }
     if ue_self.0 != 0 {
         let _ = writeln!(fixups_tsv, "# UE_MALLOC_SELF\t{:#x}", ue_self.0);

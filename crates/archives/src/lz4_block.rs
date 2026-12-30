@@ -93,6 +93,50 @@ pub fn decompress_lz4_block(
     Ok(out)
 }
 
+/// Decompresses a raw LZ4 block when only an upper bound (`max_output_bytes`) is known,
+/// returning the actual decoded bytes (matching `lz4.block.decompress(..., uncompressed_size=cap)`).
+pub fn decompress_lz4_block_max(
+    src: &[u8],
+    max_output_bytes: usize,
+) -> Result<Vec<u8>, ArchiveError> {
+    if src.is_empty() {
+        return Err(ArchiveError::CorruptData {
+            format: "LZ4",
+            detail: "empty LZ4 block input".to_string(),
+        });
+    }
+    let ratio_cap = (src.len() as u64)
+        .saturating_mul(LZ4_MAX_RATIO)
+        .min(max_output_bytes as u64) as usize;
+    let mut dst = Vec::new();
+    dst.try_reserve_exact(ratio_cap)
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "LZ4",
+            claimed: ratio_cap as u64,
+            limit: max_output_bytes as u64,
+        })?;
+    let decoded = lz4_raw::decode(src, &mut dst.spare_capacity_mut()[..ratio_cap]).map_err(
+        |e| match e {
+            lz4_raw::Error::Truncated(missing) => ArchiveError::UnexpectedEof {
+                format: "LZ4",
+                expected: (src.len() as u64).saturating_add(missing as u64),
+                decoded: src.len() as u64,
+            },
+            lz4_raw::Error::Overflow => ArchiveError::IntegerOverflow {
+                format: "LZ4",
+                detail: "LZ4 sequence length overflow".into(),
+            },
+            lz4_raw::Error::Invalid(detail) => ArchiveError::CorruptData {
+                format: "LZ4",
+                detail: detail.into(),
+            },
+        },
+    )?;
+    // SAFETY: decode initializes the entire returned prefix within the reserved capacity.
+    unsafe { dst.set_len(decoded) };
+    Ok(dst)
+}
+
 #[inline]
 fn hash4(src: &[u8], pos: usize) -> usize {
     let v = u32::from_le_bytes(src[pos..pos + 4].try_into().unwrap());
