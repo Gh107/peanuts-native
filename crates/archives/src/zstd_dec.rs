@@ -304,6 +304,51 @@ pub fn compress(src: &[u8], level: i32) -> Result<Vec<u8>, ArchiveError> {
     Ok(out)
 }
 
+/// Decompresses up to `want` bytes from the beginning of a Zstandard frame without
+/// decoding the remainder of the stream. Returns fewer than `want` bytes if the frame ends early.
+pub fn decompress_prefix_with_limit(src: &[u8], want: usize) -> Result<Vec<u8>, ArchiveError> {
+    if want == 0 {
+        return Ok(Vec::new());
+    }
+    if src.is_empty() {
+        return Err(ArchiveError::TruncatedHeader {
+            format: "Zstd",
+            expected: 4,
+            actual: 0,
+        });
+    }
+    let stream = DStreamGuard::new()?;
+    let mut out = vec![0u8; want];
+    let mut in_buf = ZstdInBuffer {
+        src: src.as_ptr().cast::<c_void>(),
+        size: src.len(),
+        pos: 0,
+    };
+    let mut out_buf = ZstdOutBuffer {
+        dst: out.as_mut_ptr().cast::<c_void>(),
+        size: out.len(),
+        pos: 0,
+    };
+    while out_buf.pos < want {
+        // SAFETY: `stream.0` is valid; `in_buf` points into `src`; `out_buf` points into `out`.
+        let ret = unsafe { ZSTD_decompressStream(stream.0, &mut out_buf, &mut in_buf) };
+        if unsafe { ZSTD_isError(ret) } != 0 {
+            return Err(ArchiveError::CorruptData {
+                format: "Zstd",
+                detail: zstd_error_name(ret),
+            });
+        }
+        if ret == 0 && in_buf.pos == src.len() {
+            break;
+        }
+        if in_buf.pos == src.len() && out_buf.pos < want && ret != 0 {
+            break;
+        }
+    }
+    out.truncate(out_buf.pos);
+    Ok(out)
+}
+
 /// Decompresses single or concatenated Zstandard frames from `src`, strictly enforcing
 /// `max_bytes` before/while growing the output buffer.
 pub fn decompress_slice_with_limit(
