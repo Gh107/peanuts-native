@@ -13,6 +13,9 @@
 mod account;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod amiibo;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod applet;
 #[cfg(target_os = "android")]
 mod audio_device;

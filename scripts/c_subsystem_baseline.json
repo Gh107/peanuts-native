@@ -483,7 +483,6 @@
     "engine/peanuts/net/pn_net.h": 47,
     "engine/peanuts/net/pn_ssl.c": 502,
     "engine/peanuts/pack_worker/pack_worker.c": 97,
-    "engine/peanuts/peanuts_amiibo.c": 393,
     "engine/peanuts/peanuts_cheats.h": 20,
     "engine/peanuts/peanuts_cheats.inc": 431,
     "engine/peanuts/peanuts_local.h": 40,

@@ -1,9 +1,9 @@
-"""amiibo in the host (engine/peanuts/peanuts_amiibo.c): the nfc and nfp take-overs with the app's virtual tag, only in a game started with PN_AMIIBO=1. A
-harness includes the file with stand-ins for the host's event binding. Without PN_AMIIBO=1 the loader's lookup gets nothing from it and the app's calls are
+"""amiibo in the host (crates/rt-horizon/src/host_os/amiibo.rs): the nfc and nfp take-overs with the app's virtual tag, only in a game started with PN_AMIIBO=1. A
+harness links them with stand-ins for the host's event binding; the C they were ported from passed the same checks. Without PN_AMIIBO=1 the loader's lookup gets nothing from it and the app's calls are
 refused. With it, the lookup finds every take-over, and the harness runs the game's calls as a game makes them (search, placed while searching, read, an
 area created and written, unmount and the tag lifted a second later, placed in advance and found by the next search) and checks the structures, the
 results and the files written. Made-up IDs only. Also the wiring: hle_sdk16.c's own nfc and nfp block stays whole, the loader asks peanuts_amiibo_force
-first under PN_AMIIBO, the Android host defines it and compiles the file, the game's start adds PN_AMIIBO=1 only through AmiiboSwitch, Bridge declares
+first under PN_AMIIBO, the Android host defines it, the game's start adds PN_AMIIBO=1 only through AmiiboSwitch, Bridge declares
 the calls."""
 from pathlib import Path
 import hashlib
@@ -16,33 +16,65 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / 'engine/peanuts/peanuts_amiibo.c'
+SRC = ROOT / 'crates/rt-horizon/src/host_os/amiibo.rs'
 SDK16 = ROOT / 'engine/host/hle_sdk16.c'
 LOADER = ROOT / 'engine/host/loader.c'
 
-# The host's own headers are for arm64 Android and Apple only: the test compiles a copy of the file beside a stand-in hle.h with what it uses
-STAND_IN = r'''
-#pragma once
+HARNESS = r'''
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
-typedef uint32_t Result;
-#define RES_OK 0u
-#define LOG(...) do { fprintf(stderr, "[dm] " __VA_ARGS__); fputc('\n', stderr); } while (0)
-typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
-#define PLAT_TABLE(name) __attribute__((used, section(#name), aligned(8)))   /* as on arm64: no padding between the entries (x86-64 compilers align a 24-byte global to 16) */
-void dm_applet_enter(const char *name);
-void dm_applet_leave(void);
-#define DM_APPLET(name) dm_applet_enter(name); dm_applet_leave()
-void hle_bind_system_event(void *g, int autoclear);
-uint64_t hle_system_event_binding(void *g);
-int hle_signal_system_event_binding(uint64_t binding);
-'''
-
-HARNESS = r'''
-#include "peanuts/peanuts_amiibo.c"
-#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+
+typedef uint32_t Result;
+#define RES_OK 0u
+#define NFP_RES(d) ((Result)(115u | (uint32_t)(d) << 9))   // module 115 (nfp)
+enum { ST_INIT, ST_SEARCH, ST_FOUND, ST_REMOVED, ST_MOUNTED };
+enum { MOUNT_ROM = 1, MOUNT_RAM = 2 };
+#define NFP_DEVICE_ID 0x4e465030u   // 'NFP0'
+// nn::nfp's own structures
+typedef struct { uint32_t id; uint8_t reserved[4]; } NfpDeviceHandle;
+typedef struct __attribute__((packed)) { uint8_t uid[10]; uint8_t uid_len; uint8_t r1[0x15]; uint32_t protocol, type; uint8_t r2[0x30]; } NfpTagInfo;
+typedef struct __attribute__((packed)) { uint8_t character[2], variant, type; uint16_t number; uint8_t series, r[0x39]; } NfpModelInfo;
+typedef struct __attribute__((packed)) { uint16_t year; uint8_t month, day; } NfpDate;
+typedef struct __attribute__((packed)) { NfpDate written; uint16_t writes; uint8_t version, r0; uint32_t area_size; uint8_t r[0x34]; } NfpCommonInfo;
+typedef struct __attribute__((packed)) { uint8_t mii[0x58]; NfpDate created; char name[41]; uint8_t font_region, r[0x7a]; } NfpRegisterInfo;
+typedef struct { uint32_t access; uint8_t r0[4]; const void *data; uint32_t size; uint8_t r[0x30]; } NfpAreaCreateInfo;   // nn::nfp::ApplicationAreaCreateInfo
+_Static_assert(sizeof(NfpTagInfo) == 0x58 && sizeof(NfpModelInfo) == 0x40 && sizeof(NfpCommonInfo) == 0x40 && sizeof(NfpRegisterInfo) == 0x100, "the structures' sizes");
+// the host's side for the loader, the app and the test
+void *peanuts_amiibo_force(const char *name);
+int nxhost_peanuts_amiibo_place(const char *desc); void nxhost_peanuts_amiibo_remove(void); int nxhost_peanuts_amiibo_wait_lib(int was, int ms); size_t nxhost_peanuts_amiibo_status(char *out, size_t cap);
+void pn_rt_env_refresh(void);
+// what the game calls, as the loader's lookup hands it out
+#define CALL(type, mangled) ((type)peanuts_amiibo_force(mangled))
+#define D const NfpDeviceHandle *
+static unsigned h_nfc_Enabled(void) { return CALL(unsigned (*)(void), "_ZN2nn3nfc12IsNfcEnabledEv")(); }
+static void h_nfp_Init(void) { CALL(void (*)(void), "_ZN2nn3nfp10InitializeEv")(); }
+static void h_nfp_Fini(void) { CALL(void (*)(void), "_ZN2nn3nfp8FinalizeEv")(); }
+static int h_nfp_LibState(void) { return CALL(int (*)(void), "_ZN2nn3nfp8GetStateEv")(); }
+static int h_nfp_State(D h) { return CALL(int (*)(D), "_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE")(h); }
+static Result h_nfp_List(NfpDeviceHandle *o, int *n, int max) { return CALL(Result (*)(NfpDeviceHandle *, int *, int), "_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii")(o, n, max); }
+static Result h_nfp_AttachAct(void *e, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE")(e, h); }
+static Result h_nfp_AttachDeact(void *e, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE")(e, h); }
+static Result h_nfp_Start(D h) { return CALL(Result (*)(D), "_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE")(h); }
+static Result h_nfp_Stop(D h) { return CALL(Result (*)(D), "_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE")(h); }
+static Result h_nfp_Unmount(D h) { return CALL(Result (*)(D), "_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE")(h); }
+static Result h_nfp_Flush(D h) { return CALL(Result (*)(D), "_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE")(h); }
+static Result h_nfp_Mount(D h, int model, int target) { return CALL(Result (*)(D, int, int), "_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE")(h, model, target); }
+static Result h_nfp_TagInfo(void *o, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE")(o, h); }
+static Result h_nfp_ModelInfo(void *o, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE")(o, h); }
+static Result h_nfp_CommonInfo(void *o, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE")(o, h); }
+static Result h_nfp_RegInfo(void *o, D h) { return CALL(Result (*)(void *, D), "_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE")(o, h); }
+static Result h_nfp_OpenArea(D h, uint32_t id) { return CALL(Result (*)(D, uint32_t), "_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj")(h, id); }
+static Result h_nfp_GetArea(void *b, uint64_t *n, D h, uint64_t z) { return CALL(Result (*)(void *, uint64_t *, D, uint64_t), "_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm")(b, n, h, z); }
+static Result h_nfp_SetArea(D h, const void *b, uint64_t z) { return CALL(Result (*)(D, const void *, uint64_t), "_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm")(h, b, z); }
+static Result h_nfp_CreateArea(D h, const void *i) { return CALL(Result (*)(D, const void *), "_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE")(h, i); }
+static Result h_nfp_RecreateArea(D h, const void *i) { return CALL(Result (*)(D, const void *), "_ZN2nn3nfp23RecreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE")(h, i); }
+static Result h_nfp_Restorer(NfpDeviceHandle *h, const void *p, const void *tag) { return CALL(Result (*)(NfpDeviceHandle *, const void *, const void *), "_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE")(h, p, tag); }
+static Result h_nfp_Nick(NfpDeviceHandle *h, uint8_t *r, void *reg, const void *p, const void *tag) { return CALL(Result (*)(NfpDeviceHandle *, uint8_t *, void *, const void *, const void *), "_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE")(h, r, reg, p, tag); }
 
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
@@ -51,8 +83,10 @@ void hle_bind_system_event(void *ev, int autoclear) { (void)autoclear; for (int 
 uint64_t hle_system_event_binding(void *ev) { for (int i = 0; i < nbound; i++) if (bound[i] == ev) return (uint64_t)(i + 1); return 0; }
 int hle_signal_system_event_binding(uint64_t b) { if (b) __atomic_add_fetch(&signals[b - 1], 1, __ATOMIC_SEQ_CST); return b != 0; }
 uint32_t hle_hid_connected_npad(void) { return 0x20; }
-void dm_applet_enter(const char *name) { (void)name; }
-void dm_applet_leave(void) {}
+void *guest_sym(const char *name) { (void)name; return NULL; }   // for another service
+static int applets, applet_open;
+void dm_applet_enter(const char *name) { applets += !strcmp(name, "amiibo"); applet_open++; }
+void dm_applet_leave(void) { applet_open--; }
 static int sig(int i) { return __atomic_load_n(&signals[i], __ATOMIC_SEQ_CST); }
 static int wait_for(int (*cond)(void), int ms) { for (int i = 0; i < ms / 10; i++) { if (cond()) return 1; usleep(10000); } return cond(); }
 static NfpDeviceHandle dev;
@@ -100,19 +134,17 @@ int main(int argc, char **argv) {
     nxhost_peanuts_amiibo_status(st, sizeof st);
     CHECK(!strncmp(st, "enabled=0\n", 10), "before the modules load: not on yet");
     CHECK(nxhost_peanuts_amiibo_wait_lib(0, 10) == -2, "before the modules load: the app's waiting thread asks again later");
-    setenv("PN_AMIIBO", "1", 1);   // main.c sets the game's environment, then the loader resolves the modules
+    setenv("PN_AMIIBO", "1", 1); pn_rt_env_refresh();   // main.c sets the game's environment, then the loader resolves the modules
 
     // the loader's lookup: every take-over of the file, nothing else
     CHECK(peanuts_amiibo_force("_ZN2nn2fs8MountRomEPKc") == NULL, "the first lookup (another service's name) decides, and goes by");
     nxhost_peanuts_amiibo_status(st, sizeof st);
     CHECK(!strncmp(st, "enabled=1\n", 10), "on from the loader's first lookup, though the app asked earlier");
-    CHECK(peanuts_amiibo_force("_ZN2nn3nfp10InitializeEv") == (void *)h_nfp_Init, "on: nfp::Initialize is the stand's");
-    CHECK(peanuts_amiibo_force("_ZN2nn3nfc12IsNfcEnabledEv") == (void *)h_nfc_Enabled, "on: nfc::IsNfcEnabled too");
     CHECK(peanuts_amiibo_force("_ZN2nn3nfp99NotATakeOverEv") == NULL, "an nfp name it does not take over");
     CHECK(peanuts_amiibo_force("_ZN2nn2fs8MountRomEPKc") == NULL, "another service's name goes by");
-    int entries = 0, found = 0;
-    for (const hle_force_ent *e = __start_pnamiibo; e < __stop_pnamiibo; e++) { entries++; if (peanuts_amiibo_force(e->name) == e->fn && e->why && e->why[0]) found++; }
-    CHECK(entries == ENTRIES && found == entries, "every take-over of the table is found, with its reason");
+    static const char *names[] = {ENTRIES}; int found = 0;
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++) found += peanuts_amiibo_force(names[i]) != NULL;
+    CHECK(found == sizeof names / sizeof *names && found == 32, "every take-over of the table is found");
 
     CHECK(h_nfc_Enabled() == 1, "NFC is on");
     CHECK(h_nfp_LibState() == 0, "the library starts uninitialized");
@@ -191,6 +223,8 @@ int main(int argc, char **argv) {
     // the amiibo settings applet: already registered
     NfpDeviceHandle out; uint8_t registered = 0; memset(&ri, 0, sizeof ri);
     CHECK(h_nfp_Nick(&out, &registered, &ri, NULL, &ti) == RES_OK && registered == 1 && out.id == NFP_DEVICE_ID && !strcmp(ri.name, "Testfigure"), "nickname and owner: done");
+    out.id = 0; CHECK(h_nfp_Restorer(&out, NULL, &ti) == RES_OK && out.id == NFP_DEVICE_ID, "the restorer: nothing to do");
+    CHECK(applets == 2 && !applet_open, "each applet held the game out of focus and let it back in");
 
     // the game is done: unmount, and the tag leaves the stand a second later
     CHECK(h_nfp_Unmount(&dev) == RES_OK, "unmounted");
@@ -224,7 +258,7 @@ int main(int argc, char **argv) {
 
 
 def own_entries():
-    return re.findall(r'PN_FORCE\("(_ZN2nn3nf[cp][^"]+)"', SRC.read_text(encoding='utf-8'))
+    return re.findall(r'takeover\(\s*c"(_ZN2nn3nf[cp][^"]+)",\s*c"[^"]+",', SRC.read_text(encoding='utf-8'))
 
 
 class Wiring(unittest.TestCase):
@@ -235,12 +269,12 @@ class Wiring(unittest.TestCase):
         block = s[s.index('// ---------- nfc: the NFC library beside nfp ----------'):s.index('// ---------- vi: vsync event ----------')]
         code = ' '.join(re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', block, flags=re.S)).split())   # comments and spacing left out
         self.assertEqual(hashlib.sha256(code.encode()).hexdigest()[:16], '1bce2e44ac96a9eb',
-                         'the nfc/nfp block of hle_sdk16.c changed: amiibo goes through the stand (peanuts_amiibo.c). If the edit is meant, put the new digest here')
+                         'the nfc/nfp block of hle_sdk16.c changed: amiibo goes through the stand (host_os/amiibo.rs). If the edit is meant, put the new digest here')
         own = own_entries()
         theirs = set(re.findall(r'HLE_FORCE\("(_ZN2nn3nf[cp][^"]+)"', s))
         self.assertEqual(len(own), len(set(own)), 'no name twice in the stand\'s table')
-        self.assertEqual(set(own), theirs, 'peanuts_amiibo.c takes over exactly the symbols the upstream block does')
-        self.assertNotIn('HLE_FORCE("', SRC.read_text(encoding='utf-8'), 'none of them in hle.h\'s table, where the loader would die on the duplicate')
+        self.assertEqual(set(own), theirs, 'host_os/amiibo.rs takes over exactly the symbols the upstream block does')
+        self.assertNotIn('takeovers!', SRC.read_text(encoding='utf-8'), 'none of them in hle.h\'s table, where the loader would die on the duplicate')
 
     def test_loader_asks_the_stand_first(self):
         s = LOADER.read_text(encoding='utf-8')
@@ -274,36 +308,31 @@ class Wiring(unittest.TestCase):
 
     def test_host_build_and_bridge(self):
         cm = (ROOT / 'app/host/CMakeLists.txt').read_text(encoding='utf-8')
-        self.assertIn('engine/peanuts/peanuts_amiibo.c', cm)
         self.assertEqual(cm.count('DM_NSP_DIRECT PN_AMIIBO'), 2, 'both host kinds (per game, generic) define PN_AMIIBO')
         bridge = (ROOT / 'app/src/main/java/dev/peanuts/Bridge.java').read_text(encoding='utf-8')
         for name in ('amiiboStatus', 'amiiboPlace', 'amiiboRemove', 'amiiboWaitLib'):
             self.assertIn(f'public static native', bridge)
-            self.assertIn(f'Java_dev_peanuts_Bridge_{name}', SRC.read_text(encoding='utf-8'))
+            self.assertIn(f'Java_dev_peanuts_Bridge_{name}', (ROOT / 'crates/rt-companion/src/host/bridge.rs').read_text(encoding='utf-8'))
+            self.assertIn(f'Java_dev_peanuts_Bridge_{name}', cm)   # the VM looks it up by name: the link has to keep it
             self.assertRegex(bridge, rf'static native \w+ {name}\(')
 
 
 class Host(unittest.TestCase):
-    # ELF only: the table is a section the linker bounds with __start_ and __stop_ symbols, as on Android (Mach-O has none)
-    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc'), 'a C compiler for ELF (Linux) required')
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('cc'), 'a C compiler on Linux required')
     def test_virtual_tag(self):
         if __package__:
-            from .native_tools import host_hal_lib
+            from .native_tools import c_host_lib
         else:
-            from native_tools import host_hal_lib
-        lib = host_hal_lib()
+            from native_tools import c_host_lib
+        lib = c_host_lib('rt-horizon', 'c-services')
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            for d in ('peanuts', 'host', 'include'): (t / d).mkdir()
-            shutil.copy(SRC, t / 'peanuts' / SRC.name)
-            shutil.copy(ROOT / 'engine/include/pn_horizon.h', t / 'include')
-            shutil.copy(ROOT / 'engine/include/pn_rt_env.h', t / 'include')   # without PN_HAS_RT_CONFIG: the process's environment
-            (t / 'host' / 'hle.h').write_text(STAND_IN, encoding='utf-8')
             (t / 'harness.c').write_text(HARNESS, encoding='utf-8')
             out = t / 'data'; out.mkdir()
             exe = t / 'amiibo'
+            entries = ', '.join(f'"{name}"' for name in own_entries())
             cc = subprocess.run(['cc', '-O1', '-g', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', '-fsanitize=address,undefined',
-                                 f'-DENTRIES={len(own_entries())}', '-o', str(exe), str(t / 'harness.c'), str(lib), '-lpthread', '-ldl', '-lm'],
+                                 f'-DENTRIES={entries}', '-o', str(exe), str(t / 'harness.c'), str(lib), '-Wl,--gc-sections', '-lpthread', '-ldl', '-lm'],   # the other services' calls into the host go
                                 capture_output=True, text=True)
             self.assertEqual(cc.returncode, 0, cc.stderr[-4000:])
             env = {k: v for k, v in os.environ.items() if k != 'PN_AMIIBO'}

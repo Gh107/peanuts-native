@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! `dev.peanuts.Bridge`: the launcher's calls about the companion, the battery, online play and local rooms. The VM finds
+//! `dev.peanuts.Bridge`: the launcher's calls about the companion, the battery, online play, local rooms and amiibo. The VM finds
 //! them by name (`app/host/CMakeLists.txt` keeps them in the host).
 
 use super::text::Text;
@@ -19,6 +19,11 @@ unsafe extern "C" {
     fn nxhost_peanuts_local_room(out: *mut c_char, cap: usize) -> usize;
     safe fn nxhost_peanuts_local_kick(node: c_int) -> c_int;
     fn nxhost_peanuts_local_hosts(spec: *const c_char) -> c_int;
+    // rt-horizon host_os/amiibo.rs
+    fn nxhost_peanuts_amiibo_place(description: *const c_char) -> c_int;
+    safe fn nxhost_peanuts_amiibo_remove();
+    safe fn nxhost_peanuts_amiibo_wait_lib(was: c_int, ms: c_int) -> c_int;
+    fn nxhost_peanuts_amiibo_status(out: *mut c_char, cap: usize) -> usize;
 }
 
 /// A Java string of any text. `NewStringUTF` takes modified UTF-8 only and aborts under CheckJNI for anything else: a chain of
@@ -243,4 +248,44 @@ pub unsafe extern "system" fn Java_dev_peanuts_Bridge_localHosts(
 ) -> i32 {
     // SAFETY: the VM's, and a C string of it.
     unsafe { with_text(env, spec, |s| nxhost_peanuts_local_hosts(s)) }.unwrap_or(-1)
+}
+
+// ---- amiibo ----
+
+/// # Safety
+/// Called by the VM.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_peanuts_Bridge_amiiboStatus(
+    env: *mut JNIEnv,
+    _: jclass,
+) -> jstring {
+    // SAFETY: the VM's.
+    unsafe { java_string(env, &said::<512>(nxhost_peanuts_amiibo_status)) }
+}
+
+/// # Safety
+/// Called by the VM.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_peanuts_Bridge_amiiboPlace(
+    env: *mut JNIEnv,
+    _: jclass,
+    description: jstring,
+) -> i32 {
+    // SAFETY: the VM's, and a C string of it.
+    unsafe { with_text(env, description, |d| nxhost_peanuts_amiibo_place(d)) }.unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_Bridge_amiiboRemove(_: *mut JNIEnv, _: jclass) {
+    nxhost_peanuts_amiibo_remove();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_Bridge_amiiboWaitLib(
+    _: *mut JNIEnv,
+    _: jclass,
+    was: i32,
+    ms: i32,
+) -> i32 {
+    nxhost_peanuts_amiibo_wait_lib(was, ms)
 }

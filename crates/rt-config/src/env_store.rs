@@ -524,6 +524,11 @@ pub fn companion_env() -> CompanionEnv {
     }
 }
 
+/// `PN_AMIIBO=1`: the player turned amiibo on for this game (`rt-horizon` `host_os/amiibo.rs`).
+pub fn amiibo() -> bool {
+    pn_env_get("PN_AMIIBO") == Some(c"1")
+}
+
 /// `HOME`: the app's files folder.
 pub fn home() -> Option<&'static CStr> {
     pn_env_get("HOME")

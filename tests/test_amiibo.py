@@ -91,7 +91,7 @@ class Table(unittest.TestCase):
 
     def test_no_keys_and_no_dumps(self):
         """amiibo keys (key_retail.bin and the like) and dumps are never part of the repository; the app never asks for them"""
-        for p in list(PKG.glob('*.java')) + [REPO / 'engine/peanuts/peanuts_amiibo.c']:
+        for p in list(PKG.glob('*.java')) + [REPO / 'crates/rt-horizon/src/host_os/amiibo.rs']:
             text = p.read_text(encoding='utf-8').lower()
             for word in ('key_retail', 'locked-secret', 'unfixed-info', 'retail.bin', 'prod.keys'):
                 self.assertNotIn(word, text, f'{p.name} mentions {word}')
@@ -214,8 +214,8 @@ class InGame(unittest.TestCase):
         self.assertEqual(watch.count('UI.post(tick)'), 1, 'the ticks start in one place only (follow, with the library open)')
         tab = (PKG / 'AmiiboTab.java').read_text(encoding='utf-8')
         self.assertIn('return AmiiboSwitch.on(a, titleId) && (', tab, 'no amiibo tab in a game amiibo is off for')
-        host = (REPO / 'engine/peanuts/peanuts_amiibo.c').read_text(encoding='utf-8')
-        self.assertEqual(host.count('pthread_cond_broadcast(&g_lib_cv)'), 2, 'Initialize and Finalize wake the wait')
+        host = (REPO / 'crates/rt-horizon/src/host_os/amiibo.rs').read_text(encoding='utf-8')
+        self.assertEqual(host.count('LIBRARY.notify_all();'), 2, 'Initialize and Finalize wake the wait')
 
     def test_never_opens_unasked(self):
         """The quick menu opens only from the card's Choose"""

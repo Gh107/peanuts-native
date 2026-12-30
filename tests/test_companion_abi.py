@@ -32,7 +32,6 @@ class Bridge(unittest.TestCase):
         names = re.findall(r"\bnative [\w\[\]]+ (\w+)\(", bridge)
         self.assertGreater(len(names), 30)
         rust = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "crates").glob("*/src/**/*.rs"))
-        rust += (ROOT / "engine/peanuts/peanuts_amiibo.c").read_text(encoding="utf-8")
         kept = (ROOT / "app/host/CMakeLists.txt").read_text(encoding="utf-8")
         for name in names:
             self.assertRegex(rust, rf"fn Java_dev_peanuts_Bridge_{name}\(")

@@ -220,7 +220,7 @@ static void force_init(void) {
         }
 }
 static void *force_lookup(const char *name) {
-#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets engine/peanuts/peanuts_amiibo.c's nfc and nfp in place of hle_sdk16.c's; NULL for any other
+#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets crates/rt-horizon/src/host_os/amiibo.rs's nfc and nfp in place of hle_sdk16.c's; NULL for any other
     { void *peanuts_amiibo_force(const char *), *pn_hz_count_wrap(const char *, const char *, void *); void *p = peanuts_amiibo_force(name); if (p) return pn_hz_count_wrap("FORCE", name, p); }
 #endif
 #if PLAT_ANDROID   // the online hooks (engine/peanuts/net, Android's host only) win while PN_ONLINE=1

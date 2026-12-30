@@ -53,7 +53,7 @@ public final class Bridge {
     /** opMode(), or -1 when the host does not have it (an older libnxhost), is not loaded, or the game has not shown a frame yet (asking earlier would fix the mode) */
     public static int opModeSafe() { try { return opMode(); } catch (UnsatisfiedLinkError e) { return -1; } }
 
-    /** The amiibo stand (engine/peanuts/peanuts_amiibo.c) as "key=value" lines: lib, state, search, searching_ms, on, ready, reads, access */
+    /** The amiibo stand (crates/rt-horizon/src/host_os/amiibo.rs) as "key=value" lines: lib, state, search, searching_ms, on, ready, reads, access */
     public static native String amiiboStatus();
     /** Puts an amiibo on the stand (dev.peanuts.amiibo.AmiiboTag.describe): 1 the searching game found it, 2 kept for its next search, 0 refused */
     public static native int amiiboPlace(String desc);
