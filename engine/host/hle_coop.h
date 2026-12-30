@@ -1,4 +1,4 @@
-// Local wireless over IP through the portable co-op module (source pin and notices: app/host/CMakeLists.txt).
+// Local wireless over IP through the co-op module (crates/rt-multiplayer/src/local/node.rs; notices: engine/peanuts/coop).
 // Off unless DM_COOP is set (coop_env_node: DM_COOP = auto[:port] | join:<IPv4>[:port] | host:<port>, DM_UID, DM_COOP_INTERNET / DM_COOP_ROOM / DM_COOP_RELAY ...): unset,
 // dm_coop_node() is NULL and the nn::ldn / nn::socket / nn::pctl hooks (hle_offline.c, hle_net.c, hle_misc.c) keep their offline answers for every game, with no log line.
 // With a node, the nn::ldn calls are coop_ldn_* and the game's datagram sockets (descriptors COOP_FD_BASE.., made while the LDN is initialized) are coop_vnet_*; every other
@@ -6,14 +6,9 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
-#if NX_COOP_VENDOR
-#include "coop.h"
-#else
+#include "../include/pn_multiplayer.h"
+#if !NX_COOP_VENDOR
 // Built without the module (NX_COOP_VENDOR=0): dm_coop_node() is always NULL, so none of these is ever evaluated; they only let the hooks compile.
-typedef struct coop_node coop_node;
-typedef struct { int32_t fd; int16_t events, revents; } coop_pollfd;
-#define COOP_FD_BASE 0x100
-#define COOP_LDN_DEVICE_DISABLED 0x2CCBu
 #define coop_ldn_initialize(...) (COOP_LDN_DEVICE_DISABLED)
 #define coop_ldn_finalize(...) ((void)0)
 #define coop_ldn_state(...) (0)

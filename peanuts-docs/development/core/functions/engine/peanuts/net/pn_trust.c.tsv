@@ -1,6 +1,13 @@
 kind	name	function	commit	fate	where	test	why
-function	add_pin			moved	crates/rt-multiplayer/src/online/trust.rs::pn_mp_trust_add_pin	crates/rt-multiplayer/src/online/trust.rs::pin_table_respects_capacity_and_host_length	Pin table insertion, host trimming, and capacity checks moved to rt-multiplayer.
-function	add_pins_env			moved	crates/rt-multiplayer/src/online/trust.rs::pn_mp_trust_add_pins_env	crates/rt-multiplayer/src/online/trust.rs::pin_table_wildcard_case_insensitive_and_env_parsing	Comma-separated host=pin env list parsing moved to rt-multiplayer.
+function	add_pin			moved	crates/rt-multiplayer/src/online/trust.rs::add_pin	crates/rt-multiplayer/src/online/trust.rs::pin_table_respects_capacity_and_host_length	Pin table insertion, host trimming, and capacity checks moved to rt-multiplayer.
+function	add_pins_env			moved	crates/rt-multiplayer/src/online/trust.rs::add_pins_env	crates/rt-multiplayer/src/online/trust.rs::pin_table_wildcard_case_insensitive_and_env_parsing	Comma-separated host=pin env list parsing moved to rt-multiplayer.
 function	decode_pin			moved	crates/rt-multiplayer/src/online/trust.rs::decode_pin	crates/rt-multiplayer/src/online/trust.rs::decode_pin_accepts_base64_and_base64url	SPKI hex, base64, base64url, and sha256/ prefix decoding moved to rt-multiplayer.
 function	hexval			moved	crates/rt-multiplayer/src/online/trust.rs::hex_val	crates/rt-multiplayer/src/online/trust.rs::decode_pin_accepts_hex_upper_lower_and_prefix	ASCII hex nibble decoding moved into rt-multiplayer trust pin decoder.
-function	key_pinned			moved	crates/rt-multiplayer/src/online/trust.rs::pn_mp_trust_verify_redirected	crates/rt-multiplayer/src/online/trust.rs::redirected_forgiveness_policy_enforces_leaf_and_mask	Wildcard/case-insensitive SPKI digest matching and pin-forgiveness policy moved to rt-multiplayer; DER export and SHA-256 stay in C.
+function	key_pinned			moved	crates/rt-multiplayer/src/online/trust.rs::verify_redirected	crates/rt-multiplayer/src/online/trust.rs::redirected_forgiveness_policy_enforces_leaf_and_mask	Wildcard/case-insensitive SPKI digest matching and pin-forgiveness policy moved to rt-multiplayer; the key as DER and its SHA-256 in trust/tls.rs.
+function	init			moved	crates/rt-multiplayer/src/online/trust/tls.rs::load	tests/test_online_trust.py::Trust.test_provider_ca_and_base64_wildcard_pins	
+function	pn_trust_conf			moved	crates/rt-multiplayer/src/online/trust/tls.rs::pn_trust_conf	tests/test_online_trust.py::Trust.test_pins	The test runs the same callback and anchors outside a handshake.
+function	pn_trust_how			moved	crates/rt-multiplayer/src/online/trust/tls.rs::pn_trust_how	crates/rt-multiplayer/src/online/trust.rs::legacy_provider_and_trust_how_labels	
+function	pn_trust_set_system_dirs			moved	crates/rt-multiplayer/src/online/trust/tls.rs::pn_trust_set_system_dirs	tests/test_online_trust.py::Trust.test_pins	Only with the feature mbedtls, for the tests.
+function	pn_trust_system_count			gone			dead: nothing called it
+function	pn_trust_verify			moved	crates/rt-multiplayer/src/online/trust/tls.rs::pn_trust_verify	tests/test_online_trust.py::Trust.test_pins	Only with the feature mbedtls, for the tests.
+function	verify_redirected			moved	crates/rt-multiplayer/src/online/trust/tls.rs::verify_cb	tests/test_online_trust.py::Trust.test_pins	

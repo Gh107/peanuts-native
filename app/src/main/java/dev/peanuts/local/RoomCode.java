@@ -95,7 +95,7 @@ public final class RoomCode {
         return port < 1 ? null : new Endpoint(ip, port);
     }
 
-    /** The co-op module's LAN scope (coop_ldn.c coop_addr_allowed with COOP_SCOPE_LAN): loopback, RFC 1918 and 169.254/16 */
+    /** The co-op module's LAN scope (local/ldn.rs addr_allowed with COOP_SCOPE_LAN): loopback, RFC 1918 and 169.254/16 */
     public static boolean lan(int ip) {
         return ip >>> 24 == 127 || ip >>> 24 == 10 || ip >>> 20 == 0xAC1 || ip >>> 16 == 0xC0A8 || ip >>> 16 == 0xA9FE;
     }

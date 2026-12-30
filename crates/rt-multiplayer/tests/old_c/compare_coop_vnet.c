@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "old_coop_vnet.h"
-#include "pn_multiplayer.h"
+#include "rules.h"
 
 _Static_assert(PN_VNET_FD_BASE == OLD_VNET_FD_BASE, "FD_BASE");
 _Static_assert(PN_VNET_FD_MAX == OLD_VNET_FD_MAX, "FD_MAX");

@@ -69,7 +69,7 @@ int dm_coop_active_play(void) {
     return st == COOP_LS_AP_CREATED || st == COOP_LS_STATION_CONNECTED;
 }
 int dm_coop_vfd(int fd) { coop_node *n = dm_coop_node(); return n && fd >= COOP_FD_BASE && coop_vnet_is(n, fd); }
-// FreeBSD socket errnos (coop.h) -> Linux/Horizon numbers (35..65).
+// FreeBSD socket errnos -> Linux/Horizon numbers (35..65).
 static int bsd_to_linux(int e) {
     static const unsigned char lx[31] = {11, 115, 114, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 40, 36, 112, 113};
     return e >= 35 && e <= 65 ? lx[e - 35] : e;

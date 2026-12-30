@@ -407,6 +407,58 @@ pub fn opus_dump() -> Option<String> {
     get_var("DM_OPUS_DUMP")
 }
 
+/// What the start says of local wireless over IP (`rt-multiplayer` `local/node/env.rs`).
+pub struct CoopEnv {
+    /// `DM_COOP`: `auto[:<port>]`, `join:<IPv4>[:<port>]`, `host:<port>` or off.
+    pub coop: Option<&'static CStr>,
+    /// `DM_UID`: this device's player, 32 hex digits.
+    pub uid: Option<&'static CStr>,
+    /// `DM_COOP_JOIN`: the launcher's Join address.
+    pub join: Option<&'static CStr>,
+    /// `DM_COOP_INTERNET`, `DM_COOP_ROOM` and `DM_COOP_RELAY`: internet play, its room code and its relay.
+    pub internet: Option<&'static CStr>,
+    pub room: Option<&'static CStr>,
+    pub relay: Option<&'static CStr>,
+    /// `DM_COOP_TCP`: game datagrams over the control link.
+    pub tcp: Option<&'static CStr>,
+    /// `DM_COOP_DISCOVERY`: 0 dials no found hosts.
+    pub discovery: Option<&'static CStr>,
+}
+
+pub fn coop_env() -> CoopEnv {
+    CoopEnv {
+        coop: pn_env_get("DM_COOP"),
+        uid: pn_env_get("DM_UID"),
+        join: pn_env_get("DM_COOP_JOIN"),
+        internet: pn_env_get("DM_COOP_INTERNET"),
+        room: pn_env_get("DM_COOP_ROOM"),
+        relay: pn_env_get("DM_COOP_RELAY"),
+        tcp: pn_env_get("DM_COOP_TCP"),
+        discovery: pn_env_get("DM_COOP_DISCOVERY"),
+    }
+}
+
+/// What the start says of the servers online play may trust (`rt-multiplayer` `online/trust/tls.rs`).
+pub struct TrustEnv {
+    /// `PN_ONLINE_CA_FILE`: the provider's root certificate, a PEM file.
+    pub ca_file: Option<&'static CStr>,
+    /// `PN_ONLINE_PROVIDER`: the provider's name.
+    pub provider: Option<&'static CStr>,
+    /// `PN_ONLINE_PIN`: `host=key` pairs.
+    pub pin: Option<&'static CStr>,
+    /// `PN_NEXTENDO_PIN`: more of them, the tests' own.
+    pub nextendo_pin: Option<&'static CStr>,
+}
+
+pub fn trust_env() -> TrustEnv {
+    TrustEnv {
+        ca_file: pn_env_get("PN_ONLINE_CA_FILE"),
+        provider: pn_env_get("PN_ONLINE_PROVIDER"),
+        pin: pn_env_get("PN_ONLINE_PIN"),
+        nextendo_pin: pn_env_get("PN_NEXTENDO_PIN"),
+    }
+}
+
 /// `DM_ALLOC_BIG_ALIGN` (`rt-memory` `sa_align`).
 pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")

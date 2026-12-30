@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Server TLS SPKI pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy
-//! (`engine/peanuts/net/pn_trust.c`). Mbed TLS certificate parsing, SPKI DER export, SHA-256 hashing, SSL config wiring,
-//! and `pthread_once` stay in C.
+//! Server TLS SPKI pin decoding, host pin table, provider selection, and redirected-certificate pin-forgiveness policy.
+//! [`tls`] applies it to the connections of `nn::ssl` (`engine/peanuts/net/pn_ssl.c`), where Mbed TLS is linked.
 
 use std::ffi::{CStr, c_char, c_int};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
+
+#[cfg(any(target_os = "android", feature = "mbedtls"))]
+pub mod tls;
 
 /// Maximum number of host-to-SPKI-pin entries kept in one [`PnTrustPins`] table.
 pub const PN_TRUST_PIN_MAX: usize = 16;
@@ -215,6 +216,24 @@ pub fn is_legacy_provider(provider: Option<&[u8]>) -> bool {
     }
 }
 
+/// Applies [`can_forgive_redirected`]: a certificate whose key is pinned to `host` has its `flags` cleared. Whether it was.
+pub fn verify_redirected(
+    pins: &PnTrustPins,
+    host: &[u8],
+    sha256: &[u8; PN_TRUST_SHA256_LEN],
+    depth: c_int,
+    has_next: bool,
+    flags: &mut u32,
+    forgive_mask: u32,
+) -> bool {
+    let forgiven =
+        can_forgive_redirected(depth, has_next, *flags, forgive_mask) && pins.matches(host, sha256);
+    if forgiven {
+        *flags = 0;
+    }
+    forgiven
+}
+
 /// Human-readable description of what a server certificate was verified against, for logs.
 pub fn trust_how_cstr(pinned: bool, redirected: bool, has_provider_ca: bool) -> &'static CStr {
     if pinned {
@@ -224,202 +243,6 @@ pub fn trust_how_cstr(pinned: bool, redirected: bool, has_provider_ca: bool) -> 
     } else {
         c"the system's CAs"
     }
-}
-
-/// Decodes a pin string (`s`, length `n`) into 32 bytes at `out`.
-///
-/// # Safety
-/// `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_decode_pin(s: *const c_char, n: usize, out: *mut u8) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if s.is_null() || out.is_null() || n == 0 {
-            return false;
-        }
-        // SAFETY: caller guarantees `s` is readable for `n` bytes.
-        let bytes = unsafe { slice::from_raw_parts(s.cast::<u8>(), n) };
-        let Some(digest) = decode_pin(bytes) else {
-            return false;
-        };
-        // SAFETY: caller guarantees `out` is writable for 32 bytes.
-        unsafe { out.copy_from_nonoverlapping(digest.as_ptr(), PN_TRUST_SHA256_LEN) };
-        true
-    }))
-    .unwrap_or(false)
-}
-
-/// Adds one `host` / `pin` entry to `pins`.
-///
-/// # Safety
-/// `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_add_pin(
-    pins: *mut PnTrustPins,
-    host: *const c_char,
-    hn: usize,
-    pin: *const c_char,
-    n: usize,
-) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if pins.is_null() || host.is_null() || pin.is_null() || hn == 0 || n == 0 {
-            return false;
-        }
-        // SAFETY: caller guarantees valid pointers and slice lengths.
-        let (pins, host_bytes, pin_bytes) = unsafe {
-            (
-                &mut *pins,
-                slice::from_raw_parts(host.cast::<u8>(), hn),
-                slice::from_raw_parts(pin.cast::<u8>(), n),
-            )
-        };
-        pins.add_pin(host_bytes, pin_bytes)
-    }))
-    .unwrap_or(false)
-}
-
-/// Parses a comma-separated `host=pin` environment string into `pins`.
-///
-/// # Safety
-/// `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_add_pins_env(pins: *mut PnTrustPins, env: *const c_char) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if pins.is_null() || env.is_null() {
-            return;
-        }
-        // SAFETY: caller guarantees `pins` is writable and `env` is a NUL-terminated C string.
-        let (pins, bytes) = unsafe { (&mut *pins, CStr::from_ptr(env).to_bytes()) };
-        pins.add_pins_env(bytes);
-    }));
-}
-
-/// Adds the legacy Nextendo default SPKI pins to `pins`.
-///
-/// # Safety
-/// `pins` must be a valid writable pointer to [`PnTrustPins`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_add_legacy_defaults(pins: *mut PnTrustPins) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if pins.is_null() {
-            return;
-        }
-        // SAFETY: caller guarantees `pins` is writable.
-        unsafe { (*pins).add_legacy_defaults() };
-    }));
-}
-
-/// Returns true if `(host, sha256)` matches an entry in `pins`.
-///
-/// # Safety
-/// `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_pins_match(
-    pins: *const PnTrustPins,
-    host: *const c_char,
-    sha256: *const u8,
-) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if pins.is_null() || host.is_null() || sha256.is_null() {
-            return false;
-        }
-        // SAFETY: caller guarantees valid pointers and 32 readable bytes at `sha256`.
-        let (pins, host_bytes, digest_slice) = unsafe {
-            (
-                &*pins,
-                CStr::from_ptr(host).to_bytes(),
-                slice::from_raw_parts(sha256, PN_TRUST_SHA256_LEN),
-            )
-        };
-        let Ok(digest): Result<&[u8; PN_TRUST_SHA256_LEN], _> = digest_slice.try_into() else {
-            return false;
-        };
-        pins.matches(host_bytes, digest)
-    }))
-    .unwrap_or(false)
-}
-
-/// Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_mp_trust_can_forgive(
-    depth: c_int,
-    has_next: bool,
-    flags: u32,
-    forgive_mask: u32,
-) -> bool {
-    catch_unwind(|| can_forgive_redirected(depth, has_next, flags, forgive_mask)).unwrap_or(false)
-}
-
-/// Applies redirected-certificate pin-forgiveness policy.
-///
-/// If eligible per [`pn_mp_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
-/// to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
-///
-/// # Safety
-/// `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_verify_redirected(
-    pins: *const PnTrustPins,
-    host: *const c_char,
-    sha256: *const u8,
-    depth: c_int,
-    has_next: bool,
-    flags: *mut u32,
-    forgive_mask: u32,
-) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if pins.is_null() || host.is_null() || sha256.is_null() || flags.is_null() {
-            return false;
-        }
-        // SAFETY: caller guarantees valid pointers per contract above.
-        let (pins, host_bytes, digest_slice, flags_ref) = unsafe {
-            (
-                &*pins,
-                CStr::from_ptr(host).to_bytes(),
-                slice::from_raw_parts(sha256, PN_TRUST_SHA256_LEN),
-                &mut *flags,
-            )
-        };
-        if !can_forgive_redirected(depth, has_next, *flags_ref, forgive_mask) {
-            return false;
-        }
-        let Ok(digest): Result<&[u8; PN_TRUST_SHA256_LEN], _> = digest_slice.try_into() else {
-            return false;
-        };
-        if pins.matches(host_bytes, digest) {
-            *flags_ref = 0;
-            return true;
-        }
-        false
-    }))
-    .unwrap_or(false)
-}
-
-/// True when `provider` selects legacy Nextendo defaults (NULL, empty, or `"nextendo"` case-insensitively).
-///
-/// # Safety
-/// When non-null, `provider` must be a NUL-terminated C string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_mp_trust_is_legacy_provider(provider: *const c_char) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if provider.is_null() {
-            return true;
-        }
-        // SAFETY: caller guarantees `provider` is a NUL-terminated C string.
-        let bytes = unsafe { CStr::from_ptr(provider).to_bytes() };
-        is_legacy_provider(Some(bytes))
-    }))
-    .unwrap_or(false)
-}
-
-/// Static NUL-terminated log label describing what a server certificate was verified against.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_mp_trust_how(
-    pinned: bool,
-    redirected: bool,
-    has_provider_ca: bool,
-) -> *const c_char {
-    catch_unwind(|| trust_how_cstr(pinned, redirected, has_provider_ca).as_ptr())
-        .unwrap_or_else(|_| c"the system's CAs".as_ptr())
 }
 
 #[cfg(test)]
@@ -571,34 +394,30 @@ mod tests {
 
         // Eligible leaf with forgivable flags -> cleared and pinned.
         let mut flags = NOT_TRUSTED | CN_MISMATCH;
-        let ok = unsafe {
-            pn_mp_trust_verify_redirected(
-                &pins,
-                c"GAME.EXAMPLE".as_ptr(),
-                SAMPLE_BYTES.as_ptr(),
-                0,
-                false,
-                &mut flags,
-                FORGIVE,
-            )
-        };
+        let ok = verify_redirected(
+            &pins,
+            b"GAME.EXAMPLE",
+            &SAMPLE_BYTES,
+            0,
+            false,
+            &mut flags,
+            FORGIVE,
+        );
         assert!(ok);
         assert_eq!(flags, 0);
 
         // Expired or future certs are never forgiven, even with a matching pin.
         for bad_flags in [EXPIRED, FUTURE, NOT_TRUSTED | EXPIRED, CN_MISMATCH | FUTURE] {
             let mut f = bad_flags;
-            let forgiven = unsafe {
-                pn_mp_trust_verify_redirected(
-                    &pins,
-                    c"game.example".as_ptr(),
-                    SAMPLE_BYTES.as_ptr(),
-                    0,
-                    false,
-                    &mut f,
-                    FORGIVE,
-                )
-            };
+            let forgiven = verify_redirected(
+                &pins,
+                b"game.example",
+                &SAMPLE_BYTES,
+                0,
+                false,
+                &mut f,
+                FORGIVE,
+            );
             assert!(!forgiven);
             assert_eq!(f, bad_flags);
         }
@@ -610,34 +429,30 @@ mod tests {
             (0, false, 0),
         ] {
             let mut f = start_flags;
-            let forgiven = unsafe {
-                pn_mp_trust_verify_redirected(
-                    &pins,
-                    c"game.example".as_ptr(),
-                    SAMPLE_BYTES.as_ptr(),
-                    depth,
-                    has_next,
-                    &mut f,
-                    FORGIVE,
-                )
-            };
+            let forgiven = verify_redirected(
+                &pins,
+                b"game.example",
+                &SAMPLE_BYTES,
+                depth,
+                has_next,
+                &mut f,
+                FORGIVE,
+            );
             assert!(!forgiven);
             assert_eq!(f, start_flags);
         }
 
         // Unmatched host leaves flags unchanged.
         let mut f = NOT_TRUSTED;
-        let forgiven = unsafe {
-            pn_mp_trust_verify_redirected(
-                &pins,
-                c"other.example".as_ptr(),
-                SAMPLE_BYTES.as_ptr(),
-                0,
-                false,
-                &mut f,
-                FORGIVE,
-            )
-        };
+        let forgiven = verify_redirected(
+            &pins,
+            b"other.example",
+            &SAMPLE_BYTES,
+            0,
+            false,
+            &mut f,
+            FORGIVE,
+        );
         assert!(!forgiven);
         assert_eq!(f, NOT_TRUSTED);
     }
@@ -651,90 +466,9 @@ mod tests {
         assert!(is_legacy_provider(Some(b"NEXTENDO")));
         assert!(!is_legacy_provider(Some(b"rustendo")));
 
-        unsafe {
-            assert!(pn_mp_trust_is_legacy_provider(std::ptr::null()));
-            assert!(pn_mp_trust_is_legacy_provider(c"".as_ptr()));
-            assert!(pn_mp_trust_is_legacy_provider(c"Nextendo".as_ptr()));
-            assert!(!pn_mp_trust_is_legacy_provider(c"rustendo".as_ptr()));
-
-            assert_eq!(
-                CStr::from_ptr(pn_mp_trust_how(true, true, true)),
-                c"its pinned key"
-            );
-            assert_eq!(
-                CStr::from_ptr(pn_mp_trust_how(false, true, true)),
-                c"the provider's CA"
-            );
-            assert_eq!(
-                CStr::from_ptr(pn_mp_trust_how(false, true, false)),
-                c"the system's CAs"
-            );
-            assert_eq!(
-                CStr::from_ptr(pn_mp_trust_how(false, false, true)),
-                c"the system's CAs"
-            );
-        }
-    }
-
-    #[test]
-    fn ffi_null_and_roundtrip_safety() {
-        let mut out = [0u8; 32];
-        unsafe {
-            assert!(!pn_mp_trust_decode_pin(
-                std::ptr::null(),
-                64,
-                out.as_mut_ptr()
-            ));
-            assert!(!pn_mp_trust_decode_pin(
-                c"00".as_ptr(),
-                2,
-                std::ptr::null_mut()
-            ));
-            assert!(pn_mp_trust_decode_pin(
-                SAMPLE_HEX.as_ptr().cast(),
-                SAMPLE_HEX.len(),
-                out.as_mut_ptr()
-            ));
-            assert_eq!(out, SAMPLE_BYTES);
-
-            let mut pins = PnTrustPins::EMPTY;
-            pn_mp_trust_add_pins_env(std::ptr::null_mut(), c"a=b".as_ptr());
-            pn_mp_trust_add_pins_env(&mut pins, std::ptr::null());
-            pn_mp_trust_add_legacy_defaults(std::ptr::null_mut());
-            assert!(!pn_mp_trust_pins_match(
-                std::ptr::null(),
-                c"a".as_ptr(),
-                out.as_ptr()
-            ));
-            assert!(!pn_mp_trust_pins_match(
-                &pins,
-                std::ptr::null(),
-                out.as_ptr()
-            ));
-            assert!(!pn_mp_trust_pins_match(
-                &pins,
-                c"a".as_ptr(),
-                std::ptr::null()
-            ));
-            let mut flags = 1u32;
-            assert!(!pn_mp_trust_verify_redirected(
-                &pins,
-                c"a".as_ptr(),
-                out.as_ptr(),
-                0,
-                false,
-                std::ptr::null_mut(),
-                1
-            ));
-            assert!(!pn_mp_trust_verify_redirected(
-                std::ptr::null(),
-                c"a".as_ptr(),
-                out.as_ptr(),
-                0,
-                false,
-                &mut flags,
-                1
-            ));
-        }
+        assert_eq!(trust_how_cstr(true, true, true), c"its pinned key");
+        assert_eq!(trust_how_cstr(false, true, true), c"the provider's CA");
+        assert_eq!(trust_how_cstr(false, true, false), c"the system's CAs");
+        assert_eq!(trust_how_cstr(false, false, true), c"the system's CAs");
     }
 }

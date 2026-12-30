@@ -22,7 +22,7 @@ A function other files call, and a file, take the prefix of the folder's subsyst
 | `engine/host/android/` | `<what>_android.c` | `nxin_` for the input map; `nxhost_` only for what `libnxhost.so` exports |
 | `engine/peanuts/` | `peanuts_<what>.c` | `pn_`; `nxhost_` only for what `libnxhost.so` exports |
 | `engine/peanuts/net/` | `pn_<what>` | `pn_` |
-| `engine/peanuts/coop/` | `coop_<what>` | `coop_`; `cplat_` for co-op's platform layer |
+| `crates/rt-multiplayer/src/local/node/` | `<what>.rs` | `coop_` for its C interface |
 | `engine/peanuts/import/` | `nx_<format>`, `nximport_<what>` | `nx_` for the Switch formats (NCA, NCZ, crypto), `nximport_` for the importer's API |
 
 - A file's own helper is `static` and needs no prefix.

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "old_coop_mpnet.h"
-#include "pn_multiplayer.h"
+#include "rules.h"
 
 _Static_assert(sizeof(PnCoopBucket) == sizeof(old_mp_bucket) &&
                sizeof(PnCoopFailIp) == sizeof(old_mp_fail_ip) &&

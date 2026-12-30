@@ -8,3 +8,20 @@ function	port_used			moved	crates/rt-multiplayer/src/local/vnet.rs::port_used	te
 function	q_free			moved	crates/rt-multiplayer/src/local/vnet.rs::pn_hz_vnet_close	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
 function	sa_put			moved	crates/rt-multiplayer/src/local/vnet.rs::sa_put	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
 function	want_log			moved	crates/rt-multiplayer/src/local/vnet.rs::want_log	tests/test_coop_vnet_old_c.py::TestCoopVnetOldC.test_same_results_as_the_old_c	
+function	coop_vnet_bind			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_bind	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	coop_vnet_close			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_close	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_connect			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_connect	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_fcntl			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_fcntl	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	coop_vnet_getpeername			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_getpeername	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_getsockname			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_getsockname	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_getsockopt			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_getsockopt	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_ioctl			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_ioctl	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_is			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_is	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_poll			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_poll	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_recvfrom			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_recvfrom	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	coop_vnet_select			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_select	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_sendto			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_sendto	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	coop_vnet_setsockopt			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_setsockopt	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_the_same_socket_calls	
+function	coop_vnet_socket			moved	crates/rt-multiplayer/src/local/node/sockets.rs::coop_vnet_socket	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cvnet_deliver			moved	crates/rt-multiplayer/src/local/node/datagrams.rs::deliver	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cvnet_reset			gone			replaced by the drop of the node's State

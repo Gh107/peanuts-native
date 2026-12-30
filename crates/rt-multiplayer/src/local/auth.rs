@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The rules are based on pokopia-native's C implementation in engine/peanuts/coop/coop_auth.c (MIT, the LICENSE in that folder).
+// The rules are based on pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE).
 //! Peanuts Co-op's internet play: the room code, the proofs of a link's handshake, its keys, the tag of every message and the
 //! window that refuses a repeated datagram (`engine/peanuts/coop`). HMAC-SHA256 is RFC 2104, HKDF is RFC 5869.
 //!
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 pub const CAUTH_TAG: usize = 16;
 pub const CAUTH_NONCE: usize = 16;
 
-/// A room code's symbols, and its shown form with the NUL (`coop.h`'s `COOP_ROOM_LEN` and `COOP_ROOM_SHOWN`).
+/// A room code's symbols, and its shown form with the NUL.
 const ROOM_LEN: usize = 16;
 const ROOM_SHOWN: usize = ROOM_LEN + 4;
 /// Crockford's base32.
@@ -146,7 +146,7 @@ unsafe fn put(out: *mut u8, bytes: &[u8]) {
 ///
 /// # Safety
 /// Both readable for `n` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cct_eq(a: *const c_void, b: *const c_void, n: usize) -> c_int {
     let (a, b) = (a.cast::<u8>(), b.cast::<u8>());
     // SAFETY: the caller's n bytes; volatile, so that the compiler adds no exit of its own
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn cct_eq(a: *const c_void, b: *const c_void, n: usize) ->
 ///
 /// # Safety
 /// `p` writable for `n` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cwipe(p: *mut c_void, n: usize) {
     for i in 0..n {
         // SAFETY: the caller's n bytes
@@ -172,7 +172,7 @@ pub unsafe extern "C" fn cwipe(p: *mut c_void, n: usize) {
 ///
 /// # Safety
 /// `text` null or NUL-terminated; `out` writable for 17 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn coop_room_normalize(text: *const c_char, out: *mut c_char) -> c_int {
     if text.is_null() {
         return 0;
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn coop_room_normalize(text: *const c_char, out: *mut c_ch
 ///
 /// # Safety
 /// `out` writable for 17 bytes; `random` fills the bytes it is given.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn coop_room_new(
     out: *mut c_char,
     random: unsafe extern "C" fn(p: *mut c_void, n: usize),
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn coop_room_new(
 ///
 /// # Safety
 /// `norm` NUL-terminated; `out` writable for 20 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn coop_room_format(norm: *const c_char, out: *mut c_char) {
     // SAFETY: the caller's
     let norm = unsafe { CStr::from_ptr(norm) };
@@ -246,7 +246,7 @@ pub unsafe extern "C" fn coop_room_format(norm: *const c_char, out: *mut c_char)
 ///
 /// # Safety
 /// `norm` NUL-terminated; the outputs writable for their bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn croom_keys(norm: *const c_char, k_auth: *mut u8, room_id: *mut u8) {
     // SAFETY: the caller's
     let norm = unsafe { CStr::from_ptr(norm) };
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn croom_keys(norm: *const c_char, k_auth: *mut u8, room_i
 ///
 /// # Safety
 /// `k_auth` readable for 32 bytes, the nonces for 16, `hello` for `hello_size` (null when 0); `out` writable for 32.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cauth_proof(
     k_auth: *const u8,
     host: c_int,
@@ -301,7 +301,7 @@ pub unsafe extern "C" fn cauth_proof(
 ///
 /// # Safety
 /// `link` writable; `k_auth` readable for 32 bytes, the nonces for 16.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cauth_link_keys(
     link: *mut PnCoopLink,
     k_auth: *const u8,
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn cauth_link_keys(
 ///
 /// # Safety
 /// `k` a key of [`cauth_link_keys`]; `head` readable for 5 bytes, `body` for `n`; `tag` writable for 16 and not part of them.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cauth_frame_tag(
     k: *const PnCoopHmac,
     seq: u64,
@@ -380,7 +380,7 @@ pub unsafe extern "C" fn cauth_frame_tag(
 ///
 /// # Safety
 /// `k` a key of [`cauth_link_keys`]; `packet` readable for `n` bytes; `tag` writable for 16 and not part of them.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cauth_udp_tag(
     k: *const PnCoopHmac,
     packet: *const u8,
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn cauth_udp_tag(
 ///
 /// # Safety
 /// `max` and `window` the link's own.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn cauth_replay_ok(max: *mut u64, window: *mut u64, seq: u64) -> c_int {
     // SAFETY: the caller's
     let (max, window) = unsafe { (&mut *max, &mut *window) };

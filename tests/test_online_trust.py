@@ -1,52 +1,28 @@
-"""engine/peanuts/net/pn_trust.c on the PC (Play together, #1195 point 4): a pinned key is taken only for the host it is pinned to, and never past an expired
-certificate or one not valid yet. Builds engine/peanuts/net/tests/pn_trust_test.c with the vendored Mbed TLS (-O0, in parallel) and runs it on the test
-certificates beside it. Skipped without a C compiler."""
+"""The server trust of online play, crates/rt-multiplayer/src/online/trust/tls.rs, on the PC (Play together, #1195 point 4): a pinned key is taken only for the
+host it is pinned to, and never past an expired certificate or one not valid yet. Builds crates/rt-multiplayer/tests/trust/trust_test.c with the vendored
+Mbed TLS (-O0, in parallel) and runs it on the test certificates beside it. Skipped without a C compiler."""
 import concurrent.futures
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 if __package__:
-    from .native_tools import host_hal_lib
+    from .native_tools import HOST_CC, ROOT, c_host_lib
 else:
-    from native_tools import host_hal_lib
+    from native_tools import HOST_CC, ROOT, c_host_lib
 
-ROOT = Path(__file__).resolve().parents[1]
-NET = ROOT / 'engine/peanuts/net'
+TRUST = ROOT / 'crates/rt-multiplayer/tests/trust'
 MBED = ROOT / 'third_party/mbedtls'
-CC = shutil.which(os.environ.get('CC', 'cc'))
-
-
-@unittest.skipUnless(CC, 'no C compiler')
-class Trust(unittest.TestCase):
-    def test_pins(self):
-        rt_lib = host_hal_lib()
-        flags = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(NET), '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
-        srcs = sorted((MBED / 'library').glob('*.c')) + [NET / 'pn_trust.c', NET / 'tests/pn_trust_test.c']
-        with tempfile.TemporaryDirectory() as d:
-            def build(src):
-                obj = Path(d) / (src.parent.name + '_' + src.stem + '.o')
-                r = subprocess.run([CC, *flags, '-c', str(src), '-o', str(obj)], capture_output=True, text=True)
-                return obj, src, r
-            with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-                done = list(pool.map(build, srcs))
-            for obj, src, r in done:
-                self.assertEqual(r.returncode, 0, f'{src}: {r.stderr}')
-            exe = Path(d) / 'pn_trust_test'
-            r = subprocess.run([CC, *[str(o) for o, _, _ in done], str(rt_lib), '-o', str(exe), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            r = subprocess.run([str(exe), str(NET / 'tests')], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn('all ok', r.stdout)
-
-    def test_provider_ca_and_base64_wildcard_pins(self):
-        rt_lib = host_hal_lib()
-        flags = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(NET), '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
-        harness = r'''
-#include "pn_trust.h"
+FLAGS = ['-O0', '-w', '-I', str(MBED / 'include'), '-I', str(ROOT / 'engine/peanuts/net'), '-I', str(ROOT / 'engine/include'),
+         '-DMBEDTLS_USER_CONFIG_FILE="pn_mbedtls_config.h"']
+# a provider with a CA file and a wildcard pin in base64
+PROVIDER = r'''
+#include "pn_multiplayer.h"
+#include <mbedtls/x509_crt.h>
+uint32_t pn_trust_verify(pn_trust_t *t, mbedtls_x509_crt *chain);
+void pn_trust_set_system_dirs(const char *const *dirs);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,24 +45,41 @@ int main(int argc, char **argv) {
     return 0;
 }
 '''
+
+
+def compiled(src, obj):
+    r = subprocess.run([HOST_CC, *FLAGS, '-c', str(src), '-o', str(obj)], capture_output=True, text=True)
+    if r.returncode: raise AssertionError(f'{src}: {r.stderr}')
+    return obj
+
+
+class Trust(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rust = c_host_lib('rt-multiplayer', 'mbedtls')   # skips without a C compiler
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        srcs = sorted((MBED / 'library').glob('*.c'))
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+            cls.mbed = list(pool.map(compiled, srcs, [Path(cls.tmp.name) / f'{s.stem}.o' for s in srcs]))
+
+    def run_test(self, src):
         with tempfile.TemporaryDirectory() as d:
-            hp = Path(d) / 'provider_trust_test.c'
-            hp.write_text(harness, encoding='utf-8', newline='\n')
-            srcs = sorted((MBED / 'library').glob('*.c')) + [NET / 'pn_trust.c', hp]
-            def build(src):
-                obj = Path(d) / (src.parent.name + '_' + src.stem + '.o')
-                r = subprocess.run([CC, *flags, '-c', str(src), '-o', str(obj)], capture_output=True, text=True)
-                return obj, src, r
-            with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-                done = list(pool.map(build, srcs))
-            for obj, src, r in done:
-                self.assertEqual(r.returncode, 0, f'{src}: {r.stderr}')
-            exe = Path(d) / 'provider_trust_test'
-            r = subprocess.run([CC, *[str(o) for o, _, _ in done], str(rt_lib), '-o', str(exe), '-lpthread', '-ldl', '-lm'], capture_output=True, text=True)
+            exe = Path(d) / 'trust'
+            r = subprocess.run([HOST_CC, str(compiled(src, Path(d) / 'test.o')), str(self.rust), *map(str, self.mbed), '-o', str(exe), '-lpthread', '-ldl', '-lm'],
+                               capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            r = subprocess.run([str(exe), str(NET / 'tests')], capture_output=True, text=True)
+            r = subprocess.run([str(exe), str(TRUST)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('all ok', r.stdout)
+
+    def test_pins(self):
+        self.run_test(TRUST / 'trust_test.c')
+
+    def test_provider_ca_and_base64_wildcard_pins(self):
+        src = Path(self.tmp.name) / 'provider.c'
+        src.write_text(PROVIDER, encoding='utf-8', newline='\n')
+        self.run_test(src)
 
 
 if __name__ == '__main__':
