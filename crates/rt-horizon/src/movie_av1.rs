@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! AV1 decoder selection and dav1d frame-parallel settings from hle_movie_av1.c.
+//! AV1 decoder selection and dav1d frame-parallel settings, of `av1_decoder.rs`.
 //! The host probes the codec and owns all decoder and picture lifetimes.
 
 use std::ffi::{CStr, c_char, c_long};

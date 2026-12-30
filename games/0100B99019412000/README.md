@@ -75,7 +75,7 @@ With the speed right at every rate, the frame rate is a choice: 60 (the default)
 
 General host changes first needed here; each applies to every game:
 
-- **32 outputs for AAC movie decoders and one AAC frame from `GetOutputBufferSize`** (`MD_NOUT_AAC` in `hle_movie.c`): [AAC decoders offer at most 32 outputs](../../peanuts-docs/reference/movies.md#aac-decoders-offer-at-most-32-outputs), [AAC output buffer size is one frame](../../peanuts-docs/reference/movies.md#aac-output-buffer-size-is-one-frame).
+- **32 outputs for AAC movie decoders and one AAC frame from `GetOutputBufferSize`** (`MD_NOUT_AAC` in `host_os/movie.rs`): [AAC decoders offer at most 32 outputs](../../peanuts-docs/reference/movies.md#aac-decoders-offer-at-most-32-outputs), [AAC output buffer size is one frame](../../peanuts-docs/reference/movies.md#aac-output-buffer-size-is-one-frame).
 - **Advanced blend modes** (`blend_st`, `adv_blend`): [Advanced blend modes as Porter-Duff factors](../../peanuts-docs/reference/rendering.md#advanced-blend-modes-as-porter-duff-factors).
 - **A value filter for `DM_PROBE_POLL`** (`=<value>`, for a word that changes often before the bad store): [05, Probes without a debugger](../../peanuts-docs/agents/05-debugging.md#probes-without-a-debugger-dm_probe).
 

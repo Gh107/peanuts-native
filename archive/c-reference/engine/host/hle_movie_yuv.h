@@ -1,4 +1,4 @@
-// libvpx pictures to the layouts games read (hle_movie.c), shared with the Switch 2 decoder API (hle_codec_video.c)
+// libvpx pictures to the layouts games read (hle_movie.c)
 #pragma once
 #include <stdint.h>
 #include "vpx/vpx_image.h"

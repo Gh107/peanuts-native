@@ -1,2 +1,18 @@
 kind	name	function	commit	fate	where	test	why
 function	t_chmap			gone			replaced by crates/rt-horizon/src/movie_aac.rs::frames_in_another_channel_count, with the mapping it tested
+function	t_resample			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	mk_pps			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	mk_slice			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	mk_sps			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	run			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	t_reorder_measure			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	t_rgba			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	t_sps			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	t_yuv			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	tw_nal			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	tw_se			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	tw_u			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	tw_ue			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	unhex			gone			replaced by the tests in crates/rt-horizon/src/movie_avc/stream/tests.rs, movie_avc/tests.rs, movie_picture.rs and movie_convert.rs, which have its cases
+function	main			gone			replaced by the tests in crates/rt-horizon/src/av1_decoder/tests.rs, which have its cases
+function	t_mck			gone			replaced by the tests in crates/rt-horizon/src/av1_decoder/tests.rs, which have its cases

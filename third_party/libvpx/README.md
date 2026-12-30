@@ -2,7 +2,7 @@
 
 The VP8 and VP9 decoders from libvpx v1.17.0 (upstream commit `6df3ec3`, 2026-08-20), unmodified. Upstream: <https://chromium.googlesource.com/webm/libvpx> (mirror <https://github.com/webmproject/libvpx>).
 License: BSD 3-Clause, see `LICENSE`; the patent grant is in `PATENTS`, the authors in `AUTHORS`.
-The host decodes the games' VP8 and VP9 movies with it (`engine/host/hle_movie.c`, Fire Emblem Engage's cutscenes and Pokemon Brilliant Diamond's opening movies). `app/host/CMakeLists.txt` builds every `.c` here into the static library `vpx`, which goes into each game's host.
+The host decodes the games' VP8 and VP9 movies with it (`crates/rt-horizon/src/host_os/movie.rs`, Fire Emblem Engage's cutscenes and Pokemon Brilliant Diamond's opening movies). `app/host/CMakeLists.txt` builds every `.c` here into the static library `vpx`, which goes into each game's host.
 
 Only the files that build needs are kept: the 116 sources libvpx's own build compiles for this configuration, and the headers they include. `config/` holds what `configure` generated (`vpx_config.h`, `vpx_version.h`, the `*_rtcd.h` dispatch headers). One arm64 configuration, generated for an arm64 Darwin target as below, serves the Android arm64 build too; NEON is used directly, with no run-time CPU detection. To regenerate, run in an empty directory:
 

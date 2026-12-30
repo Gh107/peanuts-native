@@ -235,7 +235,7 @@ pub extern "C" fn dm_guest_suspended() -> c_int {
 }
 
 /// Where a guest thread stops. A host thread that runs guest code (the movie decoder calling the game's operator delete,
-/// `hle_movie.c`) is no guest thread of the suspended app and goes on.
+/// `movie.rs`) is no guest thread of the suspended app and goes on.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_guest_suspend_wait() {
     if !SUSPENDED.load(SeqCst) || pn_in_host_work() != 0 || dm_is_guest_thread() == 0 {

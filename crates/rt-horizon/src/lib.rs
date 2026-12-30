@@ -7,8 +7,8 @@
 //! - [`add_on`]: the add-on content (DLC) a game is told it has (`host_os/misc.rs`).
 //! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
-//! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
-//! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
+//! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`host_os/audio_renderer.rs`).
+//! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`host_os/audio_renderer.rs`).
 //! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`host_os/sf.rs`).
 //! - [`audren_svc`]: that service's renderer, its updates and mix ([`audren_service`]).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`host_os/cheats.rs`).
@@ -30,7 +30,7 @@
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
 //! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table, the
-//!   hardware Opus decoders and the services (accounts, time, modules loaded at run time, host sessions, the offline network
+//!   hardware Opus decoders and the services (sound, accounts, time, modules loaded at run time, host sessions, the offline network
 //!   services, the keyboard, ...), in the Android host only.
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).
@@ -42,10 +42,10 @@
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`movie_avc`).
-//! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`hle_movie_av1.c`,
+//! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`av1_decoder.rs`,
 //!   `movie_avc`).
-//! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`hle_movie.c`,
-//!   `hle_movie_av1.c`).
+//! - [`movie_stream`]: what is read of a movie's streams: picture sizes, AV1 sequence headers, Ogg pages (`host_os/movie.rs`,
+//!   `av1_decoder.rs`).
 //! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
@@ -81,6 +81,9 @@ pub mod audren;
 pub mod audren_mix;
 pub mod audren_service;
 pub mod audren_svc;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod av1_decoder;
 pub mod chat_camera;
 pub mod cheat_file;
 pub mod cheat_vm;
@@ -119,6 +122,7 @@ pub mod hook_guard;
 #[cfg(any(
     target_os = "android",
     feature = "c-host",
+    feature = "c-media",
     feature = "c-opus",
     feature = "c-services"
 ))]
@@ -142,15 +146,23 @@ pub mod movie_aac;
 pub mod movie_allocator;
 pub mod movie_av1;
 /// cbindgen:ignore
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "c-media"))]
 mod movie_avc;
 pub mod movie_colour;
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie_convert;
 pub mod movie_events;
 pub mod movie_picture;
 pub mod movie_stream;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie_vorbis;
 #[cfg(any(target_os = "android", all(test, unix)))]
 /// cbindgen:ignore
 mod npns;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod vpx;
 // The host links the importer section reader on Android. Standalone tests
 // include the same module from engine/host/tests/nsp_host.rs.
 pub mod nro;

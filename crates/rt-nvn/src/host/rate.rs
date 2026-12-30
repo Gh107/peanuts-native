@@ -31,7 +31,7 @@ unsafe extern "C" {
     safe fn dm_fps_target() -> c_int;
     safe fn dm_fps_target_gen() -> c_int;
     safe fn dm_fps_hold60() -> c_int;
-    // hle_movie.c, hle_thread.c
+    // rt-horizon host_os/movie.rs, hle_thread.c
     safe fn dm_movie_playing() -> c_int;
     safe fn dm_thread_native_wait(entering: c_int);
     // vka_perf.c: the thread joins the replay's ADPF performance hint session at display priority

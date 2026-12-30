@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Underrun concealment for the host's audio outputs. Where the sound card asks for more than is
-// queued, hle_audio.c zero-fills the gap: a step from the last sample to silence and back, heard as
+// queued, host_os/audio_out.rs zero-fills the gap: a step from the last sample to silence and back, heard as
 // a crackle (a game whose CPU was throttled below 30 fps underran in bursts, 184 times in 49
 // minutes). Concealed, the last frame fades to silence over PN_AUDIO_CONCEAL_FRAMES and the first
 // frames after the gap fade back in. The ramps count the stream's own frames (48 kHz: 3 ms).

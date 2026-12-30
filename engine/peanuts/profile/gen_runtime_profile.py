@@ -47,8 +47,8 @@ SCALAR = {
     'ROMFS_SUBST': ('romfs_subst', 'str'), 'NWINDOW_FN': ('nwindow_fn', 'int'), 'NSUBGROUP_ONE_LANE': ('nsubgroup_one_lane', 'int'),
     'NMESH_VEGETATION_CUT': ('nmesh_vegetation_cut', 'int'), 'NMESH_PREPASS_CUT': ('nmesh_prepass_cut', 'int'), 'NFPS_STEPS': ('nfps_steps', 'int'),
     'NDRS_CTL': ('ndrs_ctl', 'int'), 'PUSH_DESC_QCOM_OLD_OFF': ('push_desc_qcom_old_off', 'int'),
-    'AVC_LOW_LATENCY': ('avc_low_latency', 'int'),   # movie_avc_android.c (game.tsv avc_low_latency)
-    'MOVIE_NV12_COLORSPACE': ('movie_nv12_colorspace', 'int'),   # hle_movie.c (game.tsv movie_nv12_colorspace)
+    'AVC_LOW_LATENCY': ('avc_low_latency', 'int'),   # rt-horizon movie_avc (game.tsv avc_low_latency)
+    'MOVIE_NV12_COLORSPACE': ('movie_nv12_colorspace', 'int'),   # rt-horizon host_os/movie.rs (game.tsv movie_nv12_colorspace)
     'TAIL_DECLARED_SIZES': ('tail_declared_sizes', 'int'),   # vka_draw.c ssbo_desc (game.tsv tail_declared_sizes)
     'IMAGE_RAW32': ('image_raw32', 'int'),   # vka_tex_desc.c id_view (game.tsv image_raw32)
     'TBUF_COPY_OFF': ('tbuf_copy_off', 'int'),   # vka_draw.c tbuf_view (game.tsv tbuf_copy)
@@ -427,8 +427,8 @@ FIELD_NOTES = {
     'schema': 'DM_PROFILE_MAGIC, DM_PROFILE_SCHEMA_VERSION (gen_runtime_profile.py): a mismatch is refused, never silently defaulted',
     'tail_release': 'game.tsv tail_release on: DM_NVN_TAIL_RELEASE is 1 where nothing sets it (vka_rt_config.c)',
     'push_desc_qcom_old_off': 'game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)',
-    'avc_low_latency': 'game.tsv avc_low_latency (movie_avc_android.c)',
-    'movie_nv12_colorspace': 'game.tsv movie_nv12_colorspace (hle_movie.c)',
+    'avc_low_latency': 'game.tsv avc_low_latency (rt-horizon movie_avc)',
+    'movie_nv12_colorspace': 'game.tsv movie_nv12_colorspace (rt-horizon host_os/movie.rs)',
     'tail_declared_sizes': 'game.tsv tail_declared_sizes on (vka_draw.c ssbo_desc, DM_NVN_TAIL_RELEASE)',
     'image_raw32': 'profile image_raw32 (vka_tex_desc.c id_view)',
     'tbuf_copy_off': 'game.tsv tbuf_copy off (vka_draw.c tbuf_view)',

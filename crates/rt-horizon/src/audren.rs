@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The SDK audio renderer's memory, as the in-process renderer reads it (`hle_audren.c`): the size of the work buffer a game
+//! The SDK audio renderer's memory, as the in-process renderer reads it (`host_os/audio_renderer.rs`): the size of the work buffer a game
 //! gives it, the effect count in its parameter, and the command list the SDK writes into its command buffer, down to the
 //! DeviceSink command that names the final mix. Mixing the samples is [`crate::audren_mix`]'s; the locks
 //! and the log lines stay in C.
@@ -24,7 +24,7 @@
 use std::ffi::c_char;
 use std::fmt::Write;
 
-/// The bytes of an AudioRendererParameter the host copies (`hle_audren.c` `P_SIZE`): SDK 8's has its revision at +0x38.
+/// The bytes of an AudioRendererParameter the host copies (`host_os/audio_renderer.rs` `PARAMETER`): SDK 8's has its revision at +0x38.
 const PARAM_SIZE: usize = 0x40;
 const WORK_PAGE: usize = 0x1000;
 /// "REV", the low three bytes of a renderer revision; the high byte is its digit.

@@ -55,7 +55,11 @@ static uint64_t proc_start_mono_ns(void) {
 // Host loading: read the NSO, relocate, forced take-over, probes / tick gate / keys, start prefetch. By default it runs synchronously in main; dm_host_preload_start(same arguments), at the very start of the process, runs it on a background thread.
 static pthread_key_t g_race_keys[512];
 static unsigned g_race_n, g_race_want;
-static void *keyrace_thread(void *unused);
+static void *keyrace_thread(void *unused) {
+    (void)unused;
+    for (unsigned i = 0; i < g_race_want; i++) if (pthread_key_create(&g_race_keys[g_race_n++], NULL)) break;
+    return NULL;
+}
 // DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces: scripted input and markers that take a run to its test scene as fast as the game allows) that the environment (or env.txt) does not set already
 static void fastboot_apply(void) {
     const char *e = pn_env_get("DM_FASTBOOT"); if (!e || !strcmp(e, "0")) return;
@@ -86,6 +90,7 @@ static void host_preload(int argc, char **argv) {
     fastboot_apply();
     pn_hz_host_os_init(DM_GAME_ENV); dm_fs_init(DM_GAME_PROGRAM_ID, DM_GAME_ID, DM_GAME_ROMFS_SUBST);   // the game's getenv, getentropy (rt-horizon/src/host_os.rs); its files and saves (host_os/fs.rs)
     pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);   // the inline keyboard (rt-horizon/src/host_os/swkbd.rs)
+    pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY, DM_GAME_MOVIE_NV12_COLORSPACE);   // the movies (rt-horizon/src/host_os/movie.rs)
     pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
@@ -154,11 +159,6 @@ static void host_preload(int argc, char **argv) {
 }
 static struct { int argc; char **argv; pthread_t th; _Atomic int started; } g_pre;
 static void *preload_thread(void *a) { (void)a; host_preload(g_pre.argc, g_pre.argv); return NULL; }
-static void *keyrace_thread(void *unused) {
-    (void)unused;
-    for (unsigned i = 0; i < g_race_want; i++) if (pthread_key_create(&g_race_keys[g_race_n++], NULL)) break;
-    return NULL;
-}
 // Start host loading early, once, as one of the first things in the process: its environment variables (DM_ROMFS, DM_SAVE, DM_TEMP ...) and the cwd must be set, and the arguments must be those of the later main. Without this call main loads
 void dm_host_preload_start(int argc, char **argv) {
     if (atomic_exchange(&g_pre.started, 1)) return;

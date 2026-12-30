@@ -29,7 +29,7 @@ static void target(float fps) {
     __atomic_store_n((uint32_t *)fps_state, bits, __ATOMIC_RELAXED);
 }
 static _Atomic int test_movie;
-int dm_movie_playing(void) { return atomic_load(&test_movie); }   // hle_movie.c: a movie's pictures are being handed out
+int dm_movie_playing(void) { return atomic_load(&test_movie); }   // rt-horizon host_os/movie.rs: a movie's pictures are being handed out
 static void movie(int on) { atomic_store(&test_movie, on); }
 
 static _Atomic int ready, start;

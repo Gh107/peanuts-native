@@ -1,2 +1,32 @@
 kind	name	function	commit	fate	where	test	why
 function	test_headers			moved	crates/rt-horizon/src/audren.rs::fits	crates/rt-horizon/src/audren.rs::headers_unaligned_truncated_and_with_bad_sizes	
+function	blocks_exec			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	build			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_audren_served			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_guest_thread_join			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_guest_thread_spawn			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_append			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_close			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_depth			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_open			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_released			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_start			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	dm_pcmout_wait			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	guest_sym			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	hle_bind_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	hle_clear_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	hle_dup_readable_handle			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	main			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	module_of			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	now_ns			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	objmap_del			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	objmap_get			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	objmap_put			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	put			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_histogram			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_malformed			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_renderer_blocks			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_sink_id_taken			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_truncated			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases
+function	test_two_renderers			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_renderer/tests.rs, which have its cases

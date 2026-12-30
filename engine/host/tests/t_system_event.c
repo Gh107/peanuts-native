@@ -126,7 +126,7 @@ static void host_signal(void) {
     hle_signal_system_event(&ev); assert(signalled(&ev)); destroy_event(&ev);
 }
 static void copied_read_end(void) {
-    // The audio renderer keeps its own event and hands the game a copy of the read end (hle_audren.c): a signal reaches the copy, and the copy outlives the renderer's ends
+    // The audio renderer keeps its own event and hands the game a copy of the read end (host_os/audio_renderer.rs): a signal reaches the copy, and the copy outlives the renderer's ends
     test_event ev = {0}; hle_bind_system_event(&ev, 1);
     uint32_t copy = hle_dup_readable_handle(ev.rh);
     assert(copy && copy != ev.rh && copy != ev.wh && !hle_dup_readable_handle(ev.wh));   // only a read end is copied

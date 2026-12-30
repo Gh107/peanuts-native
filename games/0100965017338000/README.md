@@ -63,7 +63,7 @@ Update 2.3.0 (`v458752`), SDK 17.5.9. NintendoWare Bezel Engine 2.9 on NVN, by N
 General changes first needed here; each applies to every game:
 
 - **Bezel Engine 2.9 archives** (`bea_members` reads inline entries): [Bezel Engine 2.9 archives keep their entries inline](../../peanuts-docs/reference/shaders.md#bezel-engine-29-archives-keep-their-entries-inline).
-- **Native-texture `GetOutputBuffer` returns the output index**, and a release of an index the client does not hold changes nothing (`hle_movie.c`): [`GetOutputBuffer` returns the output index in native-texture mode](../../peanuts-docs/reference/movies.md#getoutputbuffer-returns-the-output-index-in-native-texture-mode).
+- **Native-texture `GetOutputBuffer` returns the output index**, and a release of an index the client does not hold changes nothing (`host_os/movie.rs`): [`GetOutputBuffer` returns the output index in native-texture mode](../../peanuts-docs/reference/movies.md#getoutputbuffer-returns-the-output-index-in-native-texture-mode).
 - **The base instance of indirect draws from Metal** (`dmsh_build.py` `vs_base_instance`): [The base instance of indirect draws comes from Metal](../../peanuts-docs/reference/shaders.md#the-base-instance-of-indirect-draws-comes-from-metal).
 - **Bezel's memory setups** (profile data only): [Bezel Engine's two memory setups](../../peanuts-docs/reference/memory.md#bezel-engines-two-memory-setups).
 

@@ -15,7 +15,7 @@
 #define PN_AUDIO_RENDER_STEP_NS (PN_AUDIO_RENDER_FRAME_NS - (PN_AUDIO_RENDER_FRAME_NS / 200))
 
 /**
- * Wait for the render thread's next frame at most this long before a catch-up render (hle_audren.c `h_ars_Update`).
+ * Wait for the render thread's next frame at most this long before a catch-up render (rt-horizon host_os/audio_renderer.rs `update`).
  */
 #define PN_AUDIO_FRAME_WAIT_MS 15
 

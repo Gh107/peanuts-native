@@ -9,7 +9,7 @@
 #include <sys/wait.h>
 void dm_thread_native_wait(int entering) { (void)entering; } // queue-only test, without the guest scheduler
 uint64_t now_ns(void) { return 0; }
-void dm_audio_suspend(int on) { (void)on; }   // stubs for the bg item of DM_OE_SCRIPT (hle_audio.c / host_os.rs / rt-nvn host/submit.rs)
+void dm_audio_suspend(int on) { (void)on; }   // stubs for the bg item of DM_OE_SCRIPT (host_os/audio_out.rs / host_os.rs / rt-nvn host/submit.rs)
 void guest_clock_freeze_for(int reason, int on) { (void)reason; (void)on; }
 void dm_gfx_suspend(int on) { (void)on; }
 // The notification event (hle_thread.c binds a kernel event): the unit test only tracks whether it is signalled

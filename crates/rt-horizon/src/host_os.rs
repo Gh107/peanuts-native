@@ -17,8 +17,17 @@ mod applet;
 #[cfg(target_os = "android")]
 mod audio_device;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod audio_out;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod audio_renderer;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod cheats;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod codec_video;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod coop;
@@ -51,6 +60,12 @@ mod misc;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod module;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod movie;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod native;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod net;
 /// cbindgen:ignore
@@ -70,6 +85,9 @@ mod opus;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod ro;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod sched;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
 /// cbindgen:ignore
@@ -81,6 +99,9 @@ mod stand_ins;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod swkbd;
+/// cbindgen:ignore
+#[cfg(all(test, feature = "c-media"))]
+pub(crate) mod test_host;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod time;
@@ -135,7 +156,12 @@ struct ForceEntry {
 /// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
 /// `big_stack.rs`), with up to eight register arguments and two more on the stack. For a hook that logs or needs room: a game's
 /// thread can have 4 KB (The Witcher 3). Off Android it is the hook itself.
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 macro_rules! on_big_stack {
     ($($stub:ident $symbol:literal $hook:path;)*) => {$(
         #[cfg(target_os = "android")]
@@ -159,10 +185,77 @@ macro_rules! on_big_stack {
         use $hook as $stub;
     )*};
 }
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 use on_big_stack;
 
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+/// Hooks that want the address the game called from, for the log: a stub each, which hands it over in the register after the hook's own
+/// arguments. Off Android the hook itself, whose caller passes the address.
+#[cfg(any(target_os = "android", feature = "c-media"))]
+macro_rules! from_call_site {
+    ($($stub:ident $symbol:literal $hook:ident $register:literal;)*) => {$(
+        #[cfg(target_os = "android")]
+        std::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            concat!(".hidden ", $symbol),
+            concat!(".globl ", $symbol),
+            concat!($symbol, ":"),
+            concat!("mov ", $register, ", x30"),
+            "b {hook}",
+            hook = sym $hook,
+        );
+        #[cfg(target_os = "android")]
+        unsafe extern "C" {
+            #[link_name = $symbol]
+            fn $stub();
+        }
+        #[cfg(not(target_os = "android"))]
+        use $hook as $stub;
+    )*};
+}
+#[cfg(any(target_os = "android", feature = "c-media"))]
+use from_call_site;
+
+/// [`from_call_site`] for a hook that runs on this thread's big host stack ([`on_big_stack`]).
+#[cfg(any(target_os = "android", feature = "c-media"))]
+macro_rules! from_call_site_on_big_stack {
+    ($($stub:ident $symbol:literal $hook:ident $register:literal;)*) => {$(
+        #[cfg(target_os = "android")]
+        std::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            concat!(".hidden ", $symbol),
+            concat!(".globl ", $symbol),
+            concat!($symbol, ":"),
+            concat!("mov ", $register, ", x30"),
+            "adrp x16, {hook}",
+            "add x16, x16, :lo12:{hook}",
+            "b dm_bigstack_enter",
+            hook = sym $hook,
+        );
+        #[cfg(target_os = "android")]
+        unsafe extern "C" {
+            #[link_name = $symbol]
+            fn $stub();
+        }
+        #[cfg(not(target_os = "android"))]
+        use $hook as $stub;
+    )*};
+}
+#[cfg(any(target_os = "android", feature = "c-media"))]
+use from_call_site_on_big_stack;
+
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 const fn takeover(name: &'static CStr, why: &'static CStr, function: *const c_void) -> ForceEntry {
     ForceEntry {
         name: name.as_ptr(),
@@ -173,31 +266,36 @@ const fn takeover(name: &'static CStr, why: &'static CStr, function: *const c_vo
 
 /// A table of hooks (`HLE_FORCE`), by the names the game's modules import and with the reason of each. The loader reads the
 /// section as an array (`plat.h` `plat_table`); the host links with `-u <table>`, which takes the module out of the archive.
-#[cfg(any(target_os = "android", feature = "c-services"))]
+#[cfg(any(target_os = "android", feature = "c-media", feature = "c-services"))]
 macro_rules! takeovers {
     ($table:ident: $($name:literal => $hook:path, $why:literal;)*) => {
         #[unsafe(no_mangle)]
         #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,swforce"))]
         #[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = "swforce"))]
-        static $table: [super::ForceEntry; [$($name),*].len()] =
-            [$(super::takeover($name, $why, $hook as *const std::ffi::c_void)),*];
+        pub(super) static $table: [crate::host_os::ForceEntry; [$($name),*].len()] =
+            [$(crate::host_os::takeover($name, $why, $hook as *const std::ffi::c_void)),*];
     };
 }
-#[cfg(any(target_os = "android", feature = "c-services"))]
+#[cfg(any(target_os = "android", feature = "c-media", feature = "c-services"))]
 use takeovers;
 
-#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-media",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 fn die(why: std::fmt::Arguments) -> ! {
     rt_config::log::log(format_args!("FATAL {why}"));
     std::process::abort();
 }
 
 /// A C string for the log, `(null)` for none.
-#[cfg(any(target_os = "android", feature = "c-services"))]
+#[cfg(any(target_os = "android", feature = "c-media", feature = "c-services"))]
 #[derive(Clone, Copy)]
 struct Text(*const c_char);
 
-#[cfg(any(target_os = "android", feature = "c-services"))]
+#[cfg(any(target_os = "android", feature = "c-media", feature = "c-services"))]
 impl std::fmt::Display for Text {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         if self.0.is_null() {

@@ -1,78 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c.
-//! One owner calls the decoder serially; only `mavc_colour` may run beside it.
+//! Android AVC decoder, ported from engine/host/plat/movie_avc_android.c. What it reads of a stream first is [`stream`]'s.
+//! One owner calls the decoder serially.
 //! MediaCodec outputs presentation order, so the queue contains only pictures
 //! already ready for the guest.
-mod ndk;
-use crate::movie_colour::pn_hz_movie_h264_colour;
+pub(crate) mod ndk;
+pub(crate) mod stream;
+#[cfg(test)]
+mod tests;
+use crate::movie_colour::{AVC_LOW_LATENCY, pn_hz_movie_h264_colour};
+use crate::movie_convert::nv12_to_rgba;
 use crate::movie_picture::*;
 use ndk::*;
+use rt_config::env_store::avc_reorder_auto;
+use rt_config::log::log;
 use std::{
     collections::VecDeque,
-    ffi::{CStr, c_char},
-    io::Write,
+    ffi::CStr,
     ptr::{self, null_mut},
-    sync::atomic::{AtomicI32, Ordering::Relaxed},
+    sync::atomic::Ordering::Relaxed,
 };
+use stream::{Meter, Plan};
 
 const QUEUE: usize = 16;
 const HOLD_LIMIT: usize = 48 << 20;
 const START: [u8; 4] = [0, 0, 0, 1];
 const MIME: &CStr = c"video/avc";
-
-// android/av_android.h owns the SPS parser, slice history and RGBA conversion.
-// The caller supplies its inline functions and game profile (hle_movie_avc.h).
-#[repr(C)]
-struct Meter {
-    header: [u32; 8],
-    refs: u32,
-    dimensions: [u32; 3],
-    vui: [i32; 3],
-    own_reorder: u32,
-    own_decbuf: u32,
-    pps_id: u32,
-    dpb: u32,
-    bottom: i32,
-    prev_msb: i32,
-    prev_lsb: i32,
-    poc: [i32; 64],
-    pts: [i64; 64],
-    history: i32,
-    depth_poc: i32,
-    depth_pts: i32,
-    pictures: i32,
-    bad: i32,
-}
-const _: () = {
-    use std::mem::offset_of;
-    assert!(size_of::<Meter>() == 880);
-    assert!(offset_of!(Meter, refs) == 32);
-    assert!(offset_of!(Meter, own_reorder) == 60);
-    assert!(offset_of!(Meter, dpb) == 72);
-    assert!(offset_of!(Meter, prev_msb) == 80);
-    assert!(offset_of!(Meter, prev_lsb) == 84);
-    assert!(offset_of!(Meter, history) == 856);
-    assert!(offset_of!(Meter, depth_poc) == 860);
-    assert!(offset_of!(Meter, depth_pts) == 864);
-    assert!(offset_of!(Meter, pictures) == 868);
-    assert!(offset_of!(Meter, bad) == 872);
-};
-
-type Size = unsafe extern "C" fn(*const u8, usize, *mut i32, *mut i32) -> i32;
-type InOrder = unsafe extern "C" fn(*const u8, usize) -> i32;
-type Rewrite = unsafe extern "C" fn(*const u8, usize, u32, u32, *mut u8, usize) -> usize;
-type Start = unsafe extern "C" fn(*mut Meter, *const u8, usize, *const u8, usize) -> i32;
-type Measure = unsafe extern "C" fn(*mut Meter, *const u8, usize, i64) -> i32;
-type Convert = unsafe extern "C" fn(*const u8, *const u8, i32, i32, i32, *mut u8, i32, i32, i32);
-struct Helpers {
-    size: Size,
-    in_order: InOrder,
-    rewrite: Rewrite,
-    start: Start,
-    measure: Measure,
-    convert: Convert,
-}
 
 #[derive(Default, Clone, PartialEq)]
 struct Sets {
@@ -95,12 +48,13 @@ enum Reorder {
     Holding(Sets),
     Bound { limit: i32, over: bool },
 }
-struct Decoder {
-    api: Helpers,
+pub(crate) struct Decoder {
     low_latency: bool,
     auto: bool,
     sets: Sets,
-    colour: AtomicI32, // matrix | full << 2 of the last SPS, -1 before one: read off the decoder's thread
+    /// What the last SPS declares (`movie_colour.rs`): the matrix, 0 BT.601, 1 BT.709, 2 BT.2020, and 1 for the full range; `None` before one
+    /// has been read.
+    pub(crate) colour: Option<(i32, i32)>,
     dirty: bool,
     meter: Meter,
     mode: Reorder,
@@ -126,10 +80,7 @@ struct Decoder {
     red_fmt: bool,
     why: String,
 }
-fn log(msg: std::fmt::Arguments<'_>) {
-    // One write, so that C's lines do not land in the middle of it.
-    let _ = std::io::stderr().write_all(format!("[dm] {msg}\n").as_bytes());
-}
+
 macro_rules! warn_once {
     ($flag:expr, $($arg:tt)*) => {
         if !$flag {
@@ -149,57 +100,6 @@ fn layout(w: i32, h: i32) -> PnHzYuvLayout {
         height: h,
     }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_create(
-    low: i32,
-    auto: *const c_char,
-    size: Size,
-    in_order: InOrder,
-    rewrite: Rewrite,
-    start: Start,
-    measure: Measure,
-    convert: Convert,
-) -> *mut Decoder {
-    Box::into_raw(Box::new(Decoder {
-        api: Helpers {
-            size,
-            in_order,
-            rewrite,
-            start,
-            measure,
-            convert,
-        },
-        low_latency: low != 0,
-        auto: auto.is_null() || unsafe { *auto } != 48,
-        sets: Sets::default(),
-        colour: AtomicI32::new(-1),
-        dirty: false,
-        meter: unsafe { std::mem::zeroed() },
-        mode: Reorder::Original,
-        failed: false,
-        held: vec![],
-        held_bytes: 0,
-        scratch: vec![],
-        codec: null_mut(),
-        name: String::new(),
-        width: 0,
-        height: 0,
-        layout: layout(0, 0),
-        bt709: false,
-        full: false,
-        rgba: false,
-        queue: VecDeque::with_capacity(QUEUE),
-        pending: 0,
-        sent: false,
-        done: false,
-        in_order: false,
-        misses: 0,
-        red: false,
-        red_fmt: false,
-        why: String::new(),
-    }))
-}
-
 // Annex B start codes or four-byte big-endian lengths.
 fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
     let next = |i: usize| {
@@ -234,7 +134,42 @@ fn nals<'a>(p: &'a [u8], mut visit: impl FnMut(&'a [u8])) {
         }
     }
 }
+// SAFETY: a codec in ByteBuffer mode is bound to no thread; it is used by one at a time.
+unsafe impl Send for Decoder {}
+
 impl Decoder {
+    pub(crate) fn new() -> Box<Self> {
+        Box::new(Self {
+            low_latency: AVC_LOW_LATENCY.load(Relaxed),
+            auto: avc_reorder_auto(),
+            sets: Sets::default(),
+            colour: None,
+            dirty: false,
+            meter: Meter::default(),
+            mode: Reorder::Original,
+            failed: false,
+            held: vec![],
+            held_bytes: 0,
+            scratch: vec![],
+            codec: null_mut(),
+            name: String::new(),
+            width: 0,
+            height: 0,
+            layout: layout(0, 0),
+            bt709: false,
+            full: false,
+            rgba: false,
+            queue: VecDeque::with_capacity(QUEUE),
+            pending: 0,
+            sent: false,
+            done: false,
+            in_order: false,
+            misses: 0,
+            red: false,
+            red_fmt: false,
+            why: String::new(),
+        })
+    }
     fn keep(&mut self, nal: &[u8]) {
         if nal.len() > 512 {
             warn_once!(
@@ -261,8 +196,7 @@ impl Decoder {
             let (mut matrix, mut full) = (0, 0);
             let read =
                 unsafe { pn_hz_movie_h264_colour(nal.as_ptr(), nal.len(), &mut matrix, &mut full) };
-            self.colour
-                .store(if read { matrix | full << 2 } else { -1 }, Relaxed)
+            self.colour = read.then_some((matrix, full));
         }
     }
     fn reset_io(&mut self) {
@@ -280,12 +214,11 @@ impl Decoder {
         }
         self.reset_io();
     }
-    fn discard(&mut self) {
+    /// A flush or seek: queued pictures are dropped.
+    pub(crate) fn discard(&mut self) {
         self.held.clear();
         self.held_bytes = 0;
-        self.meter.history = 0;
-        self.meter.prev_msb = 0;
-        self.meter.prev_lsb = 0;
+        self.meter.restart();
         self.queue.clear();
         if !self.codec.is_null() && (self.pending > 0 || self.sent) {
             unsafe {
@@ -294,20 +227,21 @@ impl Decoder {
         }
         self.reset_io();
     }
-    fn open(&mut self, mut bound: Option<i32>) -> bool {
+    fn open(&mut self, bound: Option<u32>) -> bool {
         self.close();
         let Sets { sps, pps } = &self.sets;
         if sps.is_empty() || pps.is_empty() {
             warn_once!(self.red, "[RED] movie: AVC has no SPS / PPS, no pictures");
             return false;
         }
-        let (mut w, mut h) = (1920, 1080);
-        if unsafe { (self.api.size)(sps.as_ptr(), sps.len(), &mut w, &mut h) } == 0 {
+        let size = stream::size(sps);
+        if size.is_none() {
             warn_once!(
                 self.red,
                 "[RED] movie: AVC SPS size not readable, configuring 1920\u{d7}1080"
             );
         }
+        let (w, h) = size.unwrap_or((1920, 1080));
         let c = unsafe { AMediaCodec_createDecoderByType(MIME.as_ptr()) };
         if c.is_null() {
             warn_once!(
@@ -316,37 +250,22 @@ impl Decoder {
             );
             return false;
         }
-        let mut csd = [0u8; 604];
-        csd[..4].copy_from_slice(&START);
-        let mut n = 0;
-        if let Some(limit) = bound {
-            let buffering = (self.meter.refs + limit as u32).min(self.meter.dpb);
-            n = unsafe {
-                (self.api.rewrite)(
-                    sps.as_ptr(),
-                    sps.len(),
-                    limit as u32,
-                    buffering,
-                    csd[4..].as_mut_ptr(),
-                    600,
-                )
-            };
-            if n == 0 {
-                bound = None;
-                self.why =
-                    "as the stream's SPS gives it: the SPS could not take the measured bound".into()
-            }
+        let bounded = bound.and_then(|limit| {
+            let sps = stream::with_bound(sps, limit, self.meter.buffering(limit))?;
+            (sps.len() <= 600).then_some(sps)
+        });
+        if bound.is_some() && bounded.is_none() {
+            self.why =
+                "as the stream's SPS gives it: the SPS could not take the measured bound".into()
         }
-        if n == 0 {
-            n = sps.len();
-            csd[4..4 + n].copy_from_slice(sps)
-        }
+        let bound = bound.filter(|_| bounded.is_some());
+        let csd = [START.as_slice(), bounded.as_ref().unwrap_or(sps)].concat();
         self.mode = bound.map_or(Reorder::Original, |limit| Reorder::Bound {
-            limit,
+            limit: limit as i32,
             over: false,
         });
         let csd1 = [START.as_slice(), pps].concat();
-        let ordered = unsafe { (self.api.in_order)(sps.as_ptr(), sps.len()) } != 0;
+        let ordered = stream::in_order(sps);
         self.in_order = self.low_latency && ordered;
         self.misses = 0;
         // The format copies the parameter sets. Only a started codec is owned by self.
@@ -365,7 +284,7 @@ impl Decoder {
                 c"max-input-size".as_ptr(),
                 (w.saturating_mul(h).saturating_mul(3) / 2).max(1 << 20),
             );
-            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr().cast(), 4 + n);
+            AMediaFormat_setBuffer(f, c"csd-0".as_ptr(), csd.as_ptr().cast(), csd.len());
             AMediaFormat_setBuffer(f, c"csd-1".as_ptr(), csd1.as_ptr().cast(), csd1.len());
             if self.in_order {
                 AMediaFormat_setInt32(f, c"low-latency".as_ptr(), 1)
@@ -655,37 +574,31 @@ impl Decoder {
     // Hold the first DPB window only when the stream has no usable bound.
     fn start(&mut self) -> bool {
         let Sets { sps, pps } = &self.sets;
-        let reason = unsafe {
-            (self.api.start)(
-                &mut self.meter,
-                sps.as_ptr(),
-                sps.len(),
-                pps.as_ptr(),
-                pps.len(),
-            )
-        };
-        self.why = match reason {
-            0 if !self.auto => {
+        self.why = match self.meter.start(sps, pps) {
+            Plan::Measure if !self.auto => {
                 "as the stream's SPS gives it: not measured (DM_AVC_REORDER_AUTO=0)".into()
             }
-            0 if self.failed => {
+            Plan::Measure if self.failed => {
                 "as the stream's SPS gives it: a picture went past the measured bound".into()
             }
-            0 => {
+            Plan::Measure => {
                 self.close();
                 self.mode = Reorder::Holding(self.sets.clone());
                 self.dirty = false;
                 return true;
             }
-            1 => "none: output order = decode order (POC type 2 or Baseline)".into(),
-            3 => "as the stream's SPS gives it: the SPS has HRD parameters".into(),
-            4 => format!(
-                "the stream's own: bitstream_restriction max_num_reorder_frames {}",
-                self.meter.own_reorder
-            ),
-            5 => "as the stream's SPS gives it: POC type 1 is not measured".into(),
-            6 => "as the stream's SPS gives it: field pictures are not measured".into(),
-            _ => "as the stream's SPS gives it: SPS / PPS not readable for measuring".into(),
+            Plan::DecodeOrder => {
+                "none: output order = decode order (POC type 2 or Baseline)".into()
+            }
+            Plan::Hrd => "as the stream's SPS gives it: the SPS has HRD parameters".into(),
+            Plan::OwnBound(reorder) => {
+                format!("the stream's own: bitstream_restriction max_num_reorder_frames {reorder}")
+            }
+            Plan::PocType1 => "as the stream's SPS gives it: POC type 1 is not measured".into(),
+            Plan::Fields => "as the stream's SPS gives it: field pictures are not measured".into(),
+            Plan::Unreadable => {
+                "as the stream's SPS gives it: SPS / PPS not readable for measuring".into()
+            }
         };
         false
     }
@@ -695,9 +608,8 @@ impl Decoder {
             return true;
         };
         let m = &self.meter;
-        let depth = m.depth_poc.max(m.depth_pts);
-        let bound = (cut.is_none() && m.bad == 0 && m.pictures > 0 && depth < m.dpb as i32)
-            .then_some(depth);
+        let depth = m.depth();
+        let bound = m.bound().filter(|_| cut.is_none());
         self.why = if let Some(cut) = cut {
             format!("as the stream's SPS gives it: {cut}")
         } else if bound.is_some() {
@@ -705,16 +617,16 @@ impl Decoder {
                 "bound {depth}, measured over {} pictures{} (POC {}, packet times {}; the level's DPB {})",
                 m.pictures,
                 if whole { ", the whole stream" } else { "" },
-                m.depth_poc,
-                m.depth_pts,
-                m.dpb
+                m.by_order,
+                m.by_time,
+                m.level
             )
-        } else if m.bad != 0 {
+        } else if m.bad {
             "as the stream's SPS gives it: a slice header not readable for measuring".into()
         } else {
             format!(
                 "as the stream's SPS gives it: measured depth {depth} over {} pictures, not below the level's DPB {}",
-                m.pictures, m.dpb
+                m.pictures, m.level
             )
         };
         if self.held.is_empty() {
@@ -745,21 +657,22 @@ impl Decoder {
             self.dirty = true;
             return;
         }
-        let depth = unsafe { (self.api.measure)(&mut self.meter, v.as_ptr(), v.len(), pts) };
-        if !over && (depth < 0 || depth > limit) {
+        let depth = self.meter.picture(v, pts);
+        if !over && depth.is_none_or(|depth| depth > limit) {
             self.mode = Reorder::Bound { limit, over: true };
-            if depth < 0 {
+            let Some(depth) = depth else {
                 log(format_args!(
                     "[movie] AVC: a slice header not readable under the measured reorder bound {limit}: given up at the next IDR"
-                ))
-            } else {
-                log(format_args!(
-                    "[RED] movie: AVC picture reordered by {depth}, past the measured bound {limit}: pictures may be out of order until the next IDR, where the bound is given up"
-                ))
-            }
+                ));
+                return;
+            };
+            log(format_args!(
+                "[RED] movie: AVC picture reordered by {depth}, past the measured bound {limit}: pictures may be out of order until the next IDR, where the bound is given up"
+            ))
         }
     }
-    fn decode(&mut self, data: &[u8], pts: i64) -> bool {
+    /// One access unit; false when it cannot be decoded.
+    pub(crate) fn decode(&mut self, data: &[u8], pts: i64) -> bool {
         let mut bytes = std::mem::take(&mut self.scratch);
         bytes.clear();
         let mut slice = None;
@@ -805,16 +718,14 @@ impl Decoder {
         };
         if matches!(self.mode, Reorder::Holding(_)) {
             if let Some(v) = slice {
-                unsafe {
-                    (self.api.measure)(&mut self.meter, v.as_ptr(), v.len(), pts);
-                }
+                self.meter.picture(v, pts);
             }
             self.held_bytes += packet.bytes.len();
             self.held.push(packet);
             if self.held_bytes > HOLD_LIMIT {
                 return self.finish(false, Some("too many bytes to hold while measuring"));
             }
-            if self.meter.bad != 0 || self.meter.pictures >= self.meter.dpb as i32 {
+            if self.meter.bad || self.meter.pictures >= self.meter.level as i32 {
                 return self.finish(false, None);
             }
             return true;
@@ -825,189 +736,113 @@ impl Decoder {
     }
 }
 
-// C ABI from hle_movie_avc.h. The caller owns the decoder, provides the
-// indicated input ranges and reserves w*h*4 (RGBA) or w*h*3/2 (NV12).
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_free(a: *mut Decoder) {
-    if !a.is_null() {
-        let mut a = unsafe { Box::from_raw(a) };
-        a.discard();
-        a.close()
-    }
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_drop(a: &mut Decoder) {
-    a.discard()
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_queued(a: &Decoder) -> i32 {
-    a.queue.len() as i32
-}
-#[unsafe(no_mangle)]
-extern "C" fn mavc_set_rgba(a: Option<&mut Decoder>) {
-    if let Some(a) = a {
-        a.rgba = true
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_colour(a: *const Decoder, matrix: *mut i32, full: *mut i32) -> i32 {
-    if a.is_null() {
-        return 0;
-    }
-    // Only this field: the decoder's thread can be inside `mavc_decode`.
-    let colour = unsafe { &*ptr::addr_of!((*a).colour) }.load(Relaxed);
-    if colour < 0 {
-        return 0;
-    }
-    unsafe {
-        *matrix = colour & 3;
-        *full = colour >> 2;
-    }
-    1
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_param_sets(a: &mut Decoder, p: *const u8, n: usize) {
-    if n > 0 && !p.is_null() {
-        nals(unsafe { std::slice::from_raw_parts(p, n) }, |nal| {
+impl Decoder {
+    /// SPS and PPS as Initialize or Configure give them, with or without Annex B start codes.
+    pub(crate) fn parameter_sets(&mut self, sets: &[u8]) {
+        nals(sets, |nal| {
             if matches!(nal[0] & 31, 7 | 8) {
-                a.keep(nal)
+                self.keep(nal)
             }
         })
     }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_avcc(a: &mut Decoder, p: *const u8, n: usize) {
-    if n > 0 && p.is_null() {
-        return;
-    }
-    let p = if n == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(p, n) }
-    };
-    if n < 7 || p[0] != 1 {
-        warn_once!(
-            a.red,
-            "[RED] movie: unrecognized avcC record ({n} bytes, version {})",
-            p.first().map_or(-1, |&v| v as i32)
-        );
-        return;
-    }
-    let mut i = 5;
-    for mask in [31, 255] {
-        if i >= n {
-            break;
+
+    /// SPS and PPS from an AVCDecoderConfigurationRecord (the MP4 avcC box).
+    pub(crate) fn avcc(&mut self, p: &[u8]) {
+        let n = p.len();
+        if n < 7 || p[0] != 1 {
+            warn_once!(
+                self.red,
+                "[RED] movie: unrecognized avcC record ({n} bytes, version {})",
+                p.first().map_or(-1, |&v| v as i32)
+            );
+            return;
         }
-        let count = p[i] & mask;
-        i += 1;
-        for _ in 0..count {
-            if i + 2 > n {
+        let mut i = 5;
+        for mask in [31, 255] {
+            if i >= n {
                 break;
             }
-            let len = u16::from_be_bytes([p[i], p[i + 1]]) as usize;
-            i += 2;
-            if i + len > n {
-                return;
+            let count = p[i] & mask;
+            i += 1;
+            for _ in 0..count {
+                if i + 2 > n {
+                    break;
+                }
+                let len = u16::from_be_bytes([p[i], p[i + 1]]) as usize;
+                i += 2;
+                if i + len > n {
+                    return;
+                }
+                if len > 0 {
+                    self.keep(&p[i..i + len])
+                }
+                i += len;
             }
-            if len > 0 {
-                a.keep(&p[i..i + len])
-            }
-            i += len;
         }
     }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_decode(a: &mut Decoder, p: *const u8, n: i32, pts: i64) -> i32 {
-    if n <= 0 {
-        return 0;
+
+    /// Pictures come out as RGBA (4 `w` bytes a row) instead of NV12: the native texture mode.
+    pub(crate) fn set_rgba(&mut self) {
+        self.rgba = true
     }
-    if p.is_null() {
-        return -1;
-    }
-    if a.decode(unsafe { std::slice::from_raw_parts(p, n as usize) }, pts) {
-        0
-    } else {
-        -1
-    }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_take(
-    a: &mut Decoder,
-    flush: i32,
-    dst: *mut u8,
-    w: i32,
-    h: i32,
-    pts: *mut i64,
-) -> i32 {
-    if flush != 0 && matches!(a.mode, Reorder::Holding(_)) {
-        a.finish(true, None);
-    }
-    a.drain(0);
-    if a.queue.is_empty() && flush != 0 {
-        a.end(1)
-    }
-    let Some(pic) = a.queue.pop_front() else {
-        return 0;
-    };
-    if !pts.is_null() {
-        unsafe { *pts = pic.pts }
-    }
-    if w <= 0 || h <= 0 {
-        return 1;
-    }
-    let (w, h) = (w as usize, h as usize);
-    let (cw, ch) = (w.min(pic.w), h.min(pic.h));
-    let pad = cw < w || ch < h;
-    let y = pic.bytes.as_ptr();
-    let uv = unsafe { y.add(pic.w * pic.h) };
-    // Write through raw pointers: the guest destination can be uninitialized.
-    unsafe {
-        if a.rgba {
-            if pad {
-                for i in 0..w * h {
-                    dst.add(i * 4).cast::<u32>().write_unaligned(0xff000000)
+
+    /// The next picture in presentation order at `to`, padded with black or cropped to `w` by `h`, and its time; `flush` lets every queued
+    /// picture out (the end of the stream). Without a size only the time.
+    ///
+    /// # Safety
+    /// `to` has room for `w * h * 4` bytes (RGBA) or `w * h * 3 / 2` (NV12); it need not be initialized.
+    pub(crate) unsafe fn take(
+        &mut self,
+        flush: bool,
+        to: *mut u8,
+        w: usize,
+        h: usize,
+    ) -> Option<i64> {
+        if flush && matches!(self.mode, Reorder::Holding(_)) {
+            self.finish(true, None);
+        }
+        self.drain(0);
+        if self.queue.is_empty() && flush {
+            self.end(1)
+        }
+        let pic = self.queue.pop_front()?;
+        if w == 0 || h == 0 {
+            return Some(pic.pts);
+        }
+        let (cw, ch) = (w.min(pic.w), h.min(pic.h));
+        let pad = cw < w || ch < h;
+        let y = pic.bytes.as_ptr();
+        // SAFETY: a queued picture is NV12 without gaps; the caller's contract for `to`.
+        unsafe {
+            let uv = y.add(pic.w * pic.h);
+            if self.rgba {
+                if pad {
+                    for i in 0..w * h {
+                        to.add(i * 4).cast::<[u8; 4]>().write([0, 0, 0, 255])
+                    }
+                }
+                nv12_to_rgba(y, uv, pic.w, (cw, ch), to, w * 4, self.bt709, self.full);
+            } else {
+                if pad {
+                    to.write_bytes(16, w * h);
+                    to.add(w * h).write_bytes(128, w * h / 2)
+                }
+                for r in 0..ch {
+                    ptr::copy_nonoverlapping(y.add(r * pic.w), to.add(r * w), cw)
+                }
+                let width = ((cw + 1) & !1).min(w);
+                for r in 0..ch.div_ceil(2).min(h / 2) {
+                    ptr::copy_nonoverlapping(uv.add(r * pic.w), to.add(w * h + r * w), width)
                 }
             }
-            (a.api.convert)(
-                y,
-                uv,
-                cw as i32,
-                ch as i32,
-                pic.w as i32,
-                dst,
-                (w * 4) as i32,
-                a.bt709 as i32,
-                a.full as i32,
-            );
-        } else {
-            if pad {
-                dst.write_bytes(16, w * h);
-                dst.add(w * h).write_bytes(128, w * h / 2)
-            }
-            for r in 0..ch {
-                ptr::copy_nonoverlapping(y.add(r * pic.w), dst.add(r * w), cw)
-            }
-            let width = ((cw + 1) & !1).min(w);
-            for r in 0..ch.div_ceil(2).min(h / 2) {
-                ptr::copy_nonoverlapping(uv.add(r * pic.w), dst.add(w * h + r * w), width)
-            }
         }
+        Some(pic.pts)
     }
-    1
 }
 
-// Only the standalone MediaCodec test inspects the reorder transitions.
-#[cfg(not(target_os = "android"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mavc_test_state(a: &Decoder, sps: *const u8, n: usize) -> i32 {
-    match &a.mode {
-        Reorder::Holding(sets)
-            if !sps.is_null() && sets.sps == unsafe { std::slice::from_raw_parts(sps, n) } =>
-        {
-            1
-        }
-        Reorder::Bound { over: true, .. } => 2,
-        _ if a.failed => 3,
-        _ => 0,
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.discard();
+        self.close()
     }
 }

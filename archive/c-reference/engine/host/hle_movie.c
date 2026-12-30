@@ -11,7 +11,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx/vp8dx.h"
 #include "hle_movie_avc.h"   // H.264 (rt-horizon movie_avc)
-#include "hle_movie_yuv.h"   // md_nv12 / md_rgba, shared with hle_codec_video.c
+#include "hle_movie_yuv.h"   // md_nv12 / md_rgba
 // Vorbis (movie audio tracks, Link's Awakening): stb_vorbis, built into this file (third_party/stb_vorbis); only its push-data API, floats out
 #define STB_VORBIS_NO_STDIO
 #define STB_VORBIS_NO_PULLDATA_API

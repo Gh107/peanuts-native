@@ -91,8 +91,8 @@ typedef struct {
     uint32_t ndrs_ctl;
     dm_pf_drs_ctl_t drs_ctl[DM_PROFILE_DRS_CTL_CAP];
     uint32_t push_desc_qcom_old_off;   // game.tsv push_desc_qcom_old off (rt-vk-backend pipeline/layouts.rs)
-    uint32_t avc_low_latency;   // game.tsv avc_low_latency (movie_avc_android.c)
-    uint32_t movie_nv12_colorspace;   // game.tsv movie_nv12_colorspace (hle_movie.c)
+    uint32_t avc_low_latency;   // game.tsv avc_low_latency (rt-horizon movie_avc)
+    uint32_t movie_nv12_colorspace;   // game.tsv movie_nv12_colorspace (rt-horizon host_os/movie.rs)
     uint32_t tail_declared_sizes;   // game.tsv tail_declared_sizes on (vka_draw.c ssbo_desc, DM_NVN_TAIL_RELEASE)
     uint32_t image_raw32;   // profile image_raw32 (vka_tex_desc.c id_view)
     uint32_t tbuf_copy_off;   // game.tsv tbuf_copy off (vka_draw.c tbuf_view)

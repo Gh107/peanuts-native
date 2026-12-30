@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Video decoder buffer layouts, submission queue and timing samples. The pool and its locks stay in hle_codec_video.c.
+//! Video decoder buffer layouts, submission queue and timing samples. The pool and its locks are in `host_os/codec_video`.
 
 /// Leave room for eight packets already in flight when the event clears.
 pub const PN_VIDEO_HOLD: i32 = 12;
