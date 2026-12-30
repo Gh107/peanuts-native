@@ -144,6 +144,7 @@ class Wiring(unittest.TestCase):
 
     def test_overlay_controls(self):
         settings = (OV / 'HudSettings.java').read_text()
+        self.assertIn('getBoolean("overlay_graph_bars", true)', settings)
         for style in ('PILL', 'TABLE', 'CLASSIC'):
             lines = settings.split(style + '_LINES = ', 1)[1].split(';', 1)[0]
             for key in ('graph', 'frame', 'latency', 'cpuusage', 'gpu'):
