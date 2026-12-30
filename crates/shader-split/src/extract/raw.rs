@@ -157,7 +157,7 @@ pub fn scan_loose(d: &[u8], label: &str, out: &mut ShaderCollector) -> Result<()
         }
     }
     let nx = nxsh(d, label, &mut skip);
-    let magics = find_all(d, &CTL_MAGIC);
+    let magics: Vec<_> = find_all(d, &CTL_MAGIC).collect();
     let own = |c: usize| &d[c..c.saturating_add(w(d, c + 0x20).unwrap_or(0)).min(d.len())];
     let (ctls, raws): (Vec<usize>, Vec<usize>) = magics
         .iter()

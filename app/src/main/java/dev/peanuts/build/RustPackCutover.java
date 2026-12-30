@@ -166,7 +166,7 @@ public final class RustPackCutover {
     /**
      * Inspects a game's checked-in {@code shader_map.tsv} (and sibling {@code shader_files.tsv} when present)
      * and returns a human-readable skip reason when it references container formats not yet handled by
-     * {@code crates/shader-split} (e.g. UE3 {@code #UE3@}, HAL {@code .cmp#}, {@code .arc#}, {@code #SNVN@},
+     * {@code crates/shader-split} (e.g. UE3 {@code #UE3@}, {@code .arc#}, {@code #SNVN@},
      * CRI {@code .cpk}, Monolith Soft {@code .wimdo}/{@code .wismt}/{@code .wismda}, {@code .ttarch},
      * {@code .xnb}, or runtime-only/empty maps), or {@code null} if supported.
      */
@@ -256,9 +256,6 @@ public final class RustPackCutover {
         String lower = src.toLowerCase(Locale.ROOT);
         if (src.contains("#UE3@")) {
             return "profile " + origin + " uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split";
-        }
-        if (lower.contains(".cmp#")) {
-            return "profile " + origin + " uses HAL .cmp sources not yet supported by Rust shader-split";
         }
         if (lower.contains(".arc#")) {
             return "profile " + origin + " uses .arc container sources not yet supported by Rust shader-split";
