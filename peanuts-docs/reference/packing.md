@@ -288,6 +288,13 @@
 
 ## Packing on the phone
 
+### NUP shader splitting uses one core and leaves memory resident during translation
+
+- **Symptom:** One core does most of the Rust split. The pack process stays large as the translator workers start.
+- **Cause:** The NUP reader scanned each file before reading the next. Pair generation held copies of the shader labels and keys, and the same process went on to translation before mimalloc necessarily returned freed pages.
+- **Fix:** Keep the reader on one thread. Scan independent RomFS shader files with up to four workers within the job's worker limit, then merge in path order. A batch holds up to 16 files and budgets 32 MiB for input and declared frame output together. Nested archives, ExeFS and partial splits stay serial. Move vertex and pixel keys into the variation pairs and collect freed pages when the split returns, including on fallback.
+- **Found on:** Kirby and the Forgotten Land on Android. The pack process held about 220 MiB more early in translation after the Rust split than after the Python split. Check the change on the phone by sampling the pack process separately from its translator workers.
+
 ### An older packer stage lacks a Rust decoder
 
 - **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder or the Rust AES decoder.

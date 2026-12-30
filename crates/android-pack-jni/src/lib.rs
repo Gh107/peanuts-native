@@ -56,7 +56,7 @@ use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shader_split::{
-    scan_blob, scan_directory, scan_file_path, scan_nup_subtree, scan_nup_subtree_prefixed,
+    scan_blob, scan_directory, scan_file_path, scan_nup_subtree_with_workers,
     scan_pfs0, scan_switch_romfs, scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2,
     write_outputs, ShaderCollector, SplitConfig, DEFAULT_MAX_BLOB_BYTES,
 };
@@ -977,35 +977,29 @@ fn scan_nup_input(
         .select_package(selector)
         .map_err(|e| PnkError::new("archive", format!("select NUP package {selector:?}: {e}")))?
         .clone();
-    if pkg.kind == NupPackageKind::Addon {
+    // PackService sets J from the split's memory plan, including the cap
+    // when the Python rewriter runs alongside it. Other callers stay serial.
+    let workers = std::env::var("J")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1);
+    let prefix = if pkg.kind == NupPackageKind::Addon {
         let idx = nup
             .packages()
             .iter()
             .find(|p| matches!(p.kind, NupPackageKind::Base | NupPackageKind::Update))
             .and_then(|app_pkg| nup_dlc_index(pkg.title_id, app_pkg.title_id))
             .unwrap_or(pkg.title_id & 0xfff);
-        let pfx = format!("/aoc/{idx}");
-        for &st in subtrees {
-            if st == NupSubtree::Romfs {
-                scan_nup_subtree_prefixed(
-                    &mut nup,
-                    &pkg,
-                    st,
-                    Some(&pfx),
-                    collector,
-                    DEFAULT_MAX_BLOB_BYTES,
-                )
-                .map_err(|e| PnkError::new("split", e.to_string()))?;
-            } else {
-                scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
-                    .map_err(|e| PnkError::new("split", e.to_string()))?;
-            }
-        }
+        Some(format!("/aoc/{idx}"))
     } else {
-        for &st in subtrees {
-            scan_nup_subtree(&mut nup, &pkg, st, collector, DEFAULT_MAX_BLOB_BYTES)
-                .map_err(|e| PnkError::new("split", e.to_string()))?;
-        }
+        None
+    };
+    for &st in subtrees {
+        let label = prefix.as_deref().filter(|_| st == NupSubtree::Romfs);
+        scan_nup_subtree_with_workers(
+            &mut nup, &pkg, st, label, collector, DEFAULT_MAX_BLOB_BYTES, workers,
+        )
+        .map_err(|e| PnkError::new("split", e.to_string()))?;
     }
     if include_addons && !matches!(pkg.kind, NupPackageKind::Addon | NupPackageKind::AddonUpdate) {
         let mut by_tid: BTreeMap<u64, NupPackage> = BTreeMap::new();
@@ -1025,13 +1019,14 @@ fn scan_nup_input(
         }
         for ((idx, _), addon_pkg) in &addons {
             let pfx = format!("/aoc/{idx}");
-            scan_nup_subtree_prefixed(
+            scan_nup_subtree_with_workers(
                 &mut nup,
                 addon_pkg,
                 NupSubtree::Romfs,
                 Some(&pfx),
                 collector,
                 DEFAULT_MAX_BLOB_BYTES,
+                workers,
             )
             .map_err(|e| PnkError::new("split", e.to_string()))?;
         }
@@ -1157,12 +1152,33 @@ pub fn split_shaders_to_dir_with_profile(
     split_shaders_to_dir_with(input_path, out_dir, mode_str, config)
 }
 
+// The pack service stays alive for translation. Its split thread can retain
+// freed pages after the last Rust allocation, with no later allocation to
+// trigger mimalloc's normal deferred purge. Collect after the split drops all
+// buffers, on both success and fallback, before starting the translator.
+#[cfg(target_os = "android")]
+struct ReleaseSplitPages;
+
+#[cfg(target_os = "android")]
+impl Drop for ReleaseSplitPages {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: Android links mimalloc v2 as GLOBAL. This collects only
+        // unused pages on the calling heap and does not invalidate live data.
+        unsafe { mi_collect(true) };
+    }
+}
+
 fn split_shaders_to_dir_with(
     input_path: &Path,
     out_dir: &Path,
     mode_str: &str,
     config: SplitConfig,
 ) -> Result<String, PnkError> {
+    #[cfg(target_os = "android")]
+    let _release = ReleaseSplitPages;
     let t0 = Instant::now();
     let meta = fs::metadata(input_path)
         .map_err(|e| PnkError::new("io", format!("split_shaders ({}): {e}", input_path.display())))?;
@@ -1399,6 +1415,10 @@ fn split_shaders_to_dir_with(
     )
     .map_err(|e| PnkError::new("split_io", e.to_string()))?;
 
+    // Include buffer destruction and the Android purge in the reported split time.
+    drop(split_out);
+    #[cfg(target_os = "android")]
+    drop(_release);
     let elapsed_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
     let res = SplitShadersResult {
         ok: true,
