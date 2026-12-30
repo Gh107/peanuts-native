@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	dbl_cmp			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians
+function	dbl_med			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians

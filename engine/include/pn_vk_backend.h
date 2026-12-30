@@ -7076,6 +7076,14 @@ void pn_vkb_rc_report(uint64_t addr, uint64_t sub, uint32_t type);
 bool pn_vkb_rc_last(uint64_t addr, struct PnVkbRcReport *out);
 
 /**
+ * Median runtime in milliseconds, or the report's -1 sentinel for a missing timer.
+ *
+ * # Safety
+ * For a positive count, samples must be an exclusive array of count timings.
+ */
+double pn_vkb_replay_median(double *samples, int32_t count);
+
+/**
  * A pass opens with this render target ([`super::PN_VKB_DIAG_TEX_PEEK`]).
  *
  * # Safety

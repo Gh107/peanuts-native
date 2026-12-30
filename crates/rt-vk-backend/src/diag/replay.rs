@@ -530,10 +530,42 @@ pub unsafe extern "C" fn pn_vkb_rc_last(addr: u64, out: *mut PnVkbRcReport) -> b
     last.is_some()
 }
 
+/// Median runtime in milliseconds, or the report's -1 sentinel for a missing timer.
+///
+/// # Safety
+/// For a positive count, samples must be an exclusive array of count timings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_replay_median(samples: *mut f64, count: i32) -> f64 {
+    if count <= 0 || samples.is_null() {
+        return -1.0;
+    }
+    // SAFETY: the replay owns the timing array until it prints this report.
+    let values = unsafe { std::slice::from_raw_parts_mut(samples, count as usize) };
+    values.sort_unstable_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 {
+        values[mid]
+    } else {
+        (values[mid - 1] + values[mid]) * 0.5
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testhost::World;
     use super::*;
+
+    #[test]
+    fn warm_replay_medians() {
+        let mut times = [7.0, 1.0, 4.0, 3.0];
+        // SAFETY: the prefixes are in bounds and a missing array has zero entries.
+        unsafe {
+            assert_eq!(pn_vkb_replay_median(std::ptr::null_mut(), 0), -1.0);
+            assert_eq!(pn_vkb_replay_median(times.as_mut_ptr(), 1), 7.0);
+            assert_eq!(pn_vkb_replay_median(times.as_mut_ptr(), 3), 4.0);
+            assert_eq!(pn_vkb_replay_median(times.as_mut_ptr(), 4), 3.5);
+        }
+    }
 
     #[test]
     fn a_draws_time_by_phase() {

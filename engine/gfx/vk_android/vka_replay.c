@@ -198,14 +198,6 @@ static int copy_file(const char *from, const char *to) {
 static uint64_t mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 extern uint64_t vka_n_rp;
 
-static int dbl_cmp(const void *a, const void *b) {
-    double x = *(const double *)a, y = *(const double *)b;
-    return (x > y) - (x < y);
-}
-static double dbl_med(double *a, int n) {
-    qsort(a, (size_t)n, sizeof *a, dbl_cmp);
-    return (n & 1) ? a[n / 2] : 0.5 * (a[n / 2 - 1] + a[n / 2]);
-}
 __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) {
     const char *path = NULL, *png = NULL, *maxpx_arg = "0", *dump = NULL, *outdir = NULL, *prof_arg = NULL; int repeat = 1, warm = 1, index = 1, nopng = 0, list = 0, dump_rt = 0, dump_gpu = 0, flip = -1, sync = 0;
     setvbuf(stdout, NULL, _IOLBF, 0); crash_install();
@@ -564,7 +556,7 @@ __attribute__((visibility("default"))) int nxhost_replay(int argc, char **argv) 
     vka_pso_save(1);
     if (warm > 1) {
         printf("best of the warm replays: submits CPU %.2f ms, GPU %.2f ms, wall %.2f ms\n", best_cpu, best_gpu < 1e29 ? best_gpu : -1.0, best_wall);
-        printf("median of the warm replays: submits CPU %.2f ms, GPU %.2f ms, wall %.2f ms\n", n_wcpu ? dbl_med(w_cpu, n_wcpu) : -1.0, n_wgpu ? dbl_med(w_gpu, n_wgpu) : -1.0, n_wwall ? dbl_med(w_wall, n_wwall) : -1.0);
+        printf("median of the warm replays: submits CPU %.2f ms, GPU %.2f ms, wall %.2f ms\n", pn_vkb_replay_median(w_cpu, n_wcpu), pn_vkb_replay_median(w_gpu, n_wgpu), pn_vkb_replay_median(w_wall, n_wwall));
     }
     vka_rg_log_summary();   // the pass planner's shadow over this process's replays (DM_VK_RG_SHADOW), the line testlab corpus reports per frame
     if (same_all) printf("MATCH: the replayed frame equals the live frame\n");
