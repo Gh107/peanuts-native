@@ -67,7 +67,7 @@ pub unsafe extern "C" fn peanuts_amiibo_force(name: *const c_char) -> *const c_v
         let what = if on {
             "on, Peanuts' stand takes nfc and nfp"
         } else {
-            "off, hle_sdk16.c's nfc and nfp"
+            "off, the host's own nfc and nfp"
         };
         log(format_args!("amiibo: {what} for this game (PN_AMIIBO)"));
         on

@@ -64,19 +64,12 @@ class TestServicesOldC(unittest.TestCase):
     def test_fps_lock(self) -> None:
         self.same("fps_lock", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation")
 
-    def same_at_ease(self, *args: str | Path) -> None:
-        """Twice at most: these run threads of the host in real time, and on a busy computer a look at them can come a step early in one of the two"""
-        try:
-            self.same(*args)
-        except subprocess.CalledProcessError:
-            self.same(*args)
-
     def test_hid(self) -> None:
-        self.same_at_ease("hid", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", ROOT / "crates/rt-horizon/tests/old_c/hid_front.c")
+        self.same("hid", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", ROOT / "crates/rt-horizon/tests/old_c/hid_front.c")
 
     def test_launcher(self) -> None:
         # (the archived C includes ../hle.h of the folder it was in)
-        self.same_at_ease("launcher", f"-I{ROOT / 'engine/host/tests'}", f"-I{ROOT / 'tests/native/stub_input'}", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", "-Wno-unknown-pragmas", "-Wno-unused-variable")
+        self.same("launcher", f"-I{ROOT / 'engine/host/tests'}", f"-I{ROOT / 'tests/native/stub_input'}", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", "-Wno-unknown-pragmas", "-Wno-unused-variable")
 
     def test_oe(self) -> None:
         self.same("oe", "-Wno-misleading-indentation")

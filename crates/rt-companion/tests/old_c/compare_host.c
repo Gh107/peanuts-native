@@ -99,7 +99,7 @@ dm_game_profile_t g_profile;
 uint8_t *dm_fps_state;   // loader.c's frame step state page
 static module_t g_mods[3]; module_t *g_mod = g_mods; int g_nmod;
 static char g_pack[512];
-int dm_lang_index(void) { return 4; }   // hle_oe.c: the game is given German (DM_LANG=de)
+int dm_lang_index(void) { return 4; }   // rt-horizon host_os/oe.rs: the game is given German (DM_LANG=de)
 // The guest block (hle_svc.c) as the companion's memory gate asks after it: a block the test maps, whose first g_gb_open bytes are the heap's open part
 static uint8_t *g_gb; static size_t g_gb_len, g_gb_open;
 int dm_guest_as_contains(uintptr_t a) { return g_gb && a >= (uintptr_t)g_gb && a - (uintptr_t)g_gb < g_gb_len; }
@@ -464,7 +464,7 @@ static int alone(const side_t *side, const char *tmp) {
     check(mem->read(NULL, ho, &v, 4) == 1 && v == 0x77 && mem->write(NULL, ho, &w, 4) == 1 && host_only[0] == 0x22 && mem->pointer_at(NULL, ho, 4) == NULL,
           "with the Unreal heap on the host: host memory reads and writes, still no pointer");
     g_ue_live = 0;
-    // host-allocated shared font mappings (hle_sdk16.c): read-only access for companions, no writes and no direct pointers
+    // host-allocated shared font mappings (rt-horizon host_os/pl.rs): read-only access for companions, no writes and no direct pointers
     static uint8_t fake_font[64] = {0x42, 0x46, 0x54, 0x54};
     g_font_lo = fake_font; g_font_len = 32;
     uint64_t sf = (uint64_t)(uintptr_t)fake_font;

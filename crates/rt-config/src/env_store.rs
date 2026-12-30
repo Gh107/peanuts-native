@@ -933,10 +933,15 @@ fn atof(value: &CStr) -> f64 {
     unsafe { atof(value.as_ptr()) }
 }
 
+/// A switch's whole number in the environment the game was started with, `None` when it is not set.
+fn whole(key: &str) -> Option<i32> {
+    pn_env_get(key).map(|v| atoi(&v.to_string_lossy()))
+}
+
 /// `DM_OPMODE`: the operation mode at the start, 0 handheld and 1 docked, over the profile's (`rt-horizon` `host_os/oe.rs`, as the switches down
 /// to `language_tag`).
 pub fn operation_mode() -> Option<i32> {
-    get_var("DM_OPMODE").map(|v| atoi(&v))
+    whole("DM_OPMODE")
 }
 
 /// `DM_GRAPHICS_SCALE`: 0, 1 or 2 for a Switch 2 game's graphics scale in every operation mode.
@@ -951,9 +956,9 @@ pub fn launch_parameter() -> Option<&'static CStr> {
 
 /// `DM_PREV_PROGRAM`: the index of the program that started this one.
 pub fn previous_program() -> Option<i32> {
-    get_var("DM_PREV_PROGRAM")
+    pn_env_get("DM_PREV_PROGRAM")
         .filter(|v| !v.is_empty())
-        .map(|v| atoi(&v))
+        .map(|v| atoi(&v.to_string_lossy()))
 }
 
 /// `DM_OE_SCRIPT`: changes of the console's state at given times.
@@ -974,17 +979,17 @@ pub fn fps_target() -> Option<(i32, &'static CStr)> {
 
 /// `DM_FPS_LIMIT`: the host's frame limiter; 0 none, 1 Auto.
 pub fn fps_limit() -> Option<i32> {
-    get_var("DM_FPS_LIMIT").map(|v| atoi(&v))
+    whole("DM_FPS_LIMIT")
 }
 
 /// `DM_FPS_DECOUPLE`: the game's speed follows its measured frame rate; off for 0.
 pub fn fps_decoupled() -> bool {
-    get_var("DM_FPS_DECOUPLE").is_none_or(|v| atoi(&v) != 0)
+    whole("DM_FPS_DECOUPLE") != Some(0)
 }
 
 /// `DM_FPS_HOLD60`: one step of a framework a frame, also after a long one.
 pub fn fps_hold_60() -> bool {
-    get_var("DM_FPS_HOLD60").is_some_and(|v| atoi(&v) > 0)
+    whole("DM_FPS_HOLD60").is_some_and(|v| v > 0)
 }
 
 /// `DM_FPS_LOCK_ROWS`: where the profile says a main keeps its frame rate limits.
@@ -1050,7 +1055,6 @@ pub struct Motion {
 
 pub fn motion() -> Motion {
     let number = |key| pn_env_get(key).map(atof);
-    let whole = |key| get_var(key).map(|v| atoi(&v));
     Motion {
         off: whole("DM_MOTION") == Some(0),
         axes: pn_env_get("DM_MOTION_AXES"),
@@ -1083,7 +1087,7 @@ pub fn pad_anti_dead_zone() -> Option<&'static CStr> {
 
 /// `DM_PAD_LABELLED`: 1 all four face buttons by label, 2 A and B by label.
 pub fn pad_labelled() -> Option<i32> {
-    get_var("DM_PAD_LABELLED").map(|v| atoi(&v))
+    whole("DM_PAD_LABELLED")
 }
 
 /// Whether the controllers' own motion sensors are off: `DM_MOTION=0` or `DM_PAD_MOTION=0`.
@@ -1119,7 +1123,7 @@ pub fn rumble() -> (f32, bool) {
     let gain = gain
         .filter(|v| v.is_finite())
         .map_or(1.0, |v| v.clamp(0.0, 3.0));
-    (gain, get_var("DM_RUMBLE").is_none_or(|v| atoi(&v) != 0))
+    (gain, whole("DM_RUMBLE") != Some(0))
 }
 
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or

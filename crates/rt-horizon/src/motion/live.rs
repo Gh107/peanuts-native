@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Based on the six-axis implementation in igawa6's crates/rt-horizon/src/host_os/hid/motion.rs.
+// Based on the six-axis implementation in igawa6's engine/host/hle_hid.c.
 //! Controller, raw HID and phone motion for nn::hid. Sample time drives integration, arrival time
 //! determines freshness, and the guest clock numbers the 200 Hz history the game reads.
 

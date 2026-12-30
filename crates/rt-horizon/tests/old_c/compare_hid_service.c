@@ -159,7 +159,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof every / sizeof *every; i++) rng += i * 977, same_trace("every call", every_call, &every[i], every[i].says, 0);
     snprintf(folder, sizeof folder, "/tmp/compare_hid.XXXXXX"); if (!mkdtemp(folder)) return 2;
     static const char *const kept[] = {"~f", "the remaining steps are dropped", "~f", "unknown key name: Nope", "cannot read /nowhere/y"}; for (int i = 0; i < 5; i++) same_trace("by frames", by_frames, &i, kept[i], 0);
-    same_trace("by seconds", by_seconds, NULL, "DM_KEYS: 5 steps", 0); same_trace("DM_CTL", lines, NULL, "online play's keys are the launcher's", 0);
+    same_trace_of_threads("by seconds", by_seconds, NULL, "DM_KEYS: 5 steps", 0); same_trace_of_threads("DM_CTL", lines, NULL, "online play's keys are the launcher's", 0);
     char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", folder); if (system(cmd)) return 2;
     return done("hid");
 }

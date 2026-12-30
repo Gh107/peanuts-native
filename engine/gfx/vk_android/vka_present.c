@@ -701,8 +701,8 @@ int gpb_link_tick(uint64_t n, double *target, double *lead_ms, int *ticks, doubl
 int gpb_link_wait_tick(int vsyncs, uint64_t timeout_ns) { (void)vsyncs; (void)timeout_ns; return 0; }
 int gpb_link_wait_ticks(int ticks, uint64_t timeout_ns) { (void)ticks; (void)timeout_ns; return 0; }
 // PEANUTS begin: the panel's measured refresh for the host's pacing clocks, and the statistics line (pn_scheduler.h)
-// A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (hle_fpslock.c)
-// and the vi vsync event's (hle_sdk16.c). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
+// A pacing period in whole refreshes of the panel (DM_VK_PACE_PANEL, live, default 1): the acquire pacer's slot period (hle_nvn.c), the frame limiter's (rt-horizon host_os/fps_lock/limit.rs)
+// and the vi vsync event's (rt-horizon host_os/vsync.rs). The period as given when the switch is off, nothing is measured yet, it is no whole number of refreshes within 2 %,
 // or local play is on (pn_sched_panel_tick). Any thread
 uint64_t vka_panel_tick(uint64_t period_ns) {
     return pn_sched_panel_tick(period_ns, atomic_load_explicit(&g_panel_ns, memory_order_relaxed), pace_panel_on(), local_play());

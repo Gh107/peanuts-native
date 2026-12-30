@@ -234,6 +234,6 @@ int main(void) {
     static const setup every[] = {{.mode = 1, .says = "is player"}, {.mode = 0, .map = "A=B,B=A,X=Y,junk", .log = "1", .says = "is not <Android button>=<Switch button> (names"}, {.mode = 1, .dead = "0.3", .anti = "0.1,0.95", .labelled = "2", .says = "A and B by label"}, {.mode = 0, .anti = "0.2", .map = "C=L,Z=R", .motion = "0", .says = "DM_PAD_ANTI_DEADZONE=0.200,0.200"}, {.mode = 1, .anti = "x", .log = "1", .map = "nothing", .says = "on-screen controls hold"}, {.mode = 0, .says = "the game swaps players"}};
     for (int seed = 0; seed < 4; seed++) for (size_t i = 0; i < sizeof every / sizeof *every; i++) rng += i * 977 + (unsigned)seed, same_trace("the launcher", plays, &every[i], seed ? "" : every[i].says, 0);
     for (int i = 0; i < 3; i++) same_trace("applets", applets, &every[i], "joins as player", 0); for (int i = 0; i < 4; i++) { static const phone phones[] = {{.accelerometer = 1, .gyroscope = 1, .says = "samples are stamped"}, {.accelerometer = 1, .gyroscope = 1, .shake = "3", .says = "has caught up"}, {.accelerometer = 1, .gyroscope = 1, .phone = "0", .says = "gyroscope off by"}, {.gyroscope = 1, .says = "no phone motion"}}; same_trace("sensors", sensors, &phones[i], phones[i].says, 0); }
-    same_trace("lifecycle", lives, &every[0], "the game waits for a tap", 0); same_trace("rumble", motors, &every[0], "<rumble", 0);
+    same_trace("lifecycle", lives, &every[0], "the game waits for a tap", 0); same_trace_of_threads("rumble", motors, &every[0], "<rumble", 0);
     return done("launcher");
 }

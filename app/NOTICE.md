@@ -145,7 +145,7 @@ what changed, if anything:
   Both sit inside `libnxhost.so`, which is GPL-3.0-or-later as a whole (above).
 - [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) Regular, subset, the font games fall back to: "Copyright 2022 The Noto Project Authors", SIL Open Font
   License 1.1 ([third_party/fonts/OFL.txt](../third_party/fonts/OFL.txt)); the APK carries the font with `OFL.txt` in `assets/fonts/`.
-- [MacNativeGames](https://github.com/ly05010419/MacNativeGames): the five-frame time sampling in `crates/rt-horizon/src/host_os/fps_lock/memory.rs` and the visibility-counter lowering in
+- [MacNativeGames](https://github.com/ly05010419/MacNativeGames): the five-frame time sampling in `crates/rt-horizon/src/fps_pair.rs` and the visibility-counter lowering in
   the translator (`VertexCounterLowering`): "Copyright (c) 2026 MacNativeGames contributors", MIT ([third_party/macnativegames/LICENSE](../third_party/macnativegames/LICENSE));
   the APK carries the notice in `assets/licenses/frame-step-clock-MIT.txt`.
 - The texture layout size algorithm in `crates/rt-texture/src/layout.rs`, ported from [deko3d](https://github.com/devkitPro/deko3d)'s `source/dk_image.cpp`:
