@@ -8,14 +8,14 @@ For the Android port as a whole see [PORTING.md](../../peanuts-docs/development/
 
 ### Taking over the NVN interface
 
-- The game's main program imports only one NVN symbol, `nvnBootstrapLoader`; all other NVN functions are obtained through it by name. The host takes over this import (`nvn/nvn_slots.c`), and not a single instruction of the original graphics driver is executed.
+- The game's main program imports only one NVN symbol, `nvnBootstrapLoader`; all other NVN functions are obtained through it by name. The host takes over this import (`crates/rt-nvn/src/host.rs`), and not a single instruction of the original graphics driver is executed.
 - Every name the game can fetch (`nvn/names.txt`) has a slot (`crates/rt-nvn/src/slots.rs`). The game gets the implementation's own address; a function that needs its slot (unimplemented ones, those on the large host stack) and, with the calls counted, every one has a thunk before it.
-- The functions games call have implementations, according to NVN semantics or empty (`g_nops` in `nvn_slots.c`); the rest are connected to a red-reporting stub that, when called, prints `[RED] NVN unimplemented function called: <name>` in the log.
-- Every implementation gets a compile-time signature check against `nvn/nvn_protos.h` (a generated file). `NVNboolean` parameters are received as `uint32_t` and only the low 8 bits are examined: the caller does not have to extend an argument narrower than 32 bits.
+- The functions games call have implementations, according to NVN semantics or empty (`slots.rs`); the rest are connected to a red-reporting stub that, when called, prints `[RED] NVN unimplemented function called: <name>` in the log.
+- A test holds every implementation to its signature in `nvn/nvn_protos.h`, a generated file (`crates/rt-nvn/tests/signatures.rs`). `NVNboolean` parameters are received as `uint32_t` and only the low 8 bits are examined: the caller does not have to extend an argument narrower than 32 bits.
 
 ### Two layers: record and replay
 
-- **Interface layer `nvn/nvn_*.c`** (one file per job, what they share in `nvn/nvn_internal.h`): host-side objects are stored in place in the memory the game allocates for NVN objects; the layouts are in `nvn/nvn_obj.h`, and each has a static assertion guaranteeing it does not exceed NVN's reserved size. Commands are recorded into the command memory provided by the game, in the record format of `nvn_obj.h`.
+- **Interface layer `crates/rt-nvn`**: host-side objects are stored in place in the memory the game allocates for NVN objects; the layouts are in `crates/rt-ir` and, for the replay, in `nvn/nvn_obj.h`, and each has a static assertion guaranteeing it does not exceed NVN's reserved size. Commands are recorded into the command memory provided by the game, in the record format of `nvn_obj.h`.
 - **Replay layer `vk_android/`**: at submit time it walks the record stream and records Vulkan command buffers. It implements the `gpb_*` interface of `nvn/nvn_gpu.h` that the interface layer calls.
   - NVN memory pools are placed Vulkan memory at the pool's own guest address (`VK_EXT_map_memory_placed`), so the CPU and the GPU see the same bytes with no copy (`vka_mem.c`).
   - The visible effects of "GPU completion" (sync objects becoming ready, events writing their value, counters) happen only after the submission's timeline semaphore has passed it, on the completion thread (`vka_dev.c`, `vka_exec.c`).
@@ -56,24 +56,12 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 
 | Location | Contents |
 |---|---|
-| `nvn/nvn_internal.h` | What the interface layer's files share: the `NVN()` macros, the helpers and variables more than one file uses |
-| `nvn/nvn_slots.c` | Interface layer: the NVN takeover (`nvnBootstrapLoader`) and its switches (the names, their slots, the empty implementations: `crates/rt-nvn/src/slots.rs`) |
-| `nvn/nvn_device.c` | The device, the API version and device info, handles, timestamps, object serials |
-| `nvn/nvn_pool.c` | Memory pools, buffer objects and pool queries (the live pools and flushed ranges: `crates/rt-memory`; the census: `crates/rt-nvn`) |
-| `nvn/nvn_shpool.c` | Shader-code pools: the switches (`DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`) and what a use places (the table: `crates/rt-nvn`) |
-| `nvn/nvn_vpool.c` | `MapVirtual`, and the calls the replay reads a virtual pool with (the page tables: `crates/rt-memory`) |
-| `nvn/nvn_dpool.c` | Texture and sampler pools, `DM_NVN_TEXPOOL_RANGE` |
-| `nvn/nvn_texture.c` | Textures: Initialize and Finalize, flush-tracked textures, read and write texels, native images (builders, views, samplers and the queries: `crates/rt-nvn/src/textures.rs`, `samplers.rs`; the writes: `crates/rt-texture/src/write_texels.rs`) |
-| `nvn/nvn_program.c` | Programs and their shader keys |
-| `nvn/nvn_sync.c` | A queue's start and end, and what the syncs ask the host (syncs, events and queue builders: `crates/rt-nvn/src/syncs.rs`, `queues.rs`) |
-| `nvn/nvn_cmdmem.c` | Room for a record and the memory callback (the segments, what the host lends and the recorded lists: `crates/rt-nvn`) |
-| `nvn/nvn_record.c` | The commands that keep the address of the game's call, and what recording asks the host (every command and state object: `crates/rt-nvn/src/record/`, `state_objects.rs`) |
-| `nvn/nvn_present.c` | Submit and present: the suspend gate, the window, pacing on the frame rate `rt-scheduler` decides, the readings of a frame for `rt-nvn` |
+| `crates/rt-nvn` | Interface layer: the NVN takeover, every function a game gets, and submit and present. `src/host/` has what calls the replay and the rest of the host |
 | `nvn/nvn_gpu.h` | The interface between the two layers (`gpb_*`), which the Vulkan replay implements |
 | `nvn/nvn_obj.h` | Host-side object layouts and the command record format, shared by both layers |
 | `nvn/nvn_entry.S` | Entries for the unimplemented stub, the timing wrapper and the large host stack |
 | `nvn/nvn_tex.h` | The C names for the texture storage of `crates/rt-texture` (`layout.rs`, `linear.rs`): size, alignment and level offsets |
-| `nvn/nvn_dirty.c`, `nvn/nvn_dirty.h` | Dirty pages of game memory by write protection, to decide whether a texture's contents have changed: the switches, the host's hooks and the C names of `crates/rt-memory/src/dirty/` |
+| `nvn/nvn_dirty.h` | Dirty pages of game memory by write protection, to decide whether a texture's contents have changed: the C names of `crates/rt-memory/src/dirty/` |
 | `nvn/nvn_capture.h` | The frame capture file format and the C names of `crates/rt-nvn/src/capture.rs` (record relocation, the file's writer), shared by the capture (`vk_android/vka_capture.c`) and the replayer on the phone (`vk_android/vka_replay.c`) |
 | `nvn/nvn_hmap.h` | Hash table |
 | `nvn/dmsh_abi.h`, `nvn/dmsh_abi_vk.h`, `nvn/dmsh_chain.h`, `nvn/dmsh_chain_vk.h` | The shader library ABI and the chain versions (see above) |
@@ -84,13 +72,13 @@ Binding conventions followed during translation (the NVN driver's layout, the sa
 | `vk_android/vka_gl.c` | EGL and OpenGL ES forwarding for games that draw part of the frame with OpenGL, and the GL side of NVN's GL interop |
 | `vk_android/vka_guest.c` | Direct Vulkan imports for games that render with Vulkan themselves |
 | `tests/` | Unit tests |
-| `hle_vi.c`, `hle_nv.c` | Glue layer for display service and graphics driver initialization: returns host static objects or does nothing |
+| `crates/rt-horizon/src/host_os/vi.rs`, `nv.rs` | The display service and the graphics driver's initialization: host static objects, or nothing to do |
 
 The packer's shader tools are in `packer/` (usage is written in each file's header): `shader_split.py`, `dmsh_xlate/`, `dmsh_build.py`, `dmsh_facts.py`, `dmsh_abi.py`, `dmsh_chain.py` and `dmsh_chain.lock`, `tool_lock.py`, and the `vk_android_*` files. `tools/gen_protos.py` generates `nvn_protos.h`; a new name goes into `nvn/names.txt` (`PN_NVN_NAMES` in `crates/rt-nvn/src/slots.rs` is their count).
 
 ## Building
 
-The graphics layer has no separate library. `app/host/CMakeLists.txt` compiles `engine/gfx/*.c` and the C sources under `engine/gfx/nvn/`, `engine/gfx/tex/` and `engine/gfx/vk_android/` into the host. The Peanuts app (`-PnxApp=peanuts`) builds one generic `libnxhost.so` that reads each game's `<title ID>.profile.bin` at run time (`engine/peanuts/profile/`); other builds make `libnxhost_<title ID>.so`, one per game, with the profile's header and prewarm seed compiled in (`-PnxGenericHost` picks either). `vk_android/lsfg` (frame generation, GPL-3.0-or-later) is in it unless the build passes `-DNX_LSFG=OFF` (Gradle `-PnxLsfg=false`). `tests/` does not go into the host.
+The graphics layer has no separate library. `app/host/CMakeLists.txt` compiles the C sources under `engine/gfx/vk_android/` and `nvn/nvn_entry.S` into the host, with the crates. The Peanuts app (`-PnxApp=peanuts`) builds one generic `libnxhost.so` that reads each game's `<title ID>.profile.bin` at run time (`engine/peanuts/profile/`); other builds make `libnxhost_<title ID>.so`, one per game, with the profile's header and prewarm seed compiled in (`-PnxGenericHost` picks either). `vk_android/lsfg` (frame generation, GPL-3.0-or-later) is in it unless the build passes `-DNX_LSFG=OFF` (Gradle `-PnxLsfg=false`). `tests/` does not go into the host.
 
 The shader library is made by `packer/vk_android_build.py` (by the app on the phone, or by `scripts/pack_android.py` on a computer; [SHADERS.md](../../peanuts-docs/development/android/SHADERS.md#build)). After changing a file on the chain, follow [shader-chain.md](../../peanuts-docs/development/shader-chain.md): regenerate the chain headers with the tools' `--header`, then build a known game and compare its library byte for byte with the previous one. A pull request does not commit the headers or `dmsh_chain.lock`: the maintainer regenerates them.
 
@@ -107,7 +95,7 @@ The tests in `engine/gfx/tests` compile the production code in directly; on Linu
 |---|---|
 | `t_hmap` | Hash table |
 | `t_nvn` | The NVN layer on the Vulkan replay: address lookup, command records, pools, textures, syncs, present and the dirty-page tracking. Links `desktop-host`'s native-replay static library, needs a Vulkan driver (lavapipe will do), runs on x86_64 Linux and prints a SKIP line elsewhere |
-| `t_gfx_suspend`, `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
+| `t_thermal`, `t_host_stubs`, `t_present_rescue_focus` | Kept as sources, not run (see `NOT_RUN`) |
 
 ## Common run-time switches
 

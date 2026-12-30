@@ -33,12 +33,11 @@ __attribute__((constructor)) static void fd_log_init(void) { const char *e = pn_
 // ---- Object file conventions ----
 // The tables are ELF sections; the linker bounds each by __start_<name> / __stop_<name>. Weak: an image without the section has none
 #define TABLE(n) extern const char __start_##n[] __attribute__((weak, visibility("hidden"))), __stop_##n[] __attribute__((weak, visibility("hidden")));
-TABLE(swhle) TABLE(swforce) TABLE(swnvn)
+TABLE(swhle) TABLE(swforce)
 const void *plat_table(const char *name, unsigned long *size) {
     const char *b = NULL, *e = NULL;
     if (!strcmp(name, "swhle")) { b = __start_swhle; e = __stop_swhle; }
     else if (!strcmp(name, "swforce")) { b = __start_swforce; e = __stop_swforce; }
-    else if (!strcmp(name, "swnvn")) { b = __start_swnvn; e = __stop_swnvn; }
     *size = b && e > b ? (unsigned long)(e - b) : 0;
     return *size ? b : NULL;
 }

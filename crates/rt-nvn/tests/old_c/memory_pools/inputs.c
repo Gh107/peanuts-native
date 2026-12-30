@@ -10,11 +10,13 @@ static uint64_t below(uint64_t n) {
 }
 static uint64_t seen[4]; static uint8_t live[OBJECTS];
 static void finalize(NVNmemoryPool *p) {
+#ifdef NEW
+    ending = p;
+#endif
     h_nvnMemoryPoolFinalize(p);
 #ifdef NEW
-    if (forgotten != (const pool_t *)p) die("a pool ended and its textures stay in the flush table");
-    uint64_t before = sum; forgotten = NULL; h_nvnMemoryPoolFinalize(p);
-    if (sum != before || forgotten) die("a second Finalize released something");
+    uint64_t before = sum; h_nvnMemoryPoolFinalize(p);
+    if (sum != before) die("a second Finalize released something");
 #endif
 }
 
@@ -23,6 +25,9 @@ int main(int argc, char **argv) {
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull;
     unsigned objects = (unsigned)atoi(argv[2]), finalized = (unsigned)atoi(argv[4]); uint64_t apart = (uint64_t)atoi(argv[3]) << 10;
     const char **env[] = {&place, &log_uses, &census}; for (int i = 0; i < 3; i++) *env[i] = strcmp(argv[5 + i], "-") ? argv[5 + i] : NULL;
+#ifdef NEW
+    rust_switch("DM_VK_PLACE_SHADER_POOLS", place); rust_switch("DM_VK_SHPOOL_LOG", log_uses); rust_switch("DM_NVN_POOLS", census);
+#endif
     storage_size = apart * (objects + 4);
     uint8_t *storage = mmap((void *)STORAGE, storage_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE | MAP_NORESERVE, -1, 0);
     typedef struct { NVNmemoryPool pools[OBJECTS]; NVNbuffer buffers[256]; } game_t;
@@ -43,6 +48,9 @@ int main(int argc, char **argv) {
             NVNmemoryPoolBuilder b; h_nvnMemoryPoolBuilderSetDefaults(&b); h_nvnMemoryPoolBuilderSetDevice(&b, NULL);
             h_nvnMemoryPoolBuilderSetStorage(&b, f & 0x200 || below(200) == 0 ? NULL : storage + k * apart + off, size); h_nvnMemoryPoolBuilderSetFlags(&b, f);
             num((uint64_t)h_nvnMemoryPoolInitialize(p, &b)); num(o->magic); num(o->flags); at(o->mem); num(o->size); num(o->vp != NULL);
+#ifdef NEW
+            track(o);
+#endif
         } else if (what < 14 + finalized) { if (live[k]) finalize(p); live[k] = 0; num(o->magic); }
         else if (what < 40) {
             unsigned flags = 9; int sparse = 9; num(nvn_pool_live(below(40) ? p : NULL, &flags, &sparse)); num(flags); num((uint64_t)sparse); num(nvn_pool_live(p, NULL, NULL)); num(nvn_pool_fin());

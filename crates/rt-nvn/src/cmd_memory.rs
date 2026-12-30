@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Command memory: the segments a command buffer records into, and the memory the host lends when the game's runs out
-//! (`engine/gfx/nvn/nvn_cmdmem.c`). Records go into the command memory the game gives, and are replayed from there.
+//! Records go into the command memory the game gives, and are replayed from there.
 //!
 //! **Segments.** A recording that goes on in another segment is linked by a JUMP at its write position. Room for one JUMP is
 //! kept at a segment's end after every record but the END. The END needs none (nothing follows it), and every other record is
@@ -342,7 +342,6 @@ fn due(count: &AtomicU64, first: u64, every: u64) -> Option<u64> {
 /// # Safety
 /// `o` must point to an initialized command buffer whose recording is in memory it was given, and `pool` to a memory pool or be
 /// null.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_cmd_add(
     o: *mut PnNvnCommandBuffer,
     pool: *const PnNvnMemoryPool,
@@ -431,6 +430,20 @@ fn end_kept(o: &PnNvnCommandBuffer, start: *mut u8, size: usize) -> usize {
     }
 }
 
+/// Whether the arm64 call that `lr` returns to is within the first 0x100 bytes of the function at `callback`: a BLR, or a BL to
+/// code that branched on. `read` gives the instruction at an address, if there is one.
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub(crate) fn called_by_the_callback(
+    callback: u64,
+    lr: u64,
+    read: impl FnOnce(u64) -> Option<u32>,
+) -> bool {
+    (callback + 4..=callback + 0x100).contains(&lr)
+        && read(lr - 4).is_some_and(|call| {
+            call & 0xFFFF_FC1F == 0xD63F_0000 || call & 0xFC00_0000 == 0x9400_0000
+        })
+}
+
 /// True when the current segment can fit the record, after asking the game at most twice.
 /// False tells the host to lend a segment. A callback that branched to null gets no second
 /// call, but may have supplied usable memory before the fault.
@@ -438,7 +451,6 @@ fn end_kept(o: &PnNvnCommandBuffer, start: *mut u8, size: usize) -> usize {
 /// # Safety
 /// The caller provides a live command buffer and a synchronous callback adapter. The
 /// adapter can change that buffer, including replacing or disabling its callback.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_cmd_ask_for_room(
     o: *mut PnNvnCommandBuffer,
     need: u32,
@@ -501,7 +513,6 @@ unsafe fn record_request(o: *const PnNvnCommandBuffer, need: u32, log_calls: boo
 ///
 /// # Safety
 /// As for [`pn_nvn_cmd_add`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_cmd_lend(
     o: *mut PnNvnCommandBuffer,
     need: u32,
@@ -625,6 +636,16 @@ pub(crate) unsafe fn next_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_null_call_is_the_callbacks_own_or_a_crash() {
+        const AT: u64 = 0x31be0;
+        let is = |lr, code| called_by_the_callback(AT, lr, |at| (at == lr - 4).then_some(code)?);
+        let blr = Some(0xD63F_0100);
+        assert!(is(AT + 4, blr) && is(AT + 0x100, blr) && is(AT + 8, Some(0x9400_1234)));
+        assert!(!is(AT, blr) && !is(AT + 0x104, blr) && !is(AT + 8, Some(0xD61F_0100)));
+        assert!(!is(AT + 8, None));
+    }
 
     #[test]
     fn memory_callback_arbitration_rechecks_the_grant_before_lending() {

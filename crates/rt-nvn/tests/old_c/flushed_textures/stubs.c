@@ -6,9 +6,11 @@
 #include <string.h>
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
-#define ft_del pn_nvn_ft_forget
-#define END(o) pn_nvn_ft_forget_pool(o)
+#include "rust_calls.h"
+#define ft_add test_flush_track
+#define ft_flush test_flushed
+#define ft_del test_flush_forget
+#define END(o) test_flush_forget_pool(o)
 #else
 #define END(o) ft_del_range((o)->mem, (o)->size)
 
@@ -28,7 +30,9 @@ typedef PnNvnFlushIndex PnFlushIndex;
 static uint64_t sum = 0xcbf29ce484222325ull;
 static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 * i & 0xff)) * 0x100000001b3ull; }
 static _Noreturn void die(const char *why) { puts(why); exit(1); }
-static int DM_GAME_TEX_FLUSH_UPLOAD, follow;
+#undef DM_GAME_TEX_FLUSH_UPLOAD
+#define DM_GAME_TEX_FLUSH_UPLOAD uploads
+static int uploads, follow;
 int nvn_tex_follow(void) { return follow; }
 static uint64_t seen[4];
 void gpb_tex_cpu_written(const tex_t *t) { num(1); num(t->serial); num((uint64_t)(uintptr_t)t->mem); num(t->L.size); seen[0]++; }

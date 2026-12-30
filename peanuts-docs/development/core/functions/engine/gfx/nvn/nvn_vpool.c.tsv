@@ -12,3 +12,14 @@ function	vpool_reserve			moved	crates/rt-memory/src/virtual_pools.rs::pn_mem_vp_
 function	vpt_get			moved	crates/rt-memory/src/virtual_pools.rs::span	crates/rt-memory/src/virtual_pools.rs::runs_join_over_leaves_and_end_at_holes_gaps_and_the_range	
 function	vpt_set			moved	crates/rt-memory/src/virtual_pools.rs::set	crates/rt-memory/src/virtual_pools.rs::runs_join_over_leaves_and_end_at_holes_gaps_and_the_range	
 function	vpt_walk			moved	crates/rt-memory/src/virtual_pools.rs::walk	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	NVN(nvnMemoryPoolMapVirtual)			moved	crates/rt-nvn/src/host/virtual_pools.rs::map	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_host_readable			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_host_readable	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_any			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_any	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_copy			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_copy	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_gen			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_gen	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_has			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_has	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_mapped			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_mapped	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_protect			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_protect	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_run			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_run	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_runs			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_runs	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	
+function	nvn_sparse_since			moved	crates/rt-nvn/src/host/virtual_pools.rs::nvn_sparse_since	tests/test_nvn_old_c.py::NvnOldC.test_virtual_pools	

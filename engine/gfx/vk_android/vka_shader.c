@@ -307,7 +307,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
         return 1;
     }
     if (!lib_load()) return 0;
-    for (unsigned i = 0; i < p->nstage && i < 6; i++) {   // (a program has at most 6 shaders: nvn_program.c nvnProgramSetShaders)
+    for (unsigned i = 0; i < p->nstage && i < 6; i++) {   // (a program has at most 6 shaders: rt-nvn host/programs.rs nvnProgramSetShaders)
         uint8_t md[8];
         if (!prog_key(p, i, md)) {   // a stage without shader data (no control section): the program cannot draw
             out->bad |= VKA_BAD_MISSING; static _Atomic int n;

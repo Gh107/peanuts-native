@@ -22,7 +22,7 @@
 #define PLAT_FN
 
 // ---- Object file conventions (Mach-O vs ELF) ----
-// A table the host collects at load time (hle.h HLE_FORCE, the swhle and swnvn tables): a Mach-O section in __DATA, an ELF section bounded by __start_ / __stop_
+// A table the host collects at load time (hle.h HLE_FORCE, the swhle table): a Mach-O section in __DATA, an ELF section bounded by __start_ / __stop_
 #if defined(__APPLE__)   // the desktop replay on macOS (MoltenVK; crates/desktop-host/include/desktop_compat_apple.h): a Mach-O section
 #define PLAT_TABLE(name) __attribute__((used, section("__DATA," #name)))
 #else

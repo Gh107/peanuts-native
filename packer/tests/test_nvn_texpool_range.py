@@ -1,14 +1,12 @@
-"""DM_NVN_TEXPOOL_RANGE (nvn_dpool.c texpool_range) on the production descriptor pool code, without NVN or a GPU.
-
-Compiles nvn_dpool.c from its first helper up to nvnSamplerPoolInitialize with a stub prelude and runs scenarios:
+"""DM_NVN_TEXPOOL_RANGE (crates/rt-nvn/src/host/desc_pools.rs) on the crate's descriptor pools, without a game or a GPU. The scenarios:
 without the switch registrations take the descriptor pools' host ID (base + ID; desc_pools.rs's small pools skip their reserved IDs) and no
 line is added (the small pools' table); with it each pool's IDs are limited to its own range on top of that host ID,
 also in a reused finalized range; the frame replayer's pools (nvn_dpool_base_set) are not limited; DM_NVN_TEXPOOL_RANGE=0
-=0 is the same as unset.
+is the same as unset.
 """
 from pathlib import Path
 import os
-import shutil
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -16,30 +14,18 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'tests'))
-from native_tools import host_hal_lib  # noqa: E402
+from native_tools import c_host_lib  # noqa: E402
 sys.path.pop(0)
-SOURCE = REPO / 'engine/gfx/nvn/nvn_dpool.c'
 PRELUDE = r'''
-#include <assert.h>
-#include <pthread.h>
-#include <stdatomic.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
-#define OLOG(...) ((void)0)
-#define NVN(name, ret, ...) ret h_##name(__VA_ARGS__)
-#define pn_env_get getenv
-typedef int NVNboolean; typedef struct { char b[64]; } NVNtexturePool, NVNsamplerPool, NVNmemoryPool, NVNtexture, NVNtextureView;
-typedef struct { char *mem; } pool_t;   // PEANUTS: nvn_dpool.c dpool_store reads the memory pool's memory
-typedef struct { int x; } tex_t, view_t;
-typedef struct { const pool_t *pool; int64_t off; int32_t n; } dpool_t;
-static void gpb_set_tex_pool_n(int n) { (void)n; }
-static void gpb_reg_tex(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("REG %d\n", id); }
-static void gpb_reg_image(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("IMG %d\n", id); }
-#include "pn_nvn.h"
+#include "nvn_obj.h"
+#include "rust_calls.h"
+void nvn_dpool_base_set(const void *pool, int tex_base, int samp_base);
+void gpb_set_tex_pool_n(int n) { (void)n; }
+void gpb_reg_tex(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("REG %d\n", id); }
+void gpb_reg_image(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; printf("IMG %d\n", id); }
 '''
 MAIN = r'''
 int main(int argc, char **argv) {
@@ -68,20 +54,11 @@ class TexPoolRange(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cc = shutil.which('cc')
-        if not cc:
-            raise unittest.SkipTest('needs a C compiler')
-        src = SOURCE.read_text()
-        body = src[src.index('static const void *dpool_store('):src.index('NVN(nvnSamplerPoolInitialize')]
+        lib = str(c_host_lib('rt-nvn', 'old-c'))
         cls.tmp = tempfile.TemporaryDirectory()
-        path = Path(cls.tmp.name)
-        (path / 'texpool.c').write_text(PRELUDE + body + MAIN)
-        out = path / 'texpool'
-        build = subprocess.run([cc, '-std=c11', '-O1', '-Wall', '-Wno-unused-function', '-fsanitize=undefined', '-fno-sanitize-recover=all', '-pthread',
-                                '-I', str(REPO / 'engine/include'), str(path / 'texpool.c'), str(host_hal_lib()), '-lm', '-ldl', '-o', str(out)],
-                               capture_output=True, text=True)
-        assert build.returncode == 0, build.stderr
-        cls.exe['texpool'] = out
+        cls.exe['texpool'] = Path(cls.tmp.name) / 'texpool'
+        old_c = runpy.run_path(str(REPO / 'crates/rt-nvn/tests/old_c/generate.py'))
+        old_c['with_the_crate']('texpool', PRELUDE + MAIN, lib, cls.exe['texpool'], cls.tmp.name)
 
     @classmethod
     def tearDownClass(cls):
@@ -92,7 +69,7 @@ class TexPoolRange(unittest.TestCase):
         if rng is not None: e['DM_NVN_TEXPOOL_RANGE'] = str(rng)
         r = subprocess.run([str(self.exe['texpool']), what], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=e)
         self.assertEqual(r.returncode, 0, r.stdout)
-        return [l.replace('[dm] ', 'LOG ', 1) for l in r.stdout.splitlines()]
+        return [l.replace('[dm] ', 'LOG ', 1) for l in r.stdout.splitlines() if '[nvn] null device: ' not in l]
 
     def test_without_switch_base_plus_id_and_no_new_lines(self):
         out = self.run_case('pools')

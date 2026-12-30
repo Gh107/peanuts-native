@@ -1,2 +1,20 @@
 kind	name	function	commit	fate	where	test	why
 function	front_metal_layer		ba5eb6f58a	gone			dead: removed as unused platform/stub helper in upstream intake ba5eb6f58a
+function	dm_guest_as_contains			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	dm_vi_layer_crop			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	main			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	module_of			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	now_ns			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	observed_mutex_lock			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	reached			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	submit			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	suspend_graphics			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	svc_thread_dump			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_drain			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_exec_rest			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_prepare			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_queue_activate			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_queue_origin			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_sub_begin			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_sub_commit			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only
+function	test_sub_index			gone			replaced by crates/rt-nvn/src/suspend.rs (its tests) and the suspension checks of engine/gfx/tests/t_nvn.c. It ran on a Mac only

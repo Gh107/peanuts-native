@@ -16,5 +16,4 @@ uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
 uint64_t guest_ns(void) { return now_ns(); }
 int dm_detclock_enabled(void) { return 0; }
 int dm_sdk_ounce(void) { return 0; }
-__thread _Atomic int dm_host_work;   // referenced by hle_thread.c; in the host it is defined in nvn_present.c
 pthread_key_t g_key18;   // read by hle_thread.c's SVC entry and pause signal; in the host it is defined in loader.c (never created here: those paths do not run)

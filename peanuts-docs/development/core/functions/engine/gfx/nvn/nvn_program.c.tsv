@@ -9,3 +9,15 @@ function	pk_id			gone			replaced by the serial itself as the key in crates/rt-nv
 function	pk_owned_by			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_owns	crates/rt-nvn/src/programs.rs::a_copy_finds_the_keys_and_leaves_them_to_the_owner	
 function	prog_key_ready			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_key_ready	tests/test_nvn_old_c.py::NvnOldC.test_programs	
 branch	else if (DM_GAME_SHADER_KEY_SKIP_LEN && DM_GAME_SHADER_KEY_SKIP_OFF + DM_GAME_SHADER_KEY_SKIP_LEN <= nctl)	keys_hash		moved	crates/rt-nvn/src/programs.rs::pn_nvn_stage_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN(nvnProgramFinalize)			moved	crates/rt-nvn/src/host/programs.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN(nvnProgramInitialize)			moved	crates/rt-nvn/src/host/programs.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN(nvnProgramSetShaders)			moved	crates/rt-nvn/src/host/programs.rs::set_shaders	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramBuilderSetDefaults)			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_builder_defaults	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramBuilderSetDevice)			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_builder_set_device	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramBuilderSetShaders)			moved	crates/rt-nvn/src/programs.rs::pn_nvn_prog_builder_set_shaders	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramInitializeFromBuilder)			moved	crates/rt-nvn/src/host/programs.rs::initialize_from	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramSetSampleShading)			moved	crates/rt-nvn/src/host/programs.rs::set_sample_shading	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	NVN_NOPROTO(nvnProgramSetShadersExt)			moved	crates/rt-nvn/src/host/programs.rs::set_shaders_ext	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	keys_hash			moved	crates/rt-nvn/src/programs.rs::pn_nvn_stage_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	prog_builder_set_cb			moved	crates/rt-nvn/src/host/programs.rs::set	tests/test_nvn_old_c.py::NvnOldC.test_programs	
+function	prog_key			moved	crates/rt-nvn/src/host/programs.rs::prog_key	tests/test_nvn_old_c.py::NvnOldC.test_programs	

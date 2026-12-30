@@ -1,0 +1,33 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn2vi10InitializeEv)			moved	crates/rt-horizon/src/host_os/vi.rs::nothing	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::create_layer	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEPKNS0_21LayerCreationSettingsE)			moved	crates/rt-horizon/src/host_os/vi.rs::create_layer_settings	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEii)			moved	crates/rt-horizon/src/host_os/vi.rs::create_layer_sized	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi11OpenDisplayEPPNS0_7DisplayEPKc)			moved	crates/rt-horizon/src/host_os/vi.rs::open	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::nothing	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi12DestroyLayerEPNS0_5LayerE)			moved	crates/rt-horizon/src/host_os/vi.rs::nothing	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi12ListDisplaysEPNS0_11DisplayInfoEi)			moved	crates/rt-horizon/src/host_os/vi.rs::list_displays	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi12SetLayerCropEPNS0_5LayerEiiii)			moved	crates/rt-horizon/src/host_os/vi.rs::set_crop	crates/rt-horizon/src/host_os/vi.rs::a_crop_that_cannot_be_is_none	
+function	HLE_FORCE(_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE)			moved	crates/rt-horizon/src/host_os/vi.rs::native_window	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi16ListFrameHistoryEPNS0_9FrameInfoEiPKNS0_5LayerE)			moved	crates/rt-horizon/src/host_os/vi.rs::frame_history	crates/rt-horizon/src/host_os/vi.rs::the_history_has_the_last_presents_newest_first	
+function	HLE_FORCE(_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::open_default	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi19SetLayerScalingModeEPNS0_5LayerENS0_11ScalingModeE)			moved	crates/rt-horizon/src/host_os/vi.rs::set_scaling	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi20GetLatestFrameNumberEPmPKNS0_5LayerE)			moved	crates/rt-horizon/src/host_os/vi.rs::latest_frame	crates/rt-horizon/src/host_os/vi.rs::the_history_has_the_last_presents_newest_first	
+function	HLE_FORCE(_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::hdr_status	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::vrr_supported	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::paper_white	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii)			moved	crates/rt-horizon/src/host_os/vi.rs::extended_interval	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE)			moved	crates/rt-horizon/src/host_os/vi.rs::largest_buffer	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi32GetDefaultDisplayPanelIdentifierEPNS0_15PanelIdentifierE)			moved	crates/rt-horizon/src/host_os/vi.rs::panel_identity	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi35SetLayerNextHdrContentGamutMetadataEPNS0_5LayerENS0_15HdrContentGamutE)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi39SetLayerNextHdrAdjustableBezierMetadataEPNS0_5LayerEfff)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi39SetLayerNextHdrToSdrToneMappingMetadataEPNS0_5LayerENS0_14HdrToneMappingE)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi52SetLayerNextHdrExtendedContentLuminanceRangeMetadataEPNS0_5LayerEtt)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi52SetLayerNextHdrStandardContentLuminanceRangeMetadataEPNS0_5LayerEtt)			moved	crates/rt-horizon/src/host_os/vi.rs::accepted	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	HLE_FORCE(_ZN2nn2vi8FinalizeEv)			moved	crates/rt-horizon/src/host_os/vi.rs::nothing	crates/rt-horizon/src/host_os/vi.rs::there_is_one_display	
+function	dm_vi_frame_queued			moved	crates/rt-horizon/src/host_os/vi.rs::dm_vi_frame_queued	crates/rt-horizon/src/host_os/vi.rs::the_history_has_the_last_presents_newest_first	
+function	dm_vi_layer_crop			moved	crates/rt-horizon/src/host_os/vi.rs::dm_vi_layer_crop	crates/rt-horizon/src/host_os/vi.rs::a_crop_that_cannot_be_is_none	
+function	dm_vi_layer_size			gone			dead: nothing called it
+function	vfh_ticks			moved	crates/rt-horizon/src/host_os/vi.rs::ticks	crates/rt-horizon/src/host_os/vi.rs::the_history_has_the_last_presents_newest_first	

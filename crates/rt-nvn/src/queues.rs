@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Queue builders, and what a queue answers without the host's submissions (`engine/gfx/nvn/nvn_sync.c` starts and ends one,
-//! `nvn_present.c` submits). The host has one Vulkan queue: priorities and the tie to a primary queue (Donkey Kong Bananza's second
+//! Queue builders, and what a queue answers without the host's submissions (`host/syncs.rs` starts and ends one,
+//! `host/submit.rs` submits). The host has one Vulkan queue: priorities and the tie to a primary queue (Donkey Kong Bananza's second
 //! one) need no work, as every queue's submissions run in order on it.
 
 use crate::record::{PnNvnImpl, implementations};

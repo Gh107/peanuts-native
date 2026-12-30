@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	HLE_FORCE(_ZN2nn2gs3sdk30CheckGraphicsSystemInitializedEPKcm)			moved	crates/rt-horizon/src/host_os/nv.rs::system_check	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv16FinalizeGraphicsEv)			moved	crates/rt-horizon/src/host_os/nv.rs::finalize	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv18InitializeGraphicsEPvm)			moved	crates/rt-horizon/src/host_os/nv.rs::initialize	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_)			moved	crates/rt-horizon/src/host_os/nv.rs::set_allocator	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv21GetGraphicsMemoryInfoEPNS_10MemoryInfoE)			moved	crates/rt-horizon/src/host_os/nv.rs::memory_info	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv22DumpGraphicsMemoryInfoEv)			moved	crates/rt-horizon/src/host_os/nv.rs::dump_memory_info	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv28SetGraphicsDevtoolsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_)			moved	crates/rt-horizon/src/host_os/nv.rs::set_devtools_allocator	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	
+function	HLE_FORCE(_ZN2nv9InitCheckEv)			moved	crates/rt-horizon/src/host_os/nv.rs::init_check	crates/rt-horizon/src/host_os/nv.rs::the_memory_record_is_as_long_as_the_sdks	

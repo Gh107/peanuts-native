@@ -52,7 +52,6 @@ impl Flushed {
 }
 
 /// The CPU flushed the `size` bytes at `at`, in `pool`.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_flushed_add(pool: *const PnNvnMemoryPool, at: u64, size: u64) {
     if at != 0 && size != 0 {
         let span = (at, at.wrapping_add(size));
@@ -67,7 +66,6 @@ pub extern "C" fn pn_mem_flushed_drop(pool: *const PnNvnMemoryPool) {
 }
 
 /// Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_flushed_any(at: u64, size: u64) -> bool {
     let span = (at, at.wrapping_add(size));
     flushed().values().any(|f| f.any(span))

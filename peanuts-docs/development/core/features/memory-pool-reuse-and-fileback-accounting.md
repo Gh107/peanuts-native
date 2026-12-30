@@ -1,6 +1,6 @@
 # Memory Pool Reuse and File-Backed Accounting
 
-This note documents the pool reference tracking, safe file-backed mapping transitions, aged hole-punch sweeping, and deferred texture-pool materialization in `engine/gfx/vk_android/vka_fileback.h`, `engine/gfx/vk_android/vka_mem.c`, `engine/gfx/nvn/nvn_gpu.h`, and `engine/gfx/nvn/nvn_texture.c`.
+This note documents the pool reference tracking, safe file-backed mapping transitions, aged hole-punch sweeping, and deferred texture-pool materialization in `engine/gfx/vk_android/vka_fileback.h`, `engine/gfx/vk_android/vka_mem.c`, `engine/gfx/nvn/nvn_gpu.h`, and `crates/rt-nvn/src/host/textures.rs`.
 
 ## Pool `sl_work` Reference Tracking and Adjacent Joins
 
@@ -36,7 +36,7 @@ Unmapped or replaced file ranges in `fb_placed()` and `fb_gone()` are no longer 
 
 When `gmem_map` has not yet been bound, addressed non-linear, non-buffer textures do not need immediate backing pool placement:
 
-- `nvn_gpu.h` declares `vka_mem_tex_pool_deferred(uint64_t size)` and `vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size)` with weak no-op defaults in `nvn_texture.c` for non-Android and host-test builds.
+- `nvn_gpu.h` declares `vka_mem_tex_pool_deferred(uint64_t size)` and `vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size)` with weak no-op defaults in `crates/rt-nvn/src/host/textures.rs` for non-Android and host-test builds.
 - `nvnTextureGetTextureAddress()` checks `vka_mem_tex_pool_deferred(o->pool->size)` for non-linear, non-buffer textures; when deferred, it records `(o->pool->mem + o->off, o->L.size)` instead of calling `gpb_pool_need()`. `nvnTextureInitialize()` continues to place linear and buffer textures directly.
 - `vka_mem.c` stores deferred ranges in a bounded mutex-guarded table (`g_defmu`, 512 entries) that coalesces overlapping or adjacent ranges and falls back to immediate `gpb_pool_need()` on overflow or if `gmem_map` is already active.
 - When `vka_mem_set_gmem_active(1)` turns `gmem_map` on, `tex_defer_drain()` copies and clears the queued ranges under `g_defmu` and calls `gpb_pool_need()` outside all locks.

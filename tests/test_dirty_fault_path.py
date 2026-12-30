@@ -3,8 +3,8 @@
 """What the dirty tracker runs in the fault signal (crates/rt-memory/src/dirty/fault.rs) calls nothing but mprotect, clock_gettime, sched_yield and errno: no
 allocator, no lock, no panic, no formatting. Read from the compiled code: every function its two entries reach.
 
-With PN_NXHOST=<the unstripped arm64 libnxhost.so> also from the library the game runs in, with its link-time optimisation and the C hook
-(engine/gfx/nvn/nvn_dirty.c on_fault); the Android workflow does that after its build."""
+With PN_NXHOST=<the unstripped arm64 libnxhost.so> also from the library the game runs in, with its link-time optimisation and the hook
+(crates/rt-memory/src/dirty/host.rs); the Android workflow does that after its build."""
 import os
 import re
 import shutil
@@ -101,10 +101,9 @@ class DirtyFaultPath(unittest.TestCase):
     def test_only_what_a_signal_handler_may_call_in_the_library(self):
         library = Path(os.environ['PN_NXHOST'])
         self.assertIsNotNone(NDK_CLANG, 'no NDK')
-        # ThinLTO can promote the file-local hook and append its module ID.
         symbols = subprocess.run([_ndk_tool(NDK_CLANG.parent, 'llvm-readelf', '.exe'), '-sW', library],
                                  capture_output=True, text=True, check=True).stdout
-        hooks = set(re.findall(r'\bFUNC\s+\S+\s+\S+\s+\d+\s+(on_fault(?:\.llvm\.\d+)?)$', symbols, re.M))
+        hooks = set(re.findall(r'\bFUNC\s+\S+\s+\S+\s+\d+\s+(pn_mem_dirty_on_fault)$', symbols, re.M))
         self.assertTrue(hooks, 'no dirty fault hook in the unstripped library')
         outside = reached_in(library, (*hooks, *ENTRIES))
         self.assertIn('sched_yield', outside)

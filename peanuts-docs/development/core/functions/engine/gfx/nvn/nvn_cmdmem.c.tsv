@@ -17,3 +17,24 @@ function	cmd_alloc_keep			moved	crates/rt-nvn/src/record/mod.rs::bytes	tests/tes
 function	cmd_call_lists			moved	crates/rt-nvn/src/record/lists.rs::call_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
 function	cmd_copy_list			moved	crates/rt-nvn/src/record/lists.rs::copy_commands	tests/test_nvn_old_c.py::NvnOldC.test_record	
 function	cs_op			moved	crates/rt-nvn/src/record/mod.rs::counted	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferAddCommandMemory)			moved	crates/rt-nvn/src/host/cmd_memory.rs::add_command_memory	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferAddControlMemory)			moved	crates/rt-nvn/src/host/cmd_memory.rs::add_control_memory	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferFinalize)			moved	crates/rt-nvn/src/host/cmd_memory.rs::finalize	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetCommandMemoryFree)			moved	crates/rt-nvn/src/host/cmd_memory.rs::command_memory_free	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetCommandMemorySize)			moved	crates/rt-nvn/src/host/cmd_memory.rs::command_memory_size	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetCommandMemoryUsed)			moved	crates/rt-nvn/src/host/cmd_memory.rs::command_memory_used	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetControlMemoryFree)			moved	crates/rt-nvn/src/host/cmd_memory.rs::control_memory_size	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetControlMemorySize)			moved	crates/rt-nvn/src/host/cmd_memory.rs::control_memory_size	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferGetControlMemoryUsed)			moved	crates/rt-nvn/src/host/cmd_memory.rs::control_memory_used	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferInitialize)			moved	crates/rt-nvn/src/host/cmd_memory.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferSetMemoryCallback)			moved	crates/rt-nvn/src/host/cmd_memory.rs::set_callback	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN(nvnCommandBufferSetMemoryCallbackData)			moved	crates/rt-nvn/src/host/cmd_memory.rs::set_callback_data	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	NVN_NOPROTO(nvnCommandBufferSetCommandMemoryCallbackEnabled)			moved	crates/rt-nvn/src/host/cmd_memory.rs::set_callback_enabled	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cmd_cb_call			moved	crates/rt-nvn/src/host/cmd_memory.rs::call	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cmd_cb_fault			moved	crates/rt-nvn/src/cmd_memory.rs::called_by_the_callback	crates/rt-nvn/src/cmd_memory.rs::a_null_call_is_the_callbacks_own_or_a_crash	
+function	cmd_cb_hook			moved	crates/rt-nvn/src/host/cmd_memory.rs::call	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cmd_room			moved	crates/rt-nvn/src/host/cmd_memory.rs::room	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cs_dump			moved	crates/rt-nvn/src/host/cmd_memory.rs::frame_ended	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	cs_on			moved	crates/rt-nvn/src/host/cmd_memory.rs::counted	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	
+function	dm_ue_malloc_ue4_20			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	lent			moved	crates/rt-nvn/src/host/cmd_memory.rs::lent	tests/test_nvn_old_c.py::NvnOldC.test_cmd_memory	

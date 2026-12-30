@@ -1575,7 +1575,7 @@ void gpb_tex_cpu_written(const tex_t *t) {
     pn_vkb_tex_cpu_written(t->serial);
     pthread_mutex_unlock(&g_tmu);
 }
-void gpb_tex_flushed(const tex_t *t) {   // texture follow: a flush over a registered texture (nvn_texture.c ft_flush, with no tex_flush_upload in force)
+void gpb_tex_flushed(const tex_t *t) {   // texture follow: a flush over a registered texture (rt-nvn host/textures.rs flushed, with no tex_flush_upload in force)
     pthread_mutex_lock(&g_tmu);
     pn_vkb_tex_flushed(t, DM_GAME_TEX_FLUSH_UPLOAD != 0);
     pthread_mutex_unlock(&g_tmu);
@@ -3117,7 +3117,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         }
     }
     reup_print();   // PEANUTS: DM_VK_REUP_LOG
-    nvn_dirty_fault_sites_tick();   // PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)
+    nvn_dirty_fault_sites_tick();   // PEANUTS: DM_DIRTY_FAULT_SITES (rt-memory dirty/host.rs)
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
     uint32_t id;
     if (!vka_bindless_set()) { while (pn_vkb_pool_next(&id)) {} pn_vkb_samp_forget(); pthread_mutex_unlock(&g_tmu); return; }
@@ -3183,7 +3183,7 @@ vka_img *vka_cap_shared(const tex_t *t) {
     pthread_mutex_unlock(&g_tmu);
     return im;
 }
-// nvnTextureReadTexels (nvn_texture.c read_texels): row and img are dst's pitches. crates/rt-vk-backend src/texture/read.rs
+// nvnTextureReadTexels (rt-nvn host/textures.rs read_strided): row and img are dst's pitches. crates/rt-vk-backend src/texture/read.rs
 void gpb_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, uint8_t *dst, size_t row, size_t img) {
     if (!t || !r || !dst) return;
     PnTexRead q = {

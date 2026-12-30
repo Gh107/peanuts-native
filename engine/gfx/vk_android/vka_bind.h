@@ -11,7 +11,7 @@
 #define VKA_NSTAGE 8                                         // NVN stages: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess evaluation, 5 compute, 6 task, 7 mesh (NVN2)
 
 typedef struct { uint64_t addr, size; } vka_range;
-// What the draw path keeps of the NVN bindings, by NVN stage (the stage field of the bind records, as nvn_record.c records them)
+// What the draw path keeps of the NVN bindings, by NVN stage (the stage field of the bind records, as rt-nvn record/mod.rs records them)
 typedef struct {
     vka_range ubo[VKA_NSTAGE][16], ssbo[VKA_NSTAGE][16];
     uint64_t tex[VKA_NSTAGE][VKA_NTEX], samp[VKA_NSTAGE][128], img[VKA_NSTAGE][32];   // raw guest handles, including patched and deferred binds

@@ -24,7 +24,7 @@ TOUCHED = (
     "engine/gfx/vk_android/vka_tex.c",
     "engine/gfx/vk_android/vka_hal.h",
     "engine/gfx/vk_android/vka.h",
-    "engine/gfx/nvn/nvn_texture.c",
+    "crates/rt-nvn/src/host/textures.rs",
     "engine/gfx/nvn/nvn_obj.h",
     "tests/conformance/scenarios.toml",
     "tests/conformance/baselines/malistock.json",

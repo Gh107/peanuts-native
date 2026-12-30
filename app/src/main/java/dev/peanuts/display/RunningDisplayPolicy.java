@@ -42,7 +42,7 @@ public final class RunningDisplayPolicy {
     }
 
     /**
-     * The rate the game's frames come at: the held cap (effectiveCap), else the game's own (the third native status field, nvn_present.c nvn_game_fps: 60, or 30 while
+     * The rate the game's frames come at: the held cap (effectiveCap), else the game's own (the third native status field, rt-nvn host/rate.rs nvn_game_fps: 60, or 30 while
      * the game presents at interval 2). A cap that no limiter holds leaves the game at its own rate, so that counts then. 0: unknown
      */
     public static int contentRate(String status) {

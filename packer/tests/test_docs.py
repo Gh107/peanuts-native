@@ -210,7 +210,7 @@ class Gallery(unittest.TestCase):
             def git(*args, check=True):
                 return subprocess.run(['git', '-c', 'user.name=seedds', '-c', 'user.email=seedds@users.noreply.github.com',
                                        '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', *args],
-                                      cwd=root, check=check, capture_output=True, text=True, encoding='utf-8')
+                                      cwd=root, env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')}, check=check, capture_output=True, text=True, encoding='utf-8')
 
             def write(rows):
                 table.write_text(''.join('\t'.join(row).rstrip('\t') + '\n' for row in rows), encoding='utf-8')

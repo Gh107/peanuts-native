@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from native_tools import HOST_CC, ROOT, host_hal_lib  # noqa: E402
+from native_tools import HOST_CC, ROOT, c_host_lib  # noqa: E402
 
-PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'engine/gfx/nvn/nvn_dirty.c', 'tests/native/t_pool_churn.c')
+PARTS = ('crates/rt-vk-backend/tests/c_memory/stubs.c', 'engine/gfx/vk_android/vka_mem.c', 'tests/native/t_pool_churn.c')
 ON_ITS_THREAD, ON_THE_GAMES, WITHOUT_LINGERING = '1', '0', '2'
 NOT_MEASURED = ('6', '7')   # AHardwareBuffers (Arm's driver) and placed maps (PanVK), DM_VK_GIVEBACK_ASYNC not set
 SMALL = '8'
@@ -28,9 +28,9 @@ class PoolChurn(unittest.TestCase):
         cls.dir = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.dir.cleanup)
         cls.memory = memory = runpy.run_path(str(ROOT / 'crates/rt-vk-backend/tests/c_memory/generate.py'))
-        cls.tmp, cls.lib = tmp, lib = Path(cls.dir.name), str(host_hal_lib())
+        cls.tmp, cls.lib = tmp, lib = Path(cls.dir.name), str(c_host_lib('rt-host', 'rt-memory/c-dirty'))
         (tmp / 'game_profile.h').write_bytes((ROOT / 'engine/peanuts/profile/game_profile_generic.h').read_bytes())
-        (tmp / 'churn.c').write_text(''.join(f'#include "{ROOT / p}"\n' for p in PARTS), encoding='utf-8')
+        (tmp / 'churn.c').write_text('#define NEW 1\n' + ''.join(f'#include "{ROOT / p}"\n' for p in PARTS), encoding='utf-8')
         cls.exe = tmp / 'churn'
         subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections', '-include', 'stdbool.h',
                         '-include', ROOT / 'crates/desktop-host/include/desktop_compat.h', f'-I{tmp}', *(f'-D{d}' for d in memory['DEFINES']),

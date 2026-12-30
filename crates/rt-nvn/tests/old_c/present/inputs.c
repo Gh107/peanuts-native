@@ -4,7 +4,11 @@ int main(int argc, char **argv) {
     if (argc < 8) return 1;
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull; int frames = atoi(argv[2]); static char all[512];
     snprintf(all, sizeof all, "%s%s%s", argv[3], strcmp(argv[7], "-") ? ";DM_NVN_TSV=" : "", strcmp(argv[7], "-") ? argv[7] : ""); switches = all;
-    limit = atoi(argv[4]); window = atoi(argv[5]); counting = pn_env_get("DM_NVN_TSV_CALLS") != NULL; detclock = pn_env_get("DM_DETCLOCK") != NULL; if (pn_env_get("DM_NVN_PROF")) nvn_real[0] = nvn_real;
+    limit = atoi(argv[4]); window = atoi(argv[5]); counting = pn_env_get("DM_NVN_TSV_CALLS") ? atoi(pn_env_get("DM_NVN_TSV_CALLS")) : pn_env_get("DM_NVN_TSV") != NULL; detclock = pn_env_get("DM_DETCLOCK") != NULL; if (pn_env_get("DM_NVN_PROF")) nvn_real[0] = nvn_real;
+#ifdef NEW
+    rust_switches(switches); PnNvnProfile profile = {.hold_frames = true}; pn_nvn_profile(&profile);
+#endif
+   
     static _Alignas(8) uint32_t page[64]; if (atoi(argv[6])) { dm_fps_state = (uint8_t *)page; float rate = 60; memcpy(page, &rate, 4); }
     static NVNtexture textures[3]; NVNtexture *const chain[3] = {&textures[0], &textures[1], &textures[2]};
     for (int i = 0; i < 3; i++) { tex_t *t = (tex_t *)&textures[i]; t->d.width = 1920; t->d.height = 1080; t->d.format = 0x25; }
@@ -17,14 +21,13 @@ int main(int argc, char **argv) {
         clock_now += work; cpu_now += below(work + 1);
         for (int i = 1 + (int)below(3); i > 0; i--) { uint64_t h[3] = {8, 16, 24}; h_nvnQueueSubmitCommands(&q, 1 + (int)below(3), (const NVNcommandHandle *)h); }
         uint64_t *c = (uint64_t *)&made; for (size_t i = 0; i < sizeof made / 8; i++) c[i] += below(3) ? below(40) : below(900000);
-        atomic_fetch_add(&g_sync_ns, below(2000000)); for (int i = 0; i < NVN_NFUNC; i++) { atomic_fetch_add(&nvn_slot[i].cnt, below(3) ? 0 : below(50)); atomic_fetch_add(&nvn_prof_ticks[i], below(300000)); }
+        atomic_fetch_add(&g_sync_ns, below(2000000)); for (int i = 0; i < TOUCHED; i++) { atomic_fetch_add(COUNT(i), below(3) ? 0 : below(50)); atomic_fetch_add(TICKS(i), below(300000)); }
         usage.ru_utime.tv_sec += below(2); usage.ru_utime.tv_usec = (long)below(1000000); usage.ru_stime.tv_usec = (long)below(1000000); usage.ru_majflt += (long)below(4); usage.ru_minflt += (long)below(200);
         gpu_ms[(unsigned)f % 64] = below(25) ? (double)below(16000) / 1000 : below(4) ? 17 + (double)below(30000) / 1000 : -1;
         presented[(tickets + 1) % 64] = below(60) ? clock_now + below(500000) + 17000000 : below(2);
         if (below(700) == 0) thermal = (int)below(4);
         if (below(900) == 0) movie = !movie;
         if (below(300) == 0) footprint = below(5) ? (int64_t)below(2000) << 20 : -1;
-        if (below(500) == 0) brightness = (int)below(3) - 1;
         if (below(250) == 0) h_nvnWindowSetPresentInterval(&w, 1 + (int)below(3));
         if (below(800) == 0) page[9] = (uint32_t)below(3);
         if (below(1200) == 0) limit_step = (int)below(4) * 10 + (below(3) ? 0 : 30);

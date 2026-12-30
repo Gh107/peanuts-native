@@ -1739,22 +1739,6 @@ void pn_mem_dirty_mp_stats(uint64_t *calls, uint64_t *pages, uint64_t *ns);
 void pn_mem_dirty_mp_fail(uint64_t *fails, int *error);
 
 /**
- * For the crash report, about a write fault nobody claimed: every range that covers the address, ended ones too, with the page's
- * state. A read-only page that no live range has as protected is a protection nobody owns.
- */
-void pn_mem_dirty_explain(void *at);
-
-/**
- * `DM_DIRTY_FAULT_SITES`: every `ms` milliseconds the 12 places with the most write faults, so that a game that writes the same bytes
- * each frame can be traced to the routine. `name` writes an address as module and offset.
- *
- * # Safety
- * `name` must write a C string of at most the bytes it is given.
- */
-void pn_mem_dirty_fault_sites(uint64_t ms,
-                              void (*name)(uint64_t at, char *to, size_t n));
-
-/**
  * The range a texture kept, the range now, and the states and generations of its pages, as text (`DM_VK_NANSCAN`).
  *
  * # Safety
@@ -2898,19 +2882,9 @@ int32_t pn_mem_pieces_count(void);
 uint64_t pn_mem_pieces_bytes(void);
 
 /**
- * The CPU flushed the `size` bytes at `at`, in `pool`.
- */
-void pn_mem_flushed_add(const PnNvnMemoryPool *pool, uint64_t at, uint64_t size);
-
-/**
  * The pool is finalized.
  */
 void pn_mem_flushed_drop(const PnNvnMemoryPool *pool);
-
-/**
- * Whether the CPU flushed any of the `size` bytes at `at`, in a live pool.
- */
-bool pn_mem_flushed_any(uint64_t at, uint64_t size);
 
 /**
  * The bytes a log is bound with; `pages` = it is a set of pages, else a bitmap.
@@ -3169,23 +3143,6 @@ int32_t pn_mem_if_heap_use(struct PnMemIfHeaps *t, uint64_t h, uint64_t size, in
 struct PnJoinCap pn_mem_join_cap_now(const struct PnJoinHost *host);
 
 /**
- * `nvnMemoryPoolInitialize`: writes the pool object and gives its serial. A reader of a pool initialized again without a
- * `Finalize` sees its new fields only with its new serial.
- *
- * # Safety
- * `pool` must point to the game's `NVNmemoryPool`.
- */
-uint64_t pn_mem_pool_init(PnNvnMemoryPool *pool,
-                          uint32_t flags,
-                          uint8_t *mem,
-                          uint64_t size);
-
-/**
- * A pool object the host made itself (the frame replayer).
- */
-void pn_mem_pool_note(const PnNvnMemoryPool *pool);
-
-/**
  * `nvnMemoryPoolFinalize`, before anything of the pool is released: whether it was live. One finalized already has nothing left to
  * release, and what lies at its start may be a new pool's.
  */
@@ -3204,23 +3161,6 @@ bool pn_mem_pool_registration_live(const PnNvnMemoryPool *pool,
                                    uint64_t mem,
                                    int64_t off,
                                    uint64_t size);
-
-/**
- * How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
- * live still is.
- */
-uint64_t pn_mem_pool_gone_count(void);
-
-/**
- * A live pool's serial, its flags and whether it reads through a page table; 0 and zeros when it is not live. `flags` and
- * `sparse` may be null.
- *
- * # Safety
- * `flags` and `sparse` must be null or writable. `pool` may be any address: only a live pool's is read.
- */
-uint64_t pn_mem_pool_live(const PnNvnMemoryPool *pool,
-                          uint32_t *flags,
-                          int *sparse);
 
 /**
  * The live pool whose storage, or a virtual pool's own address range, holds `addr`: its size, start and flags; 0 when there is
@@ -4050,21 +3990,6 @@ enum PnMemVpMapped pn_mem_vp_map(PnNvnMemoryPool *o,
                                  int n);
 
 /**
- * The requests of a pool that is not sparse: its storage becomes the physical pool's. `false` when one does not fit that.
- *
- * # Safety
- * As for [`pn_mem_vp_map`].
- */
-bool pn_mem_vp_alias(PnNvnMemoryPool *o,
-                     const PnNvnMappingRequest *requests,
-                     int n);
-
-/**
- * Whether there is a virtual pool with a range of its own.
- */
-bool pn_mem_vp_any_pool(void);
-
-/**
  * Lock-free conservative check whether `[a, a + n)` may overlap any virtual pool range.
  * Returns `false` when no virtual pool exists or the range lies outside `[MIN_LO, MAX_HI)`.
  */
@@ -4074,67 +3999,6 @@ bool pn_mem_vp_maybe_contains(uint64_t a, uint64_t n);
  * Changes with every mapping, and when a sparse pool goes; 0 while there was no mapping.
  */
 uint64_t pn_mem_vp_generation(void);
-
-/**
- * Whether `[a, a + n)` touches a virtual pool's own range, which is inaccessible whatever the table maps.
- */
-bool pn_mem_vp_touches(uint64_t a,
-                       uint64_t n);
-
-/**
- * The bytes from `a` on, at most `n`, whose memory is one physical run, and where that starts; 0 for an address that is in no
- * virtual pool or not mapped.
- *
- * # Safety
- * `physical` must be writable.
- */
-uint64_t pn_mem_vp_run(uint64_t a,
-                       uint64_t n,
-                       uint64_t *physical);
-
-/**
- * The first `max` runs of every virtual pool: from, to, and the physical memory. How many there are.
- *
- * # Safety
- * `from`, `to` and `physical` must each take `max` values.
- */
-int pn_mem_vp_runs(uint64_t *from,
-                   uint64_t *to,
-                   uint64_t *physical,
-                   int max);
-
-/**
- * Copies `[a, a + n)` of a pool; what is not mapped is 0. How many bytes were not.
- *
- * # Safety
- * `to` must take `n` bytes. `object` may be any address.
- */
-uint64_t pn_mem_vp_copy(const PnNvnMemoryPool *object, uint8_t *to, uint64_t a, uint64_t n);
-
-/**
- * Whether the content of `[a, a + n)` may have changed since an upload: a page mapped after `generation`, or a physical page
- * behind it written after `stamp`.
- */
-bool pn_mem_vp_since(const PnNvnMemoryPool *object,
-                     uint64_t a,
-                     uint64_t n,
-                     uint64_t generation,
-                     uint64_t stamp);
-
-/**
- * Protects the physical pages behind `[a, a + n)`, before an upload, as for any texture.
- */
-void pn_mem_vp_protect(const PnNvnMemoryPool *object, uint64_t a, uint64_t n);
-
-/**
- * Whether every page of `[a, a + n)` has memory behind it.
- */
-bool pn_mem_vp_mapped(const PnNvnMemoryPool *object, uint64_t a, uint64_t n);
-
-/**
- * Whether some page of `[a, a + n)` has memory behind it.
- */
-bool pn_mem_vp_any(const PnNvnMemoryPool *object, uint64_t a, uint64_t n);
 
 /**
  * Returns the maximum image size eligible for zero-sharing (`0` means no upper limit).

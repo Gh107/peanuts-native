@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! NVN2 window acquire-timeout state (`nvnWindow{Builder,}{Set,Get}AcquireTimeout`) and shared
-//! defaults/init helpers for `engine/gfx/nvn/nvn_present.c`.
+//! defaults/init helpers for `host/window.rs`.
 
 use crate::record::{PnNvnImpl, implementations};
 use rt_ir::objects::PnNvnTexture;
@@ -14,7 +14,6 @@ const DEFAULT_ACQUIRE_TIMEOUT: i64 = -1;
 ///
 /// # Safety
 /// `b` must be null or a valid, writable `PnNvnWindowBuilder`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_window_builder_defaults(b: *mut PnNvnWindowBuilder) {
     if b.is_null() {
         return;
@@ -35,7 +34,6 @@ pub unsafe extern "C" fn pn_nvn_window_builder_defaults(b: *mut PnNvnWindowBuild
 /// # Safety
 /// The builder is writable and the texture array holds the requested pointers
 /// up to the four entries the builder accepts. A zero count needs no array.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_window_textures(
     builder: &mut PnNvnWindowBuilder,
     count: i32,
@@ -56,7 +54,6 @@ pub unsafe extern "C" fn pn_nvn_window_textures(
 /// # Safety
 /// Non-null arguments point to writable window storage and a readable builder.
 /// The builder and window must not overlap.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_window_init(
     window: *mut PnNvnWindow,
     builder: *const PnNvnWindowBuilder,
@@ -87,7 +84,6 @@ pub unsafe extern "C" fn pn_nvn_window_init(
 ///
 /// # Safety
 /// `b` must be null or a valid, writable `PnNvnWindowBuilder`.
-#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn h_nvnWindowBuilderSetAcquireTimeout(
     b: *mut PnNvnWindowBuilder,
@@ -106,7 +102,6 @@ pub unsafe extern "C" fn h_nvnWindowBuilderSetAcquireTimeout(
 ///
 /// # Safety
 /// `b` must be null or a valid, readable `PnNvnWindowBuilder`.
-#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn h_nvnWindowBuilderGetAcquireTimeout(b: *const PnNvnWindowBuilder) -> i64 {
     if b.is_null() {
@@ -120,7 +115,6 @@ pub unsafe extern "C" fn h_nvnWindowBuilderGetAcquireTimeout(b: *const PnNvnWind
 ///
 /// # Safety
 /// `w` must be null or a valid, writable `PnNvnWindow`.
-#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn h_nvnWindowSetAcquireTimeout(w: *mut PnNvnWindow, timeout: i64) {
     if w.is_null() {
@@ -136,7 +130,6 @@ pub unsafe extern "C" fn h_nvnWindowSetAcquireTimeout(w: *mut PnNvnWindow, timeo
 ///
 /// # Safety
 /// `w` must be null or a valid, readable `PnNvnWindow`.
-#[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn h_nvnWindowGetAcquireTimeout(w: *const PnNvnWindow) -> i64 {
     if w.is_null() {
@@ -150,7 +143,6 @@ pub unsafe extern "C" fn h_nvnWindowGetAcquireTimeout(w: *const PnNvnWindow) -> 
 ///
 /// # Safety
 /// A non-null window must be valid for exclusive access.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_window_set_crop(
     w: *mut PnNvnWindow,
     x: i32,
@@ -175,7 +167,6 @@ pub unsafe extern "C" fn pn_nvn_window_set_crop(
 /// # Safety
 /// A non-null window and its active texture must be readable. A non-null
 /// output must be writable for one rectangle.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_window_get_crop(w: *const PnNvnWindow, out: *mut [i32; 4]) {
     if w.is_null() || out.is_null() {
         return;

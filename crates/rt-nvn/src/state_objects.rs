@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! NVN's state objects: blend, colour, channel mask, multisample, polygon and depth-stencil state, vertex attributes and streams
-//! (`engine/gfx/nvn/nvn_record.c`).
+//!.
 //!
 //! Each is packed into the few bytes the game gives for it, and a bind records those bytes (`record::binds`). The replay reads
 //! them with the C bit fields of the same layout (`nvn_obj.h` `blend_st` to `vs_st`), which `tests/old_c/record` holds this to.

@@ -82,7 +82,7 @@ static int step_add(const key_step *st) {
     if (g_nsteps == g_cap_steps) { int cap = g_cap_steps ? g_cap_steps * 2 : 64; key_step *n = realloc(g_steps, (size_t)cap * sizeof *n); if (!n) return 0; g_steps = n; g_cap_steps = cap; }
     g_steps[g_nsteps++] = *st; return 1;
 }
-// dm_keys_stop: the remaining DM_KEYS steps are dropped (DM_MARK_KEYS_STOP=1: when DM_MARK_DRAWS sees its scene, nvn_present.c), so presses that only had to get a run to its
+// dm_keys_stop: the remaining DM_KEYS steps are dropped (DM_MARK_KEYS_STOP=1: when DM_MARK_DRAWS sees its scene, rt-nvn host/frame.rs), so presses that only had to get a run to its
 // test scene (DM_FASTBOOT's A every few frames through the menus) do not go on into it
 static _Atomic int g_keys_stop;
 void dm_keys_stop(void) { if (!atomic_exchange(&g_keys_stop, 1)) LOG("DM_KEYS: the remaining steps are dropped (the scene is reached)"); }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! NVN's names, and what a game that asks for one gets (`engine/gfx/nvn/nvn_slots.c`). The host takes `nvnBootstrapLoader` over,
+//! NVN's names, and what a game that asks for one gets. The host takes `nvnBootstrapLoader` over,
 //! so the NVN driver in the SDK does not run.
 //!
 //! `engine/gfx/nvn/names.txt` has the names, and [`nvn_slot`] one slot for each, filled once at start: an implementation (the C
@@ -17,7 +17,7 @@
 //! recording threads share, so only when asked for (`DM_NVN_TSV_CALLS`). In Breath of the Wild the counting thunks of
 //! `nvnBufferGetAddress` and `BindUniformBuffer` took about 25 times the time of the functions they lead to (nxnative e250bb8b).
 
-use crate::record::{PnNvnImpl, TABLES, given};
+use crate::record::TABLES;
 use rt_config::log::{Hex, log};
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
@@ -223,23 +223,14 @@ fn fill<'a>(
     Ok(made)
 }
 
-/// Fills the slots, before the game runs: `c` are the `n` implementations of the C files.
-///
-/// # Safety
-/// `c`, unless `n` is 0, and `entries` must point to them.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_nvn_slots_fill(
-    c: *const PnNvnImpl,
-    n: usize,
-    entries: *const PnNvnEntries,
-    profile: bool,
-) {
-    // SAFETY: the caller's contract.
-    let (c, entries) = unsafe { (given(c, n as i32), *entries) };
-    let all = [c].into_iter().chain(TABLES).flatten();
+/// Fills the slots, before the game runs.
+pub fn pn_nvn_slots_fill(entries: &PnNvnEntries, profile: bool) {
+    let all = TABLES.into_iter().flatten();
+    #[cfg(any(target_os = "android", feature = "c-host"))]
+    let all = all.chain(crate::host::TABLES.into_iter().flatten());
     // SAFETY: C strings that stay.
     let all = all.map(|i| (unsafe { CStr::from_ptr(i.name) }, i.call));
-    let made = match fill(all, &entries, profile) {
+    let made = match fill(all, entries, profile) {
         Ok(made) => made,
         Err(why) => panic!("NVN implementation {why}"),
     };
@@ -251,7 +242,7 @@ pub unsafe extern "C" fn pn_nvn_slots_fill(
         nvn_big_real = made.big;
         nvn_real = made.profiled;
     }
-    let _ = ENTRIES.set(entries);
+    let _ = ENTRIES.set(*entries);
     let (ours, big, empty) = made.counts;
     log(format_args!(
         "[nvn] null device: {PN_NVN_NAMES} names, {} implemented ({ours} semantic + {empty} empty, {big} of them on the large host stack), the other {} go to the red-reporting stub",
@@ -264,7 +255,6 @@ pub unsafe extern "C" fn pn_nvn_slots_fill(
 ///
 /// # Safety
 /// `name` must be null or a C string.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_lookup(name: *const c_char, counted: bool) -> *const c_void {
     // SAFETY: the caller's contract.
     let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) });

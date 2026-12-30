@@ -419,7 +419,7 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         p += h.size;
     }
 }
-// ---------- The gpb_* calls of the host's submit (nvn_present.c nvnQueueSubmitCommands) and present ----------
+// ---------- The gpb_* calls of the host's submit (rt-nvn host/submit.rs nvnQueueSubmitCommands) and present ----------
 // Replayed inline (DM_VK_WORKER=0, or no worker thread), on the game's thread: with the host's FPCR (vka_fpenv.h) for the recording and what the driver compiles
 // meanwhile, and the game's put back before the call returns to it
 void gpb_queue_activate(uint64_t serial) { if (up()) g_pend_serial = serial; else { uint64_t f = vka_fp_host(NULL); vka_rp_queue_activate(serial); vka_fp_back(f); } }
@@ -451,7 +451,7 @@ uint64_t gpb_sub_commit(void) {
     push(&j);
     return j.fence;
 }
-// nvnQueueWaitSync on a fenced sync (nvn_sync.c): the queue's later work waits for that fence's submission
+// nvnQueueWaitSync on a fenced sync (rt-nvn host/syncs.rs): the queue's later work waits for that fence's submission
 void gpb_queue_wait_fence(uint64_t serial, uint64_t fence) {
     if (!fence || !up()) return;   // inline: in submission order, which already has the fence's submission before it
     job_t j = {J_WAIT}; j.serial = serial; j.fence = fence; j.frame = vka_frame(); push(&j);

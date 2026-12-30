@@ -80,6 +80,7 @@ diff --git a/engine/host/hle_os.c b/engine/host/hle_os.c
                     self.assertEqual(guard.scan_added_core_lines(diff), [])
                     self.assertEqual(guard.scan_added_core_lines(diff.replace("crates/demo/tests/old_c/test.h", f"archive/c-reference/{source}")), [])
                     self.assertTrue(guard.scan_added_core_lines(diff.replace("tests/old_c", "src")))
+                    self.assertEqual(guard.scan_added_core_lines(diff.replace("crates/demo/tests/old_c", "archive/c-reference")), [])
 
     def test_game_notes_are_docs_but_the_profile_is_not(self):
         self.assertEqual(guard.classify_layer("games/README.md"), "docs")

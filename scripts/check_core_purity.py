@@ -79,6 +79,10 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          'for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) pn_hz_ue_cvar_main(g_mod[i].base, g_mod[i].ue_cvar, (size_t)g_mod[i].n_ue_cvar, DM_GAME_UE_TEXTURE_POOL, pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, false), plat_mem_read, dm_guest_write_prepare);'),
     ),
+    "engine/gfx/nvn/nvn_present.c": (   # and the other files of the NVN front end, which went with it
+        ("engine/host/main.c",
+         'pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});'),
+    ),
     "engine/host/plat/movie_avc_android.c": (
         ("engine/host/hle_movie_avc.h",
          '#ifndef DM_GAME_AVC_LOW_LATENCY'),
@@ -193,8 +197,8 @@ def scan_added_core_lines(diff_text: str) -> list[str]:
     in_block = False
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
-    # Git may recognize the retired source as the old-C fixture in a test, or it went to the archive, which no build has.
-    fixtures = set(re.findall(r"^rename from (.+)\nrename to (?:(?:crates|engine)/.*/tests?/old_c/|archive/c-reference/)", diff_text, re.M))
+    # Git may recognize the retired source as the old-C fixture in a test, or in the archive of retired C (archive/README.md).
+    fixtures = set(re.findall(r"^rename from (.+)\nrename to (?:(?:crates|engine)/.*/tests?/old_c|archive/c-reference)/", diff_text, re.M))
     moves = {
         entry for source, entries in PROFILE_MOVES.items()
         if source in fixtures or f"\n--- a/{source}\n+++ /dev/null\n" in diff_text

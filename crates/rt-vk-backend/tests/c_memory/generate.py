@@ -10,7 +10,7 @@ BASE_LIB is librt_host.a as BASE makes it: that C calls the Rust of its day.
 
   generate.py BASE_LIB           write sums.txt
   generate.py --check BASE_LIB   exit 1 if sums.txt is not what the C of BASE makes
-  generate.py --new LIB          exit 1 if today's C with today's librt_host.a makes something else
+  generate.py --new LIB          exit 1 if today's C with today's librt_host.a, built with rt-memory/c-dirty, makes something else
   --world N                      instead: print one world step by step (WATCH=page: how that page of the guest is mapped, too)"""
 import os
 import shutil
@@ -30,9 +30,10 @@ INCLUDES = ('crates/desktop-host/include', 'engine/peanuts/profile', 'engine/inc
 
 
 def sources(tree: Path) -> str:
-    """The program: the stand-ins, the C as it is in tree, the worlds"""
-    parts = (HERE / 'stubs.c', tree / 'engine/gfx/vk_android/vka_mem.c', tree / 'engine/gfx/nvn/nvn_dirty.c', HERE / 'inputs.c')
-    return ''.join(f'#include "{p}"\n' for p in parts)
+    """The program: the stand-ins, the C as it is in tree, the worlds. The dirty tracker was C in BASE; today LIB has it"""
+    tracker = () if tree == ROOT else (tree / 'engine/gfx/nvn/nvn_dirty.c',)
+    parts = (HERE / 'stubs.c', tree / 'engine/gfx/vk_android/vka_mem.c', *tracker, HERE / 'inputs.c')
+    return ('#define NEW 1\n' if tree == ROOT else '') + ''.join(f'#include "{p}"\n' for p in parts)
 
 
 def run(tree: Path, lib: str, tmp: Path, world: str | None) -> str:

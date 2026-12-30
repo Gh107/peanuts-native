@@ -16,7 +16,6 @@ type SetAllocator = unsafe extern "C" fn(PnMovieAlloc, PnMovieFree, PnMovieReall
 /// # Safety
 /// `lookup` returns guest symbol addresses or null. The SDK setter must have the
 /// SetGraphicsAllocator ABI. The callbacks and user data live as long as the SDK uses them.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_movie_allocator(
     lookup: unsafe extern "C" fn(*const c_char) -> *mut c_void,
     alloc: PnMovieAlloc,

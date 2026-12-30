@@ -38,6 +38,9 @@ mod lifecycle;
 mod mii;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
+mod nv;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
 mod nvdrv;
 mod objmap;
 /// cbindgen:ignore
@@ -67,6 +70,9 @@ mod time;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod touch;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod vi;
 
 #[cfg(any(target_os = "android", feature = "c-services"))]
 use applet::Applet;

@@ -6,7 +6,9 @@ static uint64_t below(uint64_t n) {
     random_state ^= random_state << 13; random_state ^= random_state >> 7; random_state ^= random_state << 17;
     return (random_state >> 11) % n;
 }
+#ifndef NEW
 extern const nvn_impl __start_swnvn[], __stop_swnvn[];
+#endif
 static struct { const char *name; void *fn; int used; } all[400];
 static int count;
 static void implement(const char *name, void *fn) { all[count].name = name; all[count++].fn = fn; }
@@ -38,11 +40,10 @@ static int newer_nvn2(const char *name) {
     return 0;
 }
 static int elsewhere(const char *name) {
-    // Device handles come from nvn_device.c, outside the record fixture. See device_info.rs.
-    static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue", "nvnDevice"};
+    // What the other sets have, or the crate's own tests.
+    static const char *const sets[] = {"nvnTexture", "nvnSampler", "nvnSync", "nvnEvent", "nvnQueue", "nvnDevice", "nvnMemoryPool", "nvnBuffer", "nvnProgram", "nvnWindow", "nvnNative", "nvnSetExternalDebugger"};
     for (size_t i = 0; i < sizeof sets / sizeof sets[0]; i++) if (!strncmp(name, sets[i], strlen(sets[i]))) return 1;
-    // Window crop belongs to presentation and is exercised by window.rs.
-    return !strcmp(name, "nvnWindowGetCrop") || newer_nvn2(name);
+    return newer_nvn2(name);
 }
 static void *find(const char *name) {
     for (int i = 0; i < count; i++) if (!strcmp(all[i].name, name)) { all[i].used = 1; return all[i].fn; }
@@ -382,16 +383,17 @@ int main(int argc, char **argv) {
     if (mmap((void *)GUEST, GUEST_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)GUEST || (g = mmap((void *)GAME, sizeof *g, PROT_READ | PROT_WRITE, flags, -1, 0)) != (void *)GAME
         || mmap((void *)LENT, 2ull << 30, PROT_READ | PROT_WRITE, flags, -1, 0) != (void *)LENT) return 1;
 #ifdef NEW
-    rec_setup(); static const PnNvnEntries none = {(void *)1, (void *)2, (void *)3}; pn_nvn_slots_fill((const PnNvnImpl *)__start_swnvn, (size_t)(__stop_swnvn - __start_swnvn), &none, false);
-    const void *empty = pn_nvn_lookup("nvnWindowFinalize", false);
-    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)1 && call != empty && !elsewhere(nvn_names[i])) implement(nvn_names[i], (void *)call); }
-    for (int k = 0; k < POOLS; k++) { pn_nvn_dp_put(&g->tp[k], base_of(k, 1), 0); pn_nvn_dp_put(&g->sp[k], 0, base_of(k, 0)); }
+    for (int i = 0; i < 8; i++) if (env[i]) { char name[64]; snprintf(name, sizeof name, "%.*s", (int)strcspn(env[i], "="), env[i]); rust_switch(name, strchr(env[i], '=') + 1); }
+    PnNvnProfile profile = {.render_condition = render_cond != 0}; pn_nvn_profile(&profile); test_named = shp_bind_slow;
+    const void *empty = rust_named("nvnWindowFinalize");
+    for (int i = 0; i < PN_NVN_NAMES; i++) { const void *call = nvn_big_real[i] ? nvn_big_real[i] : nvn_slot[i].call; if (call != (void *)nvn_unimpl_entry && call != empty && !elsewhere(nvn_names[i])) implement(nvn_names[i], (void *)call); }
+    void nvn_dpool_base_set(const void *pool, int tex_base, int samp_base); for (int k = 0; k < POOLS; k++) { nvn_dpool_base_set(&g->tp[k], base_of(k, 1), 0); nvn_dpool_base_set(&g->sp[k], 0, base_of(k, 0)); }
 #else
     for (const nvn_impl *i = __start_swnvn; i < __stop_swnvn; i++) implement(i->name, i->fn);
 #endif
     qsort(all, (size_t)count, sizeof *all, by_name); for (int i = 0; i < count; i++) { if (i && !strcmp(all[i].name, all[i - 1].name)) die(all[i].name); mix(all[i].name, strlen(all[i].name)); }
     printf("%d functions, names %016llx\n", count, (unsigned long long)sum);
-    NAMED = shader_pools;
+    NAMED(shader_pools);
     *(pool_t *)&g->pool = (pool_t){.magic = MAGIC('P', 'O', 'O', 'L'), .mem = (uint8_t *)GUEST, .size = GUEST_SIZE};
     g->of[1].flags = 1; g->of[2].flags = 0x200;
     for (int i = 0; i < TEXTURES; i++) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""What recording an NVN command costs, in ns: the C as it was in generate.py's BASE against today's, with LIB (librt_host.a of a release build) for the Rust.
+"""What recording an NVN command costs, in ns: the C as it was in generate.py's BASE against the crate: LIB is its static library with the feature old-c, of a release build.
 
   times.py LIB             on this PC: both programs in turn, and the table
   times.py LIB --to DIR    only builds them, DIR/record_old and DIR/record_new. For a phone LIB is aarch64-linux-android's and CC the NDK's

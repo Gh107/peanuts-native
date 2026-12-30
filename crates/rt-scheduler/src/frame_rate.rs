@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The frame rate presentation follows (`engine/gfx/nvn/nvn_present.c`): how many vsyncs each frame is held.
+//! The frame rate presentation follows (`rt-nvn host/rate.rs`): how many vsyncs each frame is held.
 //!
 //! - A game with a frame step (the rewriter's stubs, Tears of the Kingdom 1.4.3, Breath of the Wild 1.9.0) picks no interval.
 //!   It is handed each frame's step in whole vsyncs, and presents follow the hold [`PnFrameStep`] decides with it.
@@ -611,7 +611,6 @@ pub extern "C" fn pn_sched_rate_config(hz: i32, display: bool) {
 ///
 /// # Safety
 /// `host` must point to the host's calls.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_hot(host: *const PnRateHost) -> bool {
     // SAFETY: the caller's contract.
     RATE.hot(unsafe { &*host })
@@ -622,7 +621,6 @@ pub unsafe extern "C" fn pn_sched_rate_hot(host: *const PnRateHost) -> bool {
 /// # Safety
 /// `host` as for [`pn_sched_rate_hot`]; `page`: null (no frame step) or the state page, 64 bytes at a multiple of 8, there as long
 /// as the process.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_fps(host: *const PnRateHost, page: *mut u8) -> i32 {
     // SAFETY: the caller's contract.
     unsafe { RATE.fps(&*host, page_at(page)) }
@@ -632,7 +630,6 @@ pub unsafe extern "C" fn pn_sched_rate_fps(host: *const PnRateHost, page: *mut u
 ///
 /// # Safety
 /// As for [`pn_sched_rate_fps`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_interval(
     host: *const PnRateHost,
     page: *mut u8,
@@ -646,7 +643,6 @@ pub unsafe extern "C" fn pn_sched_rate_interval(
 ///
 /// # Safety
 /// As for [`pn_sched_rate_fps`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_period(
     host: *const PnRateHost,
     page: *mut u8,
@@ -660,7 +656,6 @@ pub unsafe extern "C" fn pn_sched_rate_period(
 ///
 /// # Safety
 /// As for [`pn_sched_rate_fps`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_deadline(
     host: *const PnRateHost,
     page: *mut u8,
@@ -675,7 +670,6 @@ pub unsafe extern "C" fn pn_sched_rate_deadline(
 ///
 /// # Safety
 /// As for [`pn_sched_rate_fps`]; `present` must point to the present.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_rate_present(
     host: *const PnRateHost,
     page: *mut u8,

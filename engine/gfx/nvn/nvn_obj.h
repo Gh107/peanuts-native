@@ -12,7 +12,6 @@
 #define MAGIC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 #define FITS(T, H) _Static_assert(sizeof(T) <= sizeof(H), #T " exceeds the reserved size of " #H)
 
-typedef struct { uint32_t flags; } dev_builder_t;                       FITS(dev_builder_t, NVNdeviceBuilder);
 typedef struct { uint32_t magic, flags, origin, depth_mode; void *dbg_cb, *dbg_data; } dev_t_;  FITS(dev_t_, NVNdevice);
 
 typedef PnNvnQueueBuilder queue_builder_t; FITS(queue_builder_t, NVNqueueBuilder);
@@ -52,7 +51,7 @@ typedef PnNvnWindowBuilder win_builder_t;
 FITS(win_builder_t, NVNwindowBuilder);
 // avail[i]: time at which swapchain image i can be acquired again (ns, monotonic clock) = its display time + one present period; pace: target time of this window's present pacer
 typedef PnNvnWindow win_t;   // order: pn_sched_window_image; nactive: SetNumActiveTextures (0: all); ticket[i]: ticket of the most recent present of image i; pfence[i]: the last fence reserved when it was presented
-FITS(win_t, NVNwindow);   // origin_ll, the device origin when the window was initialized (nvn_present.c nvnWindowInitialize)
+FITS(win_t, NVNwindow);   // origin_ll, the device origin when the window was initialized (rt-nvn host/window.rs nvnWindowInitialize)
 
 typedef PnNvnCommandBuffer cmd_t; FITS(cmd_t, NVNcommandBuffer);
 
@@ -124,7 +123,6 @@ void gpb_set_tex_pool_n(int n);                            // Texture descriptor
 void gpb_set_frame(uint64_t f);
 double gpb_gpu_ms(uint64_t f);
 void gpb_sub_index(const uint64_t *h, int n);   // Start of submission: build the store lookahead index in replay order (a no-op in the Vulkan replay)
-void xv_test_counts(int *dc, int *viol);
 void gpb_stats(uint64_t *passes, uint64_t *draws);
 uint64_t gpb_drawable_ns_take(void);   // Take and zero: cumulative ns spent waiting for vkAcquireNextImageKHR in present
 int gpb_has_window(void);
@@ -146,7 +144,7 @@ void gpb_reg_image(int id, const tex_t *t, const view_t *v);   // RegisterImage 
 // textures written by WriteTexels (recorded by serial): the replay layer treats them like packaged textures, uploaded from guest memory and re-uploaded on dirty pages
 void gpb_tex_cpu_written(const tex_t *t);
 void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img);
-// nvn_texture.c: a texture tex_flush_upload / tex_dirty_upload registered and has not resolved yet; GPU copies written into the destination texture's storage as well (see there)
+// rt-nvn host/textures.rs: a texture tex_flush_upload / tex_dirty_upload registered and has not resolved yet; GPU copies written into the destination texture's storage as well (see there)
 int nvn_ft_tracked(uint64_t serial);
 // Texture follow (Android vka_texfollow.h, DM_VK_TEX_FOLLOW; vka_tex.c): its mode (0 off, 1 on with profile keys in force, 2 on and
 // keys ignored); a flush over a registered texture when tex_flush_upload is not in force; flush registry counts; the rule's cumulative decisions (NVN_TF_N, VKA_TF_*)
@@ -158,7 +156,7 @@ void nvn_tex_follow_counts(uint64_t *c);
 void vka_tex_follow_line(unsigned long long frame);
 void vka_swbcn_line(unsigned long long frame);   // software-decoded BCn copies and block-linear write-backs per summary window (Android vka_exec.c)
 int nvn_tex_mirror_t2t(const tex_t *s, unsigned sl, unsigned ss, const NVNcopyRegion *sr, const tex_t *d, unsigned dl, unsigned ds, const NVNcopyRegion *dr);
-// A program's per-stage shader key (nvn_program.c): the first 8 bytes of sha256(first 0x880 bytes of the control section (its own length when shorter) + code area). Computed at SetShaders (NVN lets the caller free the control section once it returns, and Unity does);
+// A program's per-stage shader key (rt-nvn host/programs.rs): the first 8 bytes of sha256(first 0x880 bytes of the control section (its own length when shorter) + code area). Computed at SetShaders (NVN lets the caller free the control section once it returns, and Unity does);
 // a stage whose code area was not yet in any memory pool then is computed the first time it is asked for. Returns 0 = no such stage. The keys: crates/rt-nvn/src/programs.rs
 int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]);
 void gpb_reg_samp(int id, const samp_par *p);

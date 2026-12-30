@@ -67,97 +67,6 @@
 #define PN_NVN_NAMES 743
 
 /**
- * Where a device item's value comes from.
- */
-typedef enum PnNvnDeviceFrom {
-    /**
-     * The answer's own value.
-     */
-    PnNvnDeviceFrom_Table,
-    /**
-     * The sdk's own constant where its switch has one (the GPU code versions move with the SDK), else the answer's value.
-     */
-    PnNvnDeviceFrom_Sdk,
-    /**
-     * The API version ([`pn_nvn_api`]): item 0 major, 1 minor.
-     */
-    PnNvnDeviceFrom_Api,
-    /**
-     * The newest GPU code ([`pn_nvn_gpu_code`]): item 0x2E major, 0x30 minor.
-     */
-    PnNvnDeviceFrom_GpuCode,
-    /**
-     * Not known: 0, and a log line said so.
-     */
-    PnNvnDeviceFrom_Unknown,
-} PnNvnDeviceFrom;
-
-/**
- * How a flush publishes registered textures. Follow checks for GPU writes before uploading.
- */
-typedef enum PnNvnFlushRoute {
-    PnNvnFlushRoute_Off,
-    PnNvnFlushRoute_Follow,
-    PnNvnFlushRoute_CpuWritten,
-} PnNvnFlushRoute;
-
-/**
- * What a pool is used for.
- */
-typedef enum PnNvnPoolUse {
-    PnNvnPoolUse_Buffer,
-    PnNvnPoolUse_Texture,
-    /**
-     * Mapped into a virtual pool.
-     */
-    PnNvnPoolUse_Mapping,
-    /**
-     * Its address is taken.
-     */
-    PnNvnPoolUse_Address,
-} PnNvnPoolUse;
-
-/**
- * What a switch says, asked when a command first needs it.
- */
-typedef enum PnNvnRecSwitch {
-    /**
-     * `DM_NVN_CMDSTAT`. The answer has called `pn_nvn_cs_setup`.
-     */
-    PnNvnRecSwitch_Counted,
-    /**
-     * `DM_NVN_REPORT_VALUE_TS`
-     */
-    PnNvnRecSwitch_ReportTime,
-    /**
-     * `DM_VK_B2T_MIRROR`
-     */
-    PnNvnRecSwitch_MirrorCopies,
-    /**
-     * The game profile's `render_cond`; asked every time.
-     */
-    PnNvnRecSwitch_RenderCondition,
-} PnNvnRecSwitch;
-
-/**
- * What to do for a use of guest memory.
- */
-typedef enum PnNvnShpUse {
-    /**
-     * Not in a shader-code pool of the table, or those are placed like any other: as for any pool.
-     */
-    PnNvnShpUse_AsBefore,
-    /**
-     * A program's address: nothing is placed for it.
-     */
-    PnNvnShpUse_Address,
-    /**
-     * Data for the GPU: the range is placed.
-     */
-    PnNvnShpUse_Data,
-} PnNvnShpUse;
-
-/**
  * What a pointer in a record points to. Its place in the file: `0xC0 + kind` in the top byte, the index below.
  */
 typedef enum PnNvnCapKind {
@@ -219,215 +128,36 @@ typedef struct PnNvnCapBuf {
     size_t room;
 } PnNvnCapBuf;
 
-typedef struct PnNvnDeviceAnswer {
-    int32_t value;
-    enum PnNvnDeviceFrom from;
-} PnNvnDeviceAnswer;
-
-typedef struct PnNvnVersion {
-    int32_t major;
-    int32_t minor;
-} PnNvnVersion;
-
 /**
- * A frame's readings. The times are in ns, and what is not named so is a count since the start.
+ * The profile's keys the front end follows.
  */
-typedef struct PnNvnFrame {
-    uint64_t frame;
+typedef struct PnNvnProfile {
     /**
-     * This present and now, since the process started.
+     * `app_pool`: a virtual pool larger than the application pool is sparse from the start.
      */
-    uint64_t called;
-    uint64_t now;
+    uint64_t app_pool;
     /**
-     * Since the last present came in, and since it returned.
+     * `shader_key_skip`: the control section's bytes a shader key hashes as zeros.
      */
-    uint64_t took;
-    uint64_t worked;
+    size_t key_skip_offset;
+    size_t key_skip_length;
     /**
-     * Of this frame: submit and present, `SyncWait`, the acquire's waits for its time and for the present queue, submit's
-     * wall clock and CPU time, uploads, waits for a drawable.
+     * `tex_flush_upload`: textures the CPU fills in place are uploaded when their memory is flushed.
      */
-    uint64_t submit;
-    uint64_t sync;
-    uint64_t acquire;
-    uint64_t queue;
-    uint64_t submit_wall;
-    uint64_t submit_cpu;
-    uint64_t upload;
-    uint64_t drawable;
+    bool flushed_textures;
     /**
-     * The vsyncs it is held.
+     * `render_cond`
      */
-    int32_t interval;
+    bool render_condition;
     /**
-     * Passes and draws of this frame.
+     * `fps_hold`: late frames may be held longer than the cap's vsyncs.
      */
-    uint64_t passes;
-    uint64_t draws;
+    bool hold_frames;
     /**
-     * The presenting thread and its CPU time, and the process's.
+     * `present_interval display`: one frame a tick, whatever interval the game sets.
      */
-    uint64_t thread;
-    uint64_t thread_cpu;
-    uint64_t process_cpu;
-    uint64_t major_faults;
-    uint64_t minor_faults;
-    /**
-     * The dirty tracker's write faults, its `mprotect` calls, their pages and time.
-     */
-    uint64_t write_faults;
-    uint64_t protects;
-    uint64_t protected_pages;
-    uint64_t protect_time;
-    /**
-     * Packaged textures uploaded and uploaded again, and all uploads' bytes.
-     */
-    uint64_t uploads;
-    uint64_t reuploads;
-    uint64_t upload_bytes;
-    /**
-     * Shader libraries and pipelines made on the submitting thread, and the time it took.
-     */
-    uint64_t libraries;
-    uint64_t pipelines;
-    uint64_t library_time;
-    uint64_t pipeline_time;
-    /**
-     * Draws with a hybrid (pulling) pipeline.
-     */
-    uint64_t hybrid;
-    uint64_t follow[PN_NVN_FS_FOLLOW];
-    /**
-     * The host's file accesses.
-     */
-    uint64_t open_time;
-    uint64_t read_time;
-    uint64_t read_bytes;
-    /**
-     * This thread's guest waits in this frame, the longest one and what it was for (null: no waits), its sleeps and its
-     * waits for services.
-     */
-    uint64_t waits;
-    uint64_t longest_wait;
-    const char *waited_for;
-    uint64_t sleeps;
-    uint64_t services;
-    /**
-     * What the replay adds to a long frame's line; may be empty.
-     */
-    const char *replay;
-} PnNvnFrame;
-
-/**
- * The host's state for a summary.
- */
-typedef struct PnNvnFrameHost {
-    /**
-     * The frame rate presentation aims at, and the host's own limit; 0: none.
-     */
-    int32_t target;
-    int32_t limit;
-    /**
-     * The process's memory in MiB, and the screen's brightness; negative: not known.
-     */
-    double memory;
-    double brightness;
-    int32_t thermal;
-} PnNvnFrameHost;
-
-/**
- * The work the host has to do after registering a new NVN memory pool.
- */
-typedef struct PnNvnPoolPlacement {
-    /**
-     * Only non-virtual shader pools participate in deferred placement.
-     */
-    bool track_shader;
-    /**
-     * DM_MEM_FILEBACK kinds: 1 for shaders, 2 for possible texture storage.
-     */
-    int fileback;
-} PnNvnPoolPlacement;
-
-/**
- * Builder state for NVN2 programs (`nvnProgramBuilder*` and `nvnProgramInitializeFromBuilder`).
- *
- * Matches the C `prog_builder_t` ABI (`{ dev, sd, n }`, 24 bytes with 4 bytes of trailing padding on 64-bit targets).
- */
-typedef struct PnNvnProgramBuilder {
-    void *dev;
-    const PnNvnShaderData *sd;
-    int32_t n;
-} PnNvnProgramBuilder;
-
-/**
- * What recording needs of the host, all of it out of the common way.
- */
-typedef struct PnNvnRecHost {
-    /**
-     * Makes room for `need` bytes at the write position: asks the game for command memory, or lends some.
-     */
-    void (*room)(PnNvnCommandBuffer *c, uint32_t need);
-    /**
-     * A command names `size` bytes at `at` while there are shader-code pools ([`crate::shader_pools`]); `kind` is a `SHK_*`.
-     */
-    void (*named)(int kind, uint64_t at, uint64_t size);
-    /**
-     * The GPU needs the memory (`gpb_pool_need`).
-     */
-    void (*place)(const void *at, uint64_t size, const char *why);
-    /**
-     * Writes a code address of the game as module and offset.
-     */
-    void (*call_site)(uint64_t at, char *to, size_t size);
-    /**
-     * Whether the guest has not mapped some of `size` bytes.
-     */
-    uint64_t (*unmapped)(size_t at, size_t size);
-    int (*switch_)(enum PnNvnRecSwitch which);
-} PnNvnRecHost;
-
-/**
- * A remembered answer: the pool a range hit, or the gap between two pools a range fell in, with the table's count then.
- * While the count is the same (no `Initialize` or `Finalize` of a shader-code pool since), a range inside that pool or gap
- * has the same answer without the search. All zero holds no range.
- *
- * The search over the sorted table was most of a lookup, a host hot spot on the game's threads (LEGO Horizon Adventures on a
- * Lenovo TB520FU: about 550,000 lookups a second on one thread over some 415 pools). Measured on the tablet's profile: the
- * search alone 1,703 samples; one answer 1,422, four (round robin) 1,193, 16 all checked 1,571, 64 by address 826.
- */
-typedef struct PnNvnShpAnswer {
-    uint64_t lo;
-    uint64_t hi;
-    uint32_t count;
-    bool pool;
-} PnNvnShpAnswer;
-
-/**
- * A range of guest memory.
- */
-typedef struct PnNvnShpRange {
-    uint64_t at;
-    uint64_t size;
-} PnNvnShpRange;
-
-/**
- * An NVN name and the function the game gets for it.
- */
-typedef struct PnNvnImpl {
-    const char *name;
-    const void *call;
-} PnNvnImpl;
-
-/**
- * The entries of `nvn_entry.S`.
- */
-typedef struct PnNvnEntries {
-    const void *unimplemented;
-    const void *big_stack;
-    const void *profiled;
-} PnNvnEntries;
+    bool every_tick;
+} PnNvnProfile;
 
 /**
  * The thunks find a slot by its place: 16 bytes each.
@@ -439,57 +169,6 @@ typedef struct PnNvnSlot {
     uint64_t cnt;
     const void *call;
 } PnNvnSlot;
-
-/**
- * What the syncs need of the host.
- */
-typedef struct PnNvnSyncHost {
-    /**
-     * The fence of the last submission; 0 before the first.
-     */
-    uint64_t (*last_fence)(void);
-    /**
-     * Waits at most `timeout` ns for a submission's fence, 0 only asks. Whether it is done, or released at the frame's tail.
-     */
-    int (*wait)(uint64_t fence, uint64_t timeout);
-    /**
-     * As `wait`, for a window's acquire: done, never only released.
-     */
-    int (*wait_acquired)(uint64_t fence, uint64_t timeout);
-    /**
-     * Until all that is submitted is done.
-     */
-    void (*finish)(void);
-    /**
-     * The queue's later work runs after the sync's fence. Reads the fence once it has the lock of the submissions: one under
-     * way may be fencing it.
-     */
-    void (*queue_wait)(const void *queue, const PnNvnSync *sync);
-    /**
-     * The CPU wrote an event's word: a queue that waits for it may go on.
-     */
-    void (*event_written)(void);
-    /**
-     * A handle for "the GL commands so far are done"; 0: none.
-     */
-    uint64_t (*gl_fence)(const void *glsync);
-    int (*gl_wait)(uint64_t handle, uint64_t timeout);
-    void (*gl_free)(uint64_t handle);
-    /**
-     * A `GLsync` that is signalled with an NVN fence; 0: none.
-     */
-    uint64_t (*gl_sync)(uint64_t fence, uint32_t fenced);
-} PnNvnSyncHost;
-
-/**
- * View origin and destination strides for ReadTexels and ReadTexelsStrided.
- */
-typedef struct PnNvnTexelRead {
-    uint32_t level;
-    uint32_t layer;
-    size_t row;
-    size_t image;
-} PnNvnTexelRead;
 
 /**
  * A C string that stays.
@@ -517,11 +196,6 @@ typedef struct PnNvnCapChunk {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
-
-/**
- * The live shader-code pools of the table. The recorder asks for a use only while it is not 0.
- */
-extern int32_t pn_nvn_shp_live;
 
 /**
  * The names, in the slots' order.
@@ -680,109 +354,6 @@ void pn_nvn_cap_buf_put(struct PnNvnCapBuf *b, const void *data, size_t n);
 void pn_nvn_cap_buf_free(struct PnNvnCapBuf *b);
 
 /**
- * `nvnCommandBufferAddCommandMemory`. `log_calls` is `DM_NVN_CBLOG`. `false`: the host has lent all it may.
- *
- * # Safety
- * `o` must point to an initialized command buffer whose recording is in memory it was given, and `pool` to a memory pool or be
- * null.
- */
-bool pn_nvn_cmd_add(PnNvnCommandBuffer *o,
-                    const PnNvnMemoryPool *pool,
-                    int64_t offset,
-                    size_t size,
-                    uint64_t frame,
-                    bool reuse_old,
-                    bool log_calls);
-
-/**
- * True when the current segment can fit the record, after asking the game at most twice.
- * False tells the host to lend a segment. A callback that branched to null gets no second
- * call, but may have supplied usable memory before the fault.
- *
- * # Safety
- * The caller provides a live command buffer and a synchronous callback adapter. The
- * adapter can change that buffer, including replacing or disabling its callback.
- */
-bool pn_nvn_cmd_ask_for_room(PnNvnCommandBuffer *o,
-                             uint32_t need,
-                             bool log_calls,
-                             int32_t (*ask)(PnNvnCommandBuffer*, uint32_t));
-
-/**
- * The game added too little for a record of `need` bytes (a newer SDK's game hands out small chunks sized for the console's
- * commands, or turns the callback off and manages the memory itself): the recording goes on in memory of the host instead
- * of ending the game. `false`: the host has lent all it may.
- *
- * The first record on a command buffer whose room was given back, with no grant since (the game recording another list
- * without granting again), gets a new room right where the tail went back, if nothing took the place meanwhile.
- *
- * # Safety
- * As for [`pn_nvn_cmd_add`].
- */
-bool pn_nvn_cmd_lend(PnNvnCommandBuffer *o,
-                     uint32_t need,
-                     uint64_t frame,
-                     bool reuse_old);
-
-/**
- * Whether they are on, before the first count.
- */
-void pn_nvn_cs_setup(bool on);
-
-/**
- * The line, when it is due at this frame.
- */
-void pn_nvn_cs_frame(uint64_t frame);
-
-/**
- * A texture (or sampler) pool's Initialize: `n` entries over the storage at `store` (null when not known). Gives the end of
- * the host table's used part.
- *
- * `range` is `DM_NVN_TEXPOOL_RANGE`, for texture pools; 0 is off. Ys X: Nordics makes three texture pools of 1,048,576
- * entries and uses them in turn, one a frame: they are numbered from 0, 1048576 and 2097152, past the IDs Vulkan's set 1
- * addresses. The switch gives each texture pool at most that many IDs, so that several large pools fit below 2^20, and
- * drops its IDs from there, or from its own size, with a red line (16384 for that game, whose IDs stay below 500).
- */
-int32_t pn_nvn_dp_init(bool texture,
-                       const void *pool,
-                       int32_t n,
-                       const void *store,
-                       int32_t range);
-
-/**
- * The host ID of a registration, -1 to drop it: a reserved ID of a small pool, a pool given up for a newer one (its IDs
- * would overwrite the first pool's), or one past `range` (as for [`pn_nvn_dp_init`]).
- */
-int32_t pn_nvn_dp_reg(bool texture,
-                      const void *pool,
-                      int32_t id,
-                      int32_t range);
-
-/**
- * What a bound pool's IDs are added to: 0, the first pool's numbering, for a pool with no slot. `first`, which may be
- * null, takes its lowest ID with host entries: 256 for a small pool, whose reserved IDs would land in the previous pool's
- * range, else 0.
- *
- * # Safety
- * `first` must be null or writable.
- */
-int32_t pn_nvn_dp_base(bool texture,
-                       const void *pool,
-                       int32_t *first);
-
-/**
- * The pool's Finalize.
- */
-void pn_nvn_dp_release(bool texture, const void *pool);
-
-/**
- * A captured descriptor pool's bases, as its Initialize gave them (`vka_replay.c`, which runs without the game).
- */
-void pn_nvn_dp_put(const void *pool,
-                   int32_t tex_base,
-                   int32_t samp_base);
-
-/**
  * Allocate the next live object serial.
  */
 uint64_t nvn_new_serial(void);
@@ -794,333 +365,17 @@ uint64_t nvn_new_serial(void);
 void nvn_serial_floor(uint64_t serial);
 
 /**
- * The answer to `nvnDeviceGetInteger`; `second`: the sdk was built for the Switch 2.
- */
-struct PnNvnDeviceAnswer pn_nvn_device_info(uint32_t item, bool second);
-
-/**
- * The NVN API version the game's own driver would report. It follows the SDK: games check it and create no device on a
- * mismatch, which leaves a null device pointer that crashes in nnMain right after.
- *
- * `sdk`: the SDK's major version, 0 when not known. `own_minor`: the game's sdk's own constant for the minor version, -1
- * when it has none.
- */
-struct PnNvnVersion pn_nvn_api(int32_t sdk,
-                               bool second,
-                               int32_t own_minor);
-
-/**
- * The newest GPU code the device takes: at least the version of the game's own run-time GLSLC (`own`, 0.0 without one;
- * Catherine: Full Body), whose outputs the build also translates.
- */
-struct PnNvnVersion pn_nvn_gpu_code(struct PnNvnVersion own);
-
-/**
- * Chosen once per flush, so whether it runs and which callback it uses agree.
- */
-enum PnNvnFlushRoute pn_nvn_ft_route(int32_t mode, int32_t profile_key);
-
-/**
- * A texture is initialized: registered, if the CPU may fill it in place.
- *
- * # Safety
- * `t` must point to a texture object, whose pool is null or an initialized one.
- */
-void pn_nvn_ft_add(const PnNvnTexture *t);
-
-/**
  * A texture is finalized.
  */
 void pn_nvn_ft_forget(uint64_t serial);
 
 /**
- * A pool is finalized: its textures leave.
- */
-void pn_nvn_ft_forget_pool(const PnNvnMemoryPool *pool);
-
-/**
- * Whether the texture is registered: its storage holds whatever the CPU has written.
- */
-bool pn_nvn_ft_has(uint64_t serial);
-
-/**
- * The CPU flushed `size` bytes at `at`: `mark` is called with each registered texture there, which leaves the table.
+ * Before the game runs. Without it no key is set.
  *
  * # Safety
- * `mark` must not come back into this table.
+ * `profile` must point to it.
  */
-void pn_nvn_ft_flush(uint64_t at,
-                     uint64_t size,
-                     void (*mark)(const PnNvnTexture *t));
-
-/**
- * The textures registered now, and the flushes that marked one so far.
- *
- * # Safety
- * Both must be writable.
- */
-void pn_nvn_ft_stats(uint64_t *registered, uint64_t *marks);
-
-/**
- * `DM_SLOWFRAME`, before the first row.
- */
-void pn_nvn_fs_setup(bool slow);
-
-/**
- * `DM_NVN_FRAMES`, `DM_NVN_TSV_CALLS` and `DM_NVN_TSV` (null: no file), at the first present.
- *
- * # Safety
- * `path` must be null or a C string.
- */
-void pn_nvn_fs_open(uint64_t listed, bool with_calls, const char *path);
-
-/**
- * Writes out what the file does not have yet. 0: done.
- */
-int32_t pn_nvn_fs_flush(void);
-
-/**
- * A row of a frame.
- *
- * # Safety
- * `name` must be a C string that lives as long as the process.
- */
-void pn_nvn_fs_row(uint64_t frame, const char *name, double v);
-
-/**
- * The readings of a frame, at its present.
- *
- * # Safety
- * `n` must point to them, with its C strings.
- */
-void pn_nvn_fs_frame(const struct PnNvnFrame *n);
-
-/**
- * The GPU time of a frame 8 frames ago, negative when not known. For a long frame `note` gets its line, to which
- * `extra` adds the GPU's; null: no long-frame log (`DM_LONGFRAME=0`).
- *
- * During the time a long frame comes out late, what stays on screen is the previous one; if that was a loading screen (or this
- * one is), all the player sees is the loading screen staying a bit longer.
- *
- * # Safety
- * `extra` must write a C string of at most the bytes it is given.
- */
-void pn_nvn_fs_gpu(uint64_t frame,
-                   double gpu,
-                   void (*extra)(uint64_t frame, char *out, size_t n),
-                   void (*note)(const char *line));
-
-/**
- * A present: how many vsyncs it is held and its ticket (0: it showed nothing), by the window's count of presents.
- */
-void pn_nvn_fs_present(uint64_t present,
-                       int32_t hold,
-                       uint64_t ticket);
-
-/**
- * The ticket of one of the last presents.
- *
- * A present's screen time is asked for by its ticket, which counts for the whole run, not by the window's count of presents:
- * that starts again at 1 when the game makes its window again (Final Fantasy Resonance when the operation mode changes). From
- * then on every frame read as "no reading" and the on-screen line stopped.
- */
-uint64_t pn_nvn_fs_ticket(uint64_t present);
-
-/**
- * When present `n` and the one before it came on screen, in seconds (negative: dropped by the system, 0: not known), as rows
- * of `frame`. `start` is the process's start on the same clock, in ms.
- */
-void pn_nvn_fs_on_screen(uint64_t frame,
-                         uint64_t n,
-                         double at,
-                         double before,
-                         int32_t target,
-                         double start);
-
-/**
- * Judges a frame 8 frames ago, with `DM_SLOWFRAME`. `target` is the frame rate presentation aims at.
- */
-void pn_nvn_fs_judge(uint64_t frame,
-                     bool window,
-                     int32_t target);
-
-/**
- * The calls of the NVN functions since the last present: `n` counters `step` bytes apart from `counts`, and their names.
- *
- * # Safety
- * `counts` must point to that many aligned counters, which other threads raise atomically, and `names` to as many C strings.
- */
-void pn_nvn_fs_calls(uint64_t frame,
-                     uint64_t *counts,
-                     size_t step,
-                     const char *const *names,
-                     size_t n);
-
-/**
- * `DM_NVN_PROF`: takes the ns each function took since the last present. `submit` is the function that replays; all others
- * record.
- *
- * # Safety
- * `ticks` must point to `n` aligned counters, which other threads raise atomically, and `names` to as many C strings.
- */
-void pn_nvn_fs_prof(uint64_t frame,
-                    uint64_t *ticks,
-                    const char *const *names,
-                    size_t n,
-                    double ns_per_tick);
-
-/**
- * Whether a summary is due after this many frames.
- */
-bool pn_nvn_fs_due(uint64_t frames);
-
-/**
- * The summary's line of the timings.
- */
-void pn_nvn_fs_timings(uint64_t frame);
-
-/**
- * The summary's lines of the frame intervals and the time on screen. `times` takes the times on screen of the window (room for
- * 300); how many there are.
- *
- * # Safety
- * `host` must point to the host's state, `times` to room for 300 values.
- */
-uint32_t pn_nvn_fs_shown(uint64_t frame,
-                         const struct PnNvnFrameHost *host,
-                         double *times);
-
-/**
- * The summary's line of what a frame's submits cost and drew, from the counts since the start; the timings start again.
- */
-void pn_nvn_fs_submits(uint64_t frame,
-                       uint64_t cpu,
-                       uint64_t draws);
-
-/**
- * Shader code takes precedence over the flags that rule out texture storage.
- */
-struct PnNvnPoolPlacement pn_nvn_pool_placement(uint32_t flags, bool storage);
-
-/**
- * `DM_NVN_POOLS`: whether the census is kept. Before the first pool.
- */
-void pn_nvn_census_on(bool on);
-
-/**
- * A pool with storage is initialized: its alignment is looked at, and the census takes it.
- *
- * # Safety
- * `pool` must point to an initialized pool object.
- */
-void pn_nvn_pool_added(const PnNvnMemoryPool *pool);
-
-/**
- * A pool is finalized.
- *
- * # Safety
- * `pool` must point to a pool object.
- */
-void pn_nvn_pool_removed(const PnNvnMemoryPool *pool);
-
-/**
- * A use of the pool, for the census: `n` bytes at `off`.
- *
- * # Safety
- * `pool` must be null or point to a pool object.
- */
-void pn_nvn_pool_used(const PnNvnMemoryPool *pool, enum PnNvnPoolUse kind, int64_t off, uint64_t n);
-
-/**
- * The census in the log. `unmapped` says whether the guest has not mapped `n` bytes at an address.
- *
- * # Safety
- * `unmapped` must be right about the pools' storage.
- */
-void pn_nvn_census_log(uint64_t present, int (*unmapped)(size_t at, uint64_t n));
-
-/**
- * Bytes of a buffer backed by this pool for the replay's bounds table. Virtual storage
- * can move, and an oversized buffer still names the part that fits.
- */
-uint64_t pn_nvn_buffer_span(uint32_t flags, uint64_t capacity, int64_t offset, uint64_t size);
-
-/**
- * Both a pool and its buffers hide the storage when the game cannot map it on the CPU.
- * This does not change their GPU addresses.
- */
-uint8_t *pn_nvn_pool_map(uint32_t flags, uint8_t *storage, int64_t offset);
-
-/**
- * Account for the physical ranges requested, even on a failed mapping. Finish
- * the census before asking the host to place data in shader-code pools.
- *
- * # Safety
- * For a positive count, `requests` describes that many live mapping requests.
- * Each non-null physical pool stays readable during the calls to `used` and `bind`.
- */
-void pn_nvn_mapping_uses(const PnNvnMappingRequest *requests,
-                         int count,
-                         int kind,
-                         void (*used)(const PnNvnMemoryPool*, enum PnNvnPoolUse, int64_t, uint64_t),
-                         void (*bind)(int, uint64_t, uint64_t));
-
-/**
- * Initializes an NVN2 program builder to all zeros, including any trailing padding.
- *
- * # Safety
- * `b` must be null or point to a writable [`PnNvnProgramBuilder`].
- */
-void pn_nvn_prog_builder_defaults(struct PnNvnProgramBuilder *b);
-
-/**
- * Sets the device pointer stored in an NVN2 program builder.
- *
- * # Safety
- * `b` must be null or point to a writable [`PnNvnProgramBuilder`].
- */
-void pn_nvn_prog_builder_set_device(struct PnNvnProgramBuilder *b, void *dev);
-
-/**
- * Sets the stage count and shader array pointer stored in an NVN2 program builder.
- *
- * As with other NVN builders, the caller keeps the array alive until `nvnProgramInitializeFromBuilder`.
- *
- * # Safety
- * `b` must be null or point to a writable [`PnNvnProgramBuilder`].
- */
-void pn_nvn_prog_builder_set_shaders(struct PnNvnProgramBuilder *b,
-                                     int32_t n,
-                                     const PnNvnShaderData *sd);
-
-/**
- * Initializes `p` from an NVN2 program builder `b`, calling `set_shaders` when stage data must be attached.
- *
- * Returns `false` without mutating `p` if `p` or `b` is null, if `n < 0`, or if `n > 0 && sd.is_null()`.
- * When `n == 0`, initializes `p` and returns `true` without invoking `set_shaders`.
- * When `n > 0 && !sd.is_null()`, initializes `p` and calls `set_shaders(p, n, sd)` (allowing the caller's
- * stage-count check and diagnostic to reject `n > 6`).
- *
- * # Safety
- * `p` must be null or point to a writable [`PnNvnProgram`]; `b` must be null or point to a readable [`PnNvnProgramBuilder`].
- */
-bool pn_nvn_prog_builder_init(PnNvnProgram *p,
-                              const struct PnNvnProgramBuilder *b,
-                              bool (*set_shaders)(PnNvnProgram*, int32_t, const PnNvnShaderData*));
-
-/**
- * Validates and extracts an NVN2 program builder's fields for `nvnProgramInitializeFromBuilder`.
- *
- * Returns `false` if `b` is null, `n < 0 || n > 6`, or `n > 0 && sd.is_null()`.
- * On success, writes the extracted fields to each non-null output pointer.
- *
- * # Safety
- * `b` must be null or point to a readable [`PnNvnProgramBuilder`]; each output pointer must be null or writable.
- */
-bool pn_nvn_prog_builder_extract(const struct PnNvnProgramBuilder *b,
-                                 void **dev,
-                                 int32_t *n,
-                                 const PnNvnShaderData **sd);
+void pn_nvn_profile(const struct PnNvnProfile *profile);
 
 /**
  * The keys `nvnProgramSetShaders` made for the program at `p`, which has its new serial: bit i of `ok` for `key[i]`. With
@@ -1135,31 +390,12 @@ void pn_nvn_prog_set(const PnNvnProgram *p,
                      uint8_t ok);
 
 /**
- * The key of a stage: from a record's copy of the program, else from the table. False: no such stage, or its key was not
- * made ([`pn_nvn_prog_key_made`] takes one made later).
- *
- * # Safety
- * `p` must point to a program object or to a copy's program; `key` must have room for 8 bytes.
- */
-bool pn_nvn_prog_key(const PnNvnProgram *p,
-                     uint32_t stage,
-                     uint8_t *key);
-
-/**
  * Whether the table has the stage's key.
  *
  * # Safety
  * As for [`pn_nvn_prog_key`].
  */
 bool pn_nvn_prog_key_ready(const PnNvnProgram *p, uint32_t stage);
-
-/**
- * A stage's key made after `SetShaders`: its code was not in a memory pool then.
- *
- * # Safety
- * `p` as for [`pn_nvn_prog_key`]; `stage` below 6; `key` must point to 8 bytes.
- */
-void pn_nvn_prog_key_made(const PnNvnProgram *p, uint32_t stage, const uint8_t *key);
 
 /**
  * Whether the program object at `p` may drop its serial's keys: false for a copy of the object `SetShaders` ran on.
@@ -1170,31 +406,6 @@ void pn_nvn_prog_key_made(const PnNvnProgram *p, uint32_t stage, const uint8_t *
 bool pn_nvn_prog_owns(const PnNvnProgram *p);
 
 /**
- * Drops the keys of the program's serial if the object at `p` may (a `Finalize`, or before a new `SetShaders`).
- *
- * # Safety
- * `p` must point to a program object.
- */
-void pn_nvn_prog_drop(const PnNvnProgram *p);
-
-/**
- * The copy a `BindProgram` record of the initialized program at `p` names. Null when the host keeps no more: the record
- * then carries one itself ([`pn_nvn_prog_copy`]).
- *
- * # Safety
- * `p` must point to a program object.
- */
-const PnNvnProgramCopy *pn_nvn_prog_bind(const PnNvnProgram *p);
-
-/**
- * Writes the copy of the initialized program at `p`, with its keys, to `copy`.
- *
- * # Safety
- * `p` must point to a program object; `copy` must be writable and aligned.
- */
-void pn_nvn_prog_copy(const PnNvnProgram *p, PnNvnProgramCopy *copy);
-
-/**
  * A control section's bytes in the shader key, and its code area's length.
  *
  * # Safety
@@ -1203,77 +414,9 @@ void pn_nvn_prog_copy(const PnNvnProgram *p, PnNvnProgramCopy *copy);
 void pn_nvn_ctl_lens(const void *control, uint32_t *nctl, uint32_t *ncode);
 
 /**
- * The bytes of a control section a dump keeps.
- *
- * # Safety
- * `control` must point to a control section.
- */
-uint32_t pn_nvn_ctl_size(const void *control);
-
-/**
- * The bytes of a stage's code area in its key; 0: the stage has none.
- *
- * # Safety
- * `sd` must point to a stage whose control section is null or readable.
- */
-uint32_t pn_nvn_stage_code(const PnNvnShaderData *sd);
-
-/**
- * A stage's shader key: the first 8 bytes of the SHA-256 of its control section ([`pn_nvn_ctl_lens`]) and the `ncode` bytes
- * of its code area ([`pn_nvn_stage_code`]).
- *
- * `skip_len` bytes of the section from `skip_off` are hashed as zeros (profile key `shader_key_skip`, `shader_split.py`
- * `key_ctl`), unless the section's generation names bytes of its own: Batman: Arkham Knight's engine hands a program the
- * section of an earlier shader that differs only in GLSLC's compile information, so the bytes there name another shader.
- *
- * # Safety
- * `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
- * 8 bytes.
- */
-void pn_nvn_stage_key(const PnNvnShaderData *sd,
-                      uint32_t ncode,
-                      size_t skip_off,
-                      size_t skip_len,
-                      uint8_t *key);
-
-/**
- * Before the game's first command.
- *
- * # Safety
- * `host` must point to it.
- */
-void pn_nvn_rec_setup(const struct PnNvnRecHost *host);
-
-/**
- * `nvnCommandBufferDispatchCompute`, or `DispatchComputeIndirect` if `ind` is not 0: the GPU then reads the three group counts
- * there. `caller` is the game's call.
- *
- * # Safety
- * `c` must point to a command buffer.
- */
-void pn_nvn_rec_dispatch(PnNvnCommandBuffer *c,
-                         int x,
-                         int y,
-                         int z,
-                         uint64_t ind,
-                         uint64_t caller);
-
-/**
  * Whether a mesh draw is recorded: the replay does not look ahead for one before (`rt-rendergraph`).
  */
 bool pn_nvn_rec_meshes(void);
-
-/**
- * `nvnCommandBufferEvaluateDlss`: the parameters as they are now.
- *
- * # Safety
- * As the game's call: a network and parameters initialized by this crate, whose textures are null or readable. `caller` is that
- * call.
- */
-void pn_nvn_rec_dlss(PnNvnCommandBuffer *c,
-                     const void *network,
-                     const void *parameters,
-                     uint64_t caller);
 
 /**
  * A record with a fence or a wait exists: recorded by the game, or read from a capture.
@@ -1284,79 +427,6 @@ void pn_nvn_rec_note_waits(void);
  * Whether there is one.
  */
 bool pn_nvn_rec_waits(void);
-
-/**
- * `nvnCommandBufferSetRenderTargets`.
- *
- * # Safety
- * As the game's call: `n` colours and their views, each of the arrays and entries null or readable. `caller` is that call.
- */
-void pn_nvn_rec_targets(PnNvnCommandBuffer *c,
-                        int n,
-                        const PnNvnTexture *const *colors,
-                        const uint16_t (*const *views)[8],
-                        const PnNvnTexture *depth,
-                        const uint16_t (*depth_view)[8],
-                        uint64_t caller);
-
-/**
- * `nvnCommandBufferClearTexture`, or `ClearTextureui`: a region with the given value, by the channels of `mask`.
- *
- * # Safety
- * As the game's call: `view` null or readable, the others readable. `caller` is that call.
- */
-void pn_nvn_rec_clear_texture(PnNvnCommandBuffer *c,
-                              const PnNvnTexture *texture,
-                              const uint16_t (*view)[8],
-                              const int32_t (*region)[6],
-                              const uint32_t (*value)[4],
-                              bool is_uint,
-                              int mask,
-                              uint64_t caller);
-
-/**
- * `nvnCommandBufferCopyBufferToTexture`, or `CopyTextureToBuffer`: `buffer` is the source, or the destination.
- *
- * # Safety
- * As the game's call: `texture` and `view` null or readable, `region` readable. `caller` is that call.
- */
-void pn_nvn_rec_copy_buffer(PnNvnCommandBuffer *c,
-                            bool to_texture,
-                            uint64_t buffer,
-                            const PnNvnTexture *texture,
-                            const uint16_t (*view)[8],
-                            const int32_t (*region)[6],
-                            int flags,
-                            uint64_t caller);
-
-/**
- * `nvnCommandBufferCopyTextureToTexture`.
- *
- * # Safety
- * As the game's call: the views null or readable, the others readable. `caller` is that call.
- */
-void pn_nvn_rec_copy_texture(PnNvnCommandBuffer *c,
-                             const PnNvnTexture *src,
-                             const uint16_t (*src_view)[8],
-                             const int32_t (*src_region)[6],
-                             const PnNvnTexture *dst,
-                             const uint16_t (*dst_view)[8],
-                             const int32_t (*dst_region)[6],
-                             int flags,
-                             uint64_t caller);
-
-/**
- * `nvnCommandBufferDownsample`, or `DownsampleTextureView`: a multisample texture resolved into one with a single sample, whole.
- *
- * # Safety
- * As the game's call: the views null or readable, the textures readable. `caller` is that call.
- */
-void pn_nvn_rec_downsample(PnNvnCommandBuffer *c,
-                           const PnNvnTexture *src,
-                           const uint16_t (*src_view)[8],
-                           const PnNvnTexture *dst,
-                           const uint16_t (*dst_view)[8],
-                           uint64_t caller);
 
 /**
  * Before a submission is replayed: copies its command records and has `handles` name the copies. Null: it is replayed from
@@ -1408,83 +478,6 @@ const uint8_t *pn_nvn_twin_original(const struct PnNvnTwins *twins, const uint8_
 void pn_nvn_twin_end(struct PnNvnTwins *twins);
 
 /**
- * SDKs through 10 (NVN 53) reserve 0x60 bytes. agl hashes the entire
- * 0x08..0x60 span, including the tail after the parameters (#521).
- * Newer SDKs, unknown SDKs and NVN2 have only 0x30 bytes to write.
- *
- * # Safety
- * `out` must provide the SDK's writable sampler storage and `builder` a
- * readable sampler builder, with initialized parameters and no overlap.
- */
-void pn_nvn_sampler_init(void *out, const void *builder, int sdk, int ounce);
-
-/**
- * The switches, before the first pool.
- */
-void pn_nvn_shp_setup(bool place, bool log_uses);
-
-/**
- * A shader-code pool with storage is initialized: the object's address, its storage and its `Initialize` serial. Placed as
- * any other pool and with no log, there is no table.
- */
-void pn_nvn_shp_add(const void *object,
-                    uint64_t storage,
-                    uint64_t size,
-                    uint32_t flags,
-                    uint64_t serial);
-
-/**
- * A pool is finalized.
- */
-void pn_nvn_shp_remove(const void *object);
-
-/**
- * A use of kind `kind` (`SHK_*`) at `a`, of `n` bytes; 0: the size is not known, to the pool's end. For
- * [`PnNvnShpUse::Data`], `place` (which may be null) takes the range to place.
- *
- * # Safety
- * `answers` must point to the calling thread's [`PN_NVN_SHP_ANSWERS`] answers, zeroed at first; `place` must be null or
- * writable.
- */
-enum PnNvnShpUse pn_nvn_shp_use(struct PnNvnShpAnswer *answers,
-                                uint32_t kind,
-                                uint64_t a,
-                                uint64_t n,
-                                struct PnNvnShpRange *place);
-
-/**
- * Whether `[a, a + n)` lies in one live shader-code pool.
- *
- * # Safety
- * `answers` as for [`pn_nvn_shp_use`].
- */
-bool pn_nvn_shp_holds(struct PnNvnShpAnswer *answers, uint64_t a, uint64_t n);
-
-/**
- * The summary of the log, at a present that has one.
- */
-void pn_nvn_shp_report(uint64_t presents);
-
-/**
- * Fills the slots, before the game runs: `c` are the `n` implementations of the C files.
- *
- * # Safety
- * `c`, unless `n` is 0, and `entries` must point to them.
- */
-void pn_nvn_slots_fill(const struct PnNvnImpl *c,
-                       size_t n,
-                       const struct PnNvnEntries *entries,
-                       bool profile);
-
-/**
- * The function a game gets for a name; null for one there is not.
- *
- * # Safety
- * `name` must be null or a C string.
- */
-const void *pn_nvn_lookup(const char *name, bool counted);
-
-/**
  * An unimplemented function was called: the first time each, its name and arguments (`nvn_entry.S`).
  *
  * # Safety
@@ -1494,68 +487,6 @@ uint64_t nvn_unimpl_c(const struct PnNvnSlot *slot,
                       uint64_t x0,
                       uint64_t x1,
                       uint64_t x2);
-
-/**
- * Admit a submit or present once graphics are running.
- */
-void pn_nvn_gfx_enter(void);
-
-/**
- * Release one admission after a submit or present.
- */
-void pn_nvn_gfx_leave(void);
-
-/**
- * Close admission and wait for admitted callers to leave, or reopen admission.
- * The lifecycle thread serializes suspend and resume.
- */
-void pn_nvn_gfx_suspend(bool on);
-
-/**
- * Before the game's first call.
- *
- * # Safety
- * `host` must point to it.
- */
-void pn_nvn_sync_setup(const struct PnNvnSyncHost *host);
-
-/**
- * `nvnQueueFenceSync`: all that was submitted so far, or all that this queue has ([`fence_for`]). In this order: who looks in
- * between finds the sync fenced, with the fence it had before.
- *
- * # Safety
- * `own` is the queue's last fence, an atomic, or null; `s` is the game's; `caller` its call.
- */
-void pn_nvn_sync_fence(const uint64_t *own,
-                       PnNvnSync *s,
-                       uint64_t caller);
-
-/**
- * `nvnQueueWaitSync`: the queue's later work comes after the sync's fence (`vka_worker.c`). A sync not fenced yet passes at once, as
- * a snapshot of nothing to wait for: DRAGON BALL Sparking! ZERO waits on its own queue before that queue's first fence of
- * the sync.
- *
- * # Safety
- * `queue` and `s` are the game's; `own` is the queue's last fence, an atomic, or null; `caller` is its call.
- */
-uint8_t pn_nvn_sync_queue_wait(const void *queue,
-                               uint64_t *own,
-                               const PnNvnSync *s,
-                               uint64_t caller);
-
-/**
- * `nvnSyncWait`. A wait on a sync that was never fenced is signaled already: DOOM (2016) waits on one before its first frame. Only
- * asked (timeout 0) it is not reached yet, as another thread may be about to submit and fence it: Little Nightmares II locked a
- * buffer that had no memory yet (igawa6#2503). One whose fence is recorded and not submitted fails: Kingdom
- * Come: Deliverance records the fence of a ring of buffers, then asks in the same frame. Told "signaled", it wrote over the
- * buffers the GPU still read (nxnative#4278).
- *
- * # Safety
- * `s` is the game's, there until the wait is over; `caller` is its call.
- */
-int pn_nvn_sync_wait(const PnNvnSync *s,
-                     uint64_t timeout,
-                     uint64_t caller);
 
 /**
  * A submission that holds a fence command for the sync: the fence it commits with.
@@ -1578,14 +509,6 @@ void pn_nvn_sync_replayed(PnNvnSync *s,
                           uint64_t fence);
 
 /**
- * `nvnWindowAcquireTexture`: the fence after which the image can be drawn into.
- *
- * # Safety
- * `s` is the game's.
- */
-void pn_nvn_sync_acquired(PnNvnSync *s, uint64_t fence);
-
-/**
  * The fence a sync has now; 0 for one with none, or for null.
  *
  * # Safety
@@ -1600,102 +523,6 @@ uint64_t pn_nvn_sync_known(const PnNvnSync *s);
  * `s` must be null or point to memory of a sync's size.
  */
 int nvn_host_signal_sync(void *s);
-
-/**
- * A zero stride requests tightly packed storage. A supplied row stride also sets the
- * default image stride, counting whole block rows even for a partial edge.
- *
- * # Safety
- * A non-null view must have readable flags and any fields selected by them.
- */
-struct PnNvnTexelRead pn_nvn_texel_read(int format,
-                                        const PnNvnTextureView *view,
-                                        int32_t width,
-                                        int32_t height,
-                                        size_t row,
-                                        size_t image);
-
-/**
- * Resets `b` to NVN defaults while preserving `b.dev`.
- *
- * # Safety
- * `b` must be null or a valid, writable `PnNvnWindowBuilder`.
- */
-void pn_nvn_window_builder_defaults(PnNvnWindowBuilder *b);
-
-/**
- * Set the swap chain. Return false if the game requested more or fewer slots
- * than the builder holds, so the host can log the original count.
- *
- * # Safety
- * The builder is writable and the texture array holds the requested pointers
- * up to the four entries the builder accepts. A zero count needs no array.
- */
-bool pn_nvn_window_textures(PnNvnWindowBuilder *builder,
-                            int32_t count,
-                            PnNvnTexture *const *textures);
-
-/**
- * Start a window with the builder's swap chain, active count, timeout and
- * native handle. The device origin is sampled only once, at initialization.
- *
- * # Safety
- * Non-null arguments point to writable window storage and a readable builder.
- * The builder and window must not overlap.
- */
-void pn_nvn_window_init(PnNvnWindow *window,
-                        const PnNvnWindowBuilder *builder,
-                        bool lower_left,
-                        bool force_interval_one);
-
-/**
- * Sets `acquire_timeout` on a window builder. Null-safe.
- *
- * # Safety
- * `b` must be null or a valid, writable `PnNvnWindowBuilder`.
- */
-void h_nvnWindowBuilderSetAcquireTimeout(PnNvnWindowBuilder *b, int64_t timeout);
-
-/**
- * Returns `acquire_timeout` from a window builder, or `0` if `b` is null.
- *
- * # Safety
- * `b` must be null or a valid, readable `PnNvnWindowBuilder`.
- */
-int64_t h_nvnWindowBuilderGetAcquireTimeout(const PnNvnWindowBuilder *b);
-
-/**
- * Sets `acquire_timeout` on a window. Null-safe.
- *
- * # Safety
- * `w` must be null or a valid, writable `PnNvnWindow`.
- */
-void h_nvnWindowSetAcquireTimeout(PnNvnWindow *w, int64_t timeout);
-
-/**
- * Returns `acquire_timeout` from a window, or `0` if `w` is null.
- *
- * # Safety
- * `w` must be null or a valid, readable `PnNvnWindow`.
- */
-int64_t h_nvnWindowGetAcquireTimeout(const PnNvnWindow *w);
-
-/**
- * Store exactly the requested crop. The host logs changes, including a reset.
- *
- * # Safety
- * A non-null window must be valid for exclusive access.
- */
-bool pn_nvn_window_set_crop(PnNvnWindow *w, int32_t x, int32_t y, int32_t width, int32_t height);
-
-/**
- * Read the crop, leaving the output untouched if either pointer is null.
- *
- * # Safety
- * A non-null window and its active texture must be readable. A non-null
- * output must be writable for one rectangle.
- */
-void pn_nvn_window_get_crop(const PnNvnWindow *w, int32_t (*out)[4]);
 
 #ifdef __cplusplus
 }  // extern "C"

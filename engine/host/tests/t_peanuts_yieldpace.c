@@ -41,7 +41,6 @@ uint64_t guest_ns(void) { return clk; }
 int dm_detclock_enabled(void) { return 0; }
 int dm_sdk_ounce(void) { return 0; }
 void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) { (void)entry; (void)arg; (void)sp; abort(); }
-__thread _Atomic int dm_host_work;
 pthread_key_t g_key18;
 int plat_mem_read(uint64_t addr, void *out, size_t len) { (void)addr; (void)out; (void)len; return -1; }
 plat_thread_t plat_thread_of(pthread_t t) { (void)t; return 0; }

@@ -91,7 +91,7 @@ typedef PnNvnCapBuf cap_buf;
 #define cap_buf_put pn_nvn_cap_buf_put
 #define cap_buf_free pn_nvn_cap_buf_free
 
-// Host hooks (vka_capture.c): nvn_present.c calls them at each submit (under the submit lock, before the replay) and each present (before it is queued)
+// Host hooks (vka_capture.c): rt-nvn host/submit.rs and present.rs call them at each submit (under the submit lock, before the replay) and each present (before it is queued)
 void nvn_cap_submit(int n, const uint64_t *handles);
 void nvn_cap_submit_end(void);
 void nvn_cap_present(const tex_t *t, const int crop[4]);

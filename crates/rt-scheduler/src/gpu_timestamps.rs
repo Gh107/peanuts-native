@@ -59,7 +59,6 @@ pub unsafe extern "C" fn pn_sched_gpu_ts_mode(env: *const c_char, profile: u32) 
 ///
 /// # Safety
 /// `env` must be null or NUL-terminated.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_sched_report_value_ts(env: *const c_char) -> bool {
     !env.is_null() && unsafe { CStr::from_ptr(env) } == c"1"
 }

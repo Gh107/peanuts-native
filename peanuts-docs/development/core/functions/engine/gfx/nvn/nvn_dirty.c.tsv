@@ -37,3 +37,8 @@ function	release_pages			moved	crates/rt-memory/src/dirty/fault.rs::release	test
 function	rg			moved	crates/rt-memory/src/dirty/fault.rs::find_range	crates/rt-memory/src/dirty/tests.rs::many_pools_are_tracked_at_once	
 function	stamp_page			moved	crates/rt-memory/src/dirty/fault.rs::stamp	crates/rt-memory/src/dirty/tests.rs::a_release_moves_the_clock_again_after_the_generation	
 function	unprotect_page			moved	crates/rt-memory/src/dirty/fault.rs::make_writable	crates/rt-memory/src/dirty/tests.rs::pages_whose_release_failed_stay_protected	
+function	name_address			moved	crates/rt-memory/src/dirty/host.rs::code_place	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	number			moved	crates/rt-config/src/nvn.rs::dirty_pages	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_add_range			moved	crates/rt-memory/src/dirty/host.rs::nvn_dirty_add_range	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	nvn_dirty_fault_sites_tick			moved	crates/rt-memory/src/dirty/host.rs::nvn_dirty_fault_sites_tick	tests/test_nvn_old_c.py::NvnOldC.test_dirty	
+function	on_fault			moved	crates/rt-memory/src/dirty/host.rs::pn_mem_dirty_on_fault	tests/test_dirty_fault_path.py::DirtyFaultPath.test_only_what_a_signal_handler_may_call_in_the_library	

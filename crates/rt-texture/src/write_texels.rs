@@ -321,7 +321,6 @@ impl PnTexStored {
 ///
 /// # Safety
 /// `to` must be a texture's storage and its description, `from` must have the region's texels, and `row` and `slice` be writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_tex_write_texels(
     to: *const PnTexStored,
     from: *const u8,

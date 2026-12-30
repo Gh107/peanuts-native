@@ -335,7 +335,7 @@ static void pace_tick(double period_s) {
     pace_cost(f, nf, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     pn_sched_pace_reset(&P, now, f, draws, rec, cpu);
 }
-// nvn_present.c's time-constraint request for its acquire / present thread (Apple's THREAD_TIME_CONSTRAINT_POLICY): that thread joins the session, at display priority
+// rt-nvn host/rate.rs's time-constraint request for its acquire / present thread (Apple's THREAD_TIME_CONSTRAINT_POLICY): that thread joins the session, at display priority
 void dm_perf_time_constraint(uint64_t period_ns) {
     vka_perf_thread(-8);
     if (!avail()) return;

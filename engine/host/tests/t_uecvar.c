@@ -8,7 +8,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-__attribute__((weak)) void dm_ue_cvar_tick(void) { assert(!"the weak tick, as nvn_present.c has one"); }
 static int writes;
 static void prepare(void *p, size_t n) { (void)p; assert(n == 4); writes++; }
 static int read_mem(uint64_t a, void *out, size_t n) { memcpy(out, (void *)(uintptr_t)a, n); return 0; }

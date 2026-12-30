@@ -8,3 +8,12 @@ function	shp_remove			moved	crates/rt-nvn/src/shader_pools.rs::remove	crates/rt-
 function	shp_use			moved	crates/rt-nvn/src/shader_pools.rs::pn_nvn_shp_use	crates/rt-nvn/src/shader_pools.rs::a_use_finds_its_pool_with_and_without_a_remembered_answer	
 function	shp_wbegin			moved	crates/rt-nvn/src/shader_pools.rs::write	crates/rt-nvn/src/shader_pools.rs::a_reader_beside_a_writer_sees_a_pool_whole_or_not_at_all	
 function	shp_wend			moved	crates/rt-nvn/src/shader_pools.rs::write	crates/rt-nvn/src/shader_pools.rs::a_reader_beside_a_writer_sees_a_pool_whole_or_not_at_all	
+function	dm_gfx_fileback_line			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	nvn_shader_code_readable			moved	crates/rt-nvn/src/host/shader_pools.rs::code_readable	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	nvn_shader_pools_deferred			moved	crates/rt-nvn/src/host/shader_pools.rs::nvn_shader_pools_deferred	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	setup			moved	crates/rt-nvn/src/host/shader_pools.rs::placed	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	shp_add			moved	crates/rt-nvn/src/host/shader_pools.rs::add	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	shp_bind_slow			moved	crates/rt-nvn/src/host/shader_pools.rs::named	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	shp_data			moved	crates/rt-nvn/src/host/shader_pools.rs::is_data	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	shp_report			moved	crates/rt-nvn/src/host/shader_pools.rs::report	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
+function	shp_skip			moved	crates/rt-nvn/src/host/shader_pools.rs::names_code	tests/test_nvn_old_c.py::NvnOldC.test_memory_pools	
