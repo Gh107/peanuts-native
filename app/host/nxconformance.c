@@ -1,5 +1,5 @@
 // nxconformance: standalone graphics/HAL conformance runner on the phone, run from adb shell with libnxhost.so beside it.
-// Everything is in the host library (engine/gfx/vk_android/vka_conformance.c, nxhost_conformance_run); this is only its entry point.
+// Everything is in the host library (crates/rt-vk-backend/src/diag/host/conformance.rs, nxhost_conformance_run); this is only its entry point.
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>

@@ -106,22 +106,17 @@ class ConformanceApkTests(unittest.TestCase):
         vk_android_h = (ROOT / "engine" / "gfx" / "vk_android" / "vk_android.h").read_text(encoding="utf-8")
         self.assertIn("nxhost_conformance_run(", vk_android_h)
 
-        vka_conf = (ROOT / "engine" / "gfx" / "vk_android" / "vka_conformance.c").read_text(encoding="utf-8")
-        self.assertIn("int nxhost_conformance_run(", vka_conf)
-        self.assertIn("vka_hal_reapply_overrides(", vka_conf)
-        self.assertIn('\\"simulation\\"', vka_conf)
-        self.assertIn("pn_vkb_conf_apart(", vka_conf)
-        self.assertIn("slope_rss > 2.0", vka_conf)
-        self.assertIn("vka_hal_vulkan_impl(driver_id)", vka_conf)   # the Vulkan implementation by driver ID is the HAL's (vka_hal.c)
-        for sym in (
-            '"hal.adaptive"',
-            "run_hal_adaptive",
-            "vka_hal_adapt_init",
-            "vka_hal_adapt_step",
-            "vka_hal_bcn_mask",
-            "bcn_mask=0x%02x",
-        ):
-            self.assertIn(sym, vka_conf)
+        suite = ROOT / "crates/rt-vk-backend/src/diag/host/conformance"
+        runner = suite.with_suffix(".rs").read_text(encoding="utf-8")
+        self.assertIn('unsafe extern "C" fn nxhost_conformance_run(', runner)
+        self.assertIn("vka_hal_reapply_overrides(", runner)
+        self.assertIn('\\"simulation\\"', runner)
+        self.assertIn('scenario("hal.adaptive", "hal", hal::adaptive)', runner)
+        self.assertIn("vka_hal_vulkan_impl(driver)", runner)   # the Vulkan implementation by driver ID is the HAL's (vka_hal.c)
+        self.assertIn("slope > 2.0", (suite / "passes.rs").read_text(encoding="utf-8"))
+        hal = (suite / "hal.rs").read_text(encoding="utf-8")
+        for sym in ("adapt_init(base)", "adapt_step(&mut state, &sample)", "vka_hal_bcn_mask()", "bcn_mask=0x{mask:02x}"):
+            self.assertIn(sym, hal)
 
         nxlaunch = (ROOT / "app" / "src" / "main" / "cpp" / "nxlaunch.c").read_text(encoding="utf-8")
         self.assertIn("#pragma weak nxhost_conformance_run", nxlaunch)
@@ -625,7 +620,6 @@ public class ConformanceDriver {
                 (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_framegen.c"),
                 (["-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_hal.c"),
                 (["-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_tex.c"),
-                (["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"], ROOT / "engine/gfx/vk_android/vka_conformance.c"),
                 ([], ROOT / "app/src/main/cpp/nxlaunch.c"),
             ]
             for extra_flags, path in checks:

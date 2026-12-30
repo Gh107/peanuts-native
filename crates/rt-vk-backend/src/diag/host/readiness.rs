@@ -13,9 +13,11 @@ macro_rules! fact {
     ($to:expr, $($arg:tt)*) => {{ let _ = writeln!($to, $($arg)*); }};
 }
 
-mod answers;
+pub(super) mod answers;
 mod probe;
 mod profile;
+
+pub(super) use profile::hal_probe;
 
 use super::super::cfmt::cut;
 use super::replay::vka_driver_tag;
@@ -25,7 +27,7 @@ use answers::*;
 use probe::{Extensions, exported_allowed};
 use rt_config::log::Hex;
 use rt_gpu_hal::device_facts::pn_hal_list_complete;
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt::Write;
 use std::ptr::{null, null_mut};
 

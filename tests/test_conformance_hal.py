@@ -16,6 +16,9 @@ APP_JAVA = ROOT / 'app/src/main/java/dev/peanuts/app'
 ONLINE_ENV = ROOT / 'app/src/main/java/dev/peanuts/online/OnlineEnv.java'
 
 
+SUITE = ROOT / 'crates/rt-vk-backend/src/diag/host/conformance'
+
+
 class ConformanceHalWiringTests(unittest.TestCase):
     def test_hal_probe_does_not_call_vka_init(self):
         facts = ROOT / 'crates/rt-vk-backend/src/diag/host/readiness'
@@ -41,8 +44,10 @@ class ConformanceHalWiringTests(unittest.TestCase):
             self.assertIn(sym, body)
 
     def test_conformance_registry_and_cli(self):
-        c = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
-        self.assertIn('int nxhost_vk_conformance(ANativeWindow *w, const char *filter, const char *json_out)', c)
+        header = (VKA / 'vk_android.h').read_text(encoding='utf-8')
+        self.assertRegex(header, r'int nxhost_vk_conformance\((?:struct )?ANativeWindow \*\w*, const char \*filter, const char \*json_out\)')
+        c = SUITE.with_suffix('.rs').read_text(encoding='utf-8')
+        self.assertIn('unsafe extern "C" fn nxhost_vk_conformance(', c)
         self.assertIn('\\"peanuts-conformance/2\\"', c)
         self.assertIn('\\"driver_profile\\"', c)
         for field in ('\\"ram_total_mb\\"', '\\"ram_available_start_mb\\"', '\\"memory_class_mb\\"',
@@ -61,28 +66,28 @@ class ConformanceHalWiringTests(unittest.TestCase):
         self.assertIn('target_link_libraries(nxconformance PRIVATE nxhost)', cmake)
 
     def test_every_scenario_reports_the_metrics_it_is_judged_by(self):
-        c = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
-        chain = c[c.index('static void jmetrics('):c.index('int nxhost_vk_conformance(')]
-        branches = {sid: body for ids, body in re.findall(r'if \(((?:!strcmp\(id, "[^"]+"\)(?: \|\| )?)+)\) \{(.*?)\n    \}', chain, re.S)
-                    for sid in re.findall(r'"([^"]+)"', ids)}
         scenarios = tomllib.loads((ROOT / 'tests/conformance/scenarios.toml').read_text(encoding='utf-8'))['scenario']
         for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal', 'pipe.bake_once'):
             self.assertIn(new, scenarios)
         for sid, scenario in scenarios.items():
+            path, name = scenario['source'].split(':')
+            source = (ROOT / path).read_text(encoding='utf-8')
+            bodies = {n: b for n, b in re.findall(r'\n(?:pub\(super\) )?fn (\w+)\((.*?)\n\}(?=\n)', source, re.S)}
+            body = bodies[name]
+            for helper in re.findall(r'\b(check|in_pool)\(out', body): body += bodies[helper]
             for rule in scenario.get('budgets', ()):
-                self.assertIn(f'\\"{rule["metric"]}\\"', branches.get(sid, ''), sid)
+                self.assertRegex(body, r'out\.(?:number|flag|decimal)\(\s*"' + rule['metric'] + '"', sid)
 
     def test_clear_readback_omits_metrics_on_fence_timeout(self):
-        src = (VKA / 'vka_conformance.c').read_text(encoding='utf-8')
-        m = re.search(r'static conf_status_t run_gfx_clear_readback\(.*?\n\}', src, re.DOTALL)
-        self.assertIsNotNone(m, 'run_gfx_clear_readback() missing')
-        body = m.group(0)
-        self.assertIn(
-            'if (ok) out->metrics_mask |= CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK;',
-            body,
-        )
-        self.assertEqual(body.count('CM_FULL_PX_DIFF | CM_SCISSOR_PX_DIFF | CM_READBACK_OK'), 1)
-        self.assertIn('ok ? "done" : "timed out"', body)
+        src = (SUITE / 'textures.rs').read_text(encoding='utf-8')
+        body = src[src.index('fn clears('):]
+        body = body[:body.index('\n}\n')]
+        told = body[body.index('    if ok {'):]
+        told = told[:told.index('\n    }\n')]
+        for metric in ('full_px_diff', 'scissor_px_diff', 'readback_ok'):
+            self.assertIn(f'"{metric}"', told)
+            self.assertEqual(body.count(f'"{metric}"'), 1)
+        self.assertIn('if ok { "done" } else { "timed out" }', ' '.join(body.split()))
 
     def test_env_scenario_is_handled_by_every_registry_reader(self):
         sys.path.insert(0, str(ROOT / 'scripts'))
@@ -134,7 +139,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
                 'schema = "peanuts-testlab-scenarios/1"\n\n'
                 '[scenario."test.env"]\n'
                 'version = 1\n'
-                'source = "engine/gfx/vk_android/vka_conformance.c:run_mem_alias"\n'
+                'source = "crates/rt-vk-backend/src/diag/host/conformance/memory.rs:alias"\n'
                 'env = { DM_VK_PSO_ASYNC = "2" }\n'
                 'budgets = [ { metric = "pass1_ok", eq = 1 } ]\n',
                 encoding='utf-8',

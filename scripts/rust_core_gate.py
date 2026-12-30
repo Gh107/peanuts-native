@@ -138,7 +138,6 @@ LF_CHECK_ROOTS = [
     "engine/include/pn_rt_env.h",
     "engine/peanuts/peanuts.c",
     "engine/peanuts/peanuts_services.c",
-    "engine/gfx/vk_android/vka_conformance.c",
     "engine/gfx/vk_android/vka_framegen.c",
     "engine/gfx/vk_android/vk_android.h",
     "engine/gfx/vk_android/vka_tex.c",

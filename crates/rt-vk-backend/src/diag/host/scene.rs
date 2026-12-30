@@ -202,7 +202,8 @@ pub enum NoPrograms {
     Shader,
 }
 
-fn program(stages: u32) -> Box<PnNvnProgram> {
+/// A program without shaders yet.
+pub fn program(stages: u32) -> Box<PnNvnProgram> {
     // SAFETY: a program is plain numbers and pointers.
     let mut p: PnNvnProgram = unsafe { std::mem::zeroed() };
     p.magic = PnNvnProgram::MAGIC;

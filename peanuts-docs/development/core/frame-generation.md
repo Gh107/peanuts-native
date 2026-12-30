@@ -357,7 +357,7 @@ When `g_flow == 0` (Auto), `vka_fg_frame()` reads `vka_hal_live_lsfg_flow_pct()`
 
 ## Conformance verification (`fg.chain_smoke`) and failure diagnosis
 
-The `fg.chain_smoke` scenario in `engine/gfx/vk_android/vka_conformance.c` synthesizes a 25-module compute graph (`k_nop_comp_spv`) and verifies both the native `nullDescriptor` path and the forced 1x1 dummy descriptor fallback (`lsfg_chain_set_force_dummy(1)`) across **22 consecutive alternating extent rebuilds** (`64x64` and `96x54`), enforcing `1 <= slabs <= 8`, `pcache_hits == 22/22`, `slope_rss <= 2.0 MiB`, and `rss_delta <= 12.0 MiB` without requiring a `Lossless.dll` file.
+The `fg.chain_smoke` scenario in `crates/rt-vk-backend/src/diag/host/conformance.rs` synthesizes a 25-module compute graph (`k_nop_comp_spv`) and verifies both the native `nullDescriptor` path and the forced 1x1 dummy descriptor fallback (`lsfg_chain_set_force_dummy(1)`) across **22 consecutive alternating extent rebuilds** (`64x64` and `96x54`), enforcing `1 <= slabs <= 8`, `pcache_hits == 22/22`, `slope_rss <= 2.0 MiB`, and `rss_delta <= 12.0 MiB` without requiring a `Lossless.dll` file.
 
 Verified at commit `b1a76da6d0a9` (`core-0.1.2`):
 

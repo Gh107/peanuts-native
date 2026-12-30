@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The conformance suite's checks that draw through the replay and read every texel back (`vka_conformance.c`). Each says what
+//! The conformance suite's checks that draw through the replay and read every texel back (`diag/host/conformance.rs`). Each says what
 //! it needs (`pn_vkb_conf_draws`): C makes the textures and the programs, `pn_vkb_conf_draw` records, submits and judges.
 //!
 //! - **`tex.layers`:** a colour table whose planes one draw fills, an instance each, as Pokémon Legends: Z-A does.
@@ -112,8 +112,7 @@ fn pipeline_counts() -> PnVkbPipelineCounts {
 
 /// Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
 /// 1 missed, 0 did not, -1 not measured.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_cold_miss() -> i32 {
+pub fn pn_vkb_conf_cold_miss() -> i32 {
     COLD_MISS.load(Ordering::Relaxed)
 }
 
@@ -239,8 +238,7 @@ fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
 ///
 /// # Safety
 /// `chain` and `vk_chain` are strings, `size` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_library(
+pub unsafe fn pn_vkb_conf_library(
     chain: *const c_char,
     vk_chain: *const c_char,
     size: *mut usize,
@@ -261,8 +259,7 @@ pub unsafe extern "C" fn pn_vkb_conf_library(
 }
 
 /// What the check `which` needs.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
+pub fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
     let image = |format, at| PnVkbConfTex {
         target: TARGET_2D,
         format,
@@ -654,8 +651,8 @@ fn depth_state(func: u64, write: bool) -> PBindState {
 /// `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
 /// `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes;
 /// `bad_count` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_draw(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pn_vkb_conf_draw(
     which: u32,
     made: bool,
     bad_count: *mut i32,

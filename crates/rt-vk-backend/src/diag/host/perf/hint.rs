@@ -5,6 +5,7 @@
 //! The entry points are looked up at run time: API 33 has the core, 34 `setThreads`, 35 `reportActualWorkDuration2`, 36 the session
 //! configuration and the features.
 
+use super::super::phone;
 use super::super::replay::{gpb_gpu_ms, now_ns, vka_replay_device};
 use super::*;
 use crate::exec::times::pn_vkb_frame_began;
@@ -221,27 +222,6 @@ unsafe fn errno() -> *mut c_int {
 unsafe fn errno() -> *mut c_int {
     // SAFETY: this thread's.
     unsafe { libc::__errno_location() }
-}
-
-/// The phone's chip and API level, for a failure's line.
-#[cfg(target_os = "android")]
-fn phone() -> (String, c_int) {
-    unsafe extern "C" {
-        safe fn android_get_device_api_level() -> c_int;
-    }
-    let property = |name: &CStr| {
-        // SAFETY: room for a property.
-        let value = written(libc::PROP_VALUE_MAX as usize, |to, _| unsafe {
-            libc::__system_property_get(name.as_ptr(), to);
-        });
-        Some(value).filter(|v| !v.is_empty())
-    };
-    let chip = property(c"ro.soc.model").or_else(|| property(c"ro.board.platform"));
-    (chip.unwrap_or_default(), android_get_device_api_level())
-}
-#[cfg(not(target_os = "android"))]
-fn phone() -> (String, c_int) {
-    (String::new(), 0)
 }
 
 impl Session {

@@ -45,6 +45,7 @@ unsafe extern "C" {
     pub safe fn vka_rg_log_summary();
     // vka_worker.c
     pub safe fn gpb_queue_activate(queue: u64);
+    pub safe fn gpb_queue_forget(queue: u64);
     pub safe fn gpb_sub_begin();
     pub fn gpb_exec(list: *const u8);
     pub fn gpb_exec_rest(lists: *const u64, n: c_int);

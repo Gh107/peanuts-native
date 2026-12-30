@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Compiles the graphics selftest's shaders (tri.vert, tri.frag, fill.comp, pass.geom: GLSL written for the shader library's descriptor ABI, not game code) to SPIR-V 1.3 with glslangValidator
-# and writes them as word arrays into ../vka_selftest_spv.h, which vka_conformance.c and tests include (and rcpred.comp, DM_VK_RC_GPU's predicate pass, rt-vk-backend exec/predicate.rs). The shaders in
+# and writes them as word arrays into ../vka_selftest_spv.h, which rt-vk-backend diag/host/conformance.rs and tests include (and rcpred.comp, DM_VK_RC_GPU's predicate pass, rt-vk-backend exec/predicate.rs). The shaders in
 # crates/rt-vk-backend/src/diag/host/shaders become a .spv beside each. Run it after changing a shader; needs glslangValidator and spirv-val on PATH
 import os, struct, subprocess, sys, tempfile
 

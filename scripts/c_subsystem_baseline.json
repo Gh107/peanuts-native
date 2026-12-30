@@ -69,7 +69,6 @@
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2363,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": 2109,
     "engine/gfx/vk_android/vka_dlss.c": 153,

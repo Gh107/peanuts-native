@@ -34,6 +34,13 @@ unsafe extern "C" {
     fn dm_gfx_ctl(line: *const c_char) -> c_int;
     fn dm_gfx_ctl_env(key: *const c_char, value: *const c_char);
     fn nxhost_env_str(key: *const c_char, out: *mut c_char, n: usize) -> c_int;
+    fn nxhost_conformance_run(
+        filter: *const c_char,
+        to: *const c_char,
+        shadow: c_int,
+        decoded_bcn: c_int,
+        dummies: c_int,
+    ) -> c_int;
     fn nxhost_vk_readiness(to: *mut c_char, n: c_int) -> c_int;
     fn nxhost_vk_hal_probe(to: *mut c_char, n: c_int) -> c_int;
     fn vka_perf_thread(nice: c_int);
@@ -625,5 +632,59 @@ fn a_drivers_facts_and_profile() {
         "    \"maxComputeWorkGroupCount\": [65535, 65535, 65535],",
     ] {
         assert!(said.contains(line), "{line}: {said}");
+    }
+}
+
+#[test]
+#[ignore = "run by the_suites_report"]
+fn report() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    let to = CString::new(std::env::var("REPORT").unwrap()).unwrap();
+    let filter = CString::new(std::env::var("FILTER").unwrap()).unwrap();
+    // SAFETY: strings.
+    let failed = unsafe { nxhost_conformance_run(filter.as_ptr(), to.as_ptr(), 0, 1, 0) };
+    assert_eq!(failed, 0);
+}
+
+/// The report's fields in their order, a row whole, and every quick check passes with decoded BCn.
+#[test]
+fn the_suites_report() {
+    let to = std::env::temp_dir().join(format!("desktop-checks-{}.json", std::process::id()));
+    let run = |filter| {
+        let env = [
+            ("REPORT", to.to_str().unwrap()),
+            ("FILTER", filter),
+            ("NX_CONF_BATTERY_PCT", "77"),
+            ("NX_CONF_REFRESH_HZ", "119.88"),
+        ];
+        let (ok, said) = alone("report", &env)?;
+        assert!(ok, "{filter}: {said}");
+        let report = std::fs::read_to_string(&to).unwrap();
+        std::fs::remove_file(&to).unwrap();
+        Some(report)
+    };
+    let Some(report) = run("rg.") else { return };
+    let mut at = 0;
+    for next in [
+        "{\n  \"format\": \"peanuts-conformance/2\",\n  \"app_version\": ",
+        "  \"filter\": \"rg.\",\n  \"platform\": \"android\",\n  \"arch\": \"x86_64\",\n  \"vulkan_impl\": ",
+        "  \"device\": {\n    \"model\": ",
+        "    \"driver_id\": 13,\n    \"selected_backend\": \"GenericFallback\",\n    \"memory_strategy\": ",
+        "    \"battery_pct\": 77,\n    \"charging\": false,\n    \"refresh_hz\": 119.88\n  },\n",
+        "    \"force_shadow\": false,\n    \"force_bcn_fallback\": true,\n    \"force_no_null_desc\": false,\n    \"bcn_fallback_active\": true\n  },\n  \"driver_profile\": {\n  \"format\": \"peanuts-hal-probe/1\",",
+        "\n}\n,\n  \"summary\": {\n    \"passed\": 1,\n",
+        "  \"perf_micro_soak\": null,\n  \"results\": [\n    {\"id\": \"rg.coalesce\", \"version\": 1, \"category\": \"rendergraph\", \"status\": \"PASS",
+        "\"detail\": \"4 draws + 3 barriers -> rp=1 bar_full=",
+        ", \"rp_delta\": 1, \"bar_full_delta\": ",
+        ", \"metrics\": {\"rp_delta\": 1, \"bar_full_delta\": ",
+        ", \"bar_keep_on\": 1, \"pixel_ok\": 1}}\n  ]\n}\n",
+    ] {
+        let found = report[at..].find(next);
+        at += found.unwrap_or_else(|| panic!("{next}: {report}")) + next.len();
+    }
+    assert_eq!(at, report.len());
+    for filter in ["hal.a", "mem.a", "tex.", "gfx.", "queue.", "buf.", "pipe."] {
+        run(filter);
     }
 }

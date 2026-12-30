@@ -16,9 +16,12 @@ mod capture;
 pub(crate) mod cfmt;
 mod conf_draw;
 mod conf_fill;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conf_memory;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conf_power;
 mod conf_submit;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conformance;
 mod device;
 mod dispatch;
@@ -52,7 +55,6 @@ pub use capture::*;
 pub use conf_draw::*;
 pub use conf_fill::*;
 pub use conf_submit::*;
-pub use conformance::*;
 pub use device::*;
 pub use dispatch::*;
 pub use draws::*;

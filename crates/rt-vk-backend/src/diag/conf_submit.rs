@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The conformance suite's checks that only submit command lists and read memory back (`vka_conformance.c`): `mem.alias`, and
+//! The conformance suite's checks that only submit command lists and read memory back (`diag/host/conformance.rs`): `mem.alias`, and
 //! `queue.waits`, the waits between a game's queues.
 //!
 //! `queue.waits` submits every consumer before its producer. A replay in the order of submission would copy what the round
@@ -261,8 +261,7 @@ impl Page {
 ///
 /// # Safety
 /// `host`'s functions are the replay's, `base` is four pages of a pool of the game's.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_alias(host: &PnVkbConfHost, base: *mut u8) -> u32 {
+pub unsafe fn pn_vkb_conf_alias(host: &PnVkbConfHost, base: *mut u8) -> u32 {
     // SAFETY: the caller's four pages.
     let [src, dst, cleared, cleared_dst] = [0, 1, 2, 3].map(|i| unsafe { Page::of(base, i) });
     const CLEAR: u32 = 0xc0ff_ee42;
@@ -505,8 +504,7 @@ impl Waits<'_> {
 /// # Safety
 /// `host`'s functions are the replay's; `base` is `PN_CONF_WAITS_BYTES` zeroes of a pool of the game's; `text` has room for
 /// `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_waits(
+pub unsafe fn pn_vkb_conf_waits(
     host: &PnVkbConfHost,
     base: *mut u8,
     text: *mut c_char,

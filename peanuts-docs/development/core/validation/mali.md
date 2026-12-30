@@ -64,7 +64,7 @@ ARM Mali devices test `MaliStock` (`VK_DRIVER_ID_ARM_PROPRIETARY`, `driver_id = 
 
 ### UNORM8 rounding fix unlocked 100% Mali conformance (`core-0.1.0` to `core-0.1.1`)
 
-In `core-0.1.0`, every Mali device (`MT6897` and `MT6899`) reported an identical single-LSB difference in `tex.rgba_bcn` (`bg=ff4c331a (want ff4d331a)`) and `tex.rt_linger` (`bad=1`). Commit `faf183a92` updated `vka_conformance.c` (`rgba8_max_diff <= 1`), immediately moving `TECNO LJ9` to **9/9 `PASS-FALLBACK`** in `core-0.1.1` and `Xiaomi 2412DPC0AG` (`MT6899`) to **9/9 `PASS-FALLBACK`** in `core-0.1.2`. Software BC1 decode recorded `max_diff = 0/255` across all `MT6897` and `MT6899` runs, and 10,000-cycle memory leak deltas stayed between **`0.00` and `0.25 MiB`** with `placed_delta = 0 B`.
+In `core-0.1.0`, every Mali device (`MT6897` and `MT6899`) reported an identical single-LSB difference in `tex.rgba_bcn` (`bg=ff4c331a (want ff4d331a)`) and `tex.rt_linger` (`bad=1`). Commit `faf183a92` updated `rt-vk-backend diag/host/conformance.rs` (`rgba8_max_diff <= 1`), immediately moving `TECNO LJ9` to **9/9 `PASS-FALLBACK`** in `core-0.1.1` and `Xiaomi 2412DPC0AG` (`MT6899`) to **9/9 `PASS-FALLBACK`** in `core-0.1.2`. Software BC1 decode recorded `max_diff = 0/255` across all `MT6897` and `MT6899` runs, and 10,000-cycle memory leak deltas stayed between **`0.00` and `0.25 MiB`** with `placed_delta = 0 B`.
 
 ### Stock Mali vs custom Vendor HAL (`R118`) and `PanVK_faux123` behavior
 

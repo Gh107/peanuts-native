@@ -4,8 +4,7 @@
 //! subgroups, limits and features. Nothing in it says whose phone it is, and it never calls `vka_init`, so Vulkan 1.1 and 1.2
 //! drivers and those without placed maps give a whole profile too.
 
-use super::super::super::cfmt::pn_vkb_json_string;
-use super::super::written;
+use super::super::json;
 use super::*;
 use rt_gpu_hal::device_facts::{PnHalDevExts, dev_exts};
 
@@ -79,15 +78,6 @@ const VERTEX_SCALED: [(&str, i32); 6] = [
     ("R16G16B16A16_SSCALED", 94),
     ("R16G16B16A16_USCALED", 93),
 ];
-
-/// A JSON string.
-fn json(s: &str) -> String {
-    let s = CString::new(s).unwrap_or_default();
-    // SAFETY: room for each byte's longest form, and a string.
-    written(6 * s.count_bytes() + 3, |to, n| unsafe {
-        pn_vkb_json_string(to, n, s.as_ptr());
-    })
-}
 
 /// A group of formats; how many of them no vertex buffer can have.
 fn formats(o: &mut String, phone: &Phone, group: &str, list: &[(&str, i32)]) -> usize {
@@ -497,7 +487,6 @@ impl Phone {
     }
 }
 
-/// The driver's profile: its JSON, and 0, 1 with an `error` in it.
 fn profile() -> (String, c_int) {
     let mut o = String::new();
     let format = "{\"format\": \"peanuts-hal-probe/1\"";
@@ -522,7 +511,17 @@ fn profile() -> (String, c_int) {
     (o, 0)
 }
 
-/// The driver's profile into `cap` bytes: 0, 1 with an `error` in it, -1 when they are too few (or null).
+/// The driver's profile for `cap` bytes: 0, 1 with an `error` in it, -1 when they are too few.
+pub(in super::super) fn hal_probe(cap: usize) -> (String, c_int) {
+    let (o, code) = profile();
+    if o.len() < cap {
+        return (o, code);
+    }
+    let short = "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n";
+    (short.into(), -1)
+}
+
+/// [`hal_probe`] into `cap` bytes; -1 too when there are none.
 ///
 /// # Safety
 ///
@@ -532,11 +531,7 @@ unsafe extern "C" fn nxhost_vk_hal_probe(to: *mut c_char, cap: c_int) -> c_int {
     if to.is_null() || cap < 64 {
         return -1;
     }
-    let (mut o, mut code) = profile();
-    if o.len() >= cap as usize {
-        o = "{\"format\":\"peanuts-hal-probe/1\",\"error\":\"truncated\"}\n".into();
-        code = -1;
-    }
+    let (o, code) = hal_probe(cap as usize);
     // SAFETY: the caller's.
     unsafe { put(to, cap as usize, &o) };
     code

@@ -4,6 +4,7 @@
 //! they are there on Android, and for the desktop replay with the feature `c-host`. The rules they go by are beside this module.
 
 mod capture;
+mod conformance;
 mod ctl;
 mod frame_replay;
 mod live;
@@ -18,8 +19,9 @@ mod selftest;
 mod vk;
 
 use super::PnVkbDiagHost;
+use super::cfmt::pn_vkb_json_string;
 use rt_config::log::log;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The C replay's log line, `VLOG`.
@@ -116,6 +118,36 @@ unsafe fn put(out: *mut c_char, n: usize, said: &str) {
         out.copy_from_nonoverlapping(said.as_ptr().cast(), kept);
         out.add(kept).write(0);
     }
+}
+
+/// A JSON string.
+fn json(s: &str) -> String {
+    let s = CString::new(s).unwrap_or_default();
+    // SAFETY: room for each byte's longest form, and a string.
+    written(6 * s.count_bytes() + 3, |to, n| unsafe {
+        pn_vkb_json_string(to, n, s.as_ptr());
+    })
+}
+
+/// The phone's chip and API level.
+#[cfg(target_os = "android")]
+fn phone() -> (String, c_int) {
+    unsafe extern "C" {
+        safe fn android_get_device_api_level() -> c_int;
+    }
+    let property = |name: &CStr| {
+        // SAFETY: room for a property.
+        let value = written(libc::PROP_VALUE_MAX as usize, |to, _| unsafe {
+            libc::__system_property_get(name.as_ptr(), to);
+        });
+        Some(value).filter(|v| !v.is_empty())
+    };
+    let chip = property(c"ro.soc.model").or_else(|| property(c"ro.board.platform"));
+    (chip.unwrap_or_default(), android_get_device_api_level())
+}
+#[cfg(not(target_os = "android"))]
+fn phone() -> (String, c_int) {
+    (String::new(), 0)
 }
 
 unsafe extern "C" fn line(said: *const c_char) {
