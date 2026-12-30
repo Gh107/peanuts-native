@@ -93,6 +93,7 @@ fn hwde_tsv_bytes() -> Vec<u8> {
 fn hwde_declarative_matches_expected_stream() {
     let bytes = hwde_tsv_bytes();
     assert!(!bytes.contains(&b'\r'), "hwde_patches.tsv must be LF-only");
+    assert!(bytes.ends_with(b"\n"), "hwde_patches.tsv must end with LF");
 
     let tables = parse_patches_tsv_with_dir(&bytes, None).expect("parse hwde_patches.tsv");
     assert_eq!(tables.frame_steps.len(), 1);
@@ -211,25 +212,55 @@ fn hwde_declarative_matches_expected_stream() {
     ];
     assert_eq!(ctx.words.as_slice(), expected_words.as_slice());
 
-    // Confirm exact call order: each site is followed immediately by its put (matching patches.py).
+    // Confirm exact call order and indices: each (Site, Put) pair sits immediately before its stub words.
     let events = ctx.events.borrow();
     assert_eq!(events.len(), 8 + 8 + 136);
-    for pair in events.windows(2) {
-        if let Event::Site(off, _) = pair[0] {
+    let expected_emit_counts: [usize; 8] = [0, 4, 47, 56, 71, 103, 126, 131];
+    let mut site_put_positions = Vec::new();
+    for (i, ev) in events.iter().enumerate() {
+        if let Event::Site(off, _) = ev {
             assert!(
-                matches!(pair[1], Event::Put(po, _, _) if po == off),
+                matches!(events.get(i + 1), Some(Event::Put(po, _, _)) if po == off),
                 "expected Put for {off:#x} immediately after Site, got {:?}",
-                pair[1]
+                events.get(i + 1)
             );
+            site_put_positions.push(i);
         }
     }
+    let expected_positions: Vec<usize> = expected_emit_counts
+        .iter()
+        .enumerate()
+        .map(|(k, &emit_idx)| 2 * k + emit_idx)
+        .collect();
+    assert_eq!(site_put_positions, expected_positions);
 
     // Also confirm negative ADRP delta (state page before patch area).
     let mut neg_ctx = MockCtx::new(0x300_0000, 0x001_0000);
     prog.execute(&mut neg_ctx)
         .expect("execute HWDE program (negative state delta)");
     assert_eq!(neg_ctx.limit_only, 1);
+    assert_eq!(neg_ctx.render_scale, 0);
     assert!(neg_ctx.used_state);
     assert_eq!(neg_ctx.words.len(), 136);
-    assert_eq!(neg_ctx.puts.len(), 8);
+    // ADRP x16, pc -> 0x0010000 from 0x3000020 / 0x300012c / 0x300019c:
+    // imm = (0x0010000 - 0x3000000) >> 12 = -0x2ff0 = 0x1fd010 (immlo=0, immhi=0x7f404) -> 0x90fe8090.
+    assert_eq!(neg_ctx.words[8], 0x90fe_8090);
+    assert_eq!(neg_ctx.words[75], 0x90fe_8090);
+    assert_eq!(neg_ctx.words[103], 0x90fe_8090);
+    let expected_neg_puts: Vec<(usize, Vec<u32>)> = vec![
+        (0x33e680, vec![0x14b3_0660]),
+        (0x33e70c, vec![0x14b3_0641]),
+        (0x33ee3c, vec![0x14b3_04a0]),
+        (0x33ed0c, vec![0x14b3_04f5]),
+        (0x5d5b30, vec![0x14a8_a97b]),
+        (0x2a0dd8, vec![0x14b5_7cf1]),
+        (0x2a3b0c, vec![0x14b5_71bb]),
+        (0x2a3f90, vec![0x14b5_709f]),
+    ];
+    let got_neg_puts: Vec<(usize, Vec<u32>)> = neg_ctx
+        .puts
+        .iter()
+        .map(|(o, w, _)| (*o, w.clone()))
+        .collect();
+    assert_eq!(got_neg_puts, expected_neg_puts);
 }

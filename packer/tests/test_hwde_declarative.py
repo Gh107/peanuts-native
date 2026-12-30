@@ -114,9 +114,11 @@ class HwdeDeclarativeParity(unittest.TestCase):
     def test_binding_matches_patches_py_and_ledger(self):
         py_mod = _load_patches_py()
         tsv_tbl = _load_staged_tsv()
+        ledger_keys = {(t, w) for t, w, _ in docs_patches.PATCH_LEDGER}
         self.assertEqual(tsv_tbl['BINDING'], py_mod.BINDING)
         for entry in tsv_tbl['BINDING']:
             self.assertIsNone(docs_patches.binding_error(entry, own=True))
+            self.assertIn(('0100AE00096EA000', entry['what']), ledger_keys)
 
 
 if __name__ == '__main__':
