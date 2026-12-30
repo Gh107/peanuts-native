@@ -56,12 +56,12 @@ class Gates(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         d = Path(t.name)
-        files = dict(files, **{env_switches.RETIRED: 'name\tepoch\n', 'auto.h': files.get('auto.h', '')})
+        files = dict(files, **{env_switches.RETIRED: 'name\tepoch\n', 'auto.rs': files.get('auto.rs', '')})
         for p, text in files.items():
             (d / p).parent.mkdir(parents=True, exist_ok=True)
             (d / p).write_text(text, encoding='utf-8')
         for patch in (mock.patch.object(env_switches, 'REPO', d), mock.patch.object(env_switches, 'tracked', lambda: list(files)),
-                      mock.patch.object(env_switches, 'AUTO_H', d / 'auto.h')):
+                      mock.patch.object(env_switches, 'AUTO_H', d / 'auto.rs')):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -72,11 +72,11 @@ class Gates(unittest.TestCase):
         self.assertEqual([x.split(': ')[1].split(' ')[0] for x in bad], ['epoch', 'old_default', 'retire_by'], bad)
 
     def test_readers(self):
-        self.tree({'auto.h': 'VKA_AUTO_ADD(mesh, "DM_VK_MESH", 1);\n', 'engine/mesh.c': 'VKA_ENV("DM_VK_MESH", 1);\n',
+        self.tree({'auto.rs': 'add(mesh, c"DM_VK_MESH", 1, "Turnip", None);\n', 'engine/mesh.c': 'VKA_ENV("DM_VK_MESH", 1);\n',
                    'engine/host/hle_audio.c': 'read("DM_AUDIO");\n', 'engine/host/tests/t_audio.c': 'read("DM_AUDIO");\n',
                    'engine/floor.c': 'VKA_ENV("DM_VK_GPU_FLOOR_HI", 1); VKA_ENV("DM_VK_GPU_FLOOR_HI", 2);\n',
                    'engine/dev.c': 'VKA_ENV("DM_VK_UBWC_RAWVIEW", 0);\n', 'engine/tex.c': 'VKA_ENV("DM_VK_UBWC_RAWVIEW", 0);\n'})
-        self.assertIn('DM_VK_MESH: its default depends on the driver (vka_auto.h), so one old default cannot stand for it',
+        self.assertIn('DM_VK_MESH: its default depends on the driver (rt-gpu-hal auto_defaults.rs), so one old default cannot stand for it',
                       env_switches.gate_problems({'DM_VK_MESH': ('3', '1', '2027-01-04')}))
         audio = env_switches.gate_problems({'DM_AUDIO': ('3', '1', '2027-01-04')})
         self.assertIn('DM_AUDIO: nothing reads it through VKA_ENV or an rt-config epoch gate, the readers that apply default gates', audio)

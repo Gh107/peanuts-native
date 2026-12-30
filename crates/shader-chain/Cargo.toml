@@ -8,6 +8,7 @@ authors = ["davdxpx"]
 description = "Vulkan shader-chain engine: ABI encoding, LPT job ordering, resumable .rb shards, delta manifest reuse, streaming dmsh_vk.lib writer, dynamic xlate/validator loader, and Rayon+spv-passes pipeline"
 
 [dependencies]
+archives = { path = "../archives" }
 crc32fast.workspace = true
 hex.workspace = true
 rayon.workspace = true

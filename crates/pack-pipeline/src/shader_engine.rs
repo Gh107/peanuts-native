@@ -8,8 +8,10 @@
 //! reuse across validated cached libraries), and `library` (2-pass streaming `dmsh_vk.lib`
 //! verified pre-rename + streaming `index.json`).
 //!
-//! Uses `RawCompressor` (`DMSH_VK_CODEC_RAW`) by default because `third_party/zstd/`
-//! only vendors the decompressor (`zstddeclib.c`).
+//! Uses `ZstdCompressor` (`DMSH_VK_CODEC_ZSTD` at `DEFAULT_ZSTD_LEVEL = 19`, matching
+//! `packer/vk_android_build.py`) with automatic fallback to `DMSH_VK_CODEC_RAW` when the
+//! compressed frame is not smaller. Set `DMSH_VK_RAW=1` to opt out (`RawCompressor`) or
+//! `DMSH_VK_ZSTD_LEVEL=<n>` to override the compression level.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
@@ -35,11 +37,12 @@ use shader_chain::job::{
 use shader_chain::library::{
     BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec,
     RawLibraryEntry, decode_module_bytes, verify_library_with_cancel, write_index_json_with_cancel,
-    write_library_with_check,
+    write_library_with_check, zstd_decompress_module,
 };
 use shader_chain::pipeline::{
-    FinishInput, FinishOutcome, FinishedShader, NoopProgressSink, PipelineConfig, RawCompressor,
-    TranslatorRes, finish_shader, run_two_phase_pipeline_streaming,
+    DEFAULT_ZSTD_LEVEL, FinishInput, FinishOutcome, FinishedShader, ModuleCompressor,
+    NoopProgressSink, PipelineConfig, RawCompressor, TranslatorRes, ZstdCompressor, finish_shader,
+    run_two_phase_pipeline_streaming,
 };
 use shader_chain::shard::{
     SHARD_CHUNK, ShardAppender, ShardHead, ShardIndex, ShardStamp, ShardWriteItem,
@@ -217,7 +220,8 @@ impl Default for ShaderChainConfig {
 }
 
 impl ShaderChainConfig {
-    /// Builds configuration from process environment (`XLATE`, `SPIRV_VAL`, `DMSH_VK_NO_VAL`, `DMSH_VK_CACHE`).
+    /// Builds configuration from process environment (`XLATE`, `SPIRV_VAL`, `DMSH_VK_NO_VAL`,
+    /// `DMSH_VK_CACHE`, `DMSH_VK_RAW`, `DMSH_VK_ZSTD_LEVEL`).
     pub fn from_env(repo_root: Option<PathBuf>) -> Self {
         let mut cfg = Self {
             repo_root,
@@ -233,8 +237,10 @@ impl ShaderChainConfig {
         {
             cfg.spirv_val_lib = Some(PathBuf::from(sv.trim()));
         }
-        if let Ok(nv) = std::env::var("DMSH_VK_NO_VAL") {
-            cfg.env_flags.insert("DMSH_VK_NO_VAL".to_string(), nv);
+        for key in ["DMSH_VK_NO_VAL", "DMSH_VK_RAW", "DMSH_VK_ZSTD_LEVEL"] {
+            if let Ok(val) = std::env::var(key) {
+                cfg.env_flags.insert(key.to_string(), val);
+            }
         }
         if let Ok(cache) = std::env::var("DMSH_VK_CACHE")
             && !cache.trim().is_empty()
@@ -386,6 +392,41 @@ fn is_env_truthy(val: &str) -> bool {
         val.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes" | "on"
     )
+}
+
+fn resolve_compressor(
+    cfg: &ShaderChainConfig,
+) -> Result<(Arc<dyn ModuleCompressor>, bool, i32), String> {
+    let raw_flag = match cfg.env_flags.get("DMSH_VK_RAW").map(String::as_str) {
+        Some(v) => is_env_truthy(v),
+        None => std::env::var("DMSH_VK_RAW")
+            .ok()
+            .is_some_and(|v| is_env_truthy(&v)),
+    };
+    if raw_flag {
+        return Ok((Arc::new(RawCompressor), true, 0));
+    }
+    let level = match cfg.env_flags.get("DMSH_VK_ZSTD_LEVEL").map(String::as_str) {
+        Some(v) => {
+            if v.trim().is_empty() {
+                DEFAULT_ZSTD_LEVEL
+            } else {
+                v.trim()
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid DMSH_VK_ZSTD_LEVEL value: {v:?}"))?
+            }
+        }
+        None => match std::env::var("DMSH_VK_ZSTD_LEVEL") {
+            Ok(v) if !v.trim().is_empty() => v
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("invalid DMSH_VK_ZSTD_LEVEL value: {v:?}"))?,
+            _ => DEFAULT_ZSTD_LEVEL,
+        },
+    };
+    let compressor = ZstdCompressor::new(level);
+    let normalized = compressor.level();
+    Ok((Arc::new(compressor), false, normalized))
 }
 
 fn resolve_validator_mode(cfg: &ShaderChainConfig) -> Result<ValidatorMode, String> {
@@ -1139,7 +1180,7 @@ fn delta_entry_to_lib(
     if stage_opt == Some(Stage::Fs)
         && let Some(base_mod) = raw.modules.iter().find(|m| m.variant == DMSH_VK_MOD_BASE)
         && let Ok(spv_bytes) =
-            decode_module_bytes(&base_mod.stored, base_mod.codec, &raw_only_decompress)
+            decode_module_bytes(&base_mod.stored, base_mod.codec, &zstd_decompress_module)
         && let Ok(module) = SpvModule::parse(&spv_bytes)
         && let Ok(locs) = extract_ps_input_locations(&module)
     {
@@ -1266,12 +1307,6 @@ fn next_shard_seq(shard_dir: &Path) -> usize {
         }
     }
     max_seq.map_or(0, |n| n + 1)
-}
-
-fn raw_only_decompress(_bytes: &[u8], codec: u8) -> Result<Vec<u8>, ShaderChainError> {
-    Err(ShaderChainError::Format(format!(
-        "compressed codec {codec} requires external zstd decompressor"
-    )))
 }
 
 fn load_delta_manifest(profile_dir: Option<&Path>) -> Option<Manifest> {
@@ -1456,12 +1491,13 @@ impl ShaderChainRunner for ShaderChainEngine {
             });
         }
         let ordered = order_jobs(&all_jobs);
+        let (compressor, raw_mode, zstd_level) = resolve_compressor(&self.config)?;
         let inputs_digest = compute_inputs_digest(&req.shader_pkg_dir, req.profile_dir.as_deref());
         let stamp = ShardStamp {
             vk_tools: format!("{vk_chain}+abi{DMSH_VK_ABI_REV}+{}", translator.stamp_id()),
             inputs: inputs_digest.clone(),
-            raw: true,
-            zstd_level: 0,
+            raw: raw_mode,
+            zstd_level,
             validator: validator.version_id().to_string(),
         };
 
@@ -1518,7 +1554,7 @@ impl ShaderChainRunner for ShaderChainEngine {
         }
 
         // 4. Optional validated delta manifest reuse from compatible older cached libraries.
-        if let Some(manifest) = load_delta_manifest(req.profile_dir.as_deref()) {
+        if !raw_mode && let Some(manifest) = load_delta_manifest(req.profile_dir.as_deref()) {
             let manifest_ok = manifest.game == req.title_id
                 && manifest.version == vk_chain
                 && manifest.inputs == inputs_digest;
@@ -1571,8 +1607,12 @@ impl ShaderChainRunner for ShaderChainEngine {
                             if cancel.is_cancelled() {
                                 return Err("cancelled".to_string());
                             }
-                            let (matched, entry_opt, _errs) =
-                                delta::find_entry(&manifest, &key, &readers, &raw_only_decompress);
+                            let (matched, entry_opt, _errs) = delta::find_entry(
+                                &manifest,
+                                &key,
+                                &readers,
+                                &zstd_decompress_module,
+                            );
                             if let Some(matched_ver) = matched
                                 && let Some(raw_ent) = entry_opt
                                 && let Some(h) = manifest.hashes.get(&key)
@@ -1618,13 +1658,12 @@ impl ShaderChainRunner for ShaderChainEngine {
             let lib_entries_mtx = Mutex::new(lib_entries);
             let index_mtx = Mutex::new(index_map);
             let done_counter = std::sync::atomic::AtomicUsize::new(0);
-            let compressor = RawCompressor;
 
             let pipe_cfg = PipelineConfig {
                 workers: req.jobs.max(1),
                 cancel: cancel.arc_flag(),
                 validator: Arc::clone(&validator),
-                compressor: Arc::new(RawCompressor),
+                compressor: Arc::clone(&compressor),
                 progress: Arc::new(NoopProgressSink),
             };
 
@@ -1784,7 +1823,7 @@ impl ShaderChainRunner for ShaderChainEngine {
                         let outcome = finish_shader(
                             &fin_in,
                             ps_snapshot,
-                            &compressor,
+                            compressor.as_ref(),
                             val_ctx,
                             validator.as_ref(),
                         )?;
@@ -1833,7 +1872,7 @@ impl ShaderChainRunner for ShaderChainEngine {
                                             finish_shader(
                                                 &fin_retry,
                                                 ps_snapshot,
-                                                &compressor,
+                                                compressor.as_ref(),
                                                 val_ctx,
                                                 validator.as_ref(),
                                             )
@@ -1957,7 +1996,7 @@ impl ShaderChainRunner for ShaderChainEngine {
                     let lib = Arc::clone(lib);
                     verify_library_with_cancel(
                         tmp_lib,
-                        raw_only_decompress,
+                        zstd_decompress_module,
                         Some(move |bytes: &[u8]| {
                             let ctx = lib.create_context().map_err(|e| e.to_string())?;
                             ctx.validate(bytes)
@@ -1967,7 +2006,7 @@ impl ShaderChainRunner for ShaderChainEngine {
                 }
                 None => verify_library_with_cancel(
                     tmp_lib,
-                    raw_only_decompress,
+                    zstd_decompress_module,
                     None::<fn(&[u8]) -> Result<(), String>>,
                     Some(cancel.as_atomic()),
                 )?,

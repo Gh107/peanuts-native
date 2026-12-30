@@ -279,15 +279,17 @@ fn e2e_orchestrator_with_shader_chain_engine_and_shard_reuse() {
     assert_eq!(reader.abi(), "cccccccccccc");
     let bad = verify_library(
         &lib_path,
-        |_b, _c| {
-            Err(shader_chain::error::ShaderChainError::Format(
-                "no zstd".into(),
-            ))
-        },
+        shader_chain::library::zstd_decompress_module,
         None::<fn(&[u8]) -> Result<(), String>>,
     )
     .unwrap();
     assert!(bad.is_empty(), "library verification errors: {bad:?}");
+    let first_ent = reader.entry(0).unwrap();
+    assert_eq!(
+        first_ent.modules[0].codec,
+        shader_chain::abi::DMSH_VK_CODEC_ZSTD,
+        "ShaderChainEngine must default to DMSH_VK_CODEC_ZSTD on compressible SPIR-V"
+    );
 
     let idx_json: Value =
         serde_json::from_str(&fs::read_to_string(lib_dir.join("index.json")).unwrap()).unwrap();
@@ -788,4 +790,72 @@ fn e2e_int_retranslate_and_fallback_warning_path() {
         2,
         "VS + CS should succeed while PS emits fallback warning"
     );
+}
+
+#[test]
+fn e2e_zstd_level_and_raw_mode_invalidate_shard_stamp() {
+    let tmp = TempDir::new("zstd_stamp");
+    let (dump, profile) = create_synthetic_dump_and_profile(tmp.path());
+    let cache_dir = tmp.path().join("shader_cache");
+
+    let run_with_flags = |tag: &str, extra: &[(&str, &str)]| {
+        let out_pack = tmp.path().join(tag);
+        let mock = Arc::new(MockTranslator::new(None));
+        let mut env_flags = std::collections::BTreeMap::new();
+        env_flags.insert("DMSH_VK_NO_VAL".to_string(), "1".to_string());
+        for (k, v) in extra {
+            env_flags.insert((*k).to_string(), (*v).to_string());
+        }
+        let engine = ShaderChainEngine::new(ShaderChainConfig {
+            shader_cache: Some(cache_dir.clone()),
+            chain_id: Some("aaaaaaaaaaaa".to_string()),
+            vk_chain_id: Some("bbbbbbbbbbbb".to_string()),
+            abi_id: Some("cccccccccccc".to_string()),
+            check_library: true,
+            env_flags: env_flags.clone(),
+            translator: Some(mock.clone()),
+            ..Default::default()
+        });
+        let req = BuildRequest {
+            input: dump.clone(),
+            out: Some(out_pack.clone()),
+            profile_dir: Some(profile.clone()),
+            jobs: 1,
+            env_flags,
+            ..Default::default()
+        };
+        let sink = JsonlEventSink::new(Vec::<u8>::new());
+        BuildOrchestrator::new()
+            .run(&req, &CancelToken::new(), &sink, Some(&engine))
+            .expect("build succeeds");
+        let lib_path = out_pack.join("shaders/v-bbbbbbbbbbbb/dmsh_vk.lib");
+        let reader = LibraryReader::open(&lib_path).unwrap();
+        let codec = reader.entry(0).unwrap().modules[0].codec;
+        (mock.jobs_translated.load(Ordering::Relaxed), codec)
+    };
+
+    // 1. Default Zstd build (level 19) translates all 3 shaders and stores ZSTD.
+    let (n1, c1) = run_with_flags("pack_default", &[]);
+    assert_eq!(n1, 3);
+    assert_eq!(c1, shader_chain::abi::DMSH_VK_CODEC_ZSTD);
+
+    // 2. Explicit empty DMSH_VK_ZSTD_LEVEL stays on default level 19 -> full shard cache hit.
+    let (n2, c2) = run_with_flags("pack_empty_level", &[("DMSH_VK_ZSTD_LEVEL", "")]);
+    assert_eq!(n2, 0);
+    assert_eq!(c2, shader_chain::abi::DMSH_VK_CODEC_ZSTD);
+
+    // 3. Changing DMSH_VK_ZSTD_LEVEL to 3 invalidates the shard stamp -> re-translates all 3.
+    let (n3, c3) = run_with_flags("pack_lvl3", &[("DMSH_VK_ZSTD_LEVEL", "3")]);
+    assert_eq!(n3, 3);
+    assert_eq!(c3, shader_chain::abi::DMSH_VK_CODEC_ZSTD);
+
+    // 4. Setting DMSH_VK_ZSTD_LEVEL=0 normalizes to 3 -> hits the level-3 shards (0 re-translated).
+    let (n4, c4) = run_with_flags("pack_lvl0", &[("DMSH_VK_ZSTD_LEVEL", "0")]);
+    assert_eq!(n4, 0);
+    assert_eq!(c4, shader_chain::abi::DMSH_VK_CODEC_ZSTD);
+
+    // 5. Setting DMSH_VK_RAW=1 invalidates the shard stamp and stores RAW.
+    let (n5, c5) = run_with_flags("pack_raw", &[("DMSH_VK_RAW", "1")]);
+    assert_eq!(n5, 3);
+    assert_eq!(c5, shader_chain::abi::DMSH_VK_CODEC_RAW);
 }

@@ -35,7 +35,7 @@ Auditing the 652-row `env_switches.tsv` corpus established that over half of all
 | Debug, diagnostic, path, test, build, and retired Mac keys | 362 | 55.5% | `PnDebugConfig`, `PnConfigStrTable`, packer CLI flags |
 | Live-mutable UI and control switches | 41 | 6.3% | Lock-free `PnLiveControls` (expanded to 240 `ALL_LIVE_KEYS`) |
 | Startup subsystem policies, launch-context fields, and profile bridges | 124 | 19.0% | 80 policy switches -> 15 typed enums, 32 `PnLaunchSession` fields, 12 retired bridges |
-| Driver quirks and capability overrides | 53 | 8.1% | 22 `vka_auto.h` flags + 31 HAL/KGSL quirks -> `crates/rt-gpu-hal` |
+| Driver quirks and capability overrides | 53 | 8.1% | 22 `auto_defaults.rs` flags + 31 HAL/KGSL quirks -> `crates/rt-gpu-hal` |
 | Remaining legacy compatibility debt | 72 | 11.0% | Bounded escape hatches tracked toward retirement |
 
 Consolidating the five largest Vulkan hot-path files eliminated **304 raw `getenv()`, `VKA_ENV*`, and `vka_env_*()` call sites across 217 unique keys** and routed them into `PnEngineConfig`, `PnLiveControls`, and `PnConfigStrTable`:
@@ -144,7 +144,7 @@ typedef struct PnEngineConfig {
 
 ### All 8 Vulkan domain sub-structs (`vulkan.rs`)
 
-Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `PnEngineConfig`. Fields defaulting to `-1` represent driver-probed `vka_auto.h` sentinels, while `auto_env_set_mask` records which of the **22 `AUTO_ENV_KEYS`** were explicitly set in the startup environment (`pn_rt_config_auto_key_is_set` / `vka_rt_auto_key_set`):
+Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `PnEngineConfig`. Fields defaulting to `-1` represent driver-probed `auto_defaults.rs` sentinels, while `auto_env_set_mask` records which of the **22 `AUTO_ENV_KEYS`** were explicitly set in the startup environment (`pn_rt_config_auto_key_is_set` / `vka_rt_auto_key_set`):
 
 1. **`PnVulkanDevConfig` (`vka_dev.c`, `rt-vk-backend diag/host/perf`, `vka_worker.c`)**:
    - Driver-probed sentinels (`-1` auto, `0` off, `1` on): `desc_lock`, `push_storage` (also `2`, check mode), `fill_split`, `mesh`, `mesh_emu`, `vin_dyn`, `vin_scaled_cvt`, `tl_host`.

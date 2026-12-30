@@ -3634,6 +3634,17 @@ typedef struct PnVkbFgDevice {
      */
     bool halves;
     /**
+     * LSFG 3.1 uses the reported feature even when LSFG 4 is forced to FP32.
+     */
+    bool float16;
+    bool extended_formats;
+    bool null_descriptor;
+    bool force_dummy;
+    /**
+     * Optimal tiling features common to R8, RGBA8 and RGBA16F.
+     */
+    uint32_t formats;
+    /**
      * `shaderStorageImageWriteWithoutFormat`, which it cannot do without.
      */
     bool any_format_writes;
@@ -7954,6 +7965,30 @@ int pn_vkb_lsfg31_load(char *why,
  * `out` is writable; `why` is null or has `size` writable bytes.
  */
 int pn_vkb_lsfg31_ready(PnLsfgShaderArchive *out, char *why, int size);
+
+/**
+ * Checks LSFG 3.1 before loading the DLL or reusing its modules.
+ *
+ * # Safety
+ * `why` is null or has `size` writable bytes.
+ */
+int pn_vkb_lsfg31_check(char *why, int size);
+
+/**
+ * Registers the optional ZeroFG library without linking it into builds that omit it.
+ *
+ * # Safety
+ * The replay passes a zfg_config and the six named C functions from fg_device
+ * after texture initialization and after releasing any previous generator.
+ */
+void pn_vkb_zfg_device(const void *config,
+                       uint32_t instance_api,
+                       PnVkbFn create,
+                       PnVkbFn resize,
+                       PnVkbFn interpolate,
+                       PnVkbFn destroy,
+                       PnVkbFn new_image,
+                       PnVkbFn barrier);
 
 /**
  * Load all six required commands before any guest wrapper can run.

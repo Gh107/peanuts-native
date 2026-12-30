@@ -6,7 +6,7 @@ there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The p
 
 Checked here: game.py's values and macro, the macro for every real profile, the generic host's runtime profile field (gen_runtime_profile.py), what vka_pso.c
 hands the layouts' maker, and what that makes of it, against the expression before the switch (V.push_desc && ndesc <= V.max_push) over every driver state, and the
-vka_auto.h rule (the [auto] line) agreeing with its default."""
+auto_defaults.rs rule (the [auto] line) agreeing with its default."""
 from pathlib import Path
 import os
 import re
@@ -22,7 +22,7 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 GAME = ROOT / 'games/game.py'
 GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
 PSO = ROOT / 'engine/gfx/vk_android/vka_pso.c'
-AUTO = ROOT / 'engine/gfx/vk_android/vka_auto.h'
+AUTO = ROOT / 'crates/rt-gpu-hal/src/auto_defaults.rs'
 SET = ('010006E0230AC000', '01007820196A6000')   # the driver rule (DM_VK_DESC_LOCK) replaced it for Untitled Goose Game, Sea of Stars, Hollow Knight: Silksong and
 # TRIANGLE STRATEGY; Tales of Eternia Remastered (a sprite drawn from the font and UI atlases) and Red Dead Redemption (a vkResetCommandBuffer crash in the opening)
 # still go wrong on Qualcomm's driver before 512.800 with the rule on, so their profiles keep the key (each game's README.md, the author's reruns)
@@ -99,7 +99,7 @@ PROG = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "vka_auto.h"
+#include "pn_gpu_hal.h"
 #include "pn_pso.h"
 #include "pn_vk_backend.h"
 enum { VKA_DRV_QCOM = 8, VKA_DRV_TURNIP = 18 };   // VK_DRIVER_ID_QUALCOMM_PROPRIETARY, VK_DRIVER_ID_MESA_TURNIP
@@ -121,13 +121,13 @@ static int push_now(uint32_t ndesc) {   // a layout of its own at every call: on
     return l.push;
 }
 static int push_before(uint32_t ndesc) { return V.push_desc && ndesc <= V.max_push; }   // vka_pso.c before the switch (github/dev 393a90a43)
-int main(void) {   // per state: the replay's push (now / before) and whether vka_auto.h prints DM_VK_PUSH_DESC=0
+int main(void) {   // per state: the replay's push (now / before) and whether auto_defaults.rs gives DM_VK_PUSH_DESC=0
     static const int drivers[] = {VKA_DRV_QCOM, VKA_DRV_TURNIP, 9, 5};
     for (int d = 0; d < 4; d++) for (int qo = 0; qo < 2; qo++) for (int pd = 0; pd < 2; pd++) for (uint32_t mp = 0; mp <= 32; mp += 16) for (uint32_t nd = 1; nd <= 33; nd += nd %% 16 ? 5 : 1) {
         if (qo && drivers[d] != VKA_DRV_QCOM) continue;   // qcom_old (the HAL's) is only set for driverID 8 (vka_dev.c)
         V.push_desc = pd; V.qcom_old = qo; V.max_push = mp; g_d.push_desc_profile_off = qo;
-        vka_auto_rule r[16]; int n = vka_auto_rules(&(vka_auto_in){.driver_id = drivers[d], .d = &g_d, .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, r, 16), rule = 0;
-        for (int i = 0; i < n; i++) if (!strcmp(r[i].key, "DM_VK_PUSH_DESC")) rule = 1 + !strcmp(r[i].val, "0");
+        PnHalAutoRule r[16]; int rule = 0; size_t n = pn_hal_auto_rules(&g_d, &(PnHalAutoFacts){.prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, r, 16);
+        for (size_t i = 0; i < n; i++) if (!strcmp(r[i].key, "DM_VK_PUSH_DESC")) rule = 1 + !strcmp(r[i].val, "0");
         printf("%%d %%d %%d %%u %%u %%d %%d %%d\n", drivers[d], qo, pd, mp, nd, push_now(nd), push_before(nd), rule);
     }
     return 0;
@@ -148,7 +148,7 @@ class LayoutPush(unittest.TestCase):   # what a layout made with vka_pso.c's own
             c = Path(cls.tmp.name, f'p{prof}.c')
             c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': ', '.join(m.groups())})
             b = Path(cls.tmp.name, f'p{prof}')
-            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(AUTO.parent), '-I', str(ROOT / 'engine/include'), '-o', str(b), str(c), str(lib), '-lpthread', '-ldl', '-lm'], check=True)
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(ROOT / 'engine/include'), '-o', str(b), str(c), str(lib), '-lpthread', '-ldl', '-lm'], check=True)
             cls.bins[prof] = b
 
     @classmethod
@@ -187,7 +187,7 @@ class DescLock(unittest.TestCase):   # the driver rule that replaces the key: de
     def test_default_is_the_old_driver(self):
         src = DEV.read_text()
         self.assertIn('vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;', src)
-        self.assertIn('VKA_AUTO_ADD(d->desc_lock, "DM_VK_DESC_LOCK", 1,', AUTO.read_text())
+        self.assertIn('add(d.desc_lock, c"DM_VK_DESC_LOCK", 1,', AUTO.read_text())
         hal = (ROOT / 'crates/rt-gpu-hal/src/defaults.rs').read_text(encoding='utf-8')
         self.assertIn('let old = qcom_driver_before_512_800(input.driver_id, input.driver_version);', hal)
         self.assertIn('desc_lock: old || mali_r49,', hal)   # the HAL's rule: Qualcomm's driver before 512.800, and Arm's Mali r49 and newer (defaults_tests.rs checks both)

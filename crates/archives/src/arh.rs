@@ -23,6 +23,8 @@ pub const CMP_ZLIB_MAGIC: [u8; 8] = *b"cmp\0zlib";
 
 /// Default upper bound for ARH entry count.
 pub const DEFAULT_MAX_ARH_ENTRIES: usize = 2_000_000;
+/// What all paths may take together: many nodes can end in the same long suffix.
+const MAX_ARH_PATH_BYTES: usize = 256 * 1024 * 1024;
 
 /// Entry descriptor parsed from a Monolith `ARH1` or `ARH2` index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +208,7 @@ pub fn parse_arh_entries_with_limit(
     }
 
     let mut names: HashMap<u32, String> = HashMap::new();
+    let mut path_bytes = 0usize;
     let mut visited = vec![0u32; count];
     let mut stamp = 0u32;
     for (i, &(nxt, prev)) in nodes.iter().enumerate() {
@@ -268,6 +271,14 @@ pub fn parse_arh_entries_with_limit(
             }
             prefix.push(ch as u8);
             cur = p_idx;
+        }
+        path_bytes = path_bytes.saturating_add(prefix.len() + end - off);
+        if path_bytes > MAX_ARH_PATH_BYTES {
+            return Err(ArchiveError::SizeLimitExceeded {
+                format: "ARH1",
+                claimed: path_bytes as u64,
+                limit: MAX_ARH_PATH_BYTES as u64,
+            });
         }
         prefix.reverse();
         prefix.extend_from_slice(&strings[off..end]);

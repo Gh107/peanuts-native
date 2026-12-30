@@ -449,9 +449,9 @@ run: $(B)/t_android_raw32
 $(B)/t_android_sparse_plain: t_android_sparse_plain.c $(VKA)/vka_sparse_plain.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_sparse_plain.c $(call RT_LINK,vk_backend)
 run: $(B)/t_android_sparse_plain
-# Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
-$(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
+# Automatic defaults by driver: the rules and the "[auto]" log line (rt-gpu-hal auto_defaults.rs; vka_dev.c auto_log)
+$(B)/t_android_auto: t_android_auto.c ../../include/pn_gpu_hal.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c $(call RT_LINK,gpu_hal)
 $(B)/t_android_dgate: t_android_dgate.c ../../include/pn_engine_config.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c $(call RT_LINK,config)
 $(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h $(RT_LIB) | $(B)

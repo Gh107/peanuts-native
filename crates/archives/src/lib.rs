@@ -103,5 +103,7 @@ pub use yaz0::{
     decompress_slice_with_limit as yaz0_decompress_with_limit,
 };
 pub use zstd_dec::{
-    ZSTD_MAGIC, decompress_slice_with_limit as zstd_decompress_with_limit,
+    ZSTD_MAGIC, compress as zstd_compress,
+    decompress_slice_with_limit as zstd_decompress_with_limit,
+    normalize_compression_level as normalize_zstd_level,
 };

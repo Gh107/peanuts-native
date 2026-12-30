@@ -34,7 +34,7 @@ fn today(
     let m = driver_id == VK_DRIVER_ID_ARM_PROPRIETARY;
     let p = driver_id == VK_DRIVER_ID_IMAGINATION_PROPRIETARY;
     let pv = driver_id == VK_DRIVER_ID_MESA_PANVK;
-    // vka_auto.h vka_qcom_old and Arm Mali r49p0+
+    // auto_defaults.rs vka_qcom_old and Arm Mali r49p0+
     let old = q && (driver_version >> 22) == 512 && ((driver_version >> 12) & 0x3ff) < 800;
     let mali_r49 = m && (driver_version >> 22) >= 49;
     PnBackendDefaults {
@@ -64,7 +64,7 @@ fn today(
         mesh_through_compute: q,                  // vka_dev.c mesh_qcom
         vin_dyn_off: old,                         // vka_dev.c DM_VK_VIN_DYN
         vin_scaled_cvt: q && old,                 // vka_dev.c DM_VK_VIN_SCALED_CVT
-        scaled_formats_missing: q && old,         // vka_auto.h DM_VK_VIN_SCALED_CVT rule (probed on Qualcomm >= 512.800)
+        scaled_formats_missing: q && old,         // auto_defaults.rs DM_VK_VIN_SCALED_CVT rule (probed on Qualcomm >= 512.800)
         turnip_debug_env: t,                      // vka_dev.c TU_DEBUG / IR3_SHADER_DEBUG
         skip_timeline_probe: driver_id == VK_DRIVER_ID_MESA_RADV, // vka_dev.c timelines
         // rt-vk-backend pipeline/compile.rs
