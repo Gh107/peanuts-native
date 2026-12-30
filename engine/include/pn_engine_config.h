@@ -1204,6 +1204,10 @@ typedef struct PnLiveControls {
      */
     PN_ATOMIC(uint32_t) upload_mt_min;
     /**
+     * `DM_VK_ASTC_KEEP_MB`: MiB of ASTC blocks kept by the BCn blocks they were made from (`-1` = by the device's memory, `0` = none).
+     */
+    PN_ATOMIC(int32_t) astc_keep_mb;
+    /**
      * `DM_VK_NANSCAN_DUMP`: NVN format parsed from `<hex>x<w>`.
      */
     PN_ATOMIC(uint32_t) nanscan_dump_fmt;

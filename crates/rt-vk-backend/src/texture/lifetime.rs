@@ -21,6 +21,7 @@ use rt_texture::image::{PnTexImg, PnTexMemory, vks_img};
 use rt_texture::serial_map::{
     pn_tex_map_del, pn_tex_map_del_stamped, pn_tex_map_get, pn_tex_map_put,
 };
+use rt_texture::texlimit::written_at_rest;
 use rt_texture::views::pn_tex_linger_keep;
 use rt_texture::{PnTexHoldsFn, pn_tex_own_release};
 use std::cell::RefCell;
@@ -575,6 +576,33 @@ pub unsafe extern "C" fn pn_vkb_tex_reuse_storage(im: *const PnTexImg) {
             }
         }
     }
+}
+
+/// The CPU wrote bytes `[lo, hi)` of the storage of `im`, a tracked image. true: it went, for nothing draws with it
+/// ([`written_at_rest`]). It was uploaded again at the next submission, and again while the game went on writing, and then
+/// [`pn_vkb_tex_reuse_storage`] gave it up for the texture that was written there. Not once anything read the texture pool:
+/// what a shader takes from there is known frames later, and would be drawn without the image until it is made again.
+///
+/// # Safety
+/// As [`pn_vkb_tex_hold`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_drop_written(im: *mut PnTexImg, lo: usize, hi: usize) -> bool {
+    static GONE: AtomicU64 = AtomicU64::new(0);
+    let Some(t) = tex() else { return false };
+    // SAFETY: the caller's contract.
+    let at_rest = unsafe { written_at_rest(&*im, hi.saturating_sub(lo) as u64, t.frame()) };
+    if !at_rest || super::pool::was_read() {
+        return false;
+    }
+    // SAFETY: nobody holds it.
+    unsafe { pn_vkb_tex_evict(im) };
+    let n = GONE.fetch_add(1, Relaxed) + 1;
+    if n <= 4 || n.is_power_of_two() {
+        t.log(format!(
+            "image cache: {n} compressed texture(s) nothing drew with went when the CPU wrote their storage, not uploaded again"
+        ));
+    }
+    true
 }
 
 /// Images that linger past their frames go.

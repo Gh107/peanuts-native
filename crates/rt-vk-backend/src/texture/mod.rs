@@ -32,6 +32,9 @@ mod rest;
 mod samplers;
 mod scratch;
 mod starved;
+#[cfg(unix)]
+#[path = "../diag/tex_bench.rs"]
+pub mod tex_bench;
 mod tiled_wb;
 mod upload;
 mod view_formats;

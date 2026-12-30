@@ -87,6 +87,8 @@ static READS: Mutex<Reads> = Mutex::new(Reads::new());
 static READS_INFLIGHT: AtomicU32 = AtomicU32::new(0);
 /// The submission being recorded reads the pool.
 static READING: AtomicBool = AtomicBool::new(false);
+/// Something read the pool since the start.
+static WAS_READ: AtomicBool = AtomicBool::new(false);
 /// The places of [`READS`] that hold what a tail read of which the replay said that it does not read the pool.
 static UNMARKED: [AtomicBool; READS_RING] = [const { AtomicBool::new(false) }; READS_RING];
 /// The slots of the sampled images and of the storage images.
@@ -1075,9 +1077,14 @@ pub(super) fn slot_lost(storage: bool, id: u32) -> bool {
     lock(&SLOTS[usize::from(storage)]).lost(id)
 }
 
+pub(super) fn was_read() -> bool {
+    WAS_READ.load(Relaxed)
+}
+
 /// The draw or dispatch being recorded reads the pool.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_pool_reads_draw() {
+    WAS_READ.store(true, Relaxed);
     if let Some(t) = tex() {
         // SAFETY: a plain query.
         READ_UNTIL.store(unsafe { (t.host.retire_fence)() }, Relaxed);

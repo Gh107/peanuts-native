@@ -347,6 +347,7 @@ DM_VK_AFF_REPLAY	developer	Diagnostics			text			both
 DM_VK_AHB_ALIAS	developer	Memory			text		1 with Mali's system driver, 0 with others	both						
 DM_VK_ALPHA_FREEZE	developer	Graphics			text			both						
 DM_VK_ARM_RES_ATOMIC	developer	Graphics			text			both						
+DM_VK_ASTC_KEEP_MB	developer	Memory			text		-1: a thirty-second of the memory, at most 384	both						
 DM_VK_B2T_MIRROR	developer	Graphics			text			both						
 DM_VK_BANDS	developer	Graphics			text			both						
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both						

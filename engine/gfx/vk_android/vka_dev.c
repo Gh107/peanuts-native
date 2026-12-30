@@ -1795,7 +1795,7 @@ void vka_up_flush(void) {
     VkCommandBuffer cb = g_ub[k].cb;
     vka_barrier(cb);   // everything the batch wrote, for every later submission on the queue
     vka_xp_ts(cb, 2);
-    VkResult r = vk.vkEndCommandBuffer(cb);
+    VkResult r = pn_vkb_tex_batch_end(cb);   // (once the upload threads have encoded what it copies)
     uint64_t v = ++g_uval;
     VkSemaphore ws[1]; uint64_t wv[1]; VkPipelineStageFlags wst[1]; uint32_t nw = 0;   // the sparse binds queued before it (vks_queue_locked)
     VkFence hf = V.tl_host && !r ? tls_fence() : VK_NULL_HANDLE;   // host-signalled timelines: the host signals v after this fence

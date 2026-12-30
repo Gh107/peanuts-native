@@ -882,6 +882,18 @@ pub fn overwritten_upload(
     upload_storage(old).is_some_and(|r| r.start < new.end && new.start < r.end)
 }
 
+/// The largest storage that is made again as a whole when any of it is written.
+const SMALL_UPLOAD: u64 = 256 << 10;
+
+/// The CPU wrote `written` bytes of an older upload that neither `frame` nor the one before it drew with: most often a
+/// streaming pool gives the storage to its next texture. The image goes as with [`overwritten_upload`]; it is made again if it
+/// is drawn after all. Large ones the game wrote a part of keep theirs.
+pub fn written_at_rest(im: &crate::image::PnTexImg, written: u64, frame: u64) -> bool {
+    im.last_frame + 1 < frame
+        && (im.L.size <= SMALL_UPLOAD || written >= im.L.size / 2)
+        && upload_storage(im).is_some_and(|own| overwritten_upload(im, &own, frame))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

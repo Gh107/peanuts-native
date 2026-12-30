@@ -11,8 +11,9 @@ use super::super::{PnVkbKeptMemory, Tex, lock, tex};
 use super::Room;
 use super::tracked::pn_mem_vp_copy;
 use super::whole::copy_rows;
-use super::workers::{Batch, Part, Work};
+use super::workers::{Batch, Later, Part, Work};
 use rt_ir::objects::PnNvnTexture;
+use rt_texture::astc_blocks::encodes;
 use rt_texture::format::{nvn_block, vk};
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
@@ -23,7 +24,7 @@ use rt_texture::upload::{Rows, row_bytes};
 use std::ffi::c_void;
 use std::ptr::{from_ref, null, null_mut};
 use std::sync::Mutex;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// Blocks one upload batch encodes at most, so that none keeps the GPU for long.
 const BATCH_BLOCKS: u64 = 16384;
@@ -33,6 +34,13 @@ const GATHERED_MAX: u64 = 16 << 20;
 const RUN_BYTES: usize = 16 << 20;
 /// Bytes of the storage's blocks a helper takes at a time.
 const PART_BYTES: usize = 16 << 10;
+/// ASTC blocks that are made at once: to hand them out takes as long.
+const AT_ONCE: usize = 1 << 10;
+/// The most bytes of BCn blocks that wait for the helpers.
+const LATER_BYTES: usize = 32 << 20;
+
+/// What the open upload batch copies and is not encoded yet.
+static LATER: Mutex<Later> = Mutex::new(Later::new());
 
 /// The blocks encoded in the open upload batch, and which that is.
 #[derive(Clone, Copy)]
@@ -68,6 +76,8 @@ struct Encoding<'a> {
     parts: Vec<Part>,
     pieces: usize,
     room: usize,
+    /// The storage's blocks, taken out for parts that are encoded while the recording goes on.
+    taken: Vec<Vec<u8>>,
 }
 
 /// The rows of `all` in parts, each as much as a helper takes at a time.
@@ -203,8 +213,15 @@ impl Tex {
             parts: Vec::new(),
             pieces: 0,
             room: 0,
+            taken: Vec::new(),
         };
         let on_cpu = self.converts_bcn();
+        if on_cpu {
+            self.room_to_keep();
+            if !encodes(d.format) {
+                return None;
+            }
+        }
         self.this_batch();
         let mut bytes = 0;
         for i in 0..total {
@@ -235,6 +252,8 @@ impl Tex {
                     if e.cmd.is_null() && i + 1 < total {
                         return None;
                     }
+                    // SAFETY: a plain query; it may be the submission from here on, which nobody settles for
+                    e.in_batch = unsafe { (self.host.upload.is_batch)(e.cmd) } != 0;
                 }
                 bytes += blocks * 16;
                 continue;
@@ -269,10 +288,24 @@ impl Tex {
         let size = pitch * s.down as usize;
         let to = self.scratch(size, 16)?;
         let d = &e.t.d;
-        let linear = is_linear(d).then(|| row_bytes(e.im, d, &e.t.L, s.pitch));
+        let mut linear = is_linear(d).then(|| row_bytes(e.im, d, &e.t.L, s.pitch));
+        let mut from = e.from;
+        if e.in_batch && self.threads() > 0 {
+            // the storage is read now, as always: the game may write it, or give its pool back, before the helpers come to it
+            let mut blocks: Vec<u8> = Vec::new();
+            let size = s.pitch * s.down as usize;
+            blocks.try_reserve_exact(size).ok()?;
+            if !e.take(s, blocks.as_mut_ptr()) {
+                return None;
+            }
+            // SAFETY: all of them were written.
+            unsafe { blocks.set_len(size) };
+            (from, linear) = (blocks.as_ptr(), Some(s.pitch));
+            e.taken.push(blocks);
+        }
         let all = Part {
             rows: e.rows(s, 0, s.down),
-            from: e.from,
+            from,
             to: to.ptr,
             pitch,
             piece: e.pieces,
@@ -293,8 +326,39 @@ impl Tex {
     fn run_parts(&self, e: &mut Encoding) -> Option<()> {
         let parts = std::mem::take(&mut e.parts);
         let (pieces, room) = (std::mem::take(&mut e.pieces), std::mem::take(&mut e.room));
-        // SAFETY: the storage, or its copy, stays while this runs, and the scratch is this upload's.
-        unsafe { self.encode_parts(parts, pieces, room) }.then_some(())
+        let taken = std::mem::take(&mut e.taken);
+        if taken.is_empty() || room < AT_ONCE {
+            // SAFETY: the storage, its copy or what was taken out of it stays while this runs, and the scratch is this upload's.
+            return unsafe { self.encode_parts(parts, pieces, room) }.then_some(());
+        }
+        let bytes = taken.iter().map(Vec::len).sum::<usize>();
+        // SAFETY: the parts read `taken`; the scratch is this upload's until its batch is sent, before which it is settled.
+        let batch = unsafe { Batch::new(parts, pieces, taken) };
+        let mut later = lock(&LATER);
+        if later.bytes() + bytes > LATER_BYTES {
+            self.settle(&mut later);
+        }
+        match later.add(batch, bytes, self.threads(), self.host.upload.helper) {
+            Ok(()) => Some(()),
+            Err(batch) => {
+                let bad = batch.run(0, self.host.upload.helper);
+                (!bad.contains(&true)).then_some(())
+            }
+        }
+    }
+
+    fn threads(&self) -> i32 {
+        self.live().map_or(3, |l| l.upload_mt.load(Relaxed))
+    }
+
+    fn settle(&self, later: &mut Later) {
+        static SAID: AtomicI32 = AtomicI32::new(0);
+        let bad = later.settle();
+        if bad != 0 {
+            self.red_once(&SAID, || {
+                format!("{bad} levels of new textures could not be encoded as ASTC")
+            });
+        }
     }
 
     /// `pieces` pieces, of `room` bytes of ASTC blocks in all, encoded by the helpers and this thread. false: some of it cannot
@@ -303,16 +367,15 @@ impl Tex {
     /// # Safety
     /// As for [`Batch::new`], while this runs.
     pub(super) unsafe fn encode_parts(&self, parts: Vec<Part>, pieces: usize, room: usize) -> bool {
-        let threads = self.live().map_or(3, |l| l.upload_mt.load(Relaxed));
         let least = self
             .live()
             .map_or(256 << 10, |l| l.upload_mt_min.load(Relaxed));
         // a block that has to be fitted takes far longer than one that is only taken out: 256 KiB of them are 14 ms on one
         // thread of a T820, in a frame that may have 16
         let least = least as usize / 8;
-        let helpers = if room < least { 0 } else { threads };
+        let helpers = if room < least { 0 } else { self.threads() };
         // SAFETY: the caller's contract.
-        let batch = unsafe { Batch::new(parts, pieces) };
+        let batch = unsafe { Batch::new(parts, pieces, Vec::new()) };
         !batch.run(helpers, self.host.upload.helper).contains(&true)
     }
 
@@ -431,6 +494,22 @@ impl Tex {
         *cmd = e.cmd;
         (!e.cmd.is_null()).then_some(())
     }
+}
+
+/// The upload batch that was open is about to be sent: waits until what it copies is encoded, then `vkEndCommandBuffer`; its
+/// `VkResult`.
+///
+/// # Safety
+///
+/// `cmd` is that batch, being recorded by this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_batch_end(cmd: *mut c_void) -> i32 {
+    let Some(t) = tex() else {
+        return -3; // VK_ERROR_INITIALIZATION_FAILED
+    };
+    t.settle(&mut lock(&LATER));
+    // SAFETY: as documented.
+    unsafe { (t.vk.end_command_buffer)(cmd) }
 }
 
 /// All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,

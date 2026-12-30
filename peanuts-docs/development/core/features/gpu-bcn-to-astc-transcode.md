@@ -23,6 +23,8 @@ The others (BC7 with several subsets, BC2, BC1 blocks with black among three col
 
 A texture the CPU writes again has only the written bands of its storage encoded (`DM_VK_BANDS`, storages from 64 KiB on); the shader encodes all of it.
 
+A block that has to be fitted takes far longer than one that is taken over, so what was encoded is kept by the blocks it was made from (`DM_VK_ASTC_KEEP_MB`), and a new image's blocks are encoded while the recording goes on, until its upload batch is sent: [Many new BCn textures in one frame](../../../reference/rendering.md#many-new-bcn-textures-in-one-frame-android-gpus-without-bcn).
+
 ## The Compute Shader
 
 This feature provides a single-pass GLSL 450 compute transcoder that decodes BC1, BC2, BC3, and BC7 blocks in registers and encodes valid 128-bit ASTC 4x4 LDR blocks directly from the public Khronos Data Format Specification. The shader source and validated Vulkan 1.1 SPIR-V binaries live in `crates/rt-texture`. The pipelines and the dispatch live in `crates/rt-vk-backend` (`pn_vkb_astc_ready`, `pn_vkb_astc_prewarm`, `pn_vkb_astc_dispatch`, `pn_vkb_astc_destroy`).

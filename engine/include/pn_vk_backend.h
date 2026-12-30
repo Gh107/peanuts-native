@@ -10120,6 +10120,19 @@ void pn_vkb_tex_evict(vka_img *im);
 void pn_vkb_tex_reuse_storage(const vka_img *im);
 
 /**
+ * The CPU wrote bytes `[lo, hi)` of the storage of `im`, a tracked image. true: it went, for nothing draws with it
+ * ([`written_at_rest`]). It was uploaded again at the next submission, and again while the game went on writing, and then
+ * [`pn_vkb_tex_reuse_storage`] gave it up for the texture that was written there. Not once anything read the texture pool:
+ * what a shader takes from there is known frames later, and would be drawn without the image until it is made again.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+bool pn_vkb_tex_drop_written(vka_img *im,
+                             size_t lo,
+                             size_t hi);
+
+/**
  * Images that linger past their frames go.
  *
  * # Safety
@@ -10714,6 +10727,16 @@ const void *pn_vkb_scratch_depth(void *cmd,
 uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
                                 const vka_img *im,
                                 uint32_t levels);
+
+/**
+ * The upload batch that was open is about to be sent: waits until what it copies is encoded, then `vkEndCommandBuffer`; its
+ * `VkResult`.
+ *
+ * # Safety
+ *
+ * `cmd` is that batch, being recorded by this thread.
+ */
+int32_t pn_vkb_tex_batch_end(void *cmd);
 
 /**
  * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,

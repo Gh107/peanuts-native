@@ -19,7 +19,7 @@
 
 use super::lifetime::cache;
 use super::registry::pn_vkb_reg_again;
-use super::upload::tracked;
+use super::upload::{forget_encoded, tracked};
 use super::{Tex, tex};
 use rt_memory::pn_mem_sh_release;
 use rt_texture::cache::PnTexCache;
@@ -253,6 +253,7 @@ pub extern "C" fn pn_vkb_tex_bg_set(in_bg: c_int) {
         TRIM_PENDING.store(false, Release);
         return;
     }
+    forget_encoded();
     if TRIM_PENDING.load(Acquire) && tex().is_some_and(Tex::bg_trim_enabled) {
         spawn_worker();
     }
