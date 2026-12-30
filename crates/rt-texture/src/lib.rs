@@ -55,6 +55,7 @@ pub mod content;
 pub mod deswizzle;
 pub mod edge_hash;
 pub mod ffi;
+pub mod finite;
 pub mod format;
 pub mod gpu_writes;
 pub mod hot_tbuf;

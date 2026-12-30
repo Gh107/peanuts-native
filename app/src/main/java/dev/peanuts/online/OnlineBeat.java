@@ -80,6 +80,24 @@ public final class OnlineBeat {
         call(c.getApplicationContext(), NextendoProvider.END, t, u, dev.peanuts.play.PlayMode.providerId());
     }
 
+    /**
+     * Before a start decides (PlayMode.hold, off the UI thread): the account's pass renewed in the launcher's process when it is due, waited for up to ms. Every way a
+     * game starts comes through there; only Home's Play renewed it before, so a front end or a shortcut read a pass that had run out
+     */
+    public static void renew(Context c, String titleId, String u, String providerId, long ms) {
+        Bundle extras = new Bundle();
+        extras.putString(NextendoProvider.UID, u);
+        extras.putString(NextendoProvider.PROVIDER, providerId);
+        extras.putLong(NextendoProvider.WAIT, ms);
+        try {
+            Bundle b = c.getContentResolver().call(NextendoProvider.uri(c), NextendoProvider.RENEW, titleId, extras);
+            String o = b == null ? "no answer" : b.getString(NextendoProvider.OUTCOME, "");
+            if (!"OK".equals(o)) Log.i(TAG, "renew: " + o);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "renew: " + e.getClass().getSimpleName());
+        }
+    }
+
     private static void call(Context app, String method, String titleId, String u, String providerId) {
         call(app, method, titleId, u, providerId, null, null);
     }

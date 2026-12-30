@@ -387,8 +387,26 @@ static void volume_slices(void) {
     for (size_t i = W * H; i < W * H * D; i += 16) if (!memcmp(got + i, zeros, 16) || memcmp(got + i, got + W * H, 16)) { fprintf(stderr, "block %zu of a linear ASTC volume is not black\n", i / 16); abort(); }
     free(got);
 }
+// NaN texels of a float texture's storage go in as 0 (DM_VK_UPLOAD_FINITE), from linear rows, piece by piece and through the helper threads; off, and in other formats, as stored
+static void finite_texels(void) {
+    enum { W = 64, H = 64 };
+    static uint8_t mem[W * H * 16];
+    memset(mem, 0xff, sizeof mem);
+    int finite = atomic_load(&live.upload_finite), threads = atomic_load(&live.upload_mt), least = atomic_load(&live.upload_mt_min);
+    atomic_store(&live.upload_mt_min, 1);
+    vka_fmt f = {.vk = VK_FORMAT_B10G11R11_UFLOAT_PACK32, .view = VK_FORMAT_B10G11R11_UFLOAT_PACK32, .bpb = 4, .bw = 1, .bh = 1};
+    for (int way = 0; way < 3; way++) for (int on = 0; on < 2; on++) for (int is_float = 0; is_float < 2; is_float++) {
+        nvn_texdesc d = {.target = NVN_TEXTURE_TARGET_2D, .format = is_float ? NVN_FORMAT_R11G11B10F : NVN_FORMAT_RGBA8, .flags = way ? 0 : NVN_TEXTURE_FLAGS_LINEAR, .width = W, .height = H, .depth = 1, .levels = 1};
+        atomic_store(&live.upload_finite, on), atomic_store(&live.upload_mt, way == 2 ? 3 : 0);
+        uint8_t *got = uploaded(&d, mem, f), want = on && is_float ? 0 : 0xff;
+        for (size_t i = 0; i < W * H * 4; i++) if (got[i] != want) { fprintf(stderr, "NaN texels, way %d, on %d, float %d: byte %zu is %#x\n", way, on, is_float, i, got[i]); abort(); }
+        free(got);
+    }
+    atomic_store(&live.upload_finite, finite), atomic_store(&live.upload_mt, threads), atomic_store(&live.upload_mt_min, least);
+}
 static void since_the_sums(void) {
     cpu_write_back();
+    finite_texels();
     VkCommandBuffer cb = (VkCommandBuffer)0x40;
     padded_blocks();
     volume_slices();

@@ -252,6 +252,8 @@ public final class RustendoProvider implements OnlineProvider {
                 OnlineStore.installed(c, titleId), left, MIN_TOKEN_MS, RustendoAccount.refusal(r, now), Nextendo.latestVersion(titleId));
     }
 
+    @Override public boolean busy() { return BUSY.get(); }
+
     @Override public void prepare(Context c, String uid, String titleId, Consumer<OnlineStatus> done) {
         Context app = c.getApplicationContext();
         long now = System.currentTimeMillis();
@@ -271,8 +273,8 @@ public final class RustendoProvider implements OnlineProvider {
         }
         new Thread(() -> {
             try {
+                if (tokenDue) a.gameToken(uid);   // first: a start waits for it, and each call below may take its whole timeout
                 if (netDue) refreshNetConfig(app, a, uid, titleId);
-                if (tokenDue) a.gameToken(uid);
                 if (idDue) a.fetchIdToken(uid);
                 if (tokenDue || idDue || recheck) a.checkOnline(uid);
             } catch (RuntimeException e) {

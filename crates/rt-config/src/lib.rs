@@ -261,6 +261,7 @@ mod tests {
             ("DM_VK_REUP_SAME", 3u32, 0.0f64),
             ("DM_VK_UB_INC", 3u32, 0.0f64),
             ("DM_VK_QUAD_DERIV", 4u32, 0.0f64),
+            ("DM_VK_UPLOAD_FINITE", 4u32, 0.0f64),
         ];
 
         for (key, epoch, expected_old) in cases {
@@ -658,6 +659,15 @@ thermal_cap_30fps = true
         assert!(!old.gpu.reup_same && !old.gpu.ub_inc);
         let cur = pn_engine_config_for_baseline(3, 0);
         assert!(cur.gpu.reup_same && cur.gpu.ub_inc);
+
+        // DM_VK_UPLOAD_FINITE: the gate, and the switch over it
+        assert!(!pn_epoch_active(3, PnEpochGateId::VkUploadFinite as u32, 0));
+        assert!(pn_epoch_active(4, PnEpochGateId::VkUploadFinite as u32, 0));
+        assert_eq!(ctl.upload_finite.load(Ordering::Relaxed), -1);
+        for (v, want) in [(Some("0"), 0), (Some("1"), 1), (None, -1)] {
+            ctl.apply_kv("DM_VK_UPLOAD_FINITE", v);
+            assert_eq!(ctl.upload_finite.load(Ordering::Relaxed), want);
+        }
 
         // DM_VK_QUAD_DERIV: the gate's default below and at epoch 4, held, and the switch over both.
         let quad = |baseline, holds, v: &str| {

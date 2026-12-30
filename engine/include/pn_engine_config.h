@@ -262,6 +262,11 @@ enum PnEpochGateId
      * as one lane (`DM_VK_QUAD_DERIV`).
      */
     PnEpochGateId_VkQuadDeriv = 16,
+    /**
+     * Epoch 4 (Vulkan): non-finite texels of a float texture uploaded from guest storage go in as 0
+     * (`DM_VK_UPLOAD_FINITE`).
+     */
+    PnEpochGateId_VkUploadFinite = 17,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -1436,6 +1441,10 @@ typedef struct PnLiveControls {
      * `DM_VK_REUP_SAME`: `-1` = epoch gate `VkReupSame`, `0` = off, `1` = on.
      */
     PN_ATOMIC(int32_t) reup_same;
+    /**
+     * `DM_VK_UPLOAD_FINITE`: `-1` = epoch gate `VkUploadFinite`, `0` = off, `1` = on.
+     */
+    PN_ATOMIC(int32_t) upload_finite;
     /**
      * `DM_VK_REUP_LOG`: texture re-upload log interval in ms (`<= 0` = off, default `0`).
      */
