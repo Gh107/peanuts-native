@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../dm_input.h"
+#include "../../include/pn_horizon.h"
 
 enum { AM_DOWN = 0, AM_UP = 1, AM_MOVE = 2, AM_CANCEL = 3, AM_POINTER_DOWN = 5, AM_POINTER_UP = 6 };   // MotionEvent actions (masked)
 
@@ -70,6 +71,5 @@ int nxin_shake_feed(nxin_shake *s, const float acc_g[3], uint64_t t_ns);
 // on the host clock): the smallest lag of the last 0.5 to 1 s is the clock's, and what of it exceeds NXIN_SENSOR_LAG_OK_NS is returned, to add to the times of that read's
 // samples (their spacing kept). One late read among prompt ones (the thread held up, a backlog) moves nothing. A workaround: the sensor's clock is the platform's (its sensor hub
 // and HAL) and cannot be set right here, so the host corrects for it
-enum { NXIN_SENSOR_WINDOW_NS = 500000000, NXIN_SENSOR_LAG_OK_NS = 20000000 };
-typedef struct { uint64_t t0; int64_t cur, prev; int have_cur, have_prev; } nxin_sensor_skew;
-int64_t nxin_sensor_skew_feed(nxin_sensor_skew *s, uint64_t now_ns, int64_t lag_ns);
+typedef PnSensorSkew nxin_sensor_skew;
+#define nxin_sensor_skew_feed pn_hz_sensor_skew_feed

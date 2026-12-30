@@ -98,6 +98,178 @@ pub unsafe extern "C" fn pn_rg_prepass_cut(p: *mut PnRgPrepassPair, dep: u64, fr
     unsafe { &mut *p }.prepass(dep, frame)
 }
 
+/// Mesh draw facts needed to diagnose missing profile pairs.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PnRgMeshDraw {
+    pub key: u64,
+    pub ind: u64,
+    pub dep: u64,
+    pub frame: u64,
+    pub fs: u64,
+}
+
+/// Replay-owned, initially zero. Recent depth-only draws wrap, reported pairs do not.
+#[repr(C)]
+pub struct PnRgPrepassLog {
+    pub recent: [PnRgMeshDraw; 16],
+    next: usize,
+    reported: [[u64; 2]; 64],
+    used: usize,
+}
+
+impl PnRgPrepassLog {
+    fn observe(
+        &mut self,
+        draw: PnRgMeshDraw,
+        depth_only: bool,
+        equal: bool,
+        rows: &[[u64; 4]],
+    ) -> u32 {
+        if draw.ind == 0 || draw.dep == 0 {
+            return 0;
+        }
+        if depth_only {
+            let slot = self
+                .recent
+                .iter()
+                .position(|d| d.key == draw.key && d.ind == draw.ind)
+                .unwrap_or(self.next);
+            if slot == self.next {
+                self.next = (self.next + 1) % self.recent.len();
+            }
+            self.recent[slot] = draw;
+            return 0;
+        }
+        if !equal {
+            return 0;
+        }
+        let mut mask = 0;
+        for (i, old) in self.recent.iter().enumerate() {
+            if self.used == self.reported.len() {
+                break;
+            }
+            if old.ind != draw.ind
+                || old.dep != draw.dep
+                || draw.frame.wrapping_sub(old.frame) > 1
+                || old.key == draw.key
+            {
+                continue;
+            }
+            let pair = [old.key, draw.key];
+            if rows.iter().any(|row| row[..2] == pair) || self.reported[..self.used].contains(&pair)
+            {
+                continue;
+            }
+            self.reported[self.used] = pair;
+            self.used += 1;
+            mask |= 1 << i;
+        }
+        mask
+    }
+}
+
+/// Remember depth draws and return one bit per recent draw to report for this
+/// EQUAL draw. Only draws sharing a record and depth target within one frame qualify.
+///
+/// # Safety
+/// log is exclusive replay state initialized to zero. For nonzero count, rows
+/// points to count four-word profile entries, disjoint from log.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_rg_prepass_unlisted(
+    log: *mut PnRgPrepassLog,
+    draw: PnRgMeshDraw,
+    depth_only: bool,
+    equal: bool,
+    rows: *const u64,
+    count: usize,
+) -> u32 {
+    // SAFETY: profile entries are contiguous arrays of four aligned u64 words.
+    let rows = if count == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(rows.cast::<[u64; 4]>(), count) }
+    };
+    // SAFETY: the recording thread owns the log for this call.
+    unsafe { (*log).observe(draw, depth_only, equal, rows) }
+}
+
+#[test]
+fn prepass_reports_only_new_unlisted_pairs() {
+    let mut log = PnRgPrepassLog {
+        recent: [PnRgMeshDraw::default(); 16],
+        next: 0,
+        reported: [[0; 2]; 64],
+        used: 0,
+    };
+    let depth = PnRgMeshDraw {
+        key: 1,
+        ind: 2,
+        dep: 3,
+        frame: 4,
+        fs: 5,
+    };
+    let colour = PnRgMeshDraw {
+        key: 9,
+        frame: 5,
+        ..depth
+    };
+    for key in 1..=3 {
+        assert_eq!(
+            log.observe(PnRgMeshDraw { key, ..depth }, true, false, &[]),
+            0
+        );
+    }
+    assert_eq!(log.observe(colour, false, false, &[]), 0);
+    assert_eq!(
+        log.observe(PnRgMeshDraw { frame: 6, ..colour }, false, true, &[]),
+        0
+    );
+    assert_eq!(
+        log.observe(PnRgMeshDraw { ind: 7, ..colour }, false, true, &[]),
+        0
+    );
+    assert_eq!(
+        log.observe(PnRgMeshDraw { dep: 7, ..colour }, false, true, &[]),
+        0
+    );
+    let listed = [[2, 9, 8, 1]];
+    assert_eq!(log.observe(colour, false, true, &listed), 0b101);
+    assert_eq!(log.observe(colour, false, true, &listed), 0);
+    assert_eq!(log.observe(colour, false, true, &[]), 0b010);
+}
+
+#[test]
+fn prepass_draw_ring_wraps_and_reports_stop_at_capacity() {
+    let mut log = PnRgPrepassLog {
+        recent: [PnRgMeshDraw::default(); 16],
+        next: 0,
+        reported: [[0; 2]; 64],
+        used: 0,
+    };
+    let draw = PnRgMeshDraw {
+        key: 1,
+        ind: 2,
+        dep: 3,
+        frame: 4,
+        fs: 5,
+    };
+    for key in 1..=17 {
+        log.observe(PnRgMeshDraw { key, ..draw }, true, false, &[]);
+    }
+    assert_eq!(log.recent[0].key, 17);
+    for key in 20..24 {
+        assert_eq!(
+            log.observe(PnRgMeshDraw { key, ..draw }, false, true, &[]),
+            0xffff
+        );
+    }
+    assert_eq!(
+        log.observe(PnRgMeshDraw { key: 24, ..draw }, false, true, &[]),
+        0
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

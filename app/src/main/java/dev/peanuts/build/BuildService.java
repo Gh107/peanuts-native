@@ -821,7 +821,7 @@ public final class BuildService extends Service {
                 for (NspDirect.Aoc a : cur.aoc.values()) if (a.file.isFile() && !desired.contains(a.file)) desired.add(a.file);
             }
             boolean takeOk = directTakes(r, desired);   // a choice that direct does not give (an older update, DLC left out): a .nup that honours it
-            if (takeOk && NspDirect.upToDate(r.base, desired)) {
+            if (takeOk && NspDirect.upToDate(r.base, r.titleId, desired)) {
                 log("import: direct NSP/XCI up to date: " + r.base);
                 progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files ready");
                 return r.base;
@@ -865,7 +865,7 @@ public final class BuildService extends Service {
         // program's job reads program/<n>/ of a .nup (DumpCheck.checkProgram)
         if (!again && importId(r).equals(r.titleId) && dev.peanuts.PeanutsPrefs.directNsp(this) && NspDirect.canDirect(inputs) && directTakes(r, inputs)) {
             File directDir = new File(dir, "direct");
-            if (NspDirect.upToDate(directDir, inputs)) {
+            if (NspDirect.upToDate(directDir, r.titleId, inputs)) {
                 log("import: direct NSP/XCI already up to date: " + directDir);
                 progress("import", percent.skip(BuildPercent.IMPORT, SystemClock.elapsedRealtime()), "Game files ready (direct)");
                 return directDir;

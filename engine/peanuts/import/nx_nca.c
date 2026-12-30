@@ -871,7 +871,7 @@ static void meta_not_nca(const NxContainer *c, const NxEntry *e) {
 }
 
 int nx_program, nx_program_max;   // nximport_set_program; nx_program_max, the highest program index 1-15 the CNMTs read name (nx_internal.h)
-int nx_container_titles(NxContainer *c, NxTitle **out, int *count) {
+static int read_titles(NxContainer *c, NxTitle **out, int *count, int program, int *max_program, int labels) {
     NxTitle *ts = NULL; int n = 0;
     for (int i = 0; i < c->n; i++) {
         const NxEntry *e = &c->e[i]; size_t l = strlen(e->name);
@@ -886,15 +886,31 @@ int nx_container_titles(NxContainer *c, NxTitle **out, int *count) {
         uint8_t *b = NULL;
         if (!cf || cf->size < 0x20 || nx_node_read_whole(cf, &b, 1u << 20)) { nx_node_free(root); nx_nca_close(&m); if (!cf) nx_err("%s: no .cnmt in %s", c->path, e->name); goto fail; }
         NxTitle t;
-        nx_nca_parse_cnmt(b, (size_t)cf->size, nx_program, &nx_program_max, &t);
+        nx_nca_parse_cnmt(b, (size_t)cf->size, program, max_program, &t);
         t.c = c; t.meta = e;
         free(b); nx_node_free(root); nx_nca_close(&m);
         if (t.kind < 0) continue;   // system/delta metas are not titles of the library
-        { NxNca ctl; if (!nx_title_control(&t, &ctl)) { nacp_strings(&ctl, t.name, t.publisher); nx_nca_close(&ctl); } }
+        if (labels) {
+            NxNca ctl;
+            if (!nx_title_control(&t, &ctl)) {
+                nacp_strings(&ctl, t.name, t.publisher);
+                nx_nca_close(&ctl);
+            }
+        }
         NxTitle *nt = realloc(ts, sizeof *nt * (size_t)(n + 1)); if (!nt) { nx_err("out of memory"); goto fail; } ts = nt; ts[n++] = t;
     }
     if (!n) { nx_err("%s: no title metadata (.cnmt.nca) found", c->path); goto fail; }
     *out = ts; *count = n; return 0;
 fail:
     free(ts); return -1;
+}
+
+int nx_container_titles(NxContainer *c, NxTitle **out, int *count) {
+    return read_titles(c, out, count, nx_program, &nx_program_max, 1);
+}
+
+// Direct mounts need content IDs only. ExeFS extraction reads the chosen
+// control.nacp separately. Neither operation participates in a package import.
+int nx_dump_titles(NxContainer *c, NxTitle **out, int *count) {
+    return read_titles(c, out, count, 0, NULL, 0);
 }

@@ -899,6 +899,27 @@ typedef struct PnRgPrepassPair {
     uint64_t cut;
 } PnRgPrepassPair;
 
+/**
+ * Mesh draw facts needed to diagnose missing profile pairs.
+ */
+typedef struct PnRgMeshDraw {
+    uint64_t key;
+    uint64_t ind;
+    uint64_t dep;
+    uint64_t frame;
+    uint64_t fs;
+} PnRgMeshDraw;
+
+/**
+ * Replay-owned, initially zero. Recent depth-only draws wrap, reported pairs do not.
+ */
+typedef struct PnRgPrepassLog {
+    struct PnRgMeshDraw recent[16];
+    size_t next;
+    uint64_t reported[64][2];
+    size_t used;
+} PnRgPrepassLog;
+
 typedef struct PnReplayStats {
     uint64_t stops[10];
     uint64_t discard[9];
@@ -1752,6 +1773,21 @@ bool pn_rg_prepass_colour(struct PnRgPrepassPair *p,
 bool pn_rg_prepass_cut(struct PnRgPrepassPair *p,
                        uint64_t dep,
                        uint64_t frame);
+
+/**
+ * Remember depth draws and return one bit per recent draw to report for this
+ * EQUAL draw. Only draws sharing a record and depth target within one frame qualify.
+ *
+ * # Safety
+ * log is exclusive replay state initialized to zero. For nonzero count, rows
+ * points to count four-word profile entries, disjoint from log.
+ */
+uint32_t pn_rg_prepass_unlisted(struct PnRgPrepassLog *log,
+                                struct PnRgMeshDraw draw,
+                                bool depth_only,
+                                bool equal,
+                                const uint64_t *rows,
+                                size_t count);
 
 int32_t pn_rg_mesh_stop(uint32_t op);
 

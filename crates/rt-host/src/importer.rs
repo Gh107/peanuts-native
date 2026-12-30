@@ -12,6 +12,7 @@ mod nx_maps;
 mod nx_nca;
 mod nx_ncz;
 mod nx_resume;
+mod nx_select;
 mod nx_sha256;
 mod nx_verify;
 mod nx_zip;

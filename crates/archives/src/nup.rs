@@ -5,7 +5,7 @@
 // Format and validation semantics refactored from Peanuts Native's
 // engine/peanuts/peanuts_nup.c, engine/host/nup_image.h, and packer/nup.py (davdxpx, igawa6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 use sha2::{Digest, Sha256};
@@ -209,22 +209,57 @@ fn check_tree<R: Read + Seek>(
     Ok(())
 }
 
+// A walk alternates between four tables. Keep a separate window for each so that
+// reading a name or streaming a payload doesn't evict the next file record.
+struct TocWindow {
+    base: u64,
+    size: u64,
+    start: u64,
+    bytes: Vec<u8>,
+}
+
+impl TocWindow {
+    fn new(base: u64, size: u64) -> Self {
+        Self { base, size, start: 0, bytes: Vec::new() }
+    }
+
+    // Callers validate the record ID or name range against this table first.
+    fn read<R: Read + Seek>(&mut self, reader: &mut R, off: u64, len: usize) -> Result<&[u8], ArchiveError> {
+        const WINDOW: u64 = 16 * 1024;
+        debug_assert!(off + len as u64 <= self.size && len as u64 <= WINDOW / 2);
+        if off < self.start || off + len as u64 > self.start + self.bytes.len() as u64 {
+            // Leave space for records and names crossing an alignment boundary.
+            self.start = off / (WINDOW / 2) * (WINDOW / 2);
+            let take = WINDOW.min(self.size - self.start) as usize;
+            if take > self.bytes.capacity() {
+                self.bytes.reserve_exact(take - self.bytes.len());
+            }
+            self.bytes.resize(take, 0);
+            if let Err(e) = read_exact_at(reader, self.base + self.start, &mut self.bytes) {
+                self.bytes.clear();
+                return Err(e);
+            }
+        }
+        let at = (off - self.start) as usize;
+        Ok(&self.bytes[at..at + len])
+    }
+}
+
 /// Streaming NUP index reader over `Read + Seek`.
 ///
 /// Verifies the superblock and TOC SHA-256 using a fixed 64 KiB streaming buffer and the directories' tree
 /// ([`check_tree`], which holds the directory and child tables while it runs), then performs binary-search child lookups
-/// directly against the on-disk TOC via `Read + Seek` without keeping the tables or the string pool in memory.
+/// with at most 64 KiB of cached TOC data per reader.
 pub struct NupReader<R> {
     inner: R,
     superblock: NupSuperblock,
     dir_count: u64,
     file_count: u64,
-    o_dir: u64,
-    o_file: u64,
-    o_kids: u64,
+    dirs: TocWindow,
+    files: TocWindow,
+    kids: TocWindow,
     nkids: u64,
-    pool_offset: u64,
-    pool_size: u64,
+    pool: TocWindow,
     packages: Vec<NupPackage>,
 }
 
@@ -515,12 +550,11 @@ impl<R: Read + Seek> NupReader<R> {
             },
             dir_count: nd,
             file_count: nf,
-            o_dir,
-            o_file,
-            o_kids,
+            dirs: TocWindow::new(toc_offset + o_dir, o_file - o_dir),
+            files: TocWindow::new(toc_offset + o_file, o_kids - o_file),
+            kids: TocWindow::new(toc_offset + o_kids, nkids * 4),
             nkids,
-            pool_offset,
-            pool_size,
+            pool: TocWindow::new(toc_offset + pool_offset, pool_size),
             packages,
         })
     }
@@ -650,22 +684,17 @@ impl<R: Read + Seek> NupReader<R> {
                 format: "NUP",
                 detail: "name offset + len overflow".to_string(),
             })?;
-        if nl > MAX_NUP_NAME_LEN || end > self.pool_size {
+        if nl > MAX_NUP_NAME_LEN || end > self.pool.size {
             return Err(ArchiveError::OutOfBounds {
                 format: "NUP",
-                detail: format!("name ({no:#x}..{end:#x}) outside string pool ({:#x})", self.pool_size),
+                detail: format!("name ({no:#x}..{end:#x}) outside string pool ({:#x})", self.pool.size),
             });
         }
         if is_root && nl == 0 {
             return Ok(String::new());
         }
-        let mut buf = vec![0u8; nl as usize];
-        read_exact_at(
-            &mut self.inner,
-            self.superblock.toc_offset + self.pool_offset + no as u64,
-            &mut buf,
-        )?;
-        validate_entry_name("NUP", &buf)
+        let name = self.pool.read(&mut self.inner, no as u64, nl as usize)?;
+        validate_entry_name("NUP", name)
     }
 
     /// Reads a directory record by node id (`id < dir_count`) via `Read + Seek`.
@@ -676,11 +705,10 @@ impl<R: Read + Seek> NupReader<R> {
                 detail: format!("dir id {dir_id} >= {}", self.dir_count),
             });
         }
-        let mut raw = [0u8; NUP_DIR_RECORD_SIZE as usize];
-        read_exact_at(
+        let raw = self.dirs.read(
             &mut self.inner,
-            self.superblock.toc_offset + self.o_dir + (dir_id as u64) * NUP_DIR_RECORD_SIZE,
-            &mut raw,
+            (dir_id as u64) * NUP_DIR_RECORD_SIZE,
+            NUP_DIR_RECORD_SIZE as usize,
         )?;
         let no = u32::from_le_bytes(raw[0..4].try_into().unwrap());
         let nl = u32::from_le_bytes(raw[4..8].try_into().unwrap());
@@ -722,11 +750,10 @@ impl<R: Read + Seek> NupReader<R> {
             });
         }
         let fidx = (node_id as u64) - self.dir_count;
-        let mut raw = [0u8; NUP_FILE_RECORD_SIZE as usize];
-        read_exact_at(
+        let raw = self.files.read(
             &mut self.inner,
-            self.superblock.toc_offset + self.o_file + fidx * NUP_FILE_RECORD_SIZE,
-            &mut raw,
+            fidx * NUP_FILE_RECORD_SIZE,
+            NUP_FILE_RECORD_SIZE as usize,
         )?;
         let no = u32::from_le_bytes(raw[0..4].try_into().unwrap());
         let nl = u32::from_le_bytes(raw[4..8].try_into().unwrap());
@@ -792,31 +819,49 @@ impl<R: Read + Seek> NupReader<R> {
     }
 
     fn read_node_name(&mut self, node_id: u32) -> Result<String, ArchiveError> {
-        let off = if (node_id as u64) < self.dir_count {
-            self.o_dir + (node_id as u64) * NUP_DIR_RECORD_SIZE
+        let hdr = if (node_id as u64) < self.dir_count {
+            self.dirs.read(&mut self.inner, (node_id as u64) * NUP_DIR_RECORD_SIZE, 8)?
         } else if (node_id as u64) < self.dir_count + self.file_count {
-            self.o_file + ((node_id as u64) - self.dir_count) * NUP_FILE_RECORD_SIZE
+            self.files.read(&mut self.inner, ((node_id as u64) - self.dir_count) * NUP_FILE_RECORD_SIZE, 8)?
         } else {
             return Err(ArchiveError::OutOfBounds {
                 format: "NUP",
                 detail: format!("child node id {node_id} out of range"),
             });
         };
-        let mut hdr = [0u8; 8];
-        read_exact_at(&mut self.inner, self.superblock.toc_offset + off, &mut hdr)?;
         let no = u32::from_le_bytes(hdr[0..4].try_into().unwrap());
         let nl = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
         self.read_pool_name(no, nl, false)
     }
 
     fn read_kid_id(&mut self, kid_slot: u64) -> Result<u32, ArchiveError> {
-        let mut b = [0u8; 4];
-        read_exact_at(
-            &mut self.inner,
-            self.superblock.toc_offset + self.o_kids + kid_slot * 4,
-            &mut b,
-        )?;
-        Ok(u32::from_le_bytes(b))
+        let b = self.kids.read(&mut self.inner, kid_slot * 4, 4)?;
+        Ok(u32::from_le_bytes(b.try_into().unwrap()))
+    }
+
+    /// Search the verified directory tree without materializing sibling lists or reading payloads.
+    pub fn contains_file_suffix(&mut self, root: u32, suffix: &str) -> Result<bool, ArchiveError> {
+        let mut pending = vec![root];
+        let mut seen = vec![false; self.dir_count as usize];
+        while let Some(id) = pending.pop() {
+            let dir = self.read_dir(id)?;
+            // Callers may also pass an arbitrary directory outside the checked package roots.
+            if std::mem::replace(&mut seen[id as usize], true) {
+                return Err(ArchiveError::CorruptData {
+                    format: "NUP",
+                    detail: format!("directory {id} reached twice"),
+                });
+            }
+            for i in 0..dir.kid_count as u64 {
+                let child = self.read_kid_id(dir.first_kid as u64 + i)?;
+                if (child as u64) < self.dir_count {
+                    pending.push(child);
+                } else if self.read_file_node(child)?.name.ends_with(suffix) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Lists direct child nodes of `dir_id` on disk via `Read + Seek`.
@@ -1012,12 +1057,12 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
     }
 
     fn insert_tree<'a>(tree: &mut DirTree<'a>, path: &'a str, bytes: &'a [u8]) {
-        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        let Some((&fname, dparts)) = parts.split_last() else {
+        let mut parts = path.split('/').filter(|s| !s.is_empty());
+        let Some(fname) = parts.next_back() else {
             return;
         };
         let mut cur = tree;
-        for &d in dparts {
+        for d in parts {
             cur = cur.dirs.entry(d).or_default();
         }
         cur.files.insert(fname, bytes);
@@ -1038,20 +1083,18 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
     }
 
     let mut pool = Vec::new();
-    let mut name_map: BTreeMap<Vec<u8>, (u32, u32)> = BTreeMap::new();
-    fn intern_name(
+    // Tree traversal determines pool order. The map only looks up borrowed names.
+    let mut name_map = HashMap::new();
+    fn intern_name<'a>(
         pool: &mut Vec<u8>,
-        name_map: &mut BTreeMap<Vec<u8>, (u32, u32)>,
-        name: &[u8],
+        name_map: &mut HashMap<&'a [u8], (u32, u32)>,
+        name: &'a [u8],
     ) -> (u32, u32) {
-        if let Some(&v) = name_map.get(name) {
-            return v;
-        }
-        let off = pool.len() as u32;
-        let len = name.len() as u32;
-        pool.extend_from_slice(name);
-        name_map.insert(name.to_vec(), (off, len));
-        (off, len)
+        *name_map.entry(name).or_insert_with(|| {
+            let off = pool.len() as u32;
+            pool.extend_from_slice(name);
+            (off, name.len() as u32)
+        })
     }
 
     let mut dirs: Vec<RawDir> = Vec::new();
@@ -1061,10 +1104,10 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
 
     // Collect node IDs using temporary tagged kids (bit 31 = file), then relocate after nd is known.
     fn build_node<'a>(
-        name: &str,
+        name: &'a str,
         tree: &DirTree<'a>,
         pool: &mut Vec<u8>,
-        name_map: &mut BTreeMap<Vec<u8>, (u32, u32)>,
+        name_map: &mut HashMap<&'a [u8], (u32, u32)>,
         dirs: &mut Vec<RawDir>,
         files: &mut Vec<RawFile<'a>>,
         kids: &mut Vec<u32>,
@@ -1078,10 +1121,10 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
             kid_count: 0,
         });
 
-        let mut children: Vec<(Vec<u8>, u32)> = Vec::new();
+        let mut children = Vec::with_capacity(tree.dirs.len() + tree.files.len());
         for (&dname, sub) in &tree.dirs {
             let cid = build_node(dname, sub, pool, name_map, dirs, files, kids);
-            children.push((dname.as_bytes().to_vec(), cid));
+            children.push((dname, cid));
         }
         for (&fname, &bytes) in &tree.files {
             let fidx = files.len() as u32;
@@ -1094,9 +1137,9 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
                 sha256: sha,
                 extent_offset: 0,
             });
-            children.push((fname.as_bytes().to_vec(), 0x8000_0000 | fidx));
+            children.push((fname, 0x8000_0000 | fidx));
         }
-        children.sort_by(|a, b| a.0.cmp(&b.0));
+        children.sort_by_key(|&(name, _)| name);
 
         let first = kids.len() as u32;
         let cnt = children.len() as u32;
@@ -1177,7 +1220,8 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
     }
     let file_size = cur_blob;
 
-    let mut toc = vec![0u8; toc_size as usize];
+    let mut out = vec![0u8; file_size as usize];
+    let toc = &mut out[toc_offset as usize..(toc_offset + toc_size) as usize];
     toc[0..4].copy_from_slice(&TOC_MAGIC);
     toc[4..8].copy_from_slice(&(npk as u32).to_le_bytes());
     toc[8..16].copy_from_slice(&nd.to_le_bytes());
@@ -1225,9 +1269,8 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
     }
     toc[o_pool as usize..].copy_from_slice(&pool);
 
-    let toc_sha: [u8; 32] = Sha256::digest(&toc).into();
+    let toc_sha: [u8; 32] = Sha256::digest(toc).into();
 
-    let mut out = vec![0u8; file_size as usize];
     out[0..4].copy_from_slice(&NUP_MAGIC);
     out[4..6].copy_from_slice(&(NUP_SUPERBLOCK_SIZE as u16).to_le_bytes());
     out[6..8].copy_from_slice(&1u16.to_le_bytes());
@@ -1238,7 +1281,6 @@ pub fn build_nup(packages: &[NupBuildPackage<'_>]) -> Vec<u8> {
     out[64..72].copy_from_slice(&file_size.to_le_bytes());
     out[72..76].copy_from_slice(&(npk as u32).to_le_bytes());
 
-    out[toc_offset as usize..toc_offset as usize + toc.len()].copy_from_slice(&toc);
     for f in &files {
         if !f.bytes.is_empty() {
             let at = f.extent_offset as usize;

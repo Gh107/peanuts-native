@@ -24,7 +24,7 @@ pub struct PnSixAxisState {
     pub _pad: u32,
 }
 const _: () = assert!(size_of::<PnSixAxisState>() == 0x60);
-fn state(tick: i64, motion: Option<&PnMotion>, shake_ns: i64) -> PnSixAxisState {
+pub(crate) fn state(tick: i64, motion: Option<&PnMotion>, shake_ns: i64) -> PnSixAxisState {
     let mut s = PnSixAxisState {
         delta_ns: PN_SIX_AXIS_PERIOD_NS,
         sampling: tick,

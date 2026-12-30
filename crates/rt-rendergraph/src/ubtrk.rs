@@ -79,9 +79,31 @@ impl PnRgUbTracker {
         self.lo = self.lo.min(addr);
         self.hi = self.hi.max(hi);
         let n = self.ranges().len();
-        if let Some(r) = self.e[..n].iter_mut().find(|r| r.lo <= hi && addr <= r.hi) {
-            r.lo = r.lo.min(addr);
-            r.hi = r.hi.max(hi);
+        if let Some(i) = self.e[..n].iter().position(|r| r.lo <= hi && addr <= r.hi) {
+            let mut merged = self.e[i];
+            if addr >= merged.lo && hi <= merged.hi {
+                return;
+            }
+            merged.lo = merged.lo.min(addr);
+            merged.hi = merged.hi.max(hi);
+            // Entries are disjoint and non-touching. A bridging write may
+            // reach several later entries, but cannot reach an earlier one
+            // without having matched it first. Order is immaterial.
+            let mut j = i + 1;
+            let mut end = n;
+            while j < end {
+                let r = self.e[j];
+                if r.lo <= merged.hi && merged.lo <= r.hi {
+                    merged.lo = merged.lo.min(r.lo);
+                    merged.hi = merged.hi.max(r.hi);
+                    end -= 1;
+                    self.e[j] = self.e[end];
+                } else {
+                    j += 1;
+                }
+            }
+            self.e[i] = merged;
+            self.n = end as i32;
             return;
         }
         if n >= TRACKED {
@@ -344,6 +366,29 @@ mod tests {
             n,
             cap: n,
             data: std::ptr::null_mut(),
+        }
+    }
+
+    #[test]
+    fn bridging_a_full_table_releases_slots_and_keeps_exact_hazards() {
+        let mut t = tracker(2);
+        for i in (0..TRACKED as u64).rev() {
+            t.add(i * 16, 4);
+        }
+        t.add(4, 16 * 125 - 4);
+        assert_eq!(t.n, 3);
+        t.add(4096, 4);
+        assert!(!t.overflow);
+        for addr in 0..=4100 {
+            let hazard = addr < 2004
+                || (2016..2020).contains(&addr)
+                || (2032..2036).contains(&addr)
+                || (4096..4100).contains(&addr);
+            assert_eq!(
+                t.overlaps(&[ent(addr, 1)], addr, addr + 1),
+                hazard,
+                "{addr}"
+            );
         }
     }
 

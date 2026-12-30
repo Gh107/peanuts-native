@@ -113,9 +113,67 @@ pub unsafe extern "C" fn pn_hz_av1_rows(
     }
 }
 
+/// Geometry of the NV12 chroma plane and sampling steps in dav1d's source planes.
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PnAv1PicturePlan {
+    pub chroma_width: i32,
+    pub chroma_height: i32,
+    pub column_step: i32,
+    pub row_step: i32,
+    pub monochrome: bool,
+    pub colour: i32,
+}
+
+/// Dav1dPixelLayout orders the four layouts I400, I420, I422, I444.
+/// Unspecified matrix coefficients follow VideoToolbox at the 720-line boundary.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_av1_picture_plan(
+    width: i32,
+    height: i32,
+    layout: i32,
+    matrix: u32,
+) -> PnAv1PicturePlan {
+    let colour = match matrix {
+        1 => 2, // BT.709
+        2 if height >= 720 => 2,
+        9 | 10 => 5, // BT.2020 non-constant or constant luminance
+        _ => 1,      // BT.601
+    };
+    PnAv1PicturePlan {
+        chroma_width: width / 2 + width % 2,
+        chroma_height: height / 2 + height % 2,
+        column_step: if layout == 3 { 2 } else { 1 },
+        row_step: if layout == 1 { 1 } else { 2 },
+        monochrome: layout == 0,
+        colour,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dav1d_chroma_and_matrix_follow_the_decoded_picture() {
+        for (layout, mono, dx, dy) in [
+            (0, true, 1, 2),
+            (1, false, 1, 1),
+            (2, false, 1, 2),
+            (3, false, 2, 2),
+        ] {
+            let p = pn_hz_av1_picture_plan(1279, 719, layout, 2);
+            assert_eq!((p.chroma_width, p.chroma_height, p.colour), (640, 360, 1));
+            assert_eq!((p.monochrome, p.column_step, p.row_step), (mono, dx, dy));
+        }
+        for (matrix, colour) in [(1, 2), (2, 2), (6, 1), (9, 5), (10, 5), (0, 1)] {
+            let p = pn_hz_av1_picture_plan(1280, 720, 1, matrix);
+            assert_eq!(
+                (p.chroma_width, p.chroma_height, p.colour),
+                (640, 360, colour)
+            );
+        }
+    }
 
     #[test]
     fn chroma_probe_needs_eight_complete_rows() {

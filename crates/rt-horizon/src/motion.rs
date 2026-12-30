@@ -14,7 +14,9 @@
 //! The gyro is integrated into the orientation, and the measured gravity pulls its tilt back while the acceleration is
 //! near 1 G (Mahony). Yaw drifts freely, as on the console without a recenter.
 //!
-//! The C side keeps the sources, their locks, times and histories, and reads the switches.
+//! [live] keeps the sources and their histories. The C side reads the switches and clocks.
+
+pub mod live;
 
 use std::f32::consts::PI;
 use std::ffi::{CStr, c_char};
@@ -355,9 +357,58 @@ pub unsafe extern "C" fn pn_hz_motion_fill(
     }
 }
 
+/// A zeroed estimator for one Android sensor queue. Carry the preceding
+/// window only across adjacent windows, never across a long sleep.
+#[repr(C)]
+#[derive(Default)]
+pub struct PnSensorSkew {
+    start: u64,
+    current: i64,
+    previous: i64,
+    have_current: bool,
+    have_previous: bool,
+}
+
+pub const NXIN_SENSOR_LAG_OK_NS: i64 = 20_000_000;
+
+/// Excess lag of the fastest batch in the last half to one second.
+/// The caller shifts every timestamp in this batch by the same amount.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_sensor_skew_feed(s: &mut PnSensorSkew, now: u64, lag: i64) -> i64 {
+    const WINDOW: u64 = 500_000_000;
+    let elapsed = now.wrapping_sub(s.start);
+    if !s.have_current || elapsed >= WINDOW {
+        s.have_previous = s.have_current && elapsed < 2 * WINDOW;
+        s.previous = s.current;
+        s.current = lag;
+        s.have_current = true;
+        s.start = now;
+    } else {
+        s.current = s.current.min(lag);
+    }
+    let best = if s.have_previous {
+        s.previous.min(s.current)
+    } else {
+        s.current
+    };
+    best.max(NXIN_SENSOR_LAG_OK_NS) - NXIN_SENSOR_LAG_OK_NS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skew_ignores_one_late_batch_but_resets_after_sleep() {
+        let mut s = PnSensorSkew::default();
+        let mut feed = |ms, lag| pn_hz_sensor_skew_feed(&mut s, ms, lag);
+        assert_eq!(feed(0, 20_000_001), 1);
+        assert_eq!(feed(499_999_999, -1), 0);
+        assert_eq!(feed(500_000_000, 90_000_000), 0);
+        assert_eq!(feed(1_000_000_000, 100_000_000), 70_000_000);
+        assert_eq!(feed(2_000_000_000, 5_000_000_000), 4_980_000_000);
+        assert_eq!(feed(2_000_000_001, i64::MIN), 0);
+    }
 
     const STEP: f32 = 1.0 / 250.0;
     const FLAT: Vec3 = [0.0, 0.0, -1.0];

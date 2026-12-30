@@ -87,3 +87,4 @@ branch	if (DRAW_CFG_GET(sb_unbounded, 1))	ssbo_desc	69b033f34c	gone			replaced b
 branch	else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), DRAW_LIVE_I32(rg_rules, -1)))	vka_rp_end_why	69b033f34c	gone			replaced by per-submission cached g_rg_rules snapshotted in vka_draw_sub_begin
 branch	if (draw && !V.mesh && !V.memu && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -1), PN_RG_RULE_B2_UB_KEEP))	vka_ub_flush_before	69b033f34c	gone			replaced by per-submission cached g_rg_rules snapshotted in vka_draw_sub_begin
 branch	if (n && DRAW_LIVE_BOOL(rd_gw, 1) && vka_tex_gw_has() && vka_cpu_read_gpu(addr, n, out))	rd_cb	b677c40b29	gone			replaced by single vka_cpu_read_gpu call before checking rd_gw and vka_tex_gw_overlay so misses avoid a second read
+function	prepass_listed			moved	crates/rt-rendergraph/src/prepass.rs::observe	crates/rt-rendergraph/src/prepass.rs::prepass_reports_only_new_unlisted_pairs

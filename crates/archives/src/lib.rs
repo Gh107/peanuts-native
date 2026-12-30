@@ -11,6 +11,7 @@ pub mod bounded;
 pub mod cityhash;
 pub mod error;
 pub mod lz4_block;
+pub mod lz4_frame;
 pub mod lzma_raw;
 pub mod nso;
 pub mod nup;

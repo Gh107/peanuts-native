@@ -465,8 +465,8 @@ fn saber_sdc_both_framings_and_wired_pk_pkh_directory_scan() {
     let td = std::env::temp_dir().join(format!("peanuts_saber_pk_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&td);
     std::fs::create_dir_all(&td).unwrap();
-    std::fs::write(td.join("archive00.pk"), &pk).unwrap();
-    std::fs::write(td.join("archive00.pkh"), &pkh).unwrap();
+    std::fs::write(td.join("archive00.Pk"), &pk).unwrap();
+    std::fs::write(td.join("archive00.pKh"), &pkh).unwrap();
 
     let mut out_dir = ShaderCollector::new(Default::default());
     scan_directory(&td, &mut out_dir, DEFAULT_MAX_BLOB_BYTES).unwrap();

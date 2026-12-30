@@ -6,3 +6,4 @@ branch	else if (!strcmp(key, "DM_FPS_HOLD"))	ctl_sync_live_key		gone			dead: the
 branch	else if (!strcmp(key, "DM_FPS_HOLD60"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
 branch	if (!strcmp(key, "DM_FPS_LIMIT"))	ctl_sync_live_key		gone			replaced by nxhost_fps_limit_set in vka_ctl.c apply: the field of PnLiveControls it stored had no reader
 branch	else if (!strcmp(key, "DM_FPS_TARGET"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
+function	ctl_parse_bool			moved	crates/rt-config/src/live.rs::live_control_bool	crates/rt-vk-backend/src/driver_env.rs::live_boolean_uses_the_whole_control_value

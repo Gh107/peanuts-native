@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_gate_nested			moved	crates/rt-scheduler/src/thread_slots/gate.rs::dm_gate_nested	crates/rt-scheduler/src/thread_slots/gate.rs::nested_gate_aborts	Abort on recursive SVC gate entry.
+function	gslot_key_init			moved	crates/rt-scheduler/src/thread_slots/gate.rs::slot	crates/rt-scheduler/src/thread_slots/gate.rs::gate_and_tls_survive_reinitialization	Check table alignment and create the slot key once.
+function	gslot_release			moved	crates/rt-scheduler/src/thread_slots/gate.rs::release	crates/rt-scheduler/src/thread_slots/gate.rs::gate_and_tls_survive_reinitialization	Return the slot at pthread exit.
+function	guest_gate_stack			moved	crates/rt-scheduler/src/thread_slots/gate.rs::guest_gate_stack	crates/rt-scheduler/src/thread_slots/gate.rs::gate_and_tls_survive_reinitialization	Select the pthread stack or a guarded mapping.
+function	guest_thread_init			moved	crates/rt-scheduler/src/thread_slots.rs::guest_thread_init	engine/host/tests/t_thread_leak.c::main	Initialize guest slots and retain the original allocations.
+function	guest_thread_set_id			moved	crates/rt-scheduler/src/thread_slots.rs::guest_thread_set_id	engine/host/tests/t_thread_leak.c::main	Write the SDK mutex owner word.
+function	own_free			moved	crates/rt-scheduler/src/thread_slots.rs::release	engine/host/tests/t_thread_leak.c::main	Release the original TLS and TLR allocations.
+function	own_key_init			moved	crates/rt-scheduler/src/thread_slots.rs::key	engine/host/tests/t_thread_leak.c::main	Create the private ownership key once.

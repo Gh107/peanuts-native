@@ -87,10 +87,27 @@ public final class RustPackCutoverJvmTest {
         RustPackCutover.Decision optOutDecision = RustPackCutover.decideSplit(romfsFile.toFile(), optOutEnv, false);
         check(!optOutDecision.eligible && optOutDecision.reason.contains("PN_RUST_SPLIT=0"), "PN_RUST_SPLIT=0 must disable");
 
-        // Python-only flag opt-out
+        // The descriptor must belong to this exact input.
         Map<String, String> fdEnv = new LinkedHashMap<>();
         fdEnv.put("DM_NUP_FD", "42:/data/user/0/game.nup");
-        check(!RustPackCutover.decideSplit(nupFile.toFile(), fdEnv, false).eligible, "DM_NUP_FD must fall back");
+        check(!RustPackCutover.decideSplit(nupFile.toFile(), fdEnv, false).eligible, "mismatched descriptor");
+        String stand = tmp.resolve("picked.nup").toAbsolutePath().toString();
+        fdEnv.put("DM_NUP_FD", "../bad:" + stand);
+        check(!RustPackCutover.decideSplit(new File(stand), fdEnv, false).eligible, "malformed descriptor");
+        Path proc = Path.of("/proc/self/fd");
+        if (Files.isDirectory(proc)) {
+            try (var held = Files.newInputStream(nupFile); var descriptors = Files.list(proc)) {
+                Path fd = descriptors.filter(p -> {
+                    try { return Files.isSameFile(p, nupFile); }
+                    catch (java.io.IOException ignored) { return false; }
+                }).findFirst().orElseThrow();
+                fdEnv.put("DM_NUP_FD", fd.getFileName() + ":" + stand);
+                check(RustPackCutover.decideSplit(new File(stand), fdEnv, false).eligible, "picked split");
+                check((fd + "#base").equals(RustPackCutover.rustNupSpec(stand + "#base", fdEnv)), "picked selector");
+                check(RustPackCutover.rustNupSpec(stand + ".nup", fdEnv) == null, "prefix collision");
+                check(held.read() >= 0, "original descriptor still readable");
+            }
+        }
 
         // 2. Fallback when native libpeanuts_pack.so is unavailable (PnkNative)
         List<String> unavailLogs = new ArrayList<>();
@@ -199,7 +216,7 @@ public final class RustPackCutoverJvmTest {
         check(!Files.exists(packErrOut.resolve("main.patched.bin")), "partial main.patched.bin must be cleaned");
         check(!Files.exists(packErrOut.resolve("sdk.android.key")), "stale sdk.android.key must be cleaned");
 
-        // 8. Profile-aware fast-skip for unsupported containers (#UE3@, .cmp#, .arc#, #SNVN@, .cpk@, .ttarch, .xnb, runtime, empty)
+        // 8. Profile-aware fast-skip for unsupported containers (#UE3@, .arc#, #SNVN@, .cpk@, .ttarch, .xnb, runtime, empty)
         Path repoRoot = Path.of(args[1]);
         Path batmanMap = repoRoot.resolve("games/0100E870163CA000/shader_map.tsv");
         if (!Files.isRegularFile(batmanMap)) {
@@ -240,9 +257,15 @@ public final class RustPackCutoverJvmTest {
                     "supported profile shader_map.tsv must remain eligible");
         }
 
+        Path cmp = tmp.resolve("cmp.tsv");
+        Files.writeString(cmp, RustPackCutover.EXPECTED_MAP_HEADER
+                + "\npkg.bin\t0\tvertex\t0123456789abcdef\t/HAL/test.cmp#BNSH@0x10#var0\n",
+                StandardCharsets.UTF_8);
+        check(RustPackCutover.decideSplit(nupFile.toFile(), "nup", null, false, false, false,
+                cmp.toFile()).eligible, "size-prefixed .cmp profiles should reach the Rust decoder");
+
         // Synthetic marker matrix + empty map
         String[] badSources = {
-            "/HAL/test.cmp#0@0x10",
             "/romfs/a.arc#1@0x10",
             "main@0x10#SNVN@0x20",
             "/CPKs/data.cpk@0x10",
@@ -263,14 +286,14 @@ public final class RustPackCutoverJvmTest {
         check(RustPackCutover.unsupportedProfileSplitReason(emptyMap.toFile()) != null,
                 "empty shader_map.tsv must fast-skip");
 
-        // All checked-in games/*/shader_map.tsv must parse without errors; UE3/CMP/ARC/SNVN/CPK/TTARCH/XNB denied
+        // All checked-in games/*/shader_map.tsv must parse without errors; UE3/ARC/SNVN/CPK/TTARCH/XNB denied
         try (var stream = Files.list(repoRoot.resolve("games"))) {
             for (Path gdir : stream.toList()) {
                 Path sm = gdir.resolve("shader_map.tsv");
                 if (!Files.isRegularFile(sm)) continue;
                 String deny = RustPackCutover.unsupportedProfileSplitReason(sm.toFile());
                 String head = Files.readString(sm, StandardCharsets.UTF_8);
-                if (head.contains("#UE3@") || head.contains(".cmp#") || head.contains("#SNVN@") || head.contains(".cpk@")) {
+                if (head.contains("#UE3@") || head.contains("#SNVN@") || head.contains(".cpk@")) {
                     check(deny != null, "expected deny for game " + gdir.getFileName());
                 }
             }

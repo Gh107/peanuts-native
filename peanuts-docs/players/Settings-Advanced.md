@@ -48,14 +48,17 @@ These are in the Advanced group, collapsed. None is measured on every game.
 
 ### Rows for less input delay
 
-Four separate switches, all off by default. Each helps some games and does nothing for others, so try one at a time. They are behind **Experimental**. The last three need a restart of the game and stay off with frame generation and in local play. Leave **GPU-side wait** off with frame generation: it can show black bands on some devices.
+Turn on **Experimental** or search for **latency** in **Advanced**. Tap **Compare input lag settings** to see when to try each one. Change one setting at a time, restart the game and compare the same scene. If the game slows down or stutters, restore your previous setting.
 
-| Row | What On does | Try this if |
+| Setting | When to try it | What to watch for |
 |---|---|---|
-| **GPU-side wait** | the GPU instead of a CPU thread waits for the finished frame before it goes to the screen | controls feel late in any game |
-| **Limit queued frames** | a new frame starts only once the last one is on its way to the screen | controls feel late in a heavy game |
-| **Early frame handoff** | a finished frame does not wait for the frame rate cap; the next one still starts on time | controls feel late with a frame rate cap |
-| **Input prediction** | the game reads input later in the frame, when the last frames say there is time | controls feel late in a game that runs at full speed |
+| **Input prediction** | Jumps or dodges feel late at a steady frame rate. | Reading input later leaves less time to draw a busy scene. |
+| **Queue drain** | Controls still feel delayed several seconds after a stutter. | Waiting one extra display refresh helps clear the backlog but can cause a brief hitch. |
+| **Early frame handoff** | The game holds its frame rate cap but controls feel slow. | Sending finished frames early can make motion uneven when the frame rate varies. |
+| **GPU-side wait** | Controls feel late with frame generation off. | Moving the wait from the CPU to the GPU can cause stutter. Leave it off with frame generation to avoid black bands on some devices. |
+| **Limit queued frames** | The camera trails the stick even when motion looks smooth. | The game waits for the display thread to take the previous frame before starting the next one. This can lower FPS. |
+
+With frame generation or local play, only **GPU-side wait** can take effect. **Limit queued frames** controls when each frame starts. [Queue drain](../development/android/TESTING.md#input-latency-during-play) only intervenes after a backlog lasts four seconds, at most once every ten seconds.
 
 Rows that a launcher control sets (**Frame rate cap**, **Classic render passes**, **Background pipelines**, **RAM saver**, **Motion sensitivity**, **Full vegetation**, **Game language**, **GPU timing**, **GPU driver**, **Rumble**) are described on [Settings: Performance](Settings-Performance.md), [Settings: Game](Settings-Game.md) and [Settings: Controls](Settings-Controls.md).
 

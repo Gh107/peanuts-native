@@ -479,12 +479,41 @@ public final class Nup {
         List<Node> out = new ArrayList<>();
         if (!dir.dir) return out;
         try (Source r = source(file)) {
-            long kids = (offKids + 4 * (dir.firstChild + dir.childCount));
-            if (kids > poolOff) throw new IOException(file.getName() + ": a directory's children past the table");
-            byte[] ids = toc(r, offKids + 4 * dir.firstChild, (int) (4 * dir.childCount));
+            byte[] ids = toc(r, childOffset(dir), (int) (4 * dir.childCount));
             for (int i = 0; i < dir.childCount; i++) out.add(node(r, u32(ids, 4 * i)));
         }
         return out;
+    }
+
+    private long childOffset(Node dir) throws IOException {
+        if (offKids + 4 * (dir.firstChild + dir.childCount) > poolOff)
+            throw new IOException(file.getName() + ": a directory's children past the table");
+        return offKids + 4 * dir.firstChild;
+    }
+
+    // NUP children are sorted by unsigned UTF-8 bytes, including the TOC built by Nsp.
+    private Node child(Source r, Node dir, String name) throws IOException {
+        if (!dir.dir) return null;
+        long start = childOffset(dir), lo = 0, hi = dir.childCount;
+        byte[] key = name.getBytes(StandardCharsets.UTF_8);
+        while (lo < hi) {
+            long mid = (lo + hi) >>> 1;
+            Node candidate = node(r, u32(toc(r, start + 4 * mid, 4), 0));
+            int cmp = compareNames(candidate.name.getBytes(StandardCharsets.UTF_8), key);
+            if (cmp < 0) lo = mid + 1;
+            else if (cmp > 0) hi = mid;
+            else return candidate;
+        }
+        return null;
+    }
+
+    static int compareNames(byte[] a, byte[] b) {
+        int n = Math.min(a.length, b.length);
+        for (int i = 0; i < n; i++) {
+            int c = (a[i] & 0xff) - (b[i] & 0xff);
+            if (c != 0) return c;
+        }
+        return a.length - b.length;
     }
 
     /** A directory by its index (a package's root, exefs or romfs) */
@@ -498,18 +527,19 @@ public final class Nup {
     /** The node at a path inside a package ("exefs/main", "romfs"), null when there is none. exefs and romfs go through the package record (SPEC §3.1.3) */
     Node lookup(Pkg p, String path) throws IOException {
         String[] parts = path.isEmpty() ? new String[0] : path.split("/");
-        Node at;
+        long root;
         int i = 0;
-        if (parts.length > 0 && parts[0].equals("exefs")) { at = dir(p.exefsDir); i = 1; }
-        else if (parts.length > 0 && parts[0].equals("romfs")) { at = dir(p.romfsDir); i = 1; }
-        else at = dir(p.rootDir);
-        for (; at != null && i < parts.length; i++) {
-            if (parts[i].isEmpty()) continue;
-            Node next = null;
-            for (Node c : children(at)) if (c.name.equals(parts[i])) { next = c; break; }
-            at = next;
+        if (parts.length > 0 && parts[0].equals("exefs")) { root = p.exefsDir; i = 1; }
+        else if (parts.length > 0 && parts[0].equals("romfs")) { root = p.romfsDir; i = 1; }
+        else root = p.rootDir;
+        if (root == NONE) return null;
+        try (Source r = source(file)) {
+            Node at = node(r, root);
+            for (; at != null && i < parts.length; i++) {
+                if (!parts[i].isEmpty()) at = child(r, at, parts[i]);
+            }
+            return at;
         }
-        return at;
     }
 
     /** A file's bytes: max &lt; 0 all of them (checked against its SHA-256), else at least its first max bytes (fewer when it is shorter) */

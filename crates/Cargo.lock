@@ -867,6 +867,7 @@ dependencies = [
  "archives",
  "crc32fast",
  "hex",
+ "memchr",
  "miniz_oxide",
  "rayon",
  "sha2",
