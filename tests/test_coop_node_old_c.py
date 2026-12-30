@@ -164,8 +164,8 @@ class TestCoopNodeOldC(unittest.TestCase):
     def test_the_node_of_the_environment(self) -> None:
         uid = "0123456789abcdef0123456789abcdef"
         for env in ({}, {"DM_COOP": ""}, {"DM_COOP": "off", "DM_UID": uid}, {"DM_COOP": "auto"}, {"DM_COOP": "auto:7000", "DM_UID": uid, "DM_COOP_DISCOVERY": "0"},
-                    {"DM_COOP": "auto", "DM_COOP_JOIN": "10.0.0.2:5"}, {"DM_COOP": "auto", "DM_COOP_JOIN": "8.8.8.8"}, {"DM_COOP": "auto", "DM_COOP_JOIN": "1" * 64},
-                    {"DM_COOP": "host:0", "DM_COOP_JOIN": "10.0.0.2", "DM_COOP_TCP": "1"}, {"DM_COOP": "join:26.1.2.3", "DM_UID": "x"}, {"DM_COOP": "nonsense"},
+                    {"DM_COOP": "auto", "DM_COOP_JOIN": "169.254.0.2:5"}, {"DM_COOP": "auto", "DM_COOP_JOIN": "8.8.8.8"}, {"DM_COOP": "auto", "DM_COOP_JOIN": "1" * 64},
+                    {"DM_COOP": "host:0", "DM_COOP_JOIN": "169.254.0.2", "DM_COOP_TCP": "1"}, {"DM_COOP": "join:26.1.2.3", "DM_UID": "x"}, {"DM_COOP": "nonsense"},
                     {"DM_COOP": "join:127.0.0.1", "DM_COOP_INTERNET": "1", "DM_COOP_ROOM": ROOM, "DM_COOP_RELAY": "9.9.9.9", "DM_COOP_TCP": "0"},
                     {"DM_COOP": "auto", "DM_COOP_INTERNET": "0", "DM_COOP_RELAY": "9.9.9.9"}):
             with self.subTest(env=env):
