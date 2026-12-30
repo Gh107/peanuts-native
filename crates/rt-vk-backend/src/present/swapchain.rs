@@ -669,7 +669,7 @@ impl PnVkbPresent {
             && caps.turns & caps.turn != 0
             && caps.usages & USAGE_COLOR != 0
             && Self::turning_wanted(&gpu);
-        let turn = if can_turn && self.turned.ready(&gpu, &self.host, pick.format) {
+        let turn = if can_turn && self.turned.ready(&gpu, pick.format) {
             caps.turn
         } else if caps.turns & UPRIGHT != 0 {
             UPRIGHT
@@ -764,7 +764,7 @@ impl PnVkbPresent {
             return false;
         }
         if turns(turn) || at.host.swap_rb {
-            self.turned.ready(&gpu, &self.host, pick.format);
+            self.turned.ready(&gpu, pick.format);
         }
         let Some(at) = self.at() else { return false };
         for i in 0..sc.count as usize {

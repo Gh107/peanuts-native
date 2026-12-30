@@ -2775,15 +2775,12 @@ typedef struct PnVkbExecDevice {
      */
     double tick_ns;
     /**
-     * The present's rotation vertex shader, and the pixel shaders that write a push constant as a float, an unsigned and a
-     * signed colour.
+     * Pixel shaders for float, unsigned and signed colour clears.
      */
-    struct PnVkbSpirv triangle;
     struct PnVkbSpirv fills[3];
     /**
-     * Its pixel shader, which samples a colour, and those that write the sampled depth, of a texture and of sample 0.
+     * Pixel shaders for sampled depth and sample zero.
      */
-    struct PnVkbSpirv turn;
     struct PnVkbSpirv depth_copy;
     struct PnVkbSpirv depth_resolve;
     /**
@@ -3425,9 +3422,9 @@ typedef struct PnVkbUpscaleHost {
  */
 typedef struct PnVkbDlssHost {
     /**
-     * Compiled SPIR-V words/bytes for `PN_VKB_DLSS_PIPE_*`, kept in C headers (`vka_dlss_fsr.h`, `gsr2/vka_gsr2_spv.h`).
+     * Snapdragon GSR2 convert, activate and upscale (gsr2/vka_gsr2_spv.h).
      */
-    struct PnVkbSpirv shaders[PN_VKB_DLSS_NPIPE];
+    struct PnVkbSpirv gsr2[3];
     /**
      * Whether `VK_KHR_push_descriptor` is enabled on the device.
      */
@@ -4502,13 +4499,6 @@ typedef struct PnVkbPresentHost {
      * The corner chosen for an overlay block (0 the top left; `overlay.rs` `place`), null = the usual one.
      */
     int (*corner)(int slot, int usual);
-    /**
-     * SPIR-V of `rot.vert` and `rot.frag`, which the replay's scaled copies draw with, too. Sizes in bytes.
-     */
-    const uint32_t *turn_vertex;
-    size_t turn_vertex_size;
-    const uint32_t *turn_fragment;
-    size_t turn_fragment_size;
     /**
      * `vkGetInstanceProcAddr` and the `VkInstance`, for the window system's functions.
      */
@@ -9004,8 +8994,7 @@ void pn_vkb_async_line(char *out, size_t n);
  *
  * # Safety
  *
- * `host` points to a table whose functions are what they are named after and whose shaders outlive the process's Vulkan
- * device.
+ * `host` points to a table whose functions are what they are named after.
  */
 struct PnVkbPresent *pn_vkb_present_new(const struct PnVkbPresentHost *host);
 

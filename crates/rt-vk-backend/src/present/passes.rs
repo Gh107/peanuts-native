@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! The picture drawn into a swapchain image: turned, scaled with FSR 1 or SGSR 1, or with the CRT look.
 
-use super::shaders::{CRT, EASU, RCAS, SGSR, VERTEX};
+use super::shaders::{CRT, EASU, RCAS, ROT_FRAG, ROT_VERT, SGSR, VERTEX};
 use super::vk::*;
 use super::{Gpu, PN_VKB_PRESENT_SLOTS as SLOTS, PnVkbPresentHost};
 use super::{PnVkbPresentPicture as Picture, PnVkbPresentTarget as Target};
@@ -395,22 +395,6 @@ pub(super) struct Turned {
 /// The constants of `rot.vert`: texture coordinates from the viewport's own 0 to 1.
 pub(super) type TurnConstants = [f32; 6];
 
-/// The shaders of the turned copy.
-///
-/// # Safety
-///
-/// `host` is the one [`super::pn_vkb_present_new`] was given.
-unsafe fn turn_code(host: &PnVkbPresentHost) -> [&'static [u32]; 2] {
-    // SAFETY: as documented there.
-    let code = |at: *const u32, size: usize| unsafe {
-        std::slice::from_raw_parts(at, size / size_of::<u32>())
-    };
-    [
-        code(host.turn_vertex, host.turn_vertex_size),
-        code(host.turn_fragment, host.turn_fragment_size),
-    ]
-}
-
 // Keep the old format and handle together until earlier presents finish.
 pub(super) fn retire_pipeline(
     pipeline: &mut u64,
@@ -514,7 +498,7 @@ impl Turned {
         self.state == State::Failed
     }
 
-    pub fn ready(&mut self, gpu: &Gpu, host: &PnVkbPresentHost, format: i32) -> bool {
+    pub fn ready(&mut self, gpu: &Gpu, format: i32) -> bool {
         match self.state {
             State::Ready(f) if f == format => return true,
             State::Failed => return false,
@@ -541,7 +525,7 @@ impl Turned {
                 }
             }
         }
-        match self.pipeline(gpu, host, format, false) {
+        match self.pipeline(gpu, format, false) {
             Ok(made) => {
                 self.pipeline = made;
                 self.state = State::Ready(format);
@@ -558,15 +542,8 @@ impl Turned {
     }
 
     /// With the kit there: a pipeline that writes the picture as it is, or (`blend`) premultiplied over the image.
-    pub fn pipeline(
-        &self,
-        gpu: &Gpu,
-        host: &PnVkbPresentHost,
-        format: i32,
-        blend: bool,
-    ) -> Result<u64, i32> {
-        // SAFETY: the host of the present's steps.
-        gpu.pipeline(unsafe { turn_code(host) }, format, self.kit.layout, blend)
+    pub fn pipeline(&self, gpu: &Gpu, format: i32, blend: bool) -> Result<u64, i32> {
+        gpu.pipeline([&ROT_VERT, &ROT_FRAG], format, self.kit.layout, blend)
     }
 
     /// After [`Self::ready`].

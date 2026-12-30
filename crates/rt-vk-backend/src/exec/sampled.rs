@@ -165,7 +165,7 @@ impl Kept {
                 ..Default::default()
             })?;
             self.layout = d.layout_with(&[self.set_layout], BOTH_STAGES, MAP_AND_BIT)?;
-            self.triangle = d.shader(&d.d.triangle)?;
+            self.triangle = d.shader(&super::TRIANGLE)?;
             Ok(())
         };
         let made = make();
@@ -241,7 +241,7 @@ impl Kept {
         let (format, samples, channels) = key;
         let mut make = || {
             self.setup(d)?;
-            once(&mut self.color, || d.shader(&d.d.turn))?;
+            once(&mut self.color, || d.shader(&super::TURN))?;
             let blend = [0, 0, 0, 0, 0, 0, 0, channels];
             let shaders = (self.triangle, self.color);
             let into = rect::Target::Color(format, &blend);

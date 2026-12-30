@@ -29,6 +29,7 @@ pub mod clears;
 pub mod completion;
 pub mod conditions;
 pub mod copies;
+mod dlss_shaders;
 pub mod gbar;
 pub mod instance;
 pub mod kept_targets;
@@ -313,12 +314,9 @@ pub struct PnVkbExecDevice {
     pub depth_clear: i32,
     /// Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
     pub tick_ns: f64,
-    /// The present's rotation vertex shader, and the pixel shaders that write a push constant as a float, an unsigned and a
-    /// signed colour.
-    pub triangle: PnVkbSpirv,
+    /// Pixel shaders for float, unsigned and signed colour clears.
     pub fills: [PnVkbSpirv; 3],
-    /// Its pixel shader, which samples a colour, and those that write the sampled depth, of a texture and of sample 0.
-    pub turn: PnVkbSpirv,
+    /// Pixel shaders for sampled depth and sample zero.
     pub depth_copy: PnVkbSpirv,
     pub depth_resolve: PnVkbSpirv,
     /// Descriptors are pushed; else the replay has sets.
@@ -335,6 +333,18 @@ pub struct PnVkbSpirv {
     pub words: *const u32,
     pub bytes: usize,
 }
+
+impl PnVkbSpirv {
+    const fn from_words(code: &'static [u32]) -> Self {
+        Self {
+            words: code.as_ptr(),
+            bytes: size_of_val(code),
+        }
+    }
+}
+
+const TRIANGLE: PnVkbSpirv = PnVkbSpirv::from_words(&crate::present::shaders::ROT_VERT);
+const TURN: PnVkbSpirv = PnVkbSpirv::from_words(&crate::present::shaders::ROT_FRAG);
 
 /// What this part keeps.
 struct Exec {
