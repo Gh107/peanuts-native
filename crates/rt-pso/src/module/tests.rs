@@ -585,6 +585,36 @@ fn a_careful_module_has_no_names_and_no_specialization() {
 }
 
 #[test]
+fn a_careful_vertex_shader_without_what_its_pixel_shader_never_reads() {
+    let m = Maker::new(host());
+    // the pixel shader reads location 3, the vertex shader writes location 0
+    let mut elsewhere = FS_LOC0.to_vec();
+    let at = elsewhere.windows(2).position(|x| x == [30, 0]).unwrap();
+    elsewhere[at + 1] = 3;
+    let lib = |stage, w: &[u32]| image(stage, 0, Vec::new(), w.to_vec(), &[BASE]);
+    let (vs, meets, misses) = (lib(VS, &VS_LOC0), lib(FS, &FS_LOC0), lib(FS, &elsewhere));
+    let careful = PnModuleRecipe {
+        careful: true,
+        ..Default::default()
+    };
+    let trimmed = |fs: &Image| m.trimmed(&vs.shader(), &careful, &fs.shader());
+    assert!(trimmed(&meets).unwrap_err().contains("none is unread"));
+    let (words, unread) = trimmed(&misses).unwrap();
+    assert_eq!(unread, 1);
+    let whole = m.words(&vs.shader(), &careful, None, None).words;
+    let whole = whole.unwrap().unwrap();
+    assert!(words.len() < whole.len());
+    assert_eq!(
+        crate::gs_link::unmet(&words, &elsewhere),
+        Ok([0, 1 << 3, 0])
+    );
+    let feeding = m.feeding(&misses.shader()).unwrap();
+    assert_eq!(crate::gs_link::unmet(&feeding, &elsewhere), Ok([0; 3]));
+    let facts = m.facts(&vs.shader(), &misses.shader()).unwrap();
+    assert!(facts.starts_with("built-ins written: none"), "{facts}");
+}
+
+#[test]
 fn a_device_made_out_to_lack_the_layer_after_the_host_was_made() {
     let m = Maker::new(host());
     assert_eq!(m.way(true, false), None, "modules stay as they are");

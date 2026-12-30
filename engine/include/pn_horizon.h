@@ -3159,7 +3159,7 @@ int32_t pn_hz_audren_mix(struct PnAudrenMixer *mixer,
                          bool *loud);
 
 /**
- * Whether the host serves `audren:u`: neither renderer entry point is in the game's modules (else `hle_audren.c` runs the
+ * Whether the host serves `audren:u`: neither renderer entry point is in the game's modules (else `host_os/audio_renderer.rs` runs the
  * SDK's renderer on the CPU). Looked up once.
  *
  * # Safety
@@ -4658,6 +4658,11 @@ bool pn_hz_movie_h264_colour(const uint8_t *sps,
                              int32_t *full);
 
 /**
+ * What the profile says of movies. Called at the start of the game.
+ */
+void pn_hz_movie_profile(int32_t avc_low_latency, int32_t nv12_colorspace);
+
+/**
  * The key `nv12-colorspace` of a declared colour space: `matrix` 0 BT.601, 1 BT.709, 2 BT.2020; `full` not 0 for the full range,
  * which BT.2020 has no key of its own for. Never 0.
  */
@@ -4774,7 +4779,7 @@ size_t pn_hz_movie_ogg_page(uint8_t *out,
 /**
  * Samples per channel between consecutive window centres. The mode uses
  * ilog(mode_count - 1) bits after the packet type bit. A missing byte (-1)
- * or unused mode leaves the previous window intact, as in hle_movie.c.
+ * or unused mode leaves the previous window intact, as in the decoder.
  */
 size_t pn_hz_movie_vorbis_window(int32_t first,
                                  int32_t mode_count,

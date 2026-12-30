@@ -17,7 +17,7 @@ The Vulkan output of the replay, part by part as it leaves C. It holds:
 - the shader modules (`pipeline`): the module functions of the replay's table (`driver.rs`: pool reads reported, early kills made demotes, 64-bit addresses lowered) and each shader's modules, made once per recipe of `rt-pso` (`modules.rs`);
 - the pipeline layouts (`pipeline/layouts.rs`), one per different set 0, found by a draw's shaders without a lock;
 - the driver's pipeline cache (`pipeline/cache.rs`): its file, the stamp beside it, and the saves on a thread of their own;
-- the way into the driver's shader compiler (`pipeline/compile.rs`): the crash guard's record around each call, one call at a time where the driver needs it;
+- the way into the driver's shader compiler (`pipeline/compile.rs`): the crash guard's record around each call, one call at a time where the driver needs it, and what is tried after a crash inside it (`pipeline/make.rs`);
 - the gate of the background compiles and the list of the pipelines being made (`pipeline/gate.rs`);
 - the pipelines themselves (`pipeline/make.rs`), the only place that has the driver make one of a game's shaders (a shader part with the parts' own caches): described from the draw's key (`pipeline/describe.rs`), taken from the driver's cache, linked from parts (`pipeline/parts.rs`) or made whole;
 - the shaders the replay draws with (`pipeline/shaders.rs`): each with its base module, kept for the life of the process, and what each program resolved to; the modules derived from them (`pipeline/modules.rs`);

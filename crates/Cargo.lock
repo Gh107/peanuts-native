@@ -672,6 +672,7 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "libc",
  "rt-config",
+ "rt-scheduler",
 ]
 
 [[package]]

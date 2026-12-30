@@ -20,7 +20,6 @@ const CAP_VIEWPORT_INDEX_LAYER: u32 = 5254;
 const EXTENSION: &[u8] = b"SPV_EXT_shader_viewport_index_layer\0";
 const SPV_VERSION_1_4: u32 = 0x0001_0400;
 const SPV_VERSION_1_5: u32 = 0x0001_0500;
-const BI_POINT_SIZE: u32 = 1;
 const BI_CULL_DISTANCE: u32 = 4;
 const BI_LAYER: u32 = 9;
 const BI_VIEWPORT_INDEX: u32 = 10;
@@ -42,7 +41,7 @@ fn instructions(w: &[u32]) -> Option<Vec<Instruction<'_>>> {
     Some(all)
 }
 
-fn put(o: &mut Vec<u32>, op: u32, a: &[u32]) {
+pub(crate) fn put(o: &mut Vec<u32>, op: u32, a: &[u32]) {
     o.push((a.len() as u32 + 1) << 16 | op);
     o.extend_from_slice(a);
 }
@@ -130,19 +129,19 @@ pub fn core(w: &[u32]) -> Option<Vec<u32>> {
 }
 
 /// Where the variables of an `OpEntryPoint` begin: behind its name.
-fn interface(a: &[u32]) -> usize {
+pub(crate) fn interface(a: &[u32]) -> usize {
     let ends = |x: &u32| x.to_le_bytes().contains(&0);
     a.iter().skip(2).position(ends).map_or(a.len(), |i| i + 3)
 }
 
 /// A module's declarations, by id.
-struct Module<'a> {
-    all: Vec<Instruction<'a>>,
+pub(crate) struct Module<'a> {
+    pub all: Vec<Instruction<'a>>,
     made: HashMap<u32, Instruction<'a>>,
 }
 
 impl<'a> Module<'a> {
-    fn new(w: &'a [u32]) -> Option<Self> {
+    pub fn new(w: &'a [u32]) -> Option<Self> {
         let all = instructions(w)?;
         let global = all.iter().take_while(|i| i.0 != OP_FUNCTION);
         let made = global.filter_map(|(op, a)| {
@@ -158,33 +157,37 @@ impl<'a> Module<'a> {
     }
 
     /// The decorations of `id`, without it.
-    fn of(&self, id: u32) -> impl Iterator<Item = &'a [u32]> + '_ {
+    pub fn of(&self, id: u32) -> impl Iterator<Item = &'a [u32]> + '_ {
         let mine = move |i: &&Instruction| i.0 == OP_DECORATE && i.1[0] == id;
         self.all.iter().filter(mine).map(|i| &i.1[1..])
     }
 
-    fn members(&self, id: u32) -> impl Iterator<Item = &'a [u32]> + '_ {
+    pub fn members(&self, id: u32) -> impl Iterator<Item = &'a [u32]> + '_ {
         let mine = move |i: &&Instruction| i.0 == OP_MEMBER_DECORATE && i.1[0] == id;
         self.all.iter().filter(mine).map(|i| &i.1[1..])
     }
 
-    fn decoration(&self, id: u32, d: u32) -> Option<u32> {
+    pub fn decoration(&self, id: u32, d: u32) -> Option<u32> {
         self.of(id)
             .find(|a| a[0] == d)
             .map(|a| a.get(1).copied().unwrap_or(0))
     }
 
-    /// The outputs: each variable and the type it holds.
     fn outputs(&self) -> Vec<(u32, u32)> {
+        self.variables(SC_OUTPUT)
+    }
+
+    /// The variables of a storage class: each and the type it holds.
+    pub fn variables(&self, class: u32) -> Vec<(u32, u32)> {
         let global = self.all.iter().take_while(|i| i.0 != OP_FUNCTION);
-        let output = global.filter(|i| i.0 == OP_VARIABLE && i.1[2] == SC_OUTPUT);
-        output
+        global
+            .filter(|i| i.0 == OP_VARIABLE && i.1[2] == class)
             .filter_map(|(_, a)| Some((a[1], self.made.get(&a[0])?.1[2])))
             .collect()
     }
 
     /// The members of the block `v` that something is written to.
-    fn written(&self, v: u32) -> HashSet<u32> {
+    pub fn written(&self, v: u32) -> HashSet<u32> {
         let into = self.all.iter().filter(|i| i.0 == OP_ACCESS_CHAIN);
         let into = into.filter(|(_, a)| a.get(2) == Some(&v));
         into.filter_map(|(_, a)| self.number(*a.get(3)?)).collect()
@@ -256,23 +259,23 @@ pub fn handed_on(w: &[u32]) -> Option<Vec<u32>> {
 
 /// Builds a module: what it has declared, and the ids of another module's types in it.
 #[derive(Default)]
-struct Build {
-    bound: u32,
-    marks: Vec<u32>,
-    types: Vec<u32>,
-    code: Vec<u32>,
+pub(crate) struct Build {
+    pub bound: u32,
+    pub marks: Vec<u32>,
+    pub types: Vec<u32>,
+    pub code: Vec<u32>,
     known: HashMap<Vec<u32>, u32>,
     copied: HashMap<u32, u32>,
 }
 
 impl Build {
-    fn id(&mut self) -> u32 {
+    pub fn id(&mut self) -> u32 {
         self.bound += 1;
         self.bound
     }
 
     /// The type or constant `op` of `a`, declared once; for a constant `a` begins with its type.
-    fn declare(&mut self, op: u32, a: &[u32]) -> u32 {
+    pub fn declare(&mut self, op: u32, a: &[u32]) -> u32 {
         let key = [&[op], a].concat();
         if let Some(id) = self.known.get(&key) {
             return *id;
@@ -299,7 +302,7 @@ impl Build {
     }
 
     /// A type of `m` here, with the marks of its members.
-    fn copy(&mut self, m: &Module, t: u32) -> Option<u32> {
+    pub fn copy(&mut self, m: &Module, t: u32) -> Option<u32> {
         if let Some(id) = self.copied.get(&t) {
             return Some(*id);
         }
@@ -334,14 +337,14 @@ impl Build {
         Some(id)
     }
 
-    fn variable(&mut self, class: u32, holds: u32) -> u32 {
+    pub fn variable(&mut self, class: u32, holds: u32) -> u32 {
         let pointer = self.pointer(class, holds);
         let id = self.id();
         put(&mut self.types, OP_VARIABLE, &[pointer, id, class]);
         id
     }
 
-    fn mark(&mut self, id: u32, d: &[u32]) {
+    pub fn mark(&mut self, id: u32, d: &[u32]) {
         put(&mut self.marks, OP_DECORATE, &[&[id], d].concat());
     }
 

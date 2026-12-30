@@ -545,7 +545,8 @@ impl Tex {
         unsafe {
             let mut o = pn_tex_live_first(a.live, mem, &mut k);
             while let Some(other) = o.as_ref() {
-                if !is_compressed(&other.f) {
+                // (without a table the walk offers every live image)
+                if other.mem == mem && !is_compressed(&other.f) {
                     return true;
                 }
                 o = pn_tex_live_next(a.live, o, mem, &mut k);

@@ -223,6 +223,8 @@ extern int g_vattr_clear;
 
 #define PN_CONF_DRAW_BAKE 3
 
+#define PN_CONF_DRAW_KEEP 4
+
 /**
  * The memory `buf.fill` needs.
  */

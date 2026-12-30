@@ -516,7 +516,7 @@ typedef struct PnHalThreadSample {
 } PnHalThreadSample;
 
 /**
- * Platform ADPF capabilities probed once via `dlopen`/`dlsym` in `vka_perf.c`.
+ * Platform ADPF capabilities probed once via `dlopen`/`dlsym` in `rt-vk-backend diag/host/perf`.
  */
 typedef struct PnAdpfCaps {
     /**
@@ -1709,7 +1709,7 @@ bool pn_hal_live_step(int32_t thermal_status,
                       struct PnAdaptiveAdvice *out);
 
 /**
- * Called every frame (`vka_perf.c` `pace_tick`): whether the adaptive HAL's tick is due now.
+ * Called every frame (`rt-vk-backend diag/host/perf` `pace_tick`): whether the adaptive HAL's tick is due now.
  */
 bool pn_hal_live_due(void);
 

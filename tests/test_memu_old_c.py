@@ -25,7 +25,9 @@ class TestMemuOldC(unittest.TestCase):
         lib = host_hal_lib()
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "compare_memu"
-            subprocess.run([clang, "-O2", *(f"-I{i}" for i in INCLUDES), OLD_C / "compare_memu.c", OLD_C / "old_memu_spv.c",
+            # The Rust replay now exports these names too. Keep the reference calls bound to the old C.
+            old = [f"-Dvka_memu_{name}=old_memu_{name}" for name in ("layout_of", "cs", "cs_ex")]
+            subprocess.run([clang, "-O2", *old, *(f"-I{i}" for i in INCLUDES), OLD_C / "compare_memu.c", OLD_C / "old_memu_spv.c",
                             lib, "-lpthread", "-ldl", "-lm", "-o", exe], cwd=ROOT, check=True)
             for seed in ("0", "1", "2", "3"):
                 subprocess.run([exe, "1500", seed], check=True)

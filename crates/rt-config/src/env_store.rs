@@ -569,6 +569,133 @@ pub fn inline_keyboard_delay() -> Option<i32> {
     get_var("DM_SWKBD_INLINE_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
 }
 
+/// `DM_AUDIO`: a real output (the default), or with 0 a silent sink that takes the game's sound in real time (`rt-horizon`
+/// `host_os/audio_out.rs`, as the switches down to `audio_dump`).
+pub fn audio_output() -> bool {
+    switch("DM_AUDIO") != Some(false)
+}
+
+/// `DM_AUDIO_CONCEAL=1`, read once (off by default): the gap of an underrun fades out from the last frame over 3 ms and the data after it
+/// fades back in, instead of a step to silence and back, heard as a crackle: a game throttled below 30 fps underran 184 times in 49 minutes.
+pub fn audio_conceal() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_CONCEAL") == Some(true))
+}
+
+/// `DM_AUDIO_MUTE=1`, read once: the device plays silence, and everything else goes on as it is.
+pub fn audio_mute() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_MUTE") == Some(true))
+}
+
+/// `DM_AUDIO_FEED`: the feeder ring off or on for any stream; unset, the stream's burst decides.
+pub fn audio_feed() -> Option<bool> {
+    switch("DM_AUDIO_FEED")
+}
+
+/// `DM_DBG_AU_FRAMES`: the frames of the device's buffer.
+pub fn audio_buffer_frames() -> Option<i32> {
+    get_var("DM_DBG_AU_FRAMES").map(|v| atoi(&v)).filter(|&n| n > 0)
+}
+
+/// `DM_AUDIO_STALL_MS`, read once: how long a device may stay without a callback before the silent sink stands in for it, in ns.
+pub fn audio_stall_ns() -> u64 {
+    static NS: OnceLock<u64> = OnceLock::new();
+    *NS.get_or_init(|| {
+        let ms = get_var("DM_AUDIO_STALL_MS").map_or(0, |v| atoi(&v));
+        (if ms > 0 { ms as u64 } else { 3000 }) * 1_000_000
+    })
+}
+
+/// `DM_AUDIO_DEPTH=1`, read once (off by default): the in-process renderer keeps as many blocks in flight as the depth rule says.
+pub fn audio_depth() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_DEPTH") == Some(true))
+}
+
+/// `DM_AUDIO_DUMP`: the file that gets every PCM block a game appends.
+pub fn audio_dump() -> Option<String> {
+    get_var("DM_AUDIO_DUMP")
+}
+
+/// `DM_AUDREN_WAIT`, read once: how a held update of the audio renderer gets its frame (`rt-horizon` `host_os/audio_renderer.rs`, as the two
+/// switches below). -1 when it is not set; 1 waits for the render thread's frame first; 0, or anything that is no number, does not.
+pub fn audren_wait() -> i32 {
+    static WAIT: OnceLock<i32> = OnceLock::new();
+    *WAIT.get_or_init(|| switch("DM_AUDREN_WAIT").map_or(-1, i32::from))
+}
+
+/// `DM_AUDREN_BOOST=1`, read once (off by default): an update of the audio renderer runs at the render thread's priority.
+pub fn audren_boost() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDREN_BOOST") == Some(true))
+}
+
+/// `DM_AUDREN_TRACE`, set to anything and read once: a line for each of a renderer's first 200 updates.
+pub fn audren_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| get_var("DM_AUDREN_TRACE").is_some())
+}
+
+/// `DM_AVC_REORDER_AUTO`: 0 leaves an H.264 stream the reorder bound its SPS gives (`rt-horizon` `movie_avc`); else the host measures it.
+pub fn avc_reorder_auto() -> bool {
+    pn_env_get("DM_AVC_REORDER_AUTO").is_none_or(|v| !v.to_bytes().starts_with(b"0"))
+}
+
+/// `DM_MOVIE_RGBA_NEON=0`, read once: a movie's picture goes to RGBA a pixel at a time (`rt-horizon` `movie_convert.rs`).
+pub fn movie_rgba_neon() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        pn_env_get("DM_MOVIE_RGBA_NEON").is_none_or(|v| !v.to_bytes().starts_with(b"0"))
+    })
+}
+
+/// `DM_AV1_DAV1D`: which decoder AV1 movies get (`rt-horizon` `av1_decoder.rs`).
+pub fn av1_dav1d() -> Option<&'static CStr> {
+    pn_env_get("DM_AV1_DAV1D")
+}
+
+/// `DM_DAV1D_THREADS`.
+pub fn dav1d_threads() -> Option<i32> {
+    get_var("DM_DAV1D_THREADS").filter(|v| !v.is_empty()).map(|v| atoi(&v))
+}
+
+/// `DM_DAV1D_FRAME_DELAY`: the frames dav1d has in flight.
+pub fn dav1d_frame_delay() -> Option<i32> {
+    get_var("DM_DAV1D_FRAME_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
+}
+
+/// `DM_AV1_MC_FAIL`, a diagnostic: the packet of each stream at which the hardware decoder is taken as failed; 0 for none.
+pub fn av1_fail_at() -> u64 {
+    pn_env_get("DM_AV1_MC_FAIL").map_or(0, |v| strtoll(v) as u64)
+}
+
+/// `DM_CODEC_STATS`, read once: a line every 5 s of where a movie's pictures lose time (`rt-horizon` `host_os/codec_video.rs`).
+pub fn codec_stats() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| get_var("DM_CODEC_STATS").is_some_and(|v| !v.is_empty() && !v.starts_with('0')))
+}
+
+/// `DM_CODEC_THREAD=0`: a movie's packets decode on the thread that submits them.
+pub fn codec_thread() -> bool {
+    get_var("DM_CODEC_THREAD").is_none_or(|v| !v.starts_with('0'))
+}
+
+/// `DM_MOVIE_TRACE`, read once: every call of a movie decoder in the log (`rt-horizon` `host_os/movie.rs`).
+pub fn movie_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| pn_env_get("DM_MOVIE_TRACE").is_some())
+}
+
+/// `DM_MOVIE_SKIP`, a diagnostic: ends every movie after 4 packets (`all`: 2), or those of the session's second decoder and later (`1`: 1).
+pub fn movie_skip() -> u8 {
+    match get_var("DM_MOVIE_SKIP").as_deref() {
+        Some("all") => 2,
+        Some("1") => 1,
+        _ => 0,
+    }
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

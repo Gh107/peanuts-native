@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! NdkMediaCodec.h and NdkMediaFormat.h, also provided by t_android_mavc.
+//! NdkMediaCodec.h and NdkMediaFormat.h, which the tests have a stand-in for ([`fake`]).
 use std::ffi::{c_char, c_void};
 pub type Codec = *mut c_void;
 pub type Format = *mut c_void;
@@ -15,6 +15,9 @@ pub struct Info {
 pub const EOS: u32 = 4;
 pub const FORMAT_CHANGED: isize = -2;
 pub const BUFFERS_CHANGED: isize = -3;
+
+#[cfg(test)]
+pub mod fake;
 
 unsafe extern "C" {
     pub fn AMediaFormat_new() -> Format;

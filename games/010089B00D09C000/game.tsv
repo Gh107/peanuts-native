@@ -3,7 +3,7 @@
 # Unity 2017.4.17f1 (IL2CPP) with FMOD, SDK 6.4.2; subsdk0 is the movie module, which plays the game's 168 movies (MP4 of H.264 and AAC, StreamingAssets/Movie) through Unity's video player:
 # NV12 frames into CPU buffers, copied to an R8 + RG8 texture pair each frame (nvnCommandBufferCopyBufferToTexture). The shaders are Shader objects in the AssetBundles of StreamingAssets
 # (read by shader_split.py through unityfs.py, Cuphead's Unity 2017.4 layout); 3 geometry shaders (Unity's DX11 depth of field, a wireframe effect) do not build, none was drawn in play.
-# The Spike Chunsoft logo movie held the game before the title until the H.264 drain went on at ReleaseOutputBufferIndex (hle_movie.c): Unity holds all 16 video outputs at the end of a movie.
+# The Spike Chunsoft logo movie held the game before the title until the H.264 drain went on at ReleaseOutputBufferIndex (host_os/movie.rs): Unity holds all 16 video outputs at the end of a movie.
 # Controller only: docked (the game draws 1280x720 by its own choice and crops the 1920x1080 window to it), with the 3D pad layout, as the investigation moves its cursor with the left stick
 # and the view with the right one. It presents at interval 1 (60 fps).
 

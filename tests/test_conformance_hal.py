@@ -67,7 +67,7 @@ class ConformanceHalWiringTests(unittest.TestCase):
 
     def test_every_scenario_reports_the_metrics_it_is_judged_by(self):
         scenarios = tomllib.loads((ROOT / 'tests/conformance/scenarios.toml').read_text(encoding='utf-8'))['scenario']
-        for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal', 'pipe.bake_once'):
+        for new in ('queue.waits', 'buf.fill', 'tex.lone_rt', 'gfx.depth_equal', 'pipe.bake_once', 'tex.bc5_keep'):
             self.assertIn(new, scenarios)
         for sid, scenario in scenarios.items():
             path, name = scenario['source'].split(':')

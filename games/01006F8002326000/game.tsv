@@ -2,7 +2,7 @@
 # Format: see dm/games/README.md
 # Nintendo EPD's engine (code name Park; sead / agl / gsys, NintendoWare G3d / Ui2d / Vfx2 / Atk / Font, Havok, Pia and NEX for local and online play) on SDK 20.5.4, NVN;
 # modules main + subsdk0 (NintendoSDK_movie) + sdk. RomFS: 97,997 zstd files (.zs, most of them models), BWAV sound, a few Yaz0 SARC archives (.szs), and the in-flight movie
-# Movie/OpeningMovie.webm (VP9 + Vorbis through movie::Extractor and movie::Decoder, hle_movie.c).
+# Movie/OpeningMovie.webm (VP9 + Vorbis through movie::Extractor and movie::Decoder, host_os/movie.rs).
 # Shaders: bfsha and agl sharcb in Shader/*.szs (Park_UBER_All: 3,385), System/Agl/agl_resource (sharcb), particle effects in Effect/*.szs, models' own bfsha in Model/*.zs,
 # layouts (bgsh) in Layout/*.zs, the game's software keyboard in Swkbd/, and 40 in main. Its keyboard's ocean background has 8 geometry shaders, which do not translate
 

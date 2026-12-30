@@ -34,7 +34,7 @@ pub enum PnAstcDemotePreserve {
     ClearZero = 0,
     /// Preserve via `vkCmdBlitImage` from the old ASTC image into the demoted image.
     BlitImage = 1,
-    /// Preserve via compute decode fallback when explicitly enabled and supported.
+    /// Preserve via a compute pass that reads the old image through its view's swizzle, and a buffer copy.
     ComputeDecode = 2,
 }
 
@@ -49,7 +49,8 @@ pub struct PnAstcDemotePlanIn {
     pub src_usage: u32,
     pub dst_usage: u32,
     pub dst_kind: u8,
-    pub compute_fallback_ok: bool,
+    /// The old image has a channel in another one's place ([`crate::format::astc_moves_channels`]): no blit brings it back.
+    pub moved_channels: bool,
 }
 
 /// Chooses the preservation strategy for a demoted ASTC image.
@@ -58,19 +59,21 @@ pub fn astc_demote_plan(inp: &PnAstcDemotePlanIn) -> PnAstcDemotePreserve {
     if !inp.gpu_owned || !inp.old_inited || !inp.has_cb || inp.dst_kind >= 3 {
         return PnAstcDemotePreserve::ClearZero;
     }
+    if (inp.dst_usage & USAGE_TRANSFER_DST) == 0 {
+        return PnAstcDemotePreserve::ClearZero;
+    }
+    if inp.moved_channels {
+        return if (inp.src_feats & FEAT_SAMPLED_IMAGE) != 0 {
+            PnAstcDemotePreserve::ComputeDecode
+        } else {
+            PnAstcDemotePreserve::ClearZero
+        };
+    }
     if (inp.src_feats & FEAT_BLIT_SRC) != 0
         && (inp.dst_feats & FEAT_BLIT_DST) != 0
         && (inp.src_usage & USAGE_TRANSFER_SRC) != 0
-        && (inp.dst_usage & USAGE_TRANSFER_DST) != 0
     {
         return PnAstcDemotePreserve::BlitImage;
-    }
-    if inp.compute_fallback_ok
-        && (inp.src_feats & FEAT_SAMPLED_IMAGE) != 0
-        && (inp.dst_feats & FEAT_STORAGE_IMAGE) != 0
-        && (inp.dst_usage & USAGE_STORAGE) != 0
-    {
-        return PnAstcDemotePreserve::ComputeDecode;
     }
     PnAstcDemotePreserve::ClearZero
 }
@@ -323,7 +326,7 @@ mod tests {
             src_usage: USAGE_TRANSFER_SRC,
             dst_usage: USAGE_TRANSFER_DST | USAGE_STORAGE,
             dst_kind: 0,
-            compute_fallback_ok: true,
+            moved_channels: false,
         };
         assert_eq!(astc_demote_plan(&base), PnAstcDemotePreserve::BlitImage);
 
@@ -357,14 +360,14 @@ mod tests {
             PnAstcDemotePreserve::ClearZero
         );
 
-        // Missing any blit capability falls back to ComputeDecode when enabled.
+        // Missing any blit capability clears.
         for missing in [
             PnAstcDemotePlanIn {
                 src_feats: FEAT_SAMPLED_IMAGE,
                 ..base
             },
             PnAstcDemotePlanIn {
-                dst_feats: FEAT_STORAGE_IMAGE,
+                dst_feats: 0,
                 ..base
             },
             PnAstcDemotePlanIn {
@@ -372,40 +375,38 @@ mod tests {
                 ..base
             },
             PnAstcDemotePlanIn {
-                dst_usage: USAGE_STORAGE,
+                dst_usage: 0,
                 ..base
             },
         ] {
-            assert_eq!(
-                astc_demote_plan(&missing),
-                PnAstcDemotePreserve::ComputeDecode
-            );
-            assert_eq!(
-                astc_demote_plan(&PnAstcDemotePlanIn {
-                    compute_fallback_ok: false,
-                    ..missing
-                }),
-                PnAstcDemotePreserve::ClearZero
-            );
+            assert_eq!(astc_demote_plan(&missing), PnAstcDemotePreserve::ClearZero);
         }
 
-        // ComputeDecode requires sampled src, storage dst feature, and storage dst usage.
-        let no_blit = PnAstcDemotePlanIn {
-            src_feats: FEAT_SAMPLED_IMAGE,
+        // Moved channels never blit, also where the formats could: they need a sampled source and a copy into the new image.
+        let moved = PnAstcDemotePlanIn {
+            moved_channels: true,
             ..base
         };
+        assert_eq!(
+            astc_demote_plan(&moved),
+            PnAstcDemotePreserve::ComputeDecode
+        );
         for bad in [
             PnAstcDemotePlanIn {
-                src_feats: 0,
-                ..no_blit
+                src_feats: FEAT_BLIT_SRC,
+                ..moved
             },
             PnAstcDemotePlanIn {
-                dst_feats: 0,
-                ..no_blit
+                dst_usage: 0,
+                ..moved
             },
             PnAstcDemotePlanIn {
-                dst_usage: USAGE_TRANSFER_DST,
-                ..no_blit
+                gpu_owned: false,
+                ..moved
+            },
+            PnAstcDemotePlanIn {
+                old_inited: false,
+                ..moved
             },
         ] {
             assert_eq!(astc_demote_plan(&bad), PnAstcDemotePreserve::ClearZero);

@@ -416,7 +416,7 @@ int dm_yield_to_core_peers(int all) {
 // Take a host lock that an HLE call holds while it runs guest code. A guest thread waiting for it is in a native HLE wait (dm_thread_native_wait), blocked as it would be
 // on the guest-visible lock the SDK's own code uses there, so it does not hold a same-core handoff: Kirby and the Forgotten Land's guide movies froze the game when the movie decoder's decode lock was held across the
 // "input available" SignalEvent, the signal woke the priority-44 movie threads of core 0, and the signaller (a priority-46 job worker) waited for its woken input thread,
-// which was itself waiting for that lock (hle_movie.c md_pump)
+// which was itself waiting for that lock (rt-horizon host_os/movie.rs pump)
 void dm_host_lock(pthread_mutex_t *m) {
     if (!pthread_mutex_trylock(m)) return;
     // if paused while waiting for m on the big stack (exact context), drop m before parking for resume and re-acquire once resumed
@@ -1195,7 +1195,7 @@ static void thr_bt(thr_t *t) {
     }
     plat_thread_resume(t->mport);
 }
-__attribute__((weak)) void dm_audren_dump(void);   // hle_audren.c (a unit that links this file without it has none)
+__attribute__((weak)) void dm_audren_dump(void);   // rt-horizon host_os/audio_renderer.rs (a unit that links this file without it has none)
 // the crash dump's line for the thread that crashed (crash.c): its handle and name, the guest code that called the host last (the last SVC's return
 // address as module+offset: with pc in the host or a driver, the nearest game code) and its last eight SVCs, oldest first. 0 on a thread that is no guest thread
 int svc_thread_crashed(char *b, size_t n) {

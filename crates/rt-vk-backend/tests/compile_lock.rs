@@ -196,6 +196,7 @@ fn start(base: &CString) {
         vendor: 1,
         device: 1,
         version: 1,
+        hook: None,
     };
     // SAFETY: valid for the call.
     unsafe { pn_compile_open(base.as_ptr(), true, &d) };

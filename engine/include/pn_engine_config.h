@@ -2455,6 +2455,10 @@ typedef struct PnPsoConfig {
      */
     bool pso_careful;
     /**
+     * `DM_VK_PSO_CONTAIN`: with a driver known to crash in its compiler, a crash there ends the one compile, not the game (default `true`).
+     */
+    bool pso_contain;
+    /**
      * `DM_VK_PSO_PREP_COVER`: include pixel-input cover pairs in prepare step (default `true`).
      */
     bool pso_prep_cover;

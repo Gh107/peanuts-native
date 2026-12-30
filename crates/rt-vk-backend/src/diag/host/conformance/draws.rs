@@ -4,7 +4,7 @@
 
 use super::super::super::conf_draw::*;
 use super::super::replay::*;
-use super::super::scene::{COMPRESSIBLE, address, plain, program, texture};
+use super::super::scene::{address, plain, program, texture};
 use super::super::written;
 use super::memory::Host;
 use super::scene::*;
@@ -82,8 +82,8 @@ fn check(out: &mut Outcome, which: u32) -> Status {
     if let Some(pool) = pool.as_ref().filter(|_| made) {
         for t in need.tex.iter().take_while(|t| t.format != 0) {
             let [w, h, depth] = t.size;
-            let mut d = plain(t.format, COMPRESSIBLE, w as u32, h as u32);
-            (d.target, d.depth) = (t.target, depth as u32);
+            let mut d = plain(t.format, t.flags, w as u32, h as u32);
+            (d.target, d.depth, d.levels) = (t.target, depth as u32, t.levels as _);
             images.push(Image::new(texture(d, pool.at(t.at as usize))));
         }
     }
@@ -129,6 +129,9 @@ pub(super) fn lone_target(_: &mut Suite, out: &mut Outcome) -> Status {
 }
 pub(super) fn equal_depth(_: &mut Suite, out: &mut Outcome) -> Status {
     check(out, PN_CONF_DRAW_EQUAL)
+}
+pub(super) fn kept_bc5(_: &mut Suite, out: &mut Outcome) -> Status {
+    check(out, PN_CONF_DRAW_KEEP)
 }
 pub(super) fn bake_once(_: &mut Suite, out: &mut Outcome) -> Status {
     let status = check(out, PN_CONF_DRAW_BAKE);

@@ -50,7 +50,7 @@ The work folder's `run/` has `host.sh` (copies a host to `build/tshost`), `boot.
 General changes first needed here; each applies to every game:
 
 - **The engine region's size set again after its store** (`packer/ue_region.py`, `patch_nso.py`): [Unreal's engine address region and its options](../../peanuts-docs/reference/memory.md#unreals-engine-address-region-and-its-options).
-- **Movies into BGRA8 client textures** (`hle_movie.c`, `md_out_tex`): [A BGRA8 client texture gets its movie with red and blue swapped](../../peanuts-docs/reference/movies.md#a-bgra8-client-texture-gets-its-movie-with-red-and-blue-swapped). The title's great hall had blue torches and a blue floor circle before it, warm ones after.
+- **Movies into BGRA8 client textures** (`host_os/movie.rs`, `into_texture`): [A BGRA8 client texture gets its movie with red and blue swapped](../../peanuts-docs/reference/movies.md#a-bgra8-client-texture-gets-its-movie-with-red-and-blue-swapped). The title's great hall had blue torches and a blue floor circle before it, warm ones after.
 
 On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- on the 0.1.10 release list -->
 

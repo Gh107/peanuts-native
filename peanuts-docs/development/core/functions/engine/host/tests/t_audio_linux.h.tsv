@@ -17,3 +17,27 @@ function	AAudioStream_getSharingMode		ea4fc640af	gone			replaced by the ZERO mac
 function	AAudioStream_getState		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
 function	AAudioStream_requestStart		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
 function	AAudioStream_requestStop		ea4fc640af	gone			replaced by the ZERO macro in the same file, which makes the same stand-in
+function	AAudioStreamBuilder_delete			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudioStreamBuilder_openStream			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudioStreamBuilder_setDataCallback			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudioStreamBuilder_setErrorCallback			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudioStream_setBufferSizeInFrames			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudioStream_waitForStateChange			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudio_convertResultToText			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudio_convertStreamStateToText			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	AAudio_createStreamBuilder			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	dm_bigstack_caller			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	dm_guest_as_contains			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	dm_host_helper_qos			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_bind_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_clear_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_signal_bound_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	module_of			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	now_ns			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_del			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_get			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_put			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	plat_sem_create			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	plat_sem_destroy			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	plat_sem_signal			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	plat_sem_wait_ns			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases

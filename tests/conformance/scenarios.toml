@@ -167,3 +167,11 @@ budgets = [
   { metric = "bad_count", eq = 0 },
   { metric = "cold_miss", eq = 1 },
 ]
+
+[scenario."tex.bc5_keep"]
+version = 1
+source = "crates/rt-vk-backend/src/diag/host/conformance/draws.rs:kept_bc5"
+new = true
+budgets = [
+  { metric = "bad_count", eq = 0 },
+]

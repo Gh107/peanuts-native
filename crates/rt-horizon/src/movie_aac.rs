@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/android/aac_android.c.
-//! AAC for the movie decoder (`hle_movie.c`) on the phone's own decoder, `AMediaCodec` "audio/mp4a-latm": raw AAC frames in, with
+//! AAC for the movie decoder (`host_os/movie.rs`) on the phone's own decoder, `AMediaCodec` "audio/mp4a-latm": raw AAC frames in, with
 //! the stream's AudioSpecificConfig as csd-0, 16-bit PCM in the track's channel count out.
 //!
 //! It is used synchronously from the decoder's host thread: each frame is queued and the outputs that are ready are taken (waiting

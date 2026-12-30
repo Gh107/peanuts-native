@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	checked_flockfile			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	checked_fprintf			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	checked_fputc			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	checked_funlockfile			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	dm_guest_as_contains			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	dm_host_helper_qos			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	drain_stats			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_bind_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_signal_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	main			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	module_of			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	now_ns			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_del			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_get			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	objmap_put			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	render			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	wait_for			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases

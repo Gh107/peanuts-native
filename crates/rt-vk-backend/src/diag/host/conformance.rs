@@ -132,7 +132,7 @@ const fn scenario(
 }
 
 /// Each check's version is 1.
-const SCENARIOS: [Scenario; 18] = [
+const SCENARIOS: [Scenario; 19] = [
     // Vulkan HAL capabilities, backend selection, memory strategy, formats, subgroups, limits
     Scenario {
         replay: false,
@@ -175,6 +175,8 @@ const SCENARIOS: [Scenario; 18] = [
     scenario("hal.watchdog", "hal", hal::watchdog),
     // one BC3 target drawn once through its RGBA32UI shadow with a cold pipeline, every block
     scenario("pipe.bake_once", "pipelines", draws::bake_once),
+    // a GPU-copied BC5 texture held as ASTC keeps both channels when a 2x2 copy makes it uncompressed
+    scenario("tex.bc5_keep", "textures", draws::kept_bc5),
 ];
 
 /// Whether the replay runs.

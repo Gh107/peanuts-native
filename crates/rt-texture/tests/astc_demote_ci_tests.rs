@@ -5,8 +5,7 @@
 //! mirrored from `engine/gfx/vk_android/vka_tex.c`.
 
 use rt_texture::astc_state::{
-    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, FEAT_STORAGE_IMAGE, bl_has, note_ok,
-    note_skip, summary_due,
+    FEAT_BLIT_DST, FEAT_BLIT_SRC, FEAT_SAMPLED_IMAGE, bl_has, note_ok, note_skip, summary_due,
 };
 use rt_texture::format::{
     PN_TEX_ASTC_FLAGS, PN_TEX_ASTC_FORMAT, PN_TEX_ASTC_OK, PnBcnAstcReason, astc_compose_swizzle,
@@ -16,9 +15,9 @@ use rt_texture::format::{
 use rt_texture::{
     ASTC_BL_CAP, PN_TEX_ASTC_SKIP_BL, PnAstcDemotePlanIn, PnAstcDemotePreserve, PnB2tMirrorIn,
     PnB2tSkipReason, PnMirrorMipIn, PnTexWbQueue, PnTiledWbGroupPlan, PnTiledWbKindIn,
-    PnTiledWbLevelPlan, PnTiledWbPlanIn, USAGE_STORAGE, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC,
-    astc_demote_plan, mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add,
-    pn_tex_astc_bl_reset, tiled_wb_kind,
+    PnTiledWbLevelPlan, PnTiledWbPlanIn, USAGE_TRANSFER_DST, USAGE_TRANSFER_SRC, astc_demote_plan,
+    mirror_mip_ok, plan_b2t_mirror, plan_tiled_wb, pn_tex_astc_bl_add, pn_tex_astc_bl_reset,
+    tiled_wb_kind,
 };
 
 const NVN_BC4_UNORM: i32 = 0x49;
@@ -421,14 +420,12 @@ fn demote_plan_and_telemetry_contract() {
         src_usage: USAGE_TRANSFER_SRC,
         dst_usage: USAGE_TRANSFER_DST,
         dst_kind: 0,
-        compute_fallback_ok: false,
+        moved_channels: false,
     };
     assert_eq!(astc_demote_plan(&blit), PnAstcDemotePreserve::BlitImage);
     let compute = PnAstcDemotePlanIn {
         src_feats: FEAT_SAMPLED_IMAGE,
-        dst_feats: FEAT_STORAGE_IMAGE,
-        dst_usage: USAGE_STORAGE,
-        compute_fallback_ok: true,
+        moved_channels: true,
         ..blit
     };
     assert_eq!(

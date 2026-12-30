@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Standalone SPIR-V helpers for compute mesh emulation (`vka_memu_spv.c`):
+//! Standalone SPIR-V helpers for compute mesh emulation (`crate::memu`):
 //! flattening `PerPrimitiveEXT` pixel shader inputs, collecting vertex/fragment
 //! interface location masks, and verifying task-payload direct-read eligibility.
 

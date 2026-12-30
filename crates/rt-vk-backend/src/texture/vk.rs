@@ -30,6 +30,8 @@ pub(super) const POOL_RESET_COMMAND_BUFFER: u32 = 2;
 pub(super) const ONE_TIME_SUBMIT: u32 = 1;
 pub(super) const FEATURE_SAMPLED_LINEAR: u32 = 0x1000;
 pub(super) const DESCRIPTOR_SAMPLER: i32 = 0;
+/// `VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER`.
+pub(super) const DESCRIPTOR_COMBINED_SAMPLER: i32 = 1;
 pub(super) const DESCRIPTOR_SAMPLED_IMAGE: i32 = 2;
 pub(super) const DESCRIPTOR_STORAGE_IMAGE: i32 = 3;
 pub(super) const DESCRIPTOR_STORAGE_BUFFER: i32 = 7;
@@ -400,6 +402,7 @@ pub(crate) struct PushRange {
 
 /// `VkDescriptorBufferInfo`.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct BufferPart {
     pub buffer: u64,
     pub offset: u64,
