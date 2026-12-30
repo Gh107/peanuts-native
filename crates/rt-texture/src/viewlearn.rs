@@ -57,7 +57,11 @@ pub fn pair_ok(a: i32, b: i32) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Learned {
     Known,
-    New { evicted: bool },
+    /// Already available to this run, newly needed across runs.
+    Promoted,
+    New {
+        evicted: bool,
+    },
     ImageFull,
 }
 
@@ -196,6 +200,10 @@ impl ViewLearn {
             .find(|p| p.a == a && p.b == b && p.w == w && p.h == h)
         {
             p.used = now;
+            if p.run && !run {
+                p.run = false;
+                return Learned::Promoted;
+            }
             return Learned::Known;
         }
         if self.same_image(a, w, h) >= PN_TEX_VL_PER_IMAGE as usize {
