@@ -179,16 +179,29 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Runs a small Python parity check against `packer/`. Returns `None` if Python is unavailable.
+/// Runs a small Python parity check against `packer/` using a synthetic profile (`DM_GAMES_DIR`).
+/// Returns `None` if Python is unavailable.
 fn run_python_parity(script: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("python")
+    let synth_games = temp_dir("py_synth_games");
+    let synth_profile = synth_games.join("0000000000000000");
+    std::fs::create_dir_all(&synth_profile).unwrap();
+    std::fs::write(
+        synth_profile.join("game.tsv"),
+        "shader_note\tsynthetic parity fixture\n",
+    )
+    .unwrap();
+    let res = Command::new("python")
         .env("PYTHONUTF8", "1")
+        .env("DM_GAMES_DIR", &synth_games)
+        .env("DM_GAME", "0000000000000000")
         .arg("-c")
         .arg(script)
         .args(args)
         .current_dir(repo_root())
         .output()
-        .ok()?;
+        .ok();
+    let _ = std::fs::remove_dir_all(&synth_games);
+    let out = res?;
     if !out.status.success() {
         panic!(
             "Python parity script failed (status {}):\nstdout: {}\nstderr: {}",
@@ -201,7 +214,10 @@ fn run_python_parity(script: &str, args: &[&str]) -> Option<String> {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pn_tier1_{}_{}", std::process::id(), name));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("pn_tier1_{}_{}_{}", std::process::id(), n, name));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -362,8 +378,7 @@ fn arh1_and_arh2_hcps_xbc1_cmp_and_python_parity() {
         assert!(col.unique_shaders().contains_key(&k_cs), "{tag} missing cs");
 
         let py_script = r#"
-import json, os, sys
-os.environ.setdefault('DM_GAME', '010015100B514000')
+import json, sys
 sys.path.insert(0, 'packer')
 import shader_split as ss
 arh_d = open(sys.argv[1], 'rb').read()
@@ -482,8 +497,7 @@ fn ue3_bmsg_xxx_dnbc_and_python_parity() {
     std::fs::write(&xxx_path, &xxx_z).unwrap();
 
     let py_script = r#"
-import json, os, sys
-os.environ.setdefault('DM_GAME', '010015100B514000')
+import json, sys
 sys.path.insert(0, 'packer')
 import shader_split as ss
 res = []
@@ -529,6 +543,70 @@ print(json.dumps(res))
         }) if method == "Oodle"
     ));
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn loose_monolith_xbc1_and_hcps_dispatch_via_scan_blob_and_scan_reader() {
+    let (v_ctl, v_code) = make_stage_shader(1, 0xaaaa, 0x100);
+    let (p_ctl, p_code) = make_ps_shader(0xbbbb, 0x100);
+    let k_vs = skey(&v_ctl, &v_code, (0, 0));
+    let k_ps = skey(&p_ctl, &p_code, (0, 0));
+    let hcps = build_hcps_vs_ps((&v_ctl, &v_code), (&p_ctl, &p_code));
+    let xbc = build_xbc1(&hcps, 1);
+
+    for (name, bytes) in [("loose.wishp", &hcps), ("loose.wismt", &xbc)] {
+        let mut col_blob = ShaderCollector::new(SplitConfig::default());
+        shader_split::scan_blob(bytes, name, &mut col_blob).unwrap();
+        assert!(col_blob.unique_shaders().contains_key(&k_vs), "{name} blob missing vs");
+        assert!(col_blob.unique_shaders().contains_key(&k_ps), "{name} blob missing ps");
+
+        let mut col_rdr = ShaderCollector::new(SplitConfig::default());
+        scan_reader(
+            Cursor::new(bytes.as_slice()),
+            bytes.len() as u64,
+            name,
+            &format!("/{name}"),
+            &mut col_rdr,
+            DEFAULT_MAX_BLOB_BYTES,
+        )
+        .unwrap();
+        assert!(col_rdr.unique_shaders().contains_key(&k_vs), "{name} reader missing vs");
+        assert!(col_rdr.unique_shaders().contains_key(&k_ps), "{name} reader missing ps");
+    }
+}
+
+#[test]
+fn arh_case_insensitive_pairing_and_orphan_fail_closed() {
+    let (v_ctl, v_code) = make_stage_shader(1, 0xcccc, 0x100);
+    let (p_ctl, p_code) = make_ps_shader(0xdddd, 0x100);
+    let k_vs = skey(&v_ctl, &v_code, (0, 0));
+    let k_ps = skey(&p_ctl, &p_code, (0, 0));
+    let hcps = build_hcps_vs_ps((&v_ctl, &v_code), (&p_ctl, &p_code));
+    let xbc = build_xbc1(&hcps, 1);
+    let (arh2, ard2) = build_arh2(&[(0x1234, &xbc)], 0x10);
+
+    // Uppercase .ARH sorts before lowercase .ard in ASCII; pre-pairing must still pair cleanly.
+    let dir = temp_dir("arh_case_orphan");
+    let paired = dir.join("paired");
+    std::fs::create_dir_all(&paired).unwrap();
+    std::fs::write(paired.join("data.ARH"), &arh2).unwrap();
+    std::fs::write(paired.join("data.ard"), &ard2).unwrap();
+    let mut col = ShaderCollector::new(SplitConfig::default());
+    scan_directory(&paired, &mut col, DEFAULT_MAX_BLOB_BYTES).unwrap();
+    assert!(col.unique_shaders().contains_key(&k_vs));
+    assert!(col.unique_shaders().contains_key(&k_ps));
+
+    // Orphan ARH2 index without sibling .ard must fail closed.
+    let orphan = dir.join("orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("missing.arh"), &arh2).unwrap();
+    let mut col_o = ShaderCollector::new(SplitConfig::default());
+    let err = scan_directory(&orphan, &mut col_o, DEFAULT_MAX_BLOB_BYTES).unwrap_err();
+    assert!(
+        matches!(err, SplitError::MalformedContainer { ref reason, .. } if reason.contains("no ARD")),
+        "expected orphan ARH fail-closed error, got {err:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -612,8 +690,7 @@ fn kt_spkg_kt_gz_and_idrk_pdrk_parity() {
 
     // Check Python parity for kt_gz and zlib/stored IDRK entries (skip LZ4 mode 3 if python lz4 isn't installed).
     let py_script = r#"
-import json, os, sys
-os.environ.setdefault('DM_GAME', '010015100B514000')
+import json, sys
 sys.path.insert(0, 'packer')
 import shader_split as ss
 gz_d = open(sys.argv[2], 'rb').read()

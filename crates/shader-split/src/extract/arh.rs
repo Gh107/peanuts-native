@@ -41,6 +41,19 @@ pub fn arh_sibling_key(rel: &str) -> Option<String> {
     Some(key)
 }
 
+/// Indexes all `.ard` files by lowercased path without cloning non-ARD paths.
+pub(super) fn index_ard<'a>(paths: impl Iterator<Item = &'a str>) -> HashMap<String, usize> {
+    paths
+        .enumerate()
+        .filter(|(_, rel)| {
+            rel.as_bytes()
+                .last_chunk::<4>()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(b".ard"))
+        })
+        .map(|(idx, rel)| (rel.to_ascii_lowercase(), idx))
+        .collect()
+}
+
 /// Indexes all `.arh` files by lowercased path without cloning non-ARH paths.
 pub(super) fn index_arh<'a>(paths: impl Iterator<Item = &'a str>) -> HashMap<String, usize> {
     paths

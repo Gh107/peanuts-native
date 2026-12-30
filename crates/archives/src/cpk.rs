@@ -91,17 +91,37 @@ impl UtfValue {
 }
 
 /// Parsed CRI `@UTF` table.
+///
+/// Constant and zero-storage columns are stored once in `constants` rather than
+/// cloned into every row map to avoid amplification on wide or tall tables.
 #[derive(Debug, Clone)]
 pub struct UtfTable {
     pub name: String,
+    pub constants: HashMap<String, UtfValue>,
     pub rows: Vec<HashMap<String, UtfValue>>,
 }
 
-#[derive(Debug)]
-enum ColStorage {
-    Zero,
-    Constant(UtfValue),
-    PerRow(u8),
+impl UtfTable {
+    /// Looks up column `key` in row `row_idx`, falling back to schema-level constants.
+    pub fn get(&self, row_idx: usize, key: &str) -> Option<&UtfValue> {
+        self.rows
+            .get(row_idx)
+            .and_then(|r| r.get(key))
+            .or_else(|| self.constants.get(key))
+    }
+}
+
+fn utf_value_width(typ: u8) -> Result<usize, ArchiveError> {
+    match typ {
+        0 | 1 => Ok(1),
+        2 | 3 => Ok(2),
+        4 | 5 | 8 | 0xa => Ok(4),
+        6 | 7 | 0xb => Ok(8),
+        _ => Err(ArchiveError::CorruptData {
+            format: "CPK @UTF",
+            detail: format!("unknown column type {typ:#x}"),
+        }),
+    }
 }
 
 fn read_be_u16(d: &[u8], off: usize) -> Result<u16, ArchiveError> {
@@ -181,7 +201,11 @@ fn read_utf_value(
         }
         0xb => {
             let rel = read_be_u32(d, p)? as usize;
-            let len = read_be_u32(d, p + 4)? as usize;
+            let len_off = p.checked_add(4).ok_or_else(|| ArchiveError::IntegerOverflow {
+                format: "CPK @UTF",
+                detail: "data length offset overflow".to_string(),
+            })?;
+            let len = read_be_u32(d, len_off)? as usize;
             let start = data_abs
                 .checked_add(rel)
                 .ok_or_else(|| ArchiveError::IntegerOverflow {
@@ -295,8 +319,16 @@ pub fn parse_utf(d: &[u8], max_rows: usize) -> Result<UtfTable, ArchiveError> {
         });
     }
 
+    if row_width == 0 && row_count > 1 {
+        return Err(ArchiveError::CorruptData {
+            format: "CPK @UTF",
+            detail: format!("zero row width with {row_count} rows"),
+        });
+    }
+
     let table_name = read_utf_cstr(t, strings_abs, table_name_off)?;
-    let mut cols = Vec::with_capacity(col_count);
+    let mut constants: HashMap<String, UtfValue> = HashMap::new();
+    let mut per_row_cols: Vec<(String, u8, usize)> = Vec::new();
     let mut p = 0x20usize;
     for _ in 0..col_count {
         if p + 5 > t.len() {
@@ -311,40 +343,56 @@ pub fn parse_utf(d: &[u8], max_rows: usize) -> Result<UtfTable, ArchiveError> {
         let name = read_utf_cstr(t, strings_abs, name_off)?;
         let storage = flag & 0xf0;
         let typ = flag & 0x0f;
-        let col = match storage {
+        match storage {
             0x30 => {
                 let (v, n) = read_utf_value(t, typ, p, strings_abs, data_abs)?;
                 p += n;
-                ColStorage::Constant(v)
+                constants.insert(name, v);
             }
-            0x50 => ColStorage::PerRow(typ),
-            _ => ColStorage::Zero,
-        };
-        cols.push((name, col));
+            0x50 => {
+                let width = utf_value_width(typ)?;
+                per_row_cols.push((name, typ, width));
+            }
+            _ => {
+                constants.insert(name, UtfValue::Null);
+            }
+        }
     }
 
-    let mut rows = Vec::with_capacity(row_count);
+    if !per_row_cols.is_empty() && row_count > 0 && row_width == 0 {
+        return Err(ArchiveError::CorruptData {
+            format: "CPK @UTF",
+            detail: "per-row columns declared with zero row width".to_string(),
+        });
+    }
+
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(row_count)
+        .map_err(|_| ArchiveError::SizeLimitExceeded {
+            format: "CPK @UTF",
+            claimed: row_count as u64,
+            limit: max_rows as u64,
+        })?;
     for i in 0..row_count {
         let row_start = rows_abs + i * row_width;
         let row_end = row_start + row_width;
         let mut rp = row_start;
-        let mut row = HashMap::with_capacity(col_count);
-        for (name, col) in &cols {
-            let val = match col {
-                ColStorage::PerRow(typ) => {
-                    let (v, n) = read_utf_value(t, *typ, rp, strings_abs, data_abs)?;
-                    if rp + n > row_end {
-                        return Err(ArchiveError::OutOfBounds {
-                            format: "CPK @UTF",
-                            detail: format!("row {i} column '{name}' exceeds row width {row_width}"),
-                        });
-                    }
-                    rp += n;
-                    v
-                }
-                ColStorage::Constant(v) => v.clone(),
-                ColStorage::Zero => UtfValue::Null,
-            };
+        let mut row = HashMap::new();
+        row.try_reserve(per_row_cols.len())
+            .map_err(|_| ArchiveError::SizeLimitExceeded {
+                format: "CPK @UTF",
+                claimed: row_count.saturating_mul(per_row_cols.len()) as u64,
+                limit: max_rows as u64,
+            })?;
+        for (name, typ, width) in &per_row_cols {
+            if rp.checked_add(*width).is_none_or(|e| e > row_end) {
+                return Err(ArchiveError::OutOfBounds {
+                    format: "CPK @UTF",
+                    detail: format!("row {i} column '{name}' exceeds row width {row_width}"),
+                });
+            }
+            let (val, n) = read_utf_value(t, *typ, rp, strings_abs, data_abs)?;
+            rp += n;
             row.insert(name.clone(), val);
         }
         rows.push(row);
@@ -352,6 +400,7 @@ pub fn parse_utf(d: &[u8], max_rows: usize) -> Result<UtfTable, ArchiveError> {
 
     Ok(UtfTable {
         name: table_name,
+        constants,
         rows,
     })
 }
@@ -411,20 +460,22 @@ impl<R: Read + Seek> CpkReader<R> {
         let header_raw = read_bounded_vec(&mut reader, "CPK", 0x10, header_utf_len, max_table_bytes)?;
         let header_utf = utf_table_bytes(&header_raw);
         let header = parse_utf(&header_utf, 16)?;
-        let hd = header.rows.first().ok_or_else(|| ArchiveError::CorruptData {
-            format: "CPK",
-            detail: "header @UTF table has no rows".to_string(),
-        })?;
-        let toc_off = hd
-            .get("TocOffset")
+        if header.rows.is_empty() {
+            return Err(ArchiveError::CorruptData {
+                format: "CPK",
+                detail: "header @UTF table has no rows".to_string(),
+            });
+        }
+        let toc_off = header
+            .get(0, "TocOffset")
             .and_then(UtfValue::as_u64)
             .filter(|&v| v != 0)
             .ok_or_else(|| ArchiveError::CorruptData {
                 format: "CPK",
                 detail: "no TOC (ITOC-only CPK is not supported)".to_string(),
             })?;
-        let content_off = hd
-            .get("ContentOffset")
+        let content_off = header
+            .get(0, "ContentOffset")
             .and_then(UtfValue::as_u64)
             .filter(|&v| v != 0);
 
@@ -457,36 +508,36 @@ impl<R: Read + Seek> CpkReader<R> {
 
         let base = content_off.map_or(toc_off, |c| c.min(toc_off));
         let mut entries = Vec::with_capacity(toc.rows.len());
-        for (i, row) in toc.rows.iter().enumerate() {
-            let file_name = row
-                .get("FileName")
+        for i in 0..toc.rows.len() {
+            let file_name = toc
+                .get(i, "FileName")
                 .and_then(UtfValue::as_str)
                 .ok_or_else(|| ArchiveError::CorruptData {
                     format: "CPK TOC",
                     detail: format!("row {i} missing FileName"),
                 })?;
-            let dir_name = row.get("DirName").and_then(UtfValue::as_str).unwrap_or("");
+            let dir_name = toc.get(i, "DirName").and_then(UtfValue::as_str).unwrap_or("");
             let path = if dir_name.is_empty() {
                 file_name.to_string()
             } else {
                 format!("{dir_name}/{file_name}")
             };
-            let rel_off = row
-                .get("FileOffset")
+            let rel_off = toc
+                .get(i, "FileOffset")
                 .and_then(UtfValue::as_u64)
                 .ok_or_else(|| ArchiveError::CorruptData {
                     format: "CPK TOC",
                     detail: format!("row {i} ({path}) missing FileOffset"),
                 })?;
-            let stored_size = row
-                .get("FileSize")
+            let stored_size = toc
+                .get(i, "FileSize")
                 .and_then(UtfValue::as_u64)
                 .ok_or_else(|| ArchiveError::CorruptData {
                     format: "CPK TOC",
                     detail: format!("row {i} ({path}) missing FileSize"),
                 })?;
-            let extract_size = row
-                .get("ExtractSize")
+            let extract_size = toc
+                .get(i, "ExtractSize")
                 .and_then(UtfValue::as_u64)
                 .unwrap_or(stored_size);
             let offset = base
@@ -1067,5 +1118,43 @@ mod tests {
 
         assert!(CpkReader::open(Cursor::new(b"CPK ")).is_err());
         assert!(CpkReader::open(Cursor::new(b"NOT_CPK_DATA_1234567890")).is_err());
+    }
+
+    #[test]
+    fn rejects_utf_row_width_zero_amplification_and_preserves_constants() {
+        // Build an @UTF table with 1 constant U32 column, row_width = 0, and row_count = 1_000_000.
+        let strings = b"T\0C\0";
+        let rows_off = 0x18 + 5 + 4; // header + 1 col flag/name + u32 constant value
+        let strings_off = rows_off;
+        let data_off = strings_off + strings.len();
+        let make_table = |row_count: u32| {
+            let mut t = Vec::new();
+            t.extend_from_slice(&UTF_MAGIC);
+            t.extend_from_slice(&(data_off as u32).to_be_bytes());
+            t.extend_from_slice(&1u16.to_be_bytes());
+            t.extend_from_slice(&(rows_off as u16).to_be_bytes());
+            t.extend_from_slice(&(strings_off as u32).to_be_bytes());
+            t.extend_from_slice(&(data_off as u32).to_be_bytes());
+            t.extend_from_slice(&0u32.to_be_bytes()); // table name "T"
+            t.extend_from_slice(&1u16.to_be_bytes()); // 1 column
+            t.extend_from_slice(&0u16.to_be_bytes()); // row_width = 0
+            t.extend_from_slice(&row_count.to_be_bytes());
+            t.push(0x34); // constant u32
+            t.extend_from_slice(&2u32.to_be_bytes()); // column name "C"
+            t.extend_from_slice(&0xdead_beefu32.to_be_bytes());
+            t.extend_from_slice(strings);
+            t
+        };
+
+        let bomb = make_table(1_000_000);
+        assert!(matches!(
+            parse_utf(&bomb, DEFAULT_MAX_CPK_ENTRIES),
+            Err(ArchiveError::CorruptData { format: "CPK @UTF", .. })
+        ));
+
+        let single = make_table(1);
+        let parsed = parse_utf(&single, DEFAULT_MAX_CPK_ENTRIES).unwrap();
+        assert_eq!(parsed.get(0, "C"), Some(&UtfValue::U32(0xdead_beef)));
+        assert!(parsed.rows[0].is_empty());
     }
 }

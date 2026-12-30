@@ -329,6 +329,13 @@ pub fn decode_xbc1(
         });
     }
     let payload = &d[off + 48..end];
+    if kind == 0 && size != raw {
+        return Err(ArchiveError::UnexpectedEof {
+            format: "XBC1",
+            expected: raw as u64,
+            decoded: size as u64,
+        });
+    }
     let decoded = match kind {
         0 => payload.to_vec(),
         1 => decompress_to_vec_zlib_with_limit(payload, max_bytes.min(raw.max(1))).map_err(|e| {

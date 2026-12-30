@@ -281,8 +281,12 @@ pub fn idrk_decode_to_vec<R: Read + Seek + ?Sized>(
     entry: &IdrkEntry,
     max_bytes: usize,
 ) -> Result<Vec<u8>, ArchiveError> {
-    let cap = (entry.expanded_size as usize).min(max_bytes);
-    let mut out = Vec::with_capacity(cap);
+    let cap = usize::try_from(entry.expanded_size)
+        .unwrap_or(0)
+        .min(max_bytes)
+        .min(16 * 1024 * 1024);
+    let mut out = Vec::new();
+    let _ = out.try_reserve_exact(cap);
     idrk_decode_to_writer(reader, entry, &mut out, max_bytes)?;
     Ok(out)
 }

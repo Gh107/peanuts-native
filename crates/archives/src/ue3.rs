@@ -256,7 +256,8 @@ pub fn decode_ue3_body_reader<R: Read + Seek + ?Sized>(
                     limit: max_bytes as u64,
                 });
             }
-            let blk = read_bounded_vec(reader, "UE3", data_off, c as u64, max_bytes)?;
+            let blk_limit = if c == u { remaining } else { max_bytes };
+            let blk = read_bounded_vec(reader, "UE3", data_off, c as u64, blk_limit)?;
             if c == u {
                 out.extend_from_slice(&blk);
             } else {
