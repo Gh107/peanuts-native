@@ -11,7 +11,7 @@ from random import Random
 from types import SimpleNamespace
 
 ARRAYS = ('crates/rt-pso/tests/modules/mod.rs', 'crates/rt-pso/tests/dyn_handles_tests.rs', 'engine/host/tests/memu/memu_fixtures.h',
-          'engine/gfx/vk_android/vka_selftest_spv.h')
+          'archive/c-reference/engine/gfx/vk_android/vka_selftest_spv.h')
 MODELS = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 5267: 6, 5268: 7, 5364: 6, 5365: 7}   # ExecutionModel -> DMSH_VK_STAGE_*
 CBUF, DRVCB, SBUF, SBUF_UBO, UBO_PTR, TEX, TBUF, IMG, SAMP, SAMP_TEX, SAMP_ID = 1, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13
 TEX_UBO, SAMP_UBO, GMEM_MAP, SPILL, TEX_DYN, SAMP_DYN, UNKNOWN = 14, 15, 20, 22, 23, 24, 255
