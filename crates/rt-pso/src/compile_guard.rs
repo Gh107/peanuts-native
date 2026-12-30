@@ -24,9 +24,12 @@
 //! left out for good. They lie in the game's temporary folder, which the app's Storage page clears.
 //!
 //! A driver the player installs may only pass the calls on to the phone's own. NBA 2K26 crashed in Arm's compiler with
-//! such a one, then with the system's: a file for each, so the second start knew nothing of the first. For a compiler
-//! that is known to crash ([`vendor_compiler`]) both therefore share the files, and the phone's library is the driver's
-//! code whoever leads to it.
+//! such a one, then with the system's: files for each, so the second start knew nothing of the first. Those files stay
+//! each driver's own. For a compiler that is known to crash ([`vendor_compiler`]) there is one list more,
+//! `<the system's pipeline cache>.phone.skip`: the pipelines that crashed inside the phone's own library, whichever
+//! driver led there. The crash handler adds them itself, so nothing else can get in: a crash in the installed driver's own code
+//! says nothing about the phone's. The system's driver reads that list; an installed one does once it has crashed there
+//! itself ([`LEADS_ON`]), as it may as well hold a compiler of its own.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt::{self, Write as _};
@@ -80,6 +83,9 @@ const fn careful_bit(kind: u32) -> u64 {
     }
 }
 const CAREFUL_MADE: u64 = careful_bit(PN_COMPILE_CAREFUL) | careful_bit(PN_COMPILE_CAREFUL_COMPUTE);
+/// Set in the first word of an installed driver's list: it passes its compiles on to the phone's library.
+const LEADS_ON: u64 = 1 << 59;
+const FLAGS: u64 = CAREFUL_MADE | LEADS_ON;
 /// The page: magic, stamp, state, crash (signal and thread), the crash's place, whether compiles overlapped where they
 /// must not, 2 free; then the slots.
 pub const PN_COMPILE_WORDS: usize = 512;
@@ -102,6 +108,8 @@ const ENDED: u64 = 2;
 const ELSEWHERE: u64 = 0;
 const DRIVER: u64 = 1;
 const UNKNOWN: u64 = 2;
+/// The driver's, inside the phone's library, and the pipeline is in the phone's list.
+const PHONE: u64 = 3;
 
 /// One compile: a slot's or a list entry's words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,7 +221,7 @@ pub fn judge(page: &[u64], stamp: u64) -> Vec<(Compile, u32)> {
     if let Some((c, _)) = open.iter().find(|(_, t)| *t == thread) {
         // (outside the driver's code it may be ours, or the heap's end; beside another compile it may be the two
         // together: the pipeline is only suspected)
-        let hits = if page[W_PLACE] == DRIVER && page[W_OVERLAP] == 0 {
+        let hits = if matches!(page[W_PLACE], DRIVER | PHONE) && page[W_OVERLAP] == 0 {
             PN_COMPILE_HITS
         } else {
             1
@@ -247,11 +255,11 @@ pub fn merge(list: &mut Vec<Entry>, found: &[(Compile, u32)]) {
     }
 }
 
-/// A `.skip` file's entries, whole and undamaged ones only, and the kinds of careful pipelines made ([`careful_bit`]);
-/// none for another stamp.
+/// A `.skip` file's entries, whole and undamaged ones only, and its flags: the kinds of careful pipelines made
+/// ([`careful_bit`]) and [`LEADS_ON`]. None for another stamp.
 pub fn read_list(b: &[u8], stamp: u64) -> (Vec<Entry>, u64) {
     let w: Vec<u64> = words(b).take(2 + PN_COMPILE_LIST_MAX * SLOT).collect();
-    if w.len() < 2 || w[0] & !CAREFUL_MADE != MAGIC || w[1] != stamp {
+    if w.len() < 2 || w[0] & !FLAGS != MAGIC || w[1] != stamp {
         return (Vec::new(), 0);
     }
     let entries = w[2..].chunks_exact(SLOT).filter_map(Compile::unpack);
@@ -260,27 +268,31 @@ pub fn read_list(b: &[u8], stamp: u64) -> (Vec<Entry>, u64) {
         hits: hits.min(PN_COMPILE_HITS),
         told: false,
     });
-    (entries.collect(), w[0] & CAREFUL_MADE)
+    (entries.collect(), w[0] & FLAGS)
 }
 
-pub fn list_bytes(list: &[Entry], careful_made: u64, stamp: u64) -> Vec<u8> {
-    let mut w = vec![MAGIC | careful_made, stamp];
+pub fn list_bytes(list: &[Entry], flags: u64, stamp: u64) -> Vec<u8> {
+    let mut w = vec![MAGIC | flags, stamp];
     w.extend(list.iter().flat_map(|e| e.what.pack(e.hits)));
     bytes(&w)
 }
 
-/// The libraries of `/proc/self/maps`: each file's addresses (from its first mapping to its last) and its path.
+/// The libraries of `/proc/self/maps`: each one's addresses (from its first mapping to its last) and its path. A file
+/// that is loaded twice is two of them: what lies between the copies is neither.
 fn modules(maps: &str) -> Vec<((u64, u64), &str)> {
     let mut all: Vec<((u64, u64), &str)> = Vec::new();
+    let mut reached: Vec<u64> = Vec::new(); // the file offset of each one's last mapping
     for l in maps.lines() {
         // addresses, rights, offset, device, inode, then the path to the line's end, spaces and all
         let mut rest = l;
-        let mut range = None;
+        let (mut range, mut offset) = (None, 0);
         for field in 0..5 {
             let (f, r) = rest.trim_start().split_once(' ').unwrap_or_default();
             rest = r;
-            if field == 0 {
-                range = f.split_once('-');
+            match field {
+                0 => range = f.split_once('-'),
+                2 => offset = u64::from_str_radix(f, 16).unwrap_or(0),
+                _ => {}
             }
         }
         let hex = |s| u64::from_str_radix(s, 16).ok();
@@ -293,9 +305,14 @@ fn modules(maps: &str) -> Vec<((u64, u64), &str)> {
         if path.is_empty() || path.starts_with('[') {
             continue;
         }
-        match all.iter_mut().find(|(_, p)| *p == path) {
-            Some((r, _)) => *r = (r.0.min(lo), r.1.max(hi)),
-            None => all.push(((lo, hi), path)),
+        // (a library's parts lie in the file's order: one from its start, or from further back, begins another copy)
+        let same = all.iter().rposition(|(_, p)| *p == path);
+        if let Some(i) = same.filter(|i| offset != 0 && offset >= reached[*i]) {
+            all[i].0.1 = all[i].0.1.max(hi);
+            reached[i] = offset;
+        } else {
+            all.push(((lo, hi), path));
+            reached.push(offset);
         }
     }
     all
@@ -315,31 +332,38 @@ fn of_system(path: &str) -> bool {
         .any(|d| path.starts_with(d))
 }
 
-/// The phone's own Vulkan driver: the largest of the system's libraries named like one, as the small `vulkan.<chip>.so`
-/// of some phones only leads to the large `libGLES_mali.so`.
-fn phones_driver<'a>(all: &[((u64, u64), &'a str)]) -> Option<((u64, u64), &'a str)> {
+/// The phone's own compiler, as the drivers that may lead to it see it ([`phone`]).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Phone {
+    /// The library's addresses, of every copy of it.
+    pub code: Vec<(u64, u64)>,
+    /// Which build of it this is: its path, size and first page, which holds its build ID.
+    pub build: u64,
+    /// The driver in use came with the phone. One the player installed may hold a compiler of its own.
+    pub own_driver: bool,
+}
+
+/// The phone's own Vulkan driver in `maps`: the largest of the system's libraries named like one, as the small
+/// `vulkan.<chip>.so` of some phones only leads to the large `libGLES_mali.so`. The same whichever driver is in use;
+/// `entry` is a function of that one.
+pub fn phone(maps: &str, entry: u64) -> Option<Phone> {
+    let all = modules(maps);
     let named = |p: &str| {
         let name = p.rsplit('/').next().unwrap_or(p);
         name.starts_with("vulkan.") || name.starts_with("libGLES_")
     };
     let drivers = all.iter().filter(|(_, p)| of_system(p) && named(p));
-    drivers.max_by_key(|((lo, hi), _)| hi - lo).copied()
+    let (_, path) = drivers.max_by_key(|((lo, hi), _)| hi - lo)?;
+    let copies = all.iter().filter(|(_, p)| p == path);
+    Some(Phone {
+        code: copies.map(|(r, _)| *r).collect(),
+        build: build_of(path),
+        own_driver: module_at(maps, entry).is_some_and(|(_, p)| of_system(&p)),
+    })
 }
 
-/// Which build of the phone's compiler runs, the same whether `entry` is in the system's driver or in one the player
-/// installed that leads to it: the library's path, size and first page, which holds its build ID. (Not the
-/// `pipelineCacheUUID`: a driver that passes calls on may report one of its own.) 0 when it cannot be told.
-pub fn compiler_build(maps: &str, entry: u64) -> u64 {
-    let all = modules(maps);
-    let own = all.iter().find(|((lo, hi), _)| (*lo..*hi).contains(&entry));
-    let Some((_, path)) = own
-        .copied()
-        .filter(|(_, p)| of_system(p))
-        .or_else(|| phones_driver(&all))
-        .or(own.copied())
-    else {
-        return 0;
-    };
+/// A library's path, size and first page, which holds its build ID.
+pub fn build_of(path: &str) -> u64 {
     let (mut size, mut head) = (0, Vec::new());
     if let Ok(f) = File::open(path) {
         size = f.metadata().map_or(0, |m| m.len());
@@ -361,13 +385,12 @@ pub fn shared_base(base: &str) -> String {
 
 /// Where the driver's code is: the library that holds its function `entry`, and the shader compilers that lie in
 /// libraries of their own in the same driver folder (Qualcomm's `libllvm-qgl.so` beside `hw/vulkan.adreno.so`). The
-/// folder is the `lib64` the driver is in, or the driver's own folder for one the player installed. `vendor`
-/// ([`vendor_compiler`]): the phone's own driver too, which one the player installed leads to.
+/// folder is the `lib64` the driver is in, or the driver's own folder for one the player installed.
 ///
 /// Not covered: a compiler whose name says neither `llvm` nor `compiler`, one in another partition's folder, and one
 /// the driver loads only for the first compile, when that compile crashes ([`look_again`] is after it).
 /// A crash there on a compiling thread needs two hits, on a thread of the driver's own it blames nothing.
-pub fn driver_code(maps: &str, entry: u64, vendor: bool) -> Vec<(u64, u64)> {
+pub fn driver_code(maps: &str, entry: u64) -> Vec<(u64, u64)> {
     let all = modules(maps);
     let Some((own, path)) = all.iter().find(|((lo, hi), _)| (*lo..*hi).contains(&entry)) else {
         return Vec::new();
@@ -381,9 +404,7 @@ pub fn driver_code(maps: &str, entry: u64, vendor: bool) -> Vec<(u64, u64)> {
         p.starts_with(folder) && (name.contains("llvm") || name.contains("compiler"))
     };
     let others = all.iter().filter(|(r, p)| r != own && compiler(p));
-    let phones = phones_driver(&all).filter(|(r, _)| vendor && !of_system(path) && r != own);
     std::iter::once(*own)
-        .chain(phones.map(|(r, _)| r))
         .chain(others.map(|(r, _)| *r))
         .collect()
 }
@@ -404,6 +425,8 @@ pub fn app_build(maps: &str, ours: u64) -> u64 {
     ids.into_iter().fold(hash(MAGIC, path.as_bytes()), mix)
 }
 
+type Code = [[AtomicU64; 2]; 4];
+
 #[repr(transparent)]
 struct Page([AtomicU64; PN_COMPILE_WORDS]);
 
@@ -412,17 +435,18 @@ static PAGE: AtomicPtr<Page> = AtomicPtr::new(std::ptr::null_mut());
 static FILE: Mutex<Option<File>> = Mutex::new(None);
 static STATE: AtomicU64 = AtomicU64::new(RUNNING);
 /// The driver's code, first and end address of each library ([`driver_code`]); the function it is found by.
-static DRIVER_CODE: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) }; 2] }; 4];
+static DRIVER_CODE: Code = [const { [const { AtomicU64::new(0) }; 2] }; 4];
+/// The phone's library ([`Phone::code`]), and its list, open for the crash handler; none where the list is not kept.
+static PHONE_CODE: Code = [const { [const { AtomicU64::new(0) }; 2] }; 4];
+static PHONE_LIST: AtomicPtr<File> = AtomicPtr::new(std::ptr::null_mut());
 static DRIVER_ENTRY: AtomicU64 = AtomicU64::new(0);
 /// Set until the first compile is done: the driver may have loaded its compiler for it.
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
 /// [`vendor_compiler`].
 static VENDOR: AtomicBool = AtomicBool::new(false);
 static LIST: Mutex<Live> = Mutex::new(Live {
-    list: Vec::new(),
-    careful_made: 0,
-    path: String::new(),
-    stamp: 0,
+    own: Kept::NONE,
+    phone: Kept::NONE,
     driver: String::new(),
 });
 /// Whether the list has entries: a compile with none looks no further.
@@ -430,33 +454,44 @@ static LISTED: AtomicBool = AtomicBool::new(false);
 /// The kinds of careful pipelines the driver crashes in too ([`careful_bit`], [`careful`]).
 static HOPELESS: AtomicU64 = AtomicU64::new(0);
 
-struct Live {
+/// A list and its file (`path` empty: none).
+struct Kept {
     list: Vec<Entry>,
-    careful_made: u64,
+    flags: u64,
     path: String,
     stamp: u64,
+}
+
+struct Live {
+    /// This driver's.
+    own: Kept,
+    /// The phone's, where this driver leads there.
+    phone: Kept,
     driver: String,
 }
 
-impl Live {
-    fn show(&self) {
-        let out = |kind| {
-            let left = |e: &&Entry| e.what.kind == kind && e.hits >= PN_COMPILE_HITS;
-            self.list.iter().filter(left).count()
-        };
-        let hopeless = [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE]
-            .into_iter()
-            .filter(|k| self.careful_made & careful_bit(*k) == 0 && out(*k) >= CAREFUL_TRIES)
-            .fold(0, |all, k| all | careful_bit(k));
-        HOPELESS.store(hopeless, Ordering::Release);
-        LISTED.store(!self.list.is_empty(), Ordering::Release);
+impl Kept {
+    const NONE: Self = Self {
+        list: Vec::new(),
+        flags: 0,
+        path: String::new(),
+        stamp: 0,
+    };
+
+    fn read(path: String, stamp: u64) -> Self {
+        let (list, flags) = read_list(&std::fs::read(&path).unwrap_or_default(), stamp);
+        Self {
+            list,
+            flags,
+            path,
+            stamp,
+        }
     }
 
-    fn save(&self) {
-        self.show();
+    fn write(&self) {
         // A rename replaces the file whole: a death between the two calls leaves the old one.
         let tmp = format!("{}.tmp", self.path);
-        if let Err(e) = std::fs::write(&tmp, list_bytes(&self.list, self.careful_made, self.stamp))
+        if let Err(e) = std::fs::write(&tmp, list_bytes(&self.list, self.flags, self.stamp))
             .and_then(|()| std::fs::rename(&tmp, &self.path))
         {
             say(&format!(
@@ -464,6 +499,35 @@ impl Live {
                 self.path
             ));
         }
+    }
+
+    fn out(&self) -> impl Iterator<Item = &Entry> {
+        self.list.iter().filter(|e| e.hits >= PN_COMPILE_HITS)
+    }
+}
+
+impl Live {
+    /// The pipelines left out, each once.
+    fn out(&self) -> impl Iterator<Item = &Entry> {
+        let own = |e: &&Entry| !self.own.out().any(|o| o.what.key == e.what.key);
+        self.own.out().chain(self.phone.out().filter(own))
+    }
+
+    fn show(&self) {
+        let made = self.own.flags | self.phone.flags;
+        let out = |kind| self.out().filter(|e| e.what.kind == kind).count();
+        let hopeless = [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE]
+            .into_iter()
+            .filter(|k| made & careful_bit(*k) == 0 && out(*k) >= CAREFUL_TRIES)
+            .fold(0, |all, k| all | careful_bit(k));
+        HOPELESS.store(hopeless, Ordering::Release);
+        let any = !(self.own.list.is_empty() && self.phone.list.is_empty());
+        LISTED.store(any, Ordering::Release);
+    }
+
+    fn save(&self) {
+        self.show();
+        self.own.write();
     }
 }
 
@@ -591,8 +655,8 @@ pub struct PnCompileDriver {
     pub version: u32,
 }
 
-/// The driver's compiler is the phone maker's and known to crash (`compile_lock` in rt-gpu-hal's `defaults.rs`), and a
-/// driver the player installs only leads to it. Before [`pn_compile_open`].
+/// The driver's compiler is the phone maker's and known to crash (`compile_lock` in rt-gpu-hal's `defaults.rs`): the
+/// phone's list is kept too. Before [`pn_compile_open`].
 pub fn vendor_compiler(on: bool) {
     VENDOR.store(on, Ordering::Relaxed);
 }
@@ -621,71 +685,106 @@ pub unsafe extern "C" fn pn_compile_open(
     let Some(d) = (unsafe { driver.as_ref() }).filter(|_| on && !base.is_empty()) else {
         return;
     };
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    // SAFETY: per contract.
+    unsafe { open_in(&maps, &base, d, os::lock) };
+}
+
+/// [`pn_compile_open`] in a process with these mappings.
+///
+/// # Safety
+/// `d`'s pointers are as [`pn_compile_open`] needs them.
+pub unsafe fn open_in(maps: &str, base: &str, d: &PnCompileDriver, lock: fn(&File) -> bool) {
+    // SAFETY: NUL-terminated per contract.
+    let text = |p: *const c_char| match p.is_null() {
+        true => String::new(),
+        false => unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned(),
+    };
     // SAFETY: 16 bytes or null per contract.
     let uuid = if d.uuid.is_null() {
         [0; 16]
     } else {
         unsafe { *d.uuid.cast::<[u8; 16]>() }
     };
-    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-    let ids = [
-        app_build(&maps, pn_compile_ended as *const () as u64),
+    let shaders = [
+        app_build(maps, pn_compile_ended as *const () as u64),
         d.library,
-        u64::from(d.vendor) << 32 | u64::from(d.device),
-        u64::from(d.version),
+        hash(MAGIC, text(d.chain).as_bytes()),
     ];
-    let vendor = VENDOR.load(Ordering::Relaxed);
-    let (base, build) = if vendor {
-        let build = compiler_build(&maps, d.entry as u64);
-        (shared_base(&base), hash(MAGIC, &build.to_ne_bytes()))
-    } else {
-        (base, hash(MAGIC, &uuid))
-    };
-    let stamp = hash(
-        mix(ids.into_iter().fold(MAGIC, mix), build),
-        text(d.chain).as_bytes(),
-    );
-    DRIVER_ENTRY.store(d.entry as u64, Ordering::Relaxed);
-    let code = driver_code(&maps, d.entry as u64, vendor);
+    let shaders = shaders.into_iter().fold(MAGIC, mix);
+    let device = u64::from(d.vendor) << 32 | u64::from(d.device);
+    let stamp = hash(mix(mix(shaders, device), u64::from(d.version)), &uuid);
+    let entry = d.entry as u64;
+    DRIVER_ENTRY.store(entry, Ordering::Relaxed);
+    let code = driver_code(maps, entry);
     LOOK_AGAIN.store(code.len() == 1, Ordering::Relaxed);
     set_driver(&code);
-    open(
-        &base,
-        stamp,
-        format!("{}, driver version {:#x}", text(d.name), d.version),
-        os::lock,
-    );
+    // (its stamp has no word of the driver's about itself: an installed one may say what it likes)
+    let phones = VENDOR.load(Ordering::Relaxed).then_some(maps);
+    let phones = phones.and_then(|m| phone(m, entry)).map(|p| {
+        store(&PHONE_CODE, &p.code);
+        let path = format!("{}.phone.skip", shared_base(base));
+        (Kept::read(path, mix(shaders, p.build)), p.own_driver)
+    });
+    let driver = format!("{}, driver version {:#x}", text(d.name), d.version);
+    open_lists(base, stamp, phones, driver, lock);
 }
 
 /// Where the driver's code is, for the crash handler (empty: not known).
 pub fn set_driver(code: &[(u64, u64)]) {
-    for (i, to) in DRIVER_CODE.iter().enumerate() {
+    store(&DRIVER_CODE, code);
+}
+
+fn store(to: &Code, code: &[(u64, u64)]) {
+    for (i, to) in to.iter().enumerate() {
         let (lo, hi) = code.get(i).copied().unwrap_or_default();
         to[0].store(lo, Ordering::Relaxed);
         to[1].store(hi, Ordering::Relaxed);
     }
 }
 
-fn in_driver(at: u64) -> bool {
-    let within = |r: &[AtomicU64; 2]| {
-        r[0].load(Ordering::Relaxed) <= at && at < r[1].load(Ordering::Relaxed)
-    };
-    DRIVER_CODE.iter().any(within)
+fn within(code: &Code, at: u64) -> bool {
+    code.iter()
+        .any(|r| r[0].load(Ordering::Relaxed) <= at && at < r[1].load(Ordering::Relaxed))
 }
 
 /// [`pn_compile_open`] with its stamp made and `lock` to take the file for this process.
 pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
+    open_lists(base, stamp, None, driver, lock);
+}
+
+/// `phone`: the phone's list, and whether the driver is the phone's own.
+fn open_lists(
+    base: &str,
+    stamp: u64,
+    phone: Option<(Kept, bool)>,
+    driver: String,
+    lock: fn(&File) -> bool,
+) {
     PAGE.store(std::ptr::null_mut(), Ordering::Release);
+    PHONE_LIST.store(std::ptr::null_mut(), Ordering::Release);
     let Ok(mut live) = LIST.lock() else { return };
-    let path = format!("{base}.skip");
-    let (list, careful_made) = read_list(&std::fs::read(&path).unwrap_or_default(), stamp);
     *live = Live {
-        list,
-        careful_made,
-        path,
-        stamp,
+        own: Kept::read(format!("{base}.skip"), stamp),
+        phone: Kept::NONE,
         driver,
     };
+    let mut phones = Kept::NONE;
+    let mut leads = false; // an installed driver, which may lead to the phone's library
+    if let Some((kept, own)) = phone {
+        (phones, leads) = (kept, !own);
+        // (rewritten only when it is another build's, new or damaged: a run that is still ending may add to it)
+        let whole = list_bytes(&phones.list, phones.flags, phones.stamp);
+        if std::fs::read(&phones.path).ok() != Some(whole) {
+            phones.write();
+        }
+        if let Ok(f) = File::options().append(true).open(&phones.path) {
+            PHONE_LIST.store(Box::into_raw(Box::new(f)), Ordering::Release); // (kept to the process's end)
+        }
+    }
+    if !leads || live.own.flags & LEADS_ON != 0 {
+        live.phone = std::mem::replace(&mut phones, Kept::NONE);
+    }
     live.show();
     let name = format!("{base}.inflight");
     let Some(f) = open_rw(&name) else {
@@ -702,15 +801,21 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
     let _ = (&f)
         .take(8 * PN_COMPILE_WORDS as u64)
         .read_to_end(&mut last);
-    let found = judge(&words(&last).collect::<Vec<u64>>(), stamp);
+    let last: Vec<u64> = words(&last).collect();
+    let found = judge(&last, stamp);
     if !found.is_empty() {
-        merge(&mut live.list, &found);
+        if last[W_PLACE] == PHONE && leads {
+            // It leads to the phone's library, whose list has the pipeline: that one goes with an update of the phone,
+            // which this driver may not tell of.
+            live.own.flags |= LEADS_ON;
+            if live.phone.path.is_empty() {
+                live.phone = phones;
+            }
+        } else {
+            merge(&mut live.own.list, &found);
+        }
         live.save();
-        let out = live
-            .list
-            .iter()
-            .filter(|e| e.hits >= PN_COMPILE_HITS)
-            .count();
+        let out = live.out().count();
         say(&format!(
             "[vk] compile guard: the last run ended while the driver compiled {}: {out} left out in all, {} suspected ({})",
             found
@@ -718,8 +823,8 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
                 .map(|(c, _)| c.to_string())
                 .collect::<Vec<_>>()
                 .join(", "),
-            live.list.len() - out,
-            live.path
+            live.own.list.len() - live.own.out().count(),
+            live.own.path
         ));
     }
     for kind in [PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE] {
@@ -817,7 +922,7 @@ pub fn hung(thread: u32) {
         }
         os::sync(page);
         if let Ok(mut live) = LIST.lock() {
-            merge(&mut live.list, &[(what, 1)]);
+            merge(&mut live.own.list, &[(what, 1)]);
             live.save();
         }
     }
@@ -837,11 +942,9 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
     let Ok(mut live) = LIST.lock() else {
         return false;
     };
-    let Live { list, driver, .. } = &mut *live;
-    let Some(e) = list
-        .iter_mut()
-        .find(|e| e.what.key == what.key && e.hits >= PN_COMPILE_HITS)
-    else {
+    let Live { own, phone, driver } = &mut *live;
+    let mut all = own.list.iter_mut().chain(&mut phone.list);
+    let Some(e) = all.find(|e| e.what.key == what.key && e.hits >= PN_COMPILE_HITS) else {
         return false;
     };
     if !std::mem::replace(&mut e.told, true) {
@@ -874,8 +977,9 @@ pub fn made(what: &Compile) {
         return;
     }
     let Ok(mut live) = LIST.lock() else { return };
-    if let Some(at) = live.list.iter().position(|e| e.what.key == what.key) {
-        live.list.remove(at);
+    let own = &mut live.own.list;
+    if let Some(at) = own.iter().position(|e| e.what.key == what.key) {
+        own.remove(at);
         live.save();
     }
 }
@@ -883,9 +987,17 @@ pub fn made(what: &Compile) {
 /// The driver made a careful pipeline of `kind`: they are worth a try from now on.
 pub fn careful_made(kind: u32) {
     let Ok(mut live) = LIST.lock() else { return };
-    let all = live.careful_made | careful_bit(kind);
-    if std::mem::replace(&mut live.careful_made, all) != all {
+    let all = live.own.flags | careful_bit(kind);
+    if std::mem::replace(&mut live.own.flags, all) != all {
         live.save();
+    }
+    let phone = &mut live.phone;
+    let all = phone.flags | careful_bit(kind);
+    if !phone.path.is_empty() && std::mem::replace(&mut phone.flags, all) != all {
+        // (in place: the crash handler adds to this file)
+        if let Ok(f) = File::options().write(true).open(&phone.path) {
+            put(&f, &bytes(&[MAGIC | all]), 0);
+        }
     }
 }
 
@@ -902,18 +1014,14 @@ pub fn look_again() {
         return;
     }
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-    let code = driver_code(
-        &maps,
-        DRIVER_ENTRY.load(Ordering::Relaxed),
-        VENDOR.load(Ordering::Relaxed),
-    );
+    let code = driver_code(&maps, DRIVER_ENTRY.load(Ordering::Relaxed));
     if code.len() > 1 {
         set_driver(&code);
     }
 }
 
 /// A line of the log made without the heap; what does not fit is cut.
-struct Line([u8; 256], usize);
+struct Line([u8; 320], usize);
 
 impl fmt::Write for Line {
     fn write_str(&mut self, s: &str) -> fmt::Result {
@@ -925,31 +1033,46 @@ impl fmt::Write for Line {
     }
 }
 
-/// The compiles a crash on `thread` may be about, a line each: its own, or every one in flight when the crash is in the
-/// driver's code on a thread that has none. For the crash handler: reads the page, allocates nothing.
+/// The compiles in the page and their threads. For the crash handler: allocates nothing.
+fn in_flight(page: &Page) -> impl Iterator<Item = (Compile, u32)> {
+    page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT]
+        .chunks_exact(SLOT)
+        .filter_map(|s| {
+            let w: [u64; SLOT] = std::array::from_fn(|i| s[i].load(Ordering::Acquire));
+            Compile::unpack(&w)
+        })
+}
+
+/// The compiles a crash on `thread` may be about, a line each, as [`judge`] sees them: its own, or on a thread that has
+/// none every one in flight, unless the crash is known to be outside the driver's code. For the crash handler.
 fn tell_in_flight(page: &Page, thread: u32, place: u64, mut tell: impl FnMut(&[u8])) {
-    let slots = || {
-        page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT]
-            .chunks_exact(SLOT)
-            .filter_map(|s| {
-                let w: [u64; SLOT] = std::array::from_fn(|i| s[i].load(Ordering::Acquire));
-                Compile::unpack(&w)
-            })
+    let own = in_flight(page).any(|(_, t)| t == thread);
+    let place_name = match place {
+        PHONE => "in the phone's driver",
+        DRIVER => "in the driver's code",
+        ELSEWHERE => "outside the driver's code",
+        _ => "at a place that says nothing about the driver (an abort, or its code is not known)",
     };
-    let own = slots().any(|(_, t)| t == thread);
-    let of_driver = if place == DRIVER {
-        "in the driver's code"
-    } else {
-        "outside the driver's code"
-    };
-    for (what, t) in slots().filter(|(_, t)| *t == thread || !own && place == DRIVER) {
-        let mut l = Line([0; 256], 0);
+    for (what, t) in in_flight(page).filter(|(_, t)| *t == thread || !own && place != ELSEWHERE) {
+        let other = if own { "" } else { "on another thread, " };
+        let mut l = Line([0; 320], 0);
         let _ = writeln!(
             l,
-            "[dm] [RED] vk: crash {of_driver} while thread {t:#x} compiled {what}"
+            "[dm] [RED] vk: crash {other}{place_name} while thread {t:#x} compiled {what}"
         );
         tell(&l.0[..l.1]);
     }
+}
+
+/// Adds the pipeline to the phone's list. For the crash handler: one `write`.
+fn add_to_phones(what: &Compile) -> bool {
+    let mut b = [0; 8 * SLOT];
+    for (to, w) in b.chunks_exact_mut(8).zip(what.pack(PN_COMPILE_HITS)) {
+        to.copy_from_slice(&w.to_ne_bytes());
+    }
+    // SAFETY: null, or a file `open_lists` gave that is never freed.
+    let list = unsafe { PHONE_LIST.load(Ordering::Acquire).as_ref() };
+    list.is_some_and(|mut f| f.write_all(&b).is_ok())
 }
 
 /// The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Then
@@ -962,21 +1085,32 @@ pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
     let Some(page) = page().filter(|_| sig != SIGALRM) else {
         return;
     };
-    let place = if in_driver(pc) || in_driver(lr) {
+    if page.0[W_CRASH].load(Ordering::Acquire) != 0 {
+        return;
+    }
+    let thread = os::thread();
+    let leads = PHONE_LIST.load(Ordering::Acquire);
+    let in_phone = |at| !leads.is_null() && within(&PHONE_CODE, at);
+    let in_driver = |at| within(&DRIVER_CODE, at) || in_phone(at);
+    // (only what surely is the phone's compiler, with this pipeline alone in it, goes for every driver)
+    let own = in_flight(page)
+        .find(|(_, t)| *t == thread)
+        .filter(|_| in_phone(pc) && page.0[W_OVERLAP].load(Ordering::Acquire) == 0)
+        .filter(|_| STATE.load(Ordering::SeqCst) != ENDED);
+    let place = if own.is_some_and(|(what, _)| add_to_phones(&what)) {
+        PHONE
+    } else if in_driver(pc) || in_driver(lr) {
         DRIVER
     } else if sig == SIGABRT || DRIVER_CODE[0][1].load(Ordering::Relaxed) == 0 {
         UNKNOWN // an abort's pc is libc's, whoever called it
     } else {
         ELSEWHERE
     };
-    let who = (sig as u64) << 32 | u64::from(os::thread());
-    if page.0[W_CRASH].load(Ordering::Acquire) != 0 {
-        return;
-    }
+    let who = (sig as u64) << 32 | u64::from(thread);
     page.0[W_PLACE].store(place, Ordering::Relaxed);
     let _ = page.0[W_CRASH].compare_exchange(0, who, Ordering::Release, Ordering::Relaxed);
     os::sync(page);
-    tell_in_flight(page, os::thread(), place, os::tell);
+    tell_in_flight(page, thread, place, os::tell);
 }
 
 /// Puts [`STATE`] into the page. Whoever changes it does this after: the last to write looks once more, so the page ends
@@ -1100,6 +1234,10 @@ mod tests {
         let l = told(0x6b5c, ELSEWHERE);
         assert!(l.len() == 1 && l[0].contains("outside") && l[0].ends_with("0005)\n"));
         assert_eq!(told(9, DRIVER).len(), 2, "a thread of the driver's own");
+        assert!(told(9, DRIVER)[0].contains("crash on another thread, in the driver's"));
+        let abort = told(9, UNKNOWN);
+        assert_eq!(abort.len(), 2, "each gets a suspicion, so each is named");
+        assert!(abort[0].contains("says nothing") && !abort[0].contains("outside"));
         assert!(told(9, ELSEWHERE).is_empty(), "a crash of something else");
     }
 
@@ -1132,7 +1270,7 @@ mod tests {
         hung(thread());
         clear(slot);
         made(&other);
-        assert_eq!(LIST.lock().unwrap().list.len(), 1);
+        assert_eq!(LIST.lock().unwrap().own.list.len(), 1);
         PAGE.store(std::ptr::null_mut(), Ordering::Release);
         let _ = std::fs::remove_dir_all(&d);
     }

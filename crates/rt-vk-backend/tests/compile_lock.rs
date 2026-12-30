@@ -270,8 +270,8 @@ fn a_try_that_can_be_put_off_does_not_wait() {
 #[test]
 fn only_the_compile_inside_is_suspected() {
     let _g = alone();
-    let t = install(true); // (before the guard opens, as in the engine: it names the files)
     let base = open_guard();
+    let t = install(true);
     static ENTERED: AtomicU32 = AtomicU32::new(0);
     let compile = move |key| {
         let token = enter(PN_COMPILE_PIPELINE, key);
