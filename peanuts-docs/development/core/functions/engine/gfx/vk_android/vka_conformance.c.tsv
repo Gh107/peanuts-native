@@ -59,6 +59,7 @@ function	run_perf_soak			moved	crates/rt-vk-backend/src/diag/host/conformance/pa
 function	run_pipe_bake_once			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::bake_once	crates/desktop-host/tests/checks.rs::the_suites_report	
 function	run_queue_waits			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::queue_waits	crates/desktop-host/tests/checks.rs::the_suites_report	
 function	run_rg_coalesce			moved	crates/rt-vk-backend/src/diag/host/conformance/passes.rs::coalesce	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_bc5_keep			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::kept_bc5	crates/desktop-host/tests/checks.rs::the_suites_report	
 function	run_tex_bcn_copy			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::bcn_copies	crates/desktop-host/tests/checks.rs::the_suites_report	
 function	run_tex_layers			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::layers	crates/desktop-host/tests/checks.rs::the_suites_report	
 function	run_tex_lone_rt			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::lone_target	crates/desktop-host/tests/checks.rs::the_suites_report	
