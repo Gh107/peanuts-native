@@ -12,8 +12,9 @@ use rt_pso::compile_guard::{
     Compile, Entry, PN_COMPILE_CAREFUL, PN_COMPILE_CAREFUL_COMPUTE, PN_COMPILE_COMPUTE,
     PN_COMPILE_HITS, PN_COMPILE_LIST_MAX, PN_COMPILE_OPTIMIZED, PN_COMPILE_PIPELINE,
     PN_COMPILE_SLOTS, PN_COMPILE_WORDS, PnCompileDriver, app_build, careful, careful_made, claim,
-    clear, driver_code, judge, list_bytes, merge, module_at, new_process, open, pn_compile_crashed,
-    pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
+    clear, compiler_build, driver_code, judge, list_bytes, merge, module_at, new_process, open,
+    pn_compile_crashed, pn_compile_ended, pn_compile_hold, pn_compile_open, read_list, set_driver,
+    shared_base, vendor_compiler,
 };
 use rt_vk_backend::pipeline::compile::{self, PN_COMPILE_LEFT_OUT, PN_COMPILE_OFF};
 
@@ -583,11 +584,11 @@ b000-c000 r-xp 00000000 fe:01 9                          /data/My drivers/Turnip
 d000-e000 r-xp 00000000 fe:01 10                         /data/My drivers/Other one/libllvm.so
 ";
     assert_eq!(
-        driver_code(maps, 0x1010),
+        driver_code(maps, 0x1010, false),
         [(0x1000, 0x2000), (0x4000, 0x7000)]
     );
     assert_eq!(
-        driver_code(maps, 0xb010),
+        driver_code(maps, 0xb010, false),
         [(0xb000, 0xc000)],
         "a folder with spaces"
     );
@@ -595,5 +596,112 @@ d000-e000 r-xp 00000000 fe:01 10                         /data/My drivers/Other 
         module_at(maps, 0xb010).unwrap().1,
         "/data/My drivers/Turnip v32/libvulkan_freedreno.so"
     );
-    assert!(driver_code(maps, 0x2010).is_empty() && driver_code("", 1).is_empty());
+    assert!(driver_code(maps, 0x2010, true).is_empty() && driver_code("", 1, true).is_empty());
+}
+
+/// A Xiaomi with Arm's compiler: the system's driver, and one the player installed that leads to it.
+const ARM_MAPS: &str = "\
+1000-2000 r-xp 00000000 fe:01 5                          /vendor/lib64/hw/vulkan.mt6899.so
+10000-90000 r-xp 00000000 fe:01 6                        /vendor/lib64/egl/mt6899/libGLES_mali.so
+a0000-b0000 r-xp 00000000 fe:01 7                        /system/lib64/libvulkan.so
+c0000-d0000 r-xp 00000000 fe:01 8                        /data/data/app/files/gpu_drivers/MC7/libvulkan_mc7_vendor.so
+";
+
+#[test]
+fn a_driver_that_leads_to_the_phones_has_the_phones_code() {
+    let (phones, own) = ((0x10000, 0x90000), (0xc0000, 0xd0000));
+    assert_eq!(driver_code(ARM_MAPS, 0xc0010, true), [own, phones]);
+    assert_eq!(driver_code(ARM_MAPS, 0x10010, true), [phones], "once");
+    assert_eq!(
+        driver_code(ARM_MAPS, 0xc0010, false),
+        [own],
+        "Mesa's driver has a compiler of its own"
+    );
+    let build = compiler_build(ARM_MAPS, 0x10010);
+    assert_ne!(build, 0);
+    assert_eq!(compiler_build(ARM_MAPS, 0xc0010), build, "one compiler");
+    assert_eq!(compiler_build(ARM_MAPS, 0x95000), build);
+    assert_eq!(compiler_build("", 1), 0);
+}
+
+#[test]
+fn another_build_of_the_compiler_is_told_by_its_first_page() {
+    let r = Run::new("build");
+    let lib = r.dir.join("libGLES_mali.so");
+    let maps = format!("1000-2000 r-xp 00000000 fe:01 5 {}\n", lib.display());
+    std::fs::write(&lib, [1; 9000]).unwrap();
+    let one = compiler_build(&maps, 0x1010);
+    assert_eq!(compiler_build(&maps, 0x1fff), one);
+    let mut two = [1; 9000];
+    two[600] = 2; // (as long as before, another build ID)
+    std::fs::write(&lib, two).unwrap();
+    assert_ne!(compiler_build(&maps, 0x1010), one);
+}
+
+#[test]
+fn the_shared_files_are_the_systems() {
+    let system = "/t/0100CBF022E18000/vk_pipelines-fp0.bin";
+    for name in ["-fp0", "-MC7-241-TURBO60-ID9-fp0", "-a-fp1-b-fp0"] {
+        let base = format!("/t/0100CBF022E18000/vk_pipelines{name}.bin");
+        assert_eq!(shared_base(&base), system);
+    }
+    for own in ["/t/vk_pipelines-fp0/my.bin", "my-fp0.bin", ""] {
+        assert_eq!(shared_base(own), own, "a path the player gave");
+    }
+}
+
+/// NBA 2K26 on a Mali-G720: a crash with the installed driver, the next start with the system's, the same compiler.
+#[test]
+fn a_pipeline_that_crashed_is_left_out_with_the_phones_other_driver_too() {
+    let r = Run::new("shared");
+    let start = |driver: &str, uuid: u8, version: u32| {
+        compile::leave(0, false);
+        let base = r.dir.join(format!("vk_pipelines{driver}-fp0.bin"));
+        let base = CString::new(base.to_str().unwrap()).unwrap();
+        let uuid = [uuid; 16];
+        let d = PnCompileDriver {
+            name: c"GPU".as_ptr(),
+            chain: null(),
+            uuid: uuid.as_ptr(),
+            entry: null(),
+            library: 7,
+            vendor: 0x13b5,
+            device: 1,
+            version,
+        };
+        // SAFETY: valid pointers for the call.
+        unsafe { pn_compile_open(base.as_ptr(), true, &d) };
+        set_driver(&[(0x1000, 0x2000)]);
+    };
+    vendor_compiler(true);
+    start("-MC7", 1, 49);
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    start("", 2, 49);
+    assert!(out(1), "the system's driver is the same compiler");
+    assert!(!out(3), "and only that pipeline is meant");
+    start("-MC7", 1, 49);
+    assert!(out(1), "and back");
+    assert!(enter(5) >= 0); // Android ends the run in the background, then the player does in play
+    pn_compile_hold(true);
+    start("", 2, 49);
+    pn_compile_hold(false);
+    let t = enter(5);
+    assert!(t >= 0);
+    pn_compile_ended();
+    start("", 2, 49);
+    new_process();
+    assert!(!out(5), "it was only running");
+    start("", 2, 50);
+    assert!(!out(1), "a driver update tries again");
+
+    // a driver with a compiler of its own has files of its own
+    vendor_compiler(false);
+    start("-PanVK", 1, 26);
+    assert!(enter(1) >= 0);
+    pn_compile_crashed(SEGV, IN_DRIVER, 0);
+    start("", 1, 26);
+    assert!(!out(1));
+    start("-PanVK", 1, 26);
+    assert!(out(1));
 }

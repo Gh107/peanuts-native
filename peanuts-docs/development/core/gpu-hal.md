@@ -425,7 +425,8 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
 - **`compile_guard.rs` (rt-pso; the same switch):** the pipelines made from a game's shaders outside that step, on any thread.
   `pn_compile_enter` names the pipeline until `pn_compile_leave`; around each driver call between them it stands in a
   mapped page (`<pipeline cache>.inflight`). `crash.c` notes the crashing thread there (`pn_compile_crashed`), and `pn_compile_hold` / `pn_compile_ended` mark an end that
-  is no death. The next start judges the page (`judge`) and keeps `<pipeline cache>.skip`. The rules are in
+  is no death. The next start judges the page (`judge`) and keeps `<pipeline cache>.skip`. With `compile_lock` on, the
+  system's driver and an installed one that leads to it share the two files (`vendor_compiler`). The rules are in
   [rendering.md](../../reference/rendering.md#the-drivers-shader-compiler-crashes-at-every-start-android).
 - **`turn.rs` (rt-pso) and `pipeline/compile.rs` (rt-vk-backend; `compile_lock` in `defaults.rs`, Arm's r49 line and Samsung's own driver):** one call into the driver's compiler at a time.
   `pn_compile_lock_install` replaces the pipeline and pipeline cache entries of the replay's function table, below every

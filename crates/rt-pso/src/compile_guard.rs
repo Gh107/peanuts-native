@@ -22,8 +22,14 @@
 //! The pipelines left out and suspected are `<pipeline cache>.skip`. Both files carry a stamp of the driver build, the
 //! shader library, the translator's version and the app's build: with another stamp they hold nothing, so nothing stays
 //! left out for good. They lie in the game's temporary folder, which the app's Storage page clears.
+//!
+//! A driver the player installs may only pass the calls on to the phone's own. NBA 2K26 crashed in Arm's compiler with
+//! such a one, then with the system's: a file for each, so the second start knew nothing of the first. For a compiler
+//! that is known to crash ([`vendor_compiler`]) both therefore share the files, and the phone's library is the driver's
+//! code whoever leads to it.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
+use std::fmt::{self, Write as _};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::sync::Mutex;
@@ -170,20 +176,20 @@ impl Compile {
         let low = w[0] as u32;
         ((c.kind as usize) < KINDS.len() && low != 0 && c.pack(low) == *w).then_some((c, low))
     }
+}
 
-    fn name(&self) -> String {
-        let s: Vec<String> = self
-            .shaders
-            .iter()
-            .filter(|s| **s != 0)
-            .map(|s| format!("{s:016x}"))
-            .collect();
-        format!(
-            "{} {:016x} (shaders {})",
-            KINDS[self.kind as usize],
-            self.key,
-            s.join(" ")
-        )
+/// (allocates nothing: the crash handler writes it too)
+impl fmt::Display for Compile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {:016x} (shaders",
+            KINDS[self.kind as usize], self.key
+        )?;
+        for s in self.shaders.iter().filter(|s| **s != 0) {
+            write!(f, " {s:016x}")?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -302,14 +308,66 @@ pub fn module_at(maps: &str, at: u64) -> Option<((u64, u64), String)> {
     Some((*range, (*path).to_owned()))
 }
 
+/// Whether the library at `path` came with the phone, not with a driver the player installed.
+fn of_system(path: &str) -> bool {
+    ["/vendor/", "/odm/", "/system/", "/apex/"]
+        .iter()
+        .any(|d| path.starts_with(d))
+}
+
+/// The phone's own Vulkan driver: the largest of the system's libraries named like one, as the small `vulkan.<chip>.so`
+/// of some phones only leads to the large `libGLES_mali.so`.
+fn phones_driver<'a>(all: &[((u64, u64), &'a str)]) -> Option<((u64, u64), &'a str)> {
+    let named = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        name.starts_with("vulkan.") || name.starts_with("libGLES_")
+    };
+    let drivers = all.iter().filter(|(_, p)| of_system(p) && named(p));
+    drivers.max_by_key(|((lo, hi), _)| hi - lo).copied()
+}
+
+/// Which build of the phone's compiler runs, the same whether `entry` is in the system's driver or in one the player
+/// installed that leads to it: the library's path, size and first page, which holds its build ID. (Not the
+/// `pipelineCacheUUID`: a driver that passes calls on may report one of its own.) 0 when it cannot be told.
+pub fn compiler_build(maps: &str, entry: u64) -> u64 {
+    let all = modules(maps);
+    let own = all.iter().find(|((lo, hi), _)| (*lo..*hi).contains(&entry));
+    let Some((_, path)) = own
+        .copied()
+        .filter(|(_, p)| of_system(p))
+        .or_else(|| phones_driver(&all))
+        .or(own.copied())
+    else {
+        return 0;
+    };
+    let (mut size, mut head) = (0, Vec::new());
+    if let Ok(f) = File::open(path) {
+        size = f.metadata().map_or(0, |m| m.len());
+        let _ = f.take(4096).read_to_end(&mut head);
+    }
+    hash(mix(hash(MAGIC, path.as_bytes()), size), &head)
+}
+
+/// The pipeline cache's path without the name of the driver the player installed (`cache.rs` puts it before the
+/// generation: `vk_pipelines-<driver>-fp0.bin`), so the system's. A path the player gave stays.
+pub fn shared_base(base: &str) -> String {
+    const NAME: &str = "vk_pipelines";
+    let (folder, name) = base.split_at(base.rfind('/').map_or(0, |i| i + 1));
+    match name.rfind("-fp").filter(|_| name.starts_with(NAME)) {
+        Some(generation) => format!("{folder}{NAME}{}", &name[generation..]),
+        None => base.to_owned(),
+    }
+}
+
 /// Where the driver's code is: the library that holds its function `entry`, and the shader compilers that lie in
 /// libraries of their own in the same driver folder (Qualcomm's `libllvm-qgl.so` beside `hw/vulkan.adreno.so`). The
-/// folder is the `lib64` the driver is in, or the driver's own folder for one the player installed.
+/// folder is the `lib64` the driver is in, or the driver's own folder for one the player installed. `vendor`
+/// ([`vendor_compiler`]): the phone's own driver too, which one the player installed leads to.
 ///
 /// Not covered: a compiler whose name says neither `llvm` nor `compiler`, one in another partition's folder, and one
 /// the driver loads only for the first compile, when that compile crashes ([`look_again`] is after it).
 /// A crash there on a compiling thread needs two hits, on a thread of the driver's own it blames nothing.
-pub fn driver_code(maps: &str, entry: u64) -> Vec<(u64, u64)> {
+pub fn driver_code(maps: &str, entry: u64, vendor: bool) -> Vec<(u64, u64)> {
     let all = modules(maps);
     let Some((own, path)) = all.iter().find(|((lo, hi), _)| (*lo..*hi).contains(&entry)) else {
         return Vec::new();
@@ -323,7 +381,9 @@ pub fn driver_code(maps: &str, entry: u64) -> Vec<(u64, u64)> {
         p.starts_with(folder) && (name.contains("llvm") || name.contains("compiler"))
     };
     let others = all.iter().filter(|(r, p)| r != own && compiler(p));
+    let phones = phones_driver(&all).filter(|(r, _)| vendor && !of_system(path) && r != own);
     std::iter::once(*own)
+        .chain(phones.map(|(r, _)| r))
         .chain(others.map(|(r, _)| *r))
         .collect()
 }
@@ -356,6 +416,8 @@ static DRIVER_CODE: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) };
 static DRIVER_ENTRY: AtomicU64 = AtomicU64::new(0);
 /// Set until the first compile is done: the driver may have loaded its compiler for it.
 static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
+/// [`vendor_compiler`].
+static VENDOR: AtomicBool = AtomicBool::new(false);
 static LIST: Mutex<Live> = Mutex::new(Live {
     list: Vec::new(),
     careful_made: 0,
@@ -453,6 +515,12 @@ mod os {
         unsafe { libc::gettid() as u32 }
     }
 
+    /// Writes to the log from the crash handler: no lock is taken.
+    pub fn tell(line: &[u8]) {
+        // SAFETY: a readable slice; async-signal-safe.
+        unsafe { libc::write(2, line.as_ptr().cast(), line.len()) };
+    }
+
     /// The mapping is the file.
     pub fn sync(_: &Page) {}
 }
@@ -477,6 +545,10 @@ mod os {
         static NEXT: AtomicU32 = AtomicU32::new(1);
         thread_local!(static ME: u32 = NEXT.fetch_add(1, Ordering::Relaxed));
         ME.with(|m| *m)
+    }
+
+    pub fn tell(line: &[u8]) {
+        let _ = std::io::stderr().write_all(line);
     }
 
     /// The last change is in the file once every thread is back from here: the page is read under the lock, and whoever
@@ -519,6 +591,12 @@ pub struct PnCompileDriver {
     pub version: u32,
 }
 
+/// The driver's compiler is the phone maker's and known to crash (`compile_lock` in rt-gpu-hal's `defaults.rs`), and a
+/// driver the player installs only leads to it. Before [`pn_compile_open`].
+pub fn vendor_compiler(on: bool) {
+    VENDOR.store(on, Ordering::Relaxed);
+}
+
 /// Opens the guard beside the pipeline cache `base` (`on` = `DM_VK_PSO_PREP_GUARD`): judges what the last run left in
 /// flight and starts this run's page. Without a cache file there is no guard.
 ///
@@ -556,12 +634,19 @@ pub unsafe extern "C" fn pn_compile_open(
         u64::from(d.vendor) << 32 | u64::from(d.device),
         u64::from(d.version),
     ];
+    let vendor = VENDOR.load(Ordering::Relaxed);
+    let (base, build) = if vendor {
+        let build = compiler_build(&maps, d.entry as u64);
+        (shared_base(&base), hash(MAGIC, &build.to_ne_bytes()))
+    } else {
+        (base, hash(MAGIC, &uuid))
+    };
     let stamp = hash(
-        hash(ids.into_iter().fold(MAGIC, mix), &uuid),
+        mix(ids.into_iter().fold(MAGIC, mix), build),
         text(d.chain).as_bytes(),
     );
     DRIVER_ENTRY.store(d.entry as u64, Ordering::Relaxed);
-    let code = driver_code(&maps, d.entry as u64);
+    let code = driver_code(&maps, d.entry as u64, vendor);
     LOOK_AGAIN.store(code.len() == 1, Ordering::Relaxed);
     set_driver(&code);
     open(
@@ -630,7 +715,7 @@ pub fn open(base: &str, stamp: u64, driver: String, lock: fn(&File) -> bool) {
             "[vk] compile guard: the last run ended while the driver compiled {}: {out} left out in all, {} suspected ({})",
             found
                 .iter()
-                .map(|(c, _)| c.name())
+                .map(|(c, _)| c.to_string())
                 .collect::<Vec<_>>()
                 .join(", "),
             live.list.len() - out,
@@ -763,7 +848,7 @@ pub fn left_out(what: &Compile, again: bool) -> bool {
         say(&format!(
             "[RED] vk: {} left out: earlier runs ended while the driver compiled it ({driver}); {}. To try again: Settings > Storage > \
              Game temporary files, or one run with DM_VK_PSO_PREP_GUARD=0",
-            what.name(),
+            what,
             match what.kind {
                 PN_COMPILE_OPTIMIZED =>
                     "its draws use one linked from parts; where there is no link, a careful one or none",
@@ -817,14 +902,58 @@ pub fn look_again() {
         return;
     }
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
-    let code = driver_code(&maps, DRIVER_ENTRY.load(Ordering::Relaxed));
+    let code = driver_code(
+        &maps,
+        DRIVER_ENTRY.load(Ordering::Relaxed),
+        VENDOR.load(Ordering::Relaxed),
+    );
     if code.len() > 1 {
         set_driver(&code);
     }
 }
 
-/// The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Only
-/// atomics and `gettid`. A second crash changes nothing.
+/// A line of the log made without the heap; what does not fit is cut.
+struct Line([u8; 256], usize);
+
+impl fmt::Write for Line {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let room = &mut self.0[self.1..];
+        let n = room.len().min(s.len());
+        room[..n].copy_from_slice(&s.as_bytes()[..n]);
+        self.1 += n;
+        Ok(())
+    }
+}
+
+/// The compiles a crash on `thread` may be about, a line each: its own, or every one in flight when the crash is in the
+/// driver's code on a thread that has none. For the crash handler: reads the page, allocates nothing.
+fn tell_in_flight(page: &Page, thread: u32, place: u64, mut tell: impl FnMut(&[u8])) {
+    let slots = || {
+        page.0[HEAD..HEAD + PN_COMPILE_SLOTS * SLOT]
+            .chunks_exact(SLOT)
+            .filter_map(|s| {
+                let w: [u64; SLOT] = std::array::from_fn(|i| s[i].load(Ordering::Acquire));
+                Compile::unpack(&w)
+            })
+    };
+    let own = slots().any(|(_, t)| t == thread);
+    let of_driver = if place == DRIVER {
+        "in the driver's code"
+    } else {
+        "outside the driver's code"
+    };
+    for (what, t) in slots().filter(|(_, t)| *t == thread || !own && place == DRIVER) {
+        let mut l = Line([0; 256], 0);
+        let _ = writeln!(
+            l,
+            "[dm] [RED] vk: crash {of_driver} while thread {t:#x} compiled {what}"
+        );
+        tell(&l.0[..l.1]);
+    }
+}
+
+/// The crash handler's word (`crash.c`), before it prints anything: which thread, and whether the driver's code. Then
+/// what was being compiled, for the log. Only atomics, `gettid` and `write`. A second crash changes nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
     const SIGABRT: c_int = 6;
@@ -847,6 +976,7 @@ pub extern "C" fn pn_compile_crashed(sig: c_int, pc: u64, lr: u64) {
     page.0[W_PLACE].store(place, Ordering::Relaxed);
     let _ = page.0[W_CRASH].compare_exchange(0, who, Ordering::Release, Ordering::Relaxed);
     os::sync(page);
+    tell_in_flight(page, os::thread(), place, os::tell);
 }
 
 /// Puts [`STATE`] into the page. Whoever changes it does this after: the last to write looks once more, so the page ends
@@ -937,6 +1067,40 @@ mod tests {
         }
         PAGE.store(std::ptr::null_mut(), Ordering::Release);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_crash_names_the_pipeline_of_its_thread() {
+        let page = Page([const { AtomicU64::new(0) }; PN_COMPILE_WORDS]);
+        let put = |slot: usize, what: &Compile, thread| {
+            for (to, w) in page.0[HEAD + slot * SLOT..].iter().zip(what.pack(thread)) {
+                to.store(w, Ordering::Relaxed);
+            }
+        };
+        let told = |thread, place| {
+            let mut all = Vec::new();
+            tell_in_flight(&page, thread, place, |l| {
+                all.push(String::from_utf8(l.to_vec()).unwrap());
+            });
+            all
+        };
+        assert!(told(7, DRIVER).is_empty(), "nothing was being compiled");
+        let one = Compile::of(PN_COMPILE_PIPELINE, &[0x11, 0, 0x22], &[]);
+        let two = Compile::of(PN_COMPILE_COMPUTE, &[1, 2, 3, 4, 5], &[]);
+        put(0, &one, 7);
+        put(3, &two, 0x6b5c);
+        page.0[HEAD + SLOT].store(CLAIMED, Ordering::Relaxed); // (being written)
+        assert_eq!(
+            told(7, DRIVER),
+            [format!(
+                "[dm] [RED] vk: crash in the driver's code while thread 0x7 compiled graphics pipeline {:016x} (shaders 0000000000000011 0000000000000022)\n",
+                one.key
+            )]
+        );
+        let l = told(0x6b5c, ELSEWHERE);
+        assert!(l.len() == 1 && l[0].contains("outside") && l[0].ends_with("0005)\n"));
+        assert_eq!(told(9, DRIVER).len(), 2, "a thread of the driver's own");
+        assert!(told(9, ELSEWHERE).is_empty(), "a crash of something else");
     }
 
     #[test]

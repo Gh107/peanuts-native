@@ -60,6 +60,15 @@ Three crashes in a row on a `2506BPN68G` (`r49p1-03bet0`, build `24ce8a91a101`),
 - **Not the cause, as far as can be told:** relaxed precision (the translator emits none: 0 of 1,831 modules looked at in Super Mario Bros. Wonder's library) and pixel inputs no vertex shader writes (0 of 745 pairs in that game's list; 11 have outputs the pixel shader does not read). Luigi's Mansion 3's own library was not at hand.
 - **What is done:** the compile guard names the pipeline, and a careful one is made in its place (`DM_VK_PSO_CAREFUL`, [rendering.md](../../../reference/rendering.md#the-drivers-shader-compiler-crashes-at-every-start-android)). Whether the driver takes that one is not known: no run on such a phone yet. Its log line has the formats and the locations that do not meet, which decides about the outputs nobody reads.
 
+### NBA 2K26 on the Mali-G720 MC7, 2026-12-30
+
+Two crashes in two starts on a `24129RT7CC` (`r49p1-03bet0`, `core-0.1.7`, build `e56428b22a54`), both at `libGLES_mali.so+0x1f62680`, Monster Hunter Rise's address on the same library, with `x22` null as in the case above. Both on `vk-psoasync`, in a whole graphics pipeline (`make_missing`, `table::build`, `make::graphics`, `whole_with_cache`, `compile::create`).
+
+- **Why the second start crashed again:** the first ran with the installed driver `MC7-241-TURBO60-ID9`, whose `libvulkan_mc7_vendor.so` calls the phone's `libGLES_mali.so`; the second with the system's. The guard's files carried the driver's name, so the second start read others. And in the first the crash was in a library the guard did not know as the driver's: a suspicion only, so the same driver would have crashed once more as well. Both are answered since: one pair of files and one driver's code for one compiler (`vendor_compiler` in `compile_guard.rs`).
+- **Which pipeline:** not known, the crash report did not name it; it does since. 28 graphics pipelines were made in the second run before it, 71 in the first, all of them with other shaders or other state. Vertex shaders `93d825ebd3c0782a`, `b7a75b901efa0c03`, `2e11e6383daf0ad7`, `beda824806dec1d1` and `f02496c505e57097` had their integer textures retyped in both runs and no pipeline logged in either, which makes them candidates and no more. The game's shader library was not at hand.
+- **Not the cause:** two compiles at once. The compile lock was on in both runs.
+- **Not known:** how many of the game's pipelines crash the compiler (each costs a start), and whether it takes the careful ones.
+
 ## Fix 2: Shared `PL_MAX_BYTES = 1024 MiB` cap (`vka_pso.c`)
 
 Previously, the pipeline-cache loader refused to read `.parts` blobs exceeding `1024 MiB`, yet the saver had no matching ceiling and never unlinked an oversized file on load. That created a self-reinforcing loop on huge games like *Monster Hunter Rise*:
