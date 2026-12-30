@@ -234,6 +234,7 @@ public final class RustendoAccountJvmTest {
         AtomicInteger refreshCount = new AtomicInteger();
         AtomicInteger presenceStatus = new AtomicInteger(-1);
         AtomicInteger allowOnline = new AtomicInteger(1);
+        java.util.concurrent.atomic.AtomicBoolean unverified = new java.util.concurrent.atomic.AtomicBoolean();
         Map<String, byte[]> savedBlobs = new java.util.concurrent.ConcurrentHashMap<>();
         Map<String, String> savedInfos = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -267,7 +268,8 @@ public final class RustendoAccountJvmTest {
                 check(body.contains("\"DE\""), "country payload");
                 send(ex, 200, "{\"ok\":true}");
             } else if ("/api/nex-token".equals(path)) {
-                send(ex, 200, "{\"nex_token\":\"rst_tok_999\",\"pid\":42001,\"expires_in\":10800,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\"}");
+                if (unverified.get()) send(ex, 403, "{\"error\":\"unverified\"}");
+                else send(ex, 200, "{\"nex_token\":\"rst_tok_999\",\"pid\":42001,\"expires_in\":10800,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\"}");
             } else if ("/api/game/id-token".equals(path)) {
                 send(ex, 200, "{\"id_token\":\"" + FAKE_JWT + "\",\"expires_in\":10800}");
             } else if ("/api/online-status".equals(path)) {
@@ -392,6 +394,10 @@ public final class RustendoAccountJvmTest {
             check(acct.fetchProfile(uid).ok(), "profile");
             check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "username saved");
             check("DE".equals(NextendoJson.str(acct.read(uid), RustendoAccount.COUNTRY, 2)), "country normalized");
+            unverified.set(true);
+            check(!acct.gameToken(uid).ok(), "no pass while the e-mail is not confirmed");
+            check(RustendoAccount.refusal(acct.read(uid), clock.get()) == OnlineStatus.Reason.EMAIL_NOT_VERIFIED, "and the card can say so");
+            unverified.set(false);
             check(acct.gameToken(uid).ok(), "game token");
             // Calling checkOnline before fetchIdToken must not drop the game token or rotate refresh tokens
             check(acct.checkOnline(uid).outcome == NextendoAccount.Outcome.UNAVAILABLE, "online-status skipped without id_token");

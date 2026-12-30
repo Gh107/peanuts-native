@@ -494,7 +494,10 @@ final class RustendoAccount {
         NextendoAccount.Answer a = authed(uid, "GET", NEX_TOKEN_PATH, null, null);
         if (!a.ok() && a.code() == 405) a = authed(uid, "POST", NEX_TOKEN_PATH, null, "{}");
         if (!a.ok() || a.reply.json == null) {
-            api.log.line(true, "rustendo nex-token failed: " + a.outcome + " (HTTP " + a.code() + ")");
+            String word = a.reply == null ? "" : a.reply.reason();
+            api.log.line(true, "rustendo nex-token failed: " + a.outcome + " (HTTP " + a.code() + (word.matches("[A-Za-z0-9_-]{1,64}") ? " " + word : "") + ")");
+            OnlineStatus.Reason why = OnlineStatus.refusal(word);
+            if (why != null && gen(uid) == started) refuse(uid, why);   // an e-mail not confirmed, say: the card names it, not a pass that needs renewing
             return a;
         }
         Map<String, Object> j = a.reply.json;
