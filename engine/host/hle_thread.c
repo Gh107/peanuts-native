@@ -844,7 +844,7 @@ static void pause_install(void) {
 //   - in a native HLE wait (native_wait): it cannot come back from it for the same reason (dm_thread_native_wait takes G).
 // A thread in other host code (an HLE call) is not stopped there: the signal is sent again every 100 us until it is back in game code or enters an SVC, as for SetThreadActivity.
 // That is what Eden gives under NCE (a signal stops a thread between two instructions, anywhere), with one thing less: Eden waits for a thread's SVC to end, here an SVC
-// that copies into the game's memory without G (a file read into a game buffer, hle_fs.c; the memory SVCs' answers, hle_svc.c) may still do so during the stop.
+// that copies into the game's memory without G (a file read into a game buffer, host_os/fs.rs; the memory SVCs' answers, hle_svc.c) may still do so during the stop.
 // Not stopped: the calling thread, threads the host made for itself (host_owned: the audio renderer's, the movie player's), and every host thread (audio output, GPU workers).
 // A thread the game itself pauses (IL2CPP's collector, SetThreadActivity) is the game's: this waits for that pause to be complete like for its own, and does not resume it.
 // Threads are looked at again on every pass, G being given up between passes: a thread started meanwhile is asked to stop too, one that exits is gone.

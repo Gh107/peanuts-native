@@ -57,7 +57,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | File | Apple API | Android replacement | Status |
 |---|---|---|---|
 | `crates/rt-horizon/src/host_os/guest_clock.rs`, `crates/rt-memory/src/dirty/host.rs`, `crates/rt-nvn/src/host/present.rs`, `nvn_entry.S` | `mach_absolute_time`, `mach_timebase_info`, `mach_wait_until` | `clock_gettime(CLOCK_MONOTONIC)`, timebase 1/1, `clock_nanosleep(TIMER_ABSTIME)` (`plat_abs_time`, `plat_timebase`, `plat_wait_until`) | done |
-| `hle_fs.c`, `host_os/time.rs`, `crates/rt-nvn/src/host/present.rs` | `clock_gettime_nsec_np` | `clock_gettime` (`plat_clock_ns`) | done |
+| `host_os/fs.rs`, `host_os/time.rs`, `crates/rt-nvn/src/host/present.rs` | `clock_gettime_nsec_np` | `clock_gettime` (`plat_clock_ns`) | done |
 | `main.c` | `sysctl(KERN_PROC_PID)` process start | `/proc/self/stat` starttime against `CLOCK_BOOTTIME` (`plat_process_age_ns`) | done |
 | `main.c` | `CFBundleGetValueForInfoDictionaryKey("DMCommit")` | `DM_BUILD_COMMIT`, which the launcher sets from the commit Gradle stamps into the APK (`plat_build_commit`) | done |
 | `hle_thread.c`, `probe.c` | `thread_suspend`, `thread_get_state`, `thread_resume` | `tgkill` with `SIGRTMIN + 2`: the handler copies the registers out of its `ucontext_t` and waits on a futex until the resume. One thread at a time, with a 500 ms timeout (`plat_thread_suspend` / `_get_regs` / `_resume`) | done |
@@ -68,7 +68,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `hle_svc.c` | `pthread_get_stackaddr_np`, `pthread_get_stacksize_np` | `pthread_getattr_np` + `pthread_attr_getstack` | done |
 | `hle_movie.c` | `pthread_cond_timedwait_relative_np` | `pthread_cond_clockwait(CLOCK_MONOTONIC)` | done |
 | `crash.c`, `probe.c`, `hle_thread.c`, `host_os/cheats.rs`, `hle_fpslock.c`, `rt-horizon/src/ue_cvar.rs`, `hle_svc.c`, `hle_movie.c`, `crates/rt-nvn/src/host/textures.rs` | `vm_read_overwrite`, `vm_write` (kernel copies that fail instead of faulting) | `process_vm_readv` / `process_vm_writev` on our own pid; a pipe copy for reads if seccomp refuses them (`plat_mem_read`, `plat_mem_write`) | done |
-| `hle_fs.c`, `rt-horizon ue_malloc/heap.rs`, `probe.c` | `vm_region_64`, `mach_vm_region` | `/proc/self/maps` (`plat_mem_region`) | done |
+| `host_os/fs.rs`, `rt-horizon ue_malloc/heap.rs`, `probe.c` | `vm_region_64`, `mach_vm_region` | `/proc/self/maps` (`plat_mem_region`) | done |
 | `host_os/cheats.rs`, `probe.c` | `mach_vm_remap` (a writable alias of main's code, the write watch) | a second `mmap` of a memfd, which needs memfd-backed modules in the loader (`plat_mem_alias`) | stub: cheats write data only |
 | `crates/rt-nvn/src/host/virtual_pools.rs` | `vm_remap` (NVN virtual pools aliasing physical pools) | the placed Vulkan memory design below: pools are sub-ranges of guest RAM, a virtual pool is a second placed mapping | stub: physical pools done (`vka_mem.c`), virtual pools have no GPU side |
 | `loader.c` | `vm_remap` of signed `__TEXT` sections (iOS embedding) | not needed: Android takes the macOS path (mmap RW, copy, mprotect RX), which the probe found allowed | done |
@@ -81,9 +81,9 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `hle_audio.c`, `tests/t_audio_spsc.c` | `dispatch_semaphore` | POSIX `sem_t`, `sem_clockwait` (`plat_sem_*`) | done |
 | `host_os/cheats.rs` | `dispatch_queue` with blocks | a worker thread with a job list; the blocks became functions with a context (`plat_queue_*`) | done |
 | `host_os/lifecycle.rs` | `dispatch_after`, `DISPATCH_SOURCE_TYPE_SIGNAL` | a sleeping thread; a self-pipe signal handler and a reader thread (`plat_after_ns`, `plat_on_signal`) | done |
-| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
-| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
-| `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
+| `host_os/fs.rs`, `rt-horizon/src/save_sync.rs` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
+| `host_os/fs.rs`, `rt-horizon/src/save_sync.rs` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |
+| `host_os/fs.rs`, `rt-horizon/src/save_sync.rs` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
 | `hle_fdstat.c` (now `crates/rt-memory/src/fd_log.rs`) | `fcntl(F_GETPATH)`, `getdtablesize` | `/proc/self/fd/N`, `getrlimit(RLIMIT_NOFILE)` | done |
 | `rt-horizon/src/save_sync.rs` | `sysctlbyname("hw.model")`, `st_mtimespec` | `ro.product.manufacturer` + `ro.product.model`, `st_mtime` | done |
 | `hle_hid.c` | `mergesort` (BSD) | a stable merge sort (`plat_sort_stable`) | done |
@@ -267,7 +267,7 @@ The design: one launcher APK, installed once, holds no game code. Packs are buil
 | Piece | What | Effort |
 |---|---|---|
 | Launcher APK | `app`, Kotlin, an Activity with a `SurfaceView`. `System.loadLibrary("nxhost")`, then `nxhost_main` on its own thread with an 8 MB stack: guest threads need deep stacks, and `main.c` already runs the guest on the calling thread. Logs go to logcat and `files/log.txt` through a `stderr` redirect | 2–3 days |
-| Folder access | The Storage Access Framework tree picker for the game folder and the pack folder, plus All files access (`MANAGE_EXTERNAL_STORAGE`), as Eden SX2A does. The host opens POSIX paths (`DM_ROMFS` may be a folder, `hle_fs.c`), so the picked tree is turned into its `/storage/...` path. `/storage/emulated` is case-insensitive on recent Android, as APFS is: the host's case-collision names (`.dm-case-N`) keep working | 2 days |
+| Folder access | The Storage Access Framework tree picker for the game folder and the pack folder, plus All files access (`MANAGE_EXTERNAL_STORAGE`), as Eden SX2A does. The host opens POSIX paths (`DM_ROMFS` may be a folder, `host_os/fs.rs`), so the picked tree is turned into its `/storage/...` path. `/storage/emulated` is case-insensitive on recent Android, as APFS is: the host's case-collision names (`.dm-case-N`) keep working | 2 days |
 | Pack format and packer | `scripts/pack_android.py`: from a dump folder (`scripts/pack_dump.py` already reads `base/`, `updates/<version>/`, `dlc/`), rewrite the newest ExeFS with `--target android` into `<id>-work/android-pack/` (the patched modules, `*.fixups.tsv`, `gates.tsv`, the other rewriter tables, the profile's `game.tsv`) and leave the RomFS out. Shaders come later (step 5). Capstone 5 is needed in a venv on the dump drive | 2 days |
 | Host start-up on a phone | `nxhost_main(<pack folder>, …)` with `DM_ROMFS=<game folder>/updates/<version>/romfs`, `DM_SAVE` and `DM_TEMP` in app storage. The first run will find what this build could not check: the slot block in `TLS_SLOT_APP`, process_vm_readv under SELinux, libsigchain and the fault handlers, and the guest block reservation | 3–5 days of bring-up |
 | NVN up to the first call | `nvnBootstrapLoader` and the device / queue / window functions reach the NVN layer (`engine/gfx/nvn`) with the stubs answering: the first NVN calls are logged, and the frame loop presents to `gpb_present` (a stub) | in the line above |

@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	save_sync_after_exit			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)
+function	save_sync_mount			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)
+function	ss_pack			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)
+function	ss_read			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)
+function	ss_scan			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)
+function	ss_stamp			gone			replaced by host_os/fs/save.rs from_cloud; the header went to the tests (crates/rt-horizon/tests/old_c/save_sync.h)

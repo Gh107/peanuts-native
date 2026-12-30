@@ -16,32 +16,32 @@ use std::time::Duration;
 #[path = "save_sync/bundle.rs"]
 mod bundle;
 #[path = "save_sync/sync.rs"]
-mod sync;
+pub(crate) mod sync;
 use bundle::{pack, read};
 
-type Pair = unsafe extern "C" fn(*const c_char, *const c_char) -> i32;
+pub(crate) type Pair = unsafe extern "C" fn(*const c_char, *const c_char) -> i32;
 
 // Matches save_sync.h. Copy the function pointers, never a caller's stack address.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Platform {
-    get: unsafe extern "C" fn(*const c_char, *const c_char, *mut u8, usize) -> isize,
-    set: unsafe extern "C" fn(*const c_char, *const c_char, *const u8, usize) -> i32,
-    model: unsafe extern "C" fn(*mut u8, usize),
-    init: unsafe extern "C" fn(*mut Sha),
-    update: unsafe extern "C" fn(*mut Sha, *const u8, usize),
-    finish: unsafe extern "C" fn(*mut u8, *mut Sha),
-    clone_tree: Pair,
-    committed: Pair,
-    recover: unsafe extern "C" fn(*const c_char),
-    swap: Pair,
-    fetch: Option<Pair>,
-    store: Option<Pair>,
-    stamp: unsafe extern "C" fn(*mut u8),
+pub(crate) struct Platform {
+    pub(crate) get: unsafe extern "C" fn(*const c_char, *const c_char, *mut u8, usize) -> isize,
+    pub(crate) set: unsafe extern "C" fn(*const c_char, *const c_char, *const u8, usize) -> i32,
+    pub(crate) model: unsafe extern "C" fn(*mut u8, usize),
+    pub(crate) init: unsafe extern "C" fn(*mut Sha),
+    pub(crate) update: unsafe extern "C" fn(*mut Sha, *const u8, usize),
+    pub(crate) finish: unsafe extern "C" fn(*mut u8, *mut Sha),
+    pub(crate) clone_tree: Pair,
+    pub(crate) committed: Pair,
+    pub(crate) recover: unsafe extern "C" fn(*const c_char),
+    pub(crate) swap: Pair,
+    pub(crate) fetch: Option<Pair>,
+    pub(crate) store: Option<Pair>,
+    pub(crate) stamp: unsafe extern "C" fn(*mut u8),
 }
 
 #[repr(C)]
-struct Sha([u64; 16]);
+pub(crate) struct Sha([u64; 16]);
 
 #[repr(C)]
 struct Meta {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Android database, editor and MiiModel mount, ported from engine/host/hle_mii.c.
+//! Android database and editor, ported from engine/host/hle_mii.c.
 use crate::mii::*;
 use rt_config::log::log;
-use std::ffi::{CStr, OsStr, c_char, c_void};
-use std::fs::{DirBuilder, File};
+use std::ffi::{OsStr, c_char, c_void};
+use std::fs::File;
 use std::io::{BufReader, ErrorKind};
-use std::os::unix::{ffi::OsStrExt, fs::DirBuilderExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -175,56 +175,6 @@ extern "C" fn edit() -> u32 {
     0
 }
 
-fn mii_write(dir: &Path, name: &str, data: &[u8]) -> bool {
-    let path = dir.join(name);
-    if let Err(e) = std::fs::write(&path, data) {
-        log(format_args!(
-            "[RED] mii: cannot write the MiiModel stand-in {}: {e}",
-            path.display()
-        ));
-        return false;
-    }
-    true
-}
-
-// The query and mount share the first attempt, including a failed write.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dm_mii_standin(dir: *const c_char) -> i32 {
-    static DONE: OnceLock<bool> = OnceLock::new();
-    i32::from(*DONE.get_or_init(|| {
-        let bytes = unsafe { CStr::from_ptr(dir) }.to_bytes();
-        write_model(Path::new(OsStr::from_bytes(bytes)))
-    }))
-}
-
-fn write_model(dir: &Path) -> bool {
-    let _ = DirBuilder::new().recursive(true).mode(0o755).create(dir);
-    let mut data = vec![0; PN_MII_SHAPE_FILE];
-    unsafe {
-        pn_hz_mii_texture_file(data.as_mut_ptr());
-    }
-    let mut ok = true;
-    for name in [
-        "NXTextureLowLinear.dat",
-        "NXTextureLowSRGB.dat",
-        "NXTextureMidLinear.dat",
-        "NXTextureMidSRGB.dat",
-    ] {
-        ok &= mii_write(dir, name, &data[..PN_MII_TEXTURE_FILE]);
-    }
-    unsafe {
-        pn_hz_mii_shape_file(data.as_mut_ptr());
-    }
-    for name in ["ShapeMid.dat", "ShapeHigh.dat"] {
-        ok &= mii_write(dir, name, &data);
-    }
-    log(format_args!(
-        "mii: MiiModel system data is the host's stand-in (no textures, every shape one degenerate triangle: Mii heads draw nothing) in {}",
-        dir.display()
-    ));
-    ok
-}
-
 #[cfg(target_os = "android")]
 mod entries {
     use super::super::ForceEntry;
@@ -383,21 +333,4 @@ fn database_service() {
     assert_eq!(n, -1);
     assert_eq!(edit(), 0);
     fin(obj);
-}
-
-#[cfg(all(test, not(target_os = "android")))]
-#[test]
-fn model_files() {
-    let dir = std::env::temp_dir().join(format!("pn-mii-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
-    assert_eq!(unsafe { dm_mii_standin(path.as_ptr()) }, 1);
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
-    for (name, size) in [
-        ("ShapeHigh.dat", PN_MII_SHAPE_FILE),
-        ("NXTextureMidLinear.dat", PN_MII_TEXTURE_FILE),
-    ] {
-        assert_eq!(std::fs::read(dir.join(name)).unwrap().len(), size);
-    }
-    std::fs::remove_dir_all(dir).unwrap();
 }

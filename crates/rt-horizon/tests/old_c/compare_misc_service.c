@@ -29,7 +29,6 @@ coop_node *coop_env_node(const coop_hooks *h) { (void)h; TRACE("<node>"); return
 void hle_bind_system_event(void *ev, int autoclear) { TRACE("<bind"); arg(ev); TRACE(" %d>", autoclear); }
 void dm_applet_enter(const char *name) { TRACE("<%s opens>", name); }
 void dm_applet_leave(void) { TRACE("<closes>"); }
-int dm_aoc_usable(int index) { TRACE("<usable %d>", index); return index != 2; }
 static module_t main_module = {.name = "main", .build_id = "0123456789ABCDEF0123456789ABCDEF"};
 module_t *g_mod = &main_module; int g_nmod = 1;
 const char *dm_main_build_id(void) { return main_module.build_id; }
@@ -130,8 +129,8 @@ int main(void) {
     same_table(pn_hle_misc_force, sizeof pn_hle_misc_force);
     pictures = calloc(1, PICTURES);
     char folder[] = "/tmp/compare_misc.XXXXXX", p[200]; if (!pictures || !mkdtemp(folder)) return 2;
-    static const char *const names[] = {"1", "2.nup", "3.img", "12.nsp", "7", "notes.txt", "7.img", "0", "2001"};
-    for (int i = 0; i < 9; i++) { snprintf(p, sizeof p, "%s/%s", folder, names[i]); if (i % 4) { FILE *f = fopen(p, "w"); if (f) fclose(f); } else mkdir(p, 0755); }
+    static const char *const names[] = {"1", "2.nup", "3", "12", "7", "notes.txt", "x7.img", "0", "2001"};   // (whether one opens is host_os/fs/content.rs on both sides)
+    for (int i = 0; i < 9; i++) { snprintf(p, sizeof p, "%s/%s", folder, names[i]); if (strchr(names[i], '.') || names[i][0] == '0') { FILE *f = fopen(p, "w"); if (f) fclose(f); } else mkdir(p, 0755); }
     const setup every[] = {{.folder = folder, .says = "[dm] aoc: reporting 4 add-on contents {1,3,7,12} ("}, {.coop = "auto", .says = "[dm] err::ShowError Result=0x"}, {.says = "[dm] [RED] GameChat: more than 16 camera video storages"}};
     for (size_t i = 0; i < sizeof every / sizeof *every; i++) { rng += i * 977; same_trace("every hook", every_hook, &every[i], every[i].says, 0); }
     const setup lists[] = {{.says = "{} (no DM_AOC_DIR)"}, {.folder = "", .says = "{} (no DM_AOC_DIR)"}, {.folder = folder, .owned = "0", .says = "{} (DM_AOC_OWNED=0)"}, {.folder = folder, .owned = "1", .says = "{1,3,7,12} (/tmp"},

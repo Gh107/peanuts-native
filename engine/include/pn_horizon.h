@@ -4452,8 +4452,6 @@ extern void dm_applet_enter(const char *name);
 
 extern void dm_applet_leave(void);
 
-int32_t dm_mii_standin(const char *dir);
-
 /**
  * Reads a frame map such as `x,-z,y` (`DM_MOTION_AXES`) into `map`. Null or empty is the identity; a malformed one is
  * too, and gives false.

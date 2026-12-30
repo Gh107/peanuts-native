@@ -169,7 +169,7 @@ static void *oe_exec_thread(void *arg) {
     if (dm_cheats_exit) dm_cheats_exit();   // a clean exit: no safe mode for the cheats at the next start
     _exit(0);
 }
-// On the console it never returns. A save commit is atomic (hle_fs.c: a clone, then a rename), so the exit cannot leave half a save
+// On the console it never returns. A save commit is atomic (host_os/fs.rs: a clone, then a rename), so the exit cannot leave half a save
 HLE_FORCE_BIG("_ZN2nn2oe14ExecuteProgramEiPKvm", "launch another program of the application: a new process through the launcher, else logged", void, h_oe_ExecProgram, int index, const void *param, size_t n) {   // on the big host stack, as it logs (Resident Evil 4 crashed going to Home: the log line ran a game thread off its stack)
     oe_exec_fn cb = atomic_load(&g_exec_cb);
     if (!cb) { (void)param; LOG("[RED] oe::ExecuteProgram(%d, %zu bytes of parameters): the host runs only this program; the game carries on", index, n); return; }

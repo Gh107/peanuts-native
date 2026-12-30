@@ -95,7 +95,6 @@ class Battle3EnvBoundaryTests(unittest.TestCase):
                 f"-I{ROOT / 'engine/host'}",
                 str(ROOT / "engine/peanuts/peanuts.c"),
                 str(ROOT / "engine/host/main.c"),
-                str(ROOT / "engine/host/hle_fs.c"),
                 str(ROOT / "engine/host/loader.c"),
                 str(ROOT / "engine/host/android/input_android.c"),
             ]

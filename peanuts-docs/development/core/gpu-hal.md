@@ -413,7 +413,7 @@ cannot take on the device it runs on, and step around it, per GPU and driver bui
 - **Where these files live:** the game's `DM_TEMP` folder (else HOME). `crates/rt-config` `temp_dir` makes sure the
   process can write there: a folder that takes no file, as one a previous installation of the app left with another
   owner, gives way to `$TMPDIR/pn-temp/<the folder's name>` for every file reached through `PnConfigStrId_Temp`
-  (the guest's `temp:` mount and its cache storage, which `hle_fs.c` reads from the environment, keep the given
+  (the guest's `temp:` mount and its cache storage, which `host_os/fs.rs` reads from the environment, keep the given
   folder), with one red line. A guard file that
   cannot be read or written is a red line of its own.
 - **`prep_guard.rs` (rt-pso; `DM_VK_PSO_PREP_GUARD`, default on):** the preparing step writes the program each thread compiles to

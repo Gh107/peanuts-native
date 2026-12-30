@@ -4,9 +4,180 @@ function	norm_rest			moved	crates/rt-horizon/src/fs_paths.rs::pn_hz_fs_normalize
 function	romfs_buckets			moved	crates/rt-horizon/src/fs_paths.rs::buckets	crates/rt-horizon/src/fs_paths.rs::hash_table_sizes	
 function	rm_entry			moved	crates/rt-horizon/src/fs_paths.rs::empty	crates/rt-horizon/src/fs_paths.rs::a_folder_is_emptied_and_stays_and_no_link_is_followed	
 function	rm_guest_tree			gone			replaced by pn_hz_fs_delete_dir, which refuses the root of a mount; h_fs_DeleteCache, its other caller, empties a mounted storage itself
-function	lb_gid			moved	crates/rt-horizon/src/font_file.rs::glyph	crates/rt-horizon/src/font_file.rs::button_glyph_uses_delta_or_range_offset
-function	lb_sum			moved	crates/rt-horizon/src/font_file.rs::checksum	crates/rt-horizon/src/font_file.rs::checksum_pads_the_tail_and_wraps
-function	lb_table			moved	crates/rt-horizon/src/font_file.rs::table	crates/rt-horizon/src/font_file.rs::table_range_and_record_offset_are_checked
-function	lb_index			moved	crates/rt-horizon/src/font_file.rs::cff_index	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation
-function	lb_off			moved	crates/rt-horizon/src/font_file.rs::cff_offset	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation
-function	lb_charstrings			moved	crates/rt-horizon/src/font_file.rs::charstrings_at	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation
+function	lb_gid			moved	crates/rt-horizon/src/font_file.rs::glyph	crates/rt-horizon/src/font_file.rs::button_glyph_uses_delta_or_range_offset	
+function	lb_sum			moved	crates/rt-horizon/src/font_file.rs::checksum	crates/rt-horizon/src/font_file.rs::checksum_pads_the_tail_and_wraps	
+function	lb_table			moved	crates/rt-horizon/src/font_file.rs::table	crates/rt-horizon/src/font_file.rs::table_range_and_record_offset_are_checked	
+function	lb_index			moved	crates/rt-horizon/src/font_file.rs::cff_index	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation	
+function	lb_off			moved	crates/rt-horizon/src/font_file.rs::cff_offset	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation	
+function	lb_charstrings			moved	crates/rt-horizon/src/font_file.rs::charstrings_at	crates/rt-horizon/src/font_file.rs::charstrings_swap_rebuilds_offsets_only_after_validation	
+function	HLE_FORCE(_ZN2nn2fs10CreateFileEPKcl)			moved	crates/rt-horizon/src/host_os/fs/files.rs::create_file	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs10DeleteFileEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::delete_file	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs10RenameFileEPKcS2_)			moved	crates/rt-horizon/src/host_os/fs/files.rs::rename_file	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs11MountSdCardEPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_sd_card	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl)			moved	crates/rt-horizon/src/host_os/fs/files.rs::set_size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::entry_type	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs12MountRamDiskEPKcPvm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_ram_disk	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs13IsPathMountedEPKc)			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::is_path_mounted	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::mount_user	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci)			moved	crates/rt-horizon/src/host_os/fs/dirs.rs::open	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl)			moved	crates/rt-horizon/src/host_os/fs/dirs.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE)			moved	crates/rt-horizon/src/host_os/fs/dirs.rs::close	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs14CommitSaveDataEPKc)			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit_one	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs14EnsureSaveDataERKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::ensure	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs14ExtendSaveDataERKNS_7account3UidEll)			moved	crates/rt-horizon/src/host_os/fs/content.rs::extend	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15CreateDirectoryEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::create_folder	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15DeleteDirectoryEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::delete_empty_folder	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::open_mode	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/content.rs::sizes	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15MountSystemDataEPKcNS_3ncm12SystemDataIdEPvm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_system_data	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs15RenameDirectoryEPKcS2_)			moved	crates/rt-horizon/src/host_os/fs/files.rs::rename_folder	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs16GetFreeSpaceSizeEPlPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::free_space	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs16GetPathLengthMaxEPmPKc)			moved	crates/rt-horizon/src/host_os/fs.rs::longest	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs17MountAddOnContentEPKciPvm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_add_on	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs17MountCacheStorageEPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_cache_0	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs17MountCacheStorageEPKci)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_cache	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18CreateCacheStorageEill)			moved	crates/rt-horizon/src/host_os/fs/content.rs::create_cache	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18DeleteCacheStorageEi)			moved	crates/rt-horizon/src/host_os/fs/content.rs::delete_cache	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18GetCacheStorageMaxEPiPl)			moved	crates/rt-horizon/src/host_os/fs/content.rs::cache_limits	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18GetSaveDataSizeMaxEPlS1_)			moved	crates/rt-horizon/src/host_os/fs/content.rs::sizes	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18IsSaveDataExistingENS_13ApplicationIdERKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::exists_for	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::exists_for_user	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs19GetCacheStorageSizeEPlS1_i)			moved	crates/rt-horizon/src/host_os/fs/content.rs::sizes	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs19MountDeviceSaveDataEPKc)			moved	crates/rt-horizon/src/host_os/fs/save.rs::mount_device	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs19MountSdCardForDebugEPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_sd_card	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs20ExtendDeviceSaveDataEll)			moved	crates/rt-horizon/src/host_os/fs/content.rs::extend_device	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs20OpenCacheStorageListEPNS0_22CacheStorageListHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs20ReadCacheStorageListEPiPNS0_16CacheStorageInfoENS0_22CacheStorageListHandleEi)			moved	crates/rt-horizon/src/host_os/fs/content.rs::cache_list	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21CloseCacheStorageListENS0_22CacheStorageListHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21GetDeviceSaveDataSizeEPlS1_)			moved	crates/rt-horizon/src/host_os/fs/content.rs::sizes	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21GetEntryNameLengthMaxEPmPKc)			moved	crates/rt-horizon/src/host_os/fs.rs::longest	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21GetUtf16PathLengthMaxEPbPmPKc)			moved	crates/rt-horizon/src/host_os/fs.rs::no_utf16_limit	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::mount_read_only	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs21MountTemporaryStorageEPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_temporary	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE)			moved	crates/rt-horizon/src/host_os/fs/dirs.rs::count	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs22GetSaveDataRestoreFlagEPbPKc)			moved	crates/rt-horizon/src/host_os/fs.rs::never_restored	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs22QueryMountRomCacheSizeEPm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::rom_cache_size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs22QueryMountRomCacheSizeEPmi)			moved	crates/rt-horizon/src/host_os/fs/content.rs::rom_cache_size_of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs25CleanDirectoryRecursivelyEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::empty_folder	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs25EnableGlobalFileDataCacheEPvm)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs26DeleteDirectoryRecursivelyEPKc)			moved	crates/rt-horizon/src/host_os/fs/files.rs::delete_tree	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs26DisableGlobalFileDataCacheEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs26GetUtf16EntryNameLengthMaxEPbPmPKc)			moved	crates/rt-horizon/src/host_os/fs.rs::no_utf16_limit	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs26SetPriorityOnCurrentThreadENS0_8PriorityE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs29EnableIndividualFileDataCacheEPKcPvm)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs29QueryMountSystemDataCacheSizeEPmNS_3ncm12SystemDataIdE)			moved	crates/rt-horizon/src/host_os/fs/content.rs::system_data_cache_size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs30DisableIndividualFileDataCacheEPKc)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs31QueryMountAddOnContentCacheSizeEPmi)			moved	crates/rt-horizon/src/host_os/fs/content.rs::add_on_cache_size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs6CommitEPKPKci)			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit_list	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs6CommitEPKc)			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit_one	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs6CommitEPKcRKNS0_12CommitOptionE)			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit_option	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs6detail18IsEnabledAccessLogEj)			moved	crates/rt-horizon/src/host_os/fs.rs::no	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs6detail18IsEnabledAccessLogEv)			moved	crates/rt-horizon/src/host_os/fs.rs::no	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs7UnmountEPKc)			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::unmount	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8MountRomEPKc)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_rom_plain	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8MountRomEPKcPvm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_rom	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8MountRomEPKciPvm)			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_rom_of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci)			moved	crates/rt-horizon/src/host_os/fs/files.rs::open	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8ReadFileENS0_10FileHandleElPvm)			moved	crates/rt-horizon/src/host_os/fs/files.rs::read_exact	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8ReadFileENS0_10FileHandleElPvmRKNS0_10ReadOptionE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::read_exact_option	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm)			moved	crates/rt-horizon/src/host_os/fs/files.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvmRKNS0_10ReadOptionE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::read_option	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs9CloseFileENS0_10FileHandleE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::close	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs9FlushFileENS0_10FileHandleE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::flush	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs9IsMountedEPKc)			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::is_mounted	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	HLE_FORCE(_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE)			moved	crates/rt-horizon/src/host_os/fs/files.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	aoc_dir			moved	crates/rt-horizon/src/host_os/fs/content.rs::add_on	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	cache_dir			moved	crates/rt-horizon/src/host_os/fs/content.rs::cache_dir	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	commit_apply			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	commit_mount_locked			moved	crates/rt-horizon/src/host_os/fs/save.rs::commit	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dir_index_get			moved	crates/rt-horizon/src/host_os/fs/names.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dir_snapshot			moved	crates/rt-horizon/src/host_os/fs/dirs.rs::listed	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dm_account_save_dir			gone			replaced by host_os/account.rs's, which this was the weak form of
+function	dm_account_users			gone			replaced by host_os/account.rs's, which this was the weak form of
+function	dm_aoc_usable			moved	crates/rt-horizon/src/host_os/fs/content.rs::dm_aoc_usable	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dm_fs_clone_committed			moved	crates/rt-horizon/src/host_os/fs/save.rs::clone_committed	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dm_fs_commit_count			gone			dead: only a test called it
+function	dm_fs_save_busy			moved	crates/rt-horizon/src/host_os/fs/save.rs::dm_fs_save_busy	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dm_fs_test_fail			moved	crates/rt-horizon/src/host_os/fs/save.rs::test_fail	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	dm_fs_time			moved	crates/rt-horizon/src/host_os/fs/files.rs::dm_fs_time	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	empty_dir			moved	crates/rt-horizon/src/host_os/fs/sys.rs::empty_dir	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	envdir			moved	crates/rt-horizon/src/host_os/fs/content.rs::or_own	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	err_change			moved	crates/rt-horizon/src/host_os/fs.rs::refused	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	err_res			moved	crates/rt-horizon/src/host_os/fs.rs::answer	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fnv1a			gone			replaced by HashMap in fs/names.rs
+function	front_save_failed			moved	crates/rt-horizon/src/host_os/fs/save.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fs_stat_note			moved	crates/rt-horizon/src/host_os/fs/files.rs::say	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fslog_img_detach			moved	crates/rt-horizon/src/host_os/fs/log_reads.rs::forget_image	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fslog_img_free_detached			gone			replaced by HashMap in fs/log_reads.rs
+function	fslog_img_open			moved	crates/rt-horizon/src/host_os/fs/log_reads.rs::opened_in_image	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fslog_img_path			moved	crates/rt-horizon/src/host_os/fs/log_reads.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	fslog_init			moved	crates/rt-horizon/src/host_os/fs/log_reads.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	guest_name			moved	crates/rt-horizon/src/host_os/fs/names.rs::guest_name	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	host_path			moved	crates/rt-horizon/src/host_os/fs/names.rs::find	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	host_path_ex			moved	crates/rt-horizon/src/host_os/fs/names.rs::find	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_find			moved	crates/rt-horizon/src/host_os/fs/image.rs::find	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_get_handle_ref			moved	crates/rt-horizon/src/host_os/fs/image.rs::of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_locks_ensure			gone			replaced by std::sync::Mutex in fs/image.rs
+function	img_locks_init			gone			replaced by std::sync::Mutex in fs/image.rs
+function	img_open			moved	crates/rt-horizon/src/host_os/fs/image.rs::open	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_path			moved	crates/rt-horizon/src/host_os/fs/image.rs::on_image	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_path_ex			moved	crates/rt-horizon/src/host_os/fs/image.rs::on_image	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_path_ref			moved	crates/rt-horizon/src/host_os/fs/image.rs::on_image	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_put_ref			moved	crates/rt-horizon/src/host_os/fs/image.rs::release	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_ref_cleanup			moved	crates/rt-horizon/src/host_os/fs/image.rs::drop	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_serve			moved	crates/rt-horizon/src/host_os/fs/image.rs::serve	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_slot_alloc			moved	crates/rt-horizon/src/host_os/fs/image.rs::new	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_slot_detach			moved	crates/rt-horizon/src/host_os/fs/image.rs::drop	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	img_subst			moved	crates/rt-horizon/src/host_os/fs/image.rs::other_for	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	in_txn_dir			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::transaction_of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	is_save_mount_n			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::is_save	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	is_save_path			moved	crates/rt-horizon/src/host_os/fs/files.rs::ask_for_save	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	labels_on			moved	crates/rt-horizon/src/host_os/fs/labels.rs::pairs	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	labels_open			moved	crates/rt-horizon/src/host_os/fs/labels.rs::open	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	lb_anon_fd			gone			replaced by memfd_create in fs/labels.rs open
+function	lb_be16			gone			replaced by from_be_bytes in fs/labels.rs
+function	lb_be32			gone			replaced by from_be_bytes in fs/labels.rs
+function	lb_patch_archive			moved	crates/rt-horizon/src/host_os/fs/labels.rs::patch	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	lb_put32			moved	crates/rt-horizon/src/host_os/fs/labels.rs::put32	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	lb_swap_font			moved	crates/rt-horizon/src/host_os/fs/labels.rs::swap_font	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	mount			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::mount	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	mount_ex			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::mount	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	mount_rom_ex			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::mount	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	mount_root			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::is_root	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	mount_sd			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_sd_card	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	name_ent_cmp			gone			replaced by a comparison in fs/names.rs read
+function	path_component			moved	crates/rt-horizon/src/host_os/fs/names.rs::enter	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	path_ok			moved	crates/rt-horizon/src/host_os/fs/names.rs::errno_of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	path_unlock			gone			replaced by the guards of std::sync::Mutex
+function	ramdisk_clear_stale			moved	crates/rt-horizon/src/host_os/fs/content.rs::mount_ram_disk	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	ramdisk_root			moved	crates/rt-horizon/src/host_os/fs/content.rs::temporary	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	rename_entry			moved	crates/rt-horizon/src/host_os/fs/files.rs::rename_entry	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	rm_tree			moved	crates/rt-horizon/src/host_os/fs/sys.rs::rm_tree	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	rom_overlay_path			moved	crates/rt-horizon/src/host_os/fs/names.rs::overlay	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	romfs_tables			moved	crates/rt-horizon/src/host_os/fs/content.rs::count_folder	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	romfs_work_size			moved	crates/rt-horizon/src/host_os/fs/content.rs::work_size	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	root_path			moved	crates/rt-horizon/src/host_os/fs/names.rs::under	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_journal_pending			moved	crates/rt-horizon/src/host_os/fs/save.rs::journal_pending	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_poison_txn			moved	crates/rt-horizon/src/host_os/fs/save.rs::fail	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_refused			moved	crates/rt-horizon/src/host_os/fs.rs::note_refused	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_test_init			moved	crates/rt-horizon/src/host_os/fs/save.rs::note_write	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_txn_from_path			moved	crates/rt-horizon/src/host_os/fs/mounts.rs::transaction_of	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_watch_main			moved	crates/rt-horizon/src/host_os/fs/save.rs::watch_saves	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	save_watch_start			moved	crates/rt-horizon/src/host_os/fs/save.rs::watch	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	sd_copy_up			moved	crates/rt-horizon/src/host_os/fs/names.rs::copy_up	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	sd_mirror_dirs			moved	crates/rt-horizon/src/host_os/fs/content.rs::mirror	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	sd_view_has			moved	crates/rt-horizon/src/host_os/fs/names.rs::seen_on_card	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	set_guest_name			moved	crates/rt-horizon/src/host_os/fs/names.rs::set_guest_name	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	sysdata_dir			moved	crates/rt-horizon/src/host_os/fs/content.rs::system_data	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	sysdata_real_mii			moved	crates/rt-horizon/src/host_os/fs/content.rs::own_mii_model	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	txn_locks_init			gone			replaced by std::sync::RwLock in fs/save.rs
+function	txn_unlock			gone			replaced by the guards of std::sync::RwLock
+function	user_save_dir			moved	crates/rt-horizon/src/host_os/fs/save.rs::user_save	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+function	user_save_exists			moved	crates/rt-horizon/src/host_os/fs/save.rs::user_save_exists	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+branch	#ifdef DM_NSP_DIRECT	aoc_dir		gone			dead: the Android host always has it
+branch	#ifdef DM_NSP_DIRECT	img_open		gone			dead: the Android host always has it
+branch	#ifdef DM_NUP_ZSTD			gone			dead: the Android host always has it
+branch	#ifndef DM_GAME_ROMFS_SUBST			gone			replaced by the profile's list in fs.rs dm_fs_init
+branch	if (app != DM_GAME_PROGRAM_ID)	HLE_FORCE(_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE)		moved	crates/rt-horizon/src/host_os/fs/save.rs::mount_read_only	tests/test_services_old_c.py::TestServicesOldC.test_fs	
+branch	if (id != SYSDATA_MIIMODEL || snprintf(dir, n, "%s_sysdata/%016llx", envdir("DM_TEMP", "run/platform/temp", t, sizeof t), (unsigned long long)id) >= (int)n)	sysdata_dir		moved	crates/rt-horizon/src/host_os/fs/content.rs::system_data	tests/test_services_old_c.py::TestServicesOldC.test_fs	

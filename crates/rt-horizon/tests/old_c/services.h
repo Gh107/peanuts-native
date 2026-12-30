@@ -32,9 +32,10 @@ typedef struct { const char *name; void *fn; const char *why; int nothing; } old
 static old_hook old_hooks[256]; static int old_count;
 #undef HLE_FORCE
 #undef HLE_FORCE_BIG
-#define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); \
+#define OLD_HOOK(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); \
     __attribute__((constructor)) static void enter_##cname(void) { old_hooks[old_count++] = (old_hook){mangled, (void *)cname, why, !strcmp(#ret, "void")}; } static ret cname(__VA_ARGS__)
-#define HLE_FORCE_BIG HLE_FORCE
+#define HLE_FORCE OLD_HOOK
+#define HLE_FORCE_BIG OLD_HOOK
 // glibc writes a null %p as (nil), the phone's C library and Rust as 0x0
 #undef LOG
 #define LOG(fmt, ...) do { char *line_, *nil_; if (asprintf(&line_, "[dm] " fmt "\n", ##__VA_ARGS__) < 0) abort(); \

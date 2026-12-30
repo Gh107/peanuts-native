@@ -26,6 +26,9 @@ mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod friends;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod fs;
 mod game_env;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]

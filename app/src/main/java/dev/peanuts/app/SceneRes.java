@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * The 3D scene (Game settings › Resolution's presets, ResPresets, or Advanced › 3D scene): the scene of a game whose profile has scene_scale_palette rows drawn at a scale, by a RomFS overlay of the
  * game's own dynamic resolution palette that the pack step made from the player's files (packer/scene_res.py; pack.tsv "scene_res &lt;name&gt; &lt;folder&gt;" rows,
- * Pack.scenes: one per scene_scale row and per res_preset with a scene of its own). The launcher passes the chosen overlay's folder as DM_ROMFS_OVERLAY (engine/host/hle_fs.c reads it before the RomFS). Off ("" = Game default) unless the player
+ * Pack.scenes: one per scene_scale row and per res_preset with a scene of its own). The launcher passes the chosen overlay's folder as DM_ROMFS_OVERLAY (crates/rt-horizon/src/host_os/fs.rs reads it before the RomFS). Off ("" = Game default) unless the player
  * picks one; a preset the pack has no folder for (a pack made before the option, or a palette the pack step refused) sets nothing and asks for Prepare again.
  * A game whose engine takes its settings as arguments has scene_arg rows instead (mode "arg"): the choice passes its arguments as DM_GAME_ARGS_ADD (engine/host/main.c appends them
  * to the game's arguments), with nothing made at Prepare (Star Fox: -render_resolution_scale_console=0.75).

@@ -196,14 +196,14 @@
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/dm.h": 206,
+    "engine/host/dm.h": 204,
     "engine/host/dm_input.h": 63,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/fpslocker_rows.h": 122,
-    "engine/host/front.h": 44,
+    "engine/host/front.h": 40,
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
     "engine/host/hle.h": 99,
@@ -217,7 +217,6 @@
     "engine/host/hle_coop.h": 46,
     "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_fs.c": 1927,
     "engine/host/hle_haptics.h": 13,
     "engine/host/hle_hid.c": 1085,
     "engine/host/hle_mod.c": 10,
@@ -250,7 +249,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/romfs_image.h": 19,
-    "engine/host/save_sync.h": 45,
     "engine/host/tests/memory_profile/game_profile.h": 16,
     "engine/host/tests/memu/memu_fixtures.h": 105,
     "engine/host/tests/nup_fixture_zst.h": 55,
@@ -351,17 +349,6 @@
     "engine/host/tests/t_diag_dedup.c": 96,
     "engine/host/tests/t_fps_pace.c": 51,
     "engine/host/tests/t_fpslock.c": 365,
-    "engine/host/tests/t_fs.c": 626,
-    "engine/host/tests/t_fs_case.c": 123,
-    "engine/host/tests/t_fs_commit_list.c": {
-      "ceiling": 306,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_fs_directory.c": {
-      "ceiling": 128,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_fs_stub.c": 24,
     "engine/host/tests/t_game_args.c": 19,
     "engine/host/tests/t_gesture.c": 87,
     "engine/host/tests/t_guest_layout.c": 62,
@@ -392,7 +379,6 @@
     "engine/host/tests/t_nfc.c": 86,
     "engine/host/tests/t_notify_sched.c": 100,
     "engine/host/tests/t_nro.c": 131,
-    "engine/host/tests/t_nup_dump.c": 66,
     "engine/host/tests/t_nvn_progsnap.c": 162,
     "engine/host/tests/t_oe.c": {
       "ceiling": 289,
@@ -403,7 +389,7 @@
     "engine/host/tests/t_pack_modules.c": 37,
     "engine/host/tests/t_pad_motion.c": 73,
     "engine/host/tests/t_pause_native_wait.c": 359,
-    "engine/host/tests/t_pctl.c": 65,
+    "engine/host/tests/t_pctl.c": 62,
     "engine/host/tests/t_peanuts_audren_svc.c": 55,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,
@@ -437,7 +423,6 @@
       "exception": "host test infrastructure: the Rust core libraries linked into a C host test (Makefile RT_LINK), no engine logic"
     },
     "engine/host/tests/t_sa_align.c": 35,
-    "engine/host/tests/t_save_sync.c": 223,
     "engine/host/tests/t_shared_font.c": {
       "ceiling": 207,
       "exception": "upstream/dev intake 15348bac7b (#3923)"

@@ -260,24 +260,17 @@ class HostSwap(unittest.TestCase):
             self.assertEqual((s / 'sub').stat().st_mode & 0o777, 0o700)
 
     def test_unfinished_journal_blocks_the_clone_of_the_commit_folder(self):
-        """hle_fs.c save_journal_pending: the reclone after a poisoned transaction, the cloud sender's clone and the next commit recover the commit folder first and
-        refuse while a .pend1 / .pend2 is still there (a clone of the half-updated folder would lose files at the next commit)"""
-        src = (Path(__file__).resolve().parents[2] / 'engine/host/hle_fs.c').read_text()
-        a = src.index('static int save_journal_pending'); fn = src[a:src.index('\n}\n', a) + 3]
-        self.assertEqual(src.count('save_journal_pending('), 5, 'the helper and its four users: mount, reclone, dm_fs_clone_committed, the commit')
-        a = src.index('int dm_fs_clone_committed'); self.assertIn('save_journal_pending(dir)', src[a:src.index('\n}\n', a)])
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            (d / 't.c').write_text('#include <errno.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <unistd.h>\n#include <string.h>\n'
-                'static int stuck; void plat_swap_recover(const char *dir) { char m[1300]; if (stuck) return; snprintf(m, sizeof m, "%s.pend1", dir); unlink(m); snprintf(m, sizeof m, "%s.pend2", dir); unlink(m); }\n'
-                + fn + 'int main(int c, char **v) { stuck = atoi(v[2]); return save_journal_pending(v[1]); }\n')
-            subprocess.run(['cc', '-std=gnu11', '-w', '-o', str(d / 't'), str(d / 't.c')], check=True, capture_output=True, text=True)
-            for k in (1, 2):
-                (d / f'save.pend{k}').write_text('x')
-                self.assertEqual(subprocess.run([str(d / 't'), str(d / 'save'), '1']).returncode, 1, f'.pend{k} left after the recovery: refuse')
-                self.assertEqual(subprocess.run([str(d / 't'), str(d / 'save'), '0']).returncode, 0, f'.pend{k} finished by the recovery: go on')
-                self.assertFalse((d / f'save.pend{k}').exists())
-            self.assertEqual(subprocess.run([str(d / 't'), str(d / 'save'), '1']).returncode, 0, 'no marker: go on')
+        """host_os/fs/save.rs journal_pending: the mount, the reclone after a poisoned transaction, the cloud sender's clone and the next commit recover the commit folder
+        first and refuse while a .pend1 / .pend2 is still there (a clone of the half-updated folder would lose files at the next commit). What they then do on a disk:
+        tests/native/t_fs_commit_list.c, crates/rt-horizon/tests/old_c/compare_fs_service.c"""
+        src = (Path(__file__).resolve().parents[2] / 'crates/rt-horizon/src/host_os/fs/save.rs').read_text(encoding='utf-8')
+        body = lambda head: src[src.index(head):src.index('\n}\n', src.index(head))]
+        helper = body('fn journal_pending(')
+        self.assertLess(helper.index('plat_swap_recover('), helper.index('.pend1'))
+        self.assertEqual(src.count('journal_pending('), 5, 'the helper and its four users')
+        for head, clone in (('pub fn begin(', 'clone_tree('), ('unsafe extern "C" fn clone_committed(', 'plat_clone_tree('), ('fn refuse(', 'clone_tree('), ('fn commit(', 'plat_clone_changed(')):
+            f = body(head)
+            self.assertLess(f.index('journal_pending('), f.index(clone), head)
 
     # delta commits (#571)
     def test_delta_commit_touches_only_changes(self):
@@ -326,7 +319,7 @@ DELTA_HARNESS = """#ifdef __APPLE__
 #define LOG(...) (printf(__VA_ARGS__), printf("\\n"))
 %s
 int main(int argc, char **argv) {
-    if (argc == 4 && !strcmp(argv[1], "commit")) {   // as hle_fs.c commits: the changes of argv[2] (.work) since argv[3] (the save) into <save>.new, then the journal
+    if (argc == 4 && !strcmp(argv[1], "commit")) {   // as host_os/fs/save.rs commits: the changes of argv[2] (.work) since argv[3] (the save) into <save>.new, then the journal
         char neu[4200]; snprintf(neu, sizeof neu, "%%s.new", argv[3]);
         int c = plat_clone_changed(argv[2], argv[3], neu); if (c) return c < 0;   // 1: nothing changed
         int r = plat_rename_swap(neu, argv[3]); if (!r) swap_rm_tree(neu); return r == -2 ? 2 : r ? 1 : 0;

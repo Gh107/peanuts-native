@@ -158,10 +158,10 @@ else()
   endif()
   # The RomFS read straight from dumps at run time (crates/rt-horizon/src/nsp; peanuts-docs/development/NSP-DIRECT.md), on x86-64 Linux:
   #   nsp_test     no game data: dumps written by the test with made-up keys (tests/nsp_fixture.h), read through the importer, through the host's file system
-  #                (engine/host/hle_fs.c, the file as it is) beside the .nup the importer makes of them, and through the companion runtime's provider
+  #                (crates/rt-horizon/src/host_os/fs, in librt_host.a with the services) beside the .nup the importer makes of them, and through the companion runtime's provider
   #   nsp_compare  a real game both ways, every byte compared; skipped unless NSP_CMP_KEYS, NSP_CMP_BASE and NSP_CMP_NUP name the files (tests/nsp_compare.c)
   # The host's headers refuse any target but Apple and Android arm64 (engine/host/plat/plat.h): the units that include them are compiled as if for Android arm64
-  # (declarations only, as engine/peanuts/rt's nup_test does), and the host functions hle_fs.c calls are stood in by the test. dm.h wants a game profile header:
+  # (declarations only, as engine/peanuts/rt's nup_test does), and the host functions the file system calls are stood in by the test. dm.h wants a game profile header:
   # any profile does (the test sets its own title), so one is generated for the first game of games' list.
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -176,9 +176,13 @@ else()
     set(NSP_AS_HOST "DM_NUP_ZSTD;DM_NSP_DIRECT;_GNU_SOURCE;__ANDROID__=1;__aarch64__=1;_ASM_X86_SIGCONTEXT_H")
     set(NSP_HOST_UNITS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c)
     set_source_files_properties(${NSP_HOST_UNITS} PROPERTIES COMPILE_DEFINITIONS "${NSP_AS_HOST}" COMPILE_OPTIONS "-Wno-unused-function;-Wno-format")
-    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
-    # how hle_fs.c reads a guest path (pn_hz_fs_*) and nup_image.h an image (nup_image.rs): files of the host's Rust core that need no other, with their own copy of
-    # Rust's core library
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c APPEND PROPERTY COMPILE_DEFINITIONS PN_HAS_RT_CONFIG=1)
+    # cargo knows what is new
+    find_program(NX_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
+    set(RT_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/rt-host/debug/librt_host.a)
+    add_custom_target(rt_host_services BYPRODUCTS ${RT_HOST_LIB} WORKING_DIRECTORY ${NSP_ROOT}/crates VERBATIM
+      COMMAND ${NX_CARGO} build -p rt-host --locked --features rt-horizon/c-services --target-dir ${CMAKE_CURRENT_BINARY_DIR}/rt-host)
+    # nsp_compare has no file system: how nup_image.h reads an image (nup_image.rs), files of the host's Rust core that need no other
     set(NUP_HOST_RS ${NSP_ROOT}/engine/host/tests/nsp_host.rs)
     set(NUP_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_nup_host.a)
     add_custom_command(OUTPUT ${NUP_HOST_LIB}
@@ -187,19 +191,21 @@ else()
               ${NSP_ROOT}/crates/archives/src/nx/table_raw.rs
               ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
               ${NSP_ROOT}/crates/archives/src/nx/selection_raw.rs
-              ${NSP_ROOT}/crates/rt-horizon/src/font_file.rs ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nup_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
-              ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs
-              ${NSP_ROOT}/crates/rt-horizon/src/save_sync.rs
-              ${NSP_ROOT}/crates/rt-horizon/src/save_sync/bundle.rs ${NSP_ROOT}/crates/rt-horizon/src/save_sync/sync.rs VERBATIM)
+              ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nup_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
+              ${NSP_ROOT}/crates/rt-companion/src/nup.rs VERBATIM)
     add_custom_target(pn_nup_host DEPENDS ${NUP_HOST_LIB})
     add_executable(nsp_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_test.c ${NSP_GEN}/game_profile.h
                    ${NXIMPORT_SOURCES})   # NXIMPORT_SOURCES has zstd's decoder
     target_include_directories(nsp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host ${NSP_GEN} ${NSP_ROOT}/games/${NSP_GAME})
     add_executable(nsp_compare ${CMAKE_CURRENT_SOURCE_DIR}/tests/nsp_compare.c ${NXIMPORT_SOURCES})
     target_include_directories(nsp_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NSP_ROOT}/engine/host)
+    add_dependencies(nsp_test rt_host_services)
+    target_link_libraries(nsp_test PRIVATE ${RT_HOST_LIB} m)
+    target_link_options(nsp_test PRIVATE -Wl,-z,muldefs)   # librt_host.a has some of the importer's Rust too, made of the same files
+    add_dependencies(nsp_compare pn_nup_host)
+    target_link_libraries(nsp_compare PRIVATE ${NUP_HOST_LIB})
     foreach(t nsp_test nsp_compare)
-      add_dependencies(${t} pn_nup_host)
-      target_link_libraries(${t} PRIVATE ${NUP_HOST_LIB} ${CMAKE_DL_LIBS} Threads::Threads ZLIB::ZLIB)
+      target_link_libraries(${t} PRIVATE ${CMAKE_DL_LIBS} Threads::Threads ZLIB::ZLIB)
       target_compile_definitions(${t} PRIVATE NX_TEST_HOOKS)
       target_compile_options(${t} PRIVATE -O2 -g)
     endforeach()

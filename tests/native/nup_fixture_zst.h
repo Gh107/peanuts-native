@@ -1,4 +1,4 @@
-// t_fs.c NUP test: one zstd frame (zstd -19, content size in the header) of 3000 lines "line NNNNN of the compressed file" and a newline (102000 bytes), as nup_fixture_text() makes them
+// For nup_fixture.h: one zstd frame (zstd -19, content size in the header) of 3000 lines "line NNNNN of the compressed file" and a newline (102000 bytes), as nup_fixture_text() makes them
 static const unsigned char nup_zst[] = {
   0x28, 0xb5, 0x2f, 0xfd, 0xa4, 0x70, 0x8e, 0x01, 0x00, 0x2c, 0x05, 0x00,
   0x92, 0x4d, 0x1d, 0x13, 0x90, 0x6d, 0x39, 0xe0, 0x28, 0x80, 0x82, 0xfc,

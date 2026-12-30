@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	directory_calloc			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)
+function	directory_closedir			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)
+function	directory_opendir			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)
+function	dm_guest_write_prepare			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)
+function	main			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)
+function	now_ns			gone			replaced by tests/native/t_fs_directory.c (tests/test_fs_host.py)

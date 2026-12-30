@@ -1,5 +1,4 @@
-// Shared-folder saves. rt-horizon/src/save_sync.rs owns the DMSYNC1 format, mount and background sender.
-// The host supplies its platform layer and reads DM_SAVE_SYNC at startup. Empty or "0" disables sync.
+// Shared-folder saves (crates/rt-horizon/src/save_sync.rs) for the C of the tests, with the platform layer host_os/fs/save.rs gives them. DM_SAVE_SYNC empty or "0": no sync.
 #pragma once
 #include "plat/plat.h"
 #include "../include/pn_rt_env.h"
@@ -13,7 +12,7 @@ int save_sync_flush(int timeout_ms);
 // Optional front-end file coordination: fetch 1 = copied, 0 = there is none, -1 = failed; store 1 = done. Without these the sender uses ordinary atomic file replacement.
 int front_save_sync_fetch(const char *cloud, const char *local) __attribute__((weak));
 int front_save_sync_store(const char *local, const char *cloud) __attribute__((weak));
-int dm_fs_clone_committed(const char *dir, const char *to);
+int dm_fs_clone_committed(const char *dir, const char *to);   // the test's own: host_os/fs/save.rs has it under the locks of a Commit
 static inline void ss_stamp(char *out) {
     time_t now = time(NULL); struct tm tm;
     if (localtime_r(&now, &tm)) strftime(out, 32, "%Y-%m-%d %H.%M.%S", &tm);

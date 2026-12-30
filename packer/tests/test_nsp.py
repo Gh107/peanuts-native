@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts'), str(REPO / 'tests')]
+import fs_host   # pyright: ignore[reportMissingImports]  # tests/ is added to sys.path above.
 import nsp
 import nsp_extract   # pyright: ignore[reportMissingImports]  # scripts/ is added to sys.path above.
 import nup
@@ -311,33 +312,25 @@ class InPlace(Base):
         with self.assertRaises(nup.Error): nup.open_nup(self.write('bad.nsp', bytes(raw)))
 
 
-def clang_targets_the_host():
-    """engine/host builds only for Android arm64 (plat/plat.h stops any other target), so t_nup_dump builds only with a clang that targets it"""
-    if not (shutil.which('clang') and shutil.which('make')): return False
-    r = subprocess.run(['clang', '-dM', '-E', '-x', 'c', '-'], input='', capture_output=True, text=True)
-    return r.returncode == 0 and '#define __ANDROID__ ' in r.stdout and '#define __aarch64__ ' in r.stdout
-
-
-@unittest.skipUnless(clang_targets_the_host(), 'the C host builds only for Android arm64 (engine/host/plat/plat.h), and clang here targets another platform')
+@unittest.skipUnless(fs_host.CAN_RUN and shutil.which('cargo'), "the host's files build as if for Android on Linux, with cargo")
 class Host(Base):
-    """The C host's reader (crates/rt-horizon/src/nsp_toc.rs through nup_image.h) mounts an NSP's RomFS as the folder nsp_extract.py unpacks it to: engine/host/tests t_nup_dump reads every
-    file through hle_fs.c and compares it with the folder's (a second reader of the NSP, written separately)"""
+    """The host's reader (crates/rt-horizon/src/nsp_toc.rs under host_os/fs) mounts an NSP's RomFS as the folder nsp_extract.py unpacks it to: tests/native/t_nup_dump.c reads every
+    file through the game's calls and compares it with the folder's (a second reader of the NSP, written separately)"""
     def test_every_file_equal(self):
-        tests = REPO / 'engine/host/tests'
-        subprocess.run(['make', '-C', str(tests), 'GAME=01007BB017812000', 'build/t_nup_dump'], check=True, capture_output=True, text=True)
+        zstd = self.dir / 'zstd.o'
+        subprocess.run([fs_host.HOST_CC, '-O1', '-w', '-c', str(REPO / 'third_party/zstd/zstddeclib.c'), '-o', str(zstd)], check=True)
+        (self.dir / 'build').mkdir()
+        dump = fs_host.build('t_nup_dump', self.dir / 'build', zstd)
         big = dict(GAME1, **{'big.bin': bytes(range(251)) * 9000, 'sub/more/e.bin': b'e' * 33})
         g = self.write('game.nsp', build('game', TID, 131072, big))
         out = self.dir / 'dump'
         nsp_extract.extract(g, out, say=lambda *a: None)
-        r = subprocess.run([str(tests / 'build/t_nup_dump'), f'{g}:update/131072', str(out / 'updates/131072/romfs')], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('every file matches', r.stdout)
         d = self.write('dlc.nsp', build('dlc', DLC, 0, DLCT))
         nsp_extract.extract(d, out, say=lambda *a: None)
-        r = subprocess.run([str(tests / 'build/t_nup_dump'), f'{d}:addon/{DLC:016x}', str(out / f'dlc/{DLC:016X}/0/romfs')], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        r = subprocess.run([str(tests / 'build/t_nup_dump'), f'{d}:aoc/{DLC & 0xFFF}', str(out / f'dlc/{DLC:016X}/0/romfs')], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for spec, folder in ((f'{g}:update/131072', 'updates/131072/romfs'), (f'{d}:addon/{DLC:016x}', f'dlc/{DLC:016X}/0/romfs'), (f'{d}:aoc/{DLC & 0xFFF}', f'dlc/{DLC:016X}/0/romfs')):
+            r = subprocess.run([str(dump), spec, str(out / folder)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('every file matches', r.stdout)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')

@@ -167,7 +167,7 @@ if(PEANUTS_RT_TEST)
   target_include_directories(limits_test PRIVATE ${PNRT_DIR}/shim ${PNRT_INC_ROOT} ${PNRT_THIRD_PARTY})
   target_compile_definitions(limits_test PRIVATE PNRT=1 EDEN_DSMOD_BUILD_DEV_TOOLS=0)
   add_test(NAME limits_test COMMAND limits_test)
-  # The standalone provider test has no hle_fs.c. Compile nup_image.h
+  # The standalone provider test has no host file system. Compile nup_image.h
   # once as C to supply the same operations to rt-companion as the Android mount.
   if(NOT ANDROID AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(nup_test test/nup_test.cpp ${PNRT_DIR}/../../host/nup_image.h ${PNRT_DIR}/../../../third_party/zstd/zstddeclib.c)
@@ -177,9 +177,8 @@ if(PEANUTS_RT_TEST)
     set(PNRT_NUP_HOST_LIB ${CMAKE_CURRENT_BINARY_DIR}/libpn_nup_host.a)
     add_custom_command(OUTPUT ${PNRT_NUP_HOST_LIB}
       COMMAND ${PNRT_RUSTC} --edition 2024 --crate-type staticlib --crate-name pn_nup_host -C panic=abort -O ${PNRT_NUP_HOST_RS} -o ${PNRT_NUP_HOST_LIB}
-      DEPENDS ${PNRT_NUP_HOST_RS} ${PNRT_DIR}/../../../crates/rt-horizon/src/font_file.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/fs_paths.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/romfs_image.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nup_image.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nsp_toc.rs
-              ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync/bundle.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/save_sync/sync.rs
-              ${PNRT_DIR}/../../../crates/rt-scheduler/src/thread_name.rs ${PNRT_DIR}/../../../crates/rt-companion/src/nup.rs VERBATIM)
+      DEPENDS ${PNRT_NUP_HOST_RS} ${PNRT_DIR}/../../../crates/rt-horizon/src/romfs_image.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nup_image.rs ${PNRT_DIR}/../../../crates/rt-horizon/src/nsp_toc.rs
+              ${PNRT_DIR}/../../../crates/rt-companion/src/nup.rs VERBATIM)
     add_custom_target(pnrt_nup_host DEPENDS ${PNRT_NUP_HOST_LIB})
     add_dependencies(nup_test pnrt_nup_host)
     target_link_libraries(nup_test PRIVATE peanuts_rt ${PNRT_NUP_HOST_LIB} ${CMAKE_DL_LIBS})

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The player told that the game could not save (`hle_fs.c` `front_save_failed`), through the launcher's callback.
+//! The player told that the game could not save (`host_os/fs.rs` `front_save_failed`), through the launcher's callback.
 
 use std::ffi::{c_int, c_void};
 use std::sync::Mutex;

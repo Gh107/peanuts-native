@@ -25,7 +25,7 @@
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
-//!   in it (`hle_fs.c`).
+//!   in it (`host_os/fs.rs`).
 //! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
@@ -56,8 +56,8 @@
 //! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
-//! - `romfs_image`: a RomFS image file's index, read and checked (`romfs_image.h`).
-//! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
+//! - `romfs_image`: a RomFS image file's index, read and checked (`host_os/fs/image.rs`).
+//! - [`save_notice`]: the player told that the game could not save (`host_os/fs.rs`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`host_os/swkbd.rs`).
@@ -131,7 +131,10 @@ pub mod mii;
 #[path = "host_os/mii.rs"]
 mod mii_service;
 /// cbindgen:ignore
-#[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
+#[cfg(any(
+    target_os = "android",
+    all(unix, any(feature = "mod-host", feature = "c-services"))
+))]
 mod mods;
 pub mod motion;
 pub mod motion_sample;
@@ -154,6 +157,7 @@ pub mod nro;
 /// cbindgen:ignore
 #[cfg(any(
     target_os = "android",
+    feature = "c-services",
     all(
         test,
         target_pointer_width = "64",

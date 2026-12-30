@@ -144,11 +144,9 @@ void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));
 int gate_obs_present(int id);
 // Mod libraries (mods.rs, dm_mod.h). Live control is optional.
 const struct dm_mod_host *dm_mod_load(const char *libs, int (*live)(const char *, char *, size_t));
-const char *dm_mod_rom_redirect(const char *rest);
-void dm_mod_save_commit_extra(const char *name, const char *work_dir);
-int dm_mod_save_hidden(const char *file);
 uint64_t now_ns(void);
-void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes);   // cumulative host time in open / pread for the game, all threads (hle_fs.c)
+void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes);   // cumulative host time in open / pread for the game, all threads (host_os/fs.rs)
+void dm_fs_init(uint64_t program, const char *title, const char *subst);   // what the profile says of the game's files: DM_GAME_PROGRAM_ID, DM_GAME_ID, DM_GAME_ROMFS_SUBST (rt-horizon host_os/fs.rs)
 int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns, uint64_t *native_ns, char *what, size_t n);   // this thread's guest waits since its last call: in all, the longest (and what ended it), SleepThread's sleeps, native HLE waits; 0 = not a guest thread (hle_thread.c)
 uint64_t guest_ns(void);              // Guest clock (host_os.rs; does not advance while frozen, guest_clock_freeze)
 uint64_t guest_ticks(void), guest_ticks_given(void);           // The guest's system counter on that clock: 19.2 MHz, or 31.25 MHz for the Switch 2 (host_os.rs)

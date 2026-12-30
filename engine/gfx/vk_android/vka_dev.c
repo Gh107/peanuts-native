@@ -1470,7 +1470,7 @@ static _Atomic int g_fault_reported;
 // The launcher starts the game again when it can (nonzero: it does, once this process has ended); the starts after a lost GPU take a careful path (rt-vk-backend diag/lost.rs)
 static _Atomic(int (*)(void *, const char *)) g_lost_cb; static _Atomic(void *) g_lost_ctx; static char g_lost_why[96];
 __attribute__((visibility("default"))) void nxhost_gpu_lost_callback(int (*fn)(void *ctx, const char *why), void *ctx) { atomic_store(&g_lost_ctx, ctx); atomic_store(&g_lost_cb, fn); }
-__attribute__((weak)) int dm_fs_save_busy(void);   // hle_fs.c (weak: the replay tools have no files)
+__attribute__((weak)) int dm_fs_save_busy(void);   // host_os/fs.rs (weak: the replay tools have no files)
 // Every fence reads as done now, so the game goes on: a save it is writing gets the time to be committed, up to 3 s after t0
 static void hang_save_wait(uint64_t t0) {
     if (!dm_fs_save_busy || !dm_fs_save_busy()) return;

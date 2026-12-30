@@ -174,9 +174,9 @@ class CheckNoHotpathEnvTest(unittest.TestCase):
 
     def test_glob_to_regex(self) -> None:
         rx = lint.glob_to_regex("engine/**/tests/**")
-        self.assertTrue(rx.match("engine/host/tests/t_fs.c"))
+        self.assertTrue(rx.match("engine/host/tests/t_oe.c"))
         self.assertTrue(rx.match("engine/gfx/tex/tests/t_tex.c"))
-        self.assertFalse(rx.match("engine/host/hle_fs.c"))
+        self.assertFalse(rx.match("engine/host/hle_svc.c"))
         self.assertFalse(lint.glob_to_regex("engine/host/*.c").match("engine/host/plat/plat.c"))
 
     def test_cli_exit_codes_and_repo_passes(self) -> None:

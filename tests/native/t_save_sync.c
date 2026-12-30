@@ -1,6 +1,7 @@
-// Cloud save sync unit test (takes seconds): rt-horizon save sync through hle_fs.c's own save mount and Commit, with a plain folder standing in for iCloud Drive.
+// SPDX-License-Identifier: GPL-3.0-only
+// Cloud save sync unit test (takes seconds): rt-horizon save sync through the file system's own save mount and Commit, with a plain folder standing in for iCloud Drive.
 // Each device's game session runs in a child process (the host's sync state is once per process, as it is once per start of the app); the parent checks what each left
-// in its save, its backups and the cloud. All expected values are written by hand from the semantics in save_sync.h:
+// in its save, its backups and the cloud. All expected values are written by hand from the semantics in crates/rt-horizon/src/save_sync.rs:
 //   (1) packing: a save with folders, a guest name and a device save comes back the same (contents, guest name, dates); the hash ignores dates and .DS_Store and sees contents;
 //       a file cut short, a flipped byte, a byte too many and a path out of the save are refused
 //   (2) ss_decide's table
@@ -12,14 +13,15 @@
 //   (8) the game's own folder (<folder>/<title ID>) chosen as the folder
 //   (9) a new backup removes the oldest of its side beyond 10, and leaves the other side's and the player's own folders
 //   (10) the launcher's DM_SAVE with a trailing slash: the same <save>.sync as the host's
-#include "../hle_fs.c"
+#include "fs_host.h"
+#include "../../crates/rt-horizon/tests/old_c/save_sync.h"
 #include <ctype.h>
-#include <sys/wait.h>
 #include <sys/time.h>
-
-struct dm_flags g_flag; uint64_t g_t0_ns;
-uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
-void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
+#include <sys/wait.h>
+#define TITLE "0100000000abcdef"
+#define GUEST_NAME "user.org.d2rmobile.guest-name"
+int dm_fs_clone_committed(const char *dir, const char *to) { return plat_clone_tree(dir, to); }   // (for the calls below; a session's own is the file system's)
+void plat_device_model(char *out, size_t n) { snprintf(out, n, "a phone"); }
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("  ✗ "); } else printf("  ✓ "); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } while (0)
@@ -62,8 +64,7 @@ static int session(const char *save, const char *cloud, const char *file, const 
     fflush(stdout); fflush(stderr);
     pid_t p = fork();
     if (!p) {
-        setenv("DM_SAVE", save, 1);
-        if (cloud) setenv("DM_SAVE_SYNC", cloud, 1); else unsetenv("DM_SAVE_SYNC");
+        set_env("DM_SAVE", save), set_env("DM_SAVE_SYNC", cloud);
         int bad = h_fs_MountSave("save", NULL) != RES_OK;
         if (file) { char gp[256]; snprintf(gp, sizeof gp, "save:/%s", file); bad += write_save(gp, value) != RES_OK; bad += h_fs_Commit("save") != RES_OK; }
         if (cloud) bad += save_sync_flush(10000) != 1;
@@ -73,7 +74,7 @@ static int session(const char *save, const char *cloud, const char *file, const 
 }
 
 int main(void) {
-    char root[1024]; const char *sp = getenv("TMPDIR"); snprintf(root, sizeof root, "%s/t_save_sync.XXXXXX", sp ? sp : "/private/tmp");
+    char root[1024]; const char *sp = getenv("TMPDIR"); snprintf(root, sizeof root, "%s/t_save_sync.XXXXXX", sp ? sp : "/tmp");
     if (!mkdtemp(root)) { perror("mkdtemp"); return 1; }
     char p[1400], q[1400], u[1400], bundle[1400];
     ss_meta m, m2;
@@ -82,7 +83,7 @@ int main(void) {
     char P[1200]; snprintf(P, sizeof P, "%s/pack/save", root);
     snprintf(p, sizeof p, "%s/sub", P); mkd(p); snprintf(p, sizeof p, "%s/empty", P); mkd(p); snprintf(p, sizeof p, "%s_device", P); mkd(p);
     snprintf(p, sizeof p, "%s/a", P); put(p, "hello"); set_mtime(p, 1000000000);
-    snprintf(p, sizeof p, "%s/sub/b", P); put(p, "xy"); setxattr(p, FS_GUEST_NAME, "B", 1, 0, XATTR_NOFOLLOW); set_mtime(p, 1000000100);
+    snprintf(p, sizeof p, "%s/sub/b", P); put(p, "xy"); lsetxattr(p, GUEST_NAME, "B", 1, 0); set_mtime(p, 1000000100);
     snprintf(p, sizeof p, "%s_device/d", P); put(p, "dev"); set_mtime(p, 1000000050);
     CHECK(!ss_scan(P, &m) && m.files == 3 && strlen(m.hash) == SS_HASH && m.saved == 1000000100, "scan: 3 files, a 32-digit hash, saved = the newest file's date (%d files, saved %lld)", m.files, (long long)m.saved);
     snprintf(bundle, sizeof bundle, "%s/pack/save.dmsync", root);
@@ -91,8 +92,8 @@ int main(void) {
     snprintf(u, sizeof u, "%s/pack/out", root); mkd(u);
     CHECK(!ss_read(bundle, u, &m2), "unpack");
     snprintf(p, sizeof p, "%s/save/a", u); snprintf(q, sizeof q, "%s/save/sub/b", u);
-    char g[8] = {0}; ssize_t gl = getxattr(q, FS_GUEST_NAME, g, sizeof g - 1, 0, XATTR_NOFOLLOW);
-    CHECK(same(p, "hello") && same(q, "xy") && gl == 1 && g[0] == 'B', "files and the guest name (hle_fs.c's FS_GUEST_NAME) come back");
+    char g[8] = {0}; ssize_t gl = lgetxattr(q, GUEST_NAME, g, sizeof g - 1);
+    CHECK(same(p, "hello") && same(q, "xy") && gl == 1 && g[0] == 'B', "files and the guest name come back");
     CHECK(mtime_of(p) == 1000000000, "a file's date comes back (%lld)", (long long)mtime_of(p));
     snprintf(p, sizeof p, "%s/save/empty", u); snprintf(q, sizeof q, "%s/save_device/d", u);
     struct stat st; CHECK(!stat(p, &st) && S_ISDIR(st.st_mode) && same(q, "dev"), "an empty folder and the device save come back");
@@ -138,7 +139,7 @@ int main(void) {
     char A[1200], B[1200], cloud[1200], cf[1400], id[24], back[1400];
     snprintf(A, sizeof A, "%s/mac/save", root); snprintf(B, sizeof B, "%s/iphone/save", root); snprintf(cloud, sizeof cloud, "%s/iCloud Drive/nxnative Saves", root);
     mkd(A); mkd(B); mkd(cloud);
-    for (size_t i = 0; i <= strlen(DM_GAME_ID); i++) id[i] = (char)toupper((unsigned char)DM_GAME_ID[i]);
+    for (size_t i = 0; i <= strlen(TITLE); i++) id[i] = (char)toupper((unsigned char)TITLE[i]);
     snprintf(cf, sizeof cf, "%s/%s/save.dmsync", cloud, id);
 
     printf("(3) Mac -> cloud -> iPhone\n");
@@ -177,13 +178,13 @@ int main(void) {
 
     printf("(7) the Mac launcher after the host\n");
     snprintf(p, sizeof p, "%s/game.dat", A); put(p, "v8");
-    setenv("DM_SAVE_SYNC", cloud, 1);
-    CHECK(save_sync_after_exit(A, DM_GAME_ID) == 1 && cloud_has(cf, root, "game.dat", "v8"), "a save the host left unsent goes out");
+    set_env("DM_SAVE_SYNC", cloud);
+    CHECK(save_sync_after_exit(A, TITLE) == 1 && cloud_has(cf, root, "game.dat", "v8"), "a save the host left unsent goes out");
     time_t sent = mtime_of(cf);
     sleep(1);
-    CHECK(save_sync_after_exit(A, DM_GAME_ID) == 1 && mtime_of(cf) == sent, "a second time there is nothing to send (the cloud's file is not rewritten)");
-    unsetenv("DM_SAVE_SYNC");
-    CHECK(save_sync_after_exit(A, DM_GAME_ID) == 1, "sync off: nothing to do");
+    CHECK(save_sync_after_exit(A, TITLE) == 1 && mtime_of(cf) == sent, "a second time there is nothing to send (the cloud's file is not rewritten)");
+    set_env("DM_SAVE_SYNC", NULL);
+    CHECK(save_sync_after_exit(A, TITLE) == 1, "sync off: nothing to do");
 
     printf("(8) the game's own folder chosen\n");
     char C[1200], own[1300]; snprintf(C, sizeof C, "%s/mac2/save", root); mkd(C); snprintf(own, sizeof own, "%s/%s", cloud, id);
@@ -212,10 +213,10 @@ int main(void) {
 
     printf("(10) the Mac launcher's DM_SAVE with a slash after it\n");
     snprintf(p, sizeof p, "%s/game.dat", C); put(p, "v10");
-    snprintf(u, sizeof u, "%s/", C); setenv("DM_SAVE_SYNC", own, 1);
-    CHECK(save_sync_after_exit(u, DM_GAME_ID) == 1 && cloud_has(cf, root, "game.dat", "v10"), "it goes out");
+    snprintf(u, sizeof u, "%s/", C); set_env("DM_SAVE_SYNC", own);
+    CHECK(save_sync_after_exit(u, TITLE) == 1 && cloud_has(cf, root, "game.dat", "v10"), "it goes out");
     snprintf(p, sizeof p, "%s/.sync", C); CHECK(!exists(p), "and the sync state is beside the save, not inside it");
-    unsetenv("DM_SAVE_SYNC");
+    set_env("DM_SAVE_SYNC", NULL);
 
     printf("== save sync: %d checks, %d failed ==\n", checks, fails);
     if (!fails) { char c[1200]; snprintf(c, sizeof c, "rm -rf '%s'", root); system(c); }

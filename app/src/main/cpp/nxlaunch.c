@@ -354,7 +354,7 @@ static void exec_program_setup(JNIEnv *env) {
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
 }
-// ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has SaveFailed.say say it ----
+// ---- A save the game could not write (host_os/fs.rs front_save_failed): the game's thread goes on at once, a thread of this shim has SaveFailed.say say it ----
 static jclass g_sf_class; static jmethodID g_sf_say;
 static void *save_failed_thread(void *err) {
     JNIEnv *env = NULL; JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxsavefailed", NULL};

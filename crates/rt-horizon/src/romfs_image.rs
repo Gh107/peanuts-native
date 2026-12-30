@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Port of igawa6's engine/host/romfs_image.h.
-//! A RomFS image file (`DMROMFS1`, written by `packer/romfs_image.py`): its index, read and checked at the mount. The C host
-//! (`hle_fs.c`, `nup_image.h`) looks names up in the index and reads the files itself.
+//! A RomFS image file (`DMROMFS1`, written by `packer/romfs_image.py`): its index, read and checked at the mount. The host
+//! (`host_os/fs/image.rs`) looks names up in the index and reads the files itself.
 //!
 //! The file is a player's, so nothing in it is trusted: once an index is open, every name, child run and extent is in bounds.
 //!
-//! No other module is used here: the tests that build the host's file system without the whole Rust core compile this file alone.
+//! No other module is used here: the tests that read an image without the whole Rust core compile this file alone.
 
 use std::ffi::{CStr, OsStr, c_char, c_int, c_void};
 use std::fs::File;
@@ -207,7 +207,7 @@ fn open(path: &CStr) -> io::Result<*mut Image> {
 /// # Safety
 /// `path` is a C string.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn romfs_image_open(path: *const c_char) -> *mut Image {
+pub unsafe extern "C" fn romfs_image_open(path: *const c_char) -> *mut Image {
     // SAFETY: the contract.
     open(unsafe { CStr::from_ptr(path) }).unwrap_or_else(|e| {
         // A file that ends too early is no error of the system's
@@ -221,7 +221,7 @@ unsafe extern "C" fn romfs_image_open(path: *const c_char) -> *mut Image {
 /// # Safety
 /// `m` is null or an open image nobody uses any more.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn romfs_image_close(m: *mut Image) {
+pub unsafe extern "C" fn romfs_image_close(m: *mut Image) {
     if m.is_null() {
         return;
     }

@@ -1,45 +1,14 @@
-// Real folder-backed OpenDirectory: allocation failure must return an error,
-// leave the output untouched, and close the DIR already opened by the handler.
-#include <dirent.h>
-#include <errno.h>
-#include <stdlib.h>
+// SPDX-License-Identifier: GPL-3.0-only
+// Folders and RAM disks on the disk (fs_host.h; built with --wrap=opendir): the handle a game gets, the descriptor behind it, and the roots nothing deletes.
+#include "fs_host.h"
 
-static void *directory_calloc(size_t count, size_t size);
-static DIR *directory_opendir(const char *path);
-static int directory_closedir(DIR *d);
-#define calloc directory_calloc
-#define opendir directory_opendir
-#define closedir directory_closedir
-#include "../hle_fs.c"
-#undef closedir
-#undef opendir
-#undef calloc
-
-struct dm_flags g_flag;
-uint64_t g_t0_ns;
-uint64_t now_ns(void) { return 0; }
-void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
-
-static int fail_handle, failed_allocations, opened_fd = -1;
-static void *directory_calloc(size_t count, size_t size) {
-    if (fail_handle && count == 1 && size == sizeof(dirh_t)) {
-        failed_allocations++;
-        errno = ENOMEM;
-        return NULL;
-    }
-    return calloc(count, size);
-}
-static DIR *directory_opendir(const char *path) {
-    DIR *d = opendir(path);
+static int opened_fd = -1, no_folder;
+DIR *__real_opendir(const char *path);
+DIR *__wrap_opendir(const char *path) {
+    if (no_folder) { errno = EMFILE; return NULL; }
+    DIR *d = __real_opendir(path);
     if (d) opened_fd = dirfd(d);
     return d;
-}
-
-static int directory_closedir(DIR *d) {
-    int r = closedir(d);
-    // Successful cleanup may change errno; it must not hide the allocation error.
-    if (fail_handle) errno = ENOENT;
-    return r;
 }
 
 static int checks, fails;
@@ -48,28 +17,19 @@ static int checks, fails;
 int main(void) {
     char root[1024], file[1100];
     const char *tmp = getenv("TMPDIR");
-    snprintf(root, sizeof root, "%s/t_fs_directory.XXXXXX", tmp ? tmp : "/private/tmp");
+    snprintf(root, sizeof root, "%s/t_fs_directory.XXXXXX", tmp ? tmp : "/tmp");
     if (!mkdtemp(root)) { perror("mkdtemp"); return 2; }
     snprintf(file, sizeof file, "%s/entry", root);
     FILE *f = fopen(file, "w");
     if (!f) { perror("fopen"); rmdir(root); return 2; }
     fputs("hello", f); fclose(f);
-    CHECK(mount("test", root, 0) == RES_OK, "mount the synthetic folder");
+    set_env("DM_SDCARD", root); CHECK(h_fs_MountSd("test") == RES_OK, "mount the synthetic folder");
 
-    const uint64_t initial[] = {0, 0x1234};
-    for (size_t i = 0; i < sizeof initial / sizeof initial[0]; i++) {
-        uint64_t h = initial[i];
-        opened_fd = -1; failed_allocations = 0; fail_handle = 1;
-        Result r = h_fs_OpenDirectory(&h, "test:/", DIRMODE_DIR | DIRMODE_FILE);
-        int error = errno;
-        fail_handle = 0;
-        CHECK(failed_allocations == 1, "inject failure into the directory-handle allocation");
-        CHECK(r == RES_FAIL, "failed allocation returns the filesystem resource failure");
-        CHECK(error == ENOMEM, "allocation error survives directory cleanup");
-        CHECK(h == initial[i], "failed open leaves the caller's handle untouched");
-        CHECK(opened_fd >= 0, "the handler opened a real directory before allocation failed");
-        errno = 0;
-        CHECK(fcntl(opened_fd, F_GETFD) == -1 && errno == EBADF, "failed open closes the real directory descriptor");
+    for (uint64_t initial = 0; initial <= 0x1234; initial += 0x1234) {
+        uint64_t h = initial;
+        no_folder = 1;
+        CHECK(h_fs_OpenDirectory(&h, "test:/", DIRMODE_DIR | DIRMODE_FILE) == RES_FAIL && h == initial, "a folder that cannot be opened: the resource failure, and the game's handle untouched");
+        no_folder = 0;
     }
     h_fs_CloseDirectory(0);
 
@@ -90,7 +50,7 @@ int main(void) {
         CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "CloseDirectory releases the successful handle's descriptor");
     }
     h_fs_Unmount("test");
-    setenv("DM_TEMP", root, 1);
+    set_env("DM_TEMP", root);
     char ramdisks[1200], stale[1300];
     snprintf(ramdisks, sizeof ramdisks, "%s_ramdisk", root);
     snprintf(stale, sizeof stale, "%s/ramdisk.stale", ramdisks);
@@ -121,7 +81,7 @@ int main(void) {
     }
     h_fs_Unmount("scratch");
     CHECK(!rmdir(ramdisks), "Unmount removes the scratch disk and the game's temporary storage holds none");
-    unsetenv("DM_TEMP");
+    set_env("DM_TEMP", NULL);
     CHECK(!unlink(file) && !rmdir(root), "remove the synthetic fixture");
     printf("== fs directory: %d checks, %d failed ==\n", checks, fails);
     return fails != 0;

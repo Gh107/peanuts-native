@@ -1099,7 +1099,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             }
 
             env.add(0, "NX_BUILD_TAG=" + Prefs.buildTag(this) + " \u00b7 signer " + Prefs.signerId(this));   // nxlaunch.c writes it as the log's first line; the signer says which key signed the APK (Signer)
-            // a program pack (a Switch 2 Edition's program 1): each program index's RomFS for the indexed MountRom (hle_fs.c DM_ROMFS_PROGRAM_<i>; 0 is the game's, "conorig")
+            // a program pack (a Switch 2 Edition's program 1): each program index's RomFS for the indexed MountRom (host_os/fs.rs DM_ROMFS_PROGRAM_<i>; 0 is the game's, "conorig")
             for (Map.Entry<Integer, String> e : pack.romfsProgramPaths(game).entrySet())
                 env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + e.getValue());
             try (java.io.InputStream fin = getAssets().open(GameFonts.ASSET)) {   // the shared-font stand-in (third_party/fonts): the host serves it instead of the phone's own fonts; a DM_FONT_DIR line of the user's comes later and wins
@@ -1140,8 +1140,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 sceneNote = SceneRes.note(scenes, sceneName, ov);
                 sceneOverlay = ov;   // mods (see below)
             }
-            // Mods (DESIGN-MODS.md) \u2014 the enabled mods' romfs, highest-priority first, ahead of the scene overlay above (hle_fs.c:222-223
-            // DM_ROMFS_OVERLAY is ':'-separated, first root to have the file wins, hle_fs.c:375-388/1289-1326); replaces the scene's own line above
+            // Mods (DESIGN-MODS.md) \u2014 the enabled mods' romfs, highest-priority first, ahead of the scene overlay above (host_os/fs.rs
+            // DM_ROMFS_OVERLAY is ':'-separated, first root to have the file wins, host_os/fs.rs); replaces the scene's own line above
             // only when a mod actually has a romfs (env is applied setenv-overwrite style, so the last DM_ROMFS_OVERLAY line here wins \u2014 same rule
             // the scene comment above already relies on for the user's own env.txt). DM_CHEATS stages the enabled mods' cheats into one folder
             // (host_os/cheats.rs reads a single flat folder by build ID); a "code" mod's exefs/exefs_patches never reach this process at all.

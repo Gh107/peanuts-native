@@ -58,7 +58,7 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
             "    adrp x16, " PLAT_ASM_PAGE(cname) "\n    add x16, x16, " PLAT_ASM_PAGEOFF(cname) "\n    b " PLAT_ASM_SYM(dm_bigstack_enter) "\n"); \
     PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)(uintptr_t)cname##_bs, why}; \
     static ret cname(__VA_ARGS__)
-#if defined(__x86_64__)   // the unit tests on a PC: no arm64 stub, HLE_FORCE's own lines (hle_fs.c makes that name mean this one)
+#if defined(__x86_64__)   // the unit tests on a PC: no arm64 stub, HLE_FORCE's own lines
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)cname, why}; static ret cname(__VA_ARGS__)
 #endif
