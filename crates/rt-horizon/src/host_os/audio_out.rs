@@ -1259,7 +1259,7 @@ extern "C" fn input_format() -> c_int {
 }
 
 // ---------- The host's own output ----------
-// The in-process audio renderers' (`hle_audren.c`, `audren_service.rs`): the same machinery (device, silent sink, taking over in the
+// The in-process audio renderers' (`audio_renderer.rs`, `audren_service.rs`): the same machinery (device, silent sink, taking over in the
 // background), under an object the host makes. They reach it by these names, as a test of theirs brings its own.
 
 #[unsafe(no_mangle)]
@@ -1320,8 +1320,7 @@ extern "C" fn dm_pcmout_released(key: *mut c_void) -> *mut c_void {
 }
 
 /// The blocks the in-process renderer keeps in flight here: the depth rule's with `DM_AUDIO_DEPTH=1` (off by default), else its fixed 8.
-#[unsafe(no_mangle)]
-extern "C" fn dm_pcmout_depth(key: *mut c_void) -> u32 {
+pub(super) fn depth(key: *mut c_void) -> u32 {
     let rule = output(key).depth.load(Relaxed);
     pn_sched_audio_depth_in_effect(env_store::audio_depth(), rule)
 }

@@ -2,13 +2,13 @@
 // The service is based on igawa6's C implementation in engine/host/hle_audren_svc.c.
 //! The audio renderer service (`audren:u`) for an SDK with no renderer of its own: its requests, the render threads and the
 //! log. SDK 1.3.1 links only the renderer's IPC client, so the host cannot run the SDK's renderer on the CPU as it does for
-//! every later SDK (`hle_audren.c`). The client connects through sm, which the host answers (`host_os/sf.rs`), builds each
+//! every later SDK (`host_os/audio_renderer.rs`). The client connects through sm, which the host answers (`host_os/sf.rs`), builds each
 //! update's input itself and checks every byte count of the output. What an update changes and how a frame is mixed is
 //! [`audren_svc`](crate::audren_svc)'s.
 //!
 //! - `IAudioRendererManager`: 0 OpenAudioRenderer (the parameter, the work buffer as transfer memory) gives an
 //!   `IAudioRenderer` (a domain object or a session), 1 GetWorkBufferSize a u64, 2 GetAudioDeviceService an object whose
-//!   requests all succeed with nothing (the SDK's device calls are taken over at their API, `hle_audren.c`).
+//!   requests all succeed with nothing (the SDK's device calls are taken over at their API, `host_os/audio_renderer.rs`).
 //! - `IAudioRenderer`: 0 GetSampleRate, 1 GetSampleCount, 2 GetMixBufferCount, 3 GetState (0 started, 1 stopped),
 //!   4 RequestUpdate, 5 Start, 6 Stop, 7 QuerySystemEvent (a copy of the renderer event's read end), 8 and 9 Set and
 //!   GetRenderingTimeLimit.
@@ -121,7 +121,7 @@ fn hex(n: u64) -> String {
     }
 }
 
-/// Whether the host serves `audren:u`: neither renderer entry point is in the game's modules (else `hle_audren.c` runs the
+/// Whether the host serves `audren:u`: neither renderer entry point is in the game's modules (else `host_os/audio_renderer.rs` runs the
 /// SDK's renderer on the CPU). Looked up once.
 ///
 /// # Safety
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn pn_hz_audren_svc_served(host: *const PnAudrenSvcHost) -
 }
 
 /// One block per 5 ms by the clock, 0.5 % fast, so that the output's queue fills in the end and the output paces the thread
-/// (as `hle_audren.c`'s `render_main`).
+/// (as `host_os/audio_renderer.rs`'s `render_thread`).
 fn render_thread(host: &PnAudrenSvcHost, r: &Renderer) {
     let frame = Duration::from_nanos(FRAME_NS);
     let mut pcm = vec![[[0i16; 2]; PN_AUDREN_SVC_FRAME]; BLOCKS];

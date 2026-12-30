@@ -4,7 +4,7 @@
 // The audio update and catch-up rule is based on igawa6's C implementation in engine/host/hle_audren.c.
 //
 // The decisions behind the runtime's threads and clocks. Mirrored from inline C: the audio
-// renderer's update and catch-up rule and its update boost (engine/host/hle_audren.c) and the stall
+// renderer's update and catch-up rule and its update boost (rt-horizon host_os/audio_renderer.rs) and the stall
 // watchdog's look and episode rule (engine/gfx/vk_android/vka_dev.c). Moved from C: a present's slot,
 // the frame rate presentation follows and its frame step in whole vsyncs, the frame limiter's schedule, what GPU timestamps hold, the pace line, the panel's refresh grid, the turn of a pre-rotated picture,
 // the acquire and wait policy of a present, the GPU clock floor's beat, the replay's order when queues wait for each other, the class of a guest thread and

@@ -115,6 +115,45 @@ impl<T> Drop for HostGuard<'_, T> {
     }
 }
 
+pub(super) struct HostCondition(UnsafeCell<libc::pthread_cond_t>);
+// SAFETY: a condition is made for several threads.
+unsafe impl Sync for HostCondition {}
+// SAFETY: nobody waits on one that is moved.
+unsafe impl Send for HostCondition {}
+
+impl HostCondition {
+    pub(super) const fn new() -> Self {
+        Self(UnsafeCell::new(libc::PTHREAD_COND_INITIALIZER))
+    }
+
+    pub(super) fn broadcast(&self) {
+        // SAFETY: an initialized condition.
+        unsafe { libc::pthread_cond_broadcast(self.0.get()) };
+    }
+
+    /// Whether it was woken (perhaps for nothing) before the time on [`realtime_in`]'s clock.
+    pub(super) fn wait_until<T>(&self, held: &mut HostGuard<'_, T>, time: &libc::timespec) -> bool {
+        // SAFETY: an initialized condition, with the lock held.
+        unsafe { libc::pthread_cond_timedwait(self.0.get(), held.0.raw.get(), time) == 0 }
+    }
+}
+
+/// The time `ms` milliseconds from now, below a second.
+pub(super) fn realtime_in(ms: c_long) -> libc::timespec {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: writes the time.
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut time) };
+    time.tv_nsec += ms * 1_000_000;
+    if time.tv_nsec >= 1_000_000_000 {
+        time.tv_sec += 1;
+        time.tv_nsec -= 1_000_000_000;
+    }
+    time
+}
+
 /// A counting semaphore of the host.
 pub(super) struct Semaphore(*mut c_void);
 // SAFETY: made for several threads.

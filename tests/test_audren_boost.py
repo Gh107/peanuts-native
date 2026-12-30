@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AUDREN = ROOT / "engine" / "host" / "hle_audren.c"
+AUDREN = ROOT / "crates" / "rt-horizon" / "src" / "host_os" / "audio_renderer.rs"
 AUDIO_OUT = ROOT / "crates" / "rt-horizon" / "src" / "host_os" / "audio_out.rs"
 
 
@@ -36,70 +36,56 @@ class TestAudrenBoost(unittest.TestCase):
             self.assertNotIn(b"\r", p.read_bytes(), p.name)
 
     def test_switch_read_once_and_off_by_default(self) -> None:
-        upd = _func(self.src, "Result, h_ars_Update")
-        self.assertIn('static int boost = -1; if (boost < 0) { const char *e = pn_env_get("DM_AUDREN_BOOST"); boost = e && atoi(e) != 0; }', upd)
+        store = (ROOT / "crates" / "rt-config" / "src" / "env_store.rs").read_text(encoding="utf-8")
+        self.assertIn('*ON.get_or_init(|| switch("DM_AUDREN_BOOST") == Some(true))', store)
 
     def test_boost_spans_catch_up_render_and_sdk_update(self) -> None:
-        upd = _func(self.src, "Result, h_ars_Update")
-        up = upd.index("if (up != -1000 && setpriority(PRIO_PROCESS, (id_t)gettid(), up))")
-        catch_up = upd.index("render_once(a, sys, a->cq[t % CQ]")
-        orig = upd.index("Result res = orig(sys, o, on, p, pn, in, inn);")
-        down = upd.index("if (up != -1000) { errno = 0; int n = getpriority(PRIO_PROCESS, (id_t)gettid()); if (PN_SCHED(pn_sched_audio_update_unboost(!errno, n), ((void)n, false))) setpriority(PRIO_PROCESS, (id_t)gettid(), nice0); }")
+        """What a game's update sees of it: boost_process in host_os/audio_renderer/tests.rs"""
+        upd = _func(self.src, 'unsafe extern "C" fn update(')
+        up = upd.index("if !set_nice(raised)")
+        catch_up = upd.index("render_once(")
+        orig = upd.index("let result = sdk();")
+        down = upd.index("if raised && pn_sched_audio_update_unboost(true, nice()) {")
         self.assertLess(up, catch_up)
         self.assertLess(catch_up, orig)
         self.assertLess(orig, down)
-        self.assertLess(down, upd.index("return res;"))
         # a failed boost says so once
-        self.assertIn('LOG("[RED] audren: the update boost failed (errno %d)", errno)', upd)
-        # boost and unboost decisions live in rt-scheduler (no inline duplicate in C)
-        self.assertIn("up = PN_SCHED(pn_sched_audio_update_boost(boost, !errno, nice0), -1000);", upd)
-        self.assertNotIn("nice0 > -16", upd)
-        self.assertNotIn("now == -16", upd)
+        self.assertIn("[RED] audren: the update boost failed (errno {})", upd)
+        # boost and unboost decisions live in rt-scheduler
+        self.assertIn("pn_sched_audio_update_boost(boost, true, nice_before)", upd)
         # the one early return happens before the boost, so every boosted path reaches the restore
         self.assertEqual(_returns(upd[:up]), 1)
-        self.assertEqual(_returns(upd[up:down]), 0)
+        self.assertEqual(_returns(upd[up:]), 0)
 
     def test_render_thread_stays_at_audio_priority(self) -> None:
-        self.assertIn("setpriority(PRIO_PROCESS, (id_t)gettid(), -16);", _func(self.src, "static void render_main(void *arg)"))
+        self.assertIn("set_nice(AUDIO_NICE);", _func(self.src, 'unsafe extern "C" fn render_thread('))
+        native = (AUDREN.parent / "native.rs").read_text(encoding="utf-8")
+        self.assertIn("pub(super) const AUDIO_NICE: c_int = -16;", native)
 
     def test_underrun_line(self) -> None:
-        main = _func(self.src, "static void render_main(void *arg)")
-        self.assertIn("longest gap between blocks handed to the output %.1f ms; render lock wait mean %.2f ms / max %.1f ms (last %llu frames)", main)
-        # gap and lock-wait tracking lives in rt-scheduler (no inline duplicate in C)
-        self.assertIn("PnAudioGapStats st = {0};", main)
-        self.assertIn("uint64_t tl = now_ns(); render_lock(); PN_SCHED(pn_sched_audio_gap_lock_wait(&st, now_ns() - tl), ((void)st, (void)tl));", main)
-        self.assertIn("else PN_SCHED(pn_sched_audio_gap_appended(&st, now_ns()), (void)0);", main)
-        self.assertIn("PN_SCHED(pn_sched_audio_gap_report(&st, 2000, &sr), ((void)sr, false))", main)
-        self.assertNotIn("st_lock_sum", main)
-        self.assertNotIn("st_gap_max", main)
-        self.assertNotIn("st_n >=", main)
+        main = _func(self.src, 'unsafe extern "C" fn render_thread(')
+        self.assertIn("longest gap between blocks handed to the output {:.1} ms; render lock wait mean {:.2} ms / max {:.1} ms (last {} frames)", main)
+        # gap and lock-wait tracking lives in rt-scheduler
+        wait = main.index("let rendering = RENDER.lock();")
+        self.assertLess(main.index("let before = now_ns();"), wait)
+        self.assertLess(wait, main.index("pn_sched_audio_gap_lock_wait(&mut gaps, now_ns().wrapping_sub(before));"))
+        self.assertIn("pn_sched_audio_gap_appended(&mut gaps, now_ns());", main)
+        self.assertIn("pn_sched_audio_gap_report(&mut gaps, 2000, &mut report)", main)
 
 
 class TestUpdateRuleFromScheduler(unittest.TestCase):
-    """The renderer update's rule is crates/rt-scheduler's: h_ars_Update asks it for each step and only waits and renders; the C copy of
-    the rule is gone, and the unit test links the library (engine/host/tests/Makefile), so its cases run the Rust rule."""
+    """The renderer update's rule is crates/rt-scheduler's: update asks it for each step and only waits and renders."""
 
-    def test_steps_come_from_rust(self) -> None:
-        src = AUDREN.read_text(encoding="utf-8")
-        self.assertIn('#include "../include/pn_scheduler.h"', src)
-        upd = _func(src, "Result, h_ars_Update")
-        self.assertIn("(st = PN_SCHED(pn_sched_audio_update_step(&si), ((void)si, PnAudioUpdateStep_Pass))) != PnAudioUpdateStep_Pass", upd)
-        for step in ("PnAudioUpdateStep_WaitForFrame", "PnAudioUpdateStep_WaitForRoom", "PnAudioUpdateStep_CatchUpQueued"):
-            self.assertIn(step, upd)
-        self.assertIn("si.waited_for_frame = true; si.nothing_rendered_since = r == a->last_r; continue;", upd)
-        self.assertIn("si.waited_for_room = true; si.queue_len = t - atomic_load(&a->cq_head); continue;", upd)
-        # no second copy of the rule in C
-        self.assertNotIn("if (hold && a->updated && r == a->last_r)", upd)
-        self.assertNotIn("g_sched_diff", src)
+    def test_steps_come_from_the_rule(self) -> None:
+        upd = _func(AUDREN.read_text(encoding="utf-8"), 'unsafe extern "C" fn update(')
+        self.assertIn("match pn_sched_audio_update_step(&step) {", upd)
+        for step in ("WaitForFrame", "WaitForRoom", "CatchUpQueued", "CatchUpDropped"):
+            self.assertIn("UpdateStep::" + step, upd)
 
-    def test_unit_test_links_the_rule(self) -> None:
-        mk = (ROOT / "engine" / "host" / "tests" / "Makefile").read_text(encoding="utf-8")
-        self.assertRegex(mk, r"\$\(B\)/t_audren_hold: .*\$\(RT_LIB\)")
-        self.assertIn("-o $@ t_audren_hold.c $(call RT_LINK,scheduler horizon)", mk)
-        # run builds what its recipe runs; t_audren_work and others of run link the Rust core as well
-        self.assertIn("run: $(B)/t_audren_hold", mk)
-        self.assertIn("\t$(B)/t_audren_hold\n", mk)
-        self.assertNotIn("\t$(B)/t_audren_hold\n\t$(B)/t_swkbd", mk)
+    def test_the_frame_is_copied_under_the_lock(self) -> None:
+        """Copied after the unlock, the block played was a newer catch-up frame (Fire Emblem: Three Houses' crackle)."""
+        main = _func(AUDREN.read_text(encoding="utf-8"), 'unsafe extern "C" fn render_thread(')
+        self.assertLess(main.index("to.copy_from_nonoverlapping(source.cast(), n);"), main.index("drop(rendering);"))
 
     def test_depth_rule_behind_switch(self) -> None:
         """DM_AUDIO_DEPTH=1: the render thread keeps as many blocks in flight as the depth rule says (decided in rt-scheduler); off, the fixed 8."""
@@ -109,16 +95,13 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
         self.assertIn("self.depth.store(blocks, Relaxed);", report)
         self.assertIn("the depth rule (rt-scheduler; 0: not linked) says {} blocks (kept in flight by the in-process renderer with DM_AUDIO_DEPTH=1)", src)
         self.assertIn("pn_sched_audio_depth_in_effect(env_store::audio_depth(), rule)", src)
-        ren = AUDREN.read_text(encoding="utf-8")
-        self.assertIn("NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX", ren)
-        main = _func(ren, "static void render_main(void *arg)")
-        self.assertIn("int depth = (int)dm_pcmout_depth(out);", main)
-        self.assertIn("while (NBUF - nfree >= depth) {", main)
-        self.assertIn("if (NBUF - nfree >= depth) break;", main)
-        self.assertIn("next = pn_sched_audio_deadline(next, t, depth, held);", main)
-        self.assertNotIn("while (!nfree)", main)
+        main = _func(AUDREN.read_text(encoding="utf-8"), 'unsafe extern "C" fn render_thread(')
+        self.assertIn("let depth = depth(output);", main)
+        self.assertIn("while in_flight(free_len) >= depth {", main)
+        self.assertIn("next = pn_sched_audio_deadline(next, now, depth, held);", main)
 
     def test_fallback_compiles_no_call(self) -> None:
+        """For the callers that are still C."""
         h = (ROOT / "engine" / "include" / "pn_scheduler.h").read_text(encoding="utf-8")
         self.assertIn("#define PN_SCHED(call, fallback) (fallback)", h)
         self.assertIn("#if defined(PN_HAS_RT_SCHEDULER) && PN_HAS_RT_SCHEDULER", h)

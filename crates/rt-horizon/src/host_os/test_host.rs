@@ -4,8 +4,9 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::ffi::{c_int, c_long, c_void};
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,7 @@ pub(super) fn wait_for(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(5), "{what}");
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_micros(200));
     }
 }
 
@@ -90,7 +91,8 @@ impl Event {
 }
 
 /// Runs once, between the last look at a queue and the clear of its event.
-pub(super) static BEFORE_CLEAR: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+type Once = Box<dyn FnOnce() + Send>;
+pub(super) static BEFORE_CLEAR: Mutex<Option<Once>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn hle_bind_system_event(event: *mut c_void, _autoclear: c_int) {
@@ -119,6 +121,18 @@ unsafe extern "C" fn hle_clear_system_event(event: *mut c_void) {
     event.set.store(0, SeqCst);
 }
 
+/// The game's modules: what a name is.
+pub(super) type Find = fn(&str) -> *mut c_void;
+pub(super) static GUEST: Mutex<Option<Find>> = Mutex::new(None);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn guest_sym(name: *const c_char) -> *mut c_void {
+    let find = *super::lock(&GUEST);
+    // SAFETY: a C string.
+    let name = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
+    find.map_or(null_mut(), |find| find(name))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn module_of(_: *const c_void) -> *const c_void {
     std::ptr::null()
@@ -141,8 +155,56 @@ extern "C" fn now_ns() -> u64 {
     time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64
 }
 
+/// The guest thread `dm_guest_thread_spawn` starts: a real one, or none.
+pub(super) static GUEST_THREADS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+type Run = unsafe extern "C" fn(*mut c_void);
+
 #[unsafe(no_mangle)]
-extern "C" fn dm_host_work_add(_: c_int) {}
+extern "C" fn dm_guest_thread_spawn(
+    run: Run,
+    argument: *mut c_void,
+    _priority: c_int,
+    _stack: usize,
+) -> *mut c_void {
+    if !GUEST_THREADS.load(SeqCst) {
+        return null_mut();
+    }
+    let argument = argument.expose_provenance();
+    let thread = std::thread::spawn(move || {
+        // SAFETY: what the service started the thread with.
+        unsafe { run(std::ptr::with_exposed_provenance_mut(argument)) }
+    });
+    Box::into_raw(Box::new(thread)).cast()
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dm_guest_thread_join(thread: *mut c_void) {
+    // SAFETY: made above, joined once.
+    let thread = unsafe { Box::from_raw(thread.cast::<std::thread::JoinHandle<()>>()) };
+    thread.join().unwrap();
+}
+#[unsafe(no_mangle)]
+extern "C" fn hle_dup_readable_handle(handle: u32) -> u32 {
+    handle + 1
+}
+#[unsafe(no_mangle)]
+extern "C" fn dm_audren_served() -> c_int {
+    0
+}
+
+thread_local! {
+    static HOST_WORK: Cell<c_int> = const { Cell::new(0) };
+}
+pub(super) fn host_work() -> c_int {
+    HOST_WORK.get()
+}
+/// The waits that began as host work, of all threads.
+pub(super) static WAITS: AtomicUsize = AtomicUsize::new(0);
+#[unsafe(no_mangle)]
+extern "C" fn dm_host_work_add(n: c_int) {
+    WAITS.fetch_add(usize::from(n > 0), SeqCst);
+    HOST_WORK.set(HOST_WORK.get() + n);
+}
 #[unsafe(no_mangle)]
 extern "C" fn dm_host_helper_qos(_: c_int) {}
 /// plat_android.c's, on a computer.

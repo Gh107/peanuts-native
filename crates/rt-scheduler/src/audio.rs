@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The audio renderer's timing decisions, taken today in engine/host/hle_audren.c and rt-horizon host_os/audio_out.rs:
+// The audio renderer's timing decisions, which rt-horizon host_os/audio_renderer.rs and audio_out.rs ask for:
 // how a game's renderer update gets the frame it waits for (wait for the render thread, or render a
 // catch-up frame on the game's thread), the update boost, the depth of the output's block queue,
-// and the gap statistics behind the underrun line. Pure decisions: the C side keeps the locks, the
+// and the gap statistics behind the underrun line. Pure decisions: the caller keeps the locks, the
 // waits and the SDK calls, and asks here what to do next.
 
 pub const PN_AUDIO_RENDER_FRAME_NS: i32 = 5_000_000;
@@ -23,7 +23,7 @@ pub extern "C" fn pn_sched_audio_deadline(next: u64, now: u64, depth: u32, held:
     }
 }
 
-/// Wait for the render thread's next frame at most this long before a catch-up render (hle_audren.c `h_ars_Update`).
+/// Wait for the render thread's next frame at most this long before a catch-up render (rt-horizon host_os/audio_renderer.rs `update`).
 pub const PN_AUDIO_FRAME_WAIT_MS: u32 = 15;
 /// Wait at most this long for room in the catch-up queue (an output that stopped never makes room).
 pub const PN_AUDIO_ROOM_WAIT_MS: u32 = 50;
@@ -75,7 +75,7 @@ pub fn audio_update_holds(effects: i32, wait_env: i32) -> bool {
     wait_env >= 0 || effects != 0
 }
 
-/// The next step of a renderer update (the rule of `h_ars_Update`).
+/// The next step of a renderer update.
 pub fn audio_update_step(i: &PnAudioUpdateInput) -> PnAudioUpdateStep {
     if !audio_update_holds(i.effects, i.wait_env) || !i.updated || !i.nothing_rendered_since {
         return PnAudioUpdateStep::Pass;

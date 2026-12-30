@@ -1195,7 +1195,7 @@ static void thr_bt(thr_t *t) {
     }
     plat_thread_resume(t->mport);
 }
-__attribute__((weak)) void dm_audren_dump(void);   // hle_audren.c (a unit that links this file without it has none)
+__attribute__((weak)) void dm_audren_dump(void);   // rt-horizon host_os/audio_renderer.rs (a unit that links this file without it has none)
 // the crash dump's line for the thread that crashed (crash.c): its handle and name, the guest code that called the host last (the last SVC's return
 // address as module+offset: with pc in the host or a driver, the nearest game code) and its last eight SVCs, oldest first. 0 on a thread that is no guest thread
 int svc_thread_crashed(char *b, size_t n) {

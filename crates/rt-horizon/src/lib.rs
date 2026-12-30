@@ -7,8 +7,8 @@
 //! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
 //! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
-//! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`hle_audren.c`).
-//! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`hle_audren.c`).
+//! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`host_os/audio_renderer.rs`).
+//! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`host_os/audio_renderer.rs`).
 //! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`host_os/sf.rs`).
 //! - [`audren_svc`]: that service's renderer, its updates and mix ([`audren_service`]).
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
@@ -30,7 +30,7 @@
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
 //! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table, the
-//!   hardware Opus decoders and the services (accounts, time, modules loaded at run time, host sessions, the offline network
+//!   hardware Opus decoders and the services (sound, accounts, time, modules loaded at run time, host sessions, the offline network
 //!   services, the keyboard, ...), in the Android host only.
 //! - [`hook_guard`]: what an exlaunch-style hook module writes into main, against what the rewriter changed there
 //!   (`hle_hooks.c`).

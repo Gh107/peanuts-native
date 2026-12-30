@@ -118,7 +118,7 @@ static AUDREN_HOST: PnAudrenSvcHost = PnAudrenSvcHost {
     out_close: dm_pcmout_close,
 };
 
-/// Whether the host serves `audren:u`: for an SDK with no renderer of its own. `hle_audren.c` asks too.
+/// Whether the host serves `audren:u`: for an SDK with no renderer of its own. `audio_renderer.rs` asks too.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_audren_served() -> c_int {
     // SAFETY: the host's functions, for the whole run.

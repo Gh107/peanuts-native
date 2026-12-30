@@ -88,7 +88,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account audio audio_stream offline ro sf swkbd time)
+  foreach(service account audio audio_stream audren offline ro sf swkbd time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
@@ -146,10 +146,10 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/main.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx: the Vulkan replay (engine/gfx/vk_android). The NVN front is in crates/rt-nvn
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
-# Hot Vulkan replay and SVC/thread/audio TUs use -O3 with ThinLTO.
+# Hot Vulkan replay and SVC/thread TUs use -O3 with ThinLTO.
 # Source options follow the target's -O1. Keep the remaining host code at its existing optimisation level.
 file(GLOB VKA_C CONFIGURE_DEPENDS ${GFX}/vk_android/*.c)
-set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c ${HOST}/hle_audren.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
+set_source_files_properties(${VKA_C} ${HOST}/hle_svc.c ${HOST}/hle_thread.c PROPERTIES COMPILE_OPTIONS "-O3;-flto=thin")
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"
 option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)

@@ -618,6 +618,25 @@ pub fn audio_dump() -> Option<String> {
     get_var("DM_AUDIO_DUMP")
 }
 
+/// `DM_AUDREN_WAIT`, read once: how a held update of the audio renderer gets its frame (`rt-horizon` `host_os/audio_renderer.rs`, as the two
+/// switches below). -1 when it is not set; 1 waits for the render thread's frame first; 0, or anything that is no number, does not.
+pub fn audren_wait() -> i32 {
+    static WAIT: OnceLock<i32> = OnceLock::new();
+    *WAIT.get_or_init(|| switch("DM_AUDREN_WAIT").map_or(-1, i32::from))
+}
+
+/// `DM_AUDREN_BOOST=1`, read once (off by default): an update of the audio renderer runs at the render thread's priority.
+pub fn audren_boost() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDREN_BOOST") == Some(true))
+}
+
+/// `DM_AUDREN_TRACE`, set to anything and read once: a line for each of a renderer's first 200 updates.
+pub fn audren_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| get_var("DM_AUDREN_TRACE").is_some())
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

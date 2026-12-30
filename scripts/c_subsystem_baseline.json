@@ -208,7 +208,6 @@
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
     "engine/host/hle.h": 99,
-    "engine/host/hle_audren.c": 576,
     "engine/host/hle_cheats.c": 1483,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
@@ -328,12 +327,6 @@
     "engine/host/tests/t_android_warmnote.c": 24,
     "engine/host/tests/t_android_wbfollow.c": 40,
     "engine/host/tests/t_android_zshare.c": 67,
-    "engine/host/tests/t_audren_hold.c": 252,
-    "engine/host/tests/t_audren_layout.c": {
-      "ceiling": 250,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_audren_work.c": 219,
     "engine/host/tests/t_bigstack.c": 147,
     "engine/host/tests/t_cheats.c": 921,
     "engine/host/tests/t_codec_video.c": 227,
@@ -435,7 +428,7 @@
     },
     "engine/host/tests/t_svc_memory.c": 695,
     "engine/host/tests/t_symbols.c": 108,
-    "engine/host/tests/t_system_event.c": 195,
+    "engine/host/tests/t_system_event.c": 194,
     "engine/host/tests/t_thread_leak.c": 35,
     "engine/host/tests/t_touch.c": 60,
     "engine/host/tests/t_touch_hist.c": 45,

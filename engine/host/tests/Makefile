@@ -16,7 +16,7 @@ GAME_H = ../gen/$(GAME)/game_profile.h
 # reference to an undefined symbol only when it is named as allowed to stay undefined; an ELF link (Linux) leaves it null without a flag
 WEAK_HOST_Darwin = -Wl,-U,_vka_swap_rb
 WEAK_HOST = $(WEAK_HOST_$(shell uname -s))
-# On Linux a test of the host's files is built as if for Android (PN_ASIF, defined with the peanuts-host tests below), as t_audren_hold is
+# On Linux a test of the host's files is built as if for Android (PN_ASIF, defined with the peanuts-host tests below)
 ASIF = $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE)
 # PEANUTS begin: the Rust core (crates/rt-*) in host tests, so that a C rule can be checked against its Rust replacement before the C goes. Every host links it as one
 # static library, librt_host.a (crates/rt-host: all runtime crates, one std), and turns on the C bridges it uses. $(call RT_LINK,<names>) gives the flags that link
@@ -48,7 +48,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -o $@ t_rt_link.c $(call RT_LINK,$(RT_ALL))
 # PEANUTS end
 
-run: $(B)/t_audren_hold $(B)/t_android_compwake   # (prerequisites of run; their lines in the recipe below run them)
+run: $(B)/t_android_compwake   # (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_touch_hist   # host_os/touch.rs touch_history (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
@@ -60,9 +60,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(MAKE) -C ../../mods/ctgp/tests B="$(abspath $(B))/mod_ctgp" SAN="$(SAN)" run   # the CTGP mod library's own tests (they moved with it)
 	$(MAKE) -C ../../mods/dbfz/tests B="$(abspath $(B))/mod_dbfz" SAN="$(SAN)" run   # the DRAGON BALL FighterZ mod library's own tests
 	$(B)/t_sa_align
-	$(B)/t_audren_work
-	$(B)/t_audren_layout
-	$(B)/t_audren_hold
 	$(B)/t_vorbis
 	$(B)/t_vorbis_divides
 	$(B)/t_motion
@@ -168,26 +165,6 @@ $(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h ../../include/
 .PHONY: symbols
 symbols: $(B)/t_symbols
 	$(B)/t_symbols
-run: $(B)/t_audren_work
-$(B)/t_audren_work: t_audren_work.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_work.c $(call RT_LINK,horizon)
-.PHONY: audren-work
-audren-work: $(B)/t_audren_work
-	$(B)/t_audren_work
-run: $(B)/t_audren_layout
-$(B)/t_audren_layout: t_audren_layout.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_layout.c $(call RT_LINK,horizon)
-.PHONY: audren-layout
-audren-layout: $(B)/t_audren_layout
-	$(B)/t_audren_layout
-# On Linux built as if for Android (PN_ASIF, as the peanuts-host tests): the host's files build only for Apple platforms and Android
-# PEANUTS: the renderer update's rule is crates/rt-scheduler's (h_ars_Update), so the test links it through the host tests' Rust link; like rt-link it is not part
-# of run, which needs no cargo
-$(B)/t_audren_hold: t_audren_hold.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(if $(filter Linux,$(shell uname -s)),$(PN_ASIF) -D_GNU_SOURCE) -I.. $(GINC) -o $@ t_audren_hold.c $(call RT_LINK,scheduler horizon)
-.PHONY: audren-hold
-audren-hold: $(B)/t_audren_hold
-	$(B)/t_audren_hold
 $(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../hle_misc.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c ../hle_misc.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: system-event

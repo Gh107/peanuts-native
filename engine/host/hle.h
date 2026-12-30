@@ -90,10 +90,4 @@ void dm_audio_reset(void);   // iOS media services reset: recreate the outputs' 
 // An nn::gs::NativeSyncHandle (16 bytes, magic first) the host made that never signals: GameChat's camera pictures, which never come (no camera; hle_misc.c). nn::gs::TryWaitNativeSync (hle_codec_video.c) reads it as not reached
 #define DM_SYNC_NEVER 0x4e436d44u   // 'DmCN'
 int hle_signal_event_handle(uint32_t write_end);                        // hle_thread.c: signal a kernel event by its write end (any thread); 0 when the handle is gone
-void *dm_pcmout_open(int ch);   // host_os/audio_out.rs: the host's own PCM output, for the audio renderers
-void dm_pcmout_close(void *k);
-void dm_pcmout_start(void *k);
-int dm_pcmout_append(void *k, void *b);
-void *dm_pcmout_released(void *k);
-void dm_pcmout_wait(void *k, int ms);
 uint32_t hle_new_event(uint32_t *write_end);   // hle_thread.c: a new kernel event's read end (a service's handle copied to its client); its write end in *write_end, none when NULL (never signaled)

@@ -19,3 +19,39 @@ function	HLE_FORCE(_ZN2nn5audio36AcquireAudioOutputDeviceNotificationEPNS_2os11S
 function	HLE_FORCE(_ZN2nn5audio38AcquireAudioDeviceNotificationForInputEPNS_2os11SystemEventE)			moved	crates/rt-horizon/src/host_os/audio_device.rs::notify_input	crates/rt-horizon/src/host_os/audio_device.rs::notification_ownership	Audio device controls
 function	HLE_FORCE(_ZN2nn5audio36AcquireAudioDeviceSwitchNotificationEPNS_2os11SystemEventE)			moved	crates/rt-horizon/src/host_os/audio_device.rs::switch_event	crates/rt-horizon/src/host_os/audio_device.rs::notification_ownership	Audio device controls
 function	HLE_FORCE(_ZN2nn5audio21GetActiveChannelCountEv)			moved	crates/rt-horizon/src/host_os/audio_device.rs::channels	crates/rt-horizon/src/host_os/audio_device.rs::device_settings	Audio device controls
+function	HLE_FORCE(_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEventERKNS0_22AudioRendererParameterEPvm)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::open_with_event	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	HLE_FORCE(_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleERKNS0_22AudioRendererParameterEPvm)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::open_without_event	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	HLE_FORCE(_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::close	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	HLE_FORCE(_ZN2nn5audio19ListAudioDeviceNameEPNS0_15AudioDeviceNameEi)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::list_devices	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	HLE_FORCE(_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::active_device	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	HLE_FORCE(_ZN2nn5audio25ListAudioOutputDeviceNameEPNS0_15AudioDeviceNameEi)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::list_devices	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	HLE_FORCE(_ZN2nn5audio30GetActiveAudioOutputDeviceNameEPNS0_15AudioDeviceNameE)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::active_device	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	HLE_FORCE(_ZN2nn5audio30GetAudioRendererWorkBufferSizeERKNS0_22AudioRendererParameterE)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::work_size	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	HLE_FORCE(_ZN2nn5audio6server16UpsamplerManager8AllocateEv)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::allocate_upsampler	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	HLE_FORCE(_ZN2nn5audio6server17AudioRenderSystem29ExecuteAudioRendererRenderingEv)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::execute_system	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_late_first_render	
+function	HLE_FORCE(_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::update	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::updates_are_held_by_the_effect_count	
+function	HLE_FORCE(_ZN2nn5audio6server24AudioRendererManagerImpl17AudioRendererImpl29ExecuteAudioRendererRenderingEv)			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::execute_impl	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_late_first_render	
+function	ar_exec			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::execute	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::an_update_before_the_first_render	
+function	ar_holds			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::holds	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::updates_are_held_by_the_effect_count	
+function	ar_index			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::index	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	ar_of_sys			gone			replaced by renderer_of, which takes the lock as an argument
+function	ar_of_sys_locked			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::renderer_of	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_renderer_by_its_system	
+function	ar_of_sys_wait			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::renderer_of_update	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::an_update_before_the_first_render	
+function	ar_open			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::open	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	capture			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::capture	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_sinks_output_of_every_sdk	
+function	cpu_manual			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::cpu_manual	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	cq_popped			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::queue_has_moved	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	dm_audren_dump			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::dm_audren_dump	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	gsym			moved	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::need	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_late_first_render	
+function	impl_sys_off			moved	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::system_in_impl	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::the_system_in_the_impl	
+function	out_devname			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::active_device	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	plt_target			moved	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::call_target	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::the_update_lock_by_the_prologue	
+function	render_lock			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::lock	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_wait_for_the_render_lock_is_host_work	
+function	render_main			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::render_thread	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::two_render_threads	
+function	render_mu_init			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::lock	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_wait_for_the_render_lock_is_host_work	
+function	render_once			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::render_once	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_late_first_render	
+function	render_unlock			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::drop	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::a_wait_for_the_render_lock_is_host_work	
+function	rev_find			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::of	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	rev_set			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::give	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	rev_take			moved	crates/rt-horizon/src/host_os/audio_renderer.rs::take	crates/rt-horizon/src/host_os/audio_renderer/tests.rs::the_work_buffer_and_the_event	
+function	update_lock			moved	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::update_lock	crates/rt-horizon/src/host_os/audio_renderer/sdk.rs::the_update_lock_by_the_prologue	

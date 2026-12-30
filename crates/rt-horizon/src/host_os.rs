@@ -20,6 +20,9 @@ mod audio_device;
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod audio_out;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod audio_renderer;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod coop;
 mod entropy;

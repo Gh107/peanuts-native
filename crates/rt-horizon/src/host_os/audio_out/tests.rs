@@ -997,9 +997,9 @@ fn switches_process() {
         // SAFETY: nothing consumes the output, which never started.
         (0..2000).for_each(|_| unsafe { output.count_callback(192) });
         entry(key, |e| output.take_report(&mut e.depth).unwrap());
-        dm_pcmout_depth(key)
+        depth(key)
     };
-    assert_eq!(dm_pcmout_depth(key), 8, "before the first window");
+    assert_eq!(depth(key), 8, "before the first window");
     assert_eq!([3, 0, 3, 3, 9].map(window), [8, 8, 12, 16, 16]);
     // SAFETY: the test's output.
     unsafe { dm_pcmout_close(key) };

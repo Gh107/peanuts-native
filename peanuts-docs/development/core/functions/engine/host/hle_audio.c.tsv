@@ -108,7 +108,7 @@ function	dm_audio_suspend			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm
 function	dm_guest_suspended			gone			dead: the weak answer for the C's own tests
 function	dm_pcmout_append			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_append	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
 function	dm_pcmout_close			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_close	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
-function	dm_pcmout_depth			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_depth	crates/rt-horizon/src/host_os/audio_out/tests.rs::concealment_and_the_depth_rule	
+function	dm_pcmout_depth			moved	crates/rt-horizon/src/host_os/audio_out.rs::depth	crates/rt-horizon/src/host_os/audio_out/tests.rs::concealment_and_the_depth_rule	
 function	dm_pcmout_open			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_open	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
 function	dm_pcmout_released			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_released	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
 function	dm_pcmout_start			moved	crates/rt-horizon/src/host_os/audio_out.rs::dm_pcmout_start	crates/rt-horizon/src/host_os/audio_out/tests.rs::a_change_of_the_route	
