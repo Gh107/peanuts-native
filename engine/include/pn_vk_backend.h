@@ -6487,6 +6487,14 @@ const char *pn_vkb_conf_arch(void);
 int pn_vkb_conf_apart(uint32_t a, uint32_t b);
 
 /**
+ * The expected RGBA8_UNORM pixel for a clear or a solid draw, red in the low byte.
+ *
+ * # Safety
+ * The colour points to four normalized floats.
+ */
+uint32_t pn_vkb_conf_rgba8(const float *colour);
+
+/**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only
  * a table lookup.
  */

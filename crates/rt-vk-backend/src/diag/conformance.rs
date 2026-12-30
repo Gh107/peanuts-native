@@ -93,9 +93,32 @@ pub extern "C" fn pn_vkb_conf_apart(a: u32, b: u32) -> c_int {
     rgba8_max_diff(a, b)
 }
 
+/// The expected RGBA8_UNORM pixel for a clear or a solid draw, red in the low byte.
+///
+/// # Safety
+/// The colour points to four normalized floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_conf_rgba8(colour: *const f32) -> u32 {
+    // SAFETY: the conformance probes supply a complete four-channel colour.
+    let rgba = unsafe { colour.cast::<[f32; 4]>().read() };
+    u32::from_le_bytes(rgba.map(|c| (c * 255.0 + 0.5) as u8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conformance_rgba8_rounds_each_channel() {
+        for (rgba, pixel) in [
+            ([0.0, 0.5, 1.0, 0.25], 0x40ff8000),
+            ([1.0, 0.0, 0.499, 1.0], 0xff7f00ff),
+            ([0.0; 4], 0),
+        ] {
+            // SAFETY: all four channels are present.
+            assert_eq!(unsafe { pn_vkb_conf_rgba8(rgba.as_ptr()) }, pixel);
+        }
+    }
 
     #[test]
     fn values_of_a_flat_object() {
