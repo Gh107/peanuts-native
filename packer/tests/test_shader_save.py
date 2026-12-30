@@ -94,3 +94,115 @@ class ShaderSave(unittest.TestCase):
             part.write_bytes(b'cut')
             with self.assertRaises(OSError):
                 write(header)
+
+    def test_streaming_finalization_5000_shaders_parity_and_bounded_memory(self):
+        """Two-pass streaming finalization writes byte-identical dmsh_vk.lib and index.json
+        for 5,000 synthetic shaders while keeping Python peak allocation well below the
+        full-materialization baseline."""
+        import ast
+        import collections
+        import re
+        import tracemalloc
+
+        src = (Path(__file__).resolve().parents[1] / 'vk_android_build.py').read_text(encoding='utf-8')
+        wanted = {
+            'ResultCut', '_StoredCache', 'Stored', 'stored_bytes', 'result_path', 'result_file',
+            '_make_head', '_compact_head', '_set_eh', 'write_shard', 'scan_shard', '_shard_sort_key',
+            'refresh_shards', 'read_result', '_read_result_encoded', 'entry_parts', 'dim_byte',
+            'key_int', 'write_library', '_new_summary', '_record_summary', 'check_results_meta',
+            'write_library_stream', '_index_rows_iter',
+        }
+        consts = {'RESULT_MAGIC', 'SHARD_MAGIC', 'SHARD_CHUNK', 'BLOB_MAX'}
+        body = [
+            n for n in ast.parse(src).body
+            if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in wanted)
+            or (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in consts for t in n.targets))
+        ]
+        n_shaders = 5000
+        keys = [f'{i + 1:016x}' for i in range(n_shaders)]
+        kinds = {0: 0, 1: 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / 'res'
+            res.mkdir()
+            out_old = Path(tmp) / 'old'
+            out_new = Path(tmp) / 'new'
+            out_old.mkdir()
+            out_new.mkdir()
+
+            class FakeGame:
+                id = '0100000000001000'
+
+            def make_ns(out_dir):
+                ns = {
+                    'os': os, 'sys': sys, 're': re, 'json': json, 'struct': struct,
+                    'collections': collections, 'time': __import__('time'),
+                    'RES': str(res), 'out': str(out_dir), 'TOOLS': 'vk0', 'INPUTS': 'in0',
+                    'RAW': True, 'ZSTD_LEVEL': 0, 'VAL_ID': 'val0', 'CHAIN': 'c0', 'VKV': 'v0',
+                    'ABI': 'a' * 12, 'GAME': FakeGame,
+                    'ANSWERS': {'subgroup_size': 32, 'ssbo_align': 16},
+                    'STAGE_OF': {k: 'ps' if i % 2 == 0 else 'vs' for i, k in enumerate(keys)},
+                    'STAGE': {'vs': delta.VK['STAGE_VS'], 'ps': delta.VK['STAGE_FS']},
+                    'KIND': {0: 'CBUF', 1: 'TEX'}, 'KIND_NUM': kinds,
+                    'abi': __import__('dmsh_abi'), 'VK': dict(delta.VK), 'zstd': None,
+                    'delta': delta, 'shader_save': shader_save,
+                    'PAIR_TAG': {}, 'SHARD_LOC': {}, '_SCANNED_SHARDS': {},
+                    '_EH': {}, '_EH_OF': {}, '_HEX16': re.compile(r'[0-9a-f]{16}'),
+                    'stage': lambda *a, **kw: None,
+                }
+                exec(compile(ast.Module(body=body, type_ignores=[]), 'vk_android_build.py', 'exec'), ns)
+                return ns
+
+            ns_write = make_ns(out_old)
+            spv_bytes = b'\x03\x02\x23\x07' * 8
+            for start in range(0, n_shaders, 512):
+                chunk = []
+                for i in range(start, min(start + 512, n_shaders)):
+                    k = keys[i]
+                    st_name = 'ps' if i % 2 == 0 else 'vs'
+                    refl = {
+                        'key': k, 'stage': st_name, 'source': f'{st_name}.bin#{i}',
+                        'pc_paired': '', 'c1': 'ab' * 16, 'local': [1, 1, 1], 'shared': 0,
+                        'notes': [], 'vs_pad': [], 'mesh': None, 'ps_prim': [],
+                        'caps_dropped': [], 'caps_added': [], 'precise': 0, 'hmma_lds': 0,
+                        'drv_reads': {}, 'tf': None, 'flags': 0, 'caps': ['Shader'], 'exts': [],
+                        'vin': {}, 'fout': {}, 'uint_mask': 0, 'variants': [0], 'hmma_fns': [],
+                        'bindings': [{'kind': 0, 'desc': 0, 'binding': 0, 'set': 0, 'flags': 0, 'count': 1, 'name': f'cb{i % 4}'}],
+                    }
+                    chunk.append((k, 'ok', '', (refl, [(0, len(spv_bytes), spv_bytes, 0, None)]), None, f'{i:016x}'))
+                ns_write['write_shard'](str(res / f'b_{start:06d}.rb'), chunk)
+
+            meta = {'chain': 'c0', 'vk_chain': 'v0', 'game': FakeGame.id, 'inputs': 'in0'}
+            # Baseline: materialize all reflections into `results` while SHARD_LOC is live.
+            ns_old = make_ns(out_old)
+            ns_old['refresh_shards']()
+            tracemalloc.start()
+            old_results = [ns_old['read_result'](k) for k in keys]
+            ns_old['write_library'](old_results)
+            old_index = {k: r[0] for k, st, _, r in old_results if st == 'ok'}
+            shader_save._write_indexes_python(str(out_old), meta, old_index, old_results, ns_old['SHARD_LOC'], kinds)
+            _, old_peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            del old_results, old_index, ns_old
+
+            # New two-pass streaming finalization: zero simultaneous decoded-reflection heap.
+            ns_new = make_ns(out_new)
+            tracemalloc.start()
+            status_of, bad_all, cut = ns_new['check_results_meta'](keys)
+            self.assertEqual((bad_all, cut), ([], []))
+            summary = ns_new['_new_summary']()
+            ns_new['write_library_stream'](keys, status_of, summary)
+            bad_map = {}
+            shader_save._write_indexes_python(
+                str(out_new), meta, None,
+                ns_new['_index_rows_iter'](keys, status_of, bad_map),
+                ns_new['SHARD_LOC'], kinds,
+            )
+            ns_new['SHARD_LOC'].clear()
+            _, new_peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+
+            for name in ('dmsh_vk.lib', 'index.json', '_vk_build.json'):
+                self.assertEqual((out_new / name).read_bytes(), (out_old / name).read_bytes(), name)
+            self.assertEqual(summary['st']['ok'], n_shaders)
+            self.assertEqual(summary['mods'], n_shaders)
+            self.assertLess(new_peak, old_peak, f'expected streaming peak {new_peak} < baseline {old_peak}')

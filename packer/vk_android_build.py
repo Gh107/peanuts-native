@@ -1917,19 +1917,290 @@ def read_all():
     return rs, cut
 
 
+def _new_summary():
+    return {
+        'st': collections.Counter(),
+        'by_stage_total': collections.Counter(),
+        'by_stage_ok': collections.Counter(),
+        'errors': collections.defaultdict(collections.Counter),
+        'okr': 0,
+        'mods': 0,
+        'raw': 0,
+        'gl_depth': 0,
+        'flags': collections.Counter(),
+        'variants': collections.Counter(),
+        'caps': collections.Counter(),
+        'exts': collections.Counter(),
+        'kinds': collections.Counter(),
+        'mx': collections.defaultdict(int),
+        'noreg': 0,
+        'unk': 0,
+        'bad_binds': collections.Counter(),
+        'precise': 0,
+        'precise_shaders': 0,
+        'drv_reads': collections.Counter(),
+        'vs_base_inst': 0,
+        'c0_dynamic': 0,
+        'float64': 0,
+        'softfloat64': 0,
+        'vs_pad': 0,
+        'vin_retyped': 0,
+        'hmma_fns': collections.Counter(),
+        'hmma_lds': 0,
+        'hmma_lds_shaders': 0,
+        'shuffle_lds': 0,
+    }
+
+
+def _record_summary(acc, key, st, err, refl=None, modules=None):
+    acc['st'][st] += 1
+    sg = STAGE_OF[key]
+    acc['by_stage_total'][sg] += 1
+    if st != 'ok':
+        acc['errors'][st][re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', err)] += 1
+        return
+    acc['by_stage_ok'][sg] += 1
+    if modules is not None:
+        acc['mods'] += len(modules)
+        acc['raw'] += sum(m[1] for m in modules)
+    if not refl or refl.get('reused'):
+        return
+    acc['okr'] += 1
+    flags = refl['flags']
+    if flags & VK['F_GL_DEPTH']:
+        acc['gl_depth'] += 1
+    for n, v in VK.items():
+        if n.startswith('F_') and flags & v:
+            acc['flags'][n] += 1
+    for v in refl['variants']:
+        acc['variants'][v] += 1
+    if VK['MOD_SHUFFLE_LDS'] in refl['variants']:
+        acc['shuffle_lds'] += 1
+    for c in refl['caps']:
+        acc['caps'][c] += 1
+    if 'Float64' in refl['caps']:
+        acc['float64'] += 1
+    if flags & VK['F_SOFTFLOAT64']:
+        acc['softfloat64'] += 1
+    for c in refl['exts']:
+        acc['exts'][c] += 1
+    has_noreg = False
+    has_unk = False
+    set0 = 0
+    for b in refl['bindings']:
+        acc['kinds'][KIND[b['kind']] + (('+' + KIND[b['skind']]) if b.get('skind') else '')] += 1
+        if b['set'] == VK['SET_DRAW']:
+            set0 += 1
+        nr = bool(b['flags'] & VK['BF_NOSLOT'])
+        uk = b['kind'] == abi.KIND_UNKNOWN or b.get('skind') == abi.KIND_UNKNOWN
+        if nr:
+            has_noreg = True
+        if uk:
+            has_unk = True
+        if nr or uk:
+            acc['bad_binds'][f"{KIND[b['kind']]} {b['name'][:28]}"] += 1
+    if set0 > acc['mx'][refl['stage']]:
+        acc['mx'][refl['stage']] = set0
+    if has_noreg:
+        acc['noreg'] += 1
+    if has_unk:
+        acc['unk'] += 1
+    p = refl['precise']
+    acc['precise'] += p
+    if p:
+        acc['precise_shaders'] += 1
+    drv = refl['drv_reads']
+    for b in drv:
+        acc['drv_reads'][b] += 1
+    if refl['stage'] == 'vs' and abi.C0_BASE_INSTANCE in drv.get('0', {}).get('offsets', ()):
+        acc['vs_base_inst'] += 1
+    if drv.get('0', {}).get('dynamic'):
+        acc['c0_dynamic'] += 1
+    if refl['vs_pad']:
+        acc['vs_pad'] += 1
+    acc['vin_retyped'] += sum(1 for t in refl['vin'].values() if t)
+    for n in refl['hmma_fns']:
+        acc['hmma_fns'][n] += 1
+    hl = refl.get('hmma_lds') or 0
+    acc['hmma_lds'] += hl
+    if hl:
+        acc['hmma_lds_shaders'] += 1
+
+
+def _read_result_encoded(path):
+    """Read only the raw JSON head bytes of a standalone .r result file."""
+    with open(path, 'rb') as f:
+        d = f.read(12)
+        if len(d) != 12 or d[:8] != RESULT_MAGIC:
+            raise ResultCut(path)
+        n = struct.unpack('<I', d[8:])[0]
+        j = f.read(n)
+        if len(j) != n:
+            raise ResultCut(path)
+        return j
+
+
+def check_results_meta(order):
+    """Pass 0: verify every shader has an uncut result without retaining decoded reflections.
+    → (status_of, bad_list, cut)."""
+    refresh_shards()
+    _missing = [k for k in order if k not in SHARD_LOC and not os.path.exists(result_path(k))]
+    if _missing:
+        sys.exit(f'[RED] {len(_missing)} shaders have no result (the translator wrote neither a module nor a reason for them, from {_missing[0]}): run again')
+    status_of, bad_list, cut = {}, [], []
+    shard_ends = {}
+    stage(f'checking the shaders: 0 of {len(order):,}')
+    for n, k in enumerate(order, 1):
+        if k in SHARD_LOC:
+            p, mod_off, compact = SHARD_LOC[k]
+            end = shard_ends.get(p)
+            if end is None:
+                try:
+                    end = os.stat(p).st_size
+                except OSError:
+                    cut.append(k)
+                    continue
+                shard_ends[p] = end
+            if end < 32 or mod_off > end - 16:
+                cut.append(k)
+                continue
+            st = compact['st']
+            status_of[k] = st
+            if st != 'ok':
+                h = json.loads(compact['encoded'])
+                bad_list.append((k, st, h['err']))
+        else:
+            p = result_path(k)
+            h, is_cut = result_file(p)
+            if is_cut or h is None:
+                cut.append(k)
+                continue
+            _set_eh(k, h)
+            st = h['st']
+            status_of[k] = st
+            if st != 'ok':
+                bad_list.append((k, st, h['err']))
+        stage(f'checking the shaders: {n:,} of {len(order):,}', 0.5)
+    return status_of, bad_list, cut
+
+
+def write_library_stream(order, status_of, summary):
+    """Pass 1: stream one decoded reflection at a time to build dmsh_vk.lib tables and pieces.
+    Never retains decoded reflection dicts alongside SHARD_LOC. May raise ResultCut if a file was truncated."""
+    started = time.monotonic()
+    ok_keys = sorted((k for k in order if status_of[k] == 'ok'), key=key_int)
+    loose = os.environ.get('DMSH_VK_LOOSE') == '1'
+    spv_dir = os.path.join(out, 'spv')
+    if loose:
+        os.makedirs(spv_dir, exist_ok=True)
+    entries, binds, mods = bytearray(), bytearray(), bytearray()
+    pieces = []
+    blen = 0
+    nb = nm = 0
+
+    def put(b):
+        nonlocal blen
+        blen += -blen % 16
+        off = blen
+        pieces.append((off, b))
+        blen += len(b)
+        if blen > BLOB_MAX:
+            sys.exit(f'[RED] the library blob passes {BLOB_MAX >> 40} TiB, the most a module record addresses')
+        return off
+
+    stage(f'gathering the shaders: 0 of {len(ok_keys):,}')
+    for n, key in enumerate(ok_keys, 1):
+        _, st, err, r = read_result(key)
+        refl, modules = r
+        entry, bb, c1 = entry_parts(key, refl, len(modules))
+        c1_off = put(c1) if c1 else 0
+        b0, m0 = nb, nm
+        for variant, size, stored, codec, data in modules:
+            off = put(stored)
+            mods += struct.pack('<IIIBBH', off & 0xFFFFFFFF, size, len(stored), variant, codec, off >> 32)
+            nm += 1
+            if loose and data is not None:
+                with open(os.path.join(spv_dir, key + (f'_{variant}' if variant else '') + '.spv'), 'wb') as sf:
+                    sf.write(data)
+        binds += bb
+        nb += len(bb) // VK['BIND_SIZE']
+        e = bytearray(entry)
+        for o, v in zip(delta.POS, (m0, b0, c1_off & 0xFFFFFFFF, c1_off >> 32)):
+            struct.pack_into('<I', e, o, v)
+        entries += e
+        _record_summary(summary, key, st, err, refl, modules)
+        del refl, modules, r
+        stage(f'gathering the shaders: {n:,} of {len(ok_keys):,}', 0.5)
+
+    hs = VK['HEADER_SIZE']
+    eo = hs
+    bo = eo + len(entries)
+    mo = bo + len(binds)
+    blob_off = (mo + len(mods) + 15) // 16 * 16
+    pad = lambda s: s.encode()[:16].ljust(16, b'\0')
+    head = delta.HEAD.pack(
+        VK['LIB_MAGIC'], VK['LIB_VERSION'], pad(CHAIN), pad(VKV), pad(GAME.id), pad(INPUTS),
+        len(ok_keys), eo, nb, bo, nm, mo, blob_off, blen, ANSWERS['subgroup_size'], ANSWERS['ssbo_align'], ABI.encode(),
+    )
+    assert len(head) == hs and len(entries) == len(ok_keys) * VK['ENTRY_SIZE'] and len(binds) == nb * VK['BIND_SIZE'] and len(mods) == nm * VK['MOD_SIZE']
+    data = head + entries + binds + mods
+    data += b'\0' * (blob_off - len(data))
+    del entries, binds, mods
+    path = os.path.join(out, VK['LIB_FILE'])
+    tmp = path + '.tmp'
+    started = shader_save.timing('tables', started)
+    writer = shader_save.native()
+    if writer is not None:
+        writer.write(tmp, data, pieces, Stored, blen, stage)
+        os.replace(tmp, path)
+        shader_save.timing('Rust write and range check', started)
+        return path, blob_off + blen
+    cache = _StoredCache(4)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(data)
+            pos = 0
+            stage(f'saving the shaders: 0 of {blen >> 20:,} MB')
+            for off, b in pieces:
+                b = stored_bytes(b, cache)
+                f.write(b'\0' * (off - pos))
+                f.write(b)
+                pos = off + len(b)
+                stage(f'saving the shaders: {pos >> 20:,} of {blen >> 20:,} MB', 0.5)
+            stage('writing the shaders to the phone\'s storage')
+            assert pos == blen and f.tell() == blob_off + blen
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        cache.close()
+    os.replace(tmp, path)
+    shader_save.timing('Python write', started)
+    return path, blob_off + blen
+
+
+def _index_rows_iter(order, status_of, bad_map):
+    """Yield (key, st, err, raw_json_bytes_or_None) one shader at a time without retaining decoded dicts."""
+    for k in order:
+        st = status_of[k]
+        err = bad_map.get(k, '')
+        if k in SHARD_LOC:
+            yield k, st, err, None
+        else:
+            yield k, st, err, _read_result_encoded(result_path(k))
+
+
 try:   # the package descriptors are closed however the translation ends (the phone runs this in a long-lived interpreter)
     if todo: translate_keys(open_packs(todo))
-    # Gathering materializes reflections. Release worker heaps before that peak.
+    # Release worker heaps before two-pass streaming finalization.
     close_pool()
-    results, _cut = read_all()
+    _status, _bad_all, _cut = check_results_meta(ORDER)
     if _cut:   # a result file cut after the check at the start (#82): translated again, not a stop
         print(f'[RED] {len(_cut)} result files are cut short (from {_cut[0]}): translated again', flush=True)
         _cut = _drop_cut_keys(_cut)
-        del results
         _PROC_TRIED.clear()
         translate_keys(open_packs(_cut), False)
         close_pool()
-        results, _cut = read_all()
+        _status, _bad_all, _cut = check_results_meta(ORDER)
         if _cut: sys.exit(f'[RED] {len(_cut)} result files are still cut short after translating them again (from {result_path(_cut[0])}): the storage does not keep whole files')
 except BaseException:   # a stop or an error: the worker processes end at once
     close_pool(cancel=True); raise
@@ -1937,7 +2208,7 @@ finally:
     close_pool(); close_packs()
 shutil.rmtree(w, ignore_errors=True)
 progress('library')
-_bad = [r for r in results if r[1] != 'ok']
+_bad = list(_bad_all)
 if _bad and os.environ.get('DMSH_VK_REQUIRE_ALL') == '1':   # the phone's job: a library without every shader the Mac's build of this version holds must not pass as finished
     # a key list (a profile's selected set, shader_seen.tsv) too: the card said Ready with 3,384 of Pokopia's 8,157 failed (docs/reference/shaders.md, A library with failed
     # shaders passed as finished). Only the manifest's "-" keys are excused: a key it lacks (another selection) must build
@@ -1946,36 +2217,38 @@ if _bad and os.environ.get('DMSH_VK_REQUIRE_ALL') == '1':   # the phone's job: a
     if _there: print(f'{len(_there)} shaders did not build, as in the Mac\'s build of this version (the profile\'s {delta.MANIFEST} has them as "-"): ' + ', '.join(sorted(_there)[:5]), flush=True)
     _bad = [r for r in _bad if r[0] not in _there]
     for lvl, n in collections.Counter(r[1] for r in _bad).items(): print(f'[RED] {lvl}: {n} shaders, e.g. {next(r for r in _bad if r[1] == lvl)[0]}: ' + next(r for r in _bad if r[1] == lvl)[2])
-    if _bad: sys.exit(f'[RED] {len(_bad)} of {len(results)} shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)')
+    if _bad: sys.exit(f'[RED] {len(_bad)} of {len(ORDER)} shaders did not build: no library written (DMSH_VK_REQUIRE_ALL)')
 if not want:
     for n in os.listdir(out):
         if n == 'spv': shutil.rmtree(os.path.join(out, n))
-lib, size = write_library(results)
-if os.environ.get('DMSH_VK_LOOSE') == '1':
-    os.makedirs(os.path.join(out, 'spv'), exist_ok=True)
-    for key, st, _, r in results:
-        if st == 'ok':
-            for variant, _, _, _, data in r[1]: open(os.path.join(out, 'spv', key + (f'_{variant}' if variant else '') + '.spv'), 'wb').write(data)
+_summary = _new_summary()
+for _k, _st, _err in _bad_all:
+    _record_summary(_summary, _k, _st, _err)
+try:
+    lib, size = write_library_stream(ORDER, _status, _summary)
+except ResultCut as _rc:
+    sys.exit(f'[RED] result file cut short while writing library ({_rc}): run again')
 stage('finishing the saved shaders')
 _save_t = time.monotonic()
-index = {k: r[0] for k, st, _, r in results if st == 'ok'}   # a shader kept from an older library has its stage and that library's version here, not its whole reflection
-shader_save.write_indexes(out, {'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS},
-                          index, results, SHARD_LOC, KIND_NUM)
+_bad_map = {k: err for k, _, err in _bad_all}
+shader_save.write_indexes_stream(
+    out, {'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS},
+    lambda: _index_rows_iter(ORDER, _status, _bad_map), SHARD_LOC, KIND_NUM,
+)
 SHARD_LOC.clear()
 _save_t = shader_save.timing('indexes', _save_t)
 # The new library read back and every entry hashed: vk_delta.tsv beside it (what a Mac build gives the profile: vk_android_build.py --publish-delta), and with a manifest of this
 # version, each entry checked against it: a mismatch or a shader the manifest has and the library lacks is a [RED] line naming the key (the library is kept: it is what this
 # machine's tools made). A full build with a manifest checks the same, so a phone's full build is compared with the Mac's too
 progress('check')
-stage(f'checking the {len(results):,} saved shaders')
-_ok_keys = [k for k, st, _, _ in results if st == 'ok']
+stage(f'checking the {len(ORDER):,} saved shaders')
+_ok_keys = [k for k in ORDER if _status[k] == 'ok']
 if not MANIFEST and all(k in _EH_OF for k in _ok_keys):
     _lib = delta.Library(lib); _lib.close()
     _hashes = {k: _EH_OF[k] for k in _ok_keys}
 else:
     _lib, _hashes = delta.library_hashes(lib, zstd, NJ); _lib.close()
 shader_save.timing('manifest validation', _save_t)
-_status = {k: st for k, st, _, _ in results}
 open(os.path.join(out, delta.MANIFEST + '.tmp'), 'w').write(delta.format_manifest(VKV, GAME.id, INPUTS, {k: _hashes.get(k, '-') for k in keys}))
 os.replace(os.path.join(out, delta.MANIFEST + '.tmp'), os.path.join(out, delta.MANIFEST))
 if MANIFEST:
@@ -1983,7 +2256,7 @@ if MANIFEST:
     for k, want_h, got_h in _diff:
         if k in MISSING: continue   # not in the package: counted once below (open_packs said so)
         how = 'kept from an older library' if k in REUSED else 'translated here'
-        if got_h is None: print(f'[RED] delta check: {k}: not in the library ({_status.get(k)}: {next((r[2] for r in results if r[0] == k), "")[:100]}), the manifest has {want_h}', flush=True)
+        if got_h is None: print(f'[RED] delta check: {k}: not in the library ({_status.get(k)}: {_bad_map.get(k, "")[:100]}), the manifest has {want_h}', flush=True)
         elif want_h == '-': print(f'[RED] delta check: {k}: in the library ({how}), the manifest has it as not built', flush=True)
         else: print(f'[RED] delta check: {k}: library entry {got_h} ({how}), the manifest has {want_h}', flush=True)
     print(f'delta check: {len(_in_m) - len(_diff)} of {len(_in_m)} shaders as the manifest has them ({len(REUSED)} kept, {len(keys) - len(REUSED)} translated)'
@@ -1995,45 +2268,37 @@ if os.environ.get('DMSH_VK_KEEP') == '0': shutil.rmtree(RES, ignore_errors=True)
 progress('done')
 
 # ---- summary
-st = collections.Counter(r[1] for r in results)
-okr = [r[3][0] for r in results if r[1] == 'ok' and not r[3][0].get('reused')]   # reflections made here (a kept entry's is in the older library)
-if REUSED: print(f'kept from older libraries: {len(REUSED)} shaders (the counts below are of the {len(okr)} translated here)')
-print(f'shaders {len(results)}: ok {st["ok"]}, ' + ', '.join(f'{k} {v}' for k, v in st.items() if k != 'ok'))
-print('  by stage: ' + ', '.join(f'{s} {n}/{m}' for s, m in sorted(collections.Counter(STAGE_OF[r[0]] for r in results).items())
-                                  for n in [sum(1 for r in results if r[1] == 'ok' and STAGE_OF[r[0]] == s)]))
+st = _summary['st']
+if REUSED: print(f'kept from older libraries: {len(REUSED)} shaders (the counts below are of the {_summary["okr"]} translated here)')
+print(f'shaders {len(ORDER)}: ok {st["ok"]}, ' + ', '.join(f'{k} {v}' for k, v in st.items() if k != 'ok'))
+print('  by stage: ' + ', '.join(f'{s} {_summary["by_stage_ok"][s]}/{m}' for s, m in sorted(_summary['by_stage_total'].items())))
 for lvl in [k for k in st if k != 'ok']:
-    for e, n in collections.Counter(re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', r[2]) for r in results if r[1] == lvl).most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
-mods = sum(len(r[3][1]) for r in results if r[1] == 'ok'); raw = sum(m[1] for r in results if r[1] == 'ok' for m in r[3][1])
+    for e, n in _summary['errors'][lvl].most_common(10): print(f'  [{lvl}] {n:5d}  {e}')
+mods = _summary['mods']; raw = _summary['raw']
 _val_note = 'spirv-val skipped (DMSH_VK_NO_VAL=1)' if NO_VAL else 'every one valid for spirv-val --target-env vulkan1.3'
-print(f'modules {mods}, {_val_note} ({sum(1 for x in okr if x["flags"] & VK["F_GL_DEPTH"])} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
-fl = collections.Counter(n for x in okr for n, v in VK.items() if n.startswith('F_') and x['flags'] & v)
+print(f'modules {mods}, {_val_note} ({_summary["gl_depth"]} with the GL depth constant); library {lib}: {size / 1e6:.1f} MB ({raw / 1e6:.1f} MB of SPIR-V before compression)')
+fl = _summary['flags']
 print('flags: ' + ', '.join(f'{n[2:].lower()} {fl[n]}' for n in sorted(fl)))
 _vn = {v: n[4:].lower() for n, v in VK.items() if n.startswith('MOD_')}
-print('modules by variant: ' + ', '.join(f'{_vn.get(v, v)} {n}' for v, n in sorted(collections.Counter(v for x in okr for v in x['variants']).items())) +
+print('modules by variant: ' + ', '.join(f'{_vn.get(v, v)} {n}' for v, n in sorted(_summary['variants'].items())) +
       f'; translator answers: subgroup size {ANSWERS["subgroup_size"]}, storage buffer alignment {ANSWERS["ssbo_align"]}, geometry passthrough by the shader, '
       f'gather bias {ANSWERS["gather_bias"]} bits')
-print('capabilities: ' + ', '.join(f'{c} {n}' for c, n in collections.Counter(c for x in okr for c in x['caps']).most_common()))
-print('extensions: ' + (', '.join(f'{c} {n}' for c, n in collections.Counter(c for x in okr for c in x['exts']).most_common()) or 'none'))
-kinds = collections.Counter(KIND[b['kind']] + (('+' + KIND[b['skind']]) if b.get('skind') else '') for x in okr for b in x['bindings'])
-print('binding kinds: ' + ', '.join(f'{k.lower()} {n}' for k, n in kinds.most_common()))
-mx = collections.defaultdict(int)
-for x in okr: mx[x['stage']] = max(mx[x['stage']], sum(1 for b in x['bindings'] if b['set'] == VK['SET_DRAW']))
+print('capabilities: ' + ', '.join(f'{c} {n}' for c, n in _summary['caps'].most_common()))
+print('extensions: ' + (', '.join(f'{c} {n}' for c, n in _summary['exts'].most_common()) or 'none'))
+print('binding kinds: ' + ', '.join(f'{k.lower()} {n}' for k, n in _summary['kinds'].most_common()))
+mx = _summary['mx']
 print('most set-0 bindings in one shader: ' + ', '.join(f'{s} {n}' for s, n in sorted(mx.items())) + f' (range {VK["STAGE_BINDINGS"]} a stage)')
-noreg = [x for x in okr if any(b['flags'] & VK['BF_NOSLOT'] for b in x['bindings'])]
-unk = [x for x in okr if any(b['kind'] == abi.KIND_UNKNOWN or b.get('skind') == abi.KIND_UNKNOWN for b in x['bindings'])]
-print(f'shaders with a binding whose slot was not decoded {len(noreg)}, with an unrecognized binding kind {len(unk)}')
-for e, n in collections.Counter(f"{KIND[b['kind']]} {b['name'][:28]}" for x in noreg + unk for b in x['bindings'] if b['flags'] & VK['BF_NOSLOT'] or b['kind'] == abi.KIND_UNKNOWN or b.get('skind') == abi.KIND_UNKNOWN).most_common(8): print(f'  {n:5d}  {e}')
-print(f'min / max / clamp made NaN-exact (NMin / NMax / NClamp): {sum(x["precise"] for x in okr)} in {sum(1 for x in okr if x["precise"])} shaders')
-dr = collections.Counter(b for x in okr for b in x['drv_reads'])
-print('driver segment reads: ' + (', '.join(f'c{b} in {n} shaders' for b, n in sorted(dr.items())) or 'none') +
-      f'; vertex shaders reading the base instance word c0 + {abi.C0_BASE_INSTANCE:#x}: {sum(1 for x in okr if x["stage"] == "vs" and abi.C0_BASE_INSTANCE in x["drv_reads"].get("0", {}).get("offsets", ()))}' +
-      f'; c0 read at a computed index: {sum(1 for x in okr if x["drv_reads"].get("0", {}).get("dynamic"))}')
-print(f'64-bit float types left: {sum(1 for x in okr if "Float64" in x["caps"])} shaders; FP64 lowered to FP32 by the translator: {sum(1 for x in okr if x["flags"] & VK["F_SOFTFLOAT64"])}')
-print(f'vertex shaders padded for their pixel shaders: {sum(1 for x in okr if x["vs_pad"])}; integer-only inputs retyped: {sum(1 for x in okr for t in x["vin"].values() if t)} inputs')
-hm = collections.Counter(n for x in okr for n in x['hmma_fns'])
-if hm: print('matrix helpers (cooperative matrix candidates): ' + ', '.join(f'{n} in {c} shaders' for n, c in hm.items()))
-if hm: print(f"HMMA helper calls lowered at their sites (hmma_lds): {sum(x.get('hmma_lds') or 0 for x in okr)} in {sum(1 for x in okr if x.get('hmma_lds'))} shaders")
-print(f"compute modules with their shuffles through workgroup memory (MOD_SHUFFLE_LDS): {sum(1 for x in okr if VK['MOD_SHUFFLE_LDS'] in x['variants'])}")
+print(f'shaders with a binding whose slot was not decoded {_summary["noreg"]}, with an unrecognized binding kind {_summary["unk"]}')
+for e, n in _summary['bad_binds'].most_common(8): print(f'  {n:5d}  {e}')
+print(f'min / max / clamp made NaN-exact (NMin / NMax / NClamp): {_summary["precise"]} in {_summary["precise_shaders"]} shaders')
+print('driver segment reads: ' + (', '.join(f'c{b} in {n} shaders' for b, n in sorted(_summary['drv_reads'].items())) or 'none') +
+      f'; vertex shaders reading the base instance word c0 + {abi.C0_BASE_INSTANCE:#x}: {_summary["vs_base_inst"]}' +
+      f'; c0 read at a computed index: {_summary["c0_dynamic"]}')
+print(f'64-bit float types left: {_summary["float64"]} shaders; FP64 lowered to FP32 by the translator: {_summary["softfloat64"]}')
+print(f'vertex shaders padded for their pixel shaders: {_summary["vs_pad"]}; integer-only inputs retyped: {_summary["vin_retyped"]} inputs')
+if _summary['hmma_fns']: print('matrix helpers (cooperative matrix candidates): ' + ', '.join(f'{n} in {c} shaders' for n, c in _summary['hmma_fns'].items()))
+if _summary['hmma_fns']: print(f"HMMA helper calls lowered at their sites (hmma_lds): {_summary['hmma_lds']} in {_summary['hmma_lds_shaders']} shaders")
+print(f"compute modules with their shuffles through workgroup memory (MOD_SHUFFLE_LDS): {_summary['shuffle_lds']}")
 # PEANUTS: which passes made the shaders this process finished (worker interpreters count their own)
 print('post-passes: ' + (f"native (post-pass library) {NATIVE['native']}, redone in Python {NATIVE['python']}" + ''.join(f'; {k[9:]} {n}' for k, n in sorted(NATIVE.items()) if k.startswith('fallback:'))
                          if spvn.available else f'Python ({spvn.WHY})') + f"; finish {NATIVE['ms'] / 1000:.1f} s of thread time")

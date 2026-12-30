@@ -105,9 +105,9 @@ class Writer:
                     del ptr
 
 
-    def indexes(self, folder, metadata, results, shards, kinds, limit=1024 * 1024):
+    def indexes(self, folder, metadata, results, shards, kinds, limit=4 * 1024 * 1024):
         # Batch original JSON heads. No per-shader FFI call or JSON roundtrip.
-        # Loose results and failed shaders may not have an associated shard.
+        # Loose results and failed shaders may pass raw JSON bytes or decoded values.
         rows, size, first, has_shader = [], 0, True, False
         seen = False
 
@@ -125,8 +125,10 @@ class Writer:
             return True
 
         for key, status, err, result in results:
-            if key in shards:
+            if shards is not None and key in shards:
                 row = shards[key][2]['encoded']
+            elif isinstance(result, (bytes, bytearray)):
+                row = bytes(result)
             else:
                 row = json.dumps(dict(key=key, st=status, err=err, refl=result[0] if result else None),
                                  separators=(',', ':')).encode()
@@ -147,6 +149,61 @@ class Writer:
         return True
 
 
+def _write_indexes_python(folder, metadata, shaders, results, shards=None, kinds=None):
+    # json.dump walks every nested dictionary in Python. Use the C encoder
+    # for each row and bound temporary memory to one shader's reflection.
+    compact = (',', ':')
+    idx_tmp = os.path.join(folder, 'index.json.tmp')
+    log_tmp = os.path.join(folder, '_vk_build.json.tmp')
+    if shaders is not None:
+        if kinds is not None:
+            for v in shaders.values():
+                for b in v.get('bindings', ()):
+                    b['kind_num'] = kinds[b['kind']]
+        with open(idx_tmp, 'w', buffering=128 * 1024) as f:
+            f.write(json.dumps(metadata, separators=compact)[:-1] + ',"shaders":{')
+            for i, (key, value) in enumerate(shaders.items()):
+                if i:
+                    f.write(',')
+                f.write(json.dumps(key) + ':' + json.dumps(value, separators=compact))
+            f.write('}}')
+        with open(log_tmp, 'w', buffering=128 * 1024) as f:
+            f.write('[')
+            for i, (key, status, err, _) in enumerate(results):
+                if i:
+                    f.write(', ')
+                f.write(json.dumps({'key': key, 'st': status, 'err': err}))
+            f.write(']')
+    else:
+        with open(idx_tmp, 'w', buffering=128 * 1024) as fi, open(log_tmp, 'w', buffering=128 * 1024) as fl:
+            fi.write(json.dumps(metadata, separators=compact)[:-1] + ',"shaders":{')
+            fl.write('[')
+            first_ok = True
+            for i, (key, status, err, result) in enumerate(results):
+                if status == 'ok':
+                    if shards is not None and key in shards:
+                        refl = json.loads(shards[key][2]['encoded'])['refl']
+                    elif isinstance(result, (bytes, bytearray)):
+                        refl = json.loads(result)['refl']
+                    else:
+                        refl = result[0] if result else None
+                    if kinds is not None and refl is not None:
+                        for b in refl.get('bindings', ()):
+                            b['kind_num'] = kinds[b['kind']]
+                    if not first_ok:
+                        fi.write(',')
+                    first_ok = False
+                    fi.write(json.dumps(key) + ':' + json.dumps(refl, separators=compact))
+                    del refl
+                if i:
+                    fl.write(', ')
+                fl.write(json.dumps({'key': key, 'st': status, 'err': err}))
+            fi.write('}}')
+            fl.write(']')
+    os.replace(idx_tmp, os.path.join(folder, 'index.json'))
+    os.replace(log_tmp, os.path.join(folder, '_vk_build.json'))
+
+
 def write_indexes(folder, metadata, shaders, results, shards=None, kinds=None):
     writer = native() if shards is not None else None
     if writer:
@@ -154,27 +211,18 @@ def write_indexes(folder, metadata, shaders, results, shards=None, kinds=None):
             print('shader save: Rust indexes', flush=True)
             return
         print('shader save: unsupported native index batch or write error, using Python', flush=True)
-    if kinds is not None:
-        for v in shaders.values():
-            for b in v.get('bindings', ()):
-                b['kind_num'] = kinds[b['kind']]
-    # json.dump walks every nested dictionary in Python. Use the C encoder
-    # for each row and bound temporary memory to one shader's reflection.
-    compact = (',', ':')
-    with open(os.path.join(folder, 'index.json'), 'w') as f:
-        f.write(json.dumps(metadata, separators=compact)[:-1] + ',"shaders":{')
-        for i, (key, value) in enumerate(shaders.items()):
-            if i:
-                f.write(',')
-            f.write(json.dumps(key) + ':' + json.dumps(value, separators=compact))
-        f.write('}}')
-    with open(os.path.join(folder, '_vk_build.json'), 'w') as f:
-        f.write('[')
-        for i, (key, status, err, _) in enumerate(results):
-            if i:
-                f.write(', ')
-            f.write(json.dumps({'key': key, 'st': status, 'err': err}))
-        f.write(']')
+    _write_indexes_python(folder, metadata, shaders, results, shards=shards, kinds=kinds)
+
+
+def write_indexes_stream(folder, metadata, make_rows, shards, kinds, limit=4 * 1024 * 1024):
+    """Stream index.json and _vk_build.json in two-pass finalization without materializing all reflections."""
+    writer = native() if shards is not None else None
+    if writer:
+        if writer.indexes(folder, metadata, make_rows(), shards, kinds, limit=limit):
+            print('shader save: Rust indexes', flush=True)
+            return
+        print('shader save: unsupported native index batch or write error, using Python', flush=True)
+    _write_indexes_python(folder, metadata, None, make_rows(), shards=shards, kinds=kinds)
 
 
 def timing(phase, start):
