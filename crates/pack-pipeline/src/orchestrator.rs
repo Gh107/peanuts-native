@@ -191,6 +191,20 @@ fn cleanup_path(path: &Path) {
     }
 }
 
+/// `build` removes what it replaces, so it only takes a place that is free, an empty folder or a pack (it has a `pack.tsv`).
+fn check_replaceable(path: &Path) -> Result<(), BuildError> {
+    let free = !path.exists()
+        || (path.is_dir()
+            && (path.join("pack.tsv").is_file() || fs::read_dir(path)?.next().is_none()));
+    if free {
+        return Ok(());
+    }
+    Err(BuildError::InvalidArg(format!(
+        "{} is not a pack and not empty, so it is not replaced: name another folder",
+        path.display()
+    )))
+}
+
 struct TempCleanup {
     paths: Vec<PathBuf>,
     disarm: bool,
@@ -546,9 +560,16 @@ impl BuildOrchestrator {
             return Err(BuildError::InvalidArg(msg));
         }
 
+        if req.pnk.is_some() {
+            let msg = "build does not apply a kit yet, so --pnk is refused".to_string();
+            sink.emit(
+                &BuildEvent::new("error", "probe", elapsed()).with_error("pnk_unsupported", &msg),
+            );
+            return Err(BuildError::Unsupported(msg));
+        }
+
         let mut cleanup = TempCleanup::new();
         let mut members: Vec<MemberSpec> = Vec::new();
-        let mut temp_nups: Vec<PathBuf> = Vec::new();
 
         if is_package_file(&req.input) {
             let Some(ref keys) = req.keys else {
@@ -585,12 +606,14 @@ impl BuildOrchestrator {
             }
             for base in bases {
                 check_cancel(cancel)?;
-                let work_root = req.out.clone().unwrap_or_else(|| {
-                    req.input
-                        .parent()
-                        .unwrap_or_else(|| Path::new("."))
-                        .to_path_buf()
-                });
+                // Beside the pack, never in it: the pack's folder is replaced as a whole, and pack.tsv names this file.
+                let work_root = req
+                    .out
+                    .as_deref()
+                    .unwrap_or(&req.input)
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf();
                 fs::create_dir_all(&work_root)?;
                 let nup_out = work_root.join(format!(
                     "{}.nup.partial",
@@ -633,7 +656,6 @@ impl BuildOrchestrator {
                         check_cancel(cancel)?;
                         fs::rename(&nup_out, &final_nup)?;
                         if !req.force_nup {
-                            temp_nups.push(final_nup.clone());
                             cleanup.track(final_nup.clone());
                         }
                     }
@@ -739,6 +761,16 @@ impl BuildOrchestrator {
                     .and_then(|s| s.to_str())
                     .unwrap_or("pack")
             ));
+            let backup = pack_dir.with_file_name(format!(
+                "{}.old",
+                pack_dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("pack")
+            ));
+            for path in [&pack_dir, &backup] {
+                check_replaceable(path)?;
+            }
             cleanup_path(&staging_dir);
             fs::create_dir_all(&staging_dir)?;
             let mut member_cleanup = TempCleanup::new();
@@ -1036,13 +1068,6 @@ impl BuildOrchestrator {
             if let Some(parent) = pack_dir.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let backup = pack_dir.with_file_name(format!(
-                "{}.old",
-                pack_dir
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("pack")
-            ));
             cleanup_path(&backup);
             if pack_dir.exists() {
                 fs::rename(&pack_dir, &backup)?;
@@ -1077,10 +1102,7 @@ impl BuildOrchestrator {
             });
         }
 
-        // Remove temporary .nup files created during package import unless --force-nup kept them.
-        for tmp in temp_nups {
-            cleanup_path(&tmp);
-        }
+        // An imported .nup stays: the pack reads the game's files from it.
         cleanup.disarm();
 
         let (last_tid, last_pack) = results
@@ -1139,6 +1161,34 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, BuildError::Cancelled));
         assert!(!out.exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_folder_with_other_files_is_never_replaced() {
+        let d = temp_dir("keep");
+        let input = d.join("dump");
+        let out = d.join("roms");
+        let old = d.join("roms.old");
+        for (dir, file) in [(&input, "main"), (&out, "game.nsp"), (&old, "save.bin")] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(file), b"x").unwrap();
+        }
+        let req = BuildRequest {
+            input,
+            out: Some(out.clone()),
+            any_version: true,
+            ..Default::default()
+        };
+        let run = || BuildOrchestrator::new().run(&req, &CancelToken::new(), &NullEventSink, None);
+        assert!(matches!(run().unwrap_err(), BuildError::InvalidArg(_)));
+        assert!(out.join("game.nsp").is_file());
+
+        // A pack may go, but not what lies where it would be put aside.
+        fs::write(out.join("pack.tsv"), b"").unwrap();
+        assert!(matches!(run().unwrap_err(), BuildError::InvalidArg(_)));
+        assert!(old.join("save.bin").is_file() && out.join("game.nsp").is_file());
+        assert!(check_replaceable(&out).is_ok() && check_replaceable(&d.join("new")).is_ok());
         let _ = fs::remove_dir_all(d);
     }
 
