@@ -488,6 +488,7 @@ impl ValidatorMode {
     }
 
     /// Validates a fallback module (lazily loading `path` if configured in `LazyFallback` mode).
+    /// Load failures are returned as `Err` and are not cached as permanently skipped.
     pub fn validate_fallback(&self, data: &[u8]) -> Result<(), String> {
         match self {
             Self::Library(lib) => {
@@ -496,20 +497,21 @@ impl ValidatorMode {
             }
             Self::Disabled => Ok(()),
             Self::LazyFallback { path, loaded } => {
-                let lib_opt = {
-                    let mut slot = loaded.lock().unwrap_or_else(|e| e.into_inner());
-                    if slot.is_none() {
-                        *slot = Some(path.as_deref().and_then(|p| SpirvValLib::load(p).ok().map(Arc::new)));
-                    }
-                    slot.as_ref().unwrap().clone()
+                let Some(lib_path) = path.as_deref() else {
+                    return Ok(());
                 };
-                match lib_opt {
-                    Some(lib) => {
-                        let ctx = lib.create_context().map_err(|e| e.to_string())?;
-                        ctx.validate(data)
+                let lib = {
+                    let mut slot = loaded.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(Some(cached)) = slot.as_ref() {
+                        Arc::clone(cached)
+                    } else {
+                        let newly_loaded = Arc::new(SpirvValLib::load(lib_path).map_err(|e| e.to_string())?);
+                        *slot = Some(Some(Arc::clone(&newly_loaded)));
+                        newly_loaded
                     }
-                    None => Ok(()),
-                }
+                };
+                let ctx = lib.create_context().map_err(|e| e.to_string())?;
+                ctx.validate(data)
             }
         }
     }

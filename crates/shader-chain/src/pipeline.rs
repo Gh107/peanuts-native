@@ -488,14 +488,36 @@ fn is_pool_dyn_name(name: &str) -> bool {
         && (&name[idx + 1..] == "tb_cb0_40000000" || &name[idx + 1..] == "s_cb0_40000000")
 }
 
+fn note_has_raw_write(note: &str) -> bool {
+    let mut rest = note;
+    while let Some(pos) = rest.find("operation \"") {
+        let after = &rest[pos + "operation \"".len()..];
+        let matched = if let Some(tail) = after.strip_prefix("Store\"") {
+            Some(tail)
+        } else if let Some(atom) = after.strip_prefix("Atomic") {
+            let word_len = atom
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            atom[word_len..].strip_prefix('"')
+        } else {
+            None
+        };
+        if let Some(tail) = matched
+            && tail.starts_with(" traced to no storage buffer")
+        {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn storage_slots(stage: Stage, binds: &mut [ClassifiedBinding], res: &TranslatorRes) {
     let base = stage.ssbo_base();
     let mut sb_sorted: Vec<&SbufMeta> = res.sbufs.iter().collect();
     sb_sorted.sort_by_key(|s| s.binding);
-    let has_raw_write = res
-        .notes
-        .iter()
-        .any(|n| n.contains("traced to no storage buffer") && (n.contains("\"Store\"") || n.contains("\"Atomic")));
+    let has_raw_write = res.notes.iter().any(|n| note_has_raw_write(n));
 
     for b in binds.iter_mut() {
         if b.kind != BindingKind::Sbuf {
@@ -508,7 +530,7 @@ fn storage_slots(stage: Stage, binds: &mut [ClassifiedBinding], res: &Translator
             .or_else(|| b.sbuf_index.and_then(|i| sb_sorted.get(i).copied()));
         let off = meta.and_then(|m| {
             if m.cb_slot == 0 {
-                Some(m.cb_offset * 4)
+                m.cb_offset.checked_mul(4)
             } else {
                 None
             }
@@ -540,8 +562,12 @@ fn storage_slots(stage: Stage, binds: &mut [ClassifiedBinding], res: &Translator
                 b.reg = Some(((o - DMSH_C0_CS_UBO) / DMSH_C0_ROW) as i16);
             } else if m.cb_slot >= 3 {
                 b.kind = BindingKind::SbufUbo;
-                b.reg = Some((m.cb_slot - 3) as i16);
-                b.off = (m.cb_offset * 4) as u16;
+                b.reg = i16::try_from(m.cb_slot - 3).ok();
+                b.off = m
+                    .cb_offset
+                    .checked_mul(4)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .unwrap_or(0);
             } else if let (Some(o), Some(base_off)) = (off, base)
                 && o >= base_off
                 && o - base_off < DMSH_C0_ROW * DMSH_C0_SSBO_SLOTS
@@ -603,6 +629,10 @@ fn place_bindings(
 }
 
 /// Executes the in-process `spv-passes` pipeline on a single translated shader module.
+///
+/// Passes not yet ported to `crates/spv-passes` (`split_input_arrays`, `dual_source`,
+/// `hmma_lds`, `shuffle_lds`) return `FinishOutcome::NeedsFallback` so callers fall back
+/// cleanly to the Python post-pass implementation.
 pub fn finish_shader(
     input: &FinishInput,
     ps_inputs_map: &HashMap<String, BTreeSet<u32>>,
@@ -631,6 +661,14 @@ pub fn finish_shader(
     }
 
     // Passes absent from spv-passes trigger clean fallback signaling.
+    if input.stage == Stage::Vs {
+        let (input_arrays, _) = m.list_io_locations(SC_INPUT)?;
+        if input_arrays > 0 {
+            return Ok(FinishOutcome::NeedsFallback {
+                reason: "split_input_arrays: not yet ported to spv-passes".to_string(),
+            });
+        }
+    }
     if input.dual_want && input.stage == Stage::Fs {
         return Ok(FinishOutcome::NeedsFallback {
             reason: "dual_source: not yet ported to spv-passes".to_string(),
@@ -932,22 +970,28 @@ pub fn finish_shader(
         bind_bytes.extend_from_slice(&rec.to_bytes());
     }
 
+    let mod_count = u8::try_from(raw_mods.len())
+        .map_err(|_| ShaderChainError::Format("module variant count exceeds u8".into()))?;
+    let bind_count = u16::try_from(binds.len())
+        .map_err(|_| ShaderChainError::Format("binding count exceeds u16".into()))?;
+    let c1_len = u32::try_from(input.c1.len())
+        .map_err(|_| ShaderChainError::Format("c1 payload exceeds u32".into()))?;
     let entry = DmshVkEntry {
         key: parse_key(&input.key)?,
         vin_types,
         stage: input.stage as u8,
-        mod_count: raw_mods.len() as u8,
+        mod_count,
         flags,
         mod_idx: 0,
         bind_idx: 0,
-        bind_count: binds.len() as u16,
+        bind_count,
         fout_types,
         local: input.local,
         fout_mask,
         uint_mask,
         shared,
         c1_off: 0,
-        c1_len: input.c1.len() as u32,
+        c1_len,
         vin_mask,
         c1_off_hi: 0,
         reserved: 0,
@@ -961,19 +1005,18 @@ pub fn finish_shader(
         .collect();
     let eh = entry_hash(&entry, &bind_bytes, &input.c1, &hash_refs);
 
-    let modules: Vec<FinishedModule> = raw_mods
-        .into_iter()
-        .map(|(variant, data)| {
-            let raw_size = data.len() as u32;
-            let (stored, codec) = compressor.compress(&data);
-            FinishedModule {
-                variant,
-                raw_size,
-                codec,
-                stored,
-            }
-        })
-        .collect();
+    let mut modules = Vec::with_capacity(raw_mods.len());
+    for (variant, data) in raw_mods {
+        let raw_size = u32::try_from(data.len())
+            .map_err(|_| ShaderChainError::Format("SPIR-V module exceeds u32 bytes".into()))?;
+        let (stored, codec) = compressor.compress(&data);
+        modules.push(FinishedModule {
+            variant,
+            raw_size,
+            codec,
+            stored,
+        });
+    }
 
     Ok(FinishOutcome::Done(Box::new(FinishedShader {
         key: input.key.clone(),
@@ -1060,11 +1103,14 @@ where
             phase
                 .par_iter()
                 .map_init(
-                    || config.validator.create_thread_context().ok().flatten(),
-                    |val_ctx, job| {
+                    || config.validator.create_thread_context().map_err(|e| e.to_string()),
+                    |val_ctx_res, job| {
                         if config.cancel.load(Ordering::Relaxed) {
                             return Err(ShaderChainError::Cancelled);
                         }
+                        let val_ctx = val_ctx_res
+                            .as_ref()
+                            .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
                         let outcome = process_one(job, ps_snapshot, val_ctx.as_ref())?;
                         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                         config.progress.on_progress(n, total, "translate");

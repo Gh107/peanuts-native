@@ -25,6 +25,7 @@ use crc32fast::Hasher as Crc32Hasher;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ShaderChainError;
+use crate::library::{TempFileGuard, ensure_parent_dir};
 
 /// Shard magic bytes (`DMVKBAT1`).
 pub const SHARD_MAGIC: &[u8; 8] = b"DMVKBAT1";
@@ -33,6 +34,8 @@ pub const SHARD_VERSION_V2: u32 = 2;
 pub const SHARD_HEADER_SIZE: u64 = 16;
 pub const SHARD_FOOTER_SIZE: u64 = 16;
 pub const SHARD_CHUNK: usize = 512;
+const MAX_SHARD_JSON_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PREALLOC_ENTRIES: usize = 4096;
 
 /// Expected build stamp used to decide whether a cached shard entry may be reused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,7 +112,9 @@ pub fn write_shard_v1(path: &Path, items: &[ShardWriteItem]) -> Result<(), Shade
     if items.is_empty() {
         return Ok(());
     }
+    ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
+    let guard = TempFileGuard::new(tmp.clone());
     let mut f = File::create(&tmp)?;
     let count = u32::try_from(items.len())
         .map_err(|_| ShaderChainError::Format("shard item count exceeds u32".into()))?;
@@ -137,6 +142,7 @@ pub fn write_shard_v1(path: &Path, items: &[ShardWriteItem]) -> Result<(), Shade
     f.sync_all()?;
     drop(f);
     fs::rename(&tmp, path)?;
+    guard.disarm();
     Ok(())
 }
 
@@ -145,7 +151,9 @@ pub fn write_shard_v2(path: &Path, items: &[ShardWriteItem]) -> Result<(), Shade
     if items.is_empty() {
         return Ok(());
     }
+    ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
+    let guard = TempFileGuard::new(tmp.clone());
     let mut f = File::create(&tmp)?;
     let count = u32::try_from(items.len())
         .map_err(|_| ShaderChainError::Format("shard item count exceeds u32".into()))?;
@@ -175,6 +183,7 @@ pub fn write_shard_v2(path: &Path, items: &[ShardWriteItem]) -> Result<(), Shade
     f.sync_all()?;
     drop(f);
     fs::rename(&tmp, path)?;
+    guard.disarm();
     Ok(())
 }
 
@@ -192,8 +201,25 @@ impl ShardAppender {
     pub fn open(path: &Path) -> Result<(Self, Vec<ScannedEntry>), ShaderChainError> {
         if path.exists() {
             let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-            let (entries, valid_end) = scan_v2_prefix(&mut file)?;
             let file_len = file.metadata()?.len();
+            if file_len < SHARD_HEADER_SIZE {
+                // Rewrite a valid empty v2 header so truncated shards (< 16 bytes) never persist garbage.
+                file.seek(SeekFrom::Start(0))?;
+                file.write_all(SHARD_MAGIC)?;
+                file.write_all(&SHARD_VERSION_V2.to_le_bytes())?;
+                file.write_all(&0u32.to_le_bytes())?;
+                let mut app = Self {
+                    path: path.to_path_buf(),
+                    file,
+                    count: 0,
+                    write_pos: SHARD_HEADER_SIZE,
+                    dirty: true,
+                };
+                app.flush()?;
+                app.file.seek(SeekFrom::Start(SHARD_HEADER_SIZE))?;
+                return Ok((app, Vec::new()));
+            }
+            let (entries, valid_end) = scan_v2_prefix(&mut file)?;
             let count = u32::try_from(entries.len())
                 .map_err(|_| ShaderChainError::Format("shard entry count exceeds u32".into()))?;
             let needs_repair = valid_end + SHARD_FOOTER_SIZE != file_len || file_len < 32;
@@ -214,9 +240,7 @@ impl ShardAppender {
             }
             Ok((app, entries))
         } else {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
+            ensure_parent_dir(path)?;
             let mut file = OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -351,7 +375,7 @@ pub fn scan_shard(path: &Path) -> Result<Vec<ScannedEntry>, ShaderChainError> {
 
     let mut off = SHARD_HEADER_SIZE;
     f.seek(SeekFrom::Start(off))?;
-    let mut entries = Vec::with_capacity(count as usize);
+    let mut entries = Vec::with_capacity((count as usize).min(MAX_PREALLOC_ENTRIES));
     for _ in 0..count {
         if off.saturating_add(min_rec_hdr) > data_end {
             return Err(ShaderChainError::ShardCorrupt(format!(
@@ -362,6 +386,12 @@ pub fn scan_shard(path: &Path) -> Result<Vec<ScannedEntry>, ShaderChainError> {
         let mut len_buf = [0u8; 4];
         f.read_exact(&mut len_buf)?;
         let jlen = u32::from_le_bytes(len_buf) as u64;
+        if jlen > MAX_SHARD_JSON_BYTES {
+            return Err(ShaderChainError::ShardCorrupt(format!(
+                "{}: JSON header too large at {off} ({jlen} bytes)",
+                path.display()
+            )));
+        }
         let expected_crc = if ver == SHARD_VERSION_V2 {
             let mut crc_buf = [0u8; 4];
             f.read_exact(&mut crc_buf)?;
@@ -467,7 +497,10 @@ impl ShardIndex {
             }
             found.push((sig.1, name, path, sig));
         }
-        found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        found.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| shard_sort_key(&a.1).cmp(&shard_sort_key(&b.1)))
+        });
         for (_, name, path, sig) in found {
             match scan_shard(&path) {
                 Ok(entries) => {
@@ -489,12 +522,15 @@ impl ShardIndex {
                         }
                     }
                 }
-                Err(_) => {
+                Err(ShaderChainError::ShardCorrupt(_)) => {
                     cut.push(name);
                     self.scanned.remove(&path);
                     if unlink_cut {
                         let _ = fs::remove_file(&path);
                     }
+                }
+                Err(_) => {
+                    // Transient I/O or non-corruption error: do not delete or cache.
                 }
             }
         }
@@ -506,11 +542,20 @@ impl ShardIndex {
     }
 }
 
+fn shard_sort_key(name: &str) -> (&str, u8, u64, &str) {
+    let stem = name.strip_suffix(".rb").unwrap_or(name);
+    if let Some((base, suffix)) = stem.rsplit_once('_')
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(num) = suffix.parse::<u64>()
+    {
+        return (base, 1, num, name);
+    }
+    (stem, 0, 0, name)
+}
+
 fn scan_v2_prefix(file: &mut File) -> Result<(Vec<ScannedEntry>, u64), ShaderChainError> {
     let file_len = file.metadata()?.len();
-    if file_len < SHARD_HEADER_SIZE {
-        return Ok((Vec::new(), SHARD_HEADER_SIZE));
-    }
     file.seek(SeekFrom::Start(0))?;
     let mut hdr = [0u8; 16];
     file.read_exact(&mut hdr)?;
@@ -523,7 +568,20 @@ fn scan_v2_prefix(file: &mut File) -> Result<(Vec<ScannedEntry>, u64), ShaderCha
             "cannot resume append on shard version {ver}; expected {SHARD_VERSION_V2}"
         )));
     }
-    let data_limit = file_len.saturating_sub(SHARD_FOOTER_SIZE).max(SHARD_HEADER_SIZE);
+    let has_valid_footer = if file_len >= SHARD_HEADER_SIZE + SHARD_FOOTER_SIZE {
+        file.seek(SeekFrom::Start(file_len - SHARD_FOOTER_SIZE))?;
+        let mut ftr = [0u8; 16];
+        file.read_exact(&mut ftr).is_ok()
+            && &ftr[8..16] == SHARD_MAGIC
+            && u64::from_le_bytes(ftr[0..8].try_into().unwrap()) == file_len
+    } else {
+        false
+    };
+    let data_limit = if has_valid_footer {
+        file_len - SHARD_FOOTER_SIZE
+    } else {
+        file_len
+    };
     let mut off = SHARD_HEADER_SIZE;
     file.seek(SeekFrom::Start(off))?;
     let mut entries = Vec::new();
@@ -533,6 +591,9 @@ fn scan_v2_prefix(file: &mut File) -> Result<(Vec<ScannedEntry>, u64), ShaderCha
             break;
         }
         let jlen = u32::from_le_bytes(rh[0..4].try_into().unwrap()) as u64;
+        if jlen > MAX_SHARD_JSON_BYTES {
+            break;
+        }
         let want_crc = u32::from_le_bytes(rh[4..8].try_into().unwrap());
         let json_start = off + 8;
         if json_start.saturating_add(jlen) > data_limit {

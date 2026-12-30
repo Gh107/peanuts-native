@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use shader_chain::abi::{
@@ -310,7 +310,8 @@ fn library_write_read_verify_and_python_parity() {
         "cccccccccccc",
         "288a138fa7d1",
     );
-    let (file_size, n_ent, n_mod) = write_library(&lib_path, &meta, entries).expect("write_library");
+    let (file_size, n_ent, n_mod) =
+        write_library(&lib_path, &meta, entries, None).expect("write_library");
     assert_eq!(n_ent, 2);
     assert_eq!(n_mod, 2);
     assert_eq!(fs::metadata(&lib_path).unwrap().len(), file_size);
@@ -746,4 +747,132 @@ fn pipeline_two_phase_lpt_and_cancel() {
     };
     assert_eq!(h.to_bytes().len(), DMSH_VK_HEADER_SIZE);
     assert_eq!(DMSH_VK_ENTRY_SIZE, 64);
+}
+
+#[test]
+fn regression_shard_truncated_header_and_footer_and_io_error() {
+    let td = TempDir::new("shard_regressions");
+
+    // MAJOR 1: truncated shard (< 16 bytes) must rewrite a clean empty v2 header, not leave garbage.
+    let tiny_path = td.path.join("tiny.rb");
+    fs::write(&tiny_path, b"BAD\x00\x01").unwrap();
+    let (mut app, recovered) = ShardAppender::open(&tiny_path).expect("recover tiny shard");
+    assert!(recovered.is_empty());
+    let spv = minimal_frag_spirv();
+    let item = ShardWriteItem {
+        head: ShardHead {
+            vk: "tool12345678".to_string(),
+            inputs: "inpt12345678".to_string(),
+            raw: true,
+            zstd: 19,
+            val: "skipped".to_string(),
+            key: "0000000000000099".to_string(),
+            pairs: None,
+            stage: "ps".to_string(),
+            st: "ok".to_string(),
+            eh: None,
+            err: String::new(),
+            ps_inputs: None,
+            refl: None,
+            modules: vec![[0, spv.len() as u64, spv.len() as u64, 0]],
+            reused: None,
+        },
+        module_payloads: vec![spv.clone()],
+    };
+    app.append(&item).expect("append after header repair");
+    app.flush().expect("flush repaired shard");
+    drop(app);
+    assert_eq!(scan_shard(&tiny_path).expect("scan repaired").len(), 1);
+
+    // MINOR 9: footer truncated off an otherwise intact v2 shard must keep the final record.
+    let raw = fs::read(&tiny_path).unwrap();
+    fs::write(&tiny_path, &raw[..raw.len() - 8]).unwrap();
+    let (_app2, kept) = ShardAppender::open(&tiny_path).expect("recover truncated footer");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].head.key, "0000000000000099");
+
+    // MAJOR 2: non-corruption I/O error (e.g. a directory named *.rb) must NOT be deleted or marked cut.
+    let io_dir = td.path.join("transient.rb");
+    fs::create_dir(&io_dir).unwrap();
+    let stamp = ShardStamp {
+        vk_tools: "tool12345678".to_string(),
+        inputs: "inpt12345678".to_string(),
+        raw: true,
+        zstd_level: 19,
+        validator: "skipped".to_string(),
+    };
+    let mut idx = ShardIndex::new();
+    let cut = idx.refresh(&td.path, &stamp, &HashMap::new(), true);
+    assert!(!cut.contains(&"transient.rb".to_string()));
+    assert!(io_dir.exists(), "transient I/O error must not delete shard path");
+}
+
+#[test]
+fn regression_lazy_fallback_error_and_temp_guard_cancel_and_utf8() {
+    // MAJOR 3: LazyFallback with a configured missing library must return Err, never silently Ok.
+    let mode = shader_chain::ValidatorMode::lazy_fallback(Some(PathBuf::from(
+        "nonexistent_spirv_tools_shared_99999.so",
+    )));
+    assert!(mode.validate_fallback(b"dummy").is_err());
+    // Must not cache failure as permanently skipped.
+    assert!(mode.validate_fallback(b"dummy").is_err());
+
+    // MAJOR 4: cancelled write_library returns Cancelled and leaves no .tmp file.
+    let td = TempDir::new("temp_guard");
+    let out_path = td.path.join("cancelled.lib");
+    let spv = minimal_frag_spirv();
+    let entry = DmshVkEntry {
+        key: 1,
+        vin_types: 0,
+        stage: DMSH_VK_STAGE_FS,
+        mod_count: 1,
+        flags: 0,
+        mod_idx: 0,
+        bind_idx: 0,
+        bind_count: 0,
+        fout_types: 0,
+        local: [1, 1, 1],
+        fout_mask: 0,
+        uint_mask: 0,
+        shared: 0,
+        c1_off: 0,
+        c1_len: 0,
+        vin_mask: 0,
+        c1_off_hi: 0,
+        reserved: 0,
+    }
+    .to_bytes();
+    let meta = LibraryHeaderMeta::new_default("a", "b", "0100000000001000", "c", "288a138fa7d1");
+    let cancel = AtomicBool::new(true);
+    let res = write_library(
+        &out_path,
+        &meta,
+        vec![LibraryEntryInput {
+            key: 1,
+            entry,
+            binds: Vec::new(),
+            c1: None,
+            modules: vec![ModuleWriteSpec {
+                variant: DMSH_VK_MOD_BASE,
+                decompressed_size: spv.len() as u32,
+                codec: DMSH_VK_CODEC_RAW,
+                payload: BlobSource::Bytes(spv),
+            }],
+        }],
+        Some(&cancel),
+    );
+    assert!(matches!(res, Err(ShaderChainError::Cancelled)));
+    assert!(!out_path.exists());
+    let leftover_tmp: Vec<_> = fs::read_dir(&td.path)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftover_tmp.is_empty(), "TempFileGuard must remove .tmp files");
+
+    // MINOR 5: delta::selection must not panic on multi-byte UTF-8 crossing byte 16.
+    let map_keys = BTreeSet::from(["0000000000000001".to_string()]);
+    let seen = "éééééééééé\n0000000000000001\tvs\n";
+    let sel = shader_chain::delta::selection(seen, &map_keys);
+    assert_eq!(sel, vec!["0000000000000001"]);
 }

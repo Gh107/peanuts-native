@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rayon::prelude::*;
 
 use crate::abi::{
@@ -158,14 +160,16 @@ fn align16(v: u64) -> u64 {
 /// 2-pass streaming writer for `dmsh_vk.lib`:
 /// - Pass 1: sorts entries by `u64` key, computes 16-byte aligned blob offsets (supporting >4 GiB
 ///   via `c1_off_hi` / `off_hi`), and writes header + entry/bind/module tables to `<path>.tmp`.
-/// - Pass 2: streams each blob chunk via a bounded LRU file cache (`limit = 4`), `flush()`,
-///   `sync_all()`, and atomically renames `<path>.tmp` into place.
+/// - Pass 2: streams each blob chunk via a bounded LRU file cache (`limit = 4`), checking
+///   `cancel` cooperatively between chunks, then `flush()`, `sync_all()`, and atomically renames
+///   `<path>.tmp` into place. An RAII guard deletes `.tmp` on any error or cancellation.
 ///
 /// Returns `(final_file_size, entry_count, mod_count)`.
 pub fn write_library(
     path: &Path,
     meta: &LibraryHeaderMeta,
     entries: impl IntoIterator<Item = LibraryEntryInput>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(u64, usize, usize), ShaderChainError> {
     let mut items: Vec<LibraryEntryInput> = entries.into_iter().collect();
     items.sort_by_key(|e| e.key);
@@ -239,7 +243,19 @@ pub fn write_library(
                 .checked_add(1)
                 .ok_or_else(|| ShaderChainError::Format("module count overflow".into()))?;
         }
-        let bind_count = (item.binds.len() / DMSH_VK_BIND_SIZE) as u32;
+        let bind_count_usize = item.binds.len() / DMSH_VK_BIND_SIZE;
+        let bind_count = u32::try_from(bind_count_usize).map_err(|_| {
+            ShaderChainError::Format(format!(
+                "key {}: binding count {bind_count_usize} exceeds u32",
+                format_key(item.key)
+            ))
+        })?;
+        if bind_count > u32::from(u16::MAX) {
+            return Err(ShaderChainError::Format(format!(
+                "key {}: binding count {bind_count} exceeds u16::MAX",
+                format_key(item.key)
+            )));
+        }
         bind_table.extend_from_slice(&item.binds);
         nb = nb
             .checked_add(bind_count)
@@ -250,13 +266,18 @@ pub fn write_library(
         entry_table.extend_from_slice(&e);
     }
 
-    let ne = (entry_table.len() / DMSH_VK_ENTRY_SIZE) as u32;
+    let ne = u32::try_from(entry_table.len() / DMSH_VK_ENTRY_SIZE)
+        .map_err(|_| ShaderChainError::Format("entry count overflow".into()))?;
+    let entry_table_len = u32::try_from(entry_table.len())
+        .map_err(|_| ShaderChainError::Format("entry table exceeds u32".into()))?;
+    let bind_table_len = u32::try_from(bind_table.len())
+        .map_err(|_| ShaderChainError::Format("bind table exceeds u32".into()))?;
     let eo = DMSH_VK_HEADER_SIZE as u32;
     let bo = eo
-        .checked_add(entry_table.len() as u32)
+        .checked_add(entry_table_len)
         .ok_or_else(|| ShaderChainError::Format("bind_off overflow".into()))?;
     let mo = bo
-        .checked_add(bind_table.len() as u32)
+        .checked_add(bind_table_len)
         .ok_or_else(|| ShaderChainError::Format("mod_off overflow".into()))?;
     let tables_end = u64::from(mo) + mod_table.len() as u64;
     let blob_off = align16(tables_end);
@@ -281,10 +302,9 @@ pub fn write_library(
         abi: pad_ascii_12(&meta.abi),
     };
 
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
+    let guard = TempFileGuard::new(tmp.clone());
     let mut cache = StoredFileCache::new(4);
     {
         let file = File::create(&tmp)?;
@@ -302,6 +322,9 @@ pub fn write_library(
         let mut pos = 0u64;
         let zeros = [0u8; 16];
         for (off, src) in pieces {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(ShaderChainError::Cancelled);
+            }
             let gap = off - pos;
             if gap > 0 {
                 let mut left = gap;
@@ -334,6 +357,7 @@ pub fn write_library(
         )));
     }
     fs::rename(&tmp, path)?;
+    guard.disarm();
     Ok((total_size, ne as usize, nm as usize))
 }
 
@@ -346,10 +370,9 @@ pub fn write_index_json<'a>(
     inputs: &str,
     shaders: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
 ) -> Result<(), ShaderChainError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
+    let guard = TempFileGuard::new(tmp.clone());
     {
         let file = File::create(&tmp)?;
         let mut w = BufWriter::with_capacity(128 * 1024, file);
@@ -377,6 +400,7 @@ pub fn write_index_json<'a>(
         w.get_ref().sync_all()?;
     }
     fs::rename(&tmp, path)?;
+    guard.disarm();
     Ok(())
 }
 
@@ -691,20 +715,26 @@ where
         }
         prev_key = Some(e.key);
 
-        if e.mod_idx.saturating_add(u32::from(e.mod_count)) > h.mod_count
-            || e.bind_idx.saturating_add(u32::from(e.bind_count)) > h.bind_count
-            || e.stage > DMSH_VK_STAGE_MS
-        {
+        let m_end = e.mod_idx.checked_add(u32::from(e.mod_count));
+        let b_end = e.bind_idx.checked_add(u32::from(e.bind_count));
+        let (Some(m_end), Some(b_end)) = (m_end, b_end) else {
+            bad.push(format!("{key_hex}: entry range overflow"));
+            continue;
+        };
+        if m_end > h.mod_count || b_end > h.bind_count || e.stage > DMSH_VK_STAGE_MS {
             bad.push(format!("{key_hex}: entry out of range"));
             continue;
         }
-        if e.c1_offset().saturating_add(u64::from(e.c1_len)) > h.blob_size {
+        if e.c1_offset()
+            .checked_add(u64::from(e.c1_len))
+            .is_none_or(|end| end > h.blob_size)
+        {
             bad.push(format!("{key_hex}: c1 bytes out of the blob"));
         }
 
         let mut variants = Vec::with_capacity(usize::from(e.mod_count));
         let mut seen_vars = HashSet::new();
-        for j in e.mod_idx..e.mod_idx + u32::from(e.mod_count) {
+        for j in e.mod_idx..m_end {
             f.seek(SeekFrom::Start(
                 u64::from(h.mod_off) + u64::from(j) * DMSH_VK_MOD_SIZE as u64,
             ))?;
@@ -713,7 +743,10 @@ where
             variants.push(m.variant);
             seen_vars.insert(m.variant);
             let moff = mod_off(m.off, m.off_hi);
-            if moff.saturating_add(u64::from(m.stored)) > h.blob_size {
+            if moff
+                .checked_add(u64::from(m.stored))
+                .is_none_or(|end| end > h.blob_size)
+            {
                 bad.push(format!("{key_hex}: module out of the blob"));
                 continue;
             }
@@ -766,6 +799,37 @@ where
         .collect();
     bad.extend(mod_errs);
     Ok(bad)
+}
+
+pub(crate) struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    pub(crate) fn disarm(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+pub(crate) fn ensure_parent_dir(path: &Path) -> Result<(), ShaderChainError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(())
 }
 
 fn temp_sibling_path(path: &Path) -> PathBuf {

@@ -325,7 +325,7 @@ impl BindingKind {
             "sbuf_ubo" => Some(Self::SbufUbo),
             "ubo_ptr" => Some(Self::UboPtr),
             "tex" => Some(Self::Tex),
-            "tbuf" => Some(Self::TBUF_ALIAS),
+            "tbuf" => Some(Self::Tbuf),
             "img" => Some(Self::Img),
             "samp" => Some(Self::Samp),
             "samp_tex" => Some(Self::SampTex),
@@ -346,8 +346,6 @@ impl BindingKind {
             _ => None,
         }
     }
-
-    const TBUF_ALIAS: Self = Self::Tbuf;
 
     pub fn as_name(self) -> &'static str {
         match self {

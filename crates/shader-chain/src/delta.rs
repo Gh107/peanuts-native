@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::abi::{DMSH_VK_HEADER_SIZE, HASH_LEN, STAMP_FIELDS, restamped_header};
 use crate::error::ShaderChainError;
 use crate::job::build_keys;
-use crate::library::{LibraryReader, RawLibraryEntry};
+use crate::library::{LibraryReader, RawLibraryEntry, TempFileGuard, ensure_parent_dir};
 
 pub const MANIFEST: &str = "vk_delta.tsv";
 pub const SELECTED: &str = "shader_seen.tsv";
@@ -218,8 +218,11 @@ pub fn format_manifest(
 pub fn selection(seen_text: &str, map_keys: &BTreeSet<String>) -> Vec<String> {
     let mut out = BTreeSet::new();
     for line in seen_text.split('\n') {
-        if line.len() >= 16 && is_lower_hex_len(&line[..16], 16) && map_keys.contains(&line[..16]) {
-            out.insert(line[..16].to_string());
+        if let Some(prefix) = line.get(..16)
+            && is_lower_hex_len(prefix, 16)
+            && map_keys.contains(prefix)
+        {
+            out.insert(prefix.to_string());
         }
     }
     out.into_iter().collect()
@@ -435,8 +438,8 @@ pub fn stamp_only(old_path: &Path, new_path: &Path) -> Result<bool, ShaderChainE
     let mut ba = vec![0u8; IO_CHUNK];
     let mut bb = vec![0u8; IO_CHUNK];
     loop {
-        let na = fa.read(&mut ba)?;
-        let nb = fb.read(&mut bb)?;
+        let na = read_full_or_eof(&mut fa, &mut ba)?;
+        let nb = read_full_or_eof(&mut fb, &mut bb)?;
         if na != nb || ba[..na] != bb[..nb] {
             return Ok(false);
         }
@@ -444,6 +447,18 @@ pub fn stamp_only(old_path: &Path, new_path: &Path) -> Result<bool, ShaderChainE
             return Ok(true);
         }
     }
+}
+
+fn read_full_or_eof(file: &mut File, buf: &mut [u8]) -> Result<usize, std::io::Error> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let n = file.read(&mut buf[filled..])?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    Ok(filled)
 }
 
 /// Fast restamp of an existing `dmsh_vk.lib`: verifies `old_path`'s SHA-256 against
@@ -463,12 +478,11 @@ pub fn fast_restamp(
             "restamp source SHA-256 mismatch (expected {expected_old_sha256}, got {actual_old})"
         )));
     }
-    if let Some(parent) = new_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    ensure_parent_dir(new_path)?;
     let mut tmp_name = new_path.as_os_str().to_os_string();
     tmp_name.push(format!(".{}.tmp", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp_name);
+    let guard = TempFileGuard::new(tmp.clone());
 
     let mut hasher = Sha256::new();
     {
@@ -494,11 +508,11 @@ pub fn fast_restamp(
     }
     let actual_new = hex::encode(hasher.finalize());
     if actual_new != expected_new_sha256 {
-        let _ = fs::remove_file(&tmp);
         return Err(ShaderChainError::Format(format!(
             "restamp output SHA-256 mismatch (expected {expected_new_sha256}, got {actual_new})"
         )));
     }
     fs::rename(&tmp, new_path)?;
+    guard.disarm();
     Ok(())
 }
