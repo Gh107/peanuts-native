@@ -421,7 +421,7 @@ fn manifest_format_parse_and_python_parity() {
     assert_eq!(parsed.froms.get("111111111111"), Some(&42));
 
     // Reject path leaks
-    let leaked = format!("{text}/Users/secret/path\t0123456789abcdef\n");
+    let leaked = format!("{text}dir/secret/path\t0123456789abcdef\n");
     assert!(!manifest_problems(&leaked).is_empty());
     assert!(parse_manifest(&leaked).is_err());
 
