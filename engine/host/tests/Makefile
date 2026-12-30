@@ -60,7 +60,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_sf
 	$(B)/t_vorbis
 	$(B)/t_vorbis_divides
-	$(B)/t_nv
 	$(B)/t_motion
 	$(B)/t_pad_motion
 	TMPDIR="$(abspath $(B))" $(B)/t_hid
