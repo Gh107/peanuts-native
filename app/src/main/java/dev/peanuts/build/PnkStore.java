@@ -2738,7 +2738,6 @@ public final class PnkStore {
             "DM_VK_PRESENT_SGSR",
             "DM_VK_INSTANCE",
             "DM_VK_CUBE_EVERY",
-            "DM_VK_BIND_REUSE",
             "DM_VK_VEGETATION",
             "DM_VK_GIDENT",
             "DM_VK_LIGHT_ATLAS_PREFETCH")));
