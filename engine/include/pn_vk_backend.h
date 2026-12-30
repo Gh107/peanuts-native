@@ -11183,6 +11183,16 @@ uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
                                 uint32_t levels);
 
 /**
+ * The upload batch that was open is about to be sent: waits until what it copies is encoded, then `vkEndCommandBuffer`; its
+ * `VkResult`.
+ *
+ * # Safety
+ *
+ * `cmd` is that batch, being recorded by this thread.
+ */
+int32_t pn_vkb_tex_batch_end(void *cmd);
+
+/**
  * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,
  * and becomes what to go on in; `bytes` takes the size of the blocks. false: it was not or not all encoded.
  *
