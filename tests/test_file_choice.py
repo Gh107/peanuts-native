@@ -1,5 +1,5 @@
 """What goes into a build (GitHub issue #867): the player picks the update (or none) and leaves DLC out on the game page's Build area, also when one file holds the
-game, its update and its DLC. The choice is dev.peanuts.build.FileChoice (plain Java: FileChoiceJvmTest); the importer's half is C (engine/peanuts/import/tests/
+game, its update and its DLC. The choice is dev.peanuts.build.FileChoice (plain Java: FileChoiceJvmTest); the importer's half is package.rs (tests/native/import/
 take_test.c). The source checks say that every way to a build carries it: the page, Build all, Resume, the control interface, Import again and the queue's file."""
 import re
 import shutil
@@ -14,7 +14,7 @@ PN = APP / 'main/java/dev/peanuts'
 BUILD, UI = PN / 'build', PN / 'ui'
 SRC = [BUILD / n for n in ('FileChoice.java', 'Reimport.java', 'BuildRequest.java')]
 TEST = APP / 'jvmtest/java/dev/peanuts/build/FileChoiceJvmTest.java'
-IMPORT = REPO / 'engine/peanuts/import'
+IMPORT = REPO / 'crates/archives/src/import'
 
 
 def read(p):
@@ -34,13 +34,12 @@ class Jvm(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_the_importer(self):
-        c = read(IMPORT / 'nximport.c')
-        self.assertEqual(c.count('!taken(take, t)) continue;'), 3, 'both passes: what unpacking takes, and the packages; and the other programs\' updates (peanuts-docs/development/android/NUP.md, Programs)')
-        self.assertIn('nximport_write_nup_take(out_nup, inputs, n_inputs, base_title_id, NULL, progress, user)', c, 'without a choice: everything, as before')
-        jni = read(IMPORT / 'nximport_jni.c')
-        self.assertIn('jlong update, jobjectArray without, jobject cb)', jni)
+        c = read(IMPORT / 'package.rs')
+        self.assertEqual(c.count('chosen(&all, app, &r.take)'), 2, 'what unpacking takes and the packages; and the other programs\' updates (peanuts-docs/development/android/NUP.md, Programs)')
+        jni = read(REPO / 'crates/android-pack-jni/src/importer.rs')
+        self.assertIn('take: Take::new(update, without.iter()', jni)
         self.assertIn('String[] inputs, String baseTitleId, long update, String[] without, Progress cb)', read(PN / 'importer/Native.java'))
-        self.assertIn('add_test(NAME take_test COMMAND take_test)', read(IMPORT / 'CMakeLists.txt'))
+        self.assertIn('"take_test"', read(REPO / 'tests/test_importer_old_c.py'))
 
     def test_the_build(self):
         svc = read(BUILD / 'BuildService.java')

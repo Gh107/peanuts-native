@@ -1,0 +1,16 @@
+kind	name	function	commit	fate	where	test	why
+function	Java_dev_peanuts_importer_Native_cancel			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_cancel	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_extractExefs			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_extractExefs	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_firmwareFonts			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_firmwareFonts	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_icon			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_icon	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_keys			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_keys	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_lastError			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_lastError	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_probe			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_probe	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_readRomfsFile			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_readRomfsFile	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_setThreads			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_setThreads	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	Java_dev_peanuts_importer_Native_writeNup			moved	crates/android-pack-jni/src/importer.rs::Java_dev_peanuts_importer_Native_writeNup	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	cfree			gone			replaced by jvm::string, which copies the text
+function	cstr			moved	crates/android-pack-jni/src/jvm.rs::string	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	jprogress			moved	crates/android-pack-jni/src/importer.rs::call	tests/test_pack_jni_host.py::PackJniHostTest.test_exports_through_jni	
+function	json_raw			gone			replaced by serde_json
+function	json_str			gone			replaced by serde_json

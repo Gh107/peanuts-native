@@ -1,7 +1,7 @@
 """Compressed game files, .nsz and .xcz (issue #149), in the app: dev.peanuts.build's Compressed and SpaceEstimate on the JVM (javac/java only, the pattern of
 test_reimport.py): the importer's steps in words, the bar that never goes back, the importer's errors in a player's words, the space a solid file needs while
 it is unpacked. The source checks say that the library, the sheet, the build and the log bundle keep to them. The importer itself is tested in C
-(engine/peanuts/import/tests/ncz_test.c)."""
+(tests/native/import/ncz_test.c)."""
 import re
 import shutil
 import subprocess
@@ -88,14 +88,14 @@ class Logic(unittest.TestCase):
             'Game.nsz: abc.ncz uses a newer NCZ layout (NCZSECT2) that cannot be read here': 'Game.nsz was compressed with settings the app cannot read, so Kart was not imported. Nothing was changed. Compress it again with nsz\'s default settings, or build from the uncompressed file.',
         }
         cut = ' is cut off, so Kart was not imported. Nothing was changed. The file is shorter than its own contents say, so it was not copied or downloaded completely. Copy the file again, then build the game again.'
-        cases.update({   # any game file cut off when it was copied, not only a compressed one (nx_nca.c; issues #488, #674)
+        cases.update({   # any game file cut off when it was copied, not only a compressed one (nx/nca.rs; issues #488, #674)
             'Game.nsp: 641047dca2089c06cfe65619af39c180.cnmt.nca lies outside its file (114848 + 4096 > 105632 bytes): the file is cut off': 'Game.nsp' + cut,
             'Game [DLC].xci: abc.nca lies outside its file (1576726 + 128254464 > 100663296 bytes): the file is cut off': 'Game [DLC].xci' + cut,
             'abc.nca: lies outside its file (1 + 2 > 2): a cut-off dump?': 'A game file' + cut,   # the message before the file's name was in it
         })
         bad = (' is damaged, so Kart was not imported. Nothing was changed. Its contents do not match the checksums inside it, so it changed when it was copied or'
                ' downloaded. Copy the file again, or dump it again from your console, then build the game again.')
-        cases.update({   # an uncompressed file whose bytes do not match its own hash layers (nx_verify.rs, nximport.c; issue #561): the cut-off file's sentence shape
+        cases.update({   # an uncompressed file whose bytes do not match its own hash layers (import/verify.rs, package.rs; issue #561): the cut-off file's sentence shape
             'Z-A Update [0100F43008C44800][v393216].nsp: the update v393216 is damaged: the bytes at 0x11b5a0000 of its RomFS do not match their checksum':
                 'Z-A Update [0100F43008C44800][v393216].nsp' + bad,
             'Base.xci: the base game is damaged: hash level 1 of its RomFS does not match its checksum': 'Base.xci' + bad,
@@ -106,7 +106,7 @@ class Logic(unittest.TestCase):
         })
         nodump = (' is not a game dump the app can read, so Kart was not imported. Nothing was changed. It does not begin as an NSP, XCI or NCA file does: it may be'
                   " another kind of file with a game's name, or a download that has not finished. Copy the file from your own dump again, then build the game again.")
-        cases.update({   # a file that begins as no dump does (nx_nca.c, issue #1524): named by its file name, not the path the importer gives
+        cases.update({   # a file that begins as no dump does (nx/container.rs, issue #1524): named by its file name, not the path the importer gives
             '/storage/emulated/0/Download/Pokemon shield/Pokemon Shield [01008DB008C2C000][v0] (1).nsp: not an NSP, XCI or NCA':
                 'Pokemon Shield [01008DB008C2C000][v0] (1).nsp' + nodump,
             'Game.xci: not an NSP, XCI or NCA': 'Game.xci' + nodump,
@@ -123,7 +123,7 @@ class Logic(unittest.TestCase):
         for words in cases.values():   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
             self.assertFalse(re.search(r'[·•—–!]| - ', words), words)
 
-    def test_keys_in_a_players_words(self):   # a file the player's keys cannot open (nx_nca.c, issue #1427): new keys, then Retry
+    def test_keys_in_a_players_words(self):   # a file the player's keys cannot open (nx/nca.rs, issue #1427): new keys, then Retry
         tail = (' Your keys come from an older firmware than this file needs. Dump the keys again from your console after updating it, pick them in'
                 ' Settings › Console › Keys, then tap Retry.')
         msg = 'Mario Kart 8 Deluxe [DLC] [0100152000023001][v65536][US].nsp: 1fa7f2036e3aabdede91fa1cd78705ca.cnmt.nca: prod.keys has no key_area_key_application_0c'
@@ -134,7 +134,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(self.java('fail', msg, 'Kart', 1), 'null', 'not a damaged file')
         self.assertEqual(self.java('keys', 'Game.nsp: abc.nca lies outside its file (1 + 2 > 2): the file is cut off', 'Kart', 1), 'null')
 
-    def test_meta_not_nca_in_a_players_words(self):   # a meta NCA that does not read as an NCA (nx_nca.c meta_not_nca; issues #1697, #1745, #1750)
+    def test_meta_not_nca_in_a_players_words(self):   # a meta NCA that does not read as an NCA (nx/titles.rs meta_not_nca; issues #1697, #1745, #1750)
         damaged = ('EoW [01008CF01BAAC000][v0].nsp is damaged, so Kart was not imported. Nothing was changed. One part of it does not read as game data, while its'
                    ' other parts read with your keys, so your keys are fine. It likely changed when it was copied or downloaded. Copy the file again, or dump it again'
                    ' from your console, then build the game again.')
@@ -162,8 +162,8 @@ class Logic(unittest.TestCase):
         words = (' has no ticket in it, so Kart was not imported. Nothing was changed. The app needs the ticket to read the game\'s data, and it was left out when the'
                  ' file was made. Dump that file again from your console with its ticket, then build the game again.')
         why = 'no ticket for its rights id (not in the file, nor in title.keys)'
-        for msg, f in ((f'914582c40401b660.nca in /storage/emulated/0/ROMs/switch/Kart [0100] (1G+1U).nsp: {why}', 'Kart [0100] (1G+1U).nsp'),   # nximport.c, job_nca
-                       (f'Kart™ [0100][v327680][UPD].nsp: the update program NCA cannot be decrypted: {why}', 'Kart™ [0100][v327680][UPD].nsp'),   # nx_direct.c
+        for msg, f in ((f'914582c40401b660.nca in /storage/emulated/0/ROMs/switch/Kart [0100] (1G+1U).nsp: {why}', 'Kart [0100] (1G+1U).nsp'),   # import/package.rs, Job::open
+                       (f'Kart™ [0100][v327680][UPD].nsp: the update program NCA cannot be decrypted: {why}', 'Kart™ [0100][v327680][UPD].nsp'),   # nx/direct.rs, open_nca
                        (f'914582c40401b660.nca: {why}', 'A game file')):
             self.assertEqual(self.java('fail', msg, 'Kart', 1), f + words)
             self.assertEqual(self.java('keys', msg, 'Kart', 1), 'null', 'the keys are fine')
@@ -175,13 +175,13 @@ class Logic(unittest.TestCase):
         self.assertTrue(self.java('keys', 'ab.nca in /sd/roms/Kart.nsp: prod.keys has no titlekek_12', 'Kart', 1).startswith('Kart.nsp needs a key'), 'the file, not its path')
         for w in (words, personal):   # UI-RULES: no separator glyphs, no dashes, no exclamation marks
             self.assertFalse(re.search(r'[·•—–!]| - ', w), w)
-        for rel, msg in (('crates/rt-host/src/nx_nca.rs', why),
-                         ('crates/rt-host/src/nx_nca.rs', 'no ticket it can be read with: the file\'s is personalized'),
-                         ('engine/peanuts/import/nx_direct.c', "NCA's ticket is personalized"),
-                         ('engine/peanuts/import/nximport.c', '"%s in %s: %s", nm, c->path, n->key_why')):
+        for rel, msg in (('crates/archives/src/nx/nca.rs', why),
+                         ('crates/archives/src/nx/nca.rs', 'no ticket it can be read with: the file\'s is personalized'),
+                         ('crates/archives/src/nx/direct.rs', "NCA's ticket is personalized"),
+                         ('crates/archives/src/import/package.rs', '"{id}.{end} in {}: {}", c.path, nca.key_why')):
             self.assertIn(msg, (REPO / rel).read_text(encoding='utf-8'), 'the importer says it in these words')
 
-    def test_another_titles_update_in_a_players_words(self):   # the picked update is not this game's (nximport.c, issue #2816)
+    def test_another_titles_update_in_a_players_words(self):   # the picked update is not this game's (import/package.rs, issue #2816)
         said = self.java('update', "the update v262144 that was picked is not in the game's files", 'DRAGON QUEST XI S', 1)
         self.assertTrue(said.startswith('The update picked for DRAGON QUEST XI S is not an update of this game, so DRAGON QUEST XI S was not imported. Nothing was changed.'), said)
         self.assertIn("pick this game's own update, or No update, then build again.", said)
@@ -221,7 +221,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('String missingKey = Compressed.keys(why, name, !deleted);', svc)
         self.assertIn('String otherUpdate = Compressed.notItsUpdate(why, name, !deleted);', svc)
         self.assertLess(svc.index('Compressed.notItsUpdate('), svc.index('throw new IOException("The import stopped."'), 'before the card that only says Retry')
-        c = (REPO / 'engine/peanuts/import/nximport.c').read_text(encoding='utf-8')
+        c = (REPO / 'crates/archives/src/import/package.rs').read_text(encoding='utf-8')
         self.assertIn('that was picked is not in the game\'s files"', c, "the importer's words that notItsUpdate looks for")
         self.assertIn('deleteUnpacked(tmp);', svc)
         direct = svc[svc.index('private File runDirectExtract('):svc.index('throw new IOException("Direct NSP/XCI setup failed: ')]   # the direct extract asks the same
@@ -231,8 +231,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('case BuildListener.FILE_DAMAGED:', lib)
         native = self.read('importer/Native.java')
         self.assertIn('public static native void   cancel(boolean on);', native)
-        jni = (REPO / 'engine/peanuts/import/nximport_jni.c').read_text(encoding='utf-8')
-        self.assertIn('Java_dev_peanuts_importer_Native_cancel(JNIEnv *env, jclass cls, jboolean on)', jni)
+        jni = (REPO / 'crates/android-pack-jni/src/importer.rs').read_text(encoding='utf-8')
+        self.assertIn('Java_dev_peanuts_importer_Native_cancel(_env: *mut JNIEnv, _cls: jclass, on: jboolean)', jni)
 
     def test_log_bundle_takes_no_game_file(self):
         bundle = self.read('build/BuildLogBundle.java')

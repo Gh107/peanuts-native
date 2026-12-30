@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	dir_exists			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	export_fixture			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	file_exists			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	mt_worker			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	read_text			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	verify_romfs_files			gone			replaced by the same file in tests/native/import, over the Rust importer

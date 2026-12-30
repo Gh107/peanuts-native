@@ -111,12 +111,6 @@ set_property(SOURCE ${HOST}/hle_fs.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)
 # Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch inline helpers)
-# the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
-# the file of the importer that reads them (keys, containers, NCA sections; engine/peanuts/import); its AES, SHA-256, LZ4 and section maps come from librt_host.a. -O2 as the
-# importer's own build
-set(NSP_C ${ROOT}/engine/peanuts/import/nx_nca.c)
-set_source_files_properties(${NSP_C} PROPERTIES COMPILE_OPTIONS -O2)
-list(APPEND HOST_C ${NSP_C})
 file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/engine/peanuts/net/*.c)   # online play on Nextendo Network (PN_ONLINE=1, engine/peanuts/net), with Mbed TLS (third_party/mbedtls)
 file(GLOB PN_MBEDTLS_C CONFIGURE_DEPENDS ${ROOT}/third_party/mbedtls/library/*.c)   # see above
 set_source_files_properties(${PN_MBEDTLS_C} PROPERTIES COMPILE_OPTIONS "-O2;-w")   # third-party code, as the others here
@@ -232,7 +226,7 @@ function(nxhost_add tgt game)
   target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})
   pn_rt_link(${tgt})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (engine/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -266,7 +260,7 @@ function(nxhost_add_generic tgt)
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)
   target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})
   pn_rt_link(${tgt})
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   target_link_options(${tgt} PRIVATE -flto=thin -Wl,--icf=safe -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)

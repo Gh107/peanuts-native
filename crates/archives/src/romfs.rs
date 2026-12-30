@@ -3,7 +3,7 @@
 //
 // Streaming Nintendo Switch RomFS reader (0x50 header + dir/file hash & metadata traversal).
 // Layout and safety invariants refactored from Peanuts Native's
-// engine/peanuts/import/nx_nca.c, engine/host/nsp_toc.h, and packer/nsp.py (davdxpx, igawa6).
+// the importer's NCA reader, engine/host/nsp_toc.h, and packer/nsp.py (davdxpx, igawa6).
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek, Write};

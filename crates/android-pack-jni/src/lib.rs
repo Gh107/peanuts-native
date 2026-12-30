@@ -20,8 +20,11 @@
 //! - `nativeVerifyAndFilterFeed`
 //! - `nativePlanStreamingOverlay`
 //! - `nativeSetTrust`
+//!
+//! and the importer behind `dev.peanuts.importer.Native` (`importer.rs`).
 
 pub mod feed;
+mod importer;
 mod jvm;
 pub mod nsp_direct;
 pub mod oldkit;
@@ -1168,7 +1171,7 @@ fn split_shaders_to_dir_with(
     let mode_trimmed = mode_str.trim();
 
     let resolved_mode: String = if mode_trimmed == "nspdirect" || ((mode_trimmed.is_empty() || mode_trimmed == "auto") && meta.is_dir() && nsp_direct::is_direct(input_path)) {
-        // a direct NSP/XCI dump folder (nsp-direct.tsv): the extracted ExeFS, the encrypted RomFS and add-ons through libnximport
+        // a direct NSP/XCI dump folder (nsp-direct.tsv): the extracted ExeFS, the encrypted RomFS and add-ons where they are
         nsp_direct::scan(input_path, &mut collector)?;
         "nspdirect".to_string()
     } else if mode_trimmed.is_empty() || mode_trimmed == "auto" {

@@ -7,7 +7,7 @@ damaged update, stopped the shader split with a raw struct.error and a Retry tha
   that says the game file is damaged and names it, and a pack table that points outside the file does the same for trinity_shaders.
 - The app: the source checks say the importer's messages carry the words dev.peanuts.build.Compressed.failure looks for (its card words, beside the cut-off
   file's of #697, are tested in test_compressed.py), and that the build and the split's failure end as FILE_DAMAGED (the game's sheet, no Retry).
-The importer's check itself is tested in C (engine/peanuts/import/tests/verify_test.c); PrepareText's words in PrepareTextJvmTest. No game data."""
+The importer's check itself is tested in C (tests/native/import/verify_test.c); PrepareText's words in PrepareTextJvmTest. No game data."""
 import io
 import os
 import re
@@ -252,10 +252,10 @@ class Wiring(unittest.TestCase):
 
     def test_the_importers_words(self):   # every message of the check carries the words Compressed.failure looks for, after "<file>: <role>"
         mark = re.search(r'String DAMAGED = "([^"]+)"', self.src('app/src/main/java/dev/peanuts/build/Compressed.java')).group(1)
-        v = self.src('crates/rt-host/src/nx_verify.rs'); n = self.src('engine/peanuts/import/nximport.c')
-        self.assertIn(f'err!(c"%s{mark}%s", $what, why.as_ptr())', v)
-        self.assertGreaterEqual(n.count(f'"%s{mark}%s is %llu bytes'), 2)
-        for role in ('"%s: the base game"', '"%s: the update v%u"', '"%s: the DLC %016llx"'): self.assertIn(role, n)
+        v = self.src('crates/archives/src/import/verify.rs'); n = self.src('crates/archives/src/import/package.rs')
+        self.assertIn(f'nx_err!("{{}}{mark}{{why}}", self.what)', v)
+        self.assertEqual(n.count(f'"{{what}}{mark}{{}} is '), 2)
+        for role in ('"{f}: the base game"', '"{f}: the update v{}"', '"{f}: the DLC {:016x}"'): self.assertIn(role, n)
 
 
 if __name__ == '__main__':

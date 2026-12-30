@@ -3,7 +3,7 @@
 //! The importer's AES-128 (engine/peanuts/import/nx_crypto.h): the archive reader's cipher behind the C functions.
 use core::ffi::{c_char, c_int};
 
-#[path = "../../archives/src/aes_raw.rs"]
+#[path = "../../../../../crates/archives/src/aes_raw.rs"]
 pub(crate) mod aes_raw;
 use aes_raw::Aes;
 

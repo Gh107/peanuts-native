@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	now_s			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	nup_read			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	path_of			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	plat_sha256			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	ranges			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench
+function	rnd			gone			replaced by tests/native/import/nsp_test.c and nximport_cli bench

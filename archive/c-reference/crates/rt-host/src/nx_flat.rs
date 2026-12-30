@@ -7,7 +7,7 @@ use core::{
     slice,
 };
 
-#[path = "../../archives/src/nx/flat_raw.rs"]
+#[path = "../../../../../crates/archives/src/nx/flat_raw.rs"]
 mod flat_raw;
 use flat_raw::RomfsEnt;
 const _: () = assert!(size_of::<RomfsEnt>() == 24 && offset_of!(RomfsEnt, is_dir) == 22);
@@ -66,7 +66,7 @@ impl table_raw::Entry for ImageEntry {
     }
 }
 
-#[path = "../../archives/src/nx/table_raw.rs"]
+#[path = "../../../../../crates/archives/src/nx/table_raw.rs"]
 mod table_raw;
 use table_raw::{Layout, Tables};
 

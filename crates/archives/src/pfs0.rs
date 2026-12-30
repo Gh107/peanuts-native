@@ -3,7 +3,7 @@
 //
 // Partition File System (PFS0) streaming reader and fixture builder.
 // Format layout and validation refactored from Peanuts Native's
-// engine/peanuts/import/nx_nca.c, engine/host/nsp_toc.h, and packer/nsp.py (davdxpx, igawa6).
+// the importer's NCA reader, engine/host/nsp_toc.h, and packer/nsp.py (davdxpx, igawa6).
 
 use std::collections::HashSet;
 use std::io::{Read, Seek, Write};

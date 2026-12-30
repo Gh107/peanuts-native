@@ -1,86 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The game code taken out of a dump over an earlier version's (nximport_extract_exefs), with nx_direct.c as it is and a fault at every step of the swap, or the process
+// The game code taken out of a dump over an earlier version's (nximport_extract_exefs), with a fault at every step of the swap, or the process
 // killed there: the earlier version stays whole until the new one is in place, or comes back with the next run. And an ExeFS whose hash layers are damaged is refused. No game data: the importer's own fixture. t_extract_exefs FOLDER
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "nsp_fixture.h"
+
 static int ops, fail_at, fail_for, steps, kill_at, no_stage, folders_stay, hide_main, blind, no_way_back, stuck;
 // `fail_for` renames and new folders fail from call `fail_at` on
 static int faulty(void) {
     ops++;
-    if (!fail_at || ops < fail_at || ops >= fail_at + fail_for) return 0;
-    errno = EIO;
-    return 1;
+    return fail_at && ops >= fail_at && ops < fail_at + fail_for;
 }
 static void step(void) { if (++steps == kill_at) _exit(9); }
 static int ends(const char *p, const char *end) { return strlen(p) > strlen(end) && !strcmp(p + strlen(p) - strlen(end), end); }
-static int is_folder(const char *p);
-static int t_stat(const char *p, struct stat *st) {
-    if (blind && ends(p, "/out/base")) { errno = EIO; return -1; }
-    return stat(p, st);
-}
-static int t_rename(const char *a, const char *b) {
-    step();
-    if (faulty() || (no_way_back && strstr(a, "/old-"))) { errno = EIO; return -1; }
-    if (folders_stay && is_folder(a)) { errno = EPERM; return -1; }   // #2524
-    return rename(a, b);
-}
-static struct dirent *t_readdir(DIR *d) {
-    struct dirent *e = readdir(d);
-    if (hide_main == 1 && e && !strcmp(e->d_name, "main")) { errno = EIO; return NULL; }   // the listing breaks off
-    if (hide_main == 2 && e && !strcmp(e->d_name, "main")) return readdir(d);              // or leaves an entry out
-    return e;
-}
-static DIR *t_opendir(const char *p) { if (stuck && strstr(p, "/old-")) { errno = EIO; return NULL; } return opendir(p); }
-static int t_open(const char *p, int how, ...) {
-    if (no_way_back && strstr(p, "/old-")) { errno = EIO; return -1; }
-    va_list a; va_start(a, how); int mode = how & O_CREAT ? va_arg(a, int) : 0; va_end(a);
-    return open(p, how, mode);
-}
-static int t_mkdir(const char *p, mode_t m) {
-    step();
-    if (no_stage && ends(p, "/.staging")) { errno = EIO; return -1; }
-    return faulty() ? -1 : mkdir(p, m);
-}
-static int t_unlink(const char *p) {
-    step();
-    return unlink(p);
-}
-static int t_rmdir(const char *p) {
-    step();
-    return rmdir(p);
-}
-static int t_fsync(int fd) { step(); (void)fd; return 0; }   // (the test's own disk does not wait for each)
-#include "nx_compat.h"
-#undef nx_mkdir
-#define nx_mkdir t_mkdir
-#define rename t_rename
-#define readdir t_readdir
-#define opendir t_opendir
-#define open t_open
-#define unlink t_unlink
-#define rmdir t_rmdir
-#define fsync t_fsync
-#define stat(p, st) t_stat(p, st)
-#include "nx_direct.c"
-#undef rename
-#undef readdir
-#undef opendir
-#undef open
-#undef unlink
-#undef rmdir
-#undef fsync
-#undef stat
-#include "tests/nsp_fixture.h"
-
 static int is_folder(const char *p) { struct stat st; return !lstat(p, &st) && S_ISDIR(st.st_mode); }
+// What the importer is about to do (rust_api.h): 0, or the error it gets
+static int disk(int what, const char *p) {
+    switch (what) {
+    case ST_RENAME:
+        step();
+        if (faulty() || (no_way_back && strstr(p, "/old-"))) return EIO;
+        if (folders_stay && is_folder(p)) return EPERM;   // #2524
+        return folders_stay == 2 && strstr(p, "/.staging/") && !ends(p, ".partial") ? EPERM : 0;   // nor a file from folder to folder: it is copied
+    case ST_LISTED: return hide_main && ends(p, "/main") ? hide_main == 1 ? EIO : -1 : 0;   // the listing breaks off, or leaves an entry out
+    case ST_LIST: return stuck && strstr(p, "/old-") ? EIO : 0;
+    case ST_OPEN: case ST_CREATE: return no_way_back && strstr(p, "/old-") ? EIO : 0;
+    case ST_MKDIR:
+        step();
+        return (no_stage && ends(p, "/.staging")) || faulty() ? EIO : 0;
+    case ST_LOOK: return blind && ends(p, "/out/base") ? EIO : 0;
+    case ST_SYNC: step(); return -1;   // (the test's own disk does not wait for each)
+    case ST_REMOVE: case ST_RMDIR: step();
+    }
+    return 0;
+}
+
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("wrong (line %d): ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
 
@@ -135,6 +96,7 @@ int main(int argc, char **argv) {
     snprintf(p, sizeof p, "%s/prod.keys", dir);
     fx_keys_make(&k, p);
     if (nximport_keys(p)) return 2;
+    nx_test_disk_hook(disk);
     const uint64_t id = 0x0100AAAA0000B000ull;
     snprintf(tid, sizeof tid, "%016llx", (unsigned long long)id);
     snprintf(out, sizeof out, "%s/out", dir);
@@ -148,7 +110,7 @@ int main(int argc, char **argv) {
     CHECK(v[0].sum != v[1].sum, "the two versions differ");
 
     int kept = 0, later = 0, taken = 0;
-    for (folders_stay = 0; folders_stay < 2; folders_stay++) for (int from = 0; from < 2; from++) for (int to = 0; to < 2; to++) {
+    for (folders_stay = 0; folders_stay < 3; folders_stay++) for (int from = 0; from < 2; from++) for (int to = 0; to < 2; to++) {
         for (int at = 1;; at++) {
             fail_at = 0;
             CHECK(!extract(v[from].in, v[from].n) && sum(out) == v[from].sum, "version %d is there", from);
@@ -167,7 +129,7 @@ int main(int argc, char **argv) {
         }
     }
     int kills = 0;
-    for (folders_stay = 0; folders_stay < 2; folders_stay++) for (int from = 0; from < 2; from++) for (int at = 1;; at++) {
+    for (folders_stay = 0; folders_stay < 3; folders_stay++) for (int from = 0; from < 2; from++) for (int at = 1;; at++) {
         const int to = !from;
         CHECK(!extract(v[from].in, v[from].n) && sum(out) == v[from].sum, "version %d is there", from);
         if (!killed(v[to].in, v[to].n, at)) break;
@@ -222,7 +184,7 @@ int main(int argc, char **argv) {
     stuck = 1;
     CHECK(extract(v[1].in, v[1].n) && strstr(nximport_last_error(), "cannot clear"), "it stops: %s", nximport_last_error());
     stuck = 0;
-    CHECK((unlink)(p) == 0 && !rmdir(q), "the leftover is as it was");
+    CHECK(unlink(p) == 0 && !rmdir(q), "the leftover is as it was");
     snprintf(q, sizeof q, "%s/.staging", out); rmdir(q);
     CHECK(sum(out) == v[0].sum, "and the version that was there is whole");
 
@@ -232,7 +194,7 @@ int main(int argc, char **argv) {
     snprintf(p, sizeof p, "%s/alias", dir);
     CHECK(!symlink(out, p), "a second name of the folder");
     snprintf(alias, sizeof alias, "%s/alias/base/game.nsp", dir);
-    CHECK(!(rename)(g.base, in_place), "the dump lies in base/");
+    CHECK(!rename(g.base, in_place), "the dump lies in base/");
     uint64_t with_dump = sum(out);
     for (folders_stay = 0; folders_stay < 2; folders_stay++) for (int i = 0; i < 2; i++) {
         const char *inside[] = {i ? alias : in_place, g.upd};
@@ -241,7 +203,7 @@ int main(int argc, char **argv) {
         if (fails) return 1;   // the dump is lost, and the rest needs it
     }
     folders_stay = 0;
-    CHECK(!(rename)(in_place, g.base) && !extract(v[1].in, v[1].n) && sum(out) == v[1].sum, "moved out, it imports");
+    CHECK(!rename(in_place, g.base) && !extract(v[1].in, v[1].n) && sum(out) == v[1].sum, "moved out, it imports");
 
     // A byte of the hash table of the base's ExeFS
     CHECK(!extract(v[1].in, v[1].n), "the update again");

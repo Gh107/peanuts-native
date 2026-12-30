@@ -1,0 +1,17 @@
+kind	name	function	commit	fate	where	test	why
+function	bytes_are			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	dump			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	extract			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	jpeg			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	nacp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	npdm_matches			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	pkg			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	pkg_of			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rec			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	recs			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rm_cb			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	text_is			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	types_are			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	view			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	write_file			gone			replaced by the same file in tests/native/import, over the Rust importer

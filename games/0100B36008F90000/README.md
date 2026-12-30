@@ -41,7 +41,7 @@ The game holds 30 fps on the Switch (present interval 2) behind its own FPS lock
 
 ## Importing
 
-The 7.0.0 update's large NCZ has 157,670 ranges, past the importer's limit of 65,536 (`NCZ_MAXSEC` in `engine/peanuts/import/nx_ncz.c`): the import stops with "has a bad range table (157670 ranges): the file is damaged", though nsz verifies the file. Decompressed to an NSP first, it imports.
+The 7.0.0 update's large NCZ has 157,670 ranges, past the importer's limit of 65,536 (`crates/archives/src/import/ncz.rs`): the import stops with "has a bad range table (157670 ranges): the file is damaged", though nsz verifies the file. Decompressed to an NSP first, it imports.
 
 ## Open
 

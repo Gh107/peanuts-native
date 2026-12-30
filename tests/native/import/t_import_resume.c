@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// An import killed while it writes the .nup goes on where its log ends (crates/rt-host/src/nx_resume.rs), with nximport.c as it is: the process ends at a write or a
-// sync, again while it goes on, and the .nup must be the one an import in one go makes. Other inputs, a .nup that lost its end and a log of nothing start over or go
+// An import killed while it writes the .nup goes on where its log ends (crates/archives/src/import/resume.rs): the process ends at a write or a sync, again
+// while it goes on, and the .nup must be the one an import in one go makes. Other inputs, a .nup that lost its end and a log of nothing start over or go
 // on as far as they hold. No game data: the importer's fixture dumps (made-up keys), plain, in blocks and solid.
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -9,43 +9,17 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-static int steps, kill_at;
-static void step(void) { if (++steps == kill_at) _exit(9); }
-static ssize_t t_pwrite(int fd, const void *b, size_t n, off_t at) { step(); return pwrite(fd, b, n, at); }
-static int t_fsync(int fd) { step(); (void)fd; return 0; }
-static int t_ftruncate(int fd, off_t n) { step(); return ftruncate(fd, n); }
-static int t_unlink(const char *p) { step(); return unlink(p); }
-#include "nx_compat.h"
-#define pwrite t_pwrite
-#define fsync t_fsync
-#define ftruncate t_ftruncate
-#define unlink t_unlink
-#define nx_resume_save t_save
-#define nx_resume_load t_load
-#include "nximport.c"
-#undef nx_resume_save
-#undef nx_resume_load
-#undef pwrite
-#undef fsync
-#undef ftruncate
-#undef unlink
 #include "ncz_fixture.h"
 
-// the log after every written slot or every few, not each 128 MiB; and how many files an import found there
-static int every = 1, slots;
-static unsigned resumed, parts;   // files, and files in their middle
-void nx_resume_save(NxResume *r, NxNode *const *files, uint32_t done, uint64_t end, uint64_t bytes, const NxSha256 *state);
-void nx_resume_load(NxResume *r, const uint8_t seed[32], NxNode *const *files, uint32_t nf, uint64_t blob, uint64_t nup_size);
-void t_save(NxResume *r, NxNode *const *files, uint32_t n, uint64_t end, uint64_t bytes, const NxSha256 *state) {
-    if (++slots % every) return;
-    r->synced = end - (128u << 20);
-    nx_resume_save(r, files, n, end, bytes, state);
+static int steps, kill_at;
+static int disk(int what, const char *path) {
+    (void)path;
+    if ((what == ST_WRITE || what == ST_TRUNCATE || what == ST_SYNC || what == ST_REMOVE) && ++steps == kill_at) _exit(9);
+    return what == ST_SYNC ? -1 : 0;   // (the test's own disk does not wait for each)
 }
-void t_load(NxResume *r, const uint8_t seed[32], NxNode *const *files, uint32_t nf, uint64_t blob, uint64_t size) {
-    nx_resume_load(r, seed, files, nf, blob, size);
-    resumed = r->files;
-    parts += r->part > 0;
-}
+// the writer's slot is 16 KiB, not 4 MiB, so that the fixture's files go through several, and the log follows every slot or every few, not each 128 MiB
+#define SLOT (16u << 10)
+static void log_every(int slots) { nx_test_tune(1, (uint64_t)slots * SLOT - SLOT + 1); }
 
 static int fails, checks;
 static char dir[500], out[600], done[620];
@@ -56,9 +30,12 @@ static int same(const char *a, const char *b) {
     while (c == d && c != EOF) { c = getc(x); d = getc(y); }
     fclose(x); fclose(y); return c == d;
 }
+static uint64_t resumed, parts;   // the files the last import found there, and how often one began in the middle of a file
 static int import(const char *to, const char **in, int n) {
-    steps = slots = 0; resumed = 0;
-    return nximport_write_nup(to, in, n, "0100bbbb0000c000", NULL, NULL);
+    steps = 0;
+    int rc = nximport_write_nup(to, in, n, "0100bbbb0000c000", NULL, NULL);
+    resumed = nx_test_kept(0); parts += nx_test_kept(1) != 0;
+    return rc;
 }
 // the import in a process that ends at write or sync k; -> it did
 static int killed(const char **in, int n, int k) {
@@ -69,7 +46,7 @@ static int killed(const char **in, int n, int k) {
 }
 static void goes_on(const char *what, const char *ref, const char **in, int n) {
     unlink(out); unlink(done);
-    int whole = import(out, in, n) ? 0 : steps; unsigned most = 0;
+    int whole = import(out, in, n) ? 0 : steps; uint64_t most = 0;
     check(whole > 20 && same(out, ref) && access(done, F_OK), what, 0);
     for (int i = 1; i <= 12; i++) {
         int k = whole * i / 12;
@@ -80,7 +57,7 @@ static void goes_on(const char *what, const char *ref, const char **in, int n) {
         if (resumed > most) most = resumed;
         if (i > 9) check(resumed > 0 && steps < whole, "files were kept", k);
     }
-    printf("%s: %d writes, at most %u files kept\n", what, whole, most);
+    printf("%s: %d writes, at most %llu files kept\n", what, whole, (unsigned long long)most);
 }
 
 int main(int argc, char **argv) {
@@ -92,6 +69,7 @@ int main(int argc, char **argv) {
     snprintf(nsz, sizeof nsz, "%s/base-b14.nsz", dir); snprintf(solid, sizeof solid, "%s/base-solid.nsz", dir);
     fx_keys_make(&k, keys);
     if (nximport_keys(keys)) return 2;
+    nx_test_disk_hook(disk); nx_test_tune(0, SLOT); log_every(1);
     fx_game(&k, dir, "plain", 0x0100BBBB0000C000ull, 0, 0, &g); uint64_t rnd = fx_state;
     fx_addon(&k, dir, "dlc", 0x0100BBBB0000C000ull, 1, FX_TIK_COMMON, 3, &a);
     fx_state = rnd;   // the same files again: the writer takes each one's bytes back
@@ -125,7 +103,7 @@ int main(int argc, char **argv) {
     // Where the twin's files go in and are taken back, killed at every step: once with the log of this .nup, once with the log of one deleted since, which must
     // not speak for the new one
     for (int i = 0; i < 100; i++) {
-        every = i < 50 ? 3 : 7;
+        log_every(i < 50 ? 3 : 7);
         if (i % 50 == 0) { unlink(out); unlink(done); whole = import(out, plain, 5) ? 0 : steps; }
         int k = whole * 86 / 100 - 2 * (i % 50);
         unlink(out);
@@ -137,8 +115,7 @@ int main(int argc, char **argv) {
         check(killed(plain, 5, k), "and one while it starts over", 2000 + i);
         check(!import(out, plain, 5) && same(out, ref), "a log older than its .nup", 2000 + i);
     }
-    every = 1;
     check(parts > 20, "files went on in their middle", (int)parts);
-    printf("%d checks, %d failed; %u times in the middle of a file\n", checks, fails, parts);
+    printf("%d checks, %d failed; %llu times in the middle of a file\n", checks, fails, (unsigned long long)parts);
     return fails != 0;
 }

@@ -121,7 +121,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('else if (tried != null) tried.dpadShape(i, padWide[i], padTall[i], padCentre[i]);', t)   # Try presses a D-pad's own shape too
         cmake = (ROOT / 'app/src/main/cpp/CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('add_library(pntouch SHARED touch_try.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/host/android/input_map.c)', cmake)
-        self.assertEqual((ROOT / 'app/build.gradle').read_text(encoding='utf-8').count("['nximport', 'pntouch']"), 2)   # both ways the app links its hosts
+        self.assertEqual((ROOT / 'app/build.gradle').read_text(encoding='utf-8').count("['pntouch']"), 2)   # both ways the app links its hosts
 
     def test_the_default_grows_on_a_large_screen_only_untouched(self):
         t = VIEW.read_text(encoding='utf-8')

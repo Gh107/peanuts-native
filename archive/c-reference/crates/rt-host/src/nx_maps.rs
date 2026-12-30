@@ -6,7 +6,7 @@
 //! Compared with that C by tests/test_nx_maps_old_c.py.
 use core::slice;
 
-#[path = "../../archives/src/nx/maps_raw.rs"]
+#[path = "../../../../../crates/archives/src/nx/maps_raw.rs"]
 mod maps_raw;
 use maps_raw::{Bad, CompEntry, Reloc, Subsec, find_by_start};
 

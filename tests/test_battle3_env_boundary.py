@@ -43,7 +43,7 @@ class Battle3EnvBoundaryTests(unittest.TestCase):
             rel = p.relative_to(ROOT).as_posix()
             if "/tests/" in rel or "/test/" in rel:
                 continue
-            if rel.startswith(("engine/peanuts/import/", "engine/peanuts/pack_worker/", "engine/peanuts/rt/")):
+            if rel.startswith(("engine/peanuts/pack_worker/", "engine/peanuts/rt/")):
                 continue
             self.assertIn(rel, checked, f"Not checked by check_no_hotpath_env: {rel}")
 

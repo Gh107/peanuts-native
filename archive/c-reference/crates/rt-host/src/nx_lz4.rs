@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 use core::{ffi::c_long, mem::MaybeUninit, slice};
 
-#[path = "../../archives/src/lz4_raw.rs"]
+#[path = "../../../../../crates/archives/src/lz4_raw.rs"]
 mod lz4_raw;
 use lz4_raw::decode;
 

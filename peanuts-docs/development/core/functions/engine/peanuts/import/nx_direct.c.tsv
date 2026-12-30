@@ -1,5 +1,32 @@
 kind	name	function	commit	fate	where	test	why
-function	build_flat_index			moved	crates/rt-host/src/nx_flat.rs::nx_table_index	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	Builds the index directly from the RomFS tables.
+function	build_flat_index			moved	crates/archives/src/nx/direct.rs::index	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	
 function	count_nx_tree			moved	crates/archives/src/nx/table_raw.rs::count	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	Counts table entries before allocation.
 function	earlier_left		8bef47a6ea	gone			replaced by the check that the whole staging folder is gone, in nximport_extract_exefs
-function	parse_tid16		50557ba3b2	moved	crates/rt-host/src/nx_select.rs::nx_dump_app	engine/peanuts/import/tests/direct_test.c::main	The Rust selector parses the base application ID.
+function	parse_tid16		50557ba3b2	moved	crates/archives/src/import/mod.rs::parse_title_id	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	bring_back			moved	crates/archives/src/import/exefs.rs::bring_back	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	cmp_aoc			gone			replaced by a sort by the add-on's index in extract_exefs
+function	copy_file_synced			moved	crates/archives/src/import/exefs.rs::copy_file	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	crypt_supported			moved	crates/archives/src/nx/direct.rs::crypt_supported	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	dump_index			moved	crates/archives/src/nx/direct.rs::index	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	ensure_keys_locked			moved	crates/archives/src/import/mod.rs::romfs_keys	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	extract_control_nacp			moved	crates/archives/src/import/exefs.rs::write_control	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	extract_pfs0_dir			gone			replaced by the loop over the files in extract_exefs (crates/archives/src/import/exefs.rs)
+function	has_ncz			gone			replaced by a search over the entries in extract_exefs and DirectRomfs::open
+function	leaf_of			moved	crates/archives/src/nx/container.rs::leaf	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	mkdirs_p			moved	crates/archives/src/import/disk.rs::make_dirs	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	nx_move_tree			moved	crates/archives/src/import/exefs.rs::move_tree	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	nximport_extract_exefs			moved	crates/archives/src/import/exefs.rs::extract_exefs	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nximport_romfs_close			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_close	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_count			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_count	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_entries			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_entries	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_find			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_find	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_names			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_names	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_open			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_open	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_read			moved	crates/nx-romfs/src/lib.rs::nximport_romfs_read	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_romfs_read_file			moved	crates/android-pack-jni/src/importer.rs::romfs_file	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	on_disk			moved	crates/archives/src/import/disk.rs::sync_dir	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	open_direct_nca			moved	crates/archives/src/nx/direct.rs::open_nca	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	rm_tree_best_effort			moved	crates/archives/src/import/disk.rs::remove_tree	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	set_aside			moved	crates/archives/src/import/exefs.rs::set_aside	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	
+function	valid_manifest_path			gone			replaced by the check of the inputs' names at the start of extract_exefs
+function	write_node_file			moved	crates/archives/src/import/exefs.rs::write	tests/test_extract_exefs.py::TestExtractExefs.test_the_earlier_version_stays_until_the_new_one_is_in_place	

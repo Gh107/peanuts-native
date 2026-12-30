@@ -1,9 +1,7 @@
-// nsp_test: the RomFS read straight from dumps (engine/peanuts/peanuts_nsp.c, the importer's run-time additions in nx_nca.c, and the host's hooks in
-// engine/host/hle_fs.c) on a Linux PC, with no game data: the dumps are written here (nsp_fixture.h) with keys made up for the test.
+// nsp_test: the RomFS read straight from dumps (crates/rt-horizon/src/nsp, and the host's hooks in engine/host/hle_fs.c) on a Linux PC, with no game data: the dumps are written here (nsp_fixture.h) with keys made up for the test.
 //   nsp_test            scratch files go to a folder of their own under $TMPDIR (else /tmp), removed at the end
 // What is checked, each against the bytes the fixture wrote:
-//   1 the importer alone: a container opened by path and by descriptor; reads at every alignment and across files, relocation ranges, subsections and
-//     compressed entries; eight threads reading one section at once; the shared cache with almost no room; the cache empty once the sections close
+//   1 a base with no RomFS, and an update that is only code
 //   2 the host: DM_ROMFS=nsp:... mounted beside the .nup the importer makes of the same dumps: the two indexes equal entry by entry, every file equal read
 //     whole and in a few thousand ranges, from eight threads at once; a base alone; an XCI; the fd:<n>/<name> form
 //   3 DM_ROMFS_OVERLAY: a replaced file and an added one come from the folder, whatever the image under it
@@ -22,7 +20,7 @@
 #include <time.h>
 #include "nximport.h"
 #include "nx_internal.h"
-#include "../../peanuts_nup.h"
+#include "../peanuts/peanuts_nup.h"
 #include "nsp_fixture.h"
 // ---- the host around hle_fs.c
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }
@@ -120,91 +118,6 @@ static int64_t index_differs(const romfs_img *a, const romfs_img *b) {
         if (x->type != y->type || x->nlen != y->nlen || memcmp(a->names + x->name, b->names + y->name, x->nlen) || x->b != y->b || (!x->type && x->a != y->a)) return (int64_t)k;
     }
     return -1;
-}
-
-// ---- 1: the importer alone. The update's RomFS section of a game, opened the way the run-time reader opens it
-typedef struct { NxContainer bc, uc; NxTitle *bt, *ut; NxNca base, upd; int sec; } Sect;
-static int sect_open(Sect *s, const FxGame *g, int by_fd) {
-    int nb, nu, bfd = -1, ufd = -1; memset(s, 0, sizeof *s);
-    if (by_fd) { bfd = open(g->base, O_RDONLY); ufd = open(g->upd, O_RDONLY); }
-    if (nx_container_open_rt(&s->bc, g->base, bfd) || nx_container_open_rt(&s->uc, g->upd, ufd)) return -1;
-    if (by_fd) { close(bfd); close(ufd); }   // the containers read their own duplicates
-    if (nx_container_titles(&s->bc, &s->bt, &nb) || nx_container_titles(&s->uc, &s->ut, &nu)) return -1;
-    char nm[48]; snprintf(nm, sizeof nm, "%s.nca", s->bt[0].program); if (nx_nca_open(&s->base, &s->bc, nx_container_find(&s->bc, nm)) || !s->base.key_ok) return -1;
-    snprintf(nm, sizeof nm, "%s.nca", s->ut[0].program); if (nx_nca_open(&s->upd, &s->uc, nx_container_find(&s->uc, nm)) || !s->upd.key_ok) return -1;
-    s->sec = nx_nca_find_section(&s->upd, NX_FS_ROMFS);
-    if (nx_nca_set_base(&s->upd, s->sec, &s->base, nx_nca_find_section(&s->base, NX_FS_ROMFS))) return -1;
-    return nx_sec_share(&s->upd, s->sec);
-}
-static void sect_close(Sect *s) { nx_nca_close(&s->upd); nx_nca_close(&s->base); free(s->bt); free(s->ut); nx_container_close(&s->bc); nx_container_close(&s->uc); }
-typedef struct { Sect *s; const FxBuf *img; int reads, bad, hot; uint64_t seed; } SectJob;
-static void *sect_run(void *arg) {   // random ranges of the data level against the image; hot: all inside one small window, so every thread wants the same entries
-    SectJob *j = arg; uint8_t *buf = malloc(300000); t_rng = j->seed;
-    for (int r = 0; r < j->reads; r++) {
-        uint64_t span = j->hot ? 200000 : j->img->n, off = rnd() % span; size_t len = 1 + (size_t)(rnd() % (rnd() % 8 ? 3000 : 250000));
-        if (off + len > j->img->n) len = (size_t)(j->img->n - off);
-        if (nx_sec_read_tc(&j->s->upd, j->s->sec, FX_HASH + off, buf, len, NULL) || memcmp(buf, j->img->p + off, len)) j->bad++;
-    }
-    free(buf); return NULL;
-}
-static int sect_threads(Sect *s, const FxBuf *img, int threads, int reads, int hot) {
-    pthread_t th[THREADS]; SectJob j[THREADS]; int bad = 0;
-    for (int i = 0; i < threads; i++) { j[i] = (SectJob){ s, img, reads, 0, hot, 0xD1B54A32D192ED03ull * (uint64_t)(i + 1) }; pthread_create(&th[i], NULL, sect_run, &j[i]); }
-    for (int i = 0; i < threads; i++) { pthread_join(th[i], NULL); bad += j[i].bad; }
-    return bad;
-}
-static void test_importer(const FxGame *g, const char *what) {
-    Sect s, sfd; uint64_t hits, misses, held, entries;
-    printf("1 the importer alone, %s\n", what);
-    CHECK(!sect_open(&s, g, 0), "the base and its update open for a run-time reader (%s)", nximport_last_error());
-    CHECK(!sect_open(&sfd, g, 1), "and by descriptor, the descriptors closed after the open");
-    CHECK(s.bc.n == sfd.bc.n && s.uc.n == sfd.uc.n && !memcmp(s.bc.e, sfd.bc.e, sizeof *s.bc.e * (size_t)s.bc.n), "the same container either way");
-    { const NxBktr *b = s.upd.sec[s.sec].bktr; const NxComp *c = s.upd.sec[s.sec].comp; uint32_t from_base = 0, t[4] = { 0, 0, 0, 0 };   // the fixture is what it is meant to be
-      for (uint32_t i = 0; b && i < b->nr; i++) from_base += !b->r[i].patch;
-      for (uint32_t i = 0; c && i < c->n; i++) t[c->e[i].type & 3]++;
-      CHECK(b && from_base > 5 && b->nr - from_base > 5 && b->ns > 2, "the patch maps %u ranges of the base and carries %u, in %u subsections", from_base, b ? b->nr - from_base : 0, b ? b->ns - 1 : 0);
-      if (c) CHECK(c->n > 682 && t[3] > 100 && t[0] > 20 && t[1], "its compression table has %u entries in more than one set: %u LZ4, %u stored, %u zeros", c->n, t[3], t[0], t[1]); }
-    { int bad = 0; uint8_t *a = malloc(g->uimg.n), *b = malloc(g->uimg.n);   // whole, then the same bytes through the other open
-      if (nx_sec_read_tc(&s.upd, s.sec, FX_HASH, a, g->uimg.n, NULL) || memcmp(a, g->uimg.p, g->uimg.n)) bad++;
-      if (nx_sec_read_tc(&sfd.upd, sfd.sec, FX_HASH, b, g->uimg.n, NULL) || memcmp(b, g->uimg.p, g->uimg.n)) bad++;
-      CHECK(!bad, "the whole data level (%zu bytes) is the image the fixture wrote, by path and by descriptor", g->uimg.n); free(a); free(b); }
-    { int bad = 0; uint8_t buf[200];   // every alignment of start and end, at places spread over the image (and so over files, ranges and entries)
-      for (uint64_t at = 0; at + 200 < g->uimg.n; at += g->uimg.n / 97 + 1) for (int in = 0; in < 17; in++) for (int len = 1; len < 50; len += (len < 34 ? 1 : 7))
-          if (nx_sec_read_tc(&s.upd, s.sec, FX_HASH + at + (uint64_t)in, buf, (size_t)len, NULL) || memcmp(buf, g->uimg.p + at + in, (size_t)len)) bad++;
-      CHECK(!bad, "reads of 1 to 49 bytes at every offset inside a 16-byte block"); }
-    { NxNca t; char nm[48]; snprintf(nm, sizeof nm, "%s.nca", s.bt[0].program); const NxEntry *whole = nx_container_find(&s.bc, nm); NxEntry e = *whole;   // an NCA cut short, and one past its file's end
-      e.size = whole->size / 2; int cut = nx_nca_open(&t, &s.bc, &e); if (!cut) nx_nca_close(&t);
-      CHECK(cut && strstr(nximport_last_error(), "lies outside the NCA"), "an NCA whose section ends past the NCA's own end does not open (%s)", nximport_last_error());
-      // #1408: one whose entry ends past its file's end opens at its own header's size when those bytes hash to its name, else is cut off
-      e = *whole; e.size += 1ull << 40; int past = nx_nca_open(&t, &s.bc, &e); uint64_t got = past ? 0 : t.size; if (!past) nx_nca_close(&t);
-      CHECK(!past && got == whole->size, "one whose entry ends past its file's end opens at its own size, its bytes hashing to its name (%s)", past ? nximport_last_error() : "ok");
-      snprintf(e.name, sizeof e.name, "00000000000000000000000000000000.nca"); past = nx_nca_open(&t, &s.bc, &e); if (!past) nx_nca_close(&t);
-      CHECK(past && strstr(nximport_last_error(), "lies outside its file"), "but not one whose bytes do not: that file is cut off (%s)", nximport_last_error()); }
-    { uint8_t buf[64]; NxSection *S = &s.upd.sec[s.sec]; NxBktr *b = S->bktr; int bsec = nx_nca_find_section(&s.base, NX_FS_ROMFS);   // offsets no section has
-      CHECK(nx_sec_read_tc(&s.upd, s.sec, UINT64_MAX - 7, buf, 16, NULL) && nx_sec_read_raw(&s.base, bsec, UINT64_MAX - 7, buf, 16) &&
-            nx_sec_read_raw(&s.base, bsec, s.base.sec[bsec].size - 8, buf, 16), "a read that ends past its section, or whose end wraps around 2^64, fails");
-      // a damaged relocation table: a range of the patch's own data placed at the section's end, past it, and where its end wraps (the table is put back after)
-      NxReloc *r = NULL; for (uint32_t i = 0; b && i < b->nr; i++) if (b->r[i].patch) { r = &b->r[i]; break; }
-      if (r) { const uint64_t phys = r->phys, at[3] = { S->size, S->size + 0x4000, UINT64_MAX - 3 }; int bad = 0;
-          for (int i = 0; i < 3; i++) { r->phys = at[i]; bad += !nx_sec_read_raw(&s.upd, s.sec, r->virt, buf, 16); }
-          r->phys = phys;
-          CHECK(!bad && !nx_sec_read_raw(&s.upd, s.sec, r->virt, buf, 1), "a relocation that points at or past the patch section's end is a failed read, not an endless or an overlong one"); } }
-    CHECK(!sect_threads(&s, &g->uimg, 1, 4000, 0), "4000 random ranges, one thread");
-    CHECK(!sect_threads(&s, &g->uimg, THREADS, 3000, 0), "%d threads, 3000 random ranges each, at once", THREADS);
-    nx_shcache_stats(&hits, &misses, &held, &entries);
-    if (g->uimg.n && s.upd.sec[s.sec].compressed) {
-        CHECK(hits && misses && held <= NX_SHCACHE_BYTES, "the shared cache served them: %llu hits, %llu misses, %llu KiB in %llu entries",
-              (unsigned long long)hits, (unsigned long long)misses, (unsigned long long)(held >> 10), (unsigned long long)entries);
-        nx_shcache_budget(256 << 10);   // 32 KiB a shard: nearly every read puts an entry out
-        CHECK(!sect_threads(&s, &g->uimg, THREADS, 6000, 1), "%d threads on one 200 KB window with a 256 KiB cache", THREADS);
-        CHECK(!sect_threads(&sfd, &g->uimg, THREADS, 2000, 0), "and on the second open of the same section (its own entries in the same cache)");
-        nx_shcache_stats(NULL, NULL, &held, &entries);
-        CHECK(held <= (256 << 10) && entries, "the cache stays inside its size (%llu KiB, %llu entries)", (unsigned long long)(held >> 10), (unsigned long long)entries);
-        nx_shcache_budget(NX_SHCACHE_BYTES);
-    } else CHECK(!hits && !misses && !entries, "a plain section never touches the cache");
-    sect_close(&s); sect_close(&sfd);
-    nx_shcache_stats(NULL, NULL, &held, &entries);
-    CHECK(!held && !entries, "nothing of a closed section is left in the cache");
 }
 
 // ---- 2: the host, the dumps beside the .nup made of them
@@ -406,7 +319,7 @@ static void test_stub_base(const FxKeys *k, const FxGame *plain, const char *dir
 }
 
 static void test_base_only(const FxKeys *k, const FxGame *plain, const char *dir) {
-    FxGame g = *plain; FxNca n = {0}; FxSec *rom = &n.sec[1]; Sect s; uint8_t build[32], buf[128];
+    FxGame g = *plain; FxNca n = {0}; FxSec *rom = &n.sec[1]; uint8_t build[32]; char spec[1300], why[400] = "";
     FxSeg all = {0, FX_HASH + g.bimg.n, 0}; FxBuf image = {.n = all.len};
     fx_exefs(&n.sec[0], build);
     rom->present = 1; rom->fs_type = NX_FS_ROMFS; rom->crypt = 4; rom->data_off = FX_HASH;
@@ -414,14 +327,13 @@ static void test_base_only(const FxKeys *k, const FxGame *plain, const char *dir
     rom->body.n = rom->soff; rom->ssize = 0; rom->nsub = 0;
     snprintf(g.upd, sizeof g.upd, "%s/code-only.nsp", dir);
     fx_title(k, g.upd, TID + 0x800, TID, 1, 0x20000, &n, 0, 0, 0);
-    CHECK(!sect_open(&s, &g, 0) && !nx_sec_read_raw(&s.upd, s.sec, FX_HASH, buf, sizeof buf) && !memcmp(buf, g.bimg.p, sizeof buf),
-          "an update with no subsections reads its RomFS from the base");
-    sect_close(&s);
+    snprintf(spec, sizeof spec, "nsp:%s|%s", g.base, g.upd);
+    CHECK(mount_rom("dcode", spec, "") && !files_differ("dcode", g.bf, g.nbf), "an update with no subsections reads its RomFS from the base");
     fx_w32(rom->body.p + 0x4000 + 0x10 + 16, 1);   // the sole relocation now claims patch data
     fx_title(k, g.upd, TID + 0x800, TID, 1, 0x20000, &n, 0, 0, 0);
-    CHECK(sect_open(&s, &g, 0) && strstr(nximport_last_error(), "patch data without a subsection table"),
-          "a relocation into the patch still needs a subsection table");
-    sect_close(&s);
+    snprintf(spec, sizeof spec, "nsp:%s|%s", g.upd, g.base);   // another spec: the first one's image is shared
+    CHECK(!pn_nsp_open(spec, TID, "", why, sizeof why) && strstr(why, "patch data without a subsection table"),
+          "a relocation into the patch still needs a subsection table (%s)", why);
     free(n.sec[0].body.p); free(rom->body.p);
 }
 
@@ -437,8 +349,6 @@ int main(void) {
     if (nximport_keys(keys)) { printf("the fixture's keys do not load: %s\n", nximport_last_error()); return 2; }
     fx_game(&k, dir, "plain", TID, 0, 0, &plain); fx_game(&k, dir, "lz4", TID, 1, 0, &comp); fx_game(&k, dir, "card", TID, 0, 1, &card);
 
-    test_importer(&plain, "a plain base and its patch");
-    test_importer(&comp, "a compressed base and its compressed patch");
     test_host(&plain, "plain", dir);
     test_host(&comp, "lz4", dir);
     printf("2 the host, a base on a card (XCI) and the fd:<n>/<name> form\n");

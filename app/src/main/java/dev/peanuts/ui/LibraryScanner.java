@@ -76,7 +76,7 @@ final class LibraryScanner {
          *  a dump), and of a compressed file what unpacking (solid) and checking (block) it takes */
         long size = -1, unpack, check;
         boolean plainNsp;   // A plaintext NSP verified by the package reader.
-        int programs;       // an NSP/XCI's base or update: its program indices, bit n for program n (nximport.h)
+        int programs;       // an NSP/XCI's base or update: its program indices, bit n for program n (import/mod.rs Info)
         boolean byName;     // the file could not be read: its name's title ID, and what else it holds is not known
         boolean isNup() { return plainNsp || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
         boolean canReimport() { return !plainNsp && isNup() && file.isFile(); }

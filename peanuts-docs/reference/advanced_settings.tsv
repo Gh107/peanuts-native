@@ -203,10 +203,8 @@ DM_NVN_TEXPOOL_RANGE	developer	Memory			text			both
 DM_NVN_TSV	developer	Diagnostics			text			both						
 DM_NVN_TSV_CALLS	developer	Diagnostics			text			both						
 DM_NVN_VLOG	developer	Diagnostics			text			both						
-DM_NXIMPORT_LIB	internal	Packing			text			both						libnximport path for direct NSP/XCI RomFS reads
+DM_NXIMPORT_LIB	internal	Packing			text			both						nx-romfs path for direct NSP/XCI RomFS reads
 DM_NX_KEYS	developer	Diagnostics			text			both						
-DM_NX_READER	developer	Packing			text			both						
-DM_NX_ROMFS_LIB	internal	Packing			text			both						nx-romfs path for direct NSP/XCI RomFS reads [PEANUTS]
 DM_OE_SCRIPT	developer	Diagnostics			text			both						
 DM_OODLE_HOST	internal	Diagnostics			text			both						needs the removed Mac host
 DM_OODLE_JOB	developer	Diagnostics			text			both						

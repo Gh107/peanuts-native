@@ -285,7 +285,7 @@ class Build(unittest.TestCase):
             finally: pb.run = real
 
     def test_probe_lines(self):
-        """The lines nximport_cli probe prints (nximport_cli.c), as the builder reads them"""
+        """The lines nximport_cli probe prints (crates/nx-romfs), as the builder reads them"""
         m = pb.PROBE_FILE.match('/x/Game [0100].nsp  (2 titles, 0.31s)')
         self.assertEqual((m.group('path'), m.group('n')), ('/x/Game [0100].nsp', '2'))
         self.assertTrue(pb.PROBE_FILE.match('C:\\g\\a.xci  (1 title, 0.02s)'))

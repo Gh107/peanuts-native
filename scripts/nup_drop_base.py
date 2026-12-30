@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A .nup made before 2026-11-21 without its base package, when its newest update carries the whole game (nximport.c, nximport_set_keep_base).
+# A .nup made before 2026-11-21 without its base package, when its newest update carries the whole game (crates/archives/src/import/package.rs, keep_base).
 # An update's package holds a full RomFS, so the base package was a second copy nothing reads to play: a game whose data is one big archive the update
 # touches was twice its size (Yoshi's Crafted World 11.34 GB -> 5.67 GB). No dumps and no keys: the other packages' files are copied out of the .nup byte
 # for byte (each extent once, its codec and SHA-256 kept), the updates are marked standalone, and the base's icon, title and publisher records move to the
@@ -68,7 +68,7 @@ class Layout:
 
     def __init__(self, n, keep, metas):
         roots = [p.root for p in keep]
-        # node ids as nximport.c write_nup gives them: every directory breadth first from the package roots, then the files in directory order. A directory
+        # node ids as crates/archives/src/import/nup.rs gives them: every directory breadth first from the package roots, then the files in directory order. A directory
         # reached twice (shared by two packages) is written twice: new ids are places in this list, not old nodes
         new_dirs, i = list(roots), 0
         while i < len(new_dirs): new_dirs.extend(c for c in n._dir_kids(new_dirs[i]) if c < n.nd); i += 1

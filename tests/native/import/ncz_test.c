@@ -150,7 +150,7 @@ int main(void) {
         { const char *in[] = { p[Z_LB12], gl.upd }; same("really compressed, the LZ4 base in 4 KiB blocks", ref_lz4, in, 2, TID_LZ4); }
     } else printf("  (skipped: really compressed frames, no libzstd.so.1 on this system)\n");
     for (int refuses = 1; refuses >= 0; refuses--) {   // 1, issue #829: storage that refuses every write to a file unlinked while open (Android's FUSE on some phones)
-      nx_ncz_test_unlinked_refuses(refuses);
+      rs_removed_refuses_writes(refuses);
       const char *in[] = { p[B_SOLID], p[U_SOLID], a.path }; same(refuses ? "solid NSZs where a file unlinked while open cannot be written" : "solid NSZs", ref, in, 3, TID);
       char tmpd[700]; snprintf(tmpd, sizeof tmpd, "%s/elsewhere", dir); mkdir(tmpd, 0700); setenv("NXIMPORT_TMPDIR", tmpd, 1);
       same("  and unpacked into NXIMPORT_TMPDIR", ref, in, 3, TID); unsetenv("NXIMPORT_TMPDIR");

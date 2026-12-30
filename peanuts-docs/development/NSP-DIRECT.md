@@ -6,18 +6,18 @@ Compressed dumps (`.nsz` / `.xcz`, or an `.nsp`/`.xci` holding `.ncz` entries) f
 
 ## Architecture (Stage 1 + Stage 2)
 
-### Native reader (`engine/peanuts/import/` + `crates/rt-horizon/src/nsp/mod.rs`)
-- **`nximport_extract_exefs()` (`engine/peanuts/import/nx_direct.c`, JNI `Native.extractExefs`, CLI `nximport_cli exefs`):**
-  Validates keys, rejects NSZ/XCZ (`.ncz`), personalized tickets, AES-XTS sections, missing BKTR base dumps, sparse bases without updates, and forbidden path characters (`|`, tab, newline). Verifies ExeFS hash layers (`nx_sec_verify`), verifies the RomFS tree and every add-on DLC RomFS tree open cleanly, extracts only `base/exefs/` or `updates/<version>/exefs/` plus optional `control/control.nacp` into `<folder>/.staging/` first, and only once that is complete replaces the earlier version's `base/` and `updates/` with it and atomically writes `nsp-direct.tsv` (a failed or stopped extract leaves the earlier version as it was). A file of the player's inside those folders is never deleted: the build stops and asks for it to be moved (`NspDirect.playersFile`, and in C for the dumps themselves). Where the system refuses to rename the staged folder into place (a Galaxy Tab S9+ on Android 16, GitHub issue #2524: "Operation not permitted"), `nx_move_tree` makes the folder there and moves its files one by one, copying one that will not move.
-- **Direct RomFS reader (`nximport_romfs_*` in `nx_direct.c`, JNI `Native.readRomfsFile`):**
-  Opens `nsp:<base>[|<update>]` or `nsp:<dlc>|aoc/<index>` using hardware-accelerated AES-CTR (`aesni` on x86-64, ARMv8 Crypto Extensions on arm64-v8a) and `nx_sec_share` for lock-free concurrent reads across threads. Exposes a flat sorted BFS entry table and its binary-search lookup (`crates/archives/src/nx/flat_raw.rs`, shared with the Rust reader `archives::nx`), range reads, and a one-shot `read_file` for `RomfsCheck`.
+### Native reader (`crates/archives/src/nx/` + `crates/rt-horizon/src/nsp/mod.rs`)
+- **`extract_exefs` (`crates/archives/src/import/exefs.rs`, JNI `Native.extractExefs`, CLI `nximport_cli exefs`):**
+  Validates keys, rejects NSZ/XCZ (`.ncz`), personalized tickets, AES-XTS sections, missing BKTR base dumps, sparse bases without updates, and forbidden path characters (`|`, tab, newline). Verifies ExeFS hash layers (`import/verify.rs`), verifies the RomFS tree and every add-on DLC RomFS tree open cleanly, extracts only `base/exefs/` or `updates/<version>/exefs/` plus optional `control/control.nacp` into `<folder>/.staging/` first, and only once that is complete replaces the earlier version's `base/` and `updates/` with it and atomically writes `nsp-direct.tsv` (a failed or stopped extract leaves the earlier version as it was). A file of the player's inside those folders is never deleted: the build stops and asks for it to be moved (`NspDirect.playersFile`, and in the importer for the dumps themselves). Where the system refuses to rename the staged folder into place (a Galaxy Tab S9+ on Android 16, GitHub issue #2524: "Operation not permitted"), `nx_move_tree` makes the folder there and moves its files one by one, copying one that will not move.
+- **Direct RomFS reader (`crates/archives/src/nx/direct.rs`, JNI `Native.readRomfsFile`):**
+  Opens `nsp:<base>[|<update>]` or `nsp:<dlc>|aoc/<index>` using hardware-accelerated AES-CTR (`aesni` on x86-64, ARMv8 Crypto Extensions on arm64-v8a) and gives concurrent reads across threads. Exposes a flat sorted BFS entry table and its binary-search lookup (`crates/archives/src/nx/flat_raw.rs`), range reads, and `Native.readRomfsFile` for `RomfsCheck`.
 - **Host + companion shared live image (`crates/rt-horizon/src/nsp/mod.rs`, `engine/host/romfs_image.h`):**
   Live image cache with weak references keyed on `(spec, keys_path, title_id, main_build)` after key validation. When the host (`hle_fs.c`) and the companion (`peanuts_nup.h`) mount the same `nsp:` spec in one process, they share one `romfs_img`, one entry index, one set of open FDs, and one set of BKTR/LZ4 tables. `romfs_image_close` invokes the image's refcount callback (`fd == -2 && aux_free`) without altering the `romfs_img` layout.
-- **LZ4 cache (`engine/peanuts/import/nx_nca.c`):**
-  Compressed NCA sections share an 8-shard 16 MiB LRU cache (`NX_SHCACHE_BYTES`). Reads that cover a full LZ4 entry decode directly into the caller's buffer and bypass the cache.
+- **LZ4 cache (`crates/archives/src/nx/nca.rs`):**
+  Compressed NCA sections share an 8-shard 16 MiB LRU cache. Reads that cover a full LZ4 entry decode directly into the caller's buffer and bypass the cache.
 
 ### Direct manifest (`nsp-direct.tsv`)
-Written atomically by `nximport_extract_exefs` inside `<game home>/direct/`:
+Written atomically by `extract_exefs` inside `<game home>/direct/`:
 
 ```tsv
 format	1
@@ -29,7 +29,7 @@ aoc	1	01006AE02236D001	/path/to/game_dlc1.nsp
 ```
 
 ### Python packer and splitter (`engine/peanuts/nsp_romfs.py`, `packer/romfs.py`, `scripts/pack_dump.py`)
-- `engine/peanuts/nsp_romfs.py` (bundled in `tools.zip` via `app/build.gradle`) wraps `libnximport` via `ctypes` (`DM_NXIMPORT_LIB`, `DM_NX_KEYS`), parses `nsp-direct.tsv`, and resolves `<dir>/nsp-direct.tsv:romfs[/<subpath>]` and `<dir>/nsp-direct.tsv:aoc/<index>[/<subpath>]` into the `packer/romfs.py` view protocol (`find`, `entry`, `children`, `open_raw`, `stat`, `os.walk`, `scandir`).
+- `engine/peanuts/nsp_romfs.py` (bundled in `tools.zip` via `app/build.gradle`) wraps `libnx_romfs` (`crates/nx-romfs`) via `ctypes` (`DM_NXIMPORT_LIB`, `DM_NX_KEYS`), parses `nsp-direct.tsv`, and resolves `<dir>/nsp-direct.tsv:romfs[/<subpath>]` and `<dir>/nsp-direct.tsv:aoc/<index>[/<subpath>]` into the `packer/romfs.py` view protocol (`find`, `entry`, `children`, `open_raw`, `stat`, `os.walk`, `scandir`).
 - `_NspFile.fileno()` spills to an unlinked `TemporaryFile` lazily only when a caller invokes `romfs.mmap.mmap(f.fileno(), ...)`, and cleans it up on `close()`.
 - `scripts/pack_dump.py` recognizes direct folders (`is_direct`, `is_dump`, `version_part`, `scan`, `dlc_required_version`), returning `nsp-direct.tsv:romfs` and `nsp-direct.tsv:aoc/<index>` so `scripts/pack_android.py` and `packer/shader_split.py` work without further changes.
 
@@ -74,8 +74,8 @@ Direct mode refuses (with an actionable error message; use `.nup` import instead
 
 ## Tests and PC benchmarks
 
-- **C unit tests (`engine/peanuts/import/tests/direct_test.c`, `nsp_test.c`, `crypto_test.c`, `lz4_test.c`):**
-  Synthetic encrypted NSP, BKTR update, LZ4 compressed RomFS, XCI base + NSP update, DLC add-on, 4-thread x 1,000 random LZ4 reads, `nximport_romfs_read_file`, shared host/companion image refcount, and all refusal cases (`direct_test`: 23/23 pass).
+- **C tests over the Rust reader (`tests/native/import/direct_test.c`, `nsp_test.c`):**
+  Synthetic encrypted NSP, BKTR update, LZ4 compressed RomFS, XCI base + NSP update, DLC add-on, 4-thread x 1,000 random LZ4 reads, `readRomfsFile`, shared host/companion image refcount, and all refusal cases.
 - **Python tests (`tests/test_nsp_direct.py`):**
   End-to-end `nsp_romfs.py` + `romfs.py` (`os.walk`, `scandir`, `seek`, lazy `mmap` spill + cleanup) + `pack_dump.py` parity against synthetic encrypted NSP/LZ4/XCI/DLC fixtures (7/7 pass).
 - **Java JVM tests (`tests/test_nsp_direct_java.py`):**

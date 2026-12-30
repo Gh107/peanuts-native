@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	build_in			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	build_of			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	import_noted			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	multi			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	same_file			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	slurp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	update_program_without_base			gone			replaced by the same file in tests/native/import, over the Rust importer

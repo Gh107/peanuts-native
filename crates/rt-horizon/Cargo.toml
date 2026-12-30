@@ -16,6 +16,9 @@ rt-config = { path = "../rt-config" }
 libc = "0.2"
 
 [dev-dependencies]
+# RustCrypto's AES, the reference of the tests in the files nsp/nx.rs shares with archives
+aes.workspace = true
+ctr.workspace = true
 # the rules host_os calls by their C names (host_os/sched.rs), for the tests of it
 rt-scheduler = { path = "../rt-scheduler" }
 

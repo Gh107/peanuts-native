@@ -165,17 +165,6 @@ class ParserTests(unittest.TestCase):
             ["unattributed: failed to run custom build command for `foo v0.1.0`"],
         )
 
-    def test_parse_ctest_failures(self):
-        output = (
-            "Test #1: foo ... Passed\n"
-            "Test #2: bar ... ***Failed\n"
-            "\n"
-            "The following tests FAILED:\n"
-            "\t  2 - bar (Failed)\n"
-            "Errors while running CTest\n"
-        )
-        self.assertEqual(testlab.parse_ctest_failures(output), ["bar"])
-
     def test_parse_crlf_failures(self):
         output = (
             "Found CR bytes (CRLF) in:\n"

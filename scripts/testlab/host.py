@@ -276,23 +276,6 @@ def parse_cargo_test_failures(output: str) -> list[str]:
             ids.append(match.group(1))
     return ids
 
-def parse_ctest_failures(output: str) -> list[str]:
-    ids: list[str] = []
-    after_header = False
-    for line in output.splitlines():
-        if "The following tests FAILED:" in line:
-            after_header = True
-            continue
-        if after_header:
-            match = re.match(r"^\s*\d+\s+-\s+(\S+)", line)
-            if match:
-                ident = match.group(1)
-                if ident not in ids:
-                    ids.append(ident)
-            elif line.strip() and not line.startswith(" "):
-                after_header = False
-    return ids
-
 def parse_crlf_failures(output: str) -> list[str]:
     ids: list[str] = []
     found = False
@@ -528,47 +511,6 @@ def _peanuts_tests_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutc
         )
     return StepOutcome(exit_code=0, log=log_path, note=f"{len(tests)} files passed")
 
-def _importer_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
-    build_dir = ctx.build_dir / "runner-temp" / "nximport"
-    jobs = str(max(1, min(4, os.cpu_count() or 4)))
-    commands = [
-        (
-            "cmake-configure",
-            [
-                "cmake",
-                "-S",
-                "engine/peanuts/import",
-                "-B",
-                str(build_dir),
-                "-DCMAKE_BUILD_TYPE=Release",
-            ],
-        ),
-        (
-            "cmake-build",
-            ["cmake", "--build", str(build_dir), "-j", jobs],
-        ),
-        (
-            "ctest",
-            ["ctest", "--test-dir", str(build_dir), "--output-on-failure"],
-        ),
-    ]
-    failures: list[str] = []
-    ctest_output = ""
-    for label, cmd in commands:
-        _write_log(log_path, f"\n=== {label} ===\n")
-        proc = _run_logged(cmd, log_path, env=ctx.env, cwd=ctx.repo, timeout=1200)
-        if proc.returncode != 0:
-            if label == "ctest":
-                ctest_output = (proc.stdout or "") + (proc.stderr or "")
-                parsed = parse_ctest_failures(ctest_output)
-                failures.extend(parsed or [label])
-            else:
-                failures.append(label)
-            break
-    if failures:
-        return StepOutcome(failures=failures, log=log_path, exit_code=1)
-    return StepOutcome(exit_code=0, log=log_path, note="importer configure, build and ctest passed")
-
 def _profiles_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
     commands = [
         ("check-profiles.sh", True, ["sh", "scripts/check-profiles.sh"]),
@@ -699,8 +641,6 @@ def execute_step(step: Step, log_path: Path, ctx: RunContext) -> StepOutcome:
         return _clippy_step(step, log_path, ctx)
     if step.kind == "peanuts_tests":
         return _peanuts_tests_step(step, log_path, ctx)
-    if step.kind == "importer":
-        return _importer_step(step, log_path, ctx)
     if step.kind == "profiles":
         return _profiles_step(step, log_path, ctx)
     if step.kind == "desktop_build":
@@ -782,7 +722,6 @@ STEPS: tuple[Step, ...] = (
     ),
     Step("rust_clippy", (1,), "clippy", description="cargo clippy -D warnings"),
     Step("peanuts_tests", (1,), "peanuts_tests", description="tests/test_*.py loop"),
-    Step("peanuts_importer", (1,), "importer", description="importer CMake build + ctest"),
     Step("peanuts_profiles", (1,), "profiles", description="profile/runtime checks"),
 )
 

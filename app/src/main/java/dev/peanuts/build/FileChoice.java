@@ -9,7 +9,7 @@ import java.util.TreeSet;
 
 /**
  * What a build takes in from the game's files (GitHub issue #867): which update, and which add-on contents (DLC) stay out, whatever else the files hold. One
- * file can hold the game, its update and its DLC, so a file left out is not enough: the importer takes it from here (nximport.h NxTake). No Android class:
+ * file can hold the game, its update and its DLC, so a file left out is not enough: the importer takes it from here (import/package.rs Take). No Android class:
  * FileChoiceJvmTest drives it.
  */
 public final class FileChoice {

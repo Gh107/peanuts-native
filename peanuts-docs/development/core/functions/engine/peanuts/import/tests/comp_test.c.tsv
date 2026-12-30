@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	die			gone			replaced by the comparison of LZ4 sections in tests/test_importer_old_c.py
+function	dump			gone			replaced by the comparison of LZ4 sections in tests/test_importer_old_c.py
+function	main			gone			replaced by the comparison of LZ4 sections in tests/test_importer_old_c.py
+function	u32			gone			replaced by the comparison of LZ4 sections in tests/test_importer_old_c.py
+function	u64			gone			replaced by the comparison of LZ4 sections in tests/test_importer_old_c.py

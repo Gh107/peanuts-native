@@ -1,9 +1,78 @@
 kind	name	function	commit	fate	where	test	why
 function	nca_checks		13a1e82042	gone			replaced by sec_checks, which block NCZs share, and the size check in job_nca
-function	intern			moved	crates/rt-host/src/nx_resume.rs::nx_nup_names	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
-function	sha_insert			moved	crates/rt-host/src/nx_resume.rs::nx_sha_put	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
-function	sha_lookup			moved	crates/rt-host/src/nx_resume.rs::nx_sha_find	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
-function	sha_slot			moved	crates/rt-host/src/nx_resume.rs::slot	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	intern			moved	crates/archives/src/import/nup.rs::names	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	sha_insert			gone			replaced by a map by size and hash in Writer::blob
+function	sha_lookup			gone			replaced by a map by size and hash in Writer::blob
+function	sha_slot			gone			replaced by a map by size and hash in Writer::blob
 function	sum_sizes			gone			replaced by a sum over the list of files in write_nup
 function	collect_files			gone			replaced by the walk over the folders in write_nup, which gives each file its step
 function	write_all			gone			replaced by nx_pwrite_all: the same function under a name nx_ncz.rs can call
+function	add_pkg			moved	crates/archives/src/import/package.rs::added	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	advance			moved	crates/archives/src/import/nup.rs::advance	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	base_share			moved	crates/archives/src/import/nup.rs::same_as	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	cmp_off			gone			replaced by a sort by the files' places in crates/archives/src/import/nup.rs write
+function	ctl_read			moved	crates/archives/src/import/control.rs::for_package	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	cut_file			moved	crates/archives/src/import/disk.rs::truncate	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	entry_sha_is			moved	crates/archives/src/import/package.rs::entry_is	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	ext_cb			moved	crates/archives/src/import/mod.rs::nup_extract	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	fill_info			gone			replaced by the values Info of import::probe
+function	font_all			moved	crates/archives/src/import/fonts.rs::all	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	font_scan			moved	crates/archives/src/import/fonts.rs::folder	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	font_scan_zip			moved	crates/archives/src/import/fonts.rs::zip	crates/archives/src/import/zip.rs::keeps_the_nca_members	
+function	font_try_avatar			gone			replaced by Scan::nca and small_files (crates/archives/src/import/fonts.rs)
+function	font_try_cjk			moved	crates/archives/src/import/fonts.rs::cjk_fonts	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	font_try_mii			gone			replaced by Scan::nca and small_files (crates/archives/src/import/fonts.rs)
+function	font_try_nca			moved	crates/archives/src/import/fonts.rs::file	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	font_try_nca_fd			moved	crates/archives/src/import/fonts.rs::nca	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	font_try_zip_deflate			moved	crates/archives/src/import/fonts.rs::inflate_to	crates/archives/src/import/fonts.rs::a_deflated_member	
+function	font_write_avatar			gone			replaced by write_set (crates/archives/src/import/fonts.rs) with its folder
+function	font_write_mii			gone			replaced by write_set (crates/archives/src/import/fonts.rs) with its folder
+function	font_write_set			moved	crates/archives/src/import/fonts.rs::write_set	crates/archives/src/import/fonts.rs::a_set_replaces_the_folder_whole	
+function	job_nca			moved	crates/archives/src/import/package.rs::open	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	job_ncz_bytes			moved	crates/archives/src/import/mod.rs::ncz_of	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	leaf_of			moved	crates/archives/src/nx/container.rs::leaf	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	mii_name_ok			moved	crates/archives/src/import/fonts.rs::plain_name	crates/archives/src/import/fonts.rs::only_plain_names_become_paths	
+function	ncz_bytes			moved	crates/archives/src/import/mod.rs::probe	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	ncz_whole			moved	crates/archives/src/import/package.rs::ncz_whole	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nup_close			gone			replaced by the drop of a NupReader
+function	nup_open			gone			replaced by NupReader (crates/archives/src/nup.rs)
+function	nup_walk			moved	crates/archives/src/import/mod.rs::nup_files	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nx_pwrite_all			moved	crates/archives/src/import/disk.rs::write_at	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	nx_threads			moved	crates/archives/src/import/mod.rs::threads	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_cancel			moved	crates/archives/src/import/mod.rs::cancel	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_firmware_fonts			moved	crates/archives/src/import/fonts.rs::firmware_fonts	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_icon			moved	crates/archives/src/import/mod.rs::icon	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nximport_nup_extract			moved	crates/archives/src/import/mod.rs::nup_extract	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_probe			moved	crates/archives/src/import/mod.rs::probe	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_probe_all			moved	crates/archives/src/import/mod.rs::probe	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nximport_set_keep_base			gone			replaced by Request::keep_base (crates/archives/src/import/package.rs)
+function	nximport_set_program			gone			replaced by Request::program (crates/archives/src/import/package.rs)
+function	nximport_set_threads			moved	crates/archives/src/import/mod.rs::set_threads	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_verify_nup			moved	crates/archives/src/import/mod.rs::nup_files	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nximport_write_nup			moved	crates/archives/src/import/package.rs::write_nup	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nximport_write_nup_take			moved	crates/archives/src/import/package.rs::write_packages	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	parse_tid			moved	crates/archives/src/import/mod.rs::parse_title_id	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	pipe_hasher			moved	crates/archives/src/import/nup.rs::hasher	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	pipe_stop			gone			replaced by the scope of the threads in Writer::blob
+function	pipe_worker			moved	crates/archives/src/import/nup.rs::worker	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	pkg_meta			moved	crates/archives/src/import/package.rs::add_meta	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	prep_tick			gone			replaced by the callback in Job::ncz_whole
+function	push			gone			replaced by Vec::push
+function	put16			gone			replaced by to_le_bytes
+function	put32			gone			replaced by to_le_bytes
+function	put64			gone			replaced by to_le_bytes
+function	read_bfttf			moved	crates/archives/src/import/fonts.rs::bfttf	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	report			moved	crates/archives/src/import/nup.rs::advance	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	sec_checks			moved	crates/archives/src/import/package.rs::check	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	slot_add			moved	crates/archives/src/import/nup.rs::build	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	sync_file			moved	crates/archives/src/import/disk.rs::sync	tests/test_import_resume.py::TestImportResume.test_a_killed_import_goes_on_where_it_was	
+function	taken			moved	crates/archives/src/import/package.rs::takes	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	thread_count			moved	crates/archives/src/import/mod.rs::threads	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	title_what			moved	crates/archives/src/import/package.rs::title_what	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	tlv_add			moved	crates/archives/src/import/nup.rs::meta_block	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	u32			moved	crates/archives/src/nx/read_at.rs::u32le	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	u64			moved	crates/archives/src/nx/read_at.rs::u64le	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	write_blob			moved	crates/archives/src/import/nup.rs::blob	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	write_nup			moved	crates/archives/src/import/nup.rs::write	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+branch	if (getenv("NX_DEBUG"))	nximport_write_nup_take		moved	crates/archives/src/import/mod.rs::debug	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+branch	if (j->tmp[0] && !getenv("NXIMPORT_TMPDIR"))	nximport_write_nup_take		moved	crates/archives/src/import/mod.rs::beside	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	

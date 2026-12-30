@@ -8,7 +8,7 @@
 //! shortens a name. A result that does not fit its buffer is refused, never cut: a cut path could name another file, and
 //! the player's saves are found by these rules.
 //!
-//! No other module is used here: `nsp_test` (`engine/peanuts/import/CMakeLists.txt`) compiles this file alone.
+//! No other module is used here: `nsp_test` (`engine/host/tests/nsp_host.rs`) compiles this file alone.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::slice;

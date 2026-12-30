@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	main			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	real_entries			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs

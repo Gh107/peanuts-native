@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Borrow the importer's NxTitle arrays for the duration of one lookup.
-#[path = "../../archives/src/nx/selection_raw.rs"]
+#[path = "../../../../../crates/archives/src/nx/selection_raw.rs"]
 #[allow(dead_code)] // Only the runtime formats WrongApp diagnostics.
 mod selection_raw;
 use crate::nx_nca::Title;

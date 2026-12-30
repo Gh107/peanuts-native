@@ -5,7 +5,7 @@ import android.util.Log;
 import dev.peanuts.importer.Native;
 
 /**
- * The library's face of the importer (dev.peanuts.importer.Native: nximport.h through JNI). If libnximport.so is not present or fails to load,
+ * The library's face of the importer (dev.peanuts.importer.Native: crates/archives/src/import through JNI). If libpeanuts_pack.so is not present or fails to load,
  * {@link #available()} is false and the library shows NSP/XCI files by their file names, without icons.
  */
 public interface ImporterPort {

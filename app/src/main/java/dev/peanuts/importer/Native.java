@@ -1,8 +1,8 @@
 package dev.peanuts.importer;
 
-/** The importer (engine/peanuts/import, libnximport.so): NSP/XCI/NSZ/XCZ → .nup with the user's own keys, title probing, icons, shared fonts from a firmware folder. */
+/** The importer (crates/archives/src/import, through crates/android-pack-jni/src/importer.rs in libpeanuts_pack.so): NSP/XCI/NSZ/XCZ → .nup with the user's own keys, title probing, icons, shared fonts from a firmware folder. */
 public final class Native {
-    static { System.loadLibrary("nximport"); }
+    static { System.loadLibrary("peanuts_pack"); }
     private Native() {}
     public interface Progress { void on(String step, long done, long total); }
     public static native int    keys(String prodKeysPath);

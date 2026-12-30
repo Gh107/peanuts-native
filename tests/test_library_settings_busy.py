@@ -24,8 +24,8 @@ class Busy(unittest.TestCase):
         scanner = (SRC.parent / 'LibraryScanner.java').read_text(encoding='utf-8')
         self.assertIn('if (Reimport.holds(parts(sources, t.base.file), parts(sources, s.file))) t.spare.add(s);', scanner)
         self.assertIn('Reimport.program(s.titleId, n)', scanner, 'a multi-program application: every program of the file')
-        jni = (SRC.parents[7] / 'engine/peanuts/import/nximport_jni.c').read_text(encoding='utf-8')
-        self.assertIn('info[i].programs)', jni, 'the probe tells which')
+        jni = (SRC.parents[7] / 'crates/android-pack-jni/src/importer.rs').read_text(encoding='utf-8')
+        self.assertIn('"programs": t.programs', jni, 'the probe tells which')
         self.assertIn('if (s.byName) return Collections.emptyList();', scanner, 'a file known by its name only may hold anything')
 
     def test_firmware_copy_counts(self):

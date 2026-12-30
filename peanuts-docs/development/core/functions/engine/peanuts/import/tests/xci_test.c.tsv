@@ -1,0 +1,14 @@
+kind	name	function	commit	fate	where	test	why
+function	card			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	junk_partition			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	meta_at			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	r32			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	r64			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	reads			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rm_tree			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	run			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	same_file			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	slurp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	take_apart			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	why_not			gone			replaced by the same file in tests/native/import, over the Rust importer

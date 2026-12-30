@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! AES-128 (FIPS-197) with only `core`, for the archive reader (nx::crypto), the importer's C (rt-host nx_aes.rs) and the packer's Python (aes256/worker.rs): blocks, CTR, and XTS with
+//! AES-128 (FIPS-197) with only `core`, for the archive reader (nx::crypto) and the packer's Python (aes256/worker.rs): blocks, CTR, and XTS with
 //! Nintendo's tweak. The CPU's AES instructions (AES-NI, ARMv8 Crypto Extensions) are picked at run time where it has them, else a portable cipher.
-//! No crate and no `std`, because the last two compile this file with a bare rustc, and the standalone importer links the one object (engine/peanuts/import/CMakeLists.txt).
+//! No crate and no `std`, because the packer compiles this file with a bare rustc.
 //! So nothing here may panic: indices are constants or loop bounds of fixed arrays.
 //! Safe from any thread: the CPU is asked by whoever comes first, and two that ask at once store the same answer.
 use core::ffi::{CStr, c_char};
@@ -80,7 +80,7 @@ pub(crate) fn use_portable(on: bool) {
 }
 
 /// Round keys. `drk`: those of the equivalent inverse cipher, which the CPU's instructions decrypt with (the portable cipher uses `rk` both ways).
-/// The layout is nx_crypto.h's NxAes
+/// The layout is the C importer's NxAes, which its comparison tests share
 #[repr(C)]
 #[derive(Clone)]
 pub(crate) struct Aes {

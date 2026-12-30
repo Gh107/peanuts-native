@@ -1,7 +1,7 @@
 """A game's icon kept with its .nup (issue #158: a game built from an NSP lost its icon once the NSP was gone and the app's data was cleared).
 
-The importer writes each package's meta block into the .nup it makes (engine/peanuts/import/nximport.c pkg_meta, SPEC §5: main.npdm, the NACP, the display version,
-and in the base the icon, title and publisher): its own test, tests/nup_meta_test.c, is compiled here with the native importer toolchain, and the .nups it writes are
+The importer writes each package's meta block into the .nup it makes (crates/archives/src/import/package.rs add_meta, SPEC §5: main.npdm, the NACP, the display version,
+and in the base the icon, title and publisher): its own test, tests/native/import/nup_meta_test.c, is compiled and run here, and the .nups it writes are
 read with the other readers too (packer/nup.py, scripts/nup_meta.py's records, the launcher's Nup). The library reads the icon back and keeps one beside a
 .nup that carries none (dev.peanuts.ui.NupIcon, on the JVM with upstream's Nup reader and app/src/jvmtest's NupIconJvmTest; skipped without a JDK).
 The source checks say that the library and Free up space use it."""
@@ -18,11 +18,12 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts'), str(REPO / 'tests')]
 import nup  # noqa: E402
 import nup_meta  # noqa: E402  # pyright: ignore[reportMissingImports]  # scripts/ is added to sys.path above.
+import old_importer  # noqa: E402
 
-IMPORT = REPO / 'engine/peanuts/import'
+IMPORT = REPO / 'crates/archives/src/import'
 UPSTREAM = REPO / 'app/src/main/java/dev/peanuts/app'
 UI = REPO / 'app/src/main/java/dev/peanuts/ui'
 JVMTEST = REPO / 'app/src/jvmtest/java/dev/peanuts/ui/NupIconJvmTest.java'
@@ -37,8 +38,11 @@ def png(w=4, h=4):
 
 
 def can_build_importer():
-    return (os.name != 'nt' and shutil.which('cmake') and shutil.which('rustc')
-            and any(shutil.which(c) for c in ('cc', 'gcc', 'clang')))
+    try:
+        old_importer.needs_c()
+        return True
+    except unittest.SkipTest:
+        return False
 
 
 class Icon(unittest.TestCase):
@@ -60,10 +64,10 @@ class Icon(unittest.TestCase):
         # the importer's own test, which leaves its dumps and .nups here (quest.nup, bare.nup, french.nup, update-only.nup)
         cls.importer = None
         if can_build_importer():
-            build = d / 'build'
-            subprocess.run(['cmake', '-S', str(IMPORT), '-B', str(build), f'-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG={build}'], check=True)
-            subprocess.run(['cmake', '--build', str(build), '--config', 'Debug', '--target', 'nup_meta_test'], check=True, stdout=subprocess.DEVNULL)
-            cls.importer = subprocess.run([str(build / 'nup_meta_test'), str(d)], capture_output=True, text=True)
+            build = d / 'build'; build.mkdir()
+            _, lib = old_importer.new_build()
+            exe = old_importer.c_test(build, 'nup_meta_test', old_importer.old_objects(build))
+            cls.importer = subprocess.run([str(exe), str(d)], capture_output=True, text=True, env={**os.environ, 'RUST_IMPORTER': str(lib)})
 
     @classmethod
     def tearDownClass(cls):
@@ -111,10 +115,11 @@ public final class BuildConfig {
 
 class Wiring(unittest.TestCase):
     def test_writer(self):
-        c = (IMPORT / 'nximport.c').read_text(encoding='utf-8')
-        self.assertIn('enum { TLV_NPDM = 1, TLV_NACP = 2, TLV_ICON = 3, TLV_VERSION = 4, TLV_TITLE = 5, TLV_PUBLISHER = 6 };', c)
-        self.assertLess(c.index('if (pkg_meta(&j->pk[p], p == app)) goto out;'), c.index('rc = write_nup(j, out_nup);'))
-        self.assertIn('put64(r + 0x20, k->meta_off); put32(r + 0x28, (uint32_t)k->meta_n);', c)
+        c = (IMPORT / 'nup.rs').read_text(encoding='utf-8')
+        records = c[c.index('pub enum Record {'):].split('}')[0].split()
+        self.assertEqual(records[4:], 'Npdm = 1, Nacp = 2, Icon = 3, Version = 4, Title = 5, Publisher = 6,'.split())
+        p = (IMPORT / 'package.rs').read_text(encoding='utf-8')
+        self.assertLess(p.index('add_meta(&mut out, &keys);'), p.index('write(r.out, &packages'))
 
     def test_library(self):
         scanner = (UI / 'LibraryScanner.java').read_text(encoding='utf-8')

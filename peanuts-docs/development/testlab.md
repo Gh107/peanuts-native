@@ -15,7 +15,7 @@ copyright, game-ID, core-purity, hotpath, reflection and CRLF guards, the confor
 known-file validation, and `scripts/rust_core_gate.py` when that script is present.
 
 `python3 scripts/testlab.py run --level 1` adds Rust formatting, tests and clippy, the `desktop-host` `native-replay` build (needs a C compiler), the `tests/test_*.py` loop, the
-importer ctest and runtime profile checks. It needs a Python interpreter with the `capstone` and `lz4` modules for
+runtime profile checks. It needs a Python interpreter with the `capstone` and `lz4` modules for
 the Rust golden parity tests: set `TESTLAB_PYTHON=/path/to/python3` to an interpreter that has both, or create
 `.venv` with `python3 -m venv .venv && .venv/bin/pip install capstone lz4`. Without one the run exits 2 as an
 environment problem, and `doctor` reports the missing interpreter. Known failures live in

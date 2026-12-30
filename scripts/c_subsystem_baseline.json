@@ -442,47 +442,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/mods/dbfz/tests/t_dbfz.c": 73,
-    "engine/peanuts/import/nx_compat.h": 80,
-    "engine/peanuts/import/nx_crypto.h": 33,
-    "engine/peanuts/import/nx_direct.c": 766,
-    "engine/peanuts/import/nx_icon.c": 21,
-    "engine/peanuts/import/nx_internal.h": {
-      "ceiling": 187,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/peanuts/import/nx_nca.c": {
-      "ceiling": 970,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/peanuts/import/nx_zip.h": 30,
-    "engine/peanuts/import/nximport.c": 1126,
-    "engine/peanuts/import/nximport.h": 123,
-    "engine/peanuts/import/nximport_cli.c": 300,
-    "engine/peanuts/import/nximport_jni.c": 134,
-    "engine/peanuts/import/tests/comp_test.c": 64,
-    "engine/peanuts/import/tests/crypto_test.c": 12,
-    "engine/peanuts/import/tests/direct_test.c": {
-      "ceiling": 312,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/peanuts/import/tests/font_test.c": 85,
-    "engine/peanuts/import/tests/keys_test.c": 87,
-    "engine/peanuts/import/tests/lz4_test.c": 35,
-    "engine/peanuts/import/tests/ncz_fixture.h": 160,
-    "engine/peanuts/import/tests/ncz_test.c": 227,
-    "engine/peanuts/import/tests/nsp_compare.c": 123,
-    "engine/peanuts/import/tests/nsp_fixture.h": 454,
-    "engine/peanuts/import/tests/nsp_test.c": {
-      "ceiling": 468,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/peanuts/import/tests/nup_meta_test.c": 216,
-    "engine/peanuts/import/tests/nx_selftest.h": 297,
-    "engine/peanuts/import/tests/program_test.c": 134,
-    "engine/peanuts/import/tests/take_test.c": 105,
-    "engine/peanuts/import/tests/verify_test.c": 246,
-    "engine/peanuts/import/tests/xci_test.c": 182,
-    "engine/peanuts/import/tests/zip_test.c": 75,
     "engine/peanuts/net/pn_mbedtls_config.h": 7,
     "engine/peanuts/net/pn_net.c": 788,
     "engine/peanuts/net/pn_net.h": 47,

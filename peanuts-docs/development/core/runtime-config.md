@@ -49,7 +49,7 @@ Consolidating the five largest Vulkan hot-path files eliminated **304 raw `geten
 | `engine/gfx/vk_android/vka_tex.c` | 79 | 48 | 0 | 48 |
 | **Total (top-5 Vulkan files)** | **304** | **217 unique** | **6** | **211** |
 
-Under `engine/gfx/` and `engine/host/` no env read is left outside the four allowlisted exceptions (unit tests, the conformance runner, the driver loader, the replay tool). The remaining legacy `getenv()` calls sit outside those roots, in the importer (`engine/peanuts/import/`), the pack worker (`engine/peanuts/pack_worker/`) and the companion runtime (`engine/peanuts/rt/`), and are migrating onto the same boundary.
+Under `engine/gfx/` and `engine/host/` no env read is left outside the four allowlisted exceptions (unit tests, the conformance runner, the driver loader, the replay tool). The remaining legacy `getenv()` calls sit outside those roots, in the pack worker (`engine/peanuts/pack_worker/`) and the companion runtime (`engine/peanuts/rt/`), and are migrating onto the same boundary.
 
 ### CI boundary enforcement (`check_no_hotpath_env.py`)
 

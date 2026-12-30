@@ -1,0 +1,21 @@
+kind	name	function	commit	fate	where	test	why
+function	nx_selftest_crypto			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	nx_selftest_lz4			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_alloc			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_ctr_case			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_ctr_inc			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_ctr_near_wrap			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_ctr_plain			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_fail			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_fill			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_group			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_kats			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_keys			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_abuse			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_case			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_make			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_pick_run			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_put_len			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_lz4_ref			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_rnd			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs
+function	st_unhex			gone			replaced by the tests in crates/archives/src/nx/crypto.rs, sha256_raw.rs and nca.rs

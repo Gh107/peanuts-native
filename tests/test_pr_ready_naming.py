@@ -21,7 +21,6 @@ class Naming(unittest.TestCase):
         for n in ('draw', 'tex', 'pso'): self.write(f'engine/gfx/vk_android/vka_{n}.c', f'int vka_{n}_go(int a) {{\n    return a;\n}}\n')
         self.write('engine/gfx/vk_android/vka_panel.h', 'static inline int vkpanel_fit(int a) { return a; }\n')
         self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\nstatic void moved_helper(void) {\n}\n')
-        self.write('engine/peanuts/import/nx_nca.c', 'int nx_nca_open(void) { return 0; }\n')
         for n in ('a', 'b', 'c'): self.write(f'tests/test_{n}.py', 'import unittest\n')
         self.commit('base')
         self.git('branch', 'base')
@@ -54,7 +53,6 @@ class Naming(unittest.TestCase):
         self.write('engine/gfx/vk_android/vka_panel.h', 'static inline int vkpanel_fit(int a) { return a; }\nstatic inline int vkpanel_more(int a) { return a; }\n')
         self.write('engine/host/hle_oe.c', 'void dm_guest_open(void) {\n}\nvoid dm_guest_close(void) {\n}\nvoid pn_host_new(void) {\n}\n'
                                            'static void moved_helper(void) {\n}\n')
-        self.write('engine/peanuts/import/nx_ncz.c', 'int nx_ncz_open(void) { return 0; }\n')
         self.write('tests/test_d.py', 'import unittest\n')
         self.write('app/src/main/java/dev/peanuts/ui/NewPanel.java', 'class NewPanel {}\n')
         self.write('engine/host/hle_vi.c', 'int f(void) { return getenv("DM_NEW") || getenv("PN_NEXTENDO_NEW") || getenv("DM_OLD"); }\n')

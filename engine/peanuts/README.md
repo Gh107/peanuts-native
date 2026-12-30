@@ -8,7 +8,6 @@ game's `<title ID>.profile.bin` at run time, or `libnxhost_<title ID>.so` in a p
 | Folder or files | What it is |
 |---|---|
 | `rt/` | the companion runtime, lifted from Eden Duo's DSMod runtime ([rt/PORT.md](rt/PORT.md)), with its Linux test (`rt/test/`) |
-| `import/` | the importer, `libnximport.so`: NSP, XCI and NCZ dumps to a `.nup` (keys, NCA, decryption, LZ4, checks), with C tests in `import/tests/` ([import/HOOKS.md](import/HOOKS.md)) |
 | `net/` | online play on Nextendo Network, off unless a profile allows it ([net/README.md](net/README.md)) |
 | `coop/` | Peanuts Co-op: a game's local wireless mode carried over IP, used by Peanuts Local ([coop/README.md](coop/README.md)) |
 | `profile/` | the generic host's runtime profile: `gen_runtime_profile.py` writes `<title ID>.profile.bin`, `rt-config` reads it |
@@ -40,7 +39,5 @@ how the game itself runs belongs in [engine/host](../host/README.md) or [engine/
 
 ## Tests
 
-The importer: `cmake -S engine/peanuts/import -B .build && cmake --build .build`, then `ctest --test-dir .build` (CI runs these;
-`.build/` is ignored by git).
 The companion runtime and the others: [CONTRIBUTING.md, Testing](../../CONTRIBUTING.md#testing). The Python tests of these parts
 are in `tests/` (`test_amiibo_host.py`, `test_build_reuse.py` and others).

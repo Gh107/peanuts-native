@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Peanuts Native in one command: game files -> a .nup -> a pack for the Android app -> (with --push) the phone.
-#   .nsp / .xci files      nximport_cli (engine/peanuts/import, built here with cmake when it is missing or older than its sources) makes the .nup
+#   .nsp / .xci files      nximport_cli (crates/nx-romfs, built here with cargo when it is missing or older than its sources) makes the .nup
 #   .nsz / .xcz files      the same: compressed with nsz, each NCA is rebuilt and checked against its own checksums (a solid .nsz is unpacked into a temporary file
 #                          beside the .nup while it imports, about the size of the game; the space this needs is said before the import)
 #   a .nup or a dump       the import is skipped; the pack is made from it as it is
@@ -14,7 +14,7 @@
 #   peanuts_build.py "Game [01006BB00C6F0000][v131072].nup" --push --dest "/sdcard/Peanut Roms/Game" -- -j 8         a .nup; the words after -- go to pack_android.py
 #   peanuts_build.py "Dump folder" --dry-run --push                                                                    print the commands, write nothing
 # Keys: --keys, else NX_KEYS, else ~/.switch/prod.keys: the importer needs your own prod.keys (the import only; packs need none).
-# Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cmake, rustc and a C compiler).
+# Importer: --importer, else NX_IMPORTER, else built into .build/nximport (needs cargo and a C compiler).
 # Oodle and Unreal games (games/<title ID>/pc_build.tsv), on Linux and macOS (x86-64 or arm64): the Oodle decoding worker unoodle (third_party/ooz, a GPL-3.0-or-later program
 # of its own, built into .build/ooz with a C++ compiler and patch) and, for the Unreal ones on Linux, the AES library _nxaes_rs.so (.build/pymod, rustc;
 # macOS has CommonCrypto); the pack step then gets DM_OODLE_OOZ and DM_UE_DECODE. Every other game with such a step, and Windows, is refused
@@ -28,7 +28,7 @@ from collections import namedtuple
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-IMPORT_SRC = REPO / 'engine' / 'peanuts' / 'import'
+IMPORT_SRC = [REPO / 'crates' / c for c in ('archives', 'nx-romfs')]
 IMPORT_BUILD = REPO / '.build' / 'nximport'
 PACK_SCRIPT = REPO / 'scripts' / 'pack_android.py'
 PUSH_SCRIPT = REPO / 'scripts' / 'push-pack.py'
@@ -148,26 +148,20 @@ def classify(inputs):
 
 
 def importer_sources_newer(exe):
-    srcs = sorted(IMPORT_SRC.glob('*.c')) + sorted(IMPORT_SRC.glob('*.h')) + [IMPORT_SRC / 'CMakeLists.txt',
-            REPO / 'crates/rt-host/src/nx_select.rs', REPO / 'crates/archives/src/nx/selection_raw.rs',
-            *(REPO / 'crates/rt-host/src' / f for f in ('importer.rs', 'nx_aes.rs', 'nx_flat.rs', 'nx_lz4.rs', 'nx_maps.rs', 'nx_nca.rs', 'nx_ncz.rs', 'nx_resume.rs', 'nx_sha256.rs', 'nx_verify.rs', 'nx_zip.rs')),
-            REPO / 'crates/archives/src/aes_raw.rs', REPO / 'crates/archives/src/lz4_raw.rs', REPO / 'crates/archives/src/nx/flat_raw.rs', REPO / 'crates/archives/src/nx/table_raw.rs', REPO / 'crates/archives/src/nx/maps_raw.rs', REPO / 'crates/rust-toolchain.toml']
+    srcs = [REPO / 'crates/rust-toolchain.toml', *(f for c in IMPORT_SRC for pattern in ('*.rs', '*.toml', 'src/**/*.rs') for f in c.glob(pattern))]
     t = exe.stat().st_mtime
     return any(s.is_file() and s.stat().st_mtime > t for s in srcs)
 
 
 def build_importer():
-    cmake = shutil.which('cmake')
-    if not cmake:
-        die('the importer needs cmake, rustc and a C compiler: cmake (brew install cmake on macOS, your package manager on Linux, cmake.org on Windows), '
-            'a C compiler (clang or gcc; on Windows MinGW-w64 GCC from MSYS2 UCRT64 or WinLibs), on PATH; or pass --importer / NX_IMPORTER')
-    conf = [cmake, '-S', str(IMPORT_SRC), '-B', str(IMPORT_BUILD), '-DCMAKE_BUILD_TYPE=Release']
-    if WINDOWS and not os.environ.get('CMAKE_GENERATOR'): conf += ['-G', 'MinGW Makefiles']
-    build = [cmake, '--build', str(IMPORT_BUILD), '--target', 'nximport_cli', '--config', 'Release']
+    cargo = shutil.which('cargo')
+    if not cargo:
+        die('the importer needs Rust and a C compiler: cargo (https://rustup.rs), and clang or gcc (on Windows the Visual Studio Build Tools), on PATH; '
+            'or pass --importer / NX_IMPORTER')
+    build = [cargo, 'build', '--release', '--locked', '--target-dir', str(IMPORT_BUILD), '-p', 'nx-romfs', '--bin', 'nximport_cli']
     say(f'building the importer into {IMPORT_BUILD}')
-    for cmd in (conf, build):
-        rc, _ = run(cmd, False, 'the importer build')
-        if rc: die(f'the importer build failed (exit code {rc}): {shown(cmd)}')
+    rc, _ = run(build, False, 'the importer build', cwd=REPO / 'crates')   # there cargo finds the crates it needs in the repository
+    if rc: die(f'the importer build failed (exit code {rc}): {shown(build)}')
 
 
 def find_importer(args):
@@ -176,7 +170,7 @@ def find_importer(args):
         p = Path(given).expanduser()
         if not p.is_file(): die(f'the importer {p} is not a file (--importer / NX_IMPORTER)')
         return p
-    exe = IMPORT_BUILD / ('nximport_cli.exe' if WINDOWS else 'nximport_cli')
+    exe = IMPORT_BUILD / 'release' / ('nximport_cli.exe' if WINDOWS else 'nximport_cli')
     if not exe.is_file() or importer_sources_newer(exe): build_importer()
     if not exe.is_file(): die(f'the importer build left no {exe}')
     return exe
