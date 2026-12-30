@@ -32,7 +32,7 @@ In the order of what it costs a player.
 | Black textures in *Trails in the Sky 2nd Chapter* | 1 | `b11f79d3b0` | confirmed by the tester |
 | Samsung's shader compiler crashes while shaders are prepared | 2 | `4bf5fb0337`, `9129835cc2` | not run |
 
-All 7 GPU losses in these logs happened with PanVK, none with Arm's driver or Turnip. Two more, with Qualcomm's driver, are in
+All 7 GPU losses in these logs happened with PanVK, none with Arm's driver or Turnip. (On 2026-12-30 a Mali-G615 with Arm's r44p1 stalled for `2.2 s` in *Legends: Z-A* and did little work after it, the first such case.) Two more, with Qualcomm's driver, are in
 the [Adreno](adreno.md#tester-reports) table.
 
 ## GPU families: what is missing
