@@ -14,11 +14,11 @@ mod account;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod applet;
+#[cfg(target_os = "android")]
+mod audio_device;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod coop;
-#[cfg(target_os = "android")]
-mod audio_device;
 mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
