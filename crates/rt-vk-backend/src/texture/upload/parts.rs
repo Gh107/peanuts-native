@@ -48,7 +48,10 @@ impl Tex {
         };
         let row = row_bytes(im, &t.d, &t.L, pitch);
         // SAFETY: the storage has the rows, the scratch room for them.
-        unsafe { copy_rows(t.mem, row, s.ptr, pitch, y0..y1) };
+        unsafe {
+            copy_rows(t.mem, row, s.ptr, pitch, y0..y1);
+            self.keep_finite(t, s.ptr, size);
+        }
         let shape = LevelShape::new(im, &t.d, 0);
         self.copy_in(
             cmd,
@@ -195,6 +198,8 @@ impl Tex {
                         self.not_taken_out(t);
                         return None;
                     }
+                    // SAFETY: the rows just taken out.
+                    unsafe { self.keep_finite(t, s.ptr, size) };
                     let region = rows_region(im, &s, &shape, [level, layer], [y0, y1]);
                     self.copy_in(cmd, s.buffer, im, &[region]);
                     bytes += size as u64;

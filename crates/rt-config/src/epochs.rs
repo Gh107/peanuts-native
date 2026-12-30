@@ -63,6 +63,9 @@ pub enum PnEpochGateId {
     /// Epoch 4 (Vulkan): a pixel shader's quad shuffles through fine derivatives where the fragment stage runs
     /// as one lane (`DM_VK_QUAD_DERIV`).
     VkQuadDeriv = 16,
+    /// Epoch 4 (Vulkan): non-finite texels of a float texture uploaded from guest storage go in as 0
+    /// (`DM_VK_UPLOAD_FINITE`).
+    VkUploadFinite = 17,
 }
 
 impl TryFrom<u32> for PnEpochGateId {
@@ -86,6 +89,7 @@ impl TryFrom<u32> for PnEpochGateId {
             14 => Ok(Self::VkReupSame),
             15 => Ok(Self::VkUbInc),
             16 => Ok(Self::VkQuadDeriv),
+            17 => Ok(Self::VkUploadFinite),
             _ => Err(()),
         }
     }
@@ -228,6 +232,13 @@ pub const EPOCH_GATES: &[PnEpochGateInfo] = &[
         old_default: 0,
         retired: false,
     },
+    PnEpochGateInfo {
+        id: PnEpochGateId::VkUploadFinite,
+        subsystem: PnEpochSubsystem::Vulkan,
+        epoch: 4,
+        old_default: 0,
+        retired: false,
+    },
 ];
 
 /// Returns the bitmask bit corresponding to `gate_id`.
@@ -282,6 +293,7 @@ pub fn gate_id_from_env_key(key: &str) -> Option<PnEpochGateId> {
         "DM_VK_REUP_SAME" => Some(PnEpochGateId::VkReupSame),
         "DM_VK_UB_INC" => Some(PnEpochGateId::VkUbInc),
         "DM_VK_QUAD_DERIV" => Some(PnEpochGateId::VkQuadDeriv),
+        "DM_VK_UPLOAD_FINITE" => Some(PnEpochGateId::VkUploadFinite),
         _ => None,
     }
 }

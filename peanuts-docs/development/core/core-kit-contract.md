@@ -101,6 +101,7 @@ Every behavior-changing core default across Vulkan, NVN, Host, and Packer regist
 | `3` | `VkReupSame` | `Vulkan` | Skip re-uploading unchanged written texture ranges (`DM_VK_REUP_SAME`) |
 | `3` | `VkUbInc` | `Vulkan` | Incremental uniform-buffer shadows (`DM_VK_UB_INC`) |
 | `4` | `VkQuadDeriv` | `Vulkan` | Quad shuffles through fine derivatives where the fragment stage runs as one lane (`DM_VK_QUAD_DERIV`) |
+| `4` | `VkUploadFinite` | `Vulkan` | Non-finite texels of float textures uploaded from guest storage go in as 0 (`DM_VK_UPLOAD_FINITE`) |
 
 In `kit.toml`, `[abi].engine_baseline` pins the highest verified epoch for that game, while optional `engine_holds` (`{ gate, reason }`) pause individual gates via a 64-bit `holds_mask` evaluated in O(1) time by `pn_epoch_active(baseline, gate_id, holds_mask)`. At probe time, `pn_epoch_window_status` classifies the kit against `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` into `BelowFloor`, `InWindow` (or `in_window_with_holds:<count>`), or `AboveCurrent`:
 
