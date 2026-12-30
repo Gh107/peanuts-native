@@ -46,12 +46,13 @@ void *guest_sym(const char *name) {
 // ---------- ShowKeyboard ----------
 typedef struct { int sdk, answers, delay, guard; const char *kbd, *inline_delay, *hold, *says; } setup;
 static struct { uint8_t *p; uint64_t n; } string; static uint8_t arg_[0x600], work[0x1000], buffer[0x7d4 + 8];
+static int kept(const void *p) { static const void *last; int same = last == p; last = p; return same; }   // a game may keep what a callback gave it: the same memory each time
 static uint32_t check(void *dialog, uint64_t *len, void *text) {   // the game's: refuses "Bad" with a message, asks about "Ask", takes the rest
     struct { uint8_t *p; uint64_t n; } s; memcpy(&s, text, 16); int utf8 = arg_[0x3bd]; TRACE("<check %llu", (unsigned long long)s.n); dump(":", s.p, !s.p ? 0 : s.n < 12 ? s.n : 12); if (!s.p) return 0;
     static const uint8_t bad8[] = "Bad", bad16[] = {'B', 0, 'a', 0, 'd', 0, 0, 0}, ask8[] = "Ask", ask16[] = {'A', 0, 's', 0, 'k', 0, 0, 0};
     int bad = s.n >= 8 && !memcmp(s.p, utf8 ? bad8 : bad16, utf8 ? 4 : 8), ask = s.n >= 8 && !memcmp(s.p, utf8 ? ask8 : ask16, utf8 ? 4 : 8);
     if ((bad || ask) && R(3)) memcpy(dialog, utf8 ? (const void *)"No\0" : (const void *)"N\0o\0\0", utf8 ? 3 : 6);
-    *len = 2; return bad ? 1 : ask ? 2 : 0;
+    TRACE("<kept %d>", kept(dialog)); *len = 2; return bad ? 1 : ask ? 2 : 0;
 }
 static uint32_t check_data(void *dialog, uint64_t *len, void *text, void *user) { TRACE("<user %d>", (int)((uint8_t *)user - work)); return check(dialog, len, text); }
 static void begin(int rust, const void *a) {
@@ -95,7 +96,7 @@ static const char *const setters[] = {IKB "24SetDecidedCancelCallbackEPFvvE", IK
     IKB "23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE", IKB "24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEE", IKB "27SetDecidedEnterCallbackUtf8EPFvPKNS0_19DecidedEnterArgUtf8EE", IKB "28SetChangedStringCallbackUtf8EPFvPKNS0_20ChangedStringArgUtf8EE"};
 static void again(void) { if (depth++ < 2 && !R(3)) ask(R(2) ? IKB "9DisappearEv" : IKB "17UnsetUserWordInfoEv", kb[R(6)], NULL); depth--; }   // a callback that calls a keyboard: the lock is free
 static void told0(void) { TRACE("<cancel>"); again(); } static void told1(void) { TRACE("<finished>"); again(); } static void told2(void) { TRACE("<initialized>"); again(); } static void told3(void) { TRACE("<released>"); again(); }
-static void told4(const void *t) { dump("<enter", t, 0x3fc); again(); } static void told5(const void *t) { dump("<changed", t, 0x3fc); again(); } static void told6(const void *t) { dump("<enter utf8", t, 0x7e4); again(); } static void told7(const void *t) { dump("<changed utf8", t, 0x7e4); again(); }
+static void told4(const void *t) { TRACE("<kept %d>", kept(t)); dump("<enter", t, 0x3fc); again(); } static void told5(const void *t) { TRACE("<kept %d>", kept(t)); dump("<changed", t, 0x3fc); again(); } static void told6(const void *t) { TRACE("<kept %d>", kept(t)); dump("<enter utf8", t, 0x7e4); again(); } static void told7(const void *t) { TRACE("<kept %d>", kept(t)); dump("<changed utf8", t, 0x7e4); again(); }
 static const void *const callbacks[] = {told0, told1, told2, told3, told4, told5, told6, told7};
 static void inline_keyboards(int rust, const void *a) {
     begin(rust, a); const setup *s = a; if (s->kbd) env("DM_KBD", s->kbd); static uint8_t in[0x400];

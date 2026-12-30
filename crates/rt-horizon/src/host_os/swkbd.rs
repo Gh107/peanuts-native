@@ -22,6 +22,7 @@ use crate::swkbd::{
 };
 use rt_config::env_store;
 use rt_config::log::{Hex, log};
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{transmute, zeroed};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -60,6 +61,18 @@ fn wait(ms: i32) {
     }
 }
 
+/// What a callback of the game gets to read or write: it stays after the call, for a game that kept the pointer, and it is off the game's
+/// thread, whose stack can be small. One keyboard is open at a time (the applet is modal).
+struct Shared<T>(UnsafeCell<T>);
+// SAFETY: used by the one keyboard that is open, through raw pointers only.
+unsafe impl<T> Sync for Shared<T> {}
+static DIALOG: Shared<[u64; PN_SWKBD_TEXT / 8 + 1]> =
+    Shared(UnsafeCell::new([0; PN_SWKBD_TEXT / 8 + 1]));
+// SAFETY: zeros are both.
+static WIDE: Shared<PnIkbText> = Shared(UnsafeCell::new(unsafe { zeroed() }));
+// SAFETY: as above.
+static UTF8: Shared<PnIkbTextUtf8> = Shared(UnsafeCell::new(unsafe { zeroed() }));
+
 /// Copies a C string, cut to `to` with its 0.
 fn copy(to: &mut [c_char], from: &CStr) {
     let bytes = from.to_bytes();
@@ -96,8 +109,9 @@ unsafe fn text_check(
         if check.callback.is_null() {
             return 0;
         }
-        let mut dialog = vec![0u64; PN_SWKBD_TEXT / 8 + 1];
-        let dialog = dialog.as_mut_ptr().cast::<c_void>();
+        let dialog = DIALOG.0.get();
+        dialog.write_bytes(0, 1);
+        let dialog = dialog.cast::<c_void>();
         let mut length = 0;
         let size = out.byte_add(8).cast::<u64>();
         let capacity = size.read_unaligned();
@@ -364,24 +378,23 @@ extern "C" fn disappear(keyboard: *mut c_void) {
 /// # Safety
 /// `text` is a C string; the callbacks are the game's.
 unsafe fn tell(c: &PnIkbCalc, text: *const c_char, decided: bool) {
-    // SAFETY: zeros are both; and the caller's contract. On the heap: a game's thread has a small stack.
+    // SAFETY: one keyboard at a time writes the two; and the caller's contract.
     unsafe {
-        let mut wide: Box<PnIkbText> = Box::new(zeroed());
-        let mut utf8: Box<PnIkbTextUtf8> = Box::new(zeroed());
-        pn_hz_ikb_text(text, c.max_len, &mut *wide, &mut *utf8);
+        let (wide, utf8) = (WIDE.0.get(), UTF8.0.get());
+        pn_hz_ikb_text(text, c.max_len, wide, utf8);
         if c.utf8 {
             for call in [c.changed_u8, c.enter_u8.filter(|_| decided)]
                 .into_iter()
                 .flatten()
             {
-                call(&*utf8);
+                call(utf8);
             }
         } else {
             for call in [c.changed, c.enter.filter(|_| decided)]
                 .into_iter()
                 .flatten()
             {
-                call(&*wide);
+                call(wide);
             }
         }
     }
