@@ -261,6 +261,47 @@ pub unsafe extern "C" fn pn_hz_cheat_width(value_type: *const c_char) -> u32 {
     type_width(name.to_bytes()) as u32
 }
 
+/// Live flags from a loaded cheat. A failed access is not a dead program.
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct PnCheatFlags {
+    pub master: bool,
+    pub on: bool,
+    pub broken: bool,
+    pub dead: bool,
+    pub label: bool,
+    pub once: bool,
+    pub restore_once: bool,
+}
+
+#[repr(C)]
+pub struct PnCheatPolicy {
+    /// Masters run first (0), followed by enabled plain entries (1). Skip -1.
+    pub half: i8,
+    pub toggle: bool,
+    pub consume: bool,
+    pub save: bool,
+}
+
+/// A pending restore runs once like a set action. Neither is persisted.
+/// Safe mode defers masters until the player makes a choice.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_cheat_policy(flags: PnCheatFlags, safe: bool) -> PnCheatPolicy {
+    let valid = !flags.label && !flags.broken && !flags.dead;
+    let transient = flags.once || flags.restore_once;
+    let half = match (valid, flags.master) {
+        (true, true) if !safe => 0,
+        (true, false) if flags.on => 1,
+        _ => -1,
+    };
+    PnCheatPolicy {
+        half,
+        toggle: valid && !flags.master,
+        consume: half == 1 && transient,
+        save: flags.on && !flags.master && !flags.label && !transient,
+    }
+}
+
 /// A never-decrease cheat writes its previous maximum back only on a strict
 /// decrease. In particular neither a new nor a remembered NaN triggers a write.
 #[unsafe(no_mangle)]
@@ -951,6 +992,57 @@ pub unsafe extern "C" fn pn_hz_cheat_build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pass_order_and_transient_switches() {
+        let enabled = PnCheatFlags {
+            on: true,
+            ..Default::default()
+        };
+        let master = PnCheatFlags {
+            master: true,
+            ..Default::default()
+        };
+        let first = pn_hz_cheat_policy(master, false);
+        assert_eq!(first.half, 0);
+        assert!(!first.toggle && !first.consume && !first.save);
+        assert_eq!(pn_hz_cheat_policy(master, true).half, -1);
+        let plain = pn_hz_cheat_policy(enabled, false);
+        assert_eq!(plain.half, 1);
+        assert!(plain.toggle && plain.save && !plain.consume);
+        let off = pn_hz_cheat_policy(Default::default(), false);
+        assert!(off.toggle && !off.save && off.half == -1);
+        for flags in [
+            PnCheatFlags {
+                once: true,
+                ..enabled
+            },
+            PnCheatFlags {
+                restore_once: true,
+                ..enabled
+            },
+        ] {
+            let p = pn_hz_cheat_policy(flags, false);
+            assert!(p.consume && !p.save && p.half == 1);
+        }
+        for flags in [
+            PnCheatFlags {
+                broken: true,
+                ..enabled
+            },
+            PnCheatFlags {
+                dead: true,
+                ..enabled
+            },
+            PnCheatFlags {
+                label: true,
+                ..enabled
+            },
+        ] {
+            let p = pn_hz_cheat_policy(flags, false);
+            assert!(!p.toggle && !p.consume && p.half == -1);
+        }
+    }
 
     #[test]
     fn file_build_prefix_and_stem_are_distinct() {

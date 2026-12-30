@@ -578,15 +578,12 @@ static void nd_step(cheat_t *c) {
 
 static void states_save(void);
 
-// Does cheat c take part in a pass's half (0 = the masters, 1 = the enabled plain cheats in file order)? Not a broken,
-// dead or label entry, not a master in safe mode (they wait for the player too), not a plain cheat that is off. One
-// place for the pass and for the dry run, which replays the same order
-static int pass_runs(const cheat_t *c, int half) {
-    if (c->broken || c->dead || c->label) return 0;
-    if ((half == 0) != (c->master != 0)) return 0;
-    if (half == 0 && g_safe) return 0;
-    if (half && !c->on) return 0;
-    return 1;
+// The live pass, its dry replay, and the menu all use the same eligibility rules.
+static PnCheatPolicy cheat_policy(const cheat_t *c) {
+    return pn_hz_cheat_policy((PnCheatFlags){
+        .master = c->master, .on = c->on, .broken = c->broken, .dead = c->dead,
+        .label = c->label, .once = c->once, .restore_once = c->restore_once,
+    }, g_safe);
 }
 
 // The failed-access note of one cheat after its run (cheat_fail): the latest pass had no failure, so a note from earlier
@@ -615,11 +612,12 @@ static void cheats_pass(void) {
     if (PN_CODE) pn_pass_begin();   // code words of cheats that stopped running go back (peanuts_cheats.inc)
     for (int half = 0; half < 2; half++) for (int i = 0; i < g_ncheat; i++) {
         cheat_t *c = &g_cheat[i];
-        if (!pass_runs(c, half)) continue;
+        PnCheatPolicy policy = cheat_policy(c);
+        if (policy.half != half) continue;
         c->pass_fail = 0;
         if (c->nd) nd_step(c); else { vm_run(c); ran = 1; }
         note_settle(c);
-        if ((c->once || c->restore_once) && half) { c->on = 0; c->restore_once = 0; fired = 1; }
+        if (policy.consume) { c->on = 0; c->restore_once = 0; fired = 1; }
     }
     if (PN_CODE) pn_pass_end();   // the code words this pass changed, written in one stop of the game's threads
     if (ran) pn_hz_cheat_pass_end(&g_vm);
@@ -737,7 +735,7 @@ static void states_save(void) {
     text[0] = 0;
     for (int i = 0; i < g_ncheat; i++) {
         const cheat_t *c = &g_cheat[i];
-        if (!c->on || c->master || c->label || c->once || c->restore_once) continue;   // one-pass cheats are never saved as on
+        if (!cheat_policy(c).save) continue;   // one-pass cheats are never saved as on
         char k[CHEAT_NAME_MAX + 16]; cheat_key(c, k, sizeof k);
         o += (size_t)snprintf(text + o, cap - o, "%s\n", k);
     }
@@ -1279,9 +1277,8 @@ int dm_cheat_on_at(int i) { return i >= 0 && i < g_ncheat ? g_cheat[i].on != 0 :
 // restore) for one pass, turning the on half on turns the off half off, and turning the off half on turns the on half off.
 // Turning a cheat on ends safe mode (the player chose: the saved toggles come back too) and starts a never-decrease from
 // the value there now
-static int toggles(const cheat_t *c) { return !c->master && !c->broken && !c->dead && !c->label; }   // a plain row: the player may flip it
 static void toggle_locked(cheat_t *c) {
-    if (toggles(c)) {
+    if (cheat_policy(c).toggle) {
         int now = !c->on;
         if (now && g_safe) { g_safe = 0; states_load(); }   // the player turns a cheat on in safe mode: the saved toggles come back first
         c->on = (uint8_t)now;
@@ -1316,7 +1313,7 @@ int dm_cheat_set(const char *key, int on) {
         cheat_t *c = &g_cheat[i];
         char k[CHEAT_NAME_MAX + 16]; cheat_key(c, k, sizeof k);
         if (strcasecmp(k, key)) continue;
-        if (!toggles(c)) { r = 0; break; }
+        if (!cheat_policy(c).toggle) { r = 0; break; }
         if (!c->on != !on) toggle_locked(c);
         r = !c->on == !on;
     }
@@ -1367,7 +1364,7 @@ int dm_cheat_preview(int i, char *out, size_t cap) {
         for (int half = 0, stop = 0; half < 2 && !stop; half++) for (int j = 0; j < g_ncheat && !stop; j++) {
             cheat_t *o = &g_cheat[j];
             if (o == c && (half == 0) == (c->master != 0)) { stop = 1; break; }   // its own turn: the replay ends here
-            if (pass_runs(o, half) && !o->nd) vm_run(o);                          // never-decrease keeps its own state: not replayed
+            if (cheat_policy(o).half == half && !o->nd) vm_run(o);                          // never-decrease keeps its own state: not replayed
         }
         g_dry_out = out; g_dry_len = 0; g_dry_writes = 0;
         vm_run(c);
