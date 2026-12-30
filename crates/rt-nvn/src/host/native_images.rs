@@ -23,7 +23,7 @@ type Find = unsafe extern "C" fn(
 ) -> c_int;
 
 unsafe extern "C" {
-    // hle_codec_video.c
+    // rt-horizon host_os/codec_video/pools.rs
     fn dm_native_image(
         handle: u32,
         mem: *mut *mut u8,

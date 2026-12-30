@@ -84,12 +84,8 @@ PROFILE_MOVES = {
          'pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});'),
     ),
     "engine/host/plat/movie_avc_android.c": (
-        ("engine/host/hle_movie_avc.h",
-         '#ifndef DM_GAME_AVC_LOW_LATENCY'),
-        ("engine/host/hle_movie_avc.h",
-         '#define DM_GAME_AVC_LOW_LATENCY 1'),
-        ("engine/host/hle_movie_avc.h",
-         '#define mavc_new() mavc_create(DM_GAME_AVC_LOW_LATENCY, pn_env_get("DM_AVC_REORDER_AUTO"), avc_sps_size, avc_sps_in_order, avc_sps_with_bound, avc_rm_start, avc_rm_picture, nx_nv12_to_rgba)'),
+        ("engine/host/main.c",
+         'pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY, DM_GAME_MOVIE_NV12_COLORSPACE);'),
     ),
 }
 

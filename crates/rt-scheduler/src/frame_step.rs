@@ -18,7 +18,7 @@
 //   does not bring such a game back: an iPhone lowers its GPU clock until the work fills most of the frame, so a GPU-bound
 //   game's cost sits near `FIT` at either hold (BotW: GPU 12.8 to 15.2 ms at hold 2, p50, where hold 1 had held for minutes;
 //   the same 4,900 draws took 5.8 ms after a trip to the background and 13.5 ms half a minute later).
-// - The cap rises again (a movie, hle_movie.c `dm_movie_playing`): the clocks are still set for the longer hold.
+// - The cap rises again (a movie, rt-horizon host_os/movie.rs `dm_movie_playing`): the clocks are still set for the longer hold.
 //
 // A probe's first `GRACE` frames may be late without failing it, the time the controller needs to raise the clock for the
 // shorter deadline; after them it is judged like a trial. A probe that holds leaves the hold-off as it is, and the run at kmin

@@ -21,7 +21,7 @@ Base plus update 1.0.1 (`v65536`), `main` build `815a2c19d176789688ff33ea875c26c
 
 | Setting | Where | Why |
 |---|---|---|
-| SDK 3's `movie::Decoder(type, format)` taken over | `engine/host/hle_movie.c` (general) | the title's background and every movie; see [Movies](#movies) |
+| SDK 3's `movie::Decoder(type, format)` taken over | `crates/rt-horizon/src/host_os/movie.rs` (general) | the title's background and every movie; see [Movies](#movies) |
 | Short timed waits as polls | `engine/host/hle_thread.c` (general) | two KTGL loops waited out every frame with waits of 30 and 500 ns; see [Power](#power) |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000`, `sys_resource 0x0` | [`game.tsv`](game.tsv) | the NPDM declares no system resource (META +0x14 = 0): no virtual address memory; `nninitStartup` sets a heap of the pool − used memory. The provisional profile's guess, not measured further |
 | `pad_layout full` | `game.tsv` | the 3D gamepad layout: the camera is on the right stick |

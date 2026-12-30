@@ -69,7 +69,7 @@ The game paces itself in whole vsyncs: an interval index at `[main+0x54c5b0]+0` 
 
 ## Found on this game
 
-- **Resolved: the opening movie drew black, its sound playing.** (the host's `nv12-colorspace` key, igawa6/peanuts-native#962) The game's movie player (`main+0x1529d8`) reads `nv12-colorspace` from the decoder's output format and picks its YUV → RGB matrix by it (1 BT.601 limited, 2 BT.601 full, 3 BT.709 limited, 4 BT.709 full). The host did not set the key, `FindInt32` left 0, and the player's default matrix is all zeros. The host now sets it as the SDK's decoder does, from the colour space the stream's SPS declares (`md_colorspace` in `engine/host/hle_movie.c`, `movie_vui.h`): this 1080p H.264 declares BT.709, so 3, BT.709 limited.
+- **Resolved: the opening movie drew black, its sound playing.** (the host's `nv12-colorspace` key, igawa6/peanuts-native#962) The game's movie player (`main+0x1529d8`) reads `nv12-colorspace` from the decoder's output format and picks its YUV → RGB matrix by it (1 BT.601 limited, 2 BT.601 full, 3 BT.709 limited, 4 BT.709 full). The host did not set the key, `FindInt32` left 0, and the player's default matrix is all zeros. The host now sets it as the SDK's decoder does, from the colour space the stream's SPS declares (`md_colorspace` in `crates/rt-horizon/src/host_os/movie.rs`, `movie_vui.h`): this 1080p H.264 declares BT.709, so 3, BT.709 limited.
 
 ## Open
 

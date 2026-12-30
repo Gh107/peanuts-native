@@ -264,6 +264,18 @@
         "bad_count": 0,
         "cold_miss": 1
       }
+    },
+    {
+      "id": "tex.bc5_keep",
+      "version": 1,
+      "status": "PASS",
+      "path": "native",
+      "category": "synthetic fixture",
+      "simulated": false,
+      "detail": "synthetic validation fixture",
+      "metrics": {
+        "bad_count": 0
+      }
     }
   ]
 }

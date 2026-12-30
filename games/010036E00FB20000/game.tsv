@@ -1,7 +1,7 @@
 # Game profile of The Great Ace Attorney Chronicles (Switch, base game v0 = 1.0.0, with its DLC 010036E00FB21001). Plays on the Mac and on the iPhone
 # Format: see dm/games/README.md
 # Capcom's MT Framework on SDK 10.4.1, NVN. Everything is under nativeNXx64/: ARC archives (version 7, zlib entries) of models (.mod / .mrl), textures (.tex), scripts and messages (.gmd),
-# loose .tex files, Opus / ADPCM sound and 24 H.264 movies (.mp4; the SDK's movie extractor in subsdk0 runs natively, the decoder is the host's, hle_movie.c).
+# loose .tex files, Opus / ADPCM sound and 24 H.264 movies (.mp4; the SDK's movie extractor in subsdk0 runs natively, the decoder is the host's, host_os/movie.rs).
 # Shaders: one MT Framework shader package (SPK, sc\NX_64\root in sa/NX_64/root.arc): 460 shaders, 230 vertex and 230 pixel, all of them build and every binding decodes.
 # The package's own vertex / pixel combinations are not read, so the vertex shaders are paired with the single-stage cover (shader_split.py mtspk_shaders)
 

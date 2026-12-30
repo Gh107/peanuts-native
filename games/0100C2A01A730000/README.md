@@ -19,7 +19,7 @@ Update 1.1.3 (v851968) over the base game, with its four DLC. SDK 17.5.3 (Ace At
 
 ## Audio
 
-- **Resolved: `[RED] audren: a second renderer` right after the first open, with the same work buffer and "original device 1 mode 1".** Not a second renderer: SDK 17.5.3's `OpenAudioRenderer` with an event opens it by calling the form without one through the PLT (`sdk+0x1e489c`), which the loader binds to the host's hook, so `ar_open` ran twice for one renderer. The inner call started the render thread before the outer one had created the event, and the outer call took the renderer for a second one. A thread-local flag (`t_in_open`) now hands the inner call straight to the SDK with the host's CPU / manual copy of the parameter, and only the outer call starts the thread.
+- **Resolved: `[RED] audren: a second renderer` right after the first open, with the same work buffer and "original device 1 mode 1".** Not a second renderer: SDK 17.5.3's `OpenAudioRenderer` with an event opens it by calling the form without one through the PLT (`sdk+0x1e489c`), which the loader binds to the host's hook, so `ar_open` ran twice for one renderer. The inner call started the render thread before the outer one had created the event, and the outer call took the renderer for a second one. A thread-local flag (`OPENING`) now hands the inner call straight to the SDK with the host's CPU / manual copy of the parameter, and only the outer call starts the thread.
 
 ## Files and shaders
 
@@ -46,7 +46,7 @@ General host changes first needed here; each applies to every game:
 
 - **Multi-program updates:** the host runs program index 0: [01, Compressed RomFS content](../../peanuts-docs/agents/01-extract.md#compressed-romfs-content).
 - **The newer RDB** (`.fdata`, `idrk_data`): [G2S containers in KTGL RDB archives](../../peanuts-docs/reference/shaders.md#g2s-containers-in-ktgl-rdb-archives).
-- **`OpenAudioRenderer` calling its no-event form through the PLT** (`t_in_open` in `hle_audren.c`): [The SDK's open with an event calls the open without one (`t_in_open`)](../../peanuts-docs/reference/audio.md#the-sdks-open-with-an-event-calls-the-open-without-one-t_in_open).
+- **`OpenAudioRenderer` calling its no-event form through the PLT** (`OPENING` in `host_os/audio_renderer.rs`): [The SDK's open with an event calls the open without one (`t_in_open`)](../../peanuts-docs/reference/audio.md#the-sdks-open-with-an-event-calls-the-open-without-one-t_in_open).
 
 ## Open
 

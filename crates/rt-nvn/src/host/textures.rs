@@ -64,7 +64,7 @@ unsafe extern "C" {
     /// The NVN texture of that serial shows the GL texture's image, and no longer.
     safe fn nvn_gl_tex_bind(serial: u64, name: u32);
     safe fn nvn_gl_tex_release(serial: u64);
-    // hle_codec_video.c
+    // rt-horizon host_os/codec_video/pools.rs
     safe fn dm_codec_is_video_mem(mem: *const c_void, size: u64, stride: *mut u32) -> c_int;
     // plat_android.c
     fn plat_mem_read(at: u64, to: *mut c_void, len: usize) -> c_int;
@@ -442,7 +442,7 @@ unsafe extern "C" fn nvn_tex_mirror_t2t(
     if copied { 0 } else { -1 }
 }
 
-/// The movie decoder's output into the client's texture (`hle_movie.c`, DecoderMode 2): a whole frame into level 0, as `WriteTexels`
+/// The movie decoder's output into the client's texture (rt-horizon `host_os/movie.rs`, DecoderMode 2): a whole frame into level 0, as `WriteTexels`
 /// does. Gives the texture's format and size, or -1 for an object that is no texture. `from` may be null, to ask only.
 ///
 /// # Safety

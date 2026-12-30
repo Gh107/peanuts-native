@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The in-process audio renderer's output (`hle_audren.c`): the mix buffers a DeviceSink names, mixed down to stereo, brought
+//! The in-process audio renderer's output (`host_os/audio_renderer.rs`): the mix buffers a DeviceSink names, mixed down to stereo, brought
 //! to 48 kHz and clamped to 16 bits. Which buffers those are is read from the command list by [`crate::audren`].
 //!
 //! A renderer at 32 kHz (DRAGON QUEST VII Reimagined: 160 samples per 5 ms frame) has its DeviceSink upsampled to the output's
 //! 48 kHz by the SDK's upsampler, which the SDK allocates only for the DSP. With the host's CPU rendering there is none
-//! (`hle_audren.c` answers so), and the stereo downmix is upsampled 3:2 here: a windowed sinc (Blackman, 16 taps, cutoff 0.9
+//! (the renderer answers so), and the stereo downmix is upsampled 3:2 here: a windowed sinc (Blackman, 16 taps, cutoff 0.9
 //! of the input's Nyquist) in three phases, evaluated 8 input samples late so every tap is known, with the last 15 samples
 //! kept across frames.
 

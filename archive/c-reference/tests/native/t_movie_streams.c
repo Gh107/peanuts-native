@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A movie's packets as a game sends them, through hle_movie.c and hle_movie_av1.c as they are: the picture size SendInputBufferForDecode takes from a key frame, the Ogg pages
-// stb_vorbis gets, with headers of any length, and what MediaCodec is configured with for an AV1 stream. No game data: small headers written here, and one SVT-AV1 made for a test
-// picture. The video decoders are stand-ins that decode nothing. Built by tests/test_movie_streams.py, which leaves out the two color conversions (NEON).
+// A movie's packets as a game sends them, through hle_movie.c as it is: the picture size SendInputBufferForDecode takes from a key frame, the Ogg pages
+// stb_vorbis gets, with headers of any length. No game data: small headers written here. The video decoders are stand-ins that decode nothing. Built by tests/test_movie_streams.py, which leaves out the two color conversions (NEON).
 #include <stdbool.h>
 #include "engine/host/hle.h"
 // the take-overs' trampolines are arm64 assembly and a section table: here they are plain functions
@@ -9,7 +8,6 @@
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__) __attribute__((unused)); static ret cname(__VA_ARGS__)
 #include "engine/host/hle_movie.c"
-#include "engine/host/hle_movie_av1.c"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("wrong (line %d): ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
@@ -59,50 +57,6 @@ int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t t) { (void)a, (void)p,
 int mavc_take(mavc *a, int f, uint8_t *d, int w, int h, int64_t *t) { (void)a, (void)f, (void)d, (void)w, (void)h, (void)t; return avc.picture; }
 int mavc_queued(const mavc *a) { (void)a; return 0; }
 int mavc_colour(const mavc *a, int *m, int *f) { (void)a; avc_held(); if (avc.known) *m = avc.matrix, *f = avc.full; return avc.known; }
-const char *dav1d_version(void) { return "none"; }
-void dav1d_default_settings(Dav1dSettings *s) { memset(s, 0, sizeof *s); }
-int dav1d_open(Dav1dContext **c, const Dav1dSettings *s) { (void)c, (void)s; return -1; }
-void dav1d_close(Dav1dContext **c) { (void)c; }
-void dav1d_flush(Dav1dContext *c) { (void)c; }
-uint8_t *dav1d_data_create(Dav1dData *d, size_t n) { (void)d, (void)n; return NULL; }
-void dav1d_data_unref(Dav1dData *d) { (void)d; }
-int dav1d_send_data(Dav1dContext *c, Dav1dData *d) { (void)c, (void)d; return -1; }
-int dav1d_get_picture(Dav1dContext *c, Dav1dPicture *p) { (void)c, (void)p; return -1; }
-void dav1d_picture_unref(Dav1dPicture *p) { (void)p; }
-
-// ---- MediaCodec: keeps what it is configured with ----
-static struct { int created, w, h; uint8_t csd[600]; size_t ncsd; uint8_t in[4096]; size_t nin; } mc;
-AMediaCodec *AMediaCodec_createDecoderByType(const char *mime) { mc.created += !strcmp(mime, "video/av01"); return (AMediaCodec *)&mc; }
-media_status_t AMediaCodec_configure(AMediaCodec *c, const AMediaFormat *f, void *s, void *k, uint32_t n) { (void)c, (void)f, (void)s, (void)k, (void)n; return AMEDIA_OK; }
-media_status_t AMediaCodec_start(AMediaCodec *c) { (void)c; return AMEDIA_OK; }
-media_status_t AMediaCodec_stop(AMediaCodec *c) { (void)c; return AMEDIA_OK; }
-media_status_t AMediaCodec_delete(AMediaCodec *c) { (void)c; return AMEDIA_OK; }
-media_status_t AMediaCodec_flush(AMediaCodec *c) { (void)c; return AMEDIA_OK; }
-media_status_t AMediaCodec_getName(AMediaCodec *c, char **n) { (void)c; *n = "c2.test.av1"; return AMEDIA_OK; }
-void AMediaCodec_releaseName(AMediaCodec *c, char *n) { (void)c, (void)n; }
-ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { (void)c, (void)t; return 0; }
-uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t i, size_t *n) { (void)c, (void)i; *n = sizeof mc.in; return mc.in; }
-media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t i, off_t o, size_t n, uint64_t t, uint32_t f) { (void)c, (void)i, (void)o, (void)t, (void)f; mc.nin = n; return AMEDIA_OK; }
-ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *b, int64_t t) { (void)c, (void)b, (void)t; return AMEDIACODEC_INFO_TRY_AGAIN_LATER; }
-uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c, size_t i, size_t *n) { (void)c, (void)i, (void)n; return NULL; }
-media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t i, bool r) { (void)c, (void)i, (void)r; return AMEDIA_OK; }
-AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c) { (void)c; return NULL; }
-AMediaFormat *AMediaFormat_new(void) { return (AMediaFormat *)&mc; }
-media_status_t AMediaFormat_delete(AMediaFormat *f) { (void)f; return AMEDIA_OK; }
-void AMediaFormat_setString(AMediaFormat *f, const char *k, const char *v) { (void)f, (void)k, (void)v; }
-void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v) {
-    (void)f;
-    if (!strcmp(k, AMEDIAFORMAT_KEY_WIDTH)) mc.w = v;
-    if (!strcmp(k, AMEDIAFORMAT_KEY_HEIGHT)) mc.h = v;
-}
-void AMediaFormat_setBuffer(AMediaFormat *f, const char *k, const void *d, size_t n) {
-    (void)f;
-    CHECK(!strcmp(k, "csd-0") && n <= sizeof mc.csd, "%s of %zu bytes", k, n);
-    memcpy(mc.csd, d, n);
-    mc.ncsd = n;
-}
-bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v) { (void)f, (void)k, (void)v; return false; }
-bool AMediaFormat_getRect(AMediaFormat *f, const char *k, int32_t *l, int32_t *t, int32_t *r, int32_t *b) { (void)f, (void)k, (void)l, (void)t, (void)r, (void)b; return false; }
 
 // ---- Picture sizes ----
 static void sent(const char *what, int type, const uint8_t *packet, int n, int w, int h) {   // the first packet of a stream, at the end of its input buffer
@@ -215,34 +169,10 @@ static void vorbis(void) {
     }
 }
 
-// ---- AV1 ----
-static void av1(void) {
-    static const uint8_t delimiter[] = { 0x12, 0 };
-    static const uint8_t unit[] = { 0x12, 0, 0x0a, 0x0c, 0, 0, 0, 0x62, 0xea, 0x7f, 0xec, 0xf8, 0xd5, 0xf3, 0, 0x80, 0x32, 3, 1, 2, 3 };   // SVT-AV1's header of a 2560x1440 stream
-    static const uint8_t record[] = { 0x81, 0x0c, 0x0c, 0, 0x0a, 0x0c, 0, 0, 0, 0x62, 0xea, 0x7f, 0xec, 0xf8, 0xd5, 0xf3, 0, 0x80 };
-    mav1_picture p;
-    mav1 *a = mav1_new();
-    CHECK(!mav1_decode(a, delimiter, sizeof delimiter, &p) && !mc.created, "no decoder before a sequence header");
-    CHECK(!mav1_decode(a, unit, sizeof unit, &p) && mc.created == 1, "a sequence header opens one");
-    CHECK(mc.w == 2560 && mc.h == 1440, "it is told the size: %dx%d", mc.w, mc.h);
-    CHECK(mc.ncsd == sizeof record && !memcmp(mc.csd, record, sizeof record), "and the av1C record: %zu bytes", mc.ncsd);
-    CHECK(mc.nin == sizeof unit && !memcmp(mc.in, unit, sizeof unit), "the unit goes in whole: %zu bytes", mc.nin);
-    CHECK(a->keep.n == 1 && !a->keep.lost, "a unit with a sequence header starts what is kept");
-    mav1_decode(a, unit, sizeof unit, &p);
-    CHECK(mc.created == 1 && a->keep.n == 1, "the same header again: the same decoder, %d opened, %d kept", mc.created, a->keep.n);
-    mav1_free(a);
-    a = mav1_new();
-    static const uint8_t cut[] = { 0x0a, 4, 0, 0, 0, 0x62 };   // a whole OBU of a header that ends early
-    mav1_decode(a, cut, sizeof cut, &p);
-    CHECK(mc.created == 1 && a->soft && a->red, "a header that cannot be read goes to dav1d, %d opened", mc.created);
-    mav1_free(a);
-}
-
 int main(void) {
     sizes();
     colours();
     vorbis();
-    av1();
     printf("movie streams: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
 }
