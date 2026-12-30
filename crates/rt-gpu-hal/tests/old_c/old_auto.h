@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// engine/gfx/vk_android/vka_auto.h as it was before crates/rt-gpu-hal/src/auto_defaults.rs, for compare_auto.c only
 // Automatic defaults by driver: the DM_VK_* switches whose unset value depends on what the driver reports, never on its name. The value comes from the HAL's
 // typed per-backend defaults (rt-gpu-hal PnBackendDefaults, vka_hal_defaults()); the call sites read the same fields, and this table restates those that differ from
 // the general default, so that vka_dev.c can print one line per switch that Auto set at device creation:
@@ -10,7 +12,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include "../../include/pn_gpu_hal.h"
+#include "pn_gpu_hal.h"
 
 // PEANUTS: the Qualcomm driver version as Qualcomm writes it (512.676.53), for the log. Whether a version is "before 512.800" is the HAL's (qcom_driver_before_512_800)
 static inline void vka_qcom_version(unsigned driver_version, char *b, size_t n) {

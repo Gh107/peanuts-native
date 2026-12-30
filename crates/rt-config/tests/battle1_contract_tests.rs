@@ -37,9 +37,9 @@ use rt_config::{
 /// Guard for FFI tests that temporarily mutate process env or global string table.
 static PROCESS_ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Complete 227 unique env keys audited across the 5 Vulkan C monoliths + `vka_auto.h` + `rt-vk-backend diag/host/live.rs`.
+/// Complete 227 unique env keys audited across the 5 Vulkan C monoliths + `auto_defaults.rs` + `rt-vk-backend diag/host/live.rs`.
 const ALL_BATTLE1_ENV_KEYS: &[&str] = &[
-    // vka_dev.c + vka_auto.h (27 + 8 extra auto keys)
+    // vka_dev.c + auto_defaults.rs (27 + 8 extra auto keys)
     "DM_VK_GUEST_FPCR",
     "DM_VK_COMPILE_TRACE",
     "DM_VK_DESC_LOCK",

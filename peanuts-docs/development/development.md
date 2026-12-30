@@ -473,7 +473,7 @@ that exist. A default gate's row in [env_switches.tsv](../reference/env_switches
 The replay's switch reader applies it (`VKA_ENV`, `vka_env_slow` in `crates/rt-vk-backend/src/diag/host/live.rs`): a switch that is set (`env.txt`, the launcher's Advanced
 page, live control) wins, else the default gate's old default, with one `[gate]` line for the switch in the run's log, else the call site's default.
 `env_switches.py` writes the default gates into `engine/gfx/vk_android/vka_dgates.h`, and `--check` refuses a default gate whose switch anything besides `VKA_ENV` reads, whose
-`VKA_ENV` reads do not share one number as their default (one that depends on the driver, `vka_auto.h`, the device or the profile has no one old default), or
+`VKA_ENV` reads do not share one number as their default (one that depends on the driver, `auto_defaults.rs`, the device or the profile has no one old default), or
 whose columns are not a whole number from 1, a number and a date.
 
 A retired default gate, whose old path is deleted, leaves its name and epoch in [env_gates_retired.tsv](../reference/env_gates_retired.tsv). So the newest epoch counts it and never

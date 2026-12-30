@@ -26,7 +26,7 @@ VENDORED = REPO / 'packer/env_switches_vendored.tsv'   # name<TAB>module: switch
 HEAD = 'name\tclass\tmeaning\tepoch\told_default\tretire_by\n'   # a row that is no default gate ends after its meaning
 RETIRED = 'peanuts-docs/reference/env_gates_retired.tsv'   # name and epoch of each default gate whose old path is gone: the newest epoch never falls, and the newest of these is the floor
 LEDGER = 'packer/docs_patches.py'   # its OPTION_LEDGER names profile option rows (ledger_options)
-AUTO_H = REPO / 'engine/gfx/vk_android/vka_auto.h'   # the switches whose default depends on the driver
+AUTO_H = REPO / 'crates/rt-gpu-hal/src/auto_defaults.rs'   # the switches whose default depends on the driver
 CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
 CODE = ('.c', '.m', '.h', '.inc', '.swift', '.py', '.sh', '.S', '.cpp', '.rs')   # PEANUTS: .cpp, the companion runtime's sources (engine/peanuts/rt: DM_RT_VALUES); .rs: rt-config (RT_CONFIG)
 NAME = r'(?:DM|DMSH_VK)_[A-Z0-9_]*[A-Z0-9]'   # the host's and tools' DM_* switches, and the Android shader build's DMSH_VK_* (vk_android_build.py)
@@ -183,9 +183,9 @@ def retire_by_status(gates, today=None, warn_days=30):
 
 def gate_problems(gates):
     """What keeps each default gate {switch: (epoch, old_default, retire_by)} from holding: its columns, and that the replay's gate lookup (vka_env_slow) is the only
-    reader of the switch, so every read of it sees the same default; a switch whose default depends on the driver (vka_auto.h) has no one old default"""
+    reader of the switch, so every read of it sees the same default; a switch whose default depends on the driver (rt-gpu-hal auto_defaults.rs) has no one old default"""
     out = []
-    auto = set(re.findall(r'VKA_AUTO_ADD\([^;]*?"(DM_[A-Z0-9_]+)"', AUTO_H.read_text(encoding='utf-8'))) if gates else set()
+    auto = set(re.findall(r'\badd\([^;]*?c"(DM_[A-Z0-9_]+)"', AUTO_H.read_text(encoding='utf-8'))) if gates else set()
     texts = {p: (REPO / p).read_text(encoding='utf-8', errors='replace') for p in tracked() if gates and p.endswith(CODE) and (REPO / p).is_file()}
     table, env_map, has_fn = rt_epoch_table(texts)
     rt = rt_gates(texts)
@@ -205,7 +205,7 @@ def gate_problems(gates):
             datetime.date.fromisoformat(retire if re.fullmatch(r'\d{4}-\d{2}-\d{2}', retire) else '')
         except ValueError:
             out.append(f'{n}: retire_by {retire!r} is not a date (YYYY-MM-DD)')
-        if n in auto: out.append(f'{n}: its default depends on the driver (vka_auto.h), so one old default cannot stand for it')
+        if n in auto: out.append(f'{n}: its default depends on the driver (rt-gpu-hal auto_defaults.rs), so one old default cannot stand for it')
         quoted = {p: len(re.findall(r'["\']' + n + r'=?["\']|\$\{?' + n + r'\b', t)) for p, t in texts.items()}   # as scan() finds reads
         skip = ('crates/rt-vk-backend/src/diag/live_switches.rs', LEDGER)   # live_switches.rs: the live tables name keys; docs_patches.py: the option ledger names them
         if n in rt:   # rt-config's epoch gate applies the old default
