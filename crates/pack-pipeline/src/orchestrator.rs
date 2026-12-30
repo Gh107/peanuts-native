@@ -1,0 +1,971 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+
+//! End-to-end native build orchestrator supporting dump folders, `.nup`,
+//! `.nsp`/`.xci`/`.nsz`/`.xcz` (via `import-sys`), multi-program collections,
+//! overlapped code-rewrite + shader-split via `std::thread::scope`,
+//! cooperative cancellation with cleanup, and a clean `ShaderChainRunner` seam
+//! for `crates/shader-chain`.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+use archives::nup::NupReader;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::capability::{can_build, CapabilityMode, CapabilityReport};
+use crate::events::{BuildEvent, EventSink};
+use crate::import::{self, ImportOptions};
+use crate::ops::{
+    compile_profile_file, rewrite_pack_modules, split_shaders_to_dir_with_profile, PACK_ENGINE_VERSION,
+};
+use crate::pack_tsv::{atomic_write_bytes, compute_rewrite_keys, place_cheats, write_android_key, PackManifest};
+
+#[derive(Debug, Error)]
+pub enum BuildError {
+    #[error("build cancelled")]
+    Cancelled,
+    #[error("invalid argument: {0}")]
+    InvalidArg(String),
+    #[error("unsupported build configuration: {0}")]
+    Unsupported(String),
+    #[error("import failed: {0}")]
+    Import(#[from] import::ImportError),
+    #[error("shader chain failed: {0}")]
+    ShaderChain(String),
+    #[error("pipeline error ({code}): {message}")]
+    Pipeline { code: String, message: String },
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl BuildError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::InvalidArg(_) => "invalid_arg",
+            Self::Unsupported(_) => "unsupported",
+            Self::Import(import::ImportError::Cancelled) => "cancelled",
+            Self::Import(import::ImportError::Unsupported(_)) => "import_unsupported",
+            Self::Import(_) => "import_failed",
+            Self::ShaderChain(_) => "shader_chain_failed",
+            Self::Pipeline { .. } => "pipeline_failed",
+            Self::Io(_) => "io",
+        }
+    }
+}
+
+/// Cooperative cancellation token shared across import, rewrite, split, and shader-chain steps.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken {
+    flag: Arc<AtomicBool>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    pub fn as_atomic(&self) -> &AtomicBool {
+        &self.flag
+    }
+}
+
+/// Input to the shader-chain runner seam (implemented later by `crates/shader-chain`).
+#[derive(Debug, Clone)]
+pub struct ShaderChainRequest {
+    pub title_id: String,
+    pub shader_pkg_dir: PathBuf,
+    pub out_shaders_dir: PathBuf,
+    pub profile_dir: Option<PathBuf>,
+    pub jobs: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShaderChainOutput {
+    /// Path relative to the pack root (e.g. `shaders/v-<chain>`).
+    pub pack_rel_path: String,
+    /// Shader chain identifier written to `pack.tsv` `chain` row.
+    pub chain_id: String,
+}
+
+/// Trait seam decoupling `pack-pipeline` from `crates/shader-chain`.
+pub trait ShaderChainRunner: Send + Sync {
+    fn run(
+        &self,
+        req: &ShaderChainRequest,
+        cancel: &CancelToken,
+        sink: &dyn EventSink,
+    ) -> Result<ShaderChainOutput, String>;
+}
+
+/// Optional hook for collecting/rewriting runtime-loaded NRO modules.
+pub trait NroHook: Send + Sync {
+    fn collect_and_rewrite(
+        &self,
+        title_id: &str,
+        dump_path: &Path,
+        pack_dir: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Vec<String>, String>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BuildRequest {
+    pub input: PathBuf,
+    pub out: Option<PathBuf>,
+    pub keys: Option<PathBuf>,
+    pub update: Option<u64>,
+    pub jobs: usize,
+    pub no_shaders: bool,
+    pub any_version: bool,
+    pub force_nup: bool,
+    pub dry_run: bool,
+    pub own_profile: bool,
+    pub made_by: Option<String>,
+    pub pnk: Option<PathBuf>,
+    pub profile_dir: Option<PathBuf>,
+    pub sdk_patches: Option<PathBuf>,
+    pub repo_root: Option<PathBuf>,
+    pub variant: Option<String>,
+    pub env_flags: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuildMemberResult {
+    pub title_id: String,
+    pub name: String,
+    pub version: u64,
+    pub program: u32,
+    pub pack_path: PathBuf,
+    pub capability: CapabilityReport,
+    pub rewritten_modules: Vec<String>,
+    pub cheats_copied: Vec<String>,
+    pub nros: Vec<String>,
+    pub shader_map_path: Option<PathBuf>,
+    pub shader_chain: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuildSummary {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub total_elapsed_ms: u64,
+    pub members: Vec<BuildMemberResult>,
+}
+
+#[derive(Debug, Clone)]
+struct MemberSpec {
+    title_id: String,
+    app_id: String,
+    name: String,
+    version: u64,
+    program: u32,
+    nup_path: Option<PathBuf>,
+    nup_selector: Option<String>,
+}
+
+/// Removes a file or directory ignoring missing entries.
+fn cleanup_path(path: &Path) {
+    if path.is_dir() {
+        let _ = fs::remove_dir_all(path);
+    } else if path.is_file() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+struct TempCleanup {
+    paths: Vec<PathBuf>,
+    disarm: bool,
+}
+
+impl TempCleanup {
+    fn new() -> Self {
+        Self {
+            paths: Vec::new(),
+            disarm: false,
+        }
+    }
+
+    fn track(&mut self, p: PathBuf) {
+        self.paths.push(p);
+    }
+
+    fn disarm(&mut self) {
+        self.disarm = true;
+    }
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.disarm {
+            for p in &self.paths {
+                cleanup_path(p);
+            }
+        }
+    }
+}
+
+fn is_package_file(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("nsp" | "xci" | "nsz" | "xcz")
+    )
+}
+
+fn is_nup_file(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("nup")
+    )
+}
+
+fn read_game_tsv_field(profile_dir: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(profile_dir.join("game.tsv")).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut cols = trimmed.split('\t');
+        if cols.next() == Some(key) {
+            return cols.next().map(|v| v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn discover_profile_dir(req: &BuildRequest, title_id: &str) -> Option<PathBuf> {
+    if let Some(ref p) = req.profile_dir {
+        if p.is_dir() {
+            return Some(p.clone());
+        }
+    }
+    if let Some(ref root) = req.repo_root {
+        let cand = root.join("games").join(title_id.to_ascii_uppercase());
+        if cand.is_dir() {
+            return Some(cand);
+        }
+        let cand_lo = root.join("games").join(title_id.to_ascii_lowercase());
+        if cand_lo.is_dir() {
+            return Some(cand_lo);
+        }
+    }
+    None
+}
+
+fn discover_dump_folder_version(dir: &Path, requested: Option<u64>) -> u64 {
+    if let Some(v) = requested {
+        return v;
+    }
+    let updates_dir = dir.join("updates");
+    let mut best = 0u64;
+    if let Ok(rd) = fs::read_dir(updates_dir) {
+        for e in rd.flatten() {
+            if e.path().is_dir()
+                && let Some(v) = e.file_name().to_str().and_then(|s| s.parse::<u64>().ok())
+            {
+                best = best.max(v);
+            }
+        }
+    }
+    best
+}
+
+fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<MemberSpec>, BuildError> {
+    let file = File::open(nup_path)?;
+    let nup = NupReader::open(BufReader::new(file)).map_err(|e| BuildError::Pipeline {
+        code: "nup_open".into(),
+        message: e.to_string(),
+    })?;
+    let base_pkg = nup
+        .packages()
+        .iter()
+        .find(|p| p.kind == archives::nup::NupPackageKind::Base && p.program_index == 0)
+        .or_else(|| {
+            nup.packages()
+                .iter()
+                .find(|p| p.kind == archives::nup::NupPackageKind::Update && p.program_index == 0)
+        })
+        .ok_or_else(|| BuildError::Pipeline {
+            code: "nup_empty".into(),
+            message: "NUP contains no base or update package".into(),
+        })?;
+    let app_tid = base_pkg.title_id;
+    let app_id = format!("{app_tid:016X}");
+    let mut version = 0u64;
+    for pkg in nup.packages() {
+        if pkg.kind == archives::nup::NupPackageKind::Update
+            && pkg.program_index == 0
+            && pkg.version as u64 > version
+            && req.update.is_none_or(|want| want == pkg.version as u64)
+        {
+            version = pkg.version as u64;
+        }
+    }
+    if let Some(want) = req.update {
+        version = want;
+    }
+    let mut members = vec![MemberSpec {
+        title_id: app_id.clone(),
+        app_id: app_id.clone(),
+        name: app_id.clone(),
+        version,
+        program: 0,
+        nup_path: Some(nup_path.to_path_buf()),
+        nup_selector: Some(if version > 0 {
+            format!("update/{version}")
+        } else {
+            "base".to_string()
+        }),
+    }];
+
+    // Multi-program packages in a single .nup (program_index > 0) become separate packs with their own title ID.
+    let mut seen_programs = std::collections::BTreeSet::new();
+    for pkg in nup.packages() {
+        if matches!(
+            pkg.kind,
+            archives::nup::NupPackageKind::Base | archives::nup::NupPackageKind::Update
+        ) && pkg.program_index > 0
+            && seen_programs.insert(pkg.program_index)
+        {
+            let p_tid = format!("{:016X}", pkg.title_id);
+            members.push(MemberSpec {
+                title_id: p_tid.clone(),
+                app_id: app_id.clone(),
+                name: p_tid,
+                version,
+                program: pkg.program_index as u32,
+                nup_path: Some(nup_path.to_path_buf()),
+                nup_selector: Some(format!("program/{}", pkg.program_index)),
+            });
+        }
+    }
+    Ok(members)
+}
+
+fn default_pack_dir(input: &Path, title_id: &str, multi: bool, out_opt: Option<&Path>) -> PathBuf {
+    match out_opt {
+        Some(base) if multi => base.join(title_id),
+        Some(base) => base.to_path_buf(),
+        None => {
+            let parent = input.parent().unwrap_or_else(|| Path::new("."));
+            parent.join(format!("{title_id}-work")).join("android-pack")
+        }
+    }
+}
+
+fn find_dump_exefs_and_romfs(dir: &Path, version: u64) -> (PathBuf, PathBuf) {
+    if version > 0 {
+        let u = dir.join("updates").join(version.to_string());
+        let exefs = if u.join("exefs").is_dir() {
+            u.join("exefs")
+        } else {
+            dir.join("base/exefs")
+        };
+        let romfs = if u.join("romfs").is_dir() {
+            u.join("romfs")
+        } else {
+            dir.join("base/romfs")
+        };
+        (exefs, romfs)
+    } else {
+        (dir.join("base/exefs"), dir.join("base/romfs"))
+    }
+}
+
+fn check_cancel(cancel: &CancelToken) -> Result<(), BuildError> {
+    if cancel.is_cancelled() {
+        Err(BuildError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct BuildOrchestrator {
+    nro_hook: Option<Arc<dyn NroHook>>,
+}
+
+impl BuildOrchestrator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_nro_hook(mut self, hook: Arc<dyn NroHook>) -> Self {
+        self.nro_hook = Some(hook);
+        self
+    }
+
+    pub fn run(
+        &self,
+        req: &BuildRequest,
+        cancel: &CancelToken,
+        sink: &dyn EventSink,
+        shader_runner: Option<&dyn ShaderChainRunner>,
+    ) -> Result<BuildSummary, BuildError> {
+        let t0 = Instant::now();
+        let elapsed = || t0.elapsed().as_millis() as u64;
+
+        check_cancel(cancel)?;
+        if !req.input.exists() {
+            let msg = format!("input does not exist: {}", req.input.display());
+            sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("missing_input", &msg));
+            return Err(BuildError::InvalidArg(msg));
+        }
+
+        let mut cleanup = TempCleanup::new();
+        let mut members: Vec<MemberSpec> = Vec::new();
+        let mut temp_nups: Vec<PathBuf> = Vec::new();
+
+        if is_package_file(&req.input) {
+            let Some(ref keys) = req.keys else {
+                let msg = format!("{} requires --keys <prod.keys>", req.input.display());
+                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("missing_keys", &msg));
+                return Err(BuildError::InvalidArg(msg));
+            };
+            if !import::is_native_available() {
+                let msg = format!(
+                    "native import-sys backend unavailable for {}",
+                    req.input.display()
+                );
+                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("import_unsupported", &msg));
+                return Err(BuildError::Unsupported(msg));
+            }
+            sink.emit(
+                &BuildEvent::new("probe", "titles", elapsed())
+                    .with_message(format!("probing {}", req.input.display())),
+            );
+            let titles = import::probe_files(&[req.input.as_path()], keys)?;
+            check_cancel(cancel)?;
+            let bases: Vec<_> = titles
+                .iter()
+                .filter(|t| t.kind == import::TitleKind::Base)
+                .collect();
+            if bases.is_empty() {
+                let msg = "no base title found in package input".to_string();
+                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("no_base_title", &msg));
+                return Err(BuildError::InvalidArg(msg));
+            }
+            for base in bases {
+                check_cancel(cancel)?;
+                let work_root = req
+                    .out
+                    .clone()
+                    .unwrap_or_else(|| req.input.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
+                fs::create_dir_all(&work_root)?;
+                let nup_out = work_root.join(format!("{}.nup.partial", base.title_id.to_ascii_uppercase()));
+                let final_nup = work_root.join(format!("{}.nup", base.title_id.to_ascii_uppercase()));
+                if !req.dry_run {
+                    if req.force_nup || !final_nup.is_file() {
+                        cleanup.track(nup_out.clone());
+                        let mut opts = ImportOptions::new(keys.clone(), base.title_id.clone());
+                        opts.take = req.update.map(|v| import::TakeOptions {
+                            update: Some(v as i64),
+                            without: Vec::new(),
+                        });
+                        let mut cb = |step: &str, done: u64, total: u64| {
+                            sink.emit(
+                                &BuildEvent::new("import", step, elapsed())
+                                    .with_progress(done, total)
+                                    .with_pack(&base.title_id, final_nup.to_string_lossy()),
+                            );
+                        };
+                        import::import_to_nup_with_steps(
+                            &nup_out,
+                            &[req.input.as_path()],
+                            &opts,
+                            Some(cancel.as_atomic()),
+                            Some(&mut cb),
+                        )?;
+                        check_cancel(cancel)?;
+                        fs::rename(&nup_out, &final_nup)?;
+                        if !req.force_nup {
+                            temp_nups.push(final_nup.clone());
+                            cleanup.track(final_nup.clone());
+                        }
+                    }
+                    let discovered = discover_nup_members(&final_nup, req)?;
+                    members.extend(discovered);
+                } else {
+                    members.push(MemberSpec {
+                        title_id: base.title_id.to_ascii_uppercase(),
+                        app_id: base.app_id.to_ascii_uppercase(),
+                        name: base.name.clone(),
+                        version: req.update.unwrap_or(base.version as u64),
+                        program: 0,
+                        nup_path: Some(final_nup),
+                        nup_selector: None,
+                    });
+                }
+            }
+        } else if is_nup_file(&req.input) {
+            members = discover_nup_members(&req.input, req)?;
+        } else if req.input.is_dir() {
+            let tid = req
+                .profile_dir
+                .as_ref()
+                .and_then(|p| read_game_tsv_field(p, "title_id"))
+                .unwrap_or_else(|| "0000000000000000".to_string());
+            let name = req
+                .profile_dir
+                .as_ref()
+                .and_then(|p| read_game_tsv_field(p, "name"))
+                .unwrap_or_else(|| tid.clone());
+            let ver = discover_dump_folder_version(&req.input, req.update);
+            members.push(MemberSpec {
+                title_id: tid.clone(),
+                app_id: tid,
+                name,
+                version: ver,
+                program: 0,
+                nup_path: None,
+                nup_selector: None,
+            });
+        } else {
+            let msg = format!("unsupported input: {}", req.input.display());
+            sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("unsupported_input", &msg));
+            return Err(BuildError::Unsupported(msg));
+        }
+
+        let multi = members.len() > 1;
+        let mut results = Vec::with_capacity(members.len());
+
+        for member in members {
+            check_cancel(cancel)?;
+            let member_t0 = Instant::now();
+            let profile_dir = discover_profile_dir(req, &member.title_id);
+            let cap_input = member.nup_path.as_deref().unwrap_or(req.input.as_path());
+            let cap = can_build(cap_input, profile_dir.as_deref(), &req.env_flags);
+            let pack_dir = default_pack_dir(&req.input, &member.title_id, multi, req.out.as_deref());
+
+            sink.emit(
+                &BuildEvent::new("game", "select", elapsed())
+                    .with_pack(&member.title_id, pack_dir.to_string_lossy())
+                    .with_message(format!("{} {}", member.title_id, member.name)),
+            );
+
+            if req.dry_run {
+                results.push(BuildMemberResult {
+                    title_id: member.title_id,
+                    name: member.name,
+                    version: member.version,
+                    program: member.program,
+                    pack_path: pack_dir,
+                    capability: cap,
+                    rewritten_modules: Vec::new(),
+                    cheats_copied: Vec::new(),
+                    nros: Vec::new(),
+                    shader_map_path: None,
+                    shader_chain: None,
+                    elapsed_ms: member_t0.elapsed().as_millis() as u64,
+                });
+                continue;
+            }
+
+            if cap.mode == CapabilityMode::Unsupported && !req.any_version {
+                let msg = format!(
+                    "cannot build {}: {}",
+                    member.title_id,
+                    cap.reasons.join("; ")
+                );
+                sink.emit(
+                    &BuildEvent::new("error", "capability", elapsed())
+                        .with_error("unsupported", &msg)
+                        .with_pack(&member.title_id, pack_dir.to_string_lossy()),
+                );
+                return Err(BuildError::Unsupported(msg));
+            }
+
+            let staging_dir = pack_dir.with_file_name(format!(
+                "{}.staging",
+                pack_dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("pack")
+            ));
+            cleanup_path(&staging_dir);
+            fs::create_dir_all(&staging_dir)?;
+            let mut member_cleanup = TempCleanup::new();
+            member_cleanup.track(staging_dir.clone());
+
+            let sdk_patches = req
+                .sdk_patches
+                .clone()
+                .or_else(|| req.repo_root.as_ref().map(|r| r.join("packer/sdk_patches.tsv")))
+                .filter(|p| p.is_file());
+
+            let dump_spec = if let Some(ref nup) = member.nup_path {
+                if let Some(ref sel) = member.nup_selector {
+                    format!("{}#{sel}", nup.display())
+                } else {
+                    nup.display().to_string()
+                }
+            } else {
+                req.input.display().to_string()
+            };
+
+            let split_input_path: PathBuf = if let Some(ref nup) = member.nup_path {
+                nup.clone()
+            } else {
+                find_dump_exefs_and_romfs(&req.input, member.version).1
+            };
+
+            let shader_pkg_dir = staging_dir.join("shader-pkg");
+            let do_rewrite = profile_dir.as_ref().is_some_and(|p| p.join("game.tsv").is_file());
+            let do_split = !req.no_shaders && split_input_path.exists() && cap.is_native();
+
+            // Overlap code rewrite and shader splitting with std::thread::scope.
+            let mut rewrite_res: Result<Vec<String>, BuildError> = Ok(Vec::new());
+            let mut split_res: Result<Option<PathBuf>, BuildError> = Ok(None);
+
+            std::thread::scope(|scope| {
+                let rw_handle = if do_rewrite {
+                    let pdir = profile_dir.as_deref().unwrap();
+                    let sdk_ref = sdk_patches.as_deref();
+                    let var_ref = req.variant.as_deref();
+                    let st = staging_dir.as_path();
+                    let spec = dump_spec.as_str();
+                    let tid = member.title_id.as_str();
+                    Some(scope.spawn(move || {
+                        if cancel.is_cancelled() {
+                            return Err(BuildError::Cancelled);
+                        }
+                        sink.emit(
+                            &BuildEvent::new("rewrite", "modules", elapsed())
+                                .with_pack(tid, st.to_string_lossy()),
+                        );
+                        let json = rewrite_pack_modules(spec, st, pdir, sdk_ref, "", var_ref)
+                            .map_err(|e| BuildError::Pipeline {
+                                code: e.code,
+                                message: e.message,
+                            })?;
+                        let v: serde_json::Value =
+                            serde_json::from_str(&json).map_err(|e| BuildError::Pipeline {
+                                code: "json".into(),
+                                message: e.to_string(),
+                            })?;
+                        let mods = v["modules"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|m| m["name"].as_str().map(str::to_string))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        Ok(mods)
+                    }))
+                } else {
+                    None
+                };
+
+                let sp_handle = if do_split {
+                    let prof_tsv = profile_dir.as_ref().map(|p| p.join("game.tsv")).filter(|p| p.is_file());
+                    let pkg = shader_pkg_dir.as_path();
+                    let inp = split_input_path.as_path();
+                    let mode = if is_nup_file(inp) {
+                        member.nup_selector.as_deref().unwrap_or("nup")
+                    } else {
+                        "auto"
+                    };
+                    let tid = member.title_id.as_str();
+                    Some(scope.spawn(move || {
+                        if cancel.is_cancelled() {
+                            return Err(BuildError::Cancelled);
+                        }
+                        sink.emit(
+                            &BuildEvent::new("shader_split", "scan", elapsed())
+                                .with_pack(tid, pkg.to_string_lossy()),
+                        );
+                        let json = split_shaders_to_dir_with_profile(inp, pkg, mode, prof_tsv.as_deref())
+                            .map_err(|e| BuildError::Pipeline {
+                                code: e.code,
+                                message: e.message,
+                            })?;
+                        let v: serde_json::Value =
+                            serde_json::from_str(&json).map_err(|e| BuildError::Pipeline {
+                                code: "json".into(),
+                                message: e.to_string(),
+                            })?;
+                        let map_path = v["map_path"].as_str().map(PathBuf::from);
+                        Ok(map_path)
+                    }))
+                } else {
+                    None
+                };
+
+                if let Some(h) = rw_handle {
+                    rewrite_res = h.join().unwrap_or_else(|_| {
+                        Err(BuildError::Pipeline {
+                            code: "panic".into(),
+                            message: "rewrite worker panicked".into(),
+                        })
+                    });
+                }
+                if let Some(h) = sp_handle {
+                    split_res = h.join().unwrap_or_else(|_| {
+                        Err(BuildError::Pipeline {
+                            code: "panic".into(),
+                            message: "shader-split worker panicked".into(),
+                        })
+                    });
+                }
+            });
+
+            check_cancel(cancel)?;
+            let rewritten_modules = rewrite_res?;
+            let shader_map_path = split_res?;
+
+            let mut shader_rel: Option<String> = None;
+            let mut shader_chain: Option<String> = None;
+            if let Some(runner) = shader_runner
+                && !req.no_shaders
+                && shader_map_path.is_some()
+            {
+                check_cancel(cancel)?;
+                sink.emit(
+                    &BuildEvent::new("shader_build", "chain", elapsed())
+                        .with_pack(&member.title_id, staging_dir.to_string_lossy()),
+                );
+                let out = runner
+                    .run(
+                        &ShaderChainRequest {
+                            title_id: member.title_id.clone(),
+                            shader_pkg_dir: shader_pkg_dir.clone(),
+                            out_shaders_dir: staging_dir.join("shaders"),
+                            profile_dir: profile_dir.clone(),
+                            jobs: req.jobs.max(1),
+                        },
+                        cancel,
+                        sink,
+                    )
+                    .map_err(BuildError::ShaderChain)?;
+                shader_rel = Some(out.pack_rel_path);
+                shader_chain = Some(out.chain_id);
+            }
+
+            let nros = if let Some(ref hook) = self.nro_hook {
+                check_cancel(cancel)?;
+                hook.collect_and_rewrite(&member.title_id, Path::new(&dump_spec), &staging_dir, cancel)
+                    .map_err(|e| BuildError::Pipeline {
+                        code: "nro".into(),
+                        message: e,
+                    })?
+            } else {
+                Vec::new()
+            };
+
+            let mut cheats_copied = Vec::new();
+            let mut rewrite_keys_out = Vec::new();
+            if let Some(ref pdir) = profile_dir {
+                let game_tsv_src = pdir.join("game.tsv");
+                if game_tsv_src.is_file() {
+                    let bytes = fs::read(&game_tsv_src)?;
+                    atomic_write_bytes(&staging_dir.join("game.tsv"), &bytes)?;
+                }
+                cheats_copied = place_cheats(pdir, &staging_dir)?;
+
+                if req.own_profile {
+                    let rt_toml = pdir.join("runtime.toml");
+                    if rt_toml.is_file() {
+                        let _ = compile_profile_file(&rt_toml, &staging_dir.join("profile.bin"));
+                    }
+                }
+
+                // Write `.android.key` files for each rewritten module (incl. rewriter_equiv support).
+                for m in &rewritten_modules {
+                    let orig_bin = staging_dir.join(format!("{m}.orig.bin"));
+                    if orig_bin.is_file() && game_tsv_src.is_file() {
+                        let bytes = fs::read(&orig_bin)?;
+                        let keys = compute_rewrite_keys(
+                            m,
+                            &bytes,
+                            pdir,
+                            req.repo_root.as_deref(),
+                            Some(&staging_dir),
+                        )?;
+                        if let Some(first) = keys.first() {
+                            write_android_key(&staging_dir, m, first)?;
+                            rewrite_keys_out.push((m.clone(), first.clone()));
+                        }
+                    }
+                }
+            }
+
+            let romfs_rel = if let Some(ref nup) = member.nup_path {
+                let fname = nup
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("game.nup");
+                let sel = member.nup_selector.as_deref().unwrap_or("base");
+                format!("{fname}:{sel}/romfs")
+            } else if member.version > 0 {
+                format!("updates/{}/romfs", member.version)
+            } else {
+                "base/romfs".to_string()
+            };
+
+            let manifest = PackManifest {
+                title_id: member.title_id.clone(),
+                name: member.name.clone(),
+                version: member.version,
+                target: "android".to_string(),
+                modules: rewritten_modules.clone(),
+                builds: Vec::new(),
+                mod_builds: Vec::new(),
+                romfs: romfs_rel,
+                aoc: Vec::new(),
+                program: (member.program > 0).then_some(member.program),
+                application: (member.program > 0).then_some(member.app_id.clone()),
+                romfs_programs: Vec::new(),
+                shaders: shader_rel,
+                scene_res: Vec::new(),
+                variants: Vec::new(),
+                ui_shape: None,
+                packer: PACK_ENGINE_VERSION.to_string(),
+                made_by: req.made_by.clone(),
+                rewrite_keys: rewrite_keys_out,
+                chain: shader_chain.clone(),
+            };
+            manifest.write_atomic(&staging_dir)?;
+
+            check_cancel(cancel)?;
+            // Atomic swap of staging dir into final pack dir.
+            if let Some(parent) = pack_dir.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let backup = pack_dir.with_file_name(format!(
+                "{}.old",
+                pack_dir.file_name().and_then(|s| s.to_str()).unwrap_or("pack")
+            ));
+            cleanup_path(&backup);
+            if pack_dir.exists() {
+                fs::rename(&pack_dir, &backup)?;
+            }
+            if let Err(e) = fs::rename(&staging_dir, &pack_dir) {
+                if backup.exists() {
+                    let _ = fs::rename(&backup, &pack_dir);
+                }
+                return Err(BuildError::Io(e));
+            }
+            cleanup_path(&backup);
+            member_cleanup.disarm();
+
+            sink.emit(
+                &BuildEvent::new("pack", "ready", elapsed())
+                    .with_pack(&member.title_id, pack_dir.to_string_lossy()),
+            );
+
+            results.push(BuildMemberResult {
+                title_id: member.title_id,
+                name: member.name,
+                version: member.version,
+                program: member.program,
+                pack_path: pack_dir,
+                capability: cap,
+                rewritten_modules,
+                cheats_copied,
+                nros,
+                shader_map_path,
+                shader_chain,
+                elapsed_ms: member_t0.elapsed().as_millis() as u64,
+            });
+        }
+
+        // Remove temporary .nup files created during package import unless --force-nup kept them.
+        for tmp in temp_nups {
+            cleanup_path(&tmp);
+        }
+        cleanup.disarm();
+
+        let last_pack = results
+            .last()
+            .map(|r| r.pack_path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        sink.emit(&BuildEvent::new("done", "complete", elapsed()).with_message(last_pack));
+
+        Ok(BuildSummary {
+            ok: true,
+            dry_run: req.dry_run,
+            total_elapsed_ms: elapsed(),
+            members: results,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::NullEventSink;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let d = std::env::temp_dir().join(format!("pn_orch_test_{name}_{nanos}"));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn cancel_before_run_returns_cancelled_without_creating_output() {
+        let d = temp_dir("cancel");
+        let out = d.join("out_pack");
+        let req = BuildRequest {
+            input: d.clone(),
+            out: Some(out.clone()),
+            ..Default::default()
+        };
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let err = BuildOrchestrator::new()
+            .run(&req, &cancel, &NullEventSink, None)
+            .unwrap_err();
+        assert!(matches!(err, BuildError::Cancelled));
+        assert!(!out.exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn dry_run_reports_capability_without_writing_pack() {
+        let d = temp_dir("dryrun");
+        let out = d.join("out_pack");
+        let req = BuildRequest {
+            input: d.clone(),
+            out: Some(out.clone()),
+            dry_run: true,
+            ..Default::default()
+        };
+        let summary = BuildOrchestrator::new()
+            .run(&req, &CancelToken::new(), &NullEventSink, None)
+            .unwrap();
+        assert!(summary.ok);
+        assert!(summary.dry_run);
+        assert_eq!(summary.members.len(), 1);
+        assert!(!out.exists());
+        let _ = fs::remove_dir_all(d);
+    }
+}

@@ -12,23 +12,22 @@ name = "peanuts_pack"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-archives = { path = "../archives" }
-hex.workspace = true
 jni-sys.workspace = true
+pack-pipeline = { path = "../pack-pipeline" }
 pnk.workspace = true
 pnk-format.workspace = true
-pnk-profile.workspace = true
-rewriter = { path = "../rewriter" }
-rt-config = { path = "../rt-config" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-shader-split = { path = "../shader-split" }
-sha2.workspace = true
 spv-passes = { path = "../spv-passes" }
 
 [dev-dependencies]
+archives = { path = "../archives" }
 base64.workspace = true
 ed25519-dalek.workspace = true
+hex.workspace = true
+rewriter = { path = "../rewriter" }
+rt-config = { path = "../rt-config" }
+shader-split = { path = "../shader-split" }
 
 # Android's allocator (scudo) serializes the rewriter's many small allocations across threads: on an AYN Thor
 # (Snapdragon 8 Gen 2) about 60% of a large main's rewrite went to its locks and atomics. The workspace takes it with local_dynamic_tls:

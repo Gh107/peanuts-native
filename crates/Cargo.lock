@@ -38,14 +38,12 @@ dependencies = [
  "hex",
  "jni-sys",
  "mimalloc",
+ "pack-pipeline",
  "pnk",
  "pnk-format",
- "pnk-profile",
  "rewriter",
  "rt-config",
- "serde",
  "serde_json",
- "sha2",
  "shader-split",
  "spv-passes",
 ]
@@ -369,6 +367,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "import-sys"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "cc",
+ "thiserror",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -467,12 +473,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "pack-pipeline"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "archives",
+ "base64",
+ "ed25519-dalek",
+ "hex",
+ "import-sys",
+ "pnk",
+ "pnk-format",
+ "pnk-profile",
+ "rewriter",
+ "rt-config",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shader-split",
+ "spv-passes",
+ "thiserror",
+]
+
+[[package]]
 name = "peanuts-pack"
 version = "0.3.0-alpha.1"
 dependencies = [
- "android-pack-jni",
  "archives",
  "ed25519-dalek",
+ "mimalloc",
+ "pack-pipeline",
  "pnk",
  "pnk-format",
  "rewriter",

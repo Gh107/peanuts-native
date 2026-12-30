@@ -1,0 +1,14 @@
+[package]
+name = "import-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Safe Rust bindings over the static Switch package importer (engine/peanuts/import)"
+
+[dependencies]
+thiserror.workspace = true
+
+[build-dependencies]
+cc.workspace = true
