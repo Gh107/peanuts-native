@@ -228,6 +228,23 @@ class NativeDirectRomfsTests(unittest.TestCase):
         self._verify_tree(f'{self.root / "direct_card" / "nsp-direct.tsv"}:romfs', self.expected['card'])
         self._verify_tree(f'{self.root / "direct_plain" / "nsp-direct.tsv"}:aoc/1', self.expected['dlc1'])
 
+    def test_live_file_survives_eviction_and_clear(self):
+        nsp_romfs.clear_cache()
+        src = self.root / 'direct_plain' / nsp_romfs.MANIFEST
+        rel, expected = next((k, v) for k, v in self.expected['plain'].items() if len(v) > 32)
+        view, _ = nsp_romfs.resolve(f'{src}:romfs')
+        with view.open_raw(view.find(rel)) as f:
+            for i in range(nsp_romfs._MAX_CACHE):
+                dst = self.root / f'cache{i}' / nsp_romfs.MANIFEST
+                dst.parent.mkdir(exist_ok=True)
+                dst.write_bytes(src.read_bytes())
+                os.utime(dst, (1700000000 + i,) * 2)
+                other, _ = nsp_romfs.resolve(f'{dst}:romfs')
+            self.assertEqual(f.read(16), expected[:16])
+            nsp_romfs.clear_cache()
+            self.assertEqual(view.find(rel), other.find(rel))
+            self.assertEqual(f.read(16), expected[16:32])
+
     def test_seek_chunked_read_and_mmap_spill(self):
         # Pick the largest file in lz4 fixture (exercises multi-chunk LZ4 + seek + mmap spill)
         rel, want = max(self.expected['lz4'].items(), key=lambda kv: len(kv[1]))

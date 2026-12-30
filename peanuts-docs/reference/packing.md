@@ -770,6 +770,13 @@
 - **Check:** `tests/test_split_reuse.py` (`test_runtime_dm_split_vars_preserve_reuse_part`: the seven do not change `part`, each of the four does).
 - **Found on:** reading the code; no build log shows it yet. Applies to every game built with split reuse.
 
+### Open files lose their direct RomFS reader after cache eviction
+
+- **Symptom:** A file opened by Prepare stops reading after enough other direct mounts or a cache clear.
+- **Cause:** The cache closed the native handle while live views still referenced its index.
+- **Fix:** Drop only the cache reference and let each open file or view keep its reader alive until release.
+- **Found on:** Synthetic NSP fixtures in `tests/test_nsp_direct.py` using both reader libraries.
+
 ### A direct NSP/XCI build stops at "rename ... .staging/updates/<version> ... Operation not permitted" (Android)
 
 - **Symptom:** with Settings › Library › Space › **Load NSP / XCI directly** on, every build stops within seconds at the import with "Direct NSP/XCI setup failed: rename `<game>/direct/.staging/updates/262144` -> `<game>/direct/updates/262144` failed: Operation not permitted", on the SD card and on internal storage. The same game builds through a .nup (GitHub issue #2524).
