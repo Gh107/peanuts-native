@@ -145,7 +145,7 @@ static void pc_open_once(void) {
     // The prewarm list (pw_*): the pipeline keys of earlier runs, whatever the driver (a key names shaders and state, not driver code). DM_VK_PREWARM_FILE overrides
     pw_path(g_pw_path, sizeof g_pw_path);   // PEANUTS: share cache key path selection
     PnCompileDriver cd = {.name = V.props.deviceName, .chain = DMSH_VK_CHAIN, .uuid = V.props.pipelineCacheUUID, .library = vka_shader_lib_id(), .vendor = V.props.vendorID,
-        .device = V.props.deviceID, .version = V.props.driverVersion, .entry = (const void *)vk.vkGetDeviceProcAddr(V.dev, "vkCreateGraphicsPipelines")};   // entry: the driver's own, the table may hold a wrapper of ours
+        .device = V.props.deviceID, .version = V.props.driverVersion, .hook = dm_fault_hook_register, .entry = (const void *)vk.vkGetDeviceProcAddr(V.dev, "vkCreateGraphicsPipelines")};   // entry: the driver's own, the table may hold a wrapper of ours
     pn_compile_open(pn_vkb_cache_path(), PSO_CFG_GET(pso_prep_guard, true), &cd);   // before any thread compiles
     crash_set_compile_note(pn_compile_crashed);
     crash_set_wait_dump(pn_vkb_builds_dump);

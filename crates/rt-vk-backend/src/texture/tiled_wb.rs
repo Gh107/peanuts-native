@@ -3,7 +3,7 @@
 //! Levels packed back into their block-linear storage by the GPU: what `rt-texture` planned (`writeback`), recorded. And levels
 //! read into a buffer, for the CPU to pack where the GPU has no address for the storage.
 
-use super::compute::{Kernel, KernelInfo, To};
+use super::compute::{End, Kernel, KernelInfo};
 use super::vk::*;
 use super::{PnVkbKeptMemory, Tex, tex};
 use rt_texture::block_linear_spv::BLOCK_LINEAR_SPV;
@@ -57,6 +57,7 @@ impl Tex {
         let make = || {
             let info = KernelInfo {
                 code: BLOCK_LINEAR_SPV,
+                sampler: 0,
                 writes_image: false,
                 constants: size_of::<[u32; 9]>(),
                 in_frame: true,
@@ -130,11 +131,11 @@ pub(super) unsafe fn tiled_wb_record_layer(
         ACCESS_SHADER_READ,
     );
     t.bind_kernel(cmd, k);
-    let from = BufferPart {
+    let from = End::Buffer(BufferPart {
         buffer: w.staging,
         offset: w.staging_off,
         range: w.staging_size,
-    };
+    });
     let mut done = 0;
     for g in groups {
         let to = BufferPart {
@@ -142,7 +143,7 @@ pub(super) unsafe fn tiled_wb_record_layer(
             offset: g.bind_base,
             range: g.bind_size,
         };
-        if !t.bind_buffers(cmd, k, &from, &To::Buffer(to)) {
+        if !t.bind_buffers(cmd, k, &from, &End::Buffer(to)) {
             break;
         }
         for l in levels.iter().skip(g.first as usize).take(g.count as usize) {
@@ -169,12 +170,12 @@ pub(super) unsafe fn tiled_wb_copy(cmd: *mut c_void, c: *const PnVkbTiledCopy) -
     let Some((t, k)) = tex().and_then(|t| Some((t, t.tiled_kernel()?))) else {
         return false;
     };
-    let from = BufferPart {
+    let from = End::Buffer(BufferPart {
         buffer: c.src,
         offset: c.src_base,
         range: c.src_bytes,
-    };
-    let to = To::Buffer(BufferPart {
+    });
+    let to = End::Buffer(BufferPart {
         buffer: c.dst,
         offset: c.dst_base,
         range: c.dst_bytes,

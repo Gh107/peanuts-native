@@ -72,7 +72,7 @@
     "engine/gfx/vk_android/vka_capture.h": 48,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 16,
-    "engine/gfx/vk_android/vka_conformance.c": 2363,
+    "engine/gfx/vk_android/vka_conformance.c": 2362,
     "engine/gfx/vk_android/vka_ctl.c": 575,
     "engine/gfx/vk_android/vka_ctlenv.h": {
       "ceiling": 68,
@@ -132,8 +132,7 @@
     "engine/gfx/vk_android/vka_memu_draw.inc": 154,
     "engine/gfx/vk_android/vka_memu_helpers_spv.h": 368,
     "engine/gfx/vk_android/vka_memu_order.h": 32,
-    "engine/gfx/vk_android/vka_memu_spv.c": 50,
-    "engine/gfx/vk_android/vka_memu_spv.h": 19,
+    "engine/gfx/vk_android/vka_memu_spv.h": 9,
     "engine/gfx/vk_android/vka_nanscan.c": 149,
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,

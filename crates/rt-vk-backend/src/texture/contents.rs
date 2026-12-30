@@ -2,20 +2,33 @@
 // Copyright (C) 2026 davdxpx
 //! What an image holds that does not come from the game's memory: zeros, or what the image it takes the place of held.
 
+use super::buffers::destroy_view;
+use super::compute::{End, Kernel, KernelInfo};
 use super::vk::*;
 use super::{Tex, tex};
 use crate::diag::cfmt::Hex;
 use rt_texture::astc_state::{PnAstcDemotePlanIn, PnAstcDemotePreserve, astc_demote_plan};
-use rt_texture::format::{FEAT_BLIT_DST, FEAT_BLIT_SRC};
+use rt_texture::format::{FEAT_BLIT_DST, FEAT_BLIT_SRC, astc_compose_swizzle, astc_moves_channels};
 use rt_texture::image::PnTexImg;
+use rt_texture::two_channels_spv::TWO_CHANNELS_SPV;
 use rt_texture::upload::is_compressed;
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::ptr::{from_ref, null};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed};
 
 /// Levels of a `VkImage` at most, and of a copy of one.
 const LEVELS: u32 = 16;
-/// `NVN_FORMAT_RGTC2_UNORM`: its two channels lie elsewhere in an ASTC image, a blit would not bring them back.
-const BC5_UNORM: i32 = 0x4b;
+/// The bytes of a texel of two channels, and of the word the shader writes two of them in.
+const TWO_CHANNELS: usize = 2;
+const WORD: usize = 4;
+
+/// BC5 images that kept what the GPU wrote (`tex.bc5_keep`).
+pub(crate) static UNMIXED: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn unmixed() -> u32 {
+    UNMIXED.load(Relaxed)
+}
 
 /// A level of all layers.
 fn layers(im: &PnTexImg, level: u32) -> Layers {
@@ -35,6 +48,12 @@ fn size(im: &PnTexImg, level: u32) -> [u32; 3] {
 fn whole(im: &PnTexImg, level: u32) -> [[i32; 3]; 2] {
     let [w, h, _] = size(im, level);
     [[0; 3], [w as i32, h as i32, 1]]
+}
+
+/// Every level (0 first) of every layer.
+fn parts(im: &PnTexImg) -> impl Iterator<Item = (u32, u32)> {
+    let layers = im.layers;
+    (0..im.levels.min(LEVELS)).flat_map(move |level| (0..layers).map(move |layer| (level, layer)))
 }
 
 impl Tex {
@@ -138,11 +157,128 @@ impl Tex {
         c"CONTENT DROPPED (the format has no blit): cleared"
     }
 
+    /// The shader that reads two channels of an image into a buffer: tried once.
+    fn two_channels(&self) -> Option<&'static Kernel> {
+        static KERNEL: OnceLock<Option<Kernel>> = OnceLock::new();
+        let make = || {
+            // texels are fetched: only the kind of the descriptor asks for one
+            let sampler = SamplerInfo::default();
+            let info = KernelInfo {
+                code: TWO_CHANNELS_SPV,
+                sampler: Vk::make(self.device(), self.vk.create_sampler, &sampler).ok()?,
+                writes_image: false,
+                constants: size_of::<[u32; 2]>(),
+                in_frame: true,
+                stop: null(),
+            };
+            self.make_kernel(&info).ok().map(|(k, _)| k)
+        };
+        KERNEL.get_or_init(make).as_ref()
+    }
+
+    /// Every level and layer of `was`, an ASTC image of BC5 blocks, into `im`, its R8G8 one: G lies in alpha there
+    /// ([`astc_compose_swizzle`]). By a compute pass and a buffer: Arm's driver can lose a channel of a pass that draws into
+    /// an R8G8 image (`scratch.rs`). false: `im` is as it was.
+    fn unmix(&self, im: &PnTexImg, was: &Was, cmd: Handle) -> bool {
+        let Some(k) = self.two_channels() else {
+            return false;
+        };
+        if usize::from(im.f.bpb) != TWO_CHANNELS {
+            return false;
+        }
+        let swizzle = astc_compose_swizzle(im.d.format, [0; 4]).map(i32::from);
+        let barrier = |line: u32| {
+            // SAFETY: the command buffer being recorded.
+            unsafe { (self.host.barrier)(cmd, c"contents.rs".as_ptr(), line as c_int) }
+        };
+        let mut copies = Vec::new();
+        barrier(line!());
+        self.bind_kernel(cmd, k);
+        for (level, layer) in parts(im) {
+            let done =
+                self.unmix_part(cmd, k, (im, was.image, was.format), (level, layer), swizzle);
+            let Some(copy) = done else {
+                break;
+            };
+            copies.push(copy);
+        }
+        // SAFETY: a note to the replay.
+        unsafe { (self.host.pipeline_changed)() };
+        if copies.len() != parts(im).count() {
+            return false;
+        }
+        barrier(line!());
+        for (buffer, region) in &copies {
+            self.copy_in(cmd, *buffer, im, std::slice::from_ref(region));
+        }
+        UNMIXED.fetch_add(1, Relaxed);
+        true
+    }
+
+    /// Records a level of a layer into scratch; the copy from there.
+    fn unmix_part(
+        &self,
+        cmd: Handle,
+        k: &Kernel,
+        (im, image, format): (&PnTexImg, u64, i32),
+        (level, layer): (u32, u32),
+        swizzle: [i32; 4],
+    ) -> Option<(u64, BufferImageCopy)> {
+        let extent @ [w, h, _] = size(im, level);
+        let row = w.div_ceil((WORD / TWO_CHANNELS) as u32);
+        let bytes = row as usize * WORD * h as usize;
+        if bytes > self.dev.storage_buffer_range as usize {
+            return None;
+        }
+        let to = self.scratch(bytes, self.dev.storage_buffer_align.max(WORD as u64))?;
+        let usage = ViewUsageInfo {
+            usage: USAGE_SAMPLED,
+            ..Default::default()
+        };
+        let info = ImageViewInfo {
+            next: from_ref(&usage).cast(),
+            image,
+            view_type: VIEW_2D,
+            format,
+            swizzle,
+            range: Range {
+                level,
+                layer,
+                ..Range::FIRST
+            },
+            ..Default::default()
+        };
+        let view = Vk::make(self.device(), self.vk.create_image_view, &info).ok()?;
+        // SAFETY: the callback takes the view, once the GPU is past what is being recorded.
+        unsafe { (self.host.after)(self.last_fence(), Some(destroy_view), view as *mut c_void) };
+        let rows = End::Buffer(BufferPart {
+            buffer: to.buffer,
+            offset: to.offset,
+            range: bytes as u64,
+        });
+        if !self.bind_buffers(cmd, k, &End::Image(view), &rows) {
+            return None;
+        }
+        self.dispatch(cmd, k, &[w, h], [row.div_ceil(8), h.div_ceil(8)]);
+        let region = BufferImageCopy {
+            buffer_offset: to.offset,
+            row_length: row * (WORD / TWO_CHANNELS) as u32,
+            aspect: ASPECT_COLOR,
+            level,
+            layer,
+            layers: 1,
+            extent,
+            ..Default::default()
+        };
+        Some((to.buffer, region))
+    }
+
     /// The content of an image that held ASTC blocks and is uncompressed now, when its storage does not have it.
     fn keep_demoted(&self, im: &PnTexImg, was: &Was, cmd: Handle, why: &str) {
         static BLITTED: AtomicBool = AtomicBool::new(false);
+        static UNMIXED_SAID: AtomicBool = AtomicBool::new(false);
         static CLEARED: AtomicI32 = AtomicI32::new(0);
-        let can = was.has_content && was.image != 0 && im.levels > 0 && im.d.format != BC5_UNORM;
+        let can = was.has_content && was.image != 0 && im.levels > 0;
         let feats = |format| if can { self.image_features(format) } else { 0 };
         let plan = astc_demote_plan(&PnAstcDemotePlanIn {
             gpu_owned: im.gpu_owned != 0,
@@ -153,7 +289,7 @@ impl Tex {
             src_usage: was.usage,
             dst_usage: im.usage,
             dst_kind: im.f.kind,
-            compute_fallback_ok: false,
+            moved_channels: astc_moves_channels(im.d.format),
         });
         let name = || {
             format!(
@@ -186,6 +322,15 @@ impl Tex {
             if !BLITTED.swap(true, Relaxed) {
                 self.log(format!(
                     "astc transcode: preserved gpu-owned {} via blit",
+                    name()
+                ));
+            }
+            return;
+        }
+        if plan == PnAstcDemotePreserve::ComputeDecode && self.unmix(im, was, cmd) {
+            if !UNMIXED_SAID.swap(true, Relaxed) {
+                self.log(format!(
+                    "astc transcode: preserved gpu-owned {} via compute",
                     name()
                 ));
             }

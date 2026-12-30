@@ -82,6 +82,8 @@ pub mod texfollow;
 pub mod texlimit;
 pub mod texown;
 pub mod transfer;
+/// cbindgen:ignore
+pub mod two_channels_spv;
 pub mod upload;
 pub mod upload_rows;
 pub mod view_formats;
@@ -98,7 +100,7 @@ pub use edge_hash::{edge_hash, pn_tex_edge_hash};
 pub use ffi::*;
 pub use format::{
     PnAstcDispatchIn, PnAstcDispatchPlan, PnFormatPlan, PnTexDecode, astc_compose_swizzle,
-    astc_view_sign_mismatch, bcn_astc_format_bpb, bcn_astc_skip_hist_reset,
+    astc_moves_channels, astc_view_sign_mismatch, bcn_astc_format_bpb, bcn_astc_skip_hist_reset,
     bcn_astc_skip_hist_summary, plan, plan_astc_dispatch,
 };
 pub use gpu_writes::{GwEntry, GwKind, PnGwEntryView, PnGwReadCb, PnTexGw};

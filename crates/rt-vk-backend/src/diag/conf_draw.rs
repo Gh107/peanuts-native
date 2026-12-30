@@ -12,18 +12,23 @@
 //! - **`pipe.bake_once`:** a BC3 target drawn once through its RGBA32UI shadow and read in a later submission. A game keeps
 //!   what it drew; with asynchronous pipelines a missing pipeline must not skip that draw (its first lookup is cold).
 //!   The check forces two background pipeline threads for its own duration (`workers::force_async`).
+//! - **`tex.bc5_keep`:** a BC5 texture the GPU copied into, on a device that holds it as ASTC, then a copy ASTC cannot take
+//!   (EA SPORTS FC 27's normal maps): both channels of what was copied before are still there.
 
 use super::conf_submit::{List, PnVkbConfHost};
 use super::conformance::put_text;
 use crate::pipeline::make::PnVkbPipelineCounts;
 use crate::pipeline::{make, prewarm, workers};
+use crate::texture::unmixed;
+use rt_ir::objects::PnNvnTextureView;
 use rt_ir::{
-    OP_BIND_PROGRAM, OP_BIND_STATE, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_COPY_T2B, OP_DRAW, OP_SCISSOR,
-    OP_SET_RT, OP_VIEWPORTS, PBindProgram, PBindState, PClearColor, PClearDs, PCopyB2t, PDraw,
-    PScissor, PSetRt, PViewports,
+    OP_BIND_PROGRAM, OP_BIND_STATE, OP_CLEAR_COLOR, OP_CLEAR_DS, OP_COPY_T2B, OP_COPY_T2T, OP_DRAW,
+    OP_SCISSOR, OP_SET_RT, OP_VIEWPORTS, PBindProgram, PBindState, PClearColor, PClearDs, PCopyB2t,
+    PCopyT2t, PDraw, PScissor, PSetRt, PViewports,
 };
 use rt_pso::module::library::{Entry, FS};
 use rt_texture::format::{PnFormatPlan, PnTexDecode};
+use rt_texture::layout::{flag, target};
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -32,13 +37,16 @@ pub const PN_CONF_DRAW_LAYERS: u32 = 0;
 pub const PN_CONF_DRAW_LONE: u32 = 1;
 pub const PN_CONF_DRAW_EQUAL: u32 = 2;
 pub const PN_CONF_DRAW_BAKE: u32 = 3;
+pub const PN_CONF_DRAW_KEEP: u32 = 4;
 
-/// A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`), `at` bytes into the check's memory; no format: none.
+/// A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`, `NVNtextureFlags`), `at` bytes into the check's memory; no format: none.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct PnVkbConfTex {
     pub target: i32,
     pub format: i32,
+    pub flags: i32,
+    pub levels: i32,
     pub size: [i32; 3],
     pub at: u32,
 }
@@ -70,6 +78,7 @@ const RGBA32UI: i32 = 0x2f;
 const DEPTH32F: i32 = 0x34;
 const R11G11B10F: i32 = 0x3f;
 const BC3: i32 = 0x44;
+const BC5: i32 = 0x4b;
 const TRIANGLE_LIST: i32 = 4;
 const LESS: u64 = 2;
 const EQUAL: u64 = 3;
@@ -78,6 +87,15 @@ const STATE_DEPTH_STENCIL: i32 = 5;
 // small target; 512x512 is 128x128 blocks, past that exception.)
 const BAKE_W: i32 = 512;
 const BAKE_H: i32 = 512;
+/// The BC5 texture is square, as large as FC 27's; every block has one colour, its G as far from its R as this.
+const KEEP_SIZE: i32 = 256;
+const KEEP_LEVELS: i32 = 4;
+const KEEP_LAYERS: i32 = 2;
+const KEEP_APART: u8 = 0x80;
+/// Into a MiB: at an address where an uncompressed image of an earlier check lives on, the texture would not become ASTC.
+const KEEP_AT: u32 = MIB / 2;
+/// How far ASTC may be from BC5.
+const KEEP_NEAR: u8 = 4;
 const BAKE_BLOCKS_W: i32 = BAKE_W / 4;
 const BAKE_BLOCKS: i32 = (BAKE_W / 4) * (BAKE_H / 4);
 const _: () = assert!(BAKE_W / 4 > rt_pso::pso_atlas::PN_PSO_SYNC_SMALL_PX as i32);
@@ -140,14 +158,12 @@ pub fn bake_skip_reason(decode: PnTexDecode) -> Option<&'static str> {
     )
 }
 
-/// Whether the device stores BC3 as blocks (an unknown format, as before the replay is up, counts as blocks).
-fn bake_decode() -> PnTexDecode {
+/// How the device stores a BCn format, `None` before the replay is up.
+fn decode_of(format: i32) -> Option<PnTexDecode> {
     let mut plan = PnFormatPlan::default();
     // SAFETY: `plan` is writable.
-    match unsafe { crate::texture::pn_vkb_tex_format(BC3, &mut plan) } {
-        0 => PnTexDecode::Native,
-        _ => plan.decode,
-    }
+    let known = unsafe { crate::texture::pn_vkb_tex_format(format, &mut plan) } != 0;
+    known.then_some(plan.decode)
 }
 
 /// The shader library of the checks (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each.
@@ -241,6 +257,8 @@ pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
     let image = |format, at| PnVkbConfTex {
         target: TARGET_2D,
         format,
+        flags: flag::COMPRESSIBLE,
+        levels: 1,
         size: [W, H, 1],
         at,
     };
@@ -251,6 +269,8 @@ pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
                 PnVkbConfTex {
                     target: TARGET_3D,
                     format: RGBA8,
+                    flags: flag::COMPRESSIBLE,
+                    levels: 1,
                     size: [LAYERS; 3],
                     at: 0,
                 },
@@ -283,6 +303,8 @@ pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
                 PnVkbConfTex {
                     target: TARGET_2D,
                     format: BC3,
+                    flags: flag::COMPRESSIBLE,
+                    levels: 1,
                     size: [BAKE_W, BAKE_H, 1],
                     at: 0,
                 },
@@ -291,6 +313,25 @@ pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
             ],
             shaders: [[key(8), key(9)], [0; 2]],
         },
+        PN_CONF_DRAW_KEEP => {
+            // (a compressible texture would be taken for one the GPU fills, and start with zeros)
+            let blocks = |at| PnVkbConfTex {
+                target: target::D2_ARRAY,
+                flags: 0,
+                levels: KEEP_LEVELS,
+                size: [KEEP_SIZE, KEEP_SIZE, KEEP_LAYERS],
+                ..image(BC5, at)
+            };
+            let seen = PnVkbConfTex {
+                size: [KEEP_SIZE, KEEP_SIZE, 1],
+                ..image(RG8, 2 * MIB)
+            };
+            PnVkbConfDraws {
+                bytes: 4 * MIB,
+                tex: [blocks(KEEP_AT), blocks(MIB + KEEP_AT), seen],
+                shaders: [[0; 2]; 2],
+            }
+        }
         _ => PnVkbConfDraws::default(),
     }
 }
@@ -300,6 +341,7 @@ fn texels_at(which: u32) -> usize {
     MIB as usize
         * match which {
             PN_CONF_DRAW_LAYERS | PN_CONF_DRAW_BAKE => 2,
+            PN_CONF_DRAW_KEEP => 3,
             _ => 5,
         }
 }
@@ -308,7 +350,47 @@ struct Draws<'a> {
     host: &'a PnVkbConfHost,
     tex: [u64; 3],
     prog: [u64; 2],
+    base: *mut u8,
     texels: *mut u8,
+}
+
+/// A texture, a level and a layer of it.
+type Part = (u64, i32, i32);
+
+/// The levels and layers of the BC5 textures, and a level's size.
+fn keep_parts() -> impl Iterator<Item = (i32, i32, i32)> {
+    (0..KEEP_LEVELS).flat_map(|l| (0..KEEP_LAYERS).map(move |z| (l, z, KEEP_SIZE >> l)))
+}
+
+/// The same `[x, y, w, h]` of one texture into the other.
+fn copied(list: List, from: Part, to: Part, [x, y, w, h]: [i32; 4]) -> List {
+    let view = |(_, level, _): Part| {
+        // `PnNvnTextureView`: the level is set, and it is one
+        let set = u16::from(PnNvnTextureView::LEVELS);
+        [set, level as u16 | 1 << 8, 0, 0, 0, 0, 0, 0]
+    };
+    let place = |(_, _, layer): Part| [x, y, layer, w, h, 1];
+    let copy = PCopyT2t {
+        src: from.0,
+        dst: to.0,
+        sv: view(from),
+        dv: view(to),
+        has_sv: 1,
+        has_dv: 1,
+        sr: place(from),
+        dr: place(to),
+        flags: 0,
+    };
+    list.put(OP_COPY_T2T, copy)
+}
+
+/// The BC5 block `i` of a storage: one colour.
+fn plain_block(i: usize) -> [u8; 16] {
+    let r = (i * 37) as u8;
+    let mut block = [0; 16];
+    block[..2].fill(r);
+    block[8..10].fill(r ^ KEEP_APART);
+    block
 }
 
 impl Draws<'_> {
@@ -473,6 +555,71 @@ impl Draws<'_> {
             return Err(format!("too little drawn to judge: {said}"));
         }
         Ok((left == 0, said))
+    }
+
+    /// All levels and layers of a BC5 texture through the third one, behind `list`.
+    fn seen(&self, mut list: List, tex: u64) -> Result<Vec<u8>, String> {
+        let mut all = Vec::new();
+        for (level, layer, size) in keep_parts() {
+            let whole = [0, 0, size, size];
+            list = copied(list, (tex, level, layer), (self.tex[2], 0, 0), whole);
+            all.extend_from_slice(self.read(list, self.tex[2], [size, size, 1], 2)?);
+            list = List::default();
+        }
+        Ok(all)
+    }
+
+    /// The first texture's blocks into the second in two halves (a copy of a whole level goes into the storage as well), a copy
+    /// of 2x2 texels, for which both stop being ASTC, and both read.
+    fn keep(&self) -> Result<(bool, String), String> {
+        let [from, to, _] = self.tex;
+        for i in 0..KEEP_AT as usize / 16 {
+            let block = plain_block(i);
+            // SAFETY: the first texture's memory (`pn_vkb_conf_draws`); no list was submitted yet.
+            unsafe {
+                self.base
+                    .add(KEEP_AT as usize + 16 * i)
+                    .copy_from(block.as_ptr(), 16)
+            };
+        }
+        let mut list = List::default();
+        for (level, layer, size) in keep_parts() {
+            for x in [0, size / 2] {
+                let half = [x, 0, size / 2, size];
+                list = copied(list, (from, level, layer), (to, level, layer), half);
+            }
+        }
+        let list = list.end();
+        if !self.host.wait(self.host.submit(0, &list), TIMEOUT) {
+            std::mem::forget(list); // the replay may still read it
+            return Err("the copies of blocks timed out".into());
+        }
+        let before = unmixed();
+        let small = copied(List::default(), (from, 0, 0), (to, 0, 0), [0, 0, 2, 2]);
+        let got = self.seen(small, to)?;
+        let ran = unmixed() != before;
+        // the first one is the CPU's: its texels are decoded from the storage
+        let want = self.seen(List::default(), from)?;
+        let odd = |t: &[u8]| t[1] != t[0] ^ KEEP_APART;
+        if let Some(at) = want.chunks_exact(2).position(odd) {
+            return Err(format!(
+                "the texture it is compared with is not decoded right: texel {at} is {:?}",
+                &want[2 * at..2 * at + 2]
+            ));
+        }
+        let near =
+            |a: &[u8], b: &[u8], channel: usize| a[channel].abs_diff(b[channel]) <= KEEP_NEAR;
+        let both = || got.chunks_exact(2).zip(want.chunks_exact(2));
+        let wrong = [0, 1].map(|channel| both().filter(|(a, b)| !near(a, b, channel)).count());
+        let mut said = format!("{} texels wrong in R, {} in G", wrong[0], wrong[1]);
+        if let Some(at) = both().position(|(a, b)| !near(a, b, 0) || !near(a, b, 1)) {
+            let [a, b] = [&got, &want].map(|t| &t[2 * at..2 * at + 2]);
+            said += &format!("; the first, {at}, is {a:?} and not {b:?}");
+        }
+        if !ran {
+            said += "; no ASTC image was replaced";
+        }
+        Ok((wrong == [0; 2], said))
     }
 
     /// One BC3 512x512 target drawn once through its 128x128 RGBA32UI shadow, then read in a later submission.
@@ -653,7 +800,7 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
         return 1;
     }
     if which == PN_CONF_DRAW_BAKE
-        && let Some(why) = bake_skip_reason(bake_decode())
+        && let Some(why) = decode_of(BC3).and_then(bake_skip_reason)
     {
         // SAFETY: the caller's room.
         unsafe {
@@ -662,12 +809,26 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
         }
         return 2;
     }
+    if which == PN_CONF_DRAW_KEEP && decode_of(BC5) == Some(PnTexDecode::Native) {
+        // SAFETY: the caller's room.
+        unsafe {
+            bad_count.write(0);
+            put_text(
+                "BC5 is sampled as it is on this device: never held as ASTC",
+                text,
+                cap,
+            );
+        }
+        return 2;
+    }
+    let before = unmixed();
     // SAFETY: the caller's addresses, and a place inside the memory.
     let draws = unsafe {
         Draws {
             host,
             tex: tex.cast::<[u64; 3]>().read(),
             prog: prog.cast::<[u64; 2]>().read(),
+            base,
             texels: base.add(texels_at(which)),
         }
     };
@@ -675,6 +836,7 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
         PN_CONF_DRAW_LAYERS => draws.layers(),
         PN_CONF_DRAW_LONE => draws.lone(),
         PN_CONF_DRAW_EQUAL => draws.equal(),
+        PN_CONF_DRAW_KEEP => draws.keep(),
         PN_CONF_DRAW_BAKE => draws.bake().map(|(right, said)| {
             if right && COLD_MISS.load(Ordering::Relaxed) == 0 {
                 (
@@ -695,10 +857,11 @@ pub unsafe extern "C" fn pn_vkb_conf_draw(
         bad_count.write(i32::from(bad));
         put_text(&said, text, cap);
     }
-    if which == PN_CONF_DRAW_BAKE {
-        bake_status(bad, COLD_MISS.load(Ordering::Relaxed) == 1)
-    } else {
-        u32::from(bad)
+    match which {
+        PN_CONF_DRAW_BAKE => bake_status(bad, COLD_MISS.load(Ordering::Relaxed) == 1),
+        // right without the pass it is about: nothing shown
+        PN_CONF_DRAW_KEEP if !bad && unmixed() == before => 2,
+        _ => u32::from(bad),
     }
 }
 
@@ -747,8 +910,10 @@ mod tests {
         Empty,
         /// The image keeps what the pass before drew.
         Stale,
-        /// RG8 loses its second channel.
+        /// RG8 loses its second channel; what was copied into the BC5 texture does.
         NoGreen,
+        /// The BC5 texture was never ASTC.
+        NeverAstc,
         /// `EQUAL` leaves out some texels.
         LeftOut,
         /// Nothing is drawn at all.
@@ -759,8 +924,10 @@ mod tests {
     }
     thread_local!(static FAULT: Cell<Fault> = const { Cell::new(Fault::None) });
     thread_local!(static DRAWN: Cell<bool> = const { Cell::new(false) });
+    // The source of the last copy between textures.
+    thread_local!(static COPIED: Cell<u64> = const { Cell::new(0) });
 
-    const TEX: [[u64; 3]; 4] = [[1, 0, 0], [2, 3, 4], [5, 6, 0], [7, 0, 0]];
+    const TEX: [[u64; 3]; 5] = [[1, 0, 0], [2, 3, 4], [5, 6, 0], [7, 0, 0], [8, 9, 10]];
 
     /// Draws a list's last pass into the memory its copy names.
     unsafe extern "C" fn submit(_: u64, list: *const u8) -> u64 {
@@ -784,6 +951,14 @@ mod tests {
                     // SAFETY: as above.
                     turn =
                         unsafe { list.add(payload).cast::<PDraw>().read_unaligned() }.base_instance;
+                }
+                OP_COPY_T2T => {
+                    // SAFETY: as above.
+                    let copy = unsafe { list.add(payload).cast::<PCopyT2t>().read_unaligned() };
+                    if copy.sr[3] == 2 && fault != Fault::NeverAstc {
+                        crate::texture::UNMIXED.fetch_add(1, Ordering::Relaxed);
+                    }
+                    COPIED.set(copy.src);
                 }
                 OP_COPY_T2B => {
                     // SAFETY: as above.
@@ -856,6 +1031,11 @@ mod tests {
                     let green = if fault == Fault::NoGreen { 0.0 } else { c[1] };
                     [c[0], green].map(|v| (v * 255.0).round() as u8).to_vec()
                 }
+                10 => {
+                    let block = plain_block((x / 4 + y / 4 * (w / 4)) as usize);
+                    let kept = COPIED.get() == 8 || fault != Fault::NoGreen;
+                    vec![block[0], block[if kept { 8 } else { 0 }]]
+                }
                 _ if fault == Fault::Nothing || y > h / 2 => vec![0; 4],
                 _ if fault == Fault::LeftOut && turn > 9 && x == 9 || draws < 2 => vec![64; 4],
                 _ => vec![255; 4],
@@ -922,6 +1102,7 @@ mod tests {
             PN_CONF_DRAW_LONE,
             PN_CONF_DRAW_EQUAL,
             PN_CONF_DRAW_BAKE,
+            PN_CONF_DRAW_KEEP,
         ] {
             if which == PN_CONF_DRAW_BAKE {
                 open_test_pipeline_host();
@@ -954,6 +1135,11 @@ mod tests {
                 "RGBA32F: 1 of 12 passes wrong (at most 147456",
             ),
             (PN_CONF_DRAW_LONE, Fault::NoGreen, "RG8: 12 of 12"),
+            (
+                PN_CONF_DRAW_KEEP,
+                Fault::NoGreen,
+                "0 texels wrong in R, 174080 in G",
+            ),
             (PN_CONF_DRAW_EQUAL, Fault::LeftOut, "in 2 of 12 passes"),
             (PN_CONF_DRAW_EQUAL, Fault::Nothing, "too little drawn"),
             (PN_CONF_DRAW_BAKE, Fault::Skipped, bake_said.as_str()),
@@ -962,6 +1148,8 @@ mod tests {
             assert_eq!((status, bad), (1, 1), "{which}: {said}");
             assert!(said.contains(says), "{which}: {said}");
         }
+        let (status, bad, said) = run(PN_CONF_DRAW_KEEP, Fault::NeverAstc);
+        assert_eq!((status, bad), (2, 0), "{said}");
     }
 
     #[test]
@@ -1006,12 +1194,13 @@ mod tests {
             PN_CONF_DRAW_LONE,
             PN_CONF_DRAW_EQUAL,
             PN_CONF_DRAW_BAKE,
+            PN_CONF_DRAW_KEEP,
         ] {
             let need = pn_vkb_conf_draws(which);
             let texel = |f| match f {
                 RG8 => 2,
                 RGBA32F => 16,
-                BC3 => 1,
+                BC3 | BC5 => 1,
                 _ => 4,
             };
             let used = need.tex.iter().filter(|t| t.format != 0);

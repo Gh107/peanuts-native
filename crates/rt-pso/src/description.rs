@@ -168,6 +168,11 @@ pub fn is_topology(state: u32) -> bool {
     state == PRIMITIVE_TOPOLOGY
 }
 
+/// Whether a dynamic state turns the rasterizer off.
+pub fn is_discard(state: u32) -> bool {
+    state == RASTERIZER_DISCARD_ENABLE
+}
+
 /// The states every draw sets itself. A mesh pipeline has no input assembly and may not name its states.
 pub fn dynamic_states(mesh: bool, dynamic_input: bool, feedback_loop: bool) -> Vec<u32> {
     let mut all = vec![

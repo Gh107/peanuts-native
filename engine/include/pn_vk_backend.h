@@ -223,6 +223,8 @@ extern int g_vattr_clear;
 
 #define PN_CONF_DRAW_BAKE 3
 
+#define PN_CONF_DRAW_KEEP 4
+
 /**
  * The memory `buf.fill` needs.
  */
@@ -1701,11 +1703,13 @@ typedef struct PnVkbCapHost {
 } PnVkbCapHost;
 
 /**
- * A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`), `at` bytes into the check's memory; no format: none.
+ * A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`, `NVNtextureFlags`), `at` bytes into the check's memory; no format: none.
  */
 typedef struct PnVkbConfTex {
     int32_t target;
     int32_t format;
+    int32_t flags;
+    int32_t levels;
     int32_t size[3];
     uint32_t at;
 } PnVkbConfTex;

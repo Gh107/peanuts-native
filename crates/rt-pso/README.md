@@ -16,7 +16,7 @@ What the next start makes ahead (`src/prewarm`): the list of the pipelines a gam
 
 What a graphics pipeline is made from, as far as it is a decision (`src/description.rs`): the outputs retyped for integer targets, the targets of a pipeline without colour writes, the dynamic states, and by what the parts a pipeline is linked from are told apart. Every pipeline a run asked for is in one table (`src/pipeline_table.rs`), and those draws wait for are made in the order of `src/pipeline_queue.rs`: the cheapest first, the oldest in its turn.
 
-What a driver's compiler cannot take is remembered here: the pipelines and programs a run ended in (`compile_guard.rs`, `prep_guard.rs`), the shaders whose compile takes long (`heavy.rs`), the pipelines being made now (`builds.rs`) and, for a driver that must not have two threads in its compiler, whose turn it is (`turn.rs`).
+What a driver's compiler cannot take is remembered here: the pipelines and programs a run ended in (`compile_guard.rs`, `prep_guard.rs`), the shaders whose compile takes long (`heavy.rs`), the pipelines being made now (`builds.rs`) and, for a driver that must not have two threads in its compiler, whose turn it is (`turn.rs`). For one that crashes there, a crash ends the one call and not the game (`contain.rs`).
 
 What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_layout.rs`). `src/grown.rs` is the map for what draws look up: it only grows and is read without a lock.
 

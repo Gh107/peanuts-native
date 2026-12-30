@@ -95,7 +95,7 @@ static BUFFERS: LazyLock<Mutex<Buffers>> = LazyLock::new(Mutex::default);
 /// `images`' length, read without the lock by every GPU write.
 static IMAGES: AtomicUsize = AtomicUsize::new(0);
 
-unsafe extern "C" fn destroy_view(view: *mut c_void) {
+pub(super) unsafe extern "C" fn destroy_view(view: *mut c_void) {
     if let Some(t) = tex() {
         // SAFETY: a view of this device the GPU is done with.
         unsafe { (t.vk.destroy_buffer_view)(t.device(), view as u64, null()) }

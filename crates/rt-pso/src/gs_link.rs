@@ -189,6 +189,20 @@ pub fn unmet(before: &[u32], pixel: &[u32]) -> Result<[u32; 3], String> {
     Ok(all)
 }
 
+/// The user locations of module `before` that pixel module `pixel` does not declare, a bit each. Arrays and packed components
+/// are none: what they take is not told apart here, so with such a pixel input nothing is known of any.
+pub fn unread(before: &[u32], pixel: &[u32]) -> Result<u32, String> {
+    let open = |w| SpvMod::open(w).ok_or("not SPIR-V");
+    let (out, read) = (open(before)?.io(SC_OUTPUT)?, open(pixel)?.io(SC_INPUT)?);
+    if read.contains(&0xff) {
+        return Err("a pixel input is an array or packed".into());
+    }
+    let mut all = out.iter().zip(read).enumerate();
+    let not_read =
+        |(l, (o, r)): (usize, (&u8, u8))| u32::from(!matches!(*o, 0 | 0xff) && r == 0) << l;
+    Ok(all.by_ref().map(not_read).sum())
+}
+
 /// Adds passthrough outputs to geometry shader `gw` for pixel inputs in `fw` that `gw` does not
 /// emit, copying from vertex shader `vw` where available or writing null otherwise.
 /// Returns `Ok(None)` when nothing needs to be added, `Ok(Some((words, copied, nulled)))` when

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// The first two channels of an image's level as the rows of an R8G8 one, two texels a word: what an ASTC image holds of a BC5
+// texture, read through a view that puts the channels in their places.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D level;
+layout(set = 0, binding = 1, std430) writeonly buffer Rows { uint words[]; } rows;
+layout(push_constant) uniform Size { uint width, height; } size;
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    uint pitch = (size.width + 1u) / 2u;
+    if (at.x >= pitch || at.y >= size.height) return;
+    uvec2 x = min(at.xx * 2u + uvec2(0u, 1u), size.width - 1u);
+    vec2 a = texelFetch(level, ivec2(x.x, at.y), 0).rg;
+    vec2 b = texelFetch(level, ivec2(x.y, at.y), 0).rg;
+    rows.words[at.y * pitch + at.x] = packUnorm4x8(vec4(a, b));
+}

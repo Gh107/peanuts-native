@@ -7,7 +7,7 @@
 //! A pipeline is made at most once, on whatever thread needs it first; the others wait for it. One that cannot be made is
 //! not tried again, its textures are decoded instead.
 
-use super::compute::{Kernel, KernelInfo, To};
+use super::compute::{End, Kernel, KernelInfo};
 use super::vk::*;
 use super::{Tex, lock, tex};
 use rt_texture::astc_spv::{ASTC_PATH_A_SPV, ASTC_PATH_B_SPV};
@@ -108,6 +108,7 @@ impl Tex {
             } else {
                 ASTC_PATH_A_SPV
             },
+            sampler: 0,
             writes_image: image,
             constants: size_of::<Constants>(),
             in_frame,
@@ -151,15 +152,15 @@ impl Tex {
         d: &PnVkbAstcDispatch,
         plan: &PnAstcDispatchPlan,
     ) -> bool {
-        let from = BufferPart {
+        let from = End::Buffer(BufferPart {
             buffer: d.src,
             offset: plan.src_base,
             range: plan.src_range,
-        };
+        });
         let to = if d.dst_view != 0 {
-            To::Image(d.dst_view)
+            End::Image(d.dst_view)
         } else {
-            To::Buffer(BufferPart {
+            End::Buffer(BufferPart {
                 buffer: d.dst,
                 offset: plan.dst_base,
                 range: plan.dst_range,
