@@ -2,5 +2,5 @@
 // (the translator front half), vk_android_build.py, vk_android_spv.py, vk_android_delta.py, dmsh_abi_vk.h and the native post-passes (vk_android_spvn.py,
 // crates/spv-passes); the replay loads <library dir>/v-<V>/dmsh_vk.lib.
 // DMSH_VK_ABI: what the replay reads of a library (vk_android_delta.py abi_digest); a library of another version with this ABI is played while its update runs
-#define DMSH_VK_CHAIN "df9ea1d5d178"
+#define DMSH_VK_CHAIN "a68af3084ab9"
 #define DMSH_VK_ABI "288a138fa7d1"
