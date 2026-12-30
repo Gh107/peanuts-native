@@ -1,0 +1,18 @@
+[package]
+name = "shader-chain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-only"
+authors = ["davdxpx"]
+description = "Vulkan shader-chain engine: ABI encoding, LPT job ordering, resumable .rb shards, delta manifest reuse, streaming dmsh_vk.lib writer, dynamic xlate/validator loader, and Rayon+spv-passes pipeline"
+
+[dependencies]
+crc32fast.workspace = true
+hex.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+spv-passes = { path = "../spv-passes" }
+thiserror.workspace = true
