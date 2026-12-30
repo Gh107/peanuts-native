@@ -407,6 +407,27 @@ pub fn opus_dump() -> Option<String> {
     get_var("DM_OPUS_DUMP")
 }
 
+/// What the start says of the servers online play may trust (`rt-multiplayer` `online/trust/tls.rs`).
+pub struct TrustEnv {
+    /// `PN_ONLINE_CA_FILE`: the provider's root certificate, a PEM file.
+    pub ca_file: Option<&'static CStr>,
+    /// `PN_ONLINE_PROVIDER`: the provider's name.
+    pub provider: Option<&'static CStr>,
+    /// `PN_ONLINE_PIN`: `host=key` pairs.
+    pub pin: Option<&'static CStr>,
+    /// `PN_NEXTENDO_PIN`: more of them, the tests' own.
+    pub nextendo_pin: Option<&'static CStr>,
+}
+
+pub fn trust_env() -> TrustEnv {
+    TrustEnv {
+        ca_file: pn_env_get("PN_ONLINE_CA_FILE"),
+        provider: pn_env_get("PN_ONLINE_PROVIDER"),
+        pin: pn_env_get("PN_ONLINE_PIN"),
+        nextendo_pin: pn_env_get("PN_NEXTENDO_PIN"),
+    }
+}
+
 /// `DM_ALLOC_BIG_ALIGN` (`rt-memory` `sa_align`).
 pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")

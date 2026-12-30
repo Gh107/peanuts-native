@@ -747,15 +747,19 @@ net-coop: $(B)/t_net_coop
 PN_NET = ../../peanuts/net
 $(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon multiplayer) $(PLAT_LIB)
-# nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers
+# nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers. The server trust in Rust
+# calls Mbed TLS, which no other test links: a variant of rt-host of its own, as rt-mod-cargo's
+.PHONY: rt-tls-cargo
+rt-tls-cargo:
+	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/tls -p rt-host --features rt-multiplayer/mbedtls
 MBED = ../../../third_party/mbedtls
 MBED_FLAGS = -I$(MBED)/include -I$(PN_NET) -DMBEDTLS_USER_CONFIG_FILE='"pn_mbedtls_config.h"'
 MBED_OBJ = $(patsubst $(MBED)/library/%.c,$(B)/mbedtls/%.o,$(wildcard $(MBED)/library/*.c))
 $(B)/mbedtls/%.o: $(MBED)/library/%.c | $(B)
 	@mkdir -p $(B)/mbedtls
 	$(CLANG) -O1 -w $(MBED_FLAGS) -c $< -o $@
-$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) $(call RT_LINK,horizon multiplayer)
+$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) rt-tls-cargo | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(MBED_OBJ) $(subst $(RT_LIB),$(RT_TARGET)/tls/release/librt_host.a,$(call RT_LINK,horizon multiplayer))
 .PHONY: pn-ssl-destroy
 pn-ssl-destroy: $(B)/t_pn_ssl_destroy
 	$(B)/t_pn_ssl_destroy

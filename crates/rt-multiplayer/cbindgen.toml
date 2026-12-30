@@ -9,5 +9,9 @@ tab_width = 4
 style = "both"
 usize_is_size_t = true
 
+# the names engine/peanuts/net/pn_ssl.c knows
+[export.rename]
+"PnTrust" = "pn_trust_t"
+
 [enum]
 prefix_with_name = true

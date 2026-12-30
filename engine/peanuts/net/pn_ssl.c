@@ -1,8 +1,8 @@
 // nn::ssl for Peanuts Online (PN_ONLINE=1) on Mbed TLS (third_party/mbedtls), plus RSA-2048 signing and
 // display-version helpers for crates/rt-multiplayer/src/online/account.rs. Server certificates are always
-// verified with their host name (pn_trust.c); decrypted pending bytes count as readable in socket Poll.
+// verified with their host name (crates/rt-multiplayer/src/online/trust/tls.rs); decrypted pending bytes count as readable in socket Poll.
 #include "pn_net.h"
-#include "pn_trust.h"
+#include "../../include/pn_multiplayer.h"
 #include "../../include/pn_rt_env.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -21,11 +21,11 @@
 #include <mbedtls/error.h>
 #include <mbedtls/md.h>
 #include <mbedtls/net_sockets.h>
-#include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/ssl.h>
-#include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
+_Static_assert(sizeof(mbedtls_x509_crt) == PN_TRUST_CRT_SIZE && offsetof(mbedtls_x509_crt, raw.len) == PN_TRUST_CRT_RAW_LEN && offsetof(mbedtls_x509_crt, pk) == PN_TRUST_CRT_PK && offsetof(mbedtls_x509_crt, next) == PN_TRUST_CRT_NEXT &&
+               MBEDTLS_SSL_VERIFY_REQUIRED == PN_TRUST_VERIFY_REQUIRED && (MBEDTLS_X509_BADCERT_NOT_TRUSTED | MBEDTLS_X509_BADCERT_CN_MISMATCH) == PN_TRUST_PIN_FORGIVES, "Mbed TLS as online/trust/tls.rs reads it");
 
 #define SSL_RES(d) ((Result)(123u | ((d) << 9)))
 #define R_NO_SOCKET SSL_RES(103)
@@ -162,7 +162,7 @@ static Result tls_setup(conn_t *c) {
     char red[128]; const char *rp = redirected_for(c); if (rp) snprintf(red, sizeof red, "%s", rp);
     const char *sni = server_name(c, rp ? red : NULL);
     c->trust.redirected = rp != NULL;
-    snprintf(c->trust.host, sizeof c->trust.host, "%s", sni ? sni : "");   // a pinned key counts for this host alone (pn_trust.c)
+    snprintf(c->trust.host, sizeof c->trust.host, "%s", sni ? sni : "");   // a pinned key counts for this host alone (online/trust/tls.rs)
     pn_trust_conf(&c->conf, &c->trust);
     mbedtls_ssl_conf_rng(&c->conf, pn_random, NULL);
     if (c->alpn_list[0] && (r = mbedtls_ssl_conf_alpn_protocols(&c->conf, c->alpn_list))) { tls_err(c, "ALPN", r); return R_INTERNAL; }

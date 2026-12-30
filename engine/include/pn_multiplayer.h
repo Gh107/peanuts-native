@@ -130,6 +130,24 @@
 #define PN_TRUST_SHA256_LEN 32
 
 /**
+ * The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the three fields read here. `pn_ssl.c` asserts all four.
+ */
+#define PN_TRUST_CRT_SIZE 744
+
+#define PN_TRUST_CRT_RAW_LEN 16
+
+#define PN_TRUST_CRT_PK 360
+
+#define PN_TRUST_CRT_NEXT 736
+
+/**
+ * Mbed TLS's own numbers, asserted there too.
+ */
+#define PN_TRUST_VERIFY_REQUIRED 2
+
+#define PN_TRUST_PIN_FORGIVES (8 | 4)
+
+/**
  * Which configured redirect target a host name resolves to.
  */
 typedef enum PnOnetRedirect {
@@ -410,20 +428,22 @@ typedef struct PnOnetFcntlResult {
 } PnOnetFcntlResult;
 
 /**
- * One host name (or `*`) paired with its expected SHA-256 SPKI digest.
+ * One connection's trust, inside `pn_ssl.c`'s connection.
  */
-typedef struct PnTrustPin {
-    char host[PN_TRUST_HOST_MAX];
-    uint8_t key[PN_TRUST_SHA256_LEN];
-} PnTrustPin;
-
-/**
- * Fixed-capacity table of server TLS SPKI pins. Zero-initialized at start.
- */
-typedef struct PnTrustPins {
-    uint32_t count;
-    struct PnTrustPin pins[PN_TRUST_PIN_MAX];
-} PnTrustPins;
+typedef struct pn_trust_t {
+    /**
+     * In: the connection goes to an address of the DNS redirect.
+     */
+    int redirected;
+    /**
+     * In: the server's name (the connection's SNI). A pinned key is taken only for the host it is pinned to.
+     */
+    char host[256];
+    /**
+     * Out: the handshake trusted the server by its pinned key.
+     */
+    int pinned;
+} pn_trust_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -1693,88 +1713,23 @@ size_t pn_mp_online_presence_read(char *out, size_t cap);
 void pn_mp_online_presence_reset(void);
 
 /**
- * Decodes a pin string (`s`, length `n`) into 32 bytes at `out`.
+ * Sets the verification of an `mbedtls_ssl_config`: always required, with the host name of `mbedtls_ssl_set_hostname`. A
+ * redirected connection trusts its provider's CA and, for a self-signed server only, the key pinned to that server's name; any
+ * other trusts the phone's system CAs.
  *
  * # Safety
- * `s` must be readable for `n` bytes when non-null and `n > 0`; `out` must be writable for 32 bytes when non-null.
+ * `conf` is an initialized `mbedtls_ssl_config`; `t` is filled in and outlives the handshake.
  */
-bool pn_mp_trust_decode_pin(const char *s,
-                            size_t n,
-                            uint8_t *out);
+void pn_trust_conf(void *conf,
+                   struct pn_trust_t *t);
 
 /**
- * Adds one `host` / `pin` entry to `pins`.
+ * What the server was verified against, for the log.
  *
  * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; `host` readable for `hn` bytes and `pin` readable for `n` bytes.
+ * `t` was given to [`pn_trust_conf`].
  */
-bool pn_mp_trust_add_pin(struct PnTrustPins *pins,
-                         const char *host,
-                         size_t hn,
-                         const char *pin,
-                         size_t n);
-
-/**
- * Parses a comma-separated `host=pin` environment string into `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`]; when non-null, `env` must be a NUL-terminated C string.
- */
-void pn_mp_trust_add_pins_env(struct PnTrustPins *pins,
-                              const char *env);
-
-/**
- * Adds the legacy Nextendo default SPKI pins to `pins`.
- *
- * # Safety
- * `pins` must be a valid writable pointer to [`PnTrustPins`].
- */
-void pn_mp_trust_add_legacy_defaults(struct PnTrustPins *pins);
-
-/**
- * Returns true if `(host, sha256)` matches an entry in `pins`.
- *
- * # Safety
- * `pins` must be a valid readable pointer, `host` a NUL-terminated C string, and `sha256` readable for 32 bytes.
- */
-bool pn_mp_trust_pins_match(const struct PnTrustPins *pins,
-                            const char *host,
-                            const uint8_t *sha256);
-
-/**
- * Whether the leaf position and verification flags allow a matching pin to forgive the certificate.
- */
-bool pn_mp_trust_can_forgive(int depth, bool has_next, uint32_t flags, uint32_t forgive_mask);
-
-/**
- * Applies redirected-certificate pin-forgiveness policy.
- *
- * If eligible per [`pn_mp_trust_can_forgive`] and `(host, sha256)` matches `pins`, clears `*flags`
- * to `0` and returns `true`; otherwise leaves `*flags` untouched and returns `false`.
- *
- * # Safety
- * `pins` must be readable, `host` a NUL-terminated C string, `sha256` readable for 32 bytes, and `flags` writable.
- */
-bool pn_mp_trust_verify_redirected(const struct PnTrustPins *pins,
-                                   const char *host,
-                                   const uint8_t *sha256,
-                                   int depth,
-                                   bool has_next,
-                                   uint32_t *flags,
-                                   uint32_t forgive_mask);
-
-/**
- * True when `provider` selects legacy Nextendo defaults (NULL, empty, or `"nextendo"` case-insensitively).
- *
- * # Safety
- * When non-null, `provider` must be a NUL-terminated C string.
- */
-bool pn_mp_trust_is_legacy_provider(const char *provider);
-
-/**
- * Static NUL-terminated log label describing what a server certificate was verified against.
- */
-const char *pn_mp_trust_how(bool pinned, bool redirected, bool has_provider_ca);
+const char *pn_trust_how(const struct pn_trust_t *t);
 
 #ifdef __cplusplus
 }  // extern "C"
