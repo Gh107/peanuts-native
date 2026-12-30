@@ -58,6 +58,12 @@ impl Kept {
         found
     }
 
+    /// The careful recipe that `m` was made by.
+    pub fn careful_recipe(&self, m: u64) -> Option<PnModuleRecipe> {
+        let made = self.lock();
+        made.iter().find(|k| k.1 == m && k.0.careful).map(|k| k.0)
+    }
+
     /// Keeps `m` for `r` and answers with the module to use: the one another thread kept meanwhile comes first, and `m`
     /// is then the caller's to destroy. Of the kinds that are asked again after a failure no 0 is kept.
     pub fn keep(&self, r: PnModuleRecipe, m: u64) -> u64 {

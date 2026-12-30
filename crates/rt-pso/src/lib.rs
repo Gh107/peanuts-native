@@ -31,6 +31,7 @@ mod img_decl;
 pub mod img_floatize;
 pub mod img_retype;
 pub mod input_remap;
+pub mod interface;
 mod layouts;
 pub mod learned;
 pub mod memu;
