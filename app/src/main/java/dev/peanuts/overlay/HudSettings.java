@@ -145,6 +145,7 @@ public final class HudSettings {
     }
 
     public static final String[] GRAPH_NAMES = {"Line", "Bars"};
+    /** Columns unless the player picked the line: they show a slow frame more clearly at this size */
     public static boolean bars(Context c) { return prefs(c).getBoolean("overlay_graph_bars", true); }
     public static void bars(Context c, boolean bars) { prefs(c).edit().putBoolean("overlay_graph_bars", bars).apply(); }
 

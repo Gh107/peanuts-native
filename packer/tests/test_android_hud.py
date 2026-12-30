@@ -68,7 +68,7 @@ class Wiring(unittest.TestCase):
         cm = (REPO / 'app' / 'host' / 'CMakeLists.txt').read_text()
         for f in ('graphRect', 'graphPlain', 'graphSolid', 'graphBars', 'graphColumns', 'systemLatency', 'overlayCorner'):   # looked up by name: the link must keep them
             self.assertIn('Java_dev_peanuts_Bridge_' + f, cm)
-        self.assertRegex(cm, r'peanuts_ovl_block peanuts_ovl_corner\)')
+        self.assertRegex(cm, r'peanuts_ovl_block peanuts_ovl_corner\b')
         self.assertIn('pn_graph_frame(nxhost_overlay_set, nxhost_overlay_state);', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
         v = (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_present.c').read_text()
         self.assertRegex(v, r'__attribute__\(\(weak\)\) int peanuts_ovl_corner\(int slot, int dflt\);')
@@ -153,6 +153,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('canvas.drawLine(', span)
         self.assertIn('canvas.drawRect(', span)
         self.assertIn('Bridge.graphColumns(columns)', span)
+        self.assertIn('bar = h * (FrameStats.bucketOf(c) * 8 / FrameStats.BUCKETS + 1) / 8;', span)   # the height the host gives them, or they would jump
+        self.assertIn('getBoolean("overlay_graph_bars", true)', settings)   # columns until the player picks the line
         self.assertIn('Hud.followLine(fps)', (NX / 'GameActivity.java').read_text())
         self.assertIn('view.postOnAnimation(this)', span)
         self.assertIn('if (columns || following) return;', span)
