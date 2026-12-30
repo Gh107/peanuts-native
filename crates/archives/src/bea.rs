@@ -6,6 +6,7 @@
 // Binary layouts refactored from Peanuts Native's packer/shader_split.py (bea_members).
 
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use crate::error::ArchiveError;
 use crate::scanner::{checked_sub_range, read_bounded_vec};
@@ -26,7 +27,7 @@ const MAX_BEA_TOTAL_NAME_BYTES: usize = 64 * 1024 * 1024;
 /// Single entry descriptor inside a `.bea` (`SCNE`) archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BeaEntry {
-    pub path: String,
+    pub path: Arc<str>,
     pub data_offset: u64,
     pub stored_size: u64,
     pub size: u64,
@@ -96,7 +97,7 @@ impl<R: Read + Seek> BeaReader<R> {
                 limit: DEFAULT_MAX_BEA_ENTRIES as u64,
             })?;
         let mut total_name_bytes = 0usize;
-        let mut name_cache: std::collections::HashMap<u64, std::sync::Arc<str>> =
+        let mut name_cache: std::collections::HashMap<u64, Arc<str>> =
             std::collections::HashMap::new();
         let mut cur = arr;
         for i in 0..count {
@@ -156,7 +157,7 @@ impl<R: Read + Seek> BeaReader<R> {
 
             checked_sub_range("BEA", total_size, data_offset, csz)?;
             let path = if let Some(cached) = name_cache.get(&name_off) {
-                cached.to_string()
+                Arc::clone(cached)
             } else {
                 checked_sub_range("BEA", total_size, name_off, 2)?;
                 let nl_bytes = read_bounded_vec(&mut reader, "BEA", name_off, 2, 2)?;
@@ -192,10 +193,9 @@ impl<R: Read + Seek> BeaReader<R> {
                     MAX_BEA_NAME_BYTES,
                 )?;
                 total_name_bytes = next_total;
-                let s: std::sync::Arc<str> = String::from_utf8_lossy(&nb).into_owned().into();
-                let owned = s.to_string();
-                name_cache.insert(name_off, s);
-                owned
+                let s: Arc<str> = String::from_utf8_lossy(&nb).into_owned().into();
+                name_cache.insert(name_off, Arc::clone(&s));
+                s
             };
             entries.push(BeaEntry {
                 path,
@@ -331,7 +331,7 @@ mod tests {
             let mut r = BeaReader::open(Cursor::new(bea), total).unwrap();
             let ents = r.entries().to_vec();
             assert_eq!(ents.len(), 2);
-            assert_eq!(ents[0].path, "shaders/a.bfsha");
+            assert_eq!(ents[0].path.as_ref(), "shaders/a.bfsha");
             assert_eq!(r.read_entry(&ents[0], 1024).unwrap(), raw);
             assert_eq!(r.read_entry(&ents[1], 1024).unwrap(), b"abcd");
         }

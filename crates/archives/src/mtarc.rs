@@ -77,33 +77,33 @@ fn inflate_exact_zlib(
             claimed: expected as u64,
             limit: max_bytes as u64,
         })?;
-    let mut chunk = [0u8; 16 * 1024];
+    out.resize(expected, 0);
     let mut in_pos = 0usize;
+    let mut out_pos = 0usize;
     let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
         | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    let status = loop {
-        let mut produced_chunk = 0usize;
-        let (st, consumed, produced) = decompress(&mut dec, &data[in_pos..], &mut chunk, 0, flags);
+    loop {
+        let (st, consumed, produced) =
+            decompress(&mut dec, &data[in_pos..], &mut out, out_pos, flags);
         in_pos += consumed;
-        produced_chunk += produced;
-        if produced_chunk > 0 {
-            if out.len().saturating_add(produced_chunk) > expected {
-                return Err(ArchiveError::CorruptData {
-                    format: "MTARC",
-                    detail: format!(
-                        "ARC zlib stream expands past stated size ({expected:#x} bytes)"
-                    ),
-                });
-            }
-            out.extend_from_slice(&chunk[..produced_chunk]);
-        }
+        out_pos += produced;
         if st == miniz_oxide::inflate::TINFLStatus::Done {
-            break st;
+            break;
         }
         if (st as i32) < 0 {
             return Err(ArchiveError::CorruptData {
                 format: "MTARC",
                 detail: format!("incomplete or invalid ARC zlib stream ({st:?})"),
+            });
+        }
+        if st == miniz_oxide::inflate::TINFLStatus::HasMoreOutput
+            && out_pos == expected
+            && consumed == 0
+            && produced == 0
+        {
+            return Err(ArchiveError::CorruptData {
+                format: "MTARC",
+                detail: format!("ARC zlib stream expands past stated size ({expected:#x} bytes)"),
             });
         }
         if consumed == 0 && produced == 0 {
@@ -112,10 +112,9 @@ fn inflate_exact_zlib(
                 detail: format!("incomplete ARC zlib stream ({st:?})"),
             });
         }
-    };
+    }
     let consumed = in_pos;
-    let produced = out.len();
-    let _ = status;
+    let produced = out_pos;
     if !allow_trailing && consumed != data.len() {
         return Err(ArchiveError::CorruptData {
             format: "MTARC",
@@ -532,6 +531,37 @@ mod tests {
         assert_eq!(ents9.len(), 2);
         assert_eq!(r9.read_entry(&ents9[0], 1024).unwrap(), raw_payload);
         assert_eq!(r9.read_entry(&ents9[1], 1024).unwrap(), b"");
+    }
+
+    #[test]
+    fn inflate_v9_handles_large_backreferences_and_rejects_overflow() {
+        // 80 KiB payload with a repeating 28 KiB motif so zlib emits back-references > 16 KiB.
+        let mut large = Vec::with_capacity(80 * 1024);
+        let mut state: u32 = 0x1357_9bdf;
+        let mut motif = Vec::with_capacity(28 * 1024);
+        for _ in 0..(28 * 1024) {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            motif.push((state >> 24) as u8);
+        }
+        while large.len() < 80 * 1024 {
+            let take = (80 * 1024 - large.len()).min(motif.len());
+            large.extend_from_slice(&motif[..take]);
+        }
+        let arc9 = build_mtarc_v9(&[(r"sc\NX_64\large", &large, true)]);
+        let total = arc9.len() as u64;
+        let mut r = MtArcReader::open(Cursor::new(arc9), total).unwrap();
+        let ent = r.entries()[0].clone();
+        assert_eq!(r.read_entry(&ent, 1 << 20).unwrap(), large);
+
+        // Overflow: stream expands past stated `entry.size`.
+        let comp = miniz_oxide::deflate::compress_to_vec_zlib(&large, 6);
+        assert!(matches!(
+            inflate_exact_zlib(&comp, large.len() - 16, 1 << 20, true),
+            Err(ArchiveError::CorruptData {
+                format: "MTARC",
+                ..
+            })
+        ));
     }
 
     #[test]
