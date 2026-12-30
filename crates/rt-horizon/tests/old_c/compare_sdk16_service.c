@@ -43,8 +43,6 @@ uint32_t hle_hid_connected_npad(void) { return 0x20; }
 static int class; void dm_host_helper_qos(plat_qos_t q) { class = (int)q; }
 uint64_t vka_panel_tick(uint64_t period) { TRACE("<panel %llu>", (unsigned long long)period); return 1000; }
 uint64_t pn_sched_latency_slip(uint64_t *seen) { (void)seen; return 0; }
-void dm_applet_enter(const char *name) { TRACE("<%s opens>", name); }
-void dm_applet_leave(void) { TRACE("<closes>\n"); }
 
 // The SDK's font engine
 static uint32_t load_result; static void *work_seen;

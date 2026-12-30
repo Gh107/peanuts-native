@@ -1,0 +1,25 @@
+kind	name	function	commit	fate	where	test	why
+function	abort_exit			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	child_burst			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	consume_interleaved			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	dm_audio_suspend			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	dm_gfx_suspend			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	dm_thread_native_wait			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	empty			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	exec_accept			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	exec_refuse			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	exec_refuse_slow			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	exec_second_caller			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	focus_burst			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	guest_clock_freeze_for			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	hle_bind_system_event			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	hle_clear_system_event			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	hle_signal_system_event			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	main			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	mode_burst			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	now_ns			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	pop_child			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	pop_is			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	reset			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	stage_set			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases
+function	stage_wait			gone			replaced by compare_oe_service.c (tests/test_services_old_c.py test_oe), which has its cases

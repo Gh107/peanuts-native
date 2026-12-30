@@ -65,13 +65,12 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
 // The game's call site inside a HLE_FORCE_BIG implementation: pass __builtin_return_address(0), which after a stack switch is the entry's own (rt-scheduler big_stack.rs)
 void *dm_bigstack_caller(void *ra);
 
-// Operation mode (0 handheld / 1 docked): owned by hle_oe.c, and the hid controller style follows it; the front end can switch it at runtime
+// Operation mode (0 handheld / 1 docked): owned by host_os/oe.rs, and the hid controller style follows it; the front end can switch it at runtime
 int dm_opmode(void);
-void dm_set_opmode(int m);          // On change, push notification 30 / 31 (and 300 when the graphics scale follows the mode) according to the switches the game has turned on
 // Focus (1 foreground / 2 focus lost / 3 background): called by the front end on lifecycle changes; a change pushes notification 15
 void dm_focus_set(int st);
 // Library applet stand-ins (controller, keyboard, error, Mii, account, shop): on Horizon the applet takes the application's focus until it closes, and the Show call returns after
-// that. DM_APPLET("name"); first in the stand-in's body holds the game out of focus until the body returns, notifying 15 on the way in and out (hle_oe.c). Not for stand-ins that
+// that. DM_APPLET("name"); first in the stand-in's body holds the game out of focus until the body returns, notifying 15 on the way in and out (host_os/oe.rs). Not for stand-ins that
 // report the applet could not start (RES_FAIL cuts): those never had an applet open
 void dm_applet_enter(const char *name);
 void dm_applet_leave(void);

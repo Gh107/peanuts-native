@@ -61,6 +61,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_ro(self) -> None:
         self.same("ro")
 
+    def test_oe(self) -> None:
+        self.same("oe", "-Wno-misleading-indentation")
+
     def test_sdk16(self) -> None:
         self.same("sdk16", "-Wno-misleading-indentation", "-Wno-frame-address")
 

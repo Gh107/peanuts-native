@@ -246,7 +246,7 @@ public final class Native {
     static native int cheatsReload();
 
     /** Game resolution while the game runs, for a game with graphics_scale rows (Profile.resolutionLive): the graphics scale (0-2, -1 following the operation mode) and the operation mode
-     *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (hle_oe.c nxhost_graphics_mode_set). False when this host has no such call */
+     *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (rt-horizon host_os/oe.rs nxhost_graphics_mode_set). False when this host has no such call */
     static native boolean graphicsModeSet(int scale, int opmode);
     /** Donkey Kong Bananza's dynamic resolution range while it runs, % of the window (probe.c nxhost_drs_set); 100, 100 = off (the native size) */
     static native void drsSet(int minPct, int maxPct);

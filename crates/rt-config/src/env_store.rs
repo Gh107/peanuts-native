@@ -889,6 +889,37 @@ fn atof(value: &CStr) -> f64 {
     unsafe { atof(value.as_ptr()) }
 }
 
+/// `DM_OPMODE`: the operation mode at the start, 0 handheld and 1 docked, over the profile's (`rt-horizon` `host_os/oe.rs`, as the switches down
+/// to `language_tag`).
+pub fn operation_mode() -> Option<i32> {
+    get_var("DM_OPMODE").map(|v| atoi(&v))
+}
+
+/// `DM_GRAPHICS_SCALE`: 0, 1 or 2 for a Switch 2 game's graphics scale in every operation mode.
+pub fn graphics_scale() -> Option<&'static CStr> {
+    pn_env_get("DM_GRAPHICS_SCALE")
+}
+
+/// `DM_LAUNCH_PARAM`: the file with what the program before this one handed over, `None` for none.
+pub fn launch_parameter() -> Option<&'static CStr> {
+    pn_env_get("DM_LAUNCH_PARAM").filter(|v| !matches!(v.to_bytes(), b"" | b"none"))
+}
+
+/// `DM_PREV_PROGRAM`: the index of the program that started this one.
+pub fn previous_program() -> Option<i32> {
+    get_var("DM_PREV_PROGRAM").filter(|v| !v.is_empty()).map(|v| atoi(&v))
+}
+
+/// `DM_OE_SCRIPT`: changes of the console's state at given times.
+pub fn oe_script() -> Option<&'static CStr> {
+    pn_env_get("DM_OE_SCRIPT")
+}
+
+/// `DM_LANG`: the language the game is given.
+pub fn language_tag() -> Option<&'static CStr> {
+    pn_env_get("DM_LANG").filter(|v| !v.is_empty())
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

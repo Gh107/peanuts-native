@@ -27,8 +27,6 @@ static void arg(const void *p) {
 }
 coop_node *coop_env_node(const coop_hooks *h) { (void)h; TRACE("<node>"); return (coop_node *)0x40; }
 void hle_bind_system_event(void *ev, int autoclear) { TRACE("<bind"); arg(ev); TRACE(" %d>", autoclear); }
-void dm_applet_enter(const char *name) { TRACE("<%s opens>", name); }
-void dm_applet_leave(void) { TRACE("<closes>"); }
 static module_t main_module = {.name = "main", .build_id = "0123456789ABCDEF0123456789ABCDEF"};
 module_t *g_mod = &main_module; int g_nmod = 1;
 const char *dm_main_build_id(void) { return main_module.build_id; }

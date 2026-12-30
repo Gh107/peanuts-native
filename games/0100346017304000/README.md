@@ -28,7 +28,7 @@ Update 1.1.1 (v131072) over the base game, SDK 12.3.3 (no other game's `sdk` bui
 
 ## Services
 
-- **Resolved: null read at `sdk+0x362b8` (`apm::SetCpuOverclockEnabled`) in the first calls of `nnMain`** (`main+0x2e1e4c`). `oe::SetCpuOverclockEnabled(bool)` goes through the apm session the host never opened. The host keeps the flag and the query reports it (`hle_oe.c`); it does not scale clocks.
+- **Resolved: null read at `sdk+0x362b8` (`apm::SetCpuOverclockEnabled`) in the first calls of `nnMain`** (`main+0x2e1e4c`). `oe::SetCpuOverclockEnabled(bool)` goes through the apm session the host never opened. The host keeps the flag and the query reports it (`host_os/oe.rs`); it does not scale clocks.
 
 ## Files and shaders
 
@@ -51,6 +51,6 @@ Update 1.1.1 (v131072) over the base game, SDK 12.3.3 (no other game's `sdk` bui
 
 General host changes first needed here; each applies to every game:
 
-- **`oe::SetCpuOverclockEnabled`** (`hle_oe.c`) and **gestures for `hid::GetGestureStates`** recognized from the touch points (`gesture_sample`: yuzu's rules plus an 8 px slop, `t_gesture`, `DM_TOUCH_LOG`, `DM_CTL` `drag`): [CPU overclock calls without an apm session](../../peanuts-docs/reference/services.md#cpu-overclock-calls-without-an-apm-session), [Touch gestures recognized from the touch points](../../peanuts-docs/reference/services.md#touch-gestures-recognized-from-the-touch-points).
+- **`oe::SetCpuOverclockEnabled`** (`host_os/oe.rs`) and **gestures for `hid::GetGestureStates`** recognized from the touch points (`gesture_sample`: yuzu's rules plus an 8 px slop, `t_gesture`, `DM_TOUCH_LOG`, `DM_CTL` `drag`): [CPU overclock calls without an apm session](../../peanuts-docs/reference/services.md#cpu-overclock-calls-without-an-apm-session), [Touch gestures recognized from the touch points](../../peanuts-docs/reference/services.md#touch-gestures-recognized-from-the-touch-points).
 - **KTGL's frame-end wait** (a game-code cause; this profile's cut, no host change): [A frame-end wait polled in 2 ms sleeps](../../peanuts-docs/reference/frame-rate.md#a-frame-end-wait-polled-in-2-ms-sleeps).
 - **Same-name implementations of a function-matched cut** (`nso_match.py`: exactly one must match, no red line for the others): [Function-matched cuts for unregistered builds](../../peanuts-docs/reference/rewriter.md#function-matched-cuts-for-unregistered-builds).

@@ -24,8 +24,6 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
     return 1;
 }
 void guest_clock_freeze_for(int reason, int on) { TRACE("<freeze %d %d>", reason, on); }
-void dm_applet_enter(const char *name) { TRACE("<%s opens>", name); }
-void dm_applet_leave(void) { TRACE("<closes>"); }
 // AArch64 code of the shapes of the SDK's setters (str / strb / ldr with an unsigned offset, mov x<d>, x0, ret)
 #define STR(t, n, off) (0xF9000000u | (off) / 8u << 10 | (n) << 5 | (t))
 #define LDR(t, n, off) (0xF9400000u | (off) / 8u << 10 | (n) << 5 | (t))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the game's profile says to the services: the operation mode it starts in and its version. `main.c` hands it over once, before the
+//! What the game's profile says to the services: the operation mode it starts in, and its version. `main.c` hands it over once, before the
 //! modules are loaded. A call of the launcher's that comes earlier finds zeros, as in a profile that is not loaded yet.
 
 use std::ffi::{CStr, c_char};
@@ -16,6 +16,10 @@ pub struct PnDisplayVersion {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnAppProfile {
+    /// The operation mode at the start: 0 handheld, 1 docked.
+    pub opmode: i32,
+    /// `perf_mode boost`: the performance mode is Boost in every operation mode.
+    pub perf_boost: bool,
     /// `ndisplay_versions` of them, NULL for none.
     pub display_versions: *const PnDisplayVersion,
     pub ndisplay_versions: u32,
@@ -35,6 +39,8 @@ pub unsafe extern "C" fn pn_hz_app_profile(profile: &PnAppProfile) {
 }
 
 const NONE: PnAppProfile = PnAppProfile {
+    opmode: 0,
+    perf_boost: false,
     display_versions: std::ptr::null(),
     ndisplay_versions: 0,
 };

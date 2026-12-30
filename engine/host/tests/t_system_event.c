@@ -1,6 +1,5 @@
-// Service-event lifetimes through real binding / CloseHandle SVCs and the vi
-// hook (rt-horizon host_os/vsync.rs, whose thread and sleep are this file's: --wrap). Hold worker startup and advance its fallback clock explicitly so event
-// destruction and address / handle reuse always happen before the first tick.
+// Service-event lifetimes through real binding / CloseHandle SVCs and the vi hook (rt-horizon host_os/vsync.rs, whose thread and sleep are this file's: --wrap). Hold worker startup
+// and advance its fallback clock explicitly so event destruction and address / handle reuse always happen before the first tick.
 #include "../hle_thread.c"
 #define HOOKS_MISC
 #include "../../../tests/native/host_hooks.h"
@@ -44,6 +43,7 @@ module_t *g_mod;
 int g_nmod;
 uint64_t g_t0_ns;
 pthread_key_t g_key18;
+void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // hle_thread.c guest_lock_attach registers one
 void crash_thread_init(void) {}
 void guest_thread_init(void) {}
 void guest_thread_set_id(uint64_t id) { (void)id; }

@@ -323,7 +323,7 @@ static void ctrl_changed(void *ctx, int open) {
     if (e) { fprintf(stderr, "[RED] [nxlaunch] controller applet: cannot start its thread: %s: cancel\n", strerror(e)); if (open && nxhost_ctrl_button) nxhost_ctrl_button(0); return; }
     pthread_join(t, NULL);
 }
-// ---- oe::ExecuteProgram (hle_oe.c nxhost_exec_program_callback): another program of the application in a new process ----
+// ---- oe::ExecuteProgram (rt-horizon host_os/oe/program.rs nxhost_exec_program_callback): another program of the application in a new process ----
 // Called on a plain host thread after the host stopped audio and graphics: ProgramRelay.executeProgram(index, parameter) starts the relay that waits for this
 // process to end and then starts the program. Accepted, the run's exit record says "stopped" (no unexpected-exit notice) and the log is flushed before the host
 // exits; refused or failed, 0, and the game carries on
@@ -948,7 +948,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_cheatsReload(JNIEnv *env, jcl
 // Game resolution of a game that sizes its scenes by the graphics scale, live from the in-game panel (Native.graphicsModeSet): the host changes the scale and operation mode
 // and posts the console's notifications (300, 30 / 31), which the game answers by querying them again
 #pragma weak nxhost_graphics_mode_set
-void nxhost_graphics_mode_set(int scale, int opmode);   // hle_oe.c: -1 = the game's own
+void nxhost_graphics_mode_set(int scale, int opmode);   // rt-horizon host_os/oe.rs: -1 = the game's own
 JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_graphicsModeSet(JNIEnv *env, jclass cls, jint scale, jint opmode) {
     (void)env; (void)cls; if (!nxhost_graphics_mode_set) return JNI_FALSE;
     nxhost_graphics_mode_set(scale, opmode); return JNI_TRUE;

@@ -34,8 +34,6 @@ int dm_account_save_dir(const void *, const char *, char *, size_t), dm_account_
 extern const hle_force_ent pn_hle_account_force[42];
 
 void hle_signal_system_event(void *g) { TRACE("<signal %d>", *(int *)g); }
-void dm_applet_enter(const char *name) { TRACE("<%s opens>", name); }
-void dm_applet_leave(void) { TRACE("<closes>"); }
 
 typedef Result (*call)(void *, void *, void *, void *, void *);
 static Result ask(const char *name, void *a, void *b, void *c, void *d, void *e) { return ((call)hook(name))(a, b, c, d, e); }

@@ -84,6 +84,9 @@ mod nvdrv;
 mod objmap;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod oe;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod offline;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-opus"))]

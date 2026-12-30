@@ -37,7 +37,7 @@
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`host_os/swkbd.rs`).
 //! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
 //! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
-//! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `host_os/system.rs`).
+//! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`host_os/oe.rs`, `host_os/system.rs`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from.
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
@@ -49,7 +49,7 @@
 //! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
-//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`hle_oe.c`).
+//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`host_os/oe.rs`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
 //! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).

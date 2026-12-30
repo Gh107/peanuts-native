@@ -1,3 +1,5 @@
 kind	name	function	commit	fate	where	test	why
 function	dm_sf_host_session			gone			dead: no caller since the C it was made for went
 function	dm_aoc_usable			gone			replaced by host_os/fs/content.rs dm_aoc_usable, on real folders
+function	dm_applet_enter			moved	crates/rt-horizon/src/host_os/oe.rs::dm_applet_enter	tests/test_services_old_c.py::TestServicesOldC.test_oe	
+function	dm_applet_leave			moved	crates/rt-horizon/src/host_os/oe.rs::dm_applet_leave	tests/test_services_old_c.py::TestServicesOldC.test_oe	

@@ -2,7 +2,7 @@ package dev.peanuts.app;
 
 /**
  * GameLanguage on the JVM: each argument "<choice or -> <phone tag> [<NACP language flags, hex>]" prints the DM_LANG line (or "-") and the label, tab-separated. Run by   // #639
- * packer/tests/test_android_gamelanguage.py, which also compares the mapping with the host's (t_oe.c).
+ * packer/tests/test_android_gamelanguage.py, which also compares the mapping with the host's (crates/rt-horizon/src/language.rs).
  */
 public final class GameLanguageJvmTest {
     public static void main(String[] a) {

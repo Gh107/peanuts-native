@@ -1918,6 +1918,14 @@ typedef struct PnDisplayVersion {
 
 typedef struct PnAppProfile {
     /**
+     * The operation mode at the start: 0 handheld, 1 docked.
+     */
+    int32_t opmode;
+    /**
+     * `perf_mode boost`: the performance mode is Boost in every operation mode.
+     */
+    bool perf_boost;
+    /**
      * `ndisplay_versions` of them, NULL for none.
      */
     const struct PnDisplayVersion *display_versions;
@@ -2356,7 +2364,7 @@ typedef struct PnOeResolution {
 } PnOeResolution;
 
 /**
- * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
+ * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by the lock of `host_os/oe.rs`).
  */
 typedef struct PnOeQueue {
     uint32_t buf[PN_OE_MQ_CAP];

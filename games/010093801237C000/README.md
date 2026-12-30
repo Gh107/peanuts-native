@@ -63,7 +63,7 @@ Android's reviewed plan follows theboy181's [2.1.0 60fps patch](https://github.c
 ## Services
 
 - **Resolved, SDK 11 names:** `fs::CommitSaveData(mount)` is the older name of `fs::Commit`; `fs::DeleteDirectory` (an empty directory) was missing too.
-- **Resolved: abort in `nn::sm::Initialize` under `nn::oe::FinishStartupLogo`**, right after the first frames: it reaches the applet proxy through `am::GetApplicationFunctions`. The host has no startup logo: a no-op hook (`hle_oe.c`).
+- **Resolved: abort in `nn::sm::Initialize` under `nn::oe::FinishStartupLogo`**, right after the first frames: it reaches the applet proxy through `am::GetApplicationFunctions`. The host has no startup logo: a no-op hook (`host_os/oe.rs`).
 - **Resolved: abort in `nn::sm::Initialize` under `nn::hid::VibrationNode::Update`.** The SDK's vibration graph flushes queued values with `hid::detail::SendVibrationValues`, which opens the hid service; the game sets handles on its `VibrationTarget`s even when the host reports no vibration device. The flush calls it through the PLT, so an `HLE_FORCE` on that symbol catches it and returns success (`hle_hid.c`).
 
 ## Audio

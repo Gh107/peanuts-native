@@ -1178,7 +1178,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // oe::ExecuteProgram: the launch parameter the program before this one handed over (ProgramSwitchActivity), after the user's lines so that none replaces it
             String oeParam = getIntent().getStringExtra("oe_launch_param");
             if (oeParam != null) env.add("DM_LAUNCH_PARAM=" + oeParam);
-            int prevProgram = getIntent().getIntExtra("oe_prev_program", -1);   // oe::GetPreviousProgramIndex (hle_oe.c DM_PREV_PROGRAM)
+            int prevProgram = getIntent().getIntExtra("oe_prev_program", -1);   // oe::GetPreviousProgramIndex (rt-horizon host_os/oe/program.rs DM_PREV_PROGRAM)
             if (prevProgram >= 0 && prevProgram < 16) env.add("DM_PREV_PROGRAM=" + prevProgram);
             pruneLaunchParams(getCacheDir(), oeParam);
             dev.peanuts.build.ShaderCapture.environment(this, env);   // isolated silent capture, after user overrides

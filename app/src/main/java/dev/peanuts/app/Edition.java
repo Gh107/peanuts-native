@@ -71,7 +71,7 @@ final class Edition {
     }
 
     /**
-     * another program of a card's game (a Switch 2 Edition's program 1, or program N of a multi-program application: hle_oe.c oe::ExecuteProgram,
+     * another program of a card's game (a Switch 2 Edition's program 1, or program N of a multi-program application: rt-horizon host_os/oe/program.rs oe::ExecuteProgram,
      * MainActivity pn_program_switch) as a game of its own: its title ID, the card's game (folder or .nup, NUP.md Programs) and its pack, the app's
      * packs/&lt;its ID&gt;, else &lt;its ID&gt;-work/android-pack beside the game, as pack_android.py --program writes it. null when it has no pack yet
      */

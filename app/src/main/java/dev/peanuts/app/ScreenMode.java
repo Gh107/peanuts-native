@@ -1,6 +1,6 @@
 package dev.peanuts.app;
 // new file. Console mode (docked / handheld) for the games whose Resolution does not already set the operation mode: every Switch 1 game.
-// The host has both modes (hle_oe.c dm_opmode: DM_OPMODE, else the profile's op_mode), but the Android launcher had no row for it outside the
+// The host has both modes (rt-horizon host_os/oe.rs dm_opmode: DM_OPMODE, else the profile's op_mode), but the Android launcher had no row for it outside the
 // graphics_scale games, so a game started as its profile says: docked, a 1080p picture, for nearly all of them. It lives in this package because
 // Ui.Setting, Prefs.of and Profile are package-private; the hooks are one line each (Prefs.GAME_SETTINGS, GameActivity.settingsEnv, GameSettings' Picture,
 // MainActivity's Settings, the card Performance and picture: "Game defaults" before Banana Native v0.3.22).

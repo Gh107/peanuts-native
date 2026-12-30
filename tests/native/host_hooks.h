@@ -21,6 +21,12 @@ SERVICE(pn_hle_ro_force, void, h_ro_UnloadModule, "_ZN2nn2ro12UnloadModuleEPNS0_
 SERVICE(pn_hle_ro_force, Result, h_ro_RegisterModuleInfo, "_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", (void *info, const void *nrr), (info, nrr))
 #endif
 
+#ifdef HOOKS_OE
+extern const hle_force_ent pn_hle_oe_force[62];
+SERVICE(pn_hle_oe_force, unsigned, h_oe_TryPopMsg, "_ZN2nn2oe25TryPopNotificationMessageEPj", (uint32_t *msg), (msg))
+SERVICE(pn_hle_oe_force, uint32_t, h_oe_PopMsg, "_ZN2nn2oe22PopNotificationMessageEv", (void), ())
+#endif
+
 #ifdef HOOKS_SF
 extern const hle_force_ent pn_hle_sf_force[13];
 int sf_session_slot(uint32_t h);

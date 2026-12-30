@@ -59,7 +59,7 @@ On the release list from 0.1.10 (`release/release-titles.txt`, so in the default
 ## Services
 
 - **Resolved: an abort from `ec::InitializeForShopServiceAccessors`**, called from Unreal's `FOnlineSubsystemSwitch::Init` at the start of `nnMain` (`SVC 0x15` / `0x1f` / `0x21` placeholders, then `Break` with `sm::Finalize` under `ShopServiceAccessServer::Proxy::Initialize`). The library init succeeds with nothing to set up, an accessor never initializes, and its async response is complete at once with no data (`host_os/misc.rs`); the accessor and response are stubbed whole because the SDK's destructor aborts unless `Finalize` succeeds.
-- Listing the rest of `main`'s imports with no hook gave `oe::Begin` / `EndAutoSleepDisabledSection` and `IsAutoSleepDisabled` (counted, `hle_oe.c`), `pctl::CheckFreeCommunicationPermission` (never), SDK 7's `album::SaveScreenshot` without an orientation (fails), `friends::GetBlockedUserList`, `DeclareOpen` / `DeclareCloseOnlinePlaySession` (unavailable) and `fs::DisableGlobalFileDataCache`. The game then runs its opening movie at 30 fps. The `friends::GetBlockedUserList` overload with a `Uid` reports a failure, which this game takes as it is.
+- Listing the rest of `main`'s imports with no hook gave `oe::Begin` / `EndAutoSleepDisabledSection` and `IsAutoSleepDisabled` (counted, `host_os/oe.rs`), `pctl::CheckFreeCommunicationPermission` (never), SDK 7's `album::SaveScreenshot` without an orientation (fails), `friends::GetBlockedUserList`, `DeclareOpen` / `DeclareCloseOnlinePlaySession` (unavailable) and `fs::DisableGlobalFileDataCache`. The game then runs its opening movie at 30 fps. The `friends::GetBlockedUserList` overload with a `Uid` reports a failure, which this game takes as it is.
 
 ## Rewriter
 

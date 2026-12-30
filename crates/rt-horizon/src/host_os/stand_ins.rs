@@ -17,15 +17,15 @@ macro_rules! not_here {
 }
 
 not_here! {
-    "crash_dump_now" "dm_applet_enter" "dm_applet_leave" "dm_audio_suspend" "dm_backtrace" "dm_cheats_keys"
+    "crash_dump_now" "dm_audio_suspend" "dm_backtrace" "dm_cheats_keys"
     "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_as_contains" "dm_guest_heap_range"
     "dm_guest_heap_read" "dm_guest_heap_write" "dm_guest_resume_all" "dm_guest_sleep_ns" "dm_guest_stop_all"
-    "dm_guest_stopped_in" "dm_guest_write_prepare" "dm_guest_x18" "dm_host_helper_qos" "dm_host_lock" "dm_host_work_add" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
+    "dm_guest_stopped_in" "dm_guest_write_prepare" "dm_guest_x18" "dm_hid_opmode_changed" "dm_host_helper_qos" "dm_host_lock" "dm_host_work_add" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
     "dm_module_base" "dm_pad_raw" "dm_pcmout_append" "dm_pcmout_close" "dm_pcmout_open" "dm_pcmout_released"
     "dm_pcmout_start" "dm_pcmout_wait" "dm_sdk_major" "dm_sdk_ounce" "dm_rec_finish" "dm_thread_native_wait" "dm_thread_save_request"
     "dm_thread_service_connect" "dm_thread_service_request" "eos_standin_on" "front_text_input" "front_user_select"
     "gate_obs_attached" "gate_obs_max" "gate_obs_present" "gate_obs_set" "guest_clock_freeze_for"
-    "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_dup_readable_handle"
+    "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_clear_system_event" "hle_dup_readable_handle"
     "hle_new_event" "hle_signal_event_handle" "hle_hid_connected_npad" "hle_signal_system_event" "hle_signal_system_event_binding"
     "hle_system_event_binding" "module_of" "module_sym" "now_ns" "nro_find" "nro_import_stub" "nro_load" "nro_refused"
     "nro_unload" "nx_container_close" "nx_container_find" "nx_container_open_rt" "nx_dump_titles" "nx_nca_close"

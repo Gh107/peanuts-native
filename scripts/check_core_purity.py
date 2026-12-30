@@ -65,6 +65,10 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          'pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);'),
     ),
+    "engine/host/hle_oe.c": (
+        ("engine/host/main.c",
+         'pn_hz_app_profile(&(PnAppProfile){.opmode = (int)DM_GAME_OPMODE, .perf_boost = DM_GAME_PERF_BOOST != 0, .display_versions = (const void *)g_profile.display_versions, .ndisplay_versions = g_profile.ndisplay_versions});'),
+    ),
     "engine/host/hle_swkbd.c": (
         ("engine/host/main.c",
          'pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);'),

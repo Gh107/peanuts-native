@@ -185,7 +185,7 @@
     "engine/host/front.h": 40,
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
-    "engine/host/hle.h": 92,
+    "engine/host/hle.h": 91,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
@@ -196,7 +196,6 @@
     "engine/host/hle_haptics.h": 13,
     "engine/host/hle_hid.c": 1085,
     "engine/host/hle_mod.c": 10,
-    "engine/host/hle_oe.c": 472,
     "engine/host/hle_svc.c": 1038,
     "engine/host/hle_thread.c": 1908,
     "engine/host/loader.c": 1129,
@@ -313,18 +312,14 @@
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 131,
     "engine/host/tests/t_net_eventfd.c": 97,
-    "engine/host/tests/t_notify_sched.c": 100,
+    "engine/host/tests/t_notify_sched.c": 99,
     "engine/host/tests/t_nro.c": 131,
     "engine/host/tests/t_nvn_progsnap.c": 162,
-    "engine/host/tests/t_oe.c": {
-      "ceiling": 289,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
     "engine/host/tests/t_opus_hw.c": 143,
     "engine/host/tests/t_pack_modules.c": 37,
     "engine/host/tests/t_pad_motion.c": 73,
-    "engine/host/tests/t_pause_native_wait.c": 359,
-    "engine/host/tests/t_pctl.c": 63,
+    "engine/host/tests/t_pause_native_wait.c": 355,
+    "engine/host/tests/t_pctl.c": 61,
     "engine/host/tests/t_peanuts_audren_svc.c": 55,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,

@@ -28,7 +28,7 @@ One Turnip log line at about frame 42,900: `[RED] vk: NVN format 0x101 has no Vu
 |---|---|---|
 | `op_mode handheld` | [`game.tsv`](game.tsv) | docked means a TV to the game, which then runs a latency calibration (press A on every fourth beat) until one passes; a phone is its own screen. See [Input](#input) |
 | `screen_mode free <note>` | `game.tsv` | `op_mode handheld` is for comfort, not for the controls: the launcher's Console mode row still lets the player choose docked, and its note says the game may then ask for the latency check first |
-| `perf_mode boost` | `game.tsv` | Boost keeps the 1920x1080 draw size (handheld Normal draws 1280x720); the game takes it from the performance mode alone (`hle_oe.c`). Boost in handheld mode is a combination a Switch 1 never reports, so a profile choice |
+| `perf_mode boost` | `game.tsv` | Boost keeps the 1920x1080 draw size (handheld Normal draws 1280x720); the game takes it from the performance mode alone (`host_os/oe.rs`). Boost in handheld mode is a combination a Switch 1 never reports, so a profile choice |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | `main` sets a heap of at most the pool − 64 MB: a 3328 MB heap region. The game has no virtual address memory, so the NSP script's heap check does not run |
 | `shader_groups` (`/mesg/`, `/graph/`, `/sound/`, `/wavmark/`, `/voicetext/`, `/shader/`) | `game.tsv` | the shader split's groups |
 
@@ -65,7 +65,7 @@ General host changes first needed here; each applies to every game:
 - **Initial content of `CPU_NO_ACCESS` pools** (`tex_init_fill`) and **linear textures in any pool** (`tex_linear`): [A pool's storage at creation is its textures' content](../../peanuts-docs/reference/nvn-objects.md#a-pools-storage-at-creation-is-its-textures-content), [Linear textures in CPU-visible pools](../../peanuts-docs/reference/nvn-objects.md#linear-textures-in-cpu-visible-pools).
 - **Truncated automatic block height** (`pick_tile(ah * 3 / 16)` in `crates/rt-texture/src/layout.rs`): [Automatic block height truncates](../../peanuts-docs/reference/rendering.md#automatic-block-height-truncates).
 - **SDK 21's DSP command list without magic** (`crates/rt-horizon/src/audren.rs`), **`pl::GetSharedFont`** for every font at once (`host_os/pl.rs`) and **`vi::GetDefaultDisplayPanelIdentifier`** (`hle_vi.c`): [SDK 21 DSP command header without a magic](../../peanuts-docs/reference/audio.md#sdk-21-dsp-command-header-without-a-magic), [Shared fonts requested all at once](../../peanuts-docs/reference/services.md#shared-fonts-requested-all-at-once), [Default display panel identifier](../../peanuts-docs/reference/services.md#default-display-panel-identifier).
-- **`perf_mode`** (Boost whatever the operation mode, `hle_oe.c`): [games/README.md, Keys](../README.md#keys).
+- **`perf_mode`** (Boost whatever the operation mode, `host_os/oe.rs`): [games/README.md, Keys](../README.md#keys).
 
 ## Open
 
