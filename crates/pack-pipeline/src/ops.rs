@@ -335,7 +335,8 @@ pub fn rewrite_nso_file_with_variant(
     Ok((hex::encode(Sha256::digest(&out.patched_bin)), out.log))
 }
 
-/// What the code of a finished pack's module lacks that this version's rewriter does (`rewriter::stale`): a rule's name, or None.
+/// What the code of a finished pack's module lacks that this version's rewriter does (`rewriter::stale`): a rule's name, or None for
+/// nothing. An error when its files do not say.
 pub fn pack_lacks(pack_dir: &Path, module_name: &str) -> Result<Option<&'static str>, PnkError> {
     if !is_valid_module_name(module_name) {
         return Err(PnkError::new("rewrite_arg", "invalid module name"));
@@ -344,15 +345,16 @@ pub fn pack_lacks(pack_dir: &Path, module_name: &str) -> Result<Option<&'static 
         let p = pack_dir.join(format!("{module_name}.{ext}"));
         fs::read(&p).map_err(|e| PnkError::new("io", format!("read {}: {e}", p.display())))
     };
-    let (patched, orig) = (read("patched.bin")?, read("orig.bin")?);
-    let (fixups, changed) = (read("fixups.tsv")?, read("changed.tsv")?);
+    // the module itself last: it is long, and an older pack has no orig.bin
+    let (orig, fixups, changed) = (read("orig.bin")?, read("fixups.tsv")?, read("changed.tsv")?);
+    let patched = read("patched.bin")?;
     let files = rewriter::stale::Finished {
         patched_bin: patched,
         fixups_tsv: &String::from_utf8_lossy(&fixups),
         changed_tsv: &String::from_utf8_lossy(&changed),
         orig_bin: &orig,
     };
-    Ok(rewriter::stale::lacks(module_name, files))
+    rewriter::stale::lacks(module_name, files).map_err(|e| PnkError::new("pack", e))
 }
 
 enum PackModuleSource {

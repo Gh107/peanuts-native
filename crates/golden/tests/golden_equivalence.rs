@@ -338,7 +338,7 @@ fn assert_all_outputs_byte_exact(label: &str, py: &BTreeMap<String, Vec<u8>>, rs
 /// What the finished module lacks, asked of its files (`rewriter::stale`).
 fn lacks(out: &rewriter::RewriteOutput) -> Option<&'static str> {
     let files = rewriter::stale::Finished { patched_bin: out.patched_bin.clone(), fixups_tsv: &out.fixups_tsv, changed_tsv: &out.changed_tsv, orig_bin: &out.orig_bin };
-    rewriter::stale::lacks("main", files)
+    rewriter::stale::lacks("main", files).unwrap()
 }
 
 struct CustomProfileCase<'a> {
@@ -879,22 +879,38 @@ fn a_module_without_a_rule_counts_as_stale() {
     }
 }
 
-/// A text so long that the area before the base is too small at first, and one longer than a branch reaches, each with a site every 0x500 bytes.
-/// The Python takes minutes for these: `cargo test -p golden -- --ignored long_text`.
+/// Both rewriters on a text of `len` bytes with a site every 0x500 bytes; `again`: the area before the base is too small at first.
+/// The Python takes minutes for each: `DM_REWRITE_J=8 cargo test -p golden -- --ignored long_text`.
+fn long_text(name: &str, len: usize, again: bool) {
+    let mut w = vec![0xD503_201Fu32; len / 4];
+    let functions: Vec<(u32, u32)> = (0x100..len as u32 - 0x1000).step_by(0x500).map(|a| (a, 0x500)).collect();
+    for &(a, _) in &functions {
+        w[a as usize / 4] = 0xAA00_03F2; // mov x18, x0
+    }
+    let (ro, data) = append_mod0_and_eh_frame(&mut w, &functions);
+    let text: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let nso = build_uncompressed_nso(&text, &ro, &data, 0x4000, [0x42u8; 32]);
+    verify_fixture_parity(name, &nso, RewriteTarget::Android);
+    let out = run_rust_rewriter("main", &nso, RewriteTarget::Android).2;
+    assert_eq!(out.log.iter().any(|l| l.contains("rewriting again with")), again);
+    assert_eq!(lacks(&out), None);
+}
+
 #[test]
 #[ignore = "takes minutes and gigabytes"]
-fn golden_parity_long_text() {
-    for (name, len) in [("big_text", 0x07C0_0000usize), ("two_areas", 0x0840_0000)] {
-        let mut w = vec![0xD503_201Fu32; len / 4];
-        let functions: Vec<(u32, u32)> = (0x100..len as u32 - 0x1000).step_by(0x500).map(|a| (a, 0x500)).collect();
-        for &(a, _) in &functions {
-            w[a as usize / 4] = 0xAA00_03F2; // mov x18, x0
-        }
-        let (ro, data) = append_mod0_and_eh_frame(&mut w, &functions);
-        let text: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
-        let nso = build_uncompressed_nso(&text, &ro, &data, 0x4000, [0x42u8; 32]);
-        verify_fixture_parity(name, &nso, RewriteTarget::Android);
-        let log = run_rust_rewriter("main", &nso, RewriteTarget::Android).0["main.log"].clone();
-        assert_eq!(String::from_utf8_lossy(&log).contains("rewriting again with"), name == "big_text");
-    }
+fn golden_parity_long_text_small_area() {
+    long_text("small_area", 0x07C0_0000, true);
+}
+
+#[test]
+#[ignore = "takes minutes and gigabytes"]
+fn golden_parity_long_text_no_area() {
+    // ends within 64 KB of a branch's reach: no room before the base at first
+    long_text("no_area", 0x07FE_4000, true);
+}
+
+#[test]
+#[ignore = "takes minutes and gigabytes"]
+fn golden_parity_long_text_two_areas() {
+    long_text("two_areas", 0x0840_0000, false);
 }

@@ -107,7 +107,6 @@ impl RewriteOutput {
     pub fn write_to_dir(&self, outdir: &std::path::Path, module_name: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(outdir)?;
         let p = |ext: &str| outdir.join(format!("{module_name}.{ext}"));
-        std::fs::write(p("patched.bin"), &self.patched_bin)?;
         std::fs::write(p("fixups.tsv"), self.fixups_tsv.as_bytes())?;
         std::fs::write(p("gates.tsv"), self.gates_tsv.as_bytes())?;
         std::fs::write(p("sites.tsv"), self.sites_tsv.as_bytes())?;
@@ -118,6 +117,8 @@ impl RewriteOutput {
         if let Some(m) = &self.match_tsv {
             std::fs::write(p("match.tsv"), m.as_bytes())?;
         }
+        // last: whoever finds a new module finds its tables too
+        std::fs::write(p("patched.bin"), &self.patched_bin)?;
         Ok(())
     }
 }
@@ -547,6 +548,12 @@ fn cs_subst_if18(img: &[u8], a: usize, s: u32) -> Result<u32, RewriteError> {
 /// Formats a signed value the way Python's `f"{v:#x}"` does (`-0x2000000`, not two's complement).
 fn py_hex(v: i64) -> String {
     if v < 0 { format!("-{:#x}", v.unsigned_abs()) } else { format!("{v:#x}") }
+}
+
+/// Whether a patch area of `len` bytes fits in the `front` bytes before the base, 16 KB of which stay free. A text that ends within 64 KB of
+/// a branch's reach leaves no room at all at first (`front` 0).
+pub(crate) fn fits_before_base(len: usize, front: usize) -> bool {
+    len + 0x4000 <= front
 }
 
 /// The text between its data blocks.
@@ -1842,7 +1849,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     // ---- Output files ----
     let back_len = (emitter.patch_back.len() + 0x3FFF) & !0x3FFF;
-    if far && emitter.patch_front.len() > front - 0x4000 {
+    if far && !fits_before_base(emitter.patch_front.len(), front) {
         let len = emitter.patch_front.len();
         if !big_text || opts.front_override.is_some() {
             return Err(RewriteError::Internal(format!("patch area of {len:#x} bytes does not fit in the {front:#x} before the base")));
@@ -2037,4 +2044,15 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         text_end,
         build_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits_before_base;
+
+    #[test]
+    fn the_area_before_the_base_keeps_16_kb_free() {
+        assert!(fits_before_base(0xC000, 0x10000) && !fits_before_base(0xC004, 0x10000));
+        assert!(!fits_before_base(0, 0) && !fits_before_base(0x100, 0));
+    }
 }

@@ -548,7 +548,7 @@ pub fn run_python_patch_nso(
         .arg(target.as_str())
         .env("PYTHONUTF8", "1")
         .env("DM_GAME", "")
-        .env("DM_REWRITE_J", "1")
+        .env("DM_REWRITE_J", std::env::var("DM_REWRITE_J").unwrap_or_else(|_| "1".into())) // the output is the same with any number
         .env("DM_REWRITE_NATIVE", "0")
         .output()
         .expect("failed to execute python patch_nso.py");
