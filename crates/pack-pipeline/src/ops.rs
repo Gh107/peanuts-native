@@ -1104,18 +1104,12 @@ pub fn split_shaders_to_dir_with_profile(
     split_shaders_to_dir_with(input_path, out_dir, mode_str, config)
 }
 
-// The pack service stays alive for translation. Its split thread can retain
-// freed pages after the last Rust allocation, with no later allocation to
-// trigger mimalloc's normal deferred purge. Collect after the split drops all
-// buffers, on both success and fallback, before starting the translator.
 fn split_shaders_to_dir_with(
     input_path: &Path,
     out_dir: &Path,
     mode_str: &str,
     config: SplitConfig,
 ) -> Result<String, PnkError> {
-    #[cfg(target_os = "android")]
-    let _release = ReleaseSplitPages;
     let t0 = Instant::now();
     let meta = fs::metadata(input_path)
         .map_err(|e| PnkError::new("io", format!("split_shaders ({}): {e}", input_path.display())))?;
@@ -1352,10 +1346,8 @@ fn split_shaders_to_dir_with(
     )
     .map_err(|e| PnkError::new("split_io", e.to_string()))?;
 
-    // Include buffer destruction and the Android purge in the reported split time.
+    // Include buffer destruction in the reported split time.
     drop(split_out);
-    #[cfg(target_os = "android")]
-    drop(_release);
     let elapsed_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
     let res = SplitShadersResult {
         ok: true,

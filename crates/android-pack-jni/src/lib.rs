@@ -45,6 +45,25 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 const MAX_TRUST_FILE_BYTES: usize = 4 << 20;
 
+// The pack service stays alive for translation. Its split thread can retain
+// freed pages after the last Rust allocation, with no later allocation to
+// trigger mimalloc's normal deferred purge. Collect after the split drops all
+// buffers, on both success and fallback, before starting the translator.
+#[cfg(target_os = "android")]
+struct ReleaseSplitPages;
+
+#[cfg(target_os = "android")]
+impl Drop for ReleaseSplitPages {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: Android links mimalloc v2 as GLOBAL. This collects only
+        // unused pages on the calling heap and does not invalidate live data.
+        unsafe { mi_collect(true) };
+    }
+}
+
 // `env` below is always the JVM's for the export that passes it on (the exports' only callers are the JVM's native calls)
 fn jstring_to_rust(env: *mut JNIEnv, s: jstring) -> Result<String, PnkError> {
     unsafe { jvm::string(env, s) }.map_err(|e| PnkError::new("jni", format!("JNI string error: {e}")))
@@ -236,6 +255,8 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSplitShaders(
     mode_str: jstring,
 ) -> jstring {
     run_json_op(env, || {
+        #[cfg(target_os = "android")]
+        let _release = ReleaseSplitPages;
         let input = jstring_to_rust(env, input_path)?;
         let out = jstring_to_rust(env, out_dir)?;
         let mode = jstring_to_rust(env, mode_str)?;
@@ -254,6 +275,8 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSplitShadersProfil
     game_tsv: jstring,
 ) -> jstring {
     run_json_op(env, || {
+        #[cfg(target_os = "android")]
+        let _release = ReleaseSplitPages;
         let input = jstring_to_rust(env, input_path)?;
         let out = jstring_to_rust(env, out_dir)?;
         let mode = jstring_to_rust(env, mode_str)?;
