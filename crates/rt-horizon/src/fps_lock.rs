@@ -220,9 +220,49 @@ pub extern "C" fn pn_hz_fps_steps_cap(target: c_int, limit: c_int) -> c_int {
     }
 }
 
+/// Whole frames per second for the sead interval controller. Carry the
+/// difference between elapsed time and the step the game actually takes.
+/// A long pause cannot become a burst of extra game time after loading.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_sead_rate(dt: f64, debt: &mut f64) -> i32 {
+    const FRAME: f64 = 1.0 / 60.0;
+    let want = dt + *debt;
+    let rate = if want > 0.0 {
+        ((1.0 / want + 0.5) as i32).clamp(10, 60)
+    } else {
+        60
+    };
+    let error = want - 1.0 / f64::from(rate);
+    *debt = if error > FRAME {
+        0.0
+    } else {
+        error.max(-FRAME)
+    };
+    rate
+}
+
 #[cfg(test)]
 mod steps_tests {
     use super::*;
+
+    #[test]
+    fn controller_carries_rounding_error_but_drops_stalls() {
+        let mut debt = 0.0;
+        let mut stepped = 0.0;
+        for _ in 0..204 {
+            let rate = pn_hz_sead_rate(1.0 / 20.4, &mut debt);
+            assert!(matches!(rate, 20 | 21));
+            stepped += 1.0 / f64::from(rate);
+        }
+        assert!((stepped - 10.0_f64).abs() < 0.002);
+        assert_eq!(pn_hz_sead_rate(1.0, &mut debt), 10);
+        assert_eq!(debt, 0.0);
+        for _ in 0..2 {
+            assert_eq!(pn_hz_sead_rate(0.0, &mut debt), 60);
+            assert_eq!(debt, -1.0 / 60.0);
+        }
+        assert_eq!(pn_hz_sead_rate(1.0 / 20.0, &mut debt), 30);
+    }
 
     #[test]
     fn whole_step_caps_ignore_inactive_limits() {
