@@ -31,3 +31,4 @@ function	pent_cmp		b2a40a78d1	gone			replaced by the sort by address in memory.r
 function	plane_block		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::block	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
 function	uf		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::small_float	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
 function	un8		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::unorm	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
+function	vcap_sub_off			moved	crates/rt-vk-backend/src/diag/capture/images.rs::pn_vkb_cap_staging_bytes	crates/rt-vk-backend/src/diag/capture/images.rs::capture_staging_pads_each_subresource
