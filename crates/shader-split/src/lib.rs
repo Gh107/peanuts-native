@@ -9,6 +9,7 @@
 pub mod dedup;
 pub mod error;
 pub mod extract;
+pub mod scanner;
 pub mod synth;
 pub mod tsv;
 pub mod types;
@@ -26,6 +27,7 @@ pub use extract::{
     scan_ue_pak_reader, scan_gfpak, scan_tfxo_streams, scan_unity_serialized, scan_unityfs, scan_ushaderbytecode_v2, ExtractedShader, ExtractedSpirv,
     DEFAULT_MAX_BLOB_BYTES, GFPAK_MAGIC, NEST_DEPTH_LIMIT,
 };
+pub use scanner::{ContainerScanner, ReadSeek, ScanContext, ScannerRegistry};
 pub use tsv::{
     format_pso_pairs, format_shader_facts, format_shader_map, format_shader_pairs,
     parse_shader_map, write_outputs,

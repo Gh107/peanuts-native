@@ -6,8 +6,11 @@
 // Algorithms and binary layouts refactored from Peanuts Native's
 // packer/shader_split.py (davdxpx, igawa6).
 
+pub mod arh;
+pub mod cpk;
 mod cpck;
 pub mod fenrir;
+pub mod ktgl;
 pub mod monogame;
 mod linkdata;
 #[cfg(any(target_os = "android", test))]
@@ -16,6 +19,7 @@ mod parallel;
 mod raw;
 pub mod rgg;
 pub mod saber;
+pub mod ue3;
 mod zip;
 
 use std::borrow::Cow;
@@ -290,8 +294,25 @@ pub fn extract_glslc(
 fn extract_glslc_at(
     d: &[u8], label: &str, need: bool, base: usize,
 ) -> Result<Vec<ExtractedShader>, SplitError> {
+    extract_glslc_skip(d, label, need, base, &[])
+}
+
+pub(super) fn extract_glslc_skip(
+    d: &[u8],
+    label: &str,
+    need: bool,
+    base: usize,
+    skip: &[(usize, usize)],
+) -> Result<Vec<ExtractedShader>, SplitError> {
     let mut out = Vec::new();
+    let mut si = 0usize;
     for h in find_all(d, &GLSLC_MAGIC) {
+        while si < skip.len() && skip[si].1 <= h {
+            si += 1;
+        }
+        if si < skip.len() && skip[si].0 <= h {
+            continue;
+        }
         if h + 0x48 > d.len() {
             continue;
         }
@@ -2440,6 +2461,9 @@ pub fn scan_reader<R: Read + Seek>(
 // Probe seekable containers before materializing a blob. A decoded NUP already owns it.
 enum StreamKind {
     Zip,
+    Cpk,
+    Idrk,
+    Ue3,
     Unity,
     Pak,
     ShaderArchive,
@@ -2455,11 +2479,22 @@ fn stream_kind<R: Read + Seek>(
     if head.starts_with(b"PK\x03\x04") {
         return Ok(StreamKind::Zip);
     }
+    if head.starts_with(&archives::cpk::CPK_MAGIC) {
+        return Ok(StreamKind::Cpk);
+    }
+    if head.starts_with(&archives::ktgl::IDRK_MAGIC)
+        || head.starts_with(&archives::ktgl::PDRK_MAGIC)
+    {
+        return Ok(StreamKind::Idrk);
+    }
     if head.starts_with(&UNITYFS_MAGIC) {
         return Ok(StreamKind::Unity);
     }
     if size >= 0x2c && !sized_frame(head, rel) && parse_pak_footer(reader, size).is_ok() {
         return Ok(StreamKind::Pak);
+    }
+    if head.starts_with(&archives::ue3::BMSG_MAGIC) || archives::ue3::is_ue3_package_head(head) {
+        return Ok(StreamKind::Ue3);
     }
     let ext = rel.rsplit_once('.').map_or("", |(_, ext)| ext);
     if ext.eq_ignore_ascii_case("ushaderbytecode")
@@ -2471,10 +2506,8 @@ fn stream_kind<R: Read + Seek>(
     if head.starts_with(b"SARC") {
         return Ok(StreamKind::Sarc);
     }
-    if head.starts_with(b"CPK ")
-        || (ext.eq_ignore_ascii_case("cpk") && head.starts_with(&0xa1b2c3d4u32.to_le_bytes()))
-    {
-        return Err(bad(rel, "CRI/D3 CPK container is not yet supported by Rust shader-split"));
+    if ext.eq_ignore_ascii_case("cpk") && head.starts_with(&0xa1b2c3d4u32.to_le_bytes()) {
+        return Err(bad(rel, "D3 CPK container is not yet supported by Rust shader-split"));
     }
     check_blob_limit(rel, size, limit)?;
     Ok(StreamKind::Loose)
@@ -2512,6 +2545,15 @@ fn scan_stream<R: Read + Seek>(
             let budget = usize::try_from(total_size).unwrap_or(usize::MAX)
                 .saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
             return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
+        }
+        StreamKind::Cpk => {
+            return cpk::scan_cpk_reader(reader, label, out, max_blob_bytes, None);
+        }
+        StreamKind::Idrk => {
+            return ktgl::scan_idrk_reader(&mut reader, total_size, label, out, max_blob_bytes);
+        }
+        StreamKind::Ue3 => {
+            return ue3::scan_ue3_reader(&mut reader, total_size, label, out, max_blob_bytes);
         }
         StreamKind::Unity => return scan_unityfs(
             reader, label, &CommonStringTable::empty(), &mut TypeTreeCache::new(), out, max_blob_bytes,
@@ -2630,10 +2672,36 @@ fn scan_directory_file_list(
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     let pkh_index = saber::index_pkh(files.iter().map(|(_, rel)| rel.as_str()));
+    let arh_index = arh::index_arh(files.iter().map(|(_, rel)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
+    let mut paired_arh: HashSet<usize> = HashSet::new();
     for (idx, (abs, rel)) in files.iter().enumerate() {
-        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
+        if paired_pkh.contains(&idx) || paired_arh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
+        }
+        if let Some(arh_key) = arh::arh_sibling_key(rel) {
+            if let Some(&arh_idx) = arh_index.get(&arh_key) {
+                let arh_path = &files[arh_idx].0;
+                let arh_meta = std::fs::metadata(arh_path)?;
+                if arh_meta.len() <= max_blob_bytes as u64 {
+                    let arh_bytes = std::fs::read(arh_path)?;
+                    if archives::arh::is_arh_head(&arh_bytes) {
+                        paired_arh.insert(arh_idx);
+                        let ard_meta = std::fs::metadata(abs)?;
+                        let mut ard_file = BufReader::new(File::open(abs)?);
+                        let label = format!("/{rel}");
+                        arh::scan_arh_ard_reader(
+                            &arh_bytes,
+                            &mut ard_file,
+                            ard_meta.len(),
+                            &label,
+                            out,
+                            max_blob_bytes,
+                        )?;
+                        continue;
+                    }
+                }
+            }
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
             if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
@@ -2700,13 +2768,37 @@ pub fn scan_switch_romfs<R: Read + Seek>(
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let pkh_index = saber::index_pkh(entries.iter().map(|(rel, _)| rel.as_str()));
+    let arh_index = arh::index_arh(entries.iter().map(|(rel, _)| rel.as_str()));
     let mut paired_pkh: HashSet<usize> = HashSet::new();
+    let mut paired_arh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, entry)) in entries.iter().enumerate() {
-        if paired_pkh.contains(&idx) || is_known_non_shader_media_ext(rel) {
+        if paired_pkh.contains(&idx) || paired_arh.contains(&idx) || is_known_non_shader_media_ext(rel) {
             continue;
         }
         let label = format!("/{rel}");
+        if let Some(arh_key) = arh::arh_sibling_key(rel) {
+            if let Some(&arh_idx) = arh_index.get(&arh_key) {
+                let arh_entry = &entries[arh_idx].1;
+                if arh_entry.size <= max_blob_bytes as u64 {
+                    let mut arh_bytes = vec![0u8; arh_entry.size as usize];
+                    romfs.open_entry(arh_entry)?.read_exact(&mut arh_bytes)?;
+                    if archives::arh::is_arh_head(&arh_bytes) {
+                        paired_arh.insert(arh_idx);
+                        let mut bounded = BufReader::new(romfs.open_entry(entry)?);
+                        arh::scan_arh_ard_reader(
+                            &arh_bytes,
+                            &mut bounded,
+                            entry.size,
+                            &label,
+                            out,
+                            max_blob_bytes,
+                        )?;
+                        continue;
+                    }
+                }
+            }
+        }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
             if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
                 let pkh_entry = &entries[pkh_idx].1;
@@ -2859,6 +2951,7 @@ fn scan_nup_files<R: Read + Seek>(
 ) -> Result<(), SplitError> {
     let mut batch = parallel::Batch::default();
     let pkh_index = saber::index_pkh(files.iter().map(|(rel, _)| rel.as_str()));
+    let arh_index = arh::index_arh(files.iter().map(|(rel, _)| rel.as_str()));
     let iostore_handled = if subtree == NupSubtree::Romfs {
         let mut valid_tocs = HashSet::new();
         for (rel, rec) in files {
@@ -2906,6 +2999,9 @@ fn scan_nup_files<R: Read + Seek>(
         if saber::pkh_sibling_key(rel).is_some_and(|key| pkh_index.contains_key(&key)) {
             continue;
         }
+        if arh::arh_sibling_key(rel).is_some_and(|key| arh_index.contains_key(&key)) {
+            continue;
+        }
         let mut input = nup.open_file_node(f)?;
         let mut head = [0; 16];
         let n = f.size.min(16) as usize;
@@ -2918,10 +3014,12 @@ fn scan_nup_files<R: Read + Seek>(
         HashSet::new()
     };
     let mut paired_pkh: HashSet<usize> = HashSet::new();
+    let mut paired_arh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, f)) in files.iter().enumerate() {
         if iostore_done.contains(&idx)
             || paired_pkh.contains(&idx)
+            || paired_arh.contains(&idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
@@ -2979,6 +3077,43 @@ fn scan_nup_files<R: Read + Seek>(
                                 let data = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
                                 linkdata::scan_table(
                                     Cursor::new(data), f.size, &table, &label, pool, out, max_blob_bytes,
+                                )?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Some(arh_key) = arh::arh_sibling_key(rel) {
+            if let Some(&arh_idx) = arh_index.get(&arh_key) {
+                let (arh_rel, arh_node) = &files[arh_idx];
+                if arh_node.size <= max_blob_bytes as u64 {
+                    let arh_bytes = read_nup_file_bytes(nup, arh_rel, arh_node, max_blob_bytes)?;
+                    if archives::arh::is_arh_head(&arh_bytes) {
+                        paired_arh.insert(arh_idx);
+                        match f.codec {
+                            NupCodec::Raw => {
+                                let mut bounded = BufReader::new(nup.open_file_node(f)?);
+                                arh::scan_arh_ard_reader(
+                                    &arh_bytes,
+                                    &mut bounded,
+                                    f.size,
+                                    &label,
+                                    out,
+                                    max_blob_bytes,
+                                )?;
+                            }
+                            NupCodec::Zstd => {
+                                let ard_bytes = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
+                                let mut cur = Cursor::new(ard_bytes);
+                                arh::scan_arh_ard_reader(
+                                    &arh_bytes,
+                                    &mut cur,
+                                    f.size,
+                                    &label,
+                                    out,
+                                    max_blob_bytes,
                                 )?;
                             }
                         }
