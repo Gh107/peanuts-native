@@ -719,17 +719,12 @@ $(B)/t_android_memuahead: t_android_memuahead.c ../../include/pn_rendergraph.h $
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memuahead.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_memuahead
 
-# Optional local-wireless host checks. COOP_DIR is the separately pinned module;
-# the default test run does not require it or open any network connection.
-# Peanuts Co-op
-COOP_DIR ?= ../../peanuts/coop
-COOP_TEST_SRC = $(addprefix $(COOP_DIR)/coop_,ldn.c vnet.c mpnet.c plat.c disc.c)
-COOP_TEST_LIBS = $(if $(filter Darwin,$(shell uname -s)),-ldns_sd,)
+# Local wireless over IP (crates/rt-multiplayer/src/local/node.rs) through the host's hooks; sockets on 127.0.0.1 only. Its own tests are the crate's
 # On an arm64 computer the stubs of the calls that wait need the real big-stack entry (rt-scheduler's). t_net_bigstack goes through them, the others call the functions themselves
 $(B)/t_net_eventfd: t_net_eventfd.c ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_net_eventfd.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_net_coop: t_net_coop.c ../hle_net.c ../hle_offline.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function $(ASIF) -DNX_COOP_VENDOR=1 -I.. $(GINC) -I$(COOP_DIR) -o $@ t_net_coop.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_net_coop: t_net_coop.c ../hle_net.c ../hle_offline.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function $(ASIF) -DNX_COOP_VENDOR=1 -I.. $(GINC) -o $@ t_net_coop.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_net_bigstack: ../../../tests/native/t_net_bigstack.c ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -I.. $(GINC) -o $@ $< $(call RT_LINK,horizon) $(PLAT_LIB)
 .PHONY: net-eventfd net-coop
@@ -746,17 +741,21 @@ net-coop: $(B)/t_net_coop
 
 # online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
 PN_NET = ../../peanuts/net
-$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(COOP_TEST_SRC) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -I$(COOP_DIR) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,horizon multiplayer) $(PLAT_LIB)
-# nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(call RT_LINK,horizon multiplayer) $(PLAT_LIB)
+# nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers. The server trust in Rust
+# calls Mbed TLS, which no other test links: a variant of rt-host of its own, as rt-mod-cargo's
+.PHONY: rt-tls-cargo
+rt-tls-cargo:
+	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/tls -p rt-host --features rt-multiplayer/mbedtls
 MBED = ../../../third_party/mbedtls
 MBED_FLAGS = -I$(MBED)/include -I$(PN_NET) -DMBEDTLS_USER_CONFIG_FILE='"pn_mbedtls_config.h"'
 MBED_OBJ = $(patsubst $(MBED)/library/%.c,$(B)/mbedtls/%.o,$(wildcard $(MBED)/library/*.c))
 $(B)/mbedtls/%.o: $(MBED)/library/%.c | $(B)
 	@mkdir -p $(B)/mbedtls
 	$(CLANG) -O1 -w $(MBED_FLAGS) -c $< -o $@
-$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_trust.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_trust.c $(MBED_OBJ) $(call RT_LINK,horizon multiplayer)
+$(B)/t_pn_ssl_destroy: t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(PN_NET)/pn_ssl.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(MBED_OBJ) rt-tls-cargo | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=0 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) $(MBED_FLAGS) -o $@ t_pn_ssl_destroy.c t_pn_ssl_destroy_net.c $(MBED_OBJ) $(subst $(RT_LIB),$(RT_TARGET)/tls/release/librt_host.a,$(call RT_LINK,horizon multiplayer))
 .PHONY: pn-ssl-destroy
 pn-ssl-destroy: $(B)/t_pn_ssl_destroy
 	$(B)/t_pn_ssl_destroy
@@ -765,42 +764,19 @@ pn-net-coop: $(B)/t_pn_net_coop
 	$(B)/t_pn_net_coop online
 	$(B)/t_pn_net_coop coop
 
-# The default run covers the seam that needs no module; the module's own targets only where its directory exists
 run: net-eventfd
-ifneq ($(wildcard $(COOP_DIR)/coop.h),)
 run: net-coop
-run: coop-sec-hash   # Peanuts Co-op's SecurityConfig hash (t_coop_sec_hash.c)
 run: peanuts-local   # Peanuts Local's room lines and kick (t_peanuts_local.c; a host and a station on 127.0.0.1)
 ifeq ($(shell uname -s),Linux)   # pn_net.c is Android's host code (accept4, MSG_NOSIGNAL, SOCK_CLOEXEC): a Linux host builds it, the Mac does not
 run: pn-net-coop   # online play beside local wireless over IP (t_pn_net_coop.c)
 run: pn-ssl-destroy   # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c)
-run: coop-links   # Peanuts Co-op's links: a stalled station, links that never join, malformed frames (t_coop_links.c)
-endif
 endif
 # Peanuts Local (crates/rt-multiplayer/src/local/room.rs) against the module and rt-multiplayer; no host headers
-$(B)/t_peanuts_local: t_peanuts_local.c ../../peanuts/peanuts_local.h ../../include/pn_multiplayer.h ../hle_coop.h $(COOP_TEST_SRC) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D_GNU_SOURCE -DNX_COOP_VENDOR=1 -I.. -I$(COOP_DIR) -o $@ t_peanuts_local.c $(COOP_TEST_SRC) $(COOP_TEST_LIBS) $(call RT_LINK,multiplayer)
+$(B)/t_peanuts_local: t_peanuts_local.c ../../peanuts/peanuts_local.h ../../include/pn_multiplayer.h ../hle_coop.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -D_GNU_SOURCE -DNX_COOP_VENDOR=1 -I.. -o $@ t_peanuts_local.c $(call RT_LINK,multiplayer)
 .PHONY: peanuts-local
 peanuts-local: $(B)/t_peanuts_local
 	$(B)/t_peanuts_local
-# Peanuts Co-op's own checks; plain C against the module, no host headers, so they also build off Android
-$(B)/t_coop_sec_hash: t_coop_sec_hash.c $(COOP_TEST_SRC) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D_GNU_SOURCE -I$(COOP_DIR) -o $@ t_coop_sec_hash.c $(filter-out %/coop_ldn.c,$(COOP_TEST_SRC)) $(COOP_TEST_LIBS) $(call RT_LINK,multiplayer)
-.PHONY: coop-sec-hash
-coop-sec-hash: $(B)/t_coop_sec_hash
-	$(B)/t_coop_sec_hash
-# The transport's links under stress and bad input (t_coop_links.c builds coop_mpnet.c in, to call its parsers directly), with the address and
-# undefined-behaviour sanitizers; Linux only (SIOCOUTQNSD). coop-links runs the checks and a 3 s fuzz; coop-fuzz SECS=60 a longer one
-COOP_SAN = -fsanitize=address,undefined -fno-sanitize-recover=undefined
-$(B)/t_coop_links: t_coop_links.c $(COOP_TEST_SRC) $(COOP_DIR)/coop_int.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D_GNU_SOURCE $(COOP_SAN) -I$(COOP_DIR) -o $@ t_coop_links.c $(filter-out %/coop_mpnet.c,$(COOP_TEST_SRC)) $(COOP_TEST_LIBS) $(call RT_LINK,multiplayer)
-SECS ?= 60
-.PHONY: coop-links coop-fuzz
-coop-links: $(B)/t_coop_links
-	$(B)/t_coop_links
-	$(B)/t_coop_links fuzz 3
-coop-fuzz: $(B)/t_coop_links
-	$(B)/t_coop_links fuzz $(SECS)
 
 # the Switch 2 games' gate tests (t_mkw_wide, t_mtf_size, t_oot_wide, t_dkb_wide, t_pkp_aspect) are gone with their host files (scripts/dropped.py)
 

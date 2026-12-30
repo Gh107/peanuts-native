@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	check			gone			replaced by crates/rt-multiplayer/tests/trust/trust_test.c, the same test beside the crate it checks
+function	main			gone			replaced by crates/rt-multiplayer/tests/trust/trust_test.c, the same test beside the crate it checks

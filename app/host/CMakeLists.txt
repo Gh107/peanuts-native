@@ -58,12 +58,8 @@ file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
 list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: crates/rt-horizon/src/movie_avc stands in
 list(APPEND HOST_C ${HOST}/plat/plat_android.c)
-# Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by engine/host/hle_coop.c and inert unless DM_COOP is set. The module is a pinned
-# third-party source the tree vendors separately (third_party/pokopia-coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). Where it is absent
-# the host builds as before: NX_COOP_VENDOR=0, dm_coop_node() is NULL and every hook keeps its offline answer
-# Tested dependency: Dittobyte/Recompia runtime/third_party/pokopia-coop at 75dae2f2ccdada74e6b8ba12ea7de30560a84221.
-# Preserve the MIT originals' notices and Recompia extension attribution. Vendoring/licence changes are a separate maintainer-owned version bump.
-set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)")   # PEANUTS: Peanuts Co-op
+# Local wireless (nn::ldn) over IP: crates/rt-multiplayer's local/node.rs, wired by engine/host/hle_coop.c (NX_COOP_VENDOR=1) and inert unless DM_COOP is set. It is ported
+# from pokopia-native's co-op module, whose notice stays in engine/peanuts/coop/LICENSE
 # The Rust core (crates/rt-*) in one static library every host links: librt_host.a (crates/rt-host), which holds each runtime crate and one copy of std and of the
 # crates they share (a static library per crate brought its own std, allocator and panic handler, and the linker kept whichever it met first). Gradle's nxRustAndroid
 # task builds it (app/build.gradle), as do scripts/testlab's device build and tools/android_replay.py; a configure without it stops here instead of building a host
@@ -104,29 +100,6 @@ function(pn_rt_link tgt)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()
 endfunction()
-if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop.h" AND EXISTS "${ROOT}/engine/peanuts/coop/coop.h")   # PEANUTS: a build tree configured with an earlier default
-  set(NX_COOP_VENDOR_DIR "${ROOT}/engine/peanuts/coop" CACHE PATH "The portable co-op module's sources (coop.h and its .c files)" FORCE)   # PEANUTS
-endif()   # PEANUTS
-set(NX_COOP_VENDOR 0)
-if(EXISTS "${NX_COOP_VENDOR_DIR}/coop.h")
-  set(COOP_C)
-  if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop_int.h")
-    message(FATAL_ERROR "Incomplete co-op module: missing coop_int.h in NX_COOP_VENDOR_DIR")
-  endif()
-  if(EXISTS "${NX_COOP_VENDOR_DIR}/coop_auth.c")
-    message(FATAL_ERROR "The co-op module in NX_COOP_VENDOR_DIR is older than rt-multiplayer's local/auth.rs, whose functions differ: it cannot be linked")
-  endif()
-  foreach(part ldn vnet mpnet plat disc)
-    if(NOT EXISTS "${NX_COOP_VENDOR_DIR}/coop_${part}.c")
-      message(FATAL_ERROR "Incomplete co-op module: missing coop_${part}.c in NX_COOP_VENDOR_DIR")
-    endif()
-    list(APPEND COOP_C "${NX_COOP_VENDOR_DIR}/coop_${part}.c")
-  endforeach()
-  list(APPEND HOST_C ${COOP_C})
-  set(NX_COOP_VENDOR 1)
-else()
-  message(STATUS "co-op module not found at ${NX_COOP_VENDOR_DIR}: local wireless stays offline (NX_COOP_VENDOR=0)")
-endif()
 # Audio (AAudio, in hle_audio.c), AAC and H.264 (AMediaCodec), input, motion and rumble: engine/host/android
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
@@ -247,10 +220,10 @@ function(nxhost_add tgt game)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)   # PEANUTS: link with the C++ driver so libc++ comes in (the host is C)
-  target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})
+  target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST})
   pn_rt_link(${tgt})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (engine/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -282,9 +255,9 @@ function(nxhost_add_generic tgt)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)
-  target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST} ${NX_COOP_VENDOR_DIR})   # (the co-op module, as the per-title hosts)
+  target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${TP}/libvpx ${TP}/libvpx/config ${TP}/dav1d/include ${TP}/stb_vorbis ${HOST})
   pn_rt_link(${tgt})
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=${NX_COOP_VENDOR} $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is linked: NSP_C above), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   target_link_options(${tgt} PRIVATE -flto=thin -Wl,--icf=safe -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)

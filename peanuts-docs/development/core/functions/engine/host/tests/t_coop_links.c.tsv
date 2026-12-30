@@ -1,0 +1,34 @@
+kind	name	function	commit	fate	where	test	why
+function	closed_now			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	dial_from			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	drain			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	frm			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	fuzz			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	held_links			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	hello			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	host_node			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	info_with_station			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	join_body			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	joined_links			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	link_closed			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	main			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	msleep			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	mutate			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	quiet			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	raw_join			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	rnd			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	sendf			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	station_reset			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	t_host_frames			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	t_info_sane			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	t_stalled			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	t_station_frames			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	t_unjoined			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_feed			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_frame			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_free			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_host			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_reply			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	tl_station			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+function	zero_sec_hash			gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust
+branch	if (getenv("COOP_LOG"))	quiet		gone			replaced by crates/rt-multiplayer/src/local/node/tests.rs, the same checks of the Rust

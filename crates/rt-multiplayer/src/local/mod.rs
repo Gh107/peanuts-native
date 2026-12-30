@@ -7,5 +7,7 @@ pub mod auth;
 pub mod disc;
 pub mod ldn;
 pub mod mpnet;
+#[cfg(unix)]
+pub mod node;
 pub mod room;
 pub mod vnet;

@@ -4,7 +4,7 @@
 //! `<name>\t<a.b.c.d>\t<port>` host-list parsing, and Android `nxhost_peanuts_local_*` entry points.
 //!
 //! Locking the co-op node (`coop_room_snap`), invoking `coop_ldn_reject` and `coop_disc_set`, and
-//! `NX_COOP_VENDOR` wiring live in `coop_ldn.c` and `hle_coop.c`.
+//! `NX_COOP_VENDOR` wiring live in `node.rs` and `hle_coop.c`.
 
 use std::ffi::{CStr, c_char, c_int};
 use std::fmt::Write as _;
@@ -27,7 +27,7 @@ pub const PN_LOCAL_LDN_DEVICE_DISABLED: c_int = 0x2CCB;
 /// `COOP_LDN_INVALID_ARGUMENT`: node 0, out of range, or not connected.
 pub const PN_LOCAL_LDN_INVALID_ARGUMENT: c_int = 0xC0CB;
 
-// Values from engine/peanuts/coop/coop.h and coop_int.h (checked with _Static_assert in coop_ldn.c).
+// As in node.rs, which only Unix builds have.
 const COOP_ROLE_JOIN: c_int = 2;
 const COOP_LS_AP: c_int = 2;
 const COOP_LS_AP_CREATED: c_int = 3;
@@ -67,7 +67,7 @@ pub struct PnLocalRoomSnap {
 
 #[cfg(any(target_os = "android", test))]
 impl PnLocalRoomSnap {
-    const fn zeroed() -> Self {
+    pub(crate) const fn zeroed() -> Self {
         Self {
             ls: 0,
             reason: 0,
@@ -258,7 +258,7 @@ fn format_room(
     }
 
     // An auto node's game looks for rooms: from its first OpenStation or Scan to OpenAccessPoint
-    // or Finalize (coop_ldn.c browse), between its scans too (Mario Kart 8 Deluxe closes the
+    // or Finalize (node/calls.rs look), between its scans too (Mario Kart 8 Deluxe closes the
     // station after each Scan), so the app hands it the rooms it found (local_hosts) the whole time.
     if browse && ls != COOP_LS_STATION_CONNECTED {
         emit("looking=1");

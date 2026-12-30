@@ -52,9 +52,9 @@ permissive licences (the library links those its Android target needs: the proc-
 | MIT OR Zlib OR Apache-2.0 | miniz_oxide 0.8.9 |
 | Unlicense OR MIT | aho-corasick 1.1.5, memchr 2.8.4 |
 
-Local wireless play between devices runs on pokopia-native's co-op module (`engine/peanuts/coop`, its `windows/src/coop` at
+Local wireless play between devices runs on pokopia-native's co-op module (ported to `crates/rt-multiplayer/src/local`, its `windows/src/coop` at
 commit 035bd9c, MIT: "Copyright (c) 2026 the pokopia-native contributors" with the MIT permission notice in
-[`LICENSE`](../engine/peanuts/coop/LICENSE); its room code, handshake and message tags are now `crates/rt-multiplayer/src/local/auth.rs`, its DNS-SD TXT, address ranking and name rules are now `crates/rt-multiplayer/src/local/disc.rs`, its address classes, config parsing, passphrase hash, `NetworkInfo` build/check and scan filter are now `crates/rt-multiplayer/src/local/ldn.rs`, its framing, rate-limit buckets and relay wire helpers are now `crates/rt-multiplayer/src/local/mpnet.rs`, and its virtual UDP socket table is now `crates/rt-multiplayer/src/local/vnet.rs`), as [Recompia](https://github.com/Dittobyte/Recompia) carries it at 75dae2f2. Recompia's relay UDP
+[`LICENSE`](../engine/peanuts/coop/LICENSE)), as [Recompia](https://github.com/Dittobyte/Recompia) carries it at 75dae2f2. Recompia's relay UDP
 extension in it (marked "relay UDP extension") comes from a GPL-3.0 repository, which the GPL-3.0 APK already covers. What was left out and the
 local changes are in the module's [README](../engine/peanuts/coop/README.md). Thanks to them.
 
