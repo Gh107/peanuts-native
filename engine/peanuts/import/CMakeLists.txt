@@ -19,6 +19,7 @@ find_program(NX_RUSTC rustc HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin"
 get_filename_component(NX_CRATES ${CMAKE_CURRENT_SOURCE_DIR}/../../../crates ABSOLUTE)
 set(NX_RS_ROOT ${NX_CRATES}/rt-host/src/importer.rs)
 set(NX_RS_SOURCES ${NX_RS_ROOT} ${NX_CRATES}/rt-host/src/nx_aes.rs ${NX_CRATES}/rt-host/src/nx_lz4.rs ${NX_CRATES}/rt-host/src/nx_sha256.rs
+    ${NX_CRATES}/rt-host/src/nx_select.rs ${NX_CRATES}/archives/src/nx/selection_raw.rs
     ${NX_CRATES}/archives/src/aes_raw.rs ${NX_CRATES}/archives/src/lz4_raw.rs
     ${NX_CRATES}/rt-host/src/nx_verify.rs ${NX_CRATES}/rt-host/src/nx_zip.rs ${NX_CRATES}/rt-host/src/nx_flat.rs
     ${NX_CRATES}/rt-host/src/nx_maps.rs ${NX_CRATES}/rt-host/src/nx_nca.rs ${NX_CRATES}/rt-host/src/nx_ncz.rs ${NX_CRATES}/rt-host/src/nx_resume.rs ${NX_CRATES}/archives/src/nx/flat_raw.rs
@@ -185,6 +186,7 @@ else()
       DEPENDS ${NUP_HOST_RS} ${NSP_ROOT}/engine/host/tests/nup_host.rs
               ${NSP_ROOT}/crates/archives/src/nx/table_raw.rs
               ${NSP_ROOT}/crates/rt-horizon/src/nsp/mod.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp/ffi.rs
+              ${NSP_ROOT}/crates/archives/src/nx/selection_raw.rs
               ${NSP_ROOT}/crates/rt-horizon/src/font_file.rs ${NSP_ROOT}/crates/rt-horizon/src/fs_paths.rs ${NSP_ROOT}/crates/rt-horizon/src/romfs_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nup_image.rs ${NSP_ROOT}/crates/rt-horizon/src/nsp_toc.rs
               ${NSP_ROOT}/crates/rt-scheduler/src/thread_name.rs ${NSP_ROOT}/crates/rt-companion/src/nup.rs
               ${NSP_ROOT}/crates/rt-horizon/src/save_sync.rs

@@ -2,3 +2,4 @@ kind	name	function	commit	fate	where	test	why
 function	build_flat_index			moved	crates/rt-host/src/nx_flat.rs::nx_table_index	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	Builds the index directly from the RomFS tables.
 function	count_nx_tree			moved	crates/archives/src/nx/table_raw.rs::count	tests/test_nx_flat_old_c.py::TestNxFlatOldC.test_same_index_and_lookups_as_the_old_c	Counts table entries before allocation.
 function	earlier_left		8bef47a6ea	gone			replaced by the check that the whole staging folder is gone, in nximport_extract_exefs
+function	parse_tid16		50557ba3b2	moved	crates/rt-host/src/nx_select.rs::nx_dump_app	engine/peanuts/import/tests/direct_test.c::main	The Rust selector parses the base application ID.

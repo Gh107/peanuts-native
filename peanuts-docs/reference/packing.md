@@ -86,6 +86,13 @@
 - **Fix:** `packer/romfs_image.py` packs one `DMROMFS1` file: a 32-byte header, file bytes, then the index and name pool. Each directory has a sorted, contiguous run of child entries; the host binary-searches each path component and reads file ranges with `pread` through one descriptor per mount. Overlay folders keep precedence and directory listings merge both sources. The shared `engine/host/romfs_image.h` loader checks the full index before either mounting or iOS folder cleanup: length, entry and name bounds, file ranges, a rooted breadth-first directory tree, and sorted, unique child names. It supports an empty root too. Invalid images fall back to the folders on iOS; an explicit invalid `DM_ROMFS` image is refused with a `[RED]` line. The index check detects interrupted sequential transfers and structural damage, not same-length corruption inside file contents. The packer publishes by rename only after the source stays stable. Its reuse stamp tracks source names and file metadata including ctime, the packer and image identity; the push helper always checks it, and `--repack` forces a rebuild. Usage: Quick reinstalls.
 - **Found on:** [Tears of the Kingdom](../../games/0100F2C0115B6000/README.md#files-and-shaders), whose 304,000-file transfer and startup deletion failures are reported in [PR #369](https://github.com/seedds/nxnative/pull/369). [ANIMAL WELL](../../games/010020D01AD24000/README.md#files) provides the empty-image boot case. Synthetic packer/host tests cover actual file reads, case aliases, overlay merging, corrupt indexes and changed sources; the macOS Foundation test executes iOS's locator to check that rejected images preserve its folder.
 
+### Reopening a direct dump selects different content
+
+- **Symptom:** A direct build can use the wrong application or add-on after a source file changes or contains multiple titles.
+- **Cause:** The old manifest stored paths and add-on indexes. A reader could select content again in container order.
+- **Fix:** Format 2 records the application, update version and program IDs, plus the title, version and data ID of each add-on. Readers check the selected IDs on open. Format 1 remains readable and upgrades on rebuild.
+- **Found on:** Synthetic NSP and XCI fixtures and the direct manifest JVM test.
+
 ### A stale `DM_ROMFS` path crashes the game soon after `nnMain`
 
 - **Symptom:** a direct `dmhost` run logs `fs mount rom: → <path> (read-only)` for a path that does not exist, then crashes in the game's code a fraction of a second after `nnMain` (Echoes of Wisdom: `CRASH sig=11 addr=0x88` 0.3 s in). The host now stops at the mount instead with `FATAL the game files <path> (rom:) are missing: neither a folder nor a RomFS image`.

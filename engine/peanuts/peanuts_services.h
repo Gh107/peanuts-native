@@ -8,22 +8,25 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// ---- add-on content ----
-// The spec the host's own mount makes for an index (engine/host/hle_fs.c aoc_dir): "<dir>/<i>.nup:aoc/<i>" or "nsp:<dir>/<i>.nsp|aoc/<i>", and for a link whose target
-// is fd:<n>/<name> (the launcher's descriptor of a file used where it is) the target in place of the path. 0: the index is neither (a folder, an image, nothing)
+// Both the companion and host pass a complete pinned link to the direct reader.
+static inline int pn_aoc_pick(const char *target, int index) {
+    char suffix[48];
+    snprintf(suffix, sizeof suffix, "|aoc/%d|pick/", index);
+    return !strncmp(target, "nsp:", 4) && strstr(target, suffix);
+}
 static inline int pn_aoc_spec(char *spec, size_t n, const char *base, int index) {
-    char p[1024], t[512]; struct stat st; ssize_t len;
-    if (snprintf(p, sizeof p, "%s/%d.nup", base, index) < (int)sizeof p) {
-        if (!stat(p, &st) && S_ISREG(st.st_mode)) return snprintf(spec, n, "%s:aoc/%d", p, index) < (int)n;
-        if ((len = readlink(p, t, sizeof t - 1)) > 3 && (t[len] = 0, !strncmp(t, "fd:", 3))) return snprintf(spec, n, "%s:aoc/%d", t, index) < (int)n;
-    }
-    if (snprintf(p, sizeof p, "%s/%d.nsp", base, index) < (int)sizeof p) {
-        if (!stat(p, &st) && S_ISREG(st.st_mode)) return snprintf(spec, n, "nsp:%s|aoc/%d", p, index) < (int)n;
-        if ((len = readlink(p, t, sizeof t - 1)) > 3 && (t[len] = 0, !strncmp(t, "fd:", 3))) return snprintf(spec, n, "nsp:%s|aoc/%d", t, index) < (int)n;
+    char p[1024], t[1404]; struct stat st;
+    for (int x = 0; x < 2; x++) {
+        const char *ext = x ? "nsp" : "nup";
+        if (snprintf(p, sizeof p, "%s/%d.%s", base, index, ext) >= (int)sizeof p)
+            continue;
+        const char *fmt = x ? "nsp:%s|aoc/%d" : "%s:aoc/%d";
+        if (!stat(p, &st) && S_ISREG(st.st_mode)) return snprintf(spec, n, fmt, p, index) < (int)n;
+        ssize_t len = readlink(p, t, sizeof t);
+        if (len <= 3 || (size_t)len >= sizeof t) continue;
+        t[len] = 0;
+        if (!strncmp(t, "fd:", 3)) return snprintf(spec, n, fmt, t, index) < (int)n;
+        if (x && pn_aoc_pick(t, index)) return snprintf(spec, n, "%s", t) < (int)n;
     }
     return 0;
 }
@@ -53,7 +56,3 @@ static inline int pn_battery_parse(const char *capacity, const char *status, int
     *percent = v; *charging = status && (!strcmp(status, "Charging") || !strcmp(status, "Full"));
     return 1;
 }
-
-#ifdef __cplusplus
-}
-#endif

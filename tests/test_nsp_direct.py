@@ -268,6 +268,18 @@ class NativeDirectRomfsTests(unittest.TestCase):
                 self.assertEqual(mm.find(needle), want.find(needle))
         self.assertNotIn(f, romfs._fd_ranges)
 
+    def test_selection_is_checked_against_the_source(self):
+        src = self.root / 'direct_plain' / nsp_romfs.MANIFEST
+        m = nsp_romfs.parse_manifest(src)
+        self.assertIn('|pick/', m.romfs_spec())
+        self.assertIn('|aoc/1|pick/', m.aoc_spec(1))
+        dst = self.root / 'stale' / nsp_romfs.MANIFEST
+        dst.parent.mkdir(exist_ok=True)
+        wrong = m.pick[:-1] + ('0' if m.pick[-1] != '0' else '1')
+        dst.write_text(src.read_text().replace(m.pick, wrong))
+        with self.assertRaises(OSError):
+            nsp_romfs.resolve(f'{dst}:romfs')
+
     def test_whole_reads_slices_without_a_copy(self):
         # #1821: a range scan of the shader split takes all of an archive with romfs.mmap.whole; from a direct NSP that reads the slices it is asked
         # for, never a copy of the whole file (each of Super Smash Bros. Ultimate's 128 data.arc jobs copied 17.6 GB)
