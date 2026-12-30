@@ -143,7 +143,7 @@ on Linux; each check failed against the code before its fix.
 
 ## The quick menu
 
-The quick menu's Online card asks the host two things (`engine/peanuts/peanuts_services.c`, Android only):
+The quick menu's Online card asks the host two things (`crates/rt-companion/src/host/services.rs`, Android only):
 
 - `Bridge.onlineState`: `tls_ok N tls_failed N connect_failed N tls_open N session 0|1`. The run's finished and failed TLS
   handshakes, the game's failed connects, the TLS connections open now (Mario Kart 8 Deluxe keeps one to Nextendo through its online

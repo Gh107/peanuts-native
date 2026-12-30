@@ -1,0 +1,13 @@
+kind	name	function	commit	fate	where	test	why
+function	Java_dev_peanuts_Bridge_frame			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_frame	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_frameAgain			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_frameAgain	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_frameSize			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_frameSize	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_haptic			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_haptic	crates/rt-companion/src/host/tests.rs::a_pulse_in_one_number	
+function	Java_dev_peanuts_Bridge_localHosts			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_localHosts	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	Java_dev_peanuts_Bridge_localKick			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_localKick	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	Java_dev_peanuts_Bridge_localRoom			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_localRoom	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	Java_dev_peanuts_Bridge_panel			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_panel	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_present			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_present	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_rtState			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_rtState	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_snapshot			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_snapshot	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	Java_dev_peanuts_Bridge_touch			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_touch	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	

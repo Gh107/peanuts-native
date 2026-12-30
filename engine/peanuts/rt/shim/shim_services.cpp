@@ -17,7 +17,7 @@
 #include "peanuts_rt.h"
 #include "pnrt_services.h"
 
-// The host's side (engine/peanuts/peanuts_services.c), weak: absent from a build without the host
+// The host's side (crates/rt-companion/src/host/services.rs), weak: absent from a build without the host
 extern "C" int pn_host_power(int* percent, int* charging) __attribute__((weak));
 extern "C" void pn_host_perf_totals(uint64_t* game_frames, uint64_t* system_frames, int64_t* frametime_ns) __attribute__((weak));
 extern "C" int pn_host_aoc_open(const char* aoc_dir, int index, PnRtRomfs* out, char* why, size_t why_size) __attribute__((weak));

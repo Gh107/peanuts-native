@@ -1,9 +1,8 @@
 # Peanuts Native — WP-20 Companion Host API & PackService Rewrite Cutover Tests
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Verification tests for WP-20: crates/rt-companion FFI & header, peanuts.c/peanuts_services.c
-wiring, NDK clang syntax checks (+/- PN_HAS_RT_COMPANION), and JDK 17 live RustPackCutover
-rewrite-nso parity & fallback behavior."""
+"""Verification tests for WP-20: crates/rt-companion FFI & header, its wiring
+into the host, and JDK 17 live RustPackCutover rewrite-nso parity & fallback behavior."""
 
 from __future__ import annotations
 
@@ -17,16 +16,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-if __package__:
-    from .native_tools import NDK_CLANG
-else:
-    from native_tools import NDK_CLANG
-
 ROOT = Path(__file__).resolve().parents[1]
 CRATE_DIR = ROOT / "crates" / "rt-companion"
 HEADER_PATH = ROOT / "engine" / "include" / "pn_core_host_api.h"
-PEANUTS_C = ROOT / "engine" / "peanuts" / "peanuts.c"
-PEANUTS_SERVICES_C = ROOT / "engine" / "peanuts" / "peanuts_services.c"
 BUILD_GRADLE = ROOT / "app" / "build.gradle"
 HOST_CMAKE = ROOT / "app" / "host" / "CMakeLists.txt"
 PNK_NATIVE_JAVA = ROOT / "app/src/main/java/dev/peanuts/build/PnkNative.java"
@@ -342,7 +334,7 @@ class Wp20CompanionAndRewriteTests(unittest.TestCase):
         comp_toml = (CRATE_DIR / "Cargo.toml").read_text(encoding="utf-8")
         self.assertIn('license = "GPL-3.0-only"', comp_toml)
 
-        for rs_file in sorted((CRATE_DIR / "src").glob("*.rs")):
+        for rs_file in sorted((CRATE_DIR / "src").rglob("*.rs")):
             src = rs_file.read_text(encoding="utf-8")
             self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", src, str(rs_file))
             self.assertIn("// Copyright (C) 2026 davdxpx", src, str(rs_file))
@@ -375,82 +367,6 @@ class Wp20CompanionAndRewriteTests(unittest.TestCase):
         self.assertRegex(cmake, r"set\(PN_RT_PARTS [A-Z_ ]*\bCOMPANION\b")
         self.assertRegex(cmake, r"foreach\(rt \$\{PN_RT_PARTS\}\)\s*\n\s*target_compile_definitions\(\$\{tgt\} PRIVATE PN_HAS_RT_\$\{rt\}=1\)")
         self.assertGreaterEqual(cmake.count("pn_rt_link(${tgt})"), 2)
-
-    def test_peanuts_c_and_services_c_wire_companion_abi(self) -> None:
-        peanuts_c = PEANUTS_C.read_text(encoding="utf-8")
-        services_c = PEANUTS_SERVICES_C.read_text(encoding="utf-8")
-
-        for text, label in ((peanuts_c, "peanuts.c"), (services_c, "peanuts_services.c")):
-            self.assertIn("// SPDX-License-Identifier: GPL-3.0-only", text, label)
-            self.assertIn("#if defined(PN_HAS_RT_COMPANION) && PN_HAS_RT_COMPANION", text, label)
-            self.assertIn("pn_core_host_api.h", text, label)
-            self.assertIn("pn_companion_is_active()", text, label)
-
-        for sym in (
-            "pn_core_host_api_v1()",
-            "pn_companion_init(",
-            "pn_companion_register_extension(",
-            "pn_companion_tick_zero_idle(",
-        ):
-            self.assertIn(sym, peanuts_c)
-        self.assertIn("pn_companion_bind_services_api(", services_c)
-
-        res = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "check_no_new_c_subsystems.py")],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-    @unittest.skipUnless(NDK_CLANG is not None, "Android NDK clang required")
-    def test_ndk_syntax_only_peanuts_with_companion_on_and_off(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="wp20-peanuts-inc-") as td:
-            gen_inc = Path(td)
-            shutil.copyfile(
-                ROOT / "engine/peanuts/profile/game_profile_generic.h",
-                gen_inc / "game_profile.h",
-            )
-            shutil.copyfile(
-                ROOT / "engine/peanuts/profile/vk_prewarm_seed_generic.h",
-                gen_inc / "vk_prewarm_seed.h",
-            )
-            includes = [
-                f"-I{gen_inc}",
-                f"-I{ROOT / 'engine/peanuts/profile'}",
-                f"-I{ROOT / 'engine/include'}",
-                f"-I{ROOT / 'engine/peanuts'}",
-                f"-I{ROOT / 'engine/host'}",
-                f"-I{ROOT / 'engine/peanuts/rt'}",
-            ]
-            c_files = [str(PEANUTS_C), str(PEANUTS_SERVICES_C)]
-            for label, flag in (
-                ("companion_on", "-DPN_HAS_RT_COMPANION=1"),
-                ("companion_off", "-DPN_HAS_RT_COMPANION=0"),
-            ):
-                with self.subTest(variant=label):
-                    cmd = [
-                        str(NDK_CLANG),
-                        "-fsyntax-only",
-                        "-Wall",
-                        "-Wextra",
-                        "-Wno-missing-field-initializers",
-                        "-Wno-unused-function",
-                        "-Wno-format",
-                        "-Werror=implicit-function-declaration",
-                        "-std=gnu11",
-                        "-D__ANDROID__",
-                        "-D_GNU_SOURCE",
-                        flag,
-                        *includes,
-                        *c_files,
-                    ]
-                    res = subprocess.run(cmd, capture_output=True, text=True)
-                    self.assertEqual(
-                        res.returncode,
-                        0,
-                        f"{label} failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
-                    )
 
     def test_packservice_wires_rewrite_cutover_pure_java(self) -> None:
         cutover_src = RUST_PACK_CUTOVER_JAVA.read_text(encoding="utf-8")

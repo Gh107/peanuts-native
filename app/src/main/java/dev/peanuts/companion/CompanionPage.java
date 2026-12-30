@@ -238,7 +238,7 @@ final class CompanionPage {
         } catch (UnsatisfiedLinkError | RuntimeException ignored) { }
     }
 
-    // --- haptics: one pending pulse from the runtime per poll (Bridge.hapticPulse, engine/peanuts/peanuts.c rt_haptic), played the same way Eden Duo's
+    // --- haptics: one pending pulse from the runtime per poll (Bridge.hapticPulse, crates/rt-companion/src/host/page.rs Pulse), played the same way Eden Duo's
     // AuxScreenHost.performHaptic does on its second screen - the page view's own haptic feedback when the device offers one (follows the system's touch-
     // feedback setting and tuned effects), the raw vibrator with a predefined effect otherwise. ---
 

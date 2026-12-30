@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	check			gone			replaced by recent_intervals in crates/rt-companion/src/frametime.rs
+function	main			gone			replaced by recent_intervals in crates/rt-companion/src/frametime.rs
+function	near_ms			gone			replaced by recent_intervals in crates/rt-companion/src/frametime.rs

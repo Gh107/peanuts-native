@@ -495,6 +495,45 @@ pub fn touch_log() -> bool {
     *ON.get_or_init(|| pn_env_get("DM_TOUCH_LOG").is_some())
 }
 
+/// What the start says of the companion on the second screen (`rt-companion` `host/runtime.rs`).
+pub struct CompanionEnv {
+    /// `PN_COMPANION`: `off` looks for no package.
+    pub companion: Option<&'static CStr>,
+    /// `DM_ROMFS` and `DM_ROMFS_OVERLAY`: the game's RomFS and the mods' folders over it.
+    pub romfs: Option<&'static CStr>,
+    pub overlay: Option<&'static CStr>,
+    /// `DM_PROGRAM_ID`: the program ID the host reports in place of the profile's, in hex.
+    pub program_id: Option<&'static CStr>,
+    /// `PN_BUILD_ID`: main's whole build ID.
+    pub build_id: Option<&'static CStr>,
+    /// `DM_AOC_DIR`: the folder of the add-on content.
+    pub add_ons: Option<&'static CStr>,
+    /// `DM_SAVE`: the first user's save folder.
+    pub save: Option<&'static CStr>,
+}
+
+pub fn companion_env() -> CompanionEnv {
+    CompanionEnv {
+        companion: pn_env_get("PN_COMPANION"),
+        romfs: pn_env_get("DM_ROMFS"),
+        overlay: pn_env_get("DM_ROMFS_OVERLAY"),
+        program_id: pn_env_get("DM_PROGRAM_ID"),
+        build_id: pn_env_get("PN_BUILD_ID"),
+        add_ons: pn_env_get("DM_AOC_DIR"),
+        save: pn_env_get("DM_SAVE"),
+    }
+}
+
+/// `HOME`: the app's files folder.
+pub fn home() -> Option<&'static CStr> {
+    pn_env_get("HOME")
+}
+
+/// `DM_AUDIO_CLOCK`: `own` or `frames`, in place of the profile's `audio_clock` (`rt-companion` `host.rs`).
+pub fn audio_clock() -> Option<&'static CStr> {
+    pn_env_get("DM_AUDIO_CLOCK").filter(|v| !v.is_empty())
+}
+
 /// `DM_COOP`: local wireless over IP, `None` while it is off (unset, empty, `off` or `0`; `rt-horizon` `host_os/coop.rs`).
 pub fn coop() -> Option<&'static CStr> {
     pn_env_get("DM_COOP").filter(|v| !matches!(v.to_bytes(), b"" | b"off" | b"0"))

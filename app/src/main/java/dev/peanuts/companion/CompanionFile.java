@@ -153,7 +153,7 @@ public final class CompanionFile {
 
     private static String damaged(String why) { return "This companion file is damaged (" + why + "). Download it again."; }
 
-    /** The first 4 KiB, where the runtime looks for the manifest's title_id (engine/peanuts/peanuts.c rt_scan_root, CompanionSection.packageFor) */
+    /** The first 4 KiB, where the runtime looks for the manifest's title_id (crates/rt-companion/src/host/package.rs, CompanionSection.packageFor) */
     private static String head(String s) { return s.length() > 4095 ? s.substring(0, 4095) : s; }
 
     /** The first "key": "value" string in json, null without one (package.json and the manifest's header are flat; a JSON parser would need org.json) */

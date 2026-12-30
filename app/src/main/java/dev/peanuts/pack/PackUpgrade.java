@@ -28,7 +28,7 @@ import dev.peanuts.app.Pack;
  * <p>
  * dev.peanuts.companion.Companion.start calls {@link #atGameStart} from the game screen's onCreate, before the host starts. The order that makes the first start count:
  * the unfinished file (main.orig.bin.part) is made right there, on the caller's thread; the work runs on a thread of its own, so the game starts as always; the
- * host's companion runtime does not start while that file is there and fresh (engine/peanuts/peanuts.c rt_orig_pending), and reads main.orig.bin when it does
+ * host's companion runtime does not start while that file is there and fresh (crates/rt-companion/src/host/runtime.rs waits_for_original), and reads main.orig.bin when it does
  * (rt_orig_load). Work that takes more than a minute, or a pack folder the app cannot write, leaves the first start as it was and the log says so.
  * <p>
  * When the file cannot be made (no main.changed.tsv, the game's file gone or of another version, a mod's main), the reason is logged and kept per title for the

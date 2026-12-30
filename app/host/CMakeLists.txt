@@ -99,18 +99,22 @@ function(pn_rt_link tgt)
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
       Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn
-      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence peanuts_ovl_block peanuts_ovl_corner)
+      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence peanuts_ovl_block peanuts_ovl_corner
+      peanuts_tick peanuts_lifecycle peanuts_frame_polls nxhost_peanuts_rt_state pn_host_power pn_host_perf_totals pn_host_aoc_open
+      Java_dev_peanuts_Bridge_snapshot Java_dev_peanuts_Bridge_frameSize Java_dev_peanuts_Bridge_frame Java_dev_peanuts_Bridge_frameAgain Java_dev_peanuts_Bridge_touch
+      Java_dev_peanuts_Bridge_panel Java_dev_peanuts_Bridge_present Java_dev_peanuts_Bridge_rtState Java_dev_peanuts_Bridge_haptic
+      Java_dev_peanuts_Bridge_battery Java_dev_peanuts_Bridge_opMode Java_dev_peanuts_Bridge_onlineState Java_dev_peanuts_Bridge_onlinePlayers
+      Java_dev_peanuts_Bridge_localRoom Java_dev_peanuts_Bridge_localKick Java_dev_peanuts_Bridge_localHosts
+      Java_dev_peanuts_Bridge_amiiboStatus Java_dev_peanuts_Bridge_amiiboPlace Java_dev_peanuts_Bridge_amiiboRemove Java_dev_peanuts_Bridge_amiiboWaitLib)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()
 endfunction()
 # Input, motion and rumble: engine/host/android (audio, AAC and H.264 are crates/rt-horizon's)
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader (PEANUTS.md)
 set_property(SOURCE ${HOST}/hle_fs.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
 list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)
-# Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch inline helpers)
+# Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch's log)
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
 # the file of the importer that reads them (keys, containers, NCA sections; engine/peanuts/import); its AES, SHA-256, LZ4 and section maps come from librt_host.a. -O2 as the
 # importer's own build

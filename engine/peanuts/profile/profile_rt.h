@@ -101,7 +101,7 @@ typedef struct {
     uint32_t address_space;   // game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)
     uint32_t ikb_appear_delay;   // game.tsv ikb_appear_delay (host_os/swkbd.rs appear)
     uint32_t ikb_word_guard;   // game.tsv ikb_word_guard (host_os/swkbd.rs unset_words)
-    uint32_t audio_clock_own;   // game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)
+    uint32_t audio_clock_own;   // game.tsv audio_clock own (rt-companion host.rs peanuts_tick: the audio follower counts no frames)
     uint32_t depth_mode;   // game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (rt-vk-backend pipeline/programs.rs, the first launch's shader parts)
     uint32_t mem_fileback;   // game.tsv mem_fileback on (vka_mem.c fb_kinds)
     uint32_t pool_giveback_async;   // game.tsv pool_giveback async (vka_mem.c giveback_async)

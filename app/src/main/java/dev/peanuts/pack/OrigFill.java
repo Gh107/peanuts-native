@@ -18,7 +18,7 @@ import java.util.Locale;
 /**
  * &lt;module&gt;.orig.bin for a pack made before the rewriter wrote it (packer/patch_nso.py since 2026-11-14), without a rebuild: the bytes the game's own
  * module has at the runs of &lt;module&gt;.changed.tsv, one run after the other in the table's order. The companion runtime reads them in place of the rewritten
- * words (engine/peanuts/peanuts.c rt_orig_load), and without the file it refuses every patch of a package's load plan (rt_code_rewritten), so a companion that
+ * words (crates/rt-companion/src/host/memory.rs load_original), and without the file it refuses every patch of a package's load plan (rt_code_rewritten), so a companion that
  * calls the game's own functions falls back to pressing buttons. The file made here is the one a rebuild of the same pack would write.
  * <p>
  * Nothing is written unless the pack's code is made from this very module: the table's build ID is the module's, the module's code matches its SHA-256 where
@@ -31,7 +31,7 @@ import java.util.Locale;
 public final class OrigFill {
     private OrigFill() {}
 
-    /** The unfinished file's suffix; the runtime waits for a fresh one before it starts (peanuts.c rt_orig_pending) */
+    /** The unfinished file's suffix; the runtime waits for a fresh one before it starts (rt-companion host/runtime.rs waits_for_original) */
     public static final String PART = ".orig.bin.part";
 
     /** Why a pack does not get the file; nothing was written */

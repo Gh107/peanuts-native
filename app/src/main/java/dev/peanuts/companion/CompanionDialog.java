@@ -11,7 +11,7 @@ import android.view.WindowManager;
 /**
  * The companion page (CompanionPage) over the game, on a device with one screen: the in-game menu's Companion row opens it, Back or B closes it (Companion.openHere).
  * A window of its own over the game's, so the game's window draws nothing new for it. The game runs on behind: the runtime only ticks while the game does
- * (engine/peanuts/peanuts.c rt_thread), so a page over a paused game would stand still and take no touch. Focusable, unlike the second screen's page: Back and the
+ * (crates/rt-companion/src/host/runtime.rs run), so a page over a paused game would stand still and take no touch. Focusable, unlike the second screen's page: Back and the
  * controller are this window's while it is open.
  */
 final class CompanionDialog extends Dialog {

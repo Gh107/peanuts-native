@@ -875,7 +875,7 @@ def rewriter_src(src, out, m):
 
 def write_orig(src, out, m):
     """<m>.orig.bin for a pack that has none: the bytes the module's file has at the runs of <m>.changed.tsv, in the table's order, as patch_nso.py writes them with a
-    rewrite (the companion host reads them: engine/peanuts/peanuts.c rt_orig). The table must be of this file's build. Returns the bytes written"""
+    rewrite (the companion host reads them: crates/rt-companion/src/host/memory.rs Original). The table must be of this file's build. Returns the bytes written"""
     sys.path.insert(0, str(REPO / 'packer'))
     import nso
     mod = nso.read(str(rewriter_src(src, out, m)))

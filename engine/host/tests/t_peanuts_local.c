@@ -32,14 +32,6 @@ int main(void) {
     CHECK(!strcmp(name_of("a\xff" "b\x80" "c\xc0\xaf" "d\xed\xa0\x80" "e\xf4\x90\x80\x80", 32), "a?b?c??d???e????"), "bytes that are not UTF-8 as '?' (stray, overlong, surrogate, past U+10FFFF)");
     CHECK(!strcmp(name_of("x\xe3\x81y", 32), "x??y"), "a sequence broken off inside the name as '?'");
 
-    // the JNI's UTF-16 (pn_local_utf16)
-    uint16_t u[16];
-    CHECK(pn_local_utf16("a\xc3\xab\xe3\x81\x82\xf0\x9f\x98\x80", u, 16) == 5 && u[0] == 'a' && u[1] == 0xEB && u[2] == 0x3042 && u[3] == 0xD83D && u[4] == 0xDE00,
-          "one, two, three and four byte sequences; a pair for the last");
-    CHECK(pn_local_utf16("\x80" "a\xe3\x81" "b\xed\xa0\x80\xf8", u, 16) == 6 && u[0] == 0xFFFD && u[1] == 'a' && u[2] == 0xFFFD && u[3] == 'b' && u[4] == 0xFFFD &&
-          u[5] == 0xFFFD, "a stray byte, a cut-off sequence, a surrogate and a lead byte past U+10FFFF as U+FFFD");
-    CHECK(pn_local_utf16("ab\xf0\x9f\x98\x80", u, 3) == 2, "a pair that does not fit is left out whole");
-
     // the co-op log lines without the devices' own addresses (pn_local_ipv4_at, host_os/coop.rs's on_log)
     char lm[160];
 #define MASKED(in) ({ const char *s_ = (in); size_t k_ = 0; for (const char *p_ = s_; *p_ && k_ + 6 < sizeof lm;) { size_t n_ = pn_local_ipv4_at(s_, p_);         if (n_) { memcpy(lm + k_, "<lan>", 5); k_ += 5; p_ += n_; } else lm[k_++] = *p_++; } lm[k_] = 0; lm; })

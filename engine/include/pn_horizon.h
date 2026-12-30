@@ -5683,7 +5683,7 @@ int dm_ue_heap_owns(uint64_t a,
 
 /**
  * The game's Unreal heap is on the host: a companion's reads and writes of its objects are let through
- * (`engine/peanuts/peanuts.c` rt_mem_allowed).
+ * (`rt-companion` `host/memory.rs`).
  */
 int dm_ue_heap_live(void);
 

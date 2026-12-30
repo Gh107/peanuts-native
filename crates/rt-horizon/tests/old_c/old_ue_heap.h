@@ -117,7 +117,7 @@ int dm_ue_heap_owns(uint64_t a, uint64_t n) {
     }
     return 1;
 }
-// The game's Unreal heap is on the host: a companion's reads and writes of its objects are let through (engine/peanuts/peanuts.c rt_mem_allowed)
+// The game's Unreal heap is on the host: a companion's reads and writes of its objects are let through (crates/rt-companion/src/host/memory.rs is_allowed)
 int dm_ue_heap_live(void) { return g_zone != NULL; }
 
 // Why dm_ue_heap_owns refuses [a, a + n), in a sentence for MapMemory's refusal line (the host mapping the platform reports around a)

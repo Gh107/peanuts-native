@@ -14,7 +14,7 @@ import dev.peanuts.ui.GameScreen;
  * game's activity, in the game's own process (":game"), so the host's memory and input are a function call away. GameActivity calls start() once its
  * window is up and stop() when it is destroyed (the two hooks); without a second display nothing is shown and the game is unchanged.
  *
- * Taking the display at all is gated on the host's companion runtime (engine/peanuts/peanuts.c, Bridge.rtState): with no companion package for this title
+ * Taking the display at all is gated on the host's companion runtime (crates/rt-companion/src/host/runtime.rs, Bridge.rtState): with no companion package for this title
  * (or one that failed to load), the second display is left alone entirely, exactly as it is without Peanuts - Android's own launcher/home stays on it
  * - unless the developer readout is explicitly turned on (PeanutsPrefs.developerReadout). RT_PENDING (the host has not decided yet, usually because the
  * game's main module has not loaded) is polled until it resolves or the game ends.
@@ -241,7 +241,7 @@ public final class Companion {
         } catch (RuntimeException e) { return true; }
     }
 
-    /** The game's launch environment: PN_COMPANION=off when the title's Second screen is Off, so the host loads no companion at all (engine/peanuts/peanuts.c rt_start) */
+    /** The game's launch environment: PN_COMPANION=off when the title's Second screen is Off, so the host loads no companion at all (crates/rt-companion/src/host/runtime.rs start) */
     public static void env(android.content.Context c, String titleId, java.util.List<String> env) {
         if (!CompanionSection.secondScreen(c, titleId).equals(CompanionSection.OFF)) return;
         for (String s : env) if (s.startsWith("PN_COMPANION=")) return;

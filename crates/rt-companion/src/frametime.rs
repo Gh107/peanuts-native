@@ -101,6 +101,19 @@ fn recent_intervals() {
     // SAFETY: out holds at least two writable floats.
     assert_eq!(unsafe { pn_ft_read(out.as_mut_ptr(), 2) }, 2);
     assert_eq!(out[..2], [33.333, 33.333]);
+    // A gap over a second is a pause: it is not stored, but the next interval starts at its end.
+    pn_ft_reset();
+    for at in [0, 1_000_000_000, 3_000_000_000, 3_033_000_000] {
+        pn_ft_push(at);
+    }
+    // SAFETY: as above.
+    assert_eq!(unsafe { pn_ft_read(out.as_mut_ptr(), 8) }, 2);
+    assert_eq!(out[..2], [1000.0, 33.0]);
+    // SAFETY: nothing is written.
+    unsafe {
+        assert_eq!(pn_ft_read(out.as_mut_ptr(), 0), 0);
+        assert_eq!(pn_ft_read(core::ptr::null_mut(), 4), 0);
+    }
 }
 
 #[cfg(target_os = "android")]

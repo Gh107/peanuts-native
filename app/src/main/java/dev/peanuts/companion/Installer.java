@@ -32,9 +32,9 @@ import java.util.zip.ZipInputStream;
 /**
  * Installs a companion package: downloads the .dsmod.zip, verifies its sha256, checks that it holds package.json and dualscreen/manifest.json for the expected
  * title, checks it against this app's runtime before ever activating it, and activates it. Layout (dev.peanuts.ui.KitVersions, rt_find_package
- * note, engine/peanuts/peanuts.c's companion-versions comment):
+ * note, crates/rt-companion/src/host/package.rs):
  * <ul>
- * <li>&lt;root&gt;/&lt;package&gt;/ - the one *active* version the host (engine/peanuts/peanuts.c rt_find_package) loads at the next game start. Exactly one folder of
+ * <li>&lt;root&gt;/&lt;package&gt;/ - the one *active* version the host (crates/rt-companion/src/host/package.rs) loads at the next game start. Exactly one folder of
  * this exact name ever exists; this is also the pre-existing on-disk shape, so old installs keep working untouched.</li>
  * <li>&lt;root&gt;/.peanuts-versions/&lt;package&gt;/&lt;version&gt;/ - every other version this device has ever downloaded, archived here so Switch to…/Roll
  * back needs no re-download. The leading dot keeps the whole tree outside rt_find_package's scan (it already skips dotfiles) and outside Companions.installed()'s
@@ -227,7 +227,7 @@ public final class Installer {
     }
 
     // ---- Refuse a switch/remove while the game is open: the host has the active folder's files open, and swapping it out from under a live session would
-    // break anything it loads lazily by path afterwards. The same risk applies to peanuts.c's ".old" fallback (round 3): if the host is currently running
+    // break anything it loads lazily by path afterwards. The same risk applies to the host's ".old" fallback (round 3): if the host is currently running
     // from a parked ".old" and this process's own repair() archives it away, a lazy load after that would fail too - refusing here while any game runs
     // covers that case as well, since repair()/archiveOldSlot() only ever run under this same per-package lock. ----
 
@@ -439,10 +439,10 @@ public final class Installer {
      * "the previous version is safely parked" error lie. If the package is busy, this is a no-op - the operation holding the lock will finish the job
      * itself (install()/activateLocalVersion() call {@link #repairLocked} directly, under the same lock, before doing anything else).</li>
      * <li>gameRunning(ctx): the lock above only serializes repair with another Installer call on this process - it says nothing about whether the game is
-     * open. A kill mid-swap can leave no active folder, after which peanuts.c's own fallback runs the host from the parked ".old"; if the game is then
+     * open. A kill mid-swap can leave no active folder, after which the host's own fallback runs the host from the parked ".old"; if the game is then
      * started from that state and the user opens CompanionSection or the Versions sheet, repair() would rename ".old" to active (or archive it) right
      * out from under the running host. Skip entirely while a game is running, same as install()/activateLocalVersion()/remove() refuse outright - the
-     * fallback in peanuts.c is enough until the game closes and repair() can run safely.</li>
+     * fallback in the host is enough until the game closes and repair() can run safely.</li>
      * </ul> */
     public static void repair(File root, String packageName, Context ctx) {
         ReentrantLock lock = lockFor(packageName);

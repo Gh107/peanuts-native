@@ -73,8 +73,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('EditorInfo.IME_ACTION_GO', ask)
 
     def test_the_hosts_entry_point(self):
-        jni = src(REPO / 'engine/peanuts/peanuts_jni.c')
-        self.assertIn('#pragma weak nxhost_peanuts_local_hosts', jni)
+        jni = src(REPO / 'crates/rt-companion/src/host/bridge.rs')
+        self.assertIn('fn nxhost_peanuts_local_hosts(', jni)
         self.assertIn('Java_dev_peanuts_Bridge_localHosts', jni)
         self.assertIn('public static int localHostsSafe(String spec) { try { return localHosts(spec); } catch (UnsatisfiedLinkError e) { return -1; } }',
                       src(APP / 'main/java/dev/peanuts/Bridge.java'))
