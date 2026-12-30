@@ -41,14 +41,19 @@ without dead controls.
 | `FAVORITE_FRIENDS` | Marking friends as favorites | No | No |
 | `BLOCK_LIST` | Viewing blocked players, blocking, and unblocking | Yes | Yes |
 | `RECENT_PLAYERS` | Listing recently met players | Yes | No |
-| `PLAY_HISTORY` | Server-side play history list | No | No |
+| `PLAY_HISTORY` | Server-side play history list (Rustendo requires the `activity` scope) | Yes | No |
 | `PRESENCE` | Presence heartbeat and showing friends what you play | Yes | No |
 | `COUNTRY_FLAG` | Reading and updating the country flag shown next to your name | Yes | No |
 | `DYNAMIC_NET_CONFIG` | Fetching server hosts, NAT responder, CA, or redirect overrides dynamically | Yes | Yes |
 | `LIVE_COUNTS` | Live online player or activity counts | Yes | Yes |
 | `CLOUD_SAVES` | Provider cloud saves endpoint (`/api/saves`) | Yes | No |
 | `CUSTOM_SERVER` | Opt-in self-hosted server address under **Custom server** | Yes | Yes |
-| `SIGNED_CATALOG` | Signed game catalog version check | No | No |
+| `SIGNED_CATALOG` | Signed game catalog version check (RS256 JWS verified via JWKS) | Yes | No |
+| `IN_GAME_FRIENDS` | Syncing friend lists and rich presence into running games | Yes | No |
+| `CURRENT_LOBBY` | Showing your current online lobby members, host badge, and join code in the quick menu | Yes | No |
+
+OpenPak's `saves` server returns `410 Gone` for generic REST emulator save routes and accepts only Switch console SCSI
+archives forwarded through `nx-baas`, so `CLOUD_SAVES` stays off for OpenPak in the launcher.
 
 ## What you need
 

@@ -51,7 +51,10 @@ final class HistoryPage {
         for (NextendoHistory.Played g : sorted) {
             long ms = g.lastPlayed * 1000L;
             String when = g.lastPlayed <= 0 ? null : NextendoText.lastPlayed((now - ms) / DateUtils.DAY_IN_MILLIS, java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(new java.util.Date(ms)));
-            card.addView(row(a, g.name == null ? g.titleId : g.name, NextendoText.playedLine(g.seconds, when)), PUi.fill());
+            String sub = g.seconds > 0 ? NextendoText.playedLine(g.seconds, when)
+                    : g.sessions > 0 ? OnlineText.playedSessionsLine(g.sessions, when)
+                    : when != null ? when : "";
+            card.addView(row(a, g.name == null ? g.titleId : g.name, sub), PUi.fill());
         }
         PUi.add(body, card, 0);
         card.getChildAt(0).requestFocus();

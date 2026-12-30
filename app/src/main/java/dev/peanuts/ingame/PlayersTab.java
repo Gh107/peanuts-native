@@ -52,6 +52,32 @@ public final class PlayersTab extends LinearLayout {
 
     /** The card above Local's part: the quick menu's Online card (OnlineCard.CARD, which ModsPanel hands in, so this tab compiles without Nextendo's classes) */
     public interface Card {
+        /** One player in the user's current online lobby. */
+        final class LobbyMember {
+            public final String name;
+            public final boolean host, self;
+            public LobbyMember(String name, boolean host, boolean self) {
+                this.name = name == null ? "" : name;
+                this.host = host;
+                this.self = self;
+            }
+        }
+
+        /** Snapshot of the user's current online lobby, decoupled from {@code dev.peanuts.online}. */
+        final class LobbyInfo {
+            public final String code;
+            public final boolean isHost;
+            public final int players, maxPlayers;
+            public final List<LobbyMember> members;
+            public LobbyInfo(String code, boolean isHost, int players, int maxPlayers, List<LobbyMember> members) {
+                this.code = code;
+                this.isHost = isHost;
+                this.players = players;
+                this.maxPlayers = maxPlayers;
+                this.members = members == null ? new ArrayList<>() : members;
+            }
+        }
+
         /** What the card shows now, for the rebuild key; null: no card */
         String key();
         View view(Context c);
@@ -59,6 +85,10 @@ public final class PlayersTab extends LinearLayout {
         default boolean playing() { return false; }
         /** The players the game met online now, their in-game names (in "In your room"'s place while it plays online) */
         default List<String> players() { return new ArrayList<>(); }
+        /** Current online lobby snapshot when the provider reports one, or null. */
+        default LobbyInfo lobby() { return null; }
+        /** Background poll invoked only while the Players tab is visible and playing online. */
+        default void poll(Context c, Runnable again) {}
     }
 
     /** The online players' heading (the card's own words would need Nextendo's classes here) */
@@ -133,6 +163,9 @@ public final class PlayersTab extends LinearLayout {
     private void read() {
         readAt = SystemClock.uptimeMillis();
         show(Bridge.localRoomSafe());
+        if (visible && card != null && card.playing()) {
+            card.poll(getContext(), () -> show(room));
+        }
     }
 
     // ---- The tab's views, built again when what they show changed ----
@@ -172,7 +205,25 @@ public final class PlayersTab extends LinearLayout {
             lp.bottomMargin = Look.dp(c, local ? 10 : 0);
             addView(v, lp);
             if (styled && style != null) style.accept(v);
-            if (!met.isEmpty()) {   // whom the game met online: as "In your room" lists a Local room
+            Card.LobbyInfo lobby = playing ? card.lobby() : null;
+            if (lobby != null) {
+                if (lobby.code != null && !lobby.code.isEmpty()) {
+                    add(lobbyCodeCard(c, lobby.code));
+                }
+                String count = lobby.maxPlayers > 0
+                        ? lobby.players + " of " + lobby.maxPlayers
+                        : String.valueOf(Math.max(lobby.players, lobby.members.size()));
+                add(heading(c, lobby.isHost ? "In your lobby" : "In this lobby", count, "players"));
+                for (int i = 0; i < lobby.members.size(); i++) {
+                    Card.LobbyMember m = lobby.members.get(i);
+                    LinearLayout row = entry(c, initial(m.name), m.name.isEmpty() ? "No name" : m.name, m.name.isEmpty(), m.self ? "This device" : null);
+                    if (m.host) row.addView(pill(c, "Host", Look.YELLOW, Look.ON_YELLOW));
+                    row.setFocusable(true);
+                    row.setTag("lobby:" + i);
+                    row.setContentDescription((m.name.isEmpty() ? "No name" : m.name) + (m.host ? ", host" : "") + (m.self ? ", this device" : ""));
+                    add(row);
+                }
+            } else if (!met.isEmpty()) {   // whom the game met online: as "In your room" lists a Local room
                 add(heading(c, PLAYING_WITH, String.valueOf(met.size()), "players"));
                 for (int i = 0; i < met.size(); i++) {
                     LinearLayout row = entry(c, initial(met.get(i)), met.get(i), false, null);
@@ -415,6 +466,15 @@ public final class PlayersTab extends LinearLayout {
 
     /** The host's room code, large, with what it is for */
     private View codeCard(Context c, String code) {
+        return codeCardWithHint(c, code, "Room code", LocalText.CODE_FOR);
+    }
+
+    /** Online lobby join code, in the same look as the local room code card. */
+    private View lobbyCodeCard(Context c, String code) {
+        return codeCardWithHint(c, code, "Lobby code", "Share with friends to join");
+    }
+
+    private View codeCardWithHint(Context c, String code, String spokenLabel, String hintText) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -425,14 +485,14 @@ public final class PlayersTab extends LinearLayout {
         t.setLetterSpacing(0.05f);
         t.setSingleLine(true);
         card.addView(t);
-        TextView hint = text(c, LocalText.CODE_FOR, 12, Look.TAN, false);
+        TextView hint = text(c, hintText, 12, Look.TAN, false);
         hint.setGravity(Gravity.END);
         LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         hl.leftMargin = Look.dp(c, 12);
         card.addView(hint, hl);
-        StringBuilder spelled = new StringBuilder("Room code");
+        StringBuilder spelled = new StringBuilder(spokenLabel);
         for (char ch : code.toCharArray()) spelled.append(' ').append(ch);   // read out one character at a time
-        card.setContentDescription(spelled + ". " + LocalText.CODE_FOR);
+        card.setContentDescription(spelled + ". " + hintText);
         card.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Look.dp(c, 6);

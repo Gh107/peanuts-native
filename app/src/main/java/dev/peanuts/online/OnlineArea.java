@@ -173,6 +173,14 @@ public final class OnlineArea {
             ver.view.setFocusable(true);
             card.addView(ver.view);
         }
+        OnlineLiveCounts.TitleCount live = liveNow(a, provider, uid, titleId, again);
+        String liveText = live == null ? null : OnlineText.onlinePlayers(live.players, live.lobbies);
+        if (liveText != null) {
+            PUi.Setting liveRow = new PUi.Setting(a, "", OnlineText.ONLINE_NOW, null).value(liveText);
+            UserFace.rowIcon(a, liveRow.view, "users");
+            liveRow.view.setFocusable(true);
+            card.addView(liveRow.view);
+        }
         if (!provider.tested(titleId)) {
             PUi.Setting rep = new PUi.Setting(a, "", OnlineText.REPORT_ONLINE, Feel.row(v -> OnlineReport.open(a, provider, titleId, name)))
                     .value(OnlineText.reportOnlineLine(pName)).chevron(a);
@@ -225,6 +233,47 @@ public final class OnlineArea {
         Feel.dialog(d[0]);
         d[0].show();
         if (d[0].getWindow() != null) dev.peanuts.app.PadFocus.watch(d[0].getWindow());
+    }
+
+    // ---- Live counts for this game ----
+
+    private static final class LiveEntry {
+        final long at;
+        final OnlineLiveCounts counts;
+        LiveEntry(long at, OnlineLiveCounts counts) { this.at = at; this.counts = counts; }
+    }
+    private static final Map<String, LiveEntry> liveCache = new HashMap<>();
+    private static final Set<String> readingLive = new HashSet<>();
+
+    private static OnlineLiveCounts.TitleCount liveNow(Activity a, OnlineProvider provider, String uid, String titleId, Runnable again) {
+        if (!provider.has(OnlineCapability.LIVE_COUNTS)) return null;
+        String key = provider.id() + " " + uid;
+        LiveEntry entry = liveCache.get(key);
+        if (entry == null || System.currentTimeMillis() - entry.at > FRIENDS_MS) {
+            readLive(a, provider, uid, titleId, key, entry == null ? null : entry.counts.forTitle(titleId), again);
+        }
+        return entry == null ? null : entry.counts.forTitle(titleId);
+    }
+
+    private static void readLive(Activity a, OnlineProvider provider, String uid, String titleId, String key,
+                                 OnlineLiveCounts.TitleCount prev, Runnable again) {
+        if (!readingLive.add(key)) return;
+        Context app = a.getApplicationContext();
+        new Thread(() -> {
+            OnlineLiveCounts got = OnlineLiveCounts.EMPTY;
+            try { got = provider.liveCounts(app, uid); }
+            catch (RuntimeException e) { Log.w(TAG, "live counts for game page: " + e.getClass().getSimpleName()); }
+            if (got == null) got = OnlineLiveCounts.EMPTY;
+            OnlineLiveCounts finalGot = got;
+            OnlineLiveCounts.TitleCount next = finalGot.forTitle(titleId);
+            boolean changed = (prev == null ? 0 : prev.players) != (next == null ? 0 : next.players)
+                    || (prev == null ? 0 : prev.lobbies) != (next == null ? 0 : next.lobbies);
+            UI.post(() -> {
+                readingLive.remove(key);
+                liveCache.put(key, new LiveEntry(System.currentTimeMillis(), finalGot));
+                if (changed && again != null && !a.isFinishing() && !a.isDestroyed()) again.run();
+            });
+        }, "pn-online-area-live").start();
     }
 
     // ---- Friends playing this game now ----
