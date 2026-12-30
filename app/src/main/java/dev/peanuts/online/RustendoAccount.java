@@ -496,7 +496,7 @@ final class RustendoAccount {
         if (!a.ok() || a.reply.json == null) {
             String word = a.reply == null ? "" : a.reply.reason();
             api.log.line(true, "rustendo nex-token failed: " + a.outcome + " (HTTP " + a.code() + (word.matches("[A-Za-z0-9_-]{1,64}") ? " " + word : "") + ")");
-            OnlineStatus.Reason why = OnlineStatus.refusal(word);
+            OnlineStatus.Reason why = a.code() >= 400 && a.code() < 500 ? OnlineStatus.refusal(word) : null;   // a server's own fault says nothing about the account
             if (why != null && gen(uid) == started) refuse(uid, why);   // an e-mail not confirmed, say: the card names it, not a pass that needs renewing
             return a;
         }
@@ -525,6 +525,7 @@ final class RustendoAccount {
                     g.put(UNTIL, until);
                     rec.put(GAME, g);
                     rec.put(PID, finalPid);
+                    if (refusal(rec, api.now()) != OnlineStatus.Reason.ONLINE_ELSEWHERE) { rec.remove(REFUSED); rec.remove(REFUSED_AT); }   // a pass is given only to an account and an app in good standing; checkOnline stores a refusal that still holds
                     if (name != null && name.matches("[A-Za-z0-9_.-]{1,32}")) rec.put(NAME, name);
                     if (fc != null && fc.matches("[A-Z0-9-]{1,32}")) rec.put(FRIEND_CODE, fc);
                 });

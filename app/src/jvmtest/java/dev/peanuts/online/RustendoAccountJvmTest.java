@@ -399,6 +399,7 @@ public final class RustendoAccountJvmTest {
             check(RustendoAccount.refusal(acct.read(uid), clock.get()) == OnlineStatus.Reason.EMAIL_NOT_VERIFIED, "and the card can say so");
             unverified.set(false);
             check(acct.gameToken(uid).ok(), "game token");
+            check(RustendoAccount.refusal(acct.read(uid), clock.get()) == null, "a new pass ends the refusal, without an id token too");
             // Calling checkOnline before fetchIdToken must not drop the game token or rotate refresh tokens
             check(acct.checkOnline(uid).outcome == NextendoAccount.Outcome.UNAVAILABLE, "online-status skipped without id_token");
             check(RustendoAccount.game(acct.read(uid)) != null, "game token kept without id_token");
