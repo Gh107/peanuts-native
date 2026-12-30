@@ -3138,6 +3138,15 @@ uint64_t pn_live_controls_debug_flags(const struct PnLiveControls *ctl);
 uint32_t pn_live_controls_generation(const struct PnLiveControls *ctl);
 
 /**
+ * Boolean grammar of the live control file. An empty value restores the
+ * switch default. Unlike startup options, controls compare the entire value.
+ *
+ * # Safety
+ * A non-null value must point to a readable NUL-terminated string.
+ */
+bool pn_live_control_bool(const char *value, bool fallback);
+
+/**
  * Reads `neutral` from the env snapshot, falling back to `legacy` when unset or empty.
  *
  * # Safety
