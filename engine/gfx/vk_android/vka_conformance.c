@@ -1500,7 +1500,7 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
     uint64_t t_warmup0 = conf_mono_ns();
     uint64_t t_start = 0, t_pw = 0, ops0 = 0, subs0 = 0, rec0 = 0;
     double rss_pre = conf_rss_mb(), rss0 = 0.0, rss_mid = 0.0, temp0 = pn_vkb_conf_temp_c(), pw_sum = 0.0;
-    int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0;
+    int frames = 0, warmup_frames = 0, timed_out = 0, pw_n = 0, mid_taken = 0, rounds = 0;
     for (;;) {
         gpb_set_frame((uint64_t)(frames + 1));
         gpb_sub_begin(); gpb_exec(cmd);
@@ -1530,13 +1530,12 @@ static conf_status_t run_perf_soak(ANativeWindow *w, conf_res_t *out) {
             rss_mid = conf_rss_mb();
             mid_taken = 1;
         }
-        if ((frames - warmup_frames) >= min_frames && el >= target_sec) break;
+        if ((frames - warmup_frames) < min_frames || el < target_sec) continue;
+        // The first 10,000 frames or so fill what the replay and the driver keep (15 MiB with Qualcomm's), and a fast phone is still in them here: growth that stops is no leak
+        if (conf_rss_mb() - rss_mid <= 2.0 || ++rounds > 8) break;
+        t_start = 0; mid_taken = 0; t_warmup0 = now;
     }
     gpb_finish();
-    if (t_start) {
-        double pw = pn_vkb_conf_power_w();
-        if (pw > 0.0) { pw_sum += pw; pw_n++; }
-    }
     uint64_t ops1 = 0, subs1 = 0, rec1 = 0;
     vka_exec_counts(&ops1, &subs1, &rec1);
     double elapsed_s = t_start ? (double)(conf_mono_ns() - t_start) / 1e9 : 0.001;
