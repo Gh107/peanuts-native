@@ -141,3 +141,9 @@ extern "C" fn test_table_flush() -> c_int {
 extern "C" fn dm_nvn_sub_cpu_ns() -> u64 {
     submit::ALL_CPU_NS.load(SeqCst)
 }
+
+/// Whether no submission holds its lock.
+#[unsafe(no_mangle)]
+extern "C" fn test_submission_free() -> c_int {
+    submit::ONE.try_lock().is_ok().into()
+}

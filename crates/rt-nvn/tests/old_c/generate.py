@@ -140,6 +140,7 @@ SETS = {
     'memory_pools': (memory_pools, ['1 60 1024 8 - - -', '2 60 1024 8 0 1 1', '3 60 1024 8 1 1 -', '4 1300 64 1 - - 1', '5 1400 64 0 0 1 -', '6 400 256 10 - 1 1',
                                     '7 20 2048 13 1 - 1']),
     'virtual_pools': (virtual_pools, ['1 2 20 2', '2 12 24 2', '3 40 24 2', '4 40 10 8', '5 160 28 1', '6 6 28 0']),
+    # (not seed 2: there a list lies partly over its copy, as the game's memory went round, and ASan stops the old C's memcpy)
     'cmd_memory': (cmd_memory, ['1 4 40000 200 2 - - 0', '8 24 40000 400 2 1 1 0', '3 24 40000 200 0 - - 0', '4 64 40000 2000 1 1 - 0', '5 12 40000 600 2 1 1 1',
                                 '6 64 400000 200 0 - - 0']),
     'record': (record, ['1 300000 0 0', '2 300000 1 1 DM_NVN_REPORT_VALUE_TS=1 DM_NVN_CMDSTAT=1', '3 300000 1 0 DM_VK_B2T_MIRROR=0', '4 300000 0 1 DM_NVN_CMDSTAT=1 DM_NVN_CBLOG=1',
@@ -172,12 +173,12 @@ def symbols(of) -> tuple[set, set]:
 
 def host_names(lib: str) -> set:
     """What LIB calls the host for"""
-    return {name for name in symbols(lib)[0] if re.match(r'(dm|gpb|vka|nvn|plat|nxhost|guest)_|(now_ns|module_of|g_t0_ns)$', name)}
+    return {name for name in symbols(lib)[0] if re.match(r'(dm|gpb|vka|nvn|plat|nxhost|guest)_|(now_ns|module_of|g_t0_ns|test_named)$', name)}
 
 
 def not_there(lib: str, obj: Path) -> str:
     """The rest of the host, for a set that has no use for it: a call says which one it is"""
-    data = {'dm_fps_state', 'g_t0_ns'}
+    data = {'dm_fps_state', 'g_t0_ns', 'test_named'}   # null: not set
     missing = sorted(host_names(lib) - symbols(obj)[1])
     return '\n'.join(['#include <stdio.h>', '#include <stdlib.h>',
                       *(f'void *{n};' if n in data else f'void {n}(void) {{ puts("the set has no {n}"); exit(1); }}' for n in missing), ''])

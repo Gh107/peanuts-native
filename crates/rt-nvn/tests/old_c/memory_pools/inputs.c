@@ -10,6 +10,9 @@ static uint64_t below(uint64_t n) {
 }
 static uint64_t seen[4]; static uint8_t live[OBJECTS];
 static void finalize(NVNmemoryPool *p) {
+#ifdef NEW
+    ending = p;
+#endif
     h_nvnMemoryPoolFinalize(p);
 #ifdef NEW
     uint64_t before = sum; h_nvnMemoryPoolFinalize(p);
@@ -45,6 +48,9 @@ int main(int argc, char **argv) {
             NVNmemoryPoolBuilder b; h_nvnMemoryPoolBuilderSetDefaults(&b); h_nvnMemoryPoolBuilderSetDevice(&b, NULL);
             h_nvnMemoryPoolBuilderSetStorage(&b, f & 0x200 || below(200) == 0 ? NULL : storage + k * apart + off, size); h_nvnMemoryPoolBuilderSetFlags(&b, f);
             num((uint64_t)h_nvnMemoryPoolInitialize(p, &b)); num(o->magic); num(o->flags); at(o->mem); num(o->size); num(o->vp != NULL);
+#ifdef NEW
+            track(o);
+#endif
         } else if (what < 14 + finalized) { if (live[k]) finalize(p); live[k] = 0; num(o->magic); }
         else if (what < 40) {
             unsigned flags = 9; int sparse = 9; num(nvn_pool_live(below(40) ? p : NULL, &flags, &sparse)); num(flags); num((uint64_t)sparse); num(nvn_pool_live(p, NULL, NULL)); num(nvn_pool_fin());

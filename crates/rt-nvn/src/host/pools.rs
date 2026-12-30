@@ -108,7 +108,10 @@ extern "C" fn nvn_pool_use(on: c_int) {
         static HELD: Cell<Option<RwLockReadGuard<'static, ()>>> = const { Cell::new(None) };
     }
     let before = HELD.take();
-    debug_assert!(on == 0 || before.is_none(), "nvn_pool_use(1) twice in one thread");
+    debug_assert!(
+        on == 0 || before.is_none(),
+        "nvn_pool_use(1) twice in one thread"
+    );
     drop(before);
     HELD.set((on != 0).then(|| IN_USE.read().unwrap_or_else(PoisonError::into_inner)));
 }

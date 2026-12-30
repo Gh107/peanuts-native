@@ -52,7 +52,7 @@ pub(super) static ALL_CPU_NS: AtomicU64 = AtomicU64::new(0);
 /// two queues and submits on both from two threads; the second submission arrived while the first was replaying, and the host
 /// stopped with "submit re-entered" at the ninth frame. NVN orders work on different queues only through syncs, so replaying their
 /// submissions in lock order is one valid order.
-static ONE: Mutex<()> = Mutex::new(());
+pub(super) static ONE: Mutex<()> = Mutex::new(());
 
 /// The submissions' lock. Who waits for it gives its guest core free: the holder may need it.
 pub(super) fn submission() -> MutexGuard<'static, ()> {

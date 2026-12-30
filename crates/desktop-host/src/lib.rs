@@ -907,12 +907,11 @@ mod platform {
         dm_chat_camera_image(handle: u32, mem: *mut *mut u8, size: *mut u64, w: *mut u32, h: *mut u32, stride: *mut u32) -> c_int = 0;
         dm_guest_wait_take(all: *mut u64, longest: *mut u64, slept: *mut u64, native: *mut u64, what: *mut c_char, n: usize) -> c_int = 0;
         dm_movie_playing() -> c_int = 0;
-        // Frames follow no limit of an engine, and none of the player's but DM_FPS_TARGET's.
+        // Frames follow no limit of an engine.
         dm_fps_lock_engine() -> c_int = 1;
         dm_fps_lock_floor() -> c_int = 0;
         dm_fps_limit_step() -> c_int = 0;
         dm_fps_target_gen() -> c_int = 0;
-        dm_fps_target() -> c_int = rt_config::nvn::frame_rate_target();
         dm_fps_hold60() -> c_int = 0;
         nxhost_fps_limit_get() -> c_int = 0;
         dm_fps_lock_tick() -> () = ();
@@ -920,6 +919,13 @@ mod platform {
         dm_host_work_add(n: c_int) -> () = ();
         dm_keys_stop() -> () = ();
         dm_thread_native_wait(entering: c_int) -> () = ();
+    }
+
+    /// The player's cap is `DM_FPS_TARGET`'s. Only the front end asks, which is linked with the replay.
+    #[cfg(feature = "native-replay")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn dm_fps_target() -> c_int {
+        rt_config::nvn::frame_rate_target()
     }
 
     /// No frame step.

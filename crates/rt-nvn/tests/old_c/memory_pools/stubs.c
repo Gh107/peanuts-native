@@ -35,12 +35,28 @@ static const char *place, *log_uses, *census;
 static const char *switch_of(const char *name) { return !strcmp(name, "DM_VK_PLACE_SHADER_POOLS") ? place : !strcmp(name, "DM_VK_SHPOOL_LOG") ? log_uses : !strcmp(name, "DM_NVN_POOLS") ? census : NULL; }
 void gpb_pool_add(const void *mem, uint64_t size) { num(1); at(mem); num(size); }
 #ifdef NEW
-void gpb_pool_del(const void *mem, uint64_t size) { (void)size; num(2); at(mem); }
+// a pool ends in this order: its pages are no longer watched, the replay lets its memory go, its textures wait for no flush, its aliases go
+int nvn_ft_tracked(uint64_t serial);
+static const NVNmemoryPool *ending; static uint8_t tracked[OBJECTS];
+static uint64_t serial_of(const void *pool) { return 1 + ((uint64_t)(uintptr_t)pool - GAME) / sizeof(NVNmemoryPool); }
+static void track(const pool_t *o) {   // a texture the CPU fills in place
+    tex_t t = {.magic = MAGIC('T', 'E', 'X', 0), .serial = serial_of(o), .mem = o->mem, .pool = o}; t.d.target = NVN_TEXTURE_TARGET_2D; t.L.size = 512;
+    test_flush_track(&t); tracked[t.serial - 1] = (uint8_t)nvn_ft_tracked(t.serial);
+}
+void gpb_pool_del(const void *mem, uint64_t size) {
+    (void)size; num(2); at(mem);
+    if (pn_mem_dirty_span(mem, 1) || nvn_ft_tracked(serial_of(ending)) != tracked[serial_of(ending) - 1]) die("a pool ended in another order");
+}
 #else
 void gpb_pool_del(const void *mem) { num(2); at(mem); }
 #endif
 void gpb_pool_need(const void *addr, uint64_t len, const char *why) { num(3); at(addr); num(len); num(strlen(why)); }
-void gpb_alias_drop_pool(const void *pool) { num(4); at(pool); }
+void gpb_alias_drop_pool(const void *pool) {
+    num(4); at(pool);
+#ifdef NEW
+    if (nvn_ft_tracked(serial_of(pool))) die("a pool ended and its texture still waits for a flush");
+#endif
+}
 static void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) { num(5); at(mem); num(size); num((uint64_t)kind); }
 static void nvn_dirty_add_range(const void *mem, size_t size) { (void)mem; (void)size; }
 #define nvn_dirty_remove_range(mem, ...) ((void)0)
@@ -55,7 +71,7 @@ void dm_backtrace(uint64_t frame) { (void)frame; }
 // a virtual pool's range: only its address is used (the set virtual_pools has what lies in it)
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) { return addr || prot != PROT_NONE ? (void *)syscall(SYS_mmap, addr, len, prot, flags, fd, offset) : (void *)0x220000000000ull; }
 int munmap(void *addr, size_t len) { return (uint64_t)(uintptr_t)addr >> 40 == 0x22 ? 0 : (int)syscall(SYS_munmap, addr, len); }
-int nvn_tex_follow(void) { return 0; }
+int nvn_tex_follow(void) { return 1; } void gpb_tex_flushed(const tex_t *t) { tracked[t->serial - 1] = 0; }
 void dm_fault_hook_register(void *hook) {} void dm_guest_write_prep_register(void *prepare) {} void dm_fault_explain_register(void *explain) {}
 #define USED_BY_TEXTURE(p, off, n) test_pool_used(p, 0, off, n)
 #define MAPPED(p, off, n) test_pool_used(p, 1, off, n)

@@ -67,7 +67,7 @@ int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return waits(2, fence, t
 void gpb_finish(void) { num(4); num(last); released = done_ = last; }
 void gpb_event_cpu_signal(void) { num(5); }
 #ifdef NEW
-#define UNDER_THE_LOCK ((void)0)   // the crate's own: host/submit.rs
+#define UNDER_THE_LOCK do { if (test_submission_free()) die("no lock"); } while (0)
 #else
 static int locked; static pthread_mutex_t g_sub_mu;
 #define UNDER_THE_LOCK do { if (!locked) die("no lock"); } while (0)

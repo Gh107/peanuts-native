@@ -27,4 +27,4 @@ extern void (*test_named)(int kind, uint64_t at, uint64_t size); void (*test_nam
 void test_shader_pools_live(int n); void test_name(int kind, uint64_t at, uint64_t size); int test_names_code(int kind, uint64_t at, uint64_t size); int test_is_data(int kind, uint64_t at, uint64_t size);
 int test_code_readable(uint64_t at, uint64_t size); void test_pool_report(uint64_t present); void test_pool_census(uint64_t present); void test_pool_used(const void *pool, int kind, int64_t at, uint64_t size);
 void test_flush_track(const void *texture); void test_flushed(const void *at, uint64_t size); void test_flush_forget(uint64_t serial); void test_flush_forget_pool(const void *pool);
-void test_frame(uint64_t frame); int test_table_flush(void); uint64_t dm_nvn_sub_cpu_ns(void);
+void test_frame(uint64_t frame); int test_table_flush(void); int test_submission_free(void); uint64_t dm_nvn_sub_cpu_ns(void);

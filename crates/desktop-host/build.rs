@@ -198,11 +198,9 @@ mod native {
             .expect("read engine/include")
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| {
-                        n.starts_with("pn_") && n.ends_with(".h") && n != "pn_multiplayer.h"
-                    })
+                p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    n.starts_with("pn_") && n.ends_with(".h") && n != "pn_multiplayer.h"
+                })
             })
             .collect();
         headers.sort();
