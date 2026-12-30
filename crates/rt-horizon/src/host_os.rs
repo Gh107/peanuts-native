@@ -43,6 +43,9 @@ mod sdkinit;
 /// cbindgen:ignore
 #[cfg(all(feature = "c-services", not(target_os = "android")))]
 mod stand_ins;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod touch;
 
 #[cfg(any(target_os = "android", feature = "c-services"))]
 use applet::Applet;

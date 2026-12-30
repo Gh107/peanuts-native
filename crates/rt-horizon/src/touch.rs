@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_touch.c.
 // Docking and gesture cancellation follow seedds and Eliran Zach, nxnative (MIT), 01ec314e1b, 8a117eb32b, a5ed444903.
-//! The touch screen as a game reads it (engine/host/hle_touch.c): its touch points, the reads before the last, and the
+//! The touch screen as a game reads it (crates/rt-horizon/src/host_os/touch.rs): its touch points, the reads before the last, and the
 //! gestures the console's hid builds from them.
 //!
 //! The front end pushes the whole set of fingers whenever it changes ([`pn_hz_touch_set`]), in coordinates from 0 to 1 over
@@ -10,7 +10,7 @@
 //! A game looks at the newest state only, so a finger pressed and lifted between two reads would be lost. Here every finger
 //! is reported once as Start, and goes only after it was reported once more as End.
 //!
-//! The C side keeps the SDK's entry points, the recording's observer and the log (`DM_TOUCH_LOG`).
+//! The SDK's entry points are `hle_hid.c`'s, the recording's observer and the log (`DM_TOUCH_LOG`) `host_os/touch.rs`'s.
 
 use std::f32::consts::PI;
 use std::ffi::c_void;

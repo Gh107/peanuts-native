@@ -3,3 +3,9 @@ function	clampi			moved	crates/rt-horizon/src/touch.rs::pixel	crates/rt-horizon/
 function	gesture_read			moved	crates/rt-horizon/src/touch.rs::of	crates/rt-horizon/src/touch.rs::two_fingers_pinch_and_rotate_and_a_third_cancels	
 function	gesture_sample			moved	crates/rt-horizon/src/touch.rs::sample	crates/rt-horizon/src/touch.rs::a_tap_a_double_tap_and_a_press	
 function	touch_apply			moved	crates/rt-horizon/src/touch.rs::set	crates/rt-horizon/src/touch.rs::a_finger_pressed_again_ends_first	
+function	dm_touch_script			moved	crates/rt-horizon/src/host_os/touch.rs::dm_touch_script	tests/test_services_old_c.py::TestServicesOldC.test_touch	
+function	dm_touch_set			moved	crates/rt-horizon/src/host_os/touch.rs::dm_touch_set	tests/test_services_old_c.py::TestServicesOldC.test_touch	
+function	gesture_fill			moved	crates/rt-horizon/src/host_os/touch.rs::gesture_fill	tests/test_services_old_c.py::TestServicesOldC.test_touch	
+function	touch_fill_n			moved	crates/rt-horizon/src/host_os/touch.rs::touch_fill_n	tests/test_services_old_c.py::TestServicesOldC.test_touch	
+function	touch_history			moved	crates/rt-horizon/src/host_os/touch.rs::touch_history	tests/test_services_old_c.py::TestServicesOldC.test_touch	
+function	touch_fill			gone			dead: only its test called it; touch_fill_n of crates/rt-horizon/src/host_os/touch.rs does the work

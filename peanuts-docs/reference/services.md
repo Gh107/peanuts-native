@@ -767,13 +767,13 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ### Touch screen states fill every entry asked for
 
-<!-- touch history (hle_touch.c touch_history, crates/rt-horizon/src/touch.rs), first met on Brotato -->
+<!-- touch history (host_os/touch.rs touch_history, crates/rt-horizon/src/touch.rs), first met on Brotato -->
 
 <!-- touch_history, first met on Brotato -->
 
 - **Symptom:** a black screen with sound right after the developer logos, for minutes, with the main thread busy, in handheld mode. `DM_STALL_DUMP` shows it inside one loop of the game's input code.
 - **Cause:** `nn::hid::GetTouchScreenStates<N>(states, count)` filled entry 0 and returned 1. Brotato (Godot 3.6.1, `main+0x1ed38`) reads all 16 entries whatever count comes back, takes those whose sampling number is newer than the last it handled, and walks each one's touch count. Entries 1–15 held the game's own stale stack bytes, with touch counts in the hundreds of thousands.
-- **Fix:** the host keeps its last 16 reads of the touch screen and fills every entry asked for (at most 16), newest first, as hid's ring does on a console once it has run for a moment (`hle_touch.c` `touch_history`, `pn_hz_touch_history` in `crates/rt-horizon/src/touch.rs`, called from `hle_hid.c` `touch_states`). Entries older than the kept reads carry a lower sampling number and no touch point.
+- **Fix:** the host keeps its last 16 reads of the touch screen and fills every entry asked for (at most 16), newest first, as hid's ring does on a console once it has run for a moment (`host_os/touch.rs` `touch_history`, `pn_hz_touch_history` in `crates/rt-horizon/src/touch.rs`, called from `hle_hid.c` `touch_states`). Entries older than the kept reads carry a lower sampling number and no touch point.
 - **Check:** `t_touch_hist` (in `engine/host/tests`, 10 checks) covers the order, the old entries, the count returned and the bounds, with hand-written values; it fails on the old behaviour. Brotato reached its menus and played on the Odin 2 with it.
 - **Found on:** Brotato (`01002EF01A316000`) 1.1.14.5a.
 

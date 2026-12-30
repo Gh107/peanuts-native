@@ -1,16 +1,16 @@
-// Touchscreen unit test: dm_touch_set -> touch_fill, and the TouchScreenState<16> written out (0x290 bytes) matches the hand-computed expectation byte for byte.
+// Touchscreen unit test: dm_touch_set -> touch_fill_n, and the TouchScreenState<16> written out (0x290 bytes) matches the hand-computed expectation byte for byte.
 // Expected values are hand-written by layout (sample number / touch count / per point delta_time attribute finger_id x y diameter rotation angle), not computed by calling the implementation under test.
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 typedef struct { uint32_t id; float x, y; } dm_touch;
 void dm_touch_set(const dm_touch *t, int n);
-int touch_fill(void *out, uint64_t now_ns);
+int touch_fill_n(void *out, int max, uint64_t now_ns);
 static int fails, cases;
 typedef struct { int64_t dt; uint32_t attr; int32_t fid, x, y; } want_pt;
 static void expect(const char *what, uint64_t now, int64_t samp, int n, const want_pt *w) {
     uint8_t got[0x290], exp[0x290]; memset(exp, 0, sizeof exp);
-    int r = touch_fill(got, now);
+    int r = touch_fill_n(got, 16, now);
     int32_t cnt = n; memcpy(exp, &samp, 8); memcpy(exp + 8, &cnt, 4);
     for (int i = 0; i < n; i++) {
         uint8_t *s = exp + 0x10 + 0x28 * i; int32_t d = 30;
@@ -42,13 +42,13 @@ int main(void) {
     // 5 Clamping: (0.9999, 1.5) -> x = min(1279, ⌊0.9999*1280⌋ = 1279), y = min(719, 1080) = 719; (-0.2, -1) -> 0, 0
     dm_touch c[2] = {{3, 0.9999f, 1.5f}, {4, -0.2f, -1.0f}}; dm_touch_set(c, 2);
     expect("coordinates clamped to [0,1279]×[0,719]", T0 + 116666669, 8, 2, (want_pt[]){{16666667, 1, 3, 1279, 719}, {16666667, 1, 4, 0, 0}});
-    dm_touch_set(NULL, 0); touch_fill((uint8_t[0x290]){0}, T0 + 133333336);                  // sample 9: two End
+    dm_touch_set(NULL, 0); touch_fill_n((uint8_t[0x290]){0}, 16, T0 + 133333336);                  // sample 9: two End
     expect("empty after both Ends", T0 + 150000003, 10, 0, NULL);
     // 6 Two fingers id 5 and 1 (pushed with 5 first) -> ascending by id: 1 comes first
     dm_touch d[2] = {{5, 0.25f, 0.5f}, {1, 0.5f, 0.75f}}; dm_touch_set(d, 2);
     expect("multiple fingers in ascending id order (1:(640,540) 5:(320,360))", T0 + 166666670, 11, 2, (want_pt[]){{16666667, 1, 1, 640, 540}, {16666667, 1, 5, 320, 360}});
-    dm_touch_set(NULL, 0); touch_fill((uint8_t[0x290]){0}, T0 + 183333337);                 // sample 12: two End
-    touch_fill((uint8_t[0x290]){0}, T0 + 200000004);                                         // sample 13: empty
+    dm_touch_set(NULL, 0); touch_fill_n((uint8_t[0x290]){0}, 16, T0 + 183333337);                 // sample 12: two End
+    touch_fill_n((uint8_t[0x290]){0}, 16, T0 + 200000004);                                         // sample 13: empty
     // 7 Same id pressed again before End is reported: id 3 down (Start) -> lifted -> immediately down again at (0.5, 0.5) -> this read reports End (old position), the next reports a new Start
     dm_touch e = {3, 0.25f, 0.25f}; dm_touch_set(&e, 1);
     expect("before the re-press: Start (320, 180)", T0 + 216666671, 14, 1, (want_pt[]){{16666667, 1, 3, 320, 180}});

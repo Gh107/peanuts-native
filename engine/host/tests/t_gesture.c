@@ -1,5 +1,5 @@
-// Gesture recognizer unit test: dm_touch_set -> gesture_fill (hle_touch.c), the GestureState entries (0x60 bytes, newest first) checked field by field.
-// Expected values are hand-written from the rules in hle_touch.c (yuzu's, plus the 8 px slop), not computed by calling the implementation under test.
+// Gesture recognizer unit test: dm_touch_set -> gesture_fill (host_os/touch.rs), the GestureState entries (0x60 bytes, newest first) checked field by field.
+// Expected values are hand-written from the rules in host_os/touch.rs (yuzu's, plus the 8 px slop), not computed by calling the implementation under test.
 // Coordinates are exact binary fractions of the 1280x720 panel, so the pixel values are exact.
 #include <stdio.h>
 #include <string.h>

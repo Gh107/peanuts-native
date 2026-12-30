@@ -276,7 +276,7 @@ void nxhost_input_device_setup(int device, const char *map, float dz_left, float
     if (*bad) LOG("[RED] input: device %d's button map: \"%s\" is not <Android button>=<Switch button>: left out", device, bad);
 }
 // The launcher lays the controls out and sends the feel before the host's environment and log exist (Native.start): both are logged with the next touch.
-// DM_TOUCH_LOG=1 (acceptance diagnostics, as hle_touch.c): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
+// DM_TOUCH_LOG=1 (acceptance diagnostics, as host_os/touch.rs): the layout's controls and each change of what they hold, up to 500 lines. Not read at all until Native.start has
 // set the game's environment (nxhost_input_env_changed): a touch before that (the controls exist during the GPU check) is not logged, and a getenv on the UI thread could
 // race the readiness thread's setenv. Then read once and kept
 static int g_env_ready, g_touch_log = -1;   // under g_mu

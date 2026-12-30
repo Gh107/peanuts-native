@@ -61,7 +61,7 @@
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
-//! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`hle_touch.c`).
+//! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `hle_offline.c`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.

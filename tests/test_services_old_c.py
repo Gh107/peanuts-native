@@ -24,6 +24,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_lifecycle_and_the_c_library(self) -> None:
         self.same("lifecycle")
 
+    def test_touch(self) -> None:
+        self.same("touch")
+
 
 if __name__ == "__main__":
     unittest.main()
