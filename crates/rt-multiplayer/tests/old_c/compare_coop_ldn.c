@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "old_coop_ldn.h"
-#include "pn_multiplayer.h"
+#include "rules.h"
 
 _Static_assert(sizeof(PnCoopCfgParsed) == sizeof(old_coop_cfg_parsed), "PnCoopCfgParsed size");
 _Static_assert(offsetof(PnCoopCfgParsed, role) == offsetof(old_coop_cfg_parsed, role), "role offset");

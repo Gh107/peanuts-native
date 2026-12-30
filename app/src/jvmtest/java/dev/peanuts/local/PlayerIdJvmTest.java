@@ -17,7 +17,7 @@ public final class PlayerIdJvmTest {
     }
 
     public static void main(String[] args) {
-        // The bytes the module's own parse_uid + put64 give (engine/peanuts/coop/coop_ldn.c, compiled and run once): word 0 first, each little-endian
+        // The bytes the module's own parse_uid + put64 give (crates/rt-multiplayer/src/local/ldn.rs): word 0 first, each little-endian
         eq(hex(PlayerId.moduleBytes(PlayerId.FIRST)), "01000000006c627845564954414e5753", "the fixed Uid as the module stores it");
         eq(hex(PlayerId.moduleBytes("00112233445566778899aabbccddeeff")), "7766554433221100ffeeddccbbaa9988", "byte order");
         eq(PlayerId.moduleBytes("0".repeat(32)), null, "all zero refused, as the module does");

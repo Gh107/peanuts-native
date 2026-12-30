@@ -10,3 +10,34 @@ function	dotted_list			moved	crates/rt-multiplayer/src/local/disc.rs::dotted_lis
 function	hex16			moved	crates/rt-multiplayer/src/local/disc.rs::hex16	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
 function	hexval			moved	crates/rt-multiplayer/src/local/disc.rs::hexval	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
 function	txt_put			moved	crates/rt-multiplayer/src/local/disc.rs::pn_coop_disc_txt_put	tests/test_coop_disc_old_c.py::TestCoopDiscOldC.test_same_results_as_the_old_c	
+function	AI(coop_node *n)			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	WI(coop_node *n)			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	a_reset			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	browse_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	cdisc_fd			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	cdisc_fini			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	cdisc_init			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	cdisc_process			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	cdisc_stop			moved	crates/rt-multiplayer/src/local/node/io.rs::run	crates/rt-multiplayer/src/local/node/tests.rs::found_hosts_are_lan_hosts_with_names	
+function	cdisc_tick			moved	crates/rt-multiplayer/src/local/node/io.rs::timers	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	clear_entries			moved	crates/rt-multiplayer/src/local/node/io.rs::run	crates/rt-multiplayer/src/local/node/tests.rs::found_hosts_are_lan_hosts_with_names	
+function	coop_disc_set			moved	crates/rt-multiplayer/src/local/node.rs::coop_disc_set	crates/rt-multiplayer/src/local/node/tests.rs::found_hosts_are_lan_hosts_with_names	
+function	found			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	gai_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	host_addrs			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	ipstr			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	lost			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	make_instance			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	now_ms			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	policy_hint			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	reg_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	resolve_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	slot_free			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	w8			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	w_browse_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	w_deregister			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	w_reg_cb			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	w_stop_browse			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	wctx_done			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	wctx_new			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)
+function	wsuffix			gone			dead: part of the Apple and Windows DNS-SD backends, which no target of this tree built; the app finds the hosts (coop_disc_set)

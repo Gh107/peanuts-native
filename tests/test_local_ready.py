@@ -78,8 +78,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('Java_dev_peanuts_Bridge_localHosts', jni)
         self.assertIn('public static int localHostsSafe(String spec) { try { return localHosts(spec); } catch (UnsatisfiedLinkError e) { return -1; } }',
                       src(APP / 'main/java/dev/peanuts/Bridge.java'))
-        h = src(REPO / 'engine/peanuts/coop/coop.h')
-        self.assertIn('int coop_disc_set(coop_node *n, const char *const *names, const uint32_t *ips, const uint16_t *ports, int count);', h)
+        h = src(REPO / 'crates/rt-multiplayer/src/local/node.rs')
+        self.assertIn('pub unsafe extern "C" fn coop_disc_set(', h)
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java') and jar(), 'no JDK or android.jar')

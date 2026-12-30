@@ -1,0 +1,32 @@
+kind	name	function	commit	fate	where	test	why
+function	bound_port			gone			replaced by std's local_addr
+function	cplat_close			gone			replaced by the drop of a std socket
+function	cplat_fini			gone			dead: Winsock, no target of this tree builds it
+function	cplat_init			gone			dead: Winsock start-up, no target of this tree builds it
+function	cplat_local_addrs			gone			dead: only the log lines about Windows network profiles and the DNS-SD backends asked for it
+function	cplat_lock			gone			replaced by std's Mutex
+function	cplat_mutex_destroy			gone			replaced by std's Mutex
+function	cplat_mutex_init			gone			replaced by std's Mutex
+function	cplat_now_ms			moved	crates/rt-multiplayer/src/local/node/plat.rs::now_ms	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	cplat_poll			moved	crates/rt-multiplayer/src/local/node/plat.rs::wait	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	cplat_random			moved	crates/rt-multiplayer/src/local/node/plat.rs::random	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	cplat_recv			moved	crates/rt-multiplayer/src/local/node/plat.rs::recv	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_recvfrom			moved	crates/rt-multiplayer/src/local/node/plat.rs::recv_from	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_route_ip			gone			dead: only the log lines about Windows network profiles and the DNS-SD backends asked for it
+function	cplat_send			moved	crates/rt-multiplayer/src/local/node/plat.rs::send	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_sendto			moved	crates/rt-multiplayer/src/local/node/plat.rs::send_to	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_sleep_ns			moved	crates/rt-multiplayer/src/local/node/plat.rs::sleep_ns	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_sessions_on_the_lan	
+function	cplat_tcp_accept			moved	crates/rt-multiplayer/src/local/node/plat.rs::tcp_accept	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_tcp_connect			moved	crates/rt-multiplayer/src/local/node/plat.rs::tcp_connect	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_station_answers_every_message_as_the_old_c	
+function	cplat_tcp_connected			moved	crates/rt-multiplayer/src/local/node/plat.rs::connected	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_station_answers_every_message_as_the_old_c	
+function	cplat_tcp_listen			moved	crates/rt-multiplayer/src/local/node/plat.rs::tcp_listen	crates/rt-multiplayer/src/local/node/tests.rs::links_that_never_join_do_not_keep_a_player_out	
+function	cplat_thread_join			gone			replaced by std's JoinHandle
+function	cplat_thread_start			gone			replaced by std's thread Builder
+function	cplat_udp_open			moved	crates/rt-multiplayer/src/local/node/plat.rs::udp_open	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_host_answers_every_message_as_the_old_c	
+function	cplat_unlock			gone			replaced by std's Mutex
+function	public_adapters			gone			dead: only the log lines about Windows network profiles and the DNS-SD backends asked for it
+function	set_nonblock			gone			replaced by std's set_nonblocking
+function	sin_set			gone			replaced by std's SocketAddrV4
+function	tcp_opts			moved	crates/rt-multiplayer/src/local/node/plat.rs::tcp_options	crates/rt-multiplayer/src/local/node/tests.rs::a_station_that_stops_reading_loses_datagrams_not_its_link	
+function	thread_tramp			gone			replaced by std's thread Builder
+function	would_block			moved	crates/rt-multiplayer/src/local/node/plat.rs::would_block	tests/test_coop_node_old_c.py::TestCoopNodeOldC.test_a_station_answers_every_message_as_the_old_c	

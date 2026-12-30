@@ -56,10 +56,10 @@ DM_CONF_SOAK_FRAMES	internal	Diagnostics			text			both						test harness
 DM_CONF_SOAK_SEC	internal	Diagnostics			text			both						test harness
 DM_COOP	developer	Game			text			both						
 DM_COOP_DISCOVERY	internal	Game			text			both						set by Play together
-DM_COOP_INTERNET	internal	Game			text			both						LAN-only build: needs COOP_INTERNET_PLAY
+DM_COOP_INTERNET	internal	Game			text			both						LAN-only build: needs INTERNET_PLAY
 DM_COOP_JOIN	developer	Game			text			both						
 DM_COOP_MODS	internal	Game			text			both						set by Play together
-DM_COOP_RELAY	internal	Game			text			both						LAN-only build: needs COOP_INTERNET_PLAY
+DM_COOP_RELAY	internal	Game			text			both						LAN-only build: needs INTERNET_PLAY
 DM_COOP_ROOM	developer	Game			text			both						
 DM_COOP_TCP	developer	Game			text			both						
 DM_CORE_LOCK_SECS	developer	Performance			text			both						

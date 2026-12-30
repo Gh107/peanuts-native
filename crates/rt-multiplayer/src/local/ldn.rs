@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The rules are based on pokopia-native's C implementation in engine/peanuts/coop/coop_ldn.c (MIT, the LICENSE in that folder).
-//! Peanuts Co-op LDN pure rules (`engine/peanuts/coop/coop_ldn.c`): address classification and scope policy, FNV-1a hashing
+// The rules are based on pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE).
+//! Peanuts Co-op LDN pure rules: address classification and scope policy, FNV-1a hashing
 //! (SecurityConfig passphrase hash and per-device node MAC), control-character name sanitization, UID and `DM_COOP` configuration
 //! parsing, `0x480`-byte `NetworkInfo` assembly and sanitization, and `ScanFilter` matching.
 //!
-//! State transitions, sockets, threads, locks, environment reads and logging stay in C (`coop_ldn.c`).
+//! State transitions, sockets, threads, locks, environment reads and logging are `node.rs`'s.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
@@ -329,13 +329,13 @@ fn parse_uid(s: &[u8]) -> Option<[u8; 16]> {
 }
 
 /// Classifies a host-order IPv4 address into `COOP_ADDR_*`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_ldn_addr4_class(ip: u32) -> c_int {
     addr4_class(ip)
 }
 
 /// Returns a static VPN hint suffix for public ranges commonly handed out by VPNs, or `""`.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_ldn_addr4_vpn(ip: u32) -> *const c_char {
     addr4_vpn_cstr(ip).as_ptr()
 }
@@ -344,7 +344,7 @@ pub extern "C" fn pn_coop_ldn_addr4_vpn(ip: u32) -> *const c_char {
 ///
 /// # Safety
 /// `a` must be null or readable for 16 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_addr6_class(a: *const u8) -> c_int {
     const LO: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
     const ZERO: [u8; 16] = [0; 16];
@@ -381,7 +381,7 @@ pub unsafe extern "C" fn pn_coop_ldn_addr6_class(a: *const u8) -> c_int {
 }
 
 /// Returns 1 when `cls` is allowed under `scope`, else 0.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub extern "C" fn pn_coop_ldn_addr_allowed(scope: c_int, cls: c_int) -> c_int {
     addr_allowed(scope, cls)
 }
@@ -396,7 +396,7 @@ pub extern "C" fn pn_coop_ldn_addr_allowed(scope: c_int, cls: c_int) -> c_int {
 ///
 /// # Safety
 /// `sec` must be null or readable for `4 + min(PassphraseSize, 64)` bytes (a 0x44-byte `SecurityConfig`).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_sec_config_hash(sec: *const u8) -> u64 {
     let mut buf = [0u8; 0x44];
     if sec.is_null() {
@@ -417,7 +417,7 @@ pub unsafe extern "C" fn pn_coop_ldn_sec_config_hash(sec: *const u8) -> u64 {
 ///
 /// # Safety
 /// `uid` must be readable for 16 bytes and `out_mac` writable for 6 bytes (no-op if either is null).
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_node_mac(
     subnet: u32,
     uid: *const u8,
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn pn_coop_ldn_node_mac(
 ///
 /// # Safety
 /// `out` must be null or writable for `n + 1` bytes; `p` must be null or readable up to the first NUL or `n` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_name(out: *mut c_char, p: *const u8, n: usize) {
     if out.is_null() {
         return;
@@ -478,7 +478,7 @@ pub unsafe extern "C" fn pn_coop_ldn_name(out: *mut c_char, p: *const u8, n: usi
 ///
 /// # Safety
 /// `s` must be null or NUL-terminated; `out` must be null or writable for 16 bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_parse_uid(s: *const c_char, out: *mut u8) -> c_int {
     if s.is_null() || out.is_null() {
         return -1;
@@ -521,7 +521,7 @@ fn default_cfg() -> PnCoopCfgParsed {
 /// # Safety
 /// `out` must be writable; string inputs must be null or NUL-terminated; `err` must be null or
 /// writable for `errn` bytes; `random`, when provided, must fill the buffer it is given.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_cfg_parse(
     out: *mut PnCoopCfgParsed,
     coop: *const c_char,
@@ -881,7 +881,7 @@ fn write_node_info(nd: &mut [u8], subnet: u32, info: &PnCoopLdnNode) {
 /// `input` must be readable; non-null fields inside `input` must be readable for their sizes
 /// (`netcfg` 0x20, `session` 16, `server_random` 16, `adv` `min(advn, 0x180)`, `nodes` `node_count`);
 /// `out_info` must be writable for `0x480` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_host_rebuild(
     input: *const PnCoopLdnHostInput,
     out_info: *mut u8,
@@ -990,7 +990,7 @@ pub unsafe extern "C" fn pn_coop_ldn_host_rebuild(
 ///
 /// # Safety
 /// `info` must be null or readable and writable for `0x480` bytes; `why` must be null or writable for `wn` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_info_sane(
     info: *mut u8,
     why: *mut c_char,
@@ -1138,7 +1138,7 @@ pub unsafe extern "C" fn pn_coop_ldn_info_sane(
 ///
 /// # Safety
 /// `info` must be null or readable for `0x480` bytes; `filter` must be null or readable for `0x60` bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(feature = "old-c", unsafe(no_mangle))]
 pub unsafe extern "C" fn pn_coop_ldn_filter_match(
     info: *const u8,
     filter: *const u8,
