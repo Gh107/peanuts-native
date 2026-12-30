@@ -63,7 +63,7 @@ static void live_switch(void) {
           && !strcmp(pn_fg_backend_ask_name(pn_fg_backend_ask(NULL)), "auto"), "ask names round-trip");
 }
 
-// ZeroFG's rules (third_party/zerofg/INTEGRATION.md) as vka_fg_zerofg.c follows them
+// ZeroFG's rules (third_party/zerofg/INTEGRATION.md) as crates/rt-vk-backend/src/framegen/zerofg.rs follows them
 static void zerofg(void) {
     CHECK(VKA_FG_ZFG_CONTEXTS <= VKA_FG_ZFG_MAX_CONTEXTS, "%d contexts", VKA_FG_ZFG_CONTEXTS);
     // ZeroFG 1.3 rotates its descriptor-set copies per record: the count covers every record in flight (both slots, all their generated frames)

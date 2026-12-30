@@ -1,0 +1,7 @@
+kind	name	function	commit	fate	where	test	why
+function	zfg_begin			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::begin	tests/test_zerofg.py::ZeroFG.test_backend
+function	zfg_build			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::build	tests/test_zerofg.py::ZeroFG.test_backend
+function	zfg_free			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::free	tests/test_zerofg.py::ZeroFG.test_backend
+function	zfg_input			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::input	tests/test_zerofg.py::ZeroFG.test_backend
+function	zfg_load			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::load	tests/test_zerofg.py::ZeroFG.test_backend
+function	zfg_record			moved	crates/rt-vk-backend/src/framegen/zerofg.rs::record	tests/test_zerofg.py::ZeroFG.test_backend
