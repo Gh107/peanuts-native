@@ -32,21 +32,18 @@ fn set_variable(line: &str, offset: u64, bits: u32, shown: std::fmt::Arguments) 
 }
 
 /// "cvarf <main offset> <value>": an Unreal console variable.
-#[unsafe(no_mangle)]
-pub extern "C" fn dm_ctl_cvar_f32(offset: u64, value: f32) {
+pub fn set_float(offset: u64, value: f32) {
     let shown = general(value);
     set_variable("cvarf", offset, value.to_bits(), format_args!("{shown}"));
 }
 
 /// "cvari <main offset> <value>": the same for an int one.
-#[unsafe(no_mangle)]
-pub extern "C" fn dm_ctl_cvar_i32(offset: u64, value: i32) {
+pub fn set_integer(offset: u64, value: i32) {
     set_variable("cvari", offset, value as u32, format_args!("{value}"));
 }
 
 /// "peek <guest address> <count>": that many floats (and their bits), at most 64.
-#[unsafe(no_mangle)]
-pub extern "C" fn dm_ctl_peek(address: u64, n: c_int) {
+pub fn peek(address: u64, n: c_int) {
     for i in (0..n.min(64)).step_by(4) {
         let at = address.wrapping_add(4 * i as u64);
         let mut held = [0u32; 4];
@@ -68,8 +65,7 @@ pub extern "C" fn dm_ctl_peek(address: u64, n: c_int) {
 ///
 /// # Safety
 /// `file` is a C string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dm_ctl_memdump(address: u64, n: u64, file: *const c_char) {
+pub unsafe fn dump(address: u64, n: u64, file: *const c_char) {
     const CHUNK: usize = 1 << 16;
     let shown = Text(file);
     // SAFETY: the caller's contract.

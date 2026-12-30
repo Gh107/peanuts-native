@@ -67,15 +67,15 @@ function	HLE_FORCE_BIG(_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os
 function	HLE_FORCE_BIG(_ZN2nn2oe41ExitApplicationAndGoBackToInStoreDemoMenuEv)			moved	crates/rt-horizon/src/host_os/oe.rs::leave_demo	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	dm_applet_enter			moved	crates/rt-horizon/src/host_os/oe.rs::dm_applet_enter	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	dm_applet_leave			moved	crates/rt-horizon/src/host_os/oe.rs::dm_applet_leave	tests/test_services_old_c.py::TestServicesOldC.test_oe	
-function	dm_focus_in_since			gone			nothing in the host asked for it
-function	dm_focus_now			gone			nothing in the host asked for it
+function	dm_focus_in_since			gone			dead: nothing in the host asked for it
+function	dm_focus_now			gone			dead: nothing in the host asked for it
 function	dm_focus_set			moved	crates/rt-horizon/src/host_os/oe.rs::dm_focus_set	tests/test_services_old_c.py::TestServicesOldC.test_oe	
-function	dm_hid_opmode_changed			gone			the empty stand-in for a build without hle_hid.c, which no build is
+function	dm_hid_opmode_changed			gone			replaced by hle_hid.c, whose own was the one linked
 function	dm_lang			moved	crates/rt-horizon/src/host_os/oe.rs::language	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	dm_lang_index			moved	crates/rt-horizon/src/host_os/oe.rs::dm_lang_index	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	dm_opmode			moved	crates/rt-horizon/src/host_os/oe.rs::dm_opmode	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	dm_program_return			moved	crates/rt-horizon/src/host_os/oe/program.rs::dm_program_return	tests/test_services_old_c.py::TestServicesOldC.test_oe	
-function	dm_set_opmode			gone			only the script called it, which calls change (host_os/oe.rs) itself
+function	dm_set_opmode			gone			replaced by change, which the script calls itself (host_os/oe.rs)
 function	focus_sync			moved	crates/rt-horizon/src/host_os/oe.rs::focus_changed	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	gfx_scale			moved	crates/rt-horizon/src/host_os/oe.rs::scale_now	tests/test_services_old_c.py::TestServicesOldC.test_oe	
 function	gfx_setting			moved	crates/rt-horizon/src/host_os/oe.rs::scale_setting	tests/test_services_old_c.py::TestServicesOldC.test_oe	

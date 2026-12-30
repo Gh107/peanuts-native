@@ -79,7 +79,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → unreviewed | 60 fps: bypass UEngine::bUseFixedFrameRate (bit 6 of [GEngine+0x9c4]) in engine tick and battle step | frame rate | unreviewed | checked: v0 main (764daf48e0d3500e369c1baffa5159d6): all 11 bit-6 checks on [GEngine+0x9c4] verified on Android (60 fps at 1.00x battle clock speed) | 1 | [DRAGON BALL: Sparking! ZERO](../../games/010035F022078000/README.md) | DefaultEngine.ini enables bUseFixedFrameRate=True with FixedFrameRate=30.0; bypassing all 11 bit-6 checks routes both UpdateTimeAndHandleMaxTickRate and the 60 Hz battle step onto the native 60 fps path |
 | `build` → unreviewed | cutscene frame time from the game clock at a 60 fps target | frame rate | unreviewed | judgement | 1 | [Metroid Dread](../../games/010093801237C000/README.md) | the engine's per-frame function picks the cutscene's audio clock over the game clock by a predicate at a fixed offset |
 | `build` → unreviewed | NVN device registry lock | race | unreviewed | judgement | 1 | [Ori and the Will of the Wisps](../../games/01008DD013200000/README.md) | the race is in Unity's NVN graphics device of this player build; whether other Unity 2018.4 Switch games call the device from two threads the same way is not known |
-| `build` → unreviewed | rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate | frame rate | unreviewed | judgement | 1 | [Stray](../../games/010075101EF84000/README.md) | DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so host_os/fps_lock.rs unlocks 60 fps |
+| `build` → unreviewed | rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate | frame rate | unreviewed | judgement | 1 | [Stray](../../games/010075101EF84000/README.md) | DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so hle_fpslock.c unlocks 60 fps |
 
 ## Summary
 
@@ -1264,7 +1264,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 [Stray](../../games/010075101EF84000/README.md), `010075101EF84000`, [patches.tsv](../../games/010075101EF84000/patches.tsv).
 
-- **`build` → unreviewed**, frame rate, unreviewed, judgement: rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate. DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so host_os/fps_lock.rs unlocks 60 fps
+- **`build` → unreviewed**, frame rate, unreviewed, judgement: rename bUseFixedFrameRate INI lookup key to xUseFixedFrameRate. DefaultEngine.ini sets bUseFixedFrameRate=True and FixedFrameRate=30.0, overriding t.MaxFPS; renaming the INI key keeps bUseFixedFrameRate false so hle_fpslock.c unlocks 60 fps
 
 - **1.0.0 `main`** `0dbe0a90…` ([patches.tsv:6](../../games/010075101EF84000/patches.tsv#L6))
   - cut `+0x41c5bcc`: rodata ASCII bUseFixedFrameRate -> xUseFixedFrameRate

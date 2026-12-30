@@ -87,7 +87,7 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account audio audio_stream audren codec_video diag fs misc movie net nfp oe offline pl ro sf swkbd system time vsync)
+  foreach(service account audio audio_stream audren codec_video diag fs hid hid_absent hid_motion hid_screen hid_vibration misc movie net nfp oe offline pl ro sf swkbd system time vsync)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table

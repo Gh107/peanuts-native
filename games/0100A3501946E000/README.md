@@ -43,7 +43,7 @@ Status: brought up on the Mac: the boot, the initial settings, the title, a new 
 
 ## Input
 
-- On the traveler selection a traveler's card opens while the quill cursor rests on them; L / R step from traveler to traveler and open each. A scripted press with the stick fully tilted swept the cursor past every traveler (a tilt of 0.3 is inside the game's dead zone), so scripted input takes partly tilted sticks, `L<x>/<y>` and `R<x>/<y>` (`hle_hid.c`; `L-0.6/-0.4~0.5` moves the cursor one traveler at a time).
+- On the traveler selection a traveler's card opens while the quill cursor rests on them; L / R step from traveler to traveler and open each. A scripted press with the stick fully tilted swept the cursor past every traveler (a tilt of 0.3 is inside the game's dead zone), so scripted input takes partly tilted sticks, `L<x>/<y>` and `R<x>/<y>` (`host_os/hid.rs`; `L-0.6/-0.4~0.5` moves the cursor one traveler at a time).
 
 ## Mac routes
 
@@ -64,7 +64,7 @@ General changes first needed here; each applies to every game:
 - **Guest primitive IDs retain the original draw's offset across compute splits**: [Split geometry primitive IDs](../../peanuts-docs/reference/shaders.md#split-geometry-primitive-ids). Found while reviewing this game's large shadow draw; the failure and fix are established with a real translated synthetic shader, independently of game-specific shader behavior.
 - **Thread stacks from the host's Unreal heap accepted by `MapMemory`** (`dm_ue_heap_owns`): [Thread stacks from the host's Unreal heap](../../peanuts-docs/reference/memory.md#thread-stacks-from-the-hosts-unreal-heap).
 - **The SDK-wide 2 MB alignment checked on SDK 12.3.2** (`sdk_patches.py` `MATCH_CUTS`; this build's row removed): [1 GB alignment of regions of 1 GB and more](../../peanuts-docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
-- **Partly tilted sticks in scripted input** (`L<x>/<y>`, `hle_hid.c`) and the host Makefile rebuilding on a change to `engine/gfx/nvn/*.inc` alone.
+- **Partly tilted sticks in scripted input** (`L<x>/<y>`, `host_os/hid.rs`) and the host Makefile rebuilding on a change to `engine/gfx/nvn/*.inc` alone.
 
 ## Open
 

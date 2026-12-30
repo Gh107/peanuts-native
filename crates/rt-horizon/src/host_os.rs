@@ -52,6 +52,9 @@ mod glslc;
 mod guest_clock;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod hid;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod libc_table;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]

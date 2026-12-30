@@ -4,6 +4,7 @@
 #define PN_HAS_RT_SCHEDULER 1
 #define PN_HAS_RT_MEMORY 1
 #define OWN_RATES
+#define OWN_POLL
 #define DM_TEST_THERMAL 1
 #include "services.h"
 #include <fcntl.h>
@@ -88,7 +89,7 @@ int32_t pn_sched_rate_limit(int32_t l, int32_t own, bool h, bool one, bool clock
 int32_t pn_sched_rate_held(int32_t l) { TRACE("<held %d>", l); return l; }
 int32_t pn_sched_rate_chosen(int32_t l, int32_t own) { return l == 1 ? own + 50 : l; }
 uint64_t pn_sched_limit_next(uint64_t *next, uint64_t now, uint64_t period) { TRACE("<next %llu %llu>", (unsigned long long)*next, (unsigned long long)period); uint64_t w = *next > now ? *next : 0; *next = (w ? w : now) + period; return w; }
-bool pn_sched_latency_on(void) { return latency_on; }
+bool pn_sched_latency_on(void) { return latency_on; } void pn_sched_latency_poll(uint32_t players, uint64_t now) { (void)players; (void)now; }
 uint64_t pn_sched_latency_limit(uint64_t now, uint64_t *next, uint64_t period, uint64_t wake) { (void)now; TRACE("<latency %llu>", (unsigned long long)period); *next += 5; return wake ? wake + 3 : 0; }
 int32_t pn_mem_fb_find_sim_time(const PnFbMainImage *m, PnFbSimTimeFound *f) {
     TRACE("<find %zx %zx %zx %zx>", m->text_end, m->ro_off, m->len, m->span); if (fb_result > 0) *f = (PnFbSimTimeFound){.rec_off = 0x3000, .ti_off = 0x40000, .off_rate = 0x34, .off_max = 0x38, .ncache = 3, .cache = {0x100, 0x108, 0x110}}; return fb_result;

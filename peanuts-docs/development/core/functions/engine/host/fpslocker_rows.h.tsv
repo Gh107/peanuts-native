@@ -14,3 +14,9 @@ function	fpw_apply_context_width			gone			replaced by pn_hz_fpw_apply, tested by
 function	fpw_clamp_step			moved	crates/rt-horizon/src/fps_memory.rs::clamp_step	crates/rt-horizon/src/fps_memory.rs::a_measured_step_stays_between_the_rates_and_the_ceiling	
 function	fpw_effective_cap			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_effective_cap	crates/rt-horizon/src/fps_memory.rs::a_path_without_its_pointer_is_left_alone	
 function	fpw_rate_ok			moved	crates/rt-horizon/src/fps_memory.rs::pn_hz_fpw_rate_ok	crates/rt-horizon/src/fps_memory.rs::a_count_of_refreshes_needs_a_rate_that_divides_60	
+function	fpw_apply_frame			moved	crates/rt-horizon/src/host_os/fps_lock/memory.rs::tick	tests/test_services_old_c.py::TestServicesOldC.test_fps_lock	
+function	fpw_apply_pair			moved	crates/rt-horizon/src/fps_pair.rs::apply_pairs	tests/test_services_old_c.py::TestServicesOldC.test_fps_lock	
+function	fpw_pair_seconds			moved	crates/rt-horizon/src/fps_pair.rs::pair_seconds	tests/test_services_old_c.py::TestServicesOldC.test_fps_lock	
+function	fpw_step_filter_push			moved	crates/rt-horizon/src/fps_pair.rs::push	tests/test_services_old_c.py::TestServicesOldC.test_fps_lock	
+function	fpw_step_whole			moved	crates/rt-horizon/src/fps_pair.rs::whole	tests/test_services_old_c.py::TestServicesOldC.test_fps_lock	
+branch	#ifndef DM_FPSLOCKER_ROWS_H			gone			replaced by the Rust module, which needs no guard

@@ -1,15 +1,15 @@
-// Exercise the same state interface used by HID and the Apple output, with a recording sink.
-#include "hle_haptics.h"
+// The state interface of the controllers' motors, with a recording sink.
+#include "../include/pn_horizon.h"
+enum { DM_HAPTICS_INACTIVE = 1, DM_HAPTICS_INTERRUPTED = 2 };   // why nothing is sent
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <unistd.h>
-
-static dm_haptic_state last[DM_PLAYERS];
+static PnHapticState last[PN_PAD_PLAYERS];
 static int calls;
-static void record(dm_haptic_state s) { last[s.player] = s; calls++; }
+static void record(PnHapticState s) { last[s.player] = s; calls++; }
 static void send(int p, int m, float a) {
-    dm_vibration_update u = {p, m, {a, 160, 0, 320}}; dm_haptics_send(&u, 1);
+    PnVibrationUpdate u = {p, m, {a, 160, 0, 320}}; dm_haptics_send(&u, 1);
 }
 int main(void) {
     dm_haptics_init(record, 1);
@@ -17,7 +17,7 @@ int main(void) {
     send(0, 0, 0.5); assert(dm_haptics_actual(0, 0).amplitude_low == 0);
     dm_haptics_route(0, 1); dm_haptics_route(1, 1);
     calls = 0;
-    dm_vibration_update batch[] = {{0, 0, {0.2, 160, 0, 320}}, {0, 1, {0.4, 160, 0, 320}}};
+    PnVibrationUpdate batch[] = {{0, 0, {0.2, 160, 0, 320}}, {0, 1, {0.4, 160, 0, 320}}};
     dm_haptics_send(batch, 2);
     assert(calls == 1 && last[0].motor[0].amplitude_low == 0.2f && last[0].motor[1].amplitude_low == 0.4f);
     send(1, 0, 0.7); send(0, 1, 0);
@@ -38,13 +38,13 @@ int main(void) {
     dm_haptics_suspend(DM_HAPTICS_INTERRUPTED, 0);
     assert(dm_haptics_actual(1, 0).amplitude_low == 0);
     send(1, 0, 0.8); assert(dm_haptics_actual(1, 0).amplitude_low == 0.8f);
-    dm_vibration_update bad = {1, 1, {NAN, INFINITY, 2, -1}};
+    PnVibrationUpdate bad = {1, 1, {NAN, INFINITY, 2, -1}};
     dm_haptics_send(&bad, 1);
-    dm_vibration v = dm_haptics_actual(1, 1);
+    PnVibration v = dm_haptics_actual(1, 1);
     assert(v.amplitude_low == 0 && v.amplitude_high == 1 && v.frequency_low == 160 && v.frequency_high == 320);
     calls = 0; send(-1, 0, 1); send(8, 0, 1); send(0, 2, 1); assert(!calls);
-    dm_vibration low = {0.2, 80, 0, 320}, high = {0.2, 640, 0, 320};
-    dm_haptic_level l = dm_haptics_level(&low, 1, 1), h = dm_haptics_level(&high, 1, 1);
+    PnVibration low = {0.2, 80, 0, 320}, high = {0.2, 640, 0, 320};
+    PnHapticLevel l = dm_haptics_level(&low, 1, 1), h = dm_haptics_level(&high, 1, 1);
     assert(l.intensity == h.intensity && l.sharpness < h.sharpness);
     assert(dm_haptics_level(&low, 1, 0).intensity == 0);
     assert(fabsf(dm_haptics_level(&low, 1, 2).intensity - 2 * l.intensity) < 0.0001f);

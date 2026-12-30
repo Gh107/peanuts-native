@@ -10,7 +10,7 @@ Update 1.0.30000 (v655360) over the base game, SDK 20.5.8. Unity 6000.0.50f1 IL2
 | Node area cut 1 GB → 62 MB | `packer/sdk_patches.py`, `sdk` build `e01950c5…` (the constructor at `sdk+0x145bec`; the movs at `+0x145bfc` and `+0x145c68`) | Unity 6's address regions start after the node area: +3.00 GB of the alias region in the first room without it, +2.26 GB with it; see [Memory](#memory) |
 | `sys_resource 0x1000000` | [`game.tsv`](game.tsv) | the NPDM's 16 MB of system resource: virtual address memory |
 | 5 GB guest layout with the hardware pool: `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | the block of the other Unity games with virtual address memory (256 MB in front + 4.375 GB alias region + 256 MB stack region + 128 MB heap region); the pool is the hardware's (3.2 GB): Unity only reads it through `QueryMemoryInfo`, and nothing maps against it |
-| `nn::hid::GetDebugPadStates` | host, `hle_hid.c` (every game) | an `nn::diag` abort in the first frames; see [Services](#services) |
+| `nn::hid::GetDebugPadStates` | host, `host_os/hid/absent.rs` (every game) | an `nn::diag` abort in the first frames; see [Services](#services) |
 | `shader_groups /Data/=data` | `game.tsv` | everything is under `Data/`: the player's serialized files and the `StreamingAssets` bundles |
 | No `pad_layout` (the 2D default) | `game.tsv` | A binds, B jumps, Y attacks; see [Input](#input) and [Open](#open) |
 
@@ -28,7 +28,7 @@ Update 1.0.30000 (v655360) over the base game, SDK 20.5.8. Unity 6000.0.50f1 IL2
 
 ## Services
 
-- **Resolved: an `nn::diag` abort with Result 0x2aca in the first frames of `nnMain`** (`bt: sdk+0x514580 main+0x1296c64 …`). `main+0x1296c60` calls `hid::GetDebugPadStates(states, 16)` every frame, and the SDK's own reads a debug pad resource nothing initialized (module 202, hid). The host had only the single-state `GetDebugPadState`; the history form now answers every requested entry as not connected, newest first with consecutive sampling numbers (`hle_hid.c`).
+- **Resolved: an `nn::diag` abort with Result 0x2aca in the first frames of `nnMain`** (`bt: sdk+0x514580 main+0x1296c64 …`). `main+0x1296c60` calls `hid::GetDebugPadStates(states, 16)` every frame, and the SDK's own reads a debug pad resource nothing initialized (module 202, hid). The host had only the single-state `GetDebugPadState`; the history form now answers every requested entry as not connected, newest first with consecutive sampling numbers (`host_os/hid/absent.rs`).
 
 ## Input
 
@@ -74,7 +74,7 @@ On the release list from 0.1.10 (`release/release-titles.txt`, so in the default
 
 General host changes first needed here; each applies to every game:
 
-- **`hid::GetDebugPadStates`**, the history form (`hle_hid.c`): [History reads fill every requested entry](../../peanuts-docs/reference/services.md#history-reads-fill-every-requested-entry).
+- **`hid::GetDebugPadStates`**, the history form (`host_os/hid/absent.rs`): [History reads fill every requested entry](../../peanuts-docs/reference/services.md#history-reads-fill-every-requested-entry).
 - **Unity 6 memory with no StandardAllocator and no heap**, and the NSP script's 5 GB block for every game with an NPDM system resource (`profile_guess.py`): [Unity 6 takes its memory with no StandardAllocator and no heap](../../peanuts-docs/reference/memory.md#unity-6-takes-its-memory-with-no-standardallocator-and-no-heap), [games/README.md, Adding a game](../README.md#adding-a-game).
 - **Unity 6 `Shader` objects** read from the bundles' own type trees: [Unity 6 Shader objects](../../peanuts-docs/reference/shaders.md#unity-6-shader-objects).
 

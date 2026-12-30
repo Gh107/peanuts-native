@@ -43,18 +43,6 @@
    "why": "3 more statement(s) or condition(s) than the line it was (4 -> 7); upstream's own line, intake cd676cc6d6"
   },
   {
-   "path": "engine/host/tests/t_hid.c",
-   "code": "14a970c821db0a3b",
-   "commit": "7f8181362b",
-   "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/host/tests/t_hid.c",
-   "code": "7ba3324b1c2ae0db",
-   "commit": "7f8181362b",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3); upstream's own line, intake cd676cc6d6"
-  },
-  {
    "path": "engine/peanuts/import/nx_direct.c",
    "code": "90ca42d05f4b2026",
    "commit": "fc5edb0f37",

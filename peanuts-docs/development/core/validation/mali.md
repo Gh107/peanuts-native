@@ -100,7 +100,7 @@ Extended Stock Mali (`MaliStock`, `ShadowBufferPool`) vs `PanVK_faux123 v2.0.0` 
 
 #### Post-fix RG406V Stock Mali re-verification (`55bddd0b0`, `9c4441fd8`)
 
-Deep scanning of the six RG406V runtime logs exposed four Mali/HID issues resolved cleanly by `55bddd0b0` (`hle_hid.c`) and `9c4441fd8` (`vka_exec.c`, `vka_tex.c`, `vka_memu.*`, `vka_draw.c`, `vka_hal.*`):
+Deep scanning of the six RG406V runtime logs exposed four Mali/HID issues resolved cleanly by `55bddd0b0` (`host_os/hid.rs`) and `9c4441fd8` (`vka_exec.c`, `vka_tex.c`, `vka_memu.*`, `vka_draw.c`, `vka_hal.*`):
 
 1. **`testlab` (`9c4441fd8` vs `malistock.json`):** `9/9 PASS` (`NEW-FAIL=0`, `REGRESSION=0`, `40.96 FPS`, `11.98 / 24.41 ms`, `mem.leak_10k = 0.00 MiB`, `fg.chain_smoke = 22/22 hits`).
 2. ***Super Mario Odyssey* (`0100000000010000`, Stock Mali, `3,600+` frames):** `img_dead_sweep_locked` clamped against `vka_hal_tex_cache_budget_mb()` (`512 MiB` on `RG406V`) evicted `5 superseded (21.1 MiB), 110 orphaned (161.1 MiB)` under memory pressure, dropping live image cache from **`625 live / 625 MiB` (kept)** down to **`417 live / 386 MiB`** with **`25.6 FPS` median** (`28.0 ms` GPU p50), steady `2,526 MiB` peak footprint, `0` game `[RED]` lines, and clean rendering.

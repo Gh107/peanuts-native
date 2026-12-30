@@ -30,7 +30,7 @@ extern const hle_force_ent pn_hle_diag_force[6];   // the game's log, host_os/ga
 static void game_says(const char *text) { ((void (*)(const void *, const char *, size_t))pn_hle_diag_force[0].fn)(NULL, text, strlen(text)); }
 void plat_after_ns(uint64_t ns, void (*fn)(void *), void *ctx) { TRACE("<after %llu %d>", (unsigned long long)ns, ctx != NULL); late = fn; if (asked_at_once) { (is_rust ? dm_host_shutdown : old_dm_host_shutdown)("again"); late(ctx); } }
 void plat_on_signal(int sig, void (*fn)(void *), void *ctx) { TRACE("<on %d %d>", sig == SIGTERM, ctx != NULL); signalled = fn; }
-void dm_rec_finish(void) { TRACE("<record>"); }
+void dm_rec_finish(void) {}   // (nothing is recorded here: the Rust ends it itself)
 void dm_audio_suspend(int on) { TRACE("<audio %d>", on); }
 void dm_gfx_suspend(int on) { TRACE("<graphics %d>", on); }
 static void ends(int rust, const void *arg) {

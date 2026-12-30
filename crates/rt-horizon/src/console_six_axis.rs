@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The six-axis sensor of the console itself, through the calls of SDK 4 (engine/host/hle_hid.c): the handle a game gets for it.
+//! The six-axis sensor of the console itself, through the calls of SDK 4 (crates/rt-horizon/src/host_os/hid/motion.rs): the handle a game gets for it.
 //!
 //! The host has no such sensor. A game may set it up, start and stop it, and no states come, as with the later
 //! `SevenSixAxisSensor` calls. Those calls do nothing and stay in C.

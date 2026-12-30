@@ -16,7 +16,7 @@
 //! a simulation rate found by name, [`memory`] the reviewed rows of `DM_FPSLOCKER`, [`resolution`] the floor of a game's dynamic resolution, and
 //! [`console`] the lines of `DM_CTL` that look into the game's memory.
 
-mod console;
+pub(super) mod console;
 mod frostbite;
 mod limit;
 mod memory;

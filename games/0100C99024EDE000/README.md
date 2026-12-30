@@ -36,7 +36,7 @@ The NPDM declares 20 MB of system resource (`sys_resource 0x1400000`) and RE Eng
 ## Host fixes found on this game
 
 - **Save data at first boot:** no host change needed. The game's NACP sets `StartupUserAccount` (0x3025) to `1` (Required), so its save exists at launch as on a Switch. On an empty save folder the game asks `IsSaveDataExisting` once, hears yes, mounts, and creates and commits its save with the host's default answer.
-- **`nn::hid::InitializeGesture(int, int)` (`engine/host/hle_hid.c`):** SDK `20.5.15` imports the two-argument overload (`_ZN2nn3hid17InitializeGestureEii`); without an HLE hook the SDK version calls `sm::Initialize` and aborts with Result `0xe15`.
+- **`nn::hid::InitializeGesture(int, int)` (`crates/rt-horizon/src/host_os/hid/screen.rs`):** SDK `20.5.15` imports the two-argument overload (`_ZN2nn3hid17InitializeGestureEii`); without an HLE hook the SDK version calls `sm::Initialize` and aborts with Result `0xe15`.
 
 ## Frame rate
 

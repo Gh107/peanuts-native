@@ -42,7 +42,7 @@ unsafe extern "C" {
     safe fn vka_tex_follow_line(frame: u64);
     /// The panel's period, what the pacer ticks on, and the times on screen in refreshes.
     fn vka_panel_line(frame: u64, times: *const f64, n: u32, nominal: u64, tick: u64);
-    // host_os/fs.rs, hle_thread.c, rt-horizon host_os/fps_lock.rs, hle_hid.c, host_os/cheats.rs
+    // host_os/fs.rs, hle_thread.c, rt-horizon host_os/fps_lock.rs, rt-horizon host_os/hid.rs, host_os/cheats.rs
     fn dm_fs_time(open: *mut u64, read: *mut u64, bytes: *mut u64);
     fn dm_guest_wait_take(
         all: *mut u64,

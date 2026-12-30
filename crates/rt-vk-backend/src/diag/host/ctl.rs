@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Live control of the replay while the game runs (`peanuts-docs/development/android/TESTING.md`, "Live control"): the host's
-//! `DM_CTL` reader (`hle_hid.c` `ctl_main`, a thread that polls the file every 100 ms; the launcher points `DM_CTL` at
+//! `DM_CTL` reader (`rt-horizon host_os/hid/control.rs` `run`, a thread that polls the file every 100 ms; the launcher points `DM_CTL` at
 //! `<app files>/ctl.txt`) hands the replay's lines to [`dm_gfx_ctl`] here and to [`super::live`]:
 //!
 //! - `env KEY=VALUE`: a switch, from the next frame on; `env KEY=` clears it.
@@ -263,7 +263,7 @@ extern "C" fn vka_ctl_frame(f: u64) {
     }
 }
 
-/// The control thread (`hle_hid.c` `ctl_main`): 1 = a line for the replay, taken.
+/// The control thread (`rt-horizon host_os/hid/control.rs` `run`): 1 = a line for the replay, taken.
 ///
 /// # Safety
 ///

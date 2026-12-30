@@ -1,6 +1,6 @@
 """Play together, contract 3: PN_ONLINE* and PN_NEXTENDO_* come only from the launcher's start lines. Besides GameActivity.guard (test_online_env.py), every other way
 a line reaches the game's process leaves them out: the readiness check's environment (Readiness.gameEnv, ReadinessJvmTest), whatever the process holds before
-start (nxlaunch.c drop_online_env, compiled and run here), the DM_CTL control lines during the run (hle_hid.c) and a profile's fastboot_env (main.c)."""
+start (nxlaunch.c drop_online_env, compiled and run here), the DM_CTL control lines during the run (rt-horizon host_os/hid/control.rs) and a profile's fastboot_env (main.c)."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 NXLAUNCH = ROOT / 'app/src/main/cpp/nxlaunch.c'
-HID = ROOT / 'engine/host/hle_hid.c'
+CONTROL = ROOT / 'crates/rt-horizon/src/host_os/hid/control.rs'
 MAIN = ROOT / 'engine/host/main.c'
 READINESS = ROOT / 'app/src/main/java/dev/peanuts/app/Readiness.java'
 
@@ -27,16 +27,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('dev.peanuts.online.OnlineEnv.launcherOnly(k)', body[:body.index('\n    }\n')])
 
     def test_control_lines_refuse_them(self):
-        t = HID.read_text(encoding='utf-8')
-        refuse = t.index('if (!strncmp(k, "PN_ONLINE", 9) || !strncmp(k, "PN_NEXTENDO_", 12))')
-        self.assertEqual(t.count('!strncmp(line, "env ", 4)'), 1, 'one env handler')
-        handler = t.index('if (!strncmp(line, "env ", 4)) {')
-        self.assertLess(handler, refuse, 'the refusal is in the handler')
-        refusal = t[refuse:t.index('}', refuse)]
-        self.assertIn('(int)strcspn(k, "= "), k', refusal)   # the key is logged, never the value
-        self.assertRegex(refusal, r'\n\s*continue;\s*$', 'and the line is left')
-        for sets in ('dm_gfx_ctl_env(', 'setenv(', 'pn_env_set_override('):   # Android's way in, and the host's
-            self.assertLess(refuse, t.index(sets, handler), 'the refusal comes before ' + sets)
+        t = CONTROL.read_text(encoding='utf-8')
+        self.assertEqual(t.count('after("env ")'), 1, 'one env handler')
+        self.assertIn('set_switch(', t[t.index('after("env ")'):][:200])
+        handler = t[t.index('fn set_switch('):]
+        handler = handler[:handler.index('\n}\n')]
+        refuse = handler.index('if line.starts_with(b"PN_ONLINE") || line.starts_with(b"PN_NEXTENDO_")')
+        refusal = handler[refuse:handler.index('} else if', refuse)]
+        self.assertIn("matches!(c, b'=' | b' ')", refusal)   # the key is logged, never the value
+        self.assertLess(refuse, handler.index('dm_gfx_ctl_env('), 'the refusal comes before the way in')
+        self.assertEqual(t.count('dm_gfx_ctl_env('), 2, 'and there is no other: its declaration and this')
 
     def test_fastboot_refuses_them(self):
         t = MAIN.read_text(encoding='utf-8')

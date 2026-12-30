@@ -980,6 +980,60 @@ pub fn frostbite_settings() -> bool {
     pn_env_get("DM_FB_SET").is_some_and(|v| !v.is_empty())
 }
 
+/// `DM_KEYS`: scripted input, or `@<file>` with it (`rt-horizon` `host_os/hid/keys.rs`).
+pub fn input_script() -> Option<&'static CStr> {
+    pn_env_get("DM_KEYS").filter(|v| !v.is_empty())
+}
+
+/// `DM_REC`: the file player 1's input is recorded to (`host_os/hid/record.rs`).
+pub fn input_record() -> Option<&'static CStr> {
+    pn_env_get("DM_REC").filter(|v| !v.is_empty())
+}
+
+/// `DM_CTL`: the file whose new lines drive the game (`host_os/hid/control.rs`).
+pub fn control_file() -> Option<&'static CStr> {
+    pn_env_get("DM_CTL").filter(|v| !v.is_empty())
+}
+
+/// `DM_RUMBLE_LOG`, asked at each use: what a game sends to the motors, in the log.
+pub fn rumble_log() -> bool {
+    pn_env_get("DM_RUMBLE_LOG").is_some()
+}
+
+/// The switches of the motion sensors (`host_os/hid/motion.rs`).
+pub struct Motion {
+    /// `DM_MOTION`: off for 0.
+    pub off: bool,
+    /// `DM_MOTION_AXES`: a controller's axes in the Switch's frame, "x,-z,y".
+    pub axes: Option<&'static CStr>,
+    /// `DM_MOTION_ACC_SIGN` below 0: its acceleration points the other way.
+    pub acceleration_turned: bool,
+    /// `DM_MOTION_SENS`: what the phone's rotation rates are multiplied by at the start.
+    pub sensitivity: Option<f32>,
+    /// `DM_MOTION_LOG`.
+    pub log: bool,
+    /// `DM_PHONE_MOTION`: the phone's own sensors never (0), always (1) or when no controller has any (-1, `auto`).
+    pub phone: i32,
+}
+
+pub fn motion() -> Motion {
+    let number = |key| pn_env_get(key).map(atof);
+    let whole = |key| get_var(key).map(|v| atoi(&v));
+    Motion {
+        off: whole("DM_MOTION") == Some(0),
+        axes: pn_env_get("DM_MOTION_AXES"),
+        acceleration_turned: number("DM_MOTION_ACC_SIGN").is_some_and(|sign| sign < 0.0),
+        sensitivity: number("DM_MOTION_SENS")
+            .filter(|v| *v > 0.0)
+            .map(|v| v as f32),
+        log: whole("DM_MOTION_LOG").is_some_and(|on| on != 0),
+        phone: match pn_env_get("DM_PHONE_MOTION") {
+            Some(v) if v != c"auto" => i32::from(whole("DM_PHONE_MOTION") != Some(0)),
+            _ => -1,
+        },
+    }
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

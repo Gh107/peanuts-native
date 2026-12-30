@@ -46,6 +46,13 @@ int dm_guest_as_contains(uintptr_t a) { return a - (uintptr_t)gas < GAS; }
 void svc_guest_range(uint8_t **base, size_t *size) { *base = as_ready ? gas : NULL; *size = as_ready ? GAS : 0; }
 void dm_guest_alias_range(uint64_t *base, size_t *cap) { if (base) *base = !as_ready ? 0 : alias_right ? (uint64_t)(uintptr_t)gas + 0x10000000 : (uint64_t)(uintptr_t)heap; if (cap) *cap = as_ready ? HEAP : 0; }
 uint64_t dm_cheats_keys(void) { return held; }
+// The buttons 0 to 15 and the sticks' directions 16 to 23, for the C and on the front end's path (hid.rs) for the Rust
+void dm_input_set(uint64_t, int32_t, int32_t, int32_t, int32_t);
+static void hold(uint64_t v) {
+    int32_t a[4]; for (int i = 0; i < 4; i++) { int up = i & 1, at = 16 + i / 2 * 4 + up, one = v >> at & 1, other = v >> (at + 2) & 1; a[i] = one ? up ? 32767 : -32767 : other ? up ? -32767 : 32767 : 0; }
+    uint64_t axes = (uint64_t)(uint16_t)a[0] | (uint64_t)(uint16_t)a[1] << 16 | (uint64_t)(uint16_t)a[2] << 32 | (uint64_t)(uint16_t)a[3] << 48;
+    held = pn_hz_pad_merge(v & 0xffff, &axes, 1).buttons; dm_input_set(v & 0xffff, a[0], a[1], a[2], a[3]);
+}
 static char moddir[200];
 const char *dm_main_dir(void) { return moddir; }
 static int stops, stop_fails, stood_inside, in_stop, page_odd;
@@ -144,7 +151,7 @@ static void vm_and_memory(int rust, const void *a) {   // the registers a pass s
     CHECK(rd(0x43A0) == 0x10 && strstr(row("Fail"), "access:no effect: 2 accesses out of mapped memory"), "a failed load keeps the register, the failure is counted: %s", row("Fail"));
     CHECK(rd(0x43C0) == 1 && rd(0x43C8) == 0x5A5A && rd(0x43D8) == 0x33 && gas[0x200] == 0x77 && sdk[0x100] == 0x33 && sdk[0x2000] == 2 && !sdk[0x8000], "reads and writes in reach land, the others do nothing");
     CHECK(heap[0x10] == 0x2A && gas[0x20] == 5 && strstr(row("Loop0"), "refused\t\tother:over 4000000 instructions") && strstr(row("Else0"), "refused\t\tother:mismatched else"), "the heap once it is open; a runaway loop and a lone else are off");
-    alias_right = 1; held = 3; for (int i = 0; i < 9; i++) { pass(); if (i == 4) held = 1; look(); } held = 0; pass(); held = 1; pass(); look(); ticks += 2000000000; pass(); look(); ticks += 10; pass(); look();
+    alias_right = 1; hold(3); for (int i = 0; i < 9; i++) { pass(); if (i == 4) hold(1); look(); } hold(0); pass(); hold(1); pass(); look(); ticks += 2000000000; pass(); look(); ticks += 10; pass(); look();
     uint64_t p = (uint64_t)(uintptr_t)img + 0x4300; memcpy(img + 0x43B0, &p, 8); pass(); look(); CHECK(rd(0x43B8) == 0xAABBCCDD && !strcmp(row("Ptr"), "Ptr\ton\t\t"), "once the pointer is set the chase works and the note goes");
     p = (uint64_t)(uintptr_t)img + 0xC000; memcpy(img + 0x43B0, &p, 8); set("P2", 0); pass(); look(); CHECK(!rd(0x43E0), "the registers are reset at the start of every pass");
 }
@@ -162,7 +169,7 @@ static void code_words(int rust, const void *a) {   // code written with the gam
     int s = stops; set("Restore Code", 1), set("Money", 1); for (int i = 0; i < 20; i++) pass();
     look(); CHECK(rd(0x400) == 0xB9004009 && stops == s + 1, "the same pass's undo is no write"); set("Restore Code", 0);
     set("Reads it", 1); set("Money", 0); pass(); set("Money", 1); pass(); look(); CHECK(rd(0x4500) == 1, "a conditional sees a code word queued earlier in the pass");
-    s = stops; set("Speed x8", 1); for (int i = 0; i < 40; i++) { held = i / 10 & 1 ? 1ull << 8 : 0; pass(); } held = 0; pass(); look(); CHECK(stops == s + 4 && !strcmp(row("Speed x8"), "Speed x8\ton\tcode,hold\t"), "a stop only when the key changes: %d", stops - s);
+    s = stops; set("Speed x8", 1); for (int i = 0; i < 40; i++) { hold(i / 10 & 1 ? 1ull << 8 : 0); pass(); } hold(0); pass(); look(); CHECK(stops == s + 4 && !strcmp(row("Speed x8"), "Speed x8\ton\tcode,hold\t"), "a stop only when the key changes: %d", stops - s);
     set("Site", 1), set("Edge", 1), set("Near", 1), set("Key", 1), set("Odd", 1), set("Last", 1); pass(); look(); pass(); look();
     CHECK(rd(0x304) == 0x14000123 && !rd(0x300) && rd(0x308) == 0xD503201F && strstr(row("Site"), "Site\trefused\t\trewritten:writes main+0x304, which the rewriter changed or moved") && strstr(row("Key"), "refused\t\tregion:write at main+0xC000 is past the game's image"), "a rewritten word and the host's pages are refused: %s", row("Site"));
     set("Money", 0); pass(); stop_fails = -1; s = stops; set("Money", 1); pass(); look(); CHECK(rd(0x400) == 0xB9004008 && strstr(row("Money"), "on\tcode,wait\twait:the game's threads did not stop in time"), "threads that do not stop: it waits");
@@ -229,7 +236,7 @@ static void a_game_s_file(int rust, const void *a) {   // the cheat files of two
         for (uint64_t at = 0; at < HEAP; at += 8) { uint64_t v = R(3) ? (uint64_t)R(300) : (uint64_t)(uintptr_t)img + 0x4000 + 8 * (uint64_t)R(0xF00); memcpy(heap + at, &v, 8); }
         const char *s = status(); static char names[400][160]; int n = 0; while (*s && n < 400) { snprintf(names[n++], 160, "%.*s", (int)strcspn(s, "\t"), s); s = strchr(s, '\n') + 1; }
         for (int i = 0; i < n; i++) if (!round || !R(20)) DO(nxhost_cheat_set)(names[i], !round || R(3));
-        held = rnd() & rnd() & 0xFFFFFF; pass(); look();
+        hold(rnd() & rnd() & 0xFFFFFF); pass(); look();
     }
 }
 
@@ -261,7 +268,7 @@ static void at_random(int rust, const void *a) {
         switch (R(16)) {
             case 0: if (R(3)) break; t[0] = 0; for (int n = R(9); n >= 0; n--) random_cheat(t, sizeof t); if (R(5)) put("1111111111111111.txt", t); else gone("1111111111111111.txt"); if (!R(4)) put("1111111111111111.enabled", PICK(names)); reload(); break;
             case 1: case 2: case 3: case 4: DO(nxhost_cheat_set)(PICK(names), R(4) != 0); break;
-            case 5: held = (uint64_t)R(4); break;
+            case 5: hold((uint64_t)R(4)); break;
             case 6: stop_fails = R(3) ? 0 : -1 - R(2); break;
             case 7: stood_inside = !R(4); break;
             case 8: heap_open = R(4) ? HEAP : 0; break;

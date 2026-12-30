@@ -191,8 +191,6 @@
     },
     "engine/host/hle_coop.h": 46,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_haptics.h": 13,
-    "engine/host/hle_hid.c": 1085,
     "engine/host/hle_mod.c": 10,
     "engine/host/hle_svc.c": 1038,
     "engine/host/hle_thread.c": 1908,
@@ -292,14 +290,6 @@
     "engine/host/tests/t_guest_layout.c": 62,
     "engine/host/tests/t_haptics.c": 54,
     "engine/host/tests/t_heap_size.c": 145,
-    "engine/host/tests/t_hid.c": {
-      "ceiling": 813,
-      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_hid_stubs.c": {
-      "ceiling": 7,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/host/tests/t_lockspin.c": 285,
     "engine/host/tests/t_mod.c": {
       "ceiling": 124,
@@ -321,7 +311,6 @@
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,
     "engine/host/tests/t_peanuts_frametime.c": 64,
-    "engine/host/tests/t_peanuts_hid_stubs.c": 5,
     "engine/host/tests/t_peanuts_host.c": {
       "ceiling": 252,
       "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake 15348bac7b (#3923)"
@@ -333,7 +322,6 @@
     "engine/host/tests/t_peanuts_local.c": 228,
     "engine/host/tests/t_peanuts_lockspin_host.c": 50,
     "engine/host/tests/t_peanuts_nroarena.c": 169,
-    "engine/host/tests/t_peanuts_padgate.c": 83,
     "engine/host/tests/t_peanuts_stopworld.c": 311,
     "engine/host/tests/t_peanuts_syncstress.c": 612,
     "engine/host/tests/t_peanuts_yieldpace.c": 134,
@@ -352,7 +340,7 @@
     "engine/host/tests/t_sa_align.c": 35,
     "engine/host/tests/t_svc_memory.c": 695,
     "engine/host/tests/t_symbols.c": 108,
-    "engine/host/tests/t_system_event.c": 188,
+    "engine/host/tests/t_system_event.c": 187,
     "engine/host/tests/t_thread_leak.c": 35,
     "engine/host/tests/t_touch.c": 60,
     "engine/host/tests/t_touch_hist.c": 45,

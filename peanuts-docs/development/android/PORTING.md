@@ -86,7 +86,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `host_os/fs.rs`, `rt-horizon/src/save_sync.rs` | `getxattr` / `setxattr` / `removexattr` with `XATTR_NOFOLLOW`, `ENOATTR` | `lgetxattr` / `lsetxattr` / `lremovexattr` in the `user.` namespace, `ENODATA` | done |
 | `hle_fdstat.c` (now `crates/rt-memory/src/fd_log.rs`) | `fcntl(F_GETPATH)`, `getdtablesize` | `/proc/self/fd/N`, `getrlimit(RLIMIT_NOFILE)` | done |
 | `rt-horizon/src/save_sync.rs` | `sysctlbyname("hw.model")`, `st_mtimespec` | `ro.product.manufacturer` + `ro.product.model`, `st_mtime` | done |
-| `hle_hid.c` | `mergesort` (BSD) | a stable merge sort (`plat_sort_stable`) | done |
+| `host_os/hid.rs` | `mergesort` (BSD) | a stable merge sort (`plat_sort_stable`) | done |
 | `hle_audio.c` | AudioToolbox `AudioUnit` (DefaultOutput / RemoteIO) | AAudio (`AAudioStreamBuilder`, a data callback that calls the existing `pull_device`) | done (not run on a phone) |
 | `hle_movie.c` | AudioToolbox `AudioConverter` (AAC) | `AMediaCodec` `audio/mp4a-latm` with csd-0 = the AudioSpecificConfig (`crates/rt-horizon/src/movie_aac.rs`) | done (not run on a phone) |
 | `hle_movie_avc.c`, `hle_codec_video.c` (now `host_os/codec_video.rs`) | VideoToolbox H.264 | `AMediaCodec` `video/avc` with ByteBuffer output, copied out as NV12 / RGBA through the `mavc_*` interface (`movie_avc/mod.rs`) | done (not run on a phone) |

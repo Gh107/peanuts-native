@@ -22,7 +22,7 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
 // some out), def = the preselected user; the calling thread blocks until one is picked. The picked index, -1 for a cancel, -2 when the front end has no picker (the host
 // then takes the preselected user). Android: the launcher's picker (front_android.rs); elsewhere a weak default returns -2
 int front_user_select(const char *const *names, const int *offered, int n, int def);
-// Controller applet (nn::hid::ShowControllerSupport, hle_hid.c): the front end shows the join screen for the game's argument (pn_horizon.h: PnJoinArg) and the calling thread
+// Controller applet (nn::hid::ShowControllerSupport, host_os/hid/applet.rs): the front end shows the join screen for the game's argument (pn_horizon.h: PnJoinArg) and the calling thread
 // blocks until it ends; the joined controllers are then the game's players (dm_pad_players). 1 OK with *count players, 0 canceled, -2 when the front end has no join screen
 // (the host then answers at once with the controllers already connected). Android: the launcher's screen (front_android.rs); elsewhere a weak default returns -2
 int front_controller_support(const void *arg, int *count);   // arg: a const PnJoinArg *
@@ -36,5 +36,5 @@ void dm_host_preload_start(int argc, char **argv);
 // The host converts to the panel coordinates the game reads, 1280x720 (x·1280, y·720), and latches short taps (a down and up between two reads is reported at least once). May be called from any thread.
 typedef struct { uint32_t id; float x, y; } dm_touch;
 void dm_touch_set(const dm_touch *t, int n);
-void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; hle_hid.c): as dm_touch_set, but never recorded by DM_REC
+void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; host_os/hid/control.rs): as dm_touch_set, but never recorded by DM_REC
 

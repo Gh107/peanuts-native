@@ -22,8 +22,6 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::SeqCst};
 unsafe extern "C" {
     /// `plat.h`: the callback on a host thread after `ns`.
     safe fn plat_after_ns(ns: u64, callback: extern "C" fn(*mut c_void), context: *mut c_void);
-    /// `hle_hid.c`: `DM_REC`'s held state and buffered steps.
-    safe fn dm_rec_finish();
     safe fn dm_audio_suspend(on: c_int);
     safe fn dm_gfx_suspend(on: c_int);
 }
@@ -170,7 +168,7 @@ fn ask(request: &Request) {
     if !taken {
         return;
     }
-    dm_rec_finish();
+    super::super::hid::finish_recording();
     dm_cheats_exit(); // a clean exit: no safe mode for the cheats at the next start
     // SAFETY: ends the process.
     unsafe { libc::_exit(0) }

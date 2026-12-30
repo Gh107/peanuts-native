@@ -298,7 +298,7 @@
 #define PN_IKB_MAX 4
 
 /**
- * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
+ * Maximum number of expanded scripted steps (`crates/rt-horizon/src/host_os/hid.rs` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
 
@@ -2079,7 +2079,7 @@ typedef struct PnIkbCalc {
 } PnIkbCalc;
 
 /**
- * One scripted input step (`engine/host/hle_hid.c` `key_step`).
+ * One scripted input step.
  */
 typedef struct PnKeyStep {
     /**

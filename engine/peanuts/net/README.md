@@ -103,7 +103,7 @@ version for this exact main, as `GetDisplayVersion` answers it, and no claim for
 ## Settings
 
 `PN_ONLINE`, `PN_ONLINE_*` and legacy `PN_NEXTENDO_*` are launcher-only (`dev.peanuts.online.OnlineEnv`): refused by
-`GameActivity.guard`, `hle_hid.c`, and `main.c`, and dropped before start in `nxlaunch.c`. `PN_NET_TRACE` is a diagnostic
+`GameActivity.guard`, `host_os/hid.rs`, and `main.c`, and dropped before start in `nxlaunch.c`. `PN_NET_TRACE` is a diagnostic
 switch and may come from `env.txt`.
 
 | Key | Meaning |

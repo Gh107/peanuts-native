@@ -38,8 +38,6 @@ unsafe extern "C" {
     fn hle_signal_system_event(event: *mut c_void);
     fn hle_clear_system_event(event: *mut c_void);
     safe fn dm_thread_native_wait(entering: c_int);
-    /// `hle_hid.c`: player 1's controller moves between No1 and Handheld with the mode.
-    safe fn dm_hid_opmode_changed();
 }
 
 // ---------- The operation mode: 0 handheld, 1 console (docked) ----------
@@ -383,7 +381,7 @@ fn change(mode: i32, scale: i32) {
             // SAFETY: an event of the game's that was bound.
             unsafe { hle_signal_system_event(event.load(SeqCst)) };
         }
-        dm_hid_opmode_changed();
+        super::hid::operation_mode_changed();
     }
     if t.scale_changed && WANTS_SCALE.load(SeqCst) {
         push(PN_OE_MSG_GFXSCALE);

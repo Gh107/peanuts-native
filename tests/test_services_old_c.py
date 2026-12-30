@@ -64,6 +64,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_fps_lock(self) -> None:
         self.same("fps_lock", "-Wl,--wrap=clock_gettime")
 
+    def test_hid(self) -> None:
+        self.same("hid", "-Wl,--wrap=clock_gettime", "-Wno-misleading-indentation", ROOT / "crates/rt-horizon/tests/old_c/hid_front.c")
+
     def test_oe(self) -> None:
         self.same("oe", "-Wno-misleading-indentation")
 

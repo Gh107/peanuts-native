@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The touch screen's entry points for the front end and `hle_hid.c`, and its log (`DM_TOUCH_LOG`). What a read gives, the reads
+//! The touch screen's entry points for the front end and `host_os/hid/screen.rs`, and its log (`DM_TOUCH_LOG`). What a read gives, the reads
 //! before it and the gestures are [`crate::touch`]'s.
 //!
 //! How a game reads (main 0x1b65260): it clears 16 states, asks for 16 and looks at state 0 only, at the touch count and each point's
@@ -24,7 +24,7 @@ const LINES: u32 = 500;
 
 type Observer = unsafe extern "C" fn(touches: *const PnTouch, n: i32);
 
-/// Set by `hle_hid.c` for `DM_REC`, which records what the front end pushes.
+/// Set by `host_os/hid/record.rs` for `DM_REC`, which records what the front end pushes.
 #[unsafe(no_mangle)]
 #[allow(non_upper_case_globals)]
 pub static dm_touch_observer: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -35,7 +35,7 @@ pub static dm_touch_observer: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_
 /// As [`dm_touch_script`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dm_touch_set(touches: *const PnTouch, n: i32) {
-    // SAFETY: the caller's contract; the observer is one of hle_hid.c's.
+    // SAFETY: the caller's contract; the observer is one of host_os/hid.rs's.
     unsafe {
         dm_touch_script(touches, n);
         let observer = dm_touch_observer.load(Relaxed);

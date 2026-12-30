@@ -39,7 +39,7 @@ void hle_bind_system_event(void *ev, int autoclear) { TRACE("<bind"); arg(ev); T
 void hle_signal_system_event(void *ev) { TRACE("<signal"); arg(ev); TRACE(">"); }
 uint64_t hle_system_event_binding(void *ev) { (void)ev; return (uint64_t)bound; }
 static _Atomic int ticked; int hle_signal_system_event_binding(uint64_t binding) { (void)binding; __atomic_fetch_add(&clock_ns, 16666666, __ATOMIC_RELAXED); return ticked++ < ticks_left; }
-uint32_t hle_hid_connected_npad(void) { return 0x20; }
+uint32_t hle_hid_connected_npad(void);   // hid.rs's
 static int class; void dm_host_helper_qos(plat_qos_t q) { class = (int)q; }
 uint64_t vka_panel_tick(uint64_t period) { TRACE("<panel %llu>", (unsigned long long)period); return 1000; }
 uint64_t pn_sched_latency_slip(uint64_t *seen) { (void)seen; return 0; }

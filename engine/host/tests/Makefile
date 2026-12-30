@@ -48,7 +48,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 run: $(B)/t_android_compwake   # (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_touch_hist   # host_os/touch.rs touch_history (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
-run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
+run: $(B)/t_motion $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
 	$(B)/t_touch
 	$(B)/t_touch_hist
 	$(B)/t_gesture
@@ -61,7 +61,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_vorbis_divides
 	$(B)/t_motion
 	$(B)/t_pad_motion
-	TMPDIR="$(abspath $(B))" $(B)/t_hid
 	$(B)/t_haptics
 	$(B)/t_guest_layout
 	$(B)/t_pack_modules
@@ -236,14 +235,7 @@ run: $(B)/t_pad_motion
 $(B)/t_pad_motion: t_pad_motion.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c $(call RT_LINK,horizon)
 # nxnative 84e63860, account::GetUserId takes any handle
-# On Linux built as if for Android, with t_hid_stubs.c for what hle_hid.c names in files it does not link (-Wno-format: hle_hid.c prints uint64_t with %llx)
-HID_LINUX = $(if $(filter Linux,$(shell uname -s)),$(ASIF) -Wno-format)
-HID_LINUX_SRC = $(if $(filter Linux,$(shell uname -s)),t_hid_stubs.c -lpthread -lm)
-$(B)/t_hid: t_hid.c t_hid_stubs.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(HID_LINUX) -I.. $(GINC) -o $@ t_hid.c $(HID_LINUX_SRC) $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c $(call RT_LINK,horizon)
-$(B)/t_haptics: t_haptics.c ../hle_haptics.h ../dm_input.h $(RT_LIB) | $(B)
+$(B)/t_haptics: t_haptics.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c $(call RT_LINK,horizon)
 $(B)/t_condvar: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wno-unused-function -DDM_TEST_HOOKS -I.. $(GINC) -o $@ t_condvar.c t_condvar_stub.c ../hle_thread.c $(call RT_LINK,scheduler) $(PLAT_LIB)
@@ -272,7 +264,7 @@ $(B)/t_movie_vui: t_movie_vui.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 FORCE:
 $(B):
 	mkdir -p $@
-.PHONY: run tsan
+.PHONY: run
 # rt-memory/src/guest_layout.rs (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
 $(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c $(call RT_LINK,memory)
@@ -287,8 +279,6 @@ resolution: $(B)/t_resolution
 	$(B)/t_resolution 1 60 old
 	$(B)/t_resolution 1 30 wrong
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps asia || exit 1; done; done
-tsan: $(B)/t_hid_tsan
-	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
 MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle.h ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(RT_LIB)
@@ -331,7 +321,7 @@ notify-scheduler: $(B)/t_notify_sched
 	$(B)/t_notify_sched --all-peers
 
 # Sanitizer builds (../../sanitizers/sanitizers.mk): make asan runs every test of run under ASan and UBSan; make tsan-threads runs the tests that start threads under TSan
-# (t_hid and t_svc_memory have their own TSan targets above: tsan, memory-tsan)
+# (t_svc_memory has its own TSan target above: memory-tsan)
 include ../../sanitizers/sanitizers.mk
 .PHONY: asan tsan-threads tsan-threads-run
 asan:
@@ -637,21 +627,18 @@ peanuts-local: $(B)/t_peanuts_local
 
 # the host side of the companion runtime, on a Linux PC: make GAME=<id> peanuts-host (in `run` on a Linux host). The host's files are compiled as they
 # are, as if for Android (their declarations; what differs on a PC is replaced in each test). t_peanuts_stopworld: every game thread stopped (hle_thread.c
-# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads. t_peanuts_padgate: the pad before the gate and the gate over what the game reads
-# (hle_hid.c dm_pad_raw / dm_pad_gate), over t_hid.c's stand-ins. t_peanuts_host: engine/peanuts/peanuts.c's tick thread, presence, pad reads and guarded reads
+# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads.
+# t_peanuts_host: engine/peanuts/peanuts.c's tick thread, presence, pad reads and guarded reads
 PN_ASIF = -D__ANDROID__=1 -D__aarch64__=1 -D_ASM_X86_SIGCONTEXT_H -include stdbool.h
 .PHONY: peanuts-host
-peanuts-host: $(B)/t_peanuts_stopworld $(B)/t_peanuts_padgate $(B)/t_peanuts_host $(B)/t_peanuts_frametime
+peanuts-host: $(B)/t_peanuts_stopworld $(B)/t_peanuts_host $(B)/t_peanuts_frametime
 # Twice at most: on a busy computer its stops miss their 200 ms now and then (4 of 60 runs on a CI runner); whether a phone's can is not known
 	$(B)/t_peanuts_stopworld || $(B)/t_peanuts_stopworld
-	TMPDIR="$(abspath $(B))" $(B)/t_peanuts_padgate
 	$(B)/t_peanuts_host "$(abspath $(B))"
 	$(B)/t_peanuts_frametime
 ifeq ($(shell uname -s),Linux)
 run: peanuts-host
 endif
-$(B)/t_peanuts_padgate: t_peanuts_padgate.c t_hid.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_hid.c ../dm_input.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_padgate.c t_hid_stubs.c t_peanuts_hid_stubs.c $(call RT_LINK,horizon) $(PLAT_LIB)
 # Keep guest_spin and helper_spin inside their guest sections. The pause
 # handler ignores PCs inside libgcc's out-of-line ARM64 atomic helpers.
 $(B)/t_peanuts_stopworld: t_peanuts_stopworld.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)

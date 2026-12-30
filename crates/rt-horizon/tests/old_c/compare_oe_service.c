@@ -17,7 +17,7 @@ int dm_opmode(void); void dm_set_opmode(int m); void dm_applet_enter(const char 
 #define HID_void old_hid_default(void)
 #define HID_ told_hid()
 #define dm_hid_opmode_changed(...) HID_##__VA_ARGS__
-static void told_hid(void) { TRACE("<hid>"); }
+int hle_signal_bound_system_event(void *ev); static void told_hid(void) { hle_signal_bound_system_event(NULL); hle_signal_bound_system_event(NULL); }   // the events of No1 and Handheld, which `begin` binds for the Rust
 #include "../../../../archive/c-reference/engine/host/hle_oe.c"
 #undef dm_opmode
 #undef dm_set_opmode
@@ -29,21 +29,21 @@ static void told_hid(void) { TRACE("<hid>"); }
 #undef nxhost_exec_program_callback
 #undef nxhost_graphics_mode_set
 #undef dm_hid_opmode_changed
-void dm_hid_opmode_changed(void) { told_hid(); }
 int dm_opmode(void), dm_lang_index(void), dm_program_return(int index); void dm_applet_enter(const char *name), dm_applet_leave(void), dm_focus_set(int st), nxhost_graphics_mode_set(int scale, int m), nxhost_exec_program_callback(oe_exec_fn fn, void *ctx);
-extern const hle_force_ent pn_hle_oe_force[62];
+extern const hle_force_ent pn_hle_oe_force[62], pn_hle_hid_force[41];
 #define EITHER(name) (is_rust ? name : old_##name)
 
 // ---------- The rest of the host ----------
 dm_game_profile_t g_profile; static uint8_t events[8][0x80]; static int real_clock, waits; static volatile int leaves_late;
 uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return real_clock ? (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec : 0; }
 static void arg(const void *p) { uintptr_t d = (uintptr_t)p - (uintptr_t)events; if (d < sizeof events) TRACE(" e%d", (int)(d / 0x80)); else TRACE(" queue's"); }   // (each side has its own event of the queue)
-void hle_bind_system_event(void *ev, int autoclear) { TRACE("<bind"); arg(ev); TRACE(" %d>", autoclear); }
+static int quiet; int hle_signal_bound_system_event(void *ev) { (void)ev; TRACE("<style>"); return 1; }
+void hle_bind_system_event(void *ev, int autoclear) { if (quiet) return; TRACE("<bind"); arg(ev); TRACE(" %d>", autoclear); }
 void hle_signal_system_event(void *ev) { TRACE("<signal"); arg(ev); TRACE(">"); }
 void hle_clear_system_event(void *ev) { TRACE("<clear"); arg(ev); TRACE(">"); }
 void dm_thread_native_wait(int entering) { if (entering) __atomic_add_fetch(&waits, 1, __ATOMIC_SEQ_CST); }
 void dm_audio_suspend(int on) { TRACE("<audio %d>", on); } void dm_gfx_suspend(int on) { TRACE("<graphics %d>", on); } void guest_clock_freeze_for(int reason, int on) { TRACE("<clock %d %d>", reason, on); }
-void dm_rec_finish(void) { TRACE("<record>"); } static void (*late)(void *);
+void dm_rec_finish(void) {} static void (*late)(void *);
 void plat_after_ns(uint64_t ns, void (*fn)(void *), void *ctx) { TRACE("<after %llu>", (unsigned long long)ns); late = fn; if (leaves_late) fn(ctx); }
 void *guest_sym(const char *name) { (void)name; abort(); }
 
@@ -53,6 +53,8 @@ typedef struct { const char *opmode, *scale, *lang, *previous; int mode, boost; 
 static void begin(int rust, const setup *s) {
     is_rust = rust; g_profile.opmode = (uint32_t)s->mode; g_profile.perf_boost = (uint32_t)s->boost; env("DM_OPMODE", s->opmode); env("DM_GRAPHICS_SCALE", s->scale); env("DM_LANG", s->lang); env("DM_PREV_PROGRAM", s->previous);
     if (rust) pn_hz_app_profile(&(PnAppProfile){.opmode = s->mode, .perf_boost = s->boost != 0});
+    quiet = 1; static uint8_t style[2][0x80]; if (rust) for (int i = 0; i < 41; i++) if (strstr(pn_hle_hid_force[i].name, "BindNpadStyleSetUpdateEvent")) for (uint32_t n = 0; n < 2; n++) ((void (*)(const uint32_t *, void *, int))pn_hle_hid_force[i].fn)(&(uint32_t){n ? 0x20 : 0}, style[n], 1);
+    quiet = 0;
 }
 static int is(const char *name, const char *part) { return strstr(name, part) != NULL; }
 static void every_call(int rust, const void *a) {

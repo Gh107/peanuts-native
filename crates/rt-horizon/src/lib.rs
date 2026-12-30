@@ -14,7 +14,7 @@
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`host_os/cheats.rs`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`host_os/cheats.rs`).
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`host_os/time.rs`).
-//! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
+//! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`host_os/hid/absent.rs`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
 //! - [`diag`]: repeat counts for consecutive guest log lines (`host_os/game_log.rs`).
@@ -37,7 +37,7 @@
 //!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`host_os/swkbd.rs`).
 //! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
-//! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
+//! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`host_os/hid/control.rs`).
 //! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`host_os/oe.rs`, `host_os/system.rs`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from.
 //! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
@@ -53,14 +53,14 @@
 //! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`host_os/oe.rs`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
 //! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
-//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
+//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `host_os/hid/applet.rs`).
 //! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
-//! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
+//! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`host_os/hid.rs`).
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
 //! - `romfs_image`: a RomFS image file's index, read and checked (`host_os/fs/image.rs`).
 //! - [`save_notice`]: the player told that the game could not save (`host_os/fs.rs`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
-//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
+//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`host_os/hid.rs`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`host_os/swkbd.rs`).
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).

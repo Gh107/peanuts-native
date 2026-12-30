@@ -20,8 +20,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
 unsafe extern "C" {
     /// `hle_thread.c`: an event of the game's bound to a kernel event.
     fn hle_bind_system_event(event: *mut c_void, autoclear: c_int);
-    /// `hle_hid.c`: the npad of player 1's controller.
-    safe fn hle_hid_connected_npad() -> u32;
 }
 
 // ---------- nfc ----------
@@ -84,7 +82,7 @@ unsafe extern "C" fn list_devices(out: *mut [u32; 2], n: *mut c_int, room: c_int
 
 unsafe extern "C" fn npad_of_device(out: *mut u32) -> u32 {
     // SAFETY: the game's.
-    unsafe { out.write(hle_hid_connected_npad()) };
+    unsafe { out.write(super::hid::hle_hid_connected_npad()) };
     OK
 }
 

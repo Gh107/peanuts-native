@@ -58,7 +58,6 @@ int dm_sdk_ounce(void) { return 0; }
 int dm_game_imports(const char *prefix) { (void)prefix; return 1; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
-uint32_t hle_hid_connected_npad(void) { return 0; }
 static uint32_t create_event(void *p, int mode, int interprocess) {
     (void)mode; assert(interprocess);
     uint64_t r[32] = {0}; assert(svc_thread(0x45, r) && !r[0]);

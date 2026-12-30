@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	front_controller_support			gone			replaced by rt-host front_android.rs, whose own was the one linked

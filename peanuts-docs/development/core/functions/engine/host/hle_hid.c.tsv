@@ -10,21 +10,221 @@ function	style_for_player			moved	crates/rt-horizon/src/pads.rs::on	crates/rt-ho
 function	unsupported_players			moved	crates/rt-horizon/src/pads.rs::unsupported	crates/rt-horizon/src/pads.rs::a_fifth_controller_is_not_used_in_a_four_player_game	
 branch	if (p < 0 || p >= DM_PLAYERS || n <= 0)	motion_live_hist		gone			replaced by motion_source (p, for motion_live too) and motion_live_hist (n)
 branch	if (!motion_map_parse(&g_motion_map, pn_env_get("DM_MOTION_AXES")))	motion_env		moved	crates/rt-horizon/src/motion.rs::pn_hz_motion_map	crates/rt-horizon/src/motion.rs::a_malformed_map_is_the_identity	
-function	six_sample_live		f2835eca77	moved	crates/rt-horizon/src/motion_sample.rs::state	crates/rt-horizon/src/motion_sample.rs::a_live_motion_is_reported_and_a_shake_adds_to_it
-function	rec_idle		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::pn_hz_rec_idle	crates/rt-horizon/src/keys.rs::held_sticks_ignore_noise_but_centre_is_exact
-function	rec_same		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::pn_hz_rec_same	crates/rt-horizon/src/keys.rs::held_sticks_ignore_noise_but_centre_is_exact
-function	rec_keys		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::record_keys	crates/rt-horizon/src/keys.rs::recording_uses_fixed_decimal_keys_and_a_terminator
-branch	if (s->btn & DM_BTN_SHAKE)	rec_keys	ddc73fb479	moved	crates/rt-horizon/src/keys.rs::record_keys	crates/rt-horizon/src/keys.rs::recording_uses_fixed_decimal_keys_and_a_terminator
-function	motion_copy			moved	crates/rt-horizon/src/motion/live.rs::latest	crates/rt-horizon/src/motion/live.rs::history_wraps_and_resets_after_a_gap
-function	motion_hist			moved	crates/rt-horizon/src/motion/live.rs::history	crates/rt-horizon/src/motion/live.rs::history_wraps_and_resets_after_a_gap
-function	motion_live			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_rest	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-function	motion_live_hist			moved	crates/rt-horizon/src/motion/live.rs::live_history	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-function	motion_set			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_push	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-function	motion_source			moved	crates/rt-horizon/src/motion/live.rs::source	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-function	shaking			moved	crates/rt-horizon/src/motion/live.rs::shake	crates/rt-horizon/src/motion/live.rs::shake_window_only_affects_player_one
-function	six_connected			moved	crates/rt-horizon/src/motion/live.rs::connected	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-function	six_sample			moved	crates/rt-horizon/src/motion/live.rs::sample	crates/rt-horizon/src/motion/live.rs::shake_window_only_affects_player_one
-function	six_states			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_states	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks
-branch	if (p < 0 || p >= DM_PLAYERS)	dm_motion_clear_hid		moved	crates/rt-horizon/src/motion/live.rs::slot	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot
-branch	if (p < 0 || p >= DM_PLAYERS)	motion_source		moved	crates/rt-horizon/src/motion/live.rs::source	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot
-branch	if (p < 0 || p >= DM_PLAYERS || (source == 1 && p))	motion_set		moved	crates/rt-horizon/src/motion/live.rs::slot	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot
+function	six_sample_live		f2835eca77	moved	crates/rt-horizon/src/motion_sample.rs::state	crates/rt-horizon/src/motion_sample.rs::a_live_motion_is_reported_and_a_shake_adds_to_it	
+function	rec_idle		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::pn_hz_rec_idle	crates/rt-horizon/src/keys.rs::held_sticks_ignore_noise_but_centre_is_exact	
+function	rec_same		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::pn_hz_rec_same	crates/rt-horizon/src/keys.rs::held_sticks_ignore_noise_but_centre_is_exact	
+function	rec_keys		ddc73fb479	moved	crates/rt-horizon/src/keys.rs::record_keys	crates/rt-horizon/src/keys.rs::recording_uses_fixed_decimal_keys_and_a_terminator	
+branch	if (s->btn & DM_BTN_SHAKE)	rec_keys	ddc73fb479	moved	crates/rt-horizon/src/keys.rs::record_keys	crates/rt-horizon/src/keys.rs::recording_uses_fixed_decimal_keys_and_a_terminator	
+function	motion_copy			moved	crates/rt-horizon/src/motion/live.rs::latest	crates/rt-horizon/src/motion/live.rs::history_wraps_and_resets_after_a_gap	
+function	motion_hist			moved	crates/rt-horizon/src/motion/live.rs::history	crates/rt-horizon/src/motion/live.rs::history_wraps_and_resets_after_a_gap	
+function	motion_live			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_rest	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+function	motion_live_hist			moved	crates/rt-horizon/src/motion/live.rs::live_history	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+function	motion_set			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_push	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+function	motion_source			moved	crates/rt-horizon/src/motion/live.rs::source	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+function	shaking			moved	crates/rt-horizon/src/motion/live.rs::shake	crates/rt-horizon/src/motion/live.rs::shake_window_only_affects_player_one	
+function	six_connected			moved	crates/rt-horizon/src/motion/live.rs::connected	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+function	six_sample			moved	crates/rt-horizon/src/motion/live.rs::sample	crates/rt-horizon/src/motion/live.rs::shake_window_only_affects_player_one	
+function	six_states			moved	crates/rt-horizon/src/motion/live.rs::pn_hz_motion_states	crates/rt-horizon/src/motion/live.rs::live_sources_and_guest_ticks	
+branch	if (p < 0 || p >= DM_PLAYERS)	dm_motion_clear_hid		moved	crates/rt-horizon/src/motion/live.rs::slot	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot	
+branch	if (p < 0 || p >= DM_PLAYERS)	motion_source		moved	crates/rt-horizon/src/motion/live.rs::source	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot	
+branch	if (p < 0 || p >= DM_PLAYERS || (source == 1 && p))	motion_set		moved	crates/rt-horizon/src/motion/live.rs::slot	crates/rt-horizon/src/motion/live.rs::invalid_sources_have_no_slot	
+function	HLE_FORCE(_ZN2nn3hid12FinalizeJcmsEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetJcmsHandleERKjRKNS0_8JcmsTypeE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::sensor_handle	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetMouseStateEPNS0_10MouseStateE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::sampled	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj)			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid14DisconnectNpadERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::disconnect	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid14FinalizeNmouseEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid14GetMouseStatesEPNS0_10MouseStateEi)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid14InitializeJcmsEPvm)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid14InitializeNpadEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid15GetNmouseStatesEPiPNS0_11NmouseStateEiNS0_12NmouseHandleE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::none	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid15GetNpadStyleSetERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::style_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid15InitializeMouseEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16GetDebugPadStateEPNS0_13DebugPadStateE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::debug_pad	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi)			moved	crates/rt-horizon/src/host_os/hid/screen.rs::gestures	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16GetKeyboardStateEPNS0_13KeyboardStateE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::sampled	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16GetNmouseHandlesEPNS0_12NmouseHandleEij)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16GetNmouseTypeSetEPNS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEENS0_12NmouseHandleE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::none	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid16InitializeNmouseEPvmii)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17GetDebugPadStatesEPNS0_13DebugPadStateEi)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::all_sampled	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17GetKeyboardStatesEPNS0_13KeyboardStateEi)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::all_sampled	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17InitializeGestureEii)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17InitializeGestureEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17SetPalmaBoostModeEb)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid17StopSixAxisSensorERKNS0_26ConsoleSixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18GetNpadJoyHoldTypeEv)			moved	crates/rt-horizon/src/host_os/hid.rs::hold_type	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18InitializeDebugPadEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18InitializeKeyboardEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::send_one	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE)			moved	crates/rt-horizon/src/host_os/hid.rs::set_hold_type	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18StartSixAxisSensorERKNS0_26ConsoleSixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid18SwapNpadAssignmentERKjS2_)			moved	crates/rt-horizon/src/host_os/hid.rs::swap	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid19EnableNmousePointerENS0_12NmouseHandleEb)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid19GetPlayerLedPatternERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::led_pattern	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid20FinalizeSensorFusionEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid20GetNpadJoyAssignmentERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid20IsVibrationPermittedEv)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::permitted	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid20StopLrAssignmentModeEv)			moved	crates/rt-horizon/src/host_os/hid.rs::stop_lr	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::none	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::state	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21InitializeTouchScreenEii)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21InitializeTouchScreenEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::at_rest	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid21StartLrAssignmentModeEv)			moved	crates/rt-horizon/src/host_os/hid.rs::start_lr	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22GetNpadControllerColorEPNS0_19NpadControllerColorERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::color	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22GetNpadControllerColorEPNS0_19NpadControllerColorES2_RKj)			moved	crates/rt-horizon/src/host_os/hid.rs::colors	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22GetSixAxisSensorHandleEPNS0_26ConsoleSixAxisSensorHandleE)			moved	crates/rt-horizon/src/console_six_axis.rs::pn_hz_console_six_axis_handle	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::info	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22SetNmousePointerRangesEii)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm)			moved	crates/rt-horizon/src/host_os/hid.rs::set_supported_ids	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid22StopSevenSixAxisSensorEv)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::actual	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::handles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid23MergeSingleJoyAsDualJoyERKjS2_)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid23StartSevenSixAxisSensorEv)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24EnableAnyPalmaConnectionEv)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24GetNpadCommunicationModeEv)			moved	crates/rt-horizon/src/host_os/hid.rs::communication	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24GetPalmaConnectionHandleEPNS0_21PalmaConnectionHandleERKj)			moved	crates/rt-horizon/src/host_os/offline.rs::none_1st	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24GetSupportedNpadStyleSetEv)			moved	crates/rt-horizon/src/host_os/hid.rs::supported_styles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24IsVibrationDeviceMountedERKNS0_21VibrationDeviceHandleE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::mounted	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24SetNmousePointerPositionENS0_12NmouseHandleEii)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24SetNpadCommunicationModeENS0_21NpadCommunicationModeE)			moved	crates/rt-horizon/src/host_os/hid.rs::set_communication	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE)			moved	crates/rt-horizon/src/host_os/hid.rs::set_supported_styles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25DisableAnyPalmaConnectionEv)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25EnableSixAxisSensorFusionERKNS0_19SixAxisSensorHandleEb)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25EndForcedVibrationSessionEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25GetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::standard	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::handles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::initialize	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid25SetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleERKNS0_22GyroscopeZeroDriftModeE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid26FinalizeSevenSixAxisSensorEv)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid26IsSevenSixAxisSensorAtRestEv)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::one	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid27BeginForcedVibrationSessionEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid27BindNpadStyleSetUpdateEventERKjPNS_2os15SystemEventTypeENS3_14EventClearModeE)			moved	crates/rt-horizon/src/host_os/hid.rs::bind_style_event	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid27GetSevenSixAxisSensorStatesEPNS0_23SevenSixAxisSensorStateEi)			moved	crates/rt-horizon/src/host_os/hid/absent.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid28InitializeSevenSixAxisSensorEPvm)			moved	crates/rt-horizon/src/host_os/offline.rs::succeed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid28IsSixAxisSensorFusionEnabledERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid28SetNpadJoyAssignmentModeDualERKj)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid29GetNpadHandheldActivationModeEv)			moved	crates/rt-horizon/src/host_os/hid.rs::activation	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid29IsOunceVibrationDeviceMountedERKNS0_21VibrationDeviceHandleE)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::mounted	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid29SetNpadHandheldActivationModeENS0_26NpadHandheldActivationModeE)			moved	crates/rt-horizon/src/host_os/hid.rs::set_activation	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid30InitializeConsoleSixAxisSensorEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid30SetNpadJoyAssignmentModeSingleEPjRKjNS0_17NpadJoyDeviceTypeE)			moved	crates/rt-horizon/src/host_os/hid.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKj)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid32GetSixAxisSensorFusionParametersEPfS1_RKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::no_parameters	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid32ResetSevenSixAxisSensorTimestampEv)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid32SetNmouseButtonConfigJoyLeftJcmsERKNS0_29NmouseButtonConfigJoyLeftJcmsE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid32SetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleEff)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid33SetNmouseButtonConfigJoyRightJcmsERKNS0_30NmouseButtonConfigJoyRightJcmsE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid34ResetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid41EnableUnintendedHomeButtonInputProtectionERKjb)			moved	crates/rt-horizon/src/host_os/hid.rs::protect_home	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid41IsFirmwareUpdateAvailableForSixAxisSensorERKNS0_19SixAxisSensorHandleE)			moved	crates/rt-horizon/src/host_os/hid/motion.rs::zero	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid44IsUnintendedHomeButtonInputProtectionEnabledERKj)			moved	crates/rt-horizon/src/host_os/hid.rs::home_protected	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi)			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::send_all	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid8StopJcmsERKNS0_10JcmsHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3hid9StartJcmsERKNS0_10JcmsHandleE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE(_ZN2nn3kpr13GetKeyCodeMapEPNS0_10KeyCodeMapE)			moved	crates/rt-horizon/src/host_os/offline.rs::nothing	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE_BIG(_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE)			moved	crates/rt-horizon/src/host_os/offline.rs::show	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE_BIG(_ZN2nn3hid21ShowControllerSupportERKNS0_20ControllerSupportArgE)			moved	crates/rt-horizon/src/host_os/hid/applet.rs::show_only	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE_BIG(_ZN2nn3hid24ShowControllerStrapGuideEv)			moved	crates/rt-horizon/src/host_os/hid/applet.rs::strap_guide	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	HLE_FORCE_BIG(_ZN2nn3hid28ShowControllerFirmwareUpdateERKNS0_27ControllerFirmwareUpdateArgE)			moved	crates/rt-horizon/src/host_os/hid/applet.rs::firmware_update	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	connected_id			moved	crates/rt-horizon/src/host_os/hid.rs::npad_of_player_1	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	ctl_main			moved	crates/rt-horizon/src/host_os/hid/control.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	ctl_start			moved	crates/rt-horizon/src/host_os/hid/control.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	ctrl_color			moved	crates/rt-horizon/src/host_os/hid.rs::color	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	ctrl_support			moved	crates/rt-horizon/src/host_os/hid/applet.rs::support	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_cheats_keys			moved	crates/rt-horizon/src/host_os/hid/pad.rs::cheats_keys	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_companion_pad_set			moved	crates/rt-horizon/src/host_os/hid/pad.rs::dm_companion_pad_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_hid_opmode_changed			moved	crates/rt-horizon/src/host_os/hid.rs::operation_mode_changed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_input_samples			gone			dead: nothing in the host called it, only a test
+function	dm_input_set			moved	crates/rt-horizon/src/host_os/hid/pad.rs::dm_input_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_keys_stop			moved	crates/rt-horizon/src/host_os/hid/keys.rs::dm_keys_stop	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_motion_clear			moved	crates/rt-horizon/src/host_os/hid/motion.rs::dm_motion_clear	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_motion_clear_hid			gone			dead: nothing in the host called it, only a test
+function	dm_motion_sens			moved	crates/rt-horizon/src/host_os/hid/motion.rs::dm_motion_sens	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_motion_set			moved	crates/rt-horizon/src/host_os/hid/motion.rs::dm_motion_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_motion_set_hid			gone			dead: nothing in the host called it, only a test
+function	dm_motion_set_switch			gone			dead: nothing in the host called it, only a test
+function	dm_motion_set_switch_at			moved	crates/rt-horizon/src/host_os/hid/motion.rs::dm_motion_set_switch_at	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_assign_callback			moved	crates/rt-horizon/src/host_os/hid.rs::dm_pad_assign_callback	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_players			moved	crates/rt-horizon/src/host_os/hid.rs::dm_pad_players	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_raw			moved	crates/rt-horizon/src/host_os/hid/pad.rs::dm_pad_raw	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_set			gone			dead: nothing in the host called it, only a test
+function	dm_pad_set_player			moved	crates/rt-horizon/src/host_os/hid/pad.rs::dm_pad_set_player	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_usable			moved	crates/rt-horizon/src/host_os/hid.rs::dm_pad_usable	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_pad_usable_callback			moved	crates/rt-horizon/src/host_os/hid.rs::dm_pad_usable_callback	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	dm_player_npad			gone			dead: nothing in the host called it, only a test
+function	dm_rec_finish			moved	crates/rt-horizon/src/host_os/hid/record.rs::finish	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	fill			moved	crates/rt-horizon/src/host_os/hid/pad.rs::fill	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	front_controller_support			gone			replaced by rt-host front_android.rs, whose own was the one linked
+function	handheld_mode			moved	crates/rt-horizon/src/host_os/hid.rs::handheld_mode	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	hid_keys_init			moved	crates/rt-horizon/src/host_os/hid.rs::hid_keys_init	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	hle_hid_connected_npad			moved	crates/rt-horizon/src/host_os/hid.rs::hle_hid_connected_npad	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_diag			moved	crates/rt-horizon/src/host_os/hid/keys.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_emit			moved	crates/rt-horizon/src/host_os/hid/keys.rs::keep	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_file			moved	crates/rt-horizon/src/host_os/hid/keys.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_framed			moved	crates/rt-horizon/src/host_os/hid/keys.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_main			moved	crates/rt-horizon/src/host_os/hid/keys.rs::play	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_parse			moved	crates/rt-horizon/src/host_os/hid/keys.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	keys_sync			moved	crates/rt-horizon/src/host_os/hid/keys.rs::sync	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	motion_env			moved	crates/rt-horizon/src/host_os/hid/motion.rs::switches	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	motion_snapshot			moved	crates/rt-horizon/src/host_os/hid/motion.rs::look	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	note_merged			moved	crates/rt-horizon/src/host_os/hid.rs::note_merged	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	on_handheld			moved	crates/rt-horizon/src/host_os/hid.rs::on_handheld	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	pack			moved	crates/rt-horizon/src/host_os/hid/pad.rs::pack	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	pad_on			moved	crates/rt-horizon/src/host_os/hid.rs::pad_on	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	parse_keys			moved	crates/rt-horizon/src/host_os/hid/keys.rs::parse_line	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	player_of_npad			moved	crates/rt-horizon/src/host_os/hid.rs::disconnect	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	player_sources			moved	crates/rt-horizon/src/host_os/hid.rs::sources	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	players_apply			moved	crates/rt-horizon/src/host_os/hid.rs::connect	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	players_script			moved	crates/rt-horizon/src/host_os/hid/control.rs::player	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	publish_motion			moved	crates/rt-horizon/src/host_os/hid/motion.rs::publish	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	read_sensor			moved	crates/rt-horizon/src/host_os/hid/motion.rs::samples	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_flush			moved	crates/rt-horizon/src/host_os/hid/record.rs::flush	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_frame_done			moved	crates/rt-horizon/src/host_os/hid/record.rs::frame_done	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_main			moved	crates/rt-horizon/src/host_os/hid/record.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_open			moved	crates/rt-horizon/src/host_os/hid/record.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_read			moved	crates/rt-horizon/src/host_os/hid/record.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_start			moved	crates/rt-horizon/src/host_os/hid/record.rs::start	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_step			moved	crates/rt-horizon/src/host_os/hid/record.rs::step	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	rec_touch			moved	crates/rt-horizon/src/host_os/hid/record.rs::touched	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	reported			moved	crates/rt-horizon/src/host_os/hid.rs::reported	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	restyled			moved	crates/rt-horizon/src/host_os/hid.rs::set_supported_styles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	script_set			moved	crates/rt-horizon/src/host_os/hid/pad.rs::script_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	shake_note			moved	crates/rt-horizon/src/host_os/hid/pad.rs::note_shake	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	states			moved	crates/rt-horizon/src/host_os/hid/pad.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	step_add			moved	crates/rt-horizon/src/host_os/hid/keys.rs::keep	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	style_changed			moved	crates/rt-horizon/src/host_os/hid.rs::style_changed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	style_ev_slot			moved	crates/rt-horizon/src/host_os/hid.rs::style_event	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	style_of			moved	crates/rt-horizon/src/host_os/hid.rs::style_of	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	styles_now			moved	crates/rt-horizon/src/host_os/hid.rs::styles_now	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	styles_set			moved	crates/rt-horizon/src/host_os/hid.rs::styles_set	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	touch_read			moved	crates/rt-horizon/src/host_os/hid/screen.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	touch_states			moved	crates/rt-horizon/src/host_os/hid/screen.rs::states	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	usable_changed			moved	crates/rt-horizon/src/host_os/hid.rs::usable_changed	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	vib_send			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::send	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+function	vib_targets			moved	crates/rt-horizon/src/host_os/hid/vibration.rs::targets	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (!pn_hz_motion_map(pn_env_get("DM_MOTION_AXES"), &g_motion_map))	motion_env		moved	crates/rt-horizon/src/host_os/hid/motion.rs::switches	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if ((e = pn_env_get("DM_MOTION_ACC_SIGN")) && atof(e) < 0)	motion_env		moved	crates/rt-horizon/src/host_os/hid/motion.rs::switches	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if ((e = pn_env_get("DM_MOTION_SENS")) && atof(e) > 0)	motion_env		moved	crates/rt-horizon/src/host_os/hid/motion.rs::switches	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (line[0] == 'p' && line[1] >= '2' && line[1] < '1' + DM_PLAYERS && line[2] == ' ')	ctl_main		moved	crates/rt-horizon/src/host_os/hid/control.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (p < 0 || p >= DM_PLAYERS)	dm_motion_clear		moved	crates/rt-horizon/src/host_os/hid/motion.rs::dm_motion_clear	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (p < 0 || p >= DM_PLAYERS)	dm_pad_set_player		moved	crates/rt-horizon/src/host_os/hid/pad.rs::dm_pad_set_player	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (pn_env_get("DM_RUMBLE_LOG") && id)	HLE_FORCE(_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE)		moved	crates/rt-horizon/src/host_os/hid/vibration.rs::handles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (pn_env_get("DM_RUMBLE_LOG"))	HLE_FORCE(_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE)		moved	crates/rt-horizon/src/host_os/hid/vibration.rs::handles	tests/test_services_old_c.py::TestServicesOldC.test_hid	
+branch	if (pn_env_get("DM_RUMBLE_LOG"))	vib_send		moved	crates/rt-horizon/src/host_os/hid/vibration.rs::send	tests/test_services_old_c.py::TestServicesOldC.test_hid	
