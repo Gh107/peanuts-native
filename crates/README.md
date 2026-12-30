@@ -17,6 +17,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | base | [rt-config](rt-config/README.md) | The configuration: values read once at start, switches that change while a game runs, default gates by epoch |
 | base | [rt-gpu-hal](rt-gpu-hal/README.md) | The GPU and its driver: backend, facts, quirks, every driver-dependent default, CPU BCn decoding, driver guards |
 | base | [rt-ir](rt-ir/README.md) | A read-only view over the NVN command records, and the layouts of the NVN objects |
+| base | [arm32-core](arm32-core/README.md) | What Prepare and the runtime of 32-bit games both need, defined once |
 | runtime | [rt-memory](rt-memory/README.md) | Guest memory, image and view lifetime, the texture cache's limit and eviction, the memory strategy |
 | runtime | [rt-rendergraph](rt-rendergraph/README.md) | Pass planning and pass-end barriers for the Vulkan replay |
 | runtime | [rt-pso](rt-pso/README.md) | The SPIR-V rewrites the replay makes when it creates a shader module |
@@ -36,6 +37,7 @@ a crate without a layer fails ([Crate layers](../peanuts-docs/development/core/R
 | build | [android-pack-jni](android-pack-jni/README.md) | `libpeanuts_pack.so`, the app's JNI library: kits, rewriting, shaders, containers |
 | build | [peanuts-pack](peanuts-pack/README.md) | The build engine's command line on a computer |
 | build | [golden](golden/README.md) | Byte-for-byte parity of each Rust build step with the Python tool it replaces |
+| build | [arm32-xlate](arm32-xlate/README.md) | Prepare's AArch32 to AArch64 translator for 32-bit games |
 | tool | [nvn-ir-gen](nvn-ir-gen/README.md) | Writes the command records' C header and Rust types from their schema |
 | tool | [conformance](conformance/README.md) | The judge and combiner of conformance reports |
 | testhost | [desktop-host](desktop-host/README.md) | The replay's conformance run on an x86_64 Linux desktop (lavapipe), correctness only |
