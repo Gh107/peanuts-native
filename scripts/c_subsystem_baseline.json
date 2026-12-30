@@ -41,7 +41,6 @@
       "ceiling": 535,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/gfx/vk_android/fsr/dlss_srgb.h": 5,
     "engine/gfx/vk_android/fsr/ndsr_out.h": 24,
     "engine/gfx/vk_android/fsr3/fsr3_accumulate.h": 1994,
     "engine/gfx/vk_android/fsr3/fsr3_accumulate_sharpen.h": 1979,
@@ -68,11 +67,10 @@
     "engine/gfx/vk_android/vka_bind.c": 249,
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
-    "engine/gfx/vk_android/vka_compwake.h": 16,
+    "engine/gfx/vk_android/vka_compwake.h": 11,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": 2109,
-    "engine/gfx/vk_android/vka_dlss.c": 153,
-    "engine/gfx/vk_android/vka_dlss_fsr.h": 1448,
+    "engine/gfx/vk_android/vka_dlss.c": 148,
     "engine/gfx/vk_android/vka_draw.c": {
       "ceiling": 3847,
       "exception": "DM_VK_MSAA_DOWN: bindings of single-sampled 2x textures in tex_masks and img_retype; PR #73: one call noting a written storage buffer for the ShadowBufferPool copy back; upstream/dev intake ba5eb6f58a; one-shot gmem_active latch; Wave 12 !V.vin_dyn vertex input cache, vka_state_op redundant-stamp skip, 8-way LRU drv_seg memo, and R.dim + R.sread/draw_reads_img + vka_gbar_pass_end_imgs target pass-through; bind_reuse lock-free miss path: capture resolved vka_img* and buffer/unresolved flag during stage_writes (+17)",
@@ -86,7 +84,7 @@
       "platform_lines": 9,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 1107,
+    "engine/gfx/vk_android/vka_exec.c": 1103,
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fg_zerofg.c": {
@@ -122,15 +120,14 @@
     "engine/gfx/vk_android/vka_memu_abi.h": 56,
     "engine/gfx/vk_android/vka_memu_draw.inc": 154,
     "engine/gfx/vk_android/vka_memu_helpers_spv.h": 368,
-    "engine/gfx/vk_android/vka_memu_order.h": 32,
+    "engine/gfx/vk_android/vka_memu_order.h": 23,
     "engine/gfx/vk_android/vka_memu_spv.h": 9,
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_present.c": {
-      "ceiling": 791,
+      "ceiling": 747,
       "exception": "upstream/dev intake cd676cc6d6"
     },
-    "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 366,
     "engine/gfx/vk_android/vka_qsched.h": 91,
@@ -142,7 +139,7 @@
       "exception": "upstream/dev intake cd676cc6d6; drop eager NVN_TEXTURE_FLAGS_IMAGE on upscale while preserving storage use on downscale (+1)"
     },
     "engine/gfx/vk_android/vka_rg_facts.c": 177,
-    "engine/gfx/vk_android/vka_rt_config.c": 163,
+    "engine/gfx/vk_android/vka_rt_config.c": 67,
     "engine/gfx/vk_android/vka_selftest_spv.h": 197,
     "engine/gfx/vk_android/vka_shader.c": 364,
     "engine/gfx/vk_android/vka_shadow.c": 83,

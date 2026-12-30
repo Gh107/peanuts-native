@@ -23,7 +23,7 @@ pub const PN_RG_T2T_DS_DEPTH_DRAW: i32 = 5;
 
 /// Vulkan 1.1 SPIR-V fragment shader for the stencil bit-plane copy pass.
 ///
-/// Paired with the present/rect rotation vertex shader (`vka_rot_vert`, push constants
+/// Paired with the present/rect rotation vertex shader (`ROT_VERT` of rt-vk-backend, push constants
 /// `vec4 m; vec2 t;` at bytes 0..24). Compiled with `glslc -O --target-env=vulkan1.1`
 /// and validated with `spirv-val --target-env vulkan1.1`:
 ///

@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-// vka_memu_order.h. A record can occur in both prepass and colour draws.
+// vka_memu_order.h, from Banana Native (GPL-3.0-or-later). A record can occur in both prepass and colour draws.
 // Only the prefix before n is initialized, and reset may receive fresh C storage.
 #[repr(C)]
 struct Order {
