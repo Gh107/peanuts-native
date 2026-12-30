@@ -13,12 +13,6 @@
    "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5)"
   },
   {
-   "path": "engine/host/tests/t_audio_feed.c",
-   "code": "e144dab15f827bea",
-   "commit": "16d6b022e2",
-   "why": "1 more statement(s) or condition(s) than the line it was (1 -> 2)"
-  },
-  {
    "path": "engine/host/plat/plat_android.c",
    "code": "5155ae7f4c838bcd",
    "commit": "d1191b6b3c",

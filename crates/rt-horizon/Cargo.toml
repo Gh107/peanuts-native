@@ -15,6 +15,10 @@ rt-config = { path = "../rt-config" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[dev-dependencies]
+# the rules host_os calls by their C names (host_os/sched.rs), for the tests of it
+rt-scheduler = { path = "../rt-scheduler" }
+
 [features]
 # host_os.rs, which calls back into the C host, off Android too: for its comparison with the old C
 c-host = []
@@ -24,3 +28,5 @@ mod-host = []
 c-opus = []
 # the services of host_os (time, ro, sf, account, ...) off Android too: for their comparisons with the old C and the C host's own tests, which bring what they call of the C
 c-services = []
+# sound and movies (host_os/audio_out.rs, audio_renderer.rs, codec_video.rs, movie.rs) off Android: for their tests, which bring the device, the decoders and the SDK
+c-media = []

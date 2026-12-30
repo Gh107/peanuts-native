@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The audio renderer's timing decisions, taken today in engine/host/hle_audren.c and hle_audio.c:
+// The audio renderer's timing decisions, taken today in engine/host/hle_audren.c and rt-horizon host_os/audio_out.rs:
 // how a game's renderer update gets the frame it waits for (wait for the render thread, or render a
 // catch-up frame on the game's thread), the update boost, the depth of the output's block queue,
 // and the gap statistics behind the underrun line. Pure decisions: the C side keeps the locks, the
@@ -266,10 +266,10 @@ const FEED_MIN_BURST: u32 = 480;
 const FEED_MIXER_FRAMES: u32 = 24 * 48;
 /// What the feeder ring holds beyond one drain: 5 ms.
 const FEED_MARGIN: u32 = 240;
-/// The ring itself (hle_audio.c `FEED_RING`): beyond it the feeder would write over frames that were not played.
+/// The ring itself (rt-horizon host_os/audio_out/device.rs `RING`): beyond it the feeder would write over frames that were not played.
 const FEED_RING: u32 = 8192;
 
-/// The 48 kHz frames the Android output's feeder ring holds, 0 for no ring (hle_audio.c `aa_open`).
+/// The 48 kHz frames the Android output's feeder ring holds, 0 for no ring (rt-horizon host_os/audio_out/device.rs `open`).
 ///
 /// `switch` is `DM_AUDIO_FEED`: -1 unset, 0 off, 1 on. Unset, a stream gets the ring when its burst is
 /// 10 ms or more or when it is not low latency, whatever burst it reports: the mixer then takes a whole

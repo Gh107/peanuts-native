@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	available_bytes			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	consumer			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	hle_signal_system_event			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	late_release			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	main			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	next_random			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	notify_idle			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	producer			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	release_reader			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases
+function	stop_pending			gone			replaced by the tests in crates/rt-horizon/src/host_os/audio_out/tests.rs, which have its cases

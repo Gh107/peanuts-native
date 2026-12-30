@@ -15,11 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 AUDREN = ROOT / "engine" / "host" / "hle_audren.c"
+AUDIO_OUT = ROOT / "crates" / "rt-horizon" / "src" / "host_os" / "audio_out.rs"
 
 
-def _func(src: str, header: str) -> str:
+def _func(src: str, header: str, end: str = "\n}\n") -> str:
     start = src.index(header)
-    return src[start:src.index("\n}\n", start)]
+    return src[start:src.index(end, start)]
 
 
 def _returns(code: str) -> int:
@@ -102,15 +103,12 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
 
     def test_depth_rule_behind_switch(self) -> None:
         """DM_AUDIO_DEPTH=1: the render thread keeps as many blocks in flight as the depth rule says (decided in rt-scheduler); off, the fixed 8."""
-        src = (ROOT / "engine" / "host" / "hle_audio.c").read_text(encoding="utf-8")
-        self.assertIn('#include "../include/pn_scheduler.h"', src)
-        self.assertIn("unsigned d = PN_SCHED(pn_sched_audio_depth_window(&a->depth, (uint32_t)a->st_report.underruns), 0u);", src)
-        self.assertIn("atomic_store_explicit(&a->depth_now, d, memory_order_relaxed);", src)
-        self.assertIn("the depth rule (rt-scheduler; 0: not linked) says %u blocks (kept in flight by the in-process renderer with DM_AUDIO_DEPTH=1)", src)
-        fn = src[src.index("unsigned dm_pcmout_depth(void *k) {"):]
-        fn = fn[:fn.index("\n}\n")]
-        self.assertIn('pn_env_get("DM_AUDIO_DEPTH")', fn)
-        self.assertIn("PN_SCHED(pn_sched_audio_depth_in_effect(on, atomic_load_explicit(&ao(k)->depth_now, memory_order_relaxed)), ((void)k, PN_AUDIO_DEPTH_DEFAULT_MIN))", fn)
+        src = AUDIO_OUT.read_text(encoding="utf-8")
+        report = _func(src, "fn take_report(", "\n    }\n")
+        self.assertIn("let blocks = pn_sched_audio_depth_window(depth, stats.underruns as u32);", report)
+        self.assertIn("self.depth.store(blocks, Relaxed);", report)
+        self.assertIn("the depth rule (rt-scheduler; 0: not linked) says {} blocks (kept in flight by the in-process renderer with DM_AUDIO_DEPTH=1)", src)
+        self.assertIn("pn_sched_audio_depth_in_effect(env_store::audio_depth(), rule)", src)
         ren = AUDREN.read_text(encoding="utf-8")
         self.assertIn("NBUF = PN_AUDIO_DEPTH_DEFAULT_MAX", ren)
         main = _func(ren, "static void render_main(void *arg)")
@@ -127,23 +125,24 @@ class TestUpdateRuleFromScheduler(unittest.TestCase):
 
 
 class TestConcealment(unittest.TestCase):
-    """DM_AUDIO_CONCEAL: off by default, nothing without rt-scheduler, both fill places (the callback's pull and the feeder ring's take)."""
-
-    src = (ROOT / "engine" / "host" / "hle_audio.c").read_text(encoding="utf-8")
+    """DM_AUDIO_CONCEAL: off by default, in both fill places (the callback's pull and the feeder ring's take). What it sounds like:
+    concealment_and_the_depth_rule in host_os/audio_out/tests.rs."""
 
     def test_switch(self) -> None:
-        self.assertIn('static int conceal_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_AUDIO_CONCEAL"); on = PN_SCHED(e && atoi(e) != 0, ((void)e, 0)); } return on; }', self.src)
+        store = (ROOT / "crates" / "rt-config" / "src" / "env_store.rs").read_text(encoding="utf-8")
+        self.assertIn('*ON.get_or_init(|| switch("DM_AUDIO_CONCEAL") == Some(true))', store)
 
     def test_both_fill_places(self) -> None:
-        pull = self.src[self.src.index("static uint64_t pull_x("):]
-        pull = pull[:pull.index("\n}\n")]
-        self.assertIn("gapb = n;   // PEANUTS: for the concealment\n            memset(dst, 0, n); break; }", pull)
-        self.assertIn("pn_sched_audio_conceal_fill(&a->cc, s16, (n0 - gapb) / fb, gapb / fb, (uint32_t)a->ch)", pull)
+        pull = _func(AUDIO_OUT.read_text(encoding="utf-8"), "unsafe fn pull(", "\n    }\n")
         # before the volume, so the fade is scaled like the samples around it
-        self.assertLess(pull.index("pn_sched_audio_conceal_fill"), pull.index("uint32_t vb = atomic_load_explicit(&a->vol"))
-        take = self.src[self.src.index("static void aa_take("):]
-        take = take[:take.index("\n}\n")]
-        self.assertIn("pn_sched_audio_conceal_fill(&a->cc, (int16_t *)dst, n, frames - n, (uint32_t)o->ch)", take)
+        self.assertLess(pull.index("pn_sched_audio_conceal_fill"), pull.index("self.volume.load(Relaxed)"))
+        take = _func((AUDIO_OUT.parent / "audio_out" / "device.rs").read_text(encoding="utf-8"), "unsafe fn take(", "\n    }\n")
+        self.assertIn("pn_sched_audio_conceal_fill(", take)
+
+    def test_no_callback_reads_the_switches_first(self) -> None:
+        """A first look at a switch takes the store's lock: Device::open takes it, before any callback runs."""
+        opened = _func((AUDIO_OUT.parent / "audio_out" / "device.rs").read_text(encoding="utf-8"), "pub(super) fn open(", "\n    }\n")
+        self.assertLess(opened.index("env_store::audio_conceal(), env_store::audio_mute()"), opened.index("self.try_open(RATE)"))
 
 
 if __name__ == "__main__":

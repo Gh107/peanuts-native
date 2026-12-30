@@ -1,45 +1,11 @@
-// Pure audio and picture helpers of the Android host (no Android headers, no host state), so tests/t_android_av.c checks them on the Mac:
-// a linear resampler for an AAudio stream that would not open at 48 kHz, the SPS picture size for MediaCodec's format, MediaCodec output buffer layouts copied into tight NV12 or RGBA,
+// Pure picture helpers of the Android host (no Android headers, no host state), so tests/t_android_av.c checks them on a computer:
+// the SPS picture size for MediaCodec's format, MediaCodec output buffer layouts copied into tight NV12 or RGBA,
 // and what a stream keeps for a hardware decoder that fails inside it.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-
-// ---------- Resampler ----------
-// Pull model, as a device callback needs: rs_need says how many source frames n output frames take, the caller pulls exactly that many, rs_run makes the n frames.
-// Linear interpolation between S(i) and S(i + 1); the state keeps two pulled frames (a = S(0), b = S(1)), so the source runs two frames behind and nothing pulled is lost
-// between calls. step is source frames per output frame in 16.16 fixed point
-#define RS_MAXCH 8
-typedef struct { uint32_t step, frac; int ch; int16_t a[RS_MAXCH], b[RS_MAXCH]; } nx_rs;
-static inline void rs_init(nx_rs *r, int src_rate, int dst_rate, int ch) {
-    memset(r, 0, sizeof *r);
-    r->ch = ch < 1 ? 1 : ch > RS_MAXCH ? RS_MAXCH : ch;
-    r->step = (uint32_t)(((uint64_t)src_rate << 16) / (uint64_t)(dst_rate > 0 ? dst_rate : 1));
-}
-static inline uint32_t rs_need(const nx_rs *r, uint32_t n) { return (uint32_t)(((uint64_t)r->frac + (uint64_t)n * r->step) >> 16); }
-static inline void rs_run(nx_rs *r, const int16_t *src, uint32_t nsrc, int16_t *dst, uint32_t n) {
-    int ch = r->ch;
-    for (uint32_t j = 0; j < n; j++) {
-        uint64_t pos = (uint64_t)r->frac + (uint64_t)j * r->step; uint32_t i = (uint32_t)(pos >> 16); int32_t f = (int32_t)(pos & 0xffff);
-        for (int c = 0; c < ch; c++) {
-            // S(0) = a, S(1) = b, S(k) = src[k - 2]
-            int32_t s0 = i == 0 ? r->a[c] : i == 1 ? r->b[c] : (i - 2 < nsrc ? src[(i - 2) * ch + c] : 0);
-            int32_t s1 = i + 1 == 1 ? r->b[c] : (i - 1 < nsrc ? src[(i - 1) * ch + c] : s0);
-            dst[j * ch + c] = (int16_t)(s0 + (((s1 - s0) * f) >> 16));
-        }
-    }
-    uint64_t end = (uint64_t)r->frac + (uint64_t)n * r->step; uint32_t adv = (uint32_t)(end >> 16);
-    r->frac = (uint32_t)(end & 0xffff);
-    if (adv > nsrc) adv = nsrc;   // the caller pulled fewer than rs_need asked: keep what there is
-    // new a = S(adv), new b = S(adv + 1)
-    for (int c = 0; c < ch; c++) {
-        int16_t na = adv == 0 ? r->a[c] : adv == 1 ? r->b[c] : src[(adv - 2) * ch + c];
-        int16_t nb = adv == 0 ? r->b[c] : src[(adv - 1) * ch + c];
-        r->a[c] = na; r->b[c] = nb;
-    }
-}
 
 // ---------- H.264 SPS picture size ----------
 // MediaCodec's format wants a width and height before the first packet; the SPS has them (H.264 7.3.2.1.1). Returns 1 with the cropped size, 0 for an SPS it cannot read

@@ -119,6 +119,7 @@ pub mod hook_guard;
 #[cfg(any(
     target_os = "android",
     feature = "c-host",
+    feature = "c-media",
     feature = "c-opus",
     feature = "c-services"
 ))]

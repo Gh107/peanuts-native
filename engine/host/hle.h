@@ -86,11 +86,11 @@ static inline int dm_fps_elapsed_step(void) {
 int dm_movie_playing(void);   // hle_movie.c: a video decoder of the SDK's movie library handed out a picture in the last half second (the frame step then holds 30 fps)
 void dm_audio_suspend(int on);
 uint64_t dm_audio_render_calls(void);   // Cumulative sound card callback count (the silent sink is not counted)
-void dm_audio_reset(void);   // iOS media services reset: recreate the AudioUnits (hle_audio.c)
+void dm_audio_reset(void);   // iOS media services reset: recreate the outputs' streams (rt-horizon host_os/audio_out.rs)
 // An nn::gs::NativeSyncHandle (16 bytes, magic first) the host made that never signals: GameChat's camera pictures, which never come (no camera; hle_misc.c). nn::gs::TryWaitNativeSync (hle_codec_video.c) reads it as not reached
 #define DM_SYNC_NEVER 0x4e436d44u   // 'DmCN'
 int hle_signal_event_handle(uint32_t write_end);                        // hle_thread.c: signal a kernel event by its write end (any thread); 0 when the handle is gone
-void *dm_pcmout_open(int ch);   // hle_audio.c: the host's own PCM output, for the audio renderers
+void *dm_pcmout_open(int ch);   // host_os/audio_out.rs: the host's own PCM output, for the audio renderers
 void dm_pcmout_close(void *k);
 void dm_pcmout_start(void *k);
 int dm_pcmout_append(void *k, void *b);

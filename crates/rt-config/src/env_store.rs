@@ -569,6 +569,55 @@ pub fn inline_keyboard_delay() -> Option<i32> {
     get_var("DM_SWKBD_INLINE_DELAY").filter(|v| !v.is_empty()).map(|v| atoi(&v))
 }
 
+/// `DM_AUDIO`: a real output (the default), or with 0 a silent sink that takes the game's sound in real time (`rt-horizon`
+/// `host_os/audio_out.rs`, as the switches down to `audio_dump`).
+pub fn audio_output() -> bool {
+    switch("DM_AUDIO") != Some(false)
+}
+
+/// `DM_AUDIO_CONCEAL=1`, read once (off by default): the gap of an underrun fades out from the last frame over 3 ms and the data after it
+/// fades back in, instead of a step to silence and back, heard as a crackle: a game throttled below 30 fps underran 184 times in 49 minutes.
+pub fn audio_conceal() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_CONCEAL") == Some(true))
+}
+
+/// `DM_AUDIO_MUTE=1`, read once: the device plays silence, and everything else goes on as it is.
+pub fn audio_mute() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_MUTE") == Some(true))
+}
+
+/// `DM_AUDIO_FEED`: the feeder ring off or on for any stream; unset, the stream's burst decides.
+pub fn audio_feed() -> Option<bool> {
+    switch("DM_AUDIO_FEED")
+}
+
+/// `DM_DBG_AU_FRAMES`: the frames of the device's buffer.
+pub fn audio_buffer_frames() -> Option<i32> {
+    get_var("DM_DBG_AU_FRAMES").map(|v| atoi(&v)).filter(|&n| n > 0)
+}
+
+/// `DM_AUDIO_STALL_MS`, read once: how long a device may stay without a callback before the silent sink stands in for it, in ns.
+pub fn audio_stall_ns() -> u64 {
+    static NS: OnceLock<u64> = OnceLock::new();
+    *NS.get_or_init(|| {
+        let ms = get_var("DM_AUDIO_STALL_MS").map_or(0, |v| atoi(&v));
+        (if ms > 0 { ms as u64 } else { 3000 }) * 1_000_000
+    })
+}
+
+/// `DM_AUDIO_DEPTH=1`, read once (off by default): the in-process renderer keeps as many blocks in flight as the depth rule says.
+pub fn audio_depth() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("DM_AUDIO_DEPTH") == Some(true))
+}
+
+/// `DM_AUDIO_DUMP`: the file that gets every PCM block a game appends.
+pub fn audio_dump() -> Option<String> {
+    get_var("DM_AUDIO_DUMP")
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

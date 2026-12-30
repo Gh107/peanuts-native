@@ -3,7 +3,7 @@
 # M2's ADV engine ("advengine", m2lib, the E-mote player for the animated characters), SDK 20.5.17 (the same SDK generation as Breath of the Wild and Tears of the Kingdom), NVN.
 # RomFS: the game's own PSB archives (<name>_info.psb.m index + <name>_body.bin data, mzs-compressed but for the plain PSB sound and voice bodies; its sound goes through the
 # hardware Opus decoder calls, hle_codec.c) and 87 H.264 / AAC MP4 movies in movie/, demuxed by the SDK's movie::Extractor in subsdk0 and decoded by the host (decoder output 4, buffer mode),
-# the AAC sound played through an AudioOut whose volume the game sets every frame (SetAudioOutVolume, hle_audio.c). The title menu's background is one of those movies.
+# the AAC sound played through an AudioOut whose volume the game sets every frame (SetAudioOutVolume, host_os/audio_out.rs). The title menu's background is one of those movies.
 # Shaders: 5 BNSH in main, 487 shaders (483 pixel, 4 vertex); RomFS holds none.
 # The game draws 1280x720 in a 1920x1080 window and crops it in both modes: its render size setting is 1920x1080 docked by its constructor (main+0x383eb0) and its start-up code sets it
 # to 1280x720 (main+0x17c50 → the setter main+0x389e90), whatever the host reports. It reads the touch screen in handheld mode but takes no input from it, so the default docked mode stays.

@@ -185,7 +185,7 @@
       "ceiling": 45,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/android/av_android.h": 418,
+    "engine/host/android/av_android.h": 384,
     "engine/host/android/input_android.c": 802,
     "engine/host/android/input_android.h": {
       "ceiling": 128,
@@ -208,7 +208,6 @@
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
     "engine/host/hle.h": 99,
-    "engine/host/hle_audio.c": 838,
     "engine/host/hle_audren.c": 576,
     "engine/host/hle_cheats.c": 1483,
     "engine/host/hle_codec.c": {
@@ -258,8 +257,7 @@
     "engine/host/tests/memory_profile/game_profile.h": 16,
     "engine/host/tests/memu/memu_fixtures.h": 105,
     "engine/host/tests/nup_fixture_zst.h": 55,
-    "engine/host/tests/stub_aaudio/aaudio/AAudio.h": 26,
-    "engine/host/tests/stub_aaudio/asm/sigcontext.h": 4,
+    "engine/host/tests/stub_aaudio/asm/sigcontext.h": 3,
     "engine/host/tests/stub_android/android/log.h": 10,
     "engine/host/tests/stub_media/media/NdkMediaCodec.h": 25,
     "engine/host/tests/stub_media/media/NdkMediaFormat.h": 25,
@@ -267,7 +265,7 @@
     "engine/host/tests/t_altstack_stub.c": 5,
     "engine/host/tests/t_android_acqwait.c": 24,
     "engine/host/tests/t_android_auto.c": 123,
-    "engine/host/tests/t_android_av.c": 330,
+    "engine/host/tests/t_android_av.c": 303,
     "engine/host/tests/t_android_cmdhandle.c": 46,
     "engine/host/tests/t_android_compwake.c": 47,
     "engine/host/tests/t_android_ctlenv.c": {
@@ -330,18 +328,6 @@
     "engine/host/tests/t_android_warmnote.c": 24,
     "engine/host/tests/t_android_wbfollow.c": 40,
     "engine/host/tests/t_android_zshare.c": 67,
-    "engine/host/tests/t_audio.c": {
-      "ceiling": 164,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_audio_device.c": 169,
-    "engine/host/tests/t_audio_feed.c": 112,
-    "engine/host/tests/t_audio_linux.h": {
-      "ceiling": 52,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
-    "engine/host/tests/t_audio_spsc.c": 147,
-    "engine/host/tests/t_audio_stats.c": 128,
     "engine/host/tests/t_audren_hold.c": 252,
     "engine/host/tests/t_audren_layout.c": {
       "ceiling": 250,
@@ -404,7 +390,6 @@
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/tests/t_opus_hw.c": 143,
-    "engine/host/tests/t_output_stream.c": 68,
     "engine/host/tests/t_pack_modules.c": 37,
     "engine/host/tests/t_pad_motion.c": 73,
     "engine/host/tests/t_pause_native_wait.c": 359,

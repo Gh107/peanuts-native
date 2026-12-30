@@ -63,8 +63,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_audren_work
 	$(B)/t_audren_layout
 	$(B)/t_audren_hold
-	$(B)/t_audio_spsc
-	$(B)/t_output_stream
 	$(B)/t_vorbis
 	$(B)/t_vorbis_divides
 	$(B)/t_motion
@@ -128,7 +126,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_android_panel
 	$(B)/t_android_tf
 	$(B)/t_android_warmnote
-	$(B)/t_audio_feed
 	$(B)/t_movie_vui
 # Tests that need an arm64 computer (ARM64_T): the host's inline assembly (plat.h's mrs, the big-stack trampolines) is arm64's. A Linux one builds them as if for
 # Android (PN_ASIF) with the real platform layer beside them (PLAT_LIB) and runs them in `run`, each even when one before it failed; any other computer leaves them out
@@ -161,7 +158,7 @@ arm64-skipped:
 run: $(if $(ARM64),arm64-tests,arm64-skipped)
 # Tests with no build today (NO_HOST_BUILD), on any machine: #2355 removed the Mac host they were built for. They need AudioToolbox or VideoToolbox, clonefile, Bionic's
 # <link.h> (t_altstack), a file system without upper and lower case, or gen/vpx/libvpx.a, which has no rule since #2355
-NO_HOST_BUILD = t_altstack t_audio t_audio_device t_audio_stats t_codec_video t_fs t_fs_case t_movie_vpx t_save_sync
+NO_HOST_BUILD = t_altstack t_codec_video t_fs t_fs_case t_movie_vpx t_save_sync
 .PHONY: no-host-build no-host-build-skipped map-limit
 no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD))
 run: $(B)/t_pack_modules
@@ -180,17 +177,6 @@ audren-work: $(B)/t_audren_work
 run: $(B)/t_audren_layout
 $(B)/t_audren_layout: t_audren_layout.c ../hle_audren.c ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_audren_layout.c $(call RT_LINK,horizon)
-# the Android output path of hle_audio.c built for Linux: the NDK and arm64 headers are stand-ins in stub_aaudio/, GAME only picks a profile header
-run: $(B)/t_audio_feed
-$(B)/t_audio_feed: t_audio_feed.c ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_feed.c $(call RT_LINK,horizon)
-# the lock-free queue under three threads, and SDK 21's OutputStream on the silent sink (with the channel counts an AudioOut takes), built the same way under ASan and UBSan
-run: $(B)/t_audio_spsc $(B)/t_output_stream   # (prerequisites of run; their lines in the recipe above run them)
-$(B)/t_audio_spsc $(B)/t_output_stream: $(B)/%: %.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=undefined -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ $< $(call RT_LINK,horizon)
-.PHONY: audio-feed
-audio-feed: $(B)/t_audio_feed
-	$(B)/t_audio_feed
 .PHONY: audren-layout
 audren-layout: $(B)/t_audren_layout
 	$(B)/t_audren_layout
@@ -273,17 +259,6 @@ $(B)/t_save_sync: t_save_sync.c t_fs_stub.c ../hle_fs.c ../save_sync.h ../hle.h 
 .PHONY: save-sync
 save-sync: $(B)/t_save_sync
 	TMPDIR="$(abspath $(B))" $(B)/t_save_sync $(QUIET)
-$(B)/t_audio: t_audio.c ../hle_audio.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_audio.c -framework AudioToolbox $(call RT_LINK,horizon)
-$(B)/t_audio_stats: t_audio_stats.c ../hle_audio.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_stats.c -framework AudioToolbox $(call RT_LINK,horizon)
-$(B)/t_audio_device: t_audio_device.c ../hle_audio.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_audio_device.c -framework AudioToolbox $(call RT_LINK,horizon)
-.PHONY: audio-device
-audio-device: $(B)/t_audio_device
-	$(B)/t_audio_device
-$(B)/t_audio_spsc_tsan: t_audio_spsc.c t_audio_linux.h ../hle_audio.c ../hle.h ../dm.h stub_aaudio/aaudio/AAudio.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -fsanitize=thread -Wno-unused-function -D__ANDROID__ -D__aarch64__ -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_audio_spsc.c $(call RT_LINK,horizon)
 run: $(B)/t_fps_pace   # t_fps_pace (#887)
 $(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon memory) $(PLAT_LIB)
@@ -399,8 +374,7 @@ resolution: $(B)/t_resolution
 	$(B)/t_resolution 1 60 old
 	$(B)/t_resolution 1 30 wrong
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps asia || exit 1; done; done
-tsan: $(B)/t_audio_spsc_tsan $(B)/t_hid_tsan
-	$(B)/t_audio_spsc_tsan
+tsan: $(B)/t_hid_tsan
 	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
@@ -444,20 +418,17 @@ notify-scheduler: $(B)/t_notify_sched
 	$(B)/t_notify_sched --all-peers
 
 # Sanitizer builds (../../sanitizers/sanitizers.mk): make asan runs every test of run under ASan and UBSan; make tsan-threads runs the tests that start threads under TSan
-# (t_audio_spsc, t_hid and t_svc_memory have their own TSan targets above: tsan, memory-tsan)
+# (t_hid and t_svc_memory have their own TSan targets above: tsan, memory-tsan)
 include ../../sanitizers/sanitizers.mk
 .PHONY: asan tsan-threads tsan-threads-run
 asan:
 	@$(call san_fresh,$(B)/asan,$(ASAN_FLAGS))
 	$(ASAN_ENV) $(MAKE) B=$(B)/asan SAN="$(ASAN_FLAGS)" run
-TSAN_T = t_audio t_audio_stats t_audio_device t_thread_leak t_oe t_fs_commit_list t_fs_case t_save_sync t_condvar t_condvar_old t_preempt t_system_event t_notify_sched t_altstack
+TSAN_T = t_thread_leak t_oe t_fs_commit_list t_fs_case t_save_sync t_condvar t_condvar_old t_preempt t_system_event t_notify_sched t_altstack
 tsan-threads:
 	@$(call san_fresh,$(B)/tsan,$(TSAN_FLAGS))
 	$(TSAN_ENV) $(MAKE) B=$(B)/tsan SAN="$(TSAN_FLAGS)" tsan-threads-run
 tsan-threads-run: $(addprefix $(B)/,$(TSAN_T))
-	$(B)/t_audio
-	$(B)/t_audio_stats
-	$(B)/t_audio_device
 	$(B)/t_thread_leak
 	$(B)/t_oe
 	TMPDIR="$(abspath $(B))" $(B)/t_fs_commit_list
@@ -484,7 +455,7 @@ coverage:
 	LLVM_PROFILE_FILE="$(call cov_profile,$(B)/cov)" $(MAKE) -i B=$(B)/cov SAN="$(COV_FLAGS)" run
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
-# The Android host's pure parts (engine/host/android): resampler, channel map, SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
+# The Android host's pure parts (engine/host/android): SPS size, MediaCodec picture layouts; gamepad / touch / sensor mapping
 run: $(B)/t_android_av $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 $(B)/t_android_av: t_android_av.c ../android/av_android.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. $(WEAK_HOST) -o $@ t_android_av.c $(call RT_LINK,horizon)
@@ -735,7 +706,7 @@ net-coop: $(B)/t_net_coop
 	$(B)/t_net_coop enabled
 	$(B)/t_net_coop select-race
 
-# online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
+# online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux with stand-ins for the NDK (stub_aaudio). Linux only: in `run` on a Linux host
 PN_NET = ../../peanuts/net
 $(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(call SVC_LINK,horizon multiplayer) $(PLAT_LIB)

@@ -3,3 +3,6 @@ function	ch_map			moved	crates/rt-horizon/src/movie_aac.rs::map_frame	crates/rt-
 function	nx_yuv_bytes			moved	crates/rt-horizon/src/movie_picture.rs::bytes	crates/rt-horizon/src/movie_picture.rs::a_whole_buffer_has_the_bytes_and_no_shorter_one_is_read	
 function	nx_yuv_kind			moved	crates/rt-horizon/src/movie_picture.rs::pn_hz_movie_yuv_kind	crates/rt-horizon/src/movie_picture.rs::the_colour_formats_of_decoders	
 function	nx_yuv_to_nv12			moved	crates/rt-horizon/src/movie_picture.rs::copy_nv12	crates/rt-horizon/src/movie_picture.rs::every_layout_gives_the_same_crop	
+function	rs_init			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::new	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	
+function	rs_need			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::need	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	
+function	rs_run			moved	crates/rt-horizon/src/host_os/audio_out/resample.rs::run	crates/rt-horizon/src/host_os/audio_out/tests.rs::resampling	

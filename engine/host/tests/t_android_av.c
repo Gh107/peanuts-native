@@ -1,4 +1,4 @@
-// The Android host's pure audio / picture helpers (android/av_android.h), on the Mac: the AAudio fallback resampler, the SPS size MediaCodec is configured with,
+// The Android host's pure picture helpers (android/av_android.h): the SPS size MediaCodec is configured with,
 // MediaCodec output layouts into NV12 / RGBA, and what a stream keeps for a hardware decoder that fails inside it
 #include "android/av_android.h"
 #include "../../include/pn_horizon.h"   // MediaCodec output layouts (crates/rt-horizon/src/movie_picture.rs)
@@ -10,33 +10,6 @@ static int fails;
 
 static size_t unhex(const char *h, uint8_t *o) { size_t n = 0; while (h[0] && h[1]) { unsigned v; sscanf(h, "%2x", &v); o[n++] = (uint8_t)v; h += 2; } return n; }
 
-static void t_resample(void) {
-    // equal rates: the output is the input two frames late, exactly
-    nx_rs r; rs_init(&r, 48000, 48000, 2);
-    int16_t src[2 * 300], dst[2 * 300]; for (int i = 0; i < 600; i++) src[i] = (int16_t)(i * 7 - 1000);
-    uint32_t need = rs_need(&r, 100); CHECK(need == 100, "48→48 needs %u for 100", need);
-    rs_run(&r, src, need, dst, 100);
-    CHECK(dst[0] == 0 && dst[3] == 0, "primed with silence");
-    int ok = 1; for (int j = 2; j < 100; j++) ok &= dst[2 * j] == src[2 * (j - 2)] && dst[2 * j + 1] == src[2 * (j - 2) + 1];
-    CHECK(ok, "48→48 is a two-frame delay");
-    need = rs_need(&r, 50); rs_run(&r, src + 200, need, dst, 50);
-    CHECK(dst[0] == src[196] && dst[2] == src[198] && dst[4] == src[200], "the delay carries across calls (%d %d %d)", dst[0], dst[2], dst[4]);
-    // 48 → 44.1 kHz over many calls of odd sizes: exactly as many source frames consumed as the ratio says, and a ramp stays a ramp
-    rs_init(&r, 48000, 44100, 1);
-    int16_t ramp[48000], out[44100]; for (int i = 0; i < 48000; i++) ramp[i] = (int16_t)(i / 2);
-    uint32_t used = 0, made = 0, sizes[] = {1, 7, 96, 441, 1000, 3};
-    for (int k = 0; made < 44000; k++) { uint32_t n = sizes[k % 6]; if (made + n > 44000) n = 44000 - made; uint32_t s = rs_need(&r, n); rs_run(&r, ramp + used, s, out + made, n); used += s; made += n; }
-    double want = 44000.0 * 48000 / 44100;
-    CHECK(used >= want - 2 && used <= want + 2, "48→44.1: %u source frames for 44000, want about %.1f", used, want);
-    int mono = 1; for (uint32_t i = 3; i < made; i++) mono &= out[i] >= out[i - 1];
-    CHECK(mono, "48→44.1 keeps a rising ramp rising");
-    // 48 → 96 kHz: every other output is a midpoint
-    rs_init(&r, 48000, 96000, 1);
-    int16_t s2[8] = {0, 100, 200, 300, 400, 500, 600, 700}, o2[12];
-    need = rs_need(&r, 12); CHECK(need == 6, "48→96 needs %u for 12", need);
-    rs_run(&r, s2, need, o2, 12);
-    CHECK(o2[4] == 0 && o2[5] == 50 && o2[6] == 100 && o2[7] == 150, "48→96 interpolates: %d %d %d %d", o2[4], o2[5], o2[6], o2[7]);
-}
 static void t_sps(void) {
     // from libx264 (ffmpeg testsrc): High 1080p (cropped from 1088), Main 720p, Baseline with odd crop, High interlaced (frame_mbs_only 0)
     static const struct { const char *hex; int w, h; } k[] = {
@@ -323,7 +296,7 @@ static void t_reorder_measure(void) {
       int w = 0, h = 0; CHECK(avc_sps_size(out, no, &w, &h) && w == 1600 && h == 912, "the rewritten SPS keeps its size: %dx%d", w, h); }
 }
 int main(void) {
-    t_resample(); t_sps(); t_yuv(); t_rgba(); t_mck(); t_reorder_measure();
+    t_sps(); t_yuv(); t_rgba(); t_mck(); t_reorder_measure();
     if (fails) { printf("t_android_av: %d failures\n", fails); return 1; }
     printf("t_android_av: ok\n");
     return 0;

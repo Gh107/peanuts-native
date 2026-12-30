@@ -49,9 +49,9 @@ const SHORTEST: u64 = 0x40;
 unsafe extern "C" {
     // hle_thread.c: kernel events
     fn hle_new_event(write_end: *mut u32) -> u32;
-    fn hle_dup_readable_handle(read_end: u32) -> u32;
+    safe fn hle_dup_readable_handle(read_end: u32) -> u32;
     fn hle_signal_event_handle(write_end: u32) -> c_int;
-    // hle_audio.c: the host's PCM output, for the audio renderer
+    // audio_out.rs: the host's PCM output, for the audio renderer; a test of this file brings its own
     fn dm_pcmout_open(channels: c_int) -> *mut c_void;
     fn dm_pcmout_start(out: *mut c_void);
     fn dm_pcmout_append(out: *mut c_void, block: *mut c_void) -> c_int;
