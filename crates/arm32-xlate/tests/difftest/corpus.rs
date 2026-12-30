@@ -2,11 +2,11 @@
 // Copyright (C) 2026 davdxpx
 // The hand-written differential corpus (arm32.md §7): most cases run under the oracle, the interpreter and
 // translated code (`three_way::check`). The two-thread cases run only natively, the SVC case leaves the oracle out,
-// the fallback cases compare it only up to the fallback word, and CO-17 and the overlapping permutes compare it only
-// on what the architecture fixes. Where the architecture fixes the answer the test also checks it directly, so the
-// runners cannot agree on a wrong value. Every encoding is from LLVM's assembler
-// (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then `llvm-objdump -d`),
-// with its source in the comment. Carry-over cases credit the pull request they come from.
+// the fallback cases compare it only up to the fallback word, and CO-17, the overlapping permutes and the STM that
+// stores its base after a lower register compare it only on what the architecture fixes. Where the architecture fixes
+// the answer the test also checks it directly, so the runners cannot agree on a wrong value. Every encoding is from
+// LLVM's assembler (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then
+// `llvm-objdump -d`), with its source in the comment. Carry-over cases credit the pull request they come from.
 
 use std::path::PathBuf;
 
@@ -1030,6 +1030,100 @@ fn int_block_transfers_and_literal_loads() {
         (0x1234_5678, 0x1234_5678, 0x9ABC_DEF0)
     );
     assert_eq!(a.end, "Undefined");
+}
+
+const STM_BASE_A32: &[u32] = &[
+    0xE8A1_0003, // stm r1!, {r0, r1}
+    0xE92D_2001, // push {r0, sp}
+    0xE822_0006, // stmda r2!, {r1, r2}
+    0xE3A0_3001, // mov r3, #0x1
+];
+
+const STM_BASE_T32: &[u16] = &[
+    0xC103, // stm r1!, {r0, r1}
+    0x2301, // movs r3, #0x1
+];
+
+/// An STM with writeback whose base is listed but not lowest runs: only the word it stores for the base is UNKNOWN.
+/// The oracle is compared on everything else, the writeback and the instruction after it included.
+#[test]
+fn stm_storing_its_base_after_a_lower_register_runs() {
+    let test = "stm_storing_its_base_after_a_lower_register_runs";
+    let oracle = qemu(test);
+    let page = page_pattern();
+    let (p, w) = (layout::PAGE, 0x1111_0000);
+    for (code, unknown, end) in [
+        (Code::A32(STM_BASE_A32), &[0x14, 0xFC, 0x40][..], 16),
+        (Code::T32(STM_BASE_T32), &[0x14][..], 4),
+    ] {
+        let thumb = matches!(code, Code::T32(_));
+        let s = state(
+            thumb,
+            &[(0, w), (1, p + 0x10), (2, p + 0x40), (13, p + 0x100)],
+        );
+        let case = Case {
+            name: test,
+            state: s,
+            code,
+            page: &page,
+            expected_miss: None,
+            seeds: &[],
+        };
+        let (a, _) = three_way::check(&case, None).unwrap_or_else(|e| panic!("{e}"));
+        let word = |at: usize| u32::from_le_bytes(a.page[at..at + 4].try_into().unwrap());
+        assert_eq!(
+            (a.end.as_str(), a.r[15], a.r[3]),
+            ("Undefined", layout::CODE + end, 1)
+        );
+        assert_eq!((a.r[1], word(0x10)), (p + 0x18, w), "stm r1!, {{r0, r1}}");
+        if !thumb {
+            assert_eq!((a.r[13], word(0xF8)), (p + 0xF8, w), "push {{r0, sp}}");
+            assert_eq!(
+                (a.r[2], word(0x3C)),
+                (p + 0x38, p + 0x18),
+                "stmda r2!, {{r1, r2}}"
+            );
+        }
+        if let Some(q) = &oracle {
+            let mut actual =
+                Arch::from_qemu(&qemu_runner::run(q, &case.state, code, &page).unwrap());
+            for &at in unknown {
+                actual.page[at..at + 4].copy_from_slice(&a.page[at..at + 4]);
+            }
+            assert_eq!(three_way::diff(&a, &actual), "", "thumb={thumb}");
+        }
+    }
+}
+
+// The CP15 barriers DSB, DMB and ISB (arm32.md §4.7) retire like the instructions they stand for.
+const CP15_BARRIERS_A32: &[u32] = &[
+    0xEE07_0F9A, // mcr p15, #0x0, r0, c7, c10, #0x4
+    0xEE07_0FBA, // mcr p15, #0x0, r0, c7, c10, #0x5
+    0xEE07_0F95, // mcr p15, #0x0, r0, c7, c5, #0x4
+    0xE3A0_3001, // mov r3, #0x1
+];
+
+const CP15_BARRIERS_T32: &[u16] = &[
+    0xEE07, 0x0F9A, // mcr p15, #0x0, r0, c7, c10, #0x4
+    0xEE07, 0x0FBA, // mcr p15, #0x0, r0, c7, c10, #0x5
+    0xEE07, 0x0F95, // mcr p15, #0x0, r0, c7, c5, #0x4
+    0x2301, // movs r3, #0x1
+];
+
+#[test]
+fn cp15_barriers_retire() {
+    let test = "cp15_barriers_retire";
+    for (code, end) in [
+        (Code::A32(CP15_BARRIERS_A32), 16),
+        (Code::T32(CP15_BARRIERS_T32), 14),
+    ] {
+        let thumb = matches!(code, Code::T32(_));
+        let a = run(test, state(thumb, &[(0, 0x1234)]), code, &[]);
+        assert_eq!(
+            (a.end.as_str(), a.r[15], a.r[3]),
+            ("Undefined", layout::CODE + end, 1)
+        );
+    }
 }
 
 const IT_T32: &[u16] = &[
