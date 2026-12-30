@@ -10,8 +10,6 @@
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
 #include "vka_hal.h"
-#include "../../include/pn_texture.h"
-#include "../../include/pn_vk_backend.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
@@ -682,8 +680,7 @@ static const PnVkbTargets *targets(void) {
     static PnVkbTargets t;
     t = (PnVkbTargets){.targets = S.has_rt ? &S.rt : NULL, .scissor = S.has_sc ? &S.sc : NULL, .scaled = vka_rs_on() != 0, .scale = vka_rs_q, .log = g_rcl > 0, .frame = g_frame};
 #ifdef TESTLAB_INJECT_CLEAR
-    // Testlab injection: ignore the bound scissor and clear the whole target, colour or depth, so a
-    // scissored clear writes outside its rectangle (gfx.clear.readback reads the wrong texel).
+    // Testlab injection: a whole-target clear ignores the scissor, so gfx.clear.readback sees a changed texel outside it.
     t.scissor = NULL;
 #endif
     return &t;
@@ -702,11 +699,11 @@ void vka_swbcn_line(unsigned long long frame) {
     for (int i = 0; i < VKA_SWBCN_N; i++) c[i] = atomic_load(&vka_swbcn_n[i]);
     if (pn_rg_format_swbcn_line(frame, c, buf, sizeof buf)) VLOG("%s", buf);
 }
-// The copies are crates/rt-vk-backend/src/exec/copies.rs and blits.rs; this is what they need of the replay beside the clears' callbacks
 _Static_assert(sizeof(PnVkbScratch) == sizeof(vka_span) && offsetof(PnVkbScratch, bytes) == offsetof(vka_span, ptr) && offsetof(PnVkbScratch, offset) == offsetof(vka_span, off), "scratch memory, as the Rust reads it");
 _Static_assert(VKA_SWBCN_COPIES == 0 && VKA_SWBCN_WAITS == 1 && VKA_SWBCN_T2B_REFUSED == 2 && VKA_SWBCN_T2T_REFUSED == 3 && VKA_SWBCN_MIRROR_SKIPPED == 5, "the counters copies.rs counts in");
 static uint64_t cpy_run(uint64_t addr, uint64_t n, uint64_t *b, uint64_t *o) { return vka_gpu_addr_run(addr, n, (VkBuffer *)b, o); }   // (virtual pool buffers, too)
 static int cpy_scratch(uint64_t n, uint64_t align, PnVkbScratch *s) { return vka_scratch(n, align, (vka_span *)s); }
+static int quad_storage(uint64_t n, uint64_t align, PnVkbScratch *s) { return vka_static(n, align, (vka_span *)s); }
 static vka_img *cpy_image(const PnNvnTexture *t, void *cb, int how) {
     return how == PN_VKB_COPY_FROM ? vka_tex_get_src((const tex_t *)t, cb) : how == PN_VKB_COPY_INTO_PLAIN ? vka_tex_get_no_astc((const tex_t *)t, cb) : vka_tex_get((const tex_t *)t, cb);
 }
@@ -869,9 +866,10 @@ static const PnVkbMeshHost mesh_host = {
 };
 static void mesh_before_draw(const uint8_t *p, const p_draw *d) {
     bool compute = vka_memu_on();
-    if (compute ? !pn_rg_mesh_look_ahead(1, pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0)) : !vka_mesh_on()) return;
     const PnVkbMeshDraw m = {.record = p, .draw = d, .returns = g_xret, .depth = g_nxret, .submission = g_n_sub, .skip = draw_skip(), .compute = compute, .covered = &g_memu_cover, .stops = &g_replay_stats.stops};
-    pn_vkb_mesh_before_draw(&m);
+    if (compute ? pn_rg_mesh_look_ahead(1, pn_nvn_rec_meshes(), EXEC_CFG_BOOL(exec.mesh_scan_always, 0)) : vka_mesh_on())
+        pn_vkb_mesh_before_draw(&m);
+    pn_vkb_quad_before_draw(&m, quad_storage);
 }
 int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
     if (!vka_mesh_on()) return vka_gpu_addr(ind, 12, b, o) && !(*o & 3);   // virtual pool indirect mesh

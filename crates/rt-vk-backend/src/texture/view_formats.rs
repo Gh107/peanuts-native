@@ -94,7 +94,7 @@ impl Tex {
         }
         let learned = self.learned(|t| {
             let l = t.learn(format, view, w, h, run);
-            let unsaved = !run && matches!(l, Learned::New { .. }) && !t.save();
+            let unsaved = !run && matches!(l, Learned::New { .. } | Learned::Promoted) && !t.save();
             (l, unsaved)
         });
         match learned {
@@ -119,7 +119,9 @@ impl Tex {
             }
             Some(_) => {}
         }
-        true
+        // Promotion only changes persistence. Rebuilding an image again
+        // would give it the same format list.
+        !matches!(learned, Some((Learned::Promoted, _)))
     }
 }
 

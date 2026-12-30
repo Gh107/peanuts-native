@@ -10,7 +10,7 @@ history but for --new. BASE_LIB is librt_host.a as BASE makes it: that C calls t
 
   generate.py BASE_LIB           write sums.txt
   generate.py --check BASE_LIB   exit 1 if sums.txt is not what the C of BASE makes
-  generate.py --new LIB          exit 1 if today's C with today's librt_host.a makes something else
+  generate.py --new LIB          check today's implementation, including the promoted view pairs below
   --time                  instead: nanoseconds a call of what every draw asks for"""
 import os
 import runpy
@@ -180,6 +180,14 @@ def main() -> int:
         path.write_text(out, encoding='utf-8', newline='\n')
         return 0
     was, now = path.read_text(encoding='utf-8').split('\n'), out.split('\n')
+    if '--new' in args:
+        # The old C kept the first run-only flag forever. A later persistent use
+        # now saves the pair. Only the two writable folders gain entries.
+        promoted = {
+            '387 pairs kept ea651ab59263f0b1': '455 pairs kept f21e386fc22eb9b7',
+            '380 pairs kept 615bba8217006a84': '450 pairs kept 7c66105cd8670edd',
+        }
+        was = [promoted.get(line, line) for line in was]
     first = next((f'{w} | {n}' for w, n in zip(was, now) if w != n), None)
     print('sums.txt: ' + ('ok' if was == now else f'not what is made, first: {first}'))
     return 0 if was == now else 1

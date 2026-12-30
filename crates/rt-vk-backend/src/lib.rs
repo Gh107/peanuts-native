@@ -28,6 +28,7 @@ pub mod enc_binds;
 pub mod exec;
 pub mod facts;
 pub mod framegen;
+pub mod guest_commands;
 pub mod index;
 pub mod key;
 pub mod lost_fill;

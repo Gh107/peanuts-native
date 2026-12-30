@@ -39,7 +39,7 @@ def program(new: bool, headers: Path) -> str:
         (headers / name).write_text(read(name), encoding='utf-8')
     present, frame = read('vka_present.c'), (HERE / 'present.c').read_text(encoding='utf-8')
     first = '// ---------- What is drawn into the swapchain image' if new else '// ---------- Pre-rotation: the rotated copy into the swapchain image'
-    drawing = between(present, first, 'static int stretch_wanted(') \
+    drawing = between(present, first, 'static int present_trace_on(' if new else 'static int stretch_wanted(') \
         + between(present, '// The window texture\'s own format' if new else '// rk\'s functions, loaded once',
                   'static bool pq_wanted(' if new else 'static VkBool32 g_pq_ok;')
     scaling = between(present, '    const PnVkbPresentTarget to = {' if new else '    if (crt && crt_ready(g_swap_fmt)', '    } else vka_img_barrier(cb, ' + ('(VkImage)g_sc' if new else 'g_simg[idx]')) + '    }\n'
