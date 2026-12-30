@@ -33,6 +33,14 @@ $(RT_LIB): rt-cargo ;
 .PHONY: rt-cargo
 rt-cargo:
 	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET) -p rt-host
+# The same library with the services of rt-horizon's host_os (c-services), which call back into the C host: for the tests that run them with the real loader.c, hle_net.c or co-op
+# module (tests/native/host_hooks.h), or their entry points for the front end. What such a test does not bring stops it (host_os/stand_ins.rs)
+SVC_LIB = $(RT_TARGET)/services/release/librt_host.a
+SVC_LINK = $(patsubst $(RT_LIB),$(SVC_LIB),$(call RT_LINK,$(1)))
+$(SVC_LIB): rt-services-cargo ;
+.PHONY: rt-services-cargo
+rt-services-cargo:
+	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/services -p rt-host --features rt-horizon/c-services
 .PHONY: rt-link
 rt-link: $(B)/t_rt_link
 	$(B)/t_rt_link

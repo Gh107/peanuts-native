@@ -108,7 +108,12 @@ pub mod hle_count;
 #[path = "hle_count_stub.rs"]
 pub mod hle_count;
 pub mod hook_guard;
-#[cfg(any(target_os = "android", feature = "c-host", feature = "c-opus"))]
+#[cfg(any(
+    target_os = "android",
+    feature = "c-host",
+    feature = "c-opus",
+    feature = "c-services"
+))]
 mod host_os;
 pub mod inline_keyboard;
 pub mod keys;

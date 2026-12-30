@@ -5,8 +5,12 @@
 //!
 //! It calls back into the C host, and C calls it by the names `dm.h` declares. Only the Android host holds it: the host
 //! tests bring clocks and tables of their own under the same names. The feature `c-host` links it for the comparison with
-//! the C it was ported from (`tests/test_host_os_old_c.py`).
+//! the C it was ported from (`tests/test_host_os_old_c.py`), and `c-services` the services, which are the rest of the modules
+//! here (`tests/test_services_old_c.py`, `engine/host/tests`).
 
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod applet;
 mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
@@ -17,6 +21,9 @@ mod game_env;
 mod glslc;
 #[cfg(any(target_os = "android", feature = "c-host"))]
 mod guest_clock;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod libc_table;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod mii;
@@ -30,10 +37,15 @@ mod opus;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
+/// cbindgen:ignore
+#[cfg(all(feature = "c-services", not(target_os = "android")))]
+mod stand_ins;
 
+#[cfg(any(target_os = "android", feature = "c-services"))]
+use applet::Applet;
 #[cfg(any(target_os = "android", feature = "c-host"))]
 use std::ffi::c_int;
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 unsafe extern "C" {
@@ -68,6 +80,93 @@ struct ForceEntry {
     name: *const c_char,
     function: *const c_void,
     why: *const c_char,
+}
+
+/// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
+/// `big_stack.rs`), with up to eight register arguments and two more on the stack. For a hook that logs or needs room: a game's
+/// thread can have 4 KB (The Witcher 3). Off Android it is the hook itself.
+#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+macro_rules! on_big_stack {
+    ($($stub:ident $symbol:literal $hook:path;)*) => {$(
+        #[cfg(target_os = "android")]
+        std::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            concat!(".hidden ", $symbol),
+            concat!(".globl ", $symbol),
+            concat!($symbol, ":"),
+            "adrp x16, {hook}",
+            "add x16, x16, :lo12:{hook}",
+            "b dm_bigstack_enter",
+            hook = sym $hook,
+        );
+        #[cfg(target_os = "android")]
+        unsafe extern "C" {
+            #[link_name = $symbol]
+            fn $stub();
+        }
+        #[cfg(not(target_os = "android"))]
+        use $hook as $stub;
+    )*};
+}
+#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+use on_big_stack;
+
+#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+const fn takeover(name: &'static CStr, why: &'static CStr, function: *const c_void) -> ForceEntry {
+    ForceEntry {
+        name: name.as_ptr(),
+        function,
+        why: why.as_ptr(),
+    }
+}
+
+/// A table of hooks (`HLE_FORCE`), by the names the game's modules import and with the reason of each. The loader reads the
+/// section as an array (`plat.h` `plat_table`); the host links with `-u <table>`, which takes the module out of the archive.
+#[cfg(any(target_os = "android", feature = "c-services"))]
+macro_rules! takeovers {
+    ($table:ident: $($name:literal => $hook:path, $why:literal;)*) => {
+        #[unsafe(no_mangle)]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,swforce"))]
+        #[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = "swforce"))]
+        static $table: [super::ForceEntry; [$($name),*].len()] =
+            [$(super::takeover($name, $why, $hook as *const std::ffi::c_void)),*];
+    };
+}
+#[cfg(any(target_os = "android", feature = "c-services"))]
+use takeovers;
+
+#[cfg(any(target_os = "android", feature = "c-opus", feature = "c-services"))]
+fn die(why: std::fmt::Arguments) -> ! {
+    rt_config::log::log(format_args!("FATAL {why}"));
+    std::process::abort();
+}
+
+/// A C string for the log, `(null)` for none.
+#[cfg(any(target_os = "android", feature = "c-services"))]
+#[derive(Clone, Copy)]
+struct Text(*const c_char);
+
+#[cfg(any(target_os = "android", feature = "c-services"))]
+impl std::fmt::Display for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.0.is_null() {
+            return f.write_str("(null)");
+        }
+        // SAFETY: a C string, by those who make one.
+        f.pad(&unsafe { CStr::from_ptr(self.0) }.to_string_lossy())
+    }
+}
+
+/// The bytes of a C string, at most `max` of them.
+///
+/// # Safety
+/// `text` ends with a 0 or has `max` bytes.
+#[cfg(any(target_os = "android", feature = "c-services"))]
+unsafe fn cut(text: *const c_char, max: usize) -> Vec<u8> {
+    // SAFETY: the caller's contract; nothing is read after a 0.
+    let bytes = (0..max).map(|i| unsafe { text.add(i).cast::<u8>().read() });
+    bytes.take_while(|c| *c != 0).collect()
 }
 
 // SAFETY: literals and functions, never written.

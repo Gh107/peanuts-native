@@ -25,7 +25,7 @@ uint64_t unimpl_c(unsigned idx, uint64_t *regs) {
 }
 
 // Name hash over the swhle section, built at first lookup. Startup resolution is single-threaded; runtime NRO relocation holds the loader's module write lock.
-// Avoids linear strcmp scans across hle_table.c / hle_vk.m / hle_gl.m entries (matching loader.c build_symhash).
+// Avoids linear strcmp scans across host_os/libc_table.rs / hle_vk.m / hle_gl.m entries (matching loader.c build_symhash).
 static uint32_t name_h(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
 static unsigned *g_hle_idx, g_hle_mask; static const hle_ent *g_hle_sec;
 static const hle_ent *hle_find(const char *name) {

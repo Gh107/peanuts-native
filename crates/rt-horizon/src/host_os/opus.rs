@@ -15,13 +15,12 @@
 
 mod manager;
 
-use super::{ForceEntry, guest_sym, lock};
+use super::{ForceEntry, die, guest_sym, lock, on_big_stack, takeover};
 use rt_config::env_store::{opus_dump, opus_from_sdk};
 use rt_config::log::{Hex, log};
 use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::mem::transmute;
@@ -41,11 +40,6 @@ const HEADER: usize = 8;
 const DECODE_ERROR: c_int = 4;
 const SHORT_PACKET: c_int = 6;
 const BAD_FORMAT: c_int = 8;
-
-fn die(why: fmt::Arguments) -> ! {
-    log(format_args!("FATAL {why}"));
-    std::process::abort();
-}
 
 /// The SDK's function of a mangled name, looked up once.
 macro_rules! sdk {
@@ -740,32 +734,6 @@ extern "C" fn multi_processing_time(_object: *const c_void) -> i64 {
 
 // ---------- The takeovers ----------
 
-/// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
-/// `big_stack.rs`). The Witcher 3 calls these from a thread with a 4 KB stack, and they log. Off Android it is the hook itself.
-macro_rules! on_big_stack {
-    ($($stub:ident $symbol:literal $hook:path;)*) => {$(
-        #[cfg(target_os = "android")]
-        std::arch::global_asm!(
-            ".text",
-            ".p2align 2",
-            concat!(".hidden ", $symbol),
-            concat!(".globl ", $symbol),
-            concat!($symbol, ":"),
-            "adrp x16, {hook}",
-            "add x16, x16, :lo12:{hook}",
-            "b dm_bigstack_enter",
-            hook = sym $hook,
-        );
-        #[cfg(target_os = "android")]
-        unsafe extern "C" {
-            #[link_name = $symbol]
-            fn $stub();
-        }
-        #[cfg(not(target_os = "android"))]
-        use $hook as $stub;
-    )*};
-}
-
 on_big_stack! {
     initialize_big "pn_opus_initialize_bs" initialize;
     sample_rate_big "pn_opus_sample_rate_bs" sample_rate;
@@ -775,14 +743,6 @@ on_big_stack! {
     enqueue_big "pn_opus_enqueue_bs" manager::enqueue;
     execute_big "pn_opus_execute_bs" manager::execute;
     dequeue_big "pn_opus_dequeue_bs" manager::dequeue;
-}
-
-const fn takeover(name: &'static CStr, why: &'static CStr, function: *const c_void) -> ForceEntry {
-    ForceEntry {
-        name: name.as_ptr(),
-        function,
-        why: why.as_ptr(),
-    }
 }
 
 /// The loader reads the section as an array (`plat.h` `plat_table`). The host links with `-u pn_opus_force`, which takes this file

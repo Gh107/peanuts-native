@@ -73,8 +73,7 @@ static void fastboot_apply(void) {
 }
 static void host_preload(int argc, char **argv) {
     pn_env_refresh();
-#ifdef DM_RUNTIME_PROFILE   // PEANUTS: generic host (-PnxGenericHost=true) loads the title profile before DM_GAME_* reads (mismatch is fatal).
-    // DM_PROFILE_PATH sits beside DM_ROMFS; DM_PROFILE_SEED (optional) points to vk_prewarm.bin.
+#ifdef DM_RUNTIME_PROFILE   // PEANUTS: generic host (-PnxGenericHost=true) loads the title profile (DM_PROFILE_PATH; optional DM_PROFILE_SEED: vk_prewarm.bin) before DM_GAME_* reads.
     { const char *pp = pn_env_get("DM_PROFILE_PATH");
       if (!pp || !*pp) die("[RED] DM_RUNTIME_PROFILE build with no DM_PROFILE_PATH: the generic host has no game profile to load");
       const char *err = profile_rt_load(pp);

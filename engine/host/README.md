@@ -8,8 +8,9 @@ to Horizon, as the console would. The Android build takes every `*.c` of this fo
 |---|---|
 | `loader.c`, `main.c`, `entry.S` | loading the game's modules, resolving their imports, the entry and the stubs of unimplemented imports |
 | `thread.c`, `crash.c`, `probe.c` | guest threads, the crash handler and its log, a debug probe at a guest address |
-| `hle.c`, `hle.h`, `hle_table.c` | import resolution and the libc calls passed straight to the phone's C library |
-| `hle_*.c` | one file per service or SDK area: files (`hle_fs.c`), audio (`hle_audren*.c`), input (`hle_hid.c`), time, threads, network, videos (`hle_movie*.c`), the frame rate (`hle_fpslock.c`), mod libraries (`hle_mod.c`) |
+| `hle.c`, `hle.h` | import resolution (the libc calls passed straight to the phone's C library: `rt-horizon/src/host_os/libc_table.rs`) |
+| `hle_*.c` | one file per service or SDK area: files (`hle_fs.c`), audio (`hle_audren*.c`), input (`hle_hid.c`), threads, network, videos (`hle_movie*.c`), the frame rate (`hle_fpslock.c`), mod libraries (`hle_mod.c`) |
+| `rt-horizon/src/host_os/*.rs` | the services that are Rust: accounts, time, modules loaded at run time, host service sessions, the offline network services, the keyboard and others |
 | `*.h` | shared headers: `dm.h` (the common one), `dm_mod.h` (what a mod library sees), the plans and rows the profile fills in (`fpslocker_rows.h`; the code plans are in `crates/rt-memory`) |
 | `rt-horizon/src/save_sync.rs` | saves packed for a cloud folder |
 | `android/`, `plat/` | the phone's side (AAudio, AAC and H.264, input, motion, JNI) and the platform layer (threads, guest memory mapping) |

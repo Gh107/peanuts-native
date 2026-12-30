@@ -58,6 +58,7 @@ python3 -m unittest tests/test_aac_old_c.py   # a movie's AAC sound, on a script
 python3 -m unittest tests/test_hle_count_old_c.py   # the call counts, likewise
 python3 -m unittest tests/test_host_os_old_c.py   # the clocks, the entropy, getenv and the object table, likewise
 python3 -m unittest tests/test_opus_old_c.py   # hardware Opus decoders
+python3 -m unittest tests/test_services_old_c.py   # the services of host_os, against the C in archive/c-reference
 python3 -m unittest tests/test_movie_streams.py   # the same through hle_movie.c and hle_movie_av1.c themselves
 python3 -m unittest tests/test_hipc_old_c.py   # the service requests, against the C they replaced
 ```

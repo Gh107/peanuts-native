@@ -65,14 +65,18 @@ def area(s):
     return 'C / libc'
 
 def host_hooks(host, forced=True):
-    """The names the host resolves imports to: HLE / HLE_FORCE hooks in engine/host/*.c and engine/gfx's (nn::vi, nv::, NVN), the libc passthrough table (hle_table.c L), the Vulkan layer (VK / VKB in engine/gfx/vk/*.m).
+    """The names the host resolves imports to: HLE / HLE_FORCE hooks in engine/host/*.c and engine/gfx's (nn::vi, nv::, NVN), their tables in the Rust core (crates/*/src) with the libc passthrough table (host_os/libc_table.rs), the Vulkan layer (VK / VKB in engine/gfx/vk/*.m).
     forced=False leaves out the HLE_FORCE hooks: some wrap the module's own function (glslcCompile), so the module that defines it is still needed"""
     hooks = set()
     for f in glob.glob(os.path.join(host, '*.c')) + glob.glob(os.path.join(host, '../gfx/*.c')) + glob.glob(os.path.join(host, '../gfx/nvn/*.c')):
         t = open(f, encoding='utf-8', errors='replace').read()
         hooks |= set(re.findall(r'\bHLE\(\s*"([^"]+)"', t))
         if forced: hooks |= set(re.findall(r'\bHLE_FORCE(?:_BIG)?\(\s*"([^"]+)"', t))
-        if os.path.basename(f) == 'hle_table.c': hooks |= set(re.findall(r'\bL\((\w+)\)', t))
+    for f in glob.glob(os.path.join(host, '../../crates/*/src/**/*.rs'), recursive=True):   # the tables of the Rust core
+        t = open(f, encoding='utf-8', errors='replace').read()
+        m = re.search(r'^passthrough! \{\n(.*?)\n\}', t, re.S | re.M)   # host_os/libc_table.rs
+        if m: hooks |= set(re.findall(r'\w+', m[1]))
+        if forced: hooks |= set(re.findall(r'^    c"([^"]+)" => ', t, re.M)) | set(re.findall(r'\btakeover\(\s*c"([^"]+)"', t)) | set(re.findall(r'\bForceEntry \{\s*name: c"([^"]+)"', t))
     for f in glob.glob(os.path.join(host, '../gfx/vk/*.m')):
         hooks |= set(re.findall(r'^VKB?\((vk\w+),', open(f, encoding='utf-8', errors='replace').read(), re.M))
     return hooks
