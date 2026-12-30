@@ -1,8 +1,8 @@
 # engine/host
 
 The host core. It loads the game's own code into memory, runs its threads, and answers every SVC and SDK call the game makes
-to Horizon, as the console would. The Android build takes every `*.c` of this folder and of `android/` but the Apple-only
-`hle_movie_avc.c` ([app/host/CMakeLists.txt](../../app/host/CMakeLists.txt)), so a new file needs no list.
+to Horizon, as the console would. The Android build takes every `*.c` of this folder and of `android/`
+([app/host/CMakeLists.txt](../../app/host/CMakeLists.txt)), so a new file needs no list.
 
 | Files | What they are |
 |---|---|

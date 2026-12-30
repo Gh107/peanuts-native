@@ -39,7 +39,7 @@ static uint64_t test_now = 1000000000ull;
 uint64_t now_ns(void) { return test_now; }
 __thread _Atomic int dm_host_work;   // hle_thread.c
 void dm_host_lock(pthread_mutex_t *m) { pthread_mutex_lock(m); }
-void mavc_drop(mavc *a) { (void)a; }   // hle_movie_avc.c: no H.264 here
+void mavc_drop(mavc *a) { (void)a; }   // movie_avc: no H.264 here
 static void playing(void) {
     static mdec_t video = { .type = MD_TYPE_VP9, .nout = MD_NOUT_VIDEO, .started = 1 }, audio = { .type = MD_TYPE_VORBIS, .nout = MD_NOUT, .started = 1 };
     pthread_mutex_init(&video.mu, NULL); pthread_mutex_init(&audio.mu, NULL);

@@ -162,7 +162,7 @@ arm64-skipped:
 run: $(if $(ARM64),arm64-tests,arm64-skipped)
 # Tests with no build today (NO_HOST_BUILD), on any machine: #2355 removed the Mac host they were built for. They need AudioToolbox or VideoToolbox, clonefile, Bionic's
 # <link.h> (t_altstack), a file system without upper and lower case, or gen/vpx/libvpx.a, which has no rule since #2355
-NO_HOST_BUILD = t_altstack t_audio t_audio_device t_audio_stats t_codec_video t_fs t_fs_case t_movie_avc t_movie_vpx t_save_sync
+NO_HOST_BUILD = t_altstack t_audio t_audio_device t_audio_stats t_codec_video t_fs t_fs_case t_movie_vpx t_save_sync
 .PHONY: no-host-build no-host-build-skipped map-limit
 no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD))
 run: $(B)/t_pack_modules
@@ -377,12 +377,9 @@ $(B)/t_vorbis_divides: t_vorbis.c ../../../third_party/stb_vorbis/stb_vorbis.c |
 run: $(B)/t_movie_vui   # nv12-colorspace from the SPS (rt-horizon movie_colour.rs)
 $(B)/t_movie_vui: t_movie_vui.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -o $@ t_movie_vui.c $(call RT_LINK,horizon)
-$(B)/t_movie_avc: t_movie_avc.c ../hle_movie.c ../hle_movie_avc.c ../hle_movie_avc.h $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
-	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis -Wl,-dead_strip $(WEAK_HOST) -o $@ t_movie_avc.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) \
-		-framework AudioToolbox -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 $(B)/t_movie_vpx: t_movie_vpx.c ../hle_movie.c $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis -Wl,-dead_strip $(WEAK_HOST) -o $@ t_movie_vpx.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) -framework AudioToolbox
-$(B)/t_codec_video: t_codec_video.c ../hle_codec_video.c ../hle_movie.c ../hle_movie_avc.c ../hle_movie_avc.h ../hle_movie_yuv.h $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
+$(B)/t_codec_video: t_codec_video.c ../hle_codec_video.c ../hle_movie.c ../hle_movie_avc.h ../hle_movie_yuv.h $(GAME_H) $(RT_LIB) ../gen/vpx/libvpx.a | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-tautological-compare -fsanitize=address,undefined $(GINC) -I../../../third_party/libvpx -I../../../third_party/libvpx/config -I../../../third_party/stb_vorbis $(WEAK_HOST) -o $@ t_codec_video.c ../gen/vpx/libvpx.a $(call RT_LINK,horizon) \
 		-framework AudioToolbox -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
 ../gen/vpx/libvpx.a: FORCE

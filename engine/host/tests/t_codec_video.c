@@ -1,5 +1,5 @@
 // The Switch 2's video decoder API as the host serves it (hle_codec_video.c), without a guest: the buffer protocol, results, sync handles, sync point events and the
-// readback, on synthetic red key frames: 16x16 VP9 and VP8 (the ones t_movie_vpx.c decodes) and a 64x64 H.264 baseline frame (ffmpeg's libx264, SEI removed); no game data. The SystemEvent functions are stubs that record each event's state.
+// readback, on synthetic red key frames: 16x16 VP9 and VP8 (the ones t_movie_vpx.c decodes); no game data. The SystemEvent functions are stubs that record each event's state.
 #include "../hle.h"
 #undef HLE_FORCE
 #undef HLE_FORCE_BIG
@@ -7,7 +7,16 @@
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)   // hle_movie.c's take-overs, called directly
 #include "../hle_movie.c"
 #include "../hle_codec_video.c"
-#include "../hle_movie_avc.c"
+// H.264 is not linked here: its decoders decode nothing (the phone's own: t_android_mavc.c)
+mavc *mavc_new(void) { return NULL; }
+void mavc_free(mavc *a) { (void)a; }
+void mavc_drop(mavc *a) { (void)a; }
+void mavc_set_rgba(mavc *a) { (void)a; }
+void mavc_param_sets(mavc *a, const uint8_t *p, size_t n) { (void)a; (void)p; (void)n; }
+void mavc_avcc(mavc *a, const uint8_t *p, size_t n) { (void)a; (void)p; (void)n; }
+int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts) { (void)a; (void)p; (void)n; (void)pts; return 0; }
+int mavc_take(mavc *a, int flush, uint8_t *dst, int w, int h, int64_t *pts) { (void)a; (void)flush; (void)dst; (void)w; (void)h; (void)pts; return 0; }
+int mavc_colour(const mavc *a, int *bt709, int *full) { (void)a; (void)bt709; (void)full; return 0; }
 #include <assert.h>
 
 uint64_t now_ns(void) { return 1; }
@@ -37,11 +46,6 @@ static const uint8_t vp8[] = {
     0x85,0x84,0x88,0x02,0x02,0x02,0x75,0xaa,0x03,0xf8,0x03,0xfa,0x02,0x0d,0x4d,0x18,
     0x00,0xfe,0xfd,0x6e,0xf3,0xff,0xe3,0x99,0x37,0x30,0xc4,0xff,0x8e,0x6d,0xff,0xf1,
     0x61,0x3c,0x0e,0x28,0xc8,0xff,0xf1,0x51,0x00,
-};
-static const uint8_t h264[] = {   // Annex B: SPS, PPS, one IDR slice
-    0x00,0x00,0x00,0x01,0x67,0x42,0xc0,0x0a,0xdc,0x42,0x6c,0x04,0x40,0x00,0x00,0x03,0x00,0x40,0x00,0x00,0x0c,0xa3,0xc4,0x89,
-    0xe0,0x00,0x00,0x00,0x01,0x68,0xce,0x0f,0xc8,0x00,0x00,0x01,0x65,0x88,0x84,0x3a,0x11,0x8a,0x00,0x02,0x18,0xf1,0xc0,0x00,
-    0x40,0xf6,0x38,0x00,0x08,0x79,0x49,0xc9,0xc9,0xd7,0x5d,0x75,0xd7,0x5d,0x75,0xd7,0x5d,0x75,0xe0,
 };
 static const uint8_t vp9[] = {
     0x82,0x49,0x83,0x42,0x00,0x00,0xf0,0x00,0xf6,0x00,0x38,0x24,0x1c,0x18,0x4a,0x00,
@@ -188,19 +192,6 @@ int main(void) {
         memset(d9, 0, sizeof d9); assert(!h_cv_av1rm(d9, 0x10000, 16, 16, 1, 1, 3, 0) && cv_of(d9) && cv_of(d9)->codec == CV_AV1 && !h_cv_av1fin(d9) && !g_av1_live);
         _Alignas(16) uint8_t pa[0x40]; memset(pa, 0x55, sizeof pa); assert(h_cv_aliaspool(pa) == CV_R(2004) && !pool_of(pa));
         h_cv_poolfin(p9);
-    }
-    {   _Alignas(16) static uint8_t dh[0x400], ph[0x40], mh[64 * 64 * 4]; static uint8_t yuv[64 * 64 * 3 / 2];
-        cv_pref p64 = h_cv_pref(64, 64, 3, 0);
-        assert(!h_cv_poolsize(&size, &align, &p64, 1) && !h_cv_pool(ph, mh, size, &p64, 1, 0));
-        assert(!h_cv_h264init2(dh, 0x10000, 64, 64, 1, 1, 3) && cv_of(dh) && cv_of(dh)->codec == CV_H264 && cv_of(dh)->avc);
-        assert(!h_cv_h264reg(dh, 0, ph, 0) && !h_cv_h264acq(&idx, &sync, dh));
-        h_cv_h264rel(dh, 0, sync); assert(!h_cv_h264acq(&idx, &sync, dh) && !h_gs_trywait(&sync));
-        assert(!h_cv_h264submit(&id, dh, h264, sizeof h264, 5000000, true) && h_gs_trywait(&sync));   // end of stream: VideoToolbox gives its picture out
-        assert(!h_cv_h264props(&w, &h, &cw, &ch, &ts, &eos, dh, 0) && w == 64 && h == 64 && ts == 5000000 && eos);
-        assert(!h_cv_nv12(ph, 0, 0, 0, 64, 64, yuv, 64, 4096, yuv + 4096, 64, 2048));
-        for (int i = 0; i < 4096; i++) assert(abs(yuv[i] - 81) <= 4);
-        for (int i = 4096; i < 6144; i += 2) { assert(abs(yuv[i] - 90) <= 6); assert(abs(yuv[i + 1] - 240) <= 6); }
-        assert(!h_cv_h264fin(dh) && !cv_of(dh)); h_cv_poolfin(ph);
     }
     // The decode thread (the default): Submit returns at once and the picture comes from the thread; the thread decodes while the pictures have room (CV_HOLD waiting), the
     // packets queue apart and Submit refuses at CV_QMAX of them; a flush drops the queued packets and waits for a decode running; finalize ends the thread

@@ -44,7 +44,7 @@ cmake --build <build folder>          # → <build folder>/libnxhost.so
 
 The Android build leaves out three kinds of files and links Android code or stubs in their place:
 
-- `hle_movie_avc.c` (VideoToolbox) → [`crates/rt-horizon/src/movie_avc/mod.rs`](../../../crates/rt-horizon/src/movie_avc/mod.rs) (`AMediaCodec`);
+- `hle_movie_avc.c` (VideoToolbox, now in `archive/c-reference`) → [`crates/rt-horizon/src/movie_avc/mod.rs`](../../../crates/rt-horizon/src/movie_avc/mod.rs) (`AMediaCodec`);
 - `front_mac.m` → [`crates/rt-host/src/front_android.rs`](../../../crates/rt-host/src/front_android.rs), which also defines `nxhost_main`;
 - every Objective-C file of `engine/gfx` (`nvn_mtl.m`, `nvn_refl.m`, `host_msl.m`, `hle_vk.m`, `hle_gl.m`, `nvn_deswizzle_gpu.m`) and `memstat.m` / `haptics_apple.m` → the Vulkan replay [`engine/gfx/vk_android`](../../../engine/gfx/vk_android) for the `gpb_*` interface (then named `mtl_*`) (the stub file for the rest was removed with its last callers).
 

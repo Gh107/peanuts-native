@@ -56,7 +56,6 @@ endforeach()
 # The host: every C file of engine/host but the Apple-only ones (the same wildcard as the Makefile, so a new hle_*.c needs no change here)
 file(GLOB HOST_C CONFIGURE_DEPENDS ${HOST}/*.c)
 set_property(SOURCE ${HOST}/hle_movie.c ${HOST}/hle_codec_video.c APPEND PROPERTY COMPILE_DEFINITIONS PN_ANDROID_AVC)
-list(REMOVE_ITEM HOST_C ${HOST}/hle_movie_avc.c)   # VideoToolbox: crates/rt-horizon/src/movie_avc stands in
 list(APPEND HOST_C ${HOST}/plat/plat_android.c)
 # Local wireless (nn::ldn) over IP: pokopia-native's portable co-op module, wired by crates/rt-horizon/src/host_os/coop.rs and inert unless DM_COOP is set. The module is a
 # pinned source the tree vendors (engine/peanuts/coop by default; -DNX_COOP_VENDOR_DIR=<dir> builds against a copy elsewhere). The Rust core calls it, so no host links without it

@@ -68,7 +68,7 @@ General host changes first needed here; each applies to every game:
 - **VertexA / VertexB merge** (`shader_split.py` `sph_stage`, `dmsh_build.py` `vertex_ab`), explained in full under [Shaders](#shaders): [VertexA and VertexB parts merged into one vertex shader](../../peanuts-docs/reference/shaders.md#vertexa-and-vertexb-parts-merged-into-one-vertex-shader).
 - **Commit at the first pass boundary after a buffer → texture copy** (`g_cut_copy`, `sub_cut`; always on, even with `DM_NVN_CUT=0`): same section.
 - **`nv12-uv-stride` in the movie decoder's output format** (`md_format` in `hle_movie.c`): [Output format keys (`md_format`)](../../peanuts-docs/reference/movies.md#output-format-keys-md_format).
-- **The end-of-stream flag on an output without a picture, and no reorder queue for H.264 POC type 2** (`md_pump` in `hle_movie.c`, `hle_movie_avc.c`): [No picture carries the end-of-stream flag](../../peanuts-docs/reference/movies.md#no-picture-carries-the-end-of-stream-flag).
+- **The end-of-stream flag on an output without a picture, and no reorder queue for H.264 POC type 2** (`md_pump` in `hle_movie.c`, `hle_movie_avc.c` (the Mac's decoder, now in `archive/c-reference`)): [No picture carries the end-of-stream flag](../../peanuts-docs/reference/movies.md#no-picture-carries-the-end-of-stream-flag).
 - **`nn::settings::GetAvailableLanguageCodeCount`** (`hle_sdk16.c`): same section.
 
 ## Open
