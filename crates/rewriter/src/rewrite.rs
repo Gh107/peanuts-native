@@ -92,6 +92,8 @@ pub struct RewriteOutput {
     pub orig_bin: Vec<u8>,
     pub stats: BTreeMap<String, usize>,
     pub diagnostics: Vec<PatchDiagnostic>,
+    /// What the rewriter found, as `patch_nso.py` prints it; a line that starts `[RED] ` names something that is not as it should be.
+    pub log: Vec<String>,
     pub patch_off: isize,
     pub key_page_off: usize,
     pub text_end: usize,
@@ -312,10 +314,9 @@ fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn has_unity_2018(img: &[u8]) -> bool {
-    if find_bytes(img, b"UnityGfxDeviceWorker").is_none() {
-        return false;
-    }
+/// The Unity version string of a module that carries Unity 2018 (`unity_2018_version`).
+pub(crate) fn unity_2018_version(img: &[u8]) -> Option<String> {
+    find_bytes(img, b"UnityGfxDeviceWorker")?;
     // Search first `20xx.y.z[abfp]w` match and verify it starts with `2018.`
     for i in 0..img.len().saturating_sub(10) {
         if img[i] == b'2'
@@ -342,29 +343,51 @@ fn has_unity_2018(img: &[u8]) -> bool {
                 p += 1;
             }
             if p + 1 < img.len() && matches!(img[p], b'a' | b'b' | b'f' | b'p') && img[p + 1].is_ascii_digit() {
-                return &img[i..i + 5] == b"2018.";
+                p += 1;
+                while p < img.len() && img[p].is_ascii_digit() {
+                    p += 1;
+                }
+                return (&img[i..i + 5] == b"2018.").then(|| String::from_utf8_lossy(&img[i..p]).into_owned());
             }
         }
     }
-    false
+    None
+}
+
+/// What a `[RED]` line says for a Unity 2018 module whose rule changed `changed` loads and found `ordered` already ldar
+/// (`unity_tsb_red`), the profile naming the rule (`named`) and the count its row asks for (`want`); None when nothing is wrong.
+fn unity_tsb_red(changed: usize, ordered: usize, named: bool, want: Option<usize>) -> Option<String> {
+    match want {
+        _ if !named => None,
+        Some(want) if changed < want => Some(format!("the profile asks for {want} loads changed, {changed} changed: {} short", want - changed)),
+        None if changed == 0 && ordered == 0 => Some("no ThreadedStreamBuffer handshake load has the shape it knows: none changed".into()),
+        _ => None,
+    }
 }
 
 /// How far after a found handshake load the last check of its function may store (`patch_nso.py` `UNITY_TSB_TAIL`).
 const UNITY_TSB_TAIL: usize = 0x400;
 
 /// The five words after an stlr are the check that reads its flag through an address kept on the stack:
-/// cmp wN, #1; b.eq; ldr xM, [sp, #slot]; ldr wT, [xM]; cbz wT.
+/// cmp wN, #1; b.eq; ldr xM, [sp, #slot]; ldr (or ldar) wT, [xM]; cbz wT.
 fn unity_tsb_tail(w: [u32; 5]) -> bool {
     let xm = w[2] & 31;
     (w[0] & 0xFFFF_FC1F) == 0x7100_041F
         && (w[1] & 0xFF00_001F) == 0x5400_0000
         && (w[2] & 0xFFC0_03E0) == 0xF940_03E0
         && xm != 31
-        && (w[3] & 0xFFFF_FFE0) == (0xB940_0000 | (xm << 5))
+        && is_load(w[3], xm)
         && (w[4] & 0xFF00_001F) == (0x3400_0000 | (w[3] & 31))
 }
 
-fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
+/// ldr wT, [xM] (no offset) or ldar wT, [xM].
+fn is_load(w: u32, xm: u32) -> bool {
+    matches!(w & 0xFFFF_FFE0 ^ xm << 5, 0xB940_0000 | LDAR_W)
+}
+const LDAR_W: u32 = 0x88DF_FC00;
+
+/// (the handshake's plain loads, those that are ldar already) (`unity_tsb_sites`).
+pub(crate) fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> (Vec<usize>, Vec<usize>) {
     let pairs = |f1: u32| -> Option<u32> {
         match f1 {
             0x118 => Some(0x80),
@@ -414,7 +437,7 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
                         while a + 4 <= limit {
                             let q2 = word_at(img, a);
                             if let Some(xm_r) = xm
-                                && (q2 & 0xFFFF_FFE0) == (0xB940_0000 | (xm_r << 5))
+                                && is_load(q2, xm_r)
                             {
                                 hits.push((o, a, (base, f1)));
                                 break;
@@ -471,7 +494,7 @@ fn unity_tsb_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
     let mut out: Vec<usize> = hits.into_iter().map(|(_, l, _)| l).collect();
     out.sort_unstable();
     out.dedup();
-    out
+    out.into_iter().partition(|&l| word_at(img, l) & 0xFFFF_FC00 != LDAR_W)
 }
 
 fn trinity_completer_sites(img: &[u8], ranges: &[(usize, usize)]) -> Vec<usize> {
@@ -526,6 +549,22 @@ fn py_hex(v: i64) -> String {
     if v < 0 { format!("-{:#x}", v.unsigned_abs()) } else { format!("{v:#x}") }
 }
 
+/// The text between its data blocks.
+pub(crate) fn code_ranges(data_blocks: &[(usize, usize)], text_end: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut prev = 0usize;
+    for &(s, e) in data_blocks {
+        if s > prev {
+            out.push((prev, s));
+        }
+        prev = prev.max(e);
+    }
+    if prev < text_end {
+        out.push((prev, text_end));
+    }
+    out
+}
+
 /// Rewrites an NSO/NRO module identically to `patch_nso.py`.
 pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<RewriteOutput, RewriteError> {
     let bss = module.bss;
@@ -577,8 +616,12 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     let mut cuts: Vec<AppliedCut> = Vec::new();
     let mut obs_list: Vec<ObsEntry> = Vec::new();
-    let mut rules: BTreeMap<String, String> = BTreeMap::new();
     let mut diagnostics: Vec<PatchDiagnostic> = Vec::new();
+    let name = opts.module_name;
+    let mut log: Vec<String> = Vec::new();
+    // a rule of the rewriter the profile names (its `rule` rows), and the count its row asks for
+    let named = |rule: &str| opts.patch_tables.is_some_and(|t| t.rules.contains_key(rule));
+    let want = |rule: &str| opts.patch_tables.and_then(|t| t.rule_counts.get(rule)).copied();
 
     if let Some(tables) = opts.patch_tables {
         if let Some(c) = tables.cuts.get(&build_id) {
@@ -587,12 +630,15 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         if let Some(o) = tables.obs.get(&build_id) {
             obs_list.extend(o.iter().cloned());
         }
-        rules.extend(tables.rules.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
 
-    if let Some(var) = opts.variant.filter(|v| !v.is_empty())
-        && let Some(vc) = opts.patch_tables.and_then(|t| t.variant_cuts.get(var)).and_then(|m| m.get(&build_id))
-    {
+    let variant_cuts = opts.variant.filter(|v| !v.is_empty()).map(|var| {
+        (var, opts.patch_tables.and_then(|t| t.variant_cuts.get(var)).and_then(|m| m.get(&build_id)))
+    });
+    if let Some((var, None)) = variant_cuts {
+        log.push(format!("{name}: no {var} variant cuts for build {build_id}: rewritten without them"));
+    }
+    if let Some((var, Some(vc))) = variant_cuts {
         let have: BTreeSet<usize> = cuts.iter().map(|c| c.offset).collect();
         let overlap: Vec<usize> = vc.iter().map(|c| c.offset).filter(|o| have.contains(o)).collect();
         if !overlap.is_empty() {
@@ -602,6 +648,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             .into());
         }
         cuts.extend(vc.iter().cloned());
+        log.push(format!("{name}: variant {var}: {} cuts added", vc.len()));
     }
 
     // Function-matched cuts for a build without registered ones (patch_nso.py "if BUILD_ID not in PATCHES['CUTS']"): the rules of this module name
@@ -612,6 +659,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         if let Some(rs) = opts.patch_tables.and_then(|t| t.match_cuts.get(opts.module_name)) {
             let got = crate::nso_match::resolve(&img, text_end, rs, &mut patch_outcomes).map_err(RewriteError::Internal)?;
             cuts.extend(got);
+            log.extend(patch_outcomes.iter().map(|o| crate::nso_match::outcome_line(o, true)));
         }
         let mut sdk_outcomes = Vec::new();
         let builtin_sdk = if opts.match_rules.is_none() && opts.module_name == "sdk" {
@@ -623,6 +671,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         if let Some(rs) = sdk_rules.and_then(|m| m.get(opts.module_name)) {
             let got = crate::nso_match::resolve(&img, text_end, rs, &mut sdk_outcomes).map_err(RewriteError::Internal)?;
             cuts.extend(got);
+            log.extend(sdk_outcomes.iter().map(|o| crate::nso_match::outcome_line(o, false)));
         }
         // the profile's build rows: this module's builds the game was brought up on (own), and those of them with cuts (known), in row order
         let mut own = BTreeSet::new();
@@ -686,18 +735,28 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
 
     // ---- Unreal console variables in main (ue_cvar.rs) ----
-    let ue_cvars = if opts.module_name == "main" {
-        crate::ue_cvar::find_all(&img, text_end, ro_off, data_off).0
+    let (ue_cvars, ue_cvar_why) = if opts.module_name == "main" {
+        crate::ue_cvar::find_all(&img, text_end, ro_off, data_off)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    if !ue_cvars.is_empty() {
+        let list: Vec<String> = ue_cvars.iter().map(|(n, o)| format!("{n} at {o:#x}")).collect();
+        log.push(format!("{name}: Unreal console variables (ue_cvar.py): {}", list.join(", ")));
+    }
+    log.extend(ue_cvar_why.iter().filter_map(|w| w.strip_prefix("[RED] ")).map(|w| format!("[RED] {name}: Unreal console variable {w}: the host cannot write it")));
 
     // ---- Target frame rate in main (fps_target.rs) ----
-    let fps_target = if opts.module_name == "main" {
-        crate::fps_target::find(&img, text_end, ro_off, data_off).0
+    let (fps_target, fps_target_why) = if opts.module_name == "main" {
+        crate::fps_target::find(&img, text_end, ro_off, data_off)
     } else {
-        None
+        (None, String::new())
     };
+    if fps_target.is_some() {
+        log.push(format!("{name}: {fps_target_why} (fps_target.py)"));
+    } else if let Some(w) = fps_target_why.strip_prefix("[RED] ") {
+        log.push(format!("[RED] {name}: {w}: the host cannot write it"));
+    }
 
     // ---- Unreal's FMallocBinned3 (any module: ue_malloc.rs) ----
     let (ue_malloc, ue_malloc_why) = crate::ue_malloc::find(&img, text_end, ro_off, data_off);
@@ -718,25 +777,48 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
             });
             put_word(&mut img, call_off, NOP);
         }
+        log.push(format!("{name}: {ue_malloc_why}"));
+    } else if let Some(w) = ue_malloc_why.strip_prefix("[RED] ") {
+        log.push(format!("[RED] {name}: {w}: Unreal's own allocator runs"));
+    }
+
+    // ---- Unreal Engine 3's GMalloc setup (main: ue3_gmalloc.rs finds it by its own code, without a build ID) ----
+    let mut ue3_gmalloc = None;
+    if opts.module_name == "main" {
+        let found = crate::ue3_gmalloc::sites(&img, text_end, ro_off, data_off);
+        if let ([s], None) = (&found[..], &ue_malloc) {
+            let (at, to, object, vtable) = (s.cut, s.release, s.object, s.vtable);
+            cuts.push(AppliedCut {
+                offset: at,
+                orig_hex: hex::encode(&img[at..at + 4]),
+                new_hex: hex::encode(s.word.to_le_bytes()),
+                reason: format!("UE3 GMalloc setup (rule ue3_gmalloc): the inlined allocator constructor at {at:#x} → b {to:#x} (the guard's release); object {object:#x}, vtable {vtable:#x}"),
+            });
+            put_word(&mut img, at, s.word);
+            log.push(format!("{name}: UE3 GMalloc setup (rule ue3_gmalloc): {at:#x} → b {to:#x}, the host allocator in the object at {object:#x} (vtable {vtable:#x})"));
+            ue3_gmalloc = Some(*s);
+        }
+        let red = if !found.is_empty() && ue_malloc.is_some() {
+            Some("a GMalloc setup beside an FMallocBinned3: none cut".to_string())
+        } else {
+            crate::ue3_gmalloc::red(usize::from(ue3_gmalloc.is_some()), found.len(), named("ue3_gmalloc"), want("ue3_gmalloc"))
+        };
+        log.extend(red.map(|r| format!("[RED] {name}: rule ue3_gmalloc: {r}: Unreal's own allocator runs")));
     }
 
     // ---- Unreal's engine address region (main: ue_region.rs finds the store of its size right before nninitStartup reserves it, without a build ID) ----
-    let ue_region = if opts.module_name == "main" { crate::ue_region::find(&img, text_end, ro_off, data_off) } else { None };
+    let (ue_region, ue_region_why) =
+        if opts.module_name == "main" { crate::ue_region::find(&img, text_end, ro_off, data_off) } else { (None, String::new()) };
+    if ue_region.is_some() {
+        log.push(format!("{name}: {ue_region_why}"));
+    } else if let Some(w) = ue_region_why.strip_prefix("[RED] ") {
+        log.push(format!("[RED] {name}: {w}: the engine asks for its whole default region"));
+    }
 
     // ---- Linear scan setup ----
     let starts = function_starts(&img, text_end);
     let data_blocks_list = data_blocks(&img, text_end, module.is_nro);
-    let mut code_ranges = Vec::new();
-    let mut prev = 0usize;
-    for &(s, e) in &data_blocks_list {
-        if s > prev {
-            code_ranges.push((prev, s));
-        }
-        prev = prev.max(e);
-    }
-    if prev < text_end {
-        code_ranges.push((prev, text_end));
-    }
+    let code_ranges = code_ranges(&data_blocks_list, text_end);
 
     let mut stats: BTreeMap<String, usize> = BTreeMap::new();
     let mut bump = |k: &str| {
@@ -751,12 +833,36 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     }
 
     // ---- unity_tsb_sites ----
-    if has_unity_2018(&img) {
-        for o in unity_tsb_sites(&img, &code_ranges) {
+    if let Some(version) = unity_2018_version(&img) {
+        let (plain, ordered) = unity_tsb_sites(&img, &code_ranges);
+        for &o in &plain {
             let w = word_at(&img, o);
-            put_word(&mut img, o, 0x88DF_FC00 | (w & 0x3FF));
+            put_word(&mut img, o, LDAR_W | (w & 0x3FF));
             bump("unity_tsb");
         }
+        log.push(match unity_tsb_red(plain.len(), ordered.len(), named("unity_tsb"), want("unity_tsb")) {
+            Some(r) => format!("[RED] {name}: Unity {version}: rule unity_tsb: {r}"),
+            None => format!(
+                "{name}: Unity {version} ThreadedStreamBuffer: {} plain loads after a store-release → ldar (rule unity_tsb), {} ldar already",
+                plain.len(),
+                ordered.len()
+            ),
+        });
+    }
+
+    // ---- the task ring of Unreal Engine 3 (any module where both halves are proven: ue3_ring.rs) ----
+    let ring = crate::ue3_ring::sites(&img, &code_ranges);
+    for &(o, w) in ring.iter().flat_map(|s| &s.words) {
+        put_word(&mut img, o, w);
+    }
+    for _ in &ring {
+        bump("ue3_task_ring");
+    }
+    if let Some(r) = crate::ue3_ring::red(ring.len(), named("ue3_task_ring"), want("ue3_task_ring")) {
+        log.push(format!("[RED] {name}: rule ue3_task_ring: {r}"));
+    } else if !ring.is_empty() {
+        let list: Vec<String> = ring.iter().map(|s| format!("{} at {:#x}", s.kind, s.at)).collect();
+        log.push(format!("{name}: task ring (rule ue3_task_ring): {}: dmb ishst / dmb ishld in the place of a reload", list.join(", ")));
     }
 
     // ---- trinity_completer_sites ----
@@ -771,6 +877,13 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         put_word(&mut img, f + 16, w20);
         put_word(&mut img, f + 20, 0xD503_3BBF);
         bump("trinity_completer");
+    } else if trinity.len() > 1 {
+        let list: Vec<String> = trinity.iter().map(|o| format!("{o:#x}")).collect();
+        log.push(format!(
+            "[RED] {name}: {} functions have the shape of Trinity's rendezvous completer, so none gets its barrier: {}",
+            trinity.len(),
+            list.join(", ")
+        ));
     }
 
     // ---- Parallel x18 + site + spin candidate scan (rayon over 1 MB pieces) ----
@@ -1366,7 +1479,11 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     // ---- Observation gates: the registered ones, then those the SDK's own symbols name (region_gates, stdalloc_gates), FMallocBinned3, and ue_region ----
     {
         let in_window = |o: usize| win_spans.iter().any(|&(lo, hi)| lo <= o && o < hi);
-        let (extra, _why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
+        if let Some(ob) = obs_list.iter().find(|ob| ob.offset >= text_end || kinds.contains_key(&ob.offset) || in_window(ob.offset)) {
+            return Err(RewriteError::Internal(format!("observation gate conflicts with a rewrite site {:#x}", ob.offset)));
+        }
+        let (extra, why_not) = crate::sdkgates::sdk_gates(&img, text_end, &|o| kinds.contains_key(&o) || in_window(o));
+        log.extend(why_not.iter().map(|w| format!("{name}: {w}")));
         obs_list.extend(extra);
         if let Some(ref um) = ue_malloc {
             for &call_off in &um.calls {
@@ -1725,6 +1842,26 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
 
     // ---- Output files ----
     let back_len = (emitter.patch_back.len() + 0x3FFF) & !0x3FFF;
+    if far && emitter.patch_front.len() > front - 0x4000 {
+        let len = emitter.patch_front.len();
+        if !big_text || opts.front_override.is_some() {
+            return Err(RewriteError::Internal(format!("patch area of {len:#x} bytes does not fit in the {front:#x} before the base")));
+        }
+        // a long text leaves the area before the base less room than its sites need: once more with exactly the size they need
+        let need = (len + 0x4000 + 0xFFFF) & !0xFFFF;
+        log.push(format!("{name}: patch area of {len:#x} bytes does not fit in {front:#x} before the base; rewriting again with {need:#x}"));
+        drop((img, orig_text, emitter)); // a module of over 100 MB: not twice in memory
+        let mut out = rewrite_module(module, &RewriteOptions { front_override: Some(need), ..opts.clone() })?;
+        log.append(&mut out.log);
+        out.log = log;
+        return Ok(out);
+    }
+    if two {
+        if image_size > back_off {
+            return Err(RewriteError::Internal("back patch area overlaps the key page or the frame step page".into()));
+        }
+        image_size = back_off + back_len;
+    }
     let patched_bin = if far {
         let mut patch = emitter.patch_front;
         if two {
@@ -1783,6 +1920,11 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
     if let Some(ref um) = ue_malloc {
         let _ = writeln!(fixups_tsv, "# UE_MALLOC_VT\t{:#x}", um.vt);
         let _ = writeln!(fixups_tsv, "# UE_MALLOC_SLOT\t{:#x}", um.slot);
+    }
+    if let Some(s) = ue3_gmalloc {
+        let _ = writeln!(fixups_tsv, "# UE3_GMALLOC_OBJ\t{:#x}", s.object);
+        let _ = writeln!(fixups_tsv, "# UE3_GMALLOC_VT\t{:#x}", s.vtable);
+        let _ = writeln!(fixups_tsv, "# UE3_GMALLOC_CUT\t{:#x}", s.cut);
     }
     if let Some((ptr, field)) = fps_target {
         let _ = writeln!(fixups_tsv, "# FPS_TARGET_PTR\t{ptr:#x}");
@@ -1889,6 +2031,7 @@ pub fn rewrite_module(module: &Module, opts: &RewriteOptions<'_>) -> Result<Rewr
         orig_bin,
         stats,
         diagnostics,
+        log,
         patch_off,
         key_page_off,
         text_end,

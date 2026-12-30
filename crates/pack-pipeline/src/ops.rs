@@ -78,6 +78,8 @@ pub struct RewritePackModuleSummary {
     pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    /// What the rewriter says about the module; a line that starts `[RED] ` names something that is not as it should be.
+    pub log: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -241,9 +243,10 @@ pub fn rewrite_nso_file_with(
         game_tsv,
         None,
     )
+    .map(|(sha, _)| sha)
 }
 
-/// [`rewrite_nso_file_with`] with an optional patch variant (`DM_PATCH_VARIANT`).
+/// [`rewrite_nso_file_with`] with an optional patch variant (`DM_PATCH_VARIANT`), and the rewriter's lines about the module.
 #[allow(clippy::too_many_arguments)]
 pub fn rewrite_nso_file_with_variant(
     nso_path: &Path,
@@ -254,7 +257,7 @@ pub fn rewrite_nso_file_with_variant(
     match_json: Option<&Path>,
     game_tsv: Option<&Path>,
     variant: Option<&str>,
-) -> Result<String, PnkError> {
+) -> Result<(String, Vec<String>), PnkError> {
     let target = match target_str {
         "apple" => RewriteTarget::Apple,
         "android" => RewriteTarget::Android,
@@ -329,7 +332,27 @@ pub fn rewrite_nso_file_with_variant(
         rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
     out.write_to_dir(out_dir, module_name)
         .map_err(|e| PnkError::new("io", format!("write {}: {e}", out_dir.display())))?;
-    Ok(hex::encode(Sha256::digest(&out.patched_bin)))
+    Ok((hex::encode(Sha256::digest(&out.patched_bin)), out.log))
+}
+
+/// What the code of a finished pack's module lacks that this version's rewriter does (`rewriter::stale`): a rule's name, or None.
+pub fn pack_lacks(pack_dir: &Path, module_name: &str) -> Result<Option<&'static str>, PnkError> {
+    if !is_valid_module_name(module_name) {
+        return Err(PnkError::new("rewrite_arg", "invalid module name"));
+    }
+    let read = |ext: &str| {
+        let p = pack_dir.join(format!("{module_name}.{ext}"));
+        fs::read(&p).map_err(|e| PnkError::new("io", format!("read {}: {e}", p.display())))
+    };
+    let (patched, orig) = (read("patched.bin")?, read("orig.bin")?);
+    let (fixups, changed) = (read("fixups.tsv")?, read("changed.tsv")?);
+    let files = rewriter::stale::Finished {
+        patched_bin: patched,
+        fixups_tsv: &String::from_utf8_lossy(&fixups),
+        changed_tsv: &String::from_utf8_lossy(&changed),
+        orig_bin: &orig,
+    };
+    Ok(rewriter::stale::lacks(module_name, files))
 }
 
 enum PackModuleSource {
@@ -748,6 +771,7 @@ pub fn rewrite_pack_modules(
     let builds = rewriter::parse_game_tsv_builds(&game_tsv_text);
     let game_modules = parse_game_tsv_modules(&game_tsv_text);
     let game_variants = parse_game_tsv_variants(&game_tsv_text);
+    let sead = game_tsv_text.lines().any(|l| l.split('\t').map(str::trim).take(2).eq(["fps_decouple", "sead"]));
 
     let explicit_variant = variant.map(str::trim).filter(|s| !s.is_empty());
     if let Some(v) = explicit_variant
@@ -841,8 +865,11 @@ pub fn rewrite_pack_modules(
             variant: var_opt,
             ..Default::default()
         };
-        let out =
+        let mut out =
             rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
+        if sead && mod_name == "main" {
+            out.log.push("[RED] main: fps_decouple sead: only packer/patch_nso.py puts the gate on sead's frame-rate controller: the game's speed keeps following its present interval".into());
+        }
         let patched_sha256 = hex::encode(Sha256::digest(&out.patched_bin));
         let build_id = out.build_id.clone();
 
@@ -863,6 +890,7 @@ pub fn rewrite_pack_modules(
             patched_sha256,
             elapsed_ms,
             variant: var_opt.map(str::to_string),
+            log: out.log,
         })
     };
 

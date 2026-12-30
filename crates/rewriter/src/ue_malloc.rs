@@ -47,7 +47,7 @@ fn u64_at(img: &[u8], off: usize) -> u64 {
 }
 
 #[inline]
-fn adrp_page(w: u32, pc: usize) -> i64 {
+pub(crate) fn adrp_page(w: u32, pc: usize) -> i64 {
     let mut imm = (((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3)) as i64) << 12;
     if (imm & (1 << 32)) != 0 {
         imm -= 1 << 33;
@@ -56,7 +56,7 @@ fn adrp_page(w: u32, pc: usize) -> i64 {
 }
 
 #[inline]
-fn is_adrp(w: u32, rd: Option<u32>) -> bool {
+pub(crate) fn is_adrp(w: u32, rd: Option<u32>) -> bool {
     (w & 0x9F00_0000) == 0x9000_0000 && rd.is_none_or(|r| (w & 31) == r)
 }
 

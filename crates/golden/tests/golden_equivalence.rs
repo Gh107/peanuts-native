@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use golden::{
-    append_mod0_and_eh_frame, fixture_benchmark_4mb, fixture_core_rewrites, fixture_core_rewrites_with_bss,
+    append_mod0_and_eh_frame, python_notes, rust_notes, fixture_benchmark_4mb, fixture_core_rewrites, fixture_core_rewrites_with_bss,
     fixture_fps_target, fixture_jump_tables, fixture_loader_census, fixture_spin_self_loop, fixture_ue_cvar,
     fixture_ue_malloc, fixture_windows_and_spin, fixture_x18_classes, repo_root, resolve_python,
     run_python_patch_nso, run_rust_rewriter, sha256_hex,
@@ -335,6 +335,12 @@ fn assert_all_outputs_byte_exact(label: &str, py: &BTreeMap<String, Vec<u8>>, rs
     }
 }
 
+/// What the finished module lacks, asked of its files (`rewriter::stale`).
+fn lacks(out: &rewriter::RewriteOutput) -> Option<&'static str> {
+    let files = rewriter::stale::Finished { patched_bin: out.patched_bin.clone(), fixups_tsv: &out.fixups_tsv, changed_tsv: &out.changed_tsv, orig_bin: &out.orig_bin };
+    rewriter::stale::lacks("main", files)
+}
+
 struct CustomProfileCase<'a> {
     label: &'a str,
     nso: &'a [u8],
@@ -432,7 +438,8 @@ fn run_custom_profile_parity(c: &CustomProfileCase<'_>) -> (BTreeMap<String, Vec
         variant,
         ..Default::default()
     };
-    rewrite_module(&module, &opts).unwrap().write_to_dir(&rs_out, mod_name).unwrap();
+    let got = rewrite_module(&module, &opts).unwrap();
+    got.write_to_dir(&rs_out, mod_name).unwrap();
 
     let read_dir = |d: &std::path::Path| -> BTreeMap<String, Vec<u8>> {
         std::fs::read_dir(d)
@@ -442,9 +449,12 @@ fn run_custom_profile_parity(c: &CustomProfileCase<'_>) -> (BTreeMap<String, Vec
             .map(|n| (n.clone(), std::fs::read(d.join(&n)).unwrap()))
             .collect()
     };
-    let py_map = read_dir(&py_out);
-    let rs_map = read_dir(&rs_out);
+    let mut py_map = read_dir(&py_out);
+    let mut rs_map = read_dir(&rs_out);
+    py_map.extend(python_notes(mod_name, &out.stdout));
+    rs_map.extend(rust_notes(mod_name, &got));
     assert_all_outputs_byte_exact(label, &py_map, &rs_map);
+    assert_eq!(lacks(&got), None, "[{label}] its own output counts as stale");
     let _ = std::fs::remove_dir_all(&tmp);
     (py_map, rs_map)
 }
@@ -763,4 +773,128 @@ fn golden_parity_builtin_sdk_match_cuts() {
     )
     .unwrap();
     assert!(res_override.match_tsv.is_none());
+}
+
+/// The modules of the named rules' Python tests (rule_corpus.py), by name.
+fn rule_corpus() -> BTreeMap<String, Vec<u8>> {
+    let dir = std::env::temp_dir().join(format!("peanuts_rule_corpus_{}_{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::process::Command::new(resolve_python().expect("Python interpreter missing"))
+        .arg(repo_root().join("crates/golden/tests/rule_corpus.py"))
+        .arg(&dir)
+        .env("PYTHONUTF8", "1")
+        .output()
+        .expect("run rule_corpus.py");
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let got = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap()))
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    got
+}
+
+/// Both rewriters on a module with a made-up profile that has these rows.
+fn rule_parity(label: &str, nso: &[u8], rows: &str) -> BTreeMap<String, Vec<u8>> {
+    run_custom_profile_parity(&CustomProfileCase {
+        label,
+        nso,
+        mod_name: "main",
+        game_id: "0100000000000c0d",
+        game_tsv: "name\tMade up\nmodules\tmain\n",
+        patches_tsv: &format!("format\t1\n{rows}"),
+        extra_files: &[],
+        variant: None,
+    })
+    .1
+}
+
+/// The rewriter's rules a profile may name (`packer/nso_match.py` PATCH_RULES).
+fn patch_rules() -> Vec<String> {
+    let py = std::fs::read_to_string(repo_root().join("packer/nso_match.py")).unwrap();
+    let list = py.lines().find_map(|l| l.strip_prefix("PATCH_RULES = (")?.split(')').next()).expect("PATCH_RULES");
+    list.split(',').map(|r| r.trim().trim_matches('\'').to_string()).filter(|r| !r.is_empty()).collect()
+}
+
+#[test]
+fn every_named_rule_is_carried_out() {
+    // a rule the Rust rewriter only accepts by name fails here: its module must change as the Python changes it, and a count that is not
+    // reached must be a [RED] line. A new rule needs its module in rule_corpus.py
+    let corpus = rule_corpus();
+    let bare = corpus.keys().map(|k| k.split('-').next().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
+    let rules = patch_rules();
+    assert_eq!(bare, rules.iter().cloned().collect(), "the rules of rule_corpus.py and of PATCH_RULES");
+    for rule in &rules {
+        let nso = corpus.get(rule).unwrap_or_else(|| panic!("no module with the shape of rule {rule}"));
+        let changed = |log: &[u8]| String::from_utf8_lossy(log).lines().any(|l| !l.starts_with("[RED]") && l.contains(&format!("rule {rule}")));
+        let (py, rs) = (rule_parity(rule, nso, ""), run_rust_rewriter("main", nso, RewriteTarget::Android).0);
+        assert!(changed(&py["main.log"]) && changed(&rs["main.log"]), "rule {rule} does not change its module");
+        let red = |rows: &str| {
+            let log = String::from_utf8(rule_parity(rule, nso, rows)["main.log"].clone()).unwrap();
+            log.lines().filter(|l| l.starts_with("[RED]")).map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(red(&format!("rule\t{rule}\t1\tmade up: one\n")), Vec::<String>::new());
+        let short = red(&format!("rule\t{rule}\t99\tmade up: more than there are\n"));
+        assert!(short.len() == 1 && short[0].contains(&format!("rule {rule}")) && short[0].contains("99"), "{short:?}");
+    }
+}
+
+#[test]
+fn golden_parity_rule_corpus() {
+    // every image of the rules' Python tests, found or refused, with a profile that names all three rules: the module, the tables, the counts and the lines are the Python's
+    let rows: String = patch_rules().iter().map(|r| format!("rule\t{r}\tmade up\n")).collect();
+    let corpus: Vec<_> = rule_corpus().into_iter().collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let taken = std::sync::Mutex::new(BTreeMap::<String, usize>::new());
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some((name, nso)) = corpus.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let out = rule_parity(name, nso, &rows);
+                    let log = String::from_utf8_lossy(&out["main.log"]).into_owned();
+                    for r in patch_rules() {
+                        if log.lines().any(|l| !l.starts_with("[RED]") && l.contains(&format!("rule {r}"))) {
+                            *taken.lock().unwrap().entry(r).or_default() += 1;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let taken = taken.into_inner().unwrap();
+    println!("{} modules, the rule carried out in {taken:?}", corpus.len());
+    assert!(corpus.len() > 80 && taken.len() == patch_rules().len() && taken.values().all(|&n| n > 3), "{} modules, {taken:?}", corpus.len());
+}
+
+#[test]
+fn a_module_without_a_rule_counts_as_stale() {
+    // what an earlier version of this crate left: the same module with the rule's words still as the file has them
+    for (rule, nso) in rule_corpus().into_iter().filter(|(n, _)| !n.contains('-')) {
+        let mut out = run_rust_rewriter("main", &nso, RewriteTarget::Android).2;
+        assert_eq!(lacks(&out), None, "{rule}");
+        let module = load_module(&nso, "main").unwrap();
+        out.patched_bin[..module.text_end()].copy_from_slice(&module.image[..module.text_end()]);
+        assert_eq!(lacks(&out), Some(rule.as_str()));
+    }
+}
+
+/// A text so long that the area before the base is too small at first, and one longer than a branch reaches, each with a site every 0x500 bytes.
+/// The Python takes minutes for these: `cargo test -p golden -- --ignored long_text`.
+#[test]
+#[ignore = "takes minutes and gigabytes"]
+fn golden_parity_long_text() {
+    for (name, len) in [("big_text", 0x07C0_0000usize), ("two_areas", 0x0840_0000)] {
+        let mut w = vec![0xD503_201Fu32; len / 4];
+        let functions: Vec<(u32, u32)> = (0x100..len as u32 - 0x1000).step_by(0x500).map(|a| (a, 0x500)).collect();
+        for &(a, _) in &functions {
+            w[a as usize / 4] = 0xAA00_03F2; // mov x18, x0
+        }
+        let (ro, data) = append_mod0_and_eh_frame(&mut w, &functions);
+        let text: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let nso = build_uncompressed_nso(&text, &ro, &data, 0x4000, [0x42u8; 32]);
+        verify_fixture_parity(name, &nso, RewriteTarget::Android);
+        let log = run_rust_rewriter("main", &nso, RewriteTarget::Android).0["main.log"].clone();
+        assert_eq!(String::from_utf8_lossy(&log).contains("rewriting again with"), name == "big_text");
+    }
 }
