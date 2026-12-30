@@ -6597,6 +6597,16 @@ void pn_vkb_fault_report(void *device,
                          const char *off);
 
 /**
+ * Expand R8 to grey, drop RGBA8 alpha, or center each half-float motion channel on grey.
+ *
+ * # Safety
+ * src supplies count packed pixels in the indicated format (four bytes for all
+ * other formats). rgb receives three bytes per pixel and max receives three
+ * aligned floats. The three ranges must be disjoint.
+ */
+void pn_vkb_fg_dump_rgb(const uint8_t *src, size_t count, int32_t format, uint8_t *rgb, float *max);
+
+/**
  * Hands over what the profile needs of the replay beside what [`crate::exec`] has: after the device, before the first
  * submission that has one. The first call counts.
  *
