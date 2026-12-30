@@ -24,14 +24,14 @@
 #              it runs on every game's main)
 #   TAG        the label tag of its shaders ('#<NAME>@'); SINGLE_STAGE (optional) the tags whose every shader is a program of one stage
 #   KIND       (optional) its name in shader_map.tsv's kind line, shown only when one of its shaders is in the map
-import ssr_vfs3, ssr_arh, ssr_nlg, ssr_idrk, ssr_trinity, ssr_pdat, ssr_zip, ssr_ue_legacy, ssr_ue_io, ssr_frostbite, ssr_pkz, ssr_cra, ssr_d3cpk
+import ssr_vfs3, ssr_vfs3_v1, ssr_arh, ssr_nlg, ssr_idrk, ssr_trinity, ssr_pdat, ssr_zip, ssr_ue_legacy, ssr_ue_io, ssr_frostbite, ssr_pkz, ssr_cra, ssr_d3cpk
 import ssr_ttdat, ssr_idcl, ssr_cpk, ssr_mvgl, ssr_kpka, ssr_smash_arc, ssr_drp, ssr_bdt, ssr_bl, ssr_tiger, ssr_vc2k, ssr_linkdata, ssr_bnd2_v2, ssr_bnd2, ssr_p3a, ssr_iga, ssr_rpf6, ssr_pkd, ssr_heaps, ssr_kt, ssr_ue3, ssr_telltale
 import ssr_vc2k_main
 import ssr_rfx
 import ssr_rfrm, ssr_snowdrop, ssr_mtarc, ssr_bea, ssr_gfpak, ssr_vbf, ssr_kit, ssr_ycd, ssr_hvp, ssr_eabig, ssr_fzlc, ssr_rdhs, ssr_nmpl
 
 ANY_JOB = '*'
-ORDER = (ssr_rfx, ssr_vfs3, ssr_arh, ssr_nlg, ssr_idrk, ssr_trinity, ssr_pdat, ssr_zip, ssr_ue_legacy, ssr_ue_io, ssr_frostbite, ssr_pkz, ssr_cra, ssr_d3cpk,
+ORDER = (ssr_rfx, ssr_vfs3, ssr_vfs3_v1, ssr_arh, ssr_nlg, ssr_idrk, ssr_trinity, ssr_pdat, ssr_zip, ssr_ue_legacy, ssr_ue_io, ssr_frostbite, ssr_pkz, ssr_cra, ssr_d3cpk,
          ssr_ttdat, ssr_idcl, ssr_cpk, ssr_mvgl, ssr_kpka, ssr_smash_arc, ssr_drp, ssr_bdt, ssr_bl, ssr_tiger, ssr_vc2k, ssr_linkdata, ssr_bnd2_v2, ssr_bnd2, ssr_p3a, ssr_iga, ssr_rpf6, ssr_pkd, ssr_heaps, ssr_kt, ssr_ue3, ssr_telltale,
          ssr_rfrm, ssr_snowdrop, ssr_mtarc, ssr_bea, ssr_gfpak, ssr_vbf, ssr_kit, ssr_ycd, ssr_hvp, ssr_eabig, ssr_fzlc, ssr_rdhs, ssr_nmpl)
 MAIN = (ssr_vc2k_main,)

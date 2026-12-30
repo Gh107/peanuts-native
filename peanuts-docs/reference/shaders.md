@@ -2492,3 +2492,9 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Cause:** List order alone does not account for build time or the number of sessions that used each pipeline.
 - **Fix:** Keep a driver-specific `.cost` file beside the list. Rank candidates by peak build time and session count, reserving every fourth choice for ordinary list order. Unknown records remain eligible. Set `DM_VK_PREWARM_PICK=1` to enable selection. Cost recording requires shader learning. The default thresholds are 12 percent of the highest session count and 50 ms for a previously requested build.
 - **Found on:** Host test `prewarm::selection_tests::a_one_record_budget_follows_cost_only_when_enabled` in `rt-pso`. Device impact has not been measured.
+### An older Level-5 archive gives no shaders (VFS3 version 1)
+
+- **Symptom:** the split of a Level-5 game finds only its few loose shader files (Ni no Kuni: 4 of 2,163).
+- **Cause:** its `data.vfs` is VFS3 version 1: 20-byte directories, 24-byte files found by a 30-bit hash of their lower-case path, and members as zstd v0.4 frames, which today's zstd does not read. `ssr_vfs3.py` reads version 0x10 (Ni no Kuni II).
+- **Fix:** `packer/formats/ssr_vfs3_v1.py` claims the version 1 magic and reads the folder that holds a known `data/shader/mgfx_pack<n>.<version>.pac` (an archive with none of them is given back, and scanned whole); `packer/zstd04.py` decodes the frames with the standard library alone.
+- **Found on:** Ni no Kuni: Wrath of the White Witch Remastered (`0100E5600D446000`, update 1.0.2): 2,163 shaders (1,060 vertex, 1,103 pixel).

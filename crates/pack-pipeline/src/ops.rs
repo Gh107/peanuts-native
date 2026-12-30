@@ -112,6 +112,7 @@ pub const FEATURES: &[&str] = &[
     "kit.guest_vulkan",
     "hid.vibration-session",
     "friends.play-history-key",
+    "reader.vfs3-v1",
 ];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].
