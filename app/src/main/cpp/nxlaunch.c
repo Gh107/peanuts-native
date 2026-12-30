@@ -650,7 +650,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_overlayState(JNIEnv *env, jcl
 // generating, -1 unavailable; "-2 ..." when this host has no frame generation)
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_frameGenSet(JNIEnv *env, jclass cls, jboolean on, jint mult, jint target, jint flow) {
     (void)env; (void)cls;
-    if (nxhost_framegen_request) nxhost_framegen_request(on, mult, target, flow);   // live control keeps them (vka_ctl.c)
+    if (nxhost_framegen_request) nxhost_framegen_request(on, mult, target, flow);   // live control keeps them (rt-vk-backend diag/host/live.rs)
     else if (nxhost_framegen_set) nxhost_framegen_set(on, mult, target, flow);
 }
 JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_frameGenStatus(JNIEnv *env, jclass cls) {

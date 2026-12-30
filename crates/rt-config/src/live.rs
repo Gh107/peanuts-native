@@ -22,7 +22,7 @@ use crate::vulkan::{
     PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
-/// Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
+/// Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
 ///
 /// 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
 #[repr(C)]

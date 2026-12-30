@@ -27,7 +27,6 @@ TRACK_B_C_FILES = (
     "vka_bcn_fallback.c",
     "vka_shadow.c",
     "vka_rt_config.c",
-    "vka_ctl.c",
     "vka_framegen.c",
     "lsfg/lsfg_chain.c",
     "vka_dev.c",
@@ -92,22 +91,20 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertNotIn("VKA_ENV", bcn_c)
 
     def test_vka_ctl_syncs_pn_live_controls_and_framegen_queries_hal(self) -> None:
-        ctl_c = (VKA_DIR / "vka_ctl.c").read_text(encoding="utf-8")
+        ctl = (ROOT / "crates/rt-vk-backend/src/diag/live_switches.rs").read_text(encoding="utf-8")
         fg_c = (VKA_DIR / "vka_framegen.c").read_text(encoding="utf-8")
 
-        self.assertIn("pn_engine_config.h", ctl_c)
-        self.assertIn("struct PnLiveControls *live = vka_rt_live();", ctl_c)
-        self.assertIn("atomic_store_explicit(&live->", ctl_c)
-        self.assertIn("atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);", ctl_c)
-        for field in (
-            "live->lsfg_enabled",
-            "live->lsfg_flow_pct",
-            "live->fsr_enabled",
-            "live->crt_mode",
-            "live->picture_size_pct",
-            "live->pretransform",
+        self.assertIn("live.$field.store($value, Release)", ctl)
+        self.assertIn("live.generation.fetch_add(1, AcqRel);", ctl)
+        for key, field in (
+            ("DM_LSFG", "lsfg_enabled"),
+            ("DM_VK_FSR", "fsr_enabled"),
+            ("DM_VK_CRT", "crt_mode"),
+            ("DM_VK_PICTURE_SIZE", "picture_size_pct"),
+            ("DM_VK_PRETRANSFORM", "pretransform"),
         ):
-            self.assertIn(field, ctl_c)
+            self.assertIn(f'b"{key}" => set!({field}, ', ctl)
+        self.assertRegex(ctl, r'b"DM_LSFG_FLOW" => set!\(\s*lsfg_flow_pct,')
 
         self.assertIn('#include "vka_hal.h"', fg_c)
         self.assertIn("vka_hal_recommended_flow_pct()", fg_c)

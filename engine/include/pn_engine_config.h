@@ -817,7 +817,7 @@ typedef struct PnEpochGateInfo {
 } PnEpochGateInfo;
 
 /**
- * Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
+ * Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
  *
  * 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
  */
@@ -3310,14 +3310,15 @@ const char *pn_rt_config_str_or(PnConfigStrId id, const char *fallback);
 uintptr_t pn_rt_config_live_str(PnConfigStrId id, char *out, uintptr_t cap);
 
 /**
- * Updates the live string for `id` (called from `vka_ctl.c` on live `env KEY=VALUE`).
+ * Updates the live string for `id` (called from `rt-vk-backend diag/host/live.rs` on live `env KEY=VALUE`).
  * Passing `NULL` or `""` clears the live string.
  *
  * # Safety
  *
  * `val` must be null or a valid NUL-terminated C string.
  */
-void pn_rt_config_set_live_str(PnConfigStrId id, const char *val);
+void pn_rt_config_set_live_str(PnConfigStrId id,
+                               const char *val);
 
 /**
  * Checks whether a `vka_auto.h` switch key was explicitly set in startup env (`auto_env_set_mask`).

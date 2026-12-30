@@ -197,7 +197,7 @@ void hid_keys_init(void) {
 //   Look at a screen, decide, press, look again: menus whose timing moves from run to run (loading) need no blind timed script.
 // On Android (the launcher sets DM_CTL=<app files>/ctl.txt, tools/nxctl.sh appends to it) the reader starts at the file's end, so a previous run's lines are not
 // replayed; "env" lines go to the replay (dm_gfx_ctl_env: applied at the next frame boundary, VKA_ENV switches read again), and the replay takes "capture <n>",
-// "screenshot [path]" and "stats" (dm_gfx_ctl, vka_ctl.c). A file that shrank (rewritten) is read again from its start
+// "screenshot [path]" and "stats" (dm_gfx_ctl, rt-vk-backend diag/host/ctl.rs). A file that shrank (rewritten) is read again from its start
 void dm_gfx_ctl_env(const char *key, const char *val); int dm_gfx_ctl(const char *line);
 static void players_script(int p, char *keys);   // DM_CTL p<n> lines
 static void *ctl_main(void *arg) {

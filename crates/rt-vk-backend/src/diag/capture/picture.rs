@@ -113,8 +113,7 @@ pub unsafe fn pn_vkb_cap_picture(
 }
 
 /// Bytes per pixel accepted by the live screenshot command, or zero.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shot_bpp(format: i32) -> u32 {
+pub fn pn_vkb_shot_bpp(format: i32) -> u32 {
     match format {
         R8G8B8A8_UNORM
         | R8G8B8A8_SRGB
@@ -143,8 +142,7 @@ fn shot_half(bits: u16) -> u8 {
 /// # Safety
 /// For a supported format, pixels and out must cover width * height pixels of
 /// pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shot_rgb(
+pub unsafe fn pn_vkb_shot_rgb(
     pixels: *const u8,
     width: u32,
     height: u32,

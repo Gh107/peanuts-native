@@ -36,7 +36,7 @@ Peanuts Native transitions from monolithic C and Python subsystems into the Rust
 | Migration Stage | Target Crates / Boundaries | Mandatory Exit Bar |
 |---|---|---|
 | **Build Engine & `.pnk` Foundation** | `archives`, `shader-split`, `spv-passes`, `rewriter`, `golden`, `peanuts-pack`, `android-pack-jni`, `davdxpx/pnk-crates` | 100% SHA-256 parity in `crates/golden`; zero Scudo OOMs on large UE/Unity titles; on-device `profile.bin` compile |
-| **Control Plane & Epochs** | `rt-config`, `vka_rt_config.c`, `vka_ctl.c` | Zero `getenv()` / `VKA_ENV` in `engine/gfx/**`, `engine/host/**` (deny-by-default, allowlist <= 20 entries), `MIGRATED_C_FILES` and `crates/rt-*`; 271/271 `game.tsv` -> `runtime.toml` -> `PnEngineConfig` tests passing |
+| **Control Plane & Epochs** | `rt-config`, `vka_rt_config.c`, `rt-vk-backend diag/host/live.rs` | Zero `getenv()` / `VKA_ENV` in `engine/gfx/**`, `engine/host/**` (deny-by-default, allowlist <= 20 entries), `MIGRATED_C_FILES` and `crates/rt-*`; 271/271 `game.tsv` -> `runtime.toml` -> `PnEngineConfig` tests passing |
 | **Multi-GPU HAL & Frame Generation** | `rt-gpu-hal`, `rt-framegen`, `vka_hal.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `lsfg/*` | 9/9 PASS on `nxconformance` Standard and Simulated Mali modes; `fg.chain_smoke <= 4.0 MiB` RSS delta; `PN_GPU_FLOOR_BEAT=0` verified |
 | **Host, Companion & App Shell** | `rt-companion`, `CompanionDisplayController`, `PnkImporter`, `PnkStore`, `KitFile` | Zero internal `Class.forName` reflection; `pn_companion_is_active() == 0` zero-idle verified; static Java dispatch |
 
@@ -187,7 +187,7 @@ Refactored or ported upstream subsystems include the upstream credit line:
 
 Enforces the single-configuration-boundary rule ([runtime-config.md](runtime-config.md)):
 
-- **Scope (deny-by-default):** Scans every `.rs` file in `crates/rt-*` (exempting `crates/rt-config/` exclusively), every C/C++ source and header under `engine/gfx/` and `engine/host/` (`DENY_ROOTS`, no list to maintain), and the `engine/peanuts/` and `engine/mods/` files named in `MIGRATED_C_FILES`. `vka.h` and `vka_ctl.c` implement the `VKA_ENV` boundary and may use that kind only.
+- **Scope (deny-by-default):** Scans every `.rs` file in `crates/rt-*` (exempting `crates/rt-config/` exclusively), every C/C++ source and header under `engine/gfx/` and `engine/host/` (`DENY_ROOTS`, no list to maintain), and the `engine/peanuts/` and `engine/mods/` files named in `MIGRATED_C_FILES`. `vka.h` and `rt-vk-backend diag/host/live.rs` implement the `VKA_ENV` boundary and may use that kind only.
 - **Allowlist:** `scripts/hotpath_env_allowlist.tsv` (`<path or glob>` TAB `<reason>`, `#` comments, at most 20 entries) holds the exceptions: unit tests, the conformance runner, the driver loader, and the replay tool. An entry that matches no checked file or no remaining env read fails the check, so the list only shrinks; a run reports `allowlist <n>/20 entries`.
 - **Forbidden patterns (`FORBIDDEN_PATTERNS`):** Strips comments and string literals (`CodeStripper`) and fails on any match of:
   - `getenv()` or `secure_getenv()` (`\b(?:secure_)?getenv\s*\(`)

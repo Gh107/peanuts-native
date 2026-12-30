@@ -149,7 +149,6 @@ LF_CHECK_ROOTS = [
     "engine/gfx/vk_android/vka_hal.c",
     "engine/gfx/vk_android/vka_shadow.c",
     "engine/gfx/vk_android/vka_bcn_fallback.c",
-    "engine/gfx/vk_android/vka_ctl.c",
     "engine/gfx/vk_android/vka_draw.c",
     "engine/gfx/vk_android/vka_rt_config.c",
     "app/host/CMakeLists.txt",

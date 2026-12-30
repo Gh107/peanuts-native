@@ -224,7 +224,7 @@ fn parse_fs_nan_zero(v: &str, keys: &mut [u64; 32]) -> (i32, u32) {
     if n > 0 { (2, n as u32) } else { (0, 0) }
 }
 
-/// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `vka_ctl.c`).
+/// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `rt-vk-backend diag/host/live.rs`).
 pub(crate) fn parse_c_u32(s: &str) -> Option<u32> {
     let tok = first_token(s)?;
     if let Some(b) = parse_bool_str(tok) {

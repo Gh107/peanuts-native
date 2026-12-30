@@ -4,7 +4,7 @@
 //! its switches are read once.
 #![cfg(all(target_os = "linux", target_arch = "x86_64", feature = "native-replay"))]
 
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::{null, null_mut};
@@ -30,7 +30,27 @@ unsafe extern "C" {
     fn nvn_cap_submit(n: c_int, handles: *const u64);
     fn nvn_cap_submit_end();
     fn nvn_cap_present(t: *const Texture, crop: *const c_int);
+    fn gpb_set_frame(frame: u64);
+    fn dm_gfx_ctl(line: *const c_char) -> c_int;
+    fn dm_gfx_ctl_env(key: *const c_char, value: *const c_char);
+    fn nxhost_env_str(key: *const c_char, out: *mut c_char, n: usize) -> c_int;
+    fn vka_fn(name: *const c_char) -> *const c_void;
+    fn vka_tex_acquire(serial: u64) -> *mut c_void;
+    fn vka_ctl_shot_record(cmd: Handle, im: *mut c_void, f: i32, x: i32, y: i32, w: i32, h: i32);
+    fn vka_ctl_shot_done(fence: u64);
+    fn vka_replay_device() -> Device;
     fn mmap(at: *mut u8, n: usize, access: c_int, flags: c_int, fd: c_int, from: i64) -> *mut u8;
+}
+
+type Handle = *mut c_void;
+
+/// `PnVkbReplayDevice`, as far as this needs it.
+#[repr(C)]
+struct Device {
+    physical: Handle,
+    device: Handle,
+    queue: Handle,
+    rest: [u64; 16],
 }
 
 /// `PnNvnTexDesc`: target, format, flags, samples, width, height, depth, levels, stride, block height.
@@ -164,6 +184,12 @@ fn texture(mem: *mut u8, d: Description) -> &'static Texture {
     }
 }
 
+/// A texture's address as a record has it.
+fn halves(t: &Texture) -> [u32; 2] {
+    let at = std::ptr::from_ref(t).addr() as u64;
+    [at as u32, (at >> 32) as u32]
+}
+
 /// A command list of (op, payload words).
 fn list(records: &[(u64, &[u32])]) -> &'static [u64] {
     let mut o = vec![];
@@ -184,10 +210,6 @@ fn frame() {
     desktop_host::init_runtime();
     desktop_host::keep_rt_symbols();
     let path = CString::new(std::env::var("DM_PROFILE_PATH").unwrap()).unwrap();
-    let halves = |t: &Texture| {
-        let at = std::ptr::from_ref(t).addr() as u64;
-        [at as u32, (at >> 32) as u32]
-    };
     // SAFETY: memory, textures and lists that stay.
     unsafe {
         assert!(profile_rt_load(path.as_ptr()).is_null());
@@ -315,4 +337,157 @@ fn a_captured_frame_replays() {
     );
     std::fs::remove_dir_all(folder).unwrap();
     std::fs::remove_file(profile).unwrap();
+}
+
+/// A command buffer of the replay's device; what `record` puts in it runs before `done` sees its fence.
+unsafe fn submitted(record: impl FnOnce(Handle), done: impl FnOnce(u64)) {
+    type Make = unsafe extern "C" fn(Handle, *const u64, *const c_void, *mut u64) -> i32;
+    type Buffers = unsafe extern "C" fn(Handle, *const u64, *mut Handle) -> i32;
+    type Begin = unsafe extern "C" fn(Handle, *const u64) -> i32;
+    type End = unsafe extern "C" fn(Handle) -> i32;
+    type Submit = unsafe extern "C" fn(Handle, u32, *const u64, u64) -> i32;
+    macro_rules! vk {
+        ($name:literal as $type:ty) => {
+            std::mem::transmute::<*const c_void, $type>(vka_fn($name.as_ptr()))
+        };
+    }
+    // SAFETY: Vulkan's functions of these names, their descriptions as words (each starts with its type and a next pointer).
+    unsafe {
+        let Device { device, queue, .. } = vka_replay_device();
+        let (mut pool, mut fence, mut cmd) = (0, 0, null_mut());
+        assert_eq!(
+            vk!(c"vkCreateCommandPool" as Make)(device, [39, 0, 0].as_ptr(), null(), &mut pool),
+            0
+        );
+        let one = [40, 0, pool, 1 << 32];
+        assert_eq!(
+            vk!(c"vkAllocateCommandBuffers" as Buffers)(device, one.as_ptr(), &mut cmd),
+            0
+        );
+        assert_eq!(
+            vk!(c"vkCreateFence" as Make)(device, [8, 0, 0].as_ptr(), null(), &mut fence),
+            0
+        );
+        assert_eq!(
+            vk!(c"vkBeginCommandBuffer" as Begin)(cmd, [42, 0, 0, 0].as_ptr()),
+            0
+        );
+        record(cmd);
+        assert_eq!(vk!(c"vkEndCommandBuffer" as End)(cmd), 0);
+        let buffers = [cmd.expose_provenance() as u64];
+        let submit = [
+            4,
+            0,
+            0,
+            0,
+            0,
+            1,
+            buffers.as_ptr().expose_provenance() as u64,
+            0,
+            0,
+        ];
+        assert_eq!(
+            vk!(c"vkQueueSubmit" as Submit)(queue, 1, submit.as_ptr(), fence),
+            0
+        );
+        done(fence);
+    }
+}
+
+/// Control lines over frames without draws, then a screenshot of a texture the CPU wrote.
+#[test]
+#[ignore = "run by control_lines_are_taken_at_the_next_frame"]
+fn control() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    let line = |s: &str| CString::new(s).unwrap();
+    // SAFETY: strings, memory and textures that stay.
+    unsafe {
+        assert_eq!(vka_init(), 1);
+        let read = || {
+            let mut b = [0 as c_char; 16];
+            let set = nxhost_env_str(c"DM_VK_BISECT".as_ptr(), b.as_mut_ptr(), b.len());
+            (set != 0).then(|| CStr::from_ptr(b.as_ptr()).to_owned())
+        };
+        for frame in 1..=20 {
+            gpb_set_frame(frame);
+            gpb_sub_begin();
+            gpb_sub_commit();
+            gpb_finish(); // the replay's thread has taken it
+            match frame {
+                2 => {
+                    dm_gfx_ctl_env(c"DM_VK_BISECT".as_ptr(), c"a:b".as_ptr());
+                    dm_gfx_ctl_env(c"DM_RES_SCALE".as_ptr(), c"2".as_ptr());
+                    assert_eq!(read(), Some(line("start")), "queued only");
+                    assert_eq!(dm_gfx_ctl(c"capture 2".as_ptr()), 1);
+                }
+                3 => {
+                    assert_eq!(read(), Some(line("a:b")));
+                    dm_gfx_ctl_env(c"DM_VK_BISECT".as_ptr(), c"".as_ptr());
+                }
+                4 => assert_eq!(read(), None),
+                19 => assert_eq!(dm_gfx_ctl(c"stats".as_ptr()), 1),
+                _ => {}
+            }
+        }
+        assert_eq!(dm_gfx_ctl(c"no such line".as_ptr()), 0);
+        let base = mmap(null_mut(), 1 << 20, 3, 0x22, -1, 0);
+        gpb_pool_add(base, 1 << 20);
+        gpb_pool_need(base, 1 << 20, c"a test".as_ptr());
+        let texels = base.cast::<u32>();
+        (0..64 * 64).for_each(|i| texels.add(i).write(0xff00_0000 | (i as u32 * 977)));
+        let t = texture(base, [1, 0x25, 0x10, 0, 64, 64, 1, 1, 256, 0]);
+        gpb_tex_cpu_written(t);
+        let queue = nvn_new_serial();
+        let ([at, at_hi], one) = (halves(t), 1f32.to_bits());
+        let mut pass = [0; 62];
+        pass[..4].copy_from_slice(&[1, 0, at, at_hi]);
+        let part = [16, 8, 4, 2];
+        let commands = list(&[(8, &pass), (12, &part), (9, &[0, 15, one, 0, 0, one])]);
+        gpb_queue_activate(queue);
+        gpb_sub_begin();
+        gpb_exec(commands.as_ptr());
+        gpb_sub_commit();
+        gpb_finish();
+        let path = std::env::var("SHOT").unwrap();
+        assert_eq!(dm_gfx_ctl(line(&format!("screenshot  {path}")).as_ptr()), 1);
+        let im = vka_tex_acquire(t.serial);
+        assert!(!im.is_null());
+        submitted(
+            |cmd| vka_ctl_shot_record(cmd, im, 0, 16, 8, 32, 16),
+            |fence| vka_ctl_shot_done(fence),
+        );
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300)); // the writer's thread
+}
+
+#[test]
+fn control_lines_are_taken_at_the_next_frame() {
+    let shot = std::env::temp_dir().join(format!("desktop-checks-{}.png", std::process::id()));
+    let env = [("SHOT", shot.to_str().unwrap()), ("DM_VK_BISECT", "start")];
+    let Some((ok, said)) = alone("control", &env) else {
+        return;
+    };
+    assert!(ok, "{said}");
+    for line in [
+        "ctl: env DM_VK_BISECT=a:b queued for the next frame (frame 2 now)",
+        "ctl: env DM_VK_BISECT=a:b applied at frame 3 (live)",
+        "ctl: env DM_RES_SCALE=2 applied at frame 3 (restart only: takes effect at the next start)",
+        "ctl: capture of frames 3-4 begins",
+        "ctl: capture frame 4: ",
+        "ctl: capture done",
+        "ctl: stats at frame 20, last 20 frames: ",
+        "switches set live: DM_VK_BISECT=(unset) DM_RES_SCALE=2",
+        &format!("ctl: screenshot of frame 20, 32x16 → {}", shot.display()),
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    let png = std::fs::read(&shot).unwrap();
+    std::fs::remove_file(shot).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        png[16..26],
+        [0, 0, 0, 32, 0, 0, 0, 16, 8, 2],
+        "32x16, 8 bits, RGB"
+    );
 }

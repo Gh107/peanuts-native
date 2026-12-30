@@ -922,6 +922,7 @@ mod platform {
         // No game's threads to stop, and no main module.
         dm_guest_stop_all(ns: u64) -> c_int = 0;
         dm_guest_resume_all() -> () = ();
+        nxhost_fps_limit_set(fps: c_int) -> () = ();
         dm_main_build_id() -> *const c_char = c"".as_ptr();
     }
 

@@ -66,6 +66,21 @@ pub(super) fn rgba(path: &Path, rows: &[u8], size: [u32; 2]) -> bool {
     write(path, rows, size, 6, 1)
 }
 
+/// Rows of three bytes a pixel, for everyone to read.
+pub(super) fn rgb(path: &Path, pixels: &[u8], size: [u32; 2], level: c_int) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let mut rows = Vec::with_capacity(pixels.len() + size[1] as usize);
+    for row in pixels.chunks_exact(size[0] as usize * 3) {
+        rows.push(0);
+        rows.extend(row);
+    }
+    let written = write(path, &rows, size, 2, level);
+    if written {
+        let _ = std::fs::set_permissions(path, PermissionsExt::from_mode(0o644));
+    }
+    written
+}
+
 /// A path the C side names.
 pub(super) fn path(name: &CStr) -> &Path {
     use std::os::unix::ffi::OsStrExt;

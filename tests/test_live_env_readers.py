@@ -1,13 +1,14 @@
-"""Live control's "env KEY=VALUE" lines and their readers (engine/gfx/vk_android/vka_ctl.c, vka_ctlenv.h; peanuts-docs/development/android/TESTING.md "Live control").
+"""Live control's "env KEY=VALUE" lines and their readers (rt-vk-backend diag/live_switches.rs, diag/host/live.rs; peanuts-docs/development/android/TESTING.md "Live control").
 A line sets the switch only in the replay's override table: the process environment is never changed while the game runs (bionic's setenv frees the environ array other
-threads walk in getenv). So a switch in vka_ctl.c's live table must be read through the table (VKA_ENV, VKA_ENV_STR, vka_env_str), never with getenv, except by a reader
-that runs once at start. engine/host/tests/t_android_ctlenv.c tests the tables themselves."""
+threads walk in getenv). So a switch in live_switches.rs's live table must be read through the table (VKA_ENV, VKA_ENV_STR, vka_env_str), never with getenv, except by a reader
+that runs once at start. live_switches.rs tests the tables themselves."""
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / 'engine/gfx/vk_android'
+DIAG = ROOT / 'crates/rt-vk-backend/src/diag'
 # getenv readers of a live-table switch that run once, at start (the switch is not live there, and never was)
 START_ONLY = {
     ('engine/host/loader.c', 'DM_VK_PICTURE_ASPECT'),            # the aspect plan, when main is loaded
@@ -39,27 +40,30 @@ def functions(text):
         yield m.group(1), text[m.end():i]
 
 
-def table(src, name):
-    body = src[src.index(name + '[] = {'):]
-    return re.findall(r'"([A-Z0-9_]+)"', body[:body.index('NULL}')])
+def table(name):
+    src = (DIAG / 'live_switches.rs').read_text(encoding='utf-8')
+    body = src[src.index(f'const {name}: &[&str] = &['):]
+    return re.findall(r'"([A-Z0-9_]+)"', code(body[:body.index('\n];')]))
 
 
 class LiveEnvReaders(unittest.TestCase):
     def test_apply_never_changes_the_environment(self):
-        for f in ('vka_ctl.c', 'vka_ctlenv.h'):
-            text = code((VK / f).read_text(encoding='utf-8'))
-            self.assertIsNone(re.search(r'\b(setenv|unsetenv|putenv)\s*\(', text), f)
+        for f in ('live_switches.rs', 'host/live.rs', 'host/ctl.rs'):
+            text = code((DIAG / f).read_text(encoding='utf-8'))
+            self.assertIsNone(re.search(r'\b(setenv|unsetenv|putenv|set_var|remove_var)\s*\(', text), f)
 
     def test_a_control_line_starts_from_frame_generations_own_defaults(self):
-        ctl, fg = ((VK / f).read_text(encoding='utf-8') for f in ('vka_ctl.c', 'vka_framegen.c'))
-        start = ctl[ctl.index('static void fg_init_locked(void) {'):]
+        ctl, fg = (f.read_text(encoding='utf-8') for f in (DIAG / 'host/live.rs', VK / 'vka_framegen.c'))
+        start = ctl[ctl.index('fn at_start() -> Self {'):]
+        line = ctl[ctl.index('fn take(&mut self, key: &CStr, value: &CStr) -> bool {'):]
         for key, name in (('MULT', 'g_mult'), ('TARGET', 'g_target'), ('FLOW', 'g_flow')):
             own = re.search(r'static _Atomic int g_on = -1,[^;]*\b' + name + r'(?: = (\d+))?[,;]', fg)
-            self.assertEqual(re.search(r'fg_num\("DM_LSFG_' + key + r'", (\d+)\)', start).group(1), own.group(1) or '0', key)
-        self.assertIn('*f = l->val[0] ? atoi(l->val) : f == &g_fg.mult ? 2 : 0;', ctl)   # "env KEY=" gives the same back
+            default = own.group(1) or '0'
+            self.assertEqual(re.search(r'number\(c"DM_LSFG_' + key + r'", (\d+)\)', start).group(1), default, key)
+            self.assertEqual(re.search(r'b"DM_LSFG_' + key + r'" => self\.\w+ = number\((\d+)\)', line).group(1), default, key)   # "env KEY=" gives the same back
 
     def test_live_switches_are_not_read_with_getenv(self):
-        live = table((VK / 'vka_ctl.c').read_text(encoding='utf-8'), 'g_live')
+        live = table('LIVE')
         for k in ('DM_VK_PICTURE_ASPECT', 'DM_VK_SWAP_RB', 'DM_VK_SKIP_FS', 'DM_VK_BISECT', 'DM_VK_BIND_LOG', 'DM_VK_DRAW_SKIP_KEY', 'DM_VK_DISPATCH_SKIP',
                   'DM_VK_DISPATCH_SKIP_KEY', 'DM_VK_PEEK_DUMP', 'DM_VK_NANSCAN_DUMP', 'DM_VK_CRT', 'DM_VK_NDSR', 'DM_VK_FSR', 'DM_VK_PRESENT_SGSR'):
             self.assertIn(k, live)
@@ -90,16 +94,16 @@ class LiveEnvReaders(unittest.TestCase):
         self.assertEqual(found, [], 'reads a switch again when the generation moves, but with getenv: use VKA_ENV / VKA_ENV_STR / vka_env_str (or a weak vka_env_str)')
 
     def test_restart_only_switches(self):
-        restart = table((VK / 'vka_ctl.c').read_text(encoding='utf-8'), 'g_restart')
+        restart = table('RESTART')
         for k in ('DM_VK_FD_ALIAS', 'DM_VK_DISP_OBJ'):
             self.assertIn(k, restart)
 
     def test_framegen_lines_change_only_the_named_settings(self):
-        src = code((VK / 'vka_ctl.c').read_text(encoding='utf-8'))
-        apply = src[src.index('static void apply(void) {'):src.index('void vka_ctl_sub(void) {')]
-        self.assertNotIn('getenv(', apply)
-        self.assertIn('fg_line(', apply)
-        line = src[src.index('static int fg_line('):src.index('static void apply(void) {')]
+        src = code((DIAG / 'host/live.rs').read_text(encoding='utf-8'))
+        apply = src[src.index('fn apply() {'):src.index('fn vka_ctl_sub() {')]
+        self.assertNotIn('env::var', apply)
+        self.assertIn('generation.take(', apply)
+        line = src[src.index('fn take('):src.index('fn nxhost_framegen_request(')]
         for k in ('"DM_LSFG"', '"DM_LSFG_MULT"', '"DM_LSFG_TARGET"', '"DM_LSFG_FLOW"'):
             self.assertIn(k, line)
         launch = (ROOT / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')

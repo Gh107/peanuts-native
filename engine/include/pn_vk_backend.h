@@ -6165,26 +6165,6 @@ bool pn_vkb_diag_commit(uint64_t fence);
 void pn_vkb_diag_done(uint64_t fence);
 
 /**
- * Bytes per pixel accepted by the live screenshot command, or zero.
- */
-uint32_t pn_vkb_shot_bpp(int32_t format);
-
-/**
- * Convert a copied window texture to tightly packed RGB for the PNG worker.
- *
- * # Safety
- * For a supported format, pixels and out must cover width * height pixels of
- * pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
- */
-bool pn_vkb_shot_rgb(const uint8_t *pixels,
-                     uint32_t width,
-                     uint32_t height,
-                     int32_t format,
-                     bool flip,
-                     bool swap_rb,
-                     uint8_t *out);
-
-/**
  * Quote a readiness report field, preserving UTF-8 and escaping JSON control
  * characters. Return the length before the NUL, or room if the field was cut.
  *
@@ -7068,15 +7048,6 @@ const char *pn_vkb_ubwc_hint(const char *gpu_model,
                              int32_t system_version,
                              char *note,
                              size_t cap);
-
-/**
- * Boolean grammar of the live control file. An empty value restores the
- * switch default. Unlike startup options, controls compare the entire value.
- *
- * # Safety
- * A non-null value must point to a readable NUL-terminated string.
- */
-bool pn_live_control_bool(const char *value, bool fallback);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.

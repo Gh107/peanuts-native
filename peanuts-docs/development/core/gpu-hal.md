@@ -112,7 +112,7 @@ typedef struct PnHalProfile {
 |---|---|---|
 | `PnHalProbeInput` | `driver_id`, `vendor_id`, `device_id`, `api_version`, `has_placed`, `has_fd_alias`, `has_bcn_native`, `has_null_descriptor`, `force_shadow`, `force_bcn_fallback`, `force_no_null_desc`, `bcn_native_mask`, `bcn_mask_probed`, `scaled_vertex_missing`, `scaled_vertex_probed`, `has_d24_s8`, `has_sampler_minmax`, `has_sparse_binding`, `max_push_constants_size`, `subgroup_size`, `ram_total_mb`, `ram_available_mb`, `has_occlusion_query_precise`, `caps_off` | Constructed once in `vka_hal_init_caps()` from Vulkan device probe and `/proc/meminfo` |
 | `PnHalProfile` | `backend`, `mem_strategy`, `quirks`, `bcn_native`, `bcn_fallback`, `lsfg_defaults`, `bcn_native_mask`, `device_tier`, `tex_cache_budget_mb`, `staging_budget_mb`, `packer_recommended_workers`, `packer_mem_budget_mb` | Computed by `pn_hal_evaluate()` (`hal.rs`) and published atomically by `vka_hal.c` |
-| `PnLsfgDefaults` | `recommended_flow_pct`, `recommended_mult`, `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` | `recommended_flow_pct` is read by `vka_framegen.c` and `vka_ctl.c` (`vka_hal_recommended_flow_pct`); the other fields have no reader yet (reserved, see below) |
+| `PnLsfgDefaults` | `recommended_flow_pct`, `recommended_mult`, `use_dummy_descriptor`, `prefer_async_compute`, `prefer_slab_aliasing`, `prefer_afbc_readonly_layouts` | `recommended_flow_pct` is read by `vka_framegen.c` and `rt-vk-backend diag/host/live.rs` (`vka_hal_recommended_flow_pct`); the other fields have no reader yet (reserved, see below) |
 
 When `vka_hal_init_caps()` logs initialization (`VLOG`), it records the evaluated profile in one deterministic line for device telemetry and bug triage:
 

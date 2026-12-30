@@ -6,7 +6,7 @@
 //   DM_VK_DRIVER=<folder>   the folder holds the driver and its meta.json ("libraryName": the .so to load), as the driver zips Eden and others use
 //   DM_VK_DRIVER=<path>.so  that library (its folder must hold whatever else it loads)
 //   unset, empty, "system"  the system libvulkan.so, as before
-// DM_VK_HOOKDIR overrides where the hook libraries are (by default the folder libnxhost.so was loaded from, inside the APK). Restart only (vka_ctl.c g_restart).
+// DM_VK_HOOKDIR overrides where the hook libraries are (by default the folder libnxhost.so was loaded from, inside the APK). Restart only (rt-vk-backend diag/live_switches.rs RESTART).
 // A driver that fails to load falls back to the system one, with a [RED] line saying why.
 #include "vka.h"
 #include <dlfcn.h>

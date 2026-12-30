@@ -32,6 +32,8 @@ mod gpu_profile;
 #[cfg(any(target_os = "android", feature = "c-host"))]
 mod host;
 mod live_keys;
+#[cfg(any(target_os = "android", feature = "c-host", test))]
+mod live_switches;
 mod lost;
 mod nanscan;
 mod overlap;

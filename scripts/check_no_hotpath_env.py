@@ -64,9 +64,9 @@ MIGRATED_C_FILES: tuple[str, ...] = (
 )
 
 ALLOWED_PREFIXES: tuple[str, ...] = ("crates/rt-config/",)
-# The VKA_ENV boundary itself: vka.h declares the cached readers and their macros, vka_ctl.c implements them on pn_env_get.
+# The VKA_ENV boundary itself: vka.h declares the cached readers and their macros, rt-vk-backend diag/host/live.rs implements them on pn_rt_env_get.
 # Only the VKA_ENV kind is exempt there; getenv() stays forbidden.
-VKA_ENV_PROVIDER_FILES: frozenset[str] = frozenset({"engine/gfx/vk_android/vka.h", "engine/gfx/vk_android/vka_ctl.c"})
+VKA_ENV_PROVIDER_FILES: frozenset[str] = frozenset({"engine/gfx/vk_android/vka.h", "crates/rt-vk-backend/src/diag/host/live.rs"})
 RUST_RUNTIME_DIR_PREFIX = "crates/rt-"
 C_SUFFIXES: tuple[str, ...] = (".c", ".cc", ".cpp", ".h", ".hpp", ".inc")
 RUST_SUFFIX = ".rs"

@@ -26,7 +26,7 @@ class RawViewGate(unittest.TestCase):
         dev = (VK / 'vka_dev.c').read_text(encoding='utf-8')
         self.assertIn('int x_icc = want_icc && has_ext(', dev, 'the device extension: on unless DM_VK_UBWC_RAWVIEW=0')
         self.assertIn('int want_icc = cfg ? (cfg->dev.ubwc_rawview ? 1 : 0) : 1;', dev)
-        self.assertIn('"DM_VK_UBWC_RAWVIEW"', (VK / 'vka_ctl.c').read_text(encoding='utf-8'), 'restart-only table')
+        self.assertIn('"DM_VK_UBWC_RAWVIEW"', (REPO / 'crates/rt-vk-backend/src/diag/live_switches.rs').read_text(encoding='utf-8'), 'restart-only table')
 
 
 if __name__ == '__main__':

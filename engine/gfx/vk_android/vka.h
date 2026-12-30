@@ -15,7 +15,7 @@
 #include "../../host/dm.h"
 #include "../../include/pn_texture.h"   // PnTexImgLink, PnTexFormats
 #include "../../include/pn_vk_backend.h"
-#include "vka_ctlenv.h"   // the switches set live (VKA_ENV_STR's cache)
+#include "../../include/pn_rt_env.h"
 
 #define VLOG(...) LOG("[vk] " __VA_ARGS__)
 #define VRED(...) LOG("[RED] vk: " __VA_ARGS__)
@@ -76,8 +76,8 @@ static inline int vka_red_repeat(void) { return 1; }
 #define VKA_NAMED(f) if (!strcmp(name, #f)) return (void *)vk.f;   // vka_fn (vka_dev.c)
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
-// VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in vka_ctl.c.
-typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc;
+// VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in rt-vk-backend diag/live_switches.rs.
+typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc; typedef struct { uint32_t gen; int set; char v[1024]; } vka_ctlenv_strc;   // a call site's caches (rt-vk-backend diag/host/live.rs)
 extern _Atomic uint32_t vka_env_gen;
 double vka_env_slow(vka_envc *c, const char *key, double def);
 static inline double vka_env_c(vka_envc *c, const char *key, double def) {
@@ -87,10 +87,10 @@ static inline double vka_env_c(vka_envc *c, const char *key, double def) {
 #define VKA_ENVF(key, def) ({ static vka_envc c_; vka_env_c(&c_, key, def); })
 #define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))
 int vka_env_str(const char *key, char *out, size_t n);   // a string switch as live control sees it (1 = set); not cached: for switches read rarely
-// VKA_ENV_STR("DM_VK_<NAME>") is a string switch as live control sees it (NULL when unset or empty), cached per call site and thread (vka_ctlenv.h vka_ctlenv_strc): one compare
+// VKA_ENV_STR("DM_VK_<NAME>") is a string switch as live control sees it (NULL when unset or empty), cached per call site and thread (vka_ctlenv_strc): one compare
 // while nothing changed, so it takes getenv's place on a hot path. Live control never changes the process environment, so a switch it can set is read through this, VKA_ENV or
 // vka_env_str, never getenv. The text stays valid on the calling thread until that call site's next call
-const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key);   // vka_ctl.c
+const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key);   // rt-vk-backend diag/host/live.rs
 static inline const char *vka_env_str_c(vka_ctlenv_strc *c, const char *key) {
     uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_acquire);   // acquire: the table a newer generation was bumped after is what the refresh reads
     return c->gen == g ? (c->set ? c->v : NULL) : vka_env_str_slow(c, g, key);
@@ -472,7 +472,7 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
 int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
 int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
-// The control line "screenshot" (vka_ctl.c): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
+// The control line "screenshot" (rt-vk-backend diag/host/screenshot.rs): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
 void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, int cy, int cw, int ch);
 void vka_ctl_shot_done(VkFence fence);
 // texture readback for the companion runtime (vka_readback.h the contract, vka_readback.inc in vka_tex.c the work). vka_rb_on: requests queued or in
@@ -483,8 +483,8 @@ extern _Thread_local uint8_t vka_rb_color;
 void vka_rb_poll(VkFence reuse, VkResult waited);      // present thread: after the wait for a frame slot's fence (its result), before the fence is reset
 void vka_rb_record(VkCommandBuffer cb);                // present thread: into the present's command buffer, before it ends
 void vka_rb_submitted(VkFence fence, int ok);          // present thread: after the present's submission
-int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h);   // vka_ctl.c: an RGB8 picture to a PNG on the caller's thread
-const char *vka_ctl_dir(void);                                         // vka_ctl.c: the folder of DM_CTL's file
+int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h);   // rt-vk-backend diag/host/screenshot.rs: an RGB8 picture to a PNG on the caller's thread
+const char *vka_ctl_dir(void);                                         // rt-vk-backend diag/host/screenshot.rs: the folder of DM_CTL's file
 int vka_swap_rb(void);
 
 VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkImageLayout *layout);   // texture ID id as a view of shape dim (DMSH_VK_DIM_*); VK_NULL_HANDLE = none fits

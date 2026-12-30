@@ -47,7 +47,7 @@ pub(super) const BIND_COMPUTE: i32 = 1;
 pub(super) const FEATURE_UNIFORM_TEXEL_BUFFER: u32 = 0x8;
 pub(super) const FEATURE_STORAGE_TEXEL_BUFFER: u32 = 0x10;
 pub(super) const STAGE_TOP_OF_PIPE: u32 = 1;
-pub(super) const STAGE_TRANSFER: u32 = 0x1000;
+pub(crate) const STAGE_TRANSFER: u32 = 0x1000;
 /// Both fragment test stages.
 pub(super) const STAGE_DEPTH_TESTS: u32 = 0x300;
 pub(super) const STAGE_VERTEX: u32 = 8;
@@ -60,7 +60,7 @@ pub(super) const ACCESS_SHADER_WRITE: u32 = 0x40;
 /// A depth attachment's reads and writes.
 pub(super) const ACCESS_DEPTH: u32 = 0x600;
 pub(super) const ACCESS_TRANSFER_READ: u32 = 0x800;
-pub(super) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
+pub(crate) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
 pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
 pub(super) const ACCESS_MEMORY_WRITE: u32 = 0x1_0000;
 /// Every read and every write.

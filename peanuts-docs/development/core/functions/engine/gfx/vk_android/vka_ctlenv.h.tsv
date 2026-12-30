@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_ctlenv_apply			moved	crates/rt-vk-backend/src/diag/live_switches.rs::apply	crates/rt-vk-backend/src/diag/live_switches.rs::a_line_is_seen_from_the_frame_boundary_on_and_an_empty_one_clears	
+function	vka_ctlenv_find_locked			moved	crates/rt-vk-backend/src/diag/live_switches.rs::get	crates/rt-vk-backend/src/diag/live_switches.rs::a_line_is_seen_from_the_frame_boundary_on_and_an_empty_one_clears	
+function	vka_ctlenv_get			moved	crates/rt-vk-backend/src/diag/live_switches.rs::get	crates/rt-vk-backend/src/diag/live_switches.rs::a_line_is_seen_from_the_frame_boundary_on_and_an_empty_one_clears	
+function	vka_ctlenv_queue			moved	crates/rt-vk-backend/src/diag/live_switches.rs::queue	crates/rt-vk-backend/src/diag/live_switches.rs::a_line_is_seen_from_the_frame_boundary_on_and_an_empty_one_clears	
+function	vka_ctlenv_str			moved	crates/rt-vk-backend/src/diag/host/live.rs::vka_env_str_slow	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	

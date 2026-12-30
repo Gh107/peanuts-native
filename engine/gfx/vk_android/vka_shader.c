@@ -200,7 +200,7 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
     VkShaderModule m = vka_shader_fout_module(s, umask, smask);
     return m && m != vka_shader_module(s, DMSH_VK_MOD_BASE);
 }
-unsigned vka_shader_imgdecl_count(void) { return pn_vkb_shaders_declaring(); }   // PEANUTS: for the ctl stats line (vka_ctl.c)
+unsigned vka_shader_imgdecl_count(void) { return pn_vkb_shaders_declaring(); }   // PEANUTS: for the ctl stats line (rt-vk-backend diag/host/ctl.rs)
 vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) { return (vka_shader *)pn_vkb_shader_make(L, key); }
 
 vka_shader *vka_shader_by_key(uint64_t key) {

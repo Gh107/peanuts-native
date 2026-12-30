@@ -4,17 +4,21 @@
 //! they are there on Android, and for the desktop replay with the feature `c-host`. The rules they go by are beside this module.
 
 mod capture;
+mod ctl;
 mod frame_replay;
+mod live;
 mod nanscan;
 mod png;
 mod replay;
 mod scene;
+mod screenshot;
 mod selftest;
 mod vk;
 
 use super::PnVkbDiagHost;
 use rt_config::log::log;
 use std::ffi::{CStr, CString, c_char};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The C replay's log line, `VLOG`.
 macro_rules! say {
@@ -67,6 +71,11 @@ fn library_chains() -> [CString; 2] {
             .and_then(|(_, v)| v.split_once('"'));
         CString::new(value.expect("the chain's version").0).expect("a version")
     })
+}
+
+/// A lock's data, whatever happened to its last holder.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A C string that is read only; null reads as empty.
