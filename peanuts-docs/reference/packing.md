@@ -274,6 +274,13 @@
 
 ## Packing on the phone
 
+### Opening a NUP repeatedly during preparation
+
+- **Symptom:** Preparing a picked NUP spends time reading the same directory entries and verifying the same input again before rewriting modules.
+- **Cause:** The Android pack bridge reopened the archive between module reads. Directory lookups scanned siblings, and checking for NRR files required a separate walk through the Java reader.
+- **Fix:** Keep the verified reader for the rewrite, cache up to 64 KiB of table data per Rust reader, and binary-search sorted directory entries using byte order. Check for NRR files in Rust. A positive result or a failed scan keeps the Python rewrite path. Shader splitting can still fall back independently when the profile needs an unsupported container.
+- **Found on:** [Kirby and the Forgotten Land](../../games/01004D300C5AE000/README.md) on Android. With update 65536, rewrite setup took 2.64 s before the changes and 0.74 s after them, measured from the worker count log to the start of the Rust rewrite. This interval includes other setup work. The split still used Python for HAL containers.
+
 ### An older packer stage lacks a Rust decoder
 
 - **Symptom:** Gradle reports that the packer stage lacks the Rust Yaz0 decoder or the Rust AES decoder.
