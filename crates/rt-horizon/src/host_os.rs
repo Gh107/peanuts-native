@@ -155,7 +155,8 @@ struct ForceEntry {
 
 /// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
 /// `big_stack.rs`), with up to eight register arguments and two more on the stack. For a hook that logs or needs room: a game's
-/// thread can have 4 KB (The Witcher 3). Off Android it is the hook itself.
+/// thread can have 4 KB (The Witcher 3). On a computer it is the hook itself, but for arm64 Linux, where the entry has its test
+/// (`tests/native/t_net_bigstack.c`).
 #[cfg(any(
     target_os = "android",
     feature = "c-media",
@@ -164,7 +165,7 @@ struct ForceEntry {
 ))]
 macro_rules! on_big_stack {
     ($($stub:ident $symbol:literal $hook:path;)*) => {$(
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
         std::arch::global_asm!(
             ".text",
             ".p2align 2",
@@ -176,12 +177,12 @@ macro_rules! on_big_stack {
             "b dm_bigstack_enter",
             hook = sym $hook,
         );
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
         unsafe extern "C" {
             #[link_name = $symbol]
             fn $stub();
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64"))))]
         use $hook as $stub;
     )*};
 }
