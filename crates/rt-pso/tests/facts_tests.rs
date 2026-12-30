@@ -236,3 +236,34 @@ fn alpha_test_comparing_against_zero_or_always_stays_conservative() {
         );
     }
 }
+
+#[test]
+fn grouped_builtins_respect_each_targets_storage_class() {
+    let mut w = module(&[
+        ins(73, &[30]),
+        ins(71, &[30, 11, 20]), // SampleMask
+        ins(74, &[30, 10, 11]),
+        ins(73, &[31]),
+        ins(71, &[31, 11, 22]), // FragDepth
+        ins(74, &[31, 12]),
+        ins(59, &[5, 10, 1]), // input only so far
+        ins(59, &[6, 12, 3]),
+    ]);
+    let f = fs_facts(&w).unwrap();
+    assert!(f.depth_write && !f.sample_mask);
+    w.extend(ins(59, &[7, 11, 3]));
+    let f = fs_facts(&w).unwrap();
+    assert!(f.depth_write && f.sample_mask);
+}
+
+#[test]
+fn grouped_alpha_spec_id_filters_only_the_synthetic_kill() {
+    for (cmp, discard) in [(2, false), (8, true)] {
+        let mut w = alpha_test_module(cmp, &[]);
+        w.splice(
+            5..9,
+            [ins(73, &[50]), ins(71, &[50, 1, 1]), ins(74, &[50, 10])].concat(),
+        );
+        assert_eq!(fs_facts(&w).unwrap().discard, discard);
+    }
+}
