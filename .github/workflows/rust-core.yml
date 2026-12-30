@@ -25,7 +25,7 @@ jobs:
   rust:
     name: Workspace, clippy and FFI tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       CI: "1"
       PYTHONUTF8: "1"
@@ -59,6 +59,10 @@ jobs:
           fi
       - name: The large tables (kits/tables), which the golden shader split reads
         run: python3 scripts/tables.py get
+      # arm32-xlate's differential tests compare with qemu-arm and fail without it when CI is set
+      - name: Install qemu-user
+        if: hashFiles('crates/arm32-xlate/tests/difftest/qemu_runner.rs') != ''
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
       - name: rustfmt, cargo test, clippy, vendor check, Rust core unit tests
         run: python3 scripts/rust_core_gate.py --ci rust
 
