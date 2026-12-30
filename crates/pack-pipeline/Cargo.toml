@@ -7,6 +7,10 @@ license = "GPL-3.0-only"
 authors = ["davdxpx"]
 description = "Shared pack build orchestration, capability probe, event reporting, and asset processing pipeline"
 
+[features]
+default = []
+bundled-c = ["import-sys/bundled-c"]
+
 [dependencies]
 archives = { path = "../archives" }
 hex.workspace = true

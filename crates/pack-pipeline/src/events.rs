@@ -197,14 +197,16 @@ impl EventSink for NullEventSink {
     fn emit(&self, _event: &BuildEvent) {}
 }
 
-/// Best-effort current process RSS in MiB (`/proc/self/statm` on Linux/Android, `0` elsewhere).
+/// Best-effort current process RSS in MiB (`/proc/self/statm` on Linux/Android using
+/// `sysconf(_SC_PAGESIZE)` with a 4 KiB fallback, `0` elsewhere).
 pub fn current_rss_mib() -> u64 {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
+        let page_size = linux_page_size().unwrap_or(4096);
         if let Ok(text) = std::fs::read_to_string("/proc/self/statm")
             && let Some(rss_pages) = text.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok())
         {
-            return (rss_pages.saturating_mul(4096)) / (1024 * 1024);
+            return (rss_pages.saturating_mul(page_size)) / (1024 * 1024);
         }
         0
     }
@@ -212,6 +214,20 @@ pub fn current_rss_mib() -> u64 {
     {
         0
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn linux_page_size() -> Option<u64> {
+    unsafe extern "C" {
+        fn sysconf(name: i32) -> isize;
+    }
+    // _SC_PAGESIZE is 30 on Linux glibc/musl and 39 on Android bionic.
+    #[cfg(target_os = "android")]
+    const SC_PAGESIZE: i32 = 39;
+    #[cfg(not(target_os = "android"))]
+    const SC_PAGESIZE: i32 = 30;
+    let ps = unsafe { sysconf(SC_PAGESIZE) };
+    (ps > 0).then_some(ps as u64)
 }
 
 #[cfg(test)]

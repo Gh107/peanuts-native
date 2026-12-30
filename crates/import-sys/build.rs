@@ -3,13 +3,19 @@
 
 use std::env;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(import_sys_native)");
     println!("cargo::rerun-if-env-changed=IMPORT_SYS_STUB");
+    println!("cargo::rerun-if-env-changed=NX_IMPORTER_RS_LIB");
 
-    let target = env::var("TARGET").unwrap_or_default();
+    let bundled = env::var_os("CARGO_FEATURE_BUNDLED_C").is_some();
+    if !bundled {
+        // Default: stub mode so android-pack-jni / libpeanuts_pack.so never embeds a
+        // duplicate copy of nximport_* symbols colliding with libnximport.so.
+        return;
+    }
+
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let force_stub = env::var("IMPORT_SYS_STUB")
@@ -22,6 +28,21 @@ fn main() {
         return;
     }
 
+    // Do NOT invoke rustc directly on crates/rt-host/src/importer.rs (violates crate layers).
+    // Callers enabling `bundled-c` must supply a prebuilt static library via NX_IMPORTER_RS_LIB
+    // until those #![no_std] modules move out of rt-host into a shared base crate.
+    let rs_lib = env::var_os("NX_IMPORTER_RS_LIB").map(PathBuf::from).unwrap_or_else(|| {
+        panic!(
+            "import-sys feature `bundled-c` requires NX_IMPORTER_RS_LIB pointing to a prebuilt \
+             importer Rust static library (engine/peanuts/import C sources call nx_aes_*, \
+             nx_sha256_*, nx_lz4_*, nx_zip_*, nx_flat_*, nx_maps_*, nx_nca_*, nx_ncz_*, \
+             nx_resume_*, nx_select_*, nx_verify_* currently housed in crates/rt-host/src/importer.rs)"
+        )
+    });
+    if !rs_lib.is_file() {
+        panic!("NX_IMPORTER_RS_LIB does not exist: {}", rs_lib.display());
+    }
+
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir
         .parent()
@@ -29,8 +50,6 @@ fn main() {
         .expect("crates/import-sys must live two levels under repo root");
     let import_dir = repo_root.join("engine/peanuts/import");
     let zstd_c = repo_root.join("third_party/zstd/zstddeclib.c");
-    let rs_root = repo_root.join("crates/rt-host/src/importer.rs");
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
 
     for rel in [
         "engine/peanuts/import/nximport.h",
@@ -43,58 +62,12 @@ fn main() {
         "engine/peanuts/import/nx_direct.c",
         "engine/peanuts/import/nximport.c",
         "third_party/zstd/zstddeclib.c",
-        "crates/rt-host/src/importer.rs",
     ] {
         println!("cargo::rerun-if-changed={}", repo_root.join(rel).display());
     }
-    for rel in [
-        "crates/rt-host/src/nx_aes.rs",
-        "crates/rt-host/src/nx_lz4.rs",
-        "crates/rt-host/src/nx_sha256.rs",
-        "crates/rt-host/src/nx_select.rs",
-        "crates/rt-host/src/nx_verify.rs",
-        "crates/rt-host/src/nx_zip.rs",
-        "crates/rt-host/src/nx_flat.rs",
-        "crates/rt-host/src/nx_maps.rs",
-        "crates/rt-host/src/nx_nca.rs",
-        "crates/rt-host/src/nx_ncz.rs",
-        "crates/rt-host/src/nx_resume.rs",
-        "crates/archives/src/aes_raw.rs",
-        "crates/archives/src/lz4_raw.rs",
-        "crates/archives/src/nx/selection_raw.rs",
-        "crates/archives/src/nx/flat_raw.rs",
-        "crates/archives/src/nx/table_raw.rs",
-        "crates/archives/src/nx/maps_raw.rs",
-    ] {
-        println!("cargo::rerun-if-changed={}", repo_root.join(rel).display());
-    }
+    println!("cargo::rerun-if-changed={}", rs_lib.display());
 
-    // Compile the #![no_std] importer Rust helper object matching engine/peanuts/import/CMakeLists.txt.
-    let rs_obj = out_dir.join("importer_rs.o");
-    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
-    let mut cmd = Command::new(&rustc);
-    cmd.arg("--edition")
-        .arg("2024")
-        .arg("--crate-type")
-        .arg("lib")
-        .arg("--emit=obj")
-        .arg("-C")
-        .arg("panic=abort")
-        .arg("-O");
-    let host = env::var("HOST").unwrap_or_default();
-    if !target.is_empty() && target != host {
-        cmd.arg("--target").arg(&target);
-    }
-    cmd.arg(&rs_root)
-        .arg("-o")
-        .arg(&rs_obj)
-        .current_dir(repo_root.join("crates"));
-    let status = cmd
-        .status()
-        .unwrap_or_else(|e| panic!("failed to invoke rustc for importer.rs: {e}"));
-    assert!(status.success(), "rustc failed compiling {}", rs_root.display());
-
-    // Compile vendored zstd decoder separately so its symbols stay hidden and warnings are muted.
+    // Compile vendored zstd decoder with hidden visibility and muted warnings.
     let mut zstd_build = cc::Build::new();
     zstd_build
         .file(&zstd_c)
@@ -108,7 +81,8 @@ fn main() {
     }
     let zstd_objs = zstd_build.compile_intermediates();
 
-    // Compile engine/peanuts/import C sources + bundle importer_rs.o and zstd object(s) in one archive.
+    // Compile engine/peanuts/import C sources with NXIMPORT_API empty and hidden visibility
+    // so embedded nximport_* symbols never leak out of any shared library.
     let mut build = cc::Build::new();
     build
         .include(&import_dir)
@@ -119,7 +93,7 @@ fn main() {
         .std("c11")
         .opt_level(2)
         .warnings(false)
-        .object(&rs_obj);
+        .define("NXIMPORT_API", "");
     for obj in &zstd_objs {
         build.object(obj);
     }
@@ -127,6 +101,16 @@ fn main() {
         build.flag_if_supported("-fvisibility=hidden");
     }
     build.compile("import_sys_c");
+
+    if let Some(dir) = rs_lib.parent() {
+        println!("cargo::rustc-link-search=native={}", dir.display());
+    }
+    let stem = rs_lib
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .expect("invalid NX_IMPORTER_RS_LIB filename");
+    let lib_name = stem.strip_prefix("lib").unwrap_or(stem);
+    println!("cargo::rustc-link-lib=static={lib_name}");
 
     println!("cargo::rustc-link-lib=z");
     if target_os == "android" {

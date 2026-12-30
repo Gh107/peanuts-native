@@ -23,7 +23,8 @@ use crate::capability::{can_build, CapabilityMode, CapabilityReport};
 use crate::events::{BuildEvent, EventSink};
 use crate::import::{self, ImportOptions};
 use crate::ops::{
-    compile_profile_file, rewrite_pack_modules, split_shaders_to_dir_with_profile, PACK_ENGINE_VERSION,
+    compile_profile_file, nup_dlc_index, read_pack_module_bytes, rewrite_pack_modules,
+    split_shaders_to_dir_with_profile, PACK_ENGINE_VERSION,
 };
 use crate::pack_tsv::{atomic_write_bytes, compute_rewrite_keys, place_cheats, write_android_key, PackManifest};
 
@@ -293,6 +294,75 @@ fn discover_dump_folder_version(dir: &Path, requested: Option<u64>) -> u64 {
     best
 }
 
+fn nup_split_mode(selector: Option<&str>) -> String {
+    match selector.map(str::trim) {
+        Some(sel) if !sel.is_empty() => format!("nup:{sel}"),
+        _ => "nup".to_string(),
+    }
+}
+
+fn discover_nup_aoc(nup_path: &Path, app_tid: u64) -> Vec<(u32, String)> {
+    let Ok(file) = File::open(nup_path) else {
+        return Vec::new();
+    };
+    let Ok(nup) = NupReader::open(BufReader::new(file)) else {
+        return Vec::new();
+    };
+    let fname = nup_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("game.nup");
+    let mut best: BTreeMap<u64, (u64, u32)> = BTreeMap::new();
+    for pkg in nup.packages() {
+        if matches!(
+            pkg.kind,
+            archives::nup::NupPackageKind::Addon | archives::nup::NupPackageKind::AddonUpdate
+        ) && pkg.romfs_dir != archives::nup::NUP_NONE
+            && best.get(&pkg.title_id).is_none_or(|cur| pkg.version > cur.1)
+            && let Some(idx) = nup_dlc_index(pkg.title_id, app_tid)
+        {
+            best.insert(pkg.title_id, (idx, pkg.version));
+        }
+    }
+    let mut out: Vec<(u32, String)> = best
+        .into_iter()
+        .map(|(tid, (idx, _))| (idx as u32, format!("{fname}:addon/{tid:016X}/romfs")))
+        .collect();
+    out.sort_by_key(|(idx, _)| *idx);
+    out
+}
+
+fn discover_dir_aoc(dir: &Path, app_id: &str) -> Vec<(u32, String)> {
+    let dlc_dir = dir.join("dlc");
+    let Ok(rd) = fs::read_dir(&dlc_dir) else {
+        return Vec::new();
+    };
+    let app_tid = u64::from_str_radix(app_id, 16).ok();
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let romfs = if p.join("romfs").is_dir() {
+            format!("dlc/{name}/romfs")
+        } else {
+            format!("dlc/{name}")
+        };
+        let idx = app_tid
+            .and_then(|app| u64::from_str_radix(&name, 16).ok().and_then(|tid| nup_dlc_index(tid, app)))
+            .or_else(|| name.parse::<u64>().ok());
+        if let Some(i) = idx {
+            out.push((i as u32, romfs));
+        }
+    }
+    out.sort_by_key(|(idx, _)| *idx);
+    out
+}
+
 fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<MemberSpec>, BuildError> {
     let file = File::open(nup_path)?;
     let nup = NupReader::open(BufReader::new(file)).map_err(|e| BuildError::Pipeline {
@@ -327,6 +397,17 @@ fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<Membe
     if let Some(want) = req.update {
         version = want;
     }
+    let p0_sel = if version > 0
+        && nup.packages().iter().any(|p| {
+            p.kind == archives::nup::NupPackageKind::Update
+                && p.program_index == 0
+                && p.version as u64 == version
+        })
+    {
+        format!("update/{version}")
+    } else {
+        "base".to_string()
+    };
     let mut members = vec![MemberSpec {
         title_id: app_id.clone(),
         app_id: app_id.clone(),
@@ -334,33 +415,50 @@ fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<Membe
         version,
         program: 0,
         nup_path: Some(nup_path.to_path_buf()),
-        nup_selector: Some(if version > 0 {
-            format!("update/{version}")
-        } else {
-            "base".to_string()
-        }),
+        nup_selector: Some(p0_sel),
     }];
 
-    // Multi-program packages in a single .nup (program_index > 0) become separate packs with their own title ID.
-    let mut seen_programs = std::collections::BTreeSet::new();
+    // Multi-program packages in a single .nup (program_index > 0) become separate packs with
+    // their own title ID and selector (`program/<p>/update/<v>` or `program/<p>/base`).
+    let mut program_indices: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
     for pkg in nup.packages() {
         if matches!(
             pkg.kind,
             archives::nup::NupPackageKind::Base | archives::nup::NupPackageKind::Update
         ) && pkg.program_index > 0
-            && seen_programs.insert(pkg.program_index)
         {
-            let p_tid = format!("{:016X}", pkg.title_id);
-            members.push(MemberSpec {
-                title_id: p_tid.clone(),
-                app_id: app_id.clone(),
-                name: p_tid,
-                version,
-                program: pkg.program_index as u32,
-                nup_path: Some(nup_path.to_path_buf()),
-                nup_selector: Some(format!("program/{}", pkg.program_index)),
-            });
+            program_indices.insert(pkg.program_index);
         }
+    }
+    for prog_idx in program_indices {
+        let best_upd = nup
+            .packages()
+            .iter()
+            .filter(|p| p.kind == archives::nup::NupPackageKind::Update && p.program_index == prog_idx)
+            .filter(|p| req.update.is_none_or(|want| want == p.version as u64))
+            .max_by_key(|p| p.version);
+        let chosen = best_upd.or_else(|| {
+            nup.packages()
+                .iter()
+                .find(|p| p.kind == archives::nup::NupPackageKind::Base && p.program_index == prog_idx)
+        });
+        let Some(pkg) = chosen else { continue };
+        let prog_ver = pkg.version as u64;
+        let sel = if pkg.kind == archives::nup::NupPackageKind::Update && prog_ver > 0 {
+            format!("program/{prog_idx}/update/{prog_ver}")
+        } else {
+            format!("program/{prog_idx}/base")
+        };
+        let p_tid = format!("{:016X}", pkg.title_id);
+        members.push(MemberSpec {
+            title_id: p_tid.clone(),
+            app_id: app_id.clone(),
+            name: p_tid,
+            version: prog_ver,
+            program: prog_idx as u32,
+            nup_path: Some(nup_path.to_path_buf()),
+            nup_selector: Some(sel),
+        });
     }
     Ok(members)
 }
@@ -481,8 +579,16 @@ impl BuildOrchestrator {
                     if req.force_nup || !final_nup.is_file() {
                         cleanup.track(nup_out.clone());
                         let mut opts = ImportOptions::new(keys.clone(), base.title_id.clone());
-                        opts.take = req.update.map(|v| import::TakeOptions {
-                            update: Some(v as i64),
+                        let update_opt = req
+                            .update
+                            .map(|v| {
+                                i64::try_from(v).map_err(|_| {
+                                    BuildError::InvalidArg(format!("--update version overflows i64: {v}"))
+                                })
+                            })
+                            .transpose()?;
+                        opts.take = update_opt.map(|u| import::TakeOptions {
+                            update: Some(u),
                             without: Vec::new(),
                         });
                         let mut cb = |step: &str, done: u64, total: u64| {
@@ -637,7 +743,7 @@ impl BuildOrchestrator {
             let do_split = !req.no_shaders && split_input_path.exists() && cap.is_native();
 
             // Overlap code rewrite and shader splitting with std::thread::scope.
-            let mut rewrite_res: Result<Vec<String>, BuildError> = Ok(Vec::new());
+            let mut rewrite_res: Result<Vec<(String, String)>, BuildError> = Ok(Vec::new());
             let mut split_res: Result<Option<PathBuf>, BuildError> = Ok(None);
 
             std::thread::scope(|scope| {
@@ -670,7 +776,11 @@ impl BuildOrchestrator {
                             .as_array()
                             .map(|arr| {
                                 arr.iter()
-                                    .filter_map(|m| m["name"].as_str().map(str::to_string))
+                                    .filter_map(|m| {
+                                        let name = m["name"].as_str()?.to_string();
+                                        let bid = m["build_id"].as_str().unwrap_or("").to_string();
+                                        Some((name, bid))
+                                    })
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default();
@@ -684,10 +794,10 @@ impl BuildOrchestrator {
                     let prof_tsv = profile_dir.as_ref().map(|p| p.join("game.tsv")).filter(|p| p.is_file());
                     let pkg = shader_pkg_dir.as_path();
                     let inp = split_input_path.as_path();
-                    let mode = if is_nup_file(inp) {
-                        member.nup_selector.as_deref().unwrap_or("nup")
+                    let mode_owned = if is_nup_file(inp) {
+                        nup_split_mode(member.nup_selector.as_deref())
                     } else {
-                        "auto"
+                        "auto".to_string()
                     };
                     let tid = member.title_id.as_str();
                     Some(scope.spawn(move || {
@@ -698,7 +808,7 @@ impl BuildOrchestrator {
                             &BuildEvent::new("shader_split", "scan", elapsed())
                                 .with_pack(tid, pkg.to_string_lossy()),
                         );
-                        let json = split_shaders_to_dir_with_profile(inp, pkg, mode, prof_tsv.as_deref())
+                        let json = split_shaders_to_dir_with_profile(inp, pkg, &mode_owned, prof_tsv.as_deref())
                             .map_err(|e| BuildError::Pipeline {
                                 code: e.code,
                                 message: e.message,
@@ -734,7 +844,12 @@ impl BuildOrchestrator {
             });
 
             check_cancel(cancel)?;
-            let rewritten_modules = rewrite_res?;
+            let rewritten_info = rewrite_res?;
+            let rewritten_modules: Vec<String> = rewritten_info.iter().map(|(m, _)| m.clone()).collect();
+            let rewritten_builds: Vec<(String, String)> = rewritten_info
+                .into_iter()
+                .filter(|(_, b)| !b.is_empty())
+                .collect();
             let shader_map_path = split_res?;
 
             let mut shader_rel: Option<String> = None;
@@ -793,11 +908,16 @@ impl BuildOrchestrator {
                     }
                 }
 
-                // Write `.android.key` files for each rewritten module (incl. rewriter_equiv support).
+                // Write `.android.key` files using the ACTUAL original source module bytes
+                // (never `<m>.orig.bin`, which only holds concatenated changed instruction runs).
                 for m in &rewritten_modules {
-                    let orig_bin = staging_dir.join(format!("{m}.orig.bin"));
-                    if orig_bin.is_file() && game_tsv_src.is_file() {
-                        let bytes = fs::read(&orig_bin)?;
+                    if game_tsv_src.is_file() {
+                        let bytes = read_pack_module_bytes(&dump_spec, m).map_err(|e| {
+                            BuildError::Pipeline {
+                                code: e.code,
+                                message: e.message,
+                            }
+                        })?;
                         let keys = compute_rewrite_keys(
                             m,
                             &bytes,
@@ -826,19 +946,32 @@ impl BuildOrchestrator {
                 "base/romfs".to_string()
             };
 
+            let aoc = if let Some(ref nup) = member.nup_path {
+                u64::from_str_radix(&member.app_id, 16)
+                    .map(|tid| discover_nup_aoc(nup, tid))
+                    .unwrap_or_default()
+            } else {
+                discover_dir_aoc(&req.input, &member.app_id)
+            };
+            let romfs_programs = if member.program > 0 {
+                vec![(member.program, romfs_rel.clone())]
+            } else {
+                Vec::new()
+            };
+
             let manifest = PackManifest {
                 title_id: member.title_id.clone(),
                 name: member.name.clone(),
                 version: member.version,
                 target: "android".to_string(),
                 modules: rewritten_modules.clone(),
-                builds: Vec::new(),
+                builds: rewritten_builds,
                 mod_builds: Vec::new(),
                 romfs: romfs_rel,
-                aoc: Vec::new(),
+                aoc,
                 program: (member.program > 0).then_some(member.program),
                 application: (member.program > 0).then_some(member.app_id.clone()),
-                romfs_programs: Vec::new(),
+                romfs_programs,
                 shaders: shader_rel,
                 scene_res: Vec::new(),
                 variants: Vec::new(),
@@ -899,11 +1032,15 @@ impl BuildOrchestrator {
         }
         cleanup.disarm();
 
-        let last_pack = results
+        let (last_tid, last_pack) = results
             .last()
-            .map(|r| r.pack_path.to_string_lossy().into_owned())
+            .map(|r| (r.title_id.clone(), r.pack_path.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        sink.emit(&BuildEvent::new("done", "complete", elapsed()).with_message(last_pack));
+        sink.emit(
+            &BuildEvent::new("done", "complete", elapsed())
+                .with_pack(last_tid, &last_pack)
+                .with_message(&last_pack),
+        );
 
         Ok(BuildSummary {
             ok: true,
@@ -966,6 +1103,104 @@ mod tests {
         assert!(summary.dry_run);
         assert_eq!(summary.members.len(), 1);
         assert!(!out.exists());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn nup_split_mode_prefixes_non_default_selectors() {
+        assert_eq!(nup_split_mode(None), "nup");
+        assert_eq!(nup_split_mode(Some("")), "nup");
+        assert_eq!(nup_split_mode(Some("base")), "nup:base");
+        assert_eq!(nup_split_mode(Some("update/131072")), "nup:update/131072");
+        assert_eq!(nup_split_mode(Some("program/1/update/65536")), "nup:program/1/update/65536");
+    }
+
+    #[test]
+    fn discover_nup_members_uses_valid_program_selectors_and_own_version() {
+        use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
+        let d = temp_dir("multiprogram");
+        let nup_path = d.join("collection.nup");
+        fs::write(
+            &nup_path,
+            build_nup(&[
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0000_0000,
+                    version: 0,
+                    kind: NupPackageKind::Base,
+                    flags: 0,
+                    exefs: &[("main", b"m0")],
+                    romfs: &[("a.bin", b"0")],
+                },
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0000_0000,
+                    version: 131072,
+                    kind: NupPackageKind::Update,
+                    flags: 0,
+                    exefs: &[("main", b"m0u")],
+                    romfs: &[("a.bin", b"0u")],
+                },
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0000_0001,
+                    version: 0,
+                    kind: NupPackageKind::Base,
+                    flags: 0,
+                    exefs: &[("main", b"m1")],
+                    romfs: &[("b.bin", b"1")],
+                },
+                NupBuildPackage {
+                    title_id: 0x0100_0000_0000_0002,
+                    version: 65536,
+                    kind: NupPackageKind::Update,
+                    flags: 0,
+                    exefs: &[("main", b"m2u")],
+                    romfs: &[("c.bin", b"2u")],
+                },
+            ]),
+        )
+        .unwrap();
+
+        let req = BuildRequest::default();
+        let members = discover_nup_members(&nup_path, &req).unwrap();
+        assert_eq!(members.len(), 3);
+        assert_eq!(members[0].nup_selector.as_deref(), Some("update/131072"));
+        assert_eq!(members[0].version, 131072);
+        assert_eq!(members[1].title_id, "0100000000000001");
+        assert_eq!(members[1].nup_selector.as_deref(), Some("program/1/base"));
+        assert_eq!(members[1].version, 0);
+        assert_eq!(members[2].title_id, "0100000000000002");
+        assert_eq!(members[2].nup_selector.as_deref(), Some("program/2/update/65536"));
+        assert_eq!(members[2].version, 65536);
+
+        // Verify NupReader::select_package accepts every emitted selector.
+        let r = NupReader::open(BufReader::new(File::open(&nup_path).unwrap())).unwrap();
+        for m in &members {
+            let sel = m.nup_selector.as_deref().unwrap();
+            r.select_package(sel).unwrap_or_else(|e| panic!("selector {sel:?} rejected: {e}"));
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn done_event_includes_pack_path_and_title_id_in_jsonl() {
+        use crate::events::JsonlEventSink;
+        let d = temp_dir("done_jsonl");
+        let out = d.join("out_pack");
+        let req = BuildRequest {
+            input: d.clone(),
+            out: Some(out.clone()),
+            dry_run: true,
+            ..Default::default()
+        };
+        let sink = JsonlEventSink::new(Vec::<u8>::new());
+        BuildOrchestrator::new()
+            .run(&req, &CancelToken::new(), &sink, None)
+            .unwrap();
+        let text = String::from_utf8(sink.into_inner()).unwrap();
+        let done_line = text.lines().last().unwrap();
+        let v: serde_json::Value = serde_json::from_str(done_line).unwrap();
+        assert_eq!(v["phase"], "done");
+        assert_eq!(v["title_id"], "0000000000000000");
+        assert_eq!(v["pack_path"], out.to_string_lossy().as_ref());
         let _ = fs::remove_dir_all(d);
     }
 }

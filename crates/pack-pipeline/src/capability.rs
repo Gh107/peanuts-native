@@ -309,6 +309,8 @@ fn profile_has_guest_vulkan_or_glslc(profile_dir: &Path) -> bool {
     text.lines().any(|line| {
         let trimmed = line.trim();
         trimmed.starts_with("glslc_capture\t")
+            || trimmed.starts_with("guest_vulkan\t")
+            || trimmed.starts_with("guest_spirv\t")
             || trimmed.starts_with("shaders\truntime")
             || trimmed.starts_with("shader_source\truntime")
     })
@@ -361,12 +363,20 @@ pub fn can_build(
                 );
             }
         }
-        "nup" => {
-            if let Ok(true) = nup_has_nrr(input, "newest") {
+        "nup" => match nup_has_nrr(input, "") {
+            Ok(true) => {
                 needs_python_split = true;
                 push_unique(&mut reasons, ".nup contains .nrr modules (handled by Python rewriter)");
             }
-        }
+            Ok(false) => {}
+            Err(e) => {
+                needs_python_split = true;
+                push_unique(
+                    &mut reasons,
+                    format!("could not scan .nup for .nrr modules ({e}); falling back to Python"),
+                );
+            }
+        },
         _ => {}
     }
 
@@ -546,5 +556,62 @@ mod tests {
     fn missing_input_is_unsupported() {
         let report = can_build(Path::new("/nonexistent/pn_cap_missing.nup"), None, &BTreeMap::new());
         assert_eq!(report.mode, CapabilityMode::Unsupported);
+    }
+
+    #[test]
+    fn guest_vulkan_and_guest_spirv_mark_device_only() {
+        for row in ["guest_vulkan\t0123456789abcdef\n", "guest_spirv\t1\n"] {
+            let d = temp_dir("guestvk");
+            let prof = d.join("prof");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(prof.join("game.tsv"), row).unwrap();
+            let report = can_build(&d, Some(&prof), &BTreeMap::new());
+            assert_eq!(report.mode, CapabilityMode::DeviceOnlyGlslc, "row={row}");
+            assert!(report.needs_runtime_capture, "row={row}");
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn nup_nrr_scan_uses_empty_selector_and_flags_nrr_or_error() {
+        use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
+        let d = temp_dir("nupnrr");
+        let clean = d.join("clean.nup");
+        let with_nrr = d.join("nrr.nup");
+        let corrupt = d.join("corrupt.nup");
+        fs::write(
+            &clean,
+            build_nup(&[NupBuildPackage {
+                title_id: 0x0100_0000_0000_0000,
+                version: 0,
+                kind: NupPackageKind::Base,
+                flags: 0,
+                exefs: &[("main", b"abc")],
+                romfs: &[("data.bin", b"123")],
+            }]),
+        )
+        .unwrap();
+        fs::write(
+            &with_nrr,
+            build_nup(&[NupBuildPackage {
+                title_id: 0x0100_0000_0000_0000,
+                version: 0,
+                kind: NupPackageKind::Base,
+                flags: 0,
+                exefs: &[("main", b"abc")],
+                romfs: &[("mod.nrr", b"NRR0")],
+            }]),
+        )
+        .unwrap();
+        fs::write(&corrupt, b"NOT_A_NUP").unwrap();
+
+        assert_eq!(can_build(&clean, None, &BTreeMap::new()).mode, CapabilityMode::Native);
+        let nrr_rep = can_build(&with_nrr, None, &BTreeMap::new());
+        assert_eq!(nrr_rep.mode, CapabilityMode::HybridPythonSplit);
+        assert!(nrr_rep.reasons.iter().any(|r| r.contains(".nrr")));
+        let bad_rep = can_build(&corrupt, None, &BTreeMap::new());
+        assert_eq!(bad_rep.mode, CapabilityMode::HybridPythonSplit);
+        assert!(bad_rep.reasons.iter().any(|r| r.contains("could not scan .nup")));
+        let _ = fs::remove_dir_all(d);
     }
 }

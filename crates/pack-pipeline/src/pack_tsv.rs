@@ -18,20 +18,19 @@ const SDK_CODE: &str = "sdk_patches.py";
 const SDK_DATA: &str = "sdk_patches.tsv";
 const SDK_ROWS_LABEL: &str = "sdk_patches.tsv rows";
 
-/// Default `REWRITER` file list matching `scripts/pack_android.py` when computing `.android.key`.
+/// Default `REWRITER` file list matching `scripts/pack_android.py` exactly (names and order).
 pub const DEFAULT_REWRITER_FILES: &[&str] = &[
     "patch_nso.py",
     "nso.py",
+    "nso_code.py",
     "nso_asm.py",
-    "nso_syms.py",
     "nso_match.py",
-    "eh_frame.py",
-    "ue_malloc.py",
-    "ue_cvar.py",
-    "fps_target.py",
-    "x18fn.py",
-    "jumptab.py",
     "sdk_patches.py",
+    "ue_cvar.py",
+    "ue_malloc.py",
+    "fps_target.py",
+    "ue_region.py",
+    "loader_census.py",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -267,6 +266,66 @@ fn load_equiv_files(repo_root: &Path, rewriter_files: &[&str]) -> BTreeMap<Strin
     out
 }
 
+struct SdkLegacyEntry {
+    code_bytes: Vec<u8>,
+    data_bytes: Vec<u8>,
+    tool_sets: Vec<BTreeMap<String, String>>,
+}
+
+/// Loads `packer/rewriter_equiv/sdk_patches.py.<commit>` entries paired with
+/// `sdk_patches.tsv.<commit>`, matching `scripts/pack_android.py sdk_legacy()`.
+fn load_sdk_legacy(repo_root: &Path, rewriter_files: &[&str]) -> Vec<SdkLegacyEntry> {
+    if !rewriter_files.contains(&SDK_CODE) {
+        return Vec::new();
+    }
+    let equiv_dir = repo_root.join("packer/rewriter_equiv");
+    let Ok(rd) = fs::read_dir(&equiv_dir) else {
+        return Vec::new();
+    };
+    let prefix = format!("{SDK_CODE}.");
+    let mut paths: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    let mut out = Vec::new();
+    for p in paths {
+        if !p.is_file() {
+            continue;
+        }
+        let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(suffix) = fname.strip_prefix(&prefix) else {
+            continue;
+        };
+        let data_path = equiv_dir.join(format!("{SDK_DATA}.{suffix}"));
+        if !data_path.is_file() {
+            continue;
+        }
+        let (Ok(code_bytes), Ok(data_bytes)) = (fs::read(&p), fs::read(&data_path)) else {
+            continue;
+        };
+        let mut tool_sets = Vec::new();
+        for row in data_bytes.split(|&b| b == b'\n') {
+            let cells: Vec<&[u8]> = row.split(|&b| b == b'\t').collect();
+            if cells.first().copied() == Some(b"with") {
+                let mut set = BTreeMap::new();
+                for cell in cells.iter().skip(1) {
+                    let s = String::from_utf8_lossy(cell);
+                    if let Some((k, v)) = s.split_once('=') {
+                        set.insert(k.to_string(), v.to_string());
+                    }
+                }
+                tool_sets.push(set);
+            }
+        }
+        out.push(SdkLegacyEntry {
+            code_bytes,
+            data_bytes,
+            tool_sets,
+        });
+    }
+    out
+}
+
 /// Computes all rewrite keys that count as current for `module_src` (current key first),
 /// matching `scripts/pack_android.py rewrite_keys` when `repo_root/packer/` is present.
 /// When running standalone without Python `packer/` sources, hashes the module bytes,
@@ -315,21 +374,61 @@ pub fn compute_rewrite_keys(
     }
 
     let equiv = load_equiv_files(root, &present_files);
-    let mut variants: Vec<Vec<(&str, Vec<u8>)>> = vec![Vec::new()];
+    let legacy = load_sdk_legacy(root, &present_files);
+    let mut file_candidates: BTreeMap<&str, Vec<Vec<u8>>> = BTreeMap::new();
     for &f in &present_files {
         let mut candidates = vec![fs::read(packer_dir.join(f))?];
         if let Some(prev) = equiv.get(f) {
             candidates.extend(prev.iter().cloned());
         }
+        file_candidates.insert(f, candidates);
+    }
+
+    type RewriteVariant<'a> = (Vec<(&'a str, Vec<u8>)>, Option<usize>);
+    let mut variants: Vec<RewriteVariant<'_>> = vec![(Vec::new(), None)];
+    for &f in &present_files {
+        let candidates = &file_candidates[f];
         let mut next = Vec::new();
-        for v in &variants {
-            for c in &candidates {
+        for (v, _) in &variants {
+            for c in candidates {
                 let mut nv = v.clone();
                 nv.push((f, c.clone()));
-                next.push(nv);
+                next.push((nv, None));
             }
         }
         variants = next;
+    }
+
+    if !legacy.is_empty() {
+        let mut shas: BTreeMap<&str, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+        for &f in &present_files {
+            let mut map = BTreeMap::new();
+            for b in &file_candidates[f] {
+                map.insert(hex::encode(Sha256::digest(b)), b.clone());
+            }
+            shas.insert(f, map);
+        }
+        for (idx, entry) in legacy.iter().enumerate() {
+            for set in &entry.tool_sets {
+                let mut v = Vec::with_capacity(present_files.len());
+                let mut ok = true;
+                for &f in &present_files {
+                    if f == SDK_CODE {
+                        v.push((f, entry.code_bytes.clone()));
+                    } else if let Some(sha) = set.get(f)
+                        && let Some(bytes) = shas.get(f).and_then(|m| m.get(sha))
+                    {
+                        v.push((f, bytes.clone()));
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    variants.push((v, Some(idx)));
+                }
+            }
+        }
     }
 
     let has_sdk_code = present_files.contains(&SDK_CODE);
@@ -342,13 +441,18 @@ pub fn compute_rewrite_keys(
         } else {
             Vec::new()
         };
-        sdk_rows(&data_bytes, &builds)
+        let rows = sdk_rows(&data_bytes, &builds);
+        variants.retain(|(_, old)| match old {
+            None => true,
+            Some(idx) => sdk_rows(&legacy[*idx].data_bytes, &builds) == rows,
+        });
+        rows
     } else {
         Vec::new()
     };
 
     let mut base_hashes = Vec::with_capacity(variants.len());
-    for v in &variants {
+    for (v, old) in &variants {
         let mut h = Sha256::new();
         for (name, bytes) in v {
             hash_part(&mut h, name, bytes);
@@ -356,7 +460,7 @@ pub fn compute_rewrite_keys(
         for (name, bytes) in &extra_parts {
             hash_part(&mut h, name, bytes);
         }
-        if has_sdk_code {
+        if has_sdk_code && old.is_none() {
             hash_part(&mut h, SDK_ROWS_LABEL, &sdk_row_bytes);
         }
         base_hashes.push(h);
@@ -388,8 +492,36 @@ pub fn compute_rewrite_keys(
     Ok(out)
 }
 
+/// Validates a relative path from `game.tsv`, rejecting absolute paths, drive letters,
+/// backslashes, empty segments, and `..` traversal components.
+pub fn sanitize_rel_path(rel: &str) -> io::Result<PathBuf> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains('\\')
+        || (trimmed.len() >= 2 && trimmed.as_bytes()[1] == b':')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsafe relative path {rel:?}"),
+        ));
+    }
+    let mut out = PathBuf::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("unsafe path segment {seg:?} in {rel:?}"),
+            ));
+        }
+        out.push(seg);
+    }
+    Ok(out)
+}
+
 /// Parses `cheats` rows from `game.tsv` (`cheats<TAB><relpath>`) and copies them into
-/// `<pack_dir>/cheats/`, removing stale files no longer listed in the profile.
+/// `<pack_dir>/cheats/`, rejecting path traversal and removing stale files no longer listed.
 pub fn place_cheats(profile_dir: &Path, pack_dir: &Path) -> io::Result<Vec<String>> {
     let game_tsv_path = profile_dir.join("game.tsv");
     let mut wanted: Vec<PathBuf> = Vec::new();
@@ -404,7 +536,8 @@ pub fn place_cheats(profile_dir: &Path, pack_dir: &Path) -> io::Result<Vec<Strin
             if cols.first().copied() == Some("cheats")
                 && let Some(rel) = cols.get(1)
             {
-                let src = profile_dir.join(rel.trim());
+                let safe_rel = sanitize_rel_path(rel)?;
+                let src = profile_dir.join(safe_rel);
                 if src.is_file() {
                     wanted.push(src);
                 }
@@ -502,5 +635,95 @@ mod tests {
         let tsv = b"name\tSample\nbuild\t0\t1.0.0\tmain=aaaa\nfps_decouple\t1\nromfs\tfoo\n";
         let got = build_rows(tsv);
         assert_eq!(got, b"build\t0\t1.0.0\tmain=aaaa\nfps_decouple\t1\n");
+    }
+
+    #[test]
+    fn place_cheats_rejects_path_traversal() {
+        for bad in ["../secret.txt", "cheats/../../secret.txt", "/etc/passwd", "cheats\\a.txt", "C:/a.txt"] {
+            let d = temp_dir("cheat_trav");
+            let prof = d.join("prof");
+            let pack = d.join("pack");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(prof.join("game.tsv"), format!("cheats\t{bad}\n")).unwrap();
+            let err = place_cheats(&prof, &pack).expect_err(&format!("expected traversal error for {bad}"));
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn rewriter_files_match_pack_android_order() {
+        assert_eq!(
+            DEFAULT_REWRITER_FILES,
+            &[
+                "patch_nso.py",
+                "nso.py",
+                "nso_code.py",
+                "nso_asm.py",
+                "nso_match.py",
+                "sdk_patches.py",
+                "ue_cvar.py",
+                "ue_malloc.py",
+                "fps_target.py",
+                "ue_region.py",
+                "loader_census.py",
+            ]
+        );
+    }
+
+    #[test]
+    fn compute_rewrite_keys_matches_pack_android_py() {
+        use std::process::Command;
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("repo root");
+        if !repo_root.join("scripts/pack_android.py").is_file() {
+            return;
+        }
+        let d = temp_dir("key_parity");
+        let prof = d.join("prof");
+        fs::create_dir_all(&prof).unwrap();
+        let mut mod_bytes = vec![0u8; 0x60];
+        mod_bytes[0..4].copy_from_slice(b"NSO0");
+        mod_bytes[0x40..0x50].copy_from_slice(&[0x11; 16]);
+        let mod_path = d.join("main");
+        fs::write(&mod_path, &mod_bytes).unwrap();
+        let game_tsv = "title_id\t0100000000000000\nname\tSample\nbuild\t0\t1.0.0\tmain=11111111111111111111111111111111\nfps_decouple\t1\n";
+        fs::write(prof.join("game.tsv"), game_tsv).unwrap();
+
+        let rust_keys = compute_rewrite_keys("main", &mod_bytes, &prof, Some(repo_root), None).unwrap();
+
+        let py_script = format!(
+            "import json, sys, types; from pathlib import Path; sys.path.insert(0, r'{}'); import pack_android as pa; g = types.SimpleNamespace(dir=Path(r'{}')); print(json.dumps(pa.rewrite_keys(Path(r'{}'), g)))",
+            repo_root.join("scripts").display(),
+            prof.display(),
+            mod_path.display()
+        );
+        let py_bin = ["python", "python3"].into_iter().find(|bin| {
+            Command::new(bin)
+                .arg("-c")
+                .arg("import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)")
+                .status()
+                .is_ok_and(|s| s.success())
+        });
+        let Some(py) = py_bin else {
+            let _ = fs::remove_dir_all(d);
+            return;
+        };
+        let out = Command::new(py)
+            .env("PYTHONUTF8", "1")
+            .arg("-c")
+            .arg(&py_script)
+            .output()
+            .expect("run python parity check");
+        assert!(
+            out.status.success(),
+            "python parity script failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let py_keys: Vec<String> = serde_json::from_slice(&out.stdout).expect("parse python keys");
+        assert_eq!(rust_keys, py_keys, "Rust compute_rewrite_keys drifted from pack_android.py rewrite_keys");
+        let _ = fs::remove_dir_all(d);
     }
 }

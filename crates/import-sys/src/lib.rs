@@ -132,9 +132,10 @@ pub const fn is_native_available() -> bool {
 mod ffi {
     use std::ffi::{CStr, CString};
     use std::os::raw::{c_char, c_int, c_longlong, c_ulonglong, c_void};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
     use std::thread;
     use std::time::Duration;
 
@@ -270,15 +271,17 @@ mod ffi {
         if user.is_null() {
             return;
         }
-        let state = unsafe { &mut *(user as *mut ProgressState<'_>) };
-        let step_s = if step.is_null() {
-            ""
-        } else {
-            unsafe { CStr::from_ptr(step) }.to_str().unwrap_or("")
-        };
-        let d = done.max(0) as u64;
-        let t = total.max(0) as u64;
-        (state.cb)(step_s, d, t);
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let state = unsafe { &mut *(user as *mut ProgressState<'_>) };
+            let step_s = if step.is_null() {
+                ""
+            } else {
+                unsafe { CStr::from_ptr(step) }.to_str().unwrap_or("")
+            };
+            let d = done.max(0) as u64;
+            let t = total.max(0) as u64;
+            (state.cb)(step_s, d, t);
+        }));
     }
 
     struct VerifyState {
@@ -296,35 +299,29 @@ mod ffi {
         if user.is_null() || path.is_null() {
             return 0;
         }
-        let state = unsafe { &mut *(user as *mut VerifyState) };
-        let p = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
-        state.total_bytes = state.total_bytes.saturating_add(size);
-        state.entries.push(NupEntry {
-            path: p,
-            size,
-            offset,
-            codec,
-        });
-        0
+        let ok = catch_unwind(AssertUnwindSafe(|| {
+            let state = unsafe { &mut *(user as *mut VerifyState) };
+            let p = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+            state.total_bytes = state.total_bytes.saturating_add(size);
+            state.entries.push(NupEntry {
+                path: p,
+                size,
+                offset,
+                codec,
+            });
+        }));
+        if ok.is_ok() { 0 } else { 1 }
     }
 
-    struct CancelGuard {
-        done: Arc<AtomicBool>,
-        handle: Option<thread::JoinHandle<()>>,
-    }
-
-    impl CancelGuard {
-        fn start(cancel: Option<&AtomicBool>) -> Self {
-            unsafe { nximport_cancel(0) };
-            let done = Arc::new(AtomicBool::new(false));
-            let handle = cancel.map(|flag| {
-                // We can only forward safely via pointer lifetime scoped inside this guard's Drop.
-                let flag_addr = flag as *const AtomicBool as usize;
-                let done_clone = Arc::clone(&done);
-                thread::spawn(move || {
-                    let flag_ref = unsafe { &*(flag_addr as *const AtomicBool) };
-                    while !done_clone.load(Ordering::Acquire) {
-                        if flag_ref.load(Ordering::Acquire) {
+    fn run_with_cancel<T>(cancel: Option<&AtomicBool>, f: impl FnOnce() -> T) -> T {
+        unsafe { nximport_cancel(0) };
+        let done = AtomicBool::new(false);
+        let result = thread::scope(|scope| {
+            let watcher = cancel.map(|flag| {
+                let done_ref = &done;
+                scope.spawn(move || {
+                    while !done_ref.load(Ordering::Acquire) {
+                        if flag.load(Ordering::Acquire) {
                             unsafe { nximport_cancel(1) };
                             break;
                         }
@@ -332,18 +329,15 @@ mod ffi {
                     }
                 })
             });
-            Self { done, handle }
-        }
-    }
-
-    impl Drop for CancelGuard {
-        fn drop(&mut self) {
-            self.done.store(true, Ordering::Release);
-            if let Some(h) = self.handle.take() {
+            let out = f();
+            done.store(true, Ordering::Release);
+            if let Some(h) = watcher {
                 let _ = h.join();
             }
-            unsafe { nximport_cancel(0) };
-        }
+            out
+        });
+        unsafe { nximport_cancel(0) };
+        result
     }
 
     pub(crate) fn probe_files(inputs: &[&Path], keys: &Path) -> Result<Vec<TitleInfo>, ImportError> {
@@ -361,8 +355,13 @@ mod ffi {
                     return Err(ImportError::Ffi(last_error()));
                 }
                 let n = count.max(0) as usize;
-                if n > cap && cap < 16_384 {
-                    cap = n.next_power_of_two();
+                if n > cap {
+                    if cap >= 16_384 {
+                        return Err(ImportError::Ffi(format!(
+                            "probe returned {n} titles, exceeding maximum buffer ceiling (16384)"
+                        )));
+                    }
+                    cap = n.next_power_of_two().min(16_384);
                     continue;
                 }
                 for raw in buf.iter().take(n.min(cap)) {
@@ -414,6 +413,8 @@ mod ffi {
             .collect::<Result<_, _>>()?;
         let cptrs: Vec<*const c_char> = cinputs.iter().map(|s| s.as_ptr()).collect();
 
+        let n_inputs = c_int::try_from(cptrs.len())
+            .map_err(|_| ImportError::InvalidArg("too many input files".into()))?;
         let without_c: Vec<CString> = opts
             .take
             .as_ref()
@@ -426,6 +427,8 @@ mod ffi {
             .transpose()?
             .unwrap_or_default();
         let without_ptrs: Vec<*const c_char> = without_c.iter().map(|s| s.as_ptr()).collect();
+        let n_without = c_int::try_from(without_ptrs.len())
+            .map_err(|_| ImportError::InvalidArg("too many excluded add-on title IDs".into()))?;
         let raw_take = opts.take.as_ref().map(|t| RawTake {
             update: t.update.unwrap_or(-1),
             without: if without_ptrs.is_empty() {
@@ -433,18 +436,17 @@ mod ffi {
             } else {
                 without_ptrs.as_ptr()
             },
-            n_without: without_ptrs.len() as c_int,
+            n_without,
         });
 
-        let _cancel_guard = CancelGuard::start(cancel);
-        let rc = match progress {
+        let rc = run_with_cancel(cancel, || match progress {
             Some(cb) => {
                 let mut state = ProgressState { cb };
                 unsafe {
                     nximport_write_nup_take(
                         cout.as_ptr(),
                         cptrs.as_ptr(),
-                        cptrs.len() as c_int,
+                        n_inputs,
                         ctid.as_ptr(),
                         raw_take.as_ref().map_or(std::ptr::null(), |t| t as *const RawTake),
                         Some(progress_trampoline),
@@ -456,15 +458,14 @@ mod ffi {
                 nximport_write_nup_take(
                     cout.as_ptr(),
                     cptrs.as_ptr(),
-                    cptrs.len() as c_int,
+                    n_inputs,
                     ctid.as_ptr(),
                     raw_take.as_ref().map_or(std::ptr::null(), |t| t as *const RawTake),
                     None,
                     std::ptr::null_mut(),
                 )
             },
-        };
-        drop(_cancel_guard);
+        });
 
         if rc != 0 {
             if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
@@ -548,8 +549,16 @@ mod ffi {
         if inputs.is_empty() {
             return Err(ImportError::InvalidArg("no input files supplied".into()));
         }
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(ImportError::Cancelled);
+        }
         let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         load_keys(keys)?;
+        unsafe {
+            nximport_set_threads(0);
+            nximport_set_keep_base(0);
+            nximport_set_program(0);
+        }
         let cout = path_to_cstring(out_dir, "out_dir")?;
         let ctid = str_to_cstring(base_title_id, "base_title_id")?;
         let cinputs: Vec<CString> = inputs
@@ -557,15 +566,16 @@ mod ffi {
             .map(|p| path_to_cstring(p, "input path"))
             .collect::<Result<_, _>>()?;
         let cptrs: Vec<*const c_char> = cinputs.iter().map(|s| s.as_ptr()).collect();
-        let _cancel_guard = CancelGuard::start(cancel);
-        let rc = match progress {
+        let n_inputs = c_int::try_from(cptrs.len())
+            .map_err(|_| ImportError::InvalidArg("too many input files".into()))?;
+        let rc = run_with_cancel(cancel, || match progress {
             Some(cb) => {
                 let mut state = ProgressState { cb };
                 unsafe {
                     nximport_extract_exefs(
                         cout.as_ptr(),
                         cptrs.as_ptr(),
-                        cptrs.len() as c_int,
+                        n_inputs,
                         ctid.as_ptr(),
                         Some(progress_trampoline),
                         (&mut state as *mut ProgressState<'_>).cast(),
@@ -576,14 +586,13 @@ mod ffi {
                 nximport_extract_exefs(
                     cout.as_ptr(),
                     cptrs.as_ptr(),
-                    cptrs.len() as c_int,
+                    n_inputs,
                     ctid.as_ptr(),
                     None,
                     std::ptr::null_mut(),
                 )
             },
-        };
-        drop(_cancel_guard);
+        });
         if rc != 0 {
             if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
                 return Err(ImportError::Cancelled);

@@ -896,7 +896,13 @@ fn parse_nup_subtree_name(s: &str) -> Option<NupSubtree> {
     }
 }
 
-fn nup_dlc_index(addon_tid: u64, app_tid: u64) -> Option<u64> {
+/// Reads raw original module bytes (`main`, `sdk`, `subsdk0`, etc.) from a dump directory or `file.nup#<selector>` spec.
+pub fn read_pack_module_bytes(dump_spec: &str, mod_name: &str) -> Result<Vec<u8>, PnkError> {
+    let mut source = resolve_pack_source(dump_spec)?;
+    read_module_bytes(&mut source, mod_name)
+}
+
+pub(crate) fn nup_dlc_index(addon_tid: u64, app_tid: u64) -> Option<u64> {
     const TITLE_NUMBER_MASK: u64 = 0x00FF_FFFF_FFFF_FFFF;
     let addon_num = addon_tid & TITLE_NUMBER_MASK;
     let app_base = (app_tid & TITLE_NUMBER_MASK) & !0xFFF;
