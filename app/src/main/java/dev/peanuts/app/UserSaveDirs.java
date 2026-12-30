@@ -1,6 +1,6 @@
 package dev.peanuts.app;
 // new file. The saves of a game's users as folders (issue #422), without Android classes, so the JVM test (UserSavesJvmTest) runs it with SaveStore.
-// Each user has a save of their own (Users.saveDir, hle_account.c dm_account_save_dir): the first user's is the game's save folder, another user's is
+// Each user has a save of their own (Users.saveDir, host_os/account.rs dm_account_save_dir): the first user's is the game's save folder, another user's is
 // <save>_user_<uid> beside it, their account save alone (the device save is the game's: SaveStore.userOf). A user removed in Settings › Users leaves their
 // folders; they are listed here so they can still be backed up, given to a user or deleted. It lives in this package because SaveStore is package-private;
 // UserSaves is its Android side, and GameActivity finishes a stopped restore into any user's save at a game's start (recoverUsers).

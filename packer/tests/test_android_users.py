@@ -1,5 +1,5 @@
 """Settings › Users (app Users.java with app/src/jvmtest's UsersJvmTest): the stored list, the first user always the host's fixed one, at most 8 users, the host's
-DM_USERS / DM_USER lines (engine/host/hle_account.c reads them) with the names percent-encoded, nothing for the one default user, names cut to 32 bytes, each user's save folder.
+DM_USERS / DM_USER lines (crates/rt-horizon/src/host_os/account.rs reads them) with the names percent-encoded, nothing for the one default user, names cut to 32 bytes, each user's save folder.
 javac compiles Users.java with stand-ins for Android's Context and SharedPreferences and for Prefs. Skipped without a JDK."""
 import shutil
 import subprocess

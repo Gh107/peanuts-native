@@ -140,7 +140,7 @@ the files whose bytes a phone's caches are keyed on (the shader chain, the rewri
    - `app/src/main/java/dev/peanuts/app/MainActivity.java`: (2026-11-21, Who's playing?) `onCreate`'s `GameReturn.back` line: when no game
      comes back, `dev.peanuts.users.WhoPlaysActivity.appOpened(...)` asks who plays first (the app's icon, two users or more); and in the Peanuts block
      `headerButtons`, `dev.peanuts.users.ProfileButton` after Settings: the user playing now, with Profile and switching. Round 48.
-   - `engine/host/hle_account.c`: (2026-11-21, the users' pictures) a marked block before `LoadProfileImage` (`user_image`: `DM_USER_IMAGES/<uid>.jpg`) and one
+   - `crates/rt-horizon/src/host_os/account.rs`: (2026-11-21, the users' pictures) a marked block before `LoadProfileImage` (`user_image`: `DM_USER_IMAGES/<uid>.jpg`) and one
      line in it; too much for a one-line hook, as `pack_android.py`'s, so block-marked.
    - `app/src/main/java/dev/peanuts/app/MainActivity.java`: (2026-11-21, Home's first focus) `buildHome`'s header line (the rebrand's):
      `dev.peanuts.ui.Library.homeHeader` makes the build line plain text, so a controller's first focus is the first cover. Round 53.

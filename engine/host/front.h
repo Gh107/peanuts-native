@@ -18,7 +18,7 @@ void front_run(void (*guest)(void));
 // Confirm returns 1 and writes the result into out (including the terminating 0); cancel returns 0;
 // with no input box (the launcher's callback is not set) nothing is shown and -1 is returned.
 int front_text_input(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, char *out, int out_cap);
-// User selector (nn::account::ShowUserSelector, hle_account.c): the front end shows the n users' names (UTF-8), offered[i] = whether user i may be picked (the game leaves
+// User selector (nn::account::ShowUserSelector, host_os/account.rs): the front end shows the n users' names (UTF-8), offered[i] = whether user i may be picked (the game leaves
 // some out), def = the preselected user; the calling thread blocks until one is picked. The picked index, -1 for a cancel, -2 when the front end has no picker (the host
 // then takes the preselected user). Android: the launcher's picker (front_android.rs); elsewhere a weak default returns -2
 int front_user_select(const char *const *names, const int *offered, int n, int def);

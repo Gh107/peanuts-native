@@ -96,7 +96,7 @@ available (`OnlineArea.anyProvider`). Forks and unofficial builds using OAuth mu
 
 The country (`PN_ONLINE_COUNTRY`, falling back to `PN_NEXTENDO_COUNTRY`): an ISO 3166-1 alpha-2 code for the flag Mario Kart
 8 Deluxe shows by a player's name (`account.rs` answers `LoadCachedNintendoAccountInfo` with it). The player's name is not
-online play's: games take it from Settings › Users (`DM_USERS`, `hle_account.c`) online and offline.
+online play's: games take it from Settings › Users (`DM_USERS`, `host_os/account.rs`) online and offline.
 
 A locally generated id_token (`account.rs`) carries the game's installed version in its `tv` claim: the profile's display
 version for this exact main, as `GetDisplayVersion` answers it, and no claim for a build the profile does not know.

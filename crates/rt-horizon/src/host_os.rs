@@ -10,6 +10,9 @@
 
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod account;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod applet;
 mod entropy;
 /// cbindgen:ignore

@@ -33,6 +33,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_sf(self) -> None:
         self.same("sf")
 
+    def test_account(self) -> None:
+        self.same("account")
+
     def test_ro(self) -> None:
         self.same("ro")
 

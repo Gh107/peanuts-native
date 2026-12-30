@@ -10,7 +10,7 @@ import java.util.Locale;
 
 /**
  * The console's users (Settings › Users): each a name and a Uid made once when it is added, and the user games start with. They go to the host as DM_USERS / DM_USER
- * (engine/host/hle_account.c): its account calls list them, the user selector offers them (UserPicker), and each user's save is a folder of its own beside the game's save
+ * (crates/rt-horizon/src/host_os/account.rs): its account calls list them, the user selector offers them (UserPicker), and each user's save is a folder of its own beside the game's save
  * folder (saves/&lt;application ID&gt;_user_&lt;uid&gt;). The first user is the host's fixed one ({@link #FIRST}): its save is the game's save folder every earlier run used,
  * so it cannot be removed. At most 8, the console's limit. Stored as lines "uid TAB name" in the launcher's preferences.
  */
