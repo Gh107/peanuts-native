@@ -186,6 +186,41 @@ fn build_oversized_unityfs_bundle() -> Vec<u8> {
 }
 
 #[test]
+fn small_raw_nup_probes_read_each_extent_once() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    struct CountPayload {
+        image: Cursor<Vec<u8>>,
+        blob: u64,
+        bytes: usize,
+    }
+    impl Read for CountPayload {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.image.read(buf)?;
+            self.bytes += n.min(self.image.position().saturating_sub(self.blob) as usize);
+            Ok(n)
+        }
+    }
+    impl Seek for CountPayload {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.image.seek(pos)
+        }
+    }
+
+    let payload = [0x55; 4096];
+    let image = build_nup(&[NupBuildPackage {
+        title_id: 1, version: 0, kind: NupPackageKind::Base, flags: 0,
+        exefs: &[], romfs: &[("asset.bin", &payload)],
+    }]);
+    let blob = u64::from_le_bytes(image[56..64].try_into().unwrap());
+    let mut nup = NupReader::open(CountPayload { image: Cursor::new(image), blob, bytes: 0 }).unwrap();
+    let pkg = nup.packages()[0].clone();
+    let mut collector = ShaderCollector::new(SplitConfig::default());
+    scan_nup_subtree(&mut nup, &pkg, NupSubtree::Romfs, &mut collector, SMALL_MAX_BLOB).unwrap();
+    assert_eq!(nup.into_inner().bytes, payload.len());
+}
+
+#[test]
 fn nup_streams_oversized_ue_pak_unityfs_and_skips_tfc_media() {
     let pak = build_oversized_ue_pak();
     let unityfs = build_oversized_unityfs_bundle();

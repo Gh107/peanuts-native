@@ -136,14 +136,7 @@ final class Nsp {
         return out;
     }
 
-    private static final Comparator<Kid> BY_NAME = (a, b) -> {
-        int n = Math.min(a.name.length, b.name.length);
-        for (int i = 0; i < n; i++) {
-            int c = (a.name[i] & 0xff) - (b.name[i] & 0xff);
-            if (c != 0) return c;
-        }
-        return a.name.length - b.name.length;
-    };
+    private static final Comparator<Kid> BY_NAME = (a, b) -> Nup.compareNames(a.name, b.name);
 
     /** The state of one RomFS walk */
     private static final class Walk {

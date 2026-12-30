@@ -87,10 +87,27 @@ public final class RustPackCutoverJvmTest {
         RustPackCutover.Decision optOutDecision = RustPackCutover.decideSplit(romfsFile.toFile(), optOutEnv, false);
         check(!optOutDecision.eligible && optOutDecision.reason.contains("PN_RUST_SPLIT=0"), "PN_RUST_SPLIT=0 must disable");
 
-        // Python-only flag opt-out
+        // The descriptor must belong to this exact input.
         Map<String, String> fdEnv = new LinkedHashMap<>();
         fdEnv.put("DM_NUP_FD", "42:/data/user/0/game.nup");
-        check(!RustPackCutover.decideSplit(nupFile.toFile(), fdEnv, false).eligible, "DM_NUP_FD must fall back");
+        check(!RustPackCutover.decideSplit(nupFile.toFile(), fdEnv, false).eligible, "mismatched descriptor");
+        String stand = tmp.resolve("picked.nup").toAbsolutePath().toString();
+        fdEnv.put("DM_NUP_FD", "../bad:" + stand);
+        check(!RustPackCutover.decideSplit(new File(stand), fdEnv, false).eligible, "malformed descriptor");
+        Path proc = Path.of("/proc/self/fd");
+        if (Files.isDirectory(proc)) {
+            try (var held = Files.newInputStream(nupFile); var descriptors = Files.list(proc)) {
+                Path fd = descriptors.filter(p -> {
+                    try { return Files.isSameFile(p, nupFile); }
+                    catch (java.io.IOException ignored) { return false; }
+                }).findFirst().orElseThrow();
+                fdEnv.put("DM_NUP_FD", fd.getFileName() + ":" + stand);
+                check(RustPackCutover.decideSplit(new File(stand), fdEnv, false).eligible, "picked split");
+                check((fd + "#base").equals(RustPackCutover.rustNupSpec(stand + "#base", fdEnv)), "picked selector");
+                check(RustPackCutover.rustNupSpec(stand + ".nup", fdEnv) == null, "prefix collision");
+                check(held.read() >= 0, "original descriptor still readable");
+            }
+        }
 
         // 2. Fallback when native libpeanuts_pack.so is unavailable (PnkNative)
         List<String> unavailLogs = new ArrayList<>();

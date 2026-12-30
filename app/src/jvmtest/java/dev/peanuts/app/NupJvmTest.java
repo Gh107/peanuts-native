@@ -376,9 +376,11 @@ public final class NupJvmTest {
                 && PickedPath.nameProblem("x.nup:y.nup") != null, "names a .nup in place may have");
         check(PickedPath.fdSpec(7, "Game Name.nup").equals("fd:7/Game Name.nup"), "fd spec");
         boolean[] lost = {false};
+        int[] opens = {0};
         Nup.opener = new Nup.Opener() {
             public boolean owns(File f) { return key.equals(PickedPath.keyOf(app, f)); }
             public Nup.Source open(File f) throws IOException {
+                opens[0]++;
                 if (lost[0]) throw new IOException("The app can no longer open " + f.getName() + ".");
                 java.io.RandomAccessFile r = new java.io.RandomAccessFile(raw, "r");
                 return new Nup.Source(r.getChannel(), r.length(), uri + "|" + r.length(), r);
@@ -387,6 +389,8 @@ public final class NupJvmTest {
         try {
             check(!stand.exists() && Nup.picked(stand) && !Nup.picked(raw) && Nup.isNup(stand), "the stand-in: nothing there, a picked .nup");
             Nup x = Nup.open(stand);
+            int before = opens[0];
+            check(x.lookup(x.base(), "romfs/Pack/Actor/b.txt") != null && opens[0] == before + 1, "one descriptor for a nested lookup");
             check(x.programId().equals(TID) && x.packages.size() == 3 && Nup.open(stand) == x, "read through the opener, cached");
             byte[] main = x.read(x.lookup(x.find("update/458752"), "exefs/main"), -1);
             check(Arrays.equals(main, bytes(new File(d, "updates/458752/exefs/main"))), "a file read through the opener, its SHA-256 checked");

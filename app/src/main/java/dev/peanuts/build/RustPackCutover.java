@@ -36,7 +36,6 @@ public final class RustPackCutover {
     public static final String EXPECTED_MAP_HEADER = "package\tindex\tstage\tdm_ctl_sha16\tsource";
 
     private static final Set<String> PYTHON_ONLY_ENV_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "DM_NUP_FD",
             "DM_GLSLC_CAPTURE",
             "DM_NVN_SHDUMP_DIR",
             "DM_SPLIT_FILES",
@@ -46,10 +45,6 @@ public final class RustPackCutover {
     private static final Set<String> PYTHON_ONLY_REWRITE_ENV_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "DM_NUP_FD",
             "DM_PATCH_VARIANT"
-    )));
-
-    private static final Set<String> PYTHON_ONLY_REWRITE_PACK_ENV_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "DM_NUP_FD"
     )));
 
     private static final String[] REWRITE_OUTPUT_SUFFIXES = new String[] {
@@ -66,6 +61,23 @@ public final class RustPackCutover {
     };
 
     private RustPackCutover() {}
+
+    /**
+     * The service holds the picked document open for its lifetime. Reopen only the descriptor
+     * bound to this exact stand-in, so Rust seeks independently of Java and Python. Providers
+     * that do not allow reopening keep the Python path. Preserve the rewrite selector.
+     */
+    public static String rustNupSpec(String spec, Map<String, String> env) {
+        String binding = env == null ? null : env.get("DM_NUP_FD");
+        if (binding == null || binding.isEmpty()) return spec;
+        int colon = binding.indexOf(':');
+        if (colon <= 0 || spec == null) return null;
+        String fd = binding.substring(0, colon), path = binding.substring(colon + 1);
+        if (!fd.matches("[0-9]+") || !path.endsWith(".nup") || !new File(path).isAbsolute()) return null;
+        if (!spec.equals(path) && !(spec.startsWith(path + "#") && spec.length() > path.length() + 1)) return null;
+        File source = new File("/proc/self/fd/" + fd);
+        return source.isFile() && source.canRead() ? source.getPath() + spec.substring(path.length()) : null;
+    }
 
     /** Diagnostic line consumer (writes `[rust-pack] ...` lines to step/service logs). */
     @FunctionalInterface
@@ -363,12 +375,15 @@ public final class RustPackCutover {
         if (splitIn == null) {
             return Decision.deny("split input is null");
         }
-        if (!splitIn.exists()) {
+        String source = rustNupSpec(splitIn.getPath(), envOverrides);
+        if (source == null) return Decision.deny("unavailable or mismatched DM_NUP_FD");
+        boolean picked = !source.equals(splitIn.getPath());
+        if (!picked && !splitIn.exists()) {
             return Decision.deny("split input does not exist: " + splitIn.getPath());
         }
 
         String reqMode = explicitMode == null ? "" : explicitMode.trim();
-        if (splitIn.isDirectory()) {
+        if (!picked && splitIn.isDirectory()) {
             if (reqMode.isEmpty() || "auto".equals(reqMode) || "dir".equals(reqMode) || "directory".equals(reqMode) || "nspdirect".equals(reqMode)) {
                 String mode = reqMode.isEmpty() ? "directory" : reqMode;
                 return Decision.allow(mode, tryAnyway ? "eligible directory split (tryAnyway)" : "eligible directory split");
@@ -376,7 +391,7 @@ public final class RustPackCutover {
             return Decision.deny("incompatible mode " + reqMode + " for directory input");
         }
 
-        if (splitIn.isFile()) {
+        if (picked || splitIn.isFile()) {
             String lower = splitIn.getName().toLowerCase(Locale.ROOT);
             if (lower.endsWith(".nup")) {
                 if (reqMode.isEmpty() || "auto".equals(reqMode)) {
@@ -481,7 +496,9 @@ public final class RustPackCutover {
         try {
             // the profile's game.tsv beside its shader_map.tsv: its shader groups, as shader_split.py groups the packages
             File gameTsv = profileShaderMap == null ? null : new File(profileShaderMap.getParentFile(), "game.tsv");
-            result = bridge.splitShaders(input, outDir, decision.mode, gameTsv);
+            String source = rustNupSpec(input.getPath(), envOverrides);
+            if (source == null) return Outcome.fallback("io", "picked NUP unavailable");
+            result = bridge.splitShaders(new File(source), outDir, decision.mode, gameTsv);
         } catch (RustPackBridge.PackBridgeException e) {
             cleanSplitOutputs(outDir);
             String msg = e.getMessage() == null ? e.code : e.getMessage();
@@ -742,14 +759,6 @@ public final class RustPackCutover {
         if (requiresPython) {
             return Decision.deny("profile or dump requires CPython pack_android.py");
         }
-        if (envOverrides != null) {
-            for (String key : PYTHON_ONLY_REWRITE_PACK_ENV_KEYS) {
-                String v = envOverrides.get(key);
-                if (v != null && !v.trim().isEmpty()) {
-                    return Decision.deny("Python-only flag " + key + " is set");
-                }
-            }
-        }
         if (gameDir == null || !new File(gameDir, "game.tsv").isFile()) {
             return Decision.deny("missing game.tsv in gameDir");
         }
@@ -760,7 +769,8 @@ public final class RustPackCutover {
         if (cleanDump.isEmpty()) {
             return Decision.deny("rewrite pack dump path is empty");
         }
-        if (!isValidPackDumpSpec(cleanDump)) {
+        String source = rustNupSpec(cleanDump, envOverrides);
+        if (source == null || (source.equals(cleanDump) && !isValidPackDumpSpec(cleanDump))) {
             return Decision.deny("unsupported or missing rewrite pack dump: " + cleanDump);
         }
         String cleanMods = modulesCsv == null ? "" : modulesCsv.trim();
@@ -837,7 +847,9 @@ public final class RustPackCutover {
 
         final RustPackBridge.RewritePackResult result;
         try {
-            result = bridge.rewritePack(cleanDump, outPackDir, gameDir, sdkPatchesTsv, cleanMods, resolvedVar);
+            String source = rustNupSpec(cleanDump, envOverrides);
+            if (source == null) return Outcome.fallback("io", "picked NUP unavailable");
+            result = bridge.rewritePack(source, outPackDir, gameDir, sdkPatchesTsv, cleanMods, resolvedVar);
         } catch (RustPackBridge.PackBridgeException e) {
             cleanRewritePackOutputs(outPackDir, gameDir, cleanMods, null, resolvedVar);
             String msg = e.getMessage() == null ? e.code : e.getMessage();
