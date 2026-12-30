@@ -2320,7 +2320,7 @@ uint64_t pn_mem_join_floor_mb(enum PnRamTier tier);
 
 /**
  * The Unreal `r.Streaming.PoolSize` target in MiB, 0 for none: `configured_mb` as it is when `explicit` (`DM_UE_TEXTURE_POOL`),
- * a profile's scaled for the device's RAM.
+ * a profile's scaled for the device's RAM and the RAM saver.
  */
 int32_t pn_mem_ue_pool_target_mb(int32_t configured_mb,
                                  bool explicit_);

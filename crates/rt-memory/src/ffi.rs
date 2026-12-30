@@ -944,14 +944,15 @@ pub extern "C" fn pn_mem_join_floor_mb(tier: PnRamTier) -> u64 {
 }
 
 /// The Unreal `r.Streaming.PoolSize` target in MiB, 0 for none: `configured_mb` as it is when `explicit` (`DM_UE_TEXTURE_POOL`),
-/// a profile's scaled for the device's RAM.
+/// a profile's scaled for the device's RAM and the RAM saver.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_ue_pool_target_mb(configured_mb: i32, explicit: bool) -> i32 {
     if configured_mb <= 0 || explicit {
         return configured_mb.max(0);
     }
     let total = crate::stats::pn_mem_total_mb_cached();
-    pool_policy::effective_ue_texture_pool_mb(configured_mb as u32, false, total) as i32
+    let saver = rt_config::env_store::ram_saver();
+    pool_policy::effective_ue_texture_pool_mb(configured_mb as u32, false, saver, total) as i32
 }
 
 /// Returns whether any shader has bound `gmem_map` in this session.
