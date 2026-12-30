@@ -48,7 +48,8 @@ int main(void) {
         CHECK(mkdtemp(dir) != NULL, "a DM_AOC_DIR");
         const char *names[] = {"1", "3", "2.nup", "notes.txt"};
         for (int i = 0; i < 4; i++) { snprintf(p, sizeof p, "%s/%s", dir, names[i]); if (i > 1) { FILE *f = fopen(p, "w"); if (f) fclose(f); } else mkdir(p, 0755); }
-        setenv("DM_AOC_DIR", dir, 1); pn_rt_env_refresh();
+        setenv("DM_AOC_DIR", dir, 1);
+        pn_rt_env_refresh();
         int out[8] = {0};
         if (count) CHECK(count() == 2, "two owned: 1 and 3; 2 does not open, notes.txt is no index");
         if (list) CHECK(list(out, 0, 8) == 2 && out[0] == 1 && out[1] == 3, "the list leaves out the add-on that does not open");

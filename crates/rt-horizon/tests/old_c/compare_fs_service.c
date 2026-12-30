@@ -82,7 +82,7 @@ static uint64_t clock_ns = 1234567890;
 uint64_t now_ns(void) { return clock_ns; }
 uint64_t plat_clock_ns(clockid_t c) { (void)c; return clock_ns; }
 static uint8_t buffer[1 << 17];
-void dm_guest_write_prepare(void *a, size_t n) { prepares++; TRACE("<prepare +%td %zu>", (uint8_t *)a - buffer, n); }
+void dm_guest_write_prepare(void *a, size_t n) { size_t at = (size_t)((uint8_t *)a - buffer); prepares++; if (at < sizeof buffer) TRACE("<prepare +%zu %zu>", at, n); else TRACE("<prepare the host's own %zu>", n); }
 int plat_mem_region(uint64_t at, uint64_t *start, uint64_t *size, int *prot) { (void)at; *start = 0x1000; *size = 0x2000; *prot = 1; return 0; }
 void dm_thread_service_request(void) { TRACE("<service>"); }
 void dm_thread_save_request(void) { TRACE("<save>"); }
@@ -121,7 +121,7 @@ void old_fs_time(uint64_t *, uint64_t *, uint64_t *); int old_fs_save_busy(void)
 #undef front_save_failed
 #undef crash_dump_now
 extern const hle_force_ent pn_hle_fs_force[77];
-void dm_fs_time(uint64_t *, uint64_t *, uint64_t *), dm_fs_init(uint64_t program, const char *title, const char *subst); int dm_fs_save_busy(void), dm_aoc_usable(int index);
+void dm_fs_time(uint64_t *, uint64_t *, uint64_t *); int dm_fs_save_busy(void), dm_aoc_usable(int index);
 int dm_mii_standin(const char *dir) {   // the stand-in is Rust on both sides
     (void)dir; size_t n;
     for (int i = 0; i < old_count; i++) if (!strcmp(pn_hle_fs_force[i].name, "_ZN2nn2fs29QueryMountSystemDataCacheSizeEPmNS_3ncm12SystemDataIdE")) ((Result (*)(size_t *, uint64_t))pn_hle_fs_force[i].fn)(&n, SYSDATA_MIIMODEL);
@@ -222,7 +222,7 @@ static void begin(int rust) {
     static const char *const off[] = {"DM_ROMFS", "DM_ROMFS_OVERLAY", "DM_NSP_ROMFS", "DM_AOC_DIR", "DM_SDCARD_OVERLAY", "DM_TEST_FS_FAILAT", "DM_TEST_FS_FAIL", "DM_USERS", "DM_USER", "DM_FSLOG", "DM_FSLOG_HASH", "DM_ROMFS_SUBST", "DM_MII_MODEL", "DM_SAVE_SYNC", "DM_NX_KEYS", "TMPDIR", "DM_XBOX_LABELS"};
     for (size_t i = 0; i < sizeof off / sizeof *off; i++) env(off[i], NULL);
     path_env("DM_ROOT", ""); path_env("DM_SAVE", "save/"); path_env("DM_ROMFS", "rom"); path_env("DM_TEMP", "temp"); path_env("DM_SDCARD", "card");
-    dm_fs_init(DM_GAME_PROGRAM_ID, "0100000000ABCDEF", ""); nxhost_save_failed_callback(told, NULL);
+    pn_hz_host_os_init("", DM_GAME_PROGRAM_ID, "0100000000ABCDEF", ""); nxhost_save_failed_callback(told, NULL);
     quiet = 0;
 }
 
@@ -331,6 +331,36 @@ static void other_calls(int rust, const void *a) {   // the calls with one answe
     CALL(Result, "_ZN2nn2fs18CreateCacheStorageEill", (int, int64_t, int64_t))(3, 100, 50); g_cache("c", 3), g_create("c:/f", 4), g_cache("d", 4); g_name("MountCacheStorage 0", "_ZN2nn2fs17MountCacheStorageEPKc", "e"); for (int i = 2; i < 5; i++) CALL(Result, "_ZN2nn2fs18DeleteCacheStorageEi", (int))(i); g_unmount("d"); CALL(Result, "_ZN2nn2fs18DeleteCacheStorageEi", (int))(4); look();
     g_ram("ram"), g_ram("ram"), g_ram(""), g_ram(NULL), g_ram("0123456789012345678901234567890123"), g_create("ram:/x", 5), look(), g_unmount("ram"), g_ram("ram"), g_ram("ram2"); look();
 }
+// A font archive as the game has it: a button font (four glyphs, one longer than the other, with their widths), and one without the buttons
+static size_t button_font(uint8_t *o, uint32_t first) {
+    static const uint8_t cff[] = {1, 0, 4, 1, 0, 0, 0, 1, 1, 1, 3, 139 + 13, 17, 0, 5, 1, 1, 2, 4, 7, 11, 16, 'o', 'a', 'a', 'b', 'b', 'b', 'x', 'x', 'x', 'x', 'y', 'y', 'y', 'y', 'y'};
+    static const char *const tags[] = {"CFF ", "cmap", "head", "hhea", "hmtx"}; static const size_t sizes[] = {sizeof cff, 40, 54, 36, 20}; size_t at = 92; memset(o, 0, 400); memcpy(o, "OTTO\0\5", 6);
+#define BE32(p, v) do { uint32_t v_ = __builtin_bswap32(v); memcpy(p, &v_, 4); } while (0)
+    for (int i = 0; i < 5; i++) {
+        uint8_t *t = o + at, *r = o + 12 + 16 * i; memcpy(r, tags[i], 4); BE32(r + 8, (uint32_t)at); BE32(r + 12, (uint32_t)sizes[i]); at += (sizes[i] + 3) & ~(size_t)3;
+        if (i == 0) memcpy(t, cff, sizeof cff);
+        if (i == 1) { t[3] = 1; t[5] = 3; t[7] = 10; t[11] = 12; t[13] = 12; t[19] = 28; t[27] = 1; BE32(t + 28, first); BE32(t + 32, first + 3); t[39] = 1; }
+        if (i == 3) t[35] = 5;
+        if (i == 4) for (int k = 0; k < 20; k++) t[k] = (uint8_t)(k * 7);
+    }
+    return at;
+}
+static size_t font_archive(uint8_t *o, int fonts) {   // as a zstd frame of one raw block, as the game's are (but packed)
+    static const uint8_t key[] = {0xa6, 0x01, 0x85, 0x02}, head[] = {0x28, 0xb5, 0x2f, 0xfd, 0xe0}; uint8_t *a = o + 16, f[408]; size_t n = 21; memset(a, 0x77, 2000);
+    for (int k = 0; k < fonts; k++) { size_t l = button_font(f + 8, k ? 0x41 : 0xE0E0); memcpy(f, "BFTT", 4); BE32(f + 4, (uint32_t)l); for (size_t i = 0; i < l + 8; i++) a[n + i] = f[i] ^ key[i & 3]; n += l + 8 + 5; }
+    memcpy(o, head, 5); uint64_t size = n; memcpy(o + 5, &size, 8); uint32_t block = (uint32_t)(n << 3 | 1); memcpy(o + 13, &block, 3); return n + 16;
+}
+static void labels(int rust, const void *a) {
+    static uint8_t o[4096], was[4096]; begin(rust); size_t n = font_archive(o, 0); host_put("rom/Font/none.bfarc.zs", o, n); n = font_archive(o, 2); host_put("rom/Font/cut.bfarc.zs", o, n - 9); host_put("rom/Font/a.bfarc.zs", o, n); host_put("rom/a.bfarc.zs", o, n); memcpy(was, o, n);
+    host_text("rom/Font/bad.bfarc.zs", "not a zstd stream"); host_text("rom/Font/b.zs", "x"); env("DM_XBOX_LABELS", "1"); env("DM_PAD_LABELLED", a); g_rom("content"); uint64_t h; int pairs = !a ? 3 : *(const char *)a == '1' ? 0 : 2;
+    static const char *const names[] = {"none.bfarc.zs", "cut.bfarc.zs", "a.bfarc.zs", "../a.bfarc.zs", "bad.bfarc.zs", "b.zs", "gone.bfarc.zs"};
+    for (int i = 0; i < 7; i++) for (int mode = 1; mode < 4; mode += 2) { char p[80]; snprintf(p, sizeof p, "content:/Font/%s", names[i]); if (g_open(&h, p, mode)) continue; g_size(h); g_read(h, 0, 4096, 0);
+        if (mode == 1 && i > 1 && i < 4) {   // the widths of A and B, X and Y are the other's in the first font (the second path has /Font/ in it too)
+            uint8_t *w = buffer + 16 + 21 + 8 + 92 + 40 + 40 + 56 + 36, *v = was + (w - buffer); CHECK(last_got == n, "the archive keeps its size: %zu", last_got);
+            for (int g = 0; g < 4; g++) { int to = pairs >> (g / 2) & 1 ? g ^ 1 : g; uint8_t x[4], y[4]; static const uint8_t key[] = {0xa6, 0x01, 0x85, 0x02}; for (int b = 0; b < 4; b++) { x[b] = w[4 + 4 * g + b] ^ key[b]; y[b] = v[4 + 4 * to + b] ^ key[b]; } CHECK(!memcmp(x, y, 4), "width of button %d", g); }
+        }
+        g_close(h); }
+}
 static void game_ends(int rust, const void *a) {   // what stops the host
     int how = *(const int *)a; begin(rust); if (how == 0) path_env("DM_ROMFS", "none"), g_rom("rom"); if (how == 1) path_env("DM_ROMFS", "aoc/3.img"), g_rom("rom"); if (how == 2) path_env("DM_ROMFS", "cut.nup"), g_rom("rom"); if (how == 3) env("DM_SAVE", NULL), g_save("save", NULL);
     if (how == 6 || how == 7) { char p[200]; snprintf(p, sizeof p, "nsp:%s/game.nsp", root); env("DM_ROMFS", p); if (how == 7) env("DM_NX_KEYS", "/no/keys"); g_rom("rom"); } if (how == 8) { static char p[1200]; memset(p, 'x', 1100); env("DM_NSP_ROMFS", p); g_rom("rom"); env("DM_NSP_ROMFS", "/no/dump"); g_rom("rom"); }
@@ -399,6 +429,7 @@ int main(int argc, char **argv) {   // compare_fs_service [random runs]
     for (size_t i = 0; i < sizeof roms_from / sizeof *roms_from; i++) same_trace(roms_from[i].what, roms, &roms_from[i], "fs mount content: ", 0);
     for (int i = 0; i < 2; i++) same_trace("add-on content", add_ons, &i, "cannot be read (the line above says why)", 0), same_trace("reads", reads_again, &i, "[fs] ReadFile into", 0);
     same_trace("other calls", other_calls, NULL, "(save sync, DM_SAVE_SYNC, covers the first user's save only)", 0);
+    same_trace("button labels", labels, NULL, "served with A/B and X/Y swapped in 1 font(s)", 0), same_trace("X and Y", labels, "2", "served with X/Y swapped in 1 font(s)", 0), same_trace("no labels", labels, "1", "MountRom 0", 0);
     for (int i = 0; i < 9; i++) same_trace("the host stops", game_ends, &i, "FATAL", 1);
     for (int i = 0; i < runs; i++) same_trace("at random", at_random, &i, "save commit #", 0);
     char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", root); if (system(cmd)) return 2;

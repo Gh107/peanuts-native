@@ -53,7 +53,7 @@ class TestServicesOldC(unittest.TestCase):
             zstd = Path(t) / "zstd.o"
             plat_inc(Path(t))
             subprocess.run([HOST_CC, "-O1", "-w", "-c", ROOT / "third_party/zstd/zstddeclib.c", "-o", zstd], check=True)
-            self.same("fs", f"-I{t}", "-DDM_NUP_ZSTD", "-DDM_NSP_DIRECT", "-Wno-unused-variable", "-Wno-misleading-indentation", zstd)
+            self.same("fs", f"-I{t}", f"-I{ROOT / 'crates/rt-horizon/tests/old_c'}", "-DDM_NUP_ZSTD", "-DDM_NSP_DIRECT", "-Wno-unused-variable", "-Wno-misleading-indentation", zstd)
 
     def test_misc(self) -> None:
         self.same("misc")

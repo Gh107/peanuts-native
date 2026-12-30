@@ -178,6 +178,6 @@ function	user_save_exists			moved	crates/rt-horizon/src/host_os/fs/save.rs::user
 branch	#ifdef DM_NSP_DIRECT	aoc_dir		gone			dead: the Android host always has it
 branch	#ifdef DM_NSP_DIRECT	img_open		gone			dead: the Android host always has it
 branch	#ifdef DM_NUP_ZSTD			gone			dead: the Android host always has it
-branch	#ifndef DM_GAME_ROMFS_SUBST			gone			replaced by the profile's list in fs.rs dm_fs_init
+branch	#ifndef DM_GAME_ROMFS_SUBST			gone			replaced by the profile's list in fs.rs set_profile
 branch	if (app != DM_GAME_PROGRAM_ID)	HLE_FORCE(_ZN2nn2fs21MountSaveDataReadOnlyEPKcNS_13ApplicationIdERKNS_7account3UidE)		moved	crates/rt-horizon/src/host_os/fs/save.rs::mount_read_only	tests/test_services_old_c.py::TestServicesOldC.test_fs	
 branch	if (id != SYSDATA_MIIMODEL || snprintf(dir, n, "%s_sysdata/%016llx", envdir("DM_TEMP", "run/platform/temp", t, sizeof t), (unsigned long long)id) >= (int)n)	sysdata_dir		moved	crates/rt-horizon/src/host_os/fs/content.rs::system_data	tests/test_services_old_c.py::TestServicesOldC.test_fs	

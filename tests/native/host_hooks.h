@@ -81,7 +81,7 @@ enum { RES_PATH_NOT_FOUND = 0x202, RES_PATH_EXISTS = 0x402, RES_DIR_NOT_EMPTY = 
 enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 4, ENT_DIR = 0, ENT_FILE = 1, DIRMODE_DIR = 1, DIRMODE_FILE = 2, MAX_MOUNT = 512 };
 typedef struct { char name[0x301]; uint8_t pad0[3]; int8_t type; uint8_t pad1[3]; int64_t size; } DirectoryEntry;
 #define FH_IN(h) ((uint64_t)(h) >> 4)   // the host's handle: a descriptor, or an entry of an image
-void dm_fs_init(uint64_t program, const char *title, const char *subst); int dm_fs_save_busy(void), dm_aoc_usable(int index);
+void pn_hz_host_os_init(const char *env, uint64_t program, const char *title, const char *subst); int dm_fs_save_busy(void), dm_aoc_usable(int index);
 void pn_test_fs_restart(void); int pn_test_fs_paths_free(void), pn_test_fs_entries(void); uint64_t pn_test_fs_commits(void);   // (host_os/fs/for_tests.rs)
 #define FS(ret, cname, mangled, params, args) SERVICE(pn_hle_fs_force, ret, cname, mangled, params, args)
 FS(Result, h_fs_QueryRomCache, "_ZN2nn2fs22QueryMountRomCacheSizeEPm", (size_t *out), (out))

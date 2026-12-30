@@ -88,12 +88,9 @@ struct Profile {
 }
 static PROFILE: OnceLock<Profile> = OnceLock::new();
 
-/// Called once before the game starts.
-///
 /// # Safety
 /// `title` and `subst` are C strings that stay.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dm_fs_init(program: u64, title: *const c_char, subst: *const c_char) {
+pub unsafe fn set_profile(program: u64, title: *const c_char, subst: *const c_char) {
     // SAFETY: the caller's contract.
     let (title, subst) = unsafe { (CStr::from_ptr(title), CStr::from_ptr(subst)) };
     let _ = PROFILE.set(Profile {

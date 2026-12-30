@@ -351,15 +351,28 @@ static TAKEOVERS: [ForceEntry; 2] = [
     },
 ];
 
-/// Called before the modules are loaded, with the profile's `game_env`.
+/// Called before the modules are loaded, with the profile's `game_env`, the title, as a number and as text, and `romfs_substitute`, the
+/// other files for damaged ones of the RomFS.
 ///
 /// C has to call something of this file: that takes it out of the archive, and the two tables above with it.
 ///
 /// # Safety
-/// `profile_env` is a C string that stays valid.
+/// C strings that stay valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_host_os_init(profile_env: *const c_char) {
+pub unsafe extern "C" fn pn_hz_host_os_init(
+    profile_env: *const c_char,
+    program: u64,
+    title: *const c_char,
+    romfs_subst: *const c_char,
+) {
     game_env::set_profile(profile_env);
+    #[cfg(any(target_os = "android", feature = "c-services"))]
+    // SAFETY: the caller's contract.
+    unsafe {
+        fs::set_profile(program, title, romfs_subst);
+    }
+    #[cfg(not(any(target_os = "android", feature = "c-services")))]
+    let _ = (program, title, romfs_subst);
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

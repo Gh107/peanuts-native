@@ -195,7 +195,7 @@
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/dm.h": 204,
+    "engine/host/dm.h": 203,
     "engine/host/dm_input.h": 63,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
@@ -242,7 +242,6 @@
     "engine/host/romfs_image.h": 19,
     "engine/host/tests/memory_profile/game_profile.h": 16,
     "engine/host/tests/memu/memu_fixtures.h": 105,
-    "engine/host/tests/nup_fixture_zst.h": 55,
     "engine/host/tests/stub_aaudio/asm/sigcontext.h": 3,
     "engine/host/tests/stub_android/android/log.h": 10,
     "engine/host/tests/stub_media/media/NdkMediaCodec.h": 25,
@@ -353,7 +352,7 @@
     "engine/host/tests/t_pack_modules.c": 37,
     "engine/host/tests/t_pad_motion.c": 73,
     "engine/host/tests/t_pause_native_wait.c": 359,
-    "engine/host/tests/t_pctl.c": 62,
+    "engine/host/tests/t_pctl.c": 63,
     "engine/host/tests/t_peanuts_audren_svc.c": 55,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,

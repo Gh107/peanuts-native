@@ -36,6 +36,6 @@ int dm_game_imports(const char *prefix) { (void)prefix; return game_imports; }
 static int g_nfail, g_lasterr;
 static void told(void *ctx, int err) { (void)ctx; g_nfail++; g_lasterr = err; }
 void nxhost_save_failed_callback(void (*)(void *ctx, int err), void *ctx);
-__attribute__((constructor)) static void fs_host_start(void) { nxhost_save_failed_callback(told, NULL); dm_fs_init(0x0100000000abcdef, "0100000000ABCDEF", ""); }
+__attribute__((constructor)) static void fs_host_start(void) { nxhost_save_failed_callback(told, NULL); pn_hz_host_os_init("", 0x0100000000abcdef, "0100000000ABCDEF", ""); }
 // A later setenv, seen by the file system
 static void set_env(const char *name, const char *value) { if (value) setenv(name, value, 1); else unsetenv(name); pn_rt_env_refresh(); }
