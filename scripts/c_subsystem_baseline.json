@@ -188,7 +188,7 @@
     "engine/gfx/vk_android/vka_readback.h": 114,
     "engine/gfx/vk_android/vka_readback.inc": 289,
     "engine/gfx/vk_android/vka_readiness.c": {
-      "ceiling": 845,
+      "ceiling": 842,
       "exception": "enable VK_KHR_portability_subset when offered by the driver"
     },
     "engine/gfx/vk_android/vka_replay.c": 575,

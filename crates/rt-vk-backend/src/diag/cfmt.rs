@@ -118,9 +118,90 @@ pub(super) fn strtol(s: &[u8], at: &mut usize) -> i32 {
     v as i32
 }
 
+/// Quote a readiness report field, preserving UTF-8 and escaping JSON control
+/// characters. Return the length before the NUL, or room if the field was cut.
+///
+/// # Safety
+/// A non-null input is a C string. For nonzero room, out is an exclusive
+/// buffer of that many bytes, disjoint from the input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_json_string(
+    out: *mut std::ffi::c_char,
+    room: usize,
+    input: *const std::ffi::c_char,
+) -> usize {
+    if room == 0 || out.is_null() {
+        return room;
+    }
+    // SAFETY: the caller provides room writable bytes.
+    let dst = unsafe { std::slice::from_raw_parts_mut(out.cast::<u8>(), room) };
+    let bytes = if input.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: the non-null string is terminated and separate from dst.
+        unsafe { std::ffi::CStr::from_ptr(input) }.to_bytes()
+    };
+    let mut len = 0;
+    let mut emit = |part: &[u8]| {
+        for &byte in part {
+            if len == room {
+                break;
+            }
+            dst[len] = byte;
+            len += 1;
+        }
+    };
+    const HEX: &[u8] = b"0123456789abcdef";
+    emit(b"\"");
+    for &c in bytes {
+        match c {
+            b'"' | b'\\' => emit(&[b'\\', c]),
+            b'\n' => emit(br"\n"),
+            b'\r' => emit(br"\r"),
+            b'\t' => emit(br"\t"),
+            0..=31 => emit(&[
+                b'\\',
+                b'u',
+                b'0',
+                b'0',
+                HEX[(c >> 4) as usize],
+                HEX[(c & 15) as usize],
+            ]),
+            _ => emit(&[c]),
+        }
+    }
+    emit(b"\"");
+    dst[len.min(room - 1)] = 0;
+    len
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readiness_strings_fit_or_keep_a_terminated_prefix() {
+        let input = c"a\"\\\n\r\t\x1f\xc3\xa9";
+        let want = b"\"a\\\"\\\\\\n\\r\\t\\u001f\xc3\xa9\"";
+        for room in 0..=want.len() + 1 {
+            let mut dst = [0xa5u8; 48];
+            // SAFETY: room fits in dst and the input is static.
+            let n = unsafe { pn_vkb_json_string(dst.as_mut_ptr().cast(), room, input.as_ptr()) };
+            assert_eq!(n, want.len().min(room));
+            assert_eq!(dst[room], 0xa5);
+            if room > 0 {
+                assert_eq!(&dst[..room - 1], &want[..room - 1]);
+                assert_eq!(dst[room - 1], 0);
+            }
+        }
+        let mut empty = [0u8; 3];
+        // SAFETY: each of the three output bytes is writable, input may be null.
+        assert_eq!(
+            unsafe { pn_vkb_json_string(empty.as_mut_ptr().cast(), 3, std::ptr::null()) },
+            2
+        );
+        assert_eq!(&empty, b"\"\"\0");
+    }
 
     #[test]
     fn g_matches_printf() {
