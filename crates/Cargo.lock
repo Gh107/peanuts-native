@@ -43,6 +43,7 @@ dependencies = [
  "pnk-format",
  "rewriter",
  "rt-config",
+ "serde",
  "serde_json",
  "shader-split",
  "spv-passes",
