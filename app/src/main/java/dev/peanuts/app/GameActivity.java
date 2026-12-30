@@ -1144,7 +1144,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // DM_ROMFS_OVERLAY is ':'-separated, first root to have the file wins, hle_fs.c:375-388/1289-1326); replaces the scene's own line above
             // only when a mod actually has a romfs (env is applied setenv-overwrite style, so the last DM_ROMFS_OVERLAY line here wins \u2014 same rule
             // the scene comment above already relies on for the user's own env.txt). DM_CHEATS stages the enabled mods' cheats into one folder
-            // (hle_cheats.c reads a single flat folder by build ID); a "code" mod's exefs/exefs_patches never reach this process at all.
+            // (host_os/cheats.rs reads a single flat folder by build ID); a "code" mod's exefs/exefs_patches never reach this process at all.
             String modOverlay = dev.peanuts.mods.ModRuntime.romfsOverlayEnv(this, modHome, id, sceneOverlay, packDir);   // mods beside the game; packDir: a code mod's files only with its build
             if (modOverlay != null) env.add(modOverlay);
             String modShaders = dev.peanuts.mods.ModRuntime.shadersEnv(modHome, id, packDir, BuildConfig.NX_DMSH_VK_CHAIN);   // the same mods' own shaders (vka_shader.c)

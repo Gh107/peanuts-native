@@ -42,6 +42,9 @@ class TestServicesOldC(unittest.TestCase):
     def test_offline_and_the_co_op_node(self) -> None:
         self.same("offline")
 
+    def test_cheats(self) -> None:
+        self.same("cheats")
+
     def test_misc(self) -> None:
         self.same("misc")
 

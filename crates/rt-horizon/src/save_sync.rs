@@ -90,7 +90,7 @@ fn check(r: i32) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
-fn close(file: File) -> io::Result<()> {
+pub(crate) fn close(file: File) -> io::Result<()> {
     unsafe extern "C" {
         fn close(fd: i32) -> i32;
     }

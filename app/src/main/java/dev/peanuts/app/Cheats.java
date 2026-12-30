@@ -21,7 +21,7 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * The launcher's side of the host's cheat engine (engine/host/hle_cheats.c), for a game whose profile has
+ * The launcher's side of the host's cheat engine (crates/rt-horizon/src/host_os/cheats.rs), for a game whose profile has
  * cheats rows (game.tsv; build.gradle cheatsOf, Profile.cheats). No Android classes: CheatsJvmTest runs it on the JVM (packer/tests/test_android_cheats.py).
  * <ul>
  * <li>The rule: with the game's Game settings › Cheats off, nothing is passed to the host (no DM_CHEATS) and the in-game panel lists no cheat ({@link #env}, {@link #panel}).</li>
@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream;
  * <li>Export / import of the imported files and the toggles as one .zip: cheats/&lt;file&gt;.txt and toggles.json ({@link #exportZip}, {@link #importZip}). It touches
  *     nothing but the game's cheats folder: never a save.</li>
  * </ul>
- * The entries are read as the host reads them (hle_cheats.c parse_file): a line starting with [Name] or {Name} (after spaces) starts an entry, {Name} the master
+ * The entries are read as the host reads them (host_os/cheats.rs parse_file): a line starting with [Name] or {Name} (after spaces) starts an entry, {Name} the master
  * (always on, never listed); words of 8 hex digits (or runs of them) are code; an entry without code words is a label (credits, or EdiZon's [--SectionStart:X--] /
  * [--SectionEnd:X--] markers, which give the entries between them a section); a duplicate name's later entries are keyed "Name #2", "Name #3" (cheat_key).
  */

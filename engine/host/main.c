@@ -134,7 +134,7 @@ static void host_preload(int argc, char **argv) {
     load_modules(argv[1], names, n);
     pn_pnk_tune_init_from_env(dm_main_build());
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) pn_hz_ue_cvar_main(g_mod[i].base, g_mod[i].ue_cvar, (size_t)g_mod[i].n_ue_cvar, DM_GAME_UE_TEXTURE_POOL, pn_mem_ue_pool_target_mb(DM_GAME_UE_TEXTURE_POOL, false), plat_mem_read, dm_guest_write_prepare);   // rt-horizon ue_cvar.rs, for dm_ue_cvar_tick
-    dm_cheats_init();   // the Atmosphère cheat files for this build (hle_cheats.c): picked by first 16 hex digits of main's build ID, which the loader knows now
+    dm_cheats_init(DM_GAME_PROGRAM_ID);   // the Atmosphère cheat files for this build (rt-horizon host_os/cheats.rs): picked by first 16 hex digits of main's build ID, which the loader knows now
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)
     uint64_t ta = now_ns();
     probe_install();   // DM_PROBE probes (for diagnostics)

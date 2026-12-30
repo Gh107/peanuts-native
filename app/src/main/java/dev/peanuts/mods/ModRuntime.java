@@ -11,13 +11,13 @@ import java.util.List;
 /**
  * Play-time wiring for {@link ModStore} (DESIGN-MODS.md "Launch hook"/"Cheats"): called from {@code GameActivity.start()}'s env assembly, once per
  * launch, to turn the enabled mods into the two env lines the host already understands — no new host mechanism, both already exist and are tested
- * (engine/host/tests/t_fs.c "base + overlay" for the overlay; engine/host/hle_cheats.c's own build-ID scan for cheats):
+ * (engine/host/tests/t_fs.c "base + overlay" for the overlay; crates/rt-horizon/src/host_os/cheats.rs's own build-ID scan for cheats):
  * <ul>
  * <li>{@code DM_ROMFS_OVERLAY=<dir1>:<dir2>:...} — hle_fs.c:222-223 reads it once per {@code rom} mount; {@code rom_overlay_path} (hle_fs.c:375-388)
  *     checks the roots in that order and the <b>first one that has the file wins</b>; {@code dir_snapshot} (hle_fs.c:1289-1326) unions every root's
  *     directory listing so files the mods don't touch still show from the base RomFS. No copying: the directories are read live, so this is cheap
  *     even for a multi-GB romfs mod.</li>
- * <li>{@code DM_CHEATS=<folder>} — hle_cheats.c scans one flat folder (plus its {@code atmosphere/contents/<tid>/cheats} tree) for
+ * <li>{@code DM_CHEATS=<folder>} — host_os/cheats.rs scans one flat folder (plus its {@code atmosphere/contents/<tid>/cheats} tree) for
  *     {@code <build id>.txt} by name; only one folder is ever read, so two enabled mods' cheats are staged (copied, not symlinked — shared storage
  *     refuses symlinks, the same FUSE limit {@code GameActivity}'s own DLC-link comment notes) into one folder under the app's own files, first
  *     enabled mod's file winning a same-named collision.</li>

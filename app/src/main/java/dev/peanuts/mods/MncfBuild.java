@@ -326,7 +326,7 @@ public final class MncfBuild {
 
     /**
      * At most this many cheats are lowered together: the converter keeps Atmosphère's limit of 127 entries a file (spec section 15), and Peanuts' host
-     * takes more (CHEAT_MAX in engine/host/hle_cheats.c), so a source with more is lowered in parts
+     * takes more (CHEAT_MAX in crates/rt-horizon/src/host_os/cheats.rs), so a source with more is lowered in parts
      */
     static final int LOWER_PART = 127;
 

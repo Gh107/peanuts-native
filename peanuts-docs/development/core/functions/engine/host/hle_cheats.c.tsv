@@ -16,9 +16,110 @@ function	tsv_split			moved	crates/rt-horizon/src/cheat_file.rs::read_meta	crates
 function	value_word			moved	crates/rt-horizon/src/cheat_vm.rs::pn_hz_cheat_value_word	crates/rt-horizon/src/cheat_vm.rs::value_words_and_buttons	
 function	vm_skip			moved	crates/rt-horizon/src/cheat_vm.rs::skip	crates/rt-horizon/src/cheat_vm.rs::skipped_blocks_step_over_nested_ones	
 function	width_ok			moved	crates/rt-horizon/src/cheat_vm.rs::decode	crates/rt-horizon/src/cheat_vm.rs::verdicts_name_the_first_word_that_cannot_run	
-function	type_width			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_width	crates/rt-horizon/src/cheat_file.rs::live_editor_uses_the_compiler_width
-function	value_less			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_less	crates/rt-horizon/src/cheat_file.rs::never_decrease_compares_typed_values
-function	name_is_build			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct
-function	name_hex16			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct
-function	toggles			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_policy	crates/rt-horizon/src/cheat_file.rs::pass_order_and_transient_switches
-function	pass_runs			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_policy	crates/rt-horizon/src/cheat_file.rs::pass_order_and_transient_switches
+function	type_width			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_width	crates/rt-horizon/src/cheat_file.rs::live_editor_uses_the_compiler_width	
+function	value_less			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_less	crates/rt-horizon/src/cheat_file.rs::never_decrease_compares_typed_values	
+function	name_is_build			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct	
+function	name_hex16			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_build	crates/rt-horizon/src/cheat_file.rs::file_build_prefix_and_stem_are_distinct	
+function	toggles			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_policy	crates/rt-horizon/src/cheat_file.rs::pass_order_and_transient_switches	
+function	pass_runs			moved	crates/rt-horizon/src/cheat_file.rs::pn_hz_cheat_policy	crates/rt-horizon/src/cheat_file.rs::pass_order_and_transient_switches	
+function	addr_name			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	alias_setup			gone			dead: no platform left has an alias of main, code goes through the stop of the threads (cheats/code.rs)
+function	changed_hit			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::may_write_main	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	changed_load			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::read_changed	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_break			moved	crates/rt-horizon/src/host_os/cheats.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_fail			moved	crates/rt-horizon/src/host_os/cheats.rs::missed	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_key			moved	crates/rt-horizon/src/host_os/cheats.rs::key	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_kill			moved	crates/rt-horizon/src/host_os/cheats.rs::stop	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_policy			moved	crates/rt-horizon/src/host_os/cheats.rs::policy	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_read			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_tick_thread			moved	crates/rt-horizon/src/host_os/cheats.rs::tick	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheat_write			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	cheats_pass			moved	crates/rt-horizon/src/host_os/cheats.rs::pass	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	collect_dir			moved	crates/rt-horizon/src/host_os/cheats/files.rs::candidates	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	dm_cheat_flags_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_kind_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_name_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_note_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_on_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_pair_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_preview			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_section_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_set			moved	crates/rt-horizon/src/host_os/cheats.rs::nxhost_cheat_set	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	dm_cheat_toggle			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_type_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_value_bounds			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_value_get			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_value_set			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheat_why_at			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_build			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_dir_path			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_exit			moved	crates/rt-horizon/src/host_os/cheats.rs::dm_cheats_exit	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	dm_cheats_found			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_init			moved	crates/rt-horizon/src/host_os/cheats.rs::dm_cheats_init	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	dm_cheats_master			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_master_set			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_ncheats			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_nothers			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_nskipped			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_nsources			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_other			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_other_version			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_present			moved	crates/rt-horizon/src/host_os/cheats.rs::dm_cheats_present	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	dm_cheats_reload			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_report			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_safe			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_safe_restore			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_skipped_name			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_skipped_why			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_source			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dm_cheats_version			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	dry_line			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	entry_take			moved	crates/rt-horizon/src/host_os/cheats.rs::new	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	files_drain			moved	crates/rt-horizon/src/host_os/cheats/files.rs::drain	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	files_queue			moved	crates/rt-horizon/src/host_os/cheats/files.rs::queue	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	files_queue_make			moved	crates/rt-horizon/src/host_os/cheats/files.rs::queue	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	flag_file			moved	crates/rt-horizon/src/host_os/cheats/files.rs::flag	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	folder_flags			moved	crates/rt-horizon/src/host_os/cheats.rs::dm_cheats_init	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	guest_page_read			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	guest_page_write			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	load_all			moved	crates/rt-horizon/src/host_os/cheats/files.rs::load	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	main_rx_end			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::text_end	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	main_write_check			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::may_write_main	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	main_write_pages			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	mem_read			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	meta_head			moved	crates/rt-horizon/src/host_os/cheats/files.rs::newest_other_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	nd_step			moved	crates/rt-horizon/src/host_os/cheats.rs::keep_highest	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	newest_other_enabled			moved	crates/rt-horizon/src/host_os/cheats/files.rs::newest_other_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	note_settle			moved	crates/rt-horizon/src/host_os/cheats.rs::forget_note	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	nxhost_cheat_set			moved	crates/rt-horizon/src/host_os/cheats.rs::nxhost_cheat_set	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	parse_file			moved	crates/rt-horizon/src/host_os/cheats/files.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	peek			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	profile_version			gone			dead: the version was only shown by the Mac's panel
+function	read_file			moved	crates/rt-horizon/src/host_os/cheats/files.rs::read_file	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	region_base			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::base	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	region_ready			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::base	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	report_build			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	running_update			gone			dead: safe mode was the Mac's, the function returned at once
+function	running_write			gone			dead: safe mode was the Mac's, the function returned at once
+function	scan_dirs			moved	crates/rt-horizon/src/host_os/cheats/files.rs::candidates	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	sources_scan			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	states_load			moved	crates/rt-horizon/src/host_os/cheats/files.rs::load_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	states_read			moved	crates/rt-horizon/src/host_os/cheats/files.rs::read_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	states_save			moved	crates/rt-horizon/src/host_os/cheats/files.rs::save_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	states_write			moved	crates/rt-horizon/src/host_os/cheats/files.rs::write_states	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	tick_start			moved	crates/rt-horizon/src/host_os/cheats/files.rs::start_ticking	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	toggle_locked			moved	crates/rt-horizon/src/host_os/cheats.rs::toggle	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	value_base			moved	crates/rt-horizon/src/host_os/cheats/files.rs::value	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	value_get			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	value_set_locked			moved	crates/rt-horizon/src/host_os/cheats/files.rs::set_value	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	value_text			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	values_load			moved	crates/rt-horizon/src/host_os/cheats/files.rs::load_values	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	values_save			gone			dead: only the Mac's menu and panel called it, and the Mac host is gone
+function	vm_read			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	vm_region			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::region	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	vm_run			moved	crates/rt-horizon/src/host_os/cheats.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	vm_write			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	where_get			moved	crates/rt-horizon/src/host_os/cheats/memory.rs::place	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	width_mask			moved	crates/rt-horizon/src/host_os/cheats/files.rs::value	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+branch	#ifdef DM_GAME_DISPLAY_VERSIONS	profile_version		gone			dead: the version was only shown by the Mac's panel
+branch	#ifdef DM_RUNTIME_PROFILE	profile_version		gone			dead: the version was only shown by the Mac's panel

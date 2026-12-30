@@ -196,7 +196,7 @@
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/dm.h": 247,
+    "engine/host/dm.h": 206,
     "engine/host/dm_input.h": 63,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
@@ -209,7 +209,6 @@
     "engine/host/hle.h": 99,
     "engine/host/hle_audio.c": 838,
     "engine/host/hle_audren.c": 576,
-    "engine/host/hle_cheats.c": 1483,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
@@ -346,7 +345,6 @@
     },
     "engine/host/tests/t_audren_work.c": 219,
     "engine/host/tests/t_bigstack.c": 147,
-    "engine/host/tests/t_cheats.c": 921,
     "engine/host/tests/t_codec_video.c": 227,
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
@@ -407,7 +405,6 @@
     "engine/host/tests/t_pause_native_wait.c": 359,
     "engine/host/tests/t_pctl.c": 65,
     "engine/host/tests/t_peanuts_audren_svc.c": 55,
-    "engine/host/tests/t_peanuts_cheats_plat.c": 57,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,
     "engine/host/tests/t_peanuts_frametime.c": 64,
@@ -529,8 +526,6 @@
     "engine/peanuts/peanuts.h": 40,
     "engine/peanuts/peanuts_amiibo.c": 393,
     "engine/peanuts/peanuts_audiosync.h": 25,
-    "engine/peanuts/peanuts_cheats.h": 20,
-    "engine/peanuts/peanuts_cheats.inc": 431,
     "engine/peanuts/peanuts_frametime.h": 18,
     "engine/peanuts/peanuts_graph.h": 13,
     "engine/peanuts/peanuts_jni.c": 123,

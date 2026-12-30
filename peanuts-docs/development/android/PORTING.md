@@ -67,19 +67,19 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `hle_thread.c`, `hle_movie.c` | `pthread_setname_np(name)` | `pthread_setname_np(self, name)`, printable ASCII cut to 15 bytes (`rt-scheduler/src/thread_name.rs`) | done |
 | `hle_svc.c` | `pthread_get_stackaddr_np`, `pthread_get_stacksize_np` | `pthread_getattr_np` + `pthread_attr_getstack` | done |
 | `hle_movie.c` | `pthread_cond_timedwait_relative_np` | `pthread_cond_clockwait(CLOCK_MONOTONIC)` | done |
-| `crash.c`, `probe.c`, `hle_thread.c`, `hle_cheats.c`, `hle_fpslock.c`, `rt-horizon/src/ue_cvar.rs`, `hle_svc.c`, `hle_movie.c`, `crates/rt-nvn/src/host/textures.rs` | `vm_read_overwrite`, `vm_write` (kernel copies that fail instead of faulting) | `process_vm_readv` / `process_vm_writev` on our own pid; a pipe copy for reads if seccomp refuses them (`plat_mem_read`, `plat_mem_write`) | done |
+| `crash.c`, `probe.c`, `hle_thread.c`, `host_os/cheats.rs`, `hle_fpslock.c`, `rt-horizon/src/ue_cvar.rs`, `hle_svc.c`, `hle_movie.c`, `crates/rt-nvn/src/host/textures.rs` | `vm_read_overwrite`, `vm_write` (kernel copies that fail instead of faulting) | `process_vm_readv` / `process_vm_writev` on our own pid; a pipe copy for reads if seccomp refuses them (`plat_mem_read`, `plat_mem_write`) | done |
 | `hle_fs.c`, `rt-horizon ue_malloc/heap.rs`, `probe.c` | `vm_region_64`, `mach_vm_region` | `/proc/self/maps` (`plat_mem_region`) | done |
-| `hle_cheats.c`, `probe.c` | `mach_vm_remap` (a writable alias of main's code, the write watch) | a second `mmap` of a memfd, which needs memfd-backed modules in the loader (`plat_mem_alias`) | stub: cheats write data only |
+| `host_os/cheats.rs`, `probe.c` | `mach_vm_remap` (a writable alias of main's code, the write watch) | a second `mmap` of a memfd, which needs memfd-backed modules in the loader (`plat_mem_alias`) | stub: cheats write data only |
 | `crates/rt-nvn/src/host/virtual_pools.rs` | `vm_remap` (NVN virtual pools aliasing physical pools) | the placed Vulkan memory design below: pools are sub-ranges of guest RAM, a virtual pool is a second placed mapping | stub: physical pools done (`vka_mem.c`), virtual pools have no GPU side |
 | `loader.c` | `vm_remap` of signed `__TEXT` sections (iOS embedding) | not needed: Android takes the macOS path (mmap RW, copy, mprotect RX), which the probe found allowed | done |
-| `crash.c`, `probe.c`, `hle_cheats.c` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
+| `crash.c`, `probe.c`, `host_os/cheats.rs` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
 | `crash.c`, `probe.c`, `hle_thread.c` | `uc_mcontext->__ss` / `__ns` / `__es` | `uc_mcontext.regs` / `sp` / `pc` / `pstate`; the `fpsimd_context` and `esr_context` records of `__reserved` (`PLAT_UC_*`, `plat_uc_fpsimd`, `plat_uc_esr`) | done |
 | `loader.c`, `hle.c`, `crates/rt-nvn/src/slots.rs` | `getsectiondata(&_mh_execute_header, "__DATA", …)` | ELF sections `swhle`, `swforce`, `swnvn` bounded by `__start_` / `__stop_` (`plat_table`) | done |
 | `loader.c`, `host_os/ro.rs`, `rt-horizon/src/save_sync.rs`, `crates/rt-nvn/src/host/programs.rs` | CommonCrypto SHA-256 | a FIPS 180-4 implementation in `plat_android.c` (`plat_sha256_*`); the program keys: the `sha2` crate (`crates/rt-nvn/src/programs.rs`). No AES or other hash is used by the host | done |
 | `crates/rt-nvn/src/host/programs.rs` | `CFDictionary` (program keys) | a table by the program's serial (`crates/rt-nvn/src/programs.rs`) | done |
 | `rt-horizon ue_malloc/heap.rs` | `malloc_create_zone`, `malloc_zone_*`, `malloc_size`, `malloc_good_size` | the process heap (Scudo) and `malloc_usable_size` (`plat_zone_*`) | done |
 | `hle_audio.c`, `tests/t_audio_spsc.c` | `dispatch_semaphore` | POSIX `sem_t`, `sem_clockwait` (`plat_sem_*`) | done |
-| `hle_cheats.c` | `dispatch_queue` with blocks | a worker thread with a job list; the blocks became functions with a context (`plat_queue_*`) | done |
+| `host_os/cheats.rs` | `dispatch_queue` with blocks | a worker thread with a job list; the blocks became functions with a context (`plat_queue_*`) | done |
 | `host_os/lifecycle.rs` | `dispatch_after`, `DISPATCH_SOURCE_TYPE_SIGNAL` | a sleeping thread; a self-pipe signal handler and a reader thread (`plat_after_ns`, `plat_on_signal`) | done |
 | `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `clonefile` | a full copy of the tree with xattrs and times: no copy-on-write on ext4 / f2fs (`plat_clone_tree`) | done (slower) |
 | `hle_fs.c`, `rt-horizon/src/save_sync.rs` | `renamex_np(RENAME_SWAP)` | file renames into the save folder under a roll-forward journal (`plat_rename_swap`; no `RENAME_EXCHANGE`, which would replace the folder a sync tool watches) | done |

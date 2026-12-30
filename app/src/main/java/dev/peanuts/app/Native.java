@@ -233,9 +233,9 @@ public final class Native {
     /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; hle_fpslock.c nxhost_fps_hold60_set) */
     static native void hold60Set(boolean on);
     /** A cheat on or off while the game runs, by its key (Cheats.Entry.key: the name, "Name #2" for a duplicate's second entry), for a game started with its Cheats switch on
-     *  (hle_cheats.c nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */
+     *  (host_os/cheats.rs nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */
     static native int cheatSet(String key, boolean on);
-    // every cheat's state and a reload of the cheat file while the game runs (engine/peanuts/peanuts_cheats.inc nxhost_cheat_status / nxhost_cheats_reload)
+    // every cheat's state and a reload of the cheat file while the game runs (crates/rt-horizon/src/host_os/cheats/code.rs nxhost_cheat_status / nxhost_cheats_reload)
     /** Every entry of the loaded cheat file, for a panel to poll: a line each, file order, "key\tstate\tflags\treason". key: as cheatSet takes it. state: on, off,
      *  refused, unsupported, master, label. flags, a comma list (unknown ones ignored): code (wrote main's code this run), hold (waits on a button), wait (a code write
      *  waits for the game's threads). reason: "" or "token:detail", tokens rewritten, nolist, region, unsupported, other, access, wait. null: no cheats loaded, or not in this host */

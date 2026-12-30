@@ -213,12 +213,6 @@ $(B)/t_nro: t_nro.c ../loader.c ../../../tests/native/host_hooks.h ../hle.h ../d
 .PHONY: nro
 nro: $(B)/t_nro
 	$(B)/t_nro
-# the cheat engine (hle_cheats.c, compiled into the test with stubs for the loader, the heap and the keys)
-$(B)/t_cheats: t_cheats.c ../hle_cheats.c ../dm.h ../dm_input.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_cheats.c $(call RT_LINK,horizon)
-.PHONY: cheats
-cheats: $(B)/t_cheats
-	TMPDIR="$(abspath $(B))" $(B)/t_cheats
 # Regenerated on every make (FORCE), by the host Makefile: a header from an older game.py lacks newer defines; game.py writes it only when it changes, so an unchanged header rebuilds no test
 $(GAME_H): FORCE
 	$(MAKE) -C .. game_profile GAME=$(GAME)
@@ -870,22 +864,6 @@ peanuts-yieldpace: $(B)/t_peanuts_yieldpace
 peanuts-host: peanuts-yieldpace
 $(B)/t_peanuts_yieldpace: t_peanuts_yieldpace.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_yieldpace.c $(call RT_LINK,scheduler) $(PLAT_LIB)
-# t_cheats_android: t_cheats.c built as if for Android (its case "code cheats on Android": engine/peanuts/peanuts_cheats.inc, main's code written with the game's threads
-# stopped: compare before write, put back on off, a rewritten site refused, a key flip, threads that do not stop, a thread inside, reload), over t_peanuts_cheats_plat.c
-.PHONY: peanuts-cheats
-peanuts-cheats: $(B)/t_cheats_android
-	TMPDIR="$(abspath $(B))" $(B)/t_cheats_android 2> $(B)/t_cheats_android.log
-peanuts-host: peanuts-cheats
-$(B)/t_cheats_android: t_cheats.c t_peanuts_cheats_plat.c ../hle_cheats.c ../../peanuts/peanuts_cheats.h ../../peanuts/peanuts_cheats.inc ../dm.h ../dm_input.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -I.. $(GINC) -o $@ t_cheats.c t_peanuts_cheats_plat.c $(call RT_LINK,horizon)
-# t_cheats_alias: the same file with PN_CODE 0, the path of every platform but Android (the Mac's): code written through a writable alias of main, here a memfd mapped
-# twice (t_peanuts_cheats_plat.c PN_TEST_ALIAS); upstream's cases of t_cheats.c, the Android case left out
-.PHONY: peanuts-cheats-alias
-peanuts-cheats-alias: $(B)/t_cheats_alias
-	TMPDIR="$(abspath $(B))" $(B)/t_cheats_alias 2> $(B)/t_cheats_alias.log
-peanuts-host: peanuts-cheats-alias
-$(B)/t_cheats_alias: t_cheats.c t_peanuts_cheats_plat.c ../hle_cheats.c ../../peanuts/peanuts_cheats.h ../../peanuts/peanuts_cheats.inc ../dm.h ../dm_input.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function $(PN_ASIF) -DPN_CODE=0 -DPN_TEST_ALIAS=1 -I.. $(GINC) -o $@ t_cheats.c t_peanuts_cheats_plat.c $(call RT_LINK,horizon)
 # t_peanuts_audren_svc: the audio renderer service of an SDK with no renderer of its own (crates/rt-horizon/src/audren_service.rs with host_os/sf.rs): a renderer on the
 # session it moves to the client, an update there and its close
 .PHONY: peanuts-audren-svc

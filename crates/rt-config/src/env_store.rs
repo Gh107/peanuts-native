@@ -470,6 +470,29 @@ pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
+/// What the start says of the cheats (`rt-horizon` `host_os/cheats.rs`).
+pub struct CheatEnv {
+    /// `DM_CHEATS`: their folder; without it `<DM_ROOT>/cheats`.
+    pub folder: Option<&'static CStr>,
+    pub root: Option<&'static CStr>,
+    /// `DM_CHEATS_ANY_BUILD=1`: with no file of this build, the folder's single file of another one.
+    pub any_build: bool,
+    /// `DM_CHEATS_ON=<name>,...`: cheats turned on at the start.
+    pub wanted: Option<&'static CStr>,
+    /// `DM_CHEATS_DEBUG`, set to anything: every applied write is logged.
+    pub debug: bool,
+}
+
+pub fn cheats() -> CheatEnv {
+    CheatEnv {
+        folder: pn_env_get("DM_CHEATS"),
+        root: pn_env_get("DM_ROOT"),
+        any_build: switch("DM_CHEATS_ANY_BUILD") == Some(true),
+        wanted: pn_env_get("DM_CHEATS_ON"),
+        debug: pn_env_get("DM_CHEATS_DEBUG").is_some(),
+    }
+}
+
 /// `DM_AOC_DIR`: the folder with the player's add-on content (`rt-horizon` `host_os`).
 pub fn add_on_dir() -> Option<&'static CStr> {
     pn_env_get("DM_AOC_DIR")

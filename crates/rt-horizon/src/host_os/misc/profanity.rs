@@ -9,7 +9,7 @@
 use super::super::guest_sym;
 use super::super::offline::{no_profanity, none_2nd, nothing, succeed};
 use rt_config::log::log;
-use std::ffi::{CStr, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::null;
 use std::sync::OnceLock;
 
@@ -17,7 +17,7 @@ type Address = *const c_void;
 
 unsafe extern "C" {
     /// `loader.c`: the guest module an address lies in, null for none.
-    fn module_of(address: Address) -> *mut c_void;
+    fn module_of(address: Address) -> *const c_char;
 }
 
 /// Offset to top, type info, then at most this many slots.

@@ -1,0 +1,10 @@
+kind	name	function	commit	fate	where	test	why
+function	plat_icache_invalidate			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_mem_alias			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_mem_read			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_mem_region			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_mem_write			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_queue_async			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_queue_create			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	plat_queue_drain			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases
+function	vm_copy			gone			replaced by compare_cheats_service.c (tests/test_services_old_c.py test_cheats), which has its cases

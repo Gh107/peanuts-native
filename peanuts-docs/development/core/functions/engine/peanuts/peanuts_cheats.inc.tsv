@@ -1,0 +1,25 @@
+kind	name	function	commit	fate	where	test	why
+function	nxhost_cheat_status			moved	crates/rt-horizon/src/host_os/cheats.rs::nxhost_cheat_status	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	nxhost_cheats_reload			moved	crates/rt-horizon/src/host_os/cheats.rs::nxhost_cheats_reload	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_bits			moved	crates/rt-horizon/src/host_os/cheats/code.rs::bits	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_code_read			moved	crates/rt-horizon/src/host_os/cheats/code.rs::read	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_code_write			moved	crates/rt-horizon/src/host_os/cheats/code.rs::write	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_forget			gone			dead: only t_cheats.c called it
+function	pn_holds			moved	crates/rt-horizon/src/cheat_vm.rs::waits_on_keys	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_load_after			moved	crates/rt-horizon/src/host_os/cheats/code.rs::follow	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_load_before			moved	crates/rt-horizon/src/host_os/cheats/code.rs::note	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_mem32			moved	crates/rt-horizon/src/host_os/cheats/code.rs::now	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_pass_begin			moved	crates/rt-horizon/src/host_os/cheats/code.rs::begin	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_pass_end			moved	crates/rt-horizon/src/host_os/cheats/code.rs::end	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_pass_end_queued			moved	crates/rt-horizon/src/host_os/cheats/code.rs::write_queue	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_put			moved	crates/rt-horizon/src/host_os/cheats.rs::field	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_q_cmp			gone			replaced by sort_unstable_by_key in cheats/code.rs end
+function	pn_queue			moved	crates/rt-horizon/src/host_os/cheats/code.rs::enqueue	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_queue_clear			moved	crates/rt-horizon/src/host_os/cheats/code.rs::clear_queue	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_reason			moved	crates/rt-horizon/src/host_os/cheats.rs::reason	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_rec_get			moved	crates/rt-horizon/src/host_os/cheats/code.rs::find	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_release			moved	crates/rt-horizon/src/host_os/cheats/code.rs::release	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_reload_locked			moved	crates/rt-horizon/src/host_os/cheats.rs::reload	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_runs			moved	crates/rt-horizon/src/host_os/cheats.rs::runs	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_wait_mark			moved	crates/rt-horizon/src/host_os/cheats/code.rs::delay	tests/test_services_old_c.py::TestServicesOldC.test_cheats	
+function	pn_why			moved	crates/rt-horizon/src/host_os/cheats.rs::reason	tests/test_services_old_c.py::TestServicesOldC.test_cheats	

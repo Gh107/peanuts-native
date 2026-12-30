@@ -507,7 +507,7 @@ void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
     if (buttons) *buttons = styles_set() ? r.buttons : 0;
     if (axes) for (int i = 0; i < 4; i++) axes[i] = styles_set() ? r.axes[i] : 0;
 }
-// The cheat VM's key mask (hle_cheats.c "all keys of the mask held"): the OR of every player's controller buttons
+// The cheat VM's key mask (host_os/cheats.rs "all keys of the mask held"): the OR of every player's controller buttons
 // (the keyboard / touch source's bits included) plus the eight stick-direction pseudo buttons of the merged axes —
 // one flat bitset, not exactly any one npad read (fill() publishes per-npad states with attributes, merges and
 // latches), and nothing here consumes a latch or bumps the sampling: the game's own reads keep them both. Mask bits:
