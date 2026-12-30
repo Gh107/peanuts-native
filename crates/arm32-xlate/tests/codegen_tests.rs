@@ -1662,7 +1662,8 @@ mod hw {
     #[test]
     fn a32_vfp_cvt_fixed_and_f16_match_interp() {
         // carry-over: CO-16 (out-of-range VCVT/VCVTR sets IOC without IXC)
-        let cvt_basic = words(&[
+        // From floating point: the inputs are s0 and d1.
+        let cvt_from_float = words(&[
             0xEEB7_4AC0, // vcvt.f64.f32 d4, s0
             0xEEB7_5BC1, // vcvt.f32.f64 s10, d1
             0xEEFD_5AC0, // vcvt.s32.f32 s11, s0
@@ -1673,6 +1674,10 @@ mod hw {
             0xEEBC_8A40, // vcvtr.u32.f32 s16, s0
             0xEEFD_8B41, // vcvtr.s32.f64 s17, d1
             0xEEBC_9B41, // vcvtr.u32.f64 s18, d1
+            0xEF00_0026, // svc #0x26
+        ]);
+        // From an integer in s2, which is the low half of d1, so these run on their own.
+        let cvt_from_int = words(&[
             0xEEF8_9AC1, // vcvt.f32.s32 s19, s2
             0xEEB8_AA41, // vcvt.f32.u32 s20, s2
             0xEEB8_BBC1, // vcvt.f64.s32 d11, s2
@@ -1685,13 +1690,25 @@ mod hw {
                 (1e20f32.to_bits(), (-1e20f64).to_bits()),
                 (f32::NAN.to_bits(), f64::INFINITY.to_bits()),
             ] {
-                compare_with_interp(
-                    &cvt_basic,
+                let (st, _) = compare_with_interp(
+                    &cvt_from_float,
                     BASE,
                     |s| {
                         s.set_s(0, s0);
                         s.set_d(1, d1);
-                        s.set_s(2, (-12345i32) as u32);
+                        s.fpscr = rmode << 22;
+                    },
+                    &[],
+                    &[],
+                );
+                assert_eq!(st.d(1), d1, "d1 is an input only");
+            }
+            for i in [-12345i32, 0x7FFF_FFFF, i32::MIN] {
+                compare_with_interp(
+                    &cvt_from_int,
+                    BASE,
+                    |s| {
+                        s.set_s(2, i as u32);
                         s.fpscr = rmode << 22;
                     },
                     &[],
@@ -2269,8 +2286,8 @@ mod hw {
         }
     }
 
-    /// A stop asked for after entry, by another thread, ends a direct back-edge loop, an
-    /// indirect self-jump through the dispatcher and a call/return loop that hits the ring every time.
+    /// A stop that another thread asks for 50 ms after it starts, just before the call, ends a direct back-edge
+    /// loop, an indirect self-jump through the dispatcher and a call/return loop that hits the ring every time.
     #[test]
     fn stops_after_entry_end_endless_loops() {
         use arm32_core::trampoline::enter_raw;
