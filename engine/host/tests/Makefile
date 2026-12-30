@@ -446,16 +446,16 @@ $(B)/t_android_raw32: t_android_raw32.c ../../include/pn_texture.h $(RT_LIB) | $
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_raw32.c $(call RT_LINK,texture)
 run: $(B)/t_android_raw32
 # uncompressed SPARSE plain-pool tracking and 2D_ARRAY / SPARSE plain mip mirroring (vka_sparse_plain.h; profile sparse_plain_all)
-$(B)/t_android_sparse_plain: t_android_sparse_plain.c $(VKA)/vka_sparse_plain.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_sparse_plain.c
+$(B)/t_android_sparse_plain: t_android_sparse_plain.c $(VKA)/vka_sparse_plain.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_sparse_plain.c $(call RT_LINK,vk_backend)
 run: $(B)/t_android_sparse_plain
 # Automatic defaults by driver: the rules and the "[auto]" log line (vka_auto.h; vka_dev.c auto_log)
 $(B)/t_android_auto: t_android_auto.c $(VKA)/vka_auto.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_auto.c
 $(B)/t_android_dgate: t_android_dgate.c ../../include/pn_engine_config.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_dgate.c $(call RT_LINK,config)
-$(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_presentpin.c
+$(B)/t_android_presentpin: t_android_presentpin.c $(VKA)/vka_presentpin.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_presentpin.c $(call RT_LINK,vk_backend)
 # a cube view's layer range, NVN cubes as Vulkan faces (rt-texture; vka_tex_desc.c cube_view_layers)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c ../../include/pn_texture.h $(RT_LIB) | $(B)
@@ -580,8 +580,8 @@ $(B)/t_android_glattr: t_android_glattr.c ../../include/pn_gpu_hal.h $(RT_LIB) |
 # GPU waits across NVN queues on the Android replay (engine/gfx/vk_android/vka_qsched.h): parks, producers, the SDK's predicates, syncs, timeline signals, safety valves
 $(B)/t_android_qsched: t_android_qsched.c $(VKA)/vka_qsched.h ../../include/pn_scheduler.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_qsched.c $(call RT_LINK,scheduler)
-$(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c -lpthread
+$(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c $(call RT_LINK,vk_backend)
 
 # NVN2 task and mesh draws through compute (rt-pso/src/memu): the fixtures in memu/ converted and validated by spirv-val when it is on the PATH; DM_VK_MEMU_LIB=<dmsh_vk.lib> adds every task and mesh module of a real library
 $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)

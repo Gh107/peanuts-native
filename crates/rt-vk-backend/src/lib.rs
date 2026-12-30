@@ -37,6 +37,8 @@ pub mod no_memory;
 pub mod part_wait;
 pub mod pipeline;
 pub mod present;
+/// cbindgen:ignore
+mod replay_helpers;
 pub mod sample_table;
 pub mod skip_warn;
 pub mod state;

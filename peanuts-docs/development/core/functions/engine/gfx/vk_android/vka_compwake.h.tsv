@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vkcw_sleep			moved	crates/rt-vk-backend/src/replay_helpers.rs::vkcw_sleep	engine/host/tests/t_android_compwake.c::main	
+function	vkcw_wake			moved	crates/rt-vk-backend/src/replay_helpers.rs::vkcw_wake	engine/host/tests/t_android_compwake.c::main	

@@ -6,11 +6,6 @@
 #include <stdint.h>
 
 // The completion thread, holding mu: sleeps while every submitted fence is done; *idle is set while it sleeps
-static inline void vkcw_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, int *idle, const uint64_t *done, const uint64_t *submitted) {
-    while (*done >= *submitted) { *idle = 1; pthread_cond_wait(cv, mu); *idle = 0; }
-}
+void vkcw_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, int *idle, const uint64_t *done, const uint64_t *submitted);
 // The replay, holding mu, after raising the submitted count: wakes the completion thread only if it sleeps. Returns whether it woke it
-static inline int vkcw_wake(pthread_cond_t *cv, int idle) {
-    if (idle) pthread_cond_broadcast(cv);
-    return idle;
-}
+int vkcw_wake(pthread_cond_t *cv, int idle);
