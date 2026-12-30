@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-int dm_sk_poll(void *fds, uint64_t n, int ms);                                                          // hle_net.c: eventfds, and nothing to wait on
+int dm_sk_poll(void *fds, uint64_t n, int ms);                                                          // host_os/net.rs: eventfds, and nothing to wait on
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv);
 
 // ---------- the switch and the table ----------
@@ -152,7 +152,7 @@ int pn_sock_nonblocking(int g) { return fd_host(g) >= 0 && atomic_load(&g_nb[g])
 // its LDN is open (an access point or a station, or after SetLocalNetworkMode(true)) is the co-op module's virtual socket, as it is without online play; every other
 // socket is Android's, on the internet. A game is in one of the two modes at a time: its local play opens the LDN before it makes its sockets and closes it after.
 // The virtual descriptors (COOP_FD_BASE.., DM_COOP_FD_MAX of them) are never handed out here (fd_new), so each call tells the two apart by number; a virtual
-// socket's errors come back in Linux's numbers (dm_coop_ret) and are this thread's socket error too. Poll and Select pass virtual descriptors to hle_net.c (below)
+// socket's errors come back in Linux's numbers (dm_coop_ret) and are this thread's socket error too. Poll and Select pass virtual descriptors to host_os/net.rs (below)
 static _Atomic int g_local_mode;   // nn::nifm::SetLocalNetworkMode
 static int coop_fd(int g) { return fd_host(g) < 0 && dm_coop_vfd(g); }
 static long coop_ret(int64_t r) { int x = dm_coop_ret(r); if (x < 0) t_err = dm_sk_geterr(); return x; }
@@ -173,7 +173,7 @@ static int coop_socket(int dom, int type, int proto, int *fd) {   // 1 when the 
 
 // ---------- waits: a blocking call releases the game's core ----------
 // A thread that blocks in a socket or ssl call is in a native wait of the game's thread (hle_thread.c dm_thread_native_wait), as upstream's Poll and Select are since #610
-// (hle_net.c sk_sleep_ns): it gives its core up while it waits, and a stop of all threads does not wait for it. The wait is cut into slices of at most 100 ms, each
+// (host_os/net.rs, as its waits): it gives its core up while it waits, and a stop of all threads does not wait for it. The wait is cut into slices of at most 100 ms, each
 // bracketed on its own and with no lock held, so the thread comes back between slices: one wait never holds a core, or a stop, for longer than a slice.
 static int64_t mono_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000; }
 static int poll_slice(struct pollfd *p, nfds_t n, int ms) {   // one bracketed poll of at most ms (0: no wait, not bracketed); EINTR is a slice with nothing
@@ -409,7 +409,7 @@ static long sk_sendto_(int g, const void *b, unsigned long n, int f, const void 
 }
 static long sk_send_(int g, const void *b, unsigned long n, int f) { return sk_sendto_(g, b, n, f, NULL, 0); }
 
-// Poll and Select: descriptors of ours go to Android's poll, in pn_wait's slices; a call with none of ours is upstream's (eventfds, or nothing to wait on: hle_net.c, whose
+// Poll and Select: descriptors of ours go to Android's poll, in pn_wait's slices; a call with none of ours is upstream's (eventfds, or nothing to wait on: host_os/net.rs, whose
 // waits are sliced and release the core too). A call that has both looks at upstream's descriptors between slices, with no wait (dm_sk_poll / dm_sk_select at 0 ms), and
 // its slices are 10 ms then, so an eventfd written meanwhile is seen within 10 ms. Decrypted ssl data waiting over a socket counts as readable (pn_ssl_pending)
 typedef struct { int32_t fd; int16_t events, revents; } g_pollfd;
@@ -689,7 +689,7 @@ PN_FORCE("_ZN2nn4nifm20SubmitNetworkRequestEv", WHY ": the request is accepted a
 PN_FORCE("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", WHY ": never on hold", int, pn_nifm_OnHold, void) { return 0; }
 PN_FORCE("_ZN2nn4nifm20CancelNetworkRequestEv", WHY ": nothing to cancel", void, pn_nifm_Cancel, void) {}
 PN_FORCE("_ZN2nn4nifm19SetLocalNetworkModeEb", WHY ": the local network mode switch, kept for local wireless over IP", void, pn_nifm_LocalMode, unsigned on) {
-    atomic_store(&g_local_mode, on & 1); dm_nifm_local_mode(on & 1);   // coop_socket above; hle_net.c's IsNetworkAvailable for a node
+    atomic_store(&g_local_mode, on & 1); dm_nifm_local_mode(on & 1);   // coop_socket above; host_os/net.rs's IsNetworkAvailable for a node
 }
 PN_FORCE("_ZN2nn4nifm31HandleNetworkRequestErrorResultEv", WHY ": not resolved, no system network screen", unsigned, pn_nifm_HandleErr, void) { return 0; }
 PN_FORCE_BIG("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEP7in_addr", WHY ": the phone's address", Result, pn_nifm_Ip, uint32_t *a) { return ip_config(a, NULL, NULL, NULL, NULL); }

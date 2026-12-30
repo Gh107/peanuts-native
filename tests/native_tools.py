@@ -41,12 +41,16 @@ NDK_NM = _ndk_tool(NDK_CLANG.parent, "llvm-nm", ".exe") if NDK_CLANG else None
 HOST_CC = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 
 
-def host_hal_lib() -> Path:
-    """The host HAL and software BCn decoder are linked into rt-host."""
+def host_hal_lib(feature: str = "") -> Path:
+    """The host HAL and software BCn decoder are linked into rt-host. With "c-services" it has rt-horizon's services too, which call back into the C host."""
     if not HOST_CC or not shutil.which("cargo"):
         raise unittest.SkipTest("the host HAL test needs a C compiler and cargo")
-    subprocess.run(["cargo", "build", "-p", "rt-host", "--locked"], cwd=ROOT / "crates", check=True)
     target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
+    more = []
+    if feature:
+        target /= f"host-{feature}"
+        more = ["--features", f"rt-horizon/{feature}"]
+    subprocess.run(["cargo", "build", "-p", "rt-host", "--locked", "--target-dir", str(target), *more], cwd=ROOT / "crates", check=True)
     return ROOT / "crates" / target / "debug/librt_host.a"
 
 

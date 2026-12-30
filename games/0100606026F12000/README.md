@@ -75,7 +75,7 @@ General host changes first needed here; each applies to every game:
 - **Rewriter:** text before the first FDE as one function (`func_of`) and long functions analysed in pieces (`pieces`): [Code before the first unwind entry is one function](../../peanuts-docs/reference/rewriter.md#code-before-the-first-unwind-entry-is-one-function), [Long functions analysed in pieces](../../peanuts-docs/reference/rewriter.md#long-functions-analysed-in-pieces).
 - **Bindless reads through a phi that also carries non-handle values** (the vendored translator's `TryTableHandle`): [Bindless reads whose handle phi also carries other values](../../peanuts-docs/reference/shaders.md#bindless-reads-whose-handle-phi-also-carries-other-values).
 - **Buffer texture views below the 16-byte alignment read through an aligned copy** (`tbuf_shadow`): [Buffer textures at offsets below 16 bytes](../../peanuts-docs/reference/rendering.md#buffer-textures-at-offsets-below-16-bytes).
-- **The Unreal HttpManagerThread polls its eventfd every 100 ms from boot** (`hle_net.c`), so a stop of all threads never found it in game code and the companion's load plan was never installed: [Socket Poll waits are native waits](../../peanuts-docs/reference/threads.md#socket-poll-waits-are-native-waits) ([issue #610](https://github.com/igawa6/peanuts-native/issues/610)).
+- **The Unreal HttpManagerThread polls its eventfd every 100 ms from boot** (`host_os/net.rs`), so a stop of all threads never found it in game code and the companion's load plan was never installed: [Socket Poll waits are native waits](../../peanuts-docs/reference/threads.md#socket-poll-waits-are-native-waits) ([issue #610](https://github.com/igawa6/peanuts-native/issues/610)).
 
 ## Open
 

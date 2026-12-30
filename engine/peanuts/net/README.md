@@ -3,7 +3,7 @@
 Games go online through the active Peanuts Online provider (for example Rustendo, OpenPak, or parked Nextendo in legacy mode).
 Off unless `PN_ONLINE=1` is in the host's environment, which only the launcher writes, and only for a game whose profile has
 an `online_play` row matching an enabled provider (`dev.peanuts.online.OnlineProviders`). Off, every network call keeps
-upstream's offline answers (`engine/host/hle_net.c`, `host_os/offline.rs`, `host_os/account.rs`). Local wireless over IP (`DM_COOP`,
+upstream's offline answers (`crates/rt-horizon/src/host_os/net.rs`, `host_os/offline.rs`, `host_os/account.rs`). Local wireless over IP (`DM_COOP`,
 `host_os/coop.rs`) works in the same start: a datagram socket the game makes while its LDN is open (an access point or a station, or
 after `SetLocalNetworkMode(true)`) is the co-op module's virtual socket, every other socket is Android's, and each call tells them
 apart by descriptor (the virtual ones, from `COOP_FD_BASE`, are never handed out for the internet).
@@ -136,7 +136,7 @@ A game calls these from several threads at once, and closes or destroys what ano
   the socket, Poll's among them, let the lock go. Destroy frees the connection after the last call has left it, and shuts its socket
   down under the global lock. A second writer waits while another writer's record is half sent: Mbed TLS finishes a record only
   with its own writer's data.
-- Blocking waits release the game core in 100 ms slices (`pn_wait`), as `hle_net.c` does.
+- Blocking waits release the game core in 100 ms slices (`pn_wait`), as `host_os/net.rs` does.
 
 `engine/host/tests/t_pn_net_coop.c` and `t_pn_ssl_destroy.c` (built with the address and undefined-behaviour sanitizers) check these
 on Linux; each check failed against the code before its fix.

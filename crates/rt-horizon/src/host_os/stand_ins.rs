@@ -18,9 +18,9 @@ macro_rules! not_here {
 
 not_here! {
     "diag_flush_repeats" "dm_aoc_usable" "dm_applet_enter" "dm_applet_leave" "dm_audio_suspend" "dm_cheats_exit" "dm_gfx_suspend"
-    "dm_guest_sleep_ns" "dm_main_build_id" "dm_nifm_local_mode" "dm_pcmout_append" "dm_pcmout_close"
-    "dm_pcmout_open" "dm_pcmout_released" "dm_pcmout_start" "dm_pcmout_wait" "dm_rec_finish" "dm_sk_geterr"
-    "dm_sk_poll" "dm_sk_ret" "dm_sk_select" "dm_sk_seterr" "dm_sk_udp_open" "dm_sk_udp_recv" "dm_sk_udp_send"
+    "dm_guest_sleep_ns" "dm_main_build_id" "dm_pcmout_append" "dm_pcmout_close"
+    "dm_pcmout_open" "dm_pcmout_released" "dm_pcmout_start" "dm_pcmout_wait" "dm_rec_finish"
+    "dm_thread_native_wait"
     "dm_thread_service_connect" "eos_standin_on" "front_text_input" "front_user_select" "guest_clock_freeze_for"
     "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_dup_readable_handle"
     "hle_new_event" "hle_signal_event_handle" "hle_signal_system_event" "hle_signal_system_event_binding"
@@ -37,7 +37,7 @@ not_here! {
     "coop_ldn_initialize" "coop_ldn_ipv4" "coop_ldn_network_config" "coop_ldn_network_info" "coop_ldn_open_ap"
     "coop_ldn_open_station" "coop_ldn_reject" "coop_ldn_scan" "coop_ldn_security_parameter"
     "coop_ldn_set_accept_policy" "coop_ldn_set_advertise" "coop_ldn_state" "coop_role" "coop_room_snap"
-    "coop_vnet_bind" "coop_vnet_connect" "coop_vnet_fcntl" "coop_vnet_getsockname" "coop_vnet_getsockopt"
-    "coop_vnet_ioctl" "coop_vnet_is" "coop_vnet_recvfrom" "coop_vnet_sendto" "coop_vnet_setsockopt"
+    "coop_vnet_bind" "coop_vnet_close" "coop_vnet_connect" "coop_vnet_fcntl" "coop_vnet_getpeername"
+    "coop_vnet_getsockname" "coop_vnet_getsockopt" "coop_vnet_ioctl" "coop_vnet_is" "coop_vnet_poll" "coop_vnet_recvfrom" "coop_vnet_sendto" "coop_vnet_setsockopt"
     "coop_vnet_socket" "guest_sym"
 }

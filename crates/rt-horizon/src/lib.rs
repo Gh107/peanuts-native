@@ -19,7 +19,7 @@
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
 //! - [`diag`]: repeat counts for consecutive guest log lines (`hle_sdk16.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
-//! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
+//! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`host_os/net.rs`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
 //! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
@@ -65,7 +65,7 @@
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
-//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `host_os/offline.rs`).
+//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`host_os/net.rs`, `host_os/offline.rs`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 

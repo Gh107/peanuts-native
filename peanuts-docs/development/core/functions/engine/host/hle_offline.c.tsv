@@ -126,10 +126,10 @@ function	HLE_FORCE_BIG(_ZN2nn3err39ShowUnacceptableApplicationVersionErrorEv)			
 function	HLE_FORCE_BIG(_ZN2nn3err40ShowUnacceptableAddOnContentVersionErrorEv)			moved	crates/rt-horizon/src/host_os/offline.rs::show_content_version	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
 function	HLE_FORCE_BIG(_ZN2nn3err9ShowErrorENS0_9ErrorCodeE)			moved	crates/rt-horizon/src/host_os/offline.rs::show_code	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
 function	HLE_FORCE_BIG(_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE)			moved	crates/rt-horizon/src/host_os/offline.rs::show_variant	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
-function	HLE_FORCE_BIG(_ZN2nn6socket4PollEP6pollfdmi)			moved	crates/rt-horizon/src/host_os/offline/socket.rs::poll	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	HLE_FORCE_BIG(_ZN2nn6socket4PollEP6pollfdmi)			moved	crates/rt-horizon/src/host_os/net/wait.rs::dm_sk_poll	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
 function	HLE_FORCE_BIG(_ZN2nn6socket4RecvEiPvmi)			moved	crates/rt-horizon/src/host_os/offline/socket.rs::receive	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
-function	HLE_FORCE_BIG(_ZN2nn6socket6SelectEiP6fd_setS2_S2_P7timeval)			moved	crates/rt-horizon/src/host_os/offline/socket.rs::select	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	HLE_FORCE_BIG(_ZN2nn6socket6SelectEiP6fd_setS2_S2_P7timeval)			moved	crates/rt-horizon/src/host_os/net/wait.rs::dm_sk_select	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
 function	HLE_FORCE_BIG(_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj)			moved	crates/rt-horizon/src/host_os/offline/socket.rs::receive_from	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
 function	prepo_complete_send			moved	crates/rt-horizon/src/host_os/offline.rs::completed_send	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
-function	sk_plain			moved	crates/rt-horizon/src/host_os/offline/socket.rs::plain	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
-function	sk_plain_fail			moved	crates/rt-horizon/src/host_os/offline/socket.rs::plain	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	sk_plain			moved	crates/rt-horizon/src/host_os/offline/socket.rs::own	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	
+function	sk_plain_fail			moved	crates/rt-horizon/src/host_os/offline/socket.rs::own	tests/test_services_old_c.py::TestServicesOldC.test_offline_and_the_co_op_node	

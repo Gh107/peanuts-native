@@ -33,14 +33,15 @@ $(RT_LIB): rt-cargo ;
 .PHONY: rt-cargo
 rt-cargo:
 	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET) -p rt-host
-# The same library with the services of rt-horizon's host_os (c-services), which call back into the C host: for the tests that run them with the real loader.c, hle_net.c or co-op
+# The same library with the services of rt-horizon's host_os (c-services), which call back into the C host: for the tests that run them with the real loader.c or co-op
 # module (tests/native/host_hooks.h), or their entry points for the front end. What such a test does not bring stops it (host_os/stand_ins.rs)
+# (no link-time optimization: a test can put its own step before a call from one crate to another, --wrap)
 SVC_LIB = $(RT_TARGET)/services/release/librt_host.a
 SVC_LINK = $(patsubst $(RT_LIB),$(SVC_LIB),$(call RT_LINK,$(1)))
 $(SVC_LIB): rt-services-cargo ;
 .PHONY: rt-services-cargo
 rt-services-cargo:
-	$(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/services -p rt-host --features rt-horizon/c-services
+	CARGO_PROFILE_RELEASE_LTO=off $(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/services -p rt-host --features rt-horizon/c-services
 .PHONY: rt-link
 rt-link: $(B)/t_rt_link
 	$(B)/t_rt_link
@@ -721,12 +722,12 @@ run: $(B)/t_android_memuahead
 
 # Local wireless over IP (crates/rt-multiplayer/src/local/node.rs) through the host's hooks; sockets on 127.0.0.1 only. Its own tests are the crate's
 # On an arm64 computer the stubs of the calls that wait need the real big-stack entry (rt-scheduler's). t_net_bigstack goes through them, the others call the functions themselves
-$(B)/t_net_eventfd: t_net_eventfd.c ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -I.. $(GINC) -o $@ t_net_eventfd.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_net_coop: t_net_coop.c ../hle_net.c ../../../tests/native/host_hooks.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function $(ASIF) -DNX_COOP_VENDOR=1 -DHOOKS_OFFLINE -I.. $(GINC) -o $@ t_net_coop.c $(call SVC_LINK,horizon) $(PLAT_LIB)
-$(B)/t_net_bigstack: ../../../tests/native/t_net_bigstack.c ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -I.. $(GINC) -o $@ $< $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_net_eventfd: t_net_eventfd.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(ASIF) -DHOOKS_NET -I.. $(GINC) -o $@ t_net_eventfd.c $(call SVC_LINK,horizon) $(PLAT_LIB)
+$(B)/t_net_coop: t_net_coop.c ../../../tests/native/host_hooks.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function $(ASIF) -DNX_COOP_VENDOR=1 -DHOOKS_OFFLINE -DHOOKS_NET -I.. $(GINC) -o $@ t_net_coop.c -Wl,--wrap=coop_vnet_poll $(call SVC_LINK,horizon) $(PLAT_LIB)
+$(B)/t_net_bigstack: ../../../tests/native/t_net_bigstack.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-unused-function -DHOOKS_NET -I.. $(GINC) -o $@ $< $(call SVC_LINK,horizon) $(PLAT_LIB)
 .PHONY: net-eventfd net-coop
 net-eventfd: $(B)/t_net_eventfd
 	$(B)/t_net_eventfd
@@ -741,7 +742,7 @@ net-coop: $(B)/t_net_coop
 
 # online play (engine/peanuts/net, Android's host only) and local wireless over IP in one start (t_pn_net_coop.c; sockets on 127.0.0.1 only), built for Linux as t_audio_feed. Linux only: in `run` on a Linux host
 PN_NET = ../../peanuts/net
-$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_net.c ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+$(B)/t_pn_net_coop: t_pn_net_coop.c t_pn_net_coop_hle.c $(PN_NET)/pn_net.c $(PN_NET)/pn_net.h ../hle_coop.h ../hle.h ../dm.h ../../include/pn_horizon.h ../../include/pn_multiplayer.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-unused-function -D__ANDROID__ -D__aarch64__ -DNX_COOP_VENDOR=1 -D_GNU_SOURCE -Istub_aaudio -I.. $(GINC) -o $@ t_pn_net_coop.c t_pn_net_coop_hle.c $(call SVC_LINK,horizon multiplayer) $(PLAT_LIB)
 # nn::ssl's Destroy with calls in flight (t_pn_ssl_destroy.c), against the vendored Mbed TLS, with the address and leak sanitizers. The server trust in Rust
 # calls Mbed TLS, which no other test links: a variant of rt-host of its own, as rt-mod-cargo's

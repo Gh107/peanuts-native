@@ -39,6 +39,38 @@ SERVICE(pn_hle_offline_force, Result, plain_h_fr_PlayHist2, "_ZN2nn7friends14Add
 SERVICE(pn_hle_offline_force, Result, plain_h_fr_BlockedAvail, "_ZN2nn7friends32CheckBlockedUserListAvailabilityEPbRKNS_7account3UidE", (uint8_t *out, const void *uid), (out, uid))
 #endif
 
+#ifdef HOOKS_NET
+#include <stdatomic.h>
+#include <time.h>
+#include "../../engine/include/pn_multiplayer.h"
+extern const hle_force_ent pn_hle_net_force[101];
+int dm_sk_geterr(void), dm_sk_poll(void *fds, uint64_t n, int ms), dm_sk_select(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t *tv);
+#define t_skerr dm_sk_geterr()
+enum { SK_ENETDOWN = 100, SK_ENETDOWN_OFF = 50, SK_EAGAIN = 11, SK_EAGAIN_OFF = 35, SK_EBADF = 9, LIBC_EBADF = 9, LIBC_EAGAIN = 11, LIBC_EINVAL = 22 };   // (_OFF: without a co-op node)
+#define NET(ret, cname, mangled, params, args) SERVICE(pn_hle_net_force, ret, cname, mangled, params, args)
+NET(int, h_nifm_Available, "_ZN2nn4nifm18IsNetworkAvailableEv", (void), ())
+NET(Result, h_ssl_Initialize, "nnsslInitialize", (void), ())
+NET(Result, h_ssl_Finalize, "nnsslFinalize", (void), ())
+NET(Result, h_ssl_InitCpp, "_ZN2nn3ssl10InitializeEv", (void), ())
+NET(Result, h_ssl_FinCpp, "_ZN2nn3ssl8FinalizeEv", (void), ())
+NET(int, h_sk_EventFd, "_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", (uint64_t v, int f), (v, f))
+NET(int, h_sk_EventFdRead, "_ZN2nn6socket11EventFdReadEiPm", (int fd, uint64_t *v), (fd, v))
+NET(int, h_sk_EventFdWrite, "_ZN2nn6socket12EventFdWriteEim", (int fd, uint64_t v), (fd, v))
+NET(int, h_sk_Socket, "_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", (int a, int b, int c), (a, b, c))
+NET(int, h_sk_Close, "_ZN2nn6socket5CloseEi", (int s), (s))
+NET(int, h_sk_Poll, "_ZN2nn6socket4PollEPNS0_6PollFdEmi", (void *f, unsigned long n, int t), (f, n, t))
+NET(int, h_sk_Select, "_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE", (int n, void *r, void *w, void *e, void *t), (n, r, w, e, t))
+NET(long, h_sk_RecvFrom, "_ZN2nn6socket8RecvFromEiPvmNS0_7MsgFlagEPNS0_8SockAddrEPj", (int s, void *b, unsigned long n, int f, void *a, unsigned *al), (s, b, n, f, a, al))
+NET(int, h_nsk_Socket, "nnsocketSocket", (int a, int b, int c), (a, b, c))
+NET(int, h_nsk_Bind, "nnsocketBind", (int s, const void *a, unsigned n), (s, a, n))
+NET(int, h_nsk_Connect, "nnsocketConnect", (int s, const void *a, unsigned n), (s, a, n))
+NET(int, h_nsk_Close, "nnsocketClose", (int s), (s))
+NET(int, h_nsk_GetSockName, "nnsocketGetSockName", (int s, void *a, unsigned *n), (s, a, n))
+NET(int, h_nsk_Fcntl, "nnsocketFcntl", (int s, int c, long a), (s, c, a))
+NET(long, h_nsk_Recv, "nnsocketRecv", (int s, void *b, unsigned long n, int f), (s, b, n, f))
+NET(long, h_nsk_Send, "nnsocketSend", (int s, const void *b, unsigned long n, int f), (s, b, n, f))
+#endif
+
 #ifdef HOOKS_MISC
 extern const hle_force_ent pn_hle_misc_force[141];
 #endif

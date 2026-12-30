@@ -510,6 +510,11 @@ pub fn coop() -> Option<&'static CStr> {
     pn_env_get("DM_COOP").filter(|v| !matches!(v.to_bytes(), b"" | b"off" | b"0"))
 }
 
+/// `DM_NET_LOOPBACK`: 1 for the game's own UDP sockets inside the process (`rt-horizon` `udp_local.rs`).
+pub fn net_loopback() -> Option<&'static CStr> {
+    pn_env_get("DM_NET_LOOPBACK")
+}
+
 /// `DM_COOP_MODS=<16 hex digits>`: the fingerprint of the active gameplay mods and cheats, 0 for none and for anything else.
 pub fn coop_mods() -> u64 {
     let digits = pn_env_get("DM_COOP_MODS").map_or(&b""[..], CStr::to_bytes);

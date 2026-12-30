@@ -1460,7 +1460,7 @@ static void sleep_precise(uint64_t dl) {
     }
 }
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
-// call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)
+// call which blocks on hardware (host_os/net.rs: Poll / Select with nothing to wait on)
 int dm_is_guest_thread(void) { return pthread_getspecific(g_keythr) != NULL; }   // a guest thread (a thread record): host_os.rs's suspend gate stops only these
 __attribute__((weak)) void dm_guest_suspend_wait(void) {}   // host_os.rs's suspend gate; the unit tests that link this file without it never suspend
 void dm_guest_sleep_ns(int64_t ns) {

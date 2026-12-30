@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	test_coop_poll			gone			replaced by the linker's --wrap of coop_vnet_poll: the sockets are Rust, which no macro of the test reaches
