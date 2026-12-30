@@ -20,14 +20,14 @@ use pnk::ops::error_json;
 use pnk_format::PnkError;
 
 pub use pack_pipeline::{
-    app_baseline_window, compile_profile_file, diff_kit_impact_files, extract_archive_to_dir,
-    feed, inspect_container_json, inspect_container_json_safe, inspect_uepak_json,
-    inspect_unityfs_json, install_kit_file, nsp_direct, oldkit, pack_version, parse_spv_pass_spec,
-    probe_kit_bytes, probe_kit_bytes_with_policy, probe_kit_file, rewrite_nso_file,
-    rewrite_nso_file_with, rewrite_nso_file_with_variant, rewrite_pack_modules,
+    app_baseline_window, can_build, compile_profile_file, diff_kit_impact_files,
+    extract_archive_to_dir, feed, inspect_container_json, inspect_container_json_safe,
+    inspect_uepak_json, inspect_unityfs_json, install_kit_file, nsp_direct, oldkit, pack_version,
+    parse_spv_pass_spec, probe_kit_bytes, probe_kit_bytes_with_policy, probe_kit_file,
+    rewrite_nso_file, rewrite_nso_file_with, rewrite_nso_file_with_variant, rewrite_pack_modules,
     split_shaders_to_dir, split_shaders_to_dir_with_profile, spv_passes_run, spv_passes_run_bytes,
-    streaming_overlay, trust, FEATURES, PACK_ENGINE_VERSION, RewritePackModuleSummary,
-    RewritePackResult, SpvPassRunSummary,
+    streaming_overlay, trust, CapabilityMode, CapabilityReport, FEATURES, PACK_ENGINE_VERSION,
+    RewritePackModuleSummary, RewritePackResult, SpvPassRunSummary,
 };
 pub use spv_passes::ffi::{
     spvn_abi, spvn_call, spvn_copy, spvn_data, spvn_free, spvn_new, spvn_res, spvn_source,
@@ -69,6 +69,13 @@ fn jstring_to_rust(env: *mut JNIEnv, s: jstring) -> Result<String, PnkError> {
     unsafe { jvm::string(env, s) }.map_err(|e| PnkError::new("jni", format!("JNI string error: {e}")))
 }
 
+fn opt_jstring_to_rust(env: *mut JNIEnv, s: jstring) -> Result<String, PnkError> {
+    if s.is_null() {
+        return Ok(String::new());
+    }
+    jstring_to_rust(env, s)
+}
+
 fn make_jstring(env: *mut JNIEnv, s: &str) -> jstring {
     unsafe { jvm::new_string(env, s) }
 }
@@ -89,6 +96,32 @@ fn opt_byte_array(env: *mut JNIEnv, arr: jbyteArray) -> Result<Option<Vec<u8>>, 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeVersion(env: *mut JNIEnv, _cls: jclass) -> jstring {
     catch_unwind(AssertUnwindSafe(|| make_jstring(env, pack_version()))).unwrap_or(std::ptr::null_mut())
+}
+
+/// Evaluates build capability for `input_path`, optional `profile_dir`, and optional JSON
+/// object `env_json`, returning the exact JSON schema emitted by `peanuts-pack can-build --json`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeCanBuild(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    input_path: jstring,
+    profile_dir: jstring,
+    env_json: jstring,
+) -> jstring {
+    run_json_op(env, || {
+        let input = jstring_to_rust(env, input_path)?;
+        let prof = opt_jstring_to_rust(env, profile_dir)?;
+        let env_raw = opt_jstring_to_rust(env, env_json)?;
+        let prof_opt = (!prof.trim().is_empty()).then(|| Path::new(prof.trim()));
+        let env_map: std::collections::BTreeMap<String, String> = if env_raw.trim().is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            serde_json::from_str(&env_raw)
+                .map_err(|e| PnkError::new("json", format!("invalid env_json: {e}")))?
+        };
+        let report = can_build(Path::new(&input), prof_opt, &env_map);
+        serde_json::to_string(&report).map_err(|e| PnkError::new("json", e.to_string()))
+    })
 }
 
 #[unsafe(no_mangle)]

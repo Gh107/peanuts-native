@@ -481,6 +481,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "shader-chain",
  "shader-split",
  "spv-passes",
  "thiserror",

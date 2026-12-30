@@ -85,6 +85,10 @@ impl CancelToken {
     pub fn as_atomic(&self) -> &AtomicBool {
         &self.flag
     }
+
+    pub fn arc_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.flag)
+    }
 }
 
 /// Input to the shader-chain runner seam (implemented later by `crates/shader-chain`).
@@ -786,12 +790,23 @@ impl BuildOrchestrator {
                 })
                 .filter(|p| p.is_file());
 
+            let (dump_exefs_opt, dump_romfs_opt) = if member.nup_path.is_none() {
+                let (e, r) = find_dump_exefs_and_romfs(&req.input, member.version);
+                (Some(e), Some(r))
+            } else {
+                (None, None)
+            };
+
             let dump_spec = if let Some(ref nup) = member.nup_path {
                 if let Some(ref sel) = member.nup_selector {
                     format!("{}#{sel}", nup.display())
                 } else {
                     nup.display().to_string()
                 }
+            } else if let Some(ref exefs) = dump_exefs_opt
+                && exefs.is_dir()
+            {
+                exefs.display().to_string()
             } else {
                 req.input.display().to_string()
             };
@@ -799,7 +814,7 @@ impl BuildOrchestrator {
             let split_input_path: PathBuf = if let Some(ref nup) = member.nup_path {
                 nup.clone()
             } else {
-                find_dump_exefs_and_romfs(&req.input, member.version).1
+                dump_romfs_opt.unwrap()
             };
 
             let shader_pkg_dir = staging_dir.join("shader-pkg");

@@ -236,6 +236,11 @@ public class JSONArray {
         if (!(v instanceof JSONObject)) throw new JSONException("Not a JSONObject at " + index);
         return (JSONObject) v;
     }
+    public String getString(int index) {
+        Object v = items.get(index);
+        if (!(v instanceof String)) throw new JSONException("Not a String at " + index);
+        return (String) v;
+    }
 }
 """
 
