@@ -850,7 +850,7 @@ static conf_status_t run_tex_bcn_copy(ANativeWindow *w, conf_res_t *out) {
     const uint16_t RED = bc_565(31, 0), BLUE = bc_565(0, 31), MAG = bc_565(31, 31), HALF = bc_565(16, 31), MIP = bc_565(8, 31), PURP = bc_565(20, 10);
 
     tex_t rt; conf_make_tex2d(&rt, rt_mem, 64, 64, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE, 0);
-    // The BCn textures lie in a memory pool object as a game's do (the frame replayer's way, rt-vk-backend diag/host/frame_replay.rs): the copy mirrors into storage only of a live, CPU-accessible pool
+    // The BCn textures lie in a memory pool object as a game's do (the frame replayer's way, vka_replay.c): the copy mirrors into storage only of a live, CPU-accessible pool
     static pool_t npool;
     npool = (pool_t){MAGIC('P', 'O', 'O', 'L'), NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, pool.base, pool.size, NULL, 0};
     nvn_pool_note(&npool);
