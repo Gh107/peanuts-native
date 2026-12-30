@@ -2442,6 +2442,16 @@ typedef struct PnSdkVersion {
 } PnSdkVersion;
 
 /**
+ * A camera service session on a console without a camera attached.
+ * The host creates the copied event and logs the first unknown command.
+ */
+typedef struct PnCameraReply {
+    uint32_t result;
+    bool event;
+    bool unknown;
+} PnCameraReply;
+
+/**
  * Where the SDK's setters put what moves between SDK versions, as offsets in the argument; -1 for what the SDK has no setter
  * for, or one whose code is not known.
  */
@@ -5105,6 +5115,8 @@ enum PnBluetoothReply pn_hz_sf_bluetooth(const char *name,
                                          int32_t domain,
                                          uint32_t object,
                                          uint32_t cmd);
+
+struct PnCameraReply pn_hz_sf_camera(uint32_t cmd);
 
 /**
  * [`style`] for the C side: the single Joy-Con every controller is in a game that supports nothing else, or 0. Player 1 is on No1

@@ -59,10 +59,10 @@ uint32_t dm_sf_host_session(const char *name) { uint32_t h = sf_new(name, 0, NUL
 // subsdk3+0x200c); QueryDeviceConnection's 29 and any other command answer 0x7c4, which the module and the game read as "No camera device detected.", and the first unknown command logs its number.
 // Mario Kart World 1.8.0 is the game that took 0xdc4 for "no camera" above; that build is not on this Mac, so it has not been run with these answers
 static Result camera_answer(unsigned cmd, uint32_t *copy) {
-    if (cmd == 3 || cmd == 4) return RES_OK;
-    if (cmd == 21) { *copy = hle_new_event(NULL); return RES_OK; }
-    if (cmd != 29) { static int once; if (!once++) LOG("sf: camera command %u answered 0x7c4 (no camera device)", cmd); }
-    return 0x7c4u;
+    PnCameraReply r = pn_hz_sf_camera(cmd);
+    if (r.event) *copy = hle_new_event(NULL);
+    if (r.unknown) { static int once; if (!__atomic_exchange_n(&once, 1, __ATOMIC_RELAXED)) LOG("sf: camera command %u answered 0x7c4 (no camera device)", cmd); }
+    return r.result;
 }
 // The camera module takes the applet's camera resource before it opens a device (nn::applet::BeginUsingCameraResource read a null service object at sdk+0x1dfeb4): the host runs the only
 // application, so the resource is always this game's. The context's end: the SDK's DestroyCameraContext asks the gsv session the host never opened and fails, which aborts Finalize

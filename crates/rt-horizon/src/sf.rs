@@ -109,9 +109,54 @@ pub unsafe extern "C" fn pn_hz_sf_bluetooth(
     )
 }
 
+/// A camera service session on a console without a camera attached.
+/// The host creates the copied event and logs the first unknown command.
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PnCameraReply {
+    pub result: u32,
+    pub event: bool,
+    pub unknown: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hz_sf_camera(cmd: u32) -> PnCameraReply {
+    let (result, event, unknown) = match cmd {
+        3 | 4 => (0, false, false), // Initialize and Finalize
+        21 => (0, true, false),
+        29 => (0x7c4, false, false), // QueryDeviceConnection
+        _ => (0x7c4, false, true),
+    };
+    PnCameraReply {
+        result,
+        event,
+        unknown,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PnBluetoothReply::*, bluetooth};
+    use super::{PnBluetoothReply::*, PnCameraReply, bluetooth, pn_hz_sf_camera};
+
+    #[test]
+    fn camera_support_is_distinct_from_a_connected_device() {
+        for (cmd, result, event, unknown) in [
+            (3, 0, false, false),
+            (4, 0, false, false),
+            (21, 0, true, false),
+            (29, 0x7c4, false, false),
+            (5, 0x7c4, false, true),
+        ] {
+            assert_eq!(
+                pn_hz_sf_camera(cmd),
+                PnCameraReply {
+                    result,
+                    event,
+                    unknown
+                }
+            );
+        }
+    }
 
     #[test]
     fn get_core_distinguishes_sessions_and_domain_objects() {
