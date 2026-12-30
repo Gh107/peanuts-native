@@ -18,7 +18,6 @@ VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 OWNED_C_FILES = (
     "vka_hal.c",
     "vka_shadow.c",
-    "vka_bcn_fallback.c",
     "vka_dev.c",
     "vka_mem.c",
     "vka_exec.c",
@@ -29,7 +28,6 @@ ALL_OWNED_FILES = (
     "engine/gfx/vk_android/vka_hal.h",
     "engine/gfx/vk_android/vka_hal.c",
     "engine/gfx/vk_android/vka_shadow.c",
-    "engine/gfx/vk_android/vka_bcn_fallback.c",
     "engine/gfx/vk_android/vka_dev.c",
     "engine/gfx/vk_android/vka_mem.c",
     "engine/gfx/vk_android/vka_exec.c",
@@ -48,10 +46,9 @@ class TestMaliHalShadow(unittest.TestCase):
             self.assertEqual(data.count(b"\r"), 0, f"CR bytes found in {rel}")
 
     def test_no_hotpath_env_calls(self) -> None:
-        for name in ("vka_shadow.c", "vka_bcn_fallback.c"):
-            src = (VKA_DIR / name).read_text(encoding="utf-8")
-            self.assertNotIn("getenv(", src, f"{name} must never call getenv()")
-            self.assertNotIn("VKA_ENV", src, f"{name} must never call VKA_ENV*()")
+        src = (VKA_DIR / "vka_shadow.c").read_text(encoding="utf-8")
+        self.assertNotIn("getenv(", src, "vka_shadow.c must never call getenv()")
+        self.assertNotIn("VKA_ENV", src, "vka_shadow.c must never call VKA_ENV*()")
 
         hal_src = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
         self.assertEqual(hal_src.count("getenv("), 0, "vka_hal.c must never call getenv()")
@@ -177,7 +174,7 @@ class TestMaliHalShadow(unittest.TestCase):
 
         tex_src = (VKA_DIR / "vka_tex.c").read_text(encoding="utf-8")
         for sym in (
-            "vka_bcn_is_nvn(",
+            "pn_bcn_is_nvn_format(",
             "vka_hal_bcn_needs_fallback(",
             ".storage_written = vka_shadow_note_write,",
         ):
@@ -230,14 +227,13 @@ class TestMaliHalShadow(unittest.TestCase):
                 self.assertTrue(obj.is_file(), f"missing object for {name}")
 
             if NDK_NM and NDK_NM.is_file():
-                for no_env_obj in ("vka_shadow.c.o", "vka_bcn_fallback.c.o"):
-                    nm = subprocess.run(
-                        [str(NDK_NM), "-u", str(obj_dir / no_env_obj)],
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                    )
-                    self.assertNotIn("getenv", nm.stdout, f"{no_env_obj} imports getenv")
+                nm = subprocess.run(
+                    [str(NDK_NM), "-u", str(obj_dir / "vka_shadow.c.o")],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertNotIn("getenv", nm.stdout, "vka_shadow.c.o imports getenv")
 
     @unittest.skipUnless(HOST_CC is not None, "No host C compiler installed")
     def test_host_hal_and_bcn_unit_behavior(self) -> None:
@@ -245,7 +241,7 @@ class TestMaliHalShadow(unittest.TestCase):
             tmp_dir = Path(tmp)
             test_c = ROOT / "tests/native/t_hal_bcn.c"
             exe = tmp_dir / ("host_test.exe" if os.name == "nt" else "host_test")
-            # vka_hal.c has no C classification and vka_bcn_fallback.c no decoder of their own: link the host build of the Rust core (rt-gpu-hal and rt-texture in rt-host)
+            # vka_hal.c has no C classification of its own: link the host build of the Rust core (rt-gpu-hal and rt-texture in rt-host)
             hal_lib = host_hal_lib()
             cmd = [
                 HOST_CC,
@@ -253,11 +249,10 @@ class TestMaliHalShadow(unittest.TestCase):
                 "-Wall",
                 "-Wextra",
                 "-DVKA_HAL_HOST_TEST",
-                "-DVKA_BCN_HOST_TEST",
                 "-DPN_HAS_RT_GPU_HAL=1",
                 f"-I{VKA_DIR}",
+                f"-I{ROOT / 'engine/include'}",
                 str(VKA_DIR / "vka_hal.c"),
-                str(VKA_DIR / "vka_bcn_fallback.c"),
                 str(test_c),
                 str(hal_lib),
                 "-lpthread",

@@ -219,7 +219,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         self.assertIsNotNone(m_att, "bcrt_attach() missing in vka_draw.c")
         att_body = m_att.group(0)
         for needle in (
-            "int sw_bcn = !bc_fmt(&im->f) && vka_bcn_is_nvn(im->d.format);",
+            "int sw_bcn = !bc_fmt(&im->f) && pn_bcn_is_nvn_format(im->d.format);",
             "nbpb = nvn_fmt_bpb(im->d.format, &nbw, &nbh);",
             "!(im->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)",
             "!(sh->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)",
@@ -235,7 +235,7 @@ class CoreRtStructuralTests(unittest.TestCase):
             "if (R.bc[k].sw_bcn)",
             "vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, rb_span[k].buf, 1, &rb_copy);",
             "if (n_sw > 0 && vka_rp_flush_wait())",
-            "vka_bcn_fallback_decode(R.bc[k].im->d.format, R.bc[k].mw, R.bc[k].mh, R.bc[k].nl,",
+            "pn_bcn_decode_pitched(R.bc[k].im->d.format, R.bc[k].mw, R.bc[k].mh, R.bc[k].nl,",
             "int is3d = R.bc[k].im->d.target == NVN_TEXTURE_TARGET_3D;",
             "vk.vkCmdCopyBufferToImage(g_cb, up_span.buf, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &up_copy);",
             "if (g_cb) vka_barrier(g_cb);",

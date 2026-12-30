@@ -289,27 +289,6 @@
  */
 #define PN_TEX_VIEW_RO 2
 
-enum PnBcnTargetFormat
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-    PnBcnTargetFormat_Rgba8Unorm = 0,
-    PnBcnTargetFormat_Rgba8Srgb = 1,
-    PnBcnTargetFormat_R8Unorm = 2,
-    PnBcnTargetFormat_R8Snorm = 3,
-    PnBcnTargetFormat_Rg8Unorm = 4,
-    PnBcnTargetFormat_Rg8Snorm = 5,
-    PnBcnTargetFormat_Rgba16Sfloat = 6,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum PnBcnTargetFormat PnBcnTargetFormat;
-#else
-typedef uint8_t PnBcnTargetFormat;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
 /**
  * How the texels reach the image.
  */
@@ -504,13 +483,6 @@ typedef struct VkImage_T VkImage_T;
  * A sparse residency image's tiles (`vka_sparse.c`).
  */
 typedef struct vks_img vks_img;
-
-typedef struct PnBcnFormatInfo {
-    PnBcnTargetFormat target_format;
-    uint8_t bytes_per_pixel;
-    uint8_t block_bytes;
-    bool is_srgb;
-} PnBcnFormatInfo;
 
 /**
  * One level of a layer in block-linear storage. Sizes and offsets are in bytes, `rows` in rows of blocks.
@@ -1696,15 +1668,13 @@ typedef struct PnTexFirstRules {
 extern "C" {
 #endif // __cplusplus
 
-bool pn_bcn_is_nvn_format(int32_t nvn_format);
-
 /**
- * Queries target Vulkan-equivalent format metadata for an NVN BC1-BC7 format code.
- *
- * # Safety
- * `out` must be a valid, aligned, non-null pointer.
+ * The test lab's injection `bcn` (`TESTLAB_INJECT_BCN`, `vka_tex.c`), only in its builds: from now on the low three bits of each
+ * decoded texel's first byte are wrong, to see that a scenario notices.
  */
-bool pn_bcn_format_info(int32_t nvn_format, struct PnBcnFormatInfo *out);
+void pn_bcn_testlab_spoil(void);
+
+bool pn_bcn_is_nvn_format(int32_t nvn_format);
 
 /**
  * Decodes a BC1-BC7 surface into an uncompressed RGBA8/R8/RG8/RGBA16F destination buffer.

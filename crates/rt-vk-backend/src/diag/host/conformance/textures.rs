@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::SeqCst;
 
 unsafe extern "C" {
-    // vka_bcn_fallback.c: what the software BCn paths did (`VKA_SWBCN_*`)
+    // vka_exec.c: what the software BCn paths did (`VKA_SWBCN_*`)
     static vka_swbcn_n: [AtomicU64; 7];
     // rt-nvn: the replay reads pools only through the live pool table
     fn nvn_pool_note(pool: *const c_void);

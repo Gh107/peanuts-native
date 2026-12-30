@@ -1,6 +1,6 @@
 # Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `rt-vk-backend diag/host/perf`.
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `rt-vk-backend diag/host/perf`.
 
 ```text
   Vulkan Physical Device + /proc/meminfo
@@ -334,10 +334,9 @@ When `evaluate_hal` runs:
 
 ### Software decoder (`crates/rt-texture/src/bcn.rs`) and routing
 
-What a format is on the device is kept in `crates/rt-vk-backend/src/texture/formats.rs`, for the BCn formats once as blocks and once decoded, keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats route through `vka_bcn_fallback.c` into `crates/rt-texture/src/bcn.rs`:
+What a format is on the device is kept in `crates/rt-vk-backend/src/texture/formats.rs`, for the BCn formats once as blocks and once decoded, keyed by whether `vka_hal_bcn_needs_fallback(nf)` is set. Formats natively supported in `bcn_native_mask` stay compressed on the GPU, while missing formats are decoded by `crates/rt-texture/src/bcn.rs`:
 
 - **`pn_bcn_is_nvn_format(nvn_format)`**: True for `0x41 <= nvn_format <= 0x50`.
-- **`pn_bcn_format_info(nvn_format, &info)`**: Returns uncompressed `PnBcnTargetFormat`, `bytes_per_pixel`, `block_bytes` (`8` or `16`), and `is_srgb`.
 - **`pn_bcn_decode_surface(...)`**: Iterates `depth` slices over `4x4` texel blocks (`div_ceil(width, 4)` by `div_ceil(height, 4)`), validating `src_len` and `dst_len` with checked multiplication before decoding `BC1` (565 interpolation + 1-bit punchthrough alpha), `BC2`, `BC3`, `BC4` (unsigned/signed 8-level palettes), `BC5` (dual-channel `RG8`), `BC6H` (all 14 valid modes with signed/unsigned unquantization and `0x3C00` 1.0 alpha), and `BC7` (modes `0` through `7` via `BC7_MODES`, `BC7_PART2`/`BC7_PART3`, anchor indices, p-bits, and channel rotation).
 
 This hybrid routing enables Samsung Galaxy S24 FE SPAL (`bcn_mask = 0x07`) to sample `BC1` through `BC3` directly in hardware while decoding only `BC4` through `BC7` in software. In `tex.rgba_bcn` conformance checks, software `BC1` decode achieves `max_diff = 0/255`.

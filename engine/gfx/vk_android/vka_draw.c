@@ -684,7 +684,7 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
         im = vka_tex_get(rt->color[i], g_cb);
         if (!im || im->astc_transcode || !im->inited) return VK_NULL_HANDLE;
     }
-    int sw_bcn = !bc_fmt(&im->f) && vka_bcn_is_nvn(im->d.format);
+    int sw_bcn = !bc_fmt(&im->f) && pn_bcn_is_nvn_format(im->d.format);
     int nbw = im->f.bw, nbh = im->f.bh, nbpb = im->f.bpb;
     if (sw_bcn) {
         nbw = 0; nbh = 0;
@@ -808,9 +808,9 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
                 VRED_ONCE("block-compressed render target (sw-bcn): upload staging failed (%llu bytes)", (unsigned long long)up_sz[k]);
                 continue;
             }
-            if (!vka_bcn_fallback_decode(R.bc[k].im->d.format, R.bc[k].mw, R.bc[k].mh, R.bc[k].nl,
-                                         rb_span[k].ptr, (size_t)R.bc[k].bw * R.bc[k].nbpb,
-                                         up_span.ptr, (size_t)R.bc[k].mw * R.bc[k].im->f.bpb)) {
+            if (!pn_bcn_decode_pitched(R.bc[k].im->d.format, R.bc[k].mw, R.bc[k].mh, R.bc[k].nl,
+                                       rb_span[k].ptr, (size_t)R.bc[k].bw * R.bc[k].nbpb,
+                                       up_span.ptr, (size_t)R.bc[k].mw * R.bc[k].im->f.bpb)) {
                 VRED_ONCE("block-compressed render target (sw-bcn): decode failed for NVN format %#x", R.bc[k].im->d.format);
                 continue;
             }

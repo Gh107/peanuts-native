@@ -63,14 +63,14 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         for field, function in {"decode": "cpy_decode", "mirror": "cpy_mirror", "read_as_gpu": "vka_tex_gw_read", "flush_updates": "vka_ub_flush",
                                 "submit_and_wait": "vka_rp_flush_wait", "decoded": "vka_swbcn_n"}.items():
             self.assertIn(f".{field} = {function}", host)
-        self.assertIn("vka_bcn_fallback_decode(", self.exec_c)
+        self.assertIn("pn_bcn_decode_pitched(", self.exec_c)
         self.assertIn("vka_tex_b2t_mirror(", self.exec_c)
 
     def test_write_region_and_write_back_exclude_swbcn(self) -> None:
         back = _method("is_tiled_back(")
         self.assertIn("is_bcn_nvn: is_bcn_nvn_format(im.d.format),", back)
         img_wb = _func(self.tex_c, "static inline int img_wb_kind(")
-        self.assertIn("vka_bcn_is_nvn(im->d.format) != 0", img_wb)
+        self.assertIn("pn_bcn_is_nvn_format(im->d.format)", img_wb)
         # the exclusion itself lives in the Rust validators
         rw_rs = (ROOT / "crates/rt-texture/src/region_writes.rs").read_text(encoding="utf-8")
         self.assertIn("is_bcn_decoded: is_decoded(&im.d, &im.f),", rw_rs)
@@ -153,9 +153,7 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn('scenario("tex.bcn_copy", "textures", textures::bcn_copies)', conf)
 
     def test_host_padded_decode(self) -> None:
-        run_native("t_bcn_copy.c", "-O2", "-Wall", "-Wextra", "-Werror", "-DVKA_BCN_HOST_TEST",
-                   "-DPN_HAS_RT_GPU_HAL=1", f"-I{VKA_DIR}", VKA_DIR / "vka_bcn_fallback.c",
-                   host_hal_lib(), "-lpthread", "-ldl", "-lm")
+        run_native("t_bcn_copy.c", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'engine/include'}", host_hal_lib(), "-lpthread", "-ldl", "-lm")
 
     def test_host_tiled_wb_level_geometry_for_field_shapes(self) -> None:
         gfx = ROOT / "engine/gfx"

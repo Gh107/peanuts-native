@@ -206,12 +206,6 @@ uint8_t vka_hal_driver_profile_init(int driver_id, const char *driver_info);
 uint8_t vka_hal_driver_profile(void);
 const char *vka_hal_mem_name(void);
 
-// BC1-BC7 software fallback (vka_bcn_fallback.c)
-int vka_bcn_is_nvn(int nvn_format);
-int vka_bcn_fallback_decode(int nvn_format, uint32_t w, uint32_t h, uint32_t d,
-                            const uint8_t *src, size_t src_row_bytes,
-                            uint8_t *dst, size_t dst_row_bytes);
-
 #if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
 // ShadowBufferPool (vka_shadow.c): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
 void vka_shadow_init(void);

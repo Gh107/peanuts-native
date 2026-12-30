@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
-#include "vka_hal.h"
+#include "pn_texture.h"
 
 int main(void) {
     /* BC1, two blocks (red, blue) and 16 bytes of padding per row; two slices 48 bytes apart */
@@ -19,7 +19,7 @@ int main(void) {
     uint8_t dst[2][3 * 28];
     memset(dst, 0xAA, sizeof dst);
     for (int z = 0; z < 2; z++)
-        assert(vka_bcn_fallback_decode(0x42, 6, 3, 1, src + z * 48, 32, dst[z], 28) == 1);
+        assert(pn_bcn_decode_pitched(0x42, 6, 3, 1, src + z * 48, 32, dst[z], 28) == 1);
     for (int y = 0; y < 3; y++) {
         const uint8_t *a = dst[0] + y * 28, *b = dst[1] + y * 28;
         assert(a[0] == 255 && a[1] == 0 && a[2] == 0 && a[3] == 255);

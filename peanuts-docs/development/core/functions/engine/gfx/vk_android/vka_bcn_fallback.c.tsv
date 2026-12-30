@@ -31,3 +31,6 @@ function	vka_bcn_astc_dispatch			moved	crates/rt-vk-backend/src/texture/astc.rs:
 function	vka_bcn_astc_init			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_ready	tests/test_vk_backend_c_state.py::test_textures	
 function	vka_bcn_astc_prewarm_async			moved	crates/rt-vk-backend/src/texture/astc.rs::pn_vkb_astc_prewarm	tests/test_vk_backend_c_state.py::test_textures	
 branch	if (V.dev == VK_NULL_HANDLE || !V.astc_4x4 || !vka_hal_bcn_astc())	vka_bcn_astc_prewarm_async		gone			replaced by if (V.astc_4x4 && vka_hal_bcn_astc()) at the call in vka_pso.c vka_pso_prepare_launch; no device: pn_vkb_astc_prewarm
+function	testlab_inject_bcn_corrupt			moved	crates/rt-texture/src/bcn.rs::spoil	crates/rt-texture/tests/bcn_spoil_tests.rs::a_spoiled_texel_is_wrong_in_its_first_byte_only	
+function	vka_bcn_fallback_decode			moved	crates/rt-texture/src/bcn.rs::pn_bcn_decode_pitched	crates/rt-texture/tests/bcn_tests.rs::pitched_decode_checks_layout_before_borrowing_buffers	
+function	vka_bcn_is_nvn			moved	crates/rt-texture/src/bcn.rs::pn_bcn_is_nvn_format	crates/rt-texture/tests/bcn_tests.rs::bcn_decode_covers_bc1_to_bc7_and_ffi	
