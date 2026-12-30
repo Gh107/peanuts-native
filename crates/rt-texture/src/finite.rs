@@ -17,13 +17,24 @@ const RGB32F: i32 = 0x22;
 const RGBA16F: i32 = 0x29;
 const RGBA32F: i32 = 0x2e;
 const R11G11B10F: i32 = 0x3f;
+const RGBX16F: i32 = 0x71;
+const RGBX32F: i32 = 0x76;
 
 /// Whether [`zero_non_finite`] knows the NVN format's texels.
 #[must_use]
 pub fn is_float(format: i32) -> bool {
     matches!(
         format,
-        R16F | R32F | RG16F | RG32F | RGB16F | RGB32F | RGBA16F | RGBA32F | R11G11B10F
+        R16F | R32F
+            | RG16F
+            | RG32F
+            | RGB16F
+            | RGB32F
+            | RGBA16F
+            | RGBA32F
+            | R11G11B10F
+            | RGBX16F
+            | RGBX32F
     )
 }
 
@@ -40,10 +51,10 @@ pub fn zero_non_finite(format: i32, texels: &mut [u8]) -> u64 {
                 .fold(0, |bad, (channel, _)| bad | channel);
             (bad != 0).then_some((v & !bad).to_le_bytes())
         }),
-        R16F | RG16F | RGB16F | RGBA16F => each(texels, |v: [u8; 2]| {
+        R16F | RG16F | RGB16F | RGBA16F | RGBX16F => each(texels, |v: [u8; 2]| {
             (u16::from_le_bytes(v) & 0x7c00 == 0x7c00).then_some([0; 2])
         }),
-        R32F | RG32F | RGB32F | RGBA32F => each(texels, |v: [u8; 4]| {
+        R32F | RG32F | RGB32F | RGBA32F | RGBX32F => each(texels, |v: [u8; 4]| {
             (!f32::from_le_bytes(v).is_finite()).then_some([0; 4])
         }),
         _ => 0,
@@ -117,6 +128,12 @@ mod tests {
             texels,
             bytes(&[1.0, 0.0, 0.0, 0.0, f32::MAX].map(f32::to_bits))
         );
+        for (format, bad) in [(RGBX16F, 4), (RGBX32F, 2)] {
+            let mut texels = [0xff; 8];
+            assert!(is_float(format));
+            assert_eq!(zero_non_finite(format, &mut texels), bad);
+            assert_eq!(texels, [0; 8]);
+        }
     }
 
     #[test]
