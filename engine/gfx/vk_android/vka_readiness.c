@@ -438,20 +438,17 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
 
 // ---------- Standalone HAL capability probe (nxhost_vk_hal_probe -> driver-profile.json) ----------
 // Emits privacy-safe JSON ("format": "peanuts-hal-probe/1") WITHOUT calling vka_init(), so Vulkan 1.1/1.2 and non-placed Mali devices still emit a full profile.
-static void jput_esc(outbuf *o, const char *s) {
-    put(o, "\"");
-    if (s) {
-        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-            unsigned char c = *p;
-            if (c == '"' || c == '\\') put(o, "\\%c", c);
-            else if (c == '\n') put(o, "\\n");
-            else if (c == '\r') put(o, "\\r");
-            else if (c == '\t') put(o, "\\t");
-            else if (c < 0x20) put(o, "\\u%04x", c);
-            else put(o, "%c", c);
-        }
+static void put_json_string(outbuf *o, const char *s) {
+    if (o->truncated || !o->p || o->at >= o->n) {
+        o->truncated = 1;
+        return;
     }
-    put(o, "\"");
+    int room = o->n - o->at;
+    size_t written = pn_vkb_json_string(o->p + o->at, (size_t)room, s);
+    if (written >= (size_t)room) {
+        o->at = o->n - 1;
+        o->truncated = 1;
+    } else o->at += (int)written;
 }
 
 static const char *hal_select_backend(int driver_id, uint32_t vendor_id, uint32_t api_version) {
@@ -661,18 +658,18 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     put(&o, "  \"vk_instance\": \"%u.%u.%u\",\n", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api));
     put(&o, "  \"vk_api\": \"%u.%u.%u\",\n", VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion), VK_API_VERSION_PATCH(p.apiVersion));
     put(&o, "  \"vulkan_tier\": \"%s\",\n", tier);
-    put(&o, "  \"gpu_name\": "); jput_esc(&o, p.deviceName); put(&o, ",\n");
+    put(&o, "  \"gpu_name\": "); put_json_string(&o, p.deviceName); put(&o, ",\n");
     put(&o, "  \"vendor_id\": \"%#x\",\n", p.vendorID);
     put(&o, "  \"device_id\": \"%#x\",\n", p.deviceID);
     put(&o, "  \"driver_id\": %d,\n", (v12 || e.drv) ? (int)pdr.driverID : 0);
     put(&o, "  \"driver_version\": \"%#x\",\n", p.driverVersion);
-    put(&o, "  \"driver_name\": "); jput_esc(&o, (v12 || e.drv) ? pdr.driverName : ""); put(&o, ",\n");
-    put(&o, "  \"driver_info\": "); jput_esc(&o, (v12 || e.drv) ? pdr.driverInfo : ""); put(&o, ",\n");
+    put(&o, "  \"driver_name\": "); put_json_string(&o, (v12 || e.drv) ? pdr.driverName : ""); put(&o, ",\n");
+    put(&o, "  \"driver_info\": "); put_json_string(&o, (v12 || e.drv) ? pdr.driverInfo : ""); put(&o, ",\n");
     put(&o, "  \"conformance_version\": \"%u.%u.%u.%u\",\n",
         (v12 || e.drv) ? pdr.conformanceVersion.major : 0, (v12 || e.drv) ? pdr.conformanceVersion.minor : 0,
         (v12 || e.drv) ? pdr.conformanceVersion.subminor : 0, (v12 || e.drv) ? pdr.conformanceVersion.patch : 0);
     put(&o, "  \"custom_driver_tag\": ");
-    if (custom_tag) jput_esc(&o, custom_tag); else put(&o, "null");
+    if (custom_tag) put_json_string(&o, custom_tag); else put(&o, "null");
     put(&o, ",\n");
     put(&o, "  \"selected_backend\": \"%s\",\n", backend);
     put(&o, "  \"memory_strategy\": \"%s\",\n", mem_strategy);
@@ -682,9 +679,9 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     put(&o, "    \"placed_advertised\": %s,\n", e.placed ? "true" : "false");
     put(&o, "    \"placed_usable\": %s,\n", mres.placed_ok ? "true" : "false");
     put(&o, "    \"placed_unadvertised\": %s,\n", placed_hidden ? "true" : "false");
-    put(&o, "    \"placed_probe\": "); jput_esc(&o, mres.why_placed); put(&o, ",\n");
+    put(&o, "    \"placed_probe\": "); put_json_string(&o, mres.why_placed); put(&o, ",\n");
     put(&o, "    \"fd_alias_usable\": %s,\n", mres.fd_alias ? "true" : "false");
-    put(&o, "    \"fd_alias_probe\": "); jput_esc(&o, mres.why_fd); put(&o, ",\n");
+    put(&o, "    \"fd_alias_probe\": "); put_json_string(&o, mres.why_fd); put(&o, ",\n");
     put(&o, "    \"map2_available\": %s,\n", mres.map2_avail ? "true" : "false");
     put(&o, "    \"min_placed_alignment\": %llu,\n", (unsigned long long)(e.placed ? pmp.minPlacedMemoryMapAlignment : 0));
     put(&o, "    \"device_local_mib\": %llu,\n", (unsigned long long)(local_bytes >> 20));
@@ -710,7 +707,7 @@ __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, i
     put(&o, "  \"extension_count\": %u,\n", nde);
     put(&o, "  \"extensions\": [");
     for (uint32_t i = 0; de && i < nde; i++) {
-        jput_esc(&o, de[i].extensionName);
+        put_json_string(&o, de[i].extensionName);
         if (i + 1 < nde) put(&o, ", ");
     }
     put(&o, "],\n");

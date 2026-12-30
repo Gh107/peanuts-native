@@ -6374,6 +6374,16 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         uint8_t *out);
 
 /**
+ * Quote a readiness report field, preserving UTF-8 and escaping JSON control
+ * characters. Return the length before the NUL, or room if the field was cut.
+ *
+ * # Safety
+ * A non-null input is a C string. For nonzero room, out is an exclusive
+ * buffer of that many bytes, disjoint from the input.
+ */
+size_t pn_vkb_json_string(char *out, size_t room, const char *input);
+
+/**
  * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
  * 1 missed, 0 did not, -1 not measured.
  */
