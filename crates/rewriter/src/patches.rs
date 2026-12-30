@@ -76,6 +76,7 @@ pub enum FrameStepOp {
     Bl(StepTarget),
     Put { offset: usize, items: Vec<StepPutItem>, reason: String },
     RenderScale,
+    LimitOnly,
     RelocBlock { words: Vec<(i64, u32)> },
     RelocBlockMissing { rel: String, line: usize },
     RelocAlias { addr: i64, label: String },
@@ -97,6 +98,9 @@ pub trait FrameStepCtx {
     fn put(&mut self, offset: usize, words: &[u32], reason: &str) -> Result<(), PatchError>;
     fn state(&mut self) -> Result<i64, PatchError>;
     fn set_render_scale(&mut self, val: u8);
+    fn set_limit_only(&mut self, val: u8) {
+        let _ = val;
+    }
 }
 
 impl FrameStepProgram {
@@ -212,6 +216,7 @@ impl FrameStepProgram {
                     ctx.put(*offset, &words, reason)?;
                 }
                 FrameStepOp::RenderScale => ctx.set_render_scale(1),
+                FrameStepOp::LimitOnly => ctx.set_limit_only(1),
                 FrameStepOp::RelocBlock { words } => {
                     let expected_start = block_starts[block_idx];
                     block_idx += 1;
@@ -617,6 +622,7 @@ struct StepBuildState {
     used: BTreeSet<String>,
     puts: usize,
     scale: bool,
+    limit_only: bool,
     files: Vec<(usize, String, String, usize)>, // (line, relpath, sha256, op_index)
     at: BTreeMap<usize, u8>,                    // bit 1 = site, bit 2 = put, bit 4 = both (reloc_site)
 }
@@ -629,6 +635,7 @@ impl StepBuildState {
             used: BTreeSet::new(),
             puts: 0,
             scale: false,
+            limit_only: false,
             files: Vec::new(),
             at: BTreeMap::new(),
         }
@@ -1003,6 +1010,7 @@ pub fn parse_patches_tsv_with_dir(bytes: &[u8], base_dir: Option<&Path>) -> Resu
                     "step_b" | "step_bl" => 4,
                     "step_put" => 5,
                     "step_render_scale" => 2,
+                    "step_limit_only" => 2,
                     "step_reloc_block" => 5,
                     "step_reloc_alias" => 4,
                     "step_reloc_site" => 6,
@@ -1143,6 +1151,13 @@ pub fn parse_patches_tsv_with_dir(bytes: &[u8], base_dir: Option<&Path>) -> Resu
                         st.scale = true;
                         st.ops.push(FrameStepOp::RenderScale);
                     }
+                    "step_limit_only" => {
+                        if st.limit_only {
+                            return Err(PatchError::Table { line: line_no, message: "step_limit_only repeated".into() });
+                        }
+                        st.limit_only = true;
+                        st.ops.push(FrameStepOp::LimitOnly);
+                    }
                     "step_reloc_block" => {
                         let rel = cols[2];
                         let digest = cols[3];
@@ -1270,6 +1285,7 @@ pub fn parse_patches_tsv_with_dir(bytes: &[u8], base_dir: Option<&Path>) -> Resu
             matches!(
                 op,
                 FrameStepOp::RenderScale
+                    | FrameStepOp::LimitOnly
                     | FrameStepOp::RelocSite { .. }
                     | FrameStepOp::Adrp { target: None, .. }
             )
@@ -1573,4 +1589,86 @@ fn apply_one_raw_cut(
         reason: cut.reason.clone(),
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockCtx {
+        pos: i64,
+        words: Vec<u32>,
+        render_scale: u8,
+        limit_only: u8,
+        used_state: bool,
+    }
+
+    impl FrameStepCtx for MockCtx {
+        fn here(&self) -> i64 {
+            self.pos
+        }
+        fn emit(&mut self, word: u32) {
+            self.words.push(word);
+            self.pos += 4;
+        }
+        fn site(&self, _offset: usize, _orig_hex: &str) -> Result<(), PatchError> {
+            Ok(())
+        }
+        fn put(&mut self, _offset: usize, _words: &[u32], _reason: &str) -> Result<(), PatchError> {
+            Ok(())
+        }
+        fn state(&mut self) -> Result<i64, PatchError> {
+            self.used_state = true;
+            Ok(0x10000)
+        }
+        fn set_render_scale(&mut self, val: u8) {
+            self.render_scale = val;
+        }
+        fn set_limit_only(&mut self, val: u8) {
+            self.limit_only = val;
+        }
+    }
+
+    #[test]
+    fn step_limit_only_parses_marks_reads_state_and_executes() {
+        let bid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let tsv = format!(
+            "format\t1\n\
+             step_limit_only\t{bid}\n\
+             step_site\t{bid}\t0x100\t1f2003d5\n\
+             step_label\t{bid}\tentry\n\
+             step_word\t{bid}\t1f2003d5\tnop\n\
+             step_put\t{bid}\t0x100\tb:entry\ttest limit only\n"
+        );
+        let tables = parse_patches_tsv_with_dir(tsv.as_bytes(), None).expect("parse step_limit_only");
+        let prog = tables.frame_steps.get(bid).expect("frame step program present");
+        assert!(prog.reads_state(), "step_limit_only must require the state page");
+        assert!(prog.ops.contains(&FrameStepOp::LimitOnly));
+
+        let mut ctx = MockCtx {
+            pos: 0x2000,
+            words: Vec::new(),
+            render_scale: 0,
+            limit_only: 0,
+            used_state: false,
+        };
+        prog.execute(&mut ctx).expect("execute frame step");
+        assert_eq!(ctx.limit_only, 1);
+        assert_eq!(ctx.render_scale, 0);
+    }
+
+    #[test]
+    fn step_limit_only_rejects_duplicate() {
+        let bid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let tsv = format!(
+            "format\t1\n\
+             step_limit_only\t{bid}\n\
+             step_limit_only\t{bid}\n\
+             step_label\t{bid}\tentry\n\
+             step_word\t{bid}\t1f2003d5\tnop\n\
+             step_put\t{bid}\t0x100\tb:entry\ttest\n"
+        );
+        let err = parse_patches_tsv_with_dir(tsv.as_bytes(), None).expect_err("duplicate must fail");
+        assert!(err.to_string().contains("step_limit_only repeated"), "unexpected error: {err}");
+    }
 }
