@@ -416,6 +416,43 @@ fn cp15_and_counter() {
 }
 
 #[test]
+fn cp15_barriers_lower_to_barriers() {
+    use arm32_core::decode::Barrier::{Dmb, Dsb, Isb};
+    let sy = |kind| Op::Barrier { kind, option: 0xF };
+    for (word, hw, kind) in [
+        (0xEE07_0F9A, [0xEE07, 0x0F9A], Dsb), // mcr p15, 0, r0, c7, c10, 4
+        (0xEE07_0FBA, [0xEE07, 0x0FBA], Dmb), // mcr p15, 0, r0, c7, c10, 5
+        (0xEE07_0F95, [0xEE07, 0x0F95], Isb), // mcr p15, 0, r0, c7, c5, 4
+    ] {
+        assert_eq!(ops(&a32(word)), [sy(kind)], "{word:#x}");
+        assert_eq!(
+            ops(&t32(hw[0], hw[1], 0, ItState::NONE)),
+            [sy(kind)],
+            "{word:#x}"
+        );
+        assert_eq!(
+            a32(word).term,
+            Terminator::Jump(key(0x1004, ExecState::A32)),
+            "{word:#x}"
+        );
+    }
+    assert_eq!(ops(&a32(0xEE07_3FBA)), [sy(Dmb)]); // mcr p15, 0, r3, c7, c10, 5: Rt is not read
+    // edited rows, each from the DMB word: the MRC form and c7, c5, 5 halt with UNDEFINED
+    for word in [0xEE17_0FBA, 0xEE07_0FB5] {
+        assert!(
+            matches!(
+                a32(word).term,
+                Terminator::Halt {
+                    reason: HaltReason::Undefined,
+                    ..
+                }
+            ),
+            "{word:#x}"
+        );
+    }
+}
+
+#[test]
 fn ldrd_is_one_access() {
     let b = a32(0xE1C2_00D0); // ldrd r0, r1, [r2]
     let o = ops(&b);

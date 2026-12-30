@@ -302,6 +302,23 @@ fn loads_and_stores() {
     });
     assert_eq!((r.s.r[2], r.s.r[3]), (0xAAAA, 0xBBBB));
     assert_eq!(r.s.r[0], DATA);
+    // push {r0, sp}: the word stored for SP is UNKNOWN; this engine stores SP's value before the instruction
+    let r = a32(&[0xE92D_2001], |s, _| {
+        s.r[0] = 0x1234;
+        s.r[13] = DATA + 0x10;
+    });
+    assert_eq!(
+        (r.m.word(DATA + 8), r.m.word(DATA + 0xC)),
+        (0x1234, DATA + 0x10)
+    );
+    assert_eq!(r.s.r[13], DATA + 8);
+    // stm r1!, {r0, r1} in T32: the same for r1
+    let r = t32(&0xC103u16.to_le_bytes(), |s, _| {
+        s.r[0] = 0x5678;
+        s.r[1] = DATA;
+    });
+    assert_eq!((r.m.word(DATA), r.m.word(DATA + 4)), (0x5678, DATA));
+    assert_eq!(r.s.r[1], DATA + 8);
 }
 
 #[test]

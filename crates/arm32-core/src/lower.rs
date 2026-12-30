@@ -23,9 +23,9 @@
 //! `VMULL.P64`, CRC32 and `Op::Unknown` end the block with `Halt Fallback` (arm32.md §6.5 reasons 1 and 3).
 
 use crate::decode::{
-    Addressing, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, MemSize,
-    MsrSrc, Op as D, Operand2, ParKind, VDiff, VElem, VImmOp, VKind, VMemShape, VOp, VPost,
-    a32::arm_expand_imm, t32::thumb_expand_imm, vfp::vfp_expand_imm,
+    Addressing, Barrier, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset,
+    MemSize, MsrSrc, Op as D, Operand2, ParKind, VDiff, VElem, VImmOp, VKind, VMemShape, VOp,
+    VPost, a32::arm_expand_imm, t32::thumb_expand_imm, vfp::vfp_expand_imm,
 };
 use crate::ir::{
     BinOp, Builder, FBinOp, FUnOp, Flag, FlagMask, JumpKind, Key, Op, Terminator, Type, UnOp,
@@ -921,6 +921,10 @@ impl Lower<'_> {
                         let v = self.c32(CNTFRQ);
                         self.write(rt, v)
                     }
+                    // the CP15 barriers, as full-system barriers; Rt is not read (arm32.md §4.7)
+                    (false, 0, 7, 10, 4) => self.barrier_sy(Barrier::Dsb),
+                    (false, 0, 7, 10, 5) => self.barrier_sy(Barrier::Dmb),
+                    (false, 0, 7, 5, 4) => self.barrier_sy(Barrier::Isb),
                     _ => End::Term(self.halt_here(HaltReason::Undefined, self.insn.raw)),
                 }
             }
@@ -1584,6 +1588,11 @@ impl Lower<'_> {
                 self.set(addr.rn, w);
             }
         }
+        End::None
+    }
+
+    fn barrier_sy(&mut self, kind: Barrier) -> End {
+        self.b.effect(Op::Barrier { kind, option: 0xF });
         End::None
     }
 
