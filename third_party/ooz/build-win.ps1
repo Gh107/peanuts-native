@@ -4,7 +4,7 @@
 # Keeps all 9 files in build.sh's SOURCES list untouched (app/build.gradle nxPackUnoodleCheck verifies their digest).
 # Copies sources to a temp directory, verifies SHA-256 of kraken.cpp and stdafx.h, applies ooz-port.patch,
 # ooz-guards.patch, ooz-multiarrays.patch, and Windows-only ooz-win.patch (adds _O_BINARY stdin/stdout mode,
-# VirtualAlloc/VirtualProtect guard pages, and MSVC compatibility), then compiles with MSVC cl.exe.
+# VirtualAlloc guard pages, and MSVC compatibility), then compiles with MSVC cl.exe.
 # Usage: build-win.ps1 -OutExe <path\to\unoodle.exe>
 param(
     [Parameter(Mandatory = $true)]
@@ -27,6 +27,52 @@ $Sources = @(
 
 function Get-Sha256Hex([string]$Path) {
     return (Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant()
+}
+
+function Test-MsvcX64 {
+    if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { return $false }
+    if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) { return $false }
+    if ($env:VSCMD_ARG_TGT_ARCH) { return ($env:VSCMD_ARG_TGT_ARCH -eq "x64") }
+    $banner = (& cmd.exe /c "cl.exe 2>&1") -join "`n"
+    return ($banner -match "\b(x64|AMD64)\b")
+}
+
+function Import-VsVars64 {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vcvars = $null
+    if (Test-Path $vswhere) {
+        $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($inst) {
+            $cand = Join-Path $inst "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $cand) { $vcvars = $cand }
+        }
+    }
+    if (-not $vcvars) {
+        foreach ($ver in @("18", "2022", "2019")) {
+            foreach ($ed in @("BuildTools", "Community", "Professional", "Enterprise")) {
+                $cand = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
+                if (Test-Path $cand) { $vcvars = $cand; break }
+                $cand64 = "${env:ProgramFiles}\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
+                if (Test-Path $cand64) { $vcvars = $cand64; break }
+            }
+            if ($vcvars) { break }
+        }
+    }
+    if (-not $vcvars) {
+        throw "unoodle: Visual Studio C++ Build Tools (vcvars64.bat) not found."
+    }
+    Write-Host "Loading MSVC x64 environment from $vcvars"
+    $envLines = cmd.exe /c "`"$vcvars`" >nul && set"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to initialize MSVC environment via $vcvars" }
+    foreach ($line in $envLines) {
+        $idx = $line.IndexOf('=')
+        if ($idx -gt 0) {
+            [System.Environment]::SetEnvironmentVariable($line.Substring(0, $idx), $line.Substring($idx + 1), "Process")
+        }
+    }
+    if (-not (Test-MsvcX64)) {
+        throw "unoodle: MSVC x64 toolchain (cl.exe/link.exe) still unavailable after loading $vcvars"
+    }
 }
 
 foreach ($entry in $PinnedHashes.GetEnumerator()) {
@@ -61,40 +107,8 @@ $patchExe = if ($patchCmd) {
     throw "unoodle: patch.exe is required (install Git for Windows or put patch on PATH)."
 }
 
-# Ensure MSVC cl.exe is available.
-if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vcvars = $null
-    if (Test-Path $vswhere) {
-        $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-        if ($inst) {
-            $cand = Join-Path $inst "VC\Auxiliary\Build\vcvars64.bat"
-            if (Test-Path $cand) { $vcvars = $cand }
-        }
-    }
-    if (-not $vcvars) {
-        foreach ($ver in @("18", "2022", "2019")) {
-            foreach ($ed in @("BuildTools", "Community", "Professional", "Enterprise")) {
-                $cand = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
-                if (Test-Path $cand) { $vcvars = $cand; break }
-                $cand64 = "${env:ProgramFiles}\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
-                if (Test-Path $cand64) { $vcvars = $cand64; break }
-            }
-            if ($vcvars) { break }
-        }
-    }
-    if (-not $vcvars) {
-        throw "unoodle: Visual Studio C++ Build Tools (vcvars64.bat) not found."
-    }
-    Write-Host "Loading MSVC environment from $vcvars"
-    $envLines = cmd.exe /c "`"$vcvars`" >nul && set"
-    if ($LASTEXITCODE -ne 0) { throw "Failed to initialize MSVC environment via $vcvars" }
-    foreach ($line in $envLines) {
-        $idx = $line.IndexOf('=')
-        if ($idx -gt 0) {
-            [System.Environment]::SetEnvironmentVariable($line.Substring(0, $idx), $line.Substring($idx + 1), "Process")
-        }
-    }
+if (-not (Test-MsvcX64)) {
+    Import-VsVars64
 }
 
 $OutFull = [System.IO.Path]::GetFullPath($OutExe)
@@ -102,6 +116,7 @@ $OutDir = Split-Path -Parent $OutFull
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $Stage = "$OutFull.src"
+$tmpOut = "$OutFull.tmp"
 if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
@@ -111,24 +126,27 @@ try {
     }
 
     foreach ($p in @("ooz-port.patch", "ooz-guards.patch", "ooz-multiarrays.patch", "ooz-win.patch")) {
-        $patchPath = Join-Path $Z $p
-        $patchText = [System.IO.File]::ReadAllText($patchPath)
+        $patchBytes = [System.IO.File]::ReadAllBytes((Join-Path $Z $p))
         $psi = [System.Diagnostics.ProcessStartInfo]::new($patchExe)
         $psi.Arguments = "-s -d `"$Stage`" -p1 --binary --no-backup-if-mismatch"
         $psi.RedirectStandardInput = $true
         $psi.RedirectStandardError = $true
         $psi.UseShellExecute = $false
         $proc = [System.Diagnostics.Process]::Start($psi)
-        $proc.StandardInput.Write($patchText)
-        $proc.StandardInput.Close()
-        $err = $proc.StandardError.ReadToEnd()
-        $proc.WaitForExit()
-        if ($proc.ExitCode -ne 0) {
-            throw "unoodle: failed applying $p (exit $($proc.ExitCode)): $err"
+        try {
+            $proc.StandardInput.BaseStream.Write($patchBytes, 0, $patchBytes.Length)
+            $proc.StandardInput.BaseStream.Flush()
+            $proc.StandardInput.BaseStream.Close()
+            $err = $proc.StandardError.ReadToEnd()
+            $proc.WaitForExit()
+            if ($proc.ExitCode -ne 0) {
+                throw "unoodle: failed applying $p (exit $($proc.ExitCode)): $err"
+            }
+        } finally {
+            $proc.Dispose()
         }
     }
 
-    $tmpOut = "$OutFull.tmp"
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     Push-Location $Stage
     try {
@@ -149,11 +167,11 @@ try {
     $sw.Stop()
 
     Move-Item -Force $tmpOut $OutFull
-    foreach ($sidecar in @("$OutFull.lib", "$OutFull.exp", "$tmpOut.lib", "$tmpOut.exp")) {
-        if (Test-Path $sidecar) { Remove-Item -Force $sidecar }
-    }
     $size = (Get-Item $OutFull).Length
     Write-Host ("Built {0} ({1:N0} bytes, {2:F2} s, unoodle_source={3})" -f $OutFull, $size, $sw.Elapsed.TotalSeconds, $srcSha)
 } finally {
     if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+    foreach ($sidecar in @($tmpOut, "$OutFull.lib", "$OutFull.exp", "$tmpOut.lib", "$tmpOut.exp")) {
+        if (Test-Path $sidecar) { Remove-Item -Force $sidecar }
+    }
 }

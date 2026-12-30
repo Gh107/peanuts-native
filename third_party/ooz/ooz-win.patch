@@ -48,7 +48,7 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
  
  typedef unsigned char byte;
  int Kraken_Decompress(const byte *src, size_t src_len, byte *dst, size_t dst_len);   // kraken.cpp
-@@ -39,6 +48,22 @@
+@@ -39,6 +48,21 @@
  // A buffer that ends, after its slack, at a page without access: going further stops the process instead of touching other memory
  struct Arena { byte *base; size_t cap; };
  static byte *arena_end(Arena *a, size_t n) {
@@ -58,9 +58,8 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
 +  if (need > a->cap) {
 +    if (a->base) VirtualFree(a->base, 0, MEM_RELEASE);
 +    size_t cap = need < (1u << 22) ? (1u << 22) : need * 2;
-+    byte *p = (byte *)VirtualAlloc(NULL, cap + page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-+    DWORD old = 0;
-+    if (!p || !VirtualProtect(p + cap, page, PAGE_NOACCESS, &old)) {
++    byte *p = (byte *)VirtualAlloc(NULL, cap + page, MEM_RESERVE, PAGE_NOACCESS);
++    if (!p || !VirtualAlloc(p, cap, MEM_COMMIT, PAGE_READWRITE)) {
 +      if (p) VirtualFree(p, 0, MEM_RELEASE);
 +      a->base = NULL; a->cap = 0; return NULL;
 +    }
@@ -71,7 +70,7 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
    size_t page = (size_t)sysconf(_SC_PAGESIZE), need = (n + SLACK + page - 1) / page * page;
    if (need > a->cap) {
      if (a->base) munmap(a->base, a->cap + page);
-@@ -48,17 +73,32 @@
+@@ -48,17 +72,34 @@
      a->base = p; a->cap = cap;
    }
    return a->base + a->cap - SLACK - n;         // the n bytes, then the slack, then the guard page
@@ -81,10 +80,13 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
  static uint64_t g_stream;
  static void fault(int) {
    char m[96]; int n = snprintf(m, sizeof m, "unoodle: stream %llu: the decoder left its buffers (damaged or unsupported data)\n", (unsigned long long)g_stream);
+-  if (write(2, m, n) < 0) {}
++  if (n < 0) n = 0;
++  if ((size_t)n >= sizeof m) n = (int)(sizeof m - 1);
 +#ifdef _WIN32
 +  if (_write(2, m, (unsigned)n) < 0) {}
 +#else
-   if (write(2, m, n) < 0) {}
++  if (write(2, m, (size_t)n) < 0) {}
 +#endif
    _exit(3);
  }
@@ -104,7 +106,7 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
  
  // The decoder type of a stream's first block header: byte 0 = 0x8C / 0xCC (stored whole), byte 1 = the type; -1 for anything else
  static int stream_type(const byte *s, size_t n) {
-@@ -71,7 +111,13 @@
+@@ -71,7 +112,13 @@
  }
  
  static int serve() {   // PEANUTS: main's body, shared with unoodle_main (#120)
@@ -118,7 +120,7 @@ Licence: GPL-3.0-or-later, as kraken.cpp (COPYING).
    Arena in = {NULL, 0}, out = {NULL, 0};
    struct { uint64_t ok, bad, cbytes, rbytes; double s; } st[16]; memset(st, 0, sizeof st);
    uint64_t h[2];
-@@ -113,7 +159,15 @@
+@@ -113,7 +160,15 @@
  #ifndef UNOODLE_SOURCE   // PEANUTS: the phone's libunoodle.so and the source SHA-256 (#120)
  #define UNOODLE_SOURCE "unknown"
  #endif

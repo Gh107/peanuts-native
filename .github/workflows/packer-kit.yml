@@ -2,8 +2,9 @@
 # Copyright (C) 2026 davdxpx
 # Manual CI matrix build for the desktop packer kit (Windows x64 and Linux x64):
 # builds peanuts-pack, libdmsh_xlate.{dll,so}, libSPIRV-Tools-shared.{dll,so}, unoodle(.exe),
-# copies packer/sdk_patches.tsv, writes manifest.json with SHA-256 checksums and chain versions,
-# and uploads the kit as a workflow artifact. Manual workflow_dispatch only (no release pushes).
+# smoke-tests libdmsh_xlate across 4 threads, copies packer/sdk_patches.tsv, writes manifest.json
+# with SHA-256 checksums and chain versions, and uploads the kit as a workflow artifact.
+# Manual workflow_dispatch only (no release pushes).
 name: Packer Kit
 
 on:
@@ -59,13 +60,17 @@ jobs:
             exit 0
           fi
           if [ "$RUNNER_OS" = "Windows" ]; then
-            pwsh -NoProfile -Command "Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile \$env:RUNNER_TEMP\dotnet-install.ps1; & \$env:RUNNER_TEMP\dotnet-install.ps1 -Channel 10.0 -InstallDir \$env:USERPROFILE\.dotnet"
+            pwsh -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Invoke-WebRequest -Uri https://dot.net/v1/dotnet-install.ps1 -OutFile \$env:RUNNER_TEMP\dotnet-install.ps1; & \$env:RUNNER_TEMP\dotnet-install.ps1 -Channel 10.0 -InstallDir \$env:USERPROFILE\.dotnet; if (\$LASTEXITCODE -ne 0) { exit \$LASTEXITCODE }"
             echo "$USERPROFILE/.dotnet" >> "$GITHUB_PATH"
           else
             curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
             bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir "$HOME/.dotnet"
             echo "$HOME/.dotnet" >> "$GITHUB_PATH"
           fi
+
+      - name: Verify .NET 10 SDK
+        shell: bash
+        run: dotnet --list-sdks | grep -q '^10\.'
 
       - name: Install Linux build dependencies
         if: matrix.rid == 'linux-x64'
@@ -79,19 +84,34 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/kit"
           cp "crates/target/${{ matrix.target }}/release/${{ matrix.pack_bin }}" "${RUNNER_TEMP}/kit/${{ matrix.pack_bin }}"
 
-      - name: Build libdmsh_xlate (Windows)
+      - name: Build and smoke-test libdmsh_xlate (Windows)
         if: matrix.rid == 'win-x64'
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP "xlate"
           & ./packer/dmsh_xlate_native/build.ps1 -OutDir $out -Rid win-x64
-          Copy-Item -Force (Join-Path $out "libdmsh_xlate.dll") (Join-Path $env:RUNNER_TEMP "kit\libdmsh_xlate.dll")
+          $dll = Join-Path $out "libdmsh_xlate.dll"
+          $smoke = Join-Path $out "smoke_xlate.exe"
+          $tree = (python ./packer/xlate_tree.py).Trim()
+          $src = (python -c "import sys; sys.path.insert(0, 'packer'); import dmsh_chain; print(dmsh_chain.xlate_source_sha())").Trim()
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $inst "VC\Auxiliary\Build\vcvars64.bat"
+          cmd.exe /c "`"$vcvars`" >nul && cl.exe /nologo /O2 /W4 /WX /Fe:`"$smoke`" /Fo:`"$out\smoke_xlate.obj`" packer\dmsh_xlate_native\smoke_xlate.c"
+          if ($LASTEXITCODE -ne 0) { throw "smoke_xlate.c compile failed" }
+          & $smoke $dll $tree $src
+          if ($LASTEXITCODE -ne 0) { throw "smoke_xlate failed" }
+          Copy-Item -Force $dll (Join-Path $env:RUNNER_TEMP "kit\libdmsh_xlate.dll")
 
-      - name: Build libdmsh_xlate (Linux)
+      - name: Build and smoke-test libdmsh_xlate (Linux)
         if: matrix.rid == 'linux-x64'
         shell: bash
         run: |
           ./packer/dmsh_xlate_native/build.sh "${RUNNER_TEMP}/xlate" linux-x64
+          tree="$(python ./packer/xlate_tree.py)"
+          src="$(python -c "import sys; sys.path.insert(0, 'packer'); import dmsh_chain; print(dmsh_chain.xlate_source_sha())")"
+          cc -O2 -Wall -Wextra -Werror -pthread -o "${RUNNER_TEMP}/xlate/smoke_xlate" packer/dmsh_xlate_native/smoke_xlate.c -ldl
+          "${RUNNER_TEMP}/xlate/smoke_xlate" "${RUNNER_TEMP}/xlate/libdmsh_xlate.so" "$tree" "$src"
           cp "${RUNNER_TEMP}/xlate/libdmsh_xlate.so" "${RUNNER_TEMP}/kit/libdmsh_xlate.so"
 
       - name: Build libSPIRV-Tools-shared (Windows)
@@ -148,6 +168,17 @@ jobs:
                   "sha256": hashlib.sha256(data).hexdigest(),
                   "size": len(data),
               }
+
+          required = [
+              os.environ["PACK_BIN"],
+              os.environ["XLATE_LIB"],
+              os.environ["SPV_LIB"],
+              os.environ["UNOODLE_BIN"],
+              "sdk_patches.tsv",
+          ]
+          missing = [name for name in required if name not in files]
+          if missing:
+              raise SystemExit(f"missing expected kit entries: {missing}")
 
           manifest = {
               "target": os.environ["TARGET"],

@@ -37,17 +37,18 @@ function Find-Python3 {
     throw "Python 3 is required to compute obj/tree.sha via packer/xlate_tree.py."
 }
 
-# Ensure MSVC linker environment is discoverable (VS BuildTools / Community / Professional / Enterprise).
-function Find-VsWhere {
-    $p = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path $p) { return $p }
-    return $null
+function Test-MsvcX64 {
+    if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { return $false }
+    if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) { return $false }
+    if ($env:VSCMD_ARG_TGT_ARCH) { return ($env:VSCMD_ARG_TGT_ARCH -eq "x64") }
+    $banner = (& cmd.exe /c "cl.exe 2>&1") -join "`n"
+    return ($banner -match "\b(x64|AMD64)\b")
 }
 
-if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue) -or -not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
-    $vswhere = Find-VsWhere
+function Import-VsVars64 {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $vcvars = $null
-    if ($vswhere) {
+    if (Test-Path $vswhere) {
         $inst = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
         if ($inst) {
             $cand = Join-Path $inst "VC\Auxiliary\Build\vcvars64.bat"
@@ -66,9 +67,9 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue) -or -not (Get-Comman
         }
     }
     if (-not $vcvars) {
-        throw "Visual Studio C++ Build Tools (vcvars64.bat) not found. NativeAOT requires the MSVC linker."
+        throw "Visual Studio C++ Build Tools (vcvars64.bat) not found. NativeAOT requires the x64 MSVC linker."
     }
-    Write-Host "Loading MSVC environment from $vcvars"
+    Write-Host "Loading MSVC x64 environment from $vcvars"
     $envLines = cmd.exe /c "`"$vcvars`" >nul && set"
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to initialize MSVC environment via $vcvars"
@@ -76,11 +77,16 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue) -or -not (Get-Comman
     foreach ($line in $envLines) {
         $idx = $line.IndexOf('=')
         if ($idx -gt 0) {
-            $name = $line.Substring(0, $idx)
-            $val = $line.Substring($idx + 1)
-            [System.Environment]::SetEnvironmentVariable($name, $val, "Process")
+            [System.Environment]::SetEnvironmentVariable($line.Substring(0, $idx), $line.Substring($idx + 1), "Process")
         }
     }
+    if (-not (Test-MsvcX64)) {
+        throw "MSVC x64 toolchain (cl.exe/link.exe) still unavailable after loading $vcvars"
+    }
+}
+
+if (-not (Test-MsvcX64)) {
+    Import-VsVars64
 }
 
 $py = Find-Python3
@@ -119,6 +125,11 @@ if (-not (Test-Path $builtPath)) {
     throw "Expected NativeAOT output missing: $builtPath"
 }
 Move-Item -Force $builtPath $finalPath
+
+foreach ($sidecar in @("dmsh_xlate.pdb", "dmsh_xlate.lib", "dmsh_xlate.exp", "libdmsh_xlate.pdb", "libdmsh_xlate.lib", "libdmsh_xlate.exp")) {
+    $sp = Join-Path $OutFull $sidecar
+    if (Test-Path $sp) { Remove-Item -Force $sp }
+}
 
 & $py.Exe @($py.Args) $TreePy --check-lib $finalPath
 if ($LASTEXITCODE -ne 0) {

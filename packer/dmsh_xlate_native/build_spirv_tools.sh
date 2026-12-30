@@ -13,11 +13,28 @@ command -v git >/dev/null 2>&1 || { echo "[RED] git is required" >&2; exit 1; }
 command -v cmake >/dev/null 2>&1 || { echo "[RED] cmake is required" >&2; exit 1; }
 command -v ninja >/dev/null 2>&1 || { echo "[RED] ninja is required" >&2; exit 1; }
 
+assert_git_tag() {
+    local repo="$1" expected="$2" actual
+    actual="$(git -C "$repo" describe --tags --exact-match 2>/dev/null || true)"
+    if [ "$actual" != "$expected" ]; then
+        echo "[RED] $repo is checked out at '$actual', expected exact tag '$expected'" >&2
+        exit 1
+    fi
+}
+
 mkdir -p "$W"
 W="$(cd "$W" && pwd)"
 
-[ -d "$W/src" ] || git clone -q --depth 1 -b "$TAG" https://github.com/KhronosGroup/SPIRV-Tools.git "$W/src"
-[ -d "$W/src/external/spirv-headers" ] || git clone -q --depth 1 -b "$TAG" https://github.com/KhronosGroup/SPIRV-Headers.git "$W/src/external/spirv-headers"
+if [ ! -d "$W/src" ]; then
+    git clone -q --depth 1 -b "$TAG" https://github.com/KhronosGroup/SPIRV-Tools.git "$W/src"
+else
+    assert_git_tag "$W/src" "$TAG"
+fi
+if [ ! -d "$W/src/external/spirv-headers" ]; then
+    git clone -q --depth 1 -b "$TAG" https://github.com/KhronosGroup/SPIRV-Headers.git "$W/src/external/spirv-headers"
+else
+    assert_git_tag "$W/src/external/spirv-headers" "$TAG"
+fi
 
 case "$(uname -s)" in
     Darwin) LIB="libSPIRV-Tools-shared.dylib"; STRIP_CMD=(strip -x) ;;
@@ -27,8 +44,7 @@ esac
 cmake -S "$W/src" -B "$W/build-desktop" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DSPIRV_SKIP_TESTS=ON \
-    -DSPIRV_WERROR=OFF \
-    -DBUILD_SHARED_LIBS=ON > "$W/cmake.log"
+    -DSPIRV_WERROR=OFF > "$W/cmake.log"
 ninja -C "$W/build-desktop" SPIRV-Tools-shared > "$W/ninja.log"
 
 SRC_LIB="$W/build-desktop/source/$LIB"
