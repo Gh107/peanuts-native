@@ -552,7 +552,7 @@ pub extern "C" fn pn_hal_os_trim(level: i32) {
     let urgent = os_trim_is_urgent(stored_level);
     let mut cur = OS_TRIM_STATE.load(Ordering::Acquire);
     loop {
-        let (cur_level, _, generation) = unpack_os_trim(cur);
+        let (cur_level, pending, generation) = unpack_os_trim(cur);
         // TRIM_MEMORY_UI_HIDDEN (20) is not memory pressure; do not overwrite an active latch.
         if stored_level == 20 && os_trim_advice(cur_level) > 0 {
             return;
@@ -562,7 +562,10 @@ pub extern "C" fn pn_hal_os_trim(level: i32) {
         } else {
             generation
         };
-        let next = pack_os_trim(stored_level, urgent, next_gen);
+        // A milder pressure callback before the next texture drain changes the
+        // advice, but must not cancel the outstanding request to trim now.
+        let request = urgent || (pending && stored_level > 0);
+        let next = pack_os_trim(stored_level, request, next_gen);
         match OS_TRIM_STATE.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => break,
             Err(actual) => cur = actual,
