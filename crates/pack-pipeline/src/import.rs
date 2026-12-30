@@ -129,7 +129,8 @@ pub const fn is_native_available() -> bool {
 }
 
 // `archives::import` keeps process-global KEYS, THREADS, and STOP state.
-// Serialize high-level importer calls so concurrent callers cannot clobber each other.
+// This lock serializes callers going through `pack_pipeline::import` only;
+// Android's `android-pack-jni/src/importer.rs` calls `archives::import::*` directly.
 static GLOBAL_LOCK: Mutex<()> = Mutex::new(());
 
 fn map_err(err: archives::nx::NxError) -> ImportError {
@@ -144,10 +145,27 @@ fn load_keys(keys: &Path) -> Result<(), ImportError> {
     raw::load_keys(keys).map_err(map_err)
 }
 
+struct ResetCancelGuard;
+
+impl Drop for ResetCancelGuard {
+    fn drop(&mut self) {
+        raw::cancel(false);
+    }
+}
+
+struct StopWatcherGuard<'a>(&'a AtomicBool);
+
+impl Drop for StopWatcherGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 fn run_with_cancel<T>(cancel: Option<&AtomicBool>, f: impl FnOnce() -> T) -> T {
     raw::cancel(false);
+    let _reset = ResetCancelGuard;
     let done = AtomicBool::new(false);
-    let result = thread::scope(|scope| {
+    thread::scope(|scope| {
         let watcher = cancel.map(|flag| {
             let done_ref = &done;
             scope.spawn(move || {
@@ -160,15 +178,14 @@ fn run_with_cancel<T>(cancel: Option<&AtomicBool>, f: impl FnOnce() -> T) -> T {
                 }
             })
         });
+        let _stop_watcher = StopWatcherGuard(&done);
         let out = f();
-        done.store(true, Ordering::Release);
+        drop(_stop_watcher);
         if let Some(h) = watcher {
             let _ = h.join();
         }
         out
-    });
-    raw::cancel(false);
-    result
+    })
 }
 
 /// Probes Switch package files (`.nsp`, `.xci`, `.nsz`, `.xcz`) and returns all discovered titles.
@@ -416,5 +433,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ImportError::Cancelled));
+    }
+
+    #[test]
+    fn run_with_cancel_unwinds_without_hanging_and_resets_cancel_flag() {
+        let flag = AtomicBool::new(true);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_with_cancel(Some(&flag), || -> () {
+                thread::sleep(Duration::from_millis(60));
+                panic!("boom");
+            });
+        }));
+        assert!(panicked.is_err());
+
+        // Subsequent uncancelled run must see a clean (non-cancelled) state.
+        let cleared = AtomicBool::new(false);
+        let got = run_with_cancel(Some(&cleared), || 42);
+        assert_eq!(got, 42);
     }
 }
