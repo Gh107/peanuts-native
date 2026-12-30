@@ -494,8 +494,12 @@ pub fn plan(i: &UploadIn, mut rows: impl FnMut(u32) -> Option<u32>) -> Option<Up
 /// The texel rows `[4 * y0, min(4 * y1, h))` a part of block rows `[y0, y1)` decodes into (the
 /// last block row cut at the level's height); `None` for none.
 pub fn part_texel_rows(h: u32, y0: u32, y1: u32) -> Option<(u32, u32)> {
-    let (t0, t1) = (y0.saturating_mul(4), y1.saturating_mul(4).min(h));
-    (t1 > t0).then_some((t0, t1))
+    // Only the final block can extend past the image. Validate the block
+    // interval before a worker allocates and deswizzles its source rows.
+    if y0 >= y1 || y1 > h.div_ceil(4) {
+        return None;
+    }
+    Some((y0 * 4, y1.saturating_mul(4).min(h)))
 }
 
 /// The first block rows of a level of a layer, `[y0, y1)`, in the storage, taken out of it to be decoded or not.
@@ -549,9 +553,8 @@ pub fn decode_rows(
     let Some((t0, t1)) = part_texel_rows(h, y0, y1) else {
         return false;
     };
-    if src.len() < (y1 - y0) as usize * src_pitch || dst.len() < (t1 - t0) as usize * dst_pitch {
-        return false;
-    }
+    // With a valid interval the decoder sees exactly y1 - y0 block rows.
+    // Its checked layout handles both pitches, including zero for tight rows.
     crate::bcn::decode_surface(nvn_format, w, t1 - t0, 1, src, src_pitch, dst, dst_pitch)
 }
 
