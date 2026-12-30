@@ -12,6 +12,10 @@ miniz_oxide.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 
+[features]
+# import/disk.rs asks a test before every step it takes on the disk, and its sizes can be made small (crates/nx-romfs c-tests)
+test-hooks = []
+
 [dev-dependencies]   # RustCrypto's AES, the reference aes_raw.rs is tested against
 aes.workspace = true
 ctr.workspace = true

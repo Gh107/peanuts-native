@@ -2,20 +2,26 @@
 // Copyright (C) 2026 davdxpx
 //
 // An NCA of a container: its header (AES-128-XTS), its key (a ticket's title key, or the key area), its four sections, and a section's bytes read
-// at any offset, decrypted as they are read (AES-128-CTR from the section's counter template and the byte's position in the NCA), as nx_nca.c
-// nx_nca_open_store and ctr_read_at; with the layers above that: a sparse section's table (zeros where the update holds the bytes), a patch (BKTR)
-// section over its base game's RomFS, and a compressed section's LZ4 blocks (nx_nca.c sparse_load, nx_nca_set_base, comp_load and their reads).
+// at any offset, decrypted as they are read (AES-128-CTR from the section's counter template and the byte's position in the NCA), with the layers
+// above that: a sparse section's table (zeros where the update holds the bytes), a patch (BKTR) section over its base game's RomFS, and a compressed
+// section's LZ4 blocks.
+//
+// Threads: once a section is set up (open, set_base, prepare, set_check) any number of threads may read it at once.
 
 use super::container::{Container, Entry};
 use super::crypto::Aes128Key;
 use super::crypto::{ctr_apply, ctr_for, ecb_decrypt, xts_decrypt};
 use super::keys::{KAEK_NAMES, Keys};
+use super::lz4_raw;
 pub use super::maps_raw::Reloc;
 use super::maps_raw::{self, Bad, CompEntry, Subsec, find_by_start};
 use super::read_at::{ReadAt, u32le, u64le};
-use super::{NxError, Result};
-use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
+use super::sha256_raw::Sha256;
+use super::{Hex, NxError, Result};
+use std::io::IoSliceMut;
+use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const FS_ROMFS: u8 = 0;
 pub const FS_PFS0: u8 = 1;
@@ -25,7 +31,15 @@ pub const CRYPT_XTS: u8 = 2;
 pub const CRYPT_CTR: u8 = 3;
 pub const CRYPT_BKTR: u8 = 4;
 
-#[derive(Clone, Debug)]
+/// A look at a section's raw bytes as they are read (crate::import::verify: against the hash layers the NCA carries)
+pub trait Check: Send + Sync {
+    /// `buf` is what a read of section `sec` at `off` gave. From any thread
+    fn read(&self, n: &Nca, sec: usize, off: u64, buf: &[u8]) -> Result<()>;
+    /// The checked blocks: where the first begins, and their size
+    fn blocks(&self) -> (u64, u32);
+}
+
+#[derive(Clone)]
 pub struct Section {
     pub fs_type: u8,
     pub hash_type: u8,
@@ -43,63 +57,115 @@ pub struct Section {
     pub compressed: bool,
     comp: Option<Arc<Comp>>,
     bktr: Option<Bktr>,
+    check: Option<Arc<dyn Check>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Sparse {
     pub r: Vec<Reloc>,
     pub phys_base: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Bktr {
     r: Vec<Reloc>,
     s: Vec<Subsec>,
-}
-
-#[derive(Debug)]
-struct Comp {
-    e: Vec<CompEntry>,
+    /// The patched image's size
     total: u64,
 }
 
-/// Decoded LZ4 blocks of this NCA, the least recently used dropped first beyond 16 MiB (nx_nca.c NX_SHCACHE_BYTES)
-#[derive(Default)]
-struct BlockCache {
-    items: Vec<(usize, usize, Arc<Vec<u8>>, u64)>,
+struct Comp {
+    e: Vec<CompEntry>,
+    total: u64,
+    /// Its blocks' name in the cache, never given twice
+    id: u64,
+}
+
+impl Drop for Comp {
+    fn drop(&mut self) {
+        for s in &BLOCKS {
+            let mut s = locked(s);
+            let mut i = 0;
+            while i < s.items.len() {
+                if s.items[i].comp == self.id {
+                    s.drop_at(i);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Decoded LZ4 blocks, one store for the process: 16 MiB did as well as 64 MiB on a replay of Echoes of Wisdom, and 4 MiB nearly as well. A block lies in the
+/// shard its number picks, so two threads meet on a lock only when they want blocks of one shard at the same moment. The least recently used go first. Two
+/// threads that miss one block at once both decode it
+static BLOCKS: [Mutex<Shard>; SHARDS] = [const { Mutex::new(Shard::NEW) }; SHARDS];
+static NEXT_COMP: AtomicU64 = AtomicU64::new(0);
+const SHARDS: usize = 8;
+const SHARD_ITEMS: usize = 128;
+const SHARD_BYTES: usize = (16 << 20) / SHARDS;
+
+struct Shard {
+    items: Vec<CachedBlock>,
     held: usize,
     clock: u64,
 }
 
-const BLOCK_CACHE_BYTES: usize = 16 << 20;
+struct CachedBlock {
+    comp: u64,
+    index: usize,
+    data: Arc<Vec<u8>>,
+    used: u64,
+}
 
-impl BlockCache {
-    fn get(&mut self, sec: usize, idx: usize) -> Option<Arc<Vec<u8>>> {
-        self.clock += 1;
-        let c = self.clock;
-        self.items
-            .iter_mut()
-            .find(|x| x.0 == sec && x.1 == idx)
-            .map(|x| {
-                x.3 = c;
-                x.2.clone()
-            })
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn shard(comp: u64, index: usize) -> MutexGuard<'static, Shard> {
+    locked(&BLOCKS[(comp as usize).wrapping_add(index) % SHARDS])
+}
+
+impl Shard {
+    const NEW: Shard = Shard {
+        items: Vec::new(),
+        held: 0,
+        clock: 0,
+    };
+
+    fn drop_at(&mut self, i: usize) {
+        self.held -= Vec::len(&self.items.swap_remove(i).data);
     }
-    fn put(&mut self, sec: usize, idx: usize, b: Arc<Vec<u8>>) {
-        if Vec::len(&b) > BLOCK_CACHE_BYTES / 4
-            || self.items.iter().any(|x| x.0 == sec && x.1 == idx)
-        {
+
+    fn get(&mut self, comp: u64, index: usize) -> Option<Arc<Vec<u8>>> {
+        self.clock += 1;
+        let x = self
+            .items
+            .iter_mut()
+            .find(|x| x.comp == comp && x.index == index)?;
+        x.used = self.clock;
+        Some(x.data.clone())
+    }
+
+    /// A block larger than the shard's share is kept alone: many small files can lie in it, and each would decode it again
+    fn put(&mut self, comp: u64, index: usize, data: Arc<Vec<u8>>) {
+        if self.get(comp, index).is_some() {
             return;
         }
-        while self.held + Vec::len(&b) > BLOCK_CACHE_BYTES && !self.items.is_empty() {
-            let old = (0..self.items.len())
-                .min_by_key(|&i| self.items[i].3)
-                .unwrap();
-            self.held -= Vec::len(&self.items.swap_remove(old).2);
+        while !self.items.is_empty()
+            && (self.items.len() == SHARD_ITEMS || self.held + Vec::len(&data) > SHARD_BYTES)
+        {
+            let old = (0..self.items.len()).min_by_key(|&i| self.items[i].used);
+            self.drop_at(old.unwrap_or(0));
         }
-        self.clock += 1;
-        self.held += Vec::len(&b);
-        self.items.push((sec, idx, b, self.clock));
+        self.held += Vec::len(&data);
+        self.items.push(CachedBlock {
+            comp,
+            index,
+            data,
+            used: self.clock,
+        });
     }
 }
 
@@ -113,13 +179,13 @@ pub struct Nca {
     pub title_id: u64,
     pub key_gen: usize,
     pub has_rights: bool,
-    key: Option<Aes128Key>,
+    /// The body's key as it is and set up
+    key: Option<([u8; 16], Aes128Key)>,
     /// why there is no key, when there is none
     pub key_why: String,
     pub sections: [Option<Section>; 4],
     /// a patch section's base: (its section, the base game's NCA, the base's RomFS section)
-    base: Option<(usize, Box<Nca>, usize)>,
-    cache: Mutex<BlockCache>,
+    base: Option<(usize, Arc<Nca>, usize)>,
 }
 
 fn xts_keys(hk: &[u8; 32]) -> (Aes128Key, Aes128Key) {
@@ -129,15 +195,14 @@ fn xts_keys(hk: &[u8; 32]) -> (Aes128Key, Aes128Key) {
     )
 }
 
-/// An NCA is named by the first half of its SHA-256 as hex: the `size` bytes at `off` hash to the name's 32 hex digits
+/// An NCA is named by the first half of its SHA-256 as hex
+pub fn named_like(name: &str, sha: &[u8; 32]) -> bool {
+    let hex: String = sha[..16].iter().map(|b| format!("{b:02x}")).collect();
+    name.get(..32).is_some_and(|n| n.eq_ignore_ascii_case(&hex))
+}
+
+/// Whether the `size` bytes at `off` hash to what the name says
 fn named_by_sha(f: &dyn ReadAt, off: u64, size: u64, name: &str) -> bool {
-    let Some(id) = name.get(..32).filter(|h| h.is_ascii()).and_then(|h| {
-        (0..16)
-            .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).ok())
-            .collect::<Option<Vec<u8>>>()
-    }) else {
-        return false;
-    };
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut o = 0;
@@ -149,37 +214,59 @@ fn named_by_sha(f: &dyn ReadAt, off: u64, size: u64, name: &str) -> bool {
         h.update(&buf[..k]);
         o += k as u64;
     }
-    h.finalize()[..16] == id[..]
+    named_like(name, &h.finish())
+}
+
+/// Whether the first 0x400 bytes of an NCA decrypt to an NCA's header with this header key
+pub fn header_reads(mut h: [u8; 0x400], header_key: &[u8; 32]) -> bool {
+    let (k1, k2) = xts_keys(header_key);
+    xts_decrypt(&k1, &k2, 0, 0x200, &mut h);
+    matches!(&h[0x200..0x204], b"NCA3" | b"NCA2")
 }
 
 impl Nca {
     /// The NCA of container entry `e`
     pub fn open(c: &Container, e: &Entry, keys: &Keys) -> Result<Self> {
+        Self::open_in(c, e, keys, None)
+    }
+
+    /// The same for an NCA whose bytes `store` gives in place of the entry's (a compressed one: crate::import::ncz)
+    pub fn open_in(
+        c: &Container,
+        e: &Entry,
+        keys: &Keys,
+        store: Option<Arc<dyn ReadAt>>,
+    ) -> Result<Self> {
         let id: String = e.name.chars().take(64).collect();
         let Some(hk) = keys.header_key else {
             return Err(NxError("keys not loaded (nximport_keys)".into()));
         };
-        let file_size = c.file.len();
-        let avail = file_size.saturating_sub(e.off);
-        let past = e.size > avail;
+        let (file, base_off, entry_size) = match store {
+            Some(s) => (s.clone(), 0, s.len()),
+            None => (c.file.clone(), e.off, e.size),
+        };
+        // A container shorter than the NCAs its table lists was cut off when it was copied (issues #488, #674)
+        let file_size = file.len();
+        let avail = file_size.saturating_sub(base_off);
+        let past = entry_size > avail;
         let cut_off = || {
             NxError(format!(
                 "{}: {} lies outside its file ({} + {} > {} bytes): the file is cut off",
                 c.leaf(),
                 id,
-                e.off,
-                e.size,
+                base_off,
+                entry_size,
                 file_size
             ))
         };
-        if e.size < 0xC00 {
+        if entry_size < 0xC00 {
             return Err(NxError(format!("{id}: too small for an NCA")));
         }
         if past && avail < 0xC00 {
             return Err(cut_off());
         }
         let mut hdr = Box::new([0u8; 0xC00]);
-        c.file.read_at(e.off, &mut hdr[..])?;
+        file.read_at(base_off, &mut hdr[..])?;
         let (k1, k2) = xts_keys(&hk);
         xts_decrypt(&k1, &k2, 0, 0x200, &mut hdr[..0x400]);
         match &hdr[0x200..0x204] {
@@ -198,11 +285,11 @@ impl Nca {
             _ if past => return Err(cut_off()),
             _ => return Err(NxError(format!("{id}: not an NCA (wrong header key?)"))),
         }
-        let mut size = e.size;
+        let mut size = entry_size;
         if past {
-            // an entry larger than the NCA in it (NARUTO X BORUTO's DLC Pack 5): the NCA's own size when it fits and its bytes hash to its name
+            // an entry larger than the NCA in it (#1408, NARUTO X BORUTO's DLC Pack 5): the NCA's own size when it fits and its bytes hash to its name
             let hs = u64le(&hdr[..], 0x208);
-            if hs < 0xC00 || hs > avail || !named_by_sha(&*c.file, e.off, hs, &e.name) {
+            if hs < 0xC00 || hs > avail || !named_by_sha(&*file, base_off, hs, &e.name) {
                 return Err(cut_off());
             }
             size = hs;
@@ -235,72 +322,24 @@ impl Nca {
                 (Some(t), Some(kek)) => {
                     let mut k = t.key;
                     Aes128Key::new(&kek).decrypt_block_in_place(&mut k);
-                    key = Some(Aes128Key::new(&k));
+                    key = Some((k, Aes128Key::new(&k)));
                 }
             }
         } else if let Some(ka) = keys.kaek[kaek][kg] {
             let mut area: [u8; 0x40] = hdr[0x300..0x340].try_into().unwrap();
             ecb_decrypt(&Aes128Key::new(&ka), &mut area);
-            key = Some(Aes128Key::new(area[0x20..0x30].try_into().unwrap())); // key 2: the CTR key
+            let k: [u8; 16] = area[0x20..0x30].try_into().unwrap(); // key 2: the CTR key
+            key = Some((k, Aes128Key::new(&k)));
         } else {
             key_why = format!(
                 "prod.keys has no key_area_key_{}_{kg:02x}",
                 KAEK_NAMES[kaek]
             );
         }
-        let mut sections: [Option<Section>; 4] = Default::default();
-        for (i, slot) in sections.iter_mut().enumerate() {
-            let te = &hdr[0x240 + 0x10 * i..];
-            let fh = &hdr[0x400 + 0x200 * i..0x600 + 0x200 * i];
-            let (ms, me) = (u32le(te, 0) as u64, u32le(te, 4) as u64);
-            if me == 0 {
-                continue;
-            }
-            let sparse = fh[0x148..0x178].iter().any(|&b| b != 0); // its table is loaded below
-            if me < ms || (!sparse && me * 0x200 > size) {
-                return Err(NxError(format!(
-                    "{id}: section {i} ({:#x}..{:#x}) lies outside the NCA ({size:#x} bytes)",
-                    ms * 0x200,
-                    me * 0x200
-                )));
-            }
-            let compressed = fh[0x178..0x1A0].iter().any(|&b| b != 0);
-            if compressed && (&fh[0x188..0x18C] != b"BKTR" || u32le(fh, 0x18C) != 1) {
-                return Err(NxError(format!(
-                    "{id}: section {i}: bad compression table header"
-                )));
-            }
-            let mut ctr = [0u8; 16];
-            for j in 0..8 {
-                ctr[j] = fh[0x140 + 7 - j];
-            }
-            let fs_type = fh[2];
-            let data_off = match fs_type {
-                FS_PFS0 => u64le(fh, 0x40),
-                FS_ROMFS => u64le(fh, 0x8 + 0x10 + 0x18 * 5), // IVFC level 6 (the data) logical offset: the superblock at 8, its levels of 0x18 from 0x10
-                _ => 0,
-            };
-            *slot = Some(Section {
-                fs_type,
-                hash_type: fh[3],
-                crypt_type: fh[4],
-                off: ms * 0x200,
-                size: (me - ms) * 0x200,
-                ctr,
-                data_off,
-                sparse: sparse.then(|| Sparse {
-                    r: vec![],
-                    phys_base: 0,
-                }),
-                compressed,
-                comp: None,
-                bktr: None,
-            });
-        }
         let mut n = Self {
             id,
-            file: c.file.clone(),
-            base_off: e.off,
+            file,
+            base_off,
             size,
             hdr,
             content_type,
@@ -309,30 +348,93 @@ impl Nca {
             has_rights,
             key,
             key_why,
-            sections,
+            sections: Default::default(),
             base: None,
-            cache: Mutex::new(BlockCache::default()),
         };
         for i in 0..4 {
-            if n.sections[i].as_ref().is_some_and(|s| s.sparse.is_some()) {
-                let sp = n.sparse_load(i)?;
-                n.sections[i].as_mut().unwrap().sparse = Some(sp);
-            }
+            n.open_section(i)?;
         }
         Ok(n)
     }
 
-    fn fh(&self, sec: usize) -> &[u8] {
+    /// Section `i` from the header, when there is one, with its sparse table
+    fn open_section(&mut self, i: usize) -> Result<()> {
+        let te = &self.hdr[0x240 + 0x10 * i..];
+        let (ms, me) = (u32le(te, 0) as u64, u32le(te, 4) as u64);
+        if me == 0 {
+            return Ok(());
+        }
+        let fh = self.fh(i);
+        let sparse = fh[0x148..0x178].iter().any(|&b| b != 0);
+        let compressed = fh[0x178..0x1A0].iter().any(|&b| b != 0);
+        let bad_comp = compressed && (&fh[0x188..0x18C] != b"BKTR" || u32le(fh, 0x18C) != 1);
+        let mut ctr = [0u8; 16];
+        for j in 0..8 {
+            ctr[j] = fh[0x140 + 7 - j];
+        }
+        let fs_type = fh[2];
+        let data_off = match fs_type {
+            FS_PFS0 => u64le(fh, 0x40),
+            FS_ROMFS => u64le(fh, 0x8 + 0x10 + 0x18 * 5), // IVFC level 6 (the data) logical offset: the superblock at 8, its levels of 0x18 from 0x10
+            _ => 0,
+        };
+        self.sections[i] = Some(Section {
+            fs_type,
+            hash_type: fh[3],
+            crypt_type: fh[4],
+            off: ms * 0x200,
+            size: me.wrapping_sub(ms).wrapping_mul(0x200),
+            ctr,
+            data_off,
+            sparse: None,
+            compressed,
+            comp: None,
+            bktr: None,
+            check: None,
+        });
+        if sparse {
+            let table = self.sparse_load(i)?;
+            if let Some(s) = self.sections[i].as_mut() {
+                s.sparse = Some(table);
+            }
+        }
+        // A section lies inside its NCA. A sparse section's range is virtual, larger than the NCA: its table and data are checked where they are read
+        if me < ms || (!sparse && me * 0x200 > self.size) {
+            return Err(NxError(format!(
+                "{}: section {i} ({}..{}) lies outside the NCA ({} bytes)",
+                self.id,
+                Hex(ms * 0x200),
+                Hex(me * 0x200),
+                Hex(self.size)
+            )));
+        }
+        if bad_comp {
+            return Err(NxError(format!(
+                "{}: section {i}: bad compression table header",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+
+    /// Section `sec`'s fs header
+    pub fn fh(&self, sec: usize) -> &[u8] {
         &self.hdr[0x400 + 0x200 * sec..0x600 + 0x200 * sec]
     }
 
-    fn key(&self) -> Result<&Aes128Key> {
+    fn key(&self) -> Result<&([u8; 16], Aes128Key)> {
         self.key
             .as_ref()
             .ok_or_else(|| NxError(format!("{}: {}", self.id, self.key_why)))
     }
 
-    fn sec(&self, sec: usize) -> Result<&Section> {
+    /// The body's key, for a store that has its own copy of it
+    #[allow(dead_code)] // the importer's
+    pub fn body_key(&self) -> Option<&[u8; 16]> {
+        self.key.as_ref().map(|k| &k.0)
+    }
+
+    pub fn sec(&self, sec: usize) -> Result<&Section> {
         self.sections
             .get(sec)
             .and_then(Option::as_ref)
@@ -340,14 +442,8 @@ impl Nca {
     }
 
     /// A relocation or sparse table's entries (maps_raw.rs)
-    fn relocs(&self, tb: &[u8], what: &str) -> Result<Vec<Reloc>> {
-        let n = maps_raw::count(tb, 0x3FF0 / 0x14).map_err(|e| {
-            NxError(match e {
-                Bad::Set(i) => format!("{}: bad {what} entry set {i}", self.id),
-                _ => format!("{}: bad {what}", self.id),
-            })
-        })?;
-        let mut r = vec![Reloc::default(); n];
+    fn relocs(tb: &[u8]) -> std::result::Result<Vec<Reloc>, Bad> {
+        let mut r = vec![Reloc::default(); maps_raw::count(tb, 0x3FF0 / 0x14)?];
         maps_raw::relocs(tb, &mut r);
         Ok(r)
     }
@@ -396,7 +492,16 @@ impl Nca {
             tmpl[4..8].copy_from_slice(&(generation << 16).to_be_bytes());
             self.ctr_read(self.key()?, &tmpl, at, at, &mut tb)?;
         }
-        let r = self.relocs(&tb, "sparse table (wrong key or counter?)")?;
+        let r = Self::relocs(&tb).map_err(|bad| {
+            NxError(match bad {
+                Bad::Set(i) => format!("{}: section {sec}: bad sparse entry set {i}", self.id),
+                _ => format!(
+                    "{}: section {sec}: bad sparse table ({} entry sets; wrong key or counter?)",
+                    self.id,
+                    u32le(&tb, 4)
+                ),
+            })
+        })?;
         if r.len() != cnt as usize {
             return Err(NxError(format!(
                 "{}: section {sec}: the sparse table has {} entries, its header {cnt}",
@@ -416,9 +521,28 @@ impl Nca {
         })
     }
 
-    /// Makes `base`, an NCA and its section, the base game's RomFS that patch section `sec` (BKTR) relocates into: its relocation and subsection tables.
-    /// None: a base without a RomFS (Batman: Arkham Knight's 7 MB base, only ExeFS and a logo), so the update must carry every byte itself
-    pub fn set_base(&mut self, sec: usize, base: Option<(Nca, usize)>) -> Result<()> {
+    /// The same for update `version` over its game's base. A base whose program NCA has no RomFS section (Batman: Arkham Knight's 7 MB base, only ExeFS and a
+    /// logo) gives the patch no base: its relocations must then all point into the update's own data. One that points into the base is refused here, before a
+    /// check of the hash levels would read it and call the update damaged
+    pub fn set_update_base(
+        &mut self,
+        sec: usize,
+        base: Option<(Arc<Nca>, usize)>,
+        version: u32,
+    ) -> Result<()> {
+        let alone = base.is_none();
+        self.set_base(sec, base)?;
+        let b = self.sec(sec)?.bktr.as_ref();
+        if alone && b.is_some_and(|b| b.r.iter().any(|x| x.patch == 0 && x.end > x.virt)) {
+            return Err(NxError(format!(
+                "the update v{version} reads parts of the base game's RomFS, and the base has no RomFS: the base is not the one this update was made for"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Makes `base`, an NCA and its section, the base game's RomFS that patch section `sec` (BKTR) relocates into: its relocation and subsection tables
+    pub fn set_base(&mut self, sec: usize, base: Option<(Arc<Nca>, usize)>) -> Result<()> {
         let s = self.sec(sec)?.clone();
         if s.crypt_type != CRYPT_BKTR {
             return Err(NxError(format!(
@@ -452,13 +576,11 @@ impl Nca {
         }
         let mut rb = vec![0u8; rsize as usize];
         self.plain_read(sec, roff, &mut rb)?;
-        let r = self.relocs(&rb, "relocation block")?;
-        if base.is_none() && r.iter().any(|x| x.patch == 0 && x.end > x.virt) {
-            return Err(NxError(format!(
-                "{}: the update reads parts of the base game's RomFS, and the base has no RomFS: the base is not the one this update was made for",
-                self.id
-            )));
-        }
+        let r = Self::relocs(&rb).map_err(|bad| {
+            let what = if bad == Bad::Root { "block" } else { "bucket" };
+            NxError(format!("{}: bad relocation {what}", self.id))
+        })?;
+        let total = u64le(&rb, 8);
         let s = if base_only {
             if r.is_empty() {
                 return Err(NxError(format!("{}: empty relocation block", self.id)));
@@ -473,8 +595,8 @@ impl Nca {
         } else {
             self.subsecs(sec, (roff, soff, ssize), ctr_low, s.size)?
         };
-        self.sections[sec].as_mut().unwrap().bktr = Some(Bktr { r, s });
-        self.base = base.map(|(n, base_sec)| (sec, Box::new(n), base_sec));
+        self.sections[sec].as_mut().unwrap().bktr = Some(Bktr { r, s, total });
+        self.base = base.map(|(n, base_sec)| (sec, n, base_sec));
         Ok(())
     }
 
@@ -554,16 +676,36 @@ impl Nca {
                 Bad::Entry(i) => {
                     let x = &e[i];
                     format!(
-                        "{}: section {sec}: bad compression entry {i} (virtual {:#x}..{:#x}, physical {:#x}+{:#x}, type {})",
-                        self.id, x.virt, x.end, x.phys, x.psize, x.kind
+                        "{}: section {sec}: bad compression entry {i} (virtual {}..{}, physical {}+{}, type {})",
+                        self.id, Hex(x.virt), Hex(x.end), Hex(x.phys), Hex(x.psize.into()), x.kind
                     )
                 }
                 Bad::Set(i) => format!("{}: section {sec}: bad compression entry set {i}", self.id),
                 Bad::Root => format!("{}: section {sec}: bad compression table", self.id),
             })
         })?;
-        self.sections[sec].as_mut().unwrap().comp = Some(Arc::new(Comp { e, total }));
+        let id = NEXT_COMP.fetch_add(1, Ordering::Relaxed);
+        self.sections[sec].as_mut().unwrap().comp = Some(Arc::new(Comp { e, total, id }));
         Ok(())
+    }
+
+    /// From now on every raw read of the section goes through `check`
+    #[allow(dead_code)] // the importer's
+    pub fn set_check(&mut self, sec: usize, check: Arc<dyn Check>) {
+        if let Some(s) = self.sections.get_mut(sec).and_then(Option::as_mut) {
+            s.check = Some(check);
+        }
+    }
+
+    /// The section as its hash layers see it, decrypted and not decompressed: how many bytes. None: a patch that has no base yet
+    #[allow(dead_code)] // the importer's
+    pub fn raw_size(&self, sec: usize) -> Result<Option<u64>> {
+        let s = self.sec(sec)?;
+        Ok(if s.crypt_type == CRYPT_BKTR {
+            s.bktr.as_ref().map(|b| b.total)
+        } else {
+            Some(s.size)
+        })
     }
 
     pub fn key_ok(&self) -> bool {
@@ -584,7 +726,7 @@ impl Nca {
         let s = self.sec(sec)?;
         Ok(match (&s.comp, &s.bktr) {
             (Some(c), _) => s.data_off.saturating_add(c.total),
-            (_, Some(b)) => b.r.last().map_or(0, |r| r.end),
+            (_, Some(b)) => b.total,
             _ => s.size,
         })
     }
@@ -615,7 +757,18 @@ impl Nca {
     }
 
     /// The section's bytes as its hash layer covers them: decrypted and relocated, not decompressed
+    /// Checked against the hash layer when the section has a check. A patch reads its base's bytes through the base's own read_raw, so a damaged base is named
+    /// as the base, not as the update that reads it
     pub fn read_raw(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {
+        self.read_unchecked(sec, off, buf)?;
+        match &self.sec(sec)?.check {
+            Some(k) => k.read(self, sec, off, buf),
+            None => Ok(()),
+        }
+    }
+
+    /// read_raw without the section's own check (the check's reads)
+    pub fn read_unchecked(&self, sec: usize, off: u64, buf: &mut [u8]) -> Result<()> {
         if self.sec(sec)?.crypt_type == CRYPT_BKTR {
             self.bktr_read(sec, off, buf)
         } else {
@@ -623,13 +776,67 @@ impl Nca {
         }
     }
 
-    /// The NCA's own bytes at `at`, which a damaged table may put anywhere
-    fn raw_read(&self, at: u64, buf: &mut [u8]) -> Result<()> {
-        let pos = self
-            .base_off
+    /// Cutting a read of [.., want) of a section (want <= limit) in pieces for several threads: an end at or after `want` that does not split what is decoded
+    /// whole, an LZ4 block or a compressed NCA's, when there is one before `limit`; else `want`. `off`: where the piece begins
+    #[allow(dead_code)] // the importer's
+    pub fn piece_end(&self, sec: usize, off: u64, want: u64, limit: u64) -> u64 {
+        let Ok(s) = self.sec(sec) else {
+            return want;
+        };
+        if want >= limit {
+            return want;
+        }
+        if !s.compressed && s.sparse.is_none() && s.crypt_type != CRYPT_BKTR {
+            let Some(end) = self.file.unit_end(s.off + want) else {
+                return want;
+            };
+            let mut end = end.saturating_sub(s.off);
+            if let Some((at, block)) = s.check.as_ref().map(|k| k.blocks()) {
+                if end > off + u64::from(block) && end >= at {
+                    end -= (end - at) & (u64::from(block) - 1); // whole hash blocks: one across two pieces is read twice
+                }
+            }
+            return end.min(limit);
+        }
+        let Some(c) = s.comp.as_ref().filter(|_| want > s.data_off) else {
+            return want;
+        };
+        let v = want - s.data_off;
+        match find_by_start(&c.e, v, |x| x.virt) {
+            Some(e) if v < e.end && e.kind == 3 && v != e.virt => {
+                s.data_off.saturating_add(e.end).min(limit)
+            }
+            _ => want,
+        }
+    }
+
+    /// Where bytes [off, off + size) of a patch section lie in its base's section, when they are one unbroken run of the base's bytes
+    #[allow(dead_code)] // the importer's
+    pub fn base_offset(&self, sec: usize, off: u64, size: u64) -> Option<u64> {
+        let s = self.sec(sec).ok()?;
+        let b = s.bktr.as_ref().filter(|_| size != 0)?;
+        let (_, base, base_sec) = self.base.as_ref().filter(|x| x.0 == sec)?;
+        if s.compressed || base.sec(*base_sec).ok()?.compressed {
+            return None; // the relocations map compressed bytes, not the files'
+        }
+        maps_raw::to_base(&b.r, off, size)
+    }
+
+    /// Whether `base` is the NCA this one's patch section reads from
+    #[allow(dead_code)] // the importer's
+    pub fn patches(&self, base: &Arc<Nca>) -> bool {
+        self.base.as_ref().is_some_and(|b| Arc::ptr_eq(&b.1, base))
+    }
+
+    /// Where the NCA's byte `at` lies in its file, which a damaged table may put anywhere
+    fn place(&self, at: u64) -> Result<u64> {
+        self.base_off
             .checked_add(at)
-            .ok_or_else(|| NxError(format!("{}: offset {at:#x} is outside the file", self.id)))?;
-        Ok(self.file.read_at(pos, buf)?)
+            .ok_or_else(|| NxError(format!("{}: offset {at:#x} is outside the file", self.id)))
+    }
+
+    fn raw_read(&self, at: u64, buf: &mut [u8]) -> Result<()> {
+        Ok(self.file.read_at(self.place(at)?, buf)?)
     }
 
     /// A section's own bytes (a patch section's too, its tables: with its own counter)
@@ -738,7 +945,9 @@ impl Nca {
             let (part, rest) = buf.split_at_mut(k);
             if r.patch == 0 {
                 let base = self.base.as_ref().filter(|x| x.0 == sec);
-                let (_, base, base_sec) = base.ok_or_else(no_base)?;
+                let (_, base, base_sec) = base.ok_or_else(|| {
+                    NxError(format!("{}: patch section {sec} has no base", self.id))
+                })?;
                 base.read_raw(*base_sec, phys, part)?; // the base's raw bytes: its compression is the patched image's to undo
             } else {
                 let key = self.key()?;
@@ -780,6 +989,7 @@ impl Nca {
                 c.total
             )));
         }
+        let mut src = Vec::new(); // one for every block of this read
         while !buf.is_empty() {
             let i = c.e.partition_point(|x| x.virt <= voff);
             let e = (i > 0)
@@ -799,31 +1009,33 @@ impl Nca {
                 _ => {
                     let vs = (e.end - e.virt) as usize;
                     let at = (voff - e.virt) as usize;
-                    let hit = self
-                        .cache
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .get(sec, i - 1);
-                    let blk = match hit {
-                        Some(b) => b,
-                        None => {
-                            let mut src = vec![0u8; e.psize as usize];
-                            self.read_raw(sec, s.data_off + e.phys, &mut src)?;
-                            let out = crate::lz4_block::decompress_lz4_block(&src, vs, vs).map_err(|_| {
-                                NxError(format!("{}: section {sec}: LZ4 block at {} does not decompress to {vs} bytes", self.id, e.phys))
-                            })?;
-                            let b = Arc::new(out);
-                            if k < vs {
-                                self.cache.lock().unwrap_or_else(|p| p.into_inner()).put(
-                                    sec,
-                                    i - 1,
-                                    b.clone(),
-                                );
-                            }
-                            b
+                    let mut decode = |to: &mut [u8]| {
+                        src.resize(e.psize as usize, 0);
+                        self.read_raw(sec, s.data_off + e.phys, &mut src)?;
+                        if !decode_lz4(&src, to) {
+                            return Err(NxError(format!(
+                                "{}: section {sec}: LZ4 block at {} does not decompress to {vs} bytes",
+                                self.id, e.phys
+                            )));
                         }
+                        Ok(())
                     };
-                    part.copy_from_slice(&blk[at..at + k]);
+                    if k == vs {
+                        decode(part)?; // all of it is asked for: straight into the caller's buffer
+                    } else {
+                        let hit = shard(c.id, i).get(c.id, i);
+                        let blk = match hit {
+                            Some(b) => b,
+                            None => {
+                                let mut out = vec![0u8; vs];
+                                decode(&mut out)?;
+                                let b = Arc::new(out);
+                                shard(c.id, i).put(c.id, i, b.clone());
+                                b
+                            }
+                        };
+                        part.copy_from_slice(&blk[at..at + k]);
+                    }
                 }
             }
             buf = rest;
@@ -833,11 +1045,11 @@ impl Nca {
     }
 
     /// The NCA's bytes at `abs` decrypted with counter template `tmpl` and the counter of position `cabs` (a sparse section's data lies elsewhere in
-    /// the body than the position its counter counts; the two differ by a multiple of 16) into buf, in place (nx_nca.c ctr_read_at): a 16-byte block
-    /// the range begins inside, the whole blocks straight into buf, a block it ends inside
+    /// the body than the position its counter counts; the two differ by a multiple of 16) into buf. The 16-byte blocks that cover the range are one read:
+    /// a block the range begins inside, the whole blocks straight into buf, a block it ends inside
     fn ctr_read(
         &self,
-        key: &Aes128Key,
+        key: &([u8; 16], Aes128Key),
         tmpl: &[u8; 16],
         abs: u64,
         cabs: u64,
@@ -845,9 +1057,17 @@ impl Nca {
     ) -> Result<()> {
         if (abs ^ cabs) & 15 != 0 {
             return Err(NxError(format!(
-                "{}: data at {abs:#x} with the counter of {cabs:#x}: not 16-byte aligned to each other",
-                self.id
+                "{}: data at {} with the counter of {}: not 16-byte aligned to each other",
+                self.id,
+                Hex(abs),
+                Hex(cabs)
             )));
+        }
+        if buf.is_empty() {
+            return Ok(());
+        }
+        if abs == cabs && self.file.read_plain(&key.0, tmpl, self.place(abs)?, buf)? {
+            return Ok(()); // held decrypted, with this very key and counter
         }
         let skip = (abs & 15) as usize;
         let head = if skip > 0 {
@@ -855,32 +1075,42 @@ impl Nca {
         } else {
             0
         };
+        let (first, rest) = buf.split_at_mut(head);
+        let (mid, last) = rest.split_at_mut(rest.len() & !15);
+        let (mut hb, mut tb) = ([0u8; 16], [0u8; 16]);
+        let mut pieces = [
+            IoSliceMut::new(&mut hb),
+            IoSliceMut::new(mid),
+            IoSliceMut::new(&mut tb),
+        ];
+        let from = usize::from(head == 0);
+        let to = if last.is_empty() { 2 } else { 3 };
+        let at = self.place(abs - skip as u64)?;
+        self.file.read_pieces(at, &mut pieces[from..to])?;
+        let (mid_at, last_at) = (cabs + head as u64, cabs + (head + mid.len()) as u64);
         if head > 0 {
-            let mut b = [0u8; 16];
-            self.raw_read(abs - skip as u64, &mut b)?;
-            ctr_apply(key, ctr_for(tmpl, cabs - skip as u64), &mut b);
-            buf[..head].copy_from_slice(&b[skip..skip + head]);
+            ctr_apply(&key.1, ctr_for(tmpl, cabs - skip as u64), &mut hb);
+            first.copy_from_slice(&hb[skip..skip + head]);
         }
-        let mid = (buf.len() - head) & !15;
-        let (at, cat) = (abs + head as u64, cabs + head as u64);
-        if mid > 0 {
-            let m = &mut buf[head..head + mid];
-            self.raw_read(at, m)?;
-            ctr_apply(key, ctr_for(tmpl, cat), m);
-        }
-        let tail = buf.len() - head - mid;
-        if tail > 0 {
-            let (at, cat) = (at + mid as u64, cat + mid as u64);
-            let mut b = [0u8; 16];
-            self.raw_read(at, &mut b)?;
-            ctr_apply(key, ctr_for(tmpl, cat), &mut b);
-            buf[head + mid..].copy_from_slice(&b[..tail]);
+        ctr_apply(&key.1, ctr_for(tmpl, mid_at), mid);
+        if !last.is_empty() {
+            ctr_apply(&key.1, ctr_for(tmpl, last_at), &mut tb);
+            last.copy_from_slice(&tb[..last.len()]);
         }
         Ok(())
     }
 
     /// The files of a PFS0 section: (name, offset in the section, size), sorted by name
     pub fn pfs0_files(&self, sec: usize) -> Result<Vec<(String, u64, u64)>> {
+        let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+        let all = self.pfs0_entries(sec)?.into_iter();
+        let mut out: Vec<_> = all.map(|(n, off, size)| (text(n), off, size)).collect();
+        out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        Ok(out)
+    }
+
+    /// The same as the section has them
+    pub fn pfs0_entries(&self, sec: usize) -> Result<Vec<(Vec<u8>, u64, u64)>> {
         let s = self.sections[sec]
             .as_ref()
             .filter(|s| s.fs_type == FS_PFS0)
@@ -911,15 +1141,22 @@ impl Nca {
             let n = &strings[no..];
             let n = &n[..n.iter().position(|&b| b == 0).unwrap_or(n.len())];
             out.push((
-                String::from_utf8_lossy(n).into_owned(),
+                n.to_vec(),
                 data.checked_add(u64le(e, 0))
                     .ok_or_else(|| NxError(format!("{}: PFS0 entry out of range", self.id)))?,
                 u64le(e, 8),
             ));
         }
-        out.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         Ok(out)
     }
+}
+
+/// An LZ4 block into `out`: whether it fills it
+fn decode_lz4(src: &[u8], out: &mut [u8]) -> bool {
+    let (p, n) = (out.as_mut_ptr().cast::<MaybeUninit<u8>>(), out.len());
+    // SAFETY: the slice's own bytes; the decoder only writes initialized ones into it
+    let to = unsafe { std::slice::from_raw_parts_mut(p, n) };
+    lz4_raw::decode(src, to) == Ok(n)
 }
 
 #[cfg(test)]
@@ -1098,6 +1335,117 @@ mod tests {
                 && e.ends_with("the file is cut off"),
             "{e}"
         );
+    }
+
+    /// One plain section, whose fs header `fill` completes: what the open and `prepare` say
+    fn damaged(fill: impl Fn(&mut [u8])) -> String {
+        use super::super::crypto::xts_encrypt;
+        let n = testdump::nca(
+            0,
+            1,
+            [0; 16],
+            &[Sec {
+                fs_type: 0xFF,
+                crypt_type: CRYPT_NONE,
+                data_off: 0,
+                bytes: vec![0; 0x20000 - 0xC00],
+            }],
+        );
+        let (k1, k2) = xts_keys(&testdump::HEADER_KEY);
+        let mut n = n;
+        xts_decrypt(&k1, &k2, 0, 0x200, &mut n[..0xC00]);
+        fill(&mut n[0x400..0x600]);
+        xts_encrypt(&k1, &k2, 0, 0x200, &mut n[..0xC00]);
+        let opened = open(testdump::nsp(&[("t.nca", &n)]), "t.nca", &testdump::keys());
+        let said = opened.and_then(|mut n| n.prepare(0));
+        said.err().map_or("it opened".into(), |e| e.0)
+    }
+
+    #[test]
+    fn sums_of_a_damaged_header_that_wrap_are_refused() {
+        let size = 0x20000u64;
+        // the table's place from the body's, and the body's place; both sums end inside the NCA once they wrap
+        for (base, at, says) in [
+            (
+                0xC00,
+                0u64.wrapping_sub(0x4C00),
+                "sparse table out of bounds",
+            ),
+            (0u64.wrapping_sub(0x4000), 0, "sparse table out of bounds"),
+            (0xC00, size - 0xC00 - 0x7FFF, "sparse table out of bounds"), // one byte past the end
+            (
+                0xC00,
+                size - 0xC00 - 0x8000,
+                "bad sparse table (0 entry sets",
+            ), // up to the end: read
+        ] {
+            let got = damaged(|fh| {
+                fh[0x148..0x150].copy_from_slice(&at.to_le_bytes());
+                fh[0x150..0x158].copy_from_slice(&0x8000u64.to_le_bytes());
+                fh[0x158..0x15C].copy_from_slice(b"BKTR");
+                (fh[0x15C], fh[0x160]) = (1, 1);
+                fh[0x168..0x170].copy_from_slice(&base.to_le_bytes());
+            });
+            assert!(got.contains(says), "{got}");
+        }
+        // counts whose entry sets, rounded up, wrapped to 0: 128 GiB were asked for
+        for (count, says) in [
+            (u32::MAX, "4294967295 compression entries (not supported)"),
+            (
+                u32::MAX - 680,
+                "4294966615 compression entries (not supported)",
+            ),
+            (1, "compression table root has 0 entry sets, expected 1"),
+        ] {
+            let got = damaged(|fh| {
+                fh[0x180..0x188].copy_from_slice(&0x8000u64.to_le_bytes());
+                fh[0x188..0x18C].copy_from_slice(b"BKTR");
+                fh[0x18C] = 1;
+                fh[0x190..0x194].copy_from_slice(&count.to_le_bytes());
+            });
+            assert!(got.contains(says), "{got}");
+        }
+    }
+
+    #[test]
+    fn an_lz4_block_fills_its_room() {
+        let block = [0x21, b'a', b'b', 2, 0]; // two letters, and a match that overlaps itself
+        let mut out = [0; 7];
+        assert!(decode_lz4(&block, &mut out) && &out == b"abababa");
+        assert!(!decode_lz4(&block, &mut [0; 6]) && !decode_lz4(&block, &mut [0; 8]));
+        assert!(!decode_lz4(&[0xf0, 255], &mut out) && !decode_lz4(&[0, 0, 0], &mut out));
+    }
+
+    /// The blocks of a closed section leave the store, whose size holds whatever it is given
+    #[test]
+    fn the_block_store_keeps_its_size() {
+        let mut s = Shard::NEW;
+        for i in 0..1000 {
+            s.put(7, i, Arc::new(vec![0; 40 << 10]));
+            assert!(s.held <= SHARD_BYTES && s.get(7, i).is_some());
+        }
+        assert!(s.get(7, 0).is_none() && s.items.len() == SHARD_BYTES / (40 << 10));
+        s.put(7, 5000, Arc::new(vec![0; 3 * SHARD_BYTES]));
+        assert_eq!((s.items.len(), s.held), (1, 3 * SHARD_BYTES));
+        for i in 0..1000 {
+            s.put(8, i, Arc::new(vec![0; 16]));
+        }
+        assert_eq!((s.items.len(), s.held), (SHARD_ITEMS, 16 * SHARD_ITEMS));
+
+        let c = |id| Comp {
+            e: vec![],
+            total: 0,
+            id,
+        };
+        let (a, b) = (c(u64::MAX), c(u64::MAX - 1));
+        for i in 0..20 {
+            for c in [&a, &b] {
+                shard(c.id, i).put(c.id, i, Arc::new(vec![1; 100]));
+            }
+        }
+        drop(a);
+        assert!((0..20).all(|i| shard(u64::MAX, i).get(u64::MAX, i).is_none()));
+        assert!(shard(b.id, 3).get(b.id, 3).is_some());
     }
 
     /// Sparse section 0 of an NCA: `data`'s halves with zeros between; the first half's entry says it lies at `first` (0: where it does)

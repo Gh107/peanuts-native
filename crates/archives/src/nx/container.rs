@@ -2,12 +2,12 @@
 // Copyright (C) 2026 davdxpx
 //
 // The files of a dump: an NSP (PFS0), an XCI (the root HFS0 and the game's secure partition), or one bare NCA; and the title keys of its common
-// tickets, as nx_nca.c container_open, read_fs0 and load_tickets.
+// tickets.
 
 use super::crypto::Aes128Key;
 use super::crypto::xts_decrypt;
 use super::keys::{Keys, TitleKey};
-use super::read_at::{FileAt, ReadAt, u32le, u64le};
+use super::read_at::{FileAt, ReadAt, os_text, u32le, u64le};
 use super::{NxError, Result};
 use std::path::Path;
 use std::sync::Arc;
@@ -112,11 +112,25 @@ fn load_tickets(f: &dyn ReadAt, entries: &[Entry]) -> (Vec<TitleKey>, usize) {
     (keys, personal)
 }
 
+/// A dump's file, or why it cannot be read
+pub fn open_file(path: &Path) -> Result<FileAt> {
+    FileAt::open(path).map_err(|e| {
+        NxError(if e.raw_os_error().is_some() {
+            format!("cannot open {}: {}", path.display(), os_text(&e))
+        } else {
+            format!("{} is not a file", path.display())
+        })
+    })
+}
+
+/// The file name in a path: messages start with it, and the app's cards name it to the player
+pub fn leaf(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 impl Container {
     pub fn open(path: &Path, keys: &Keys) -> Result<Self> {
-        let p = path.display().to_string();
-        let f = FileAt::open(path).map_err(|e| NxError(format!("cannot open {p}: {e}")))?;
-        Self::from_reader(p, Arc::new(f), keys)
+        Self::from_reader(path.display().to_string(), Arc::new(open_file(path)?), keys)
     }
 
     /// The container in `file`, named `path` in messages
@@ -129,9 +143,11 @@ impl Container {
         let (kind, entries) = if &h[..4] == b"PFS0" {
             (Kind::Nsp, read_fs0(&*file, &path, 0, false)?.0)
         } else if &h[0x100..0x104] == b"HEAD" {
-            // XCI: the root HFS0 at hfs0_offset; the game is in the secure partition (without one, every partition but update)
+            // XCI: the root HFS0 at hfs0_offset, its partitions update, normal, secure and logo. The game is in secure, on every card and in an XCI made
+            // from an NSP. The others hold the system update and, on some cards, a second meta NCA and the icon NCA under secure's names: they are not
+            // opened, as one that did not read as an NCA failed the whole XCI (GitHub issue #280). Without a secure partition, every one but update
             let (root, _) = read_fs0(&*file, &path, u64le(&h, 0x130), true)?;
-            let secure = root.iter().position(|e| e.name == "secure");
+            let secure = root.iter().rposition(|e| e.name == "secure");
             let mut entries = Vec::new();
             for (i, e) in root.iter().enumerate() {
                 if secure.map_or(e.name == "update", |s| s != i) {
@@ -194,9 +210,8 @@ impl Container {
             .find(|e| e.name.eq_ignore_ascii_case(name))
     }
 
-    /// The file name the messages about it start with (the app's cards name it to the player)
     pub fn leaf(&self) -> &str {
-        self.path.rsplit(['/', '\\']).next().unwrap_or(&self.path)
+        leaf(&self.path)
     }
 }
 

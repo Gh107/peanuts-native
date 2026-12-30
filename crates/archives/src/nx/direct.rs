@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// A game's RomFS read straight from its NSP or XCI files (nx_direct.c nximport_romfs_open and friends): the spec "nsp:<file>[|<file>...][|aoc/<n>]"
+// A game's RomFS read straight from its NSP or XCI files: the spec "nsp:<file>[|<file>...][|aoc/<n>]"
 // names the dump's files; the base's or the newest update's program NCA (or add-on n's data NCA) gives the RomFS; its tables become one flat index
 // (entry 0 the root; a directory's children follow one another in name order, so a path is found by binary search) and a file is read at any
 // offset from its section, decrypted as it is read.
@@ -17,8 +17,9 @@ use super::table_raw::{self, Layout, Tables};
 use super::titles::{Title, TitleKind, titles};
 use super::{NxError, Result};
 use std::path::Path;
+use std::sync::Arc;
 
-/// The files a spec may name (nx_direct.c DIRECT_MAX_FILES)
+/// The files a spec may name
 const MAX_FILES: usize = 4;
 
 pub struct DirectRomfs {
@@ -35,6 +36,11 @@ struct Index {
     entries: Vec<RomfsEnt>,
     offs: Vec<u64>,
     names: Vec<u8>,
+}
+
+/// Whether section `sec`'s RomFS has sound tables; how many entries, its root among them
+pub fn romfs_entries(n: &Nca, sec: usize) -> Result<usize> {
+    Ok(index(n, sec)?.entries.len())
 }
 
 fn index(n: &Nca, sec: usize) -> Result<Index> {
@@ -98,7 +104,7 @@ pub fn romfs_files(n: &Nca, sec: usize) -> Result<Vec<(String, u64, u64)>> {
     Ok(files)
 }
 
-fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> {
+pub(crate) fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> {
     match n.sections[s].as_ref().map_or(0, |x| x.crypt_type) {
         CRYPT_NONE | CRYPT_CTR => Ok(()),
         CRYPT_BKTR if patch_ok => Ok(()),
@@ -114,8 +120,8 @@ fn crypt_supported(n: &Nca, s: usize, patch_ok: bool, role: &str) -> Result<()> 
     }
 }
 
-/// The NCA `id` of title `t` in container `c`, with its key
-fn open_nca(c: &Container, keys: &Keys, id: &str, role: &str) -> Result<Nca> {
+/// The NCA `id` of a title in container `c`, with its key
+pub(crate) fn open_nca(c: &Container, keys: &Keys, id: &str, role: &str) -> Result<Nca> {
     let nm = format!("{id}.nca");
     let e = if id.is_empty() { None } else { c.find(&nm) }.ok_or_else(|| {
         NxError(format!(
@@ -144,7 +150,7 @@ fn open_nca(c: &Container, keys: &Keys, id: &str, role: &str) -> Result<Nca> {
 
 impl DirectRomfs {
     pub fn open(spec: &str, keys: &Keys) -> Result<Self> {
-        use super::selection_raw::{self, Error as SelectionError, Kind as ContentKind, Record};
+        use super::selection_raw::{self, Kind as ContentKind, Record};
         let parts = spec
             .strip_prefix("nsp:")
             .filter(|p| p.len() < 2048)
@@ -216,18 +222,11 @@ impl DirectRomfs {
                 }
             })
         });
-        let choice = selection_raw::choose(records, 0, false, aoc, pick).map_err(|e| {
-            NxError(match e {
-                SelectionError::Invalid => "invalid direct selection".into(),
-                SelectionError::WrongApp(_, app) => {
-                    format!("ambiguous dump for {app:016X}, rebuild direct")
-                }
-                SelectionError::Ambiguous => "ambiguous dump, rebuild direct".into(),
-                SelectionError::Missing => match aoc {
-                    Some(a) => format!("no add-on content {a} in the dump"),
-                    None => "no base or update of a game in the dump".into(),
-                },
-                SelectionError::Changed => "direct game content changed, rebuild the game".into(),
+        let choice = selection_raw::choose(records, 0, false, aoc, pick).map_err(|_| {
+            NxError(match aoc {
+                _ if pick.is_some() => "the selected dump content changed or is missing".into(),
+                Some(a) => format!("no add-on content {a} in the dump"),
+                None => "no base or update of a game in the dump".into(),
             })
         })?;
         let (nca, sec) = if let Some((c, t)) = choice.addon {
@@ -261,7 +260,8 @@ impl DirectRomfs {
                         if let Some(bs) = brom {
                             crypt_supported(&b, bs, false, "base")?;
                         }
-                        u.set_base(us, brom.map(|bs| (b, bs)))?;
+                        let b = Arc::new(b);
+                        u.set_update_base(us, brom.map(|bs| (b, bs)), version)?;
                     }
                     (u, us, "update")
                 }
@@ -306,7 +306,7 @@ impl DirectRomfs {
             .filter(|e| e.is_dir == 0)
             .ok_or_else(|| NxError("invalid RomFS file entry".into()))?;
         let (at, n) = table_raw::range(self.offs[idx], e.size, off, buf.len())
-            .ok_or_else(|| NxError("invalid RomFS file entry".into()))?;
+            .ok_or_else(|| NxError("invalid RomFS file range".into()))?;
         if n != 0 {
             self.nca.read(self.sec, at, &mut buf[..n])?;
         }
