@@ -176,7 +176,10 @@
     "engine/gfx/vk_android/vka_ndsr_fsr.h": 3528,
     "engine/gfx/vk_android/vka_ndsr_sgsr.h": 1726,
     "engine/gfx/vk_android/vka_perf.c": 468,
-    "engine/gfx/vk_android/vka_present.c": 752,
+    "engine/gfx/vk_android/vka_present.c": {
+      "ceiling": 791,
+      "exception": "upstream/dev intake cd676cc6d6"
+    },
     "engine/gfx/vk_android/vka_present_rot.h": 132,
     "engine/gfx/vk_android/vka_presentpin.h": 9,
     "engine/gfx/vk_android/vka_pso.c": 366,
