@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Zero-shared image memory bookkeeping (`vka_imgmem.c`, `vka_tex.c`).
+//! Zero-shared image memory bookkeeping (`imgmem_plan/allocator.rs`, `vka_tex.c`).
 //!
 //! Large never-written GPU-content images with identical create info share a single zeroed
 //! `VkDeviceMemory` allocation bound at offset 0. Each table entry tracks the key, backing handle,

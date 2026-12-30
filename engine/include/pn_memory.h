@@ -1289,7 +1289,7 @@ typedef struct PnMemIfHeap {
 /**
  * Fixed-capacity table of shared image-family allocations.
  *
- * The caller must serialize all access externally (under `g_imu` in `vka_imgmem.c`).
+ * The caller must serialize all access externally (under `g_imu` in `imgmem_plan/allocator.rs`).
  */
 typedef struct PnMemIfHeaps {
     struct PnMemIfHeap e[PN_MEM_IF_HEAPS_MAX];

@@ -112,7 +112,6 @@
       "exception": "pass ASTC 4x4 probe fields to rt-gpu-hal and expose vka_hal_bcn_astc"
     },
     "engine/gfx/vk_android/vka_hal.h": 238,
-    "engine/gfx/vk_android/vka_imgmem.c": 291,
     "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": 2427,
     "engine/gfx/vk_android/vka_memu.c": 220,

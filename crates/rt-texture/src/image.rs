@@ -28,7 +28,7 @@ pub struct vks_img {
     _opaque: [u8; 0],
 }
 
-/// An image's memory, which `vka_imgmem.c` fills: a run of a shared block, or an allocation of its own.
+/// An image's memory, which `imgmem_plan/allocator.rs` fills: a run of a shared block, or an allocation of its own.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PnTexMemory {

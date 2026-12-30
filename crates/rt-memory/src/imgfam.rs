@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Image families (`DM_VK_IMG_FAMILY`): live resolution variants of one image share one allocation.
 //!
-//! Retired from `engine/gfx/vk_android/vka_imgfam.h` (`vka_tex.c` `img_create_`, now `rt-vk-backend` `texture/images.rs`, `vka_imgmem.c`
+//! Retired from `engine/gfx/vk_android/vka_imgfam.h` (`vka_tex.c` `img_create_`, now `rt-vk-backend` `texture/images.rs`, `imgmem_plan/allocator.rs`
 //! `vka_imem_bind_fam`). An NVN texture is a description of storage in a pool; a game with dynamic
 //! resolution initializes one description per render size at the same pool offset and keeps all of
 //! them live. Descriptions of the family's shape are recorded in an opaque [`PnMemIfCensus`] when
@@ -12,7 +12,7 @@
 //! Sharing stays within one pool, offset, and format for GPU-only (`CPU_NO_ACCESS`), non-sparse,
 //! single-level, single-sample 2D images with flags exactly `COMPRESSIBLE | IMAGE` and no packaged
 //! layout or stride. Access to [`PnMemIfCensus`] and [`PnMemIfHeaps`] is serialized externally by
-//! the caller's locks (`g_tmu` in `vka_tex.c`, `g_imu` in `vka_imgmem.c`).
+//! the caller's locks (`g_tmu` in `vka_tex.c`, `g_imu` in `imgmem_plan/allocator.rs`).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -172,7 +172,7 @@ impl Default for PnMemIfHeap {
 
 /// Fixed-capacity table of shared image-family allocations.
 ///
-/// The caller must serialize all access externally (under `g_imu` in `vka_imgmem.c`).
+/// The caller must serialize all access externally (under `g_imu` in `imgmem_plan/allocator.rs`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PnMemIfHeaps {

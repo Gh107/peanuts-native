@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! First-fit aligned extent allocator for image memory blocks (`vka_imgmem.c`).
+//! First-fit aligned extent allocator for image memory blocks (`imgmem_plan/allocator.rs`).
 //!
 //! Tracks free space as a sorted list of disjoint, non-touching `[start, start + len)` runs in
-//! unit coordinates (256-byte units in `vka_imgmem.c`). Allocations take exactly the units needed
+//! unit coordinates (256-byte units in `imgmem_plan/allocator.rs`). Allocations take exactly the units needed
 //! at the first aligned slot that fits; frees binary-search the insertion point and coalesce with
 //! adjacent left and right free extents.
 
