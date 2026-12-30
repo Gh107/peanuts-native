@@ -10587,6 +10587,19 @@ void pn_vkb_tex_evict(vka_img *im);
 void pn_vkb_tex_reuse_storage(const vka_img *im);
 
 /**
+ * The CPU wrote bytes `[lo, hi)` of the storage of `im`, a tracked image. true: it went, for nothing draws with it
+ * ([`written_at_rest`]). It was uploaded again at the next submission, and again while the game went on writing, and then
+ * [`pn_vkb_tex_reuse_storage`] gave it up for the texture that was written there. Not once anything read the texture pool:
+ * what a shader takes from there is known frames later, and would be drawn without the image until it is made again.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+bool pn_vkb_tex_drop_written(vka_img *im,
+                             size_t lo,
+                             size_t hi);
+
+/**
  * Images that linger past their frames go.
  *
  * # Safety
