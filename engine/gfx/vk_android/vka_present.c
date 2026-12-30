@@ -276,7 +276,7 @@ static double present_gate_wait_ms(void) {
 static int present_one(const pq_item *it) {
     if (!g_sc.surface || vka_hung()) return 0;
     { static int rw = -1; int w = pn_vkb_present_pretransform(PRES_LIVE()); if (rw >= 0 && w != rw) { VLOG("DM_VK_PRETRANSFORM=%d: new swapchain", w); g_sc.renew = true; } rw = w; }
-    if (!g_sc.own_queue && pq_wanted()) g_sc.renew = true;   // DM_VK_PRESENT_QUEUE switched on or now available
+    { static int was = -1; int fg = nxhost_framegen_enabled(); bool pq = pq_wanted(); if ((!g_sc.own_queue && pq) || pn_vkb_fg_live_toggle_needs_renew(was, fg, g_sc.own_queue, pq)) { g_sc.renew = true; } was = fg; }   // DM_VK_PRESENT_QUEUE or frame generation switched live
     if (!g_sc.handle || g_sc.renew) { if (g_sc.handle) { swap_destroy(false); } if (!swap_create()) return 0; }
     vka_img *im = it->src ? vka_tex_ref(it->src) : vka_tex_acquire(it->t.serial);
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
