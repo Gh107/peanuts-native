@@ -7,6 +7,10 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 
+#ifdef __aarch64__   // the way into rt-scheduler's big stack, which this library does not hold either: straight to the hook, as from a stack that is not a game's
+__asm__(".text\n.globl dm_bigstack_enter\ndm_bigstack_enter: br x16\n");
+#endif
+
 #ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
 // (labels, not functions: a comparison may have the module's own declarations of them)
 #ifdef __aarch64__
