@@ -80,10 +80,7 @@ public final class SiteSend {
     /** Fills game_version and fps from the run's own records (SiteRules.gameVersion, SiteRules.fps) where the entry point left them out; off the main thread */
     static void fill(Context c, Draft d) {
         if (d.gameVersion == null || d.gameVersion.isEmpty()) {
-            String nacp = null;
-            try { for (Game g : Game.load(c)) if (g.titleId.equalsIgnoreCase(d.titleId)) { nacp = GameMeta.version(new File(g.gameDir)); break; } }
-            catch (RuntimeException e) { Log.w(SiteLink.TAG, "game version: " + e.getClass().getSimpleName()); }
-            d.gameVersion = SiteRules.gameVersion(runsLine(d.log), nacp);
+            d.gameVersion = SiteRules.gameVersion(runsLine(d.log), fileVersion(c, d.titleId));
         }
         if (d.fps == null && d.log != null) {
             File dir = dev.peanuts.ingame.Session.dir(c);
@@ -95,6 +92,13 @@ public final class SiteSend {
                 Log.w(SiteLink.TAG, "session report: " + e.getClass().getSimpleName());   // the report goes without its frame rate
             }
         }
+    }
+
+    /** The version the game's own file names (its NACP), null when it cannot be read; off the main thread */
+    public static String fileVersion(Context c, String titleId) {
+        try { for (Game g : Game.load(c)) if (g.titleId.equalsIgnoreCase(titleId)) return GameMeta.version(new File(g.gameDir)); }
+        catch (RuntimeException e) { Log.w(SiteLink.TAG, "game version: " + e.getClass().getSimpleName()); }
+        return null;
     }
 
     /** The run log's "game versions" line (RunVersions.game, in the log's head), null when there is none */

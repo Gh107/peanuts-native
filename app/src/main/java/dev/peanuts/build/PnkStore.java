@@ -942,6 +942,7 @@ public final class PnkStore {
             }
             copyNamed(kit, new File(kit, "seeds"), tmp, SEEDS);
             copyModule(kit, new File(kit, "profile"), tmp, true);
+            if (meta.tierLevel < 2) copyCheats(kit, tmp);
 
             if (dest.exists()) {
                 moveReplacing(dest, backup);
@@ -2085,6 +2086,21 @@ public final class PnkStore {
             File target = confinedChild(tmpDest, rel);
             Files.createDirectories(target.getParentFile().toPath());
             Files.copy(child.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /**
+     * The cheat files a signed kit's `cheats` rows name (profile/cheats/&lt;first 16 digits of the main build ID&gt;.txt), without which the build stops at the profile's
+     * step. They write into the game's memory, so from a kit that is not signed none is placed, not even over the app's own
+     */
+    private static void copyCheats(File kitRoot, File tmpDest) throws IOException {
+        File[] files = new File(kitRoot, "profile/cheats").listFiles((dir, name) -> name.matches("[0-9A-F]{16}\\.txt"));
+        if (files == null) return;
+        for (File f : files) {
+            if (!isReadableInside(kitRoot, f)) continue;
+            File target = confinedChild(tmpDest, "cheats/" + f.getName());
+            Files.createDirectories(target.getParentFile().toPath());
+            Files.copy(f.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
