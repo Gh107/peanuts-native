@@ -34,7 +34,7 @@ unsafe extern "C" {
     // hle_movie.c, hle_thread.c
     safe fn dm_movie_playing() -> c_int;
     safe fn dm_thread_native_wait(entering: c_int);
-    // vka_perf.c: the thread joins the replay's ADPF performance hint session at display priority
+    // rt-vk-backend diag/host/perf: the thread joins the replay's ADPF performance hint session at display priority
     pub(super) safe fn dm_thermal_now() -> c_int;
     safe fn dm_perf_time_constraint(period: u64);
     // vka_exec.c, vka_present.c

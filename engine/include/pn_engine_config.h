@@ -3254,7 +3254,7 @@ bool pn_rt_config_fd_alias_env(void);
 bool pn_rt_config_force_no_vstores_env(void);
 
 /**
- * Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).
+ * Reads `DM_THERMAL_CAP` without latching global config (used by `rt-vk-backend diag/host/perf`).
  */
 bool pn_rt_config_thermal_cap_env(void);
 

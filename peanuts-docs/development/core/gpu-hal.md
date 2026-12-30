@@ -1,6 +1,6 @@
 # Multi-GPU Hardware Abstraction Layer (`crates/rt-gpu-hal`)
 
-`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `vka_perf.c`.
+`crates/rt-gpu-hal` isolates GPU vendor classification, Vulkan capability probing, guest memory-aliasing strategy selection, driver quirk flags, per-format block-compression routing, RAM-tier cache budgets, live thermal and memory adaptation, and software BC1 to BC7 texture decoding behind [engine/include/pn_gpu_hal.h](../../../engine/include/pn_gpu_hal.h). The C replay layer bridges into this crate through `engine/gfx/vk_android/vka_hal.c`, `vka_dev.c`, `vka_shadow.c`, `vka_bcn_fallback.c`, `vka_tex.c`, `rt-texture texlimit.rs`, and `rt-vk-backend diag/host/perf`.
 
 ```text
   Vulkan Physical Device + /proc/meminfo
@@ -25,7 +25,7 @@
   Memory Aliasing           Texture Pipeline          Runtime & Thermal
   - PlacedMap               - Hardware BCn bits       - rt-texture texlimit.rs cap
   - ExportedAlias           - rt-texture BCn decode   - pn_hal_adapt_step
-  - ShadowBufferPool          for missing formats       (5s vka_perf.c tick)
+  - ShadowBufferPool          for missing formats       (5s rt-vk-backend diag/host/perf tick)
     (rt-vk-backend's
      memory/shadow.rs)
 ```
@@ -308,7 +308,7 @@ Four implementation details make `ShadowBufferPool` safe and fast under heavy ga
 - **Safe unmapped-page copies**: both directions ask `dm_guest_unmapped()` first. Where a part of a range is unmapped, `dm_guest_read_mapped()` reads the rest, and what the GPU wrote goes back page by page, preventing host `SIGSEGV` during partial pool reads or GPU-to-CPU write-backs.
 - **The CPU's bytes in a storage buffer stay**: a shader may write any part of a storage buffer, and the CPU the rest meanwhile. A chunk with such a buffer keeps its bytes as they were last copied one way or the other, and only the words that differ from them in the slab go back. It costs 256 KiB and one more copy a sync for each such chunk; copies and other writes whose extent is known go back whole, as before.
 - **Virtual pools**: slabs are of physical memory, so a write that the game names through a virtual pool is noted for the memory mapped there.
-- **Periodic efficiency telemetry (`vka_perf.c`)**: Every 5-second performance tick when `vka_shadow_on()` is active, `vka_perf.c` queries `vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks)` and logs `shadow pool (...): slabs=... syncs=... fast_skips=... (... slabs a sync) pages_copied=... hot_chunks=...`.
+- **Periodic efficiency telemetry (`rt-vk-backend diag/host/perf`)**: Every 5-second performance tick when `vka_shadow_on()` is active, `rt-vk-backend diag/host/perf` queries `vka_shadow_stats(&slabs, &syncs, &fast_skips, &pages_copied, &hot_chunks)` and logs `shadow pool (...): slabs=... syncs=... fast_skips=... (... slabs a sync) pages_copied=... hot_chunks=...`.
 
 On Samsung Galaxy S24 FE (`SM-S731B`, Exynos 2400 Xclipse 940, SPAL `25.3.3`), `ShadowBufferPool` eliminated the `116+ ms` CPU stalls observed with full-slab scanning during *Batman: Arkham Asylum* gameplay.
 
@@ -368,7 +368,7 @@ Inside `texlimit::limit()` (`rt-texture texlimit.rs`), `hal_cap_bytes` integrate
 
 ### Live 5-second thermal and memory-pressure controller (`adaptive.rs`)
 
-Every 5 seconds (`pn_hal_live_due`), `vka_perf.c` calls `vka_hal_live_adapt_tick(th, 0, 0)` (the controller does not use the frame times), which passes Android `PowerManager` thermal status (`0..5`) and live `/proc/meminfo` `MemAvailable` to `pn_hal_live_step` (`live.rs`); it adds the kernel's memory pressure itself (`/proc/pressure/memory` `some`/`full` avg10, else the process's major faults per second from `/proc/self/stat`) and steps `adapt_step`:
+Every 5 seconds (`pn_hal_live_due`), `rt-vk-backend diag/host/perf` calls `vka_hal_live_adapt_tick(th, 0, 0)` (the controller does not use the frame times), which passes Android `PowerManager` thermal status (`0..5`) and live `/proc/meminfo` `MemAvailable` to `pn_hal_live_step` (`live.rs`); it adds the kernel's memory pressure itself (`/proc/pressure/memory` `some`/`full` avg10, else the process's major faults per second from `/proc/self/stat`) and steps `adapt_step`:
 
 | `PnThermalLevel` | Enter Threshold (Temp or Android Status) | Step-Down Hysteresis (3 consecutive ticks) | `lsfg_flow_pct` Scaling | `staging_burst_pct` | `gpu_floor_cap_pct` |
 |---|---|---|---|---|---|
@@ -379,7 +379,7 @@ Every 5 seconds (`pn_hal_live_due`), `vka_perf.c` calls `vka_hal_live_adapt_tick
 
 Memory pressure (`PnMemPressure`) computes `tight_enter = max(8% * total, 768 MiB)`, `crit_enter = max(4% * total, 384 MiB)`, and `margin = max(4% * total, 250 MiB)` (on phones whose MemTotal is from 6144 to under 8192 MiB, the 8 GB phones, the floors are 1280 and 800 MiB; smaller phones keep the shares: lmkd killed Hogwarts Legacy on a 7.4 GB phone while `MemAvailable` read 692 to 760 MiB), setting `cache_trim_level` (`0`, `1`, `2`) and pausing LSFG under `Critical` RAM exhaustion. The kernel's stall enters the same levels: PSI `some` avg10 at 10 % Tight, 20 % (or `full` at 10 %) Critical; where PSI is unreadable, 300 and 1,000 major faults a second. A level steps down only when both `MemAvailable` and the stall allow it. These thresholds are proposals to calibrate from the first logs that carry them, not measurements.
 
-The last advice is kept for its readers: `pn_hal_live_cache_trim()` and `pn_hal_live_staging_burst_pct()` (for the image cache in `vka_tex.c` and the upload throttle in `vka_dev.c`, which the memory change wires up; until then memory pressure acts through the frame generation pause at Critical), and `pn_hal_floor_top()`, which caps the GPU clock floor (`DM_VK_GPU_FLOOR`, `vka_dev.c` `floor_top`) at `gpu_floor_cap_pct` (Android's thermal status 1, common in games, already counts as Warm: an explicit `DM_VK_GPU_FLOOR=100` then floors at 75 %; where the kernel's own DCVS is on, any floor above 0 means the highest clock, so there only Critical, 0, has an effect). The tick has its own clock: every frame `vka_perf.c` asks `pn_hal_live_due()`, which is true every 5 s, whether or not the pace log (`DM_VK_PACE_LOG`) is on. The `hal-adapt` line is written when the advice changes and ends with `psi_some`, `psi_full` (`?` unreadable), `major_faults` (`-` when PSI was read), `staging` and `floor_cap`.
+The last advice is kept for its readers: `pn_hal_live_cache_trim()` and `pn_hal_live_staging_burst_pct()` (for the image cache in `vka_tex.c` and the upload throttle in `vka_dev.c`, which the memory change wires up; until then memory pressure acts through the frame generation pause at Critical), and `pn_hal_floor_top()`, which caps the GPU clock floor (`DM_VK_GPU_FLOOR`, `vka_dev.c` `floor_top`) at `gpu_floor_cap_pct` (Android's thermal status 1, common in games, already counts as Warm: an explicit `DM_VK_GPU_FLOOR=100` then floors at 75 %; where the kernel's own DCVS is on, any floor above 0 means the highest clock, so there only Critical, 0, has an effect). The tick has its own clock: every frame `rt-vk-backend diag/host/perf` asks `pn_hal_live_due()`, which is true every 5 s, whether or not the pace log (`DM_VK_PACE_LOG`) is on. The `hal-adapt` line is written when the advice changes and ends with `psi_some`, `psi_full` (`?` unreadable), `major_faults` (`-` when PSI was read), `staging` and `floor_cap`.
 
 ## Mesa RADV timeline probe skip and Vulkan 1.2 fallback (`vka_dev.c`)
 
@@ -469,7 +469,7 @@ Real ARM Mali (`MaliStock`, `MaliPanVk`) and PowerVR devices should achieve equi
 
 | Observed Symptom | Likely HAL Cause | Diagnostic Check / Resolution |
 |---|---|---|
-| Severe `100+ ms` CPU frame spikes on non-placed driver | `ShadowBufferPool` fallback or disabled `nvn_dirty` write-protect | Check `shadow pool` telemetry in `vka_perf.c` for `fast_skips` (clean slabs passed over a sync) and `hot_chunks` |
+| Severe `100+ ms` CPU frame spikes on non-placed driver | `ShadowBufferPool` fallback or disabled `nvn_dirty` write-protect | Check `shadow pool` telemetry in `rt-vk-backend diag/host/perf` for `fast_skips` (clean slabs passed over a sync) and `hot_chunks` |
 | Black or missing UI/Scaleform shapes on Qualcomm Stock | Driver omits `USCALED`/`SSCALED` vertex buffer formats | Inspect `scaled_vertex_missing_count` in `hal.probe` or set `DM_VK_VIN_SCALED_CVT=1` |
 | Missing `BC4`-`BC7` normal/HDR maps on partial BCn driver | Driver rejected coarse `textureCompressionBC` or omitted upper BCn bits | Verify `bcn_native_mask` in `hal:` init log (`mask=0x07` routes `BC4`-`BC7` to `bcn.rs`) |
 | 2-second boot stall or timeline timeout warning on RADV | Host-event timeline probe triggered unnecessarily | Confirm `V.driver_id == 3` (`VK_DRIVER_ID_MESA_RADV`) skips `tl_zero_query_waits` |

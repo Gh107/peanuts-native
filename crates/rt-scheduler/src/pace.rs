@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Pace-line math, interval formatting, and `/proc` scheduling-counter parsers
-//! for the Android Vulkan replay (`vka_perf.c`).
+//! for the Android Vulkan replay (`rt-vk-backend diag/host/perf`).
 
 use std::ffi::CStr;
 use std::os::raw::c_char;

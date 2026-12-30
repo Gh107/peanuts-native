@@ -640,7 +640,7 @@ uint64_t vka_rp_bytes(void);   // what one more pass over the last pass's target
 // Transform feedback captures that share a pass (vka_tf.c)
 extern PnRgTfQueue vka_tf_q;   // the copies that wait for the pass's end; .ended: the pass was kept open past an End (DM_VK_TF_PASS)
 int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di, int written);   // this capture reads or writes a range whose copy waits, or may, or needs what the pass wrote (written): the pass ends first
-void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: vka_perf.c's statistics)
+void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: rt-vk-backend diag/host/perf's statistics)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
 void vka_dyn_invalidate(void);                       // the draws' dynamic state is set again in full at the next draw (another pipeline was bound)

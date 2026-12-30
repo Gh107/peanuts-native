@@ -34,6 +34,10 @@ unsafe extern "C" {
     fn dm_gfx_ctl(line: *const c_char) -> c_int;
     fn dm_gfx_ctl_env(key: *const c_char, value: *const c_char);
     fn nxhost_env_str(key: *const c_char, out: *mut c_char, n: usize) -> c_int;
+    fn vka_perf_thread(nice: c_int);
+    fn vka_perf_frame(period_s: f64);
+    fn gpb_frame_extra(frame: u64, to: *mut c_char, n: usize);
+    fn gpb_gpu_extra(frame: u64, to: *mut c_char, n: usize);
     fn vka_fn(name: *const c_char) -> *const c_void;
     fn vka_tex_acquire(serial: u64) -> *mut c_void;
     fn vka_ctl_shot_record(cmd: Handle, im: *mut c_void, f: i32, x: i32, y: i32, w: i32, h: i32);
@@ -490,4 +494,92 @@ fn control_lines_are_taken_at_the_next_frame() {
         [0, 0, 0, 32, 0, 0, 0, 16, 8, 2],
         "32x16, 8 bits, RGB"
     );
+}
+
+/// A phone's performance hint calls, which say what they were called with. The lookup takes a while: other threads come meanwhile.
+const PHONE: &str = r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+#define S(...) fprintf(stderr, "[phone] " __VA_ARGS__)
+static int m;
+void *APerformanceHint_getManager(void) { usleep(20000); S("manager\n"); return &m; }
+void *APerformanceHint_createSession(void *a, const int32_t *t, size_t n, int64_t d) { S("session %d\n", (int)n); return &m; }
+int APerformanceHint_setThreads(void *s, const int32_t *t, size_t n) { S("threads %d\n", (int)n); return 0; }
+int APerformanceHint_updateTargetWorkDuration(void *s, int64_t d) { return 0; }
+int APerformanceHint_reportActualWorkDuration(void *s, int64_t d) { S("report\n"); return 0; }
+"#;
+
+#[test]
+#[ignore = "run by the_frames_threads_join_the_hint_session"]
+fn hints() {
+    desktop_host::init_runtime();
+    desktop_host::keep_rt_symbols();
+    let go = std::sync::Barrier::new(4);
+    let join = || {
+        go.wait();
+        // SAFETY: no pointers.
+        unsafe {
+            vka_perf_thread(0);
+            vka_perf_thread(0);
+        }
+        go.wait(); // a thread that ended is dropped from the session
+    };
+    std::thread::scope(|s| (0..4).for_each(|_| drop(s.spawn(join))));
+    let mut b = [0 as c_char; 1024];
+    // SAFETY: room for the lines, strings then.
+    unsafe {
+        assert_eq!(vka_init(), 1);
+        for frame in 1..=40 {
+            gpb_set_frame(frame);
+            gpb_sub_begin();
+            gpb_sub_commit();
+            vka_perf_frame(1.0 / 60.0);
+            let long = frame == 30;
+            std::thread::sleep(std::time::Duration::from_millis(if long { 150 } else { 5 }));
+            gpb_frame_extra(frame, b.as_mut_ptr(), b.len());
+            if long {
+                println!("waited: {}", CStr::from_ptr(b.as_ptr()).to_string_lossy());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                gpb_gpu_extra(frame, b.as_mut_ptr(), b.len());
+                println!("busy: {}", CStr::from_ptr(b.as_ptr()).to_string_lossy());
+            }
+        }
+        gpb_finish();
+    }
+}
+
+#[test]
+fn the_frames_threads_join_the_hint_session() {
+    let folder = std::env::temp_dir().join(format!("desktop-checks-{}-phone", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("phone.c");
+    std::fs::write(&source, PHONE).unwrap();
+    let mut cc = Command::new("cc");
+    cc.args(["-shared", "-fPIC", "-w", "-o"])
+        .arg(folder.join("libandroid.so"));
+    assert!(cc.arg(&source).status().unwrap().success());
+    let env = [
+        ("LD_LIBRARY_PATH", folder.to_str().unwrap()),
+        ("DM_VK_PACE_LOG", "200"),
+        ("DM_LONGFRAME_THREADS", "10"),
+    ];
+    let said = alone("hints", &env);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let Some((ok, said)) = said else { return };
+    assert!(ok, "{said}");
+    // all of them, though they came while the first one looked the calls up
+    let joined = ["session 4", "threads 4"].map(|line| said.contains(line));
+    assert!(joined.contains(&true), "{said}");
+    for line in [
+        "[vk] ADPF session: ",
+        "[phone] report",
+        "[vk] pace up to frame ",
+        "[vk] pace cost up to frame ",
+        "[vk] pass ends up to frame ",
+        "waited: game waited for the replay worker 0.0, replay recording ",
+        "busiest threads over ",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
 }

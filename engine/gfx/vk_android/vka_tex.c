@@ -290,7 +290,7 @@ static _Atomic uint64_t g_up_ns, g_up_bytes;
 uint64_t gpb_upload_ns_take(void) { return atomic_exchange(&g_up_ns, 0); }
 uint64_t gpb_upload_bytes(void) { return atomic_load(&g_up_bytes); }
 // New images (vka_tex_get: the search for one to share, the cache's prune, the image, its memory and its first content, the uploads above included), cumulative: the
-// [longframe] line's "new images" (vka_perf.c gpb_frame_extra), which tells a frame of many first texture uses from one of slow uploads
+// [longframe] line's "new images" (rt-vk-backend diag/host/perf gpb_frame_extra), which tells a frame of many first texture uses from one of slow uploads
 static _Atomic uint64_t g_new_ns, g_new_n;
 void vka_tex_new_stats(uint64_t *n, uint64_t *ns) { *n = atomic_load_explicit(&g_new_n, memory_order_relaxed); *ns = atomic_load_explicit(&g_new_ns, memory_order_relaxed); }
 // mem_any over guest storage: pages the guest has not mapped are skipped (inaccessible; they read as zeros: unmapped_content)

@@ -8,6 +8,7 @@ mod ctl;
 mod frame_replay;
 mod live;
 mod nanscan;
+mod perf;
 mod png;
 mod replay;
 mod scene;

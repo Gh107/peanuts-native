@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! What the replay's time outside the draws goes to: the pace lines' "other records" (`vka_perf.c`) by kind of work.
+//! What the replay's time outside the draws goes to: the pace lines' "other records" (`diag/host/perf`) by kind of work.
 //!
 //! State records are not timed one by one, there are thousands a frame. They are in the rest, with what a draw needs
 //! before it is recorded.

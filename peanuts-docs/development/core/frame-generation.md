@@ -1,6 +1,6 @@
 # Lossless Scaling Frame Generation (`crates/rt-framegen`)
 
-Lossless Scaling frame generation pairs the safe Rust policy, parsing, slab-planning, and pacing crate `crates/rt-framegen` ([engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h)) with the Vulkan compute pipeline in `engine/gfx/vk_android/vka_framegen.c`, `lsfg/lsfg_chain.c`, live thermal feedback in `vka_perf.c` and `vka_hal.c`, and the Android controller `dev.peanuts.ui.FrameGenSheet`.
+Lossless Scaling frame generation pairs the safe Rust policy, parsing, slab-planning, and pacing crate `crates/rt-framegen` ([engine/include/pn_framegen.h](../../../engine/include/pn_framegen.h)) with the Vulkan compute pipeline in `engine/gfx/vk_android/vka_framegen.c`, `lsfg/lsfg_chain.c`, live thermal feedback in `rt-vk-backend diag/host/perf` and `vka_hal.c`, and the Android controller `dev.peanuts.ui.FrameGenSheet`.
 
 ```text
   User Lossless.dll bytes
@@ -31,7 +31,7 @@ Lossless Scaling frame generation pairs the safe Rust policy, parsing, slab-plan
                                       v
   +------------------------------------------------------------------------+
   | PnFgPacer + Live 5s Thermal/RAM Flow Scaling                           |
-  | - vka_perf.c -> pn_hal_adapt_step() -> 65 -> 55 -> 42 -> pause         |
+  | - rt-vk-backend diag/host/perf -> pn_hal_adapt_step() -> 65 -> 55 -> 42 -> pause         |
   | - pn_fg_pacer_step(): closed-loop cadence, backpressure & Hz snapping  |
   +------------------------------------------------------------------------+
 ```
@@ -335,9 +335,9 @@ Tile-based mobile GPUs rely on lossless framebuffer compression (AFBC on ARM Mal
 
 ## Live 5-second thermal/RAM flow scaling and closed-loop `PnFgPacer`
 
-### Adaptive flow scaling (`vka_perf.c -> vka_hal.c -> vka_framegen.c`)
+### Adaptive flow scaling (`rt-vk-backend diag/host/perf -> vka_hal.c -> vka_framegen.c`)
 
-When `g_flow == 0` (Auto), `vka_fg_frame()` reads `vka_hal_live_lsfg_flow_pct()` and `vka_hal_live_lsfg_paused()` on every frame. Every 5 seconds, `vka_perf.c` invokes `vka_hal_live_adapt_tick()`, which runs `pn_hal_adapt_step()` (`crates/rt-gpu-hal/src/adaptive.rs`):
+When `g_flow == 0` (Auto), `vka_fg_frame()` reads `vka_hal_live_lsfg_flow_pct()` and `vka_hal_live_lsfg_paused()` on every frame. Every 5 seconds, `rt-vk-backend diag/host/perf` invokes `vka_hal_live_adapt_tick()`, which runs `pn_hal_adapt_step()` (`crates/rt-gpu-hal/src/adaptive.rs`):
 
 - Under `Cool`, `lsfg_flow_pct` remains at the HAL backend's base (`75%` Turnip, `65%` Qualcomm Stock / Xclipse RADV, `50%` Mali / Generic).
 - Under `Warm` (`>= 65.0 C` or Android thermal status `1..2`), flow scales to `85%` of base (for example, `65% -> 55%`).

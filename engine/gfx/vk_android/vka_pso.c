@@ -335,7 +335,7 @@ static bool parts_ready(void) {
 void vka_pso_prefetch(const uint8_t md[6][8], unsigned n) {
     if (n && n <= 6 && parts_all()) pn_vkb_program_set(md, n, parts_ready);
 }
-// for the [longframe] line (vka_perf.c gpb_frame_extra), cumulative: the frame path's waits for kept-result draws' pipelines (vka_gfx_pipeline_now), the draws and
+// for the [longframe] line (rt-vk-backend diag/host/perf gpb_frame_extra), cumulative: the frame path's waits for kept-result draws' pipelines (vka_gfx_pipeline_now), the draws and
 // dispatches skipped for a pipeline not made yet, and the pipeline states the frame path filled (with the shader modules made again)
 void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns) {
     PnVkbPipelineCounts c = counts();

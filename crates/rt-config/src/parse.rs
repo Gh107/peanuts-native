@@ -1687,7 +1687,7 @@ pub extern "C" fn pn_rt_config_force_no_vstores_env() -> bool {
     .unwrap_or(false)
 }
 
-/// Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).
+/// Reads `DM_THERMAL_CAP` without latching global config (used by `rt-vk-backend diag/host/perf`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_config_thermal_cap_env() -> bool {
     catch_unwind(|| env_nonempty("DM_THERMAL_CAP").is_some_and(|s| s != "0")).unwrap_or(false)

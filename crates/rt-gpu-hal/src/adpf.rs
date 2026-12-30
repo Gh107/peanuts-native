@@ -3,7 +3,7 @@
 //! ADPF performance hint session state machine, capability gating, stale-TID pruning,
 //! retry/backoff, shortest-period tracker, and frame report decision policy.
 //!
-//! Keeps all pure ADPF lifecycle decisions out of `engine/gfx/vk_android/vka_perf.c`,
+//! Keeps all pure ADPF lifecycle decisions out of `crates/rt-vk-backend/src/diag/host/perf`,
 //! leaving only the thin `dlopen`/NDK FFI shell in C.
 
 use std::ffi::{CStr, c_char};
@@ -38,7 +38,7 @@ const PERIOD_MIN_NS: f64 = 4_000_000.0;
 const PERIOD_MAX_NS: f64 = 200_000_000.0;
 const PERIOD_STABLE_RUN: u32 = 60;
 
-/// Platform ADPF capabilities probed once via `dlopen`/`dlsym` in `vka_perf.c`.
+/// Platform ADPF capabilities probed once via `dlopen`/`dlsym` in `rt-vk-backend diag/host/perf`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAdpfCaps {

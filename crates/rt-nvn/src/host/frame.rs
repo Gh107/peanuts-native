@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 unsafe extern "C" {
     // main.c: when the process started, on the clock of `now_ns`
     static g_t0_ns: u64;
-    // vka_exec.c, vka_tex.c, vka_pso.c, vka_present.c, vka_perf.c
+    // vka_exec.c, vka_tex.c, vka_pso.c, vka_present.c, rt-vk-backend diag/host/perf
     fn gpb_stats(passes: *mut u64, draws: *mut u64);
     fn gpb_pkg_stats(uploads: *mut u64, reuploads: *mut u64);
     fn gpb_create_stats(libraries: *mut u64, pipelines: *mut u64);

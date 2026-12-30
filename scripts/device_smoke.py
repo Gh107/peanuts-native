@@ -801,7 +801,7 @@ def normalize_red(msg):   # paths, hex, keys and numbers made alike, so two runs
 
 
 def _parse_vka_perf(text):
-    """Parse vka_perf.c per-frame counters from game.log with graceful fallback for older tags."""
+    """Parse rt-vk-backend diag/host/perf per-frame counters from game.log with graceful fallback for older tags."""
     pace_perf = []
     for m in re.finditer(r'pace up to frame (\d+) \([\d.]+ s\):[^\n]*', text):
         ln = m.group(0)
@@ -837,7 +837,7 @@ def _parse_vka_perf(text):
         sw = re.search(r'parts; switches ([\d.]+) chunk, ([\d.]+) gate, ([\d.]+) flush wait\)', ln)   # command buffer switches a frame by reason (older builds: none)
         if pas is not None or bar is not None:
             replay_stats.append((f, pas, bar, tuple(float(x) for x in sw.groups()) if sw else None))
-    shadow = []   # (frame, MB copied a frame, ms in the syncs a frame): vka_perf.c prints "shadow pool" right after the window's pace line, which names the frame
+    shadow = []   # (frame, MB copied a frame, ms in the syncs a frame): rt-vk-backend diag/host/perf prints "shadow pool" right after the window's pace line, which names the frame
     last = None
     for ln in text.splitlines():
         m = re.search(r'pace up to frame (\d+) ', ln)
@@ -845,7 +845,7 @@ def _parse_vka_perf(text):
         m = re.search(r'shadow pool \([\d.]+ s\):.*; a frame: copied ([\d.]+) MB, sync ([\d.]+) ms', ln)
         if m and last is not None: shadow.append((last, float(m.group(1)), float(m.group(2))))
     ends = []   # (frame, frames in the window, {cause: count}, {kind: [load, clear, dont_care, store, store_dont_care, load MB, store MB]}):
-    # "pass ends up to frame F (N frames, E ends): targets 12, barrier 3; flags area_crop 1; attachments color load=4/8.3MB clear=1 dont_care=0 store=5/10.4MB store_dont_care=0" (vka_perf.c)
+    # "pass ends up to frame F (N frames, E ends): targets 12, barrier 3; flags area_crop 1; attachments color load=4/8.3MB clear=1 dont_care=0 store=5/10.4MB store_dont_care=0" (rt-vk-backend diag/host/perf)
     for m in re.finditer(r'pass ends up to frame (\d+) \((\d+) frames, \d+ ends\): ([^\n]*)', text):
         head, _, att = m.group(3).partition('; attachments')
         causes = dict((k, int(v)) for k, v in re.findall(r'(\w+) (\d+)', head.replace('; flags', ',')))
