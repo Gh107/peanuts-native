@@ -64,7 +64,7 @@ final class LibraryScanner {
     enum VersionState { NOT_IN_APP, FILE_GONE, UNSUPPORTED, SUPPORTED_OTHER, RECOMMENDED, UNKNOWN }
     private static final String PROBE_CACHE_VER = "|v3";   // bump when probe output changes so older cached entries re-probe once after an update
     private static final Pattern HEX16 = Pattern.compile("(?<![0-9A-Fa-f])([0-9A-Fa-f]{16})(?![0-9A-Fa-f])");
-    private static final Set<String> EXT = new HashSet<>(Arrays.asList(".nsp", ".xci", ".nsz", ".xcz", ".nup"));   // .nsz / .xcz: compressed with nsz (issue #149)
+    private static final Set<String> EXT = new HashSet<>(Arrays.asList(".nsp", ".xci", ".nsz", ".xcz", ".nup", ".nx"));   // .nsz / .xcz: compressed with nsz (issue #149)
 
     /** One title inside a file or folder: a base, an update or a DLC */
     static final class Source {
@@ -78,8 +78,10 @@ final class LibraryScanner {
         boolean plainNsp;   // A plaintext NSP verified by the package reader.
         int programs;       // an NSP/XCI's base or update: its program indices, bit n for program n (import/mod.rs Info)
         boolean byName;     // the file could not be read: its name's title ID, and what else it holds is not known
-        boolean isNup() { return plainNsp || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
-        boolean canReimport() { return !plainNsp && isNup() && file.isFile(); }
+        boolean isNx() { return file.getName().endsWith(".nx"); }
+        boolean readOnlyPackage() { return plainNsp || isNx(); }
+        boolean isNup() { return readOnlyPackage() || file.getName().toLowerCase(Locale.ROOT).endsWith(".nup"); }
+        boolean canReimport() { return !readOnlyPackage() && isNup() && file.isFile(); }
         boolean isDump() { return file.isDirectory(); }
         /** Direct NSP/XCI ExeFS folder holding nsp-direct.tsv (zero RomFS copy) */
         boolean isDirect() { return dev.peanuts.build.NspDirect.isDirect(file); }
@@ -161,8 +163,8 @@ final class LibraryScanner {
         }
         saveCache();
         Map<String, Title> titles = group(sources);
-        for (Title t : titles.values()) {   // a plaintext NSP builds with its own game version (BuildService.stepImport): only what it holds itself
-            if (t.base == null || !t.base.plainNsp) continue;
+        for (Title t : titles.values()) {   // A read-only package supplies its own update and DLC.
+            if (t.base == null || !t.base.readOnlyPackage()) continue;
             t.updates.removeIf(x -> !samePath(x.file.getPath(), t.base.file.getPath()));
             t.dlcs.removeIf(x -> !samePath(x.file.getPath(), t.base.file.getPath()));
         }
@@ -222,7 +224,7 @@ final class LibraryScanner {
         for (Source s : sources) {   // a .nup base: the NSPs/XCIs of the same title it was made from (see Title.originals)
             if (s.kind != BASE || !s.needsImport() || !s.file.isFile()) continue;
             Title t = titles.get(s.appId);
-            if (t != null && t.base != null && t.base.isNup() && !t.base.plainNsp && t.base.titleId.equals(s.titleId)) {
+            if (t != null && t.base != null && t.base.isNup() && !t.base.readOnlyPackage() && t.base.titleId.equals(s.titleId)) {
                 t.originals.add(s);
                 if (Reimport.holds(parts(sources, t.base.file), parts(sources, s.file))) t.spare.add(s);
             }
@@ -313,7 +315,7 @@ final class LibraryScanner {
     /** The update a build of this title takes: the player's choice on its page (its version, else the last entry with its file), else the newest found; null
      *  when there is none, or none goes in (issue #867) */
     static Source update(Context c, Title t) {
-        if (t.base != null && t.base.plainNsp) return null;
+        if (t.base != null && t.base.readOnlyPackage()) return null;
         long take = takeUpdate(c, t);
         if (take == dev.peanuts.build.FileChoice.NONE) return null;
         String picked = PeanutsPrefs.chosenUpdate(c, t.titleId);
@@ -443,7 +445,7 @@ final class LibraryScanner {
     List<Source> probe(File f) {
         String l = f.getName().toLowerCase(Locale.ROOT);
         boolean plainNsp = DumpLayout.plainNsp(f) && directNsps.contains(canonical(f.getPath()));
-        if (l.endsWith(".nup") || plainNsp) {
+        if (l.endsWith(".nup") || f.getName().endsWith(".nx") || plainNsp) {
             List<Source> out = new ArrayList<>();
             String app = Upstream.titleIdOf(f);
             boolean hasBase = false;

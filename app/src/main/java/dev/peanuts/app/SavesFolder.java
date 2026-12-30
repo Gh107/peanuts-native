@@ -141,7 +141,7 @@ final class SavesFolder {
 
     private static boolean isGameFile(String name) {
         String l = name.toLowerCase(Locale.ROOT);
-        return l.endsWith(".nsp") || l.endsWith(".xci") || l.endsWith(".nsz") || l.endsWith(".xcz") || l.endsWith(".nup");
+        return l.endsWith(".nsp") || l.endsWith(".xci") || l.endsWith(".nsz") || l.endsWith(".xcz") || l.endsWith(".nup") || l.endsWith(".nx");
     }
 
     /**

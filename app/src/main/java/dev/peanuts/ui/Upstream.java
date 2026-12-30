@@ -69,7 +69,7 @@ final class Upstream {
      * ReMIX, one card each): another title ID of the same application in the same .nup.
      */
     static boolean otherProgram(String idA, String idB, String path) {
-        if (idA == null || idB == null || idA.equalsIgnoreCase(idB) || path == null || !path.toLowerCase(Locale.ROOT).endsWith(".nup")) return false;
+        if (idA == null || idB == null || idA.equalsIgnoreCase(idB) || path == null || !path.endsWith(".nx") && !path.toLowerCase(Locale.ROOT).endsWith(".nup")) return false;
         try { return (Long.parseUnsignedLong(idA, 16) & ~0xFL) == (Long.parseUnsignedLong(idB, 16) & ~0xFL); } catch (NumberFormatException e) { return false; }
     }
 

@@ -33,8 +33,9 @@ final class NupIcon {
     static File beside(File nup) {
         String n = nup == null ? "" : nup.getName();
         File dir = nup == null ? null : nup.getParentFile();
-        if (dir == null || n.length() <= 4 || !n.toLowerCase(Locale.ROOT).endsWith(".nup")) return null;
-        return new File(dir, n.substring(0, n.length() - 4) + ".png");
+        int suffix = n.endsWith(".nx") ? 3 : n.toLowerCase(Locale.ROOT).endsWith(".nup") ? 4 : 0;
+        if (dir == null || suffix == 0 || n.length() <= suffix) return null;
+        return new File(dir, n.substring(0, n.length() - suffix) + ".png");
     }
 
     /**

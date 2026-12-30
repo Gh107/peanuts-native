@@ -68,6 +68,11 @@ public final class PickedNup implements Nup.Opener {
         ParcelFileDescriptor pfd = descriptor(app, f);
         try {
             StructStat st = Os.fstat(pfd.getFileDescriptor());
+            if (f.getName().endsWith(Nup.EXT_NX)) {
+                try (pfd) {
+                    return new Nup.Source("/proc/self/fd/" + pfd.getFd(), uriOf(app, f) + "|" + st.st_size + "|" + st.st_mtime);
+                }
+            }
             ParcelFileDescriptor.AutoCloseInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
             return new Nup.Source(in.getChannel(), st.st_size, uriOf(app, f) + "|" + st.st_size + "|" + st.st_mtime, in);
         } catch (ErrnoException e) {

@@ -538,7 +538,7 @@ class NspDirectWiring(unittest.TestCase):
         self.assertIn('long directBaseVersion = -1;', scanner)
         self.assertIn('if (t.base.isDirect() && t.directBaseVersion >= 0) return t.directBaseVersion;', scanner)
         self.assertIn('t.base.titleId.equals(s.titleId) && samePath(s.file.getPath(), baseFile.getPath())', scanner)
-        self.assertIn('t.base.isNup() && !t.base.plainNsp && t.base.titleId.equals(s.titleId)) {\n                t.originals.add(s);',
+        self.assertIn('t.base.isNup() && !t.base.readOnlyPackage() && t.base.titleId.equals(s.titleId)) {\n                t.originals.add(s);',
                       scanner, 'direct files must never enter originals (Free up space deletes originals)')
 
 

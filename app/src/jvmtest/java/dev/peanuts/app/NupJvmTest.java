@@ -198,6 +198,9 @@ public final class NupJvmTest {
         check(r.path.equals("/s/Game.nup") && r.selector.equals("update/458752") && r.sub.equals("romfs"), "update/romfs: " + r);
         r = Nup.parse("/s/Game.nup:update/458752/exefs/main");
         check(r.selector.equals("update/458752") && r.sub.equals("exefs/main"), "exefs/main");
+        r = Nup.parse("/s/Game.nx:update/458752/exefs/main");
+        check(r.path.equals("/s/Game.nx") && r.selector.equals("update/458752") && r.sub.equals("exefs/main"), "NX package path");
+        check(Nup.parse("Game.nx").selector == null && Nup.parse(".nx") == null, "NX file name");
         r = Nup.parse("Game.nup:base");
         check(r.path.equals("Game.nup") && r.selector.equals("base") && r.sub.isEmpty(), "base");
         r = Nup.parse("Game.nup:addon/040074A01BF13001/romfs");
@@ -216,7 +219,11 @@ public final class NupJvmTest {
             check(threw, "refused: " + bad);
         }
         check(Nup.versionSelector(0).equals("base") && Nup.versionSelector(458752).equals("update/458752"), "versionSelector");
-        check(Nup.spec(new File("/s/G.nup"), "update/1", "romfs").equals("/s/G.nup:update/1/romfs") && Nup.spec(new File("/s/G.nup"), "base", "").equals("/s/G.nup:base"), "spec");
+        for (String ext : new String[] {".nup", ".nx"}) {
+            File game = new File("/s/G" + ext);
+            check(Nup.spec(game, "update/1", "romfs").equals(game.getAbsolutePath() + ":update/1/romfs")
+                    && Nup.spec(game, "base", "").equals(game.getAbsolutePath() + ":base"), "spec " + ext);
+        }
         check(Nup.isNup(new File("/nonexistent/G.nup")) && !Nup.isNup(new File("/nonexistent/G.NUP")) && !Nup.isNup(new File("/nonexistent/G")), "isNup by name");
     }
 
