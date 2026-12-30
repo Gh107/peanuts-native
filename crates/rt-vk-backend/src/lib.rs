@@ -50,6 +50,6 @@ pub mod vertex;
 mod vin_format;
 pub mod warm_notice;
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", test, feature = "replay-config"))]
 /// cbindgen:ignore
 mod runtime_config;
