@@ -153,7 +153,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('canvas.drawLine(', span)
         self.assertIn('canvas.drawRect(', span)
         self.assertIn('Bridge.graphColumns(columns)', span)
-        self.assertIn('bar = h * (FrameStats.bucketOf(c) + 1) / FrameStats.BUCKETS;', span)   # the height the host gives them, or they would jump
+        self.assertIn('bar = h * (FrameStats.bucketOf(c) * 8 / FrameStats.BUCKETS + 1) / 8;', span)   # the height the host gives them, or they would jump
         self.assertIn('getBoolean("overlay_graph_bars", true)', settings)   # columns until the player picks the line
         self.assertIn('Hud.followLine(fps)', (NX / 'GameActivity.java').read_text())
         self.assertIn('view.postOnAnimation(this)', span)
