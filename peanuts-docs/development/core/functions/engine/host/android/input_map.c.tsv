@@ -16,3 +16,4 @@ function	nxin_src_of_key			moved	crates/rt-horizon/src/gamepad.rs::source_of	cra
 function	nxin_stick			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
 function	nxin_stick_ex			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
 function	nxin_stick_range			moved	crates/rt-horizon/src/gamepad.rs::stick	crates/rt-horizon/src/gamepad.rs::a_stick_leaves_its_dead_zone_and_reaches_its_edge	
+function	nxin_sensor_skew_feed			moved	crates/rt-horizon/src/motion.rs::pn_hz_sensor_skew_feed	crates/rt-horizon/src/motion.rs::skew_ignores_one_late_batch_but_resets_after_sleep

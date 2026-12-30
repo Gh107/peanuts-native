@@ -329,6 +329,7 @@
 #define PN_MII_SHAPE_FILE 85515
 
 #define PN_MOTION_STALE_NS 300000000
+#define NXIN_SENSOR_LAG_OK_NS 20000000
 
 /**
  * The time between two samples: the sensor's 200 Hz.
@@ -2157,6 +2158,16 @@ typedef struct PnMotionRead {
     uint64_t shake_start;
     uint64_t shake_end;
 } PnMotionRead;
+ * A zeroed estimator for one Android sensor queue. Carry the preceding
+ * window only across adjacent windows, never across a long sleep.
+ */
+typedef struct PnSensorSkew {
+    uint64_t start;
+    int64_t current;
+    int64_t previous;
+    bool have_current;
+    bool have_previous;
+} PnSensorSkew;
 
 /**
  * nn::hid::SixAxisSensorState: acceleration in G, angular velocity in revolutions/s, angle in revolutions, and the
@@ -4527,6 +4538,12 @@ int32_t pn_hz_motion_states(const struct PnMotionRead *read,
                             uint32_t handle,
                             struct PnSixAxisState *out,
                             int32_t n);
+
+/**
+ * Excess lag of the fastest batch in the last half to one second.
+ * The caller shifts every timestamp in this batch by the same amount.
+ */
+int64_t pn_hz_sensor_skew_feed(struct PnSensorSkew *s, uint64_t now, int64_t lag);
 
 /**
  * The state of a connected sensor at a 5 ms tick. Without a live motion the controller lies flat: gravity (0, 0, -1), no
