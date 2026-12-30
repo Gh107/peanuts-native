@@ -365,11 +365,11 @@ static struct PnSegLingerCfg mem_linger_cfg(void) {
     return (struct PnSegLingerCfg){(uint8_t)mem_strategy_kind(), (uint8_t)mem_ram_tier(), pn_hal_os_trim_level ? pn_hal_os_trim_level() : 0, mem_map_pressure_pct(), mem_linger_allowed()};
 }
 static void linger_sweep(int urgent);
+static bool frees_late(void);
 static bool gb_later(void);
 static void gb_make(void);
 static uint64_t spare_bytes(void) {   // of the segments that have gone, kept for the next pools of their size: where freeing them later takes nothing down, and vk-maps lets them age
-    if (!gb_later() || atomic_load(&g_maps_n) <= 0 || mem_linger_cfg().trim_level > 0 || mem_map_pressure_pct() >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF) return 0;
-    return (uint64_t)mem_ram_tier() * (32ull << 20);
+    return pn_mem_linger_spare_bytes(frees_late(), MEM_CFG_I32(mem.giveback_async, -1), atomic_load(&g_maps_n) > 0, mem_linger_cfg().trim_level, mem_map_pressure_pct(), (uint8_t)mem_ram_tier());
 }
 static void sg_ref_inc(int k) { pthread_rwlock_wrlock(&g_rw); if (!g_sg[k].refs) pn_mem_linger_claim(g_sg[k].lo); g_sg[k].refs++; pthread_rwlock_unlock(&g_rw); }
 static _Atomic(void *) g_rlc_tp;   // the replay thread (vka_mem_rec_thread)
@@ -661,23 +661,11 @@ static void unplace(const seg_t *sp) {
     size_t npages = n >> 12, nbm = (npages + 63) >> 6, nz_cnt = 0;
     uint64_t nz0[128], *nz = nbm <= 128 ? nz0 : calloc(nbm, sizeof *nz);
     if (nz == nz0) memset(nz0, 0, nbm * sizeof *nz0);
+    uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP, -1, 0);
     swap_begin(s.lo, s.hi);
     prot_readonly(pr, npr);
-    uint8_t *t = mmap(NULL, n, PROT_READ | PROT_WRITE, PLAT_GUEST_MAP, -1, 0);
     if (t != MAP_FAILED)
-        for (int k = 0; k < npr; k++) {
-            if (pr[k].prot < 0 || !(pr[k].prot & PROT_READ)) continue;
-            for (uintptr_t a = pr[k].lo; a < pr[k].hi; a += 4096) {   // single-pass read + non-zero bitmap
-                uint64_t pg[512], o = 0; memcpy(pg, (const void *)a, 4096);
-                for (int j = 0; j < 512 && !o; j++) o |= pg[j];
-                if (o) {
-                    size_t idx = (a - s.lo) >> 12;
-                    memcpy(t + (a - s.lo), pg, 4096);
-                    if (nz) nz[idx >> 6] |= 1ull << (idx & 63);
-                    nz_cnt++;
-                }
-            }
-        }
+        nz_cnt = (size_t)pn_mem_unplace_copy_runs(s.lo, t, pr, (size_t)npr, !s.fd_alias && mem_linger_allowed(), nz, nz ? nbm : 0);
     if (!s.fd_alias) unmap_placed(s.mem);   // the exported alias is replaced below before its independent driver map is freed
     // DM_VK_UNPLACE_REMAP=1 (experiment, off): map the memory again where the driver likes, so that the address the driver keeps is outside the guest range, then move the
     // pages in before the free (no hole, if the driver's free takes down only its last map). Checked after the free: a range the free took down anyway is [RED]
@@ -701,17 +689,8 @@ static void unplace(const seg_t *sp) {
             dst = sw_mmap_fixed(s.lo, n);
             if (dst == MAP_FAILED) {
                 VRED_ONCE("giving back pool memory %#lx+%#zx: fixed map failed (errno %d)", (unsigned long)s.lo, n, errno);
-            } else if (nz_cnt) {   // copy only non-zero pages back into fresh anonymous memory
-                if (!nz || nz_cnt == npages) memcpy(dst, t, n);
-                else for (size_t w = 0; w < nbm; w++) {
-                    uint64_t bits = nz[w];
-                    while (bits) {
-                        int b = __builtin_ctzll(bits); bits &= bits - 1;
-                        size_t off = ((w << 6) + (size_t)b) << 12;
-                        memcpy((uint8_t *)dst + off, t + off, 4096);
-                    }
-                }
-            }
+            } else if (nz_cnt)   // copy only non-zero pages back into fresh anonymous memory
+                pn_mem_unplace_copy_fallback(dst, t, n, nz, nz ? nbm : 0, nz_cnt);
             munmap(t, n);
         }
     }
@@ -760,14 +739,15 @@ static void linger_gone(const uint64_t *lo, size_t n, segvec *v, bool told) {
     }
 }
 static void linger_sweep(int urgent) {
-    struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t vic[64], now = mono_ns();
+    struct PnSegLingerCfg cfg = mem_linger_cfg(); uint64_t now = mono_ns(), vic[64];
+    const int trim = urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level;
     const bool waits = urgent || !gb_later();
     for (size_t most = urgent ? 64 : 1, nv = most; nv == most;) {   // (one at a time: a pool made meanwhile over the next one has it back)
         segvec v = {0}; pthread_mutex_lock(&g_pl); table_write();
         atomic_fetch_add(&g_sg_gen, 1);   // before the entries go: who finds none lingering looks the segment up anew, and waits for g_rw
-        nv = pn_mem_linger_sweep(now, urgent ? PN_MEM_LINGER_TRIM_CUTOFF : cfg.trim_level, cfg.map_pressure_pct, vic, most);
+        nv = pn_mem_linger_sweep(now, trim, cfg.map_pressure_pct, vic, most);
         linger_gone(vic, nv, &v, waits);   // (else the bytes move while the GPU may still write some for a pool over them: that pool has the segment)
-        table_written(); pthread_mutex_unlock(&g_pl); 
+        table_written(); pthread_mutex_unlock(&g_pl);
         t_needs = waits;
         unplace_all(&v);
         t_needs = false;
@@ -804,7 +784,8 @@ static int place_ref(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow, seglist *l,
 // Evict lingering segment k when it overlaps [lo, hi) non-exact (caller holds g_pl; drops g_pl during unplace).
 static int cover_evict_linger(int k, uintptr_t lo, uintptr_t hi) {
     if (k < 0 || k >= g_nsg || g_sg[k].refs) return 0;
-    if (!pn_mem_linger_evict_for_cover(g_sg[k].lo, g_sg[k].hi, lo, hi)) return 0;
+    bool sup = !g_sg[k].fd_alias && MEM_CFG_I32(mem.giveback_async, -1) != 0;
+    if (!pn_mem_linger_evict_for_cover_bounded(g_sg[k].lo, g_sg[k].hi, lo, hi, (uint8_t)mem_ram_tier(), sup)) return 0;
     if (on_replay_thread()) return 0;   // (as linger_can_go: the ask takes it as it is)
     segvec v = {0};
     uintptr_t slo = g_sg[k].lo, shi = g_sg[k].hi;
@@ -880,7 +861,12 @@ static void uncover(seglist *l, segvec *v) {
     for (int j = 0; j < l->n; j++) {
         int k = sg_find(l->lo[j]); if (k < 0 || g_sg[k].lo != l->lo[j] || --g_sg[k].refs > 0) continue;
         if (heir_takes(k, false)) continue;
-        if ((g_sg[k].fd_alias && !gb_later()) || g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) { detach(k, v); continue; }
+        if ((g_sg[k].fd_alias && !gb_later()) || g_sg[k].shadow || (atomic_load_explicit(&g_nhole, memory_order_relaxed) && pn_mem_holes_over(g_hole, g_sg[k].lo, g_sg[k].hi))) {
+            if (!g_sg[k].fd_alias && !g_sg[k].shadow)
+                pn_mem_linger_remove_range(g_sg[k].lo, g_sg[k].hi);
+            detach(k, v);
+            continue;
+        }
         if (gb_later()) { if (!pn_mem_linger_later(g_sg[k].lo, g_sg[k].hi, now, &cfg)) detach(k, v); continue; }
         struct PnSegLingerDecision d = pn_mem_linger_on_release(g_sg[k].lo, g_sg[k].hi, now, &cfg, vic, 64);
         if (!d.keep) detach(k, v);
@@ -2075,7 +2061,7 @@ static void maps_tick(int *line_due) {
     mscan m; uint64_t t0 = mono_ns();
     if (!maps_scan(&m, nseg, (uintptr_t)gb, (uintptr_t)gb + gs, hist_pct > 0 ? &g_ms_hist : NULL) || !m.total) { if (!nred_read++) VRED("memory maps: /proc/self/maps could not be read: the maps budget is off"); return; }
     double scan_ms = (mono_ns() - t0) / 1e6;
-    atomic_store(&g_maps_n, (int)m.total); atomic_store(&g_maps_max, mx);
+    atomic_store(&g_maps_max, mx); atomic_store(&g_maps_n, (int)m.total);
     int pct = (int)(m.total * 100 / mx), step = pct / 10, act = 0;
     size_t want = pn_mem_mb_block(m.total, mx, 64 << 10), had = nvn_dirty_block_bytes();
     if (want > had) { nvn_dirty_block_at_least(want); act = 1; }

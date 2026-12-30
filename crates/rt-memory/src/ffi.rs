@@ -1930,6 +1930,97 @@ pub extern "C" fn pn_mem_linger_evict_for_cover(
     seg_linger::should_evict_for_cover(seg_lo, seg_hi, req_lo, req_hi)
 }
 
+/// As [`pn_mem_linger_evict_for_cover`], allowing reuse of a bounded lingering superset segment
+/// subject to the per-tier total pinned slack cap ([`seg_linger::superset_slack_cap`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_evict_for_cover_bounded(
+    seg_lo: u64,
+    seg_hi: u64,
+    req_lo: u64,
+    req_hi: u64,
+    ram_tier: u8,
+    allow_superset: bool,
+) -> bool {
+    seg_linger_mut(true, |l| {
+        l.evict_for_cover_bounded(seg_lo, seg_hi, req_lo, req_hi, ram_tier, allow_superset)
+    })
+}
+
+/// Byte budget for spare segment/alias reuse across all `frees_late` drivers.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_mem_linger_spare_bytes(
+    frees_late: bool,
+    giveback_async_cfg: i32,
+    maps_aging: bool,
+    trim_level: i32,
+    map_pressure_pct: u32,
+    ram_tier: u8,
+) -> u64 {
+    seg_linger::spare_bytes_budget(
+        frees_late,
+        giveback_async_cfg,
+        maps_aging,
+        trim_level,
+        map_pressure_pct,
+        ram_tier,
+    )
+}
+
+/// Copies readable 4 KiB pages from `runs` into `dst`, skipping all-zero pages.
+///
+/// # Safety
+/// - `dst` must be writable and cover offsets up to `max(r.hi) - src_base`, disjoint from readable runs.
+/// - `runs` must be null or point to `nruns` valid [`PnMemProtRun`] entries whose readable ranges are mapped.
+/// - `nz_bits` must be null or point to `nz_words` writable `u64` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_unplace_copy_runs(
+    src_base: u64,
+    dst: *mut u8,
+    runs: *const PnMemProtRun,
+    nruns: usize,
+    cached: bool,
+    nz_bits: *mut u64,
+    nz_words: usize,
+) -> u64 {
+    if dst.is_null() || runs.is_null() || nruns == 0 {
+        return 0;
+    }
+    // SAFETY: caller guarantees `runs` has `nruns` initialized entries.
+    let run_slice = unsafe { core::slice::from_raw_parts(runs, nruns) };
+    // SAFETY: caller guarantees `nz_bits` is null or has `nz_words` writable `u64` words.
+    let bm = if nz_bits.is_null() || nz_words == 0 {
+        None
+    } else {
+        Some(unsafe { core::slice::from_raw_parts_mut(nz_bits, nz_words) })
+    };
+    // SAFETY: caller guarantees readable runs and `dst` are valid and non-overlapping.
+    unsafe { crate::unplace_copy::copy_runs_sparse(src_base, dst, run_slice, cached, bm) }
+}
+
+/// Copies non-zero pages recorded in `nz_bits` from `src` to `dst` on `mremap` fallback.
+///
+/// # Safety
+/// - `dst` and `src` must be null or valid for `total_bytes` non-overlapping bytes.
+/// - `nz_bits` must be null or point to `nz_words` initialized `u64` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_mem_unplace_copy_fallback(
+    dst: *mut u8,
+    src: *const u8,
+    total_bytes: usize,
+    nz_bits: *const u64,
+    nz_words: usize,
+    nz_cnt: u64,
+) {
+    // SAFETY: caller guarantees `nz_bits` is null or has `nz_words` initialized words.
+    let bm = if nz_bits.is_null() || nz_words == 0 {
+        None
+    } else {
+        Some(unsafe { core::slice::from_raw_parts(nz_bits, nz_words) })
+    };
+    // SAFETY: caller guarantees `src` and `dst` are valid for `total_bytes` non-overlapping bytes.
+    unsafe { crate::unplace_copy::copy_fallback_sparse(dst, src, total_bytes, bm, nz_cnt) };
+}
+
 /// Removes all lingering entries overlapping `[lo, hi)`. Returns how many were removed.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_linger_remove_range(lo: u64, hi: u64) -> usize {

@@ -18,7 +18,7 @@ line	ref	note	disposition	proof	phase	function
 739	note	pr may be the list below	obsolete	Inline local-variable label in unplace (vka_mem.c:665).	w22	unplace
 740	note	runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before	open		intake	unplace
 747	PEANUTS	PEANUTS end PEANUTS begin: unplace sparse copy-back + single-pass read from placed memory	open			unplace
-759	note	single-pass read + non-zero bitmap	open		intake	unplace
+759	note	single-pass read + non-zero bitmap	test	crates/rt-memory/src/unplace_copy.rs::copy_runs_sparse_skips_zero_pages_and_preserves_bytes and copy_runs_sparse_skips_unreadable_runs: moved to crates/rt-memory/src/unplace_copy.rs (cached direct-scan single-copy, uncached memcpy + L1 OR-scan, non-zero bitmap).	intake	unplace
 802	note	copy only non-zero pages back into fresh anonymous memory	open		intake	unplace
 827	#1444	release dirty-page hold after swap_end and log any hole-read warning outside the hold (#1444)	open		intake	unplace
 832	note	free bitmap and log sparse give-back stats outside swap	obsolete	Inline step label in unplace (vka_mem.c:749).	w22	unplace

@@ -2799,6 +2799,57 @@ bool pn_mem_linger_evict_for_cover(uint64_t seg_lo,
                                    uint64_t req_hi);
 
 /**
+ * As [`pn_mem_linger_evict_for_cover`], allowing reuse of a bounded lingering superset segment
+ * subject to the per-tier total pinned slack cap ([`seg_linger::superset_slack_cap`]).
+ */
+bool pn_mem_linger_evict_for_cover_bounded(uint64_t seg_lo,
+                                           uint64_t seg_hi,
+                                           uint64_t req_lo,
+                                           uint64_t req_hi,
+                                           uint8_t ram_tier,
+                                           bool allow_superset);
+
+/**
+ * Byte budget for spare segment/alias reuse across all `frees_late` drivers.
+ */
+uint64_t pn_mem_linger_spare_bytes(bool frees_late,
+                                   int32_t giveback_async_cfg,
+                                   bool maps_aging,
+                                   int32_t trim_level,
+                                   uint32_t map_pressure_pct,
+                                   uint8_t ram_tier);
+
+/**
+ * Copies readable 4 KiB pages from `runs` into `dst`, skipping all-zero pages.
+ *
+ * # Safety
+ * - `dst` must be writable and cover offsets up to `max(r.hi) - src_base`, disjoint from readable runs.
+ * - `runs` must be null or point to `nruns` valid [`PnMemProtRun`] entries whose readable ranges are mapped.
+ * - `nz_bits` must be null or point to `nz_words` writable `u64` words.
+ */
+uint64_t pn_mem_unplace_copy_runs(uint64_t src_base,
+                                  uint8_t *dst,
+                                  const struct PnMemProtRun *runs,
+                                  size_t nruns,
+                                  bool cached,
+                                  uint64_t *nz_bits,
+                                  size_t nz_words);
+
+/**
+ * Copies non-zero pages recorded in `nz_bits` from `src` to `dst` on `mremap` fallback.
+ *
+ * # Safety
+ * - `dst` and `src` must be null or valid for `total_bytes` non-overlapping bytes.
+ * - `nz_bits` must be null or point to `nz_words` initialized `u64` words.
+ */
+void pn_mem_unplace_copy_fallback(uint8_t *dst,
+                                  const uint8_t *src,
+                                  size_t total_bytes,
+                                  const uint64_t *nz_bits,
+                                  size_t nz_words,
+                                  uint64_t nz_cnt);
+
+/**
  * Removes all lingering entries overlapping `[lo, hi)`. Returns how many were removed.
  */
 size_t pn_mem_linger_remove_range(uint64_t lo, uint64_t hi);

@@ -58,6 +58,16 @@ class PoolChurn(unittest.TestCase):
             with self.subTest(how=how):
                 self.assertIn('without the thread', self.churn('60', how)[2])
 
+    def test_spares_reduce_allocations_on_frees_late_drivers_without_thread(self):
+        _, _, no_spares = self.churn('120', ON_THE_GAMES)
+        no_spares_allocs = int(re.search(r'(\d+) allocations', no_spares)[1])
+        for how in NOT_MEASURED:
+            with self.subTest(how=how):
+                _, _, said = self.churn('120', how)
+                self.assertIn('without the thread', said)
+                allocs = int(re.search(r'(\d+) allocations', said)[1])
+                self.assertLess(allocs, no_spares_allocs, said)
+
     def test_small_pools_share_blocks_and_keep_their_bytes(self):
         for failing in ('0', '3'):   # (the program looks at every other pool whenever one ends)
             with self.subTest(failing=failing):

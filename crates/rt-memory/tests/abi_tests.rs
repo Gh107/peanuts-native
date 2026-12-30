@@ -418,4 +418,82 @@ fn pool_policy_and_what_lingers_through_the_abi() {
     assert!(pn_mem_linger_evict_for_cover(
         0x2000, 0x4000, 0x1000, 0x3000
     ));
+    pn_mem_linger_remove_range(0, u64::MAX);
+    assert!(!pn_mem_linger_evict_for_cover_bounded(
+        0x0,
+        8 << 20,
+        0x0,
+        4 << 20,
+        PnRamTier::Mid as u8,
+        true
+    ));
+    assert!(pn_mem_linger_evict_for_cover_bounded(
+        0x0,
+        8 << 20,
+        0x0,
+        4 << 20,
+        PnRamTier::Mid as u8,
+        false
+    ));
+    // Verify total superset slack cap (Mid: 32 MiB) and release via pn_mem_linger_remove_range.
+    pn_mem_linger_remove_range(0, u64::MAX);
+    for i in 0..4u64 {
+        let lo = (i + 1) * (0x1000_0000);
+        assert!(!pn_mem_linger_evict_for_cover_bounded(
+            lo,
+            lo + (16 << 20),
+            lo,
+            lo + (8 << 20),
+            PnRamTier::Mid as u8,
+            true
+        ));
+    }
+    assert!(pn_mem_linger_evict_for_cover_bounded(
+        0x5000_0000,
+        0x5000_0000 + (16 << 20),
+        0x5000_0000,
+        0x5000_0000 + (8 << 20),
+        PnRamTier::Mid as u8,
+        true
+    ));
+    pn_mem_linger_remove_range(0x1000_0000, 0x1000_0000 + (16 << 20));
+    assert!(!pn_mem_linger_evict_for_cover_bounded(
+        0x5000_0000,
+        0x5000_0000 + (16 << 20),
+        0x5000_0000,
+        0x5000_0000 + (8 << 20),
+        PnRamTier::Mid as u8,
+        true
+    ));
+    pn_mem_linger_remove_range(0, u64::MAX);
+    assert_eq!(
+        pn_mem_linger_spare_bytes(true, -1, true, 0, 0, PnRamTier::Mid as u8),
+        32 << 20
+    );
+    assert_eq!(
+        pn_mem_linger_spare_bytes(false, -1, true, 0, 0, PnRamTier::Mid as u8),
+        0
+    );
+    unsafe {
+        assert_eq!(
+            pn_mem_unplace_copy_runs(
+                0,
+                core::ptr::null_mut(),
+                core::ptr::null(),
+                0,
+                true,
+                core::ptr::null_mut(),
+                0
+            ),
+            0
+        );
+        pn_mem_unplace_copy_fallback(
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            0,
+            core::ptr::null(),
+            0,
+            0,
+        );
+    }
 }

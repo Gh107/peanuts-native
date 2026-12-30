@@ -119,6 +119,7 @@ pub mod tail;
 pub mod tex_defer;
 pub mod thread_blocks;
 pub mod trim;
+pub mod unplace_copy;
 #[cfg(unix)]
 pub mod virtual_pools;
 pub mod vwin;

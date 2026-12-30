@@ -86,6 +86,17 @@ pub fn resolve_giveback_async(
     hal_default
 }
 
+/// Maximum ratio of a lingering superset segment's size to the requested pool size
+/// for bounded reuse in [`should_evict_for_cover_bounded`].
+const SUPERSET_MAX_RATIO: u64 = 4;
+
+/// Total extra bytes (slack) that live superset reuses may hold pinned for `ram_tier`.
+///
+/// Half of the tier's base linger cap: 16 MiB (LowMem), 32 MiB (Mid), 64 MiB (High).
+pub fn superset_slack_cap(ram_tier: u8) -> u64 {
+    tier_limits(decode_tier(ram_tier), false).max_bytes / 2
+}
+
 /// Returns `true` when a lingering (`refs == 0`) segment `[seg_lo, seg_hi)` overlaps
 /// `[req_lo, req_hi)` and does not match it exactly.
 ///
@@ -97,6 +108,63 @@ pub fn should_evict_for_cover(seg_lo: u64, seg_hi: u64, req_lo: u64, req_hi: u64
         return false;
     }
     seg_lo < req_hi && seg_hi > req_lo && (seg_lo != req_lo || seg_hi != req_hi)
+}
+
+/// As [`should_evict_for_cover`], but optionally reuses a lingering superset segment
+/// (`seg_lo <= req_lo && seg_hi >= req_hi`) when it is at most `max_single_bytes` for
+/// `ram_tier` and at most [`SUPERSET_MAX_RATIO`] times the requested size.
+///
+/// Claiming a bounded superset avoids synchronously copying back and re-allocating when a
+/// first-fit heap splits a freed pool, without fragmenting the segment table or pinning
+/// oversized grace segments under tiny pools.
+pub fn should_evict_for_cover_bounded(
+    seg_lo: u64,
+    seg_hi: u64,
+    req_lo: u64,
+    req_hi: u64,
+    ram_tier: u8,
+    allow_superset: bool,
+) -> bool {
+    if !should_evict_for_cover(seg_lo, seg_hi, req_lo, req_hi) {
+        return false;
+    }
+    if !allow_superset {
+        return true;
+    }
+    if seg_lo <= req_lo && seg_hi >= req_hi {
+        let seg_len = seg_hi - seg_lo;
+        let req_len = req_hi - req_lo;
+        let max_single = tier_limits(decode_tier(ram_tier), false).max_single_bytes;
+        if seg_len <= max_single && seg_len <= req_len.saturating_mul(SUPERSET_MAX_RATIO) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Byte budget for spare segment/alias reuse (`SPARES` and `SmallBlocks` retention).
+///
+/// Enabled on every driver where `frees_late` holds (Turnip, PanVK, Mali Stock `AhbAlias`,
+/// Qualcomm Stock `ExportedAlias`) once `vk-maps` has read `/proc/self/maps`, unless
+/// explicitly disabled (`giveback_async_cfg == 0`), under any Android trim level, or under
+/// high map-count pressure.
+pub fn spare_bytes_budget(
+    frees_late: bool,
+    giveback_async_cfg: i32,
+    maps_aging: bool,
+    trim_level: i32,
+    map_pressure_pct: u32,
+    ram_tier: u8,
+) -> u64 {
+    if !frees_late
+        || giveback_async_cfg == 0
+        || !maps_aging
+        || trim_level > 0
+        || map_pressure_pct >= PN_MEM_LINGER_MAP_PRESSURE_CUTOFF
+    {
+        return 0;
+    }
+    u64::from(decode_tier(ram_tier) as u8) * (32 * MIB)
 }
 
 /// Policy inputs supplied on segment release.
@@ -278,6 +346,8 @@ impl ChurnTracker {
 pub struct SegLinger {
     entries: Vec<LingerEntry>,
     bytes: u64,
+    superset_pinned: Vec<(u64, u64, u64)>,
+    superset_slack_bytes: u64,
     hits: u64,
     misses: u64,
     churn: ChurnTracker,
@@ -302,6 +372,7 @@ impl SegLinger {
         let rate = self.churn.record_and_rate(now_ns);
         self.churn.update_hysteresis(rate, now_ns, cfg.trim_level);
         self.last_tier = cfg.ram_tier;
+        self.unpin_superset_range(lo, hi);
 
         let allow = cfg.enabled && strategy_allows_linger(cfg.strategy);
         let size = hi.saturating_sub(lo);
@@ -394,6 +465,7 @@ impl SegLinger {
         let rate = self.churn.record_and_rate(now_ns);
         self.churn.update_hysteresis(rate, now_ns, cfg.trim_level);
         self.last_tier = cfg.ram_tier;
+        self.unpin_superset_range(lo, hi);
         self.remove_exact(lo);
         let limits = tier_limits(decode_tier(cfg.ram_tier), self.churn.high_boost);
         let lingers = |e: &LingerEntry| e.ttl_ns > GRACE_NS;
@@ -420,18 +492,62 @@ impl SegLinger {
             ttl_ns: if stays { limits.ttl_ns } else { GRACE_NS },
         });
         self.bytes = self.bytes.saturating_add(size);
-        // From the newest on: what does not fit goes now
-        let (mut bytes, mut segs) = (0u64, 0usize);
+        // From the newest on: what does not fit goes now (keep GRACE_NS for the newest
+        // non-lingering entry even when larger than the cap or followed by a lingering pool,
+        // while expiring older overflowing ones so the give-back thread wakes immediately).
+        let (mut bytes, mut segs, mut going_bytes) = (0u64, 0usize, 0u64);
         for e in self.entries.iter_mut().rev() {
             if lingers(e) {
                 bytes = bytes.saturating_add(e.size());
                 segs += 1;
-            }
-            if cutoff || (lingers(e) && (bytes > limits.max_bytes || segs > limits.max_segs)) {
-                e.ttl_ns = 0;
+                if cutoff || bytes > limits.max_bytes || segs > limits.max_segs {
+                    e.ttl_ns = 0;
+                }
+            } else {
+                going_bytes = going_bytes.saturating_add(e.size());
+                if cutoff || (going_bytes > e.size() && going_bytes > limits.max_bytes) {
+                    e.ttl_ns = 0;
+                }
             }
         }
         true
+    }
+
+    /// Checks whether lingering segment `[seg_lo, seg_hi)` should be evicted for a cover
+    /// request `[req_lo, req_hi)`, tracking pinned slack for live superset reuses against
+    /// [`superset_slack_cap`].
+    pub fn evict_for_cover_bounded(
+        &mut self,
+        seg_lo: u64,
+        seg_hi: u64,
+        req_lo: u64,
+        req_hi: u64,
+        ram_tier: u8,
+        allow_superset: bool,
+    ) -> bool {
+        if !should_evict_for_cover(seg_lo, seg_hi, req_lo, req_hi) {
+            return false;
+        }
+        if should_evict_for_cover_bounded(seg_lo, seg_hi, req_lo, req_hi, ram_tier, allow_superset)
+        {
+            return true;
+        }
+        let slack = (seg_hi - seg_lo).saturating_sub(req_hi - req_lo);
+        let cap = superset_slack_cap(ram_tier);
+        self.unpin_superset_range(seg_lo, seg_hi);
+        if self.superset_slack_bytes.saturating_add(slack) > cap {
+            return true;
+        }
+        if slack > 0 {
+            self.superset_pinned.push((seg_lo, seg_hi, slack));
+            self.superset_slack_bytes = self.superset_slack_bytes.saturating_add(slack);
+        }
+        false
+    }
+
+    /// Returns total slack bytes currently pinned by live superset reuses.
+    pub fn superset_slack_bytes(&self) -> u64 {
+        self.superset_slack_bytes
     }
 
     /// Nanoseconds until the next segment goes (0 = one is due); `None`: none is left.
@@ -457,7 +573,11 @@ impl SegLinger {
 
     /// Removes all lingering entries overlapping `[lo, hi)` and returns how many were removed.
     pub fn remove_range(&mut self, lo: u64, hi: u64) -> usize {
-        if hi <= lo || self.entries.is_empty() {
+        if hi <= lo {
+            return 0;
+        }
+        self.unpin_superset_range(lo, hi);
+        if self.entries.is_empty() {
             return 0;
         }
         let mut removed = 0usize;
@@ -541,6 +661,31 @@ impl SegLinger {
         self.churn.high_boost
     }
 
+    fn unpin_superset(pinned: &mut Vec<(u64, u64, u64)>, slack_bytes: &mut u64, lo: u64, hi: u64) {
+        if hi <= lo || pinned.is_empty() {
+            return;
+        }
+        let mut released = 0u64;
+        pinned.retain(|&(slo, shi, slack)| {
+            if slo < hi && lo < shi {
+                released = released.saturating_add(slack);
+                false
+            } else {
+                true
+            }
+        });
+        *slack_bytes = slack_bytes.saturating_sub(released);
+    }
+
+    fn unpin_superset_range(&mut self, lo: u64, hi: u64) {
+        Self::unpin_superset(
+            &mut self.superset_pinned,
+            &mut self.superset_slack_bytes,
+            lo,
+            hi,
+        );
+    }
+
     fn remove_exact(&mut self, lo: u64) -> bool {
         if let Some(pos) = self.entries.iter().position(|e| e.lo == lo) {
             let e = self.entries.remove(pos);
@@ -560,6 +705,12 @@ impl SegLinger {
         for (slot, e) in out[..take].iter_mut().zip(self.entries.drain(..take)) {
             *slot = e.lo;
             reclaimed = reclaimed.saturating_add(e.size());
+            Self::unpin_superset(
+                &mut self.superset_pinned,
+                &mut self.superset_slack_bytes,
+                e.lo,
+                e.hi,
+            );
         }
         self.bytes = self.bytes.saturating_sub(reclaimed);
         take
@@ -577,6 +728,7 @@ impl SegLinger {
             let e = self.entries[i];
             if e.due_in(now_ns) == 0 {
                 self.entries.remove(i);
+                self.unpin_superset_range(e.lo, e.hi);
                 out[evicted] = e.lo;
                 evicted += 1;
                 reclaimed = reclaimed.saturating_add(e.size());
@@ -930,5 +1082,349 @@ mod tests {
         assert!(parse_unplace_async_env(Some("1")));
         assert!(parse_unplace_async_env(Some(" 1 ")));
         assert!(parse_unplace_async_env(Some("2")));
+    }
+
+    #[test]
+    fn going_overflow_wakes_giveback_thread_immediately() {
+        let mut l = SegLinger::new();
+        let ahb = cfg(PnMemChoice::AhbAlias, PnRamTier::LowMem);
+        // 4 x 8 MiB fits in LowMem going budget (32 MiB): all keep GRACE_NS.
+        for i in 0..4u64 {
+            let lo = (i + 1) * 0x0100_0000;
+            assert!(l.on_release_later(lo, lo + 8 * MIB, 1_000, &ahb));
+        }
+        assert_eq!(l.next_due(1_000), Some(GRACE_NS));
+
+        // 5th 8 MiB pushes going_bytes to 40 MiB (> 32 MiB): oldest becomes due immediately.
+        assert!(l.on_release_later(0x0500_0000, 0x0500_0000 + 8 * MIB, 1_000, &ahb));
+        assert_eq!(l.next_due(1_000), Some(0));
+        let mut ev = [0u64; 8];
+        assert_eq!(l.sweep(1_000, 0, 0, &mut ev), 1);
+        assert_eq!(ev[0], 0x0100_0000);
+        assert_eq!(l.next_due(1_000), Some(GRACE_NS));
+
+        // PlacedMap > max_single_bytes also uses GRACE_NS and wakes on overflow.
+        let mut l2 = SegLinger::new();
+        let placed = cfg(PnMemChoice::PlacedMap, PnRamTier::LowMem);
+        assert!(l2.on_release_later(0x1000_0000, 0x1000_0000 + 20 * MIB, 2_000, &placed));
+        assert_eq!(l2.next_due(2_000), Some(GRACE_NS));
+        assert!(l2.on_release_later(0x2000_0000, 0x2000_0000 + 20 * MIB, 2_000, &placed));
+        assert_eq!(l2.next_due(2_000), Some(0));
+        assert_eq!(l2.sweep(2_000, 0, 0, &mut ev), 1);
+        assert_eq!(ev[0], 0x1000_0000);
+
+        // A single newest non-lingering segment larger than max_bytes still keeps its 250 ms
+        // grace period, even when a smaller lingering PlacedMap pool is released right after it.
+        let mut l3 = SegLinger::new();
+        let mid = cfg(PnMemChoice::AhbAlias, PnRamTier::Mid);
+        assert!(l3.on_release_later(0x1000_0000, 0x1000_0000 + 96 * MIB, 3_000, &mid));
+        assert_eq!(l3.next_due(3_000), Some(GRACE_NS));
+        assert_eq!(l3.sweep(3_000, 0, 0, &mut ev), 0);
+        // With going > max_bytes (96 MiB > 64 MiB), on_release_later returns false (caller handles synchronously).
+        assert!(!l3.on_release_later(0x2000_0000, 0x2000_0000 + 96 * MIB, 3_000, &mid));
+        // If a High-tier boost lets a 140 MiB GRACE_NS pool enter and a small lingering PlacedMap pool
+        // arrives under trim (dropping max_bytes back to 128 MiB), the 140 MiB pool keeps GRACE_NS
+        // because it is still the newest non-lingering entry (going_bytes == e.size()).
+        let mut l3b = SegLinger::new();
+        let high = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
+        for i in 0..34u64 {
+            let lo = 0x4000_0000 + i * 0x0100_0000;
+            assert!(l3b.on_release_later(lo, lo + MIB, 10_000 + i * 1_000_000, &high));
+        }
+        assert!(l3b.high_boost());
+        let high_alias = cfg(PnMemChoice::AhbAlias, PnRamTier::High);
+        assert!(l3b.on_release_later(
+            0x7000_0000,
+            0x7000_0000 + 140 * MIB,
+            10_000 + 50_000_000,
+            &high_alias
+        ));
+        let mut high_trim = cfg(PnMemChoice::PlacedMap, PnRamTier::High);
+        high_trim.trim_level = 1;
+        assert!(!l3b.on_release_later(
+            0x8000_0000,
+            0x8000_0000 + 4 * MIB,
+            10_000 + 50_000_000,
+            &high_trim
+        ));
+        assert!(!l3b.high_boost());
+        assert_eq!(l3b.next_due(10_000 + 50_000_000), Some(GRACE_NS));
+        // If two segments overflow together via an earlier smaller entry, older goes now and newest keeps GRACE_NS.
+        let mut l4 = SegLinger::new();
+        assert!(l4.on_release_later(0x1000_0000, 0x1000_0000 + 48 * MIB, 4_000, &mid));
+        assert!(l4.on_release_later(0x2000_0000, 0x2000_0000 + 48 * MIB, 4_000, &mid));
+        assert_eq!(l4.next_due(4_000), Some(0));
+        assert_eq!(l4.sweep(4_000, 0, 0, &mut ev), 1);
+        assert_eq!(ev[0], 0x1000_0000);
+        assert_eq!(l4.next_due(4_000), Some(GRACE_NS));
+    }
+
+    #[test]
+    fn evict_for_cover_bounded_enforces_total_superset_slack_cap() {
+        let mut l = SegLinger::new();
+        let mid = PnRamTier::Mid as u8;
+        assert_eq!(superset_slack_cap(PnRamTier::LowMem as u8), 16 * MIB);
+        assert_eq!(superset_slack_cap(mid), 32 * MIB);
+        assert_eq!(superset_slack_cap(PnRamTier::High as u8), 64 * MIB);
+
+        // Pin 4 supersets of 16 MiB for 8 MiB requests (8 MiB slack each = 32 MiB total on Mid).
+        for i in 0..4u64 {
+            let lo = (i + 1) * 0x1000_0000;
+            assert!(!l.evict_for_cover_bounded(lo, lo + 16 * MIB, lo, lo + 8 * MIB, mid, true));
+        }
+        assert_eq!(l.superset_slack_bytes(), 32 * MIB);
+
+        // A 5th superset would exceed the 32 MiB Mid cap and must evict instead.
+        assert!(l.evict_for_cover_bounded(
+            0x5000_0000,
+            0x5000_0000 + 16 * MIB,
+            0x5000_0000,
+            0x5000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l.superset_slack_bytes(), 32 * MIB);
+
+        // Releasing or removing a pinned segment frees its slack so reuse resumes.
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
+        let mut ev = [0u64; 8];
+        let _ = l.on_release(0x1000_0000, 0x1000_0000 + 16 * MIB, 1_000, &c, &mut ev);
+        assert_eq!(l.superset_slack_bytes(), 24 * MIB);
+        assert!(!l.evict_for_cover_bounded(
+            0x5000_0000,
+            0x5000_0000 + 16 * MIB,
+            0x5000_0000,
+            0x5000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l.superset_slack_bytes(), 32 * MIB);
+
+        // remove_range unpins even when lingering entries are empty.
+        let mut l2 = SegLinger::new();
+        assert!(!l2.evict_for_cover_bounded(
+            0x1000_0000,
+            0x1000_0000 + 16 * MIB,
+            0x1000_0000,
+            0x1000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l2.superset_slack_bytes(), 8 * MIB);
+        assert_eq!(l2.remove_range(0x1000_0000, 0x1000_0000 + 16 * MIB), 0);
+        assert_eq!(l2.superset_slack_bytes(), 0);
+    }
+
+    #[test]
+    fn unclaimed_superset_slack_released_on_eviction() {
+        let c = cfg(PnMemChoice::PlacedMap, PnRamTier::Mid);
+        let mid = PnRamTier::Mid as u8;
+        let mut ev = [0u64; 8];
+
+        // 1. Eviction via evict_expired() (sweep past TTL) releases slack.
+        let mut l1 = SegLinger::new();
+        assert!(
+            l1.on_release(0x1000_0000, 0x1000_0000 + 16 * MIB, 0, &c, &mut ev)
+                .keep
+        );
+        assert!(!l1.evict_for_cover_bounded(
+            0x1000_0000,
+            0x1000_0000 + 16 * MIB,
+            0x1000_0000,
+            0x1000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l1.superset_slack_bytes(), 8 * MIB);
+        assert_eq!(l1.sweep(10 * SEC_NS, 0, 0, &mut ev), 1);
+        assert_eq!(ev[0], 0x1000_0000);
+        assert_eq!(l1.superset_slack_bytes(), 0);
+
+        // 2. Eviction via evict_front_up_to() on urgent trim sweep releases slack.
+        let mut l2 = SegLinger::new();
+        assert!(
+            l2.on_release(0x2000_0000, 0x2000_0000 + 16 * MIB, 0, &c, &mut ev)
+                .keep
+        );
+        assert!(!l2.evict_for_cover_bounded(
+            0x2000_0000,
+            0x2000_0000 + 16 * MIB,
+            0x2000_0000,
+            0x2000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l2.superset_slack_bytes(), 8 * MIB);
+        assert_eq!(l2.sweep(100, PN_MEM_LINGER_TRIM_CUTOFF, 0, &mut ev), 1);
+        assert_eq!(ev[0], 0x2000_0000);
+        assert_eq!(l2.superset_slack_bytes(), 0);
+
+        // 3. Eviction via evict_front_up_to() on LRU cap eviction in on_release releases slack.
+        let mut l3 = SegLinger::new();
+        assert!(
+            l3.on_release(0x3000_0000, 0x3000_0000 + 16 * MIB, 100, &c, &mut ev)
+                .keep
+        );
+        assert!(!l3.evict_for_cover_bounded(
+            0x3000_0000,
+            0x3000_0000 + 16 * MIB,
+            0x3000_0000,
+            0x3000_0000 + 8 * MIB,
+            mid,
+            true
+        ));
+        assert_eq!(l3.superset_slack_bytes(), 8 * MIB);
+        for i in 1..4u64 {
+            let lo = 0x3000_0000 + i * 0x1000_0000;
+            assert!(l3.on_release(lo, lo + 16 * MIB, 100 + i, &c, &mut ev).keep);
+        }
+        assert_eq!(l3.superset_slack_bytes(), 8 * MIB);
+        let d = l3.on_release(0x7000_0000, 0x7000_0000 + 16 * MIB, 200, &c, &mut ev);
+        assert!(d.keep);
+        assert_eq!(d.evict_count, 1);
+        assert_eq!(ev[0], 0x3000_0000);
+        assert_eq!(l3.superset_slack_bytes(), 0);
+    }
+
+    #[test]
+    fn should_evict_for_cover_bounded_reuses_bounded_superset() {
+        let mid = PnRamTier::Mid as u8;
+        let low = PnRamTier::LowMem as u8;
+        // Exact match never evicts.
+        assert!(!should_evict_for_cover_bounded(
+            0x0,
+            4 * MIB,
+            0x0,
+            4 * MIB,
+            mid,
+            true
+        ));
+        // Bounded superset within max_single_bytes and <= 4x ratio is reused.
+        assert!(!should_evict_for_cover_bounded(
+            0x0,
+            8 * MIB,
+            0x0,
+            4 * MIB,
+            mid,
+            true
+        ));
+        assert!(!should_evict_for_cover_bounded(
+            0x0,
+            12 * MIB,
+            0x0,
+            4 * MIB,
+            mid,
+            true
+        ));
+        assert!(!should_evict_for_cover_bounded(
+            0x0,
+            12 * MIB,
+            2 * MIB,
+            10 * MIB,
+            mid,
+            true
+        ));
+        // Exact 4x boundary is reused.
+        assert!(!should_evict_for_cover_bounded(
+            0x0,
+            4 * MIB,
+            0x0,
+            MIB,
+            mid,
+            true
+        ));
+        // Over 4x ratio evicts (prevents tiny pool pinning large segment).
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            4 * MIB,
+            0x0,
+            256 * 1024,
+            mid,
+            true
+        ));
+        // Over max_single_bytes evicts (Mid: 16 MiB, LowMem: 8 MiB).
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            20 * MIB,
+            0x0,
+            16 * MIB,
+            mid,
+            true
+        ));
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            12 * MIB,
+            0x0,
+            8 * MIB,
+            low,
+            true
+        ));
+        // Inner or partial overlap still evicts to avoid fragmentation.
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            2 * MIB,
+            0x0,
+            4 * MIB,
+            mid,
+            true
+        ));
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            3 * MIB,
+            MIB,
+            4 * MIB,
+            mid,
+            true
+        ));
+        // allow_superset = false preserves strict exact-match behavior.
+        assert!(should_evict_for_cover_bounded(
+            0x0,
+            8 * MIB,
+            0x0,
+            4 * MIB,
+            mid,
+            false
+        ));
+    }
+
+    #[test]
+    fn spare_bytes_budget_enables_all_frees_late_drivers() {
+        assert_eq!(
+            spare_bytes_budget(true, -1, true, 0, 0, PnRamTier::LowMem as u8),
+            0
+        );
+        assert_eq!(
+            spare_bytes_budget(true, -1, true, 0, 0, PnRamTier::Mid as u8),
+            32 * MIB
+        );
+        assert_eq!(
+            spare_bytes_budget(true, -1, true, 0, 0, PnRamTier::High as u8),
+            64 * MIB
+        );
+        assert_eq!(
+            spare_bytes_budget(true, 1, true, 0, 0, PnRamTier::High as u8),
+            64 * MIB
+        );
+        // Disabled when frees_late is false, giveback_async=0, maps_aging=false, trim>0, or map pressure >= 65%.
+        assert_eq!(
+            spare_bytes_budget(false, -1, true, 0, 0, PnRamTier::High as u8),
+            0
+        );
+        assert_eq!(
+            spare_bytes_budget(true, 0, true, 0, 0, PnRamTier::High as u8),
+            0
+        );
+        assert_eq!(
+            spare_bytes_budget(true, -1, false, 0, 0, PnRamTier::High as u8),
+            0
+        );
+        assert_eq!(
+            spare_bytes_budget(true, -1, true, 1, 0, PnRamTier::High as u8),
+            0
+        );
+        assert_eq!(
+            spare_bytes_budget(true, -1, true, 0, 65, PnRamTier::High as u8),
+            0
+        );
     }
 }
