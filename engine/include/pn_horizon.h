@@ -3555,6 +3555,13 @@ int pn_hz_fps_limit_step(int limit);
 int pn_hz_fps_steps_cap(int target, int limit);
 
 /**
+ * Whole frames per second for the sead interval controller. Carry the
+ * difference between elapsed time and the step the game actually takes.
+ * A long pause cannot become a burst of extra game time after loading.
+ */
+int32_t pn_hz_sead_rate(double dt, double *debt);
+
+/**
  * Whether the rows can hold at `fps`: a count of display refreshes needs a rate that divides 60.
  */
 bool pn_hz_fpw_rate_ok(const struct PnFpwRows *rows, int fps);

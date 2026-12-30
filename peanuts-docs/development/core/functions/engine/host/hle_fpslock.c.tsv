@@ -7,3 +7,4 @@ function	follows_game			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_lock_
 function	target_ok			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_cap_ok	crates/rt-horizon/src/fps_lock.rs::the_caps_are_the_ones_offered	
 function	limit_step			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_limit_step	crates/rt-horizon/src/fps_lock.rs::whole_step_caps_ignore_inactive_limits
 function	steps_cap			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_fps_steps_cap	crates/rt-horizon/src/fps_lock.rs::whole_step_caps_ignore_inactive_limits
+function	sead_rate_pick			moved	crates/rt-horizon/src/fps_lock.rs::pn_hz_sead_rate	crates/rt-horizon/src/fps_lock.rs::controller_carries_rounding_error_but_drops_stalls

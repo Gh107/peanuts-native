@@ -383,20 +383,7 @@ int dm_fps_lock_rates(void) {
 // one's (the presents between two calls, so a frame the controller skips does not count twice), with the rounding error carried to the next frame: at 20.4 fps the
 // rates alternate 20 and 21 so that the steps add up to the time that passed. Clamped to 10..60: below 10 fps the game slows down, as on the Switch, and the debt is
 // dropped after a long frame (a load), so the game does not run ahead to catch up. sead_rate_log every 10 s: the game time handed out against the time that passed
-#define SEAD_RATE_MIN 10
-#define SEAD_RATE_MAX 60
 static _Atomic uint32_t g_presents;   // presents so far (dm_fps_lock_tick)
-// The rate for a frame of dt seconds with the carried rounding error *debt (seconds of real time not yet stepped), and the debt after it
-static int32_t sead_rate_pick(double dt, double *debt) {
-    double want = dt + *debt;
-    int32_t r = want > 0 ? (int32_t)(1.0 / want + 0.5) : SEAD_RATE_MAX;
-    if (r < SEAD_RATE_MIN) r = SEAD_RATE_MIN;
-    if (r > SEAD_RATE_MAX) r = SEAD_RATE_MAX;
-    *debt = want - 1.0 / r;
-    if (*debt > 1.0 / SEAD_RATE_MAX) *debt = 0;   // a frame longer than the floor's: the game slows down, and does not catch up afterwards
-    if (*debt < -1.0 / SEAD_RATE_MAX) *debt = -1.0 / SEAD_RATE_MAX;
-    return r;
-}
 static struct { uint64_t ctl; double debt, game_s, wall_s; uint32_t presents, frames; struct timespec last, last_log; int32_t rate; } g_sr;
 // On or off: the Android launcher's "Full game speed at low frame rates" (Game settings, and the in-game panel live: nxhost_fps_decouple_set), else DM_FPS_DECOUPLE
 // at the first frame (default on; the launcher passes DM_FPS_DECOUPLE=0 for a start with the setting off). Off, the gate leaves the controller's 60 / interval as it is
@@ -427,7 +414,7 @@ static void sead_rate_at(uint64_t *r, int param, struct timespec now) {
     if (interval < 1 || interval > 8) return;   // not an interval: the game's own division
     double dt = (double)(now.tv_sec - last.tv_sec) + (now.tv_nsec - last.tv_nsec) / 1e9;
     if (frames > 1) dt /= frames;
-    int32_t rate = sead_rate_pick(dt, &g_sr.debt);
+    int32_t rate = pn_hz_sead_rate(dt, &g_sr.debt);
     r[n] = (uint32_t)(rate * interval);   // sdiv wD, wN, wM: rate * interval / interval
     g_sr.rate = rate; g_sr.frames++; g_sr.game_s += 1.0 / rate; g_sr.wall_s += dt * (frames > 1 ? frames : 1);
     if (!nlog++) LOG("main: frame rate decoupled from the present interval: sead's controller (%#llx) hands the game the measured rate (now %d fps, interval %d) instead of 60 / interval (DM_FPS_DECOUPLE)",
