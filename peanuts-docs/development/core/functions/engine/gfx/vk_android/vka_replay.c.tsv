@@ -1,3 +1,18 @@
 kind	name	function	commit	fate	where	test	why
-function	dbl_cmp			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians
-function	dbl_med			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians
+function	dbl_cmp			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians	
+function	dbl_med			moved	crates/rt-vk-backend/src/diag/replay.rs::pn_vkb_replay_median	crates/rt-vk-backend/src/diag/replay.rs::warm_replay_medians	
+function	add_pools			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::add_pools	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	apply_env			moved	crates/rt-vk-backend/src/diag/host/frame_replay/file.rs::apply_env	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	check_programs			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::check_programs	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	copy_file			gone			replaced by std::fs::copy
+function	dec_addr			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::address	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	dec_obj			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::object	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	fill_tex			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::fill_texture	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	head_get			moved	crates/rt-vk-backend/src/diag/host/frame_replay/file.rs::value	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	map_region			moved	crates/rt-vk-backend/src/diag/host/frame_replay/state.rs::map_region	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+function	mono			gone			replaced by std::time::Instant
+function	nxhost_replay			moved	crates/rt-vk-backend/src/diag/host/frame_replay.rs::nxhost_replay	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+branch	#ifdef DM_RUNTIME_PROFILE	nxhost_replay		moved	crates/rt-vk-backend/src/diag/host/frame_replay/args.rs::load_profile	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+branch	if (!getenv("DM_VK_PCACHE"))	nxhost_replay		moved	crates/rt-vk-backend/src/diag/host/frame_replay/args.rs::library_and_cache	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+branch	if (!getenv("DM_VK_SHLIB") && head_get(head, hn, "vk_shlib", v, sizeof v))	nxhost_replay		moved	crates/rt-vk-backend/src/diag/host/frame_replay/args.rs::library_and_cache	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	
+branch	if (strcmp(title, DM_GAME_ID))	nxhost_replay		moved	crates/rt-vk-backend/src/diag/host/frame_replay.rs::nxhost_replay	crates/desktop-host/tests/checks.rs::a_captured_frame_replays	

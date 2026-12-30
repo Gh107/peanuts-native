@@ -165,7 +165,7 @@ fn index_of(name: &CStr) -> Option<usize> {
     at.get(name).copied()
 }
 
-fn name_of(i: usize) -> &'static CStr {
+pub(crate) fn name_of(i: usize) -> &'static CStr {
     // SAFETY: a C string that stays.
     unsafe { CStr::from_ptr(nvn_names[i].0) }
 }

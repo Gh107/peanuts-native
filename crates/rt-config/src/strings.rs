@@ -395,7 +395,7 @@ pub unsafe extern "C" fn pn_rt_config_live_str(
     .unwrap_or(0)
 }
 
-/// Updates the live string for `id` (called from `vka_ctl.c` on live `env KEY=VALUE`).
+/// Updates the live string for `id` (called from `rt-vk-backend diag/host/live.rs` on live `env KEY=VALUE`).
 /// Passing `NULL` or `""` clears the live string.
 ///
 /// # Safety

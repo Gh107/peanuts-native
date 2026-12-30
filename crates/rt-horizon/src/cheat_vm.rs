@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The cheat VM: Atmosphère's cheat codes decoded and run (`hle_cheats.c` keeps the files, the list of cheats, the regions and
+//! The cheat VM: Atmosphère's cheat codes decoded and run (`host_os/cheats.rs` keeps the files, the list of cheats, the regions and
 //! every access to the game's memory). What each opcode does on a Switch, and where this host differs on purpose:
 //! `peanuts-docs/reference/cheats.md`.
 //!
@@ -51,6 +51,7 @@ pub struct PnCheatHost {
 
 /// The instruction that cannot run here: its word, and why ("unsupported opcode FFF", "truncated", ...).
 #[repr(C)]
+#[derive(Default)]
 pub struct PnCheatFault {
     pub word: u32,
     pub why: [c_char; 32],
@@ -503,7 +504,7 @@ impl PnCheatFault {
 
 // ---------- the run ----------
 
-trait Memory {
+pub(crate) trait Memory {
     fn region(&mut self, m: u32) -> Option<u64>;
     fn read(&mut self, addr: u64, len: u32) -> Option<u64>;
     fn write(&mut self, addr: u64, len: u32, val: u64);
@@ -601,6 +602,19 @@ fn skip(
     Ok((at, depth - 1 + open))
 }
 
+impl Default for PnCheatVm {
+    fn default() -> Self {
+        Self {
+            reg: [0; 16],
+            saved: [0; 16],
+            statics: [0; 256],
+            loop_top: [0; 16],
+            held: 0,
+            held_before: 0,
+        }
+    }
+}
+
 impl PnCheatVm {
     /// `None`: the region has no base yet.
     fn address(&self, mem: &mut impl Memory, a: Address) -> Option<u64> {
@@ -639,7 +653,12 @@ impl PnCheatVm {
         self.held & mask == mask && (repeat || self.held_before & mask != mask)
     }
 
-    fn run(&mut self, mem: &mut impl Memory, ins: &[u32], fault: &mut PnCheatFault) -> PnCheatEnd {
+    pub(crate) fn run(
+        &mut self,
+        mem: &mut impl Memory,
+        ins: &[u32],
+        fault: &mut PnCheatFault,
+    ) -> PnCheatEnd {
         let (mut at, mut depth, mut steps) = (0, 0usize, 0);
         self.loop_top = [0; 16];
         // unwraps an address or operand, or ends the run: the cheat waits for its region
@@ -828,7 +847,10 @@ fn instructions(ins: &[u32]) -> impl Iterator<Item = (Ins, std::ops::Range<usize
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_cheat_waits_on_keys(ins: *const u32, n: usize) -> bool {
     // SAFETY: the caller's.
-    let ins = unsafe { std::slice::from_raw_parts(ins, n) };
+    waits_on_keys(unsafe { std::slice::from_raw_parts(ins, n) })
+}
+
+pub(crate) fn waits_on_keys(ins: &[u32]) -> bool {
     instructions(ins).any(|(i, _)| matches!(i, Ins::IfKeys { .. }))
 }
 
@@ -927,21 +949,11 @@ mod tests {
     }
 
     fn vm() -> PnCheatVm {
-        PnCheatVm {
-            reg: [0; 16],
-            saved: [0; 16],
-            statics: [0; 256],
-            loop_top: [0; 16],
-            held: 0,
-            held_before: 0,
-        }
+        PnCheatVm::default()
     }
 
     fn fault() -> PnCheatFault {
-        PnCheatFault {
-            word: 0,
-            why: [0; 32],
-        }
+        PnCheatFault::default()
     }
 
     fn why(f: &PnCheatFault) -> String {

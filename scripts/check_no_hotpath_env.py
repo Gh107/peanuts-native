@@ -36,13 +36,9 @@ MIGRATED_C_FILES: tuple[str, ...] = (
     "engine/peanuts/net/pn_net.c",
     "engine/peanuts/net/pn_net.h",
     "engine/peanuts/net/pn_ssl.c",
-    "engine/peanuts/peanuts_cheats.h",
-    "engine/peanuts/peanuts_cheats.inc",
     "engine/peanuts/peanuts_local.h",
-    "engine/peanuts/peanuts_memory_probe.h",
     "engine/peanuts/peanuts_nsp.h",
     "engine/peanuts/peanuts_nup.h",
-    "engine/peanuts/peanuts_services.h",
     "engine/peanuts/profile/game_profile_generic.h",
     "engine/peanuts/profile/profile_rt.h",
     "engine/peanuts/profile/vk_prewarm_seed_generic.h",
@@ -56,9 +52,9 @@ MIGRATED_C_FILES: tuple[str, ...] = (
 )
 
 ALLOWED_PREFIXES: tuple[str, ...] = ("crates/rt-config/",)
-# The VKA_ENV boundary itself: vka.h declares the cached readers and their macros, vka_ctl.c implements them on pn_env_get.
+# The VKA_ENV boundary itself: vka.h declares the cached readers and their macros, rt-vk-backend diag/host/live.rs implements them on pn_rt_env_get.
 # Only the VKA_ENV kind is exempt there; getenv() stays forbidden.
-VKA_ENV_PROVIDER_FILES: frozenset[str] = frozenset({"engine/gfx/vk_android/vka.h", "engine/gfx/vk_android/vka_ctl.c"})
+VKA_ENV_PROVIDER_FILES: frozenset[str] = frozenset({"engine/gfx/vk_android/vka.h", "crates/rt-vk-backend/src/diag/host/live.rs"})
 RUST_RUNTIME_DIR_PREFIX = "crates/rt-"
 C_SUFFIXES: tuple[str, ...] = (".c", ".cc", ".cpp", ".h", ".hpp", ".inc")
 RUST_SUFFIX = ".rs"
@@ -85,7 +81,7 @@ class Violation:
 
 
 # Known limits: backslash-continued string literals, C++ raw strings, and a call split from its "(" across lines are not handled;
-# reads that walk environ directly (vka_capture.c's capture metadata, for one) are not detected.
+# reads that walk environ directly (rt-vk-backend diag/host/capture.rs's capture metadata, for one) are not detected.
 class CodeStripper:
     """Strips C/C++/Rust comments, char literals, and string/raw-string literals while preserving line numbers."""
 

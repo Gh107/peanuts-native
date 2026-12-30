@@ -22,7 +22,7 @@ use crate::vulkan::{
     PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
-/// Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
+/// Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
 ///
 /// 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
 #[repr(C)]
@@ -224,6 +224,8 @@ pub struct PnLiveControls {
     pub upload_mt: AtomicI32,
     /// `DM_VK_UPLOAD_MT_MIN`: minimum upload size in bytes for multi-threaded deswizzle (default `262144`).
     pub upload_mt_min: AtomicU32,
+    /// `DM_VK_ASTC_KEEP_MB`: MiB of ASTC blocks kept by the BCn blocks they were made from (`-1` = by the device's memory, `0` = none).
+    pub astc_keep_mb: AtomicI32,
     /// `DM_VK_NANSCAN_DUMP`: NVN format parsed from `<hex>x<w>`.
     pub nanscan_dump_fmt: AtomicU32,
     /// `DM_VK_NANSCAN_DUMP`: image width parsed from `<hex>x<w>`.
@@ -753,6 +755,7 @@ impl PnLiveControls {
             prune_ms: AtomicU32::new(0),
             upload_mt: AtomicI32::new(3),
             upload_mt_min: AtomicU32::new(256 << 10),
+            astc_keep_mb: AtomicI32::new(-1),
             nanscan_dump_fmt: AtomicU32::new(0),
             nanscan_dump_w: AtomicU32::new(0),
             img_dead: AtomicI32::new(-1),
@@ -1694,6 +1697,9 @@ impl PnLiveControls {
             "DM_VK_UPLOAD_MT_MIN" => {
                 self.upload_mt_min.store(v.and_then(parse_c_u32).unwrap_or(256 << 10), Ordering::Release);
             }
+            "DM_VK_ASTC_KEEP_MB" => {
+                self.astc_keep_mb.store(v.and_then(parse_c_i32).unwrap_or(-1), Ordering::Release);
+            }
             "DM_VK_NANSCAN_DUMP" => {
                 let active = v.is_some();
                 let (fmt, w) = v
@@ -2203,6 +2209,7 @@ pub const ALL_LIVE_KEYS: &[&str] = &[
     "DM_VK_EAGER_TEX",
     "DM_VK_UPLOAD_MT",
     "DM_VK_UPLOAD_MT_MIN",
+    "DM_VK_ASTC_KEEP_MB",
     "DM_VK_NANSCAN_DUMP",
     "DM_VK_IMG_DEAD",
     "DM_VK_B2T_MIRROR",

@@ -1,34 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// A save is the old one or the new one, never a mix, wherever the game is killed and whichever write to the storage fails: hle_fs.c as it is, on real folders, with the
-// Android host's own copies and swaps of a save (plat.inc: cut out of plat_android.c by tests/test_save_steps.py). Every call that changes the storage is a step (the linker's
+// A save is the old one or the new one, never a mix, wherever the game is killed and whichever write to the storage fails: rt-horizon's file system on real folders, with the
+// Android host's own copies and swaps of a save (fs_host.h). Every call that changes the storage is a step (the linker's
 // --wrap, so rt-horizon's too). The game here ignores every result but its Commits', as games do. t_save_steps FOLDER
-#include "engine/host/hle.h"
-#undef HLE_FORCE_BIG
-#define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__) __attribute__((used)); static ret cname(__VA_ARGS__)   // (without its stub, which is arm64 code)
-#include "engine/host/save_sync.h"
-#define save_sync_mount(dir, title) ((void)0)   // no cloud in this test
-#include "engine/host/hle_fs.c"
+#include "fs_host.h"
 #include <ftw.h>
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
-#include "plat.inc"
-
-struct dm_flags g_flag; uint64_t g_t0_ns;
-dm_game_profile_t g_profile;
-uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec; }
-int plat_mem_region(uint64_t at, uint64_t *start, uint64_t *size, int *prot) { (void)at, (void)start, (void)size, (void)prot; return -1; }
-void plat_sha256(const void *p, size_t n, uint8_t out[32]) { (void)p, (void)n; memset(out, 0, 32); }
-uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
-void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
-void *dm_bigstack_caller(void *ra) { return ra; }
-extern int g_nfail;   // t_fs_stub.c: how often the player was told
 
 // The storage. NONE: every call goes through; KILL: the process ends before step `at`; ONE: step `at` fails; FULL: from step `at` on there is no space
 enum { NONE, KILL, ONE, FULL };
 static int how, at;
-static struct { int steps, first, told, ro, open, shut; } *run;   // what a start left, for the parent: its steps, its first Commit (0 not reached, 1 taken, 2 refused), notices, syncs with the paths free and held
+static struct { int steps, first, told, ro, open, shut, read; } *run;   // what a start left, for the parent: its steps, its first Commit (0 not reached, 1 taken, 2 refused), notices, syncs with the paths free and held
 static int step(int takes_space) {   // whether the call fails, with errno set
     int n = ++run->steps;
     if (how == KILL && n == at) _exit(9);
@@ -53,6 +37,7 @@ DIR *__wrap_opendir(const char *p) {
 }
 static void (*meanwhile)(void);   // what another thread of the game does while a save is synced, once
 static pthread_t other;
+static uint64_t image;   // a file of a RomFS image, open
 static void *plays_on(void *p) { ((void (*)(void))p)(); return NULL; }
 int __wrap_fsync(int f) {   // (nothing here outlives a power cut, and a real one is slow)
     (void)f;
@@ -61,8 +46,8 @@ int __wrap_fsync(int f) {   // (nothing here outlives a power cut, and a real on
         meanwhile = NULL;
         pthread_create(&other, NULL, plays_on, (void *)play), usleep(100000);
     }
-    if (pthread_mutex_trylock(&g_path_lock)) run->shut++;
-    else pthread_mutex_unlock(&g_path_lock), run->open++;
+    if (pn_test_fs_paths_free()) run->open++; else run->shut++;
+    if (image) { char b[5]; size_t n = 0; int64_t size = 0; run->read += !h_fs_ReadFile(&n, image, 0, b, 5) && n == 5 && !memcmp(b, "inner", 5) && !h_fs_GetFileSize(&size, image) && size == 5; }   // (no read waits for the paths)
     return step(0) ? -1 : 0;
 }
 int __real_open(const char *p, int flags, ...);
@@ -102,17 +87,15 @@ static void reads_badly(void) {   // a read that failed is no reason to refuse w
 }
 static void saves_twice(void) { saves_once(), put_new(), commit(); }
 static void only_mounts(void) { h_fs_MountSave("save", NULL); }
+static int busy_then;
+static void asks_then(void) { busy_then = dm_fs_save_busy(); }   // while the Commit syncs
 static void asks_busy(void) {   // what a host that has to end asks (vka_dev.c hang_save_wait)
     h_fs_MountSave("save", NULL);
     int right = !dm_fs_save_busy();
     put("save:/a", "new a");
     right &= dm_fs_save_busy();
-    h_fs_Commit("save");
-    right &= !dm_fs_save_busy();
-    pthread_mutex_lock(&g_lock);   // as a Commit does
-    right &= dm_fs_save_busy();
-    pthread_mutex_unlock(&g_lock);
-    run->first = right;
+    busy_then = 0, meanwhile = asks_then, h_fs_Commit("save"), pthread_join(other, NULL);
+    run->first = right && busy_then && !dm_fs_save_busy();
 }
 static void saves_nothing(void) { only_mounts(), commit(); run->steps = 0, commit(); put("save:/a", "old a"), commit(); }
 static void writes_and_saves(void) { run->first = 0, put("save:/later", "later"), run->first = 0, commit(); }
@@ -120,7 +103,13 @@ static void remounts(void) { put("save:/later", "later"), h_fs_Unmount("save"), 
 static void two_at_once(void (*play)(void)) { h_fs_MountSave("save", NULL), put_new(), meanwhile = play, h_fs_Commit("save"), pthread_join(other, NULL); }
 static void two_saves_at_once(void) { two_at_once(writes_and_saves); }
 static void a_save_and_a_mount(void) { two_at_once(remounts); }
-static void saves_beside_a_reader(void) { h_fs_MountSaveRO("read", 0, NULL), saves_once(); }
+static void saves_beside_a_reader(void) {
+    struct { char magic[8]; uint64_t at, size, n; char data[5]; struct { uint64_t a, b; uint32_t name; uint16_t len; uint8_t kind, flags; } __attribute__((packed)) e[2]; char names[1]; } __attribute__((packed)) f =
+        {"DMROMFS1", 37, 49, 2, "inner", {{1, 1, 0, 0, 0, 0}, {32, 5, 0, 1, 1, 0}}, "f"};
+    char p[800]; snprintf(p, sizeof p, "%s.img", getenv("DM_SAVE")); int fd = open(p, O_CREAT | O_WRONLY, 0644); if (write(fd, &f, sizeof f) != sizeof f) _exit(3); close(fd); set_env("DM_ROMFS", p);
+    if (h_fs_MountRom("rom", NULL, 0) || h_fs_OpenFile(&image, "rom:/f", MODE_READ)) _exit(4);
+    h_fs_MountSaveRO("read", 0, NULL), saves_once();
+}
 
 // One small change to a save, committed: the next start finds just that
 static void one_file_less(void) { h_fs_DeleteFile("save:/kept"); }
@@ -135,6 +124,11 @@ static const char *const small_save[] = {"a=old a;b=old b;d{x=old x;}m=old m;", 
 static int which;
 static void one_change(void) { only_mounts(), small[which](), commit(); }
 
+static int cannot_write(void) {   // whether the save is mounted read-only
+    uint64_t h; how = NONE;
+    Result r = h_fs_OpenFile(&h, "save:/kept", MODE_WRITE); if (!r) h_fs_CloseFile(h);
+    return r == RES_FAIL;
+}
 static char base[600], save[700], quiet[700];
 static int start(void (*play)(void), int mode, int n) {   // whether it got to its end
     memset(run, 0, sizeof *run);
@@ -144,7 +138,7 @@ static int start(void (*play)(void), int mode, int n) {   // whether it got to i
         int e = open(quiet, O_CREAT | O_WRONLY | O_TRUNC, 0644); dup2(e, 2);
         run->steps = 0, how = mode, at = n;
         play();
-        run->ro = g_mnt[0].ro, run->told = g_nfail;
+        run->ro = cannot_write(), run->told = g_nfail;
         _exit(0);
     }
     int st; waitpid(p, &st, 0);
@@ -242,6 +236,7 @@ int main(int argc, char **argv) {
     }
     fresh(), start(saves_beside_a_reader, NONE, 0);
     if (run->open || run->shut < 5) wrong("a save that is also mounted to be read is swapped under its reader", NONE, 0, 0, "");
+    if (run->read != run->shut) wrong("a read of an image waits or fails while the paths are held", NONE, run->read, 0, "");
     fresh(), start(saves_nothing, NONE, 0);
     if (run->open || run->shut || found(NONE, 0, 0) != 1) wrong("a Commit with nothing new writes to the storage", NONE, 0, 0, "");
     fresh(), start(saves_once, KILL, 1);

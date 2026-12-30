@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	content			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	create_race			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_game_imports			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_guest_as_contains			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_guest_write_prepare			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mii_standin			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_rom_redirect			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_save_commit_extra			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_save_hidden			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_thread_save_request			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_thread_service_request			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	entry_count			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	fake_setxattr			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	listed			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	main			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	now_ns			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	write_text			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py

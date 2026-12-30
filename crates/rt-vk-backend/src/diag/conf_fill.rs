@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! `buf.fill` of the conformance suite (`vka_conformance.c`): a game's buffer clears in many sizes at many places, read
+//! `buf.fill` of the conformance suite (`diag/host/conformance.rs`): a game's buffer clears in many sizes at many places, read
 //! back whole.
 //!
 //! Qualcomm's driver (Adreno 740, 0x802a4035) drops a `vkCmdFillBuffer` of less than 64 KiB that begins at a multiple of
@@ -86,8 +86,7 @@ fn fills(host: &PnVkbConfHost, base: *mut u32) -> Result<(usize, String), String
 /// # Safety
 /// `host`'s functions are the replay's; `base` is `PN_CONF_FILL_BYTES` of a pool of the game's; `text` has room for `cap`
 /// bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_fills(
+pub unsafe fn pn_vkb_conf_fills(
     host: &PnVkbConfHost,
     base: *mut u8,
     text: *mut c_char,

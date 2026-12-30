@@ -670,7 +670,7 @@ def derive_profile(g, pdir, ver, d, mods, app=None, shader_only=False):
                 '# its keys as they are, this version\'s build row, and shader tables made from this version\'s own files'], False
     if shader_only: out = [f'# Derived shader tables from game profile {g.dir}; registered module builds and settings are preserved.']
     ids = {}
-    if app is not None and app != g.title_id:   # the host reports the program ID and answers save data queries for it (hle_svc.c, hle_fs.c)
+    if app is not None and app != g.title_id:   # the host reports the program ID and answers save data queries for it (hle_svc.c, host_os/fs.rs)
         ids = {'title_id': f'title_id{T}{app:016X}', 'program_id': f'program_id{T}{(pg.npdm(d / "ExeFS/main.npdm")[1] or app):016X}'}
         out.insert(1, f'# under title ID {app:016X}, not the profile\'s {g.title_id:016X}')
     stubs = frame_step_builds(g.dir / 'patches.py') | frame_step_builds(g.dir / 'patches.tsv')

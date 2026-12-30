@@ -1,6 +1,6 @@
 """The launcher's cheats (Cheats.java with app/src/jvmtest's CheatsJvmTest): the parse against the host's rules, the Game settings › Cheats switch (off: no
 DM_CHEATS, no panel rows), the import's build gate, the merge's naming, a start's merged folder, the export / import zip; and the wiring from the panel to the host
-(Native.cheatSet → nxlaunch.c → hle_cheats.c nxhost_cheat_set). The JVM part is skipped without a JDK."""
+(Native.cheatSet → nxlaunch.c → host_os/cheats.rs nxhost_cheat_set). The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +15,7 @@ OOT = REPO / 'tests/fixtures/profiles/ocarina/cheats/E0F3CCFAF50065AE.txt'   # O
 
 class Wiring(unittest.TestCase):
     def test_panel_reaches_the_host(self):
-        self.assertIn('nxhost_cheat_set', (REPO / 'engine/host/hle_cheats.c').read_text(encoding='utf-8'))
+        self.assertIn('extern "C" fn nxhost_cheat_set(', (REPO / 'crates/rt-horizon/src/host_os/cheats.rs').read_text(encoding='utf-8'))
         self.assertIn('Native_cheatSet', (REPO / 'app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8'))
         self.assertIn('native int cheatSet', (SRC / 'Native.java').read_text(encoding='utf-8'))
         self.assertIn('Native.cheatSet', (SRC / 'SidePanel.java').read_text(encoding='utf-8'))

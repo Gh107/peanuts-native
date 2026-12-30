@@ -34,9 +34,9 @@ __attribute__((visibility("default"))) int nxhost_fps(float *out, int n);
 // Frame generation (Lossless Scaling's LSFG, vka_framegen.c): on / off, images per game frame (2..4), a target output rate (0 = the fixed multiplier), the optical flow's
 // resolution in % of the game's (0 = auto: 100 %), taken from the next frame. The status: 0 off, 1 generating, 2 on and not generating, -1 unavailable; buf gets the reason
 __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct);
-// The in-game panel's settings: nxhost_framegen_set, and kept by live control (vka_ctl.c) so that a DM_LSFG* control line changes only the settings it names
+// The in-game panel's settings: nxhost_framegen_set, and kept by live control (rt-vk-backend diag/host/live.rs) so that a DM_LSFG* control line changes only the settings it names
 __attribute__((visibility("default"))) void nxhost_framegen_request(int on, int multiplier, int target_rate, int flow_pct);
-// A switch as live control sees it (vka_ctl.c: an "env KEY=VALUE" line sets it here, never in the process environment): 1 = set and not empty, out holds it
+// A switch as live control sees it (rt-vk-backend diag/host/live.rs: an "env KEY=VALUE" line sets it here, never in the process environment): 1 = set and not empty, out holds it
 __attribute__((visibility("default"))) int nxhost_env_str(const char *key, char *out, size_t n);
 __attribute__((visibility("default"))) int nxhost_framegen_status(char *buf, int n);
 __attribute__((visibility("default"))) int nxhost_framegen_enabled(void);   // requested state, independent of rendering warm-up
@@ -52,16 +52,16 @@ __attribute__((visibility("default"))) void nxhost_picture_place(float x, float 
 __attribute__((visibility("default"))) int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
 // 1 = the present has drawn the overlay (the launcher hides its own views), 0 = not yet, -1 = it does not (the launcher's views show it)
 __attribute__((visibility("default"))) int nxhost_overlay_state(void);
-// The readiness check (vka_readiness.c): what the Vulkan device and driver report, as "key=value" lines in buf (n bytes, at least 64), on the driver the replay would load
+// The readiness check (rt-vk-backend diag/host/readiness.rs): what the Vulkan device and driver report, as "key=value" lines in buf (n bytes, at least 64), on the driver the replay would load
 // (DM_VK_DRIVER, read at the first call in the process: set it before). Its own instance, no device; callable before nxhost_main. 0 = facts written, 1 = an "error=" line
 // says why the facts stop there, -1 = no buffer
 __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n);
-// Standalone HAL capability probe (vka_readiness.c): emits privacy-safe JSON ("format": "peanuts-hal-probe/1") without calling vka_init(), so Vulkan 1.1/1.2 and
+// Standalone HAL capability probe (rt-vk-backend diag/host/readiness.rs): emits privacy-safe JSON ("format": "peanuts-hal-probe/1") without calling vka_init(), so Vulkan 1.1/1.2 and
 // non-placed devices still emit a complete driver profile. 0 = JSON written, 1 = error JSON written, -1 = invalid buffer
 __attribute__((visibility("default"))) int nxhost_vk_hal_probe(char *json_buf, int cap);
-// Standalone synthetic conformance suite (vka_conformance.c): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes
+// Standalone synthetic conformance suite (rt-vk-backend diag/host/conformance.rs): runs registered scenarios (filtered by id/prefix when filter is non-NULL/non-empty), optionally writes
 // "peanuts-conformance/2" JSON (embedding driver_profile) to json_out. 0 = zero failures (skips allowed), >0 = failure count, -1 = error
 __attribute__((visibility("default"))) int nxhost_vk_conformance(struct ANativeWindow *w, const char *filter, const char *json_out);
-// Standalone Conformance APK entry point (vka_conformance.c): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running; returns 0 on pass, nonzero on error, and writes "peanuts-conformance/2" JSON to out_json_path when non-empty.
+// Standalone Conformance APK entry point (rt-vk-backend diag/host/conformance.rs): applies simulation overrides (ShadowBufferPool, SW BCn decode, no nullDescriptor) before running; returns 0 on pass, nonzero on error, and writes "peanuts-conformance/2" JSON to out_json_path when non-empty.
 __attribute__((visibility("default"))) int nxhost_conformance_run(const char *filter, const char *out_json_path,
                                                                   int force_shadow, int force_bcn_fallback, int force_no_null_desc);

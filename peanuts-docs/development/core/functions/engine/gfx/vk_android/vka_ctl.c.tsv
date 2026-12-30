@@ -6,6 +6,80 @@ branch	else if (!strcmp(key, "DM_FPS_HOLD"))	ctl_sync_live_key		gone			dead: the
 branch	else if (!strcmp(key, "DM_FPS_HOLD60"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
 branch	if (!strcmp(key, "DM_FPS_LIMIT"))	ctl_sync_live_key		gone			replaced by nxhost_fps_limit_set in vka_ctl.c apply: the field of PnLiveControls it stored had no reader
 branch	else if (!strcmp(key, "DM_FPS_TARGET"))	ctl_sync_live_key		gone			dead: the field of PnLiveControls it stored had no reader; the switch is read at the start as before
-function	ctl_parse_bool			moved	crates/rt-config/src/live.rs::live_control_bool	crates/rt-vk-backend/src/driver_env.rs::live_boolean_uses_the_whole_control_value
-function	shot_bpp			moved	crates/rt-vk-backend/src/diag/capture/picture.rs::pn_vkb_shot_bpp	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_formats_and_orientation
-function	half8			moved	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_half	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_gamma_and_limits
+function	ctl_parse_bool			moved	crates/rt-config/src/live.rs::live_control_bool	crates/rt-vk-backend/src/diag/live_switches.rs::a_boolean_is_the_whole_value	
+function	shot_bpp			moved	crates/rt-vk-backend/src/diag/capture/picture.rs::pn_vkb_shot_bpp	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_formats_and_orientation	
+function	half8			moved	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_half	crates/rt-vk-backend/src/diag/capture/picture.rs::shot_gamma_and_limits	
+function	apply			moved	crates/rt-vk-backend/src/diag/host/live.rs::apply	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	cap_line			moved	crates/rt-vk-backend/src/diag/host/ctl.rs::captured	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	chunk			moved	crates/rt-vk-backend/src/diag/host/png.rs::chunk	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	ctl_dir			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::folder	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	ctl_f32_bits			gone			replaced by f32::to_bits
+function	ctl_parse_f32_bits			moved	crates/rt-vk-backend/src/diag/live_switches.rs::float	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+function	ctl_parse_u32			moved	crates/rt-vk-backend/src/diag/live_switches.rs::count	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+function	ctl_sync_live_all			moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_all	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	ctl_sync_live_key			moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+function	dm_gfx_ctl			moved	crates/rt-vk-backend/src/diag/host/ctl.rs::dm_gfx_ctl	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	dm_gfx_ctl_env			moved	crates/rt-vk-backend/src/diag/host/live.rs::dm_gfx_ctl_env	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	dm_gfx_shot_at			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::dm_gfx_shot_at	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	fg_init_locked			moved	crates/rt-vk-backend/src/diag/host/live.rs::at_start	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	fg_line			moved	crates/rt-vk-backend/src/diag/host/live.rs::take	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	fg_num			moved	crates/rt-vk-backend/src/diag/host/live.rs::at_start	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	gate_default			moved	crates/rt-vk-backend/src/diag/host/live.rs::gate_default	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	in			moved	crates/rt-vk-backend/src/diag/live_switches.rs::kind	crates/rt-vk-backend/src/diag/live_switches.rs::a_key_is_of_one_kind	
+function	lsfg_int			gone			dead: nothing called it
+function	nxhost_env_changed			moved	crates/rt-vk-backend/src/diag/host/live.rs::nxhost_env_changed	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	nxhost_env_str			moved	crates/rt-vk-backend/src/diag/host/live.rs::nxhost_env_str	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	nxhost_framegen_request			moved	crates/rt-vk-backend/src/diag/host/live.rs::nxhost_framegen_request	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	put32			gone			replaced by u32::to_be_bytes
+function	shot_buf			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_shot_record	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	shot_main			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_shot_done	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	snap			moved	crates/rt-vk-backend/src/diag/host/ctl.rs::now	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	stats_line			moved	crates/rt-vk-backend/src/diag/host/ctl.rs::stats	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	str_get			moved	crates/rt-vk-backend/src/diag/host/live.rs::read	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_ctl_dir			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_dir	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_ctl_frame			moved	crates/rt-vk-backend/src/diag/host/ctl.rs::vka_ctl_frame	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_ctl_shot_done			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_shot_done	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_ctl_shot_record			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_shot_record	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_ctl_sub			moved	crates/rt-vk-backend/src/diag/host/live.rs::vka_ctl_sub	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_env_slow			moved	crates/rt-vk-backend/src/diag/host/live.rs::vka_env_slow	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_env_str			moved	crates/rt-vk-backend/src/diag/host/live.rs::vka_env_str	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_env_str_slow			moved	crates/rt-vk-backend/src/diag/host/live.rs::vka_env_str_slow	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+function	vka_png_rgb			moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_png_rgb	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+branch	if (!pn_epoch_legacy_default(key, (uint32_t)DM_GAME_BASELINE, &old, &ep))	gate_default		moved	crates/rt-vk-backend/src/diag/host/live.rs::gate_default	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+branch	else if (!strcmp(key, "DM_DRS"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_DYNAMIC_RESOLUTION"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	if (!strcmp(key, "DM_LSFG"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_LSFG_FLOW"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_LSFG_MIN_FPS"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_LSFG_MULT"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_LSFG_TARGET"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_MOTION"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_MOTION_SENS"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_OPMODE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_PAD_ANTI_DEADZONE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_PAD_DEADZONE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_PAD_LABELLED"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_PAD_MOTION"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_RUMBLE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_RUMBLE_GAIN"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_CRT"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_CRT_LINES"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_DLSS"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_DLSS_SHARP"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_FSR"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_FSR3_SHARP"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_FSR_SHARP"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_GSR2_CLARITY"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_NDSR"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_NDSR_INPUT"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_NDSR_SHARP"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_OVERLAY"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PICTURE_ASPECT"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PICTURE_SIZE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PRESENT_DEADLINE"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PRESENT_NEAREST"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PRESENT_SGSR"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_PRETRANSFORM"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	else if (!strcmp(key, "DM_VK_STRETCH"))	ctl_sync_live_key		moved	crates/rt-vk-backend/src/diag/live_switches.rs::sync_key	crates/rt-vk-backend/src/diag/live_switches.rs::values_are_read_as_c_reads_them	
+branch	if (!strcmp(p[i].key, "DM_FPS_LIMIT") && &nxhost_fps_limit_set)	apply		moved	crates/rt-vk-backend/src/diag/host/live.rs::apply	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	
+branch	if (vka_env_str("DM_VK_IMG_DUMP", sp, sizeof sp))	vka_ctl_shot_record		moved	crates/rt-vk-backend/src/diag/host/screenshot.rs::vka_ctl_shot_record	crates/desktop-host/tests/checks.rs::control_lines_are_taken_at_the_next_frame	

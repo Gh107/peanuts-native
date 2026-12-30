@@ -932,7 +932,7 @@ static void rt_start(void) {
     PnRtConfig c = {0};
     if (romfs && pn_nup_is_spec(romfs)) {
         char why[256] = "";
-        const char *pe = pn_env_get("DM_PROGRAM_ID");   // the title and build the host's rom: mount checks dumps against (hle_fs.c img_open)
+        const char *pe = pn_env_get("DM_PROGRAM_ID");   // the title and build the host's rom: mount checks dumps against (host_os/fs.rs img_open)
         if ((g_nup = pn_nup_open_for(romfs, pe ? strtoull(pe, NULL, 16) : DM_GAME_PROGRAM_ID, dm_main_build(), why, sizeof why))) {
             pn_nup_provider(g_nup, &c.romfs);
             g_nup_romfs = c.romfs;
@@ -946,7 +946,7 @@ static void rt_start(void) {
     }
     c.package_dir = dir;
     c.romfs_dir = g_base_romfs[0] ? g_base_romfs : NULL;
-    c.romfs_overlay_dirs = pn_env_get("DM_ROMFS_OVERLAY");   // the mods' folders the game's rom: mount reads first (hle_fs.c): a companion sees the files the game sees (Luminescent Platinum's companion tells the mod by one of its files)
+    c.romfs_overlay_dirs = pn_env_get("DM_ROMFS_OVERLAY");   // the mods' folders the game's rom: mount reads first (host_os/fs.rs): a companion sees the files the game sees (Luminescent Platinum's companion tells the mod by one of its files)
     c.title_id = title;
     c.language = dm_lang_index();   // the language the game is given (hle_oe.c, DM_LANG): a companion's "msbt:" texts follow it (0 read American English whatever the game showed)
     // The whole NSO build id when the launcher hands it (PN_BUILD_ID, dev.peanuts.build.GameEnv: 64 hex digits; the host's own is the first 8 bytes): a package's native

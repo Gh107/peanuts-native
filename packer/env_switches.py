@@ -31,13 +31,14 @@ CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
 CODE = ('.c', '.m', '.h', '.inc', '.swift', '.py', '.sh', '.S', '.cpp', '.rs')   # PEANUTS: .cpp, the companion runtime's sources (engine/peanuts/rt: DM_RT_VALUES); .rs: rt-config (RT_CONFIG)
 NAME = r'(?:DM|DMSH_VK)_[A-Z0-9_]*[A-Z0-9]'   # the host's and tools' DM_* switches, and the Android shader build's DMSH_VK_* (vk_android_build.py)
 RT_CONFIG = 'crates/rt-config/src'   # the Rust runtime config, the one crate that reads switches (its key tables and match arms name them)
+DIAG = ['crates/rt-vk-backend/src/diag/host', 'crates/rt-vk-backend/src/diag/live_switches.rs']   # live control's switches, and the tools that read one by its name
 IMPORT_RS = ['crates/archives/src/aes_raw.rs', 'crates/rt-host/src/nx_sha256.rs']   # the importer's Rust that reads its own test switches (NX_AES_PORTABLE)
 READ = r'(?:getenv\(|pn_env_get\(|environ(?:\.get\(|\[))\s*["\'](' + NAME + r')["\']'   # a literal name in getenv(…), pn_env_get(…) (the host's start-up reader), os.environ.get(…) or os.environ[…]
 
 
 def tracked():
     # app/src/main/cpp: the launcher's JNI shim (nxlaunch.c), which reads the game process's own switches (DM_TEST_CRASH)
-    out = subprocess.run(['git', 'ls-files', 'engine', 'packer', 'games', 'third_party', 'tools/ghidra', 'scripts', 'peanuts-docs', 'README.md', 'app/src/main/cpp', RT_CONFIG, 'crates/rt-memory/src/seg_linger.rs'], cwd=REPO, capture_output=True, text=True, encoding='utf-8', check=True).stdout.split('\n')
+    out = subprocess.run(['git', 'ls-files', 'engine', 'packer', 'games', 'third_party', 'tools/ghidra', 'scripts', 'peanuts-docs', 'README.md', 'app/src/main/cpp', RT_CONFIG, 'crates/rt-memory/src/seg_linger.rs', *DIAG], cwd=REPO, capture_output=True, text=True, encoding='utf-8', check=True).stdout.split('\n')
     return [p for p in out if p and 'third_party' not in p.split('/')]
 
 
@@ -206,7 +207,7 @@ def gate_problems(gates):
             out.append(f'{n}: retire_by {retire!r} is not a date (YYYY-MM-DD)')
         if n in auto: out.append(f'{n}: its default depends on the driver (vka_auto.h), so one old default cannot stand for it')
         quoted = {p: len(re.findall(r'["\']' + n + r'=?["\']|\$\{?' + n + r'\b', t)) for p, t in texts.items()}   # as scan() finds reads
-        skip = ('engine/gfx/vk_android/vka_ctl.c', LEDGER)   # vka_ctl.c: the live tables name keys; docs_patches.py: the option ledger names them
+        skip = ('crates/rt-vk-backend/src/diag/live_switches.rs', LEDGER)   # live_switches.rs: the live tables name keys; docs_patches.py: the option ledger names them
         if n in rt:   # rt-config's epoch gate applies the old default
             if rt[n] != (epoch, old): out.append(f'{n}: rt-config\'s epoch gate has epoch {rt[n][0]} and old default {rt[n][1]}, the row {epoch} and {old}')
             others = [p for p in texts if quoted[p] and not p.startswith(RT_CONFIG + '/') and '/tests/' not in p and p not in skip]

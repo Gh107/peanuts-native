@@ -1,6 +1,6 @@
 // Local wireless over IP through the co-op module (crates/rt-multiplayer/src/local/node.rs; notices: engine/peanuts/coop).
 // Off unless DM_COOP is set (coop_env_node: DM_COOP = auto[:port] | join:<IPv4>[:port] | host:<port>, DM_UID, DM_COOP_INTERNET / DM_COOP_ROOM / DM_COOP_RELAY ...): unset,
-// dm_coop_node() is NULL and the nn::ldn / nn::socket / nn::pctl hooks (host_os/offline.rs, hle_net.c, hle_misc.c) keep their offline answers for every game, with no log line.
+// dm_coop_node() is NULL and the nn::ldn / nn::socket / nn::pctl hooks (host_os/offline.rs, host_os/net.rs, host_os/misc.rs) keep their offline answers for every game, with no log line.
 // With a node, the nn::ldn calls are coop_ldn_* and the game's datagram sockets (descriptors COOP_FD_BASE.., made while the LDN is initialized) are coop_vnet_*; every other
 // descriptor stays offline. Nothing here names a game: any title that uses nn::ldn reaches the same calls.
 #pragma once
@@ -24,14 +24,13 @@
 #define coop_vnet_ioctl(...) (-50)
 #define coop_vnet_poll(...) (0)
 #endif
-void dm_sk_seterr(int e);                     // hle_net.c: the calling thread's socket error code and the game's C errno (Linux numbers, as Horizon's)
-int dm_sk_geterr(void);
-void dm_nifm_local_mode(int on);              // hle_net.c: nn::nifm::SetLocalNetworkMode, for IsNetworkAvailable with a co-op node
+int dm_sk_geterr(void);                       // host_os/net.rs: the calling thread's socket error code (Linux numbers, as Horizon's)
+void dm_nifm_local_mode(int on);              // host_os/net.rs: nn::nifm::SetLocalNetworkMode, for IsNetworkAvailable with a co-op node
 #if NX_COOP_VENDOR
 coop_node *dm_coop_node(void);                 // NULL when DM_COOP is unset, empty, "off" or "0"
 coop_node *dm_coop_node_made(void);            // the node if it was made already, else NULL; never makes it (readers from the app's side)
 int dm_coop_vfd(int fd);                       // whether fd is an allocated virtual socket
-int dm_coop_ret(int64_t r);                    // -errno (the module's FreeBSD numbers) -> -1 and dm_sk_seterr's Linux number
+int dm_coop_ret(int64_t r);                    // -errno (the module's FreeBSD numbers) -> -1 and the thread's socket error, Linux's number
 void dm_coop_set_event(void *ev);              // bound guest SystemEvent, cleared at Finalize
 void dm_coop_trace(const char *fn, int64_t r); // only with a node, when a call's answer changes, up to 400 lines
 #define DM_COOP_FD_MAX COOP_FD_MAX

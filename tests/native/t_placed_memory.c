@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "probe_driver.h"
-#include "engine/peanuts/peanuts_memory_probe.h"
 static int mode, fd = -1, normal_maps, unmap_tries;
 static void *live, *other;
 static VkResult alloc(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *o) {
@@ -66,6 +65,10 @@ static VkResult unmap2(VkDevice d, const VkMemoryUnmapInfoKHR *i) {
     taken(at);
     return 0;
 }
+static int works(const vka_fns *f, size_t align, char *why, size_t n) {
+    const PnVkbSegDevice d = vka_seg_device(f, NULL, (VkDevice)1, NULL, 0, 1, 0);
+    return pn_vkb_placed_works(&d, align, why, n);   // crates/rt-vk-backend/src/memory/placed_probe.rs
+}
 int main(void) {
     vka_fns f = {.vkCreateBuffer = create,
                  .vkDestroyBuffer = destroy,
@@ -80,7 +83,7 @@ int main(void) {
     char why[160];
     for (mode = 0; mode <= 6; mode++) {
         normal_maps = unmap_tries = 0;
-        int ok = peanuts_placed_probe(&f, (VkDevice)1, 0, 1, 65536, why, sizeof why);
+        int ok = works(&f, 65536, why, sizeof why);
         assert(ok == (mode == 0));
         assert(!buffers && !memories && !live && maps == unmaps);
         if (mode == 1) assert(strstr(why, "placed remap, -5"));
@@ -92,7 +95,7 @@ int main(void) {
         other = NULL;
     }
     f.vkMapMemory2KHR = NULL;
-    assert(!peanuts_placed_probe(&f, (VkDevice)1, 0, 1, 4096, why, sizeof why));
+    assert(!works(&f, 4096, why, sizeof why));
     puts("placed probe: valid remap and seven failure/cleanup cases passed");
     return 0;
 }

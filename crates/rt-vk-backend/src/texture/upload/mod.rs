@@ -9,6 +9,7 @@
 //! a copy it may have been sent, and the next one goes on in another (`go_on`).
 
 mod encoded;
+mod kept;
 mod mapped;
 mod parts;
 pub(super) mod tracked;
@@ -16,6 +17,7 @@ mod whole;
 mod workers;
 
 pub use encoded::*;
+pub(super) use kept::forget_encoded;
 pub use mapped::*;
 pub use parts::*;
 pub use whole::*;

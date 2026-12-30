@@ -3842,14 +3842,18 @@ int pn_hz_hook_guard(const char *dir,
                      size_t n);
 
 /**
- * Called before the modules are loaded, with the profile's `game_env`.
+ * Called before the modules are loaded, with the profile's `game_env`, the title, as a number and as text, and `romfs_substitute`, the
+ * other files for damaged ones of the RomFS.
  *
  * C has to call something of this file: that takes it out of the archive, and the two tables above with it.
  *
  * # Safety
- * `profile_env` is a C string that stays valid.
+ * C strings that stay valid.
  */
-void pn_hz_host_os_init(const char *profile_env);
+void pn_hz_host_os_init(const char *profile_env,
+                        uint64_t program,
+                        const char *title,
+                        const char *romfs_subst);
 
 extern void hle_bind_system_event(void *event, int32_t autoclear);
 
@@ -4154,8 +4158,6 @@ void pn_hz_mii_shape_file(uint8_t *out);
 extern void dm_applet_enter(const char *name);
 
 extern void dm_applet_leave(void);
-
-int32_t dm_mii_standin(const char *dir);
 
 /**
  * Reads a frame map such as `x,-z,y` (`DM_MOTION_AXES`) into `map`. Null or empty is the identity; a malformed one is

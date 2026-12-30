@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The eventfds a game makes, Poll and Select (rt-horizon eventfd) against the C of engine/host/hle_net.c they were ported from (crates/rt-horizon/tests/old_c)."""
+"""The eventfds a game makes, Poll and Select (rt-horizon eventfd) against the C of engine/host they were ported from (crates/rt-horizon/tests/old_c)."""
 
 import unittest
 

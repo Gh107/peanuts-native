@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_cheats.c.
 //! The cheat files: a build's `.txt` as cheat sites share it, and the meta file `scripts/cheat_anchor.py` writes beside a compiled
-//! one, read into the list of cheats (`hle_cheats.c` finds and opens the files, and keeps the states, the values and the log).
+//! one, read into the list of cheats (`host_os/cheats/files.rs` finds and opens the files, and keeps the states and the values).
 //!
 //! - `[Name]` starts a cheat and `{Name}` a master; the hex digits after it are its words, eight each, with spaces anywhere between
 //!   words. A header right after a whole word on the same line starts a cheat too (a sloppy site file).
@@ -243,7 +243,7 @@ fn real(s: &[u8]) -> f64 {
 // ---------- the .txt ----------
 
 /// Bytes 1, 2, 4 or 8 of a value type, 0 for a name that is none.
-fn type_width(value_type: &[u8]) -> usize {
+pub(crate) fn type_width(value_type: &[u8]) -> usize {
     match number(value_type.get(1..).unwrap_or(&[]), false) {
         Some((bits @ (8 | 16 | 32 | 64), _)) => bits as usize / 8,
         _ => 0,
@@ -487,6 +487,24 @@ fn words(s: &[u8]) -> Line {
 }
 
 impl PnCheatFile {
+    /// A cheat file, called `path` in the log, and its meta file for `build`, main's first 16 hex digits.
+    pub(crate) fn read(s: &[u8], path: &[u8], meta: Option<&[u8]>, build: &[u8]) -> Self {
+        let mut f = Self::default();
+        f.read_text(s, path);
+        f.read_meta(meta.unwrap_or_default(), build);
+        f.link_pairs();
+        f
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = (PnCheatEntry, &[u32])> {
+        self.cheats.iter().map(|c| (c.entry(), &c.words[..]))
+    }
+
+    /// What was wrong with the file, for the log.
+    pub fn lines(&self) -> &[CString] {
+        &self.log
+    }
+
     fn say(&mut self, parts: &[&[u8]]) {
         self.log
             .push(CString::new(parts.concat()).unwrap_or_default());
@@ -833,7 +851,7 @@ fn version<'a>(line: &'a [u8], build: &[u8]) -> Option<&'a [u8]> {
         .then(|| until(version, b"\r"))
 }
 
-fn meta_head(s: &[u8], build: &[u8]) -> PnCheatMetaHead {
+pub(crate) fn meta_head(s: &[u8], build: &[u8]) -> PnCheatMetaHead {
     let source = lines(s).next().and_then(|line| {
         let rest = line.strip_prefix(b"# cheat_anchor.py: compiled from ")?;
         // the blank before "for" may be the one the prefix ends with
@@ -888,10 +906,7 @@ pub unsafe extern "C" fn pn_hz_cheat_file_open(
             c_bytes(build),
         )
     };
-    let mut f = Box::new(PnCheatFile::default());
-    f.read_text(s, path);
-    f.read_meta(meta, build);
-    f.link_pairs();
+    let f = Box::new(PnCheatFile::read(s, path, Some(meta), build));
     *info = PnCheatFileInfo {
         entries: f.cheats.len() as u32,
         prose: f.prose,
@@ -965,13 +980,11 @@ pub unsafe extern "C" fn pn_hz_cheat_build(
     name: *const c_char,
     build: *const c_char,
 ) -> PnCheatBuild {
-    // SAFETY: collect_dir supplies a terminated filename and g_build is terminated.
-    let (name, build) = unsafe {
-        (
-            std::ffi::CStr::from_ptr(name).to_bytes(),
-            std::ffi::CStr::from_ptr(build).to_bytes(),
-        )
-    };
+    // SAFETY: the caller's.
+    build_of(unsafe { c_bytes(name) }, unsafe { c_bytes(build) })
+}
+
+pub(crate) fn build_of(name: &[u8], build: &[u8]) -> PnCheatBuild {
     let Some(prefix) = name
         .get(..16)
         .filter(|s| s.iter().all(u8::is_ascii_hexdigit))

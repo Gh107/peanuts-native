@@ -18,7 +18,7 @@ static const char *mod_env_get(const char *key) {
 }
 
 #define DBFZ_MAIN_BUILD "39adb54619956c8e93d3a37777f32ece"
-// A switch marked live below: the host's live control table first (the table's env_str, nxhost_env_str in vka_ctl.c: an "env KEY=VALUE" line in DM_CTL never reaches
+// A switch marked live below: the host's live control table first (the table's env_str, nxhost_env_str in rt-vk-backend diag/host/live.rs: an "env KEY=VALUE" line in DM_CTL never reaches
 // the process environment), the environment on a host without it. NULL when unset or empty; the text is in b. Through the table, not a symbol: the host opens this
 // library RTLD_LOCAL and it links nothing of libnxhost, so a weak reference here would stay NULL
 static const char *live_env(const char *key, char *b, size_t n) {

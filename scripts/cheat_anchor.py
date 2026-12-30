@@ -525,7 +525,7 @@ def decode(words, i):
     its address field when it has a region-relative one ('rel', 'bits' 40 or 36, 'mem' the region), and for an opcode 0
     store 'width', 'reg' and 'value'. 'regs' is True when it can change a VM register (loads, arithmetic, loops, the
     incrementing forms of 6 and A). Raises AnchorError on an unknown or truncated form. The layouts are the ones of
-    Atmosphère's own docs/features/cheats.md (dmnt), as engine/host/hle_cheats.c decodes opcodes 0-8."""
+    Atmosphère's own docs/features/cheats.md (dmnt), as crates/rt-horizon/src/host_os/cheats.rs decodes opcodes 0-8."""
     w = words[i]; op = w >> 28
     if op >= 0xC: op = op << 4 | (w >> 24) & 0xF
     if op >= 0xF0: op = op << 4 | (w >> 20) & 0xF

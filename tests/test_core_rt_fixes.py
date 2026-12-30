@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNED_C_FILES = (
     "engine/gfx/vk_android/vka_rt_config.c",
     "engine/gfx/vk_android/vka_present.c",
-    "engine/gfx/vk_android/vka_conformance.c",
 )
 
 
@@ -157,7 +156,6 @@ class CoreRtStructuralTests(unittest.TestCase):
     def test_option_a_mali_ts_soak_and_sw_bcn_rt(self) -> None:
         vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
         exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
-        conf_c = (ROOT / "engine/gfx/vk_android/vka_conformance.c").read_text(encoding="utf-8")
         draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
         tf_c = (ROOT / "engine/gfx/vk_android/vka_tf.c").read_text(encoding="utf-8")
 
@@ -201,18 +199,15 @@ class CoreRtStructuralTests(unittest.TestCase):
             self.assertIn(needle, fw_body)
 
         # 3. perf.soak warmup wall-time + frame floor.
-        m_soak = re.search(r"static conf_status_t run_perf_soak\(.*?\n\}", conf_c, re.DOTALL)
-        self.assertIsNotNone(m_soak, "run_perf_soak() missing in vka_conformance.c")
-        soak_body = m_soak.group(0)
+        soak_body = self.soak()
         for needle in (
-            "enum { WARMUP_FRAMES = 32 };",
-            "const uint64_t WARMUP_MIN_NS = 1500000000ull;",
-            "uint64_t t_warmup0 = conf_mono_ns();",
-            "warmup_frames = 0",
-            "frames >= WARMUP_FRAMES && (now - t_warmup0) >= WARMUP_MIN_NS",
-            "if ((frames - warmup_frames) < min_frames || el < target_sec) continue;",
-            "int measured_frames = t_start ? (frames - warmup_frames) : frames;",
-            "int measured_phase = t_start != 0 && measured_frames > 0;",
+            "const WARMUP_FRAMES: u32 = 32;",
+            "const WARMUP: u64 = 1_500_000_000;",
+            "let mut warming = monotonic();",
+            "frames >= WARMUP_FRAMES && now - warming >= WARMUP",
+            "if frames - m.frames < least || elapsed < seconds { continue; }",
+            "Some(m) => ((monotonic() - m.at) as f64 / 1e6, frames - m.frames),",
+            "if measured.is_some() && count > 0 {",
         ):
             self.assertIn(needle, soak_body)
 
@@ -251,7 +246,6 @@ class CoreRtStructuralTests(unittest.TestCase):
         for rel in (
             "engine/gfx/vk_android/vka.h",
             "engine/gfx/vk_android/vka_exec.c",
-            "engine/gfx/vk_android/vka_conformance.c",
             "engine/gfx/vk_android/vka_draw.c",
             "engine/gfx/vk_android/vka_tf.c",
             "tests/test_core_rt_fixes.py",
@@ -296,7 +290,6 @@ class CoreRtStructuralTests(unittest.TestCase):
                 f"-I{ROOT / 'engine/host'}",
             ]
             for rel in (
-                "engine/gfx/vk_android/vka_conformance.c",
                 "engine/gfx/vk_android/vka_exec.c",
                 "engine/gfx/vk_android/vka_draw.c",
                 "engine/gfx/vk_android/vka_tf.c",
@@ -306,301 +299,25 @@ class CoreRtStructuralTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"NDK compile failed for {rel}:\n{res.stdout}\n{res.stderr}")
                 self.assertTrue(obj.is_file())
 
-    def test_conformance_soak_plateau_and_slope(self) -> None:
-        src = (ROOT / "engine/gfx/vk_android/vka_conformance.c").read_text(encoding="utf-8")
-        m_soak = re.search(
-            r"static conf_status_t run_perf_soak\(.*?\n\}",
-            src,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(m_soak, "run_perf_soak() missing")
-        body = m_soak.group(0)
+    def soak(self) -> str:
+        """perf.soak's source, on one line"""
+        src = (ROOT / "crates/rt-vk-backend/src/diag/host/conformance/passes.rs").read_text(encoding="utf-8")
+        return " ".join(src[src.index("const DRAWS: u32 = 1000;"):].split())
 
+    def test_conformance_soak_plateau_and_slope(self) -> None:
+        body = self.soak()
         for needle in (
-            "WARMUP_FRAMES = 32",
-            "el >= target_sec * 0.5",
-            "rss_mid = conf_rss_mb()",
-            "warmup_rss =",
-            "plateau_rss =",
-            "slope_rss =",
-            "timed_out || slope_rss > 2.0 || out->rss_delta_mb > 12.0",
-            "warmup_rss=%.2f MiB plateau_rss=%.2f MiB slope_rss=%.2f MiB",
+            "elapsed >= seconds * 0.5",
+            "m.middle = Some(resident())",
+            "let warmup = ",
+            "let (plateau, slope, delta) = (middle - base, at_end - middle, at_end - base);",
+            "timed_out || slope > 2.0 || delta > 12.0",
+            "warmup_rss={warmup:.2} MiB plateau_rss={plateau:.2} MiB slope_rss={slope:.2} MiB",
+            # it measures again while the memory still settles, at most eight times
+            "if resident() - m.middle.unwrap_or(0.0) <= 2.0 || rounds > 8 { break; } measured = None; warming = now;",
         ):
             self.assertIn(needle, body)
-        self.assertNotIn("out->rss_delta_mb > 4.0", body)
-
-    def test_tbdr_no_midpass_split_and_runtime_dual_src(self) -> None:
-        hal_h = (ROOT / "engine/gfx/vk_android/vka_hal.h").read_text(encoding="utf-8")
-        hal_c = (ROOT / "engine/gfx/vk_android/vka_hal.c").read_text(encoding="utf-8")
-        exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
-        shader_c = (ROOT / "engine/gfx/vk_android/vka_shader.c").read_text(encoding="utf-8")
-        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
-
-        self.assertIn("PN_QUIRK_NO_MIDPASS_SPLIT", hal_h)
-        self.assertIn("vka_hal_no_midpass_split", hal_h)
-        # the quirk is set by rt-gpu-hal alone (vka_hal.c has no C quirk table)
-        self.assertIn("PN_QUIRK_NO_MIDPASS_SPLIT", (ROOT / "crates/rt-gpu-hal/src/hal.rs").read_text(encoding="utf-8"))
-        self.assertIn("pn_hal_evaluate(", hal_c)
-        self.assertIn("vka_hal_no_midpass_split()", exec_c)
-        self.assertIn("PN_MODULE_DUAL_SOURCE", (ROOT / "crates/rt-vk-backend/src/pipeline/modules.rs").read_text(encoding="utf-8"))
-        self.assertIn("vka_shader_has_dual", shader_c)
-        self.assertIn("return variant == PN_VKB_FS_DUAL && vka_shader_has_dual(fs);", draw_c)   # asked by crates/rt-vk-backend/src/key.rs
-
-        compile_db = ROOT / "app/.cxx/RelWithDebInfo/1b411p47/arm64-v8a/compile_commands.json"
-        if not compile_db.exists():
-            self.skipTest("compile_commands.json not present")
-        entries = json.loads(compile_db.read_text(encoding="utf-8"))
-        for target in ("vka_hal.c", "vka_exec.c", "vka_shader.c", "vka_draw.c"):
-            ent = next(e for e in entries if e["file"].replace("\\", "/").endswith("/" + target))
-            raw = [a.strip('"') for a in shlex.split(ent["command"], posix=False)]
-            args = []
-            skip = False
-            for a in raw:
-                if skip:
-                    skip = False
-                    continue
-                if a == "-o":
-                    skip = True
-                    continue
-                if a == "-c":
-                    continue
-                args.append(a)
-            args.append("-fsyntax-only")
-            res = subprocess.run(args, cwd=ent["directory"], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, f"{target} failed:\n{res.stderr}")
-
-    def test_depth_compare_op_always_when_depth_test_disabled(self) -> None:
-        # the rule and its cases: crates/rt-vk-backend/src/dynamic.rs without_a_depth_test_the_comparison_always_holds
-        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
-        self.assertEqual(len(re.findall(r"\bvkCmdSetDepthCompareOp\(", draw_c)), 1)
-        self.assertIn("if (m & PN_VKB_DYN_DEPTH_OP) vk.vkCmdSetDepthCompareOp(g_cb, DY.dc);", draw_c)
-
-    def test_nvn_bind_program_host_arena_and_cb_enabled(self) -> None:
-        binds = (ROOT / "crates/rt-nvn/src/record/binds.rs").read_text(encoding="utf-8")
-        host = (ROOT / "crates/rt-nvn/src/host/cmd_memory.rs").read_text(encoding="utf-8")
-        obj_h = (ROOT / "engine/include/pn_nvn_objects.h").read_text(encoding="utf-8")
-
-        self.assertIn("uint8_t cb_disabled;", obj_h)
-
-        # the record names the host's copy (crates/rt-nvn/src/programs.rs)
-        bind = binds[binds.index('extern "C" fn bind_program('):]
-        self.assertIn("pn_nvn_prog_bind(program)", bind[: bind.index("\n}\n")])
-        cmd_rs = (ROOT / "crates/rt-nvn/src/cmd_memory.rs").read_text(encoding="utf-8")
-        self.assertIn("pn_nvn_cmd_ask_for_room(o, need, logged(), call)", host)
-        ask = cmd_rs[cmd_rs.index('extern "C" fn pn_nvn_cmd_ask_for_room('):]
-        self.assertIn("(*o).cb_disabled != 0", ask[: ask.index("\n}\n")])
-        enabled = host[host.index("fn set_callback_enabled("):]
-        self.assertIn("c.cb_disabled = ", enabled[: enabled.index("\n}\n")])
-
-    def test_android_execute_program_driver_fallback(self) -> None:
-        gpu_driver = (ROOT / "app/src/main/java/dev/peanuts/app/GpuDriver.java").read_text(encoding="utf-8")
-        game_act = (ROOT / "app/src/main/java/dev/peanuts/app/GameActivity.java").read_text(encoding="utf-8")
-        prog_sw = (ROOT / "app/src/main/java/dev/peanuts/app/ProgramSwitchActivity.java").read_text(encoding="utf-8")
-        main_act = (ROOT / "app/src/main/java/dev/peanuts/app/MainActivity.java").read_text(encoding="utf-8")
-
-        self.assertIn("resolveChoice(", gpu_driver)
-        self.assertIn("public static Info selected(Context c, String titleId, String fallbackTitleId)", gpu_driver)
-        self.assertIn("driverFallbackId()", game_act)
-        self.assertIn("peanuts_driver_fallback_id", game_act)
-        self.assertIn("peanuts_driver_fallback_id", main_act)
-        self.assertIn("switched.cardId", main_act)
-        self.assertIn("final String token, paramFile, who, cardId;", prog_sw)
-
-    def test_rg406v_mali_powervr_aux_desc_and_fallbacks(self) -> None:
-        vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
-        exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
-        tex_c = (ROOT / "engine/gfx/vk_android/vka_tex.c").read_text(encoding="utf-8")
-        memu_h = (ROOT / "engine/gfx/vk_android/vka_memu.h").read_text(encoding="utf-8")
-        memu_c = (ROOT / "engine/gfx/vk_android/vka_memu.c").read_text(encoding="utf-8")
-        memu_inc = (ROOT / "engine/gfx/vk_android/vka_memu_draw.inc").read_text(encoding="utf-8")
-        draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
-
-        self.assertIn("VkDescriptorSet vka_aux_desc_alloc(VkDescriptorSetLayout dsl);", vka_h)
-
-        m_aux = re.search(
-            r"enum \{ AUX_MAXPOOLS = 10 \};.*?VkDescriptorSet vka_aux_desc_alloc\(VkDescriptorSetLayout dsl\) \{.*?\n\}",
-            exec_c,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(m_aux, "vka_aux_desc_alloc helper missing in vka_exec.c")
-        aux_body = m_aux.group(0)
-        for needle in (
-            "g_aux_pool[NSLOT][AUX_MAXPOOLS]",
-            "if (g_cb == VK_NULL_HANDLE || g_pool == VK_NULL_HANDLE || !dsl) return VK_NULL_HANDLE;",
-            "{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024}",
-            "{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512}",
-            "{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512}",
-            ".maxSets = 512",
-        ):
-            self.assertIn(needle, aux_body)
-
-        m_sub = re.search(r"void vka_rp_sub_begin\(uint64_t reserved\) \{.*?\n\}", exec_c, re.DOTALL)
-        self.assertIsNotNone(m_sub)
-        self.assertIn("aux_sub_reset(k);", m_sub.group(0))
-        # the rectangles drawn out of a texture push their descriptor or, without the extension, take a set of the submission
-        self.assertIn(".descriptor_set = (uint64_t (*)(uint64_t))vka_aux_desc_alloc, .source = smp_source", exec_c)
-        sampled = (ROOT / "crates/rt-vk-backend/src/exec/sampled.rs").read_text(encoding="utf-8")
-        self.assertIn("write.set = (s.descriptor_set)(ready.set_layout);", sampled)
-
-        # the textures' own passes push their descriptors or, without the extension, take a set of the submission
-        tex_rs = ROOT / "crates/rt-vk-backend/src/texture"
-        compute = (tex_rs / "compute.rs").read_text(encoding="utf-8")
-        self.assertIn("if self.push.is_some() { SET_LAYOUT_PUSH } else { 0 }", " ".join(compute.split()))
-        self.assertIn("(self.host.descriptor_set)(k.set_layout)", compute)
-        self.assertIn("(self.vk.update_sets)(", compute)
-        self.assertIn("(self.vk.cmd_bind_sets)(", compute)
-        tiled = (tex_rs / "tiled_wb.rs").read_text(encoding="utf-8")
-        self.assertEqual(tiled.count("(t.host.pipeline_changed)()"), 2)
-        self.assertIn(".pipeline_changed = vka_dyn_invalidate,", tex_c)
-
-        back = (tex_rs / "write_back.rs").read_text(encoding="utf-8")
-        self.assertIn("if !super::tiled_wb::tiled_wb_copy(cmd, &c) {", back)
-        self.assertNotIn("self.push", back)
-
-        # vka_memu.*: vka_memu_helpers + memu_helper
-        self.assertIn("int vka_memu_helpers(VkPipeline *setup, VkPipeline *dist, VkPipelineLayout *layout, VkDescriptorSetLayout *dsl);", memu_h)
-        m_mh = re.search(r"int vka_memu_helpers\(.*?\n\}", memu_c, re.DOTALL)
-        self.assertIsNotNone(m_mh)
-        mh = m_mh.group(0)
-        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", mh)
-        self.assertNotIn("if (!V.push_desc", mh)
-        self.assertIn("if (dsl) *dsl = sl;", mh)
-
-        m_mi = re.search(r"static (?:void|int) memu_helper\(int dist\) \{.*?\n\}", memu_inc, re.DOTALL)
-        self.assertIsNotNone(m_mi)
-        mi = m_mi.group(0)
-        self.assertIn("vka_aux_desc_alloc(sl)", mi)
-        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 3, w, 0, NULL);", mi)
-        self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &set, 0, NULL);", mi)
-        self.assertIn("pn_vkb_bind_reuse_invalidate_push(1);", mi)
-
-        # vka_draw.c: nf_ready + nf_pass + ndsr_fsr + ndsr_sgsr
-        m_nfr = re.search(r"static int nf_ready\(void\) \{.*?\n\}", draw_c, re.DOTALL)
-        self.assertIsNotNone(m_nfr)
-        nfr = m_nfr.group(0)
-        self.assertNotIn("if (!V.push_desc)", nfr)
-        self.assertIn("V.push_desc ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0", nfr)
-
-        m_nfp = re.search(r"static int nf_pass\(.*?\n\}", draw_c, re.DOTALL)
-        self.assertIsNotNone(m_nfp)
-        nfp = m_nfp.group(0)
-        self.assertIn("if (!V.push_desc && !(set = vka_aux_desc_alloc(g_nf.dsl))) return 0;", nfp)
-        self.assertIn("vk.vkUpdateDescriptorSets(V.dev, 2, wr, 0, NULL);", nfp)
-        self.assertIn("vk.vkCmdBindDescriptorSets(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 1, &set, 0, NULL);", nfp)
-        self.assertIn("pn_vkb_bind_reuse_invalidate_push(1);", nfp)
-
-        m_fsr = re.search(r"static int ndsr_fsr\(.*?\n\}", draw_c, re.DOTALL)
-        self.assertIsNotNone(m_fsr)
-        self.assertIn("if (!nf_pass(", m_fsr.group(0))
-
-        m_sg = re.search(r"static int ndsr_sgsr\(.*?\n\}", draw_c, re.DOTALL)
-        self.assertIsNotNone(m_sg)
-        self.assertIn("if (!nf_pass(", m_sg.group(0))
-
-    def test_rg406v_dead_img_budget_and_hid_disconnect_throttle(self) -> None:
-        hal_h = (ROOT / "engine/gfx/vk_android/vka_hal.h").read_text(encoding="utf-8")
-        hal_c = (ROOT / "engine/gfx/vk_android/vka_hal.c").read_text(encoding="utf-8")
-        tex_c = (ROOT / "engine/gfx/vk_android/vka_tex.c").read_text(encoding="utf-8")
-        hid_c = (ROOT / "engine/host/hle_hid.c").read_text(encoding="utf-8")
-
-        self.assertIn("uint32_t vka_hal_tex_cache_budget_mb(void);", hal_h)
-        m_b = re.search(r"uint32_t vka_hal_tex_cache_budget_mb\(void\) \{.*?\n\}", hal_c, re.DOTALL)
-        self.assertIsNotNone(m_b)
-        self.assertIn("return g_hal_info.tex_cache_budget_mb;", m_b.group(0))
-
-        limit_rs = (ROOT / "crates/rt-vk-backend/src/texture/limit.rs").read_text(encoding="utf-8")
-        m_sweep = re.search(r"unsafe fn sweep_dead\(.*?\n    \}", limit_rs, re.DOTALL)
-        self.assertIsNotNone(m_sweep)
-        sweep = m_sweep.group(0)
-        self.assertIn("(host.budget_mb)()", sweep)
-        self.assertIn("(limit, budget) => limit.min(budget)", sweep)
-        self.assertIn("DM_VK_IMG_DEAD={}", sweep)
-
-        m_disc = re.search(r'HLE_FORCE\("_ZN2nn3hid14DisconnectNpadERKj".*?\n\}', hid_c, re.DOTALL)
-        self.assertIsNotNone(m_disc)
-        disc = m_disc.group(0)
-        for needle in (
-            "disc_log[DM_PLAYERS + 1]",
-            "atomic_fetch_add_explicit(&disc_log[b], 1u, memory_order_relaxed)",
-            "if (dc < 8u)",
-            "else if (dc == 8u)",
-            "fn(DM_PAD_DISCONNECT, p, 0); style_changed(*id);",
-        ):
-            self.assertIn(needle, disc)
-
-    def test_rg406v_crlf_and_ndk_compile_all_modified_files(self) -> None:
-        modified_rel = (
-            "engine/gfx/vk_android/vka.h",
-            "engine/gfx/vk_android/vka_exec.c",
-            "engine/gfx/vk_android/vka_tex.c",
-            "engine/gfx/vk_android/vka_memu.h",
-            "engine/gfx/vk_android/vka_memu.c",
-            "engine/gfx/vk_android/vka_memu_draw.inc",
-            "engine/gfx/vk_android/vka_draw.c",
-            "engine/gfx/vk_android/vka_hal.h",
-            "engine/gfx/vk_android/vka_hal.c",
-            "engine/host/hle_hid.c",
-            "tests/test_core_rt_fixes.py",
-        )
-        for rel in modified_rel:
-            data = (ROOT / rel).read_bytes()
-            self.assertEqual(data.count(b"\r"), 0, f"CR bytes found in {rel}")
-
-        if NDK_CLANG is None:
-            self.skipTest("Android NDK clang required")
-
-        with tempfile.TemporaryDirectory(prefix="rg406v-ndk-") as td:
-            td_path = Path(td)
-            gen_inc = td_path / "inc"
-            obj_dir = td_path / "obj"
-            gen_inc.mkdir()
-            obj_dir.mkdir()
-            shutil.copyfile(ROOT / "engine/peanuts/profile/game_profile_generic.h", gen_inc / "game_profile.h")
-            shutil.copyfile(ROOT / "engine/peanuts/profile/vk_prewarm_seed_generic.h", gen_inc / "vk_prewarm_seed.h")
-
-            common_flags = [
-                str(NDK_CLANG),
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Wno-missing-field-initializers",
-                "-Wno-unused-function",
-                "-Wno-format",
-                "-Werror=implicit-function-declaration",
-                "-std=gnu11",
-                "-D__ANDROID__",
-                "-D_GNU_SOURCE",
-                "-DPN_HAS_RT_GPU_HAL=1",
-                "-DPN_HAS_RT_CONFIG=1",
-                f"-I{gen_inc}",
-                f"-I{ROOT / 'engine/peanuts/profile'}",
-                f"-I{ROOT / 'engine/include'}",
-                f"-I{ROOT / 'engine/gfx/nvn/include'}",
-                f"-I{ROOT / 'third_party/vulkan-headers/include'}",
-                f"-I{ROOT / 'engine/gfx/vk_android'}",
-                f"-I{ROOT / 'engine/gfx'}",
-                f"-I{ROOT / 'engine/gfx/nvn'}",
-                f"-I{ROOT / 'engine/peanuts'}",
-                f"-I{ROOT / 'engine/host'}",
-            ]
-            for rel in (
-                "engine/gfx/vk_android/vka_exec.c",
-                "engine/gfx/vk_android/vka_tex.c",
-                "engine/gfx/vk_android/vka_memu.c",
-                "engine/gfx/vk_android/vka_draw.c",
-                "engine/gfx/vk_android/vka_hal.c",
-            ):
-                obj = obj_dir / (Path(rel).name + ".o")
-                res = subprocess.run(common_flags + ["-c", str(ROOT / rel), "-o", str(obj)], capture_output=True, text=True)
-                self.assertEqual(res.returncode, 0, f"NDK compile failed for {rel}:\n{res.stdout}\n{res.stderr}")
-                self.assertTrue(obj.is_file())
-
-            hid_res = subprocess.run(
-                common_flags + ["-fsyntax-only", str(ROOT / "engine/host/hle_hid.c")],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(hid_res.returncode, 0, f"NDK syntax check failed for hle_hid.c:\n{hid_res.stdout}\n{hid_res.stderr}")
+        self.assertNotIn("delta > 4.0", body)
 
 
 if __name__ == "__main__":

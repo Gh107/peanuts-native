@@ -8,7 +8,13 @@
 #include "../include/pn_rt_env.h"
 
 #ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
-#define NOT_HERE(name) __attribute__((weak)) void name(void) { abort(); }
+// (labels, not functions: a comparison may have the module's own declarations of them)
+#ifdef __aarch64__
+#define NOT_HERE_(name) __asm__(".text\n.weak " #name "\n" #name ": brk #1\n");
+#else
+#define NOT_HERE_(name) __asm__(".text\n.weak " #name "\n" #name ": ud2\n");
+#endif
+#define NOT_HERE(name) NOT_HERE_(name)
 NOT_HERE(coop_disc_set) NOT_HERE(coop_env_node) NOT_HERE(coop_ldn_add_accept_filter) NOT_HERE(coop_ldn_close_ap)
 NOT_HERE(coop_ldn_close_station) NOT_HERE(coop_ldn_connect) NOT_HERE(coop_ldn_connect_private) NOT_HERE(coop_ldn_create_network)
 NOT_HERE(coop_ldn_create_network_private) NOT_HERE(coop_ldn_destroy_network) NOT_HERE(coop_ldn_disconnect) NOT_HERE(coop_ldn_disconnect_reason)
@@ -18,16 +24,18 @@ NOT_HERE(coop_ldn_scan) NOT_HERE(coop_ldn_security_parameter) NOT_HERE(coop_ldn_
 NOT_HERE(coop_ldn_state) NOT_HERE(coop_role) NOT_HERE(coop_room_snap) NOT_HERE(coop_vnet_bind)
 NOT_HERE(coop_vnet_connect) NOT_HERE(coop_vnet_fcntl) NOT_HERE(coop_vnet_getsockname) NOT_HERE(coop_vnet_getsockopt)
 NOT_HERE(coop_vnet_ioctl) NOT_HERE(coop_vnet_is) NOT_HERE(coop_vnet_recvfrom) NOT_HERE(coop_vnet_sendto)
-NOT_HERE(coop_vnet_setsockopt) NOT_HERE(coop_vnet_socket)
+NOT_HERE(coop_vnet_setsockopt) NOT_HERE(coop_vnet_socket) NOT_HERE(coop_vnet_close) NOT_HERE(coop_vnet_getpeername)
+NOT_HERE(coop_vnet_poll)
 #endif
 
 typedef struct { const char *name; void *fn; const char *why; int nothing; } old_hook;
-static old_hook old_hooks[160]; static int old_count;
+static old_hook old_hooks[256]; static int old_count;
 #undef HLE_FORCE
 #undef HLE_FORCE_BIG
-#define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); \
+#define OLD_HOOK(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); \
     __attribute__((constructor)) static void enter_##cname(void) { old_hooks[old_count++] = (old_hook){mangled, (void *)cname, why, !strcmp(#ret, "void")}; } static ret cname(__VA_ARGS__)
-#define HLE_FORCE_BIG HLE_FORCE
+#define HLE_FORCE OLD_HOOK
+#define HLE_FORCE_BIG OLD_HOOK
 // glibc writes a null %p as (nil), the phone's C library and Rust as 0x0
 #undef LOG
 #define LOG(fmt, ...) do { char *line_, *nil_; if (asprintf(&line_, "[dm] " fmt "\n", ##__VA_ARGS__) < 0) abort(); \

@@ -70,7 +70,7 @@ function	rs_ntx			moved	crates/rt-vk-backend/src/texture/upload/mapped.rs::tiles
 function	tbuf_rows_copy			moved	crates/rt-vk-backend/src/texture/upload/parts.rs::upload_rows	tests/test_vk_backend_c_state.py::test_textures	
 function	tbuf_rows_from			moved	crates/rt-vk-backend/src/texture/upload/parts.rs::buffer_rows	tests/test_vk_backend_c_state.py::test_textures	
 function	up_main			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::start	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
-function	up_parallel			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::share	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
+function	up_parallel			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::finish	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	
 function	up_part_do			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::run	tests/test_vk_backend_c_state.py::test_textures	
 function	up_rows			moved	crates/rt-texture/src/upload.rs::block_rows	tests/test_vk_backend_c_state.py::test_textures	
 function	up_run			moved	crates/rt-vk-backend/src/texture/upload/workers.rs::work	crates/rt-vk-backend/src/texture/upload/workers.rs::every_part_is_done_in_its_own_batch	

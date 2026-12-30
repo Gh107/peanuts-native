@@ -87,14 +87,15 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account audio audio_stream audren codec_video movie offline ro sf swkbd time)
+  foreach(service account audio audio_stream audren codec_video fs misc movie net offline ro sf swkbd time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
-  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get nxhost_cheat_set nxhost_cheat_status nxhost_cheats_reload dm_fs_save_busy front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
+      nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request nxhost_vk_readiness nxhost_vk_hal_probe nxhost_vk_conformance nxhost_conformance_run
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
@@ -112,7 +113,6 @@ endfunction()
 # Input, motion and rumble: engine/host/android (audio, AAC and H.264 are crates/rt-horizon's)
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
-set_property(SOURCE ${HOST}/hle_fs.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
 # Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch's log)
 # the RomFS read straight from the player's dumps (DM_ROMFS=nsp:..., engine/peanuts/peanuts_nsp.h, DM_NSP_DIRECT below): the image over the dumps and
 # the file of the importer that reads them (keys, containers, NCA sections; engine/peanuts/import); its AES, SHA-256, LZ4 and section maps come from librt_host.a. -O2 as the
@@ -230,6 +230,9 @@ function(nxhost_add tgt game)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
+    if(TESTLAB_INJECT_UPPER STREQUAL "DEVLOST")   # the conformance suite is Rust: it asks for this symbol (rt-vk-backend diag/host/conformance/hal.rs)
+      target_link_options(${tgt} PRIVATE -Wl,--defsym=testlab_inject_devlost=1)
+    endif()
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)   # PEANUTS: link with the C++ driver so libc++ comes in (the host is C)
   target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})
@@ -265,6 +268,9 @@ function(nxhost_add_generic tgt)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
+    if(TESTLAB_INJECT_UPPER STREQUAL "DEVLOST")   # the conformance suite is Rust: it asks for this symbol (rt-vk-backend diag/host/conformance/hal.rs)
+      target_link_options(${tgt} PRIVATE -Wl,--defsym=testlab_inject_devlost=1)
+    endif()
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)
   target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})

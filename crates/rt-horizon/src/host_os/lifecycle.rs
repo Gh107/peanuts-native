@@ -4,6 +4,7 @@
 //! code 143; this stops the background threads in order and ends with code 0.
 
 use super::Text;
+use super::cheats::dm_cheats_exit;
 use rt_config::log::log;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
@@ -20,7 +21,6 @@ unsafe extern "C" {
     safe fn diag_flush_repeats(try_only: c_int);
     /// `hle_hid.c`: `DM_REC`'s held state and buffered steps.
     safe fn dm_rec_finish();
-    safe fn dm_cheats_exit();
     safe fn dm_audio_suspend(on: c_int);
     safe fn dm_gfx_suspend(on: c_int);
 }

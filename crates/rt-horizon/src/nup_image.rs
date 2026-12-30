@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Port of igawa6's engine/host/nup_image.h.
-//! One package of a `.nup` file (`peanuts-docs/development/android/NUP.md`) or of a plaintext NSP as a RomFS image: the C host (`hle_fs.c`)
+//! One package of a `.nup` file (`peanuts-docs/development/android/NUP.md`) or of a plaintext NSP as a RomFS image: the host (`host_os/fs/image.rs`)
 //! and the companion (`rt-companion` `nup.rs`) look names up in its index as in any other image's. A raw file is read with `pread`. A compressed one
 //! is decompressed whole when it is opened and pinned until it is closed, then kept in a least recently used cache; a large one goes to an unlinked
 //! temporary file that is mapped read-only, outside the cache's budget.
@@ -47,8 +47,8 @@ const FILE: usize = 0x50;
 
 /// errno, and why.
 #[derive(Debug)]
-struct Error(c_int, Vec<u8>);
-type Res<T> = Result<T, Error>;
+pub(crate) struct Error(pub(crate) c_int, pub(crate) Vec<u8>);
+pub(crate) type Res<T> = Result<T, Error>;
 
 fn invalid(why: impl Into<Vec<u8>>) -> Error {
     Error(EINVAL, why.into())
@@ -68,26 +68,26 @@ fn mib(size: u64) -> u64 {
 }
 
 #[repr(C)]
-struct InBuffer {
+pub(crate) struct InBuffer {
     src: *const c_void,
     size: usize,
     pos: usize,
 }
 #[repr(C)]
-struct OutBuffer {
+pub(crate) struct OutBuffer {
     dst: *mut c_void,
     size: usize,
     pos: usize,
 }
 /// `nup_zstd` of `nup_image.h`: zstd's decompressor.
 #[repr(C)]
-struct Zstd {
-    decompress: unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize,
-    is_error: unsafe extern "C" fn(usize) -> u32,
-    error_name: unsafe extern "C" fn(usize) -> *const c_char,
-    new_stream: unsafe extern "C" fn() -> *mut c_void,
-    free_stream: unsafe extern "C" fn(*mut c_void) -> usize,
-    stream: unsafe extern "C" fn(*mut c_void, *mut OutBuffer, *mut InBuffer) -> usize,
+pub(crate) struct Zstd {
+    pub(crate) decompress: unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize,
+    pub(crate) is_error: unsafe extern "C" fn(usize) -> u32,
+    pub(crate) error_name: unsafe extern "C" fn(usize) -> *const c_char,
+    pub(crate) new_stream: unsafe extern "C" fn() -> *mut c_void,
+    pub(crate) free_stream: unsafe extern "C" fn(*mut c_void) -> usize,
+    pub(crate) stream: unsafe extern "C" fn(*mut c_void, *mut OutBuffer, *mut InBuffer) -> usize,
 }
 impl Zstd {
     /// What zstd says `code` is, or None for a size.
@@ -105,16 +105,16 @@ impl Zstd {
 
 /// `nup_platform` of `nup_image.h`.
 #[repr(C)]
-struct Platform {
-    sha256: unsafe extern "C" fn(*const c_void, usize, *mut u8),
+pub(crate) struct Platform {
+    pub(crate) sha256: unsafe extern "C" fn(*const c_void, usize, *mut u8),
     /// Null in a host without a decompressor: raw files read, a compressed one does not open.
-    zstd: Option<&'static Zstd>,
+    pub(crate) zstd: Option<&'static Zstd>,
     /// The bytes the cache of closed files may hold.
-    budget: u64,
+    pub(crate) budget: u64,
     /// Files of this size and more go to a temporary file; 0: none.
-    disk_min: u64,
+    pub(crate) disk_min: u64,
     /// Where: `TMPDIR`, or null.
-    temp: *const c_char,
+    pub(crate) temp: *const c_char,
 }
 
 // ---------- The spec ----------
@@ -472,7 +472,7 @@ fn zeroed(size: usize) -> Option<Vec<u8>> {
     Some(v)
 }
 
-fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
+pub(crate) fn open(spec: &[u8], platform: &Platform) -> Res<*mut Image> {
     let (path, selector) =
         split_fit(spec, FILE_MAX, SELECTOR_MAX).ok_or_else(|| invalid("not a .nup path"))?;
     let file = open_file(path).map_err(|e| {
@@ -612,14 +612,14 @@ struct Slots {
 
 /// An image's compressed files and their cache. It begins as `nup_aux` of `nup_image.h` does.
 #[repr(C)]
-struct Aux {
-    count: u64,
-    budget: u64,
+pub(crate) struct Aux {
+    pub(crate) count: u64,
+    pub(crate) budget: u64,
     /// The cache's bytes, pinned ones too. Written under the lock, as `decoded` is.
     held: AtomicU64,
     decoded: AtomicU64,
     /// `<file> package <selector>`, for messages.
-    what: [u8; 160],
+    pub(crate) what: [u8; 160],
     files: Vec<Stored>,
     zstd: Option<&'static Zstd>,
     disk_min: u64,
@@ -687,7 +687,7 @@ impl Aux {
     }
 
     /// The decompressed bytes of file `i`, pinned until [`Aux::unpin`]. Callers at the same time share one decompression.
-    fn pin(&self, fd: c_int, i: usize) -> Res<*const u8> {
+    pub(crate) fn pin(&self, fd: c_int, i: usize) -> Res<*const u8> {
         let mut slots = self.slots();
         while slots.of[i].loading {
             slots = self
@@ -728,7 +728,7 @@ impl Aux {
         }
         Ok(p)
     }
-    fn unpin(&self, i: usize) {
+    pub(crate) fn unpin(&self, i: usize) {
         let mut slots = self.slots();
         slots.of[i].pins = slots.of[i].pins.saturating_sub(1);
         self.trim(&mut slots);
@@ -957,7 +957,7 @@ fn map(file: &File, size: usize) -> io::Result<Map> {
 
 /// The record `kind` of a package's metadata (2: control.nacp): a base or update package of a .nup file. Both numberings are read, SPEC §5's and the one
 /// that starts at 0.
-fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
+pub(crate) fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
     let (path, selector) = split_fit(spec, FILE_MAX, SELECTOR_MAX)?;
     let file = open_file(path).ok()?;
     let mut head = [0; 0x80];
@@ -1025,7 +1025,7 @@ fn meta_record(spec: &[u8], kind: u32) -> Option<Vec<u8>> {
     None
 }
 
-// ---------- What the C host calls (nup_image.h) ----------
+// ---------- What the companion and the tests call (nup_image.h) ----------
 
 unsafe extern "C" fn release(aux: *mut c_void) {
     if !aux.is_null() {
@@ -1053,7 +1053,7 @@ unsafe fn copy_out(text: &[u8], to: *mut c_char, size: usize) {
 /// # Safety
 /// `spec` is a C string; `file` and `selector` are writable for `file_size` and `selector_size` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nup_split(
+pub(crate) unsafe extern "C" fn nup_split(
     spec: *const c_char,
     file: *mut c_char,
     file_size: usize,
@@ -1073,6 +1073,10 @@ unsafe extern "C" fn nup_split(
     1
 }
 
+pub(crate) fn is_spec(spec: &[u8]) -> bool {
+    split_fit(spec, FILE_MAX, SELECTOR_MAX).is_some()
+}
+
 /// # Safety
 /// `spec` is null or a C string.
 #[unsafe(no_mangle)]
@@ -1082,7 +1086,7 @@ unsafe extern "C" fn nup_is_spec(spec: *const c_char) -> c_int {
     }
     // SAFETY: the contract.
     let spec = unsafe { CStr::from_ptr(spec) }.to_bytes();
-    split_fit(spec, FILE_MAX, SELECTOR_MAX).is_some().into()
+    is_spec(spec).into()
 }
 
 /// The descriptor `fd:<n>/<name>` names: 1, 0 for a path, or -1 with `EBADF` for one that is not open.
@@ -1090,7 +1094,7 @@ unsafe extern "C" fn nup_is_spec(spec: *const c_char) -> c_int {
 /// # Safety
 /// `file` is a C string, `fd` writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nup_fd_spec(file: *const c_char, fd: *mut c_int) -> c_int {
+pub(crate) unsafe extern "C" fn nup_fd_spec(file: *const c_char, fd: *mut c_int) -> c_int {
     // SAFETY: the contract.
     let file = unsafe { CStr::from_ptr(file) }.to_bytes();
     let Some(n) = descriptor(file) else {
@@ -1110,7 +1114,7 @@ unsafe extern "C" fn nup_fd_spec(file: *const c_char, fd: *mut c_int) -> c_int {
 /// # Safety
 /// `spec` is a C string, `platform` as `nup_image.h` fills it, `why` writable for `size` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nup_image_open_host(
+pub(crate) unsafe extern "C" fn nup_image_open_host(
     spec: *const c_char,
     platform: &Platform,
     why: *mut c_char,
@@ -1130,7 +1134,12 @@ unsafe extern "C" fn nup_image_open_host(
 /// # Safety
 /// `m` is an open image of [`nup_image_open_host`]'s, `i` the `a` of one of its compressed entries, `why` writable for `size` bytes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nup_z_get(m: *mut Image, i: u64, why: *mut c_char, size: usize) -> *const u8 {
+pub(crate) unsafe extern "C" fn nup_z_get(
+    m: *mut Image,
+    i: u64,
+    why: *mut c_char,
+    size: usize,
+) -> *const u8 {
     // SAFETY: the contract.
     let (fd, aux) = unsafe { ((*m).fd, &*(*m).aux.cast::<Aux>()) };
     aux.pin(fd, i as usize).unwrap_or_else(|Error(e, text)| {
@@ -1146,7 +1155,7 @@ unsafe extern "C" fn nup_z_get(m: *mut Image, i: u64, why: *mut c_char, size: us
 /// # Safety
 /// As for [`nup_z_get`].
 #[unsafe(no_mangle)]
-unsafe extern "C" fn nup_z_put(m: *mut Image, i: u64) {
+pub(crate) unsafe extern "C" fn nup_z_put(m: *mut Image, i: u64) {
     // SAFETY: the contract.
     unsafe { &*(*m).aux.cast::<Aux>() }.unpin(i as usize);
 }

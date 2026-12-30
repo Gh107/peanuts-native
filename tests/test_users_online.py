@@ -167,6 +167,8 @@ class Wiring(unittest.TestCase):
         for name in ('pi_rustendo.xml', 'pi_openpak.xml'):
             self.assertTrue((drawable / name).is_file(), name + ' missing')
         self.assertIn('Icons.tile(tile, p.iconName());', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('catalogGameCount(', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('OnlineText.supportedGames(', src(ONLINE / 'OnlineServicesPage.java'))
         self.assertIn('public String iconName() { return "rustendo"; }', src(ONLINE / 'RustendoProvider.java'))
         self.assertIn('public String iconName() { return "openpak"; }', src(ONLINE / 'OpenPakProvider.java'))
 

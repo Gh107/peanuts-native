@@ -354,7 +354,7 @@ static void exec_program_setup(JNIEnv *env) {
     g_ep_class = (*env)->NewGlobalRef(env, k); g_ep_exec = m;
     nxhost_exec_program_callback(exec_program_cb, NULL);
 }
-// ---- A save the game could not write (hle_fs.c front_save_failed): the game's thread goes on at once, a thread of this shim has SaveFailed.say say it ----
+// ---- A save the game could not write (host_os/fs.rs front_save_failed): the game's thread goes on at once, a thread of this shim has SaveFailed.say say it ----
 static jclass g_sf_class; static jmethodID g_sf_say;
 static void *save_failed_thread(void *err) {
     JNIEnv *env = NULL; JavaVMAttachArgs a = {JNI_VERSION_1_6, "nxsavefailed", NULL};
@@ -650,7 +650,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_overlayState(JNIEnv *env, jcl
 // generating, -1 unavailable; "-2 ..." when this host has no frame generation)
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_frameGenSet(JNIEnv *env, jclass cls, jboolean on, jint mult, jint target, jint flow) {
     (void)env; (void)cls;
-    if (nxhost_framegen_request) nxhost_framegen_request(on, mult, target, flow);   // live control keeps them (vka_ctl.c)
+    if (nxhost_framegen_request) nxhost_framegen_request(on, mult, target, flow);   // live control keeps them (rt-vk-backend diag/host/live.rs)
     else if (nxhost_framegen_set) nxhost_framegen_set(on, mult, target, flow);
 }
 JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_frameGenStatus(JNIEnv *env, jclass cls) {
@@ -925,13 +925,13 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_decoupleSet(JNIEnv *env, jcla
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_hold60Set(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; if (nxhost_fps_hold60_set) nxhost_fps_hold60_set(on ? 1 : 0); }
 // A cheat on or off by its key, live from the in-game panel's Cheats section (Native.cheatSet): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host
 #pragma weak nxhost_cheat_set
-int nxhost_cheat_set(const char *key, int on);   // hle_cheats.c dm_cheat_set
+int nxhost_cheat_set(const char *key, int on);   // host_os/cheats.rs dm_cheat_set
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_cheatSet(JNIEnv *env, jclass cls, jstring key, jboolean on) {
     (void)cls; if (!nxhost_cheat_set) return -2;
     char *k = jstr(env, key); int r = k ? nxhost_cheat_set(k, on ? 1 : 0) : -1; free(k); return r;
 }
 // every cheat's state for the in-game panel (Native.cheatStatus, as UTF-8 bytes: a cheat's name may hold a character outside the BMP) and a reload of the
-// merged cheat file while the game runs (Native.cheatsReload): engine/peanuts/peanuts_cheats.inc. A host without them: no bytes, -2
+// merged cheat file while the game runs (Native.cheatsReload): crates/rt-horizon/src/host_os/cheats/code.rs. A host without them: no bytes, -2
 #pragma weak nxhost_cheat_status
 size_t nxhost_cheat_status(char *out, size_t cap);
 #pragma weak nxhost_cheats_reload

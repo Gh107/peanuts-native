@@ -21,7 +21,7 @@ function	HLE_FORCE_BIG(_ZNK2nn3mii8Database12UpdateLatestEPNS0_8CharInfoEi)			mo
 function	HLE_FORCE_BIG(_ZNK2nn3mii8Database6ExportEPvm)			moved	crates/rt-horizon/src/host_os/mii.rs::export	crates/rt-horizon/src/host_os/mii.rs::database_service	Android Mii service
 function	HLE_FORCE_BIG(_ZNK2nn3mii8Database8GetCountEi)			moved	crates/rt-horizon/src/host_os/mii.rs::count	crates/rt-horizon/src/host_os/mii.rs::database_service	Android Mii service
 function	HLE_FORCE_BIG(_ZNK2nn3mii8Database8GetIndexEPiRKNS0_8CharInfoE)			moved	crates/rt-horizon/src/host_os/mii.rs::index	crates/rt-horizon/src/host_os/mii.rs::database_service	Android Mii service
-function	dm_mii_standin			moved	crates/rt-horizon/src/host_os/mii.rs::dm_mii_standin	crates/rt-horizon/src/host_os/mii.rs::model_files	Android Mii service
+function	dm_mii_standin			moved	crates/rt-horizon/src/host_os/fs/mii_model.rs::stand_in	crates/rt-horizon/src/host_os/fs/mii_model.rs::model_files	Android Mii service
 function	mii_db			moved	crates/rt-horizon/src/host_os/mii.rs::mii_db	crates/rt-horizon/src/mii.rs::database_limits	Android Mii service
 function	mii_db_load			moved	crates/rt-horizon/src/host_os/mii.rs::mii_db_load	crates/rt-horizon/src/mii.rs::database_limits	Android Mii service
-function	mii_write			moved	crates/rt-horizon/src/host_os/mii.rs::mii_write	crates/rt-horizon/src/host_os/mii.rs::model_files	Android Mii service
+function	mii_write			moved	crates/rt-horizon/src/host_os/fs/mii_model.rs::mii_write	crates/rt-horizon/src/host_os/fs/mii_model.rs::model_files	Android Mii service

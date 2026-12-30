@@ -15,8 +15,17 @@ public final class OnlineText {
     public static final String PEANUTS_ONLINE = "Peanuts Online";
     public static final String ONLINE_SERVICE = "Online service";
     public static final String ONLINE_SERVICES = "Online services";
+    public static final String ONLINE_SERVICES_INTRO = "Connect an account to play supported games online.";
     public static final String OPEN_SERVICES = "Open online services";
     public static final String NOT_CONNECTED_ANY = "Not connected";
+    public static final String STATUS_CONNECTED = "Connected";
+    public static final String STATUS_NOT_CONNECTED = "Not connected";
+    public static final String STATUS_EXPIRED = "Sign in again";
+    public static final String STATUS_SIGNING_IN = "Signing in";
+    public static final String CLOUD_SAVES_BADGE = "Cloud saves";
+    public static final String LOBBY_YOUR = "In your lobby";
+    public static final String LOBBY_THIS = "In this lobby";
+    public static final String LOBBY_CODE_HINT = "Share with friends to join";
     public static final String SIGNING_IN = "Signing in";
     public static final String SIGN_IN = "Sign in", VERIFY = "Verify";
     public static final String EMAIL_OR_HANDLE = "Email or handle", PASSWORD = "Password";
@@ -276,6 +285,24 @@ public final class OnlineText {
     }
     public static String reportOnlineLine(String provider) { return "Tell us if online play worked on " + provider + "."; }
     public static String reportHint(String provider) { return "Attach your newest game run log on GitHub so online play can be marked tested for " + provider + "."; }
+    public static String supportedGames(int count) {
+        if (count <= 0) return null;
+        return count == 1 ? "1 supported game" : count + " supported games";
+    }
+    public static String onlinePlayers(int players, int lobbies) {
+        if (players <= 0) return null;
+        String who = players == 1 ? "1 player online" : players + " players online";
+        if (lobbies <= 0) return who;
+        return players + " online, " + (lobbies == 1 ? "1 lobby" : lobbies + " lobbies");
+    }
+    public static String liveNow(int players) {
+        if (players <= 0) return null;
+        return players + " online";
+    }
+    public static String playedSessionsLine(long sessions, String when) {
+        String count = sessions == 1 ? "1 session" : sessions + " sessions";
+        return when == null || when.isEmpty() ? count : count + ", " + when;
+    }
 
     public static List<String> samplePlayers(String lines) { return NextendoText.players(lines); }
 }

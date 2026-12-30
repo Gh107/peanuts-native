@@ -78,7 +78,7 @@ the rest after it is unambiguous. Tools take these wherever they take the matchi
 `<file>.nup:<selector>/romfs` (also `<file>.nup:<selector>` and plain `<file>.nup`, both meaning that package's RomFS), and
 `pack.tsv` writes the full `/romfs` form.
 
-## Host (engine/host/hle_fs.c, crates/rt-horizon/src/nup_image.rs)
+## Host (crates/rt-horizon/src/host_os/fs.rs, crates/rt-horizon/src/nup_image.rs)
 
 - `DM_ROMFS` may be `<file>.nup` or `<file>.nup:<selector>`. The mount reads the TOC, checks it, and maps the chosen
   package's `romfs_dir` subtree onto the same in-memory index a RomFS image (DMROMFS1) uses, so lookups, listings and
@@ -89,12 +89,12 @@ the rest after it is unambiguous. Tools take these wherever they take the matchi
   back what compression saved; the largest is 53 MiB and only 8 are over 16 MiB (one decompresses in tens of ms).
 - zstd: `DM_NUP_ZSTD` (app/host/CMakeLists.txt, the unit tests) links third_party/zstd. The Mac and iOS hosts are
   built without it: raw files read, a compressed file fails to open with a red line.
-- Tests: `make -C engine/host/tests GAME=<id> run` (t_fs "NUP container": a .nup written in C from the spec). Against a real
-  dump: `build/t_nup_dump <file>.nup:<selector>/romfs <that package's RomFS folder>` reads every file through hle_fs.c and
+- Tests: `python3 tests/test_services_old_c.py TestServicesOldC.test_fs` (`crates/rt-horizon/tests/old_c/compare_fs_service.c`: a .nup written in C from the spec, `tests/native/nup_fixture.h`). Against a real
+  dump: `t_nup_dump <file>.nup:<selector>/romfs <that package's RomFS folder>` (`tests/native/t_nup_dump.c`, built by `tests/fs_host.py`) reads every file as a game does and
   compares it (DKB update 458752: 77,342 files, 8.55 GiB, all equal; base and DLC too).
 - `DM_AOC_DIR/<index>.nup` (a file or a symbolic link to the `.nup`): add-on content `<index>` is the addon package whose
   title ID's low 12 bits equal `<index>` (pack_android.py's index is `tid - app - 0x1000`, the same number). Checked
-  before `<index>.img` and `<index>/`. The add-on list (`hle_misc.c` `aoc_load`) counts `<index>.nup` as it counts `<index>.img`
+  before `<index>.img` and `<index>/`. The add-on list (`host_os/misc/add_on.rs`) counts `<index>.nup` as it counts `<index>.img`
   (before 2026-11-08 it skipped it, so a `.nup` game's add-on was linked but not reported as owned).
 
 ## A .nup used where it is
@@ -108,7 +108,7 @@ works (`/proc/self/fd/<n>` reopened by path is not reliable on every provider). 
   (`F_DUPFD_CLOEXEC`), reads with pread only (the position the duplicates share never matters) and closes it with the image; a
   descriptor that is not open is refused. `<name>` is for messages. `DM_ROMFS=fd:<n>/<name>:update/<v>/romfs`; the add-on link
   `DM_AOC_DIR/<index>.nup` is a symbolic link whose target is `fd:<n>/<name>` (nothing is there: `aoc_dir` reads it with
-  readlink). Tests: t_fs "NUP container" (an update and a zstd file through the descriptor, its position unmoved, the add-on
+  readlink). Tests: `compare_fs_service.c` and `packer/tests/test_nsp.py` (an update and a zstd file through the descriptor, its position unmoved, the add-on
   link, a closed descriptor refused).
 - Tools: `DM_NUP_FD=<fd>:<path>` (`nup.py` `fd_of`, `open_fd`, `stat`): that path, compared after realpath, is read through a
   duplicate of `<fd>` whether or not anything is there, so `pack_android.py`, `pack_dump.py` and `shader_split.py` take the

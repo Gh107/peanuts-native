@@ -17,9 +17,12 @@ final class NextendoHistory {
     /** One game in a history; icon: its picture's address on nextendo.network, or null */
     static final class Played {
         final String titleId, name, icon;
-        final long seconds, lastPlayed;
+        final long seconds, lastPlayed, sessions;
         Played(String titleId, String name, String icon, long seconds, long lastPlayed) {
-            this.titleId = titleId; this.name = name; this.icon = icon; this.seconds = seconds; this.lastPlayed = lastPlayed;
+            this(titleId, name, icon, seconds, lastPlayed, 0);
+        }
+        Played(String titleId, String name, String icon, long seconds, long lastPlayed, long sessions) {
+            this.titleId = titleId; this.name = name; this.icon = icon; this.seconds = seconds; this.lastPlayed = lastPlayed; this.sessions = sessions;
         }
     }
 
@@ -30,13 +33,17 @@ final class NextendoHistory {
 
     static List<Played> parse(Map<String, Object> json) {
         List<Played> out = new ArrayList<>();
-        for (Object o : NextendoJson.list(json, "history")) {
+        List<Object> rows = NextendoJson.list(json, "history");
+        if (rows.isEmpty()) rows = NextendoJson.list(json, "games");
+        for (Object o : rows) {
             if (out.size() >= NextendoFriends.MAX) break;
             Map<String, Object> h = NextendoJson.asObj(o);
             String id = NextendoFriends.titleId(NextendoJson.str(h, "title_id", 16));
             if (id == null) continue;
             out.add(new Played(id, NextendoJson.text(h, "name", 80), NextendoImages.address(NextendoJson.str(h, "icon", 512)),
-                    Math.max(0, Math.min(NextendoJson.num(h, "seconds", 0), 100L * 365 * 24 * 3600)), Math.max(0, Math.min(NextendoJson.num(h, "last_played", 0), System.currentTimeMillis() / 1000 + 86_400))));   // seconds: a day ahead at most (no overflow later)
+                    Math.max(0, Math.min(NextendoJson.num(h, "seconds", 0), 100L * 365 * 24 * 3600)),
+                    Math.max(0, Math.min(NextendoJson.num(h, "last_played", 0), System.currentTimeMillis() / 1000 + 86_400)),
+                    Math.max(0, Math.min(NextendoJson.num(h, "sessions", 0), 1_000_000L))));
         }
         return out;
     }

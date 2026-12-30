@@ -48,7 +48,7 @@ As Peanuts Native grew to **271 game profiles** and **650+ environment switches*
 | Vulkan Texture Monolith | `vka_tex.c` (~480 KB, 165 env/switch reads, +2,368 lines since `v0.1.5`) | Residency, format remakes, dirty tracking, and Adreno assumptions tangled in one mutable global state pool |
 | Vulkan Draw Monolith | `vka_draw.c` (~404 KB, 247 env/switch reads, +1,435 lines since `v0.1.5`) | Hot-path draw submission executed dense flag branch trees on every draw call for every title |
 | NVN Frontend Monolith | `hle_nvn.c` (~373 KB, 101 env/switch reads, +743 lines since `v0.1.5`) | ABI thunks, command recording, and `g_ft` resource tracking coupled without pool finalize cleanup |
-| Other Engine Monoliths | `vka_pso.c` (245 KB), `vka_mem.c` (198 KB), `vka_exec.c` (197 KB), `vka_spvpatch.c` (194 KB), `hle_thread.c` (158 KB), `hle_fs.c` (152 KB) | Difficult ownership auditing, multi-GB RAM growth during long play runs, and synchronization contention |
+| Other Engine Monoliths | `vka_pso.c` (245 KB), `vka_mem.c` (198 KB), `vka_exec.c` (197 KB), `vka_spvpatch.c` (194 KB), `hle_thread.c` (158 KB), `host_os/fs.rs` (152 KB) | Difficult ownership auditing, multi-GB RAM growth during long play runs, and synchronization contention |
 | Switch Sprawl vs Gates | 650+ rows in `env_switches.tsv` with only 4 active Vulkan-only default gates (`257/271` profiles at `baseline = 0`) | Host, NVN, audio, co-op, and packer changes impacted all 271 titles immediately on app release |
 | Python Packer Monoliths | `shader_split.py` (430 KB), `patch_nso.py` (250 KB), `vk_android_spv.py` (132 KB), `pack_android.py` (128 KB) | High heap peaks triggering Scudo OOM crashes on large titles (Ori, Batman), plus embedded CPython and 400 MB PC Conda |
 | Android App Monoliths | `Library.java` (244 KB), `GameActivity.java` (178 KB), `PackService.java` (148 KB), `MainActivity.java` (132 KB), 128+ `Class.forName` calls | UI, build orchestration, and host lifecycle mixed behind fragile runtime string reflection |
@@ -128,13 +128,15 @@ One topic per crate, and dependencies point one way (`scripts/check_crate_layers
 
 | Layer | Crates | May depend on |
 |---|---|---|
-| base | `rt-config` (switches), `rt-gpu-hal` (backend facts and defaults), `rt-ir` (the command format) | no workspace crate |
-| runtime | `rt-memory`, `rt-rendergraph`, `rt-scheduler`, `rt-pso`, `rt-texture`, `rt-framegen`, `rt-companion`, `rt-horizon` | base crates only, never another runtime crate |
-| backend | `rt-vk-backend` (the Vulkan output), `rt-nvn` (the NVN front end) | base and runtime crates, never each other |
+| base | `rt-config` (switches), `rt-gpu-hal` (backend facts and defaults), `rt-ir` (the command format), `arm32-core` (32-bit games: the decoder, IR, interpreter and guest state that Prepare and the runtime share) | no workspace crate |
+| runtime | `rt-memory`, `rt-rendergraph`, `rt-scheduler`, `rt-pso`, `rt-texture`, `rt-framegen`, `rt-companion`, `rt-horizon`, `rt-multiplayer` | base crates only, never another runtime crate |
+| backend | `rt-vk-backend` (the Vulkan output), `rt-nvn` (the NVN front end), `rt-arm32` (the runtime of 32-bit games) | base and runtime crates, never each other |
 | link | `rt-host` (the one static library a host binary links, `librt_host.a`) | base, runtime and backend crates |
-| build | `archives`, `shader-split`, `spv-passes`, `rewriter`, `android-pack-jni`, `peanuts-pack`, `golden`, `nx-romfs` | build crates and `rt-config` |
+| build | `archives`, `shader-split`, `spv-passes`, `rewriter`, `android-pack-jni`, `peanuts-pack`, `golden`, `nx-romfs`, `arm32-xlate` (translates a 32-bit game's code) | build crates, `rt-config` and `arm32-core` |
 | tool | `nvn-ir-gen`, `conformance` | base crates only |
 | testhost | `desktop-host` (the replay's conformance run on an x86_64 Linux desktop, testlab level 2) | base, runtime, backend and tool crates; no crate depends on it |
+
+The three `arm32` names are agreed for 32-bit games and are not in the tree yet. `rt-arm32` reaches the NVN front end the way a game does, by name through the host's import tables (the `swhle` and `swforce` sections), so it needs no dependency on `rt-nvn`.
 
 A new crate takes its layer in the script's table, or the check fails; dev-dependencies are no layers (tests may use any crate). A runtime part that needs another one (a draw or pipeline crate on `rt-memory`, say) moves the shared piece down into a base crate instead. Every C header cbindgen writes into `engine/include/` has a test in its crate that compares it with cbindgen's output. Only `rt-host` is a static library (no other crate builds one), so a host binary carries one copy of `std` and of each crate (static libraries per crate each brought their own `std`, allocator and panic handler, and the linker kept whichever it met first). A runtime crate the host needs joins `crates/rt-host` and `PN_RT_PARTS` in `app/host/CMakeLists.txt`.
 
@@ -171,7 +173,7 @@ Every Switch title flows through two decoupled pipelines: an offline or on-devic
 
 1. **Startup configuration (`crates/rt-config`):** `pn_engine_config_from_env` resolves `profile/profile.bin` (compiled from `profile/runtime.toml`), active `engine_baseline` / `engine_holds`, and any diagnostic overrides once into an immutable `PnEngineConfig`. Every C/C++ file under `engine/gfx/` and `engine/host/` reads typed fields without calling `getenv()` (deny-by-default in `scripts/check_no_hotpath_env.py`, exceptions with a reason in `scripts/hotpath_env_allowlist.tsv`).
 2. **Hardware classification (`crates/rt-gpu-hal`):** `pn_hal_evaluate` inspects `VkDriverId`, vendor ID, extension availability, and per-format BC1 to BC7 capabilities to select a `PnGpuBackend`, `PnMemStrategy` (`PlacedMap`, `ExportedAlias`, or `ShadowBufferPool`), `PN_QUIRK_*` flags, image cache ceiling (`PnDeviceTier`), and LSFG defaults.
-3. **Frame pacing and live telemetry (`vka_perf.c`, `vka_ctl.c`):** Interactive quick-menu toggles update lock-free `PnLiveControls` atomics via `pn_live_controls_apply_kv` without stalling draw threads. Every 5 seconds, `vka_perf.c` feeds live thermal severity and available RAM into `pn_hal_adapt_step`, adjusting LSFG flow budget (`65 -> 55 -> 42 -> pause`) and image cache eviction smoothly.
+3. **Frame pacing and live telemetry (`rt-vk-backend diag/host/perf`, `rt-vk-backend diag/host/live.rs`):** Interactive quick-menu toggles update lock-free `PnLiveControls` atomics via `pn_live_controls_apply_kv` without stalling draw threads. Every 5 seconds, `rt-vk-backend diag/host/perf` feeds live thermal severity and available RAM into `pn_hal_adapt_step`, adjusting LSFG flow budget (`65 -> 55 -> 42 -> pause`) and image cache eviction smoothly.
 4. **Zero-idle extensions (`crates/rt-companion`):** `pn_companion_is_active()` returns `0` when no `PnRuntimeExtension` is registered, causing `rt-companion`'s `host.rs` to bypass companion ticks with zero locks, allocations, or threads.
 
 ## Thermal and power discipline

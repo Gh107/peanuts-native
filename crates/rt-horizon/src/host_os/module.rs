@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The loader's modules as `dm.h` declares them: main, the SDK, the game's other NSOs and its NROs, all mapped at start.
+
+use crate::ue_cvar::PnUeCvar;
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::sync::atomic::{AtomicI32, AtomicU32};
+
+/// `module_t` of `dm.h`, whose assertions hold it to these places. The atomic fields change while the game runs.
+#[repr(C)]
+pub struct Module {
+    name: [c_char; 16],
+    pub base: *mut u8,
+    pub size: usize,
+    pub text_end: u64,
+    ro_off: u64,
+    pub data_off: u64,
+    pub key_page_off: u64,
+    pub key_page_size: u64,
+    ue_malloc_vt: u64,
+    ue_malloc_slot: c_uint,
+    ue: [u64; 7],
+    fps_target_ptr: u64,
+    fps_target_field: u32,
+    ue_cvar: [PnUeCvar; 8],
+    n_ue_cvar: c_int,
+    fps_state_off: u64,
+    fps_limit_state_off: u64,
+    fpslocker: [u64; 2],
+    fpslocker_active: [AtomicU32; 2],
+    fpslocker_plan: *mut c_void,
+    /// The rewriter's patch area relative to the base, below 0 before it.
+    pub patch_off: i64,
+    image: [u64; 3],
+    back: [u64; 2],
+    build_id: [c_char; 33],
+    key_idx: [c_uint; 4],
+    symbols: [*const c_void; 3],
+    nsym: c_uint,
+    symh: *mut u32,
+    symh_mask: c_uint,
+    init: [u64; 4],
+    nro: c_int,
+    loaded: AtomicI32,
+    sha256: [u8; 32],
+    nro_size: u32,
+    pristine: *mut u8,
+    pristine_len: usize,
+    loads: AtomicU32,
+    hook: c_int,
+}
+// SAFETY: written while the modules are loaded, before anything here runs, but for the atomic fields.
+unsafe impl Sync for Module {}
+const _: () = {
+    use std::mem::offset_of;
+    assert!(size_of::<Module>() == 792);
+    assert!(offset_of!(Module, patch_off) == 536 && offset_of!(Module, build_id) == 584);
+    assert!(offset_of!(Module, nro) == 720);
+};
+
+unsafe extern "C" {
+    // loader.c
+    static g_mod: *const Module;
+    static g_nmod: c_int;
+}
+
+impl Module {
+    pub fn name(&self) -> &CStr {
+        // SAFETY: the loader ends it with a 0.
+        unsafe { CStr::from_ptr(self.name.as_ptr()) }
+    }
+
+    /// The first 16 bytes of the NSO's build ID in hex, empty for older rewriters' output.
+    pub fn build_id(&self) -> &CStr {
+        // SAFETY: as above.
+        unsafe { CStr::from_ptr(self.build_id.as_ptr()) }
+    }
+
+    pub fn is_nro(&self) -> bool {
+        self.nro != 0
+    }
+}
+
+/// All of them. The loader makes the list before anything here runs, and never moves it.
+pub fn modules() -> &'static [Module] {
+    // SAFETY: the loader's list and its length; the fields read here never change once a module is mapped.
+    unsafe {
+        if g_mod.is_null() {
+            return &[];
+        }
+        std::slice::from_raw_parts(g_mod, usize::try_from(g_nmod).unwrap_or(0))
+    }
+}
+
+/// main's build ID, empty for none.
+pub fn main_build() -> &'static CStr {
+    let main = modules().iter().find(|m| m.name() == c"main");
+    main.map_or(c"", Module::build_id)
+}

@@ -817,7 +817,7 @@ typedef struct PnEpochGateInfo {
 } PnEpochGateInfo;
 
 /**
- * Lock-free atomic state shared between the Android quick-menu JNI bridge, `vka_ctl.c`, and render/host threads.
+ * Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
  *
  * 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
  */
@@ -1203,6 +1203,10 @@ typedef struct PnLiveControls {
      * `DM_VK_UPLOAD_MT_MIN`: minimum upload size in bytes for multi-threaded deswizzle (default `262144`).
      */
     PN_ATOMIC(uint32_t) upload_mt_min;
+    /**
+     * `DM_VK_ASTC_KEEP_MB`: MiB of ASTC blocks kept by the BCn blocks they were made from (`-1` = by the device's memory, `0` = none).
+     */
+    PN_ATOMIC(int32_t) astc_keep_mb;
     /**
      * `DM_VK_NANSCAN_DUMP`: NVN format parsed from `<hex>x<w>`.
      */
@@ -2663,7 +2667,7 @@ typedef struct PnTexConfig {
 } PnTexConfig;
 
 /**
- * Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `vka_nanscan.c`).
+ * Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`).
  */
 typedef struct PnExecConfig {
     /**
@@ -3246,7 +3250,7 @@ void pn_rt_config_hal_force_flags_env(bool *force_shadow,
                                       bool *force_bcn_fallback);
 
 /**
- * Reads `DM_VK_FD_ALIAS` without latching global config (used by `vka_readiness.c` / `vka_fd_alias.h`).
+ * Reads `DM_VK_FD_ALIAS` without latching global config (used by `rt-vk-backend diag/host/readiness.rs` / `vka_fd_alias.h`).
  */
 bool pn_rt_config_fd_alias_env(void);
 
@@ -3258,7 +3262,7 @@ bool pn_rt_config_fd_alias_env(void);
 bool pn_rt_config_force_no_vstores_env(void);
 
 /**
- * Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).
+ * Reads `DM_THERMAL_CAP` without latching global config (used by `rt-vk-backend diag/host/perf`).
  */
 bool pn_rt_config_thermal_cap_env(void);
 
@@ -3314,14 +3318,15 @@ const char *pn_rt_config_str_or(PnConfigStrId id, const char *fallback);
 uintptr_t pn_rt_config_live_str(PnConfigStrId id, char *out, uintptr_t cap);
 
 /**
- * Updates the live string for `id` (called from `vka_ctl.c` on live `env KEY=VALUE`).
+ * Updates the live string for `id` (called from `rt-vk-backend diag/host/live.rs` on live `env KEY=VALUE`).
  * Passing `NULL` or `""` clears the live string.
  *
  * # Safety
  *
  * `val` must be null or a valid NUL-terminated C string.
  */
-void pn_rt_config_set_live_str(PnConfigStrId id, const char *val);
+void pn_rt_config_set_live_str(PnConfigStrId id,
+                               const char *val);
 
 /**
  * Checks whether a `vka_auto.h` switch key was explicitly set in startup env (`auto_env_set_mask`).

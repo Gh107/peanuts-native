@@ -27,7 +27,6 @@ TRACK_B_C_FILES = (
     "vka_bcn_fallback.c",
     "vka_shadow.c",
     "vka_rt_config.c",
-    "vka_ctl.c",
     "vka_framegen.c",
     "lsfg/lsfg_chain.c",
     "vka_dev.c",
@@ -42,10 +41,6 @@ TRACK_B_C_FILES = (
     "vka_imgmem.c",
     "vka_sparse.c",
     "vka_shader.c",
-    "vka_selftest.c",
-    "vka_capture.c",
-    "vka_nanscan.c",
-    "vka_perf.c",
     "vka_worker.c",
     "vka_fsr3.c",
     "vka_dlss.c",
@@ -95,22 +90,20 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertNotIn("VKA_ENV", bcn_c)
 
     def test_vka_ctl_syncs_pn_live_controls_and_framegen_queries_hal(self) -> None:
-        ctl_c = (VKA_DIR / "vka_ctl.c").read_text(encoding="utf-8")
+        ctl = (ROOT / "crates/rt-vk-backend/src/diag/live_switches.rs").read_text(encoding="utf-8")
         fg_c = (VKA_DIR / "vka_framegen.c").read_text(encoding="utf-8")
 
-        self.assertIn("pn_engine_config.h", ctl_c)
-        self.assertIn("struct PnLiveControls *live = vka_rt_live();", ctl_c)
-        self.assertIn("atomic_store_explicit(&live->", ctl_c)
-        self.assertIn("atomic_fetch_add_explicit(&live->generation, 1u, memory_order_acq_rel);", ctl_c)
-        for field in (
-            "live->lsfg_enabled",
-            "live->lsfg_flow_pct",
-            "live->fsr_enabled",
-            "live->crt_mode",
-            "live->picture_size_pct",
-            "live->pretransform",
+        self.assertIn("live.$field.store($value, Release)", ctl)
+        self.assertIn("live.generation.fetch_add(1, AcqRel);", ctl)
+        for key, field in (
+            ("DM_LSFG", "lsfg_enabled"),
+            ("DM_VK_FSR", "fsr_enabled"),
+            ("DM_VK_CRT", "crt_mode"),
+            ("DM_VK_PICTURE_SIZE", "picture_size_pct"),
+            ("DM_VK_PRETRANSFORM", "pretransform"),
         ):
-            self.assertIn(field, ctl_c)
+            self.assertIn(f'b"{key}" => set!({field}, ', ctl)
+        self.assertRegex(ctl, r'b"DM_LSFG_FLOW" => set!\(\s*lsfg_flow_pct,')
 
         self.assertIn('#include "vka_hal.h"', fg_c)
         self.assertIn("vka_hal_recommended_flow_pct()", fg_c)
@@ -240,7 +233,7 @@ class HalRtMigrationTests(unittest.TestCase):
     def test_live_adapt_shadow_telemetry_and_radv_timeline_skip(self) -> None:
         vka_hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
         vka_hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
-        vka_perf_c = (VKA_DIR / "vka_perf.c").read_text(encoding="utf-8")
+        pace = (ROOT / "crates/rt-vk-backend/src/diag/host/perf/pace.rs").read_text(encoding="utf-8")
         vka_fg_c = (VKA_DIR / "vka_framegen.c").read_text(encoding="utf-8")
         vka_dev_c = (VKA_DIR / "vka_dev.c").read_text(encoding="utf-8")
 
@@ -248,8 +241,8 @@ class HalRtMigrationTests(unittest.TestCase):
             self.assertIn(sym, vka_hal_h)
             self.assertIn(sym, vka_hal_c)
 
-        self.assertIn("vka_hal_live_adapt_tick(", vka_perf_c)
-        self.assertIn("vka_shadow_stats(", vka_perf_c)
+        self.assertIn("vka_hal_live_adapt_tick(status, 0, 0)", pace)
+        self.assertIn("vka_shadow_stats(", pace)
         self.assertIn("vka_hal_live_lsfg_flow_pct()", vka_fg_c)
         self.assertIn("vka_hal_live_lsfg_paused()", vka_fg_c)
         self.assertIn("vka_hal_defaults()->skip_timeline_probe", vka_dev_c)   # the RADV rule is the HAL's (crates/rt-gpu-hal defaults.rs)

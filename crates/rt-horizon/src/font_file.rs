@@ -32,7 +32,7 @@ fn tables(font: &[u8]) -> usize {
 /// The button-label patcher also needs the record's location so it can
 /// update its checksum after changing a table. Accept the first matching
 /// record and check its range before C builds any pointers into the font.
-fn table(font: &[u8], tag: &[u8; 4]) -> Option<(u32, u32, usize)> {
+pub(crate) fn table(font: &[u8], tag: &[u8; 4]) -> Option<(u32, u32, usize)> {
     let directory = font.get(HEADER..)?;
     let mut records = directory
         .chunks_exact(RECORD)
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn pn_hz_font_table(
 }
 
 /// OpenType adds big-endian words modulo 2^32 with zero padding at the tail.
-fn checksum(data: &[u8]) -> u32 {
+pub(crate) fn checksum(data: &[u8]) -> u32 {
     let mut words = data.chunks_exact(4);
     let sum = words
         .by_ref()
@@ -193,7 +193,7 @@ fn segmented(table: &[u8], cp: u32) -> Option<u32> {
     None
 }
 
-fn glyph(cmap: &[u8], cp: u32) -> Option<u32> {
+pub(crate) fn glyph(cmap: &[u8], cp: u32) -> Option<u32> {
     let records = usize::from(short(cmap, 2)?);
     for record in cmap[4..].chunks_exact(8).take(records) {
         let Some(table) = cmap.get(word(record, 4) as usize..) else {
@@ -352,7 +352,7 @@ fn charstrings_at(cff: &[u8]) -> Option<usize> {
     None
 }
 
-fn swap_charstrings(cff: &mut [u8], glyphs: [u32; 4], pairs: i32) -> Option<()> {
+pub(crate) fn swap_charstrings(cff: &mut [u8], glyphs: [u32; 4], pairs: i32) -> Option<()> {
     let start = charstrings_at(cff)?;
     let (index, _) = cff_index(cff.get(start..)?)?;
     let mut strings = Vec::new();

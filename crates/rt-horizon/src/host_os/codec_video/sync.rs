@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// 'DmCS': a sync handle the host made.
 const HANDLE: u32 = 0x5343_6d44;
-/// `DM_SYNC_NEVER` of `hle.h`: GameChat's camera pictures, which never come (`hle_misc.c`).
+/// `DM_SYNC_NEVER` of `hle.h`: GameChat's camera pictures, which never come (`host_os/misc.rs`).
 const NEVER: u32 = 0x4e43_6d44;
 
 /// `nn::gs::NativeSyncHandle`: a buffer of a decoder, at one of its releases.

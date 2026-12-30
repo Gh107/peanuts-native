@@ -63,7 +63,7 @@ public final class ModStore {
         public boolean hasExefsPatches() { return nonEmpty(exefsPatches()); }
 
         // files for the game's add-on content (#633): aoc/<index>/romfs, one folder per add-on (its title ID's last three hex digits), read first by
-        // that add-on's mount (DM_AOC_OVERLAY_<index>, hle_fs.c MountAddOnContent), never by the game's own rom
+        // that add-on's mount (DM_AOC_OVERLAY_<index>, host_os/fs.rs MountAddOnContent), never by the game's own rom
         public File addOnRomfs(int index) { return new File(new File(new File(dir, "aoc"), Integer.toString(index)), "romfs"); }
         /** The add-on indexes this mod has files for, ascending (empty for none) */
         public List<Integer> addOns() {

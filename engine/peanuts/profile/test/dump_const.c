@@ -74,7 +74,7 @@ int main(void) {
     printf("nd16_pass_end=%d\n", (int)DM_GAME_ND16_PASS_END);
 // END GENERATED: scalar-dump
     { static const char *mods[] = DM_GAME_MODULES; for (int i = 0; i < DM_GAME_NMOD; i++) printf("modules[%d]=%s\n", i, mods[i]); }
-    { static const struct { const char *build, *ver; } dv[] = {DM_GAME_DISPLAY_VERSIONS};   // real call sites wrap it in braces (hle_sdk16.c:16, hle_cheats.c:1719); no NDISPLAY_VERSIONS counterpart, sizeof is the count
+    { static const struct { const char *build, *ver; } dv[] = {DM_GAME_DISPLAY_VERSIONS};   // real call sites wrap it in braces (hle_sdk16.c:16, host_os/cheats.rs:1719); no NDISPLAY_VERSIONS counterpart, sizeof is the count
       int n = (int)(sizeof(dv) / sizeof(dv[0]));
       for (int i = 0; i < n; i++) printf("display_versions[%d]=%s,%s\n", i, dv[i].build, dv[i].ver); }
     { static const struct { const char *build; unsigned long long wfn, hfn; unsigned w, h; } wf[] = DM_GAME_WINDOW_FN;

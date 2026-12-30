@@ -1,43 +1,30 @@
 # Adding a conformance scenario
 
-The conformance suite (`engine/gfx/vk_android/vka_conformance.c`, run by `app/host/nxconformance.c`) emits a
+The conformance suite (`crates/rt-vk-backend/src/diag/host/conformance.rs`, run by `app/host/nxconformance.c`) emits a
 `peanuts-conformance/2` report. `scripts/testlab.py` judges that report off-device against
 `tests/conformance/scenarios.toml`, the known-failure lists and the device baselines. This guide is the end-to-end
 checklist: write the scenario, emit metrics, declare budgets, add known entries, re-baseline a device, and prove the
 scenario catches a bug with a compile-time injection.
 
-New logic goes in Rust, exposed through a thin C ABI; C is only for the harness in `vka_conformance.c` (the
-scenario's `run_*` function, command recording and metric fields). `crates/conformance` is the off-device judge
-and has no C ABI or link into `libnxhost.so`; unless you add that wiring, put the scenario's check logic in an
-existing Rust crate that already has a C ABI and is linked into the host (`crates/rt-gpu-hal` is the one the host
-already links; `gfx.clear.readback` is its first direct use from `vka_conformance.c`). Export the function through
-`engine/include/pn_gpu_hal.h`, regenerated from `crates/rt-gpu-hal` with `cargo install cbindgen` once and
-`cbindgen --config cbindgen.toml --crate rt-gpu-hal --output ../../engine/include/pn_gpu_hal.h`. Guard the call with
-the crate's `PN_HAS_*` macro and return `CONF_SKIP` when the Rust library is not
-linked so the C file still compiles standalone. Do not add a new `.c`, `.cpp` or `.h` file under `engine/` or
-`app/host/`: `scripts/check_no_new_c_subsystems.py` rejects that. Keep all messages in English and never commit a
-device serial or local path.
+The suite and its checks are Rust (`crates/rt-vk-backend/src/diag/host/conformance/`), built for the phone and for the
+desktop replay (feature `c-host`). `crates/conformance` is the off-device judge and has no link into `libnxhost.so`.
+Do not add a new `.c`, `.cpp` or `.h` file under `engine/` or `app/host/`: `scripts/check_no_new_c_subsystems.py` rejects
+that. Keep all messages in English and never commit a device serial or local path.
 
 ## 1. Write the scenario
 
-- Put new logic in Rust in the linked crate with a C ABI, then add a new `static conf_status_t run_<name>(ANativeWindow
-  *w, conf_res_t *out)` function to the existing `engine/gfx/vk_android/vka_conformance.c` and call it from there.
-  Edit existing C files only; do not add a new `.c`, `.cpp` or `.h` file.
-- Add or reuse fields in `conf_res_t` and `metrics_mask` bits in `vka_conformance.c`; register the scenario in
-  `k_scenarios[]` with `id`, `version`, `category`, `description` and its run function. Start with `ensure_vka(out)`
-  so a device without Vulkan reports `SKIP`. `metrics_mask` bits 0..31 are already used by the existing scenarios;
-  start new bits at `1ull << 32`.
-- Keep the on-device numeric limits as literals in the C run function (for example `out->diff > 1`), even when the
-  Rust helper also checks them: `c_limits_match_scenarios_toml` in `crates/conformance/tests/judging.rs` reads the
-  literal from the C function body to compare it with `scenarios.toml`.
-- Size the command buffer from the sum of the scenario's `conf_rec` records (`4096` is the common value);
-  `conf_rec` returns `NULL` on overflow.
-- Return `CONF_PASS`, `CONF_FAIL`, `CONF_SKIP` or `CONF_PASS_FALLBACK`; put a short human-readable result in
-  `out->detail` and the measured values in the metric fields. Set `out->path` and `out->simulated` when the scenario
-  is a fallback path.
-- Emit metrics in `jmetrics()`: every result has `"metrics": { ... }`. Use JSON numbers only (booleans as `0`/`1`),
-  snake_case names and unit suffixes where there is a unit: `_mb` (MiB), `_b` (bytes), `_ms`, `_c` (degrees C), `_w`
-  (watts). Emit a key only when its measurement was actually reached; omit unmeasured metrics rather than writing `0`.
+- Add a function `fn my_scenario(suite: &mut Suite, out: &mut Outcome) -> Status` to the file of its area (`hal.rs`,
+  `memory.rs`, `textures.rs`, `passes.rs`, `draws.rs`) and its row to `SCENARIOS` in `conformance.rs`: ID, category,
+  function. The replay is started before it (`vka_init`), and a device where it cannot start reports `SKIP`.
+- `conformance/scene.rs` has guest memory (`Pool`), a queue, textures, samplers and a textured triangle (`Scene`), which
+  are given back when they go out of scope. `List` records commands with the payload types of `rt-ir`.
+- Keep the on-device numeric limits as literals in the function `scenarios.toml` names as its `source`:
+  `device_limits_match_scenarios_toml` in `crates/conformance/tests/judging.rs` reads them there.
+- Return `Status::Pass`, `Status::Fail` or `Status::Skip`; put a short human-readable result in `out.detail`. Set `out.path` and
+  `out.simulated` when the scenario takes a path of its own; a pass on a fallback path becomes `PASS-FALLBACK`.
+- Emit metrics with `out.number`, `out.flag` (`0`/`1`) and `out.decimal`: they appear in `"metrics": { ... }` in the order they are
+  added. Names are snake_case with unit suffixes where there is a unit: `_mb` (MiB), `_b` (bytes), `_ms`, `_c` (degrees C),
+  `_w` (watts). Emit one only when its measurement was actually reached; omit unmeasured metrics rather than writing `0`.
   Keep the report schema string `peanuts-conformance/2` and scenario `version = 1` while only adding metrics.
 
 ## 2. Declare budgets
@@ -47,7 +34,7 @@ Add one table per scenario to `tests/conformance/scenarios.toml`:
 ```toml
 [scenario."my.scenario"]
 version = 1
-source = "engine/gfx/vk_android/vka_conformance.c:run_my_scenario"
+source = "crates/rt-vk-backend/src/diag/host/conformance/textures.rs:my_scenario"
 budgets = [
   { metric = "bad_count", eq = 0 },
   { metric = "rss_delta_mb", max = 8.0 },
@@ -63,7 +50,7 @@ A budget rule needs `metric` and at least one of `min`, `max` or `eq` (inclusive
 listed metrics equal the given values. `tracked` rules compare against the same device key's baseline, never an
 absolute number. `spread_cap_pct` is optional on a tracked rule; it caps the tolerance widened by the baseline's
 repeat spread and defaults to 30. A row whose status is `SKIP` is never budget-judged. Keep the numbers in
-`scenarios.toml` equal to the on-device limits in `vka_conformance.c`; `c_limits_match_scenarios_toml` in
+`scenarios.toml` equal to the on-device limits in the scenario's function; `device_limits_match_scenarios_toml` in
 `crates/conformance/tests/judging.rs` extracts each numeric limit from the C function and compares it with the
 matching budget. Do not raise a budget to make a failing scenario pass: fix the code or record a known failure.
 
@@ -77,7 +64,7 @@ while the plain conformance run does not apply it.
 
 Adding a scenario also touches the conformance test fixtures and callers that hardcode the scenario list:
 
-- `ALL_IDS`, `metric_sets()` and the `c_limits_match_scenarios_toml` checks in
+- `ALL_IDS`, `metric_sets()` and the `device_limits_match_scenarios_toml` checks in
   `crates/conformance/tests/judging.rs`; the counts and ids in `tests/runner_cli.rs` and
   `tests/state_combine.rs`; the tests derive the scenario count from `scenarios.toml`, so
   `cargo test -p conformance` flags only the places that still name a new id.
@@ -157,7 +144,8 @@ Injected reports print `[injected=<name>]` on compare/rejudge verdict lines and 
 ## 5. Prove the scenario catches a bug
 
 Inject a deliberate regression into the real engine code the scenario exercises, not into the scenario's checking
-code. Put it in an existing engine file behind `#ifdef TESTLAB_INJECT_<NAME>`, so a default build compiles unchanged,
+code. Put it in an existing engine file behind `#ifdef TESTLAB_INJECT_<NAME>` (for Rust code, a linker symbol asked for with a
+weak reference, as `devlost` in `conformance/hal.rs`), so a default build compiles unchanged,
 defines no `TESTLAB_INJECT_*` macro and reads no runtime environment variable. The `TESTLAB_INJECT` CMake option in
 `app/host/CMakeLists.txt` is a string defaulting to empty; a name such as `leak` adds `-DTESTLAB_INJECT_LEAK=1` to
 `nxhost` and `nxconformance`.

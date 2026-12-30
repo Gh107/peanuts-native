@@ -223,7 +223,7 @@ def build(name: str, lib: str | None, exe: Path, tmp: str, inputs='inputs.c', fl
         if 'OLD_RULES\n' in stubs:
             stubs = stubs.replace('OLD_RULES\n', earlier('45065ac86e', 'nvn_fstep.h') + earlier('6b44744891', 'nvn_pace.h'))
         text = stubs + SETS[name][0](lambda path: (tree / path).read_text(encoding='utf-8')) + game
-    include = [tree / NVN, tree / NVN / 'include', tree / 'engine/include', here, HERE]
+    include = [tree / NVN, tree / 'archive/c-reference' / NVN, tree / NVN / 'include', tree / 'engine/include', here, HERE]
     program(name, text, lib, exe, tmp, include, flags)
 
 

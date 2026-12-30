@@ -131,7 +131,8 @@ public final class OnlineStatus {
         else if (!offered) r = Reason.NOT_VERIFIED;
         else if (!signedIn) r = Reason.SIGNED_OUT;
         else if (requiresCatalog && !catalogRead) r = Reason.CATALOG_UNKNOWN;
-        else if (requiresCatalog && (catalogGame == null || !catalogGame.enabled)) r = Reason.NOT_VERIFIED;
+        else if (catalogGame != null && !catalogGame.enabled) r = Reason.NOT_VERIFIED;
+        else if (requiresCatalog && catalogGame == null) r = Reason.NOT_VERIFIED;
         else if (installed == null || installed.trim().isEmpty()) r = Reason.BUILD_UNKNOWN;
         else if (effectiveGame != null && !accepts(effectiveGame, installed)) r = Reason.NEEDS_UPDATE;
         else if (refused != null && refused.refusal()) r = refused;

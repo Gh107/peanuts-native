@@ -33,7 +33,7 @@ unsafe extern "C" {
     safe fn vka_panel_tick(period: u64) -> u64;
     // vka_exec.c
     safe fn gpb_set_frame(frame: u64);
-    // vka_capture.c (`DM_NVN_CAPTURE`)
+    // rt-vk-backend diag/host/capture.rs (`DM_NVN_CAPTURE`)
     fn nvn_cap_present(t: *const PnNvnTexture, crop: *const c_int);
     // rt-horizon host_os/vi.rs: the crop the game last gave its layer, 0 for none; the layer's frame history
     fn dm_vi_layer_crop(crop: *mut c_int);

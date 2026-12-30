@@ -599,6 +599,17 @@ public final class Profile {
     /** Clears the cached profile list so newly installed `.pnk` kits take effect without an app restart. */
     public static synchronized void reload() { all = null; }
 
+    /** Title ID to {@code online_play} row across the merged APK, signed feed index, and installed {@code .pnk} kits. */
+    public static java.util.Map<String, String> onlinePlayRows() {
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (Profile p : all()) {
+            if (p.onlinePlay != null && !p.onlinePlay.trim().isEmpty()) {
+                out.put(p.titleId, p.onlinePlay);
+            }
+        }
+        return Collections.unmodifiableMap(out);
+    }
+
     // PEANUTS begin: which of the merged table's games the APK's own table lacks (a build kit added it: Kits.overlay). The APK's table is read here on purpose,
     // as the one list of what this APK itself carries; everything else reads the merged table (all)
     static List<Profile> kitAdded(List<Profile> merged, String apkTable) {

@@ -48,7 +48,7 @@ static pn_sdkinit_force: [super::ForceEntry; 7] = [
     super::ForceEntry {
         name: c"_ZN2nn3aoc10InitializeEv".as_ptr(),
         function: aoc_initialize as *const c_void,
-        why: c"add-on content (DLC) service: no session opened (no service process); the owned list comes from the aoc interface in hle_misc.c (Reign of the Warlock, non-empty)".as_ptr(),
+        why: c"add-on content (DLC) service: no session opened (no service process); the owned list comes from the aoc interface in host_os/misc.rs (Reign of the Warlock, non-empty)".as_ptr(),
     },
     super::ForceEntry {
         name: c"_ZN2nn3err26InitializeContextWriterApiEv".as_ptr(),

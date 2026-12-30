@@ -1,7 +1,7 @@
-// eventfd unit test (hle_net.c): the counter's read / write semantics, the semaphore flag, nonblocking reads and their errno (the socket error code and the C library's),
+// eventfd unit test (crates/rt-horizon/src/host_os/net.rs): the counter's read / write semantics, the semaphore flag, nonblocking reads and their errno (the socket error code and the C library's),
 // poll and select readiness, a poll woken by a write from another thread, fcntl's O_NONBLOCK, close, and that other descriptors are offline sockets (a poll on one reports nothing ready).
 // gRPC's poller (The Legend of Zelda: Ocarina of Time) checks for an eventfd, then drains one with EAGAIN and EINTR handled as on Linux. Expected values are written by hand.
-#include "../hle_net.c"
+#include "../../../tests/native/host_hooks.h"
 // the native waits (hle_thread.c dm_thread_native_wait) a Poll's waits are bracketed with: entries, and the sleeps and eventfd waits made inside one
 static __thread int t_native; static _Atomic int g_native_in, g_slept_in, g_slept_out;
 void dm_thread_native_wait(int entering) { if (entering) { t_native++; g_native_in++; } else if (t_native > 0) t_native--; else abort(); }
@@ -32,7 +32,7 @@ int main(void) {
     int fd = h_sk_EventFd(5, 6);
     CHECK(h_sk_EventFdRead(fd, &v) == 0 && v == 5, "read takes the initial value");
     g_errno = 0;
-    CHECK(h_sk_EventFdRead(fd, &v) == -1 && t_skerr == SK_EAGAIN_OFF && g_errno == LIBC_EAGAIN, "an empty nonblocking read: EAGAIN (socket code 35, errno 11)");   // no co-op node, FreeBSD's 35 (hle_net.c SK_EAGAIN_OFF)
+    CHECK(h_sk_EventFdRead(fd, &v) == -1 && t_skerr == SK_EAGAIN_OFF && g_errno == LIBC_EAGAIN, "an empty nonblocking read: EAGAIN (socket code 35, errno 11)");   // no co-op node, FreeBSD's 35 (SK_EAGAIN_OFF)
     CHECK(h_sk_EventFdWrite(fd, 2) == 0 && h_sk_EventFdWrite(fd, 3) == 0, "writes add");
     CHECK(h_sk_EventFdRead(fd, &v) == 0 && v == 5, "read takes their sum and resets");
     CHECK(h_sk_EventFdWrite(fd, UINT64_MAX) == -1 && g_errno == LIBC_EINVAL, "writing 2^64-1: EINVAL");

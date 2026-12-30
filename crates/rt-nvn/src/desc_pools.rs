@@ -641,7 +641,7 @@ pub extern "C" fn pn_nvn_dp_release(texture: bool, pool: *const c_void) {
     tables(|t| t.of(texture).0.release(pool.addr()));
 }
 
-/// A captured descriptor pool's bases, as its Initialize gave them (`vka_replay.c`, which runs without the game).
+/// A captured descriptor pool's bases, as its Initialize gave them (`rt-vk-backend diag/host/frame_replay.rs`, which runs without the game).
 pub extern "C" fn pn_nvn_dp_put(pool: *const c_void, tex_base: i32, samp_base: i32) {
     tables(|t| {
         t.textures.put(pool.addr(), tex_base);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The path functions of engine/host/hle_fs.c (new_fs_paths.h, cut out of it by tests/test_fs_paths_old_c.py) with rt-horizon's rules under them, against the C they were
+// The path functions of the last hle_fs.c (new_fs_paths.h, cut out of it by tests/test_fs_paths_old_c.py) with rt-horizon's rules under them, against the C they were
 // (old_fs_paths.h): the same random guest paths to both, and the same answer, errno, host path and lookups from each. It also fails when a case was never reached.
 #include <errno.h>
 #include <pthread.h>

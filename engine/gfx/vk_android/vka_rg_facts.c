@@ -130,7 +130,7 @@ void vka_rg_leave(int parked) {
     pn_rg_shadow_done(g_rep.graph, g_sub);
     if (++g_ndone == 500 || !(g_ndone % 2000)) vka_rg_log_summary();
 }
-void vka_rg_log_summary(void) { char b[1024]; if (g_rep.graph && RG_LIVE_ON() && pn_rg_shadow_summary(g_rep.graph, b, sizeof b)) VLOG("render graph comparison: %s", b); }   // also at a replay's end (vka_replay.c)
+void vka_rg_log_summary(void) { char b[1024]; if (g_rep.graph && RG_LIVE_ON() && pn_rg_shadow_summary(g_rep.graph, b, sizeof b)) VLOG("render graph comparison: %s", b); }   // also at a replay's end (rt-vk-backend diag/host/frame_replay.rs)
 void vka_rg_end(uint32_t bits) { if (vka_rg_n && g_rep.compares) pn_rg_shadow_end(g_rep.graph, g_sub, vka_rg_at, bits); }
 void vka_rg_cond(uint32_t outcome) { if (vka_rg_n) pn_rg_shadow_cond(g_rep.graph, g_sub, outcome); }
 int vka_rg_quiet(void) { return vka_rg_n && (g_rep.rules & PN_RG_RULE_B3_END_NARROW) && pn_rg_plan_quiet(g_rep.graph, g_sub, vka_rg_at); }   // PEANUTS: rule B3, a pass begun at the record replayed may overlap the passes before it (vka_gbar.c); not seen: vertex, index or indirect reads of memory a render target also holds

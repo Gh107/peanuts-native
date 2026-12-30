@@ -140,7 +140,7 @@ keeps every image the replay fills from the capture as the GPU's (`speicher-exp-
 with 0 pixels off, with the limit and without it; on those four frames GPU 35.7 to 48.1 ms, within the old build's own spread
 without the limit. The replay had left the filled images whose content was not the GPU's to the cache, which evicted them
 under the limit (165 images, 154 MiB on `wonder-course-a`) and made them again from the pools' bytes, not the captured
-pixels; the replay now keeps every image it fills as the GPU's (`fill_tex` in `vka_replay.c`, `0671a85270`). That costs the
+pixels; the replay now keeps every image it fills as the GPU's (`fill_tex` in `rt-vk-backend diag/host/frame_replay.rs`, `0671a85270`). That costs the
 replay three things the live run does with such images: a limit run no longer evicts them, a GPU write into their storage no
 longer uploads them again, and a buffer copy into them is no longer mirrored into their storage. No corpus frame takes the
 last two paths; a frame that does would differ from its live frame, and its replay should exit 1. Such images also count as

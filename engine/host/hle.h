@@ -58,7 +58,7 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
             "    adrp x16, " PLAT_ASM_PAGE(cname) "\n    add x16, x16, " PLAT_ASM_PAGEOFF(cname) "\n    b " PLAT_ASM_SYM(dm_bigstack_enter) "\n"); \
     PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)(uintptr_t)cname##_bs, why}; \
     static ret cname(__VA_ARGS__)
-#if defined(__x86_64__)   // the unit tests on a PC: no arm64 stub, HLE_FORCE's own lines (hle_fs.c makes that name mean this one)
+#if defined(__x86_64__)   // the unit tests on a PC: no arm64 stub, HLE_FORCE's own lines
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__); PLAT_TABLE(swforce) static const hle_force_ent hle_force_##cname = {mangled, (void *)cname, why}; static ret cname(__VA_ARGS__)
 #endif
@@ -86,7 +86,7 @@ static inline int dm_fps_elapsed_step(void) {
 int dm_movie_playing(void);   // rt-horizon host_os/movie.rs: a video decoder of the SDK's movie library handed out a picture in the last half second (the frame step then holds 30 fps)
 void dm_audio_suspend(int on);
 void dm_audio_reset(void);   // iOS media services reset: recreate the outputs' streams (rt-horizon host_os/audio_out.rs)
-// An nn::gs::NativeSyncHandle (16 bytes, magic first) the host made that never signals: GameChat's camera pictures, which never come (no camera; hle_misc.c). nn::gs::TryWaitNativeSync (rt-horizon host_os/codec_video) reads it as not reached
+// An nn::gs::NativeSyncHandle (16 bytes, magic first) the host made that never signals: GameChat's camera pictures, which never come (no camera; host_os/misc.rs). nn::gs::TryWaitNativeSync (rt-horizon host_os/codec_video) reads it as not reached
 #define DM_SYNC_NEVER 0x4e436d44u   // 'DmCN'
 int hle_signal_event_handle(uint32_t write_end);                        // hle_thread.c: signal a kernel event by its write end (any thread); 0 when the handle is gone
 uint32_t hle_new_event(uint32_t *write_end);   // hle_thread.c: a new kernel event's read end (a service's handle copied to its client); its write end in *write_end, none when NULL (never signaled)

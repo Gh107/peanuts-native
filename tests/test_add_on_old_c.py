@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The add-on content list of rt-horizon (add_on) against the C of engine/host/hle_misc.c it was ported from (crates/rt-horizon/tests/old_c)."""
+"""The add-on content list of rt-horizon (add_on) against the C of engine/host it was ported from (crates/rt-horizon/tests/old_c)."""
 
 import unittest
 

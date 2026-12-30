@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The conformance suite's checks that draw through the replay and read every texel back (`vka_conformance.c`). Each says what
+//! The conformance suite's checks that draw through the replay and read every texel back (`diag/host/conformance.rs`). Each says what
 //! it needs (`pn_vkb_conf_draws`): C makes the textures and the programs, `pn_vkb_conf_draw` records, submits and judges.
 //!
 //! - **`tex.layers`:** a colour table whose planes one draw fills, an instance each, as Pokémon Legends: Z-A does.
@@ -26,7 +26,7 @@ use rt_ir::{
     OP_SCISSOR, OP_SET_RT, OP_VIEWPORTS, PBindProgram, PBindState, PClearColor, PClearDs, PCopyB2t,
     PCopyT2t, PDraw, PScissor, PSetRt, PViewports,
 };
-use rt_pso::module::library::{Entry, FS};
+use rt_pso::module::library::{Bind, Entry, FS};
 use rt_texture::format::{PnFormatPlan, PnTexDecode};
 use rt_texture::layout::{flag, target};
 use std::ffi::{CStr, c_char};
@@ -130,8 +130,7 @@ fn pipeline_counts() -> PnVkbPipelineCounts {
 
 /// Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
 /// 1 missed, 0 did not, -1 not measured.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_cold_miss() -> i32 {
+pub fn pn_vkb_conf_cold_miss() -> i32 {
     COLD_MISS.load(Ordering::Relaxed)
 }
 
@@ -166,9 +165,71 @@ fn decode_of(format: i32) -> Option<PnTexDecode> {
     known.then_some(plan.decode)
 }
 
-/// The shader library of the checks (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each.
-fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
+/// A shader library (dmsh_abi_vk.h): `chains` are the build's two, 16 bytes each, `name` is its game and its inputs. `data` lies
+/// behind the modules, [`behind`] them.
+pub(super) fn image(
+    chains: [[u8; 16]; 2],
+    name: &[u8],
+    entries: &[Entry],
+    binds: &[Bind],
+    modules: &[&[u8]],
+    data: &[u8],
+) -> Vec<u8> {
     const HEAD: usize = 128;
+    let bindings = HEAD + size_of_val(entries);
+    let records = bindings + size_of_val(binds);
+    let blob = (records + 16 * modules.len()).next_multiple_of(16);
+    let size = behind(modules) + data.len();
+    let mut o = Vec::with_capacity(blob + size);
+    let mut field = [0; 16];
+    field[..name.len()].copy_from_slice(name);
+    let words = |o: &mut Vec<u8>, w: &[u32]| o.extend(w.iter().flat_map(|w| w.to_le_bytes()));
+    o.extend_from_slice(b"MSVK");
+    words(&mut o, &[1]);
+    for field in [chains[0], chains[1], field, field] {
+        o.extend(field);
+    }
+    words(
+        &mut o,
+        &[
+            entries.len() as u32,
+            HEAD as u32,
+            binds.len() as u32,
+            bindings as u32,
+            modules.len() as u32,
+            records as u32,
+        ],
+    );
+    o.extend((blob as u64).to_le_bytes());
+    o.extend((size as u64).to_le_bytes());
+    o.resize(HEAD, 0);
+    // SAFETY: integers without a gap between them.
+    unsafe {
+        let raw = |p: *const u8, n| std::slice::from_raw_parts(p, n);
+        o.extend_from_slice(raw(entries.as_ptr().cast(), size_of_val(entries)));
+        o.extend_from_slice(raw(binds.as_ptr().cast(), size_of_val(binds)));
+    }
+    let mut at = 0;
+    for m in modules {
+        words(&mut o, &[at as u32, m.len() as u32, m.len() as u32, 0]);
+        at += m.len().next_multiple_of(16);
+    }
+    o.resize(blob, 0);
+    for m in modules {
+        o.extend_from_slice(m);
+        o.resize(o.len().next_multiple_of(16), 0);
+    }
+    o.extend_from_slice(data);
+    o
+}
+
+/// Where the data behind these modules lies in an [`image`]'s blob.
+pub(super) fn behind(modules: &[&[u8]]) -> usize {
+    modules.iter().map(|m| m.len().next_multiple_of(16)).sum()
+}
+
+/// The shader library of the checks.
+fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
     let entry = |(i, (_, stage, fout_types)): (usize, &(&[u8], u8, u16))| Entry {
         key: key(i as u64),
         stage: *stage,
@@ -179,59 +240,21 @@ fn library(chains: [[u8; 16]; 2]) -> Vec<u8> {
         ..Default::default()
     };
     let entries: Vec<Entry> = MODULES.iter().enumerate().map(entry).collect();
-    let n = MODULES.len();
-    let records = HEAD + size_of_val(&entries[..]);
-    let blob = records + 16 * n;
-    let size: usize = MODULES.iter().map(|m| m.0.len().next_multiple_of(16)).sum();
-    let mut o = Vec::with_capacity(blob + size);
-    let name = |s: &[u8]| {
-        let mut field = [0; 16];
-        field[..s.len()].copy_from_slice(s);
-        field
-    };
-    let words = |o: &mut Vec<u8>, w: &[u32]| o.extend(w.iter().flat_map(|w| w.to_le_bytes()));
-    o.extend_from_slice(b"MSVK");
-    words(&mut o, &[1]);
-    for field in [chains[0], chains[1], name(b"conform"), name(b"conform")] {
-        o.extend(field);
-    }
-    words(
-        &mut o,
-        &[
-            n as u32,
-            HEAD as u32,
-            0,
-            records as u32,
-            n as u32,
-            records as u32,
-        ],
-    );
-    o.extend((blob as u64).to_le_bytes());
-    o.extend((size as u64).to_le_bytes());
-    o.resize(HEAD, 0);
-    for e in &entries {
-        // SAFETY: integers without a gap between them.
-        let bytes = unsafe { &*std::ptr::from_ref(e).cast::<[u8; size_of::<Entry>()]>() };
-        o.extend_from_slice(bytes);
-    }
-    let mut at = 0;
-    for (m, _, _) in MODULES {
-        words(&mut o, &[at as u32, m.len() as u32, m.len() as u32, 0]);
-        at += m.len().next_multiple_of(16);
-    }
-    for (m, _, _) in MODULES {
-        o.extend_from_slice(m);
-        o.resize(o.len().next_multiple_of(16), 0);
-    }
-    o
+    image(
+        chains,
+        b"conform",
+        &entries,
+        &[],
+        &MODULES.map(|m| m.0),
+        &[],
+    )
 }
 
 /// The library the checks draw with, for good; its length goes to `size`.
 ///
 /// # Safety
 /// `chain` and `vk_chain` are strings, `size` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_library(
+pub unsafe fn pn_vkb_conf_library(
     chain: *const c_char,
     vk_chain: *const c_char,
     size: *mut usize,
@@ -252,8 +275,7 @@ pub unsafe extern "C" fn pn_vkb_conf_library(
 }
 
 /// What the check `which` needs.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
+pub fn pn_vkb_conf_draws(which: u32) -> PnVkbConfDraws {
     let image = |format, at| PnVkbConfTex {
         target: TARGET_2D,
         format,
@@ -776,8 +798,8 @@ fn depth_state(func: u64, write: bool) -> PBindState {
 /// `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
 /// `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes;
 /// `bad_count` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_conf_draw(
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn pn_vkb_conf_draw(
     which: u32,
     made: bool,
     bad_count: *mut i32,

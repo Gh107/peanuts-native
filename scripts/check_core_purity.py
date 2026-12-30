@@ -91,6 +91,14 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          '{ void pn_companion_profile(uint64_t, int32_t); pn_companion_profile(DM_GAME_PROGRAM_ID, DM_GAME_AUDIO_CLOCK_OWN); }'),
     ),
+    "engine/host/hle_cheats.c": (
+        ("engine/host/main.c",
+         'dm_cheats_init(DM_GAME_PROGRAM_ID);'),
+    ),
+    "engine/host/hle_fs.c": (
+        ("engine/host/main.c",
+         'pn_hz_host_os_init(DM_GAME_ENV, DM_GAME_PROGRAM_ID, DM_GAME_ID, DM_GAME_ROMFS_SUBST);'),
+    ),
 }
 
 CRLF_ALLOWED_EXTS = frozenset({".bat", ".ps1", ".cmd"})

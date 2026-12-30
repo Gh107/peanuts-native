@@ -167,7 +167,7 @@ During `DM_VK_IMG_LIMIT_MB=48` validation of `rt-memory` on RG406V, two separate
 
 Root cause analysis proved this was a pre-existing frame-replayer bug rather than an `rt-memory` regression:
 
-- The replayer populated images from captured pixels without marking them as GPU-owned (`fill_tex` in `vka_replay.c`).
+- The replayer populated images from captured pixels without marking them as GPU-owned (`fill_tex` in `rt-vk-backend diag/host/frame_replay.rs`).
 - Under the `48 MiB` limit, the cache legitimately evicted `165` images (`154 MiB` on `wonder-course-a`) and recreated them from guest pool bytes rather than the captured pixel payload.
 - Fixing `fill_tex` (`0671a85270`) to pin capture-filled images as GPU-owned restored `0` pixels off across all `9` corpus frames (`4/4` repeats) both with and without the `48 MiB` cap.
 

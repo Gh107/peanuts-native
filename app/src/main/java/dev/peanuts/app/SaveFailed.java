@@ -8,7 +8,7 @@ import android.widget.Toast;
 
 import dev.peanuts.ui.Toasts;
 
-/** The player told, over the game, that it could not save (nxlaunch.c save_failed, from hle_fs.c front_save_failed) */
+/** The player told, over the game, that it could not save (nxlaunch.c save_failed, from host_os/fs.rs front_save_failed) */
 final class SaveFailed {
     private SaveFailed() { }
 

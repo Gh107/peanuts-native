@@ -243,7 +243,7 @@ static void frame_rate(double period) {
     int r = set_rate ? set_rate(g_win, (float)fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) : -1;
     VLOG("window frame rate %d fps%s", fps, r ? " (not taken)" : "");
 }
-void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_sc.rate.fps; if (hz) *hz = g_sc.rate.refresh ? 1e9 / (double)g_sc.rate.refresh : 0; }   // the pace line (vka_perf.c)
+void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_sc.rate.fps; if (hz) *hz = g_sc.rate.refresh ? 1e9 / (double)g_sc.rate.refresh : 0; }   // the pace line (rt-vk-backend diag/host/perf)
 static int g_fg_n;    // generated images shown before the current game frame (present thread)
 static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
     if (!im) return VK_FORMAT_UNDEFINED;
@@ -552,7 +552,7 @@ static int present_one(const pq_item *it) {
     timing_poll();
     return 1;
 }
-void vka_perf_thread(int nice); void vka_perf_frame(double period_s);   // vka_perf.c
+void vka_perf_thread(int nice); void vka_perf_frame(double period_s);   // rt-vk-backend diag/host/perf
 static void *present_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-present"); vka_fp_host("vk-present"); vka_perf_thread(-8);
     pthread_mutex_lock(&g_pmu);

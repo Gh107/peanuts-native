@@ -233,35 +233,3 @@ mod tests {
         }
     }
 }
-
-/// Boolean grammar of the live control file. An empty value restores the
-/// switch default. Unlike startup options, controls compare the entire value.
-///
-/// # Safety
-/// A non-null value must point to a readable NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_live_control_bool(value: *const c_char, fallback: bool) -> bool {
-    if value.is_null() {
-        return fallback;
-    }
-    // SAFETY: the control dispatcher supplies a NUL-terminated value.
-    let bytes = unsafe { CStr::from_ptr(value) }.to_bytes();
-    rt_config::live::live_control_bool(bytes, fallback)
-}
-
-#[test]
-fn live_boolean_uses_the_whole_control_value() {
-    // SAFETY: each input is null or a static C string.
-    unsafe {
-        for fallback in [true, false] {
-            assert_eq!(pn_live_control_bool(std::ptr::null(), fallback), fallback);
-            assert_eq!(pn_live_control_bool(c"".as_ptr(), fallback), fallback);
-            for word in [c"0", c"FaLsE", c"Off", c"NO"] {
-                assert!(!pn_live_control_bool(word.as_ptr(), fallback));
-            }
-            for word in [c"1", c"-1", c"0.0", c"off ", c"other"] {
-                assert!(pn_live_control_bool(word.as_ptr(), fallback));
-            }
-        }
-    }
-}

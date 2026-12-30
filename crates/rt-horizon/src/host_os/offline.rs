@@ -8,23 +8,25 @@
 //! ("saved / submitted" kinds succeed, so that the game does not retry), a bool is false.
 
 mod ldn;
-mod socket;
+pub mod socket;
 
+use super::net::dm_nifm_local_mode;
+use super::net::wait::{dm_sk_poll, dm_sk_select};
 use super::{Applet, Text, die, guest_sym, on_big_stack, takeovers};
 use crate::app_error::pn_hz_app_error_line;
 use rt_config::log::log;
 use std::ffi::{c_char, c_int, c_void};
 
-const OK: u32 = 0;
-const FAIL: u32 = 0x2a2;
+pub const OK: u32 = 0;
+pub const FAIL: u32 = 0x2a2;
 
 // ---------- The calls that look at none of their arguments, whatever they have ----------
 
-extern "C" fn nothing() {}
-extern "C" fn succeed() -> u32 {
+pub extern "C" fn nothing() {}
+pub extern "C" fn succeed() -> u32 {
     OK
 }
-extern "C" fn unavailable() -> u32 {
+pub extern "C" fn unavailable() -> u32 {
     FAIL
 }
 
@@ -39,12 +41,12 @@ unsafe fn zero<T: Default>(out: *mut T) {
     }
 }
 
-unsafe extern "C" fn none_1st<T: Default, const RESULT: u32>(out: *mut T) -> u32 {
+pub unsafe extern "C" fn none_1st<T: Default, const RESULT: u32>(out: *mut T) -> u32 {
     // SAFETY: the game's.
     unsafe { zero(out) };
     RESULT
 }
-unsafe extern "C" fn none_2nd<T: Default, const RESULT: u32>(_: usize, out: *mut T) -> u32 {
+pub unsafe extern "C" fn none_2nd<T: Default, const RESULT: u32>(_: usize, out: *mut T) -> u32 {
     // SAFETY: the game's.
     unsafe { zero(out) };
     RESULT
@@ -105,11 +107,6 @@ extern "C" fn camera_status() -> c_int {
 }
 
 // ---------- nifm / nsd ----------
-
-unsafe extern "C" {
-    /// `hle_net.c`: the local network mode, for IsNetworkAvailable with a co-op node.
-    safe fn dm_nifm_local_mode(on: c_int);
-}
 
 extern "C" fn local_mode(on: u32) {
     dm_nifm_local_mode((on & 1) as c_int);
@@ -172,7 +169,7 @@ extern "C" fn play_history() -> u32 {
 // ---------- ngc: newer SDK overloads. The host has no word list: no profanity in anything ----------
 // The China-region checks (Cruis'n Blast's name entry after a race) go to the ngct:u service through nn::ngc::t::Match.
 
-unsafe extern "C" fn no_profanity(
+pub unsafe extern "C" fn no_profanity(
     _filter: usize,
     out: *mut u32,
     _mask: u32,
@@ -341,8 +338,8 @@ on_big_stack! {
     show_game_version_big "pn_offline_show_game_version_bs" show_game_version;
     show_application_error_big "pn_offline_show_application_error_bs" show_application_error;
     show_network_error_big "pn_offline_show_network_error_bs" show_network_error;
-    poll_big "pn_offline_poll_bs" socket::poll;
-    select_big "pn_offline_select_bs" socket::select;
+    poll_big "pn_offline_poll_bs" dm_sk_poll;
+    select_big "pn_offline_select_bs" dm_sk_select;
     receive_from_big "pn_offline_receive_from_bs" socket::receive_from;
     receive_big "pn_offline_receive_bs" socket::receive;
 }
@@ -384,27 +381,27 @@ takeovers! { pn_hle_offline_force:
     c"_ZN2nn6socket10InitializeEPvmmi" => succeed, c"connects to the bsd socket service; offline, creates no session (cut)";
     c"_ZN2nn6socket8FinalizeEv" => succeed, c"pairs with Initialize (cut)";
     c"_ZN2nn6socket12GetLastErrnoEv" => socket::last_errno, c"offline: ENETDOWN";
-    c"_ZN2nn6socket6SocketEiii" => socket::socket, c"offline (cut): -1";
-    c"_ZN2nn6socket8ShutdownEii" => socket::shutdown, c"offline (cut)";
-    c"_ZN2nn6socket4BindEiPK8sockaddrj" => socket::bind, c"offline (cut)";
+    c"_ZN2nn6socket6SocketEiii" => socket::socket::<true>, c"offline (cut): -1";
+    c"_ZN2nn6socket8ShutdownEii" => socket::shutdown::<true>, c"offline (cut)";
+    c"_ZN2nn6socket4BindEiPK8sockaddrj" => socket::bind::<true>, c"offline (cut)";
     c"_ZN2nn6socket4PollEP6pollfdmi" => poll_big, c"offline: waits out the timeout when there is nothing to wait on, else fails";
     c"_ZN2nn6socket6SelectEiP6fd_setS2_S2_P7timeval" => select_big, c"offline: waits out the timeout when there is nothing to wait on, else fails";
-    c"_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj" => socket::send_to, c"offline (cut)";
-    c"_ZN2nn6socket6SendToEiPKvmNS0_7MsgFlagEPKNS0_8SockAddrEj" => socket::send_to, c"offline (cut)";
+    c"_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj" => socket::send_to::<true>, c"offline (cut)";
+    c"_ZN2nn6socket6SendToEiPKvmNS0_7MsgFlagEPKNS0_8SockAddrEj" => socket::send_to::<true>, c"offline (cut)";
     c"_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj" => receive_from_big, c"offline (cut)";
     c"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_" => socket::resolve, c"name resolution (cut): EAI_FAIL";
     c"_ZN2nn6socket12FreeAddrInfoEP8addrinfo" => nothing, c"pairs with GetAddrInfo (cut)";
     c"_ZN2nn6socket11GAIStrErrorENS0_7AiErrnoE" => socket::resolver_error, c"resolver error text";
-    c"_ZN2nn6socket7ConnectEiPK8sockaddrj" => socket::connect, c"offline (cut); a co-op datagram socket's default destination";
+    c"_ZN2nn6socket7ConnectEiPK8sockaddrj" => socket::connect::<true>, c"offline (cut); a co-op datagram socket's default destination";
     c"_ZN2nn6socket6AcceptEiP8sockaddrPj" => socket::accept, c"offline (cut)";
-    c"_ZN2nn6socket11GetSockNameEiP8sockaddrPj" => socket::socket_name, c"offline (cut)";
-    c"_ZN2nn6socket10GetSockOptEiiiPvPj" => socket::get_option, c"offline (cut)";
-    c"_ZN2nn6socket10SetSockOptEiiiPKvj" => socket::set_option, c"offline (cut)";
+    c"_ZN2nn6socket11GetSockNameEiP8sockaddrPj" => socket::socket_name::<true>, c"offline (cut)";
+    c"_ZN2nn6socket10GetSockOptEiiiPvPj" => socket::get_option::<true>, c"offline (cut)";
+    c"_ZN2nn6socket10SetSockOptEiiiPKvj" => socket::set_option::<true>, c"offline (cut)";
     c"_ZN2nn6socket5FcntlEiiz" => socket::control, c"offline (cut)";
     c"_ZN2nn6socket4RecvEiPvmi" => receive_big, c"offline (cut)";
     c"_ZN2nn6socket5IoctlEijPvm" => socket::ioctl, c"offline (cut); FIONREAD / FIONBIO on a co-op datagram socket";
     c"_ZN2nn6socket5IoctlEiNS0_12IoctlCommandEPvm" => socket::ioctl, c"offline (cut); FIONREAD / FIONBIO on a co-op datagram socket";
-    c"_ZN2nn6socket4SendEiPKvmi" => socket::send, c"offline (cut)";
+    c"_ZN2nn6socket4SendEiPKvmi" => socket::send::<true>, c"offline (cut)";
     c"_ZN2nn8irsensor17GetIrCameraHandleERKj" => camera_handle, c"IR camera handle of a controller (player number in the low byte)";
     c"_ZN2nn8irsensor10InitializeERKNS0_14IrCameraHandleE" => nothing, c"IR camera (cut): nothing to initialize";
     c"_ZN2nn8irsensor8FinalizeERKNS0_14IrCameraHandleE" => nothing, c"IR camera (cut)";

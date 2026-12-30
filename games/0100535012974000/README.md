@@ -47,7 +47,7 @@ General host changes first needed here; each applies to every game:
 
 - **The Vulkan layer on Metal** (`engine/gfx/vk/hle_vk.m`) and the SPIR-V translation (`vk_shaders.py`), described above; [games/README.md, What the game files decide at every build](../README.md#what-the-game-files-decide-at-every-build).
 - **A host notification event** for `oe::GetNotificationMessageEvent` (`hle_oe.c`), described above.
-- **A network request on hold for its first query only** (`hle_net.c`, `nn::nifm`): [Network requests stay on hold before they settle](../../peanuts-docs/reference/services.md#network-requests-stay-on-hold-before-they-settle).
+- **A network request on hold for its first query only** (`host_os/net.rs`, `nn::nifm`): [Network requests stay on hold before they settle](../../peanuts-docs/reference/services.md#network-requests-stay-on-hold-before-they-settle).
 - **A wait at two yields gets the back-off** (`thr_yield`, `hle_thread.c`): [A wait at two yields is not progress](../../peanuts-docs/reference/threads.md#a-wait-at-two-yields-is-not-progress).
 
 ## Android

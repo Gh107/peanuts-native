@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 unsafe extern "C" {
     // main.c: when the process started, on the clock of `now_ns`
     static g_t0_ns: u64;
-    // vka_exec.c, vka_tex.c, vka_pso.c, vka_present.c, vka_perf.c
+    // vka_exec.c, vka_tex.c, vka_pso.c, vka_present.c, rt-vk-backend diag/host/perf
     fn gpb_stats(passes: *mut u64, draws: *mut u64);
     fn gpb_pkg_stats(uploads: *mut u64, reuploads: *mut u64);
     fn gpb_create_stats(libraries: *mut u64, pipelines: *mut u64);
@@ -42,7 +42,7 @@ unsafe extern "C" {
     safe fn vka_tex_follow_line(frame: u64);
     /// The panel's period, what the pacer ticks on, and the times on screen in refreshes.
     fn vka_panel_line(frame: u64, times: *const f64, n: u32, nominal: u64, tick: u64);
-    // hle_fs.c, hle_thread.c, hle_fpslock.c, hle_hid.c, hle_cheats.c
+    // host_os/fs.rs, hle_thread.c, hle_fpslock.c, hle_hid.c, host_os/cheats.rs
     fn dm_fs_time(open: *mut u64, read: *mut u64, bytes: *mut u64);
     fn dm_guest_wait_take(
         all: *mut u64,

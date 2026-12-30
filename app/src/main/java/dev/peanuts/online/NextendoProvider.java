@@ -18,9 +18,25 @@ import android.os.Process;
  * kept game token when it is not the one the running host was given. call("renew", title ID, {uid, provider, wait}): a start's own renewal, answered when it is done. call("token", scope, {uid, rejected}): an access token for another part of Peanuts (Nextendo.accessToken), "token".
  */
 public final class NextendoProvider extends ContentProvider {
-    static final String BEAT = "beat", END = "end", TOKEN = "token", RENEW = "renew", WAIT = "wait", UID = "uid", PROVIDER = "provider",
+    static final String BEAT = "beat", END = "end", TOKEN = "token", RENEW = "renew", WAIT = "wait", LOBBY = "lobby", UID = "uid", PROVIDER = "provider",
             OUTCOME = "outcome", NX2 = "nx2", ID_TOKEN = "id_token", REJECTED = "rejected", GIVEN = "given", GIVEN_ID = "given_id",
-            PRESENCE_DESC = "presence_desc", PRESENCE_APP_FIELD = "presence_app_field", FRIENDS_SPEC = "friends_spec";
+            PRESENCE_DESC = "presence_desc", PRESENCE_APP_FIELD = "presence_app_field", FRIENDS_SPEC = "friends_spec",
+            LOBBY_JSON = "lobby_json";
+
+    /** Queries the launcher process for the user's current lobby without touching refresh tokens in {@code :game}. */
+    public static OnlineLobby fetchLobby(android.content.Context c, String uid, String providerId) {
+        if (c == null || !Nextendo.user(uid)) return OnlineLobby.NONE;
+        Bundle extras = new Bundle();
+        extras.putString(UID, uid);
+        if (providerId != null && !providerId.isEmpty()) extras.putString(PROVIDER, providerId);
+        try {
+            Bundle b = c.getApplicationContext().getContentResolver().call(uri(c), LOBBY, "", extras);
+            return b == null ? OnlineLobby.NONE : OnlineLobby.fromWireJson(b.getString(LOBBY_JSON));
+        } catch (RuntimeException e) {
+            android.util.Log.w("peanuts-online", "lobby: " + e.getClass().getSimpleName());
+            return OnlineLobby.NONE;
+        }
+    }
 
     /** Its address for this app */
     static Uri uri(android.content.Context c) { return Uri.parse("content://" + c.getPackageName() + ".nextendo"); }
@@ -84,6 +100,12 @@ public final class NextendoProvider extends ContentProvider {
         } else if (RENEW.equals(method)) {   // on the caller's binder thread: the start waits for it (PlayMode.hold)
             boolean ok = RenewWait.run(provider::busy, done -> provider.prepare(getContext(), uid, arg, s -> done.run()), waitFor(provider, extras.getLong(WAIT, 0)));
             b.putString(OUTCOME, ok ? NextendoAccount.Outcome.OK.name() : "still renewing");
+        } else if (LOBBY.equals(method)) {
+            OnlineLobby lobby = provider.has(OnlineCapability.CURRENT_LOBBY)
+                    ? provider.myLobby(getContext(), uid) : OnlineLobby.NONE;
+            if (lobby == null) lobby = OnlineLobby.NONE;
+            b.putString(OUTCOME, NextendoAccount.Outcome.OK.name());
+            b.putString(LOBBY_JSON, lobby.toWireJson());
         } else {
             return null;
         }

@@ -53,7 +53,7 @@ SCALAR = {
     'IMAGE_RAW32': ('image_raw32', 'int'),   # vka_tex_desc.c id_view (game.tsv image_raw32)
     'TBUF_COPY_OFF': ('tbuf_copy_off', 'int'),   # vka_draw.c tbuf_view (game.tsv tbuf_copy)
     'SPARSE_PLAIN_ALL': ('sparse_plain_all', 'int'),   # rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip (game.tsv sparse_plain_all)
-    'BASELINE': ('baseline', 'int'),   # vka_ctl.c gate_default (game.tsv baseline, the default-gate epoch the game was checked at)
+    'BASELINE': ('baseline', 'int'),   # rt-vk-backend diag/host/live.rs gate_default (game.tsv baseline, the default-gate epoch the game was checked at)
     'ADDRESS_SPACE': ('address_space', 'int'),   # hle_svc.c mem_init_once, guest_layout.h (game.tsv address_space, the NPDM's address space type)
     'IKB_APPEAR_DELAY': ('ikb_appear_delay', 'int'),   # host_os/swkbd.rs appear (game.tsv ikb_appear_delay)
     'IKB_WORD_GUARD': ('ikb_word_guard', 'int'),   # host_os/swkbd.rs unset_words (game.tsv ikb_word_guard)
@@ -433,7 +433,7 @@ FIELD_NOTES = {
     'image_raw32': 'profile image_raw32 (vka_tex_desc.c id_view)',
     'tbuf_copy_off': 'game.tsv tbuf_copy off (vka_draw.c tbuf_view)',
     'sparse_plain_all': "profile sparse_plain_all: 0 not set (the replay's default, on), 1 on, 2 off (vka_sparse_plain.h; rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip)",
-    'baseline': 'game.tsv baseline (vka_ctl.c gate_default: below a default gate\'s epoch the game keeps its old default)',
+    'baseline': 'game.tsv baseline (rt-vk-backend diag/host/live.rs gate_default: below a default gate\'s epoch the game keeps its old default)',
     'gpu_ts_segment': "game.tsv gpu_timestamps: 0 not set (the host's default, segment), 1 segment, 2 submission (crates/rt-scheduler/src/gpu_timestamps.rs)",
     'address_space': "game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)",
     'ikb_appear_delay': 'game.tsv ikb_appear_delay (host_os/swkbd.rs appear)',

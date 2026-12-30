@@ -289,7 +289,7 @@ int pn_nvn_cap_texture(PnNvnTexture *t, const struct PnNvnCapOps *ops, void *ctx
 
 /**
  * The layout of all the walk knows, as text: a capture holds it, and a replayer built for another one refuses the capture. The
- * objects without a type here have their sizes checked in `nvn_capture.h`.
+ * objects without a type here have their sizes as numbers in it.
  */
 const char *pn_nvn_cap_layout(void);
 

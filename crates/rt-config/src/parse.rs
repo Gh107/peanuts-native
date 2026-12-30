@@ -140,7 +140,7 @@ pub(crate) fn parse_c_i64(s: &str) -> Option<i64> {
         .map(|v| v as i64)
 }
 
-/// Parses `DM_VK_NANSCAN_DRAWS=<from>[-<to>]` matching `strtoul` semantics in `vka_nanscan.c`.
+/// Parses `DM_VK_NANSCAN_DRAWS=<from>[-<to>]` matching `strtoul` semantics in `rt-vk-backend diag/host/nanscan.rs`.
 fn parse_nanscan_draws(s: &str) -> (u32, u32) {
     let s = s.trim();
     let digits_len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
@@ -224,7 +224,7 @@ fn parse_fs_nan_zero(v: &str, keys: &mut [u64; 32]) -> (i32, u32) {
     if n > 0 { (2, n as u32) } else { (0, 0) }
 }
 
-/// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `vka_ctl.c`).
+/// Parses a `VKA_ENV`-compatible non-negative `u32` (negative values clamp to `0`, matching `rt-vk-backend diag/host/live.rs`).
 pub(crate) fn parse_c_u32(s: &str) -> Option<u32> {
     let tok = first_token(s)?;
     if let Some(b) = parse_bool_str(tok) {
@@ -921,7 +921,7 @@ impl PnEngineConfig {
             self.tex.tex_mip_writeback = parse_c_bool(&v).unwrap_or(false);
         }
 
-        // ---- PnExecConfig (`vka_exec.c`, `vka_nanscan.c`) ----
+        // ---- PnExecConfig (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`) ----
         if let Some(v) = get_nonempty("DM_VK_MESH_SCAN_ALWAYS") {
             self.exec.mesh_scan_always = parse_c_bool(&v).unwrap_or(false);
         }
@@ -1671,7 +1671,7 @@ pub unsafe extern "C" fn pn_rt_config_hal_force_flags_env(
     });
 }
 
-/// Reads `DM_VK_FD_ALIAS` without latching global config (used by `vka_readiness.c` / `vka_fd_alias.h`).
+/// Reads `DM_VK_FD_ALIAS` without latching global config (used by `rt-vk-backend diag/host/readiness.rs` / `vka_fd_alias.h`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_config_fd_alias_env() -> bool {
     catch_unwind(|| env_nonempty("DM_VK_FD_ALIAS").is_none_or(|s| s != "0")).unwrap_or(true)
@@ -1690,7 +1690,7 @@ pub extern "C" fn pn_rt_config_force_no_vstores_env() -> bool {
     .unwrap_or(false)
 }
 
-/// Reads `DM_THERMAL_CAP` without latching global config (used by `vka_perf.c`).
+/// Reads `DM_THERMAL_CAP` without latching global config (used by `rt-vk-backend diag/host/perf`).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_rt_config_thermal_cap_env() -> bool {
     catch_unwind(|| env_nonempty("DM_THERMAL_CAP").is_some_and(|s| s != "0")).unwrap_or(false)

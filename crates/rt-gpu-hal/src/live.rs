@@ -537,7 +537,7 @@ pub fn due_at(last: &mut Option<Instant>, now: Instant) -> bool {
     }
 }
 
-/// Called every frame (`vka_perf.c` `pace_tick`): whether the adaptive HAL's tick is due now.
+/// Called every frame (`rt-vk-backend diag/host/perf` `pace_tick`): whether the adaptive HAL's tick is due now.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_live_due() -> bool {
     LAST_TICK

@@ -521,7 +521,7 @@ update does not name them. An update package already holds a full RomFS (peanuts
 base is a safety net; a base without a RomFS (Pokopia) is simply absent ("+ base (none: ...)").
 Raw entries: pread at the extent; zstd entries: `nup_z_get` on open, held until `close`
 (`nup_z_put`), memcpy from the decompressed buffer. rt-companion's host/runtime.rs: a DM_ROMFS that `pn_nup_is_spec`
-accepts goes through the provider; a folder keeps the base-folder rule as before. The Android host supplies the image operations from hle_fs.c with PN_NUP_PROVIDER.
+accepts goes through the provider; a folder keeps the base-folder rule as before. The Android host supplies the image operations from host_os/fs.rs with PN_NUP_PROVIDER.
 
 Tests (work dir <work dir>/nup-romfs-work): `rt_test <LA pkg> out
 <romfs>` and `... --provider` (a POSIX open/pread/readdir provider over the same folder, rt_test.cpp
@@ -558,7 +558,7 @@ Lifted files touched: mod_romfs_sources.cpp (the `BuildBase` row above) and mod_
   accessor, they do not fault).
 - **Mods' folders** (`PnRtConfig::romfs_overlay_dirs`, the host's DM_ROMFS_OVERLAY): "romfs:" is a
   `LayeredDir` (shim.cpp) of those folders over the game's RomFS, the first wins; a folder that is
-  missing is skipped and names are matched exactly, as the game's own mount does (hle_fs.c).
+  missing is skipped and names are matched exactly, as the game's own mount does (host_os/fs.rs).
   "base:" stays the game's RomFS alone.
 - **Module values in the log** (mod_module_host.cpp, Peanuts' hunks): integers whose name ends in
   `_failures`, `_hidden`, `_supported`, `_request` or `_version` and texts whose name ends in `.diag`

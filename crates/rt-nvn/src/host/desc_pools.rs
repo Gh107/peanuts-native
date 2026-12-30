@@ -173,7 +173,7 @@ unsafe extern "C" fn nvn_dpool_base_first(
     unsafe { pn_nvn_dp_base(texture != 0, pool, first) }
 }
 
-/// For the frame replayer (`vka_replay.c`).
+/// For the frame replayer (`rt-vk-backend diag/host/frame_replay.rs`).
 #[unsafe(no_mangle)]
 extern "C" fn nvn_dpool_base_set(pool: *const c_void, textures: c_int, samplers: c_int) {
     pn_nvn_dp_put(pool, textures, samplers);

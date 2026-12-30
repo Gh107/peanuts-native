@@ -50,27 +50,27 @@ struct Block {
 /// `cap_tpix` and `cap_tknd` in the file.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct ContentsHead {
-    texture: PnNvnTexture,
-    format: u32,
-    target: u32,
-    width: u32,
-    height: u32,
-    depth: u32,
-    levels: u32,
-    layers: u32,
-    samples: u32,
-    subs: u32,
+pub(in crate::diag) struct ContentsHead {
+    pub texture: PnNvnTexture,
+    pub format: u32,
+    pub target: u32,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub levels: u32,
+    pub layers: u32,
+    pub samples: u32,
+    pub subs: u32,
     /// 1 = the GPU wrote it.
-    gpu: u32,
+    pub gpu: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct KindRow {
-    texture: PnNvnTexture,
-    kind: u32,
-    pad: u32,
+pub(in crate::diag) struct KindRow {
+    pub texture: PnNvnTexture,
+    pub kind: u32,
+    pub pad: u32,
 }
 
 // SAFETY: no gap between the fields.
@@ -318,8 +318,7 @@ impl Capture {
 /// # Safety
 ///
 /// `image` is null or an image, `out` has `room` entries, `total` is null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_subs(
+pub unsafe fn pn_vkb_cap_subs(
     image: *const PnTexImg,
     out: *mut PnVkbCapSub,
     room: u32,
@@ -343,8 +342,7 @@ pub unsafe extern "C" fn pn_vkb_cap_subs(
 /// # Safety
 ///
 /// `image` is an image.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_aspect(image: *const PnTexImg, plane: u32) -> u32 {
+pub unsafe fn pn_vkb_cap_aspect(image: *const PnTexImg, plane: u32) -> u32 {
     // SAFETY: as documented.
     block(unsafe { &*image }, plane).aspect
 }
@@ -354,8 +352,7 @@ pub unsafe extern "C" fn pn_vkb_cap_aspect(image: *const PnTexImg, plane: u32) -
 ///
 /// # Safety
 /// A non-null subs must point to count readable subresource records.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_staging_bytes(subs: *const PnVkbCapSub, count: u32) -> u64 {
+pub unsafe fn pn_vkb_cap_staging_bytes(subs: *const PnVkbCapSub, count: u32) -> u64 {
     if count == 0 || subs.is_null() {
         return 0;
     }

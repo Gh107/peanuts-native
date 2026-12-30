@@ -37,7 +37,7 @@ import java.util.TreeMap;
  * x&lt;n&gt;  a file of the n-th code mod in the order the build applies them (0 first, ModStore.enabledCodeMods): key = its path below the mod's folder
  *       (exefs/... or exefs_patches/...), value = its SHA-256. Only when the start plays the build made for them (ModStore.contributing): otherwise a code
  *       mod gives the start nothing
- * k     a cheat that runs: a master, or an entry its file's &lt;stem&gt;.enabled names (keys compared without case, as hle_cheats.c does), from each
+ * k     a cheat that runs: a master, or an entry its file's &lt;stem&gt;.enabled names (keys compared without case, as host_os/cheats.rs does), from each
  *       &lt;stem&gt;.txt in the start's DM_CHEATS folder; key = the stem (the build), value = SHA-256 of its code words: every hex token of its code lines,
  *       upper case, cut into words of 8 digits, joined by one space. An entry without code words is a label and runs nothing
  * v     the built-in variant the start runs (DM_PATCH_VARIANT: the frame rate's, e.g. Animal Crossing's 60 fps, or an aspect ratio's native modules,
@@ -109,7 +109,7 @@ public final class ModsFingerprint {
         }
     }
 
-    // ---- Cheats, read as the host reads them (hle_cheats.c parse_file; Cheats.parse in the launcher) ----
+    // ---- Cheats, read as the host reads them (host_os/cheats.rs parse_file; Cheats.parse in the launcher) ----
 
     private static void cheats(File folder, List<String> out) {
         File[] txt = folder.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".txt"));

@@ -844,7 +844,7 @@ static void pause_install(void) {
 //   - in a native HLE wait (native_wait): it cannot come back from it for the same reason (dm_thread_native_wait takes G).
 // A thread in other host code (an HLE call) is not stopped there: the signal is sent again every 100 us until it is back in game code or enters an SVC, as for SetThreadActivity.
 // That is what Eden gives under NCE (a signal stops a thread between two instructions, anywhere), with one thing less: Eden waits for a thread's SVC to end, here an SVC
-// that copies into the game's memory without G (a file read into a game buffer, hle_fs.c; the memory SVCs' answers, hle_svc.c) may still do so during the stop.
+// that copies into the game's memory without G (a file read into a game buffer, host_os/fs.rs; the memory SVCs' answers, hle_svc.c) may still do so during the stop.
 // Not stopped: the calling thread, threads the host made for itself (host_owned: the audio renderer's, the movie player's), and every host thread (audio output, GPU workers).
 // A thread the game itself pauses (IL2CPP's collector, SetThreadActivity) is the game's: this waits for that pause to be complete like for its own, and does not resume it.
 // Threads are looked at again on every pass, G being given up between passes: a thread started meanwhile is asked to stop too, one that exits is gone.
@@ -1460,7 +1460,7 @@ static void sleep_precise(uint64_t dl) {
     }
 }
 // A guest thread sleeps ns nanoseconds the way SleepThread does: on the guest clock under the deterministic clock, else on time (sleep_precise). Also for host hooks that stand for a
-// call which blocks on hardware (hle_net.c: Poll / Select with nothing to wait on)
+// call which blocks on hardware (host_os/net.rs: Poll / Select with nothing to wait on)
 int dm_is_guest_thread(void) { return pthread_getspecific(g_keythr) != NULL; }   // a guest thread (a thread record): host_os.rs's suspend gate stops only these
 __attribute__((weak)) void dm_guest_suspend_wait(void) {}   // host_os.rs's suspend gate; the unit tests that link this file without it never suspend
 void dm_guest_sleep_ns(int64_t ns) {

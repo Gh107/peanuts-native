@@ -131,23 +131,23 @@ fn tracked_rules_contract() {
     );
 }
 
-fn scenario_body<'a>(source: &'a str, func: &str) -> &'a str {
-    let signature = format!("static conf_status_t {}(", func);
+/// The function that enforces a scenario's limits on the device, as `scenarios.toml` names it.
+fn scenario_body(repo: &Path, scenario: &Scenario) -> String {
+    let (path, func) = scenario.source.split_once(':').expect("source:func");
+    let source = fs::read_to_string(repo.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
     let start = source
-        .find(&signature)
-        .unwrap_or_else(|| panic!("missing C function {func}"));
+        .find(&format!("fn {func}("))
+        .unwrap_or_else(|| panic!("missing function {func} in {path}"));
     let tail = &source[start..];
-    let end = tail
-        .find("\n}\n")
-        .map(|index| index + 3)
-        .unwrap_or(tail.len());
-    &tail[..end]
+    let end = tail.find("\n}\n").map_or(tail.len(), |index| index + 3);
+    // one line, however it is broken
+    tail[..end].split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn number_after(body: &str, needle: &str) -> f64 {
     let start = body
         .find(needle)
-        .unwrap_or_else(|| panic!("missing C limit {needle}"))
+        .unwrap_or_else(|| panic!("missing limit {needle}"))
         + needle.len();
     let rest = &body[start..];
     let end = rest
@@ -184,7 +184,7 @@ fn assert_limit(scenario: &Scenario, metric: &str, key: &str, limit: f64) {
         .unwrap_or_else(|| panic!("{} {} missing {}", scenario.ident, metric, key));
     assert!(
         (value_number(value) - limit).abs() < 1e-9,
-        "{} {} {} is {}, C limit is {}",
+        "{} {} {} is {}, the device has {}",
         scenario.ident,
         metric,
         key,
@@ -194,25 +194,16 @@ fn assert_limit(scenario: &Scenario, metric: &str, key: &str, limit: f64) {
 }
 
 #[test]
-fn c_limits_match_scenarios_toml() {
+fn device_limits_match_scenarios_toml() {
     let repo = repo_root();
     let scenarios = load_scenarios_default(&repo);
-    let c_source = fs::read_to_string(repo.join("engine/gfx/vk_android/vka_conformance.c"))
-        .expect("vka_conformance.c");
+    let suite = "crates/rt-vk-backend/src/diag/host/conformance";
+    let registry = fs::read_to_string(repo.join(format!("{suite}.rs"))).expect("the suite");
     for sid in ALL_IDS {
         let scenario = scenarios.get(sid).expect("scenario");
-        let (source_path, func) = scenario.source.split_once(':').expect("source:func");
-        assert_eq!(
-            source_path, "engine/gfx/vk_android/vka_conformance.c",
-            "{}",
-            sid
-        );
-        assert!(
-            c_source.contains(&format!("static conf_status_t {}(", func)),
-            "{}",
-            sid
-        );
-        assert!(c_source.contains(&format!("\"{}\"", sid)), "{}", sid);
+        assert!(scenario.source.starts_with(suite), "{}", sid);
+        assert!(!scenario_body(&repo, scenario).is_empty());
+        assert!(registry.contains(&format!("\"{}\"", sid)), "{}", sid);
     }
     for sid in ["hal.probe", "hal.adaptive"] {
         assert!(
@@ -223,16 +214,16 @@ fn c_limits_match_scenarios_toml() {
     }
     {
         let scenario = scenarios.get("mem.alias").expect("mem.alias");
-        let body = scenario_body(&c_source, "run_mem_alias");
-        assert!(body.contains("if (!match1 || !match2)"));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if !right1 || !right2 {"));
         assert_eq!(scenario.budgets.len(), 2);
         assert_eq!(budget_rule(scenario, "pass1_ok")["eq"], json!(1));
         assert_eq!(budget_rule(scenario, "pass2_ok")["eq"], json!(1));
     }
     {
         let scenario = scenarios.get("mem.leak_10k").expect("mem.leak_10k");
-        let body = scenario_body(&c_source, "run_mem_leak_10k");
-        assert!(body.contains("placed_leaked"));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if delta > 0 || drift > "));
         assert_limit(
             scenario,
             "rss_delta_mb",
@@ -244,105 +235,98 @@ fn c_limits_match_scenarios_toml() {
     }
     {
         let scenario = scenarios.get("tex.rgba_bcn").expect("tex.rgba_bcn");
-        let body = scenario_body(&c_source, "run_tex_rgba_bcn");
-        assert!(body.contains("if (!rgba8_ok)"));
-        assert!(
-            body.contains(
-                "if (bcn_ok == 0 || !bc1_ok || (bcn_ok < BCN_FAMILY_COUNT && !bc1_native))"
-            )
-        );
-        assert!(body.contains("bcn_native_cnt"));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if !(ok && right) {"));
+        assert!(body.contains(
+            "if supported == 0 || !bc1 || (supported < all && vka_hal_bcn_needs_fallback(BC1) != 0)"
+        ));
+        assert!(body.contains("bcn_native_count"));
         let rule = budget_rule(scenario, "bc1_max_diff");
         assert_eq!(budget_rule(scenario, "rgba8_ok")["eq"], json!(1));
         assert_limit(
             scenario,
             "bc1_max_diff",
             "max",
-            number_after(body, "max_diff > "),
+            number_after(body, "if !ok || off > "),
         );
         assert!(rule.get("when").is_none());
         assert_eq!(scenario.budgets.len(), 2);
     }
     {
         let scenario = scenarios.get("tex.rt_linger").expect("tex.rt_linger");
-        let body = scenario_body(&c_source, "run_tex_rt_linger");
-        assert!(body.contains("if (bad || out->rss_delta_mb > "));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if bad != 0 || drift > "));
         assert_eq!(budget_rule(scenario, "bad_count")["eq"], json!(0));
         assert_limit(
             scenario,
             "rss_delta_mb",
             "max",
-            number_after(body, "out->rss_delta_mb > "),
+            number_after(body, "drift > "),
         );
         assert_eq!(scenario.budgets.len(), 2);
     }
     {
         let scenario = scenarios.get("rg.coalesce").expect("rg.coalesce");
-        let body = scenario_body(&c_source, "run_rg_coalesce");
-        assert!(body.contains("if (!ok || got != want || out->rp_delta != "));
-        assert!(body.contains("(bar_keep_on && out->bar_kept_delta != "));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if !ok || got != want || passes != "));
+        assert!(body.contains("(keep != 0 && kept != "));
         assert_eq!(budget_rule(scenario, "pixel_ok")["eq"], json!(1));
-        assert_limit(
-            scenario,
-            "rp_delta",
-            "eq",
-            number_after(body, "out->rp_delta != "),
-        );
+        assert_limit(scenario, "rp_delta", "eq", number_after(body, "passes != "));
         let kept = budget_rule(scenario, "bar_kept_delta");
         assert_limit(
             scenario,
             "bar_kept_delta",
             "eq",
-            number_after(body, "out->bar_kept_delta != "),
+            number_after(body, "&& kept != "),
         );
         assert_eq!(kept["when"]["bar_keep_on"], json!(1));
         assert_eq!(scenario.budgets.len(), 3);
     }
     {
         let scenario = scenarios.get("perf.soak").expect("perf.soak");
-        let body = scenario_body(&c_source, "run_perf_soak");
-        assert!(body.contains("if (timed_out || slope_rss > "));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if timed_out || slope > "));
         assert_eq!(budget_rule(scenario, "timed_out")["eq"], json!(0));
         assert_limit(
             scenario,
             "slope_rss_mb",
             "max",
-            number_after(body, "slope_rss > "),
+            number_after(body, "slope > "),
         );
         assert_limit(
             scenario,
             "rss_delta_mb",
             "max",
-            number_after(body, "out->rss_delta_mb > "),
+            number_after(body, "delta > "),
         );
         assert_eq!(scenario.budgets.len(), 3);
     }
     {
         let scenario = scenarios.get("fg.chain_smoke").expect("fg.chain_smoke");
-        let body = scenario_body(&c_source, "run_fg_chain_smoke");
-        assert!(body.contains("if (r != VK_SUCCESS || !dummy_ok || slabs < "));
-        assert!(body.contains("if (rebuild_fail || pcache_hits != "));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("if r != 0 || dummy == 0 || !(1..="));
+        assert!(body.contains("if failed != 0 || hits != CHAINS as c_int || slope > "));
         assert_eq!(budget_rule(scenario, "rebuild_fail")["eq"], json!(0));
         assert_limit(
             scenario,
             "pcache_hits",
             "eq",
-            number_after(body, "pcache_hits != "),
+            number_after(body, "const CHAINS: usize = "),
         );
-        assert_limit(scenario, "slabs", "min", number_after(body, "slabs < "));
-        assert_limit(scenario, "slabs", "max", number_after(body, "slabs > "));
+        assert_limit(scenario, "slabs", "min", 1.0);
+        assert_limit(scenario, "slabs", "max", number_after(body, "|| !(1..="));
         assert_eq!(budget_rule(scenario, "dummy_ok")["eq"], json!(1));
         assert_limit(
             scenario,
             "slope_rss_mb",
             "max",
-            number_after(body, "slope_rss > "),
+            number_after(body, "slope > "),
         );
         assert_limit(
             scenario,
             "rss_delta_mb",
             "max",
-            number_after(body, "rss_delta > "),
+            number_after(body, "delta > "),
         );
         assert_eq!(scenario.budgets.len(), 6);
     }
@@ -350,21 +334,21 @@ fn c_limits_match_scenarios_toml() {
         let scenario = scenarios
             .get("gfx.clear.readback")
             .expect("gfx.clear.readback");
-        let body = scenario_body(&c_source, "run_gfx_clear_readback");
-        assert!(body.contains("pn_gfx_clear_readback_check("));
-        assert!(body.contains("if (!ok || !readback_ok || out->full_px_diff > "));
+        let body = &scenario_body(&repo, scenario);
+        assert!(body.contains("check_clear_readback("));
+        assert!(body.contains("if ok && right && off_full <= "));
         assert_eq!(budget_rule(scenario, "readback_ok")["eq"], json!(1));
         assert_limit(
             scenario,
             "full_px_diff",
             "max",
-            number_after(body, "out->full_px_diff > "),
+            number_after(body, "off_full <= "),
         );
         assert_limit(
             scenario,
             "scissor_px_diff",
             "max",
-            number_after(body, "out->scissor_px_diff > "),
+            number_after(body, "off_square <= "),
         );
         assert_eq!(scenario.budgets.len(), 3);
     }
@@ -2330,10 +2314,8 @@ fn new_scenarios_are_not_run_until_a_baseline_has_them() {
     let scenario = scenarios.get("tex.bcn_copy").expect("tex.bcn_copy");
     assert!(scenario.new);
     assert!(!scenarios.get("mem.alias").expect("mem.alias").new);
-    let c_source = fs::read_to_string(repo.join("engine/gfx/vk_android/vka_conformance.c"))
-        .expect("vka_conformance.c");
-    let body = scenario_body(&c_source, "run_tex_bcn_copy");
-    assert!(body.contains("if (d > 1 && bad < 0)"));
+    let body = &scenario_body(&repo, scenario);
+    assert!(body.contains("find(|i| off(*i) > 1)"));
     assert_limit(scenario, "bcn_copy_max_diff", "max", 1.0);
 
     let temp = TempDir::new("new-scenarios");
