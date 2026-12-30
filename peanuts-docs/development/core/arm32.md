@@ -473,8 +473,8 @@ The decoder keeps `LSR #32`, `ASR #32` and `RRX` apart, with their encoded amoun
 
 **FPSCR bits.** `FPSCR_MASK = 0xFFC0_009F` (NZCV, QC, AHP, DN, FZ, RMode, IDC, IXC, UFC, OFC, DZC, IOC) and
 `FPSCR_CUMULATIVE = 0x0800_009F`. `VMSR FPSCR` stores `value & FPSCR_MASK`, so Len, Stride and the trap enables read
-back as 0. After `VMSR` of `0xFFFFFFFF`, qemu-arm 8.2.2 (`-cpu max`) reads back `0xFFFF009F`, and the AYN Thor's
-Cortex-A510 and Cortex-A710 cores read back `0xFFC8009F`; what a Cortex-A57 reads back is not checked yet.
+back as 0. After `VMSR` of `0xFFFFFFFF`, qemu-arm 8.2.2 (`-cpu max`) reads back `0xFFFF009F`, and the AYN Thor read
+back `0xFFC8009F` in every run (the runs were not pinned to one core); what a Cortex-A57 reads back is not checked yet.
 
 **FP modes.** FPSCR's control bits sit at the same positions as AArch64 FPCR's (AHP 26, DN 25, FZ 24, RMode 23:22).
 
@@ -916,17 +916,22 @@ The same inputs and options produce byte-identical files on the phone and on a P
 
 ## 7. Differential tests and carry-over vectors
 
-`arm32-xlate/tests/difftest` runs every case three ways and requires them to agree: the oracle, the IR interpreter
-(§4.9), and the translated AArch64 code (§3), unoptimized and optimized. The oracle is `qemu-arm -cpu max`, or, with
-`ARM32_ORACLE=cpu`, the CPU itself on an AArch64 machine whose kernel runs AArch32 programs. They compare r0 to r15,
-NZCV, Q and GE, the T bit, ITSTATE, FPSCR (masked by `FPSCR_MASK`), d0 to d31, the test page, and how the run stopped.
-The native leg runs on Linux and Android on AArch64; elsewhere the oracle and the interpreter run.
+`arm32-xlate/tests/difftest` runs each ordinary case three ways and requires them to agree: the oracle, the IR
+interpreter (§4.9), and the translated AArch64 code (§3), unoptimized and optimized. The oracle is
+`qemu-arm -cpu max`, or, with `ARM32_ORACLE=cpu`, the CPU itself on an AArch64 machine whose kernel runs AArch32
+programs. They compare r0 to r15, NZCV, Q and GE, the T bit, ITSTATE, FPSCR (masked by `FPSCR_MASK`), d0 to d31,
+the test page, and how the run stopped. The native leg runs on Linux and Android on AArch64; elsewhere the oracle
+and the interpreter run. Some corpus cases compare less, and say so: the two-thread cases run only natively and check
+their result directly, the `SVC` case leaves the oracle out, the fallback cases compare it only up to the fallback
+word, and CO-17 and the overlapping permutes compare it only on what the architecture fixes. Where the architecture
+fixes the answer, a case also checks it directly.
 
 - **Corpus** (`corpus.rs`): hand-written cases, one or more per carry-over vector below.
 - **Fuzzer** (`fuzz.rs`): seeded random straight-line A32 and T32 blocks, limited to what the Cortex-A57 implements
   at AArch32 EL0 (ARMv8.0 A32 and T32, VFP, Advanced SIMD and the ARMv8 AArch32 additions such as `LDA`/`STL`,
   `VRINT*`, `VCVT{A,N,P,M}`, `VSEL`, `VMAXNM`/`VMINNM`). `ARM32_FUZZ_SEED` and `ARM32_FUZZ_CASES` pick the seed and
-  the cases per instruction set. Exclusives, `MRS`, `VMSR`, CP15, CRC32 and crypto are left to the corpus.
+  the cases per instruction set. Exclusives, `MRS`, `VMSR`, CP15, CRC32 and crypto are left out of it; the corpus
+  covers them but `MRS` and CP15.
 - **Crypto and CRC32** are decoded but take the fallback in this version (§6.5 reason 3). Whether the Switch's A57
   implements the crypto extension at AArch32 EL0 is not checked yet.
 

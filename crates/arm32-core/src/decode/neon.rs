@@ -686,8 +686,9 @@ fn misc(w: u32) -> Op {
 }
 
 /// The Advanced SIMD instructions that ARMv8 added: `VMAXNM`, `VMINNM`, `VCVT{A,N,P,M}`, `VRINT*`, `VMULL.P64` and
-/// the cryptography extension. In T32 they are UNPREDICTABLE inside an IT block, whatever the condition: on device a
-/// Cortex-A710 raises UNDEFINED there and a Cortex-A510 runs them.
+/// the cryptography extension. In T32 they are UNPREDICTABLE inside an IT block, whatever the condition. On device,
+/// inside an IT block, a Cortex-A710 raised UNDEFINED for the forms probed (`VMAXNM`, `VCVTA`, `VMULL.P64` and
+/// `VRINTA`) and a Cortex-A510 ran them.
 pub(super) fn armv8_addition(op: &Op) -> bool {
     use VOp::*;
     match op {

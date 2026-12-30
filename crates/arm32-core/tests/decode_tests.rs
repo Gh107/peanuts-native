@@ -1468,8 +1468,9 @@ fn neon_permutes_of_one_register_retire() {
 }
 
 /// The Advanced SIMD instructions ARMv8 added are UNPREDICTABLE inside a T32 IT block, whatever the condition. On
-/// device a Cortex-A710 raised UNDEFINED for them there (true and false conditions) and a Cortex-A510 ran them; both
-/// ran them outside an IT block, and both ran `vadd.f32` inside one.
+/// device, inside an IT block, a Cortex-A710 raised UNDEFINED for `VMAXNM` (true and false conditions), `VCVTA`,
+/// `VMULL.P64` and `VRINTA` and a Cortex-A510 ran them; both ran `VMAXNM`, `VCVTA` and `VMULL.P64` outside an IT
+/// block, and both ran `vadd.f32` inside one.
 #[test]
 fn t32_armv8_neon_in_an_it_block_is_unpredictable() {
     // after `it eq`
