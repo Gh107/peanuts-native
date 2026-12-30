@@ -135,7 +135,7 @@ mod tests {
     use super::*;
     use std::ffi::c_void;
 
-    const LONGEST: f32 = 0.066_666_667;
+    const LONGEST: f32 = 0.066_666_67;
 
     fn rows() -> PnFpwRows {
         let mut rows = PnFpwRows {
