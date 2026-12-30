@@ -123,6 +123,8 @@ public final class RustPackBridge {
         public final String patchedSha256;
         public final long elapsedMs;
         public final String variant;
+        /** The rewriter's lines about the module; one that starts "[RED] " names something that is not as it should be */
+        public final List<String> log;
 
         public RewritePackModuleResult(
                 String name,
@@ -130,13 +132,15 @@ public final class RustPackBridge {
                 String inputSha256,
                 String patchedSha256,
                 long elapsedMs,
-                String variant) {
+                String variant,
+                List<String> log) {
             this.name = name;
             this.buildId = buildId;
             this.inputSha256 = inputSha256;
             this.patchedSha256 = patchedSha256;
             this.elapsedMs = elapsedMs;
             this.variant = variant == null ? "" : variant;
+            this.log = Collections.unmodifiableList(log);
         }
     }
 
@@ -339,13 +343,19 @@ public final class RustPackBridge {
         List<RewritePackModuleResult> out = new ArrayList<>(arr.length());
         for (int i = 0; i < arr.length(); i++) {
             JSONObject m = arr.getJSONObject(i);
+            List<String> log = new ArrayList<>();
+            if (m.has("log")) {
+                JSONArray lines = m.getJSONArray("log");
+                for (int k = 0; k < lines.length(); k++) log.add(lines.getString(k));
+            }
             out.add(new RewritePackModuleResult(
                     m.getString("name"),
                     m.getString("build_id"),
                     m.getString("input_sha256"),
                     m.getString("patched_sha256"),
                     m.optLong("elapsed_ms", 0L),
-                    m.optString("variant", "")));
+                    m.optString("variant", ""),
+                    log));
         }
         return out;
     }

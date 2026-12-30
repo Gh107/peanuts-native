@@ -73,6 +73,9 @@ public final class PnkNative {
             String modulesCsv,
             String variant);
 
+    /** What a finished pack's module lacks that this version's rewriter does: a rule's name, "" for nothing, null when it cannot be told. */
+    public static native String nativePackLacks(String packDir, String moduleName);
+
     /** Splits and deduplicates shaders from a directory, RomFS, PFS0/NSP, or NUP container (JSON). */
     public static native String nativeSplitShaders(String inputPath, String outDir, String mode);
 
@@ -202,6 +205,16 @@ public final class PnkNative {
                     variant == null ? "" : variant);
         } catch (UnsatisfiedLinkError e) {
             return unavailableJson();
+        }
+    }
+
+    /** {@link #nativePackLacks}, null also without the library */
+    public static String packLacks(java.io.File packDir, String moduleName) {
+        if (!load()) return null;
+        try {
+            return nativePackLacks(packDir.getPath(), moduleName);
+        } catch (UnsatisfiedLinkError e) {
+            return null;
         }
     }
 

@@ -137,7 +137,8 @@ public final class KitsAhead extends JobService {
         try {
             boolean profile = GenericProfile.current(c, titleId, pack), kit = PnkStore.installedMeta(c, titleId) != null, own = Upstream.str(Upstream.get(p, "madeBy")).startsWith("app ");
             boolean variant = ModdedBuild.isVariantPack(pack) || !profile && "none".equals(PnkStore.builtWith(pack));   // no kit wrote that profile, so mods did
-            v = OldCode.verdict(variant, profile, kit, own, variant || kit || !own ? null : Upstream.packCode(c, p, game));
+            v = !variant && own && Upstream.packLacks(c, p) ? OldCode.OLD   // also a kit's build: its kit does not know
+                    : OldCode.verdict(variant, profile, kit, own, variant || kit || !own ? null : Upstream.packCode(c, p, game));
         } catch (ReflectiveOperationException | RuntimeException e) { v = "cannot be told: " + e; }
         if (!v.equals(told.put(pack.getPath(), v))) log.line("game code of " + titleId + ": " + v + " (" + pack + ")");
         return v.equals(OldCode.OLD);
