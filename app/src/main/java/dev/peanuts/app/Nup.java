@@ -632,7 +632,8 @@ public final class Nup {
     /** The parts of a meta block the cards use. The icon is the image file's bytes (a JPEG or PNG, 256x256 like on the console). Anything missing is null */
     public static final class Meta {
         public byte[] icon;
-        String version, title, publisher;
+        public String title;
+        String version, publisher;
         int languages;   // the control.nacp record's (type 2) SupportedLanguageFlag, 0 without one   // #639
 
         /**

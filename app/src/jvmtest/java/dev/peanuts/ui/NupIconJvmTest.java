@@ -57,6 +57,11 @@ public final class NupIconJvmTest {
             check(NupIcon.inside(new File(d, "bare.nup")) == null, "inside: the importer's .nup of dumps without control data carries none");
         }
 
+        // the title inside: what the library calls a game no profile or catalog names
+        check("Fixture".equals(NupIcon.title(new File(d, "meta.nup"))), "title: the base package's");
+        check(NupIcon.title(new File(d, "plain.nup")) == null, "title: none in a .nup without a meta block");
+        check(NupIcon.title(new File(d, "damaged.nup")) == null && NupIcon.title(new File(d, "missing.nup")) == null, "title: none from a file that cannot be read");
+
         // a PNG copied whole, or not at all
         File out = new File(d, "cache/T.png");
         check(NupIcon.copyPng(png, out) && Arrays.equals(read(png), read(out)), "copyPng: a PNG is copied");

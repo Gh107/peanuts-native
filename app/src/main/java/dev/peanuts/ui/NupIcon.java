@@ -54,6 +54,15 @@ final class NupIcon {
         }
     }
 
+    /** The game's title inside the .nup (its meta block, SPEC §5, type 5); null when it carries none or cannot be read */
+    static String title(File nup) {
+        try {
+            return Nup.peek(nup).gameMeta().title;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     static boolean isPng(byte[] b) {
         if (b == null || b.length < PNG.length || b.length > MAX) return false;
         for (int i = 0; i < PNG.length; i++) if (b[i] != PNG[i]) return false;
