@@ -366,6 +366,7 @@ pub unsafe extern "C" fn pn_compile_lock_install(
         }
     }
     INSTALLED.store(on, Ordering::Release);
+    compile_guard::vendor_compiler(on);
     if !on {
         return;
     }
