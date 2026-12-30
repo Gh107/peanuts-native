@@ -491,6 +491,17 @@
 #define PN_UE_SLOTS 32
 
 /**
+ * Leave room for eight packets already in flight when the event clears.
+ */
+#define PN_VIDEO_HOLD 12
+
+#define PN_VIDEO_PACKETS 64
+
+#define PN_VIDEO_READY (PN_VIDEO_HOLD - 8)
+
+#define PN_VIDEO_PACKET_READY (PN_VIDEO_PACKETS - 8)
+
+/**
  * A Metal buffer over one picture needs a 16 KiB page boundary.
  */
 #define PN_VIDEO_ALIGNMENT 16384
@@ -2670,6 +2681,12 @@ typedef struct PnUeHost {
      */
     int gate;
 } PnUeHost;
+
+typedef struct PnVideoQueue {
+    bool ready;
+    bool full;
+    bool signal;
+} PnVideoQueue;
 
 typedef struct PnVideoLayout {
     uint64_t bytes;
@@ -5483,6 +5500,18 @@ int dm_ue_malloc_ue4_20(void);
  */
 void dm_ue_malloc_install(const struct PnUeModule *main,
                           const struct PnUeHost *host);
+
+/**
+ * With a worker, held pictures can stall decoding but cannot fill the
+ * separate packet queue. Without one, packets and pictures share capacity.
+ * Only signal for a submission or a transition back to ready. Some players
+ * count each signal as permission for one more packet.
+ */
+struct PnVideoQueue pn_hz_video_queue(bool threaded,
+                                      int32_t held,
+                                      int32_t queued,
+                                      bool took,
+                                      bool was_ready);
 
 /**
  * The SDK supplies 16-bit dimensions. Widen before rounding the row and multiplying by height.

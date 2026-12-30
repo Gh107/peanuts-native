@@ -29,17 +29,16 @@
 #define CV_MAGIC 0x56436d44u        // 'DmCV'
 #define CV_SYNC 0x53436d44u         // 'DmCS': a sync handle the host made (dec id, index, generation)
 #define CV_BUFS 32
-#define CV_READY 4                  // decoded pictures waiting for a released buffer at which the submission-ready event goes down
-#define CV_HOLD 12                  // and at which packets are refused. Mario Tennis Fever's player sends one packet per signal and ignores the result (nro0+0xd16130), so a signal in flight when the
+#define CV_READY PN_VIDEO_READY                  // decoded pictures waiting for a released buffer at which the submission-ready event goes down
+#define CV_HOLD PN_VIDEO_HOLD                  // and at which packets are refused. Mario Tennis Fever's player sends one packet per signal and ignores the result (nro0+0xd16130), so a signal in flight when the
                                     // event goes down must still find room: refused at 4, a packet about 6 s into the title movie was lost, and libvpx found every frame after it corrupt
 #define CV_HOLDMAX (CV_HOLD + 16)  // room past CV_HOLD for frame-parallel dav1d (DM_AV1_DAV1D=fp): its pictures in flight (up to DM_DAV1D_FRAME_DELAY) come at once at the end of a stream
-// With the decode thread, compressed packets queue apart from the decoded pictures: up to CV_QMAX packets (the event goes down at CV_QREADY), while the thread decodes only
+// With the decode thread, compressed packets queue apart from the decoded pictures: up to CV_QMAX packets (the event goes down at PN_VIDEO_PACKET_READY), while the thread decodes only
 // as long as the pictures have room (CV_HOLD). Counted together against CV_HOLD, 5 pictures and 7 packets refused every video packet, and the movie library's demuxer waited
 // on it with the audio packets behind it unread: Super Mario Bros. Wonder's program 1 starved its movie's AudioOut stream (1,520 underruns in 2,000 callbacks) and its
-// player, which paces the pictures by the sound, stuttered. A hardware decoder takes compressed input well ahead of the pictures it keeps; CV_QMAX - CV_QREADY leaves room
+// player, which paces the pictures by the sound, stuttered. A hardware decoder takes compressed input well ahead of the pictures it keeps; CV_QMAX - PN_VIDEO_PACKET_READY leaves room
 // for the signals in flight when the event goes down, as CV_HOLD - CV_READY did (Mario Tennis Fever counts each signal as a packet it may send)
-#define CV_QMAX 64
-#define CV_QREADY (CV_QMAX - 8)
+#define CV_QMAX PN_VIDEO_PACKETS
 #define CV_EVENT_OFF 0x100          // the submission-ready SystemEventType inside the decoder type
 #define CV_STAT_N 512               // samples a DM_CODEC_STATS window keeps (5 s of a 60 fps stream is 300)
 #define CV_R(desc) ((Result)(0x6f | ((desc) << 9)))   // nn::codec results (module 111)
@@ -167,15 +166,12 @@ static void cv_stat_flush(cv_dec *d, uint64_t now, const char *why) {   // decod
     uint64_t last = d->st.last_pic_ns; memset(&d->st, 0, sizeof d->st); d->st.t0 = now; d->st.last_pic_ns = last;
 }
 static void cv_stat_tick(cv_dec *d, uint64_t now) { if (!d->st.t0) d->st.t0 = now; else if (now - d->st.t0 >= 5000000000ull) cv_stat_flush(d, now, ""); }
-// before: pictures waiting and packets queued before the caller's change (-1: as drain finds them). The decode thread passes its count from before it took the packet: a packet
-// that gave no picture yet (MediaCodec's first ones) is room come back, and the packet itself was signalled for at Submit
-// The load the submission-ready event and the refusal look at, and its two levels: with the decode thread the packets queued for it (CV_QREADY / CV_QMAX: the pictures
-// have their own room, which the thread waits for); without it pictures and packets together (CV_READY / CV_HOLD), as before
-static int cv_load(const cv_dec *d) { return d->th_ok ? d->nq : d->nheld + d->nq; }
-static int cv_ready_at(const cv_dec *d) { return d->th_ok ? CV_QREADY : CV_READY; }
-static int cv_full_at(const cv_dec *d) { return d->th_ok ? CV_QMAX : CV_HOLD; }
-static void drain_from(cv_dec *d, int took, int before) {
-    if (before < 0) before = cv_load(d);
+// The worker passes readiness before it took the packet. Even a packet
+// that gave no picture can make room, but Submit already signalled for it.
+static PnVideoQueue cv_queue(const cv_dec *d, bool took, bool was_ready) {
+    return pn_hz_video_queue(d->th_ok, d->nheld, d->nq, took, was_ready);
+}
+static void drain_from(cv_dec *d, int took, bool was_ready) {
     int held0 = d->nheld;
     while (d->pcount && (d->nheld || d->eos_pending)) {
         uint32_t i = d->pend[d->phead]; d->phead = (d->phead + 1) % CV_BUFS; d->pcount--;
@@ -194,9 +190,13 @@ static void drain_from(cv_dec *d, int took, int before) {
         spt_fire(d, i);
     }
     if (d->nheld < held0 && d->th_ok) pthread_cond_signal(&d->qcv);   // pictures went to buffers: the decode thread may have room again (cv_worker)
-    if (d->event) { if (cv_load(d) >= cv_ready_at(d)) hle_clear_system_event(d->event); else if (took || before >= cv_ready_at(d)) hle_signal_system_event(d->event); }
+    if (d->event) {
+        PnVideoQueue q = cv_queue(d, took, was_ready);
+        if (!q.ready) hle_clear_system_event(d->event);
+        else if (q.signal) hle_signal_system_event(d->event);
+    }
 }
-static void drain(cv_dec *d, int took) { drain_from(d, took, -1); }
+static void drain(cv_dec *d, int took) { drain_from(d, took, cv_queue(d, false, false).ready); }
 
 HLE_FORCE("_ZN2nn5codec5video10InitializeEv", "the decoder service is the host's (hle_codec_video.c)", Result, h_cv_init, void) { return 0; }
 HLE_FORCE("_ZN2nn5codec5video8FinalizeEv", "the decoder service is the host's", Result, h_cv_fin, void) { return 0; }
@@ -444,7 +444,7 @@ static Result cv_dec_reset(void *t) {   // Stop / Flush: pictures not yet given 
 static Result cv_dec_start(void *t) {
     cv_dec *d = cv_of(t); if (!d) return CV_R(2004);
     pthread_mutex_lock(&d->mu);
-    if (d->event && cv_load(d) < cv_ready_at(d)) hle_signal_system_event(d->event);
+    if (d->event && cv_queue(d, false, false).ready) hle_signal_system_event(d->event);
     pthread_mutex_unlock(&d->mu);
     return 0;
 }
@@ -535,7 +535,7 @@ static void cv_deliver(cv_dec *d, vpx_image_t **pic, const int64_t *pts, int n, 
 // The decode thread (one a decoder; DM_CODEC_THREAD=0: none, packets decode on the submitting thread as before). Submit used to decode on the game's thread, which is the
 // movie player's: Ocarina of Time's AV1 opening (dav1d, Galaxy S25 at 2 GHz) took 47 ms a packet at the median and up to 234 ms, and while the player sat in Submit it took
 // none of the 8 pictures already waiting: the gaps between its pictures reached 241-395 ms, each as long as the slowest decode before it (DM_CODEC_STATS). Now Submit copies the
-// packet and returns; this thread decodes it, while its pictures have room (CV_HOLD), and hands them to released buffers. The packets queue apart: up to CV_QMAX (drain, cv_load)
+// packet and returns; this thread decodes it, while its pictures have room (CV_HOLD), and hands them to released buffers. The packets queue apart: up to CV_QMAX (drain, cv_queue)
 static int cv_thread_on(void) { const char *e = pn_env_get("DM_CODEC_THREAD"); return !(e && *e == '0'); }   // read at each Initialize (t_codec_video.c takes both paths)
 static void cv_qdrop(cv_dec *d) {   // packets not yet taken by the decode thread; decoder lock held
     for (cv_pkt *p = d->q, *nx; p; p = nx) { nx = p->next; free(p); d->nq--; }
@@ -559,7 +559,7 @@ static void *cv_worker(void *a) {
         pthread_mutex_lock(&d->mu);
         // Submit signalled for this packet when it took it (drain took = 1); here the event rises only if room came back. Signalling again (took = 1) gave two signals for one
         // packet, and Mario Tennis Fever's player counts each as a packet it may send (CV_HOLD)
-        int before = cv_load(d); d->nq--; d->busy = 0;
+        bool before = cv_queue(d, false, false).ready; d->nq--; d->busy = 0;
         if (gen == d->qgen && !d->quit) { cv_deliver(d, pic, pts, n, p->eos, dns, p->size || p->eos); drain_from(d, 0, before); }
         else for (int k = 0; k < n; k++) cv_img_free(pic[k]);   // decoded across a Stop / Flush or Finalize: given up
         pthread_cond_broadcast(&d->idle);
@@ -585,7 +585,7 @@ static Result cv_dec_submit(uint64_t *out, void *t, const void *data, uint64_t s
     // failure aborts), so the decoder running ahead of a player that takes its pictures at the movie's pace is no fault by itself. A client that drops the refused packet
     // loses its pictures, and libvpx finds the frames after it corrupt (Mario Tennis Fever, CV_HOLD): that shows as the next packet taken not being the refused one, which
     // is what the [RED] line below reports
-    if (cv_load(d) >= cv_full_at(d)) {
+    if (cv_queue(d, false, false).full) {
         static int n; if (n++ < 2) LOG("[codec] %s decoder %u ahead of the player: a packet refused (busy) with %d pictures waiting for a released buffer and %d packets for the decode thread",
                                       k_cv_name[d->codec], d->id, d->nheld, d->nq);
         d->ref_pending = 1; d->ref_ts = ts; d->ref_size = size;
