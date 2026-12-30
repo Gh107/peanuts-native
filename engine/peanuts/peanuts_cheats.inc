@@ -86,8 +86,7 @@ static void pn_forget(void) {
     memset(g_pn_owns, 0, sizeof g_pn_owns); memset(g_pn_ever, 0, sizeof g_pn_ever); memset(g_pn_wait, 0, sizeof g_pn_wait);
 }
 
-// Does cheat c run in a pass now (pass_runs: on, or a master outside safe mode; not broken, dead or a label)?
-static int pn_runs(const cheat_t *c) { return pass_runs(c, c->master ? 0 : 1); }
+static int pn_runs(const cheat_t *c) { return cheat_policy(c).half >= 0; }
 
 // Cheat ci gives up every byte it writes. Bytes no other running cheat writes go back to the word's original at the next stop (restore), or, for a one-pass cheat
 // that turned itself off, stay as they are and become the original (it set them for good)
@@ -295,7 +294,8 @@ static void pn_load_before(void) {
     g_pn_n0 = g_ncheat < CHEAT_MAX ? g_ncheat : CHEAT_MAX;
     for (int i = 0; i < g_pn_n0; i++) {
         cheat_key(&g_cheat[i], g_pn_key0[i], sizeof g_pn_key0[i]);
-        g_pn_on0[i] = g_cheat[i].on && toggles(&g_cheat[i]) && !g_cheat[i].once && !g_cheat[i].restore_once;
+        PnCheatPolicy policy = cheat_policy(&g_cheat[i]);
+        g_pn_on0[i] = policy.toggle && policy.save;
         g_pn_ever0[i] = g_pn_ever[i];
     }
     g_pn_remap = 1;
@@ -407,7 +407,7 @@ static int pn_reload_locked(void) {
     pn_load_after();
     for (int j = 0; j < g_ncheat; j++) {
         cheat_t *c = &g_cheat[j];
-        if (!toggles(c)) continue;
+        if (!cheat_policy(c).toggle) continue;
         for (int i = 0; i < g_pn_n0; i++) if (g_pn_map[i] == j) { c->on = g_pn_on0[i]; c->restore_once = 0; break; }
     }
     states_save();

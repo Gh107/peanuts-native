@@ -1235,6 +1235,29 @@ typedef struct PnChatCameraImage {
     uint32_t stride;
 } PnChatCameraImage;
 
+typedef struct PnCheatPolicy {
+    /**
+     * Masters run first (0), followed by enabled plain entries (1). Skip -1.
+     */
+    int8_t half;
+    bool toggle;
+    bool consume;
+    bool save;
+} PnCheatPolicy;
+
+/**
+ * Live flags from a loaded cheat. A failed access is not a dead program.
+ */
+typedef struct PnCheatFlags {
+    bool master;
+    bool on;
+    bool broken;
+    bool dead;
+    bool label;
+    bool once;
+    bool restore_once;
+} PnCheatFlags;
+
 /**
  * What a file holds beside its entries.
  */
@@ -3175,6 +3198,12 @@ struct PnChatCameraImage pn_hz_chat_camera_image(const struct PnChatCameraStore 
  * The type must be a NUL-terminated string in the host cheat record.
  */
 uint32_t pn_hz_cheat_width(const char *value_type);
+
+/**
+ * A pending restore runs once like a set action. Neither is persisted.
+ * Safe mode defers masters until the player makes a choice.
+ */
+struct PnCheatPolicy pn_hz_cheat_policy(struct PnCheatFlags flags, bool safe);
 
 /**
  * A never-decrease cheat writes its previous maximum back only on a strict
