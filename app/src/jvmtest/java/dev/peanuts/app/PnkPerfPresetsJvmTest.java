@@ -51,13 +51,13 @@ public final class PnkPerfPresetsJvmTest {
                 "DM_VK_PRESENT_SGSR",
                 "DM_VK_INSTANCE",
                 "DM_VK_CUBE_EVERY",
-                "DM_VK_BIND_REUSE",
                 "DM_VK_VEGETATION",
                 "DM_VK_GIDENT",
                 "DM_VK_LIGHT_ATLAS_PREFETCH")) {
             check(PnkStore.RUNTIME_LEGACY_ENV_ALLOWLIST.contains(key),
                     "allowlist missing verified key: " + key);
         }
+        check(!PnkStore.RUNTIME_LEGACY_ENV_ALLOWLIST.contains("DM_VK_BIND_REUSE"), "a kit must not turn on a switch that makes shadows flicker");
 
         // Inline when/actions syntax with conflicting stale [legacy_env].
         String tomlInline = ""
