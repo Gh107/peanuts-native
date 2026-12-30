@@ -21,7 +21,8 @@ pub use error::SplitError;
 pub use extract::{
     extract_bahs, extract_bnsh, extract_glslc, extract_mshd, extract_spirv_modules,
     extract_ue_inline_shaders, scan_blob, scan_directory, scan_file_path, scan_file_path_with_label,
-    scan_nup_subtree, scan_nup_subtree_prefixed, scan_pfs0, scan_reader, scan_switch_romfs, scan_ue_pak,
+    scan_nup_subtree, scan_nup_subtree_prefixed, scan_nup_subtree_with_workers,
+    scan_pfs0, scan_reader, scan_switch_romfs, scan_ue_pak,
     scan_ue_pak_reader, scan_gfpak, scan_tfxo_streams, scan_unity_serialized, scan_unityfs, scan_ushaderbytecode_v2, ExtractedShader, ExtractedSpirv,
     DEFAULT_MAX_BLOB_BYTES, GFPAK_MAGIC, NEST_DEPTH_LIMIT,
 };

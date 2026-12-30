@@ -186,7 +186,10 @@ impl ShaderCollector {
     pub fn push(&mut self, item: ExtractedShader) -> Result<String, SplitError> {
         let key = skey(&item.ctl, &item.code, self.config.key_skip);
         let sig = shader_sig(&item.ctl, &item.code, self.config.key_skip);
-        self.seen.push((item.source.clone(), item.stage, key.clone()));
+        // Only vertex and pixel stages participate in the variation pairs below.
+        if matches!(item.stage, ShaderStage::Vs | ShaderStage::Ps) {
+            self.seen.push((item.source.clone(), item.stage, key.clone()));
+        }
         self.total_seen += 1;
         if main_own(&item.source) {
             self.main_ctls.insert(ctl_sum(&item.ctl));
@@ -251,6 +254,38 @@ impl ShaderCollector {
                 kept: true,
             }
         }
+    }
+
+    /// Merge an independent RomFS file in source order. Workers already computed the
+    /// keys and signatures. Keep the first copy unless the base replaces a DLC copy.
+    pub(crate) fn merge_romfs(&mut self, part: Self) -> Result<(), SplitError> {
+        use std::collections::btree_map::Entry;
+        debug_assert!(part.main_ctls.is_empty());
+        for (key, value) in part.uniq {
+            match self.uniq.entry(key) {
+                Entry::Vacant(empty) => { empty.insert(value); }
+                Entry::Occupied(mut filled) => {
+                    let old = filled.get();
+                    if old.sig != value.sig {
+                        return Err(SplitError::KeyConflict {
+                            key: filled.key().clone(),
+                            source_label: value.source,
+                        });
+                    }
+                    if old.source.starts_with("/aoc/") && !value.source.starts_with("/aoc/") {
+                        filled.insert(value);
+                    }
+                }
+            }
+        }
+        self.total_seen += part.total_seen;
+        self.seen.extend(part.seen);
+        self.bahs_vars.extend(part.bahs_vars);
+        self.extra_pso_pairs.extend(part.extra_pso_pairs);
+        for module in part.spirv {
+            self.push_spirv(module);
+        }
+        Ok(())
     }
 
     pub fn extend<I: IntoIterator<Item = ExtractedShader>>(
@@ -352,27 +387,28 @@ impl ShaderCollector {
         }
 
         // 2. Variation pairs (var_pairs + separable_pairs).
-        let mut var_groups: BTreeMap<String, BTreeMap<ShaderStage, String>> = BTreeMap::new();
-        for (where_label, st, key) in &self.seen {
-            let group_key = if where_label.contains("#var") {
-                Some(where_label.clone())
+        // Move the occurrence strings into the groups. A stage map and a second
+        // copy of every source and key used to coexist until the split returned.
+        let mut var_groups: BTreeMap<String, [Option<String>; 2]> = BTreeMap::new();
+        for (source, stage, key) in self.seen {
+            let group = if source.contains("#var") {
+                Some(source)
             } else {
-                self.bahs_vars.get(where_label).cloned()
+                self.bahs_vars.get(&source).cloned()
             };
-            if let Some(gk) = group_key {
-                var_groups.entry(gk).or_default().insert(*st, key.clone());
+            if let Some(group) = group {
+                var_groups.entry(group).or_default()[usize::from(stage == ShaderStage::Ps)] = Some(key);
             }
         }
 
-        let mut pairs: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut pso_pairs: BTreeSet<(String, String)> = self.extra_pso_pairs;
-        for (g, stages) in &var_groups {
-            if let (Some(vs), Some(ps)) = (stages.get(&ShaderStage::Vs), stages.get(&ShaderStage::Ps))
-            {
-                if g.contains("#BAHS#prog") {
-                    pso_pairs.insert((vs.clone(), ps.clone()));
+        let mut pairs = BTreeSet::new();
+        let mut pso_pairs = self.extra_pso_pairs;
+        for (group, stages) in var_groups {
+            if let [Some(vs), Some(ps)] = stages {
+                if group.contains("#BAHS#prog") {
+                    pso_pairs.insert((vs, ps));
                 } else {
-                    pairs.insert((vs.clone(), ps.clone()));
+                    pairs.insert((vs, ps));
                 }
             }
         }
