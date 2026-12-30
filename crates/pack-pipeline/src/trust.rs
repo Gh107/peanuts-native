@@ -541,14 +541,29 @@ mod tests {
 
     #[test]
     fn the_apps_own_probe_says_what_a_kit_needs_more() {
-        let needs = String::from_utf8(open_container(&kit(TITLE, &OFFICIAL, None)).unwrap().kit_toml().to_vec())
-            .unwrap()
-            .replace("[abi]\n", "[abi]\nneeds = [\"kit.options\", \"kit.next\"]\n");
+        let needs = String::from_utf8(
+            open_container(&kit(TITLE, &OFFICIAL, None))
+                .unwrap()
+                .kit_toml()
+                .to_vec(),
+        )
+        .unwrap()
+        .replace(
+            "[abi]\n",
+            "[abi]\nneeds = [\"kit.options\", \"kit.next\"]\n",
+        );
         let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 1\n";
         let file = std::env::temp_dir().join(format!("pn-needs-{}.pnk", std::process::id()));
-        let zip = build_pnk_zip_with_cert(needs.as_bytes(), None, None, &[("profile/runtime.toml", rt, false)]).unwrap();
+        let zip = build_pnk_zip_with_cert(
+            needs.as_bytes(),
+            None,
+            None,
+            &[("profile/runtime.toml", rt, false)],
+        )
+        .unwrap();
         fs::write(&file, zip).unwrap();
-        let answer: serde_json::Value = serde_json::from_str(&probe_kit_file_trusted(&file).unwrap()).unwrap();
+        let answer: serde_json::Value =
+            serde_json::from_str(&probe_kit_file_trusted(&file).unwrap()).unwrap();
         fs::remove_file(&file).unwrap();
         assert_eq!(answer["missing"], serde_json::json!(["kit.next"]));
     }

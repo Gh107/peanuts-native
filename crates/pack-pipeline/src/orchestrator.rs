@@ -11,22 +11,24 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use archives::nup::NupReader;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::capability::{can_build, CapabilityMode, CapabilityReport};
+use crate::capability::{CapabilityMode, CapabilityReport, can_build};
 use crate::events::{BuildEvent, EventSink};
 use crate::import::{self, ImportOptions};
 use crate::ops::{
-    compile_profile_file, nup_dlc_index, read_pack_module_bytes, rewrite_pack_modules,
-    split_shaders_to_dir_with_profile, PACK_ENGINE_VERSION,
+    PACK_ENGINE_VERSION, compile_profile_file, nup_dlc_index, read_pack_module_bytes,
+    rewrite_pack_modules, split_shaders_to_dir_with_profile,
 };
-use crate::pack_tsv::{atomic_write_bytes, compute_rewrite_keys, place_cheats, write_android_key, PackManifest};
+use crate::pack_tsv::{
+    PackManifest, atomic_write_bytes, compute_rewrite_keys, place_cheats, write_android_key,
+};
 
 #[derive(Debug, Error)]
 pub enum BuildError {
@@ -318,7 +320,9 @@ fn discover_nup_aoc(nup_path: &Path, app_tid: u64) -> Vec<(u32, String)> {
             pkg.kind,
             archives::nup::NupPackageKind::Addon | archives::nup::NupPackageKind::AddonUpdate
         ) && pkg.romfs_dir != archives::nup::NUP_NONE
-            && best.get(&pkg.title_id).is_none_or(|cur| pkg.version > cur.1)
+            && best
+                .get(&pkg.title_id)
+                .is_none_or(|cur| pkg.version > cur.1)
             && let Some(idx) = nup_dlc_index(pkg.title_id, app_tid)
         {
             best.insert(pkg.title_id, (idx, pkg.version));
@@ -353,7 +357,11 @@ fn discover_dir_aoc(dir: &Path, app_id: &str) -> Vec<(u32, String)> {
             format!("dlc/{name}")
         };
         let idx = app_tid
-            .and_then(|app| u64::from_str_radix(&name, 16).ok().and_then(|tid| nup_dlc_index(tid, app)))
+            .and_then(|app| {
+                u64::from_str_radix(&name, 16)
+                    .ok()
+                    .and_then(|tid| nup_dlc_index(tid, app))
+            })
             .or_else(|| name.parse::<u64>().ok());
         if let Some(i) = idx {
             out.push((i as u32, romfs));
@@ -363,7 +371,10 @@ fn discover_dir_aoc(dir: &Path, app_id: &str) -> Vec<(u32, String)> {
     out
 }
 
-fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<MemberSpec>, BuildError> {
+fn discover_nup_members(
+    nup_path: &Path,
+    req: &BuildRequest,
+) -> Result<Vec<MemberSpec>, BuildError> {
     let file = File::open(nup_path)?;
     let nup = NupReader::open(BufReader::new(file)).map_err(|e| BuildError::Pipeline {
         code: "nup_open".into(),
@@ -402,8 +413,7 @@ fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<Membe
             p.kind == archives::nup::NupPackageKind::Update
                 && p.program_index == 0
                 && p.version as u64 == version
-        })
-    {
+        }) {
         format!("update/{version}")
     } else {
         "base".to_string()
@@ -434,13 +444,15 @@ fn discover_nup_members(nup_path: &Path, req: &BuildRequest) -> Result<Vec<Membe
         let best_upd = nup
             .packages()
             .iter()
-            .filter(|p| p.kind == archives::nup::NupPackageKind::Update && p.program_index == prog_idx)
+            .filter(|p| {
+                p.kind == archives::nup::NupPackageKind::Update && p.program_index == prog_idx
+            })
             .filter(|p| req.update.is_none_or(|want| want == p.version as u64))
             .max_by_key(|p| p.version);
         let chosen = best_upd.or_else(|| {
-            nup.packages()
-                .iter()
-                .find(|p| p.kind == archives::nup::NupPackageKind::Base && p.program_index == prog_idx)
+            nup.packages().iter().find(|p| {
+                p.kind == archives::nup::NupPackageKind::Base && p.program_index == prog_idx
+            })
         });
         let Some(pkg) = chosen else { continue };
         let prog_ver = pkg.version as u64;
@@ -529,7 +541,9 @@ impl BuildOrchestrator {
         check_cancel(cancel)?;
         if !req.input.exists() {
             let msg = format!("input does not exist: {}", req.input.display());
-            sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("missing_input", &msg));
+            sink.emit(
+                &BuildEvent::new("error", "probe", elapsed()).with_error("missing_input", &msg),
+            );
             return Err(BuildError::InvalidArg(msg));
         }
 
@@ -540,7 +554,9 @@ impl BuildOrchestrator {
         if is_package_file(&req.input) {
             let Some(ref keys) = req.keys else {
                 let msg = format!("{} requires --keys <prod.keys>", req.input.display());
-                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("missing_keys", &msg));
+                sink.emit(
+                    &BuildEvent::new("error", "probe", elapsed()).with_error("missing_keys", &msg),
+                );
                 return Err(BuildError::InvalidArg(msg));
             };
             if !import::is_native_available() {
@@ -548,7 +564,10 @@ impl BuildOrchestrator {
                     "native import-sys backend unavailable for {}",
                     req.input.display()
                 );
-                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("import_unsupported", &msg));
+                sink.emit(
+                    &BuildEvent::new("error", "probe", elapsed())
+                        .with_error("import_unsupported", &msg),
+                );
                 return Err(BuildError::Unsupported(msg));
             }
             sink.emit(
@@ -563,18 +582,26 @@ impl BuildOrchestrator {
                 .collect();
             if bases.is_empty() {
                 let msg = "no base title found in package input".to_string();
-                sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("no_base_title", &msg));
+                sink.emit(
+                    &BuildEvent::new("error", "probe", elapsed()).with_error("no_base_title", &msg),
+                );
                 return Err(BuildError::InvalidArg(msg));
             }
             for base in bases {
                 check_cancel(cancel)?;
-                let work_root = req
-                    .out
-                    .clone()
-                    .unwrap_or_else(|| req.input.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
+                let work_root = req.out.clone().unwrap_or_else(|| {
+                    req.input
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .to_path_buf()
+                });
                 fs::create_dir_all(&work_root)?;
-                let nup_out = work_root.join(format!("{}.nup.partial", base.title_id.to_ascii_uppercase()));
-                let final_nup = work_root.join(format!("{}.nup", base.title_id.to_ascii_uppercase()));
+                let nup_out = work_root.join(format!(
+                    "{}.nup.partial",
+                    base.title_id.to_ascii_uppercase()
+                ));
+                let final_nup =
+                    work_root.join(format!("{}.nup", base.title_id.to_ascii_uppercase()));
                 if !req.dry_run {
                     if req.force_nup || !final_nup.is_file() {
                         cleanup.track(nup_out.clone());
@@ -583,7 +610,9 @@ impl BuildOrchestrator {
                             .update
                             .map(|v| {
                                 i64::try_from(v).map_err(|_| {
-                                    BuildError::InvalidArg(format!("--update version overflows i64: {v}"))
+                                    BuildError::InvalidArg(format!(
+                                        "--update version overflows i64: {v}"
+                                    ))
                                 })
                             })
                             .transpose()?;
@@ -651,7 +680,9 @@ impl BuildOrchestrator {
             });
         } else {
             let msg = format!("unsupported input: {}", req.input.display());
-            sink.emit(&BuildEvent::new("error", "probe", elapsed()).with_error("unsupported_input", &msg));
+            sink.emit(
+                &BuildEvent::new("error", "probe", elapsed()).with_error("unsupported_input", &msg),
+            );
             return Err(BuildError::Unsupported(msg));
         }
 
@@ -664,7 +695,8 @@ impl BuildOrchestrator {
             let profile_dir = discover_profile_dir(req, &member.title_id);
             let cap_input = member.nup_path.as_deref().unwrap_or(req.input.as_path());
             let cap = can_build(cap_input, profile_dir.as_deref(), &req.env_flags);
-            let pack_dir = default_pack_dir(&req.input, &member.title_id, multi, req.out.as_deref());
+            let pack_dir =
+                default_pack_dir(&req.input, &member.title_id, multi, req.out.as_deref());
 
             sink.emit(
                 &BuildEvent::new("game", "select", elapsed())
@@ -719,7 +751,11 @@ impl BuildOrchestrator {
             let sdk_patches = req
                 .sdk_patches
                 .clone()
-                .or_else(|| req.repo_root.as_ref().map(|r| r.join("packer/sdk_patches.tsv")))
+                .or_else(|| {
+                    req.repo_root
+                        .as_ref()
+                        .map(|r| r.join("packer/sdk_patches.tsv"))
+                })
                 .filter(|p| p.is_file());
 
             let dump_spec = if let Some(ref nup) = member.nup_path {
@@ -739,7 +775,9 @@ impl BuildOrchestrator {
             };
 
             let shader_pkg_dir = staging_dir.join("shader-pkg");
-            let do_rewrite = profile_dir.as_ref().is_some_and(|p| p.join("game.tsv").is_file());
+            let do_rewrite = profile_dir
+                .as_ref()
+                .is_some_and(|p| p.join("game.tsv").is_file());
             let do_split = !req.no_shaders && split_input_path.exists() && cap.is_native();
 
             // Overlap code rewrite and shader splitting with std::thread::scope.
@@ -791,7 +829,10 @@ impl BuildOrchestrator {
                 };
 
                 let sp_handle = if do_split {
-                    let prof_tsv = profile_dir.as_ref().map(|p| p.join("game.tsv")).filter(|p| p.is_file());
+                    let prof_tsv = profile_dir
+                        .as_ref()
+                        .map(|p| p.join("game.tsv"))
+                        .filter(|p| p.is_file());
                     let pkg = shader_pkg_dir.as_path();
                     let inp = split_input_path.as_path();
                     let mode_owned = if is_nup_file(inp) {
@@ -808,11 +849,16 @@ impl BuildOrchestrator {
                             &BuildEvent::new("shader_split", "scan", elapsed())
                                 .with_pack(tid, pkg.to_string_lossy()),
                         );
-                        let json = split_shaders_to_dir_with_profile(inp, pkg, &mode_owned, prof_tsv.as_deref())
-                            .map_err(|e| BuildError::Pipeline {
-                                code: e.code,
-                                message: e.message,
-                            })?;
+                        let json = split_shaders_to_dir_with_profile(
+                            inp,
+                            pkg,
+                            &mode_owned,
+                            prof_tsv.as_deref(),
+                        )
+                        .map_err(|e| BuildError::Pipeline {
+                            code: e.code,
+                            message: e.message,
+                        })?;
                         let v: serde_json::Value =
                             serde_json::from_str(&json).map_err(|e| BuildError::Pipeline {
                                 code: "json".into(),
@@ -845,7 +891,8 @@ impl BuildOrchestrator {
 
             check_cancel(cancel)?;
             let rewritten_info = rewrite_res?;
-            let rewritten_modules: Vec<String> = rewritten_info.iter().map(|(m, _)| m.clone()).collect();
+            let rewritten_modules: Vec<String> =
+                rewritten_info.iter().map(|(m, _)| m.clone()).collect();
             let rewritten_builds: Vec<(String, String)> = rewritten_info
                 .into_iter()
                 .filter(|(_, b)| !b.is_empty())
@@ -882,11 +929,16 @@ impl BuildOrchestrator {
 
             let nros = if let Some(ref hook) = self.nro_hook {
                 check_cancel(cancel)?;
-                hook.collect_and_rewrite(&member.title_id, Path::new(&dump_spec), &staging_dir, cancel)
-                    .map_err(|e| BuildError::Pipeline {
-                        code: "nro".into(),
-                        message: e,
-                    })?
+                hook.collect_and_rewrite(
+                    &member.title_id,
+                    Path::new(&dump_spec),
+                    &staging_dir,
+                    cancel,
+                )
+                .map_err(|e| BuildError::Pipeline {
+                    code: "nro".into(),
+                    message: e,
+                })?
             } else {
                 Vec::new()
             };
@@ -990,7 +1042,10 @@ impl BuildOrchestrator {
             }
             let backup = pack_dir.with_file_name(format!(
                 "{}.old",
-                pack_dir.file_name().and_then(|s| s.to_str()).unwrap_or("pack")
+                pack_dir
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("pack")
             ));
             cleanup_path(&backup);
             if pack_dir.exists() {
@@ -1034,7 +1089,12 @@ impl BuildOrchestrator {
 
         let (last_tid, last_pack) = results
             .last()
-            .map(|r| (r.title_id.clone(), r.pack_path.to_string_lossy().into_owned()))
+            .map(|r| {
+                (
+                    r.title_id.clone(),
+                    r.pack_path.to_string_lossy().into_owned(),
+                )
+            })
             .unwrap_or_default();
         sink.emit(
             &BuildEvent::new("done", "complete", elapsed())
@@ -1112,12 +1172,15 @@ mod tests {
         assert_eq!(nup_split_mode(Some("")), "nup");
         assert_eq!(nup_split_mode(Some("base")), "nup:base");
         assert_eq!(nup_split_mode(Some("update/131072")), "nup:update/131072");
-        assert_eq!(nup_split_mode(Some("program/1/update/65536")), "nup:program/1/update/65536");
+        assert_eq!(
+            nup_split_mode(Some("program/1/update/65536")),
+            "nup:program/1/update/65536"
+        );
     }
 
     #[test]
     fn discover_nup_members_uses_valid_program_selectors_and_own_version() {
-        use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
+        use archives::nup::{NupBuildPackage, NupPackageKind, build_nup};
         let d = temp_dir("multiprogram");
         let nup_path = d.join("collection.nup");
         fs::write(
@@ -1168,14 +1231,18 @@ mod tests {
         assert_eq!(members[1].nup_selector.as_deref(), Some("program/1/base"));
         assert_eq!(members[1].version, 0);
         assert_eq!(members[2].title_id, "0100000000000002");
-        assert_eq!(members[2].nup_selector.as_deref(), Some("program/2/update/65536"));
+        assert_eq!(
+            members[2].nup_selector.as_deref(),
+            Some("program/2/update/65536")
+        );
         assert_eq!(members[2].version, 65536);
 
         // Verify NupReader::select_package accepts every emitted selector.
         let r = NupReader::open(BufReader::new(File::open(&nup_path).unwrap())).unwrap();
         for m in &members {
             let sel = m.nup_selector.as_deref().unwrap();
-            r.select_package(sel).unwrap_or_else(|e| panic!("selector {sel:?} rejected: {e}"));
+            r.select_package(sel)
+                .unwrap_or_else(|e| panic!("selector {sel:?} rejected: {e}"));
         }
         let _ = fs::remove_dir_all(d);
     }

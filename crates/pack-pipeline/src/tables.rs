@@ -8,7 +8,9 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 fn key(s: &str) -> bool {
-    s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    s.len() == 16
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn fact(field: &str, v: &Value) -> bool {
@@ -16,10 +18,12 @@ fn fact(field: &str, v: &Value) -> bool {
     match field {
         "shared" => int(v) && v.as_u64().is_some(),
         "mesh_topology" | "gl_depth_spec" => int(v),
-        "mesh" => v.as_array().is_some_and(|a| a.len() >= 3 && a.iter().all(int)),
-        "local" => v
+        "mesh" => v
             .as_array()
-            .is_some_and(|a| a.len() == 3 && a.iter().all(|n| matches!(n.as_u64(), Some(1..=65535)))),
+            .is_some_and(|a| a.len() >= 3 && a.iter().all(int)),
+        "local" => v.as_array().is_some_and(|a| {
+            a.len() == 3 && a.iter().all(|n| matches!(n.as_u64(), Some(1..=65535)))
+        }),
         "pair" => v
             .as_array()
             .is_some_and(|a| a.iter().all(|n| n.as_str().is_some_and(key))),
@@ -27,13 +31,18 @@ fn fact(field: &str, v: &Value) -> bool {
             o.iter().all(|(k, v)| {
                 k.len() <= 2
                     && k.bytes().all(|b| b.is_ascii_digit())
-                    && k.parse::<u8>().is_ok_and(|n| n < if field == "attr" { 32 } else { 8 })
+                    && k.parse::<u8>()
+                        .is_ok_and(|n| n < if field == "attr" { 32 } else { 8 })
                     && v.is_string()
             })
         }),
         "tex" | "img" => v.as_object().is_some_and(|o| {
             o.values().all(|v| {
-                v.is_string() || v.is_object() && ["type", "fmt"].iter().all(|k| v.get(*k).is_none_or(Value::is_string))
+                v.is_string()
+                    || v.is_object()
+                        && ["type", "fmt"]
+                            .iter()
+                            .all(|k| v.get(*k).is_none_or(Value::is_string))
             })
         }),
         _ => false,
@@ -51,8 +60,10 @@ fn profile(text: &str) -> Result<bool, String> {
             .split_once('\t')
             .ok_or_else(|| err("expected a tab after the field name"))?;
         let k = k.trim();
-        if matches!(k, "name" | "title_id" | "program_id" | "modules" | "baseline")
-            && (v.trim().is_empty() || !seen.insert(k))
+        if matches!(
+            k,
+            "name" | "title_id" | "program_id" | "modules" | "baseline"
+        ) && (v.trim().is_empty() || !seen.insert(k))
         {
             return Err(err(&format!("empty or repeated {k}")));
         }
@@ -77,16 +88,21 @@ fn map_row(line: &str, indices: &mut HashMap<String, usize>) -> Result<(), &'sta
         return Ok(());
     }
     let mut cols = line.splitn(5, '\t');
-    let (Some(pkg), Some(idx), Some(stage), Some(hash), Some(source)) =
-        (cols.next(), cols.next(), cols.next(), cols.next(), cols.next())
-    else {
+    let (Some(pkg), Some(idx), Some(stage), Some(hash), Some(source)) = (
+        cols.next(),
+        cols.next(),
+        cols.next(),
+        cols.next(),
+        cols.next(),
+    ) else {
         return Err("expected five columns");
     };
     let (prefix, group) = pkg.split_once('_').ok_or("invalid package")?;
     if !group.ends_with(".bin")
         || source.is_empty()
         || source.contains('\t')
-        || !shader_split::ShaderStage::from_name(stage).is_some_and(|s| s.short() == prefix && s.long_name() == stage)
+        || !shader_split::ShaderStage::from_name(stage)
+            .is_some_and(|s| s.short() == prefix && s.long_name() == stage)
     {
         return Err("invalid package, stage or source");
     }
@@ -97,14 +113,22 @@ fn map_row(line: &str, indices: &mut HashMap<String, usize>) -> Result<(), &'sta
         indices.insert(pkg.to_owned(), 0);
     }
     let next = indices.get_mut(pkg).unwrap();
-    if idx.parse::<usize>() != Ok(*next) || idx.starts_with('+') || idx.len() > 1 && idx.starts_with('0') {
+    if idx.parse::<usize>() != Ok(*next)
+        || idx.starts_with('+')
+        || idx.len() > 1 && idx.starts_with('0')
+    {
         return Err("non-sequential shader index");
     }
     *next += 1;
     Ok(())
 }
 
-fn table(root: &Path, path: &str, more: bool, indices: &mut HashMap<String, usize>) -> Result<(), String> {
+fn table(
+    root: &Path,
+    path: &str,
+    more: bool,
+    indices: &mut HashMap<String, usize>,
+) -> Result<(), String> {
     let name = path.rsplit('/').next().unwrap();
     let map = name == "shader_map.tsv" || name.starts_with("shader_map.part");
     if !map
@@ -119,12 +143,17 @@ fn table(root: &Path, path: &str, more: bool, indices: &mut HashMap<String, usiz
     {
         return Ok(());
     }
-    let mut input = BufReader::new(File::open(root.join(path)).map_err(|e| format!("{path}: {e}"))?);
+    let mut input =
+        BufReader::new(File::open(root.join(path)).map_err(|e| format!("{path}: {e}"))?);
     let mut line = String::new();
     for i in 1.. {
         let err = |msg: &str| format!("{path}:{i}: {msg}");
         line.clear();
-        if input.read_line(&mut line).map_err(|e| err(&e.to_string()))? == 0 {
+        if input
+            .read_line(&mut line)
+            .map_err(|e| err(&e.to_string()))?
+            == 0
+        {
             if i == 1 && name.starts_with("shader_map.part") {
                 return Err(err("empty map part"));
             }
@@ -144,7 +173,10 @@ fn table(root: &Path, path: &str, more: bool, indices: &mut HashMap<String, usiz
             map_row(row, indices).map_err(err)?;
         } else if name.ends_with("pairs.tsv") {
             let mut words = row.split_whitespace();
-            if !words.next().is_some_and(key) || !words.next().is_some_and(key) || words.next().is_some() {
+            if !words.next().is_some_and(key)
+                || !words.next().is_some_and(key)
+                || words.next().is_some()
+            {
                 return Err(err("expected two shader keys"));
             }
         } else {
@@ -153,8 +185,9 @@ fn table(root: &Path, path: &str, more: bool, indices: &mut HashMap<String, usiz
                 return Err(err("invalid shader key"));
             }
             if name != "shader_optional.tsv" {
-                let obj: serde_json::Map<String, Value> = serde_json::from_str(fields.next().unwrap_or(""))
-                    .map_err(|_| err("invalid shader facts JSON object"))?;
+                let obj: serde_json::Map<String, Value> =
+                    serde_json::from_str(fields.next().unwrap_or(""))
+                        .map_err(|_| err("invalid shader facts JSON object"))?;
                 for (k, v) in obj {
                     if !fact(&k, &v) {
                         return Err(err(&format!("invalid shader fact {k}")));
@@ -181,7 +214,9 @@ pub fn validate(root: &Path) -> Result<(), String> {
     let profile_path = root.join("profile/game.tsv");
     let shaders = root.join("shaders");
     // Runtime-only and fixes kits have no build tables.
-    if !profile_path.try_exists().map_err(|e| e.to_string())? && !shaders.try_exists().map_err(|e| e.to_string())? {
+    if !profile_path.try_exists().map_err(|e| e.to_string())?
+        && !shaders.try_exists().map_err(|e| e.to_string())?
+    {
         return Ok(());
     }
     let text = fs::read_to_string(profile_path).map_err(|e| format!("profile/game.tsv: {e}"))?;
@@ -251,7 +286,8 @@ pub fn validate(root: &Path) -> Result<(), String> {
         {
             return Err(format!("shaders/{set}/shader_map.tsv: no shader rows"));
         }
-        if full.contains(set.as_str()) && !guest && !has("gl_capture.tsv") && !has("vk_capture.tsv") {
+        if full.contains(set.as_str()) && !guest && !has("gl_capture.tsv") && !has("vk_capture.tsv")
+        {
             if parts == 0 && !has("shader_map.tsv") {
                 let seen = File::open(shaders.join(set).join("shader_seen.tsv"))
                     .map_err(|_| format!("shaders/{set}/shader_map.tsv: missing"))?;

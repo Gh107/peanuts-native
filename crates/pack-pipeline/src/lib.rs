@@ -19,11 +19,17 @@ pub mod streaming_overlay;
 pub mod tables;
 pub mod trust;
 
-pub use capability::{can_build, CapabilityMode, CapabilityReport};
-pub use events::{current_rss_mib, BuildEvent, EventFormat, EventSink, JsonlEventSink, LegacyTextSink, NullEventSink};
+pub use capability::{CapabilityMode, CapabilityReport, can_build};
+pub use events::{
+    BuildEvent, EventFormat, EventSink, JsonlEventSink, LegacyTextSink, NullEventSink,
+    current_rss_mib,
+};
 pub use ops::*;
 pub use orchestrator::{
-    BuildError, BuildMemberResult, BuildOrchestrator, BuildRequest, BuildSummary, CancelToken, NroHook,
-    ShaderChainOutput, ShaderChainRequest, ShaderChainRunner,
+    BuildError, BuildMemberResult, BuildOrchestrator, BuildRequest, BuildSummary, CancelToken,
+    NroHook, ShaderChainOutput, ShaderChainRequest, ShaderChainRunner,
 };
-pub use pack_tsv::{atomic_write_bytes, build_rows, compute_rewrite_keys, place_cheats, write_android_key, PackManifest, PACK_TSV_FORMAT};
+pub use pack_tsv::{
+    PACK_TSV_FORMAT, PackManifest, atomic_write_bytes, build_rows, compute_rewrite_keys,
+    place_cheats, write_android_key,
+};

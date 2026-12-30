@@ -204,7 +204,10 @@ pub fn current_rss_mib() -> u64 {
     {
         let page_size = linux_page_size().unwrap_or(4096);
         if let Ok(text) = std::fs::read_to_string("/proc/self/statm")
-            && let Some(rss_pages) = text.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok())
+            && let Some(rss_pages) = text
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u64>().ok())
         {
             return (rss_pages.saturating_mul(page_size)) / (1024 * 1024);
         }

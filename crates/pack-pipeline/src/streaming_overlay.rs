@@ -10,8 +10,8 @@ use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::Path;
 
-use archives::nup::{NupNode, NupPackage, NupPackageKind, NupReader, NUP_MAGIC, NUP_NONE};
-use archives::pfs0::{Pfs0Reader, PFS0_MAGIC};
+use archives::nup::{NUP_MAGIC, NUP_NONE, NupNode, NupPackage, NupPackageKind, NupReader};
+use archives::pfs0::{PFS0_MAGIC, Pfs0Reader};
 use archives::romfs::RomFsReader;
 use pnk_format::{MAX_ARCHIVE_BYTES, MAX_PATH_BYTES};
 use serde::{Deserialize, Serialize};
@@ -123,11 +123,16 @@ pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
         return Err(format!("path {raw:?} contains forbidden backslash"));
     }
     if raw.starts_with('/') {
-        return Err(format!("path {raw:?} must be relative (leading '/' forbidden)"));
+        return Err(format!(
+            "path {raw:?} must be relative (leading '/' forbidden)"
+        ));
     }
     let bytes = raw.as_bytes();
-    if (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':') || raw.contains(':') {
-        return Err(format!("path {raw:?} contains forbidden drive prefix or ':'"));
+    if (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':') || raw.contains(':')
+    {
+        return Err(format!(
+            "path {raw:?} contains forbidden drive prefix or ':'"
+        ));
     }
 
     let mut segs = Vec::new();
@@ -136,7 +141,9 @@ pub fn normalize_rel_path(raw: &str) -> Result<String, String> {
             return Err(format!("path {raw:?} contains empty path segment"));
         }
         if seg == "." || seg == ".." {
-            return Err(format!("path {raw:?} contains forbidden traversal segment {seg:?}"));
+            return Err(format!(
+                "path {raw:?} contains forbidden traversal segment {seg:?}"
+            ));
         }
         segs.push(seg);
     }
@@ -170,10 +177,13 @@ struct CandidateEntry {
 }
 
 fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<CandidateEntry>), String> {
-    let meta = fs::metadata(pnk_path)
-        .map_err(|e| format!("stat .pnk {}: {e}", pnk_path.display()))?;
+    let meta =
+        fs::metadata(pnk_path).map_err(|e| format!("stat .pnk {}: {e}", pnk_path.display()))?;
     if !meta.is_file() {
-        return Err(format!(".pnk path {} is not a regular file", pnk_path.display()));
+        return Err(format!(
+            ".pnk path {} is not a regular file",
+            pnk_path.display()
+        ));
     }
     if meta.len() > MAX_ARCHIVE_BYTES as u64 {
         return Err(format!(
@@ -182,10 +192,15 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
             MAX_ARCHIVE_BYTES
         ));
     }
-    let bytes = fs::read(pnk_path)
-        .map_err(|e| format!("read .pnk {}: {e}", pnk_path.display()))?;
-    let kit = pnk::load(&bytes, &crate::trust::policy_for_kit_bytes(&bytes))
-        .map_err(|e| format!("load .pnk {}: [{}] {}", pnk_path.display(), e.code, e.message))?;
+    let bytes = fs::read(pnk_path).map_err(|e| format!("read .pnk {}: {e}", pnk_path.display()))?;
+    let kit = pnk::load(&bytes, &crate::trust::policy_for_kit_bytes(&bytes)).map_err(|e| {
+        format!(
+            "load .pnk {}: [{}] {}",
+            pnk_path.display(),
+            e.code,
+            e.message
+        )
+    })?;
     let window = crate::app_baseline_window();
     if kit.manifest.abi.engine_baseline < window.floor
         || kit.manifest.abi.engine_baseline > window.current
@@ -271,10 +286,7 @@ struct ScannedBase {
     matched_sizes: BTreeMap<String, u64>,
 }
 
-fn scan_directory_base(
-    root: &Path,
-    targets: &BTreeSet<String>,
-) -> Result<ScannedBase, String> {
+fn scan_directory_base(root: &Path, targets: &BTreeSet<String>) -> Result<ScannedBase, String> {
     let mut stack = vec![(String::new(), root.to_path_buf())];
     let mut base_entries_scanned = 0usize;
     let mut matched_sizes = BTreeMap::new();
@@ -432,7 +444,8 @@ fn scan_input_base(input_path: &Path, targets: &BTreeSet<String>) -> Result<Scan
     let head = read_prefix(input_path, 0x110)?;
 
     if head.starts_with(&NUP_MAGIC) {
-        let f = File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
+        let f =
+            File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
         let mut nup = NupReader::open(BufReader::new(f))
             .map_err(|e| format!("open NUP {}: {e}", input_path.display()))?;
         let pkg = nup
@@ -473,7 +486,8 @@ fn scan_input_base(input_path: &Path, targets: &BTreeSet<String>) -> Result<Scan
     }
 
     if head.starts_with(&PFS0_MAGIC) {
-        let f = File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
+        let f =
+            File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
         let pfs0 = Pfs0Reader::open(BufReader::new(f))
             .map_err(|e| format!("open PFS0 {}: {e}", input_path.display()))?;
         let entries = pfs0.entries();
@@ -516,7 +530,8 @@ fn scan_input_base(input_path: &Path, targets: &BTreeSet<String>) -> Result<Scan
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("romfs"))
     {
-        let f = File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
+        let f =
+            File::open(input_path).map_err(|e| format!("open {}: {e}", input_path.display()))?;
         let mut romfs = RomFsReader::open(BufReader::new(f))
             .map_err(|e| format!("open RomFS {}: {e}", input_path.display()))?;
         let mut base_entries_scanned = 0usize;
@@ -612,9 +627,7 @@ pub fn plan_streaming_overlay(
     for cand in candidates {
         match normalize_rel_path(&cand.raw_path) {
             Ok(norm) => {
-                let effective_limit = cand
-                    .max_bytes
-                    .map_or(global_limit, |m| m.min(global_limit));
+                let effective_limit = cand.max_bytes.map_or(global_limit, |m| m.min(global_limit));
                 target_set.insert(norm.clone());
                 validated.push(ValidatedCandidate {
                     norm_path: norm,
@@ -710,7 +723,10 @@ pub fn plan_streaming_overlay(
                 target_rel_path: path.clone(),
                 count: items.len(),
                 ops,
-                reason: format!("duplicate overlay target {path:?} ({} entries)", items.len()),
+                reason: format!(
+                    "duplicate overlay target {path:?} ({} entries)",
+                    items.len()
+                ),
             });
         } else if let Some((item, _)) = items.into_iter().next() {
             total_bytes = total_bytes.saturating_add(item.planned_bytes);
@@ -750,16 +766,14 @@ pub fn plan_streaming_overlay_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
+    use archives::nup::{NupBuildPackage, NupPackageKind, build_nup};
     use archives::pfs0::build_pfs0;
     use archives::romfs::build_romfs;
     use pnk_format::{build_pnk_zip, canonical_module_digest};
 
     fn make_temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "peanuts_overlay_{label}_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("peanuts_overlay_{label}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -857,14 +871,16 @@ mod tests {
 
         let rejected = vr["rejected"].as_array().unwrap();
         assert_eq!(rejected.len(), 5);
-        assert!(rejected
-            .iter()
-            .any(|r| r["raw_path"] == "Data/too_big.bin"
-                && r["reason"].as_str().unwrap().contains("exceeds max_bytes")));
+        assert!(rejected.iter().any(|r| r["raw_path"] == "Data/too_big.bin"
+            && r["reason"].as_str().unwrap().contains("exceeds max_bytes")));
 
         // 2. Synthetic PFS0 / NSP
         let nsp_path = tmp.join("pack.nsp");
-        fs::write(&nsp_path, build_pfs0(&[("main", b"MAIN"), ("main.npdm", b"NPDM")])).unwrap();
+        fs::write(
+            &nsp_path,
+            build_pfs0(&[("main", b"MAIN"), ("main.npdm", b"NPDM")]),
+        )
+        .unwrap();
         let pfs_spec = serde_json::json!([
             { "target_rel_path": "main", "op": "replace", "byte_size": 12 }
         ])
@@ -998,7 +1014,10 @@ mod tests {
         assert_eq!(vc["ok"], true, "vc={vc}");
         assert_eq!(vc["conflicts"].as_array().unwrap().len(), 0);
         assert_eq!(vc["planned_files"].as_array().unwrap().len(), 1);
-        assert_eq!(vc["planned_files"][0]["planned_bytes"], content_patch.len() as u64);
+        assert_eq!(
+            vc["planned_files"][0]["planned_bytes"],
+            content_patch.len() as u64
+        );
 
         // 6. Update+Base NUP resolves Base-only files when Update package is selected
         let multi_nup = tmp.join("layered.nup");
@@ -1011,7 +1030,10 @@ mod tests {
                     kind: NupPackageKind::Base,
                     flags: 0,
                     exefs: &[],
-                    romfs: &[("Data/base_only.bin", b"BASE_DATA"), ("Data/patch.bin", b"OLD")],
+                    romfs: &[
+                        ("Data/base_only.bin", b"BASE_DATA"),
+                        ("Data/patch.bin", b"OLD"),
+                    ],
                 },
                 NupBuildPackage {
                     title_id: 0x0100_0000_0001_0000,
@@ -1042,7 +1064,12 @@ mod tests {
         assert_eq!(vl["planned_files"][0]["base_present"], true);
         assert_eq!(vl["planned_files"][0]["base_bytes"], 9);
         assert_eq!(vl["rejected"].as_array().unwrap().len(), 1);
-        assert!(vl["rejected"][0]["reason"].as_str().unwrap().contains("requires known byte_size"));
+        assert!(
+            vl["rejected"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("requires known byte_size")
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }

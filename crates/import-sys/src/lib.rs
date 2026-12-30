@@ -132,14 +132,16 @@ pub const fn is_native_available() -> bool {
 mod ffi {
     use std::ffi::{CStr, CString};
     use std::os::raw::{c_char, c_int, c_longlong, c_ulonglong, c_void};
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::Duration;
 
-    use super::{ImportError, ImportOptions, ImportResult, NupEntry, TitleInfo, TitleKind, VerifyReport};
+    use super::{
+        ImportError, ImportOptions, ImportResult, NupEntry, TitleInfo, TitleKind, VerifyReport,
+    };
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -180,9 +182,11 @@ mod ffi {
         n_without: c_int,
     }
 
-    type ProgressFn = Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_longlong, c_longlong)>;
-    type VerifyEntryFn =
-        Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_ulonglong, c_ulonglong, c_int) -> c_int>;
+    type ProgressFn =
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_longlong, c_longlong)>;
+    type VerifyEntryFn = Option<
+        unsafe extern "C" fn(*mut c_void, *const c_char, c_ulonglong, c_ulonglong, c_int) -> c_int,
+    >;
 
     unsafe extern "C" {
         fn nximport_keys(prod_keys_path: *const c_char) -> c_int;
@@ -192,7 +196,11 @@ mod ffi {
             max: c_int,
             count: *mut c_int,
         ) -> c_int;
-        fn nximport_icon(file: *const c_char, title_id: *const c_char, out_png: *const c_char) -> c_int;
+        fn nximport_icon(
+            file: *const c_char,
+            title_id: *const c_char,
+            out_png: *const c_char,
+        ) -> c_int;
         fn nximport_write_nup_take(
             out_nup: *const c_char,
             inputs: *const *const c_char,
@@ -207,7 +215,11 @@ mod ffi {
         fn nximport_set_program(n: c_int);
         fn nximport_cancel(on: c_int);
         fn nximport_firmware_fonts(firmware_dir: *const c_char, out_dir: *const c_char) -> c_int;
-        fn nximport_verify_nup(nup: *const c_char, entry: VerifyEntryFn, user: *mut c_void) -> c_int;
+        fn nximport_verify_nup(
+            nup: *const c_char,
+            entry: VerifyEntryFn,
+            user: *mut c_void,
+        ) -> c_int;
         fn nximport_extract_exefs(
             out_dir: *const c_char,
             inputs: *const *const c_char,
@@ -222,9 +234,9 @@ mod ffi {
     static GLOBAL_LOCK: Mutex<()> = Mutex::new(());
 
     fn path_to_cstring(p: &Path, label: &str) -> Result<CString, ImportError> {
-        let s = p
-            .to_str()
-            .ok_or_else(|| ImportError::InvalidArg(format!("{label} is not valid UTF-8: {}", p.display())))?;
+        let s = p.to_str().ok_or_else(|| {
+            ImportError::InvalidArg(format!("{label} is not valid UTF-8: {}", p.display()))
+        })?;
         CString::new(s).map_err(|_| ImportError::InvalidArg(format!("{label} contains NUL byte")))
     }
 
@@ -301,7 +313,9 @@ mod ffi {
         }
         let ok = catch_unwind(AssertUnwindSafe(|| {
             let state = unsafe { &mut *(user as *mut VerifyState) };
-            let p = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+            let p = unsafe { CStr::from_ptr(path) }
+                .to_string_lossy()
+                .into_owned();
             state.total_bytes = state.total_bytes.saturating_add(size);
             state.entries.push(NupEntry {
                 path: p,
@@ -340,7 +354,10 @@ mod ffi {
         result
     }
 
-    pub(crate) fn probe_files(inputs: &[&Path], keys: &Path) -> Result<Vec<TitleInfo>, ImportError> {
+    pub(crate) fn probe_files(
+        inputs: &[&Path],
+        keys: &Path,
+    ) -> Result<Vec<TitleInfo>, ImportError> {
         let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         load_keys(keys)?;
         let mut results = Vec::new();
@@ -350,7 +367,9 @@ mod ffi {
             loop {
                 let mut buf = vec![RawInfo::default(); cap];
                 let mut count: c_int = 0;
-                let rc = unsafe { nximport_probe(cin.as_ptr(), buf.as_mut_ptr(), cap as c_int, &mut count) };
+                let rc = unsafe {
+                    nximport_probe(cin.as_ptr(), buf.as_mut_ptr(), cap as c_int, &mut count)
+                };
                 if rc != 0 {
                     return Err(ImportError::Ffi(last_error()));
                 }
@@ -448,7 +467,9 @@ mod ffi {
                         cptrs.as_ptr(),
                         n_inputs,
                         ctid.as_ptr(),
-                        raw_take.as_ref().map_or(std::ptr::null(), |t| t as *const RawTake),
+                        raw_take
+                            .as_ref()
+                            .map_or(std::ptr::null(), |t| t as *const RawTake),
                         Some(progress_trampoline),
                         (&mut state as *mut ProgressState<'_>).cast(),
                     )
@@ -460,7 +481,9 @@ mod ffi {
                     cptrs.as_ptr(),
                     n_inputs,
                     ctid.as_ptr(),
-                    raw_take.as_ref().map_or(std::ptr::null(), |t| t as *const RawTake),
+                    raw_take
+                        .as_ref()
+                        .map_or(std::ptr::null(), |t| t as *const RawTake),
                     None,
                     std::ptr::null_mut(),
                 )
@@ -524,7 +547,9 @@ mod ffi {
         load_keys(keys)?;
         let cin = path_to_cstring(input, "input path")?;
         let cout = path_to_cstring(out_png, "output PNG path")?;
-        let ctid = title_id.map(|t| str_to_cstring(t, "title_id")).transpose()?;
+        let ctid = title_id
+            .map(|t| str_to_cstring(t, "title_id"))
+            .transpose()?;
         let rc = unsafe {
             nximport_icon(
                 cin.as_ptr(),
@@ -602,7 +627,10 @@ mod ffi {
         Ok(())
     }
 
-    pub(crate) fn extract_firmware_fonts(firmware_dir: &Path, out_dir: &Path) -> Result<(), ImportError> {
+    pub(crate) fn extract_firmware_fonts(
+        firmware_dir: &Path,
+        out_dir: &Path,
+    ) -> Result<(), ImportError> {
         let _guard = GLOBAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let cfw = path_to_cstring(firmware_dir, "firmware_dir")?;
         let cout = path_to_cstring(out_dir, "out_dir")?;
@@ -686,7 +714,12 @@ pub fn verify_nup(nup: &Path, list_entries: bool) -> Result<VerifyReport, Import
 }
 
 /// Extracts a title's control icon to `out_png`.
-pub fn extract_icon(input: &Path, title_id: Option<&str>, out_png: &Path, keys: &Path) -> Result<(), ImportError> {
+pub fn extract_icon(
+    input: &Path,
+    title_id: Option<&str>,
+    out_png: &Path,
+    keys: &Path,
+) -> Result<(), ImportError> {
     #[cfg(import_sys_native)]
     {
         ffi::extract_icon(input, title_id, out_png, keys)

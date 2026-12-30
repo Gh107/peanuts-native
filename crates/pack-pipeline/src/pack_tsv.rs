@@ -67,7 +67,11 @@ impl PackManifest {
         lines.push(format!("version\t{}", self.version));
         lines.push(format!(
             "target\t{}",
-            if self.target.is_empty() { "android" } else { self.target.as_str() }
+            if self.target.is_empty() {
+                "android"
+            } else {
+                self.target.as_str()
+            }
         ));
         lines.push(format!("modules\t{}", self.modules.join(" ")));
         for (m, bid) in &self.builds {
@@ -140,18 +144,21 @@ pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Writes `<pack_dir>/<module>.android.key` atomically with LF terminator.
 pub fn write_android_key(pack_dir: &Path, module_name: &str, key: &str) -> io::Result<()> {
     let content = format!("{}\n", key.trim());
-    atomic_write_bytes(&pack_dir.join(format!("{module_name}.android.key")), content.as_bytes())
+    atomic_write_bytes(
+        &pack_dir.join(format!("{module_name}.android.key")),
+        content.as_bytes(),
+    )
 }
 
 /// Reads `game.tsv` `build` and `fps_decouple` rows identically to `pack_android.py build_rows()`.
 pub fn build_rows(game_tsv_bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for row in game_tsv_bytes.split(|&b| b == b'\n') {
-        let cells: Vec<&[u8]> = row
-            .split(|&b| b == b'\t')
-            .map(trim_py_strip)
-            .collect();
-        if matches!(cells.first().copied(), Some(b"build") | Some(b"fps_decouple")) {
+        let cells: Vec<&[u8]> = row.split(|&b| b == b'\t').map(trim_py_strip).collect();
+        if matches!(
+            cells.first().copied(),
+            Some(b"build") | Some(b"fps_decouple")
+        ) {
             for (i, c) in cells.iter().enumerate() {
                 if i > 0 {
                     out.push(b'\t');
@@ -354,7 +361,10 @@ pub fn compute_rewrite_keys(
             hash_part(&mut h, name, bytes);
         }
         hash_part(&mut h, ROWS_LABEL, &build_rows(&game_tsv));
-        return Ok(vec![format!("{} target=android", hex::encode(h.finalize()))]);
+        return Ok(vec![format!(
+            "{} target=android",
+            hex::encode(h.finalize())
+        )]);
     };
 
     let packer_dir = root.join("packer");
@@ -370,7 +380,10 @@ pub fn compute_rewrite_keys(
             hash_part(&mut h, name, bytes);
         }
         hash_part(&mut h, ROWS_LABEL, &build_rows(&game_tsv));
-        return Ok(vec![format!("{} target=android", hex::encode(h.finalize()))]);
+        return Ok(vec![format!(
+            "{} target=android",
+            hex::encode(h.finalize())
+        )]);
     }
 
     let equiv = load_equiv_files(root, &present_files);
@@ -597,7 +610,10 @@ mod tests {
             version: 0,
             target: "android".into(),
             modules: vec!["main".into(), "sdk".into()],
-            builds: vec![("main".into(), "aaaa".into()), ("sdk".into(), "bbbb".into())],
+            builds: vec![
+                ("main".into(), "aaaa".into()),
+                ("sdk".into(), "bbbb".into()),
+            ],
             romfs: "base/romfs".into(),
             packer: "peanuts-pack-rust/0.2.1".into(),
             rewrite_keys: vec![("main".into(), "deadbeef target=android".into())],
@@ -639,13 +655,20 @@ mod tests {
 
     #[test]
     fn place_cheats_rejects_path_traversal() {
-        for bad in ["../secret.txt", "cheats/../../secret.txt", "/etc/passwd", "cheats\\a.txt", "C:/a.txt"] {
+        for bad in [
+            "../secret.txt",
+            "cheats/../../secret.txt",
+            "/etc/passwd",
+            "cheats\\a.txt",
+            "C:/a.txt",
+        ] {
             let d = temp_dir("cheat_trav");
             let prof = d.join("prof");
             let pack = d.join("pack");
             fs::create_dir_all(&prof).unwrap();
             fs::write(prof.join("game.tsv"), format!("cheats\t{bad}\n")).unwrap();
-            let err = place_cheats(&prof, &pack).expect_err(&format!("expected traversal error for {bad}"));
+            let err = place_cheats(&prof, &pack)
+                .expect_err(&format!("expected traversal error for {bad}"));
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             let _ = fs::remove_dir_all(d);
         }
@@ -692,7 +715,8 @@ mod tests {
         let game_tsv = "title_id\t0100000000000000\nname\tSample\nbuild\t0\t1.0.0\tmain=11111111111111111111111111111111\nfps_decouple\t1\n";
         fs::write(prof.join("game.tsv"), game_tsv).unwrap();
 
-        let rust_keys = compute_rewrite_keys("main", &mod_bytes, &prof, Some(repo_root), None).unwrap();
+        let rust_keys =
+            compute_rewrite_keys("main", &mod_bytes, &prof, Some(repo_root), None).unwrap();
 
         let py_script = format!(
             "import json, sys, types; from pathlib import Path; sys.path.insert(0, r'{}'); import pack_android as pa; g = types.SimpleNamespace(dir=Path(r'{}')); print(json.dumps(pa.rewrite_keys(Path(r'{}'), g)))",
@@ -723,7 +747,10 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         let py_keys: Vec<String> = serde_json::from_slice(&out.stdout).expect("parse python keys");
-        assert_eq!(rust_keys, py_keys, "Rust compute_rewrite_keys drifted from pack_android.py rewrite_keys");
+        assert_eq!(
+            rust_keys, py_keys,
+            "Rust compute_rewrite_keys drifted from pack_android.py rewrite_keys"
+        );
         let _ = fs::remove_dir_all(d);
     }
 }

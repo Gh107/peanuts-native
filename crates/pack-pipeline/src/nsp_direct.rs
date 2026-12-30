@@ -7,13 +7,15 @@
 // (`nximport_romfs_*`, the same one `engine/peanuts/nsp_romfs.py` uses). The sources are named as a
 // `.nup` of the same game names them: `main`, `main/<file>`, `/<RomFS path>`, `/aoc/<index>/<path>`.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use pnk_format::PnkError;
-use shader_split::{scan_file_path_with_label, scan_reader, ShaderCollector, DEFAULT_MAX_BLOB_BYTES};
+use shader_split::{
+    DEFAULT_MAX_BLOB_BYTES, ShaderCollector, scan_file_path_with_label, scan_reader,
+};
 
 pub const MANIFEST: &str = "nsp-direct.tsv";
 
@@ -35,11 +37,12 @@ pub fn is_direct(dir: &Path) -> bool {
 
 pub fn parse_manifest(dir: &Path) -> Result<Manifest, PnkError> {
     let path = dir.join(MANIFEST);
-    let text = fs::read_to_string(&path).map_err(|e| PnkError::new("io", format!("read {}: {e}", path.display())))?;
+    let text = fs::read_to_string(&path)
+        .map_err(|e| PnkError::new("io", format!("read {}: {e}", path.display())))?;
     let bad = |what: &str| PnkError::new("nsp_direct", format!("{}: {what}", path.display()));
     let (mut fmt, mut version, mut base, mut update) = (None, 0u32, None, None);
     let (mut app, mut pick) = (String::new(), String::new());
-    let mut aoc = std::collections::BTreeMap::new();   // by index; a later row of an index replaces an earlier one, as in NspDirect.read
+    let mut aoc = std::collections::BTreeMap::new(); // by index; a later row of an index replaces an earlier one, as in NspDirect.read
     for line in text.lines() {
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -49,12 +52,22 @@ pub fn parse_manifest(dir: &Path) -> Result<Manifest, PnkError> {
             ("format", n) if n >= 2 => fmt = Some(c[1].trim().to_string()),
             ("title_id", n) if n >= 2 => app = c[1].trim().to_ascii_uppercase(),
             ("pick", n) if n >= 2 => pick = c[1].to_owned(),
-            ("version", n) if n >= 2 => version = c[1].trim().parse().map_err(|_| bad("bad version"))?,
+            ("version", n) if n >= 2 => {
+                version = c[1].trim().parse().map_err(|_| bad("bad version"))?
+            }
             ("base", n) if n >= 2 => base = Some(PathBuf::from(c[1])),
             ("update", n) if n >= 2 => update = Some(PathBuf::from(c[1])),
             ("aoc", n) if n >= 4 => {
-                aoc.insert(c[1].trim().parse::<u32>().map_err(|_| bad("bad aoc index"))?,
-                    (PathBuf::from(c[3]), c[2].to_ascii_uppercase(), c.get(4).unwrap_or(&"").to_string()));
+                aoc.insert(
+                    c[1].trim()
+                        .parse::<u32>()
+                        .map_err(|_| bad("bad aoc index"))?,
+                    (
+                        PathBuf::from(c[3]),
+                        c[2].to_ascii_uppercase(),
+                        c.get(4).unwrap_or(&"").to_string(),
+                    ),
+                );
             }
             _ => {}
         }
@@ -62,26 +75,54 @@ pub fn parse_manifest(dir: &Path) -> Result<Manifest, PnkError> {
     if fmt.as_deref() == Some("2") {
         let hex = |s: &str, width| s.len() == width && s.bytes().all(|c| c.is_ascii_hexdigit());
         let fields: Vec<_> = pick.split('/').collect();
-        if !hex(&app, 16) || fields.len() != 4 || fields[0] != app || fields[1] != version.to_string()
-            || !hex(fields[2], 32) || (if update.is_some() { !hex(fields[3], 32) } else { fields[3] != "-" }) {
+        if !hex(&app, 16)
+            || fields.len() != 4
+            || fields[0] != app
+            || fields[1] != version.to_string()
+            || !hex(fields[2], 32)
+            || (if update.is_some() {
+                !hex(fields[3], 32)
+            } else {
+                fields[3] != "-"
+            })
+        {
             return Err(bad("invalid program selection"));
         }
         for (_, id, token) in aoc.values() {
             let fields: Vec<_> = token.split('/').collect();
-            if fields.len() != 4 || fields[0] != app || fields[1].parse::<u32>().is_err()
-                || !hex(id, 16) || fields[2] != id || !hex(fields[3], 32) {
+            if fields.len() != 4
+                || fields[0] != app
+                || fields[1].parse::<u32>().is_err()
+                || !hex(id, 16)
+                || fields[2] != id
+                || !hex(fields[3], 32)
+            {
                 return Err(bad("invalid add-on selection"));
             }
         }
     } else if fmt.as_deref() != Some("1") {
         return Err(bad("unsupported format"));
     }
-    let aoc = aoc.into_iter().map(|(idx, (file, _, token))| (idx, file, token)).collect();
-    Ok(Manifest { dir: dir.to_path_buf(), version, pick, base: base.ok_or_else(|| bad("missing base row"))?, update, aoc })
+    let aoc = aoc
+        .into_iter()
+        .map(|(idx, (file, _, token))| (idx, file, token))
+        .collect();
+    Ok(Manifest {
+        dir: dir.to_path_buf(),
+        version,
+        pick,
+        base: base.ok_or_else(|| bad("missing base row"))?,
+        update,
+        aoc,
+    })
 }
 
 fn with_pick(spec: String, pick: &str) -> String {
-    if pick.is_empty() { spec } else { format!("{spec}|pick/{pick}") }
+    if pick.is_empty() {
+        spec
+    } else {
+        format!("{spec}|pick/{pick}")
+    }
 }
 
 impl Manifest {
@@ -98,7 +139,10 @@ impl Manifest {
     /// The extracted ExeFS of the manifest's version: `updates/<version>/exefs`, or `base/exefs` for version 0
     pub fn exefs_dir(&self) -> PathBuf {
         if self.version > 0 {
-            self.dir.join("updates").join(self.version.to_string()).join("exefs")
+            self.dir
+                .join("updates")
+                .join(self.version.to_string())
+                .join("exefs")
         } else {
             self.dir.join("base").join("exefs")
         }
@@ -142,8 +186,12 @@ impl NxLib {
     /// libnximport from `DM_NXIMPORT_LIB`, else `libnximport.so` (the APK's lib/, loaded in this process already when the app runs)
     #[cfg(unix)]
     fn load() -> Result<NxLib, PnkError> {
-        let name = std::env::var("DM_NXIMPORT_LIB").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "libnximport.so".into());
-        let c = CString::new(name.clone()).map_err(|_| PnkError::new("nsp_direct", "bad library name"))?;
+        let name = std::env::var("DM_NXIMPORT_LIB")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "libnximport.so".into());
+        let c = CString::new(name.clone())
+            .map_err(|_| PnkError::new("nsp_direct", "bad library name"))?;
         // SAFETY: dlopen with a NUL-terminated name; the handle is never closed (the library stays loaded for the process)
         let h = unsafe { dl::dlopen(c.as_ptr(), dl::RTLD_NOW) };
         if h.is_null() {
@@ -161,25 +209,50 @@ impl NxLib {
             }};
         }
         Ok(NxLib {
-            last_error: sym!("nximport_last_error", unsafe extern "C" fn() -> *const c_char),
-            open: sym!("nximport_romfs_open", unsafe extern "C" fn(*const c_char) -> *mut c_void),
+            last_error: sym!(
+                "nximport_last_error",
+                unsafe extern "C" fn() -> *const c_char
+            ),
+            open: sym!(
+                "nximport_romfs_open",
+                unsafe extern "C" fn(*const c_char) -> *mut c_void
+            ),
             close: sym!("nximport_romfs_close", unsafe extern "C" fn(*mut c_void)),
-            count: sym!("nximport_romfs_count", unsafe extern "C" fn(*const c_void) -> u64),
-            entries: sym!("nximport_romfs_entries", unsafe extern "C" fn(*const c_void) -> *const NxRomfsEnt),
-            names: sym!("nximport_romfs_names", unsafe extern "C" fn(*const c_void, *mut u64) -> *const c_char),
-            read: sym!("nximport_romfs_read", unsafe extern "C" fn(*const c_void, u64, u64, *mut c_void, usize) -> i64),
+            count: sym!(
+                "nximport_romfs_count",
+                unsafe extern "C" fn(*const c_void) -> u64
+            ),
+            entries: sym!(
+                "nximport_romfs_entries",
+                unsafe extern "C" fn(*const c_void) -> *const NxRomfsEnt
+            ),
+            names: sym!(
+                "nximport_romfs_names",
+                unsafe extern "C" fn(*const c_void, *mut u64) -> *const c_char
+            ),
+            read: sym!(
+                "nximport_romfs_read",
+                unsafe extern "C" fn(*const c_void, u64, u64, *mut c_void, usize) -> i64
+            ),
         })
     }
 
     #[cfg(not(unix))]
     fn load() -> Result<NxLib, PnkError> {
-        Err(PnkError::new("nsp_direct", "a direct NSP dump is read through libnximport, which this build loads on Android and Linux only"))
+        Err(PnkError::new(
+            "nsp_direct",
+            "a direct NSP dump is read through libnximport, which this build loads on Android and Linux only",
+        ))
     }
 
     fn error(&self) -> String {
         // SAFETY: nximport_last_error returns NULL or a NUL-terminated thread-local string
         let p = unsafe { (self.last_error)() };
-        if p.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
+        if p.is_null() {
+            "unknown error".into()
+        } else {
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
     }
 }
 
@@ -197,9 +270,17 @@ impl<'a> NxRomfs<'a> {
         // SAFETY: NUL-terminated spec; a non-null handle is closed in Drop
         let h = unsafe { (lib.open)(c.as_ptr()) };
         if h.is_null() {
-            return Err(PnkError::new("nsp_direct", format!("{spec}: {}", lib.error())));
+            return Err(PnkError::new(
+                "nsp_direct",
+                format!("{spec}: {}", lib.error()),
+            ));
         }
-        let mut r = NxRomfs { lib, h, ents: Vec::new(), names: Vec::new() };
+        let mut r = NxRomfs {
+            lib,
+            h,
+            ents: Vec::new(),
+            names: Vec::new(),
+        };
         // SAFETY: the entry table and the name pool live as long as the handle; copied here
         unsafe {
             let n = (lib.count)(h) as usize;
@@ -218,7 +299,10 @@ impl<'a> NxRomfs<'a> {
 
     fn name(&self, k: usize) -> String {
         let e = &self.ents[k];
-        let (a, b) = (e.name_off as usize, e.name_off as usize + e.name_len as usize);
+        let (a, b) = (
+            e.name_off as usize,
+            e.name_off as usize + e.name_len as usize,
+        );
         String::from_utf8_lossy(self.names.get(a..b).unwrap_or(&[])).into_owned()
     }
 
@@ -235,14 +319,27 @@ impl<'a> NxRomfs<'a> {
                 return Err(PnkError::new("nsp_direct", "RomFS tree deeper than 64"));
             }
             let (first, count) = (e.first as usize, e.size as usize);
-            if first.checked_add(count).is_none_or(|end| end > self.ents.len()) {
-                return Err(PnkError::new("nsp_direct", "RomFS entry table out of range"));
+            if first
+                .checked_add(count)
+                .is_none_or(|end| end > self.ents.len())
+            {
+                return Err(PnkError::new(
+                    "nsp_direct",
+                    "RomFS entry table out of range",
+                ));
             }
             if count > 0 && first <= k {
-                return Err(PnkError::new("nsp_direct", "RomFS entry table out of order"));   // the reader lists a folder's children after it
+                return Err(PnkError::new(
+                    "nsp_direct",
+                    "RomFS entry table out of order",
+                )); // the reader lists a folder's children after it
             }
             for j in first..first + count {
-                let rel = if prefix.is_empty() { self.name(j) } else { format!("{prefix}/{}", self.name(j)) };
+                let rel = if prefix.is_empty() {
+                    self.name(j)
+                } else {
+                    format!("{prefix}/{}", self.name(j))
+                };
                 if self.ents[j].is_dir != 0 {
                     stack.push((rel, j, depth + 1));
                 } else {
@@ -277,7 +374,15 @@ impl Read for NxFile<'_, '_> {
         }
         let want = buf.len().min((self.len - self.pos) as usize);
         // SAFETY: buf is valid for `want` bytes; the handle is open while the reader borrows it
-        let got = unsafe { (self.r.lib.read)(self.r.h, self.k as u64, self.pos, buf.as_mut_ptr() as *mut c_void, want) };
+        let got = unsafe {
+            (self.r.lib.read)(
+                self.r.h,
+                self.k as u64,
+                self.pos,
+                buf.as_mut_ptr() as *mut c_void,
+                want,
+            )
+        };
         if got < 0 {
             return Err(io::Error::other(self.r.lib.error()));
         }
@@ -294,19 +399,36 @@ impl Seek for NxFile<'_, '_> {
             SeekFrom::End(o) => self.len as i128 + o as i128,
         };
         if p < 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before start"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "seek before start",
+            ));
         }
         self.pos = p as u64;
         Ok(self.pos)
     }
 }
 
-fn scan_romfs(lib: &NxLib, spec: &str, label_prefix: &str, collector: &mut ShaderCollector) -> Result<(), PnkError> {
+fn scan_romfs(
+    lib: &NxLib,
+    spec: &str,
+    label_prefix: &str,
+    collector: &mut ShaderCollector,
+) -> Result<(), PnkError> {
     let r = NxRomfs::open(lib, spec)?;
     for (rel, k, size) in r.files()? {
         let label = format!("{label_prefix}/{rel}");
-        let f = BufReader::with_capacity(1 << 20, NxFile { r: &r, k, len: size, pos: 0 });   // each read is a call into the C library
-        scan_reader(f, size, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES).map_err(|e| PnkError::new("split", e.to_string()))?;
+        let f = BufReader::with_capacity(
+            1 << 20,
+            NxFile {
+                r: &r,
+                k,
+                len: size,
+                pos: 0,
+            },
+        ); // each read is a call into the C library
+        scan_reader(f, size, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES)
+            .map_err(|e| PnkError::new("split", e.to_string()))?;
     }
     Ok(())
 }
@@ -317,7 +439,13 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, String)>) -> i
         if p.is_dir() {
             collect_files(root, &p, out)?;
         } else if p.is_file() {
-            out.push((p.clone(), p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/")));
+            out.push((
+                p.clone(),
+                p.strip_prefix(root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            ));
         }
     }
     Ok(())
@@ -328,21 +456,36 @@ pub fn scan(dir: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError>
     let m = parse_manifest(dir)?;
     let exefs = m.exefs_dir();
     if !exefs.join("main").is_file() {
-        return Err(PnkError::new("nsp_direct", format!("{}: no extracted main", exefs.display())));
+        return Err(PnkError::new(
+            "nsp_direct",
+            format!("{}: no extracted main", exefs.display()),
+        ));
     }
     // the keys: libnximport reads DM_NX_KEYS itself when a direct RomFS opens (nx_direct.c ensure_keys_locked)
     let lib = NxLib::load()?;
     let mut files = Vec::new();
-    collect_files(&exefs, &exefs, &mut files).map_err(|e| PnkError::new("io", format!("{}: {e}", exefs.display())))?;
+    collect_files(&exefs, &exefs, &mut files)
+        .map_err(|e| PnkError::new("io", format!("{}: {e}", exefs.display())))?;
     files.sort_by(|a, b| a.1.cmp(&b.1));
     for (abs, rel) in files {
-        let label = if rel == "main" { "main".to_string() } else { format!("main/{rel}") };
-        scan_file_path_with_label(&abs, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES).map_err(|e| PnkError::new("split", e.to_string()))?;
+        let label = if rel == "main" {
+            "main".to_string()
+        } else {
+            format!("main/{rel}")
+        };
+        scan_file_path_with_label(&abs, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES)
+            .map_err(|e| PnkError::new("split", e.to_string()))?;
     }
     scan_romfs(&lib, &m.romfs_spec(), "", collector)?;
     for (idx, file, pick) in &m.aoc {
-        if file.is_file() {   // as NspDirect.pythonAocPaths: an add-on whose file went is left out
-            scan_romfs(&lib, &with_pick(format!("nsp:{}|aoc/{idx}", file.to_string_lossy()), pick), &format!("/aoc/{idx}"), collector)?;
+        if file.is_file() {
+            // as NspDirect.pythonAocPaths: an add-on whose file went is left out
+            scan_romfs(
+                &lib,
+                &with_pick(format!("nsp:{}|aoc/{idx}", file.to_string_lossy()), pick),
+                &format!("/aoc/{idx}"),
+                collector,
+            )?;
         }
     }
     Ok(())
@@ -359,11 +502,26 @@ mod tests {
         fs::write(d.join(MANIFEST), "format\t1\ntitle_id\t0200000000001000\nversion\t1507328\nbase\t/x/b.nsp\nupdate\t/x/u.nsp\naoc\t2\t0200000000002002\t/x/d2.nsp\naoc\t1\t0200000000002001\t/x/d1.nsp\n").unwrap();
         let m = parse_manifest(&d).unwrap();
         assert_eq!(m.romfs_spec(), "nsp:/x/b.nsp|/x/u.nsp");
-        assert_eq!(m.exefs_dir(), d.join("updates").join("1507328").join("exefs"));
-        assert_eq!(m.aoc.iter().map(|a| a.0).collect::<Vec<_>>(), vec![1, 2], "add-ons by index");
-        fs::write(d.join(MANIFEST), "format\t1\nversion\t0\nbase\t/x/b.nsp\nupdate\t/x/b.nsp\n").unwrap();
+        assert_eq!(
+            m.exefs_dir(),
+            d.join("updates").join("1507328").join("exefs")
+        );
+        assert_eq!(
+            m.aoc.iter().map(|a| a.0).collect::<Vec<_>>(),
+            vec![1, 2],
+            "add-ons by index"
+        );
+        fs::write(
+            d.join(MANIFEST),
+            "format\t1\nversion\t0\nbase\t/x/b.nsp\nupdate\t/x/b.nsp\n",
+        )
+        .unwrap();
         let m = parse_manifest(&d).unwrap();
-        assert_eq!(m.romfs_spec(), "nsp:/x/b.nsp", "an update that is the base file is not given twice");
+        assert_eq!(
+            m.romfs_spec(),
+            "nsp:/x/b.nsp",
+            "an update that is the base file is not given twice"
+        );
         assert_eq!(m.exefs_dir(), d.join("base").join("exefs"));
         fs::write(d.join(MANIFEST), "format\t2\nbase\t/x/b.nsp\n").unwrap();
         assert!(parse_manifest(&d).is_err());

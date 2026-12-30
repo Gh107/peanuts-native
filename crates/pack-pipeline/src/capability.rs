@@ -83,7 +83,10 @@ const UNSUPPORTED_PROFILE_MARKERS: &[&str] = &[
 ];
 
 fn is_disabled(val: &str) -> bool {
-    matches!(val.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off")
+    matches!(
+        val.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
 }
 
 fn detect_input_kind(input: &Path) -> &'static str {
@@ -129,14 +132,18 @@ fn inspect_source_token(
         push_unique(missing_formats, "ue3_oodle");
         push_unique(
             reasons,
-            format!("profile {origin} uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses UE3/Oodle sources (#UE3@) not yet supported by Rust shader-split"
+            ),
         );
     }
     if lower.contains(".arc#") {
         push_unique(missing_formats, "arc");
         push_unique(
             reasons,
-            format!("profile {origin} uses .arc container sources not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses .arc container sources not yet supported by Rust shader-split"
+            ),
         );
     }
     if src.contains("#SNVN@") {
@@ -154,21 +161,27 @@ fn inspect_source_token(
         push_unique(missing_formats, "cpk");
         push_unique(
             reasons,
-            format!("profile {origin} uses CRI .cpk sources not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses CRI .cpk sources not yet supported by Rust shader-split"
+            ),
         );
     }
     if lower.contains("#pgso") {
         push_unique(missing_formats, "pgso");
         push_unique(
             reasons,
-            format!("profile {origin} uses #PGSO shader objects not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses #PGSO shader objects not yet supported by Rust shader-split"
+            ),
         );
     }
     if lower.contains("#needle@") {
         push_unique(missing_formats, "needle");
         push_unique(
             reasons,
-            format!("profile {origin} uses #NEEDLE@ sources not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses #NEEDLE@ sources not yet supported by Rust shader-split"
+            ),
         );
     }
     if lower.contains("#hcps@")
@@ -186,7 +199,9 @@ fn inspect_source_token(
         push_unique(missing_formats, "monolith_soft");
         push_unique(
             reasons,
-            format!("profile {origin} uses Monolith Soft container/shader sources not yet supported by Rust shader-split"),
+            format!(
+                "profile {origin} uses Monolith Soft container/shader sources not yet supported by Rust shader-split"
+            ),
         );
     }
     for &marker in UNSUPPORTED_PROFILE_MARKERS {
@@ -194,7 +209,9 @@ fn inspect_source_token(
             push_unique(missing_formats, marker.trim_start_matches(['.', '#']));
             push_unique(
                 reasons,
-                format!("profile {origin} uses {marker} sources not yet supported by Rust shader-split"),
+                format!(
+                    "profile {origin} uses {marker} sources not yet supported by Rust shader-split"
+                ),
             );
         }
     }
@@ -216,7 +233,10 @@ fn inspect_source_token(
         && (lower == "runtime" || lower.starts_with("runtime:") || lower.starts_with("runtime "))
     {
         *needs_runtime_capture = true;
-        push_unique(reasons, format!("profile {origin} has runtime-only shaders"));
+        push_unique(
+            reasons,
+            format!("profile {origin} has runtime-only shaders"),
+        );
     }
 }
 
@@ -332,7 +352,10 @@ pub fn can_build(
     let mut unsupported = false;
 
     if !input.exists() {
-        push_unique(&mut reasons, format!("input does not exist: {}", input.display()));
+        push_unique(
+            &mut reasons,
+            format!("input does not exist: {}", input.display()),
+        );
         return CapabilityReport {
             mode: CapabilityMode::Unsupported,
             input_kind,
@@ -366,7 +389,10 @@ pub fn can_build(
         "nup" => match nup_has_nrr(input, "") {
             Ok(true) => {
                 needs_python_split = true;
-                push_unique(&mut reasons, ".nup contains .nrr modules (handled by Python rewriter)");
+                push_unique(
+                    &mut reasons,
+                    ".nup contains .nrr modules (handled by Python rewriter)",
+                );
             }
             Ok(false) => {}
             Err(e) => {
@@ -384,13 +410,19 @@ pub fn can_build(
         && is_disabled(v)
     {
         needs_python_split = true;
-        push_unique(&mut reasons, format!("disabled by PN_RUST_SPLIT={}", v.trim()));
+        push_unique(
+            &mut reasons,
+            format!("disabled by PN_RUST_SPLIT={}", v.trim()),
+        );
     }
     if let Some(v) = env_flags.get("PN_RUST_REWRITE")
         && is_disabled(v)
     {
         needs_python_split = true;
-        push_unique(&mut reasons, format!("disabled by PN_RUST_REWRITE={}", v.trim()));
+        push_unique(
+            &mut reasons,
+            format!("disabled by PN_RUST_REWRITE={}", v.trim()),
+        );
     }
     for &key in PYTHON_ONLY_SPLIT_ENV_KEYS {
         if env_flags.get(key).is_some_and(|v| !v.trim().is_empty()) {
@@ -401,7 +433,10 @@ pub fn can_build(
     for &key in PYTHON_ONLY_REWRITE_ENV_KEYS {
         if env_flags.get(key).is_some_and(|v| !v.trim().is_empty()) {
             needs_python_split = true;
-            push_unique(&mut reasons, format!("Python-only rewrite flag {key} is set"));
+            push_unique(
+                &mut reasons,
+                format!("Python-only rewrite flag {key} is set"),
+            );
         }
     }
     if env_flags
@@ -421,7 +456,10 @@ pub fn can_build(
         }
         if profile_has_guest_vulkan_or_glslc(pdir) {
             needs_runtime_capture = true;
-            push_unique(&mut reasons, "profile requires device-side GLSLC/runtime shader capture");
+            push_unique(
+                &mut reasons,
+                "profile requires device-side GLSLC/runtime shader capture",
+            );
         }
         let map_path = pdir.join("shader_map.tsv");
         if map_path.is_file() {
@@ -554,7 +592,11 @@ mod tests {
 
     #[test]
     fn missing_input_is_unsupported() {
-        let report = can_build(Path::new("/nonexistent/pn_cap_missing.nup"), None, &BTreeMap::new());
+        let report = can_build(
+            Path::new("/nonexistent/pn_cap_missing.nup"),
+            None,
+            &BTreeMap::new(),
+        );
         assert_eq!(report.mode, CapabilityMode::Unsupported);
     }
 
@@ -574,7 +616,7 @@ mod tests {
 
     #[test]
     fn nup_nrr_scan_uses_empty_selector_and_flags_nrr_or_error() {
-        use archives::nup::{build_nup, NupBuildPackage, NupPackageKind};
+        use archives::nup::{NupBuildPackage, NupPackageKind, build_nup};
         let d = temp_dir("nupnrr");
         let clean = d.join("clean.nup");
         let with_nrr = d.join("nrr.nup");
@@ -605,13 +647,21 @@ mod tests {
         .unwrap();
         fs::write(&corrupt, b"NOT_A_NUP").unwrap();
 
-        assert_eq!(can_build(&clean, None, &BTreeMap::new()).mode, CapabilityMode::Native);
+        assert_eq!(
+            can_build(&clean, None, &BTreeMap::new()).mode,
+            CapabilityMode::Native
+        );
         let nrr_rep = can_build(&with_nrr, None, &BTreeMap::new());
         assert_eq!(nrr_rep.mode, CapabilityMode::HybridPythonSplit);
         assert!(nrr_rep.reasons.iter().any(|r| r.contains(".nrr")));
         let bad_rep = can_build(&corrupt, None, &BTreeMap::new());
         assert_eq!(bad_rep.mode, CapabilityMode::HybridPythonSplit);
-        assert!(bad_rep.reasons.iter().any(|r| r.contains("could not scan .nup")));
+        assert!(
+            bad_rep
+                .reasons
+                .iter()
+                .any(|r| r.contains("could not scan .nup"))
+        );
         let _ = fs::remove_dir_all(d);
     }
 }

@@ -7,39 +7,41 @@ use crate::{nsp_direct, tables};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-use archives::bounded::{copy_stream_bounded, STREAM_BUF_SIZE};
-use archives::nup::{NupFileRecord, NupNode, NupPackage, NupPackageKind, NupReader, NupSubtree, NUP_MAGIC, NUP_NONE};
-use archives::pfs0::{Pfs0Reader, PFS0_MAGIC};
-use archives::romfs::{RomFsFileEntry, RomFsReader};
-use archives::sarc::{SarcReader, SARC_MAGIC};
-use archives::uepak::{parse_pak_footer, ShaderCodeArchiveV2Reader, UePakReader};
-use archives::unityfs::{is_serialized_head, UnityFsReader, UNITYFS_MAGIC};
-use archives::yaz0::{Yaz0Reader, YAZ0_MAGIC};
 use archives::ArchiveError;
-use pnk::ops::{
-    compile_profile_file as pnk_compile_profile_file, diff_kit_impact_files as pnk_diff_kit_impact_files, error_json,
-    install_kit_file as pnk_install_kit_file, probe_kit_bytes as pnk_probe_kit_bytes,
-    probe_kit_file as pnk_probe_kit_file, to_json_string, ProbeKitResult,
+use archives::bounded::{STREAM_BUF_SIZE, copy_stream_bounded};
+use archives::nup::{
+    NUP_MAGIC, NUP_NONE, NupFileRecord, NupNode, NupPackage, NupPackageKind, NupReader, NupSubtree,
 };
+use archives::pfs0::{PFS0_MAGIC, Pfs0Reader};
+use archives::romfs::{RomFsFileEntry, RomFsReader};
+use archives::sarc::{SARC_MAGIC, SarcReader};
+use archives::uepak::{ShaderCodeArchiveV2Reader, UePakReader, parse_pak_footer};
+use archives::unityfs::{UNITYFS_MAGIC, UnityFsReader, is_serialized_head};
+use archives::yaz0::{YAZ0_MAGIC, Yaz0Reader};
 use pnk::AppSupport;
+use pnk::ops::{
+    ProbeKitResult, compile_profile_file as pnk_compile_profile_file,
+    diff_kit_impact_files as pnk_diff_kit_impact_files, error_json,
+    install_kit_file as pnk_install_kit_file, probe_kit_bytes as pnk_probe_kit_bytes,
+    probe_kit_file as pnk_probe_kit_file, to_json_string,
+};
 use pnk_format::{BaselineWindow, PnkError, TrustPolicy};
-use rewriter::{load_module, rewrite_module, RewriteOptions, RewriteTarget};
+use rewriter::{RewriteOptions, RewriteTarget, load_module, rewrite_module};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shader_split::{
-    scan_blob, scan_directory, scan_file_path, scan_nup_subtree_with_workers,
-    scan_pfs0, scan_switch_romfs, scan_ue_pak, scan_unityfs, scan_ushaderbytecode_v2,
-    write_outputs, ShaderCollector, SplitConfig, DEFAULT_MAX_BLOB_BYTES,
+    DEFAULT_MAX_BLOB_BYTES, ShaderCollector, SplitConfig, scan_blob, scan_directory,
+    scan_file_path, scan_nup_subtree_with_workers, scan_pfs0, scan_switch_romfs, scan_ue_pak,
+    scan_unityfs, scan_ushaderbytecode_v2, write_outputs,
 };
-use spv_passes::{SpvError, SpvModule, SPVN_ABI_VERSION};
+use spv_passes::{SPVN_ABI_VERSION, SpvError, SpvModule};
 
 pub use spv_passes::ffi::{
-    spvn_abi, spvn_call, spvn_copy, spvn_data, spvn_free, spvn_new, spvn_res, spvn_source,
-    spvn_why,
+    spvn_abi, spvn_call, spvn_copy, spvn_data, spvn_free, spvn_new, spvn_res, spvn_source, spvn_why,
 };
 
 pub const PACK_ENGINE_VERSION: &str = "peanuts-pack-rust/0.2.1";
@@ -108,17 +110,26 @@ pub const FEATURES: &[&str] = &[
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].
 pub fn app_support() -> AppSupport<'static> {
-    AppSupport::new(rt_config::PN_EPOCH_FLOOR, rt_config::PN_EPOCH_CURRENT, FEATURES)
+    AppSupport::new(
+        rt_config::PN_EPOCH_FLOOR,
+        rt_config::PN_EPOCH_CURRENT,
+        FEATURES,
+    )
 }
 
 /// The features of `needs` this app does not have.
 pub fn missing_features(needs: &[String]) -> Vec<String> {
-    needs.iter().filter(|n| !FEATURES.contains(&n.as_str())).cloned().collect()
+    needs
+        .iter()
+        .filter(|n| !FEATURES.contains(&n.as_str()))
+        .cloned()
+        .collect()
 }
 
 /// A probe's answer: the `pnk` result, with the features this app lacks as `missing`.
 pub fn probe_answer(probe: &ProbeKitResult) -> Result<String, PnkError> {
-    let mut answer = serde_json::to_value(probe).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let mut answer =
+        serde_json::to_value(probe).map_err(|e| PnkError::new("json", e.to_string()))?;
     answer["missing"] = missing_features(&probe.needs).into();
     to_json_string(&answer).map(wrap_ok_json)
 }
@@ -141,8 +152,15 @@ pub fn wrap_ok_json(json: String) -> String {
 }
 
 /// Pure-Rust implementation of `nativeProbeKit` on an in-memory `.pnk` archive with explicit `TrustPolicy`.
-pub fn probe_kit_bytes_with_policy(pnk_bytes: &[u8], policy: &TrustPolicy) -> Result<String, PnkError> {
-    probe_answer(&pnk_probe_kit_bytes(pnk_bytes, policy, Some(app_baseline_window()))?)
+pub fn probe_kit_bytes_with_policy(
+    pnk_bytes: &[u8],
+    policy: &TrustPolicy,
+) -> Result<String, PnkError> {
+    probe_answer(&pnk_probe_kit_bytes(
+        pnk_bytes,
+        policy,
+        Some(app_baseline_window()),
+    )?)
 }
 
 /// Convenience helper using [`TrustPolicy::default`].
@@ -152,7 +170,11 @@ pub fn probe_kit_bytes(pnk_bytes: &[u8]) -> Result<String, PnkError> {
 
 /// Pure-Rust implementation of `nativeProbeKit` on a `.pnk` file path.
 pub fn probe_kit_file(pnk_path: &Path, policy: &TrustPolicy) -> Result<String, PnkError> {
-    probe_answer(&pnk_probe_kit_file(pnk_path, policy, Some(app_baseline_window()))?)
+    probe_answer(&pnk_probe_kit_file(
+        pnk_path,
+        policy,
+        Some(app_baseline_window()),
+    )?)
 }
 
 /// Pure-Rust implementation of `nativeInstallKit`.
@@ -169,7 +191,10 @@ pub fn install_kit_file(
 }
 
 /// Pure-Rust implementation of `nativeCompileProfile`.
-pub fn compile_profile_file(runtime_toml_path: &Path, out_profile_bin_path: &Path) -> Result<String, PnkError> {
+pub fn compile_profile_file(
+    runtime_toml_path: &Path,
+    out_profile_bin_path: &Path,
+) -> Result<String, PnkError> {
     let res = pnk_compile_profile_file(runtime_toml_path, out_profile_bin_path, None)?;
     to_json_string(&res).map(wrap_ok_json)
 }
@@ -206,7 +231,16 @@ pub fn rewrite_nso_file_with(
     match_json: Option<&Path>,
     game_tsv: Option<&Path>,
 ) -> Result<String, PnkError> {
-    rewrite_nso_file_with_variant(nso_path, out_dir, module_name, target_str, patches_tsv, match_json, game_tsv, None)
+    rewrite_nso_file_with_variant(
+        nso_path,
+        out_dir,
+        module_name,
+        target_str,
+        patches_tsv,
+        match_json,
+        game_tsv,
+        None,
+    )
 }
 
 /// [`rewrite_nso_file_with`] with an optional patch variant (`DM_PATCH_VARIANT`).
@@ -257,21 +291,28 @@ pub fn rewrite_nso_file_with_variant(
     } else {
         let mut merged = rewriter::PatchTables::default();
         for p in patches_tsv {
-            let parsed = rewriter::parse_patches_tsv_file(p).map_err(|e| PnkError::new("patches", e.to_string()))?;
-            merged.merge(parsed).map_err(|e| PnkError::new("patches", e.to_string()))?;
+            let parsed = rewriter::parse_patches_tsv_file(p)
+                .map_err(|e| PnkError::new("patches", e.to_string()))?;
+            merged
+                .merge(parsed)
+                .map_err(|e| PnkError::new("patches", e.to_string()))?;
         }
         Some(merged)
     };
     let builds = match game_tsv {
         Some(p) => Some(rewriter::parse_game_tsv_builds(
-            &fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?,
+            &fs::read_to_string(p)
+                .map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?,
         )),
         None => None,
     };
     let rules = match match_json {
         Some(p) => Some(
-            rewriter::nso_match::parse_rules_json(&fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?)
-                .map_err(|e| PnkError::new("match_rules", e))?,
+            rewriter::nso_match::parse_rules_json(
+                &fs::read_to_string(p)
+                    .map_err(|e| PnkError::new("io", format!("{}: {e}", p.display())))?,
+            )
+            .map_err(|e| PnkError::new("match_rules", e))?,
         ),
         None => None,
     };
@@ -284,7 +325,8 @@ pub fn rewrite_nso_file_with_variant(
         variant,
         ..Default::default()
     };
-    let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
+    let out =
+        rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
     out.write_to_dir(out_dir, module_name)
         .map_err(|e| PnkError::new("io", format!("write {}: {e}", out_dir.display())))?;
     Ok(hex::encode(Sha256::digest(&out.patched_bin)))
@@ -423,7 +465,10 @@ fn resolve_pack_source(dump_spec: &str) -> Result<PackModuleSource, PnkError> {
     if !head.starts_with(&NUP_MAGIC) {
         return Err(PnkError::new(
             "archive_format",
-            format!("rewrite_pack ({}): expected NUP container", nup_path.display()),
+            format!(
+                "rewrite_pack ({}): expected NUP container",
+                nup_path.display()
+            ),
         ));
     }
     let nup = NupReader::open(BufReader::new(file))
@@ -448,10 +493,7 @@ fn nup_lookup_exefs_file(
     }
 }
 
-fn module_exists_in_source(
-    src: &mut PackModuleSource,
-    mod_name: &str,
-) -> Result<bool, PnkError> {
+fn module_exists_in_source(src: &mut PackModuleSource, mod_name: &str) -> Result<bool, PnkError> {
     match src {
         PackModuleSource::Dir(dir) => Ok(dir.join(mod_name).is_file()),
         PackModuleSource::Nup { reader, pkg } => {
@@ -499,10 +541,7 @@ fn read_module_build_id(
     }
 }
 
-fn read_module_bytes(
-    src: &mut PackModuleSource,
-    mod_name: &str,
-) -> Result<Vec<u8>, PnkError> {
+fn read_module_bytes(src: &mut PackModuleSource, mod_name: &str) -> Result<Vec<u8>, PnkError> {
     match src {
         PackModuleSource::Dir(dir) => {
             let p = dir.join(mod_name);
@@ -592,7 +631,10 @@ fn select_pack_modules(
             }
         }
         if out.is_empty() {
-            return Err(PnkError::new("rewrite_arg", "modulesCsv resolved to empty list"));
+            return Err(PnkError::new(
+                "rewrite_arg",
+                "modulesCsv resolved to empty list",
+            ));
         }
         return Ok(out);
     }
@@ -693,7 +735,10 @@ pub fn rewrite_pack_modules(
     if game_dir.join("patches.py").is_file() {
         return Err(PnkError::new(
             "patches_py",
-            format!("{}: patches.py requires CPython rewriter", game_dir.display()),
+            format!(
+                "{}: patches.py requires CPython rewriter",
+                game_dir.display()
+            ),
         ));
     }
 
@@ -736,8 +781,7 @@ pub fn rewrite_pack_modules(
     let sdk_match_rules = rewriter::nso_match::builtin_sdk_match_rules();
 
     let mut source = resolve_pack_source(dump_spec)?;
-    let selected_modules =
-        select_pack_modules(&mut source, &game_modules, &builds, modules_csv)?;
+    let selected_modules = select_pack_modules(&mut source, &game_modules, &builds, modules_csv)?;
     for mod_name in &selected_modules {
         if !module_exists_in_source(&mut source, mod_name)? {
             return Err(PnkError::new(
@@ -759,7 +803,9 @@ pub fn rewrite_pack_modules(
                 if !selected_modules.iter().any(|m| m == vm) {
                     return Err(PnkError::new(
                         "rewrite_arg",
-                        format!("variant {v_name} names module {vm}, which is not in selected modules"),
+                        format!(
+                            "variant {v_name} names module {vm}, which is not in selected modules"
+                        ),
                     ));
                 }
             }
@@ -783,7 +829,8 @@ pub fn rewrite_pack_modules(
         let m0 = Instant::now();
         let raw = read_module_bytes(&mut source, mod_name)?;
         let input_sha256 = hex::encode(Sha256::digest(&raw));
-        let module = load_module(&raw, mod_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
+        let module =
+            load_module(&raw, mod_name).map_err(|e| PnkError::new("nso", e.to_string()))?;
         drop(raw);
         let opts = RewriteOptions {
             module_name: mod_name,
@@ -794,7 +841,8 @@ pub fn rewrite_pack_modules(
             variant: var_opt,
             ..Default::default()
         };
-        let out = rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
+        let out =
+            rewrite_module(&module, &opts).map_err(|e| PnkError::new("rewrite", e.to_string()))?;
         let patched_sha256 = hex::encode(Sha256::digest(&out.patched_bin));
         let build_id = out.build_id.clone();
 
@@ -836,7 +884,10 @@ pub fn rewrite_pack_modules(
             let v_existed = v_dir.exists();
             if let Err(e) = fs::create_dir_all(&v_dir) {
                 cleanup_written_pack_outputs(&written_files, &created_dirs);
-                return Err(PnkError::new("io", format!("create {}: {e}", v_dir.display())));
+                return Err(PnkError::new(
+                    "io",
+                    format!("create {}: {e}", v_dir.display()),
+                ));
             }
             if !v_existed {
                 created_dirs.push(v_dir.clone());
@@ -949,16 +1000,29 @@ fn scan_nup_input(
     for &st in subtrees {
         let label = prefix.as_deref().filter(|_| st == NupSubtree::Romfs);
         scan_nup_subtree_with_workers(
-            &mut nup, &pkg, st, label, collector, DEFAULT_MAX_BLOB_BYTES, workers,
+            &mut nup,
+            &pkg,
+            st,
+            label,
+            collector,
+            DEFAULT_MAX_BLOB_BYTES,
+            workers,
         )
         .map_err(|e| PnkError::new("split", e.to_string()))?;
     }
-    if include_addons && !matches!(pkg.kind, NupPackageKind::Addon | NupPackageKind::AddonUpdate) {
+    if include_addons
+        && !matches!(
+            pkg.kind,
+            NupPackageKind::Addon | NupPackageKind::AddonUpdate
+        )
+    {
         let mut by_tid: BTreeMap<u64, NupPackage> = BTreeMap::new();
         for p in nup.packages() {
             if p.kind == NupPackageKind::Addon
                 && p.romfs_dir != archives::nup::NUP_NONE
-                && by_tid.get(&p.title_id).is_none_or(|cur| p.version > cur.version)
+                && by_tid
+                    .get(&p.title_id)
+                    .is_none_or(|cur| p.version > cur.version)
             {
                 by_tid.insert(p.title_id, p.clone());
             }
@@ -1012,8 +1076,12 @@ fn scan_nso_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<
 fn scan_romfs_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError> {
     let file = File::open(input_path)
         .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
-    let mut romfs = RomFsReader::open(BufReader::new(file))
-        .map_err(|e| PnkError::new("archive", format!("open RomFS {}: {e}", input_path.display())))?;
+    let mut romfs = RomFsReader::open(BufReader::new(file)).map_err(|e| {
+        PnkError::new(
+            "archive",
+            format!("open RomFS {}: {e}", input_path.display()),
+        )
+    })?;
     scan_switch_romfs(&mut romfs, collector, DEFAULT_MAX_BLOB_BYTES)
         .map_err(|e| PnkError::new("split", e.to_string()))
 }
@@ -1021,8 +1089,12 @@ fn scan_romfs_input(input_path: &Path, collector: &mut ShaderCollector) -> Resul
 fn scan_pfs0_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError> {
     let file = File::open(input_path)
         .map_err(|e| PnkError::new("io", format!("open {}: {e}", input_path.display())))?;
-    let mut pfs0 = Pfs0Reader::open(BufReader::new(file))
-        .map_err(|e| PnkError::new("archive", format!("open PFS0 {}: {e}", input_path.display())))?;
+    let mut pfs0 = Pfs0Reader::open(BufReader::new(file)).map_err(|e| {
+        PnkError::new(
+            "archive",
+            format!("open PFS0 {}: {e}", input_path.display()),
+        )
+    })?;
     scan_pfs0(&mut pfs0, "", collector, DEFAULT_MAX_BLOB_BYTES)
         .map_err(|e| PnkError::new("split", e.to_string()))
 }
@@ -1035,8 +1107,14 @@ fn scan_uepak_input(input_path: &Path, collector: &mut ShaderCollector) -> Resul
         .and_then(|s| s.to_str())
         .map(|s| format!("/{s}"))
         .unwrap_or_else(|| "/pak".to_string());
-    scan_ue_pak(BufReader::new(file), &label, None, collector, DEFAULT_MAX_BLOB_BYTES)
-        .map_err(|e| PnkError::new("split", e.to_string()))
+    scan_ue_pak(
+        BufReader::new(file),
+        &label,
+        None,
+        collector,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .map_err(|e| PnkError::new("split", e.to_string()))
 }
 
 fn scan_ushaderbytecode_input(
@@ -1050,8 +1128,13 @@ fn scan_ushaderbytecode_input(
         .and_then(|s| s.to_str())
         .map(|s| format!("/{s}"))
         .unwrap_or_else(|| "/archive.ushaderbytecode".to_string());
-    scan_ushaderbytecode_v2(BufReader::new(file), &label, collector, DEFAULT_MAX_BLOB_BYTES)
-        .map_err(|e| PnkError::new("split", e.to_string()))
+    scan_ushaderbytecode_v2(
+        BufReader::new(file),
+        &label,
+        collector,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .map_err(|e| PnkError::new("split", e.to_string()))
 }
 
 fn scan_unityfs_input(input_path: &Path, collector: &mut ShaderCollector) -> Result<(), PnkError> {
@@ -1096,8 +1179,10 @@ pub fn split_shaders_to_dir_with_profile(
 ) -> Result<String, PnkError> {
     let config = match game_tsv {
         Some(p) => {
-            let text = fs::read_to_string(p).map_err(|e| PnkError::new("io", format!("read profile {}: {e}", p.display())))?;
-            SplitConfig::from_game_tsv(&text).map_err(|e| PnkError::new("profile", format!("{}: {e}", p.display())))?
+            let text = fs::read_to_string(p)
+                .map_err(|e| PnkError::new("io", format!("read profile {}: {e}", p.display())))?;
+            SplitConfig::from_game_tsv(&text)
+                .map_err(|e| PnkError::new("profile", format!("{}: {e}", p.display())))?
         }
         None => SplitConfig::default(),
     };
@@ -1111,12 +1196,20 @@ fn split_shaders_to_dir_with(
     config: SplitConfig,
 ) -> Result<String, PnkError> {
     let t0 = Instant::now();
-    let meta = fs::metadata(input_path)
-        .map_err(|e| PnkError::new("io", format!("split_shaders ({}): {e}", input_path.display())))?;
+    let meta = fs::metadata(input_path).map_err(|e| {
+        PnkError::new(
+            "io",
+            format!("split_shaders ({}): {e}", input_path.display()),
+        )
+    })?;
     let mut collector = ShaderCollector::new(config);
     let mode_trimmed = mode_str.trim();
 
-    let resolved_mode: String = if mode_trimmed == "nspdirect" || ((mode_trimmed.is_empty() || mode_trimmed == "auto") && meta.is_dir() && nsp_direct::is_direct(input_path)) {
+    let resolved_mode: String = if mode_trimmed == "nspdirect"
+        || ((mode_trimmed.is_empty() || mode_trimmed == "auto")
+            && meta.is_dir()
+            && nsp_direct::is_direct(input_path))
+    {
         // a direct NSP/XCI dump folder (nsp-direct.tsv): the extracted ExeFS, the encrypted RomFS and add-ons through libnximport
         nsp_direct::scan(input_path, &mut collector)?;
         "nspdirect".to_string()
@@ -1128,7 +1221,13 @@ fn split_shaders_to_dir_with(
         } else if meta.is_file() {
             let head = read_header_prefix(input_path, 0x50)?;
             if head.starts_with(&NUP_MAGIC) {
-                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
+                scan_nup_input(
+                    input_path,
+                    "",
+                    &[NupSubtree::Exefs, NupSubtree::Romfs],
+                    true,
+                    &mut collector,
+                )?;
                 "nup".to_string()
             } else if head.starts_with(&PFS0_MAGIC) {
                 scan_pfs0_input(input_path, &mut collector)?;
@@ -1175,7 +1274,10 @@ fn split_shaders_to_dir_with(
         } else {
             return Err(PnkError::new(
                 "io",
-                format!("split_shaders ({}): unsupported path type", input_path.display()),
+                format!(
+                    "split_shaders ({}): unsupported path type",
+                    input_path.display()
+                ),
             ));
         }
     } else {
@@ -1184,7 +1286,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_dir() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected directory for mode {mode_trimmed:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected directory for mode {mode_trimmed:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_directory(input_path, &mut collector, DEFAULT_MAX_BLOB_BYTES)
@@ -1195,7 +1300,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode \"romfs\"", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode \"romfs\"",
+                            input_path.display()
+                        ),
                     ));
                 }
                 let head = read_header_prefix(input_path, 4)?;
@@ -1211,7 +1319,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected NUP file for mode {mode_trimmed:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected NUP file for mode {mode_trimmed:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 let st = parse_nup_subtree_name(mode_trimmed).unwrap();
@@ -1222,7 +1333,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode {mode_trimmed:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode {mode_trimmed:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_pfs0_input(input_path, &mut collector)?;
@@ -1232,7 +1346,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode \"nso\"", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode \"nso\"",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_nso_input(input_path, &mut collector)?;
@@ -1242,7 +1359,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode {mode_trimmed:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode {mode_trimmed:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_uepak_input(input_path, &mut collector)?;
@@ -1252,7 +1372,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode \"ushaderbytecode\"", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode \"ushaderbytecode\"",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_ushaderbytecode_input(input_path, &mut collector)?;
@@ -1262,7 +1385,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode \"unityfs\"", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode \"unityfs\"",
+                            input_path.display()
+                        ),
                     ));
                 }
                 scan_unityfs_input(input_path, &mut collector)?;
@@ -1272,7 +1398,10 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode {mode_trimmed:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode {mode_trimmed:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 let fname = input_path
@@ -1287,17 +1416,29 @@ fn split_shaders_to_dir_with(
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode \"nup\"", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode \"nup\"",
+                            input_path.display()
+                        ),
                     ));
                 }
-                scan_nup_input(input_path, "", &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
+                scan_nup_input(
+                    input_path,
+                    "",
+                    &[NupSubtree::Exefs, NupSubtree::Romfs],
+                    true,
+                    &mut collector,
+                )?;
                 "nup".to_string()
             }
             other if other.starts_with("nup:") => {
                 if !meta.is_file() {
                     return Err(PnkError::new(
                         "io",
-                        format!("split_shaders ({}): expected file for mode {other:?}", input_path.display()),
+                        format!(
+                            "split_shaders ({}): expected file for mode {other:?}",
+                            input_path.display()
+                        ),
                     ));
                 }
                 let spec = &other["nup:".len()..];
@@ -1309,7 +1450,13 @@ fn split_shaders_to_dir_with(
                     })?;
                     scan_nup_input(input_path, sel, &[st], false, &mut collector)?;
                 } else {
-                    scan_nup_input(input_path, spec, &[NupSubtree::Exefs, NupSubtree::Romfs], true, &mut collector)?;
+                    scan_nup_input(
+                        input_path,
+                        spec,
+                        &[NupSubtree::Exefs, NupSubtree::Romfs],
+                        true,
+                        &mut collector,
+                    )?;
                 }
                 other.to_string()
             }
@@ -1438,12 +1585,19 @@ pub fn extract_archive_to_dir(
     filter: &str,
 ) -> Result<String, PnkError> {
     let t0 = Instant::now();
-    let meta = fs::metadata(archive_path)
-        .map_err(|e| PnkError::new("io", format!("extract_archive ({}): {e}", archive_path.display())))?;
+    let meta = fs::metadata(archive_path).map_err(|e| {
+        PnkError::new(
+            "io",
+            format!("extract_archive ({}): {e}", archive_path.display()),
+        )
+    })?;
     if !meta.is_file() {
         return Err(PnkError::new(
             "io",
-            format!("extract_archive ({}): not a regular file", archive_path.display()),
+            format!(
+                "extract_archive ({}): not a regular file",
+                archive_path.display()
+            ),
         ));
     }
 
@@ -1466,8 +1620,9 @@ pub fn extract_archive_to_dir(
             format!("{fname}.dec")
         };
         let safe_rel = sanitize_rel_path(&out_name)?;
-        fs::create_dir_all(out_dir)
-            .map_err(|e| PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display())))?;
+        fs::create_dir_all(out_dir).map_err(|e| {
+            PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display()))
+        })?;
 
         let f = File::open(archive_path)
             .map_err(|e| PnkError::new("io", format!("open {}: {e}", archive_path.display())))?;
@@ -1480,9 +1635,9 @@ pub fn extract_archive_to_dir(
                 if n == 0 {
                     break;
                 }
-                writer
-                    .write_all(&buf[..n])
-                    .map_err(|e| PnkError::new("io", format!("write {}: {e}", safe_rel.display())))?;
+                writer.write_all(&buf[..n]).map_err(|e| {
+                    PnkError::new("io", format!("write {}: {e}", safe_rel.display()))
+                })?;
                 total_bytes += n as u64;
             }
             writer
@@ -1503,12 +1658,14 @@ pub fn extract_archive_to_dir(
                 plan.push((safe, entry));
             }
         }
-        fs::create_dir_all(out_dir)
-            .map_err(|e| PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display())))?;
+        fs::create_dir_all(out_dir).map_err(|e| {
+            PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display()))
+        })?;
         for (safe, entry) in plan {
             let mut writer = open_out_file(out_dir, &safe)?;
             let mut reader = pfs0.open_entry(&entry).map_err(map_archive_err)?;
-            let written = copy_stream_bounded(&mut reader, &mut writer, entry.size).map_err(map_archive_err)?;
+            let written = copy_stream_bounded(&mut reader, &mut writer, entry.size)
+                .map_err(map_archive_err)?;
             writer
                 .flush()
                 .map_err(|e| PnkError::new("io", format!("flush {}: {e}", safe.display())))?;
@@ -1528,13 +1685,15 @@ pub fn extract_archive_to_dir(
                 plan.push((safe, entry));
             }
         }
-        fs::create_dir_all(out_dir)
-            .map_err(|e| PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display())))?;
+        fs::create_dir_all(out_dir).map_err(|e| {
+            PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display()))
+        })?;
         for (safe, entry) in plan {
             let mut writer = open_out_file(out_dir, &safe)?;
             let sz = entry.size();
             let mut reader = sarc.open_entry(&entry).map_err(map_archive_err)?;
-            let written = copy_stream_bounded(&mut reader, &mut writer, sz).map_err(map_archive_err)?;
+            let written =
+                copy_stream_bounded(&mut reader, &mut writer, sz).map_err(map_archive_err)?;
             writer
                 .flush()
                 .map_err(|e| PnkError::new("io", format!("flush {}: {e}", safe.display())))?;
@@ -1577,12 +1736,14 @@ pub fn extract_archive_to_dir(
                 }
             }
         }
-        fs::create_dir_all(out_dir)
-            .map_err(|e| PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display())))?;
+        fs::create_dir_all(out_dir).map_err(|e| {
+            PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display()))
+        })?;
         for (safe, file) in plan {
             let mut writer = open_out_file(out_dir, &safe)?;
             let mut reader = nup.open_file_node(&file).map_err(map_archive_err)?;
-            let written = copy_stream_bounded(&mut reader, &mut writer, file.size).map_err(map_archive_err)?;
+            let written = copy_stream_bounded(&mut reader, &mut writer, file.size)
+                .map_err(map_archive_err)?;
             writer
                 .flush()
                 .map_err(|e| PnkError::new("io", format!("flush {}: {e}", safe.display())))?;
@@ -1618,12 +1779,14 @@ pub fn extract_archive_to_dir(
         if let Some(err) = walk_err {
             return Err(err);
         }
-        fs::create_dir_all(out_dir)
-            .map_err(|e| PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display())))?;
+        fs::create_dir_all(out_dir).map_err(|e| {
+            PnkError::new("io", format!("create out_dir {}: {e}", out_dir.display()))
+        })?;
         for (safe, entry) in plan {
             let mut writer = open_out_file(out_dir, &safe)?;
             let mut reader = romfs.open_entry(&entry).map_err(map_archive_err)?;
-            let written = copy_stream_bounded(&mut reader, &mut writer, entry.size).map_err(map_archive_err)?;
+            let written = copy_stream_bounded(&mut reader, &mut writer, entry.size)
+                .map_err(map_archive_err)?;
             writer
                 .flush()
                 .map_err(|e| PnkError::new("io", format!("flush {}: {e}", safe.display())))?;
@@ -1647,7 +1810,6 @@ pub fn extract_archive_to_dir(
     };
     to_json_string(&res)
 }
-
 
 #[derive(Debug, Serialize)]
 pub struct SpvPassRunSummary {
@@ -1868,7 +2030,10 @@ fn decode_aes256_key_hex(hex_str: &str) -> Result<[u8; 32], PnkError> {
     if raw.len() != 32 {
         return Err(PnkError::new(
             "key_arg",
-            format!("AES-256 key must be 32 bytes (64 hex chars), got {} bytes", raw.len()),
+            format!(
+                "AES-256 key must be 32 bytes (64 hex chars), got {} bytes",
+                raw.len()
+            ),
         ));
     }
     let mut key = [0u8; 32];
@@ -1928,7 +2093,11 @@ pub fn inspect_uepak_json(
     }
 
     let pak = UePakReader::open_with_key(reader, key.as_ref()).map_err(map_archive_err)?;
-    let limit = if list_entries { usize::MAX } else { MAX_INSPECT_SAMPLES };
+    let limit = if list_entries {
+        usize::MAX
+    } else {
+        MAX_INSPECT_SAMPLES
+    };
     let names = pak.file_names();
     let sample_entries = names.iter().take(limit).map(|s| (*s).to_string()).collect();
     let res = ContainerInspectResult {
@@ -1971,7 +2140,11 @@ pub fn inspect_unityfs_json(path: &Path, list_nodes: bool) -> Result<String, Pnk
     let hdr = bundle.header().clone();
     let block_count = bundle.blocks().len();
     let nodes = bundle.nodes().to_vec();
-    let limit = if list_nodes { usize::MAX } else { MAX_INSPECT_SAMPLES };
+    let limit = if list_nodes {
+        usize::MAX
+    } else {
+        MAX_INSPECT_SAMPLES
+    };
     let sample_entries = nodes.iter().take(limit).map(|n| n.path.clone()).collect();
 
     let mut serialized_count = 0usize;
@@ -2181,7 +2354,9 @@ pub fn inspect_container_json(path: &Path) -> Result<String, PnkError> {
         return inspect_uepak_json(path, None, false);
     }
 
-    if meta.len() >= 28 && head.len() >= 4 && head[0..4] == 2u32.to_le_bytes()
+    if meta.len() >= 28
+        && head.len() >= 4
+        && head[0..4] == 2u32.to_le_bytes()
         && let Ok(f) = File::open(path)
         && let Ok(arch) = ShaderCodeArchiveV2Reader::open(BufReader::new(f))
     {
@@ -2265,7 +2440,9 @@ pub fn inspect_container_json_safe(path: &Path) -> String {
         Ok(json) => json,
         Err(err) => error_json(&err),
     }))
-    .unwrap_or_else(|_| "{\"ok\":false,\"code\":\"panic\",\"error\":\"internal panic\"}".to_string())
+    .unwrap_or_else(|_| {
+        "{\"ok\":false,\"code\":\"panic\",\"error\":\"internal panic\"}".to_string()
+    })
 }
 
 /// A GPU and its driver under the names test reports use: `{"gpu":"Adreno 740","group":"adreno-7xx","driver":"turnip"}`. The driver
@@ -2284,9 +2461,13 @@ pub fn gpu_json(name: &str, driver_id: u32, driver: &str) -> String {
 pub fn nup_has_nrr(path: &Path, selector: &str) -> Result<bool, PnkError> {
     let file = File::open(path).map_err(|e| PnkError::new("io", e.to_string()))?;
     let mut nup = NupReader::open(BufReader::new(file)).map_err(map_archive_err)?;
-    let root = nup.select_package(selector).map_err(map_archive_err)?.romfs_dir;
+    let root = nup
+        .select_package(selector)
+        .map_err(map_archive_err)?
+        .romfs_dir;
     if root == NUP_NONE {
         return Ok(false);
     }
-    nup.contains_file_suffix(root, ".nrr").map_err(map_archive_err)
+    nup.contains_file_suffix(root, ".nrr")
+        .map_err(map_archive_err)
 }
