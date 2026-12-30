@@ -93,7 +93,7 @@ fn a_whole_store_writes_all_four() {
 }
 
 #[test]
-fn a_component_decoration_is_not_read() {
+fn a_component_range_past_the_location_is_not_read() {
     assert!(fout_comps(&module(&[6], false, true)).is_none());
     assert!(fout_comps(&[0, 1, 2]).is_none());
 }
@@ -219,4 +219,67 @@ fn arrays_and_blocks_can_cover_multiple_locations() {
     let mut input = module(&[7], false, false);
     input.splice(5..5, [(5 << 16) | 72, 16, 0, 30, 0]);
     assert_eq!(fout_comps(&input).unwrap()[0], 8);
+}
+
+#[test]
+fn split_outputs_shift_component_stores_and_union_their_masks() {
+    let mut m = module(&[6], false, true);
+    let vec_ty = m.iter().position(|&op| op == (4 << 16) | 23).unwrap();
+    m[vec_ty + 3] = 2; // vec2 at Component 2
+    let index = m.iter().position(|&op| op == (4 << 16) | 43).unwrap();
+    m[index + 3] = 1; // %6 selects alpha
+    let var = m.iter().position(|&op| op == (4 << 16) | 59).unwrap();
+    m.splice(var..var, [4 << 16 | 59, 4, 18, 3]); // scalar red
+    m.splice(
+        5..5,
+        [
+            2 << 16 | 17,
+            1,
+            3 << 16 | 14,
+            0,
+            1,
+            7 << 16 | 15,
+            4,
+            14,
+            0x6e69_616d,
+            0,
+            8,
+            18,
+            3 << 16 | 16,
+            14,
+            7,
+            4 << 16 | 71,
+            18,
+            30,
+            0,
+        ],
+    );
+    modules::validate(&m, "vulkan1.1");
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1000);
+    m.splice(m.len() - 2..m.len() - 2, [3 << 16 | 62, 18, 11]);
+    modules::validate(&m, "vulkan1.1");
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1001);
+    let chain = m.iter().position(|&op| op == (5 << 16) | 65).unwrap();
+    m[chain + 4] = 15; // unknown index covers the vec2, never green
+    assert_eq!(fout_comps(&m).unwrap()[0], 0b1101);
+}
+
+#[test]
+fn grouped_output_offsets_keep_the_full_mask_fallback() {
+    let mut m = module(&[], true, false);
+    m.splice(
+        5..5,
+        [
+            2 << 16 | 73,
+            19,
+            4 << 16 | 71,
+            19,
+            31,
+            2,
+            3 << 16 | 74,
+            19,
+            8,
+        ],
+    );
+    assert!(fout_comps(&m).is_none());
 }
