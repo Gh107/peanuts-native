@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	track_at			moved	crates/rt-vk-backend/src/guest_commands.rs::bucket	crates/rt-vk-backend/src/guest_commands.rs::colliding_handles
+function	track_put			moved	crates/rt-vk-backend/src/guest_commands.rs::insert	crates/rt-vk-backend/src/guest_commands.rs::colliding_handles
+function	track_get			moved	crates/rt-vk-backend/src/guest_commands.rs::kind	crates/rt-vk-backend/src/guest_commands.rs::colliding_handles
+function	track_del			moved	crates/rt-vk-backend/src/guest_commands.rs::remove	crates/rt-vk-backend/src/guest_commands.rs::colliding_handles
+function	tr_vkCreateCommandPool			moved	crates/rt-vk-backend/src/guest_commands.rs::create_pool	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	tr_vkDestroyCommandPool			moved	crates/rt-vk-backend/src/guest_commands.rs::destroy_pool	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	tr_vkAllocateCommandBuffers			moved	crates/rt-vk-backend/src/guest_commands.rs::allocate_buffers	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	tr_vkFreeCommandBuffers			moved	crates/rt-vk-backend/src/guest_commands.rs::free_buffers	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	tr_vkResetCommandPool			moved	crates/rt-vk-backend/src/guest_commands.rs::reset_pool	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	load_noalloc			moved	crates/rt-vk-backend/src/guest_commands.rs::pn_vkb_guest_load_commands	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime

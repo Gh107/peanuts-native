@@ -8304,6 +8304,25 @@ int pn_vkb_lsfg31_load(char *why,
 int pn_vkb_lsfg31_ready(PnLsfgShaderArchive *out, char *why, int size);
 
 /**
+ * Load all six required commands before any guest wrapper can run.
+ *
+ * # Safety
+ * The loader and its Vulkan symbols must stay live for the process. `resolve` must
+ * return the named Vulkan entry with its standard ABI or null, as dlsym does.
+ */
+bool pn_vkb_guest_load_commands(void *loader,
+                                void *(*resolve)(void*, const char*),
+                                void (*report)(uint64_t, bool));
+
+/**
+ * The five interceptors, called through their Vulkan prototypes only after loader setup.
+ *
+ * # Safety
+ * `name` points to a terminated function name.
+ */
+void *pn_vkb_guest_command(const char *name);
+
+/**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);
  * what the replay does now, as `PN_VKB_INDEX_*`.
  *
