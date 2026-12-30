@@ -41,6 +41,7 @@ from typing import Any   # PEANUTS(upstream-candidate): borrowed functions join 
 HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.join(HERE, '../engine/gfx'); REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import dmsh_chain, dmsh_abi as abi, dmsh_ampere, split_pool, tool_lock, vk_android_spv as spv, vk_android_delta as delta
+import shader_save
 import vk_android_spvn as spvn   # PEANUTS: the post-passes in Rust (crates/spv-passes), the same modules; vk_android_spv.py when the library is absent (finish)
 
 try: from compression import zstd   # Python 3.14; before it, pip install backports.zstd (shader_split.py needs it too)
@@ -49,7 +50,7 @@ except ImportError:
     except ImportError: zstd = None
 ABI_VK = os.path.join(GFX, 'nvn', 'dmsh_abi_vk.h'); HEADER_VK = os.path.join(GFX, 'nvn', 'dmsh_chain_vk.h')
 VK_FILES = ['packer/vk_android_build.py', 'packer/vk_android_spv.py', 'packer/vk_android_delta.py', 'engine/gfx/nvn/dmsh_abi_vk.h',
-            'packer/vk_android_spvn.py',
+            'packer/vk_android_spvn.py', 'packer/shader_save.py', 'crates/android-pack-jni/src/shader_save.rs',
             'crates/spv-passes/src/ffi.rs', 'crates/spv-passes/src/index.rs', 'crates/spv-passes/src/lib.rs',
             'crates/spv-passes/src/module.rs', 'crates/spv-passes/src/passes.rs']
 SAME_TSV = os.path.join(HERE, 'vk_android_same.tsv')
@@ -896,7 +897,7 @@ ZSTD_LEVEL = int(os.environ.get('DMSH_VK_ZSTD_LEVEL', ZSTD_LEVEL))
 def pack_module(data):
     """(bytes to store, codec): one zstd frame when that is smaller, else the words as they are"""
     if zstd is None or os.environ.get('DMSH_VK_RAW') == '1': return data, VK['CODEC_RAW']
-    c = zstd.compress(data, level=ZSTD_LEVEL)
+    c = shader_save.compress(zstd, data, ZSTD_LEVEL)
     return (c, VK['CODEC_ZSTD']) if len(c) < len(data) else (data, VK['CODEC_RAW'])
 
 
@@ -970,6 +971,7 @@ def write_library(results):
     """dmsh_vk.lib: header, entries sorted by key, binding records, module records, blob (dmsh_abi_vk.h). The tables are made first, with each blob piece's place; then
     the pieces are written one at a time, so the blob is never in memory as a whole. Offsets past 4 GiB keep their high bits in c1_off_hi / off_hi, which are 0 in a
     smaller library: that one is written as before"""
+    started = time.monotonic()
     ok = sorted(((k, r) for k, st, _, r in results if st == 'ok'), key=lambda x: key_int(x[0]))
     entries, binds, mods = bytearray(), bytearray(), bytearray(); pieces = []; blen = 0
     nb = nm = 0
@@ -996,6 +998,13 @@ def write_library(results):
     assert len(head) == hs and len(entries) == len(ok) * VK['ENTRY_SIZE'] and len(binds) == nb * VK['BIND_SIZE'] and len(mods) == nm * VK['MOD_SIZE']
     data = head + entries + binds + mods; data += b'\0' * (blob_off - len(data))
     path = os.path.join(out, VK['LIB_FILE']); tmp = path + '.tmp'
+    started = shader_save.timing('tables', started)
+    writer = shader_save.native()
+    if writer is not None:
+        writer.write(tmp, data, pieces, Stored, blen, stage)
+        os.replace(tmp, path)
+        shader_save.timing('Rust write and range check', started)
+        return path, blob_off + blen
     cache = _StoredCache(4)
     try:
         with open(tmp, 'wb') as f:
@@ -1011,6 +1020,7 @@ def write_library(results):
     finally:
         cache.close()
     os.replace(tmp, path)
+    shader_save.timing('Python write', started)
     return path, blob_off + blen
 
 
@@ -1117,6 +1127,12 @@ def write_result(key, st, err, r, ps_in, sync=True, eh=None):
     os.replace(tmp, result_path(key))
 
 
+def _compact_head(h, encoded):
+    # Hold one compact JSON record, not a live tree of reflection dictionaries
+    # in the parent of every translator worker. Pairing only needs these fields.
+    return {k: h[k] for k in ('st', 'ps_inputs', 'reused', 'eh') if k in h} | {'encoded': encoded}
+
+
 def write_shard(shard_path, items):
     """Write [(key, st, err, r, ps_in, eh)] into one DMVKBAT1 shard file with one fsync and one atomic rename (no global os.sync)."""
     if not items: return None
@@ -1130,7 +1146,7 @@ def write_shard(shard_path, items):
             j, h, modules = _make_head(key, st, err, r, ps_in, eh=eh)
             f.write(struct.pack('<I', len(j)) + j)
             mod_off = total + 4 + len(j)
-            locs[key] = (mod_off, h)
+            locs[key] = (mod_off, _compact_head(h, j))
             for m in modules: f.write(m[2])
             total = mod_off + sum(len(m[2]) for m in modules)
         total += 16
@@ -1168,7 +1184,8 @@ def scan_shard(path):
                 n = struct.unpack('<I', f.read(4))[0]
                 off += 4
                 if off + n > data_end: return None, True
-                h = json.loads(f.read(n))
+                encoded = f.read(n)
+                h = json.loads(encoded)
                 if not isinstance(h, dict) or 'st' not in h or 'err' not in h or 'refl' not in h: return None, True
                 mods = h.get('modules')
                 if not isinstance(mods, list): return None, True
@@ -1178,6 +1195,7 @@ def scan_shard(path):
                     mod_bytes += m[2]
                 mod_off = off + n
                 if mod_off + mod_bytes > data_end: return None, True
+                h['encoded'] = encoded
                 entries.append((h, mod_off))
                 off = mod_off + mod_bytes
                 f.seek(off)
@@ -1224,6 +1242,7 @@ def refresh_shards(target_heads=None, unlink_cut=False):
             if not isinstance(k, str) or k not in STAGE_OF: continue
             if (h.get('vk'), h.get('inputs'), h.get('raw'), h.get('zstd'), h.get('val'), k, h.get('pairs')) != (TOOLS, INPUTS, RAW, ZSTD_LEVEL, VAL_ID, k, PAIR_TAG.get(k)):
                 continue
+            h = _compact_head(h, h['encoded'])
             SHARD_LOC[k] = (p, mod_off, h)
             _set_eh(k, h)
             if target_heads is not None: target_heads[k] = h
@@ -1270,7 +1289,8 @@ def read_result(key):
     writes it, so a result read back and a result just made write the same library. The stored bytes stay in the file (Stored) unless DMSH_VK_LOOSE wants the SPIR-V"""
     loose = os.environ.get('DMSH_VK_LOOSE') == '1'
     if key in SHARD_LOC:
-        p, mod_off, h = SHARD_LOC[key]
+        p, mod_off, compact = SHARD_LOC[key]
+        h = json.loads(compact['encoded'])
         _set_eh(key, h)
         if not h['refl']: return key, h['st'], h['err'], None
         try: end = os.stat(p).st_size
@@ -1899,11 +1919,16 @@ def read_all():
 
 try:   # the package descriptors are closed however the translation ends (the phone runs this in a long-lived interpreter)
     if todo: translate_keys(open_packs(todo))
+    # Gathering materializes reflections. Release worker heaps before that peak.
+    close_pool()
     results, _cut = read_all()
     if _cut:   # a result file cut after the check at the start (#82): translated again, not a stop
         print(f'[RED] {len(_cut)} result files are cut short (from {_cut[0]}): translated again', flush=True)
         _cut = _drop_cut_keys(_cut)
+        del results
+        _PROC_TRIED.clear()
         translate_keys(open_packs(_cut), False)
+        close_pool()
         results, _cut = read_all()
         if _cut: sys.exit(f'[RED] {len(_cut)} result files are still cut short after translating them again (from {result_path(_cut[0])}): the storage does not keep whole files')
 except BaseException:   # a stop or an error: the worker processes end at once
@@ -1932,11 +1957,12 @@ if os.environ.get('DMSH_VK_LOOSE') == '1':
         if st == 'ok':
             for variant, _, _, _, data in r[1]: open(os.path.join(out, 'spv', key + (f'_{variant}' if variant else '') + '.spv'), 'wb').write(data)
 stage('finishing the saved shaders')
+_save_t = time.monotonic()
 index = {k: r[0] for k, st, _, r in results if st == 'ok'}   # a shader kept from an older library has its stage and that library's version here, not its whole reflection
-for v in index.values():
-    for b in v.get('bindings', ()): b['kind_num'] = KIND_NUM[b['kind']]
-json.dump({'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS, 'shaders': index}, open(os.path.join(out, 'index.json'), 'w'), separators=(',', ':'))
-json.dump([{'key': k, 'st': st, 'err': e} for k, st, e, _ in results], open(os.path.join(out, '_vk_build.json'), 'w'))
+shader_save.write_indexes(out, {'chain': CHAIN, 'vk_chain': VKV, 'game': GAME.id, 'inputs': INPUTS},
+                          index, results, SHARD_LOC, KIND_NUM)
+SHARD_LOC.clear()
+_save_t = shader_save.timing('indexes', _save_t)
 # The new library read back and every entry hashed: vk_delta.tsv beside it (what a Mac build gives the profile: vk_android_build.py --publish-delta), and with a manifest of this
 # version, each entry checked against it: a mismatch or a shader the manifest has and the library lacks is a [RED] line naming the key (the library is kept: it is what this
 # machine's tools made). A full build with a manifest checks the same, so a phone's full build is compared with the Mac's too
@@ -1948,6 +1974,7 @@ if not MANIFEST and all(k in _EH_OF for k in _ok_keys):
     _hashes = {k: _EH_OF[k] for k in _ok_keys}
 else:
     _lib, _hashes = delta.library_hashes(lib, zstd, NJ); _lib.close()
+shader_save.timing('manifest validation', _save_t)
 _status = {k: st for k, st, _, _ in results}
 open(os.path.join(out, delta.MANIFEST + '.tmp'), 'w').write(delta.format_manifest(VKV, GAME.id, INPUTS, {k: _hashes.get(k, '-') for k in keys}))
 os.replace(os.path.join(out, delta.MANIFEST + '.tmp'), os.path.join(out, delta.MANIFEST))

@@ -47,6 +47,25 @@ FIXTURE = textwrap.dedent('''
     sys.path.insert(0, os.path.dirname(TOOL)); import split_pool
     # PEANUTS end
 
+    if not hasattr(os, 'pread'):
+        # Only the fixture's globals use this adapter. The parent and each
+        # interpreter open their own descriptors, shared by their threads.
+        import os as native_os
+        class FixtureOS:
+            lock = threading.Lock()
+            def __getattr__(self, name): return getattr(native_os, name)
+            def open(self, path, flags):
+                return native_os.open(path, flags | getattr(native_os, 'O_BINARY', 0))
+            def pread(self, fd, size, offset):
+                with self.lock:
+                    pos = native_os.lseek(fd, 0, native_os.SEEK_CUR)
+                    try:
+                        native_os.lseek(fd, offset, native_os.SEEK_SET)
+                        return native_os.read(fd, size)
+                    finally:
+                        native_os.lseek(fd, pos, native_os.SEEK_SET)
+        os = FixtureOS()
+
     def _rec(name, k):
         fd, offs = packs[name]
         return os.pread(fd, offs[k + 1] - offs[k], offs[k])
@@ -86,6 +105,14 @@ FIXTURE = textwrap.dedent('''
     _take({'WORKER_SETUP', 'WORKER_RUN', 'WorkerSetupFailed', 'Pool', 'POOL', '_PROC_TRIED', 'pool_for', 'close_pool'})   # PEANUTS: _PROC_TRIED (pool_for's once-only try of the worker processes)
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
+    if os.name == 'nt' and E.get('FIX_INTERRUPT'):
+        # Windows Popen cannot send SIGINT directly. Dispatch it on the
+        # fixture's main thread without signalling the whole console group.
+        def interrupt():
+            import _thread
+            while not os.path.exists(E['FIX_INTERRUPT']): time.sleep(0.01)
+            _thread.interrupt_main()
+        threading.Thread(target=interrupt, daemon=True).start()
     for name in sorted({v[0] for v in MAP.values()}):
         p = os.path.join(dm_dir, name); d = open(p, 'rb').read()
         offs = [i for i in range(0, len(d), 8)] + [len(d)]
@@ -193,12 +220,16 @@ class Workers(unittest.TestCase):
 
     def test_stop_ends_after_the_shader_in_hand(self):
         m, pairs, ps, vs = self.package(60, 0)
-        p = subprocess.Popen([sys.executable, str(self.tmp / 'fixture_build.py')], env=self.env(m, pairs, FIX_DELAY=0.2, FIX_BATCH=10), stdout=subprocess.PIPE,
+        marker = self.tmp / 'interrupt'
+        env = self.env(m, pairs, FIX_DELAY=0.2, FIX_BATCH=10, FIX_INTERRUPT=str(marker))
+        p = subprocess.Popen([sys.executable, str(self.tmp / 'fixture_build.py')], env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.time() + 60
-            while time.time() < deadline and not any(f.is_file() and f.name.startswith('p') for f in (self.tmp / 'res').iterdir()): time.sleep(0.02)
-            p.send_signal(signal.SIGINT); t0 = time.time()
+            while p.poll() is None and time.time() < deadline and not any(f.is_file() and f.name.startswith('p') for f in (self.tmp / 'res').iterdir()): time.sleep(0.02)
+            if os.name == 'nt': marker.touch()
+            else: p.send_signal(signal.SIGINT)
+            t0 = time.time()
             out, err = p.communicate(timeout=30)
         finally:
             if p.poll() is None: p.kill()

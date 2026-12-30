@@ -9,6 +9,9 @@
 mod cpck;
 pub mod fenrir;
 pub mod monogame;
+mod linkdata;
+#[cfg(any(target_os = "android", test))]
+mod oodle;
 mod parallel;
 mod raw;
 pub mod rgg;
@@ -244,7 +247,7 @@ fn glslc_section(d: &[u8], h: usize, size: usize) -> Option<Vec<(&[u8], &[u8])>>
     Some(secs)
 }
 
-fn glslc_program(d: &[u8], h: usize, size: usize, label: &str) -> Vec<ExtractedShader> {
+fn glslc_program(d: &[u8], h: usize, size: usize, label: &str, base: usize) -> Vec<ExtractedShader> {
     let Some(secs) = glslc_section(d, h, size) else {
         return Vec::new();
     };
@@ -265,7 +268,7 @@ fn glslc_program(d: &[u8], h: usize, size: usize, label: &str) -> Vec<ExtractedS
     secs.into_iter()
         .zip(stages)
         .map(|((ctl, code), st)| ExtractedShader {
-            source: format!("{label}#GLSLC@{h:#x}#var"),
+            source: format!("{label}#GLSLC@{:#x}#var", base + h),
             stage: st,
             ctl: ctl.to_vec(),
             code: code.to_vec(),
@@ -279,6 +282,14 @@ pub fn extract_glslc(
     label: &str,
     need: bool,
 ) -> Result<Vec<ExtractedShader>, SplitError> {
+    extract_glslc_at(d, label, need, 0)
+}
+
+// A streaming LINKDATA scan can discard a shader-free prefix. All GLSLC
+// section offsets are local to the output, but labels use the entry offset.
+fn extract_glslc_at(
+    d: &[u8], label: &str, need: bool, base: usize,
+) -> Result<Vec<ExtractedShader>, SplitError> {
     let mut out = Vec::new();
     for h in find_all(d, &GLSLC_MAGIC) {
         if h + 0x48 > d.len() {
@@ -291,12 +302,12 @@ pub fn extract_glslc(
             }
             let secs = glslc_section(d, h, size).unwrap_or_default();
             if secs.len() > 1 {
-                out.extend(glslc_program(d, h, size, label));
+                out.extend(glslc_program(d, h, size, label, base));
             } else if let Some(&(ctl, code)) = secs.first() {
                 if let Some(st) = glslc_stage(ctl, code) {
                     if check_shader(st, ctl, code).is_none() {
                         out.push(ExtractedShader {
-                            source: format!("{label}#GLSLC@{h:#x}"),
+                            source: format!("{label}#GLSLC@{:#x}", base + h),
                             stage: st,
                             ctl: ctl.to_vec(),
                             code: code.to_vec(),
@@ -314,7 +325,7 @@ pub fn extract_glslc(
             continue;
         };
         if find_first(d, &CTL_MAGIC, c + 4, h + size).is_some() {
-            out.extend(glslc_program(d, h, size, label));
+            out.extend(glslc_program(d, h, size, label, base));
             continue;
         }
 
@@ -373,7 +384,7 @@ pub fn extract_glslc(
 
         if let Some((st, ctl, code)) = chosen {
             out.push(ExtractedShader {
-                source: format!("{label}#GLSLC@{h:#x}"),
+                source: format!("{label}#GLSLC@{:#x}", base + h),
                 stage: st,
                 ctl: ctl.to_vec(),
                 code: code.to_vec(),
@@ -1251,6 +1262,10 @@ pub fn scan_ue_pak<R: Read + Seek>(
     max_blob_bytes: usize,
 ) -> Result<(), SplitError> {
     let mut pak = UePakReader::open_with_key(reader, key)?;
+    #[cfg(target_os = "android")]
+    if pak.first_unsupported_compression().is_some_and(|s| s.eq_ignore_ascii_case("Oodle")) {
+        oodle::attach(&mut pak);
+    }
     scan_ue_pak_reader(&mut pak, label, out, max_blob_bytes)
 }
 
@@ -1988,6 +2003,8 @@ fn is_known_non_shader_media_ext(rel: &str) -> bool {
         // Audio / soundbanks
         ".wav", ".ogg", ".opus", ".mp3", ".flac", ".bnk", ".wem",
         ".bfstm", ".bwav", ".bfsar", ".bfgrp", ".bfwav", ".awb", ".acb", ".sdat",
+        // Koei Tecmo KTSL streamed audio banks can exceed the loose shader file limit.
+        ".ktsl2stbin",
         // Wwise soundbanks
         ".pck", ".pcsmt", ".pcbeb",
     ];
@@ -2019,6 +2036,55 @@ pub fn scan_reader<R: Read + Seek>(
 }
 
 // Probe seekable containers before materializing a blob. A decoded NUP already owns it.
+enum StreamKind {
+    Zip,
+    Unity,
+    Pak,
+    ShaderArchive,
+    Sarc,
+    Loose,
+}
+
+// Use the same detection order for the NUP preflight and the actual scan.
+// In particular, a large pak can have a different extension.
+fn stream_kind<R: Read + Seek>(
+    reader: &mut R, size: u64, rel: &str, head: &[u8], limit: usize,
+) -> Result<StreamKind, SplitError> {
+    if head.starts_with(b"PK\x03\x04") {
+        return Ok(StreamKind::Zip);
+    }
+    if head.starts_with(&UNITYFS_MAGIC) {
+        return Ok(StreamKind::Unity);
+    }
+    if size >= 0x2c && !sized_frame(head, rel) && parse_pak_footer(reader, size).is_ok() {
+        return Ok(StreamKind::Pak);
+    }
+    let ext = rel.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if ext.eq_ignore_ascii_case("ushaderbytecode")
+        || (size >= 28 && head.starts_with(&2u32.to_le_bytes())
+            && ShaderCodeArchiveV2Reader::open(reader).is_ok_and(|r| r.shader_count() > 0))
+    {
+        return Ok(StreamKind::ShaderArchive);
+    }
+    if head.starts_with(b"SARC") {
+        return Ok(StreamKind::Sarc);
+    }
+    if head.starts_with(b"CPK ")
+        || (ext.eq_ignore_ascii_case("cpk") && head.starts_with(&0xa1b2c3d4u32.to_le_bytes()))
+    {
+        return Err(bad(rel, "CRI/D3 CPK container is not yet supported by Rust shader-split"));
+    }
+    check_blob_limit(rel, size, limit)?;
+    Ok(StreamKind::Loose)
+}
+
+fn check_blob_limit(rel: &str, size: u64, limit: usize) -> Result<(), SplitError> {
+    if size > limit as u64 {
+        return Err(bad(rel, format!("file size {size} exceeds bounded scan limit {limit}")));
+    }
+    Ok(())
+}
+
 fn scan_stream<R: Read + Seek>(
     mut reader: R,
     total_size: u64,
@@ -2035,69 +2101,33 @@ fn scan_stream<R: Read + Seek>(
     let head_len = total_size.min(head.len() as u64) as usize;
     reader.read_exact(&mut head[..head_len])?;
 
-    if head_len >= 4 && &head[..4] == b"PK\x03\x04" {
-        // Repetitive data deflates about 1000 times, so a small archive may expand to what one loose file may hold.
-        let budget = usize::try_from(total_size).unwrap_or(usize::MAX).saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
-        return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
-    }
-
-    if head_len >= 8 && head[0..8] == UNITYFS_MAGIC {
+    let kind = stream_kind(&mut reader, total_size, rel, &head[..head_len], max_blob_bytes)?;
+    if !matches!(kind, StreamKind::Loose | StreamKind::Zip) {
         reader.seek(SeekFrom::Start(0))?;
-        let mut trees = TypeTreeCache::new();
-        return scan_unityfs(
-            reader,
-            label,
-            &CommonStringTable::empty(),
-            &mut trees,
-            out,
-            max_blob_bytes,
-        );
     }
-
-    // Avoid seeking to the end and back for every recognized size-prefixed frame.
-    if total_size >= 0x2c && !sized_frame(&head[..head_len], label)
-        && parse_pak_footer(&mut reader, total_size).is_ok()
-    {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_ue_pak(reader, label, None, out, max_blob_bytes);
-    }
-
-    let rel_lower = rel.to_ascii_lowercase();
-    let is_ushader = rel_lower.ends_with(".ushaderbytecode")
-        || (total_size >= 28
-            && head_len >= 4
-            && head[0..4] == 2u32.to_le_bytes()
-            && ShaderCodeArchiveV2Reader::open(&mut reader).is_ok_and(|r| r.shader_count() > 0));
-    if is_ushader {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_ushaderbytecode_v2(reader, label, out, max_blob_bytes);
-    }
-
-    if head_len >= 4 && head[0..4] == *b"SARC" {
-        reader.seek(SeekFrom::Start(0))?;
-        return scan_sarc(reader, label, max_blob_bytes, |bytes, name| {
-            scan_blob_with_limit(bytes,name,out,max_blob_bytes)
-        });
-    }
-
-    if head_len >= 4
-        && (head[0..4] == *b"CPK "
-            || (rel_lower.ends_with(".cpk") && head[0..4] == 0xa1b2c3d4u32.to_le_bytes()))
-    {
-        return Err(bad(
-            rel,
-            "CRI/D3 CPK container is not yet supported by Rust shader-split",
-        ));
-    }
-
-    if total_size > max_blob_bytes as u64 {
-        return Err(bad(
-            rel,
-            format!("file size {total_size} exceeds bounded scan limit {max_blob_bytes}"),
-        ));
+    match kind {
+        StreamKind::Zip => {
+            let budget = usize::try_from(total_size).unwrap_or(usize::MAX)
+                .saturating_mul(NEST_DEPTH_LIMIT).max(max_blob_bytes);
+            return zip::scan(reader, total_size, label, out, 0, &mut Some([budget; 2]), max_blob_bytes);
+        }
+        StreamKind::Unity => return scan_unityfs(
+            reader, label, &CommonStringTable::empty(), &mut TypeTreeCache::new(), out, max_blob_bytes,
+        ),
+        StreamKind::Pak => return scan_ue_pak(reader, label, None, out, max_blob_bytes),
+        StreamKind::ShaderArchive => return scan_ushaderbytecode_v2(reader, label, out, max_blob_bytes),
+        StreamKind::Sarc => return scan_sarc(reader, label, max_blob_bytes, |bytes, name| {
+            scan_blob_with_limit(bytes, name, out, max_blob_bytes)
+        }),
+        StreamKind::Loose => {}
     }
 
     let buf = into_bytes(reader, &head[..head_len])?;
+    if linkdata::loose(rel, &buf) {
+        let mut buf = buf;
+        let (data, base) = linkdata::decode_for_scan(&mut buf, label, max_blob_bytes, false)?;
+        return linkdata::scan(&data, base, label, out, max_blob_bytes);
+    }
     if head_len >= 4 && head[0..4] == ZSTD_MAGIC {
         // Decompress Zstd within `max_blob_bytes` and drop the compressed buffer before scanning.
         let decoded = zstd_decompress_with_limit(&buf, max_blob_bytes)?;
@@ -2399,8 +2429,9 @@ pub fn scan_nup_subtree_with_workers<R: Read + Seek>(
     // selected-key set into every worker for partial splits.
     let parallel = workers > 1 && subtree == NupSubtree::Romfs
         && out.config().selected_keys.is_none()
-        && files.iter().filter(|(rel, f)| parallel::candidate(rel, f.size, max_blob_bytes))
-            .nth(1).is_some();
+        && (files.iter().any(|(rel, _)| linkdata::index_name(rel).is_some())
+            || files.iter().filter(|(rel, f)| parallel::candidate(rel, f.size, max_blob_bytes))
+                .nth(1).is_some());
     if !parallel {
         return scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, None);
     }
@@ -2408,7 +2439,9 @@ pub fn scan_nup_subtree_with_workers<R: Read + Seek>(
         .num_threads(workers.min(4))
         .thread_name(|i| format!("shader-split-{i}"))
         .build_scoped(|thread| thread.run(), |pool| {
-            scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, Some(pool))
+            pool.in_place_scope_fifo(|scope| {
+                scan_nup_files(nup, &files, subtree, label_prefix, out, max_blob_bytes, Some(scope))
+            })
         })
         .map_err(|e| bad("NUP shader workers", e.to_string()))?
 }
@@ -2420,10 +2453,35 @@ fn scan_nup_files<R: Read + Seek>(
     label_prefix: Option<&str>,
     out: &mut ShaderCollector,
     max_blob_bytes: usize,
-    pool: Option<&rayon::ThreadPool>,
+    pool: Option<&rayon::ScopeFifo<'_>>,
 ) -> Result<(), SplitError> {
     let mut batch = parallel::Batch::default();
     let pkh_index = saber::index_pkh(files.iter().map(|(rel, _)| rel.as_str()));
+    // A late unsupported file used to discard minutes of earlier work. Probe
+    // only oversized entries before decoding the first archive. Keep indexed
+    // streams on their paired readers, which bound each member separately.
+    for (rel, f) in files {
+        if f.size <= max_blob_bytes as u64 || is_known_non_shader_media_ext(rel) {
+            continue;
+        }
+        if f.codec == NupCodec::Zstd {
+            check_blob_limit(rel, f.size, max_blob_bytes)?;
+        }
+        if subtree == NupSubtree::Romfs && linkdata::index_name(rel).is_some_and(|name| {
+            files.binary_search_by(|(path, _)| path.cmp(&name))
+                .is_ok_and(|i| files[i].1.size >= 32 && files[i].1.size <= max_blob_bytes as u64)
+        }) {
+            continue;
+        }
+        if saber::pkh_sibling_key(rel).is_some_and(|key| pkh_index.contains_key(&key)) {
+            continue;
+        }
+        let mut input = nup.open_file_node(f)?;
+        let mut head = [0; 16];
+        let n = f.size.min(16) as usize;
+        input.read_exact(&mut head[..n])?;
+        stream_kind(&mut input, f.size, rel, &head[..n], max_blob_bytes)?;
+    }
     let mut paired_pkh: HashSet<usize> = HashSet::new();
 
     for (idx, (rel, f)) in files.iter().enumerate() {
@@ -2452,19 +2510,44 @@ fn scan_nup_files<R: Read + Seek>(
         };
         if let Some(pool) = pool {
             if parallel::candidate(rel, f.size, max_blob_bytes) {
-                batch.reserve_input(pool, f.size as usize, out, max_blob_bytes)?;
+                batch.reserve_input(f.size as usize, out, max_blob_bytes)?;
                 let data = match read_nup_file_bytes(nup, rel, f, max_blob_bytes) {
                     Ok(data) => data,
                     Err(error) => {
                         // Report a malformed earlier shader before a later read error.
-                        batch.flush(pool, out, max_blob_bytes)?;
+                        batch.flush(out, max_blob_bytes)?;
                         return Err(error);
                     }
                 };
-                batch.push(pool, label, data, out, max_blob_bytes)?;
+                if linkdata::loose(rel, &data) {
+                    batch.link_entry(Some(pool), label, data, out, max_blob_bytes)?;
+                } else {
+                    batch.push(pool, label, data, out, max_blob_bytes)?;
+                }
                 continue;
             }
-            batch.flush(pool, out, max_blob_bytes)?;
+            batch.flush(out, max_blob_bytes)?;
+        }
+        if subtree == NupSubtree::Romfs {
+            if let Some(index) = linkdata::index_name(rel) {
+                if let Ok(i) = files.binary_search_by(|(path, _)| path.cmp(&index)) {
+                    let table = read_nup_file_bytes(nup, &index, &files[i].1, max_blob_bytes)?;
+                    if !table.is_empty() {
+                        match f.codec {
+                            NupCodec::Raw => linkdata::scan_table(
+                                nup.open_file_node(f)?, f.size, &table, &label, pool, out, max_blob_bytes,
+                            )?,
+                            NupCodec::Zstd => {
+                                let data = read_nup_file_bytes(nup, rel, f, max_blob_bytes)?;
+                                linkdata::scan_table(
+                                    Cursor::new(data), f.size, &table, &label, pool, out, max_blob_bytes,
+                                )?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
             if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
@@ -2522,9 +2605,7 @@ fn scan_nup_files<R: Read + Seek>(
             }
         }
     }
-    if let Some(pool) = pool {
-        batch.flush(pool, out, max_blob_bytes)?;
-    }
+    batch.flush(out, max_blob_bytes)?;
     Ok(())
 }
 
@@ -2534,15 +2615,7 @@ fn read_nup_file_bytes<R: Read + Seek>(
     f: &archives::nup::NupFileRecord,
     max_blob_bytes: usize,
 ) -> Result<Vec<u8>, SplitError> {
-    if f.size > max_blob_bytes as u64 {
-        return Err(bad(
-            rel,
-            format!(
-                "file size {} exceeds bounded scan limit {max_blob_bytes}",
-                f.size
-            ),
-        ));
-    }
+    check_blob_limit(rel, f.size, max_blob_bytes)?;
     match f.codec {
         NupCodec::Raw => {
             let mut buf = vec![0u8; f.size as usize];

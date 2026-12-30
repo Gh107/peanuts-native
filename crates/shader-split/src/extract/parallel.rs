@@ -5,22 +5,26 @@
 use super::{
     ShaderCollector, SplitError, decode_sized_frame, scan_payload, scan_stream, sized_frame,
 };
-use rayon::prelude::*;
+use rayon::ScopeFifo;
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::io::Cursor;
+use std::sync::mpsc::{self, Receiver};
 
 const MIB: usize = 1024 * 1024;
 const MAX_FILE: usize = 8 * MIB;
-const MAX_BATCH: usize = 32 * MIB;
-const MAX_FILES: usize = 16;
+const MAX_BATCH: usize = 16 * MIB;
+const MAX_FILES: usize = 8;
 
 pub(super) fn candidate(rel: &str, size: u64, limit: usize) -> bool {
     size >= 8
         && size <= limit.min(MAX_FILE) as u64
         && rel.rsplit_once('.').is_some_and(|(_, ext)| {
-            ["cmp", "cmpbin", "bnsh", "bfsha", "dksh", "glslc"]
-                .iter()
-                .any(|s| ext.eq_ignore_ascii_case(s))
+            [
+                "cmp", "cmpbin", "bnsh", "bfsha", "dksh", "glslc", "gz", "spkg",
+            ]
+            .iter()
+            .any(|s| ext.eq_ignore_ascii_case(s))
         })
 }
 
@@ -34,8 +38,9 @@ fn shader_payload(data: &[u8]) -> bool {
 }
 
 enum Scanned {
-    Shaders(Box<ShaderCollector>),
+    Shaders(Box<ShaderCollector>, Vec<u8>),
     Nested(File),
+    LinkArchive(File),
 }
 
 impl File {
@@ -57,37 +62,89 @@ impl File {
     }
 }
 
+struct Pending {
+    bytes: usize,
+    result: Receiver<Result<Scanned, SplitError>>,
+}
+
+// Read ahead while workers scan. Each result has one slot, so a slow early
+// file cannot block a later worker from publishing its answer and returning.
 #[derive(Default)]
 pub(super) struct Batch {
-    files: Vec<File>,
+    files: VecDeque<Pending>,
     bytes: usize,
+    spare: Vec<u8>,
 }
 
 impl Batch {
-    // Leave space for the next read even before its header is available.
+    fn merge_next(&mut self, out: &mut ShaderCollector, limit: usize) -> Result<(), SplitError> {
+        let job = self.files.pop_front().expect("pending shader file");
+        self.bytes -= job.bytes;
+        let result = job
+            .result
+            .recv()
+            .map_err(|_| super::bad("NUP", "shader worker ended"))??;
+        match result {
+            Scanned::Shaders(local, bytes) => {
+                // Return reader-owned allocations on the allocating thread.
+                // Keep only one reusable buffer, inside the same byte budget.
+                if bytes.capacity() > self.spare.capacity() && bytes.capacity() <= MAX_FILE {
+                    self.spare = bytes;
+                }
+                out.merge_romfs(*local)
+            }
+            Scanned::Nested(file) => file.scan_decoded(out, limit),
+            Scanned::LinkArchive(file) => {
+                super::linkdata::scan(&file.data, 0, &file.label, out, limit)
+            }
+        }
+    }
+
+    pub(super) fn input(
+        &mut self,
+        size: usize,
+        out: &mut ShaderCollector,
+        limit: usize,
+    ) -> Result<Vec<u8>, SplitError> {
+        self.reserve_input(size, out, limit)?;
+        let mut data = std::mem::take(&mut self.spare);
+        if data.capacity() < size || data.capacity() > size.saturating_mul(2) {
+            data = Vec::new();
+        }
+        data.resize(size, 0);
+        Ok(data)
+    }
+
     pub(super) fn reserve_input(
         &mut self,
-        pool: &rayon::ThreadPool,
         size: usize,
         out: &mut ShaderCollector,
         limit: usize,
     ) -> Result<(), SplitError> {
-        if self.bytes + size > MAX_BATCH || self.files.len() == MAX_FILES {
-            self.flush(pool, out, limit)?;
+        while !self.files.is_empty()
+            && (self.bytes + size > MAX_BATCH || self.files.len() >= MAX_FILES)
+        {
+            self.merge_next(out, limit)?;
+        }
+        if self
+            .bytes
+            .saturating_add(size)
+            .saturating_add(self.spare.capacity())
+            > MAX_BATCH
+        {
+            self.spare = Vec::new();
         }
         Ok(())
     }
 
     pub(super) fn push(
         &mut self,
-        pool: &rayon::ThreadPool,
+        scope: &ScopeFifo<'_>,
         label: String,
         data: Vec<u8>,
         out: &mut ShaderCollector,
         limit: usize,
     ) -> Result<(), SplitError> {
-        // Reserve room for both the stored bytes and the declared frame output.
-        // Unknown wrappers and oversized frames keep the normal, single-file budget.
         let decoded = if sized_frame(&data, &label) {
             Some(u32::from_le_bytes(data[..4].try_into().unwrap()) as usize)
         } else if shader_payload(&data) {
@@ -97,58 +154,99 @@ impl Batch {
         };
         let file = File { label, data };
         let Some(decoded) = decoded.filter(|&n| n <= MAX_FILE.min(limit)) else {
-            self.flush(pool, out, limit)?;
+            self.flush(out, limit)?;
             return file.scan(out, limit);
         };
-        let cost = file.data.len() + decoded;
-        if self.bytes + cost > MAX_BATCH {
-            self.flush(pool, out, limit)?;
+        self.enqueue(
+            scope,
+            file.data.len() + decoded,
+            out,
+            limit,
+            move |local, _| {
+                let mut file = file;
+                if sized_frame(&file.data, &file.label) {
+                    file.data = decode_sized_frame(&file.data, &file.label, 0, &mut None, limit)?;
+                    if !shader_payload(&file.data) {
+                        return Ok(Some(Scanned::Nested(file)));
+                    }
+                    file.scan_decoded(local, limit)?;
+                } else {
+                    file.scan(local, limit)?;
+                }
+                Ok(None)
+            },
+        )
+    }
+
+    pub(super) fn link_entry(
+        &mut self,
+        scope: Option<&ScopeFifo<'_>>,
+        label: String,
+        data: Vec<u8>,
+        out: &mut ShaderCollector,
+        limit: usize,
+    ) -> Result<(), SplitError> {
+        use super::linkdata;
+        let mut data = data;
+        let expansion = linkdata::expanded_size(&data).unwrap_or(0);
+        let cost = data.capacity().saturating_add(expansion);
+        let Some(scope) = scope.filter(|_| expansion <= limit) else {
+            self.flush(out, limit)?;
+            let (data, base) = linkdata::decode_for_scan(&mut data, &label, limit, false)?;
+            return linkdata::scan(&data, base, &label, out, limit);
+        };
+        // Two jobs larger than half the window cannot run together.
+        // Share their chunks on this pool even if one job fits the window.
+        self.enqueue(scope, cost, out, limit, move |local, recycle| {
+            let mut input = data;
+            let (data, base) =
+                linkdata::decode_for_scan(&mut input, &label, limit, cost > MAX_BATCH / 2)?;
+            if linkdata::has_archive(&data) {
+                return Ok(Some(Scanned::LinkArchive(File { label, data })));
+            }
+            local.extend(super::extract_glslc_at(&data, &label, false, base)?)?;
+            *recycle = if expansion == 0 { data } else { input };
+            Ok(None)
+        })?;
+        if cost > MAX_BATCH {
+            self.flush(out, limit)?;
         }
-        self.bytes += cost;
-        self.files.push(file);
+        Ok(())
+    }
+
+    fn enqueue(
+        &mut self,
+        scope: &ScopeFifo<'_>,
+        bytes: usize,
+        out: &mut ShaderCollector,
+        limit: usize,
+        scan: impl FnOnce(&mut ShaderCollector, &mut Vec<u8>) -> Result<Option<Scanned>, SplitError>
+        + Send
+        + 'static,
+    ) -> Result<(), SplitError> {
+        self.reserve_input(bytes, out, limit)?;
+        let config = out.config().clone();
+        let (tx, result) = mpsc::sync_channel(1);
+        scope.spawn_fifo(move |_| {
+            let mut local = Box::new(ShaderCollector::new(config));
+            let mut recycle = Vec::new();
+            let answer = scan(&mut local, &mut recycle)
+                .map(|nested| nested.unwrap_or(Scanned::Shaders(local, recycle)));
+            // An earlier path may have failed and dropped its remaining receivers.
+            let _ = tx.send(answer);
+        });
+        self.files.push_back(Pending { bytes, result });
+        self.bytes += bytes;
         Ok(())
     }
 
     pub(super) fn flush(
         &mut self,
-        pool: &rayon::ThreadPool,
         out: &mut ShaderCollector,
         limit: usize,
     ) -> Result<(), SplitError> {
-        self.bytes = 0;
-        if self.files.len() <= 1 {
-            if let Some(file) = self.files.pop() {
-                file.scan(out, limit)?;
-            }
-            return Ok(());
-        }
-        let config = out.config();
-        let results: Vec<Result<Scanned, SplitError>> = pool.install(|| {
-            self.files
-                .par_drain(..)
-                .map(|mut file| {
-                    let mut local = Box::new(ShaderCollector::new(config.clone()));
-                    if sized_frame(&file.data, &file.label) {
-                        file.data =
-                            decode_sized_frame(&file.data, &file.label, 0, &mut None, limit)?;
-                        // Only the first expansion is charged to this batch.
-                        // Do not multiply nested archive budgets by the worker count.
-                        if !shader_payload(&file.data) {
-                            return Ok(Scanned::Nested(file));
-                        }
-                        file.scan_decoded(&mut local, limit)?;
-                    } else {
-                        file.scan(&mut local, limit)?;
-                    }
-                    Ok(Scanned::Shaders(local))
-                })
-                .collect()
-        });
-        for result in results {
-            match result? {
-                Scanned::Shaders(local) => out.merge_romfs(*local)?,
-                Scanned::Nested(file) => file.scan_decoded(out, limit)?,
-            }
+        while !self.files.is_empty() {
+            self.merge_next(out, limit)?;
         }
         Ok(())
     }
@@ -164,31 +262,22 @@ mod tests {
             .num_threads(2)
             .build()
             .unwrap();
-        let mut out = ShaderCollector::new(Default::default());
-        let mut batch = Batch::default();
-        let mut header = (MAX_FILE as u32).to_le_bytes().to_vec();
-        header.extend(super::super::ZSTD_MAGIC);
-        // Each truncated frame declares 8 MiB. Three can queue without decoding.
-        for i in 0..3 {
+        pool.in_place_scope_fifo(|scope| {
+            let mut out = ShaderCollector::new(Default::default());
+            let mut batch = Batch::default();
+            let mut header = (MAX_FILE as u32).to_le_bytes().to_vec();
+            header.extend(super::super::ZSTD_MAGIC);
+            // The truncated frame can queue. Its error is observed in path order.
+            let cost = MAX_FILE + header.len();
             batch
-                .push(
-                    &pool,
-                    format!("/{i}.cmp"),
-                    header.clone(),
-                    &mut out,
-                    MAX_FILE,
-                )
+                .push(scope, "/first.cmp".into(), header, &mut out, MAX_FILE)
                 .unwrap();
-        }
-        assert_eq!(batch.bytes, 3 * (MAX_FILE + header.len()));
-        // A fourth 8 MiB read must flush first, surfacing the truncated frames.
-        assert!(
-            batch
-                .reserve_input(&pool, MAX_FILE, &mut out, MAX_FILE)
-                .is_err()
-        );
-        assert_eq!(batch.bytes, 0);
-        assert!(batch.files.is_empty());
+            assert_eq!(batch.bytes, cost);
+            // A second 8 MiB read must flush first, surfacing the truncated frames.
+            assert!(batch.reserve_input(MAX_FILE, &mut out, MAX_FILE).is_err());
+            assert_eq!(batch.bytes, 0);
+            assert!(batch.files.is_empty());
+        });
     }
 
     #[test]

@@ -24,8 +24,8 @@ static int interrupted;
 
 // The runner, in Python: what `python3 <tool> args` does, in this process, undone after the run (argv, path, environment, cwd, streams, the tools' modules)
 static const char RUNNER[] =
-"import os, runpy, signal, sys, traceback\n"
-"_signal, _execs = signal.signal, {k: getattr(os, k) for k in ('fork', 'execv', 'execve')}\n"
+"import gc, os, runpy, signal, sys, traceback\n"
+"_signal, _execs = signal.signal, {k: getattr(os, k) for k in ('fork', 'execv', 'execve') if hasattr(os, k)}\n"
 "def _no_signal(s, h):   # signal handlers are the app's: a tool's (patch_nso.py's SIGTERM) is not installed, which also lets it run off Python's main thread\n"
 "    return signal.getsignal(s)\n"
 "def _no_exec(*a, **k):   # a tool must not fork or replace the process (it is the app's)\n"
@@ -81,6 +81,9 @@ static const char RUNNER[] =
 "            fn = getattr(sys.modules.get(m), '__file__', None) or ''\n"
 "            if not os.path.realpath(fn).startswith(base): sys.modules.pop(m, None)\n"
 "        if f: f.close()\n"
+"        # Script functions reference their globals, which can own every shader table.\n"
+"        # The embedded interpreter may stay idle after the last tool.\n"
+"        gc.collect()\n"
 "    return code\n";
 
 int dm_pack_init(const char *home) {

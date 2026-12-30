@@ -100,6 +100,27 @@ class Runner(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(Path(f'{tool}.log').read_text(encoding='utf-8').splitlines(), ['/A x', '/A x', 'None x', 'None x'])
 
+    def test_tool_globals_released_before_next_job(self):
+        # Functions keep the script dictionary alive, including its large tables.
+        # Disable automatic collection to test cleanup at the runner boundary.
+        script = '''import sys, weakref
+class Tables: pass
+tables = Tables()
+sys.probe = weakref.ref(tables)
+def access(): return tables
+'''
+        driver = '''import gc, sys
+ns = {}
+exec(compile(sys.argv[1], 'dm_pack.c RUNNER', 'exec'), ns)
+gc.disable()
+assert ns['run'](sys.argv[2], [], [], None) == 0
+assert sys.probe() is None, 'finished tool still owns its tables'
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder, 'large.py')
+            tool.write_text(script)
+            subprocess.run([sys.executable, '-c', driver, runner_source(), str(tool)], check=True)
+
     def test_codes_pass_through(self):
         self.assertEqual(self.runs['exit_code.py'], [3, []])
         self.assertEqual(self.runs['ok.py'], [0, ['done']])

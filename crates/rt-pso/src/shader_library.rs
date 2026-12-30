@@ -67,7 +67,8 @@ fn table(data: &[u8], at: usize, stride: u64) -> Option<&[u8]> {
     range(data, start.into(), u64::from(u32_at(data, at)) * stride)
 }
 
-fn check(data: &[u8]) -> Result<(), String> {
+/// Check every table and payload range before publishing a library or replaying it.
+pub fn check(data: &[u8]) -> Result<(), String> {
     if data.len() < 128 {
         return Err(format!("{} bytes: shorter than the header", data.len()));
     }

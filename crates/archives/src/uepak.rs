@@ -533,7 +533,11 @@ enum UePakIndexStorage {
     },
 }
 
+// One decoder session per mounted pak. No global process or callback state.
+type OodleBlock = dyn FnMut(&[u8], &mut [u8]) -> io::Result<usize> + Send + Sync;
+
 struct UePakScratch {
+    oodle: Option<Box<OodleBlock>>,
     comp_buf: Vec<u8>,
     plain_buf: Vec<u8>,
     decomp: Option<Box<DecompressorOxide>>,
@@ -542,6 +546,7 @@ struct UePakScratch {
 impl UePakScratch {
     fn new() -> Self {
         Self {
+            oodle: None,
             comp_buf: Vec::new(),
             plain_buf: Vec::new(),
             decomp: None,
@@ -781,6 +786,19 @@ impl<R: Read + Seek> UePakReader<R> {
         &self.deleted
     }
 
+    /// Enables Oodle for this reader only. The decoder must fill exactly
+    /// the advertised size and return the number of bytes it produced.
+    pub fn set_oodle_decoder(
+        &mut self,
+        decoder: impl FnMut(&[u8], &mut [u8]) -> io::Result<usize> + Send + Sync + 'static,
+    ) {
+        self.scratch.oodle = Some(Box::new(decoder));
+    }
+
+    fn supports_external(&self, method: &str) -> bool {
+        self.scratch.oodle.is_some() && method.eq_ignore_ascii_case("Oodle")
+    }
+
     /// Returns the first unsupported compression method referenced by any live entry in the index,
     /// without reading or decompressing payload data.
     pub fn first_unsupported_compression(&self) -> Option<String> {
@@ -791,7 +809,9 @@ impl<R: Read + Seek> UePakReader<R> {
                         continue;
                     }
                     if let UePakCompressionMethod::Unsupported(ref method) = entry.compression {
-                        return Some(method.clone());
+                        if !self.supports_external(method) {
+                            return Some(method.clone());
+                        }
                     }
                 }
                 None
@@ -825,7 +845,9 @@ impl<R: Read + Seek> UePakReader<R> {
                         if let UePakCompressionMethod::Unsupported(method) =
                             UePakCompressionMethod::from_name(&methods[meth - 1])
                         {
-                            return Some(method);
+                            if !self.supports_external(&method) {
+                                return Some(method);
+                            }
                         }
                     }
                 }
@@ -882,10 +904,12 @@ impl<R: Read + Seek> UePakReader<R> {
             });
         }
         if let UePakCompressionMethod::Unsupported(ref method) = entry.compression {
-            return Err(ArchiveError::UnsupportedCompression {
-                format: PAK_FORMAT,
-                method: method.clone(),
-            });
+            if !self.supports_external(method) {
+                return Err(ArchiveError::UnsupportedCompression {
+                    format: PAK_FORMAT,
+                    method: method.clone(),
+                });
+            }
         }
         if entry.encrypted && self.key.is_none() {
             return Err(ArchiveError::CorruptData {
@@ -1131,6 +1155,17 @@ impl<'a, R: Read + Seek> UePakEntryReader<'a, R> {
                     expected_raw,
                     expected_raw,
                 )?;
+            }
+            UePakCompressionMethod::Unsupported(method) if method.eq_ignore_ascii_case("Oodle") => {
+                let decode = scratch.oodle.as_mut().ok_or_else(|| ArchiveError::UnsupportedCompression {
+                    format: PAK_FORMAT, method: method.clone(),
+                })?;
+                scratch.plain_buf.resize(expected_raw, 0);
+                if decode(payload, &mut scratch.plain_buf)? != expected_raw {
+                    return Err(ArchiveError::CorruptData {
+                        format: PAK_FORMAT, detail: "Oodle block length mismatch".into(),
+                    });
+                }
             }
             UePakCompressionMethod::Unsupported(method) => {
                 return Err(ArchiveError::UnsupportedCompression {

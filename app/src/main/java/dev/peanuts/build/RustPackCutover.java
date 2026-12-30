@@ -36,7 +36,6 @@ public final class RustPackCutover {
     public static final String EXPECTED_MAP_HEADER = "package\tindex\tstage\tdm_ctl_sha16\tsource";
 
     private static final Set<String> PYTHON_ONLY_ENV_KEYS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "DM_GLSLC_CAPTURE",
             "DM_NVN_SHDUMP_DIR",
             "DM_SPLIT_FILES",
             "DM_SPLIT_DIFF_DIR"
@@ -383,6 +382,17 @@ public final class RustPackCutover {
         }
 
         String reqMode = explicitMode == null ? "" : explicitMode.trim();
+        // The native reader inserts runtime GLSLC outputs between ExeFS and
+        // RomFS only for complete base/update NUP scans.
+        String capture = envOverrides == null ? null : envOverrides.get("DM_GLSLC_CAPTURE");
+        if (capture != null && !capture.trim().isEmpty()) {
+            boolean full = reqMode.isEmpty() || "auto".equals(reqMode) || "nup".equals(reqMode)
+                    || "nup:base".equals(reqMode) || reqMode.matches("nup:update/[0-9]+");
+            if (!full || !splitIn.getName().toLowerCase(Locale.ROOT).endsWith(".nup")
+                    || (!picked && !splitIn.isFile())) {
+                return Decision.deny("DM_GLSLC_CAPTURE requires a full NUP scan");
+            }
+        }
         if (!picked && splitIn.isDirectory()) {
             if (reqMode.isEmpty() || "auto".equals(reqMode) || "dir".equals(reqMode) || "directory".equals(reqMode) || "nspdirect".equals(reqMode)) {
                 String mode = reqMode.isEmpty() ? "directory" : reqMode;
