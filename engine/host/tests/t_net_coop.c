@@ -1,35 +1,32 @@
 // Optional co-op host seam: real portable module, no server or game assets.
 // Build with NX_COOP_VENDOR=1. Each mode runs in a fresh process because the node is created once.
 #include "../hle_coop.h"
-#include "../../../tests/native/host_hooks.h"   // the plain SDK overloads (rt-horizon host_os/offline)
+#include "../../../tests/native/host_hooks.h"   // the sockets (rt-horizon host_os/net and offline)
 void pn_rt_env_set_override(const char *key, const char *val);   // rt-config's: the node reads the environment once
 #define history_key(k,u,l) pn_hz_friend_key(k,u,l,coop_env_uid)
 #include <assert.h>
 
 // Close a real virtual socket at the exact validation-to-poll boundary.
 static int close_before_poll = -1;
-static int test_coop_poll(coop_node *n, coop_pollfd *p, uint64_t count, int ms) {
+int __real_coop_vnet_poll(const coop_node *n, coop_pollfd *p, uint64_t count, int ms);
+int __wrap_coop_vnet_poll(coop_node *n, coop_pollfd *p, uint64_t count, int ms) {
     if (close_before_poll >= 0) {
         int fd = close_before_poll; close_before_poll = -1;
         assert(coop_vnet_close(n, fd) == 0);
     }
-    return coop_vnet_poll(n, p, count, ms);
+    return __real_coop_vnet_poll(n, p, count, ms);
 }
-#define coop_vnet_poll test_coop_poll
-#include "../hle_net.c"
-#undef coop_vnet_poll
 
 module_t *g_mod;
 const char *dm_main_build_id(void) { return dm_main_build(); }   // hle.c
 int g_nmod;
 static uint64_t current_binding = 1;
 static int signals, checks, failures;
-static int g_errno;   // the guest's C errno, which a failed socket call sets too (hle_net.c dm_sk_seterr)
+static int g_errno;   // the guest's C errno, which a failed socket call sets too (host_os/net/wait.rs)
 static int *errno_loc(void) { return &g_errno; }
 void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (void *)errno_loc : NULL; }
-_Static_assert(SK_ENETDOWN == 100 && SK_EAGAIN == 11, "Horizon numbers socket errors as Linux does");
 void dm_guest_sleep_ns(int64_t ns) { struct timespec t = {ns / 1000000000, ns % 1000000000}; nanosleep(&t, NULL); }
-void dm_thread_native_wait(int entering) { (void)entering; }   // hle_thread.c's, which hle_net.c's waits now enter
+void dm_thread_native_wait(int entering) { (void)entering; }   // hle_thread.c's, which the waits enter
 uint64_t hle_system_event_binding(void *g) { return g ? current_binding : 0; }
 int hle_signal_system_event_binding(uint64_t binding) { if (binding != current_binding) return 0; signals++; return 1; }
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)

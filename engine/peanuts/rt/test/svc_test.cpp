@@ -26,7 +26,6 @@
 #include "core/mods/mod_host_values.h"
 #include "core/mods/mod_sysfont_source.h"
 #include "core/mods/mod_texture_readback.h"
-#include "../../peanuts_services.h"
 #include "common/device_power_state.h"
 #include "core/core.h"
 #include "core/mods/mod_romfs_sources.h"
@@ -478,60 +477,6 @@ void TestAoc(const std::filesystem::path& tmp) {
     CHECK(PnShim::AocRoot(0x0100000000001000) == nullptr);
 }
 
-// The parts of the Android host's side that only compute (engine/peanuts/peanuts_services.h)
-double g_ring_ms[PN_PERF_RING];
-uint64_t g_ring_frame[PN_PERF_RING];
-double RingMs(uint64_t f) {
-    return g_ring_frame[f % PN_PERF_RING] == f ? g_ring_ms[f % PN_PERF_RING] : -1; // as the replay's ring: a frame that left it has no time
-}
-void TestHostPure(const std::filesystem::path& tmp) {
-    // The add-on content spec, as the host's mount writes it
-    const auto dir = tmp / "aocspec";
-    std::filesystem::create_directories(dir / "4");
-    WriteFile(dir / "2.nup", {'n'});
-    WriteFile(dir / "3.nsp", {'n'});
-    WriteFile(dir / "5.img", {'i'});
-    std::filesystem::create_symlink("fd:17/Game DLC.nup", dir / "6.nup");
-    std::filesystem::create_symlink("fd:18/dlc.nsp", dir / "7.nsp");
-    std::filesystem::create_symlink("/nowhere/x.nup", dir / "8.nup");
-    char spec[1300];
-    const std::string d = dir.string();
-    CHECK(pn_aoc_spec(spec, sizeof spec, d.c_str(), 2) == 1 && spec == d + "/2.nup:aoc/2");
-    CHECK(pn_aoc_spec(spec, sizeof spec, d.c_str(), 3) == 1 && spec == "nsp:" + d + "/3.nsp|aoc/3");
-    CHECK(pn_aoc_spec(spec, sizeof spec, d.c_str(), 6) == 1 && std::string{spec} == "fd:17/Game DLC.nup:aoc/6");
-    CHECK(pn_aoc_spec(spec, sizeof spec, d.c_str(), 7) == 1 && std::string{spec} == "nsp:fd:18/dlc.nsp|aoc/7");
-    CHECK(pn_aoc_spec(spec, sizeof spec, d.c_str(), 4) == 0 && pn_aoc_spec(spec, sizeof spec, d.c_str(), 5) == 0 && pn_aoc_spec(spec, sizeof spec, d.c_str(), 8) == 0 &&
-          pn_aoc_spec(spec, sizeof spec, d.c_str(), 9) == 0);
-    CHECK(pn_aoc_spec(spec, 8, d.c_str(), 2) == 0); // no room for the spec: not a cut one
-    // The frame totals over the ring of GPU times
-    const auto put = [](uint64_t f, double ms) {
-        g_ring_frame[f % PN_PERF_RING] = f;
-        g_ring_ms[f % PN_PERF_RING] = ms;
-    };
-    pn_perf_acc acc{};
-    for (uint64_t f = 0; f < 5; ++f) put(f, 2.0);
-    pn_perf_step(&acc, 5, RingMs);
-    CHECK(acc.frames == 0 && acc.sum_ns == 0); // nothing is 9 frames old yet
-    for (uint64_t f = 5; f < 40; ++f) put(f, f == 20 ? -1.0 : 2.0); // frame 20's time never came in
-    pn_perf_step(&acc, 39, RingMs);
-    CHECK(acc.next == 31 && acc.frames == 30 && acc.sum_ns == 30 * 2'000'000); // frames 0..30 but 20
-    pn_perf_step(&acc, 39, RingMs);
-    CHECK(acc.frames == 30); // the same frame again adds nothing
-    for (uint64_t f = 40; f < 400; ++f) put(f, 4.0); // a step that comes 360 frames late: only what the ring still holds
-    pn_perf_step(&acc, 399, RingMs);
-    CHECK(acc.next == 391 && acc.frames == 30 + 55 && acc.sum_ns == 30 * 2'000'000 + 55 * 4'000'000);
-    pn_perf_step(&acc, 3, RingMs); // (a counter that went back: starts over without counting twice what it cannot know)
-    CHECK(acc.next == 0 && acc.frames == 85);
-    // The battery: a pushed reading is believed for a minute; the kernel's lines
-    CHECK(!pn_battery_pushed_fresh(-2, 0, 5) && pn_battery_pushed_fresh(80, 1000, 1000 + PN_BATTERY_FRESH_NS - 1) && !pn_battery_pushed_fresh(80, 1000, 1000 + PN_BATTERY_FRESH_NS));
-    CHECK(pn_battery_pushed_fresh(-1, 1000, 2000)); // "no battery" is a reading too
-    int pct = -9, chg = -9;
-    CHECK(pn_battery_parse("57", "Charging", &pct, &chg) == 1 && pct == 57 && chg == 1);
-    CHECK(pn_battery_parse("100", "Full", &pct, &chg) == 1 && pct == 100 && chg == 1);
-    CHECK(pn_battery_parse("3", "Discharging", &pct, &chg) == 1 && pct == 3 && chg == 0 && pn_battery_parse("40", nullptr, &pct, &chg) == 1 && chg == 0);
-    CHECK(pn_battery_parse("", "Full", &pct, &chg) == 0 && pn_battery_parse("101", "Full", &pct, &chg) == 0 && pn_battery_parse(nullptr, nullptr, &pct, &chg) == 0);
-}
-
 void TestHostValues() {
     // The shim's answers
     g_power_known = 0;
@@ -960,7 +905,6 @@ int main(int argc, char** argv) {
     TestReadback();
     TestSysfont(tmp, argc > 1 ? argv[1] : nullptr);
     TestAoc(tmp);
-    TestHostPure(tmp);
     TestHostValues();
     TestPatches();
     TestEntryPoints(tmp);

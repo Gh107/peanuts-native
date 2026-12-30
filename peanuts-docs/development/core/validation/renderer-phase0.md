@@ -10,7 +10,7 @@ Capture and `nxreplay` were written for placed memory, where guest RAM is the GP
 
 | Assumption | Effect on `ShadowBufferPool` | Seen on the device |
 |---|---|---|
-| The replayer's pools are GPU-visible once added (`mtl_pool_add`) | Pools are placed lazily, when the game first takes a GPU address (`mtl_pool_need`, `hle_nvn.c`). The replayer never asked, so nothing was placed. This holds for every memory strategy, not only the shadow pool | Yes: every buffer, index, uniform and storage range "not in placed guest RAM", index draws skipped, GPU time 0.4-0.6 ms per frame. Fixed in `vka_replay.c` |
+| The replayer's pools are GPU-visible once added (`mtl_pool_add`) | Pools are placed lazily, when the game first takes a GPU address (`mtl_pool_need`, `hle_nvn.c`). The replayer never asked, so nothing was placed. This holds for every memory strategy, not only the shadow pool | Yes: every buffer, index, uniform and storage range "not in placed guest RAM", index draws skipped, GPU time 0.4-0.6 ms per frame. Fixed in `rt-vk-backend diag/host/frame_replay.rs` |
 | Guest RAM holds what the GPU last wrote | Shader stores into buffers stay in the shadow copy; capture reads guest RAM | Not seen: "pool blocks after the frame" differ in 2-4 of 100,000+ blocks |
 | A warm replay starts from the captured state | The restore writes guest RAM; the shadow takes it at the next sync of pages marked dirty | Not seen: all warm replays give the same digest |
 | The live frame equals the captured inputs | Not shadow-specific | Open: see below |
@@ -36,9 +36,9 @@ Three causes, each fixed:
 
 | Cause | Seen | Fix |
 |---|---|---|
-| Images that follow their storage (a video frame the CPU writes while the frame is in flight) were made again at replay from the pool bytes at capture time, which are not what the GPU sampled | moving content differed in every replay | the capture reads every image back as the GPU has it (`vka_capture.c`; on a *Super Mario Bros. Wonder* course frame the images read back grew from 297.6 to 313.2 MB) |
+| Images that follow their storage (a video frame the CPU writes while the frame is in flight) were made again at replay from the pool bytes at capture time, which are not what the GPU sampled | moving content differed in every replay | the capture reads every image back as the GPU has it (`rt-vk-backend diag/host/capture.rs`; on a *Super Mario Bros. Wonder* course frame the images read back grew from 297.6 to 313.2 MB) |
 | The capture keeps the live run's `DM_VK_PSO_ASYNC=2`, so the replayer made pipelines in the background and skipped their draws | the first replay of each process differed (`N draws (M skipped)`) | `nxreplay` makes every pipeline on the frame path |
-| Shader stores (compute dispatches) stay in the shadow pool's copy, not in guest RAM, so the warm restore found nothing to restore | warm replays of gameplay frames with dispatches alternated between two wrong pictures | before each warm replay the shadow copy takes guest RAM again, outside the timing (`vka_replay.c`) |
+| Shader stores (compute dispatches) stay in the shadow pool's copy, not in guest RAM, so the warm restore found nothing to restore | warm replays of gameplay frames with dispatches alternated between two wrong pictures | before each warm replay the shadow copy takes guest RAM again, outside the timing (`rt-vk-backend diag/host/frame_replay.rs`) |
 
 `nxreplay --warm 3 --repeat 2`, profiles made from the same tree (`gen_runtime_profile.py profile`); every one of the 12 replays per capture has the live frame's digest:
 
@@ -69,9 +69,9 @@ Checked on 2026-12-17 on the AYN Odin 3 (`Adreno 830`, `Turnip Gen8 V39-patched`
 ### Open
 
 1. Fixed: see "Every replay equals the live frame". Follow-up additions pause other guest threads (`dm_guest_stop_all`) across the capture + live submit window (`nvn_cap_submit_end`), flush `vka_tex_prepare()` and freeze `is_video` re-uploads, track `ShadowBufferPool` writes in `ub_flush()` (`vka_draw.c`) and `vka_tf.c`, read authoritative `s->shadow` pages via `vka_shadow_cap_prepare()` / `vka_shadow_cap_page()`, and reset shadow state between warm replays via `vka_shadow_replay_reset()`.
-2. **GPU time is not stable on Mali.** `vka_replay.c` now reports `median of the warm replays:` alongside `best of the warm replays:`, and `scripts/testlab/corpus.py` prefers `median`. On Mali without `VK_QCOM_queue_perf_hint`, clock scaling still causes spread; longer warm-up or clock control remains open on real Mali hardware.
+2. **GPU time is not stable on Mali.** `rt-vk-backend diag/host/frame_replay.rs` now reports `median of the warm replays:` alongside `best of the warm replays:`, and `scripts/testlab/corpus.py` prefers `median`. On Mali without `VK_QCOM_queue_perf_hint`, clock scaling still causes spread; longer warm-up or clock control remains open on real Mali hardware.
 3. `submits CPU` reads 0.00-0.01 ms because recording runs on the worker thread; `DM_VK_WORKER=0` gives the recording time.
-4. **Generic-host profile resolution (fixed):** `vka_replay.c` adds `--profile <path>` (forwarded across `--repeat` children) and auto-discovers `<capture_dir>/<title>.profile.bin`, `<exe_dir>/<title>.profile.bin`, or `CAP_HEAD` `DM_PROFILE_PATH` when `DM_PROFILE_PATH` is unset.
+4. **Generic-host profile resolution (fixed):** `rt-vk-backend diag/host/frame_replay.rs` adds `--profile <path>` (forwarded across `--repeat` children) and auto-discovers `<capture_dir>/<title>.profile.bin`, `<exe_dir>/<title>.profile.bin`, or `CAP_HEAD` `DM_PROFILE_PATH` when `DM_PROFILE_PATH` is unset.
 
 ## Discard and tiled cache census (task 0.M2)
 

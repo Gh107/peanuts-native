@@ -16,7 +16,7 @@
 // as before this file: skipped under rasterizer discard, else drawn without capture
 #include "vka_tf.h"
 #include "vka_hal.h"   // vka_shadow_note_write
-#include "vka_capture.h"   // vka_frame
+uint64_t vka_frame(void);
 #include "../../include/pn_rendergraph.h"   // PN_RG_END_*: the cause each pass end names (vka_rp_end_why)
 #include <stdio.h>
 #include <stdlib.h>

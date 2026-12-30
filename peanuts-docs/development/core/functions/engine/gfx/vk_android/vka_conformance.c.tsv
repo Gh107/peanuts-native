@@ -1,15 +1,80 @@
 kind	name	function	commit	fate	where	test	why
-function	conf_platform_arch			moved	crates/rt-vk-backend/src/diag/conformance.rs::pn_vkb_conf_arch	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
+function	conf_platform_arch			moved	crates/rt-vk-backend/src/diag/conformance.rs::arch	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	json_extract_int			moved	crates/rt-vk-backend/src/diag/conformance.rs::number	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	json_extract_str			moved	crates/rt-vk-backend/src/diag/conformance.rs::text	crates/rt-vk-backend/src/diag/conformance.rs::values_of_a_flat_object	
 function	rgba8_max_diff			moved	crates/rt-gpu-hal/src/clear_readback.rs::rgba8_max_diff	crates/rt-gpu-hal/tests/clear_readback_tests.rs::rgba8_max_diff_compares_each_channel	
-function	conf_rss_breakdown_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_breakdown	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak
-function	conf_proc_kb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::kb	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
-function	conf_meminfo_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_meminfo	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib
-function	conf_rss_hwm_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_peak	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak
-function	conf_temp_c			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_temp_c	crates/rt-vk-backend/src/diag/conf_power.rs::first_readable_positive_zone_wins
-function	conf_read_long			moved	crates/rt-vk-backend/src/diag/conf_power.rs::read_number	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
-function	conf_power_w			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_power_w	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power
-function	conf_battery_pct			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_battery_pct	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid
-function	conf_battery_charging			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_charging	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid
-function	rgba8_of			moved	crates/rt-vk-backend/src/diag/conformance.rs::pn_vkb_conf_rgba8	crates/rt-vk-backend/src/diag/conformance.rs::conformance_rgba8_rounds_each_channel
+function	conf_rss_breakdown_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_breakdown	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak	
+function	conf_proc_kb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::kb	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib	
+function	conf_meminfo_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_meminfo	crates/rt-vk-backend/src/diag/conf_memory.rs::system_memory_fields_are_independent_and_truncate_to_mib	
+function	conf_rss_hwm_mb			moved	crates/rt-vk-backend/src/diag/conf_memory.rs::pn_vkb_conf_rss_peak	crates/rt-vk-backend/src/diag/conf_memory.rs::status_reports_components_and_falls_back_for_missing_peak	
+function	conf_temp_c			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_temp_c	crates/rt-vk-backend/src/diag/conf_power.rs::first_readable_positive_zone_wins	
+function	conf_read_long			moved	crates/rt-vk-backend/src/diag/conf_power.rs::read_number	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power	
+function	conf_power_w			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_power_w	crates/rt-vk-backend/src/diag/conf_power.rs::both_voltage_units_and_fallback_power	
+function	conf_battery_pct			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_battery_pct	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid	
+function	conf_battery_charging			moved	crates/rt-vk-backend/src/diag/conf_power.rs::pn_vkb_conf_charging	crates/rt-vk-backend/src/diag/conf_power.rs::runner_values_take_precedence_only_when_valid	
+function	rgba8_of			moved	crates/rt-vk-backend/src/diag/conformance.rs::rgba8	crates/rt-vk-backend/src/diag/conformance.rs::conformance_rgba8_rounds_each_channel	
+function	bc1_fill			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::solid	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	bc_565			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::red_blue	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	bc_want			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::drawn	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_draws			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::check	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_ensure_progs			moved	crates/rt-vk-backend/src/diag/host/scene.rs::programs	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_env_double			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::env_number	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_env_long			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::env_whole	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_env_str			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::env_text	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_host			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::new	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_host_end			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::drop	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_in_pool			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::in_pool	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_make_tex2d			moved	crates/rt-vk-backend/src/diag/host/scene.rs::texture	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_make_tex2d_mips			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::copies	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_mono_ns			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::monotonic	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_pool_create			moved	crates/rt-vk-backend/src/diag/host/conformance/scene.rs::new	tests/test_conformance_pools.py::ConformancePools.test_the_cpu_reads_what_the_gpu_wrote_in_every_check	
+function	conf_pool_destroy			moved	crates/rt-vk-backend/src/diag/host/conformance/scene.rs::drop	tests/test_conformance_pools.py::ConformancePools.test_the_cpu_reads_what_the_gpu_wrote_in_every_check	
+function	conf_read_soc			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::now	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_rec			moved	crates/rt-vk-backend/src/diag/conf_submit.rs::put	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_rss_mb			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::resident	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_submit			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::submit_on	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	conf_unmap			moved	crates/rt-vk-backend/src/diag/host/conformance/scene.rs::unmap	tests/test_conformance_pools.py::ConformancePools.test_it_notices_memory_that_goes_without_a_word	
+function	conf_wait			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::wait_for	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	ensure_vka			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::ready	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	fg_smoke_outs_alloc			moved	crates/rt-vk-backend/src/diag/host/conformance/frame_generation.rs::new	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	fg_smoke_outs_free			moved	crates/rt-vk-backend/src/diag/host/conformance/frame_generation.rs::drop	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	filter_matches			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::run_suite	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	jmetrics			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::row	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	jput			gone			replaced by std::fmt
+function	jstr_esc			moved	crates/rt-vk-backend/src/diag/host.rs::json	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	leak_cycle			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::cycle	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	nxhost_conformance_run			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::nxhost_conformance_run	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	nxhost_vk_conformance			moved	crates/rt-vk-backend/src/diag/host/conformance.rs::nxhost_vk_conformance	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	rec_tri_draw_state			moved	crates/rt-vk-backend/src/diag/host/conformance/scene.rs::draw	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_buf_fill			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::buffer_fills	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_fg_chain_smoke			moved	crates/rt-vk-backend/src/diag/host/conformance/frame_generation.rs::smoke	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	run_gfx_clear_readback			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::clears	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_gfx_depth_equal			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::equal_depth	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_hal_adaptive			moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_hal_probe			moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::probe	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	run_hal_watchdog			moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::watchdog	tests/test_watchdog.py::TestWatchdog.test_conformance_scenario_is_registered	
+function	run_mem_alias			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::alias	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_mem_leak_10k			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::leak	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	run_perf_soak			moved	crates/rt-vk-backend/src/diag/host/conformance/passes.rs::soak	crates/conformance/tests/judging.rs::device_limits_match_scenarios_toml	
+function	run_pipe_bake_once			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::bake_once	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_queue_waits			moved	crates/rt-vk-backend/src/diag/host/conformance/memory.rs::queue_waits	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_rg_coalesce			moved	crates/rt-vk-backend/src/diag/host/conformance/passes.rs::coalesce	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_bc5_keep			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::kept_bc5	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_bcn_copy			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::bcn_copies	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_layers			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::layers	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_lone_rt			moved	crates/rt-vk-backend/src/diag/host/conformance/draws.rs::lone_target	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_rgba_bcn			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::rgba_and_bcn	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	run_tex_rt_linger			moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::targets_come_and_go	crates/desktop-host/tests/checks.rs::the_suites_report	
+function	wd_wait_dump			moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::dumped	tests/test_watchdog.py::TestWatchdog.test_conformance_scenario_is_registered	
+branch	if (!hal || !hal->inited)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s1, &a1) || a1.thermal_level != VKA_THERMAL_COOL || a1.mem_pressure != VKA_MEM_PRESSURE_NORMAL || a1.pause_lsfg != 0 || a1.lsfg_flow_pct != base_flow || a1.staging_burst_pct != 100u)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s2, &a2) || a2.thermal_level != VKA_THERMAL_WARM || a2.lsfg_flow_pct >= base_flow || a2.staging_burst_pct > 75u)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s3, &a3) || a3.thermal_level != VKA_THERMAL_HOT || a3.mem_pressure != VKA_MEM_PRESSURE_TIGHT || a3.lsfg_flow_pct >= a2.lsfg_flow_pct || a3.cache_trim_level < 1u)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s4, &a4) || a4.thermal_level != VKA_THERMAL_CRITICAL || a4.mem_pressure != VKA_MEM_PRESSURE_CRITICAL || a4.pause_lsfg == 0 || a4.gpu_floor_cap_pct != 0u)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s5, &a5) || a5.thermal_level != VKA_THERMAL_CRITICAL)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_adapt_step(&st, &s6, &a6))	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (!vka_hal_bcn_needs_fallback(k_bcn_bits[i].nvn))	run_tex_rgba_bcn		moved	crates/rt-vk-backend/src/diag/host/conformance/textures.rs::rgba_and_bcn	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (mask != hal->bcn_native_mask || (g_conf_force_bcn_fallback && mask != 0u) || vka_hal_bcn_fallback() != (mask != VKA_BCN_MASK_ALL) || vka_hal_bcn_native() != (mask != 0u))	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (tier != hal->device_tier || tier > VKA_TIER_HIGH_END || hal->tex_cache_budget_mb == 0u || hal->staging_budget_mb == 0u || hal->packer_recommended_workers == 0u || hal->packer_mem_budget_mb == 0u)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (vka_hal_bcn_needs_fallback(NVN_FORMAT_RGBA8) != 0)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	
+branch	if (vka_hal_bcn_needs_fallback(k_bcn_bits[i].nvn) != expect_fb)	run_hal_adaptive		moved	crates/rt-vk-backend/src/diag/host/conformance/hal.rs::adapted	crates/desktop-host/tests/checks.rs::the_suites_report	

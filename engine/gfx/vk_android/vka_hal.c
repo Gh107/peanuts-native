@@ -426,7 +426,7 @@ const char *vka_hal_backend_name(void) {
     return pn_hal_backend_name((PnGpuBackend)vka_hal_backend());
 }
 
-// The backend's name for a driver and vendor ID, without a device (vka_readiness.c probes before device setup)
+// The backend's name for a driver and vendor ID, without a device (rt-vk-backend diag/host/readiness.rs probes before device setup)
 const char *vka_hal_backend_name_of(int driver_id, uint32_t vendor_id) {
     return pn_hal_backend_name(pn_hal_classify_backend((int32_t)driver_id, vendor_id, 0u));
 }

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The rules `hle_fs.c` reads a guest path (`mount:/folder/name`) with, and the size of a RomFS's file table. Each answer
+//! The rules `host_os/fs.rs` reads a guest path (`mount:/folder/name`) with, and the size of a RomFS's file table. Each answer
 //! depends on the arguments alone, but for [`tree`], which deletes; the mount table, the lookups on the disk, the case
-//! aliases and the save transactions stay in C.
+//! aliases and the save transactions are there.
 //!
 //! Paths are bytes that end at a NUL, in whatever encoding the game used: nothing here asks for UTF-8, folds case or
 //! shortens a name. A result that does not fit its buffer is refused, never cut: a cut path could name another file, and
 //! the player's saves are found by these rules.
-//!
-//! No other module is used here: `nsp_test` (`engine/host/tests/nsp_host.rs`) compiles this file alone.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, c_char, c_int};
 use std::slice;
 
@@ -84,9 +83,62 @@ fn normalize(mut rest: &[u8], out: &mut [u8]) -> c_int {
     1
 }
 
+/// The next component of `rest` that is not ".", shorter than `most`, with `rest` moved behind it, and whether nothing but slashes
+/// follows; `None` at the end. ".." is an error: no lookup on the disk may leave the mount's folder ([`normalized`] has resolved the ones a
+/// game may use).
+pub(crate) fn next_part<'a>(
+    rest: &mut &'a [u8],
+    most: usize,
+) -> Option<Result<(&'a [u8], bool), c_int>> {
+    let mut left = *rest;
+    while let Some((name, after)) = split_part(left) {
+        left = after;
+        if name == b"." {
+            continue;
+        }
+        if name == b".." {
+            return Some(Err(PN_FS_NOT_FOUND));
+        }
+        if name.len() >= most {
+            return Some(Err(PN_FS_TOO_LONG));
+        }
+        *rest = after;
+        return Some(Ok((name, after.iter().all(|&b| b == b'/'))));
+    }
+    None
+}
+
+/// [`pn_hz_fs_fwd_slashes`] for a path of less than `most` bytes.
+pub fn forward(path: &[u8], most: usize) -> Cow<'_, [u8]> {
+    if path.len() >= most || !path.contains(&b'\\') {
+        return path.into();
+    }
+    let slash = |&b: &u8| if b == b'\\' { b'/' } else { b };
+    path.iter().map(slash).collect()
+}
+
+/// [`pn_hz_fs_normalize`] into less than `most` bytes.
+pub fn normalized(rest: &[u8], most: usize) -> Result<Cow<'_, [u8]>, c_int> {
+    if !rest.windows(2).any(|w| w == b"/.") {
+        return Ok(rest.into());
+    }
+    let mut out = vec![0; most];
+    let r = normalize(rest, &mut out);
+    if r < 0 {
+        return Err(r);
+    }
+    out.truncate(out.iter().position(|&b| b == 0).unwrap_or(0));
+    Ok(out.into())
+}
+
+/// [`pn_hz_fs_mount_len`].
+pub(crate) fn mount_len(path: &[u8]) -> usize {
+    path.iter().position(|&b| b == b':').unwrap_or(0)
+}
+
 /// The name of the entry a guest path leads to, empty for the mount's root: the last component behind the mount name once "."
 /// and ".." are resolved, as `normalize` does.
-fn last_part(path: &[u8]) -> &[u8] {
+pub(crate) fn last_part(path: &[u8]) -> &[u8] {
     let (_, rest) = split_mount(path);
     let mut up = 0usize;
     for part in rest.rsplit(|&b| b == b'/') {
@@ -179,8 +231,7 @@ pub unsafe extern "C" fn pn_hz_fs_mount_len(p: *const c_char) -> usize {
         return 0;
     }
     // SAFETY: a C string, as the caller promises.
-    let path = unsafe { CStr::from_ptr(p) }.to_bytes();
-    path.iter().position(|&b| b == b':').unwrap_or(0)
+    mount_len(unsafe { CStr::from_ptr(p) }.to_bytes())
 }
 
 /// The path after the mount name, normalized lexically as Horizon's PathNormalizer does: "." is dropped, ".." goes up one
@@ -230,28 +281,21 @@ pub unsafe extern "C" fn pn_hz_fs_next_part(
     // SAFETY: a C string, as the caller promises.
     let path = unsafe { CStr::from_ptr(*rest) }.to_bytes();
     let mut left = path;
-    while let Some((name, after)) = split_part(left) {
-        left = after;
-        if name == b"." {
-            continue;
-        }
-        if name == b".." {
-            return PN_FS_NOT_FOUND;
-        }
-        // SAFETY: `part` has room for `n` bytes.
-        if !put(name, unsafe {
-            slice::from_raw_parts_mut(part.cast::<u8>(), n)
-        }) {
-            return PN_FS_TOO_LONG;
-        }
-        if let Some(last) = last {
-            *last = after.iter().all(|&b| b == b'/');
-        }
-        // SAFETY: `after` is the end of the same string.
-        *rest = unsafe { rest.add(path.len() - after.len()) };
-        return 1;
+    let (name, ends) = match next_part(&mut left, n) {
+        None => return 0,
+        Some(Err(e)) => return e,
+        Some(Ok(found)) => found,
+    };
+    // SAFETY: `part` has room for `n` bytes.
+    put(name, unsafe {
+        slice::from_raw_parts_mut(part.cast::<u8>(), n)
+    });
+    if let Some(last) = last {
+        *last = ends;
     }
-    0
+    // SAFETY: `left` is the end of the same string.
+    *rest = unsafe { rest.add(path.len() - left.len()) };
+    1
 }
 
 /// The name of the entry a guest path leads to, copied to `name`; empty for the mount's root. It is the last name the lookup
@@ -289,8 +333,11 @@ pub unsafe extern "C" fn pn_hz_fs_last_part(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_hz_fs_delete_dir(path: *const c_char) -> u32 {
     // SAFETY: a C string, as the caller promises.
-    let (_, rest) = split_mount(unsafe { CStr::from_ptr(path) }.to_bytes());
-    if is_root(rest) {
+    delete_dir(unsafe { CStr::from_ptr(path) }.to_bytes())
+}
+
+pub(crate) fn delete_dir(path: &[u8]) -> u32 {
+    if is_root(split_mount(path).1) {
         DIRECTORY_NOT_DELETABLE
     } else {
         0
@@ -311,8 +358,11 @@ pub unsafe extern "C" fn pn_hz_fs_rename_dir(from: *const c_char, to: *const c_c
     }
     // SAFETY: C strings, as the caller promises.
     let (from, to) = unsafe { (CStr::from_ptr(from), CStr::from_ptr(to)) };
-    let ((from_mount, from), (to_mount, to)) =
-        (split_mount(from.to_bytes()), split_mount(to.to_bytes()));
+    rename_dir(from.to_bytes(), to.to_bytes())
+}
+
+pub(crate) fn rename_dir(from: &[u8], to: &[u8]) -> u32 {
+    let ((from_mount, from), (to_mount, to)) = (split_mount(from), split_mount(to));
     match (is_root(from), is_root(to)) {
         (false, false) => 0,
         _ if from_mount != to_mount => RENAME_TO_OTHER_FILE_SYSTEM,
@@ -356,7 +406,7 @@ pub mod tree {
     use std::path::Path;
     use std::{fs, io};
 
-    fn empty(dir: &Path) -> io::Result<()> {
+    pub(crate) fn empty(dir: &Path) -> io::Result<()> {
         let mut answer = Ok(());
         for entry in fs::read_dir(dir)? {
             let gone = entry.and_then(|e| {

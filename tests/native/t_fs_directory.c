@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Folders and RAM disks on the disk (fs_host.h; built with --wrap=opendir): the handle a game gets, the descriptor behind it, and the roots nothing deletes.
+#include "fs_host.h"
+
+static int opened_fd = -1, no_folder;
+DIR *__real_opendir(const char *path);
+DIR *__wrap_opendir(const char *path) {
+    if (no_folder) { errno = EMFILE; return NULL; }
+    DIR *d = __real_opendir(path);
+    if (d) opened_fd = dirfd(d);
+    return d;
+}
+
+static int checks, fails;
+#define CHECK(c, text) do { checks++; int ok = !!(c); fails += !ok; printf("%s %s\n", ok ? "PASS" : "FAIL", text); } while (0)
+
+int main(void) {
+    char root[1024], file[1100];
+    const char *tmp = getenv("TMPDIR");
+    snprintf(root, sizeof root, "%s/t_fs_directory.XXXXXX", tmp ? tmp : "/tmp");
+    if (!mkdtemp(root)) { perror("mkdtemp"); return 2; }
+    snprintf(file, sizeof file, "%s/entry", root);
+    FILE *f = fopen(file, "w");
+    if (!f) { perror("fopen"); rmdir(root); return 2; }
+    fputs("hello", f); fclose(f);
+    set_env("DM_SDCARD", root); CHECK(h_fs_MountSd("test") == RES_OK, "mount the synthetic folder");
+
+    for (uint64_t initial = 0; initial <= 0x1234; initial += 0x1234) {
+        uint64_t h = initial;
+        no_folder = 1;
+        CHECK(h_fs_OpenDirectory(&h, "test:/", DIRMODE_DIR | DIRMODE_FILE) == RES_FAIL && h == initial, "a folder that cannot be opened: the resource failure, and the game's handle untouched");
+        no_folder = 0;
+    }
+    h_fs_CloseDirectory(0);
+
+    uint64_t h = 0;
+    Result r = h_fs_OpenDirectory(&h, "test:/", DIRMODE_DIR | DIRMODE_FILE);
+    int fd = opened_fd;
+    CHECK(r == RES_OK && h != 0, "a later successful open publishes a handle");
+    if (r == RES_OK && h) {
+        CHECK(fcntl(fd, F_GETFD) >= 0, "successful open keeps its directory descriptor alive");
+        int64_t count = -1;
+        CHECK(h_fs_DirCount(&count, h) == RES_OK && count == 1, "the successful handle counts the one synthetic file");
+        DirectoryEntry entry[2] = {0};
+        CHECK(h_fs_ReadDirectory(&count, entry, h, 2) == RES_OK && count == 1 &&
+              !strcmp(entry[0].name, "entry") && entry[0].type == ENT_FILE && entry[0].size == 5,
+              "the successful handle reads the file name, type and size");
+        h_fs_CloseDirectory(h);
+        errno = 0;
+        CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "CloseDirectory releases the successful handle's descriptor");
+    }
+    h_fs_Unmount("test");
+    set_env("DM_TEMP", root);
+    char ramdisks[1200], stale[1300];
+    snprintf(ramdisks, sizeof ramdisks, "%s_ramdisk", root);
+    snprintf(stale, sizeof stale, "%s/ramdisk.stale", ramdisks);
+    CHECK(!mkdir(ramdisks, 0755) && !mkdir(stale, 0755), "a killed run's scratch disk is left behind");
+    CHECK(h_fs_MountRamDisk("scratch", NULL, 0) == RES_OK, "mount scratch disk");
+    struct stat st;
+    CHECK(lstat(stale, &st) == -1 && errno == ENOENT, "the first mount of a run removes the stale scratch disk");
+    CHECK(h_fs_CreateFile("scratch:/marker", 8) == RES_OK, "create a scratch file");
+    CHECK(h_fs_MountRamDisk("scratch", NULL, 0) == RES_MOUNT_NAME_EXISTS, "reject a mount under an occupied name");
+    int kind;
+    CHECK(h_fs_GetEntryType(&kind, "scratch:/marker") == RES_OK, "duplicate mount keeps the original files");
+    h_fs_Unmount("scratch");
+    CHECK(!h_fs_IsMounted("scratch"), "Unmount releases the scratch disk name");
+    CHECK(h_fs_MountRamDisk("scratch", NULL, 0) == RES_OK, "remount the same scratch disk name");
+    CHECK(h_fs_GetEntryType(&kind, "scratch:/marker") != RES_OK, "the remounted disk is empty");
+    CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a directory with one file");
+    CHECK(h_fs_DeleteDir("scratch:/dir") == RES_DIR_NOT_EMPTY, "DeleteDirectory of a directory with entries answers DirectoryNotEmpty");
+    CHECK(h_fs_DeleteFile("scratch:/dir/entry") == RES_OK && h_fs_DeleteDir("scratch:/dir") == RES_OK, "and deletes it once it is empty");
+    // the root of a mount: refused as on a console, whatever is in it; only CleanDirectoryRecursively empties it
+    static const char *const roots[] = {"scratch:/", "scratch://", "scratch:/."};
+    for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
+        CHECK(h_fs_CreateDirectory("scratch:/dir") == RES_OK && h_fs_CreateFile("scratch:/dir/entry", 1) == RES_OK, "a file in a directory of the root");
+        CHECK(h_fs_DeleteDir(roots[i]) == 0x2f1e02 && h_fs_DeleteDirRec(roots[i]) == 0x2f1e02, "a root is not deleted (DirectoryNotDeletable)");
+        CHECK(h_fs_RenameDir(roots[i], "scratch:/moved") == 0x2f2002 && h_fs_RenameDir("scratch:/dir", roots[i]) == 0x2f2002, "nor renamed, nor a target (DirectoryNotRenamable)");
+        CHECK(h_fs_GetEntryType(&kind, "scratch:/dir/entry") == RES_OK, "and all in it is still there");
+        CHECK(h_fs_CleanDirRec(roots[i]) == RES_OK && h_fs_DeleteDir(roots[i]) == 0x2f1e02, "an empty root is not deleted either");
+        CHECK(h_fs_CreateFile("scratch:/marker", 8) == RES_OK && h_fs_CleanDirRec(roots[i]) == RES_OK && h_fs_GetEntryType(&kind, "scratch:/marker") != RES_OK, "it takes files after that, and CleanDirectoryRecursively empties it");
+    }
+    h_fs_Unmount("scratch");
+    CHECK(!rmdir(ramdisks), "Unmount removes the scratch disk and the game's temporary storage holds none");
+    set_env("DM_TEMP", NULL);
+    CHECK(!unlink(file) && !rmdir(root), "remove the synthetic fixture");
+    printf("== fs directory: %d checks, %d failed ==\n", checks, fails);
+    return fails != 0;
+}

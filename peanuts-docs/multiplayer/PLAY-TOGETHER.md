@@ -42,7 +42,7 @@ Online** together, with nothing to choose before Play: the game decides by what 
    - Local turns away a player whose fingerprint differs.
    - Online starts only when it's empty: no cheats online, and Animal Crossing runs at its own 30 fps online.
 5. **No internet mode from the co-op module** (`DM_COOP_INTERNET`, `DM_COOP_RELAY`) in 0.2.0. It isn't encrypted, and internet play is Peanuts Online.
-6. **No game-core stalls.** Blocking socket and TLS waits release the game core in 100 ms slices, as `hle_net.c` does (#610).
+6. **No game-core stalls.** Blocking socket and TLS waits release the game core in 100 ms slices, as `host_os/net.rs` does (#610).
 7. **Names.** The game shows the user's name from Settings › Users in both modes. `DM_UID` is the device's Local player ID.
 8. **Logs.** Share log hides addresses, room codes, the Nextendo token and the account ID.
 

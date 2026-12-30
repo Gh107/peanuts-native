@@ -3,10 +3,10 @@
 Peanuts Native keeps dual-screen companions a first-class feature while eliminating fragile global coupling, hardcoded runtime offsets, always-on background polling, and string-based internal Java reflection. The runtime boundary (`crates/rt-companion` and [engine/include/pn_core_host_api.h](../../../engine/include/pn_core_host_api.h)) isolates host services behind a versioned C99 capability table (`PnCoreHostApi`), binds game-specific memory targets declaratively through `.pnk` `profile/anchors.toml` (`pnk-anchors/1`), enforces a strict zero-idle invariant when inactive, scopes Android secondary-display state to `CompanionDisplayController`, and prohibits internal `Class.forName` reflection via CI guardrails.
 
 ```text
-  Horizon / Vulkan Host (engine/peanuts/peanuts.c + peanuts_services.c)
+  The host's companion side (crates/rt-companion/src/host.rs)
          |
-         |  1. Populates PnCoreHostApi v1 via pn_core_host_api_v1()
-         |     and rt_bind_core_host_api() / pn_companion_bind_services_api()
+         |  1. Populates PnCoreHostApi v1 in bind_api() (host/runtime.rs)
+         |     and calls pn_companion_init()
          v
   +-------------------------------------------------------------------+
   | crates/rt-companion (engine/include/pn_core_host_api.h)           |
@@ -78,7 +78,7 @@ typedef struct PnCoreHostApi {
 - **`pn_core_host_api_v1()`**: Returns a clean value-initialized `PnCoreHostApi` with `api_version = PN_CORE_HOST_API_VERSION_1`, `struct_size = sizeof(PnCoreHostApi)`, `ctx = NULL`, and all callback pointers set to `NULL`.
 - **`pn_core_host_api_validate(const PnCoreHostApi *api)`**: Rejects null pointers, mismatched `api_version`, or truncated `struct_size < sizeof(PnCoreHostApi)` before any extension dereferences the table.
 - **Rust wrapper safety (`host_api.rs`)**: Safe Rust methods (`read_bytes`, `write_bytes`, `log`, `frames`, `battery`, `has_romfs_path`) handle empty slices without calling FFI, check `Option` callback pointers for `None`, and normalize out-of-range battery readings outside `0..=100` to `(-1, false)`. `PnCoreHostApi` implements `Send` and `Sync` under the contract that host callbacks are thread-safe and remain valid until `pn_companion_reset()`.
-- **C host binding (`engine/peanuts/peanuts.c` and `peanuts_services.c`)**: `rt_bind_core_host_api` initializes the table with `pn_core_host_api_v1()`, attaches `rt_host_mem_read`, `rt_host_mem_write`, `rt_host_frame_count`, and `rt_host_romfs_exists`, and invokes weak `pn_companion_bind_services_api(api)` in `peanuts_services.c` to bind service-layer telemetry (`pn_svc_frame_count`, power, and logging callbacks).
+- **Host binding (`crates/rt-companion/src/host/runtime.rs`)**: `bind_api` fills the table with the guest memory reads and writes of `host/memory.rs`, the phone's log, the replay's frame count and the battery of `host/services.rs`, and the look into the companion's RomFS.
 
 ## `CompanionRegistry` and `PnRuntimeExtension` lifecycle (`registry.rs`)
 
@@ -133,25 +133,25 @@ uint32_t pn_companion_tick_zero_idle(uint64_t frame_number);
 
 `CompanionRegistry` maintains two lock-free atomics alongside `Mutex<RegistryInner>`: `active_fast: AtomicBool` and `count_fast: AtomicU32`, synchronized via `sync_fast_flags` (`Ordering::Release`) on every mutation. `active_fast` is `true` if and only if `host_initialized && companion_enabled && active_entry_count() > 0`.
 
-### Host lifecycle gating (`engine/peanuts/peanuts.c` and `peanuts_services.c`)
+### Host lifecycle gating (`crates/rt-companion/src/host/runtime.rs`)
 
 ```text
-  peanuts.c launch
+  start_once(), at the first presented frame with modules
      |
      +--> PN_COMPANION=off ------> pn_rt_set_companions_disabled(1)
-     |                             pn_companion_init(&off_api, false)  --> active_fast = 0
+     |                             pn_companion_init(&api, false)  --> active_fast = 0
      |
-     +--> No companion package --> pn_companion_init(&idle_api, false) --> active_fast = 0
+     +--> No companion package --> pn_companion_init(&api, false) --> active_fast = 0
      |
      +--> Package found ---------> pn_companion_init(&api, true)
                                    pn_companion_register_extension("companion")
                                    if (!pn_rt_create(&c)) -> pn_companion_reset()
 ```
 
-- **`PN_COMPANION=off` early exit**: When the launcher disables companions (`PN_COMPANION=off`), `peanuts.c` calls `pn_rt_set_companions_disabled(1)`, binds `off_api` via `rt_bind_core_host_api`, calls `pn_companion_init(&off_api, false)`, sets `g_rt_state = 2`, and returns without searching for packages or spawning threads.
-- **No companion package present**: When no package exists beside `dm_module_dir()`, `peanuts.c` binds `idle_api` and calls `pn_companion_init(&idle_api, false)` (`pn_companion_init(NULL, false)` is also supported to reset without callbacks), leaving `active_fast == false`.
-- **Active package initialization and rollback**: When a companion package loads, `peanuts.c` calls `pn_companion_init(&api, true)` and `pn_companion_register_extension(&ext)` for `"companion"`. If `pn_rt_create(&c)` subsequently fails, `peanuts.c` calls `pn_companion_reset()` immediately.
-- **Lock-free fast queries and zero-work tick**: `pn_companion_is_active()` performs a single `active_fast.load(Ordering::Acquire)`. `peanuts.c` (`rt_tick` and `rt_thread`) and `peanuts_services.c` (`pn_host_power` and `pn_host_perf`) check `pn_companion_is_active()` first, returning zeroed defaults or breaking out of the worker loop when it returns `0`. `pn_companion_tick_zero_idle(frame_number)` checks `active_fast.load(Ordering::Acquire)` on an `#[inline]` fast path and returns `0` immediately with zero heap allocations, zero mutex locks, and zero dispatch into `#[cold] fn tick_active_slow`.
+- **`PN_COMPANION=off` early exit**: When the launcher disables companions (`PN_COMPANION=off`), `is_off` calls `pn_rt_set_companions_disabled(1)` and `pn_companion_init(&api, false)`, settles the state on `NoPackage` (`2`), and returns without searching for packages or spawning threads.
+- **No companion package present**: When no package exists beside `dm_module_dir()`, `find_package` calls `pn_companion_init(&api, false)` (`pn_companion_init(NULL, false)` is also supported to reset without callbacks), leaving `active_fast == false`.
+- **Active package initialization and rollback**: When a companion package loads, `start` calls `pn_companion_init(&api, true)` and `pn_companion_register_extension(&ext)` for `"companion"`. If `pn_rt_create(&c)` subsequently fails, `start` calls `pn_companion_reset()` immediately.
+- **Lock-free fast queries and zero-work tick**: `pn_companion_is_active()` performs a single `active_fast.load(Ordering::Acquire)`. `peanuts_tick`, the tick thread (`run`), `pn_host_power` and `pn_host_perf_totals` check `pn_companion_is_active()` first, returning zeroed defaults or breaking out of the worker loop when it returns `0`. `pn_companion_tick_zero_idle(frame_number)` checks `active_fast.load(Ordering::Acquire)` on an `#[inline]` fast path and returns `0` immediately with zero heap allocations, zero mutex locks, and zero dispatch into `#[cold] fn tick_active_slow`.
 
 ## Declarative `.pnk` anchor schema (`anchors.rs`)
 

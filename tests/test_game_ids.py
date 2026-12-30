@@ -41,7 +41,7 @@ class GameIds(unittest.TestCase):
         self.assertTrue(all(len(k) == 2 for k in keep))
 
     def test_shared_paths(self):
-        self.assertTrue(check_game_ids.is_shared('engine/host/hle_fs.c'))
+        self.assertTrue(check_game_ids.is_shared('engine/host/hle_svc.c'))
         self.assertTrue(check_game_ids.is_shared('app/src/main/java/dev/peanuts/X.java'))
         for p in ('engine/host/tests/t_x.c', 'packer/docs_patches.py', 'games/0100ABCD00010000/patches.py', 'third_party/zstd/zstd.c', 'engine/gfx/nvn/nvn_mtl.m',
                   'peanuts-docs/reference/rendering.md', 'tests/test_x.py'):

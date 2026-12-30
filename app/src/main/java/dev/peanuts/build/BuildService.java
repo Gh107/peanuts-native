@@ -1338,7 +1338,7 @@ public final class BuildService extends Service {
         return new File(dp != null ? dp : new File("."), r.titleId + "-work");
     }
 
-    /** Where the runtime looks (engine/peanuts/peanuts.c rt_find_package, dev.peanuts.companion.Games.Entry.companionRoot): beside the pack, <pack>/../peanuts (the app's packs/peanuts for a pack
+    /** Where the runtime looks (crates/rt-companion/src/host/package.rs, dev.peanuts.companion.Games.Entry.companionRoot): beside the pack, <pack>/../peanuts (the app's packs/peanuts for a pack
      *  the app owns, <title ID>-work/peanuts for one beside the dump); without a pack, beside the dump */
     static File companionRoot(File pack, File work) {
         File parent = pack == null ? null : pack.getAbsoluteFile().getParentFile();

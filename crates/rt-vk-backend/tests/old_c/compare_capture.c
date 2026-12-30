@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// DM_NVN_CAPTURE before (old_capture.h) and after (vka_capture.c with src/diag/capture): tests/test_capture_old_c.py builds this file once with each as CAPTURE, runs both and
+// DM_NVN_CAPTURE before (old_capture.h as CAPTURE) and after (src/diag/capture and src/diag/host/capture.rs): tests/test_capture_old_c.py builds this file with each, runs both and
 // compares every file they leave: the captures, the pictures and the log. The game is made up: pools, textures, images, programs and segments of every record from a fixed seed.
 // Each configuration has a process and a folder of its own. Usage: <program> <the configurations>, in an empty folder.
+#ifdef CAPTURE
 #include CAPTURE
+#else
+#include "vka_capture.h"
+#include "../../host/plat/plat.h"
+#include "../../include/pn_engine_config.h"
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <zlib.h>
+#endif
 #include "../nvn/nvn_obj.h"
 #include "../../include/pn_nvn.h"
 #ifndef PROG_MAGIC
@@ -41,6 +53,9 @@ vka_fns vk;
 vka_dev V;
 uint64_t now_ns(void) { return g_now; }
 const char *dm_module_dir(void) { return "pack"; }
+const char *dm_main_build_id(void) { return ""; }
+void *vka_fn(const char *name) { VKA_INSTANCE_FNS(VKA_NAMED) VKA_DEVICE_FNS(VKA_NAMED) return NULL; }
+PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){.device = V.dev, .queue_lock = &V.qmu, .name = V.props.deviceName, .game = DM_GAME_ID}; }
 int dm_guest_stop_all(uint64_t ns) { fprintf(stderr, "stop %d\n", (int)(ns / 1000000)); return g_stop_fails; }
 void dm_guest_resume_all(void) { fprintf(stderr, "resume\n"); }
 int nvn_dpool_base(const void *pool, int tex) { return (int)((const dpool_t *)pool - O->dpool) * 100 + tex; }
@@ -340,6 +355,7 @@ int main(int argc, char **argv) {
             char dir[16];
             snprintf(dir, sizeof dir, "%d", g_cfg);
             if (mkdir(dir, 0777) || chdir(dir) || !freopen("log", "w", stderr)) _exit(2);
+            setvbuf(stderr, NULL, _IONBF, 0);   // in one order with the lines Rust writes
             run();
             fflush(NULL);
             _exit(0);

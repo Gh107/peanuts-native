@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/gfx/vk_android/vka_capture.c.
 //! `DM_NVN_CAPTURE`: one frame captured where the replay begins (`nvnQueueSubmitCommands`) into one file, which `nxhost_replay`
-//! (`vka_replay.c`) replays on the phone without the game (`peanuts-docs/development/android/TESTING.md`, "Frame capture and
-//! replay"). The file's format is in `engine/gfx/nvn/nvn_capture.h`.
+//! (`diag/host/frame_replay.rs`) replays on the phone without the game (`peanuts-docs/development/android/TESTING.md`, "Frame capture and
+//! replay"). The file's format is in `diag/host/frame_replay/file.rs`.
 //!
 //! - `DM_NVN_CAPTURE=<frame>:1:<path>`: the frame-th present, counted from the first.
 //! - `DM_NVN_CAPTURE=@<seconds>:1:<path>`: the first frame that starts after that many seconds of the run (for scripted runs,
@@ -18,11 +18,11 @@
 //!
 //! A capture is game data. It stays on the phone or in the game's work folder, never in the repository.
 
-mod images;
-mod memory;
-mod objects;
+pub(super) mod images;
+pub(super) mod memory;
+pub(super) mod objects;
 mod picture;
-mod registry;
+pub(super) mod registry;
 
 pub use images::*;
 pub use objects::*;
@@ -578,8 +578,7 @@ fn with(h: *const PnVkbCapHost, f: impl FnOnce(&mut Capture)) {
 ///
 /// `h` is null or points to the callbacks, which stay the same; `handles` is null or has `n` handles whose segments the
 /// caller could replay.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_submit(h: *const PnVkbCapHost, handles: *const u64, n: c_int) {
+pub unsafe fn pn_vkb_cap_submit(h: *const PnVkbCapHost, handles: *const u64, n: c_int) {
     let n = if handles.is_null() {
         0
     } else {
@@ -599,8 +598,7 @@ pub unsafe extern "C" fn pn_vkb_cap_submit(h: *const PnVkbCapHost, handles: *con
 /// # Safety
 ///
 /// `h` as [`pn_vkb_cap_submit`]; `t` is null or the texture, `crop` null or its rectangle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_cap_present(
+pub unsafe fn pn_vkb_cap_present(
     h: *const PnVkbCapHost,
     t: *const PnNvnTexture,
     crop: *const [i32; 4],

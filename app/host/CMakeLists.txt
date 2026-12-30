@@ -87,30 +87,33 @@ function(pn_rt_link tgt)
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_nvdrv_force) # swforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_npns_force) # pnforce table
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_opus_force) # swforce table
-  foreach(service account audio audio_stream audren codec_video movie offline ro sf swkbd time)
+  foreach(service account audio audio_stream audren codec_video fs misc movie net offline ro sf swkbd time)
     target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_${service}_force) # swforce table (crates/rt-horizon/src/host_os)
   endforeach()
   target_link_options(${tgt} PRIVATE -Wl,-u,pn_hle_libc) # swhle table
   # The VM and libnxlaunch look these up by name and the present's reference is weak, so no C reference pulls them from the archive.
   # The launcher resolves nxhost_* dynamically. The applets have weak defaults in C.
-  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get front_user_select front_controller_support front_text_input
+  foreach(sym dm_audren_dump dm_codec_is_video_mem dm_codec_video_epoch dm_codec_video_gen dm_codec_video_writes dm_movie_playing pn_voice_force pn_friends_force pn_account_force pn_online_session pn_online_players nxhost_nextendo_token nxhost_online_id_token nxhost_main nxhost_env_get nxhost_cheat_set nxhost_cheat_status nxhost_cheats_reload dm_fs_save_busy front_user_select front_controller_support front_text_input
       nxhost_peanuts_local_room nxhost_peanuts_local_kick nxhost_peanuts_local_hosts
+      nxhost_vk_selftest nxhost_replay nxhost_env_changed nxhost_env_str nxhost_framegen_request nxhost_vk_readiness nxhost_vk_hal_probe nxhost_vk_conformance nxhost_conformance_run
       Java_dev_peanuts_Bridge_frameTimes Java_dev_peanuts_Bridge_frameTimesSeq Java_dev_peanuts_Bridge_power Java_dev_peanuts_Bridge_graphRect Java_dev_peanuts_Bridge_graphPlain
       Java_dev_peanuts_Bridge_graphSolid Java_dev_peanuts_Bridge_graphBars Java_dev_peanuts_Bridge_overlayCorner
       Java_dev_peanuts_Bridge_graphColumns Java_dev_peanuts_Bridge_systemLatency
       Java_dev_peanuts_Bridge_shaderWatch Java_dev_peanuts_Bridge_shaderWatchLearn
-      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence peanuts_ovl_block peanuts_ovl_corner)
+      Java_dev_peanuts_Bridge_onlineFriendsSet Java_dev_peanuts_Bridge_onlinePresence peanuts_ovl_block peanuts_ovl_corner
+      peanuts_tick peanuts_lifecycle peanuts_frame_polls nxhost_peanuts_rt_state pn_host_power pn_host_perf_totals pn_host_aoc_open
+      Java_dev_peanuts_Bridge_snapshot Java_dev_peanuts_Bridge_frameSize Java_dev_peanuts_Bridge_frame Java_dev_peanuts_Bridge_frameAgain Java_dev_peanuts_Bridge_touch
+      Java_dev_peanuts_Bridge_panel Java_dev_peanuts_Bridge_present Java_dev_peanuts_Bridge_rtState Java_dev_peanuts_Bridge_haptic
+      Java_dev_peanuts_Bridge_battery Java_dev_peanuts_Bridge_opMode Java_dev_peanuts_Bridge_onlineState Java_dev_peanuts_Bridge_onlinePlayers
+      Java_dev_peanuts_Bridge_localRoom Java_dev_peanuts_Bridge_localKick Java_dev_peanuts_Bridge_localHosts
+      Java_dev_peanuts_Bridge_amiiboStatus Java_dev_peanuts_Bridge_amiiboPlace Java_dev_peanuts_Bridge_amiiboRemove Java_dev_peanuts_Bridge_amiiboWaitLib)
     target_link_options(${tgt} PRIVATE -Wl,-u,${sym})
   endforeach()
 endfunction()
 # Input, motion and rumble: engine/host/android (audio, AAC and H.264 are crates/rt-horizon's)
 file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
 list(APPEND HOST_C ${HOST_ANDROID_C})
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts.c)   # the companion's reader (PEANUTS.md)
-set_property(SOURCE ${HOST}/hle_fs.c APPEND PROPERTY COMPILE_DEFINITIONS PN_NUP_PROVIDER)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_services.c)   # the host's side of the companion runtime's battery, frame totals and add-on content (rt/shim/shim_services.cpp)
-list(APPEND HOST_C ${ROOT}/engine/peanuts/peanuts_amiibo.c)   # amiibo placed from the app, for a game the player turned it on for (PN_AMIIBO below: engine/host/loader.c asks it first)
-# Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch inline helpers)
+# Peanuts Local room/kick/hosts live in crates/rt-multiplayer/src/local/room.rs (peanuts_local.h stays for libnxlaunch's log)
 file(GLOB PN_NET_C CONFIGURE_DEPENDS ${ROOT}/engine/peanuts/net/*.c)   # online play on Nextendo Network (PN_ONLINE=1, engine/peanuts/net), with Mbed TLS (third_party/mbedtls)
 file(GLOB PN_MBEDTLS_C CONFIGURE_DEPENDS ${ROOT}/third_party/mbedtls/library/*.c)   # see above
 set_source_files_properties(${PN_MBEDTLS_C} PROPERTIES COMPILE_OPTIONS "-O2;-w")   # third-party code, as the others here
@@ -221,12 +224,15 @@ function(nxhost_add tgt game)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
+    if(TESTLAB_INJECT_UPPER STREQUAL "DEVLOST")   # the conformance suite is Rust: it asks for this symbol (rt-vk-backend diag/host/conformance/hal.rs)
+      target_link_options(${tgt} PRIVATE -Wl,--defsym=testlab_inject_devlost=1)
+    endif()
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)   # PEANUTS: link with the C++ driver so libc++ comes in (the host is C)
   target_include_directories(${tgt} PRIVATE ${GEN}/${game} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})
   pn_rt_link(${tgt})
   # DM_NUP_ZSTD: compressed files of a NUP container are decompressed with zstddec (engine/host/nup_image.h)
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into rt-horizon's host_os/amiibo.rs)
   # As the Mac host (-O1 -g -Wall -Wno-unused-function). Hidden visibility: the assembly reaches C symbols with adrp, which a shared library allows only for symbols it binds itself
   # -Wno-format: the host prints uint64_t with %ll* (unsigned long long on Darwin, unsigned long on Linux: the same 64 bits)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
@@ -256,11 +262,14 @@ function(nxhost_add_generic tgt)
   nxhost_zerofg(${tgt})
   if(TESTLAB_INJECT_DEFINE)
     target_compile_definitions(${tgt} PRIVATE ${TESTLAB_INJECT_DEFINE})
+    if(TESTLAB_INJECT_UPPER STREQUAL "DEVLOST")   # the conformance suite is Rust: it asks for this symbol (rt-vk-backend diag/host/conformance/hal.rs)
+      target_link_options(${tgt} PRIVATE -Wl,--defsym=testlab_inject_devlost=1)
+    endif()
   endif()
   set_target_properties(${tgt} PROPERTIES LINKER_LANGUAGE CXX)
   target_include_directories(${tgt} PRIVATE ${GEN_INC} ${GEN} ${PROFILE_DIR} ${ROOT}/engine/include ${GFX}/nvn/include ${TP}/vulkan-headers/include ${HOST})
   pn_rt_link(${tgt})
-  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into peanuts_amiibo.c)
+  target_compile_definitions(${tgt} PRIVATE _GNU_SOURCE DM_NUP_ZSTD DM_NSP_DIRECT PN_AMIIBO NX_COOP_VENDOR=1 $<$<BOOL:${NX_LSFG}>:NX_LSFG>)   # PEANUTS: DM_NSP_DIRECT (the reader of dumps is in librt_host.a: crates/rt-horizon/src/nsp), PN_AMIIBO (loader.c's hook into rt-horizon's host_os/amiibo.rs)
   target_compile_options(${tgt} PRIVATE -O1 -g -Wall -Wno-unused-function -Wno-format -fvisibility=hidden)
   target_link_options(${tgt} PRIVATE -flto=thin -Wl,--icf=safe -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--error-limit=0 -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)

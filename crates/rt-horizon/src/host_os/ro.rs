@@ -36,7 +36,7 @@ type Module = *mut c_void;
 
 unsafe extern "C" {
     safe fn dm_thread_service_connect();
-    fn plat_sha256(data: *const c_void, n: usize, out: *mut [u8; 32]);
+    fn plat_sha256(data: *const c_void, n: usize, out: *mut u8);
     /// `hle.c`: whether the offline Epic Online Services stand-in answers (`eos.rs`; `DM_EOS_STANDIN`).
     safe fn eos_standin_on() -> c_int;
     // loader.c
@@ -345,8 +345,8 @@ unsafe extern "C" fn load(
             return NOT_NRO;
         }
         let size = word(image, 0x18);
-        let mut sha = [0; 32];
-        plat_sha256(image.cast(), size as usize, &mut sha);
+        let mut sha = [0u8; 32];
+        plat_sha256(image.cast(), size as usize, sha.as_mut_ptr());
         (size, sha)
     };
     let request = Request {

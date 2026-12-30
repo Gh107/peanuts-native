@@ -39,7 +39,7 @@ The game holds 30 fps on the Switch. FPSLocker Warehouse's 1.1.0 row (`C8CDBFD62
 | `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `address_space 39`, `sys_resource 0x1000000` | `game.tsv` | the NPDM declares 16 MB of system resource and a 39-bit address space, and `main` sets a heap in a 5 GB block (survey guess, not yet checked on a phone) |
 | `mem_used 0x6000000` | `game.tsv` | the modules are 81.6 MB before the rewrite, past the default 64 MB of used memory; [Sonic Frontiers](https://github.com/igawa6/peanuts-native/pull/1680) (same engine) asserted in its memory system until used memory covered them |
 | The PACx 405 envelope in `needle_shaders` | `shader_split.py` ([#1779](https://github.com/igawa6/peanuts-native/pull/1779)) | without it the split finds only the 1,022 shaders in `main` |
-| The offline SSL reference count | `hle_net.c` ([#1780](https://github.com/igawa6/peanuts-native/pull/1780)) | the game drains SSL init references at startup; with a `Finalize` that always succeeded the loop never ended and the title screen stayed black |
+| The offline SSL reference count | `host_os/net.rs` ([#1780](https://github.com/igawa6/peanuts-native/pull/1780)) | the game drains SSL init references at startup; with a `Finalize` that always succeeded the loop never ended and the title screen stayed black |
 
 ## Files and shaders
 

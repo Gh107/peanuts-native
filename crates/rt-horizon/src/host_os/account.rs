@@ -89,7 +89,7 @@ unsafe fn index(uid: *const PnUid) -> Option<usize> {
 
 /// A user's save directory under the application's own, `base` (`DM_SAVE`, no trailing slash): `base` itself for the first user (the save
 /// every earlier run kept) and for no user (the device save's caller), `base_user_<uid>` for every other. 1 when it is `base`. For
-/// `hle_fs.c`, whose weak form is the single user's.
+/// the saves (`fs/save.rs`).
 ///
 /// # Safety
 /// As [`pn_hz_user_save_dir`].
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn dm_account_save_dir(
     c_int::from(unsafe { pn_hz_user_save_dir(uid, base, out, cap) })
 }
 
-/// The save directory of the user the game starts with: what the companion runtime reads as the game's save (`peanuts.c` rt_start).
+/// The save directory of the user the game starts with: what the companion runtime reads as the game's save (`rt-companion` `host/runtime.rs`).
 ///
 /// # Safety
 /// As [`dm_account_save_dir`].
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn dm_account_start_uid(out: *mut c_void) -> c_int {
     1
 }
 
-/// How many users the console has: `hle_fs.c` frees a save's mount name on Unmount only when there is more than one.
+/// How many users the console has: `fs/mounts.rs` frees a save's mount name on Unmount only when there is more than one.
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_account_users() -> c_int {
     users().count

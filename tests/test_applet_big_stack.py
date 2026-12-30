@@ -24,19 +24,34 @@ def small_stack_applets():
     return bad
 
 
+def entering(src):
+    """The functions of a Rust source that enter an applet: themselves, through another one, or made by a macro that does"""
+    bodies = {m[1]: m[2] for m in re.finditer(r'\bfn (\w+)(.*?)\n}\n', src, re.S)}
+    enter = {n for n, b in bodies.items() if 'Applet::enter(' in b}
+    for name, body in re.findall(r'^macro_rules! (\w+) \{(.*?)\n}\n', src, re.S | re.M):
+        if 'Applet::enter(' in body:
+            for made in re.findall(rf'^{name}! \{{(.*?)\n}}\n', src, re.S | re.M):
+                enter |= set(re.findall(r'\bfn (\w+)', made))
+    while more := {n for n, b in bodies.items() if n not in enter and any(re.search(rf'\b{e}\(', b) for e in enter)}:
+        enter |= more
+    return enter
+
+
 def rust_applets():
-    """The stand-ins of host_os that enter an applet, themselves or through a function of their file: how many, and those registered without their stub"""
+    """The stand-ins of host_os that enter an applet, themselves or through a function of their file or of a module below it: how many, and
+    those registered without their stub"""
+    def read(f):
+        return re.sub(r'//.*', '', f.read_text(encoding='utf-8'))
     big, bad = 0, []
     for f in sorted(HOST_OS.rglob('*.rs')):
-        src = re.sub(r'//.*', '', f.read_text(encoding='utf-8'))
-        table = dict.fromkeys(re.findall(r'^    c"\w+" => (\w+),', src, re.M))
-        stubs = dict(re.findall(r'^    (\w+) "\w+" (\w+);', src, re.M))
-        bodies = {m[1]: m[2] for m in re.finditer(r'\bfn (\w+)(.*?)\n}\n', src, re.S)}
-        enter = {n for n, b in bodies.items() if 'Applet::enter(' in b}
-        while more := {n for n, b in bodies.items() if n not in enter and any(re.search(rf'\b{e}\(', b) for e in enter)}:
-            enter |= more
+        src = read(f)
+        table = re.findall(r'^    c"\w+" => ([\w:]+),', src, re.M)
+        stubs = dict(re.findall(r'^    (\w+) "\w+" ([\w:]+);', src, re.M))
+        enter = entering(src)
+        for below in sorted((f.parent / f.stem).glob('*.rs')):
+            enter |= {f'{below.stem}::{n}' for n in entering(read(below))}
         big += sum(stubs.get(h) in enter for h in table)
-        bad += [f'{f.name}: {h}' for h in table if h in enter]
+        bad += [f'{f.name}: {h}' for h in dict.fromkeys(table) if h in enter]
     return big, bad
 
 
@@ -46,12 +61,12 @@ class AppletStandIns(unittest.TestCase):
 
     def test_the_scan_sees_the_stand_ins(self):
         n = sum(f.read_text(encoding='utf-8', errors='replace').count('DM_APPLET(') for f in HOST.glob('*.c'))
-        self.assertGreater(n, 25, 'the scan found the DM_APPLET stand-ins')
+        self.assertGreater(n + rust_applets()[0], 45, 'the scan found the stand-ins, in C and in Rust')
 
     def test_the_stand_ins_in_rust_too(self):
         big, bad = rust_applets()
         self.assertEqual(bad, [], 'register these through on_big_stack!')
-        self.assertGreater(big, 8, 'the scan found the stand-ins of host_os')
+        self.assertGreater(big, 40, 'the scan found the stand-ins of host_os')
 
 
 if __name__ == '__main__':

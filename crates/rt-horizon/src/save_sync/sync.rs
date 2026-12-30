@@ -462,7 +462,7 @@ impl Sender {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn ss_mount_host(
+pub(crate) unsafe extern "C" fn ss_mount_host(
     save: *const c_char,
     title: *const c_char,
     folder: *const c_char,
@@ -507,7 +507,7 @@ unsafe extern "C" fn ss_mount_host(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn save_sync_committed() {
+pub(crate) extern "C" fn save_sync_committed() {
     if let Some(Some(sender)) = SENDER.get() {
         sender.state.lock().unwrap().commits += 1;
         sender.wake.notify_all();

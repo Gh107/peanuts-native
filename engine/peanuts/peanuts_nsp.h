@@ -2,7 +2,7 @@
 // peanuts-docs/development/NSP-DIRECT.md is the design note.
 //
 // The image is the index a .nup package or a DMROMFS1 image gives (engine/host/romfs_image.h: romfs_img, img_ent), built from the RomFS of the game's program
-// NCA -- the update's patch RomFS over the base's when the dumps hold an update -- so the host's lookups, listings and sizes (engine/host/hle_fs.c) are the same
+// NCA -- the update's patch RomFS over the base's when the dumps hold an update -- so the host's lookups, listings and sizes (crates/rt-horizon/src/host_os/fs) are the same
 // code for all three. A file's entry has IMG_ENT_NSP set: a is its offset in the NCA section, b its size, and its bytes come from pn_nsp_read (the importer's
 // section reader, crates/archives/src/nx: decrypted, patched and decompressed as they are read; nothing is hashed, as on the import path's readers).
 //

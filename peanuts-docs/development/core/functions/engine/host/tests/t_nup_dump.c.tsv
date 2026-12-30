@@ -1,0 +1,8 @@
+kind	name	function	commit	fate	where	test	why
+function	check_file			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	dm_guest_write_prepare			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	main			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	now_ns			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	ns			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	pn_hz_save_failed			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)
+function	walk			gone			replaced by tests/native/t_nup_dump.c (packer/tests/test_nsp.py)

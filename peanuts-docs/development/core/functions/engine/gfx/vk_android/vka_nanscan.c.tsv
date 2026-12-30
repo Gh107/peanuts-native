@@ -1,0 +1,20 @@
+kind	name	function	commit	fate	where	test	why
+function	astc_check			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::astc_check	crates/rt-vk-backend/src/diag/nanscan/replay.rs::astc_blocks_and_first_texels	
+function	astc_report			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::astc_report	crates/rt-vk-backend/src/diag/nanscan/replay.rs::astc_blocks_and_first_texels	
+function	ready			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::scanner	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	report			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::report	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	scan_one			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::scan_one	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_commit			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_commit	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_dispatch			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_dispatch	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_draw			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_draw	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_inputs			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_inputs	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_on			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_on	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_pass			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_pass	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_probe			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_probe	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_nan_split			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_nan_split	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_texstats_desc_new			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_texstats_desc_new	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_texstats_on			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_texstats_on	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_texstats_probe			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_texstats_probe	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_texstats_room			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_texstats_room	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	vka_texstats_table_new			moved	crates/rt-vk-backend/src/diag/host/nanscan.rs::vka_texstats_table_new	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	
+function	nan_log			moved	crates/rt-vk-backend/src/diag/host.rs::line	crates/desktop-host/tests/checks.rs::the_nan_scan_counts_a_passs_texels	

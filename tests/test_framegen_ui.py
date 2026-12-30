@@ -393,7 +393,6 @@ class FrameGenUiAndHalTests(unittest.TestCase):
             c_files = [
                 str(ROOT / "engine/gfx/vk_android/lsfg/lsfg_chain.c"),
                 str(ROOT / "engine/gfx/vk_android/vka_framegen.c"),
-                str(ROOT / "engine/gfx/vk_android/vka_conformance.c"),
             ]
             variants = [
                 ("lsfg_on_rust_on", ["-DNX_LSFG", "-DPN_HAS_RT_FRAMEGEN=1", "-DPN_HAS_RT_GPU_HAL=1"]),

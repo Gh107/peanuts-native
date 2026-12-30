@@ -2,11 +2,11 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_net.c.
 // Select timeout rounding follows seedds and Santiago Pineda, nxnative ac3bd9e03d (MIT).
-//! The eventfds a game makes through `nn::socket` (`hle_net.c`): Linux's eventfd, a 64-bit counter that a write adds to and a
+//! The eventfds a game makes through `nn::socket` (`host_os/net.rs`): Linux's eventfd, a 64-bit counter that a write adds to and a
 //! read takes, which Horizon's bsd service has with no network. And what Poll and Select say about them.
 //!
 //! The table is the caller's, zeroed at first, and so is its lock: every function that takes the table is called with it held. Waiting, the error
-//! codes and the sockets of the co-op module stay in C.
+//! codes and the sockets of the co-op module are `host_os/net/wait.rs`'s.
 
 use std::ffi::{c_int, c_void};
 use std::sync::OnceLock;

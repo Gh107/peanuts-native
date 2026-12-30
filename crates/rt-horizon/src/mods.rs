@@ -5,7 +5,6 @@
 
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::ptr;
 use std::sync::OnceLock;
 
 type Gate = unsafe extern "C" fn(*mut u64, i32);
@@ -74,30 +73,55 @@ fn hooks() -> impl Iterator<Item = &'static Hooks> {
     HOOKS.iter().map_while(|slot| slot.get().copied())
 }
 
-// SAFETY: the filesystem passes live C strings through the corresponding dm_mod_hooks_t ABI.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dm_mod_rom_redirect(rest: *const c_char) -> *const c_char {
-    for redirect in hooks().filter_map(|h| h.redirect) {
-        let alt = unsafe { redirect(rest) };
-        if !alt.is_null() {
-            return alt;
-        }
-    }
-    ptr::null()
+// What host_os/fs asks the libraries.
+
+/// The other RomFS file a library has for `rest`.
+pub fn rom_redirect(rest: &CStr) -> Option<CString> {
+    hooks().filter_map(|h| h.redirect).find_map(|redirect| {
+        // SAFETY: a C string; the library's answer is null or one that stays until its next call.
+        let other = unsafe { redirect(rest.as_ptr()).as_ref() }?;
+        Some(unsafe { CStr::from_ptr(other) }.to_owned())
+    })
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dm_mod_save_commit_extra(name: *const c_char, dir: *const c_char) {
+/// A library's own file joins a Commit of the save in `dir`.
+pub fn save_commit_extra(name: &CStr, dir: &CStr) {
     for commit in hooks().filter_map(|h| h.commit) {
-        unsafe { commit(name, dir) };
+        // SAFETY: C strings.
+        unsafe { commit(name.as_ptr(), dir.as_ptr()) };
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn dm_mod_save_hidden(file: *const c_char) -> i32 {
-    hooks()
-        .filter_map(|h| h.hidden)
-        .any(|hidden| unsafe { hidden(file) != 0 }) as i32
+/// Whether a file in a save is a library's own, which the game does not see.
+pub fn save_hidden(file: &CStr) -> bool {
+    let mut hidden = hooks().filter_map(|h| h.hidden);
+    // SAFETY: a C string.
+    hidden.any(|hidden| unsafe { hidden(file.as_ptr()) != 0 })
+}
+
+/// The three under C names for `engine/host/tests/t_mod.c`, which has no file system.
+#[cfg(feature = "mod-host")]
+mod for_tests {
+    use super::*;
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn dm_mod_rom_redirect(rest: *const c_char) -> *const c_char {
+        // SAFETY: the test's C string. (The copy is never freed.)
+        rom_redirect(unsafe { CStr::from_ptr(rest) })
+            .map_or(std::ptr::null(), |other| other.into_raw().cast_const())
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn dm_mod_save_commit_extra(name: *const c_char, dir: *const c_char) {
+        // SAFETY: the test's C strings.
+        unsafe { save_commit_extra(CStr::from_ptr(name), CStr::from_ptr(dir)) };
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn dm_mod_save_hidden(file: *const c_char) -> i32 {
+        // SAFETY: the test's C string.
+        save_hidden(unsafe { CStr::from_ptr(file) }).into()
+    }
 }
 
 unsafe extern "C" fn host_gate(name: *const c_char, id: i32, handler: Option<Gate>) -> i32 {

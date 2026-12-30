@@ -49,7 +49,7 @@ pub(super) const BIND_COMPUTE: i32 = 1;
 pub(super) const FEATURE_UNIFORM_TEXEL_BUFFER: u32 = 0x8;
 pub(super) const FEATURE_STORAGE_TEXEL_BUFFER: u32 = 0x10;
 pub(super) const STAGE_TOP_OF_PIPE: u32 = 1;
-pub(super) const STAGE_TRANSFER: u32 = 0x1000;
+pub(crate) const STAGE_TRANSFER: u32 = 0x1000;
 /// Both fragment test stages.
 pub(super) const STAGE_DEPTH_TESTS: u32 = 0x300;
 pub(super) const STAGE_VERTEX: u32 = 8;
@@ -62,7 +62,7 @@ pub(super) const ACCESS_SHADER_WRITE: u32 = 0x40;
 /// A depth attachment's reads and writes.
 pub(super) const ACCESS_DEPTH: u32 = 0x600;
 pub(super) const ACCESS_TRANSFER_READ: u32 = 0x800;
-pub(super) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
+pub(crate) const ACCESS_TRANSFER_WRITE: u32 = 0x1000;
 pub(super) const ACCESS_HOST_READ: u32 = 0x2000;
 pub(super) const ACCESS_MEMORY_WRITE: u32 = 0x1_0000;
 /// Every read and every write.
@@ -116,6 +116,8 @@ macro_rules! info {
         }
     };
 }
+
+pub(super) use info;
 
 info!(
     /// `VkSamplerCreateInfo`.
@@ -518,7 +520,7 @@ pub(crate) struct BufferImageCopy {
 /// `VkMemoryRequirements`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct MemoryRequirements {
+pub(crate) struct MemoryRequirements {
     pub size: u64,
     pub alignment: u64,
     pub types: u32,
@@ -527,7 +529,7 @@ pub(super) struct MemoryRequirements {
 /// `VkImageFormatProperties`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct ImageFormatProperties {
+pub(crate) struct ImageFormatProperties {
     pub extent: [u32; 3],
     pub levels: u32,
     pub layers: u32,
@@ -538,7 +540,7 @@ pub(super) struct ImageFormatProperties {
 /// `VkFormatProperties`.
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct FormatProperties {
+pub(crate) struct FormatProperties {
     pub linear: u32,
     pub optimal: u32,
     pub buffer: u32,
@@ -578,7 +580,7 @@ const _: () = {
 };
 
 type Alloc = *const c_void;
-type Create<T> = unsafe extern "C" fn(Handle, *const T, Alloc, *mut u64) -> i32;
+pub(super) type Create<T> = unsafe extern "C" fn(Handle, *const T, Alloc, *mut u64) -> i32;
 type Destroy = unsafe extern "C" fn(Handle, u64, Alloc);
 
 /// The Vulkan functions the textures call, from the replay's table once everything that wraps one is in it (the encoder, the

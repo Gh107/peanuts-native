@@ -17,7 +17,7 @@
 #include "peanuts_rt.h"
 #include "pnrt_services.h"
 
-// The host's side (engine/peanuts/peanuts_services.c), weak: absent from a build without the host
+// The host's side (crates/rt-companion/src/host/services.rs), weak: absent from a build without the host
 extern "C" int pn_host_power(int* percent, int* charging) __attribute__((weak));
 extern "C" void pn_host_perf_totals(uint64_t* game_frames, uint64_t* system_frames, int64_t* frametime_ns) __attribute__((weak));
 extern "C" int pn_host_aoc_open(const char* aoc_dir, int index, PnRtRomfs* out, char* why, size_t why_size) __attribute__((weak));
@@ -137,7 +137,7 @@ private:
 };
 
 // ---- "aoc:" ---------------------------------------------------------------------------------------------------------------------------------------------
-// DM_AOC_DIR holds one entry per add-on content index (engine/host/hle_fs.c aoc_dir): "<index>" a folder with that add-on's RomFS, "<index>.nup" or "<index>.nsp" a
+// DM_AOC_DIR holds one entry per add-on content index (crates/rt-horizon/src/host_os/fs.rs aoc_dir): "<index>" a folder with that add-on's RomFS, "<index>.nup" or "<index>.nsp" a
 // container or dump (or a link to one) the host reads in place, "<index>.img" a RomFS image.
 struct AocEntry {
     int index{};
@@ -165,7 +165,7 @@ std::vector<AocEntry> ListAoc(const std::filesystem::path& dir) {
             out.push_back({static_cast<int>(index), false, name});
         }
     }
-    // The lowest index first; of one index's forms the one the host's own mount takes: .nup, .nsp, .img, then the folder (hle_fs.c aoc_dir)
+    // The lowest index first; of one index's forms the one the host's own mount takes: .nup, .nsp, .img, then the folder (host_os/fs.rs aoc_dir)
     const auto rank = [](const AocEntry& e) { return e.folder ? 3 : e.name.ends_with(".nup") ? 0 : e.name.ends_with(".nsp") ? 1 : 2; };
     std::sort(out.begin(), out.end(), [&](const AocEntry& a, const AocEntry& b) { return a.index != b.index ? a.index < b.index : rank(a) < rank(b); });
     return out;

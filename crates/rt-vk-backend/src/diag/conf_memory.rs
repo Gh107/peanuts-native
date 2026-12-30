@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Based on the memory probes in engine/gfx/vk_android/vka_conformance.c.
+// Based on the memory probes in crates/rt-vk-backend/src/diag/host/conformance.rs.
 //! Process and system memory sampled during Vulkan conformance runs.
 //! procfs reports resident pages in statm and KiB in status and meminfo.
 
@@ -24,8 +24,7 @@ fn resident(statm: &[u8], page_bytes: i64) -> f64 {
 }
 
 /// Current RSS in MiB, zero if unavailable.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_resident(page_bytes: i64) -> f64 {
+pub fn pn_vkb_conf_resident(page_bytes: i64) -> f64 {
     resident(
         &fs::read("/proc/self/statm").unwrap_or_default(),
         page_bytes,
@@ -64,8 +63,7 @@ fn breakdown(status: &[u8]) -> PnVkbConfRss {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_rss_breakdown() -> PnVkbConfRss {
+pub fn pn_vkb_conf_rss_breakdown() -> PnVkbConfRss {
     breakdown(&fs::read("/proc/self/status").unwrap_or_default())
 }
 
@@ -76,8 +74,7 @@ fn peak(status: &[u8], fallback: impl FnOnce() -> f64) -> f64 {
 }
 
 /// Peak resident MiB, falling back to the current RSS.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_rss_peak(page_bytes: i64) -> f64 {
+pub fn pn_vkb_conf_rss_peak(page_bytes: i64) -> f64 {
     peak(&fs::read("/proc/self/status").unwrap_or_default(), || {
         pn_vkb_conf_resident(page_bytes)
     })
@@ -101,8 +98,7 @@ fn meminfo(data: &[u8]) -> PnVkbConfMemInfo {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_meminfo() -> PnVkbConfMemInfo {
+pub fn pn_vkb_conf_meminfo() -> PnVkbConfMemInfo {
     meminfo(&fs::read("/proc/meminfo").unwrap_or_default())
 }
 

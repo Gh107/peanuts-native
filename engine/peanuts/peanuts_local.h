@@ -1,5 +1,5 @@
 // Peanuts Local: the room's state up to the app and the host's kick, for the in-game Players tab and the room beacon (dev.peanuts.Bridge.localRoom /
-// localKick, read through dev.peanuts.local.RoomState). Exported like the launcher interface (libnxhost.map nxhost_*); engine/peanuts/peanuts_jni.c calls them weakly.
+// localKick, read through dev.peanuts.local.RoomState). Exported like the launcher interface (libnxhost.map nxhost_*); crates/rt-companion/src/host/bridge.rs calls them.
 #pragma once
 #include <stddef.h>
 
@@ -37,22 +37,4 @@ static inline size_t pn_local_ipv4_at(const char *line, const char *p) {
     if ((*q >= '0' && *q <= '9') || (*q == '.' && q[1] >= '0' && q[1] <= '9')) return 0;   // a longer number (a version a.b.c.d.e)
     if (o[0] == 127 || (o[0] == 169 && o[1] == 254) || (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0)) return 0;
     return (size_t)(q - p);
-}
-
-// The room's text as UTF-16 for the JNI's NewString (peanuts_jni.c): its names are UTF-8 of any plane, which NewStringUTF's modified UTF-8 does not take as it is.
-// Writes at most cap units (a pair is never split) and returns how many; a byte that does not start or continue a sequence, or a sequence that is cut off, too
-// large or a surrogate, is U+FFFD (the host sends none: clean_name in crates/rt-multiplayer/src/local/room.rs)
-#include <stdint.h>
-static inline size_t pn_local_utf16(const char *s, uint16_t *u, size_t cap) {
-    size_t k = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p && k + 2 <= cap;) {
-        uint32_t c = *p++;
-        int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0, bad = (c >= 0x80 && c < 0xC0) || c >= 0xF8;
-        if (more) c &= 0x3Fu >> more;
-        for (; more && (*p & 0xC0) == 0x80; more--) c = c << 6 | (*p++ & 0x3Fu);
-        if (bad || more || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
-        if (c >= 0x10000) { c -= 0x10000; u[k++] = (uint16_t)(0xD800 | c >> 10); u[k++] = (uint16_t)(0xDC00 | (c & 0x3FF)); }
-        else u[k++] = (uint16_t)c;
-    }
-    return k;
 }

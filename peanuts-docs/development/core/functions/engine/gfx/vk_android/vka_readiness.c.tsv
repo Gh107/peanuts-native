@@ -1,2 +1,14 @@
 kind	name	function	commit	fate	where	test	why
-function	jput_esc			moved	crates/rt-vk-backend/src/diag/cfmt.rs::pn_vkb_json_string	crates/rt-vk-backend/src/diag/cfmt.rs::readiness_strings_fit_or_keep_a_terminated_prefix
+function	jput_esc			moved	crates/rt-vk-backend/src/diag/cfmt.rs::pn_vkb_json_string	crates/rt-vk-backend/src/diag/cfmt.rs::readiness_strings_fit_or_keep_a_terminated_prefix	
+function	hal_select_backend			moved	crates/rt-vk-backend/src/diag/host/readiness/profile.rs::profile	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	has_dev_ext			moved	crates/rt-vk-backend/src/diag/host/readiness.rs::has	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	jput_fmt_group			moved	crates/rt-vk-backend/src/diag/host/readiness/profile.rs::formats	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	nxhost_vk_hal_probe			moved	crates/rt-vk-backend/src/diag/host/readiness/profile.rs::nxhost_vk_hal_probe	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	nxhost_vk_readiness			moved	crates/rt-vk-backend/src/diag/host/readiness.rs::nxhost_vk_readiness	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	peanuts_shadow_probe			moved	crates/rt-vk-backend/src/diag/host/readiness/probe.rs::shadow	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	placed_memory_probe			moved	crates/rt-vk-backend/src/diag/host/readiness.rs::memory_facts	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	probe_memory_impl			moved	crates/rt-vk-backend/src/diag/host/readiness/probe.rs::probe_memory	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	put			moved	crates/rt-vk-backend/src/diag/host.rs::put	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	put_json_string			moved	crates/rt-vk-backend/src/diag/host.rs::json	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	put_str			moved	crates/rt-vk-backend/src/diag/host/readiness.rs::one_line	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	
+function	put_ver			moved	crates/rt-vk-backend/src/diag/host/readiness.rs::version	crates/desktop-host/tests/checks.rs::a_drivers_facts_and_profile	

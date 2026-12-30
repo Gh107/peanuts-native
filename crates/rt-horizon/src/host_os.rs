@@ -13,6 +13,9 @@
 mod account;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
+mod amiibo;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
 mod applet;
 #[cfg(target_os = "android")]
 mod audio_device;
@@ -23,6 +26,9 @@ mod audio_out;
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod audio_renderer;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod cheats;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod codec_video;
 /// cbindgen:ignore
@@ -32,6 +38,9 @@ mod entropy;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod friends;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod fs;
 mod game_env;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
@@ -48,11 +57,20 @@ mod lifecycle;
 #[cfg(target_os = "android")]
 mod mii;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod misc;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod module;
+/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod movie;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod native;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod net;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod nv;
@@ -140,7 +158,8 @@ struct ForceEntry {
 
 /// What `HLE_FORCE_BIG` of `hle.h` registers: a stub that runs the hook on this thread's big host stack (`rt-scheduler`
 /// `big_stack.rs`), with up to eight register arguments and two more on the stack. For a hook that logs or needs room: a game's
-/// thread can have 4 KB (The Witcher 3). Off Android it is the hook itself.
+/// thread can have 4 KB (The Witcher 3). On a computer it is the hook itself, but for arm64 Linux, where the entry has its test
+/// (`tests/native/t_net_bigstack.c`).
 #[cfg(any(
     target_os = "android",
     feature = "c-media",
@@ -149,7 +168,7 @@ struct ForceEntry {
 ))]
 macro_rules! on_big_stack {
     ($($stub:ident $symbol:literal $hook:path;)*) => {$(
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
         std::arch::global_asm!(
             ".text",
             ".p2align 2",
@@ -161,12 +180,12 @@ macro_rules! on_big_stack {
             "b dm_bigstack_enter",
             hook = sym $hook,
         );
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
         unsafe extern "C" {
             #[link_name = $symbol]
             fn $stub();
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64"))))]
         use $hook as $stub;
     )*};
 }
@@ -336,15 +355,28 @@ static TAKEOVERS: [ForceEntry; 2] = [
     },
 ];
 
-/// Called before the modules are loaded, with the profile's `game_env`.
+/// Called before the modules are loaded, with the profile's `game_env`, the title, as a number and as text, and `romfs_substitute`, the
+/// other files for damaged ones of the RomFS.
 ///
 /// C has to call something of this file: that takes it out of the archive, and the two tables above with it.
 ///
 /// # Safety
-/// `profile_env` is a C string that stays valid.
+/// C strings that stay valid.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_host_os_init(profile_env: *const c_char) {
+pub unsafe extern "C" fn pn_hz_host_os_init(
+    profile_env: *const c_char,
+    program: u64,
+    title: *const c_char,
+    romfs_subst: *const c_char,
+) {
     game_env::set_profile(profile_env);
+    #[cfg(any(target_os = "android", feature = "c-services"))]
+    // SAFETY: the caller's contract.
+    unsafe {
+        fs::set_profile(program, title, romfs_subst);
+    }
+    #[cfg(not(any(target_os = "android", feature = "c-services")))]
+    let _ = (program, title, romfs_subst);
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

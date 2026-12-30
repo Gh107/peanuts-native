@@ -1,19 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Virtual amiibo / `nn::nfp` device state machine, app descriptor parser, info-struct
-//! packers, per-access-ID application area store, bounded write queue, and app status
-//! formatting (`engine/peanuts/peanuts_amiibo.c`).
-//!
-//! The `PN_FORCE` hooks, mutex and condition variables, helper thread, atomic file writes,
-//! system event signalling, and Android JNI wrappers stay in `engine/peanuts/peanuts_amiibo.c`.
+//! The stand of the virtual amiibo: the `nn::nfp` device's states, the app's description of a tag, the info structures, the
+//! application areas by access ID, the queue of writes and the app's status lines. What the game and the app call is in
+//! `host_os/amiibo.rs`.
 
 use std::collections::VecDeque;
-use std::ffi::{CStr, c_char};
 use std::fmt::Write as _;
-use std::mem::offset_of;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::slice;
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// Size of an `nn::nfp` application area in bytes.
 pub const PN_AMIIBO_AREA_SIZE: usize = 0xd8;
@@ -58,10 +50,8 @@ const DIR_CAP: usize = 512;
 const TITLE_CAP: usize = 17;
 const NAME_CAP: usize = 41;
 const MII_SIZE: usize = 0x58;
-const AREAS_NOTE_CAP: usize = 176;
 
 /// Calendar date as packed into `nn::nfp::CommonInfo` and `nn::nfp::RegisterInfo`.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAmiiboDate {
     pub year: u16,
@@ -69,33 +59,20 @@ pub struct PnAmiiboDate {
     pub day: u8,
 }
 
-/// One queued write for the C helper thread (`area-<access>.bin`, `.title`, `common.txt`).
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct PnAmiiboWrite {
-    pub dir: [c_char; 512],
-    pub title: [c_char; 17],
-    pub access: u32,
-    pub data: [u8; PN_AMIIBO_AREA_SIZE],
-    pub writes: u16,
-    pub written: PnAmiiboDate,
-}
-
 /// Outcome of placing an amiibo description onto the stand.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PnAmiiboPlaceResult {
     /// 0: incomplete/bad description; 1: found at once (game was searching); 2: ready for next search.
     pub result: i32,
     pub activate: bool,
     pub deactivate: bool,
     pub dropped_dirty: bool,
-    pub key: [c_char; 96],
-    pub areas_note: [c_char; 176],
+    pub key: Vec<u8>,
+    /// The access IDs of the areas it brings, for the log.
+    pub areas_note: String,
 }
 
 /// Outcome of lifting the tag off the stand (`remove`, `StopDetection`, `Finalize`).
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAmiiboLiftResult {
     pub deactivate: bool,
@@ -103,60 +80,20 @@ pub struct PnAmiiboLiftResult {
 }
 
 /// Outcome of one helper-thread tick at `now_ns`.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAmiiboTickResult {
     pub activate: bool,
     pub deactivate: bool,
     pub dropped_dirty: bool,
-    pub has_write: bool,
     pub more_writes: bool,
     pub next_deadline_ns: u64,
 }
 
 /// Outcome of a `Flush`, `CreateApplicationArea`, or `RecreateApplicationArea` write-queue push.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PnAmiiboWriteFlags {
     pub queued: bool,
     pub dropped_oldest: bool,
-}
-
-const _: () = {
-    assert!(size_of::<PnAmiiboDate>() == 4);
-    assert!(offset_of!(PnAmiiboDate, year) == 0);
-    assert!(offset_of!(PnAmiiboDate, month) == 2);
-    assert!(offset_of!(PnAmiiboDate, day) == 3);
-    assert!(PN_AMIIBO_TAG_INFO_SIZE == 0x58);
-    assert!(PN_AMIIBO_MODEL_INFO_SIZE == 0x40);
-    assert!(PN_AMIIBO_COMMON_INFO_SIZE == 0x40);
-    assert!(PN_AMIIBO_REGISTER_INFO_SIZE == 0x100);
-};
-
-impl Default for PnAmiiboWrite {
-    fn default() -> Self {
-        Self {
-            dir: [0; DIR_CAP],
-            title: [0; TITLE_CAP],
-            access: 0,
-            data: [0; PN_AMIIBO_AREA_SIZE],
-            writes: 0,
-            written: PnAmiiboDate::default(),
-        }
-    }
-}
-
-impl Default for PnAmiiboPlaceResult {
-    fn default() -> Self {
-        Self {
-            result: 0,
-            activate: false,
-            deactivate: false,
-            dropped_dirty: false,
-            key: [0; KEY_CAP],
-            areas_note: [0; AREAS_NOTE_CAP],
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,40 +137,15 @@ impl Default for Tag {
     }
 }
 
+/// An area to write into the amiibo's folder (`area-<access>.bin`, `.title`, `common.txt`).
 #[derive(Clone, Debug)]
-struct WriteItem {
-    dir: Vec<u8>,
-    title: Vec<u8>,
-    access: u32,
-    data: [u8; PN_AMIIBO_AREA_SIZE],
-    writes: u16,
-    written: PnAmiiboDate,
-}
-
-impl WriteItem {
-    fn to_c(&self) -> PnAmiiboWrite {
-        let mut out = PnAmiiboWrite {
-            access: self.access,
-            data: self.data,
-            writes: self.writes,
-            written: self.written,
-            ..PnAmiiboWrite::default()
-        };
-        copy_cstr(&mut out.dir, &self.dir);
-        copy_cstr(&mut out.title, &self.title);
-        out
-    }
-}
-
-fn copy_cstr<const N: usize>(dst: &mut [c_char; N], src: &[u8]) {
-    dst.fill(0);
-    if N == 0 {
-        return;
-    }
-    let n = src.len().min(N - 1);
-    for (d, &b) in dst[..n].iter_mut().zip(&src[..n]) {
-        *d = b as c_char;
-    }
+pub struct WriteItem {
+    pub dir: Vec<u8>,
+    pub title: Vec<u8>,
+    pub access: u32,
+    pub data: [u8; PN_AMIIBO_AREA_SIZE],
+    pub writes: u16,
+    pub written: PnAmiiboDate,
 }
 
 fn trunc_bytes(src: &[u8], max_len: usize) -> Vec<u8> {
@@ -497,7 +409,7 @@ impl Tag {
     }
 }
 
-struct AmiiboStand {
+pub struct AmiiboStand {
     lib: i32,
     state: i32,
     mount: i32,
@@ -516,7 +428,8 @@ struct AmiiboStand {
 }
 
 impl AmiiboStand {
-    fn new() -> Self {
+    #[allow(clippy::new_without_default)] // for a static
+    pub const fn new() -> Self {
         Self {
             lib: 0,
             state: PN_AMIIBO_STATE_INIT,
@@ -536,15 +449,15 @@ impl AmiiboStand {
         }
     }
 
-    fn init(&mut self) {
+    pub fn init(&mut self) {
         self.lib = 1;
     }
 
-    fn lib_state(&self) -> i32 {
+    pub fn lib_state(&self) -> i32 {
         self.lib
     }
 
-    fn device_state(&self) -> i32 {
+    pub fn device_state(&self) -> i32 {
         self.state
     }
 
@@ -565,15 +478,15 @@ impl AmiiboStand {
         }
     }
 
-    fn place(&mut self, desc: &[u8]) -> PnAmiiboPlaceResult {
+    pub fn place(&mut self, desc: &[u8]) -> PnAmiiboPlaceResult {
         let Some(tag) = parse_desc(desc) else {
             return PnAmiiboPlaceResult::default();
         };
-        let mut res = PnAmiiboPlaceResult::default();
-        copy_cstr(&mut res.key, &tag.key);
-        let note = tag.format_areas_note();
-        copy_cstr(&mut res.areas_note, note.as_bytes());
-
+        let mut res = PnAmiiboPlaceResult {
+            key: tag.key.clone(),
+            areas_note: tag.format_areas_note(),
+            ..Default::default()
+        };
         if self.on.is_some() {
             let lr = self.lift();
             res.deactivate = lr.deactivate;
@@ -593,13 +506,13 @@ impl AmiiboStand {
         res
     }
 
-    fn remove(&mut self) -> PnAmiiboLiftResult {
+    pub fn remove(&mut self) -> PnAmiiboLiftResult {
         self.ready = None;
         self.find_at = 0;
         self.lift()
     }
 
-    fn start_detection(&mut self, now_ns: u64) -> bool {
+    pub fn start_detection(&mut self, now_ns: u64) -> bool {
         if self.state != PN_AMIIBO_STATE_FOUND && self.state != PN_AMIIBO_STATE_MOUNTED {
             self.state = PN_AMIIBO_STATE_SEARCH;
             self.search = self.search.wrapping_add(1);
@@ -612,7 +525,7 @@ impl AmiiboStand {
         false
     }
 
-    fn stop_detection(&mut self) -> PnAmiiboLiftResult {
+    pub fn stop_detection(&mut self) -> PnAmiiboLiftResult {
         let lr = self.lift();
         self.state = PN_AMIIBO_STATE_INIT;
         self.search_at = 0;
@@ -620,7 +533,7 @@ impl AmiiboStand {
         lr
     }
 
-    fn finalize(&mut self) -> PnAmiiboLiftResult {
+    pub fn finalize(&mut self) -> PnAmiiboLiftResult {
         let lr = self.lift();
         self.state = PN_AMIIBO_STATE_INIT;
         self.lib = 0;
@@ -629,7 +542,7 @@ impl AmiiboStand {
         lr
     }
 
-    fn mount(&mut self, target: i32) -> u32 {
+    pub fn mount(&mut self, target: i32) -> u32 {
         if self.on.is_none() {
             return PN_AMIIBO_RES_TAG_GONE;
         }
@@ -649,7 +562,7 @@ impl AmiiboStand {
         PN_AMIIBO_RES_OK
     }
 
-    fn unmount(&mut self, now_ns: u64) -> (u32, bool) {
+    pub fn unmount(&mut self, now_ns: u64) -> (u32, bool) {
         if self.on.is_none() {
             return (PN_AMIIBO_RES_TAG_GONE, false);
         }
@@ -674,14 +587,14 @@ impl AmiiboStand {
         PN_AMIIBO_RES_OK
     }
 
-    fn tag_info(&self) -> Result<[u8; PN_AMIIBO_TAG_INFO_SIZE], u32> {
+    pub fn tag_info(&self) -> Result<[u8; PN_AMIIBO_TAG_INFO_SIZE], u32> {
         let Some(tag) = self.on.as_deref() else {
             return Err(PN_AMIIBO_RES_TAG_GONE);
         };
         Ok(tag.pack_tag_info())
     }
 
-    fn model_info(&self) -> Result<[u8; PN_AMIIBO_MODEL_INFO_SIZE], u32> {
+    pub fn model_info(&self) -> Result<[u8; PN_AMIIBO_MODEL_INFO_SIZE], u32> {
         let r = self.mounted(0);
         if r != PN_AMIIBO_RES_OK {
             return Err(r);
@@ -689,7 +602,7 @@ impl AmiiboStand {
         Ok(self.on.as_deref().unwrap().pack_model_info())
     }
 
-    fn common_info(&self) -> Result<[u8; PN_AMIIBO_COMMON_INFO_SIZE], u32> {
+    pub fn common_info(&self) -> Result<[u8; PN_AMIIBO_COMMON_INFO_SIZE], u32> {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return Err(r);
@@ -697,7 +610,7 @@ impl AmiiboStand {
         Ok(self.on.as_deref().unwrap().pack_common_info())
     }
 
-    fn register_info(&self) -> Result<[u8; PN_AMIIBO_REGISTER_INFO_SIZE], u32> {
+    pub fn register_info(&self) -> Result<[u8; PN_AMIIBO_REGISTER_INFO_SIZE], u32> {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return Err(r);
@@ -705,7 +618,7 @@ impl AmiiboStand {
         Ok(self.on.as_deref().unwrap().pack_register_info())
     }
 
-    fn applet_register_info(&self) -> Result<[u8; PN_AMIIBO_REGISTER_INFO_SIZE], u32> {
+    pub fn applet_register_info(&self) -> Result<[u8; PN_AMIIBO_REGISTER_INFO_SIZE], u32> {
         let Some(tag) = self.on.as_deref() else {
             return Err(PN_AMIIBO_RES_TAG_GONE);
         };
@@ -737,7 +650,7 @@ impl AmiiboStand {
         }
     }
 
-    fn open_area(&mut self, access: u32) -> u32 {
+    pub fn open_area(&mut self, access: u32) -> u32 {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return r;
@@ -753,7 +666,7 @@ impl AmiiboStand {
         PN_AMIIBO_RES_OK
     }
 
-    fn get_area(&self, sz: u64) -> Result<(&[u8], u64), u32> {
+    pub fn get_area(&self, sz: u64) -> Result<&[u8], u32> {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return Err(r);
@@ -762,10 +675,11 @@ impl AmiiboStand {
             return Err(PN_AMIIBO_RES_AREA_NONE);
         }
         let k = sz.min(PN_AMIIBO_AREA_SIZE as u64) as usize;
-        Ok((&self.buf[..k], k as u64))
+        Ok(&self.buf[..k])
     }
 
-    fn set_area(&mut self, data: &[u8]) -> u32 {
+    /// `fill` gets the first `size` bytes to write, once nothing speaks against it.
+    pub fn set_area(&mut self, size: u64, fill: impl FnOnce(&mut [u8])) -> u32 {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return r;
@@ -773,16 +687,16 @@ impl AmiiboStand {
         if self.open.is_none() {
             return PN_AMIIBO_RES_AREA_NONE;
         }
-        if data.len() > PN_AMIIBO_AREA_SIZE {
+        if size > PN_AMIIBO_AREA_SIZE as u64 {
             return PN_AMIIBO_RES_WRONG_SIZE;
         }
         self.buf.fill(0);
-        self.buf[..data.len()].copy_from_slice(data);
+        fill(&mut self.buf[..size as usize]);
         self.dirty = true;
         PN_AMIIBO_RES_OK
     }
 
-    fn flush(&mut self) -> (u32, PnAmiiboWriteFlags) {
+    pub fn flush(&mut self) -> (u32, PnAmiiboWriteFlags) {
         let r = self.mounted(PN_AMIIBO_MOUNT_RAM);
         if r != PN_AMIIBO_RES_OK {
             return (r, PnAmiiboWriteFlags::default());
@@ -800,7 +714,7 @@ impl AmiiboStand {
         (PN_AMIIBO_RES_OK, PnAmiiboWriteFlags::default())
     }
 
-    fn create_area_from(
+    pub fn create_area_from(
         &mut self,
         access: u32,
         size: u32,
@@ -866,11 +780,8 @@ impl AmiiboStand {
         })
     }
 
-    fn tick(
-        &mut self,
-        now_ns: u64,
-        pop_write: bool,
-    ) -> (PnAmiiboTickResult, Option<PnAmiiboWrite>) {
+    /// Moves the find and lift timers on, and takes one write from the queue.
+    pub fn tick(&mut self, now_ns: u64) -> (PnAmiiboTickResult, Option<WriteItem>) {
         let mut res = PnAmiiboTickResult::default();
         if self.find_at != 0 && now_ns >= self.find_at {
             self.find_at = 0;
@@ -890,12 +801,7 @@ impl AmiiboStand {
                 res.dropped_dirty = lr.dropped_dirty;
             }
         }
-        let write = if pop_write {
-            self.writes.pop_front().map(|w| w.to_c())
-        } else {
-            None
-        };
-        res.has_write = write.is_some();
+        let write = self.writes.pop_front();
         res.more_writes = !self.writes.is_empty();
         let mut next = 0u64;
         if self.find_at != 0 {
@@ -908,7 +814,7 @@ impl AmiiboStand {
         (res, write)
     }
 
-    fn status(&self, enabled: i32, now_ns: u64) -> Vec<u8> {
+    pub fn status(&self, enabled: bool, now_ns: u64) -> Vec<u8> {
         let ms = if self.state == PN_AMIIBO_STATE_SEARCH && self.search_at != 0 {
             now_ns.saturating_sub(self.search_at) / 1_000_000
         } else {
@@ -918,8 +824,11 @@ impl AmiiboStand {
         let ready_key = self.ready.as_deref().map_or(&[][..], |t| t.key.as_slice());
         let mut out = Vec::with_capacity(192);
         let head = format!(
-            "enabled={enabled}\nlib={}\nstate={}\nsearch={}\nsearching_ms={ms}\non=",
-            self.lib, self.state, self.search
+            "enabled={}\nlib={}\nstate={}\nsearch={}\nsearching_ms={ms}\non=",
+            u8::from(enabled),
+            self.lib,
+            self.state,
+            self.search
         );
         out.extend_from_slice(head.as_bytes());
         out.extend_from_slice(on_key);
@@ -931,371 +840,9 @@ impl AmiiboStand {
     }
 }
 
-static STAND: LazyLock<Mutex<AmiiboStand>> = LazyLock::new(|| Mutex::new(AmiiboStand::new()));
-
-fn lock_stand() -> MutexGuard<'static, AmiiboStand> {
-    STAND.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn ffi_guard<T>(default: T, f: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(default)
-}
-
-/// Marks the `nn::nfp` library initialized (`lib = 1`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_init() {
-    ffi_guard((), || {
-        lock_stand().init();
-    });
-}
-
-/// Returns the `nn::nfp` library state (`0` uninitialized, `1` initialized).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_lib_state() -> i32 {
-    ffi_guard(0, || lock_stand().lib_state())
-}
-
-/// Finalizes the `nn::nfp` library: lifts any tag on the stand, resets state to `INIT`, and sets `lib = 0`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_finalize() -> PnAmiiboLiftResult {
-    ffi_guard(PnAmiiboLiftResult::default(), || lock_stand().finalize())
-}
-
-/// Returns the current `nn::nfp::DeviceState`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_device_state() -> i32 {
-    ffi_guard(PN_AMIIBO_STATE_INIT, || lock_stand().device_state())
-}
-
-/// Parses an app amiibo description and places it on the stand (or queues it as ready).
-///
-/// # Safety
-/// `desc` must be null or a valid NUL-terminated C string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_place(desc: *const c_char) -> PnAmiiboPlaceResult {
-    ffi_guard(PnAmiiboPlaceResult::default(), || {
-        if desc.is_null() {
-            return PnAmiiboPlaceResult::default();
-        }
-        // SAFETY: `desc` is non-null and NUL-terminated per contract.
-        let bytes = unsafe { CStr::from_ptr(desc) }.to_bytes();
-        lock_stand().place(bytes)
-    })
-}
-
-/// Removes both any tag on the stand and any tag placed in advance.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_remove() -> PnAmiiboLiftResult {
-    ffi_guard(PnAmiiboLiftResult::default(), || lock_stand().remove())
-}
-
-/// Starts tag detection at `now_ns`; returns `true` when the helper thread should be woken for a pending find deadline.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_start_detection(now_ns: u64) -> bool {
-    ffi_guard(false, || lock_stand().start_detection(now_ns))
-}
-
-/// Stops tag detection and lifts any tag currently on the stand.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_stop_detection() -> PnAmiiboLiftResult {
-    ffi_guard(PnAmiiboLiftResult::default(), || {
-        lock_stand().stop_detection()
-    })
-}
-
-/// Mounts the tag on the stand with `target` (0 defaults to `ROM | RAM`).
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_mount(target: i32) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || lock_stand().mount(target))
-}
-
-/// Unmounts the tag on the stand and arms the 1 s lift timer from `now_ns`.
-///
-/// # Safety
-/// `wake_ticker` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_unmount(now_ns: u64, wake_ticker: *mut bool) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        let (r, wake) = lock_stand().unmount(now_ns);
-        if !wake_ticker.is_null() {
-            // SAFETY: caller guarantees `wake_ticker` is writable when non-null.
-            unsafe { wake_ticker.write(wake) };
-        }
-        r
-    })
-}
-
-/// Packs `nn::nfp::TagInfo` (0x58 bytes) into `out`.
-///
-/// # Safety
-/// `out` must be null or writable for `PN_AMIIBO_TAG_INFO_SIZE` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_tag_info(out: *mut u8) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_TAG_GONE, || match lock_stand().tag_info() {
-        Ok(bytes) => {
-            if !out.is_null() {
-                // SAFETY: `out` has `PN_AMIIBO_TAG_INFO_SIZE` writable bytes per contract.
-                unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-            }
-            PN_AMIIBO_RES_OK
-        }
-        Err(r) => r,
-    })
-}
-
-/// Packs `nn::nfp::ModelInfo` (0x40 bytes) into `out`.
-///
-/// # Safety
-/// `out` must be null or writable for `PN_AMIIBO_MODEL_INFO_SIZE` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_model_info(out: *mut u8) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        match lock_stand().model_info() {
-            Ok(bytes) => {
-                if !out.is_null() {
-                    // SAFETY: `out` has `PN_AMIIBO_MODEL_INFO_SIZE` writable bytes per contract.
-                    unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-                }
-                PN_AMIIBO_RES_OK
-            }
-            Err(r) => r,
-        }
-    })
-}
-
-/// Packs `nn::nfp::CommonInfo` (0x40 bytes) into `out`.
-///
-/// # Safety
-/// `out` must be null or writable for `PN_AMIIBO_COMMON_INFO_SIZE` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_common_info(out: *mut u8) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        match lock_stand().common_info() {
-            Ok(bytes) => {
-                if !out.is_null() {
-                    // SAFETY: `out` has `PN_AMIIBO_COMMON_INFO_SIZE` writable bytes per contract.
-                    unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-                }
-                PN_AMIIBO_RES_OK
-            }
-            Err(r) => r,
-        }
-    })
-}
-
-/// Packs `nn::nfp::RegisterInfo` (0x100 bytes) into `out` when mounted with RAM.
-///
-/// # Safety
-/// `out` must be null or writable for `PN_AMIIBO_REGISTER_INFO_SIZE` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_register_info(out: *mut u8) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        match lock_stand().register_info() {
-            Ok(bytes) => {
-                if !out.is_null() {
-                    // SAFETY: `out` has `PN_AMIIBO_REGISTER_INFO_SIZE` writable bytes per contract.
-                    unsafe { out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-                }
-                PN_AMIIBO_RES_OK
-            }
-            Err(r) => r,
-        }
-    })
-}
-
-/// Checks whether a tag is on the stand for the settings applets, optionally packing
-/// `nn::nfp::RegisterInfo` (0x100 bytes) into `reg_out`.
-///
-/// # Safety
-/// `reg_out` must be null or writable for `PN_AMIIBO_REGISTER_INFO_SIZE` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_applet_register_info(reg_out: *mut u8) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_TAG_GONE, || {
-        match lock_stand().applet_register_info() {
-            Ok(bytes) => {
-                if !reg_out.is_null() {
-                    // SAFETY: `reg_out` has `PN_AMIIBO_REGISTER_INFO_SIZE` writable bytes per contract.
-                    unsafe { reg_out.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
-                }
-                PN_AMIIBO_RES_OK
-            }
-            Err(r) => r,
-        }
-    })
-}
-
-/// Opens the application area for `access` on the mounted tag.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_hz_amiibo_open_area(access: u32) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || lock_stand().open_area(access))
-}
-
-/// Reads up to `sz` bytes from the open application area into `buf`.
-///
-/// # Safety
-/// `buf` must be writable for `min(sz, PN_AMIIBO_AREA_SIZE)` bytes when `sz > 0`, and
-/// `out_written` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_get_area(
-    buf: *mut u8,
-    sz: u64,
-    out_written: *mut u64,
-) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        let stand = lock_stand();
-        match stand.get_area(sz) {
-            Ok((src, k)) => {
-                if k > 0 && !buf.is_null() {
-                    // SAFETY: `buf` is writable for `k` bytes per contract.
-                    unsafe { buf.copy_from_nonoverlapping(src.as_ptr(), k as usize) };
-                }
-                if !out_written.is_null() {
-                    // SAFETY: `out_written` is writable when non-null.
-                    unsafe { out_written.write(k) };
-                }
-                PN_AMIIBO_RES_OK
-            }
-            Err(r) => {
-                if !out_written.is_null() {
-                    // SAFETY: `out_written` is writable when non-null.
-                    unsafe { out_written.write(0) };
-                }
-                r
-            }
-        }
-    })
-}
-
-/// Stages `sz` bytes into the open application area buffer until `Flush`.
-///
-/// # Safety
-/// `buf` must be readable for `sz` bytes when `sz > 0`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_set_area(buf: *const u8, sz: u64) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        let mut stand = lock_stand();
-        let r = stand.mounted(PN_AMIIBO_MOUNT_RAM);
-        if r != PN_AMIIBO_RES_OK {
-            return r;
-        }
-        if stand.open.is_none() {
-            return PN_AMIIBO_RES_AREA_NONE;
-        }
-        if sz > PN_AMIIBO_AREA_SIZE as u64 {
-            return PN_AMIIBO_RES_WRONG_SIZE;
-        }
-        let data = if sz == 0 {
-            &[]
-        } else if buf.is_null() {
-            return PN_AMIIBO_RES_WRONG_SIZE;
-        } else {
-            // SAFETY: all preconditions passed; `buf` is non-null and readable for `sz` bytes per contract.
-            unsafe { slice::from_raw_parts(buf, sz as usize) }
-        };
-        stand.set_area(data)
-    })
-}
-
-/// Flushes dirty changes in the open area back to the tag and queues a helper-thread write.
-///
-/// # Safety
-/// `out_flags` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_flush(out_flags: *mut PnAmiiboWriteFlags) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        let (r, flags) = lock_stand().flush();
-        if !out_flags.is_null() {
-            // SAFETY: `out_flags` is writable when non-null.
-            unsafe { out_flags.write(flags) };
-        }
-        r
-    })
-}
-
-/// Creates (or recreates when `recreate` is true) the application area for `access` and queues a write.
-///
-/// # Safety
-/// `data` must be null or readable for `size` bytes (when `size <= PN_AMIIBO_AREA_SIZE`), and
-/// `out_flags` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_create_area(
-    access: u32,
-    data: *const u8,
-    size: u32,
-    recreate: bool,
-    out_flags: *mut PnAmiiboWriteFlags,
-) -> u32 {
-    ffi_guard(PN_AMIIBO_RES_WRONG_STATE, || {
-        let (r, flags) = lock_stand().create_area_from(access, size, recreate, |dst| {
-            if !data.is_null() && !dst.is_empty() {
-                // SAFETY: all preconditions (`mounted`, `size <= PN_AMIIBO_AREA_SIZE`,
-                // not `AREA_EXISTS`) passed; `data` is non-null and readable for `dst.len()` bytes.
-                let src = unsafe { slice::from_raw_parts(data, dst.len()) };
-                dst.copy_from_slice(src);
-            }
-        });
-        if !out_flags.is_null() {
-            // SAFETY: `out_flags` is writable when non-null.
-            unsafe { out_flags.write(flags) };
-        }
-        r
-    })
-}
-
-/// Advances find/lift timers at `now_ns` and pops one queued write into `write_out` if present.
-///
-/// # Safety
-/// `write_out` must be null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_tick(
-    now_ns: u64,
-    write_out: *mut PnAmiiboWrite,
-) -> PnAmiiboTickResult {
-    ffi_guard(PnAmiiboTickResult::default(), || {
-        let (res, write) = lock_stand().tick(now_ns, !write_out.is_null());
-        if let Some(w) = write {
-            // SAFETY: `write_out` is non-null (checked above) and writable per contract.
-            unsafe { write_out.write(w) };
-        }
-        res
-    })
-}
-
-/// Formats the app status `key=value` lines into `out` (up to `cap` bytes including NUL),
-/// returning the full formatted byte length (matching `snprintf`).
-///
-/// # Safety
-/// `out` must be null or writable for `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_hz_amiibo_status(
-    enabled: i32,
-    now_ns: u64,
-    out: *mut c_char,
-    cap: usize,
-) -> usize {
-    if !out.is_null() && cap > 0 {
-        // SAFETY: `cap > 0` and `out` is writable for `cap` bytes per contract.
-        unsafe { out.write(0) };
-    }
-    ffi_guard(0, || {
-        let bytes = lock_stand().status(enabled, now_ns);
-        if !out.is_null() && cap > 0 {
-            let n = bytes.len().min(cap - 1);
-            for (i, &b) in bytes[..n].iter().enumerate() {
-                // SAFETY: `i < cap - 1 < cap` and `out` is writable for `cap` bytes.
-                unsafe { out.add(i).write(b as c_char) };
-            }
-            // SAFETY: `n < cap` and `out` is writable for `cap` bytes.
-            unsafe { out.add(n).write(0) };
-        }
-        bytes.len()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CString;
 
     fn sample_mii_hex() -> String {
         let mut s = String::with_capacity(MII_SIZE * 2);
@@ -1312,10 +859,32 @@ mod tests {
         )
     }
 
-    fn cstr_to_string(buf: &[c_char]) -> String {
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        let bytes: Vec<u8> = buf[..len].iter().map(|&c| c as u8).collect();
-        String::from_utf8(bytes).unwrap()
+    fn set(stand: &mut AmiiboStand, data: &[u8]) -> u32 {
+        stand.set_area(data.len() as u64, |to| to.copy_from_slice(data))
+    }
+
+    /// The game's pointer is not read before everything else was looked at.
+    #[test]
+    fn nothing_is_filled_on_an_error() {
+        let mut stand = AmiiboStand::new();
+        let set = |stand: &mut AmiiboStand| stand.set_area(4, |_| unreachable!());
+        let create = |stand: &mut AmiiboStand, access| {
+            let (result, flags) = stand.create_area_from(access, 4, false, |_| unreachable!());
+            assert!(!flags.queued);
+            result
+        };
+        assert_eq!(set(&mut stand), PN_AMIIBO_RES_TAG_GONE);
+        assert_eq!(create(&mut stand, 1), PN_AMIIBO_RES_TAG_GONE);
+        stand.start_detection(1_000_000);
+        stand.place(sample_desc("area=00000001:deadbeef\n").as_bytes());
+        assert_eq!(set(&mut stand), PN_AMIIBO_RES_WRONG_STATE);
+        assert_eq!(create(&mut stand, 1), PN_AMIIBO_RES_WRONG_STATE);
+        assert_eq!(stand.mount(0), PN_AMIIBO_RES_OK);
+        assert_eq!(set(&mut stand), PN_AMIIBO_RES_AREA_NONE);
+        assert_eq!(create(&mut stand, 1), PN_AMIIBO_RES_AREA_EXISTS);
+        let size = PN_AMIIBO_AREA_SIZE as u32 + 1;
+        let (result, _) = stand.create_area_from(2, size, false, |_| unreachable!());
+        assert_eq!(result, PN_AMIIBO_RES_WRONG_SIZE);
     }
 
     #[test]
@@ -1532,8 +1101,8 @@ mod tests {
         assert!(p.activate);
         assert!(!p.deactivate);
         assert!(!p.dropped_dirty);
-        assert_eq!(cstr_to_string(&p.key), "test-one");
-        assert_eq!(cstr_to_string(&p.areas_note), "game data on it: 00000001");
+        assert_eq!(p.key, b"test-one");
+        assert_eq!(p.areas_note, "game data on it: 00000001");
         assert_eq!(stand.device_state(), PN_AMIIBO_STATE_FOUND);
 
         // StartDetection while FOUND is a no-op
@@ -1563,12 +1132,12 @@ mod tests {
         let (r, wake) = stand.unmount(20_000_000_000);
         assert_eq!(r, PN_AMIIBO_RES_OK);
         assert!(wake);
-        let (t1, _) = stand.tick(20_500_000_000, true);
+        let (t1, _) = stand.tick(20_500_000_000);
         assert!(!t1.deactivate);
         assert_eq!(t1.next_deadline_ns, 20_000_000_000 + PN_AMIIBO_LIFT_NS);
         assert_eq!(stand.device_state(), PN_AMIIBO_STATE_FOUND);
 
-        let (t2, _) = stand.tick(20_000_000_000 + PN_AMIIBO_LIFT_NS, true);
+        let (t2, _) = stand.tick(20_000_000_000 + PN_AMIIBO_LIFT_NS);
         assert!(t2.deactivate);
         assert!(!t2.dropped_dirty);
         assert_eq!(t2.next_deadline_ns, 0);
@@ -1586,20 +1155,20 @@ mod tests {
         assert_eq!(p.result, 2);
         assert!(!p.activate);
         assert!(!p.deactivate);
-        assert_eq!(cstr_to_string(&p.areas_note), "no game data on it");
+        assert_eq!(p.areas_note, "no game data on it");
 
         // StartDetection arms 300ms find timer and returns wake=true
         assert!(stand.start_detection(5_000_000_000));
         assert_eq!(stand.device_state(), PN_AMIIBO_STATE_SEARCH);
 
         // Before 300ms: still searching
-        let (t1, _) = stand.tick(5_200_000_000, true);
+        let (t1, _) = stand.tick(5_200_000_000);
         assert!(!t1.activate);
         assert_eq!(t1.next_deadline_ns, 5_000_000_000 + PN_AMIIBO_FIND_NS);
         assert_eq!(stand.device_state(), PN_AMIIBO_STATE_SEARCH);
 
         // At 300ms: promoted from ready to on, activate=true
-        let (t2, _) = stand.tick(5_000_000_000 + PN_AMIIBO_FIND_NS, true);
+        let (t2, _) = stand.tick(5_000_000_000 + PN_AMIIBO_FIND_NS);
         assert!(t2.activate);
         assert_eq!(t2.next_deadline_ns, 0);
         assert_eq!(stand.device_state(), PN_AMIIBO_STATE_FOUND);
@@ -1624,7 +1193,7 @@ mod tests {
             stand.place(desc.as_bytes());
             assert_eq!(stand.mount(0), PN_AMIIBO_RES_OK);
             assert_eq!(stand.open_area(1), PN_AMIIBO_RES_OK);
-            assert_eq!(stand.set_area(&[9, 8, 7]), PN_AMIIBO_RES_OK);
+            assert_eq!(set(&mut stand, &[9, 8, 7]), PN_AMIIBO_RES_OK);
 
             let (deact, dirty) = match mode {
                 0 => {
@@ -1718,21 +1287,19 @@ mod tests {
 
         // Get/Set before Open -> AREA_NONE
         assert_eq!(stand.get_area(16).unwrap_err(), PN_AMIIBO_RES_AREA_NONE);
-        assert_eq!(stand.set_area(&[1, 2]), PN_AMIIBO_RES_AREA_NONE);
+        assert_eq!(set(&mut stand, &[1, 2]), PN_AMIIBO_RES_AREA_NONE);
 
         // Open existing area and read back
         assert_eq!(stand.open_area(1), PN_AMIIBO_RES_OK);
-        let (data, got) = stand.get_area(0x100).unwrap();
-        assert_eq!(got, PN_AMIIBO_AREA_SIZE as u64);
+        let data = stand.get_area(0x100).unwrap();
+        assert_eq!(data.len(), PN_AMIIBO_AREA_SIZE);
         assert_eq!(&data[..4], &[0xa1, 0xa2, 0xa3, 0]);
         // Partial read
-        let (part, pgot) = stand.get_area(2).unwrap();
-        assert_eq!(pgot, 2);
-        assert_eq!(part, &[0xa1, 0xa2]);
+        assert_eq!(stand.get_area(2).unwrap(), &[0xa1, 0xa2]);
 
         // Set too large -> WRONG_SIZE
         assert_eq!(
-            stand.set_area(&[0u8; PN_AMIIBO_AREA_SIZE + 1]),
+            stand.set_area(PN_AMIIBO_AREA_SIZE as u64 + 1, |_| unreachable!()),
             PN_AMIIBO_RES_WRONG_SIZE
         );
 
@@ -1742,7 +1309,7 @@ mod tests {
         assert!(!wf.queued);
 
         // Set + Flush queues write, bumps writes and updates written date to today
-        assert_eq!(stand.set_area(&[9, 8, 7, 6]), PN_AMIIBO_RES_OK);
+        assert_eq!(set(&mut stand, &[9, 8, 7, 6]), PN_AMIIBO_RES_OK);
         let (r, wf) = stand.flush();
         assert_eq!(r, PN_AMIIBO_RES_OK);
         assert!(wf.queued);
@@ -1762,8 +1329,7 @@ mod tests {
         let (r, wf) = stand.create_area(1, Some(&[4, 5]), 2, true);
         assert_eq!(r, PN_AMIIBO_RES_OK);
         assert!(wf.queued);
-        let (data, _) = stand.get_area(4).unwrap();
-        assert_eq!(data, &[4, 5, 0, 0]);
+        assert_eq!(stand.get_area(4).unwrap(), &[4, 5, 0, 0]);
 
         // Fill up to 16 areas and then create a 17th -> evicts index 0 (access 1)
         // Also overflows the 8-entry write queue!
@@ -1790,23 +1356,20 @@ mod tests {
         // Write queue kept the 8 newest writes (access 10..=17)
         assert_eq!(stand.writes.len(), PN_AMIIBO_MAX_WRITES);
         for expected_access in 10u32..=17 {
-            let (tr, w) = stand.tick(200, true);
-            assert!(tr.has_write);
+            let (tr, w) = stand.tick(200);
             let w = w.unwrap();
             assert_eq!(w.access, expected_access);
-            assert_eq!(cstr_to_string(&w.dir), "/data/amiibo/1");
-            assert_eq!(cstr_to_string(&w.title), "deadbeefcafebabe");
+            assert_eq!(w.dir, b"/data/amiibo/1");
+            assert_eq!(w.title, b"deadbeefcafebabe");
             assert_eq!(tr.more_writes, expected_access < 17);
         }
-        let (tr, w) = stand.tick(300, true);
-        assert!(!tr.has_write);
-        assert!(w.is_none());
+        assert!(stand.tick(300).1.is_none());
     }
 
     #[test]
     fn status_formatting_matches_exact_layout() {
         let mut stand = AmiiboStand::new();
-        let s0 = String::from_utf8(stand.status(0, 10_000_000)).unwrap();
+        let s0 = String::from_utf8(stand.status(false, 10_000_000)).unwrap();
         assert_eq!(
             s0,
             "enabled=0\nlib=0\nstate=0\nsearch=0\nsearching_ms=0\non=\nready=\nreads=0\naccess=00000000\n"
@@ -1814,7 +1377,7 @@ mod tests {
 
         stand.init();
         stand.start_detection(1_000_000_000);
-        let s1 = String::from_utf8(stand.status(1, 1_045_500_000)).unwrap();
+        let s1 = String::from_utf8(stand.status(true, 1_045_500_000)).unwrap();
         assert_eq!(
             s1,
             "enabled=1\nlib=1\nstate=1\nsearch=1\nsearching_ms=45\non=\nready=\nreads=0\naccess=00000000\n"
@@ -1823,165 +1386,10 @@ mod tests {
         stand.place(sample_desc("").as_bytes());
         stand.mount(0);
         let _ = stand.open_area(0x0a0b_0c0d);
-        let s2 = String::from_utf8(stand.status(1, 2_000_000_000)).unwrap();
+        let s2 = String::from_utf8(stand.status(true, 2_000_000_000)).unwrap();
         assert_eq!(
             s2,
             "enabled=1\nlib=1\nstate=4\nsearch=1\nsearching_ms=0\non=test-one\nready=\nreads=1\naccess=0a0b0c0d\n"
         );
-    }
-
-    static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-    #[test]
-    fn ffi_smoke_and_status_truncation() {
-        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        // Test the C FFI entry points end-to-end against the global stand and clean up after.
-        pn_hz_amiibo_finalize();
-        pn_hz_amiibo_remove();
-
-        pn_hz_amiibo_init();
-        assert_eq!(pn_hz_amiibo_lib_state(), 1);
-        assert!(!pn_hz_amiibo_start_detection(1_000_000));
-        assert_eq!(pn_hz_amiibo_device_state(), PN_AMIIBO_STATE_SEARCH);
-
-        let cdesc = CString::new(sample_desc("area=00000001:deadbeef\n")).unwrap();
-        // SAFETY: valid C string.
-        let pr = unsafe { pn_hz_amiibo_place(cdesc.as_ptr()) };
-        assert_eq!(pr.result, 1);
-        assert!(pr.activate);
-
-        let mut ti = [0u8; PN_AMIIBO_TAG_INFO_SIZE];
-        // SAFETY: `ti` has `PN_AMIIBO_TAG_INFO_SIZE` bytes.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_tag_info(ti.as_mut_ptr()) },
-            PN_AMIIBO_RES_OK
-        );
-        assert_eq!(ti[10], 7);
-
-        assert_eq!(pn_hz_amiibo_mount(0), PN_AMIIBO_RES_OK);
-        assert_eq!(pn_hz_amiibo_open_area(1), PN_AMIIBO_RES_OK);
-
-        let mut buf = [0u8; 4];
-        let mut written = 0u64;
-        // SAFETY: valid pointers.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_get_area(buf.as_mut_ptr(), 4, &mut written) },
-            PN_AMIIBO_RES_OK
-        );
-        assert_eq!(written, 4);
-        assert_eq!(buf, [0xde, 0xad, 0xbe, 0xef]);
-
-        // Status truncation returns full length and NUL-terminates within cap
-        let mut small = [0 as c_char; 16];
-        // SAFETY: `small` is 16 bytes.
-        let full_len =
-            unsafe { pn_hz_amiibo_status(1, 2_000_000, small.as_mut_ptr(), small.len()) };
-        assert!(full_len > small.len());
-        assert_eq!(small[15], 0);
-        assert_eq!(cstr_to_string(&small), "enabled=1\nlib=1");
-
-        pn_hz_amiibo_remove();
-        pn_hz_amiibo_finalize();
-        assert_eq!(pn_hz_amiibo_lib_state(), 0);
-    }
-
-    #[test]
-    fn ffi_set_area_error_precedence_with_null_buf() {
-        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        pn_hz_amiibo_finalize();
-        pn_hz_amiibo_remove();
-
-        // Unplaced -> TAG_GONE (even with null buf)
-        // SAFETY: error path returns before reading `buf`.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_set_area(std::ptr::null(), 4) },
-            PN_AMIIBO_RES_TAG_GONE
-        );
-
-        pn_hz_amiibo_init();
-        pn_hz_amiibo_start_detection(1_000_000);
-        let cdesc = CString::new(sample_desc("area=00000001:deadbeef\n")).unwrap();
-        // SAFETY: valid C string.
-        let pr = unsafe { pn_hz_amiibo_place(cdesc.as_ptr()) };
-        assert_eq!(pr.result, 1);
-
-        // Placed but unmounted -> WRONG_STATE
-        // SAFETY: error path returns before reading `buf`.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_set_area(std::ptr::null(), 4) },
-            PN_AMIIBO_RES_WRONG_STATE
-        );
-
-        // Mounted with RAM but no area opened -> AREA_NONE
-        assert_eq!(pn_hz_amiibo_mount(0), PN_AMIIBO_RES_OK);
-        // SAFETY: error path returns before reading `buf`.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_set_area(std::ptr::null(), 4) },
-            PN_AMIIBO_RES_AREA_NONE
-        );
-
-        // Area opened -> null buf with sz > 0 returns WRONG_SIZE without dereferencing
-        assert_eq!(pn_hz_amiibo_open_area(1), PN_AMIIBO_RES_OK);
-        // SAFETY: null pointer checked before reading.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_set_area(std::ptr::null(), 4) },
-            PN_AMIIBO_RES_WRONG_SIZE
-        );
-
-        pn_hz_amiibo_remove();
-        pn_hz_amiibo_finalize();
-    }
-
-    #[test]
-    fn ffi_create_area_does_not_deref_on_error() {
-        let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        pn_hz_amiibo_finalize();
-        pn_hz_amiibo_remove();
-
-        let bogus: *const u8 = std::ptr::without_provenance(0x1000);
-        let mut wf = PnAmiiboWriteFlags::default();
-
-        // Unplaced -> TAG_GONE without dereferencing `bogus`
-        // SAFETY: preconditions fail before `bogus` is touched.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_create_area(1, bogus, 4, false, &mut wf) },
-            PN_AMIIBO_RES_TAG_GONE
-        );
-        assert!(!wf.queued);
-
-        pn_hz_amiibo_init();
-        pn_hz_amiibo_start_detection(1_000_000);
-        let cdesc = CString::new(sample_desc("area=00000001:deadbeef\n")).unwrap();
-        // SAFETY: valid C string.
-        let pr = unsafe { pn_hz_amiibo_place(cdesc.as_ptr()) };
-        assert_eq!(pr.result, 1);
-
-        // Placed but unmounted -> WRONG_STATE without dereferencing `bogus`
-        // SAFETY: preconditions fail before `bogus` is touched.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_create_area(1, bogus, 4, false, &mut wf) },
-            PN_AMIIBO_RES_WRONG_STATE
-        );
-
-        // Mounted, existing area with recreate=false -> AREA_EXISTS without dereferencing `bogus`
-        assert_eq!(pn_hz_amiibo_mount(0), PN_AMIIBO_RES_OK);
-        // SAFETY: preconditions fail before `bogus` is touched.
-        assert_eq!(
-            unsafe { pn_hz_amiibo_create_area(1, bogus, 4, false, &mut wf) },
-            PN_AMIIBO_RES_AREA_EXISTS
-        );
-        assert!(!wf.queued);
-
-        // Oversized -> WRONG_SIZE without dereferencing `bogus`
-        // SAFETY: preconditions fail before `bogus` is touched.
-        assert_eq!(
-            unsafe {
-                pn_hz_amiibo_create_area(2, bogus, (PN_AMIIBO_AREA_SIZE + 1) as u32, false, &mut wf)
-            },
-            PN_AMIIBO_RES_WRONG_SIZE
-        );
-
-        pn_hz_amiibo_remove();
-        pn_hz_amiibo_finalize();
     }
 }

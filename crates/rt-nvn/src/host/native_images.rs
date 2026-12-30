@@ -32,7 +32,7 @@ unsafe extern "C" {
         height: *mut u32,
         stride: *mut u32,
     ) -> c_int;
-    // hle_misc.c
+    // host_os/misc.rs
     fn dm_chat_camera_image(
         handle: u32,
         mem: *mut *mut u8,

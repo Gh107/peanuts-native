@@ -645,7 +645,7 @@ impl Default for PnTexConfig {
     }
 }
 
-/// Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `vka_nanscan.c`).
+/// Startup command-execution & NaN-scanner configuration (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PnExecConfig {

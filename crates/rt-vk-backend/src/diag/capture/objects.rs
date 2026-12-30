@@ -47,36 +47,36 @@ struct DescPool {
 /// The objects as the file has them: `cap_pobj`, `cap_prog`, `cap_dpol`.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct PoolRow {
-    index: u32,
-    flags: u32,
-    mem: u64,
-    size: u64,
-    vmode: i32,
-    pad: i32,
+pub(in crate::diag) struct PoolRow {
+    pub index: u32,
+    pub flags: u32,
+    pub mem: u64,
+    pub size: u64,
+    pub vmode: i32,
+    pub pad: i32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct ProgramRow {
-    index: u32,
-    stages: u32,
-    serial: u64,
-    key: [[u8; 8]; 6],
-    ok: u8,
-    pad: [u8; 7],
-    iface: [u64; 6],
+pub(in crate::diag) struct ProgramRow {
+    pub index: u32,
+    pub stages: u32,
+    pub serial: u64,
+    pub key: [[u8; 8]; 6],
+    pub ok: u8,
+    pub pad: [u8; 7],
+    pub iface: [u64; 6],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct DescPoolRow {
-    index: u32,
-    n: i32,
-    pool: u64,
-    offset: i64,
-    texture_base: i32,
-    sampler_base: i32,
+pub(in crate::diag) struct DescPoolRow {
+    pub index: u32,
+    pub n: i32,
+    pub pool: u64,
+    pub offset: i64,
+    pub texture_base: i32,
+    pub sampler_base: i32,
 }
 
 // SAFETY: no gap between the fields.
@@ -465,7 +465,6 @@ impl Capture {
 /// # Safety
 ///
 /// Only from [`super::PnVkbCapHost::record`], with its `capture`; `field` is in its payload.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_cap_addr(
     capture: *mut c_void,
     field: *mut u64,
@@ -487,7 +486,6 @@ pub unsafe extern "C" fn pn_vkb_cap_addr(
 /// # Safety
 ///
 /// As [`pn_vkb_cap_addr`]; `payload` is the record's.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_cap_obj(
     capture: *mut c_void,
     kind: c_int,

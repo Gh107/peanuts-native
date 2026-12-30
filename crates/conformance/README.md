@@ -134,8 +134,8 @@ replays the CLI, combine and repeated-judge cases against expected outputs in
 `tests/golden/{compare,rejudge,combine,repeated}.json` (exit code, stdout and
 stderr byte for byte; run with `UPDATE_GOLDEN=1` to refresh them). The golden
 reports are reduced to the fields the judge and combiner read so the fixtures
-stay reviewable. `c_limits_match_scenarios_toml` in `tests/judging.rs` extracts
-each numeric C limit from `vka_conformance.c` and compares it with the matching
+stay reviewable. `device_limits_match_scenarios_toml` in `tests/judging.rs` extracts
+each numeric limit of the suite's checks (`rt-vk-backend` `src/diag/host/conformance/`) and compares it with the matching
 `scenarios.toml` budget, so a drift between the device checks and the off-device
 budgets fails the test.
 

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	peanuts_placed_probe			moved	crates/rt-vk-backend/src/memory/placed_probe.rs::pn_vkb_placed_works	tests/test_placed_memory_probe.py::PlacedMemoryProbeTest.test_advertised_but_broken_maps	

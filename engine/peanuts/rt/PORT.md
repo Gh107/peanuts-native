@@ -520,8 +520,8 @@ update first, then the base; `list` merges the two directories, the base's child
 update does not name them. An update package already holds a full RomFS (peanuts-docs/development/android/NUP.md), so the
 base is a safety net; a base without a RomFS (Pokopia) is simply absent ("+ base (none: ...)").
 Raw entries: pread at the extent; zstd entries: `nup_z_get` on open, held until `close`
-(`nup_z_put`), memcpy from the decompressed buffer. peanuts.c: a DM_ROMFS that `pn_nup_is_spec`
-accepts goes through the provider; a folder keeps the base-folder rule as before. The Android host supplies the image operations from hle_fs.c with PN_NUP_PROVIDER.
+(`nup_z_put`), memcpy from the decompressed buffer. rt-companion's host/runtime.rs: a DM_ROMFS that `pn_nup_is_spec`
+accepts goes through the provider; a folder keeps the base-folder rule as before. The Android host supplies the image operations from host_os/fs.rs with PN_NUP_PROVIDER.
 
 Tests (work dir <work dir>/nup-romfs-work): `rt_test <LA pkg> out
 <romfs>` and `... --provider` (a POSIX open/pread/readdir provider over the same folder, rt_test.cpp
@@ -558,7 +558,7 @@ Lifted files touched: mod_romfs_sources.cpp (the `BuildBase` row above) and mod_
   accessor, they do not fault).
 - **Mods' folders** (`PnRtConfig::romfs_overlay_dirs`, the host's DM_ROMFS_OVERLAY): "romfs:" is a
   `LayeredDir` (shim.cpp) of those folders over the game's RomFS, the first wins; a folder that is
-  missing is skipped and names are matched exactly, as the game's own mount does (hle_fs.c).
+  missing is skipped and names are matched exactly, as the game's own mount does (host_os/fs.rs).
   "base:" stays the game's RomFS alone.
 - **Module values in the log** (mod_module_host.cpp, Peanuts' hunks): integers whose name ends in
   `_failures`, `_hidden`, `_supported`, `_request` or `_version` and texts whose name ends in `.diag`
@@ -694,7 +694,7 @@ A custom build folder stores the normal pack at `<title>/pack` and a code-mod va
 companion remains at `<title>/peanuts`. The host previously searched only beside the running pack and beside the dump's work folder; neither
 is the installed location for that variant. The search now includes the normal pack's companion root for the recognized 12-hex-digit variant
 layout. Title matching, active-before-parked-version selection and refusal of unfinished `.new` installs still apply. App-owned variant packs
-already share their normal companion root. `test_companion_search.py` compiles the production search and exercises all of these layouts.
+already share their normal companion root. The tests of `crates/rt-companion/src/host/package.rs` exercise all of these layouts.
 Device check (2026-11-17): AYN Thor, Brilliant Diamond / Luminescent Platinum build `94CEAE325C205C4B9D6F7235552F28FD`,
 with a copied save in Twinleaf Town. The log loads the module from `mod-<hash>/pack/../../peanuts`; the second display leaves standby and
 shows the Party and Map pages. System and Mesa Turnip 27.0.0-devel (V39) runs completed without a native crash; steady frame windows were

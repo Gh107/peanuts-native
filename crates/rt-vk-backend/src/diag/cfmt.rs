@@ -124,8 +124,8 @@ pub(super) fn strtol(s: &[u8], at: &mut usize) -> i32 {
 /// # Safety
 /// A non-null input is a C string. For nonzero room, out is an exclusive
 /// buffer of that many bytes, disjoint from the input.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_json_string(
+#[cfg(any(target_os = "android", feature = "c-host", test))]
+pub unsafe fn pn_vkb_json_string(
     out: *mut std::ffi::c_char,
     room: usize,
     input: *const std::ffi::c_char,

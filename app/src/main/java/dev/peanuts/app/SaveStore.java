@@ -28,7 +28,7 @@ import java.util.TreeMap;
  * <p>
  * <b>The save</b> is the folder the app gives the host as DM_SAVE (the app's saves/&lt;id&gt;, AppStorage; the old default beside the game until it is copied in,
  * SaveMigrate; or the folder picked in Folders) and, for a game
- * whose main imports both MountSaveData and MountDeviceSaveData, its device save &lt;DM_SAVE&gt;_device beside it (hle_fs.c h_fs_MountDeviceSave). Both are one save
+ * whose main imports both MountSaveData and MountDeviceSaveData, its device save &lt;DM_SAVE&gt;_device beside it (host_os/fs.rs h_fs_MountDeviceSave). Both are one save
  * here: a backup holds both (main/ and device/), a restore swaps both.
  * <ul>
  * <li><b>Lock</b>: every backup, restore and recover holds &lt;save&gt;.lock (FileChannel.lock), which a game start takes too and keeps while its process lives
@@ -63,7 +63,7 @@ public final class SaveStore {
 
     private SaveStore() {}
 
-    /** The device save beside a save (hle_fs.c: <DM_SAVE>_device) */
+    /** The device save beside a save (host_os/fs.rs: <DM_SAVE>_device) */
     static File device(File save) { return new File(save.getPath() + DEVICE_SUFFIX); }
 
     /** The parts of a save: main, and the device save when it exists */

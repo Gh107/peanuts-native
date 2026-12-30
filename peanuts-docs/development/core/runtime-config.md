@@ -15,7 +15,7 @@ Peanuts Native consolidates startup configuration parsing, typed subsystem polic
   +-------------------+---------------------------------+------------------+
                       |                                 |
           O(1) read   |                                 | frame-boundary
-          (zero env)  v                                 v atomic sync (vka_ctl.c)
+          (zero env)  v                                 v atomic sync (rt-vk-backend diag/host/live.rs)
         Hot Draw / Texture / Exec Loops       PnLiveControls (920 B, 285 atomics)
         (enforced by check_no_hotpath_env.py)  240 ALL_LIVE_KEYS + PN_DBG_LIVE_MASK
 ```
@@ -57,8 +57,8 @@ Under `engine/gfx/` and `engine/host/` no env read is left outside the four allo
 
 - **Rust runtime crates**: discovers every `.rs` source under `crates/rt-*` except `crates/rt-config/` (`13` files across `rt-gpu-hal`, `rt-framegen`, and `rt-companion`) and fails on any `std::env::var`, `env::var_os`, or `env::vars*` usage.
 - **C/C++ sources, deny-by-default**: every `.c`, `.cc`, `.cpp`, `.h`, `.hpp`, and `.inc` file under `engine/gfx/` and `engine/host/` is checked without a list (`DENY_ROOTS`), plus the Peanuts host services, coop, net, profile, and mod library files named in `MIGRATED_C_FILES` (`engine/peanuts/`, `engine/mods/`). After stripping comments and string literals (`CodeStripper`) it rejects any `getenv()`, `secure_getenv()`, or `VKA_ENV*` call.
-- **The `VKA_ENV` boundary**: `vka.h` (declares the cached readers and their macros) and `vka_ctl.c` (implements them on `pn_env_get`) may use the `VKA_ENV` kind; `getenv()` stays forbidden there.
-- **Allowlist**: exceptions live in `scripts/hotpath_env_allowlist.tsv` (`<path or glob>` TAB `<reason>`, at most 20 entries): unit tests (`engine/**/tests/**`), the conformance runner (`vka_conformance.c`), the driver loader (`vka_driver.c`: it opens the driver before rt-config exists and sets Turnip's `FD_DEV_FEATURES`), and the replay tool (`vka_replay.c`). An entry that matches no checked file, or a file without an env read left, fails the check, so the list only shrinks. The run ends with `allowlist <n>/20 entries`.
+- **The `VKA_ENV` boundary**: `vka.h` (declares the cached readers and their macros) and `rt-vk-backend` `diag/host/live.rs` (implements them on `pn_rt_env_get`) may use the `VKA_ENV` kind; `getenv()` stays forbidden there.
+- **Allowlist**: exceptions live in `scripts/hotpath_env_allowlist.tsv` (`<path or glob>` TAB `<reason>`, at most 20 entries): unit tests (`engine/**/tests/**`), the conformance runner (`rt-vk-backend diag/host/conformance.rs`), the driver loader (`vka_driver.c`: it opens the driver before rt-config exists and sets Turnip's `FD_DEV_FEATURES`), and the replay tool (`rt-vk-backend diag/host/frame_replay.rs`). An entry that matches no checked file, or a file without an env read left, fails the check, so the list only shrinks. The run ends with `allowlist <n>/20 entries`.
 
 ## `PnEngineConfig` C99 ABI architecture
 
@@ -79,7 +79,7 @@ For `.pnk` profile ingestion, `PnEngineConfig::apply_runtime_toml` delegates par
 Replacing `VKA_ENV`, `VKA_ENVF`, and `VKA_ENV_OPT` required matching legacy C parsing semantics across all 217 migrated Vulkan keys so zero behavior regressions occur on user `env.txt` overrides:
 
 - **Booleans (`parse_c_bool`)**: extracts the comma-delimited `first_token`, accepts `"1"/"true"/"on"/"yes"` and `"0"/"false"/"off"/"no"` case-insensitively, and falls back to finite `f64 != 0.0` matching C `strtod`.
-- **Signed and unsigned integers (`parse_c_i32`, `parse_c_i64`, `parse_c_u32`)**: supports boolean keywords, `0x`/`0X` hexadecimal literals, integer strings, and finite floating-point truncation; `parse_c_u32` clamps negative values to `0` to match `vka_ctl.c`.
+- **Signed and unsigned integers (`parse_c_i32`, `parse_c_i64`, `parse_c_u32`)**: supports boolean keywords, `0x`/`0X` hexadecimal literals, integer strings, and finite floating-point truncation; `parse_c_u32` clamps negative values to `0` to match `rt-vk-backend diag/host/live.rs`.
 - **Comma-delimited option sub-keys (`find_opt`, `parse_opt_f32`, `parse_opt_i32`, `parse_opt_u32`)**: mirrors `vka_opt_find(s, opt)` to parse `<val>,opt1=x,opt2=y` payloads (such as `DM_VK_IMG_PSI=1,hold=10,ease=3,shrink=25`, `DM_VK_SPARSE_RES=1,res_mb=32,dense_mb=128`, `DM_VK_CS_WARM=1,max=256,stop=1000`, `DM_VK_ZLOG=1,min=4096`, and `DM_VK_NANSCAN=2,big=...,lines=...,from=...`).
 - **Structured debug expressions**: `parse_hex_list` (comma-separated 64-bit hex shader keys up to 64 entries), `parse_range_watch` (`<hex addr>[+<hex bytes>]` clamped to `4..=64` and 4-byte aligned), `parse_dispatch_skip` (`<from>[,<to>]`), `parse_nanscan_draws` (`<from>[-<to>]`), `parse_peek_words` (`words=<w0>:<w1>:...`), and `parse_one_lane` (`0` -> `-1`, `1[,keys]` -> `1`, else `0` plus up to 16 hex keys).
 
@@ -101,12 +101,12 @@ typedef struct PnEngineConfig {
     struct PnPowerPolicyConfig power;      /* gpu_floor*, adpf, thermal_cap_30fps */
     struct PnActiveFeatures features;      /* 8 opt-in feature booleans (all false) */
     struct PnDebugConfig debug;            /* 64-bit flags + any_active fast guard */
-    struct PnVulkanDevConfig dev;          /* vka_dev.c / vka_perf.c / vka_worker.c */
+    struct PnVulkanDevConfig dev;          /* vka_dev.c / rt-vk-backend diag/host/perf / vka_worker.c */
     struct PnPresentConfig present;        /* vka_present.c */
     struct PnPsoConfig pso;                /* vka_pso.c / vka_shlib.c */
     struct PnDrawConfig draw;              /* vka_draw.c */
     struct PnTexConfig tex;                /* vka_tex.c */
-    struct PnExecConfig exec;              /* vka_exec.c / vka_nanscan.c */
+    struct PnExecConfig exec;              /* vka_exec.c / rt-vk-backend diag/host/nanscan.rs */
     struct PnMemConfig mem;                /* vka_mem.c / vka_fd_alias.h */
     struct PnShaderConfig shader;          /* vka_shader.c / vka_spvpatch.c */
 } PnEngineConfig;
@@ -146,7 +146,7 @@ typedef struct PnEngineConfig {
 
 Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `PnEngineConfig`. Fields defaulting to `-1` represent driver-probed `vka_auto.h` sentinels, while `auto_env_set_mask` records which of the **22 `AUTO_ENV_KEYS`** were explicitly set in the startup environment (`pn_rt_config_auto_key_is_set` / `vka_rt_auto_key_set`):
 
-1. **`PnVulkanDevConfig` (`vka_dev.c`, `vka_perf.c`, `vka_worker.c`)**:
+1. **`PnVulkanDevConfig` (`vka_dev.c`, `rt-vk-backend diag/host/perf`, `vka_worker.c`)**:
    - Driver-probed sentinels (`-1` auto, `0` off, `1` on): `desc_lock`, `push_storage` (also `2`, check mode), `fill_split`, `mesh`, `mesh_emu`, `vin_dyn`, `vin_scaled_cvt`, `tl_host`.
    - Counters, ring capacities, and masks: `event_wait` (`1`), `memlog_mb` (`512`), `auto_env_set_mask` (`u32`), `red_repeat` (`1`), `longframe_threads_ms` (`250`), `worker_frames` (`1`), `qs_trace` (`512`, max `65536`), `event_log` (`0`).
    - Feature and simulation flags: `validate` (`false`), `guest_fpcr` (`false`), `compile_trace` (`false`), `device_fault` (`true`), `device_fault_env_set`, `xfb` (`true`), `fb_loop` (`true`), `ubwc_rawview` (`true`), `rc_gpu` (`false`), `tu_flushall` (`false`), `gpl` (`true`), `gate_event` (`true`), `gpu_floor_kgsl` (`true`), `force_shadow` (`false`), `force_bcn_fallback` (`false`), `force_no_null_desc` (`false`), `adpf_enabled` (`true`), `adpf_pipeline` (`true`), `worker_enabled` (`true`), `compat` (`DM_COMPAT`, `true`: the fix table of the signed kits applies once the device is known, `vka_rt_config_compat`).
@@ -161,7 +161,7 @@ Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `P
    - Fixed-capacity shader-key tables: `disp_obj_keys[64]` (`disp_obj_nkeys`), `sb_peek_keys[64]` (`sb_peek_nkeys`, `sb_peek_words[8]`, `sb_peek_nwords`), `ub_peek_keys[64]` (`ub_peek_nkeys`, `ub_peek_words[8]`, `ub_peek_nwords`), `tex_peek_keys[64]` (`tex_peek_nkeys`), `draw_skip_keys[64]` (`draw_skip_nkeys`).
 5. **`PnTexConfig` (`vka_tex.c`)**:
    - `sparse_plain_all` (`-1`), `zerolog_limit` (`0`), `tex_linger_fresh` (`-1`), `samp_slots` (`32768`), `img_decl_remake` (`-1`), `img_family` (`true`), `sparse_plain_track` (`true`), `tex_linger` (`true`), `pool_fb` (`true`), `share_miss` (`false`), `sparse_res` (`true`).
-6. **`PnExecConfig` (`vka_exec.c`, `vka_nanscan.c`)**:
+6. **`PnExecConfig` (`vka_exec.c`, `rt-vk-backend diag/host/nanscan.rs`)**:
    - `nanscan_serial` (`0`), `nanscan_fs` (`0`), `nanscan_from_frame` (`-1`), `skip_warn_pct` (`5`), `ts_log` (`0`), `rc_log_lines` (`0`), `nanscan_level` (`0..=2`), `nanscan_big_bits` (`0.0`), `nanscan_lines` (`0` -> `200`), `nanscan_step` (`64`), `nanscan_draws_from` (`0`), `nanscan_draws_to` (`u32::MAX`), `occlusion` (`true`), `mesh_scan_always` (`false`).
 7. **`PnMemConfig` (`vka_mem.c`, `vka_fd_alias.h`)**:
    - `mem_fileback_ram_gb` (`9`), `place_part_mb` (`1024`), `giveback_async` (`-1`), `mem_fileback` (`-1`), `placed` (`true`), `prefault` (`true`), `release_part` (`true`), `defer_free` (`false`), `lc_global` (`true`), `vwin` (`true`), `fd_alias` (`true`), `pool_blocks` (`true`).
@@ -231,13 +231,13 @@ Live in-game settings and diagnostic toggles bypass startup immutability via `Pn
 
 Floating-point live controls are stored as IEEE-754 `f32::to_bits()` integers (`*_bits`) and multi-part fields (`picture_aspect_packed`, `drs_range_packed`) pack `(hi << 16) | lo` into single 32-bit atomics so every field updates atomically with `Ordering::Release` and reads with `Ordering::Acquire` or `Ordering::Relaxed`.
 
-### Frame-boundary sync in `vka_ctl.c`
+### Frame-boundary sync in live control
 
-`vka_ctl.c` synchronizes **240 registered keys** (`ALL_LIVE_KEYS`) without locking draw or texture threads:
+`rt-vk-backend` `diag/host/live.rs` and `diag/live_switches.rs` synchronize **240 registered keys** (`ALL_LIVE_KEYS`) without locking draw or texture threads:
 
-1. **Enqueue (`dm_gfx_ctl_env`)**: the `DM_CTL` reader thread pushes incoming `env KEY=VALUE` updates into `g_pend[]` and sets `g_pending = 1` with the current frame index.
-2. **Frame-boundary commit (`vka_ctl_sub`)**: at the first submission after the next present (under the submit lock, when no submission is recording), `apply()` commits `g_pend[]`, updates process env and `g_ovr[]`, routes quick-menu keys in `ctl_sync_live_key()` and remaining keys via `pn_live_controls_apply_kv(live, key, val)` plus `pn_rt_config_set_live_str()`, and atomically increments `live->generation` (`memory_order_acq_rel`).
-3. **Launcher sync (`nxhost_env_changed`)**: bumps `vka_env_gen` and calls `ctl_sync_live_all()`, which runs `pn_live_controls_sync_env(live)`, syncs all 15 live strings, and increments `live->generation`.
+1. **Enqueue (`dm_gfx_ctl_env`)**: the `DM_CTL` reader thread pushes incoming `env KEY=VALUE` updates into the queue (`Switches::queue`) and sets `PENDING` with the current frame index.
+2. **Frame-boundary commit (`vka_ctl_sub`)**: at the first submission after the next present (under the submit lock, when no submission is recording), `apply()` moves the queue into the table of switches set live (the process environment stays as it is), and `sync_key()` stores the quick-menu keys, takes the remaining ones through `PnLiveControls::apply_kv`, which moves `live->generation`, and sets the live strings (`pn_rt_config_set_live_str()`).
+3. **Launcher sync (`nxhost_env_changed`)**: bumps `vka_env_gen` and calls `sync_all()`, which runs `pn_live_controls_sync_env(live)`, syncs all 15 live strings, and increments `live->generation`.
 4. **Lock-free hot reads**: render, present, and audio threads read `atomic_load_explicit(&live->field, memory_order_acquire)` or `memory_order_relaxed` directly with zero mutex contention.
 
 ### 64-bit `PN_DBG_*` diagnostic bitmask
@@ -311,7 +311,7 @@ Adding or modifying any runtime switch follows six deterministic steps:
 
 1. **Classify the key in `crates/rt-config`**:
    - Startup policy or domain knob: add a typed field to `crates/rt-config/src/policy.rs` or the appropriate Vulkan sub-struct in `crates/rt-config/src/vulkan.rs`, and wire environment/`runtime.toml` parsing in `parse.rs`.
-   - Live-mutable control: add an atomic field to `PnLiveControls` in `crates/rt-config/src/live.rs` (keeping `AtomicU64` before `AtomicU32`/`AtomicI32` before `AtomicBool` for a hole-free layout), update `ALL_LIVE_KEYS`, implement parsing in `apply_kv()`, and map any quick-menu special handling in `vka_ctl.c`.
+   - Live-mutable control: add an atomic field to `PnLiveControls` in `crates/rt-config/src/live.rs` (keeping `AtomicU64` before `AtomicU32`/`AtomicI32` before `AtomicBool` for a hole-free layout), update `ALL_LIVE_KEYS`, implement parsing in `apply_kv()`, and map any quick-menu special handling in `rt-vk-backend diag/host/live.rs`.
    - String value: add an entry to `PnConfigStrId` in `crates/rt-config/src/strings.rs` (incrementing `CONFIG_STR_COUNT` and updating `is_live()` if mutable via `DM_CTL`).
    - Behavior-changing default flip: register a new `PnEpochGateId` in `crates/rt-config/src/epochs.rs`, bump `PN_EPOCH_CURRENT`, and map it in `PnEngineConfig::apply_epoch_gates()`.
 2. **Register in `env_switches.tsv`**: add the switch's `name`, `class` (`player`, `path`, `switch`, `diagnostic`, or `test`), and one-line `meaning` (plus `epoch`, `old_default`, and `retire_by` if gated) in [env_switches.tsv](../../reference/env_switches.tsv), then run `python3 packer/env_switches.py --check`.

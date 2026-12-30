@@ -3,6 +3,7 @@
 //! `DM_COOP`, and what the hooks of nn::ldn and nn::socket share. `hle_coop.h` declares it for the hooks that are still C.
 
 use super::Text;
+use super::net::wait::set_errors;
 use rt_config::env_store;
 use rt_config::log::{Hex, log};
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -53,8 +54,6 @@ unsafe extern "C" {
     safe fn dm_guest_sleep_ns(ns: i64);
     fn hle_system_event_binding(event: *mut c_void) -> u64;
     safe fn hle_signal_system_event_binding(binding: u64) -> c_int;
-    /// `hle_net.c`: the calling thread's socket error code.
-    safe fn dm_sk_seterr(error: c_int);
 }
 
 /// The guest's state-change event, by the lifetime of its binding; 0 for none.
@@ -301,7 +300,7 @@ fn linux_error(error: c_int) -> c_int {
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_coop_ret(answer: i64) -> c_int {
     if answer < 0 {
-        dm_sk_seterr(linux_error(answer.wrapping_neg() as c_int));
+        set_errors(linux_error(answer.wrapping_neg() as c_int));
         return -1;
     }
     answer as c_int

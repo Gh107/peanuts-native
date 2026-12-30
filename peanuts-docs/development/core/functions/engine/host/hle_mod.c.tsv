@@ -1,8 +1,8 @@
 kind	name	function	commit	fate	where	test	why
 function	dm_mod_load			moved	crates/rt-horizon/src/mods.rs::dm_mod_load	engine/host/tests/t_mod.c::main	
-function	dm_mod_rom_redirect			moved	crates/rt-horizon/src/mods.rs::dm_mod_rom_redirect	engine/host/tests/t_mod.c::main	
-function	dm_mod_save_commit_extra			moved	crates/rt-horizon/src/mods.rs::dm_mod_save_commit_extra	engine/host/tests/t_mod.c::main	
-function	dm_mod_save_hidden			moved	crates/rt-horizon/src/mods.rs::dm_mod_save_hidden	engine/host/tests/t_mod.c::main	
+function	dm_mod_rom_redirect			moved	crates/rt-horizon/src/mods.rs::rom_redirect	engine/host/tests/t_mod.c::main	
+function	dm_mod_save_commit_extra			moved	crates/rt-horizon/src/mods.rs::save_commit_extra	engine/host/tests/t_mod.c::main	
+function	dm_mod_save_hidden			moved	crates/rt-horizon/src/mods.rs::save_hidden	engine/host/tests/t_mod.c::main	
 function	host_env_get			moved	crates/rt-config/src/env_store.rs::pn_rt_env_get	engine/host/tests/t_mod.c::main	
 function	host_gate			moved	crates/rt-horizon/src/mods.rs::host_gate	engine/host/tests/t_mod.c::main	
 function	host_hooks			moved	crates/rt-horizon/src/mods.rs::host_hooks	engine/host/tests/t_mod.c::main	

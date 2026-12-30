@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The game's own UDP sockets (DM_NET_LOOPBACK; crates/rt-horizon/src/udp_local.rs) through the hooks of hle_net.c: off without the switch, and with it the wake-up CryEngine 3's network
+// The game's own UDP sockets (DM_NET_LOOPBACK; crates/rt-horizon/src/udp_local.rs) through the hooks of host_os/net.rs: off without the switch, and with it the wake-up CryEngine 3's network
 // thread needs, a datagram to 127.0.0.1 that ends a select. Beside an eventfd, because one select waits for both. Linux and arm64 (tests/test_net_waits.py)
-#include "../../engine/host/hle_net.c"
+#include "host_hooks.h"
 // the native waits (hle_thread.c dm_thread_native_wait) a Poll's waits are bracketed with: entries, and the sleeps and eventfd waits made inside one
 static __thread int t_native; static _Atomic int g_native_in, g_slept_in, g_slept_out;
 void dm_thread_native_wait(int entering) { if (entering) { t_native++; g_native_in++; } else if (t_native > 0) t_native--; else abort(); }
@@ -19,8 +19,8 @@ int main(void) {
     uint64_t v = 0, rset[16] = {0}, t0; int64_t tv[2] = {0, 0}; pthread_t th;
     int fd = h_sk_EventFd(0, 6);
     CHECK(h_nsk_Socket(2, 2, 17) == -1 && t_skerr == SK_ENETDOWN_OFF && !pn_hz_udp_used(), "without the switch a UDP socket is ENETDOWN too");
-    CHECK(h_nsk_Close(576) == -1 && t_skerr == SK_ENETDOWN_OFF && dm_sk_udp_recv(576, &v, 8, 0, NULL, NULL) == PN_SK_NONE, "and its descriptors are nobody's");
-    setenv("DM_NET_LOOPBACK", "1", 1);
+    CHECK(h_nsk_Close(576) == -1 && t_skerr == SK_ENETDOWN_OFF && h_nsk_Recv(576, &v, 8, 0) == -1, "and its descriptors are nobody's");
+    setenv("DM_NET_LOOPBACK", "1", 1); pn_rt_env_refresh();
     int in = h_nsk_Socket(2, 2, 17), out = h_nsk_Socket(2, 2, 0);
     CHECK(in == 576 && out == 577 && h_nsk_Socket(2, 1, 0) == -1 && t_skerr == SK_ENETDOWN_OFF, "with it: two UDP sockets after the eventfds, TCP stays offline");
     unsigned char lo[16] = {16, 2, 0x17, 0x70, 127, 0, 0, 1}, far[16] = {16, 2, 0, 53, 8, 8, 8, 8}, from[16] = {0};

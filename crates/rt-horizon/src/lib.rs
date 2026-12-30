@@ -4,28 +4,28 @@
 //! `engine/host`. Guest memory itself is `rt-memory`'s, threads and pace are `rt-scheduler`'s.
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`host_os/account.rs`).
-//! - [`add_on`]: the add-on content (DLC) a game is told it has (`hle_misc.c`).
-//! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
+//! - [`add_on`]: the add-on content (DLC) a game is told it has (`host_os/misc.rs`).
+//! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`host_os/amiibo.rs`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`host_os/audio_renderer.rs`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`host_os/audio_renderer.rs`).
 //! - [`audren_service`]: the `audren:u` service for an SDK with no renderer of its own (`host_os/sf.rs`).
 //! - [`audren_svc`]: that service's renderer, its updates and mix ([`audren_service`]).
-//! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`hle_cheats.c`).
-//! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`hle_cheats.c`).
+//! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`host_os/cheats.rs`).
+//! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`host_os/cheats.rs`).
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`host_os/time.rs`).
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
 //! - [`diag`]: repeat counts for consecutive guest log lines (`hle_sdk16.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
-//! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
+//! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`host_os/net.rs`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
 //! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
 //! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
 //! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
-//!   in it (`hle_fs.c`).
+//!   in it (`host_os/fs.rs`).
 //! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
@@ -56,8 +56,8 @@
 //! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
 //! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
-//! - `romfs_image`: a RomFS image file's index, read and checked (`romfs_image.h`).
-//! - [`save_notice`]: the player told that the game could not save (`hle_fs.c`).
+//! - `romfs_image`: a RomFS image file's index, read and checked (`host_os/fs/image.rs`).
+//! - [`save_notice`]: the player told that the game could not save (`host_os/fs.rs`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
 //! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`host_os/swkbd.rs`).
@@ -65,12 +65,13 @@
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
-//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`hle_net.c`, `host_os/offline.rs`).
+//! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`host_os/net.rs`, `host_os/offline.rs`).
 //!
 //! The C side reaches this crate through `engine/include/pn_horizon.h`.
 
 pub mod account;
 pub mod add_on;
+/// cbindgen:ignore
 pub mod amiibo;
 pub mod app_error;
 /// cbindgen:ignore
@@ -135,7 +136,10 @@ pub mod mii;
 #[path = "host_os/mii.rs"]
 mod mii_service;
 /// cbindgen:ignore
-#[cfg(any(target_os = "android", all(unix, feature = "mod-host")))]
+#[cfg(any(
+    target_os = "android",
+    all(unix, any(feature = "mod-host", feature = "c-services"))
+))]
 mod mods;
 pub mod motion;
 pub mod motion_sample;
@@ -157,15 +161,11 @@ mod movie_vorbis;
 #[cfg(any(target_os = "android", all(test, unix)))]
 /// cbindgen:ignore
 mod npns;
-/// cbindgen:ignore
-#[cfg(any(target_os = "android", feature = "c-media"))]
-mod vpx;
-// The host links the importer section reader on Android. Standalone tests
-// include the same module from engine/host/tests/nsp_host.rs.
 pub mod nro;
 /// cbindgen:ignore
 #[cfg(any(
     target_os = "android",
+    feature = "c-services",
     all(
         test,
         target_pointer_width = "64",
@@ -221,3 +221,6 @@ pub mod ue_malloc;
 #[allow(dead_code)] // the table that has them all is Android's
 mod vi;
 pub mod video_layout;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod vpx;

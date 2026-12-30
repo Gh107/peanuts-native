@@ -29,7 +29,7 @@ def program() -> str:
         at = text.index('\n' + first) + 1
         return text[at:text.index('\n' + end, at) + 1]
     parts = {
-        'EFFECTS': between('static void post(pop o) {', 'void vka_perf_thread(int nice);   // vka_perf.c\n// What each recent'),
+        'EFFECTS': between('static void post(pop o) {', 'void vka_perf_thread(int nice);   // rt-vk-backend diag/host/perf\n// What each recent'),
         'STALL': between('void vka_exec_stall_parts(void) {', '// Time recording outside draws separately.'),
         'KEEP': between('static void sh_save(unsigned slot) {   // the slot', 'static int g_sub_cont;'),
         'PEEK': between('static void parts_peek(unsigned k) {', 'static _Atomic uint64_t g_cur_fence;'),

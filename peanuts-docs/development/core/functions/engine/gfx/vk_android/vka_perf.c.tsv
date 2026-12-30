@@ -3,3 +3,26 @@ function	mtl_frame_extra		ba5eb6f58a	gone			replaced by gpb_frame_extra in upstr
 function	mtl_gpu_extra		ba5eb6f58a	gone			replaced by gpb_gpu_extra in upstream #3446
 function	pace_cpu		d7b1e9eafa	gone			replaced by pn_hal_pace_cpu, which it only passed on to
 function	pace_gpu			gone			replaced by pn_hal_pace_gpu, which it only passed on to
+function	adpf_gpu_ok			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::with_gpu	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	adpf_plan_now			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::plan	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	avail			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::calls	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	avail_init			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::look_up	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	dm_perf_time_constraint			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::dm_perf_time_constraint	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	dm_thermal_now			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::dm_thermal_now	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	gpb_frame_extra			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::gpb_frame_extra	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	gpb_gpu_extra			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::gpb_gpu_extra	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	pace_cost			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::cost	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	pace_thermal			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::tick	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	pace_thr			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::read	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	pace_tick			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::tick	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	session_update			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::update	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	th_look			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::thermal	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	th_status			moved	crates/rt-vk-backend/src/diag/host/perf/pace.rs::heat	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	try_create_cfg			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::make	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	ts_busiest			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::busiest	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	ts_main			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::sample	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	ts_now			moved	crates/rt-vk-backend/src/diag/host/perf.rs::monotonic	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	ts_period_ms			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::every_ms	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	ts_read			moved	crates/rt-vk-backend/src/diag/host/perf/long_frame.rs::read	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	vka_perf_frame			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::vka_perf_frame	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	
+function	vka_perf_thread			moved	crates/rt-vk-backend/src/diag/host/perf/hint.rs::vka_perf_thread	crates/desktop-host/tests/checks.rs::the_frames_threads_join_the_hint_session	

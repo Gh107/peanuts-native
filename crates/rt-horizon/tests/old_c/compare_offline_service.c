@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// crates/rt-horizon/src/host_os/offline.rs, offline/ldn.rs, offline/socket.rs and coop.rs against the C they were ported from (services.h): every hook many times with random
-// arguments, over a stand-in for the co-op module and for hle_net.c's sockets that traces each call with its arguments, without a co-op node and with one. engine/host/tests/t_net_coop.c
-// has them with the real module. Built and run by tests/test_services_old_c.py.
+// crates/rt-horizon/src/host_os/offline.rs and net.rs with their parts and coop.rs against the C they were ported from (services.h): every hook many times with random arguments, over a
+// stand-in for the co-op module that traces each call with its arguments, without a co-op node and with one, and with the game's own UDP sockets. Descriptors do not block here;
+// engine/host/tests/t_net_eventfd.c and t_net_udp_local.c have the waits, t_net_coop.c the real module. Built and run by tests/test_services_old_c.py.
 #define OWN_COOP
 #include "services.h"
 #define NX_COOP_VENDOR 1
 #include <pthread.h>
 #include <stdatomic.h>
 #include "../include/pn_multiplayer.h"
-// Both sides call the co-op module and hle_net.c by the same names; the names of hle_coop.c are the old C's own here
+// Both sides call the co-op module by the same names; the names of hle_coop.c and hle_net.c are the old C's own here
+#define dm_sk_geterr old_dm_sk_geterr
+#define dm_sk_seterr old_dm_sk_seterr
+#define dm_sk_ret old_dm_sk_ret
+#define dm_sk_poll old_dm_sk_poll
+#define dm_sk_select old_dm_sk_select
+#define dm_sk_udp_open old_dm_sk_udp_open
+#define dm_sk_udp_send old_dm_sk_udp_send
+#define dm_sk_udp_recv old_dm_sk_udp_recv
+#define dm_nifm_local_mode old_dm_nifm_local_mode
+void dm_sk_seterr(int e);
 #define dm_coop_set_event old_dm_coop_set_event
 #define dm_coop_node old_dm_coop_node
 #define dm_coop_node_made old_dm_coop_node_made
@@ -24,6 +34,9 @@
 #define naked used
 #include "../../../../archive/c-reference/engine/host/hle_coop.c"
 #include "../../../../archive/c-reference/engine/host/hle_offline.c"
+// (names both files have)
+#define h_sk_Bind net_h_sk_Bind
+#include "../../../../archive/c-reference/engine/host/hle_net.c"
 #undef __asm__
 #undef naked
 #undef dm_coop_set_event
@@ -39,7 +52,7 @@
 #undef dm_coop_trace
 void dm_coop_set_event(void *); coop_node *dm_coop_node(void), *dm_coop_node_made(void); int dm_coop_room_snap(PnLocalRoomSnap *); uint32_t dm_coop_room_reject(uint32_t);
 int dm_coop_room_disc_set(const char *const *, const uint32_t *, const uint16_t *, int), dm_coop_has_node(void), dm_coop_active_play(void), dm_coop_vfd(int), dm_coop_ret(int64_t); void dm_coop_trace(const char *, int64_t);
-extern const hle_force_ent pn_hle_offline_force[127];
+extern const hle_force_ent pn_hle_offline_force[127], pn_hle_net_force[101];
 
 // ---------- The rest of the host ----------
 static uint8_t memory[8][0x200];   // what the pointers of a call point to
@@ -83,17 +96,14 @@ int coop_vnet_ioctl(const coop_node *n, int fd, uint32_t r, void *d) { ON("ioctl
 int coop_vnet_fcntl(const coop_node *n, int fd, int c, int v) { ON("fcntl", n, P(fd), P(c), P(v)); return sk(); }
 int64_t coop_vnet_sendto(const coop_node *n, int fd, const void *b, uint64_t k, int f, const void *a, uint32_t l) { ON("sendto", n, P(fd), b, P(k), P(f), a, P(l)); return sk(); }
 int64_t coop_vnet_recvfrom(const coop_node *n, int fd, void *b, uint64_t k, int f, void *a, uint32_t *l) { ON("recvfrom", n, P(fd), b, P(k), P(f), a, l); return sk(); }
-static int error;
-void dm_sk_seterr(int e) { TRACE("<error %d>", e); error = e; }
-int dm_sk_geterr(void) { return error; }
-long dm_sk_ret(int64_t r) { TRACE("<ret %lld>", (long long)r); return r < 0 ? -1 : (long)r; }
-static int64_t udp(void) { return R(3) ? PN_SK_NONE : sk(); }
-int64_t dm_sk_udp_open(int a, int b, int c) { ON("udp", P(a), P(b), P(c)); return udp(); }
-int64_t dm_sk_udp_send(int s, const void *b, uint64_t n, const void *a, unsigned l) { ON("udp send", P(s), b, P(n), a, P(l)); return udp(); }
-int64_t dm_sk_udp_recv(int s, void *b, uint64_t n, int f, void *a, unsigned *l) { ON("udp recv", P(s), b, P(n), P(f), a, l); return udp(); }
-int dm_sk_poll(void *f, uint64_t n, int ms) { ON("poll", f, P(n), P(ms)); return sk(); }
-int dm_sk_select(int n, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv) { ON("select", P(n), r, w, e, tv); return sk(); }
-void dm_nifm_local_mode(int on) { TRACE("<local mode %d>", on); }
+int coop_vnet_close(const coop_node *n, int fd) { ON("close", n, P(fd)); return sk(); }
+int coop_vnet_getpeername(const coop_node *n, int fd, void *a, uint32_t *k) { ON("peer", n, P(fd), a, k); return sk(); }
+int coop_vnet_poll(const coop_node *n, coop_pollfd *f, uint64_t k, int ms) {   // some ready, never an endless wait
+    TRACE("<poll %d", ms); for (uint64_t i = 0; i < k; i++) { TRACE(" %d:%x", f[i].fd, f[i].events); f[i].revents = f[i].fd < 0 ? 0x77 : R(3) ? 0 : R(9) ? f[i].events & 5 : 0x20; } TRACE(">"); return R(20) ? 0 : -sk();
+}
+static __thread int game_errno;   // the C library's errno of the game
+static int *errno_location(void) { return &game_errno; }
+void dm_thread_native_wait(int entering) { TRACE("<native %d>", entering); }
 void hle_bind_system_event(void *ev, int autoclear) { ON("bind event", ev, P(autoclear)); }
 uint64_t hle_system_event_binding(void *ev) { ON("binding", ev); return 7; }
 int hle_signal_system_event_binding(uint64_t b) { TRACE("<signal %d>", (int)b); return 1; }
@@ -105,12 +115,32 @@ module_t *g_mod = &main_module; int g_nmod = 1;
 const char *dm_main_build_id(void) { return main_module.build_id; }
 static int no_context;
 static void async_context(void *out, Result r) { ON("context", out, P(r)); }
-void *guest_sym(const char *name) { TRACE("<sym %s>", name); return no_context ? NULL : (void *)async_context; }
+void *guest_sym(const char *name) { TRACE("<sym %s>", name); return !strcmp(name, "__errno_location") ? (R(3) ? (void *)errno_location : NULL) : no_context ? NULL : (void *)async_context; }
 
 // ---------- The scripts ----------
 typedef struct { const char *coop, *loopback, *says; } setup;
 static void begin(int rust, const setup *s) { is_rust = rust; env("DM_COOP", s->coop); env("DM_NET_LOOPBACK", s->loopback); }
 static const char send_name[] = "_ZN2nn5prepo10PlayReport4SendERKNS_7account3UidE";
+static int a_descriptor(void) { return R(5) == 0 ? R(0x100) - 1 : (R(3) == 0 ? 0x100 : R(2) ? PN_EFD_BASE : PN_EFD_BASE + PN_EFD_MAX) + R(6); }
+static void socket_arguments(const char *name, uint64_t x[8]) {   // what makes a socket call do something, and none that waits for ever
+    if (!strstr(name, "socket") && strcmp(name, "poll")) return;
+    if (strstr(name, "6SocketE") || !strcmp(name, "nnsocketSocket")) { x[0] = R(4) ? 2 : (uint64_t)R(12); x[1] = (R(4) ? 2 : (uint64_t)R(12)) | 0x20000000; x[2] = R(3) ? 0 : (uint64_t)R(20); }
+    if (strstr(name, "7EventFdE")) { x[0] = R(9) ? (uint64_t)R(3) : UINT64_MAX - (uint64_t)R(3); x[1] = PN_EFD_NONBLOCK | (uint64_t)R(4); }
+    if (strstr(name, "12EventFdWrite")) x[1] = R(9) ? (uint64_t)R(3) : UINT64_MAX - (uint64_t)R(3);
+    if (strstr(name, "Fcntl") && x[1] == 4) x[2] |= 0x804;
+    if (strstr(name, "Bind") || strstr(name, "Connect") || strstr(name, "SendTo")) {
+        uint8_t to[16] = {16, R(9) ? 2 : (uint8_t)R(3), 0x17, (uint8_t)R(4), 127, 0, 0, R(9) ? 1 : 7}; int at = strstr(name, "SendTo") ? 4 : 1;
+        memcpy(memory[at], to, 16); x[at + 1] = R(9) ? 16 : (uint64_t)R(20);
+    }
+    if (strstr(name, "Poll") || !strcmp(name, "poll")) {
+        PnPollFd p[16]; for (int i = 0; i < 16; i++) p[i] = (PnPollFd){a_descriptor(), (int16_t)(R(3) ? 1 + 4 * R(2) : (int)rnd()), 0x55};
+        memcpy(memory[0] + 4, p, sizeof p); x[0] = (uint64_t)(uintptr_t)memory[0] + 4; x[2] = R(12) ? (uint64_t)R(3) : (uint64_t)-1;
+    }
+    if (strstr(name, "Select")) {
+        for (int i = 1; i < 4; i++) { uint64_t set[16] = {0}; if (!R(9)) set[R(16)] = rnd(); for (int k = R(4); k; k--) { int fd = R(5) ? PN_EFD_BASE + (R(2) ? PN_EFD_MAX : 0) + R(6) : 0x101 + 2 * R(3); set[fd / 64] |= 1ull << (fd % 64); } memcpy(memory[i], set, sizeof set); }
+        int64_t tv[2] = {0, R(3000)}; memcpy(memory[4], tv, sizeof tv); x[0] = R(9) ? 1024 : (uint64_t)R(1100); if (R(12)) x[4] = (uint64_t)(uintptr_t)memory[4];
+    }
+}
 static void every_hook(int rust, const void *a) {
     begin(rust, a);
     for (int step = 0; step < 20000; step++) {
@@ -129,7 +159,11 @@ static void every_hook(int rust, const void *a) {
         NUMBERS("_ZN2nn3ldn16SetAdvertise", 2); NUMBERS("_ZN2nn3ldn20AddAccept", 1); NUMBERS("_ZN2nn3ldn22SetStation", 1); NUMBERS("_ZN2nn3ldn6Reject", 1); NUMBERS("_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", 1); NUMBERS("_ZN2nn3err23", 1);
         NUMBERS("_ZN2nn4nifm19SetLocal", 1); NUMBERS("_ZN2nn5album21GetShare", 2); NUMBERS("_ZN2nn3ngc15ProfanityFilter19", 4 | 16); NUMBERS("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsERK", 8);
         NUMBERS("_ZN2nn3pdm30QueryApplicationPlayStatisticsEPNS0_25ApplicationPlayStatisticsEPK", 4);
-        for (int i = 0; i < 8; i++) if (numbers >> i & 1) x[i] = !strncmp(name, "_ZN2nn3err", 10) ? rnd() : i == 0 && here ? (uint64_t)R(0x104) + (R(2) ? 0x100 : 0) : (uint64_t)R(12);
+        NUMBERS("_ZN2nn6socket6SocketENS0_", 7); NUMBERS("_ZN2nn6socket7EventFd", 3); NUMBERS("_ZN2nn6socket11EventFdRead", 1); NUMBERS("_ZN2nn6socket12EventFdWrite", 3); NUMBERS("_ZN2nn6socket6Listen", 3); NUMBERS("_ZN2nn6socket4Read", 5);
+        NUMBERS("_ZN2nn6socket5Write", 5); NUMBERS("_ZN2nn6socket17Resolver", 0); NUMBERS("poll", 6); NUMBERS("nnsocketSocket", 7); NUMBERS("nnsocketBind", 5); NUMBERS("nnsocketConnect", 5); NUMBERS("nnsocketClose", 1); NUMBERS("nnsocketGetPeerName", 1);
+        NUMBERS("nnsocketGetSockName", 1); NUMBERS("nnsocketGetSockOpt", 7); NUMBERS("nnsocketSetSockOpt", 7 | 16); NUMBERS("nnsocketFcntl", 7); NUMBERS("nnsocketPoll", 6); NUMBERS("nnsocketRecv", 1 | 4 | 8); NUMBERS("nnsocketSend", 1 | 4 | 8); NUMBERS("nnsocketSetLast", 1);
+        for (int i = 0; i < 8; i++) if (numbers >> i & 1) x[i] = !strncmp(name, "_ZN2nn3err", 10) ? rnd() : i == 0 && here ? (uint64_t)a_descriptor() : (uint64_t)R(12);
+        socket_arguments(name, x);
         // what a game passes and the old C trusts
         if (strstr(name, "GetIrCameraHandle") || strstr(name, "HasDone") || strstr(name, "GetEnvironmentIdentifier") || strstr(name, "CheckFriendListAvailability")) { x[0] = (uint64_t)(uintptr_t)memory[0]; x[1] = (uint64_t)(uintptr_t)memory[1]; }
         if (strstr(name, "GetSharePostedLastUrl") && !R(3)) x[1] = 0;
@@ -137,6 +171,7 @@ static void every_hook(int rust, const void *a) {
         int64_t r = ((int64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))hook(name))(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
         if (strstr(name, "StrErr")) TRACE(" = %s\n", (const char *)(uintptr_t)r);
         else if (!old_hooks[k].nothing) TRACE(" = %x\n", (unsigned)r);
+        TRACE("errno %d:", game_errno);
         for (int i = 0; i < 6; i++) { uint64_t h = 14695981039346656037ull; for (int j = 0; j < 0x200; j++) h = (h ^ memory[i][j]) * 1099511628211ull; TRACE(" %llx", (unsigned long long)h); }
         TRACE("\n");
     }
@@ -181,8 +216,9 @@ static void the_node_s(int rust, const void *a) {   // hle_coop.c's own function
 }
 
 int main(void) {
-    same_table(pn_hle_offline_force, sizeof pn_hle_offline_force);
-    static const setup ways[] = {{.says = "album::SaveScreenshot (no album)"}, {.coop = "off"}, {.coop = "0"}, {.coop = ""}, {.coop = "nonsense", .says = "[RED] coop: DM_COOP is set but not valid"}, {.coop = "auto", .says = "main build 0123456789ABCDEF\n"}, {.coop = "join:127.0.0.1", .says = "coop: h_ldn_Scan -> 0x1\n"}, {.loopback = "1"}};
+    static hle_force_ent both[127 + 101]; memcpy(both, pn_hle_offline_force, sizeof pn_hle_offline_force); memcpy(both + 127, pn_hle_net_force, sizeof pn_hle_net_force);
+    same_table(both, sizeof both);
+    static const setup ways[] = {{.says = "album::SaveScreenshot (no album)"}, {.coop = "off"}, {.coop = "0"}, {.coop = ""}, {.coop = "nonsense", .says = "[RED] coop: DM_COOP is set but not valid"}, {.coop = "auto", .says = "main build 0123456789ABCDEF\n"}, {.coop = "join:127.0.0.1", .says = "coop: h_nifm_Available -> 0x1\n"}, {.loopback = "1", .says = "socket: local UDP served inside the process"}, {.loopback = "1", .says = "eventfd: served by the host"}};
     for (size_t i = 0; i < sizeof ways / sizeof *ways; i++) {
         rng = 88172645463325252ull + i * 977; same_trace(ways[i].coop ? ways[i].coop : "unset", every_hook, &ways[i], ways[i].says ? ways[i].says : "", 0);
         same_trace("the node", the_node_s, &ways[i], ways[i].coop && !strcmp(ways[i].coop, "auto") ? "[dm] [RED] coop: host link up: <lan>:47600; relay <lan>\n" : "", 0);

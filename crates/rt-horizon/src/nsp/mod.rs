@@ -19,7 +19,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, null_mut};
 use std::sync::{Arc, Mutex, Weak};
 
-// Linux and Android errno values used by hle_fs.c.
+// Linux and Android errno values used by host_os/fs.rs.
 const ENOENT: i32 = 2;
 const EBADF: i32 = 9;
 const ENOMEM: i32 = 12;
@@ -534,7 +534,7 @@ impl Cache {
 // SAFETY: peanuts_nsp.h passes terminated strings (optional ones may be
 // null), a writable error buffer of cap bytes and live images from open.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nsp_is_spec(spec: *const c_char) -> i32 {
+pub(crate) unsafe extern "C" fn pn_nsp_is_spec(spec: *const c_char) -> i32 {
     i32::from(
         !spec.is_null()
             && unsafe { CStr::from_ptr(spec) }
@@ -543,7 +543,7 @@ unsafe extern "C" fn pn_nsp_is_spec(spec: *const c_char) -> i32 {
     )
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nsp_open_with_keys(
+pub(crate) unsafe extern "C" fn pn_nsp_open_with_keys(
     spec: *const c_char,
     title: u64,
     build: *const c_char,
@@ -592,7 +592,7 @@ extern "C" fn pn_nsp_shared_count() -> i32 {
         .count() as i32
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nsp_describe(image: *const Image) -> *const c_char {
+pub(crate) unsafe extern "C" fn pn_nsp_describe(image: *const Image) -> *const c_char {
     if image.is_null()
         || unsafe { (*image).fd } != SHARED
         || !unsafe { (*image).release }
@@ -608,11 +608,11 @@ thread_local! {
 }
 /// The calling thread's last failed read.
 #[unsafe(no_mangle)]
-extern "C" fn pn_nsp_last_error() -> *const c_char {
+pub(crate) extern "C" fn pn_nsp_last_error() -> *const c_char {
     LAST.with_borrow(|s| s.as_ptr())
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nsp_read(
+pub(crate) unsafe extern "C" fn pn_nsp_read(
     image: *const Image,
     item: *const Item,
     off: u64,
@@ -624,7 +624,7 @@ unsafe extern "C" fn pn_nsp_read(
     }
     let source = unsafe { &(*image.cast::<Mount>()).source };
     // The host clamps the range to the file. The guest's memory is read into straight:
-    // EFAULT tells hle_fs.c to prepare a protected page and retry.
+    // EFAULT tells host_os/fs/files.rs to prepare a protected page and retry.
     let span = unsafe { table_raw::range((*item).a, (*item).b, off, len) };
     let Some((offset, _)) = span.filter(|&(_, n)| n == len) else {
         unsafe { *errno_ptr() = EINVAL };

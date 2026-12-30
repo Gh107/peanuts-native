@@ -165,7 +165,7 @@ static void rec_make(uint8_t *e, uint64_t base, int64_t stride, int k) {
     }
 }
 // What an extra track's ghost list entry holds is kept in a file of the player's own save (UserSave); its record is made of that entry as the game makes its own (rec_rebuild).
-// hle_fs.c calls cups_save_commit_extra (the hook, through engine/host/hle_mod.c) before a save's working folder becomes the save, so the file is committed with the game's files; it is read back from the save the first time
+// host_os/fs.rs calls cups_save_commit_extra (the hook, through engine/host/hle_mod.c) before a save's working folder becomes the save, so the file is committed with the game's files; it is read back from the save the first time
 // an entry is made. An entry is found again by its place in the save object (main+0x8aceb4 returns that object: [[[[main+0x12fb388]]+0x28]+0x190]+0x810; the ghost list
 // [[save+0x160]+0x188]) and by its track's folder. Pointers in an entry are kept relative to the entry (its string's buffer) or to main (vtables); tag 0 keeps a word as it is
 #define REC_FILE "peanuts_extra_cups.bin"
@@ -316,7 +316,7 @@ uint64_t mk8_cups_trophy_block(uint64_t block, int cup) {
     if (!e) { memset(none, 0, sizeof none); e = (uint64_t)(uintptr_t)none; }
     return e - SAVE_STARS - (uint64_t)cup;
 }
-// Hidden from the game (hle_fs.c's directory lists): at boot it deletes the files of its save it does not know (main+0x8a3fd0) and commits that. The records file, and the extra tracks'
+// Hidden from the game (host_os/fs.rs's directory lists): at boot it deletes the files of its save it does not know (main+0x8a3fd0) and commits that. The records file, and the extra tracks'
 // ghosts: sg or fg and their position's three digits, of which the game reads two. They are committed with the records file, which no other game's save has
 static int cups_save_hidden(const char *f) {
     if (!strcmp(f, REC_FILE)) return 1;
@@ -383,7 +383,7 @@ static int course_stream(const char *p, const char **name, size_t *len, char *ki
     return *len < 32;
 }
 
-// A file of the mods' folders (DM_ROMFS_OVERLAY), as hle_fs.c would find it
+// A file of the mods' folders (DM_ROMFS_OVERLAY), as host_os/fs.rs would find it
 static int overlay_has(const char *rel) {
     const char *ov = mod_env_get("DM_ROMFS_OVERLAY");
     char *roots = ov ? strdup(ov) : NULL, *save = NULL; int found = 0;
@@ -482,11 +482,11 @@ int mk8_cups_song(const char *playing, int own, uint16_t title[SONG_MAX], uint16
     return 1;
 }
 
-// A race's music (hle_fs.c asks before it looks a RomFS path up in the mods' folders). The game picks a track's music by the track's row of its sound
+// A race's music (host_os/fs.rs asks before it looks a RomFS path up in the mods' folders). The game picks a track's music by the track's row of its sound
 // parameters (Audio/Bin/slink2.bslnk, main+0x7f560), which has no row for an extra track (its default row has none: the race was silent; mk8_cups_sound_row gives it its bank track's). While an extra
 // track is raced, a course stream (Audio/Resource/Stream/pBGM_<name>_N.bfstm, or _F for the last lap) is the extra track's own of the same kind,
 // pBGM_<folder>_N / _F (the port keeps CTGP's under the track's folder name), or after a switch (mk8_cups_music_switch) its second, pBGM_<folder>_B_N / _B_F.
-// hle_fs.c serves it only when a mod folder has it. NULL: the path as asked
+// host_os/fs.rs serves it only when a mod folder has it. NULL: the path as asked
 static const char *cups_rom_redirect(const char *rest) {
     static __thread char alt[256];
     const char *p = rest, *name; size_t len; char kind;

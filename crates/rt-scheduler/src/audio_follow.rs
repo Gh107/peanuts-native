@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The audio renderer's output follows the game's pace (`engine/peanuts/peanuts_audiosync.h` has the why).
+//! The audio renderer's output follows the game's pace.
+//!
+//! A Switch game whose logic counts frames runs its timeline at 1/60 s per presented frame, while its sound plays in real time.
+//! On the console both come from one clock. Here the panel can refresh slower than 60 Hz (the AYN Thor: 59.84 Hz) and a heavy
+//! scene runs slower than 60 fps, so the timeline falls behind the sound, and a game that keeps them in step catches up itself:
+//! Super Mario Odyssey pauses its synced streams for about 100 ms each time the sound is about 100 ms ahead. The host plays the
+//! sound at the game's pace instead. The pitch stays: a time-stretch (WSOLA) changes the tempo, a resampler takes only the last
+//! 1 % (inaudible). Loads, pauses and menus play in real time.
+//!
+//! By default (`PN_AUDIO_FOLLOW=1`) every game's output follows within that 1 % only; 2 follows in full from the start, 0 turns
+//! it off. 0.1.8 followed in full once a game paused and restarted a group of voices within 300 ms twice within 60 s while it
+//! ran slow, and on later starts (`<DM_TEMP>/audio_follow`); with a frame rate cap below the game's own rate that slowed and
+//! stretched the sound (#600), so the finding is only logged and an old file is ignored.
 //!
 //! Measured by the render thread of renderer 0, every call:
 //! - game time: each presented frame adds 1 / fps, or what the game stepped (present thread);

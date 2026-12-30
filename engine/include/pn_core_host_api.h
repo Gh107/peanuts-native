@@ -174,6 +174,13 @@ struct PnCoreHostApi pn_core_host_api_v1(void);
 bool pn_core_host_api_validate(const struct PnCoreHostApi *api);
 
 /**
+ * `main.c`, before the modules are loaded: the profile's `program_id`, which is the title ID in every profile, and
+ * whether its `audio_clock` is `own`.
+ */
+void pn_companion_profile(uint64_t program_id,
+                          int32_t own_audio_clock);
+
+/**
  * Initializes the global companion registry with `host` and `enabled`.
  * When `enabled` is `false` and `host` is null, resets to an inactive zero-idle state cleanly.
  *

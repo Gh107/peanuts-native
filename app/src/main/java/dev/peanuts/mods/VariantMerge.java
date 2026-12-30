@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * A variant's RomFS overlay (pack_android.py variant_overlays: {@code <pack>/<variant>/romfs}, the variant's rows applied to the player's own files) goes
- * first in {@code DM_ROMFS_OVERLAY}, and the first root that has a file wins (hle_fs.c rom_overlay_path). So a mod that ships one of the variant's files
+ * first in {@code DM_ROMFS_OVERLAY}, and the first root that has a file wins (host_os/fs.rs rom_overlay_path). So a mod that ships one of the variant's files
  * lost all its changes to that file at the variant's frame rate, and nothing said so. This merges them instead, as a three-way merge against the file
  * the variant was made from ({@code <pack>/<variant>/romfs-orig}, which the pack step writes beside it):
  * <ul>

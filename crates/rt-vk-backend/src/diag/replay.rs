@@ -534,8 +534,7 @@ pub unsafe extern "C" fn pn_vkb_rc_last(addr: u64, out: *mut PnVkbRcReport) -> b
 ///
 /// # Safety
 /// For a positive count, samples must be an exclusive array of count timings.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_replay_median(samples: *mut f64, count: i32) -> f64 {
+pub unsafe fn pn_vkb_replay_median(samples: *mut f64, count: i32) -> f64 {
     if count <= 0 || samples.is_null() {
         return -1.0;
     }

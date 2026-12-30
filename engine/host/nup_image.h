@@ -1,5 +1,5 @@
 // A package of a .nup file or a plaintext NSP as a RomFS image (peanuts-docs/development/android/NUP.md). crates/rt-horizon/src/nup_image.rs opens it and keeps
-// its decompressed files; the host supplies SHA-256, zstd and the settings.
+// its decompressed files. The host opens it from Rust (host_os/fs/image.rs); this is the same for the C of the tests (nsp_test, nsp_compare, nup_test).
 #ifndef PN_NUP_IMAGE_H   // no #pragma once: nup_test compiles this file by itself
 #define PN_NUP_IMAGE_H
 #include <stdint.h>

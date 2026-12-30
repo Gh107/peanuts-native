@@ -16,7 +16,7 @@ import java.util.Map;
  * Three rules of the fork's own code on the JVM (run with the app's classes and the Android API jar on the class path; no argument; prints "ok" or throws):
  * <ul>
  * <li>CompanionSection.packageFor: in a folder that holds several games' companion packages, the package of a title is the one whose manifest names it, as
- *     the runtime picks it (engine/peanuts/peanuts.c rt_scan_root), and none when no manifest does;</li>
+ *     the runtime picks it (crates/rt-companion/src/host/package.rs), and none when no manifest does;</li>
  * <li>the control interface's job command takes stop as the build card's name for pause;</li>
  * <li>an import again whose free space is not known (Long.MAX_VALUE) still answers whether the new file fits without the old one;</li>
  * <li>GameReturn.runningPid: the app's icon goes back to the game only when the game's run record names the title started last.</li>

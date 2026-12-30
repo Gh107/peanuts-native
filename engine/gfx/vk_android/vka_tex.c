@@ -290,7 +290,7 @@ static _Atomic uint64_t g_up_ns, g_up_bytes;
 uint64_t gpb_upload_ns_take(void) { return atomic_exchange(&g_up_ns, 0); }
 uint64_t gpb_upload_bytes(void) { return atomic_load(&g_up_bytes); }
 // New images (vka_tex_get: the search for one to share, the cache's prune, the image, its memory and its first content, the uploads above included), cumulative: the
-// [longframe] line's "new images" (vka_perf.c gpb_frame_extra), which tells a frame of many first texture uses from one of slow uploads
+// [longframe] line's "new images" (rt-vk-backend diag/host/perf gpb_frame_extra), which tells a frame of many first texture uses from one of slow uploads
 static _Atomic uint64_t g_new_ns, g_new_n;
 void vka_tex_new_stats(uint64_t *n, uint64_t *ns) { *n = atomic_load_explicit(&g_new_n, memory_order_relaxed); *ns = atomic_load_explicit(&g_new_ns, memory_order_relaxed); }
 // mem_any over guest storage: pages the guest has not mapped are skipped (inaccessible; they read as zeros: unmapped_content)
@@ -2988,8 +2988,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     // GPU writes whose submission is done: the images over them that did not get their bytes are uploaded again (see gw_t above)
     gml_poll();
     if (vka_nan_on()) watch_scan(cb);
-    static uint64_t nprep, kinds[4], ntake; nprep++;
-    (void)ntake;
+    static uint64_t nprep, kinds[4]; nprep++;
     {
         static vka_img **by; static int bycap, nall; static uint64_t by_gen = ~0ull; int nby = 0; uint64_t maxsz = 0, done = vka_done();
         size_t nd = 0;
@@ -3101,6 +3100,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             if (!nvn_dirty_bounds_since(im->span, im->mem, size, im->stamp, &lo, &hi)) continue;
             reup_note(im, lo, hi);   // PEANUTS: DM_VK_REUP_LOG
             uint64_t sst; if (same_skip(im, &lo, &hi, &sst)) continue;   // PEANUTS: DM_VK_REUP_SAME (may narrow [lo, hi) to the changed pages)
+            if (pn_vkb_tex_drop_written(im, lo, hi)) { i--; continue; }   // (nothing draws with it; the last of the list has its place now)
             tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
             if (wbf) {
                 im->cap_gen++;
@@ -3151,7 +3151,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     pthread_mutex_unlock(&g_tmu);
 }
 
-// ---------- The frame capture (vka_capture.c, DM_NVN_CAPTURE) and its replayer (vka_replay.c) ----------
+// ---------- The frame capture (rt-vk-backend diag/host/capture.rs, DM_NVN_CAPTURE) and its replayer (rt-vk-backend diag/host/frame_replay.rs) ----------
 // Read under the texture lock: a registry entry (0 = none registered at id; *n = the table's size), a sampler entry, whether the CPU wrote a serial before its image existed,
 // and an image a texture would share at its first use (same storage and shape: vka_tex_get), with a reference the caller drops (vka_tex_drop)
 int vka_cap_treg(int index, tex_t *t, view_t *v, uint8_t *has_v, uint8_t *img, int *n, int *host_id) {   // PEANUTS(upstream-candidate)

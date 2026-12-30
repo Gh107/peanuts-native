@@ -30,7 +30,9 @@ mod virtual_pools;
 mod window;
 
 use crate::record::PnNvnImpl;
-use crate::slots::{PnNvnEntries, pn_nvn_lookup, pn_nvn_slots_fill};
+use crate::slots::{
+    PN_NVN_NAMES, PnNvnEntries, name_of, nvn_big_real, pn_nvn_lookup, pn_nvn_slots_fill,
+};
 use rt_config::log::log;
 use rt_config::nvn::{calls_counted as counting, logged, profiled};
 use rt_memory::dirty::host::code_place;
@@ -48,6 +50,20 @@ unsafe extern "C" {
     fn nvn_unimpl_entry();
     fn nvn_prof_entry();
     fn nvn_big_entry();
+}
+
+/// The implementation of a function that runs on the large host stack, for the host's own call on the stack it has; null = none.
+///
+/// # Safety
+///
+/// `name` is a string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn nvn_host_call(name: *const c_char) -> *const c_void {
+    // SAFETY: the caller's string.
+    let name = unsafe { std::ffi::CStr::from_ptr(name) };
+    let at = (0..PN_NVN_NAMES).find(|i| name_of(*i) == name);
+    // SAFETY: the slots are filled before main.
+    at.map_or(std::ptr::null(), |i| unsafe { nvn_big_real[i] })
 }
 
 /// The implementations here, for [`crate::slots`].

@@ -1,4 +1,5 @@
-// nsp_test: the RomFS read straight from dumps (crates/rt-horizon/src/nsp, and the host's hooks in engine/host/hle_fs.c) on a Linux PC, with no game data: the dumps are written here (nsp_fixture.h) with keys made up for the test.
+// nsp_test: the RomFS read straight from dumps (crates/rt-horizon/src/nsp, and the host's hooks in crates/rt-horizon/src/host_os/fs) on a Linux PC, with no game
+// data: the dumps are written here (nsp_fixture.h) with keys made up for the test.
 //   nsp_test            scratch files go to a folder of their own under $TMPDIR (else /tmp), removed at the end
 // What is checked, each against the bytes the fixture wrote:
 //   1 a base with no RomFS, and an update that is only code
@@ -9,32 +10,29 @@
 //   5 what is refused, and that the reason names it: no keys, wrong keys, an NSZ, a personalized ticket, AES-XTS, another title, another version, an update
 //     without its base, a file that is no dump
 //   6 the companion runtime's provider (peanuts_nup.c) over the same spec
-// hle_fs.c is the host's file as it is: it is compiled here as if for Android arm64 (declarations only; its entry stubs, which are arm64 assembly, are left
-// out), with the handful of host functions it calls stood in below.
-#include "hle.h"
-#undef HLE_FORCE_BIG
-#define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__) __attribute__((used)); static ret cname(__VA_ARGS__)
-#include "hle_fs.c"
+// The file system is the host's (librt_host.a with rt-horizon's services), called by its hooks, with the handful of host functions it calls stood in below.
+#define HOOKS_FS
+#include "../host_hooks.h"
+#include <fcntl.h>
 #include <ftw.h>
 #include <sys/mman.h>
-#include <time.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include "nup_image.h"
+#include "../peanuts/peanuts_nsp.h"
 #include "nximport.h"
 #include "nx_internal.h"
 #include "../peanuts/peanuts_nup.h"
 #include "nsp_fixture.h"
-// ---- the host around hle_fs.c
+// ---- the host around the file system
+static void set_env(const char *name, const char *value) { if (value) setenv(name, value, 1); else unsetenv(name); pn_rt_env_refresh(); }
 struct dm_flags g_flag; uint64_t g_t0_ns; uint64_t now_ns(void) { return 0; }
 static _Atomic int g_prep_calls; static int g_prep_unprotect_at;   // the test of a destination that is write-protected: made writable at that call of the stand-in (0: never)
 void dm_guest_write_prepare(void *a, size_t n) { if (++g_prep_calls == g_prep_unprotect_at) mprotect(a, n, PROT_READ | PROT_WRITE); }
 static module_t g_main; module_t *g_mod = &g_main; int g_nmod = 1;
-int dm_main_imports(const char *prefix) { (void)prefix; return 0; }
-int dm_game_imports(const char *prefix) { (void)prefix; return 0; }   // (hle_fs.c asks this one since Banana Native v0.3.22)
-int dm_mii_standin(const char *dir) { (void)dir; return 0; }
-// the mod library hooks (engine/host/hle_mod.c): no library is open, so each passes through, as in a game without one
-const char *dm_mod_rom_redirect(const char *rest) { (void)rest; return NULL; }
-void dm_mod_save_commit_extra(const char *name, const char *work_dir) { (void)name; (void)work_dir; }
-int dm_mod_save_hidden(const char *file) { (void)file; return 0; }
-bool pn_hz_save_failed(int err) { (void)err; return false; }   // rt-horizon save_notice.rs: no launcher here
+int dm_game_imports(const char *prefix) { (void)prefix; return 0; }
+void crash_dump_now(const char *why) { (void)why; }
+void *guest_sym(const char *name) { (void)name; return NULL; }
 void dm_thread_service_request(void) {}
 void dm_thread_save_request(void) {}
 uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
@@ -62,10 +60,17 @@ enum { TID_HI = 0x0100AAAA, THREADS = 8 };
 static const uint64_t TID = ((uint64_t)TID_HI << 32) | 0x0000B000u;
 
 static const FxFile *file_of(const FxFile *f, int n, const char *path) { for (int i = 0; i < n; i++) if (!strcmp(f[i].path, path)) return &f[i]; return NULL; }
-static romfs_img *img_of(const char *name) { for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) return g_mnt[i].img; return NULL; }
+// The image a mount was made of, opened once more
+static struct { char name[32], spec[1300], build[33]; romfs_img *img; } g_roms[40]; static int g_nroms;
+static romfs_img *img_of(const char *name) {
+    int i = 0; char why[400]; while (i < g_nroms && strcmp(g_roms[i].name, name)) i++;
+    if (i == g_nroms || g_roms[i].img) return i < g_nroms ? g_roms[i].img : NULL;
+    return g_roms[i].img = pn_nsp_is_spec(g_roms[i].spec) ? pn_nsp_open(g_roms[i].spec, TID, g_roms[i].build, why, sizeof why) : nup_image_open(g_roms[i].spec, why, sizeof why);
+}
 static int mount_rom(const char *name, const char *spec, const char *build) {
-    snprintf(g_main.build_id, sizeof g_main.build_id, "%s", build); setenv("DM_ROMFS", spec, 1);
-    return h_fs_MountRom(name, NULL, 0) == RES_OK && img_of(name);
+    snprintf(g_main.build_id, sizeof g_main.build_id, "%s", build); set_env("DM_ROMFS", spec);
+    snprintf(g_roms[g_nroms].name, 32, "%s", name); snprintf(g_roms[g_nroms].spec, 1300, "%s", spec); snprintf(g_roms[g_nroms++].build, 33, "%s", build);
+    return h_fs_MountRom(name, NULL, 0) == RES_OK && h_fs_IsMounted(name);
 }
 // Bytes [off, off + len) of mount:/path through the host's calls, as a game reads them; the count read, -1 when the open or the read fails
 static int64_t fs_read(const char *mnt, const char *path, int64_t off, uint8_t *buf, size_t len) {
@@ -179,13 +184,11 @@ static void test_overlay(const FxGame *g, const char *dir, const char *nup) {
     snprintf(ov, sizeof ov, "%s/overlay", dir); mkdir(ov, 0755); snprintf(p, sizeof p, "%s/data", ov); mkdir(p, 0755);
     snprintf(p, sizeof p, "%s/data/data.arc", ov); fx_write(p, "replaced by a mod", 17);
     snprintf(p, sizeof p, "%s/data/added.txt", ov); fx_write(p, "added by a mod", 14);
-    setenv("DM_ROMFS_OVERLAY", ov, 1); snprintf(spec, sizeof spec, "nsp:%s|%s", g->base, g->upd);
+    set_env("DM_ROMFS_OVERLAY", ov); snprintf(spec, sizeof spec, "nsp:%s|%s", g->base, g->upd);
     CHECK(f && other && mount_rom("od", spec, g->ubuild) && mount_rom("on", nup, g->ubuild), "the dumps and the .nup mount with DM_ROMFS_OVERLAY set");
-    unsetenv("DM_ROMFS_OVERLAY");
+    set_env("DM_ROMFS_OVERLAY", NULL);
     for (const char *nm = "data"; nm; nm = NULL) {   // Trinity's RomFS is "data", not "rom": the overlay is on the mount as soon as it is mounted (the mount's log line says so)
-        setenv("DM_ROMFS_OVERLAY", ov, 1); int ok = mount_rom(nm, nup, g->ubuild); unsetenv("DM_ROMFS_OVERLAY"); int has = 0;
-        for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, nm)) has = g_mnt[i].overlay[0] != 0;
-        CHECK(ok && has, "a RomFS mounted as \"%s\" has the overlay on its mount", nm);
+        set_env("DM_ROMFS_OVERLAY", ov); CHECK(mount_rom(nm, nup, g->ubuild), "a RomFS mounted as \"%s\"", nm); set_env("DM_ROMFS_OVERLAY", NULL);
         CHECK(fs_read(nm, "data/added.txt", 0, buf, sizeof buf) == 14 && !memcmp(buf, "added by a mod", 14), "a file the mod adds reads through \"%s\"", nm);
     }
     const char *m[2] = { "od", "on" };
@@ -205,7 +208,7 @@ static void test_aoc(const FxKeys *k, const char *dir) {
     printf("4 add-on content\n");
     fx_addon(k, dir, "dlc1", TID, 1, FX_TIK_COMMON, 3, &a1); fx_addon(k, dir, "dlc2", TID, 2, FX_TIK_PERSONAL, 3, &a2);
     fx_addon(k, dir, "dlc3", TID, 3, 0, 3, &a3); fx_addon(k, dir, "dlc5", TID + 0x100000, 5, FX_TIK_COMMON, 3, &a5);
-    snprintf(ad, sizeof ad, "%s/aoc", dir); mkdir(ad, 0755); setenv("DM_AOC_DIR", ad, 1);
+    snprintf(ad, sizeof ad, "%s/aoc", dir); mkdir(ad, 0755); set_env("DM_AOC_DIR", ad);
     snprintf(p, sizeof p, "%s/1.nsp", ad); CHECK(!symlink(a1.path, p), "1.nsp links to an add-on's dump");
     snprintf(p, sizeof p, "%s/2.nsp", ad); CHECK(!symlink(a2.path, p), "2.nsp links to one with a personalized ticket");
     int fd = open(a3.path, O_RDONLY); snprintf(t, sizeof t, "fd:%d/dlc3.nsp", fd); snprintf(p, sizeof p, "%s/3.nsp", ad); CHECK(fd >= 0 && !symlink(t, p), "3.nsp links to fd:<n>/<name>");
@@ -214,11 +217,11 @@ static void test_aoc(const FxKeys *k, const char *dir) {
     CHECK(!dm_aoc_usable(2) && !dm_aoc_usable(5) && !dm_aoc_usable(4), "add-ons 2 (personalized), 5 (another game) and 4 (not there) are not");
     CHECK(h_fs_QueryAocCache(&sz, 1) == RES_OK && sz != 0x1000 && sz > 100, "the cache size of add-on 1 comes from its file table (%zu bytes)", sz);
     CHECK(h_fs_MountAoc("aoc1", 1, NULL, 0) == RES_OK && h_fs_MountAoc("aoc3", 3, NULL, 0) == RES_OK, "add-ons 1 and 3 mount");
-    CHECK(h_fs_MountAoc("aoc2", 2, NULL, 0) != RES_OK && !img_of("aoc2"), "add-on 2 answers \"target not found\" and nothing is mounted");
+    CHECK(h_fs_MountAoc("aoc2", 2, NULL, 0) != RES_OK && !h_fs_IsMounted("aoc2"), "add-on 2 answers \"target not found\" and nothing is mounted");
     CHECK(!files_differ("aoc1", a1.f, a1.nf) && !files_differ("aoc3", a3.f, a3.nf), "every file of both add-ons is the fixture's");
     CHECK(!ranges_differ("aoc1", a1.f, a1.nf, THREADS, 500), "%d threads reading add-on 1 at once", THREADS);
     // A descriptor's name is the picked file's own: an XCI, or an NSP named in capitals. Neither ends in ".nsp", which is what upstream's reader of plaintext
-    // NSPs knows a package by (nup_image.h nup_split): the host's aoc_dir hands such a link to the dumps' reader itself
+    // NSPs knows a package by (nup_image.h nup_split): the host hands such a link to the dumps' reader itself
     fx_addon(k, dir, "dlc6", TID, 6, FX_TIK_COMMON, 3, &a6); fx_addon(k, dir, "dlc7", TID, 7, 0, 3, &a7);
     int f6 = open(a6.path, O_RDONLY), f7 = open(a7.path, O_RDONLY);
     snprintf(t, sizeof t, "fd:%d/dlc6.xci", f6); snprintf(p, sizeof p, "%s/6.nsp", ad); CHECK(f6 >= 0 && !symlink(t, p), "6.nsp links to fd:<n>/dlc6.xci");
@@ -239,11 +242,13 @@ static void test_refused(const FxKeys *k, const FxGame *g, const char *dir, cons
     char spec[1300], why[400], p[700]; FxAddon xts; FxGame other; FxNca n;
     printf("5 what is refused\n");
     snprintf(spec, sizeof spec, "nsp:%s|%s", g->base, g->upd);
-    unsetenv("DM_NX_KEYS"); CHECK(refused(spec, TID, g->ubuild, "DM_NX_KEYS is not set", why, sizeof why), "no DM_NX_KEYS: \"%s\"", why);
-    snprintf(p, sizeof p, "%s/none.keys", dir); setenv("DM_NX_KEYS", p, 1); CHECK(refused(spec, TID, g->ubuild, "cannot open", why, sizeof why), "a keys file that is not there: \"%s\"", why);
-    setenv("DM_NX_KEYS", wrong_keys, 1); CHECK(refused(spec, TID, g->ubuild, "wrong header key", why, sizeof why), "another console's keys: \"%s\"", why);
-    CHECK(!img_open(spec), "and the host's mount of it gives no image");
-    setenv("DM_NX_KEYS", keys, 1); CHECK(!refused(spec, TID, g->ubuild, "", why, sizeof why), "the right keys again: it opens");
+    set_env("DM_NX_KEYS", NULL); CHECK(refused(spec, TID, g->ubuild, "DM_NX_KEYS is not set", why, sizeof why), "no DM_NX_KEYS: \"%s\"", why);
+    snprintf(p, sizeof p, "%s/none.keys", dir); set_env("DM_NX_KEYS", p); CHECK(refused(spec, TID, g->ubuild, "cannot open", why, sizeof why), "a keys file that is not there: \"%s\"", why);
+    set_env("DM_NX_KEYS", wrong_keys); CHECK(refused(spec, TID, g->ubuild, "wrong header key", why, sizeof why), "another console's keys: \"%s\"", why);
+    set_env("DM_ROMFS", spec); fflush(stdout); pid_t child = fork(); int status = 0;   // the host ends the game there
+    if (!child) _exit(h_fs_MountRom("dwrong", NULL, 0) == RES_OK && h_fs_IsMounted("dwrong") ? 0 : 1);
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && status, "and the host does not mount it");
+    set_env("DM_NX_KEYS", keys); CHECK(!refused(spec, TID, g->ubuild, "", why, sizeof why), "the right keys again: it opens");
     CHECK(refused(spec, TID + 0x10000, g->ubuild, "the running game is 0100aaaa0001b000", why, sizeof why), "dumps of another title: \"%s\"", why);
     CHECK(refused(spec, TID, g->bbuild, "another version", why, sizeof why), "the update is not the version the game was built from: \"%s\"", why);
     snprintf(spec, sizeof spec, "nsp:%s", g->base); CHECK(refused(spec, TID, g->ubuild, "another version", why, sizeof why), "the base alone under a game built from the update: \"%s\"", why);
@@ -265,8 +270,8 @@ static void test_refused(const FxKeys *k, const FxGame *g, const char *dir, cons
     CHECK(refused(spec, TID, NULL, "no add-on content 99999999999999999999", why, sizeof why), "an add-on index that is no index: \"%s\"", why);
     { FxGame badz; fx_bad_psize = 1; fx_game(k, dir, "badlz4", TID, 1, 0, &badz); fx_bad_psize = 0;   // a compression table that claims more compressed bytes than LZ4 can make
       snprintf(spec, sizeof spec, "nsp:%s", badz.base); CHECK(refused(spec, TID, NULL, "bad compression entry", why, sizeof why), "an LZ4 entry larger than its worst case: \"%s\"", why); }
-    { char *lng = malloc(1300); memset(lng, 'x', 1299); lng[1299] = 0; lng[0] = '/'; setenv("DM_NSP_ROMFS", lng, 1); free(lng);   // too long for a spec: refused whole, not cut
-      CHECK(h_fs_MountRom("dlong", NULL, 0) != RES_OK && !img_of("dlong"), "a DM_NSP_ROMFS too long for a dump spec mounts nothing"); unsetenv("DM_NSP_ROMFS"); }
+    { char *lng = malloc(1300); memset(lng, 'x', 1299); lng[1299] = 0; lng[0] = '/'; set_env("DM_NSP_ROMFS", lng); free(lng);   // too long for a spec: refused whole, not cut
+      CHECK(h_fs_MountRom("dlong", NULL, 0) != RES_OK && !h_fs_IsMounted("dlong"), "a DM_NSP_ROMFS too long for a dump spec mounts nothing"); set_env("DM_NSP_ROMFS", NULL); }
     fx_game(k, dir, "other", TID + 0x10000, 0, 0, &other);
     snprintf(spec, sizeof spec, "nsp:%s|%s", g->base, other.upd); CHECK(refused(spec, TID, NULL, "holds the update of title", why, sizeof why), "another game's update beside the base: \"%s\"", why);
 }
@@ -343,8 +348,8 @@ int main(void) {
     if (!mkdtemp(dir)) { perror(dir); return 2; }
     snprintf(keys, sizeof keys, "%s/prod.keys", dir); snprintf(wrong, sizeof wrong, "%s/other.keys", dir);
     fx_keys_make(&k, keys); fx_keys_make(&kw, wrong);
-    setenv("DM_NX_KEYS", keys, 1);
-    { char t[20]; snprintf(t, sizeof t, "%016llx", (unsigned long long)TID); setenv("DM_PROGRAM_ID", t, 1); }   // the running game: the fixture's title
+    set_env("DM_NX_KEYS", keys);
+    { char t[20]; snprintf(t, sizeof t, "%016llx", (unsigned long long)TID); set_env("DM_PROGRAM_ID", t); }   // the running game: the fixture's title
     strcpy(g_main.name, "main");
     if (nximport_keys(keys)) { printf("the fixture's keys do not load: %s\n", nximport_last_error()); return 2; }
     fx_game(&k, dir, "plain", TID, 0, 0, &plain); fx_game(&k, dir, "lz4", TID, 1, 0, &comp); fx_game(&k, dir, "card", TID, 0, 1, &card);
@@ -358,10 +363,10 @@ int main(void) {
       CHECK(a >= 0 && b >= 0 && mount_rom("dfd", spec, plain.ubuild) && !files_differ("dfd", plain.uf, plain.nuf), "DM_ROMFS=nsp:fd:<n>/<name>|fd:<n>/<name>: every file is the fixture's");
       CHECK(img_of("dfd") && img_of("dplain") && index_differs(img_of("dfd"), img_of("dplain")) < 0, "and its index is the one the paths give"); }
     snprintf(nup, sizeof nup, "%s/plain.nup", dir);
-    snprintf(spec, sizeof spec, "%s|%s", plain.base, plain.upd); setenv("DM_NSP_ROMFS", spec, 1);   // the trial switch: the dumps, whatever DM_ROMFS names
-    CHECK(mount_rom("dtrial", nup, plain.ubuild) && img_of("dtrial")->n > 1 && (img_of("dtrial")->e[img_of("dtrial")->n - 1].flags & IMG_ENT_NSP) && !files_differ("dtrial", plain.uf, plain.nuf),
-          "DM_NSP_ROMFS=<base>|<update> mounts the dumps in place of the .nup DM_ROMFS names");
-    unsetenv("DM_NSP_ROMFS");
+    snprintf(spec, sizeof spec, "%s|%s", plain.base, plain.upd); set_env("DM_NSP_ROMFS", spec);   // the trial switch: the dumps, whatever DM_ROMFS names
+    CHECK(mount_rom("dtrial", "/no/such.nup", plain.ubuild) && !files_differ("dtrial", plain.uf, plain.nuf),
+          "DM_NSP_ROMFS=<base>|<update> mounts the dumps in place of what DM_ROMFS names");
+    set_env("DM_NSP_ROMFS", NULL);
     test_overlay(&plain, dir, nup);
     test_aoc(&k, dir);
     test_refused(&k, &plain, dir, keys, wrong);
@@ -370,8 +375,8 @@ int main(void) {
     test_base_only(&k, &plain, dir);
 
     nftw(dir, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
-    for (int i = 0; i < g_nmnt; i++) if (g_mnt[i].img) { romfs_image_close(g_mnt[i].img); g_mnt[i].img = NULL; }   // on a network folder a file still open stays as a hidden name
-    for (int fd = 3; fd < 256; fd++) close(fd);
+    for (int i = 0; i < g_nroms; i++) romfs_image_close(g_roms[i].img);
+    for (int fd = 3; fd < 256; fd++) close(fd);   // on a network folder a file still open stays as a hidden name
     nftw(dir, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails != 0;

@@ -1,27 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// A game deletes, renames and empties the root of a mount ("save:/"): hle_fs.c as it is, on real folders, with the Android host's own copies and swaps of a save (plat.inc: cut out of
-// plat_android.c by tests/test_mount_root.py). Every start of the game is a process of its own; one that is killed leaves its folders as they are. t_mount_root FOLDER
-#define dm_game_imports the_game_imports   // t_fs_stub.c's says no to all
-#include "engine/host/hle.h"
-#undef HLE_FORCE_BIG
-#define HLE_FORCE_BIG(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__) __attribute__((used)); static ret cname(__VA_ARGS__)   // (without its stub, which is arm64 code)
-#include "engine/host/save_sync.h"
-#define save_sync_mount(dir, title) ((void)0)   // no cloud in this test
-#include "engine/host/hle_fs.c"
-#include <ftw.h>
+// A game deletes, renames and empties the root of a mount ("save:/"): rt-horizon's file system on real folders, with the Android host's own copies and swaps of a save (fs_host.h).
+// Every start of the game is a process of its own; one that is killed leaves its folders as they are. t_mount_root FOLDER
+#include "fs_host.h"
 #include <sys/wait.h>
-#include "plat.inc"
-
-int the_game_imports(const char *prefix) { (void)prefix; return 1; }   // main mounts account save data too: the device save is one of its own
-struct dm_flags g_flag; uint64_t g_t0_ns;
-dm_game_profile_t g_profile;
-uint64_t plat_clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec; }
-int plat_mem_region(uint64_t at, uint64_t *start, uint64_t *size, int *prot) { (void)at, (void)start, (void)size, (void)prot; return -1; }
-void plat_sha256(const void *p, size_t n, uint8_t out[32]) { (void)p, (void)n; memset(out, 0, 32); }   // (no package is read)
-uint64_t now_ns(void) { return plat_clock_ns(CLOCK_MONOTONIC); }
-void dm_guest_write_prepare(void *a, size_t n) { (void)a; (void)n; }
-void *dm_bigstack_caller(void *ra) { return ra; }
 
 static char base[600], save[700];
 static int fails, checks;
@@ -37,13 +19,11 @@ static Result put(const char *path, const char *s) {   // as a game writes a fil
     return r;
 }
 static int has(const char *path, const char *s) {   // s NULL: there is no such file
-    char hp[1024], b[64] = {0};
-    PATH_LOCK();
-    int fd = host_path(path, hp, sizeof hp, NULL) ? open(hp, O_RDONLY) : -1;
-    if (fd < 0) return !s;
-    ssize_t n = read(fd, b, sizeof b - 1);
-    close(fd);
-    return s && n >= 0 && !strcmp(b, s);
+    uint64_t h; size_t n = 0; char b[64] = {0};
+    if (h_fs_OpenFile(&h, path, MODE_READ)) return !s;
+    Result r = h_fs_ReadFile(&n, h, 0, b, sizeof b - 1);
+    h_fs_CloseFile(h);
+    return s && !r && !strcmp(b, s);
 }
 
 // Starts of the game
@@ -141,8 +121,8 @@ static void dots(void) {   // the name kept with an entry is the one the lookup 
 }
 static void read_only_target(void) {
     mount_save();
-    char dir[900]; snprintf(dir, sizeof dir, "%s/ro", base); mkdir(dir, 0755);
-    CHECK(!mount("ro", dir, 1), "a read-only mount");
+    char dir[900]; snprintf(dir, sizeof dir, "%s/ro", base); mkdir(dir, 0755), set_env("DM_ROMFS_PROGRAM_7", dir);
+    CHECK(!h_fs_MountRomIdx("ro", 7, NULL, 0), "a read-only mount");
     CHECK(h_fs_RenameFile("save:/a", "ro:/a") == RES_FAIL && has("save:/a", "old") && has("ro:/a", NULL), "a file is not moved to a read-only mount");
     CHECK(h_fs_RenameDir("save:/d", "ro:/d") == RES_FAIL && has("save:/d/x", "old x") && has("ro:/d/x", NULL), "nor is a folder");
     CHECK(h_fs_DeleteDirRec("ro:/") == NOT_DELETABLE && h_fs_DeleteDir("ro:/") == NOT_DELETABLE && h_fs_RenameDir("ro:/", "ro:/e") == NOT_RENAMABLE, "a read-only root is refused as a root");
@@ -161,15 +141,15 @@ static void other_mounts(void) {
     }
     CHECK(h_fs_DeleteCache(1) == RES_OK && has("cache:/f", NULL) && !put("cache:/f", "3"), "cache storage deleted while it is mounted");
     h_fs_Unmount("cache");
-    char dir[1100];
-    CHECK(h_fs_DeleteCache(1) == RES_OK && access(cache_dir(1, dir, sizeof dir), F_OK), "and gone when it is not");
+    char dir[1100]; snprintf(dir, sizeof dir, "%s_cache1", getenv("DM_TEMP"));
+    CHECK(h_fs_DeleteCache(1) == RES_OK && access(dir, F_OK), "and gone when it is not");
 }
 static void cannot_empty(void) {   // a folder of the save nobody may change, and one of a cache storage that is mounted
-    char d[900], c[1200], log[900], text[4096] = {0}, dir[1100];
+    char d[900], c[1200], log[900], text[4096] = {0};
     mount_save();
     snprintf(d, sizeof d, "%s.work/d", save), snprintf(log, sizeof log, "%s/log", base);
     CHECK(!h_fs_MountCache("cache", 2) && !h_fs_CreateDirectory("cache:/d") && !put("cache:/d/x", "1") && !put("cache:/f", "1"), "a cache storage");
-    snprintf(c, sizeof c, "%s/d", cache_dir(2, dir, sizeof dir));
+    snprintf(c, sizeof c, "%s_cache2/d", getenv("DM_TEMP"));
     int out = open(log, O_CREAT | O_RDWR | O_TRUNC, 0644), err = dup(2);
     chmod(d, 0555), chmod(c, 0555), dup2(out, 2);
     Result r = h_fs_CleanDirRec("save:/"), rc = h_fs_DeleteCache(2);
@@ -181,11 +161,10 @@ static void cannot_empty(void) {   // a folder of the save nobody may change, an
     CHECK(rc == RES_OK && has("cache:/f", NULL) && has("cache:/d/x", "1") && strstr(text, "[RED] fs: the root "), "a mounted cache storage that cannot be emptied is said in red");
 }
 
-extern int g_nfail, g_lasterr;   // t_fs_stub.c: how often the player was told, and what
 static void cannot_write(void) {   // no room for the work copy when the save is mounted: read-only for this start
     const char *list[] = {"save"};
-    char w[800]; snprintf(w, sizeof w, "%s.work", save), rm_tree(w);
-    setenv("DM_TEST_FS_FAILAT", "mountclone", 1);
+    char w[800]; snprintf(w, sizeof w, "%s.work", save), swap_rm_tree(w);
+    set_env("DM_TEST_FS_FAILAT", "mountclone");
     mount_save();
     CHECK(g_nfail == 1 && g_lasterr == -ENOSPC && has("save:/a", "old"), "a save that cannot be written is told at its mount, and still reads");
     CHECK(put("save:/a", "new") && h_fs_Commit("save") == RES_OK && g_nfail == 2 && g_lasterr == -ENOSPC, "and told again when the game saves");
@@ -194,6 +173,7 @@ static void cannot_write(void) {   // no room for the work copy when the save is
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+    game_imports = 1;   // the device save is one of its own
     snprintf(base, sizeof base, "%s", argv[1]);
     char p[800];
     snprintf(p, sizeof p, "%s/temp", base), setenv("DM_TEMP", p, 1), setenv("DM_ROOT", base, 1);

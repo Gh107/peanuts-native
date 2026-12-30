@@ -21,7 +21,7 @@ TOUCHED = (
     "engine/gfx/vk_android/vka_present.c",
     "engine/gfx/vk_android/vka_draw.c",
     "scripts/testlab/paths.py",
-    "engine/gfx/vk_android/vka_conformance.c",
+    "crates/rt-vk-backend/src/diag/host/conformance/hal.rs",
     "engine/include/pn_engine_config.h",
     "crates/rt-config/src/live.rs",
     "tests/conformance/scenarios.toml",
@@ -123,9 +123,8 @@ class TestWatchdog(unittest.TestCase):
         self.assertIn("return s > 0 ? (uint64_t)(s * 1000.0) : 0;", _func(self.dev, "static uint64_t wd_setting_ms(void) {"))
 
     def test_conformance_scenario_is_registered(self) -> None:
-        conf = (VKA / "vka_conformance.c").read_text(encoding="utf-8")
-        self.assertIn('{"hal.watchdog",', conf)
-        self.assertIn("static conf_status_t run_hal_watchdog(", conf)
+        conf = (ROOT / "crates/rt-vk-backend/src/diag/host/conformance.rs").read_text(encoding="utf-8")
+        self.assertIn('scenario("hal.watchdog", "hal", hal::watchdog)', conf)
 
 
 if __name__ == "__main__":

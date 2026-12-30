@@ -2,7 +2,7 @@
 // engine/peanuts/peanuts_graph.c as it was in C, without its JNI. compare_graph.c checks crates/rt-companion/src/graph.rs against it.
 #pragma once
 #include <stdint.h>
-#include "../../../../engine/peanuts/peanuts_frametime.h"
+#include "../../../../archive/c-reference/engine/peanuts/peanuts_frametime.h"
 #define PN_GRAPH_BARS 48
 static int old_state(void);
 static int old_set(int slot, const void *px, int w, int h, int stride);

@@ -11,13 +11,13 @@ import java.util.List;
 /**
  * Play-time wiring for {@link ModStore} (DESIGN-MODS.md "Launch hook"/"Cheats"): called from {@code GameActivity.start()}'s env assembly, once per
  * launch, to turn the enabled mods into the two env lines the host already understands — no new host mechanism, both already exist and are tested
- * (engine/host/tests/t_fs.c "base + overlay" for the overlay; engine/host/hle_cheats.c's own build-ID scan for cheats):
+ * (engine/host/tests/t_fs.c "base + overlay" for the overlay; crates/rt-horizon/src/host_os/cheats.rs's own build-ID scan for cheats):
  * <ul>
- * <li>{@code DM_ROMFS_OVERLAY=<dir1>:<dir2>:...} — hle_fs.c:222-223 reads it once per {@code rom} mount; {@code rom_overlay_path} (hle_fs.c:375-388)
- *     checks the roots in that order and the <b>first one that has the file wins</b>; {@code dir_snapshot} (hle_fs.c:1289-1326) unions every root's
+ * <li>{@code DM_ROMFS_OVERLAY=<dir1>:<dir2>:...} — host_os/fs.rs reads it once per {@code rom} mount; {@code rom_overlay_path} (host_os/fs.rs)
+ *     checks the roots in that order and the <b>first one that has the file wins</b>; {@code dir_snapshot} (host_os/fs.rs) unions every root's
  *     directory listing so files the mods don't touch still show from the base RomFS. No copying: the directories are read live, so this is cheap
  *     even for a multi-GB romfs mod.</li>
- * <li>{@code DM_CHEATS=<folder>} — hle_cheats.c scans one flat folder (plus its {@code atmosphere/contents/<tid>/cheats} tree) for
+ * <li>{@code DM_CHEATS=<folder>} — host_os/cheats.rs scans one flat folder (plus its {@code atmosphere/contents/<tid>/cheats} tree) for
  *     {@code <build id>.txt} by name; only one folder is ever read, so two enabled mods' cheats are staged (copied, not symlinked — shared storage
  *     refuses symlinks, the same FUSE limit {@code GameActivity}'s own DLC-link comment notes) into one folder under the app's own files, first
  *     enabled mod's file winning a same-named collision.</li>
@@ -131,7 +131,7 @@ public final class ModRuntime {
     public static String shadersEnv(File gameHome, String titleId, File packDir, String chain) { return ModShaders.envLine(forStart(gameHome, titleId, packDir), chain); }
 
     /** The {@code DM_AOC_OVERLAY_<index>} lines for a start of packDir: each add-on's files from the mods of this start ({@link #forStart}), first mod first
-     *  (hle_fs.c MountAddOnContent reads them before the add-on's own, #633); empty when no mod has files for an add-on */
+     *  (host_os/fs.rs MountAddOnContent reads them before the add-on's own, #633); empty when no mod has files for an add-on */
     public static List<String> addOnOverlayEnv(File gameHome, String titleId, File packDir) {
         List<String> out = new java.util.ArrayList<>();
         for (java.util.Map.Entry<Integer, List<File>> e : ModStore.enabledAddOnRomfsDirs(forStart(gameHome, titleId, packDir)).entrySet()) {
@@ -143,7 +143,7 @@ public final class ModRuntime {
     }
 
     /** The SD card's lines for a start of packDir: DM_SDCARD, the game's own {@code sdcard} folder beside its mods (the game's writes), and DM_SDCARD_OVERLAY, the SD card
-     *  files of the mods of this start ({@link #forStart}), first mod first, read before it (hle_fs.c MountSdCard). The folder is made when the game mounts the card */
+     *  files of the mods of this start ({@link #forStart}), first mod first, read before it (host_os/fs.rs MountSdCard). The folder is made when the game mounts the card */
     public static List<String> sdcardEnv(File gameHome, String titleId, File packDir) {
         List<String> out = new java.util.ArrayList<>();
         if (gameHome == null) return out;

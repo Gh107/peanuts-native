@@ -355,7 +355,7 @@ impl PnNvnProgram {
 const _: () = {
     use std::mem::{offset_of, size_of};
     assert!(size_of::<PnNvnShaderData>() == 16 && offset_of!(PnNvnShaderData, control) == 8);
-    // A frame capture holds the objects' bytes (`nvn_capture.h`).
+    // A frame capture holds the objects' bytes (`rt-nvn` `capture.rs`).
     assert!(size_of::<PnNvnMemoryPool>() == 40 && offset_of!(PnNvnMemoryPool, vmode) == 32);
     assert!(size_of::<PnNvnDescriptorPool>() == 24 && offset_of!(PnNvnDescriptorPool, n) == 16);
     assert!(size_of::<PnNvnMappingRequest>() == 0x28);

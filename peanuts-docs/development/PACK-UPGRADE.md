@@ -13,7 +13,7 @@ There is one such file now. It was checked on a PC (the tests below, and a real 
 The game runs with its code rewritten, so some words in memory differ from the game's file.
 `main.changed.tsv` lists them as runs (offset and length). `main.orig.bin` holds the file's own bytes of those
 runs, one run after the other in the table's order. The companion runtime needs it for two things
-(`engine/peanuts/peanuts.c`, `rt_orig_load`):
+(`crates/rt-companion/src/host/memory.rs`, `load_original`):
 
 - A companion that reads the game's code (to know the build, or to take an address from an instruction) gets
   the file's bytes in place of the rewritten ones.

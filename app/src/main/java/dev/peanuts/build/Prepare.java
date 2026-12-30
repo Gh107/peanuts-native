@@ -228,7 +228,7 @@ final class Prepare {
                 // The code is redone when it cannot be started (blocking) and also when it is another rewriter's: an app update with a changed rewriter or
                 // profile patch (PackCheck.code, the check Home's own Prepare makes: Metroid Dread's 60 fps patch never reached a pack built before it, 2026-11-14)
                 // ...and when main was rewritten before the rewriter kept the file's own bytes of what it changed (main.orig.bin, which a companion package's
-                // module reads: engine/peanuts/peanuts.c rt_orig). Such a pack still counts as up to date, so nothing rebuilds on its own; a build the user starts
+                // module reads: crates/rt-companion/src/host/memory.rs Original). Such a pack still counts as up to date, so nothing rebuilds on its own; a build the user starts
                 // gives it the file (Octopath Traveler 0, 2026-11-14: Build again left its code as it was)
                 // ...and the shaders are made again when the game file was imported again since the pack was made (PackNote: the old job's pack, or this one),
                 // though the library in the pack is this APK's: it was made from the shaders the old file had

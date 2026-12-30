@@ -64,7 +64,7 @@ static inline int fallocate(int fd, int mode, off_t off, off_t n) {
 #define SOCK_CLOEXEC 0
 #define MSG_CMSG_CLOEXEC 0
 
-// Memory: no "fixed but never replace". As 0 the address is a hint: the callers (vka_replay.c
+// Memory: no "fixed but never replace". As 0 the address is a hint: the callers (rt-vk-backend diag/host/frame_replay.rs
 // map_region) check the address they got and unmap a mapping placed elsewhere.
 #define MAP_FIXED_NOREPLACE 0
 

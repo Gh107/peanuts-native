@@ -27,8 +27,8 @@ public final class CompanionSection {
 
     /**
      * The package folder in a companion root whose manifest names this title, null when none does. The app's own packs share one root (packs/peanuts holds
-     * every game's package), so "the first folder there" is another game's companion as often as not. The rule is the runtime's (engine/peanuts/peanuts.c
-     * rt_scan_root): a folder that is not hidden and not a swap's ".new" or ".old", whose dualscreen/manifest.json has this title_id in its first 4 KiB.
+     * every game's package), so "the first folder there" is another game's companion as often as not. The rule is the runtime's (crates/rt-companion/src/
+     * host/package.rs): a folder that is not hidden and not a swap's ".new" or ".old", whose dualscreen/manifest.json has this title_id in its first 4 KiB.
      * Reads a small file per folder: off the main thread, or once per render as the section does
      */
     public static String packageFor(File root, String titleId) {

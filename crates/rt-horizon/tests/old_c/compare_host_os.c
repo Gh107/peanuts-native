@@ -80,7 +80,7 @@ static const hle_force_ent *force(const char *name) {   // as loader.c: a name o
     return hit;
 }
 static api rust_api(void) {
-    pn_hz_host_os_init(profile_env);
+    pn_hz_host_os_init(profile_env, 0, "", "");
     unsigned long size; const hle_ent *t = plat_table("swhle", &size);
     if (!t || size != sizeof *t || strcmp(t->name, hle_ent_g_getentropy.name)) die("getentropy is not registered");
     const hle_force_ent *csrng = force(hle_force_g_csrng_bytes.name), *env = force("getenv");

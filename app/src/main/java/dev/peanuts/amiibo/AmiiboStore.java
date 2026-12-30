@@ -15,7 +15,7 @@ import java.util.Set;
 
 /**
  * The player's own amiibo: one folder each under files/amiibo/own, named by ID and UID. tag.txt says what it is (ID, UID, where it came from: an imported
- * file or the app's list), placed.tsv when it was placed in which game. The host writes the games' data next to it (engine/peanuts/peanuts_amiibo.c): one
+ * file or the app's list), placed.tsv when it was placed in which game. The host writes the games' data next to it (crates/rt-horizon/src/host_os/amiibo.rs): one
  * area-&lt;access ID&gt;.bin per game with the game's title ID beside it (.title), and common.txt (how often and when last written). A decrypted dump's game
  * data is kept the same way, as area-&lt;access ID&gt;.bin without a .title (the game that made it may be another console's). No Android class: the JVM
  * tests use a folder of their own.

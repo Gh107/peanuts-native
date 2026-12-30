@@ -1547,233 +1547,6 @@ typedef struct PnVkbRes {
 } PnVkbRes;
 
 /**
- * An entry of the texture registry.
- */
-typedef struct PnVkbCapTexture {
-    int32_t id;
-    uint8_t has_view;
-    /**
-     * It was registered as an image.
-     */
-    uint8_t image;
-    PnNvnTexture texture;
-    /**
-     * `view_t`, all 0 without one.
-     */
-    uint16_t view[8];
-} PnVkbCapTexture;
-
-/**
- * A subresource of an image as a capture stores it, rows packed.
- */
-typedef struct PnVkbCapSub {
-    uint32_t level;
-    uint32_t slice;
-    uint32_t w;
-    uint32_t h;
-    uint32_t d;
-    /**
-     * 0 colour or depth, 1 stencil.
-     */
-    uint32_t plane;
-    /**
-     * Bytes per row, per slice and in all.
-     */
-    uint64_t row;
-    uint64_t img;
-    uint64_t bytes;
-} PnVkbCapSub;
-
-/**
- * The present, as the file has it.
- */
-typedef struct PnVkbCapPresent {
-    /**
-     * The texture object.
-     */
-    uint64_t tex;
-    int32_t crop[4];
-    /**
-     * Of the texture's level 0, rows packed.
-     */
-    uint8_t sha256[32];
-    uint64_t bytes;
-    uint32_t width;
-    uint32_t height;
-    /**
-     * `VkFormat`.
-     */
-    uint32_t pixfmt;
-    uint32_t frame;
-    double capture_ms;
-} PnVkbCapPresent;
-
-/**
- * What the capture asks the replay for. Every callback is set.
- */
-typedef struct PnVkbCapHost {
-    /**
-     * `DM_NVN_CAPTURE`, null when not set.
-     */
-    const char *(*setting)(void);
-    /**
-     * One log line.
-     */
-    void (*log)(const char *line);
-    /**
-     * Nanoseconds since the host started.
-     */
-    uint64_t (*now)(void);
-    /**
-     * Makes the file and writes what the capture is of; false = it cannot be written (logged).
-     */
-    bool (*start)(const char *path, int frame);
-    /**
-     * A chunk of `n` bytes, which follow with `bytes`.
-     */
-    void (*begin)(uint32_t tag, uint32_t submit, uint64_t n);
-    void (*bytes)(const void *p, size_t n);
-    /**
-     * Ends the file; false = not all of it was written. `raw`: its size without the chunk headers.
-     */
-    bool (*close)(uint64_t *raw);
-    /**
-     * Waits for the GPU and stops the game's threads, until `nvn_cap_submit_end`.
-     */
-    void (*stop)(void);
-    /**
-     * Hands each address and pointer of a record to [`pn_vkb_cap_addr`] and [`pn_vkb_cap_obj`]; 0 = not a record it knows.
-     */
-    int (*record)(uint32_t op, uint8_t *payload, uint32_t size, void *capture);
-    /**
-     * 1 = the GPU works on a copy of guest memory (the shadow buffer pool), a page of which is `page`'s: null = not copied.
-     */
-    int (*shadow_on)(void);
-    const uint8_t *(*page)(size_t addr, size_t len);
-    /**
-     * Whether guest memory can be read.
-     */
-    int (*readable)(uint64_t addr, uint64_t n);
-    /**
-     * The live memory pools, at most `max`; returns how many there are.
-     */
-    int (*pools)(uint64_t *lo, uint64_t *size, int max);
-    /**
-     * Entry `index` of the texture registry; false = empty.
-     */
-    bool (*texture)(int index, struct PnVkbCapTexture *out);
-    int (*textures)(void);
-    /**
-     * Entry `id` of the sampler registry; false = empty.
-     */
-    bool (*sampler)(int id, PnTexSampler *out);
-    int (*samplers)(void);
-    /**
-     * Whether the CPU wrote a texture before it had an image.
-     */
-    int (*cpu_written)(uint64_t serial);
-    /**
-     * A texture's image, the live one a texture would share, and every live one, each held until `release`.
-     */
-    vka_img *(*image)(uint64_t serial);
-    vka_img *(*shared)(const PnNvnTexture *t);
-    int (*live)(vka_img **out, int max);
-    void (*release)(vka_img *image);
-    /**
-     * Reads `n` subresources back, one after the other into `out`; null = done, else what went wrong.
-     */
-    const char *(*read)(vka_img *image, const struct PnVkbCapSub *subs, uint32_t n, uint8_t *out);
-    /**
-     * A program's stage keys, as a bit per stage that has one, and its interface hashes.
-     */
-    uint8_t (*program)(const PnNvnProgram *p, uint8_t (*key)[6][8], uint64_t (*iface)[6]);
-    /**
-     * The first ID of a descriptor pool in the host's table.
-     */
-    int (*desc_base)(const void *pool, int texture);
-    /**
-     * Reads the presented texture back, writes `picture` and leaves the pixels in place until `close`; false = not readable.
-     * Then guest memory is ready to be read again.
-     */
-    bool (*presented)(const PnNvnTexture *t,
-                      const char *picture,
-                      struct PnVkbCapPresent *out,
-                      const uint8_t **pixels,
-                      size_t *n);
-} PnVkbCapHost;
-
-/**
- * A 2D or 3D texture of a check (`NVNtextureTarget`, `NVNformat`, `NVNtextureFlags`), `at` bytes into the check's memory; no format: none.
- */
-typedef struct PnVkbConfTex {
-    int32_t target;
-    int32_t format;
-    int32_t flags;
-    int32_t levels;
-    int32_t size[3];
-    uint32_t at;
-} PnVkbConfTex;
-
-/**
- * What a check needs: its memory, its textures and, by their library keys, the vertex and the pixel shader of its programs
- * (0: none).
- */
-typedef struct PnVkbConfDraws {
-    uint32_t bytes;
-    struct PnVkbConfTex tex[3];
-    uint64_t shaders[2][2];
-} PnVkbConfDraws;
-
-/**
- * The replay, as a game's submissions reach it.
- */
-typedef struct PnVkbConfHost {
-    /**
-     * Submits one command list on a logical queue: its fence. The list stays until the fence is done.
-     */
-    uint64_t (*submit)(uint64_t queue, const uint8_t *list);
-    /**
-     * Whether the fence is done within so many ns.
-     */
-    bool (*wait)(uint64_t fence, uint64_t ns);
-    /**
-     * The last fence handed to the GPU, and the last one done.
-     */
-    uint64_t (*queued)(void);
-    uint64_t (*done)(void);
-    /**
-     * The CPU wrote an event word.
-     */
-    void (*signalled)(void);
-    /**
-     * The worker's `PnQueueSched`. Its counts are read once the fences they belong to are done.
-     */
-    const void *sched;
-    /**
-     * Three logical queues of the check's own.
-     */
-    uint64_t queues[3];
-} PnVkbConfHost;
-
-/**
- * Resident memory breakdown in MiB, zero for any unavailable field.
- */
-typedef struct PnVkbConfRss {
-    double anon;
-    double file;
-    double shmem;
-} PnVkbConfRss;
-
-/**
- * A single meminfo snapshot. Whole MiB, or -1 for unavailable fields.
- */
-typedef struct PnVkbConfMemInfo {
-    int64_t total;
-    int64_t available;
-    int64_t swap;
-} PnVkbConfMemInfo;
-
-/**
  * A draw or dispatch before it is recorded.
  */
 typedef struct PnVkbDraw {
@@ -5959,6 +5732,40 @@ typedef struct PnVkbWarmNotice {
     int shown;
 } PnVkbWarmNotice;
 
+/**
+ * The Vulkan device the replay runs on (`vka_dev.c`), all zeroes before it is made, and the game. The queue is shared by the submit and the
+ * present thread: `queue_lock` is its `pthread_mutex_t`.
+ */
+typedef struct PnVkbReplayDevice {
+    void *physical;
+    void *device;
+    void *queue;
+    void *queue_lock;
+    const char *name;
+    uint32_t family;
+    /**
+     * What a storage buffer's offset is aligned to.
+     */
+    uint64_t storage_align;
+    int push_descriptors;
+    int vertex_input;
+    int null_descriptors;
+    /**
+     * Guest memory is mapped where the game has it, or by an exported alias.
+     */
+    int placed;
+    int fd_alias;
+    /**
+     * `vkQueueSetPerfHintQCOM` is there.
+     */
+    int perf_hint;
+    /**
+     * The title ID of the profile, and the epoch of defaults its game takes (`DM_GAME_BASELINE`).
+     */
+    const char *game;
+    uint32_t baseline;
+} PnVkbReplayDevice;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -6289,275 +6096,6 @@ bool pn_vkb_diag_commit(uint64_t fence);
  * The submission with `fence` has completed: its peeked buffers are read again, and its time is taken.
  */
 void pn_vkb_diag_done(uint64_t fence);
-
-/**
- * `nvnQueueSubmitCommands`, before the submission is replayed: the `n` command handles at `handles`.
- *
- * # Safety
- *
- * `h` is null or points to the callbacks, which stay the same; `handles` is null or has `n` handles whose segments the
- * caller could replay.
- */
-void pn_vkb_cap_submit(const struct PnVkbCapHost *h,
-                       const uint64_t *handles,
-                       int n);
-
-/**
- * `nvnQueuePresentTexture`, before the present is queued.
- *
- * # Safety
- *
- * `h` as [`pn_vkb_cap_submit`]; `t` is null or the texture, `crop` null or its rectangle.
- */
-void pn_vkb_cap_present(const struct PnVkbCapHost *h,
-                        const PnNvnTexture *t,
-                        const int32_t (*crop)[4]);
-
-/**
- * An image's subresources as a capture stores them, at most `room` of them into `out`. Returns how many there are, 0 = it
- * cannot be read back; `total` gets their bytes.
- *
- * # Safety
- *
- * `image` is null or an image, `out` has `room` entries, `total` is null or writable.
- */
-uint32_t pn_vkb_cap_subs(const vka_img *image,
-                         struct PnVkbCapSub *out,
-                         uint32_t room,
-                         uint64_t *total);
-
-/**
- * A plane's `VkImageAspectFlags`, for copies between the image and a buffer.
- *
- * # Safety
- *
- * `image` is an image.
- */
-uint32_t pn_vkb_cap_aspect(const vka_img *image, uint32_t plane);
-
-/**
- * Bytes of staging storage for the first count image copies. Each subresource
- * is padded separately to 16 bytes, unlike the packed payload on disk.
- *
- * # Safety
- * A non-null subs must point to count readable subresource records.
- */
-uint64_t pn_vkb_cap_staging_bytes(const struct PnVkbCapSub *subs, uint32_t count);
-
-/**
- * An address in a record: a region and an offset take its place. `len`: the bytes the record uses there, 0 when not known.
- * Always 1.
- *
- * # Safety
- *
- * Only from [`super::PnVkbCapHost::record`], with its `capture`; `field` is in its payload.
- */
-int pn_vkb_cap_addr(void *capture,
-                    uint64_t *field,
-                    uint64_t len,
-                    int _writable);
-
-/**
- * A pointer in a record to an object of a kind (`PN_VKB_CAP_*`): the object's index takes its place. 0 = a kind that is not
- * known.
- *
- * # Safety
- *
- * As [`pn_vkb_cap_addr`]; `payload` is the record's.
- */
-int pn_vkb_cap_obj(void *capture,
-                   int kind,
-                   uint64_t *field,
-                   uint8_t *payload,
-                   uint32_t _size);
-
-/**
- * The rows of a PNG (a filter byte of 0, then 8-bit RGBA) of `width` times `height` pixels in `format`, rows packed.
- * `flip`: the bottom row first. Opaque, as a render target's alpha is often 0. False = a format it cannot show.
- *
- * # Safety
- *
- * `pixels` has the pixels, `out` has room for `(width * 4 + 1) * height` bytes.
- */
-bool pn_vkb_cap_picture(const uint8_t *pixels,
-                        uint32_t width,
-                        uint32_t height,
-                        int32_t format,
-                        bool flip,
-                        uint8_t *out);
-
-/**
- * Bytes per pixel accepted by the live screenshot command, or zero.
- */
-uint32_t pn_vkb_shot_bpp(int32_t format);
-
-/**
- * Convert a copied window texture to tightly packed RGB for the PNG worker.
- *
- * # Safety
- * For a supported format, pixels and out must cover width * height pixels of
- * pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
- */
-bool pn_vkb_shot_rgb(const uint8_t *pixels,
-                     uint32_t width,
-                     uint32_t height,
-                     int32_t format,
-                     bool flip,
-                     bool swap_rb,
-                     uint8_t *out);
-
-/**
- * Quote a readiness report field, preserving UTF-8 and escaping JSON control
- * characters. Return the length before the NUL, or room if the field was cut.
- *
- * # Safety
- * A non-null input is a C string. For nonzero room, out is an exclusive
- * buffer of that many bytes, disjoint from the input.
- */
-size_t pn_vkb_json_string(char *out, size_t room, const char *input);
-
-/**
- * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
- * 1 missed, 0 did not, -1 not measured.
- */
-int32_t pn_vkb_conf_cold_miss(void);
-
-/**
- * The library the checks draw with, for good; its length goes to `size`.
- *
- * # Safety
- * `chain` and `vk_chain` are strings, `size` is writable.
- */
-const uint8_t *pn_vkb_conf_library(const char *chain, const char *vk_chain, size_t *size);
-
-/**
- * What the check `which` needs.
- */
-struct PnVkbConfDraws pn_vkb_conf_draws(uint32_t which);
-
-/**
- * The check `which`: 0 pass, 1 fail, 2 skip; `bad_count` is 0 or 1; the text says what was wrong.
- *
- * # Safety
- * `host`'s functions are the replay's; `tex` and `prog` have three and two addresses, those of the textures and the programs
- * `pn_vkb_conf_draws` asks for; `base` is its memory, a pool of the game's; `text` has room for `cap` bytes;
- * `bad_count` is writable.
- */
-uint32_t pn_vkb_conf_draw(uint32_t which,
-                          bool made,
-                          int32_t *bad_count,
-                          const struct PnVkbConfHost *host,
-                          const uint64_t *tex,
-                          const uint64_t *prog,
-                          uint8_t *base,
-                          char *text,
-                          size_t cap);
-
-/**
- * `buf.fill`: whether every fill arrived and nothing beside it changed; the text names the first wrong ones.
- *
- * # Safety
- * `host`'s functions are the replay's; `base` is `PN_CONF_FILL_BYTES` of a pool of the game's; `text` has room for `cap`
- * bytes.
- */
-bool pn_vkb_conf_fills(const struct PnVkbConfHost *host,
-                       uint8_t *base,
-                       char *text,
-                       size_t cap);
-
-/**
- * Current RSS in MiB, zero if unavailable.
- */
-double pn_vkb_conf_resident(int64_t page_bytes);
-
-struct PnVkbConfRss pn_vkb_conf_rss_breakdown(void);
-
-/**
- * Peak resident MiB, falling back to the current RSS.
- */
-double pn_vkb_conf_rss_peak(int64_t page_bytes);
-
-struct PnVkbConfMemInfo pn_vkb_conf_meminfo(void);
-
-/**
- * Degrees Celsius of the first matching zone, zero when unavailable.
- */
-double pn_vkb_conf_temp_c(void);
-
-/**
- * Magnitude in watts, independent of the kernel's current sign convention.
- */
-double pn_vkb_conf_power_w(void);
-
-/**
- * The runner's battery percentage, otherwise the kernel's, or -1.
- */
-int32_t pn_vkb_conf_battery_pct(int64_t value);
-
-/**
- * The runner's charging state, otherwise whether sysfs says Charging or Full.
- */
-bool pn_vkb_conf_charging(int64_t value);
-
-/**
- * `mem.alias`: a buffer copied, one cleared and copied, and the first copied again after the CPU wrote it; then a page that
- * the CPU writes and the GPU clears one half of, in one submission. A shadow pool copies by pages: the CPU's half has to
- * reach the GPU, and come through the copy back.
- *
- * # Safety
- * `host`'s functions are the replay's, `base` is four pages of a pool of the game's.
- */
-uint32_t pn_vkb_conf_alias(const struct PnVkbConfHost *host,
-                           uint8_t *base);
-
-/**
- * `queue.waits`: whether every result was right; the text says what was run or what was wrong.
- *
- * # Safety
- * `host`'s functions are the replay's; `base` is `PN_CONF_WAITS_BYTES` zeroes of a pool of the game's; `text` has room for
- * `cap` bytes.
- */
-bool pn_vkb_conf_waits(const struct PnVkbConfHost *host,
-                       uint8_t *base,
-                       char *text,
-                       size_t cap);
-
-/**
- * The string `key` of the flat object `json`, cut to `cap` bytes with its zero; false, and an empty one: it has none.
- *
- * # Safety
- * `json` and `key` are strings, `out` has room for `cap` bytes.
- */
-bool pn_vkb_conf_text(const char *json,
-                      const char *key,
-                      char *out,
-                      size_t cap);
-
-/**
- * The number `key` of it, `none` when it has none.
- *
- * # Safety
- * `json` and `key` are strings.
- */
-int pn_vkb_conf_number(const char *json, const char *key, int none);
-
-/**
- * The processor the suite was built for.
- */
-const char *pn_vkb_conf_arch(void);
-
-/**
- * How far two RGBA8 colours are apart, in the channel where they are most.
- */
-int pn_vkb_conf_apart(uint32_t a, uint32_t b);
-
-/**
- * The expected RGBA8_UNORM pixel for a clear or a solid draw, red in the low byte.
- *
- * # Safety
- * The colour points to four normalized floats.
- */
-uint32_t pn_vkb_conf_rgba8(const float *colour);
 
 /**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only
@@ -7153,14 +6691,6 @@ void pn_vkb_rc_report(uint64_t addr, uint64_t sub, uint32_t type);
 bool pn_vkb_rc_last(uint64_t addr, struct PnVkbRcReport *out);
 
 /**
- * Median runtime in milliseconds, or the report's -1 sentinel for a missing timer.
- *
- * # Safety
- * For a positive count, samples must be an exclusive array of count timings.
- */
-double pn_vkb_replay_median(double *samples, int32_t count);
-
-/**
  * A pass opens with this render target ([`super::PN_VKB_DIAG_TEX_PEEK`]).
  *
  * # Safety
@@ -7298,15 +6828,6 @@ const char *pn_vkb_ubwc_hint(const char *gpu_model,
                              int32_t system_version,
                              char *note,
                              size_t cap);
-
-/**
- * Boolean grammar of the live control file. An empty value restores the
- * switch default. Unlike startup options, controls compare the entire value.
- *
- * # Safety
- * A non-null value must point to a readable NUL-terminated string.
- */
-bool pn_live_control_bool(const char *value, bool fallback);
 
 /**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
@@ -8614,6 +8135,18 @@ bool pn_vkb_gident_import(const struct PnVkbSegDevice *d,
                           uint64_t host_ptr,
                           uint64_t size,
                           struct PnVkbSeg *out);
+
+/**
+ * Whether guest memory can be placed on this device, whose `guest_type` is the type it would have. `align`: the driver's smallest
+ * alignment of a placed map. `why`: the answer in words, up to `cap` bytes.
+ *
+ * # Safety
+ * `dev` is null or a device whose functions are the ones they are named after; `why` has room for `cap` bytes.
+ */
+bool pn_vkb_placed_works(const struct PnVkbSegDevice *dev,
+                         size_t align,
+                         char *why,
+                         size_t cap);
 
 /**
  * Makes a buffer of `len` bytes over its own memory of the guest's type. `fits`: the memory will be mapped over exactly those
@@ -10587,6 +10120,19 @@ void pn_vkb_tex_evict(vka_img *im);
 void pn_vkb_tex_reuse_storage(const vka_img *im);
 
 /**
+ * The CPU wrote bytes `[lo, hi)` of the storage of `im`, a tracked image. true: it went, for nothing draws with it
+ * ([`written_at_rest`]). It was uploaded again at the next submission, and again while the game went on writing, and then
+ * [`pn_vkb_tex_reuse_storage`] gave it up for the texture that was written there. Not once anything read the texture pool:
+ * what a shader takes from there is known frames later, and would be drawn without the image until it is made again.
+ *
+ * # Safety
+ * As [`pn_vkb_tex_hold`].
+ */
+bool pn_vkb_tex_drop_written(vka_img *im,
+                             size_t lo,
+                             size_t hi);
+
+/**
  * Images that linger past their frames go.
  *
  * # Safety
@@ -11181,6 +10727,16 @@ const void *pn_vkb_scratch_depth(void *cmd,
 uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
                                 const vka_img *im,
                                 uint32_t levels);
+
+/**
+ * The upload batch that was open is about to be sent: waits until what it copies is encoded, then `vkEndCommandBuffer`; its
+ * `VkResult`.
+ *
+ * # Safety
+ *
+ * `cmd` is that batch, being recorded by this thread.
+ */
+int32_t pn_vkb_tex_batch_end(void *cmd);
 
 /**
  * All of the texture `t`, whose storage holds BCn blocks, into its image as ASTC blocks. `cmd` is what is being recorded,

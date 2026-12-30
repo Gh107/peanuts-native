@@ -61,6 +61,15 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('strcmp(n, m)', fr)
         self.assertIn('fn record_play_history(other: *const c_void, _mine: *const c_void)', fr)
 
+    def test_current_lobby_polling_and_rendering(self):
+        t = src('dev/peanuts/ingame/PlayersTab.java')
+        self.assertIn('final class LobbyInfo {', t)
+        self.assertIn('default LobbyInfo lobby() { return null; }', t)
+        self.assertIn('default void poll(Context c, Runnable again) {}', t)
+        c = src('dev/peanuts/ingame/OnlineCard.java')
+        self.assertIn('OnlineCapability.CURRENT_LOBBY', c)
+        self.assertIn('NextendoProvider.fetchLobby(', c)
+
 
 if __name__ == '__main__':
     unittest.main()

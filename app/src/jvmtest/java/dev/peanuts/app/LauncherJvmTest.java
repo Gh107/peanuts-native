@@ -269,7 +269,7 @@ public final class LauncherJvmTest {
         try { SaveStore.restore(new File(s, "common"), s, bk, "x"); check(false, "a source inside the save is refused"); } catch (IOException e) { n++; }
     }
 
-    /** A game with a device save (<DM_SAVE>_device, hle_fs.c): one backup holds both, a restore swaps both */
+    /** A game with a device save (<DM_SAVE>_device, host_os/fs.rs): one backup holds both, a restore swaps both */
     static void device(File t) throws Exception {
         File s = save(t, "a"), d = SaveStore.device(s), bk = new File(t, "save-backups/040074A01BF12000");
         write(new File(d, "island.dat"), "device a");

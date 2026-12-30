@@ -15,7 +15,7 @@
 #include "../../host/dm.h"
 #include "../../include/pn_texture.h"   // PnTexImgLink, PnTexFormats
 #include "../../include/pn_vk_backend.h"
-#include "vka_ctlenv.h"   // the switches set live (VKA_ENV_STR's cache)
+#include "../../include/pn_rt_env.h"
 
 #define VLOG(...) LOG("[vk] " __VA_ARGS__)
 #define VRED(...) LOG("[RED] vk: " __VA_ARGS__)
@@ -73,10 +73,12 @@ static inline int vka_red_repeat(void) { return 1; }
     X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)   // transform feedback (vka_tf.c); NULL without the extension
 #define VKA_DECL(f) PFN_##f f;
+#define VKA_NAMED(f) if (!strcmp(name, #f)) return (void *)vk.f;   // vka_fn (vka_dev.c)
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
-// VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in vka_ctl.c.
+// VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in rt-vk-backend diag/live_switches.rs.
 typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc;
+typedef struct { uint32_t gen; int set; char v[1024]; } vka_ctlenv_strc;   // VKA_ENV_STR's cache at a call site (rt-vk-backend diag/host/live.rs)
 extern _Atomic uint32_t vka_env_gen;
 double vka_env_slow(vka_envc *c, const char *key, double def);
 static inline double vka_env_c(vka_envc *c, const char *key, double def) {
@@ -86,24 +88,22 @@ static inline double vka_env_c(vka_envc *c, const char *key, double def) {
 #define VKA_ENVF(key, def) ({ static vka_envc c_; vka_env_c(&c_, key, def); })
 #define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))
 int vka_env_str(const char *key, char *out, size_t n);   // a string switch as live control sees it (1 = set); not cached: for switches read rarely
-// VKA_ENV_STR("DM_VK_<NAME>") is a string switch as live control sees it (NULL when unset or empty), cached per call site and thread (vka_ctlenv.h vka_ctlenv_strc): one compare
+// VKA_ENV_STR("DM_VK_<NAME>") is a string switch as live control sees it (NULL when unset or empty), cached per call site and thread (vka_ctlenv_strc): one compare
 // while nothing changed, so it takes getenv's place on a hot path. Live control never changes the process environment, so a switch it can set is read through this, VKA_ENV or
 // vka_env_str, never getenv. The text stays valid on the calling thread until that call site's next call
-const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key);   // vka_ctl.c
+const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key);   // rt-vk-backend diag/host/live.rs
 static inline const char *vka_env_str_c(vka_ctlenv_strc *c, const char *key) {
     uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_acquire);   // acquire: the table a newer generation was bumped after is what the refresh reads
     return c->gen == g ? (c->set ? c->v : NULL) : vka_env_str_slow(c, g, key);
 }
 #define VKA_ENV_STR(key) ({ static _Thread_local vka_ctlenv_strc c_; vka_env_str_c(&c_, key); })
-// Log window shared by DM_VK_SB_PEEK/UB_PEEK/TEX_PEEK/RANGE_WATCH/ZLOG and report counters (from DM_VK_LOG_FROM, at most DM_VK_LOG_LINES).
-#define VKA_LOG_FROM() ((uint64_t)VKA_ENV("DM_VK_LOG_FROM", 0))
-#define VKA_LOG_LINES(def) VKA_ENV("DM_VK_LOG_LINES", def)
 void vka_floor_span(uint64_t frame, uint64_t ns);   // vka_exec.c: a submission of frame ended ns after the frame began (the adaptive floor)
 void vka_floor_stats(char *b, size_t n);
 void vka_floor_commit(int counted);   // DM_VK_GPU_FLOOR_AUTO=2: a submission counted by vka_floor_tail_add handed to the queue / done
 void vka_floor_done(int counted);
 void vka_gpu_floor(void);               // gpb_sub_begin: DM_VK_GPU_FLOOR's GPU clock floor on the queue (vka_dev.c)
 void vka_ctl_sub(void);                 // gpb_sub_begin: live switches queued since the last frame are applied
+uint64_t vka_frame(void);              // the frame the replay is at
 void vka_ctl_frame(uint64_t f);         // gpb_set_frame: per-frame counters for "capture" and "stats"
 void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_exec.c: clears / copies, submissions, recording time so far
 
@@ -471,7 +471,7 @@ int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *src, VkFormat sfmt, vka_img *dst,
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
 int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
 int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)
-// The control line "screenshot" (vka_ctl.c): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
+// The control line "screenshot" (rt-vk-backend diag/host/screenshot.rs): the present copies the window texture's crop into its command buffer, then hands the texels to the PNG writer once that submission is done
 void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, int cy, int cw, int ch);
 void vka_ctl_shot_done(VkFence fence);
 // texture readback for the companion runtime (vka_readback.h the contract, vka_readback.inc in vka_tex.c the work). vka_rb_on: requests queued or in
@@ -482,8 +482,8 @@ extern _Thread_local uint8_t vka_rb_color;
 void vka_rb_poll(VkFence reuse, VkResult waited);      // present thread: after the wait for a frame slot's fence (its result), before the fence is reset
 void vka_rb_record(VkCommandBuffer cb);                // present thread: into the present's command buffer, before it ends
 void vka_rb_submitted(VkFence fence, int ok);          // present thread: after the present's submission
-int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h);   // vka_ctl.c: an RGB8 picture to a PNG on the caller's thread
-const char *vka_ctl_dir(void);                                         // vka_ctl.c: the folder of DM_CTL's file
+int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h);   // rt-vk-backend diag/host/screenshot.rs: an RGB8 picture to a PNG on the caller's thread
+const char *vka_ctl_dir(void);                                         // rt-vk-backend diag/host/screenshot.rs: the folder of DM_CTL's file
 int vka_swap_rb(void);
 
 VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkImageLayout *layout);   // texture ID id as a view of shape dim (DMSH_VK_DIM_*); VK_NULL_HANDLE = none fits
@@ -639,7 +639,7 @@ uint64_t vka_rp_bytes(void);   // what one more pass over the last pass's target
 // Transform feedback captures that share a pass (vka_tf.c)
 extern PnRgTfQueue vka_tf_q;   // the copies that wait for the pass's end; .ended: the pass was kept open past an End (DM_VK_TF_PASS)
 int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di, int written);   // this capture reads or writes a range whose copy waits, or may, or needs what the pass wrote (written): the pass ends first
-void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: vka_perf.c's statistics)
+void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: rt-vk-backend diag/host/perf's statistics)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
 void vka_dyn_invalidate(void);                       // the draws' dynamic state is set again in full at the next draw (another pipeline was bound)
@@ -691,7 +691,7 @@ int vka_nvn2(void);
 void vka_set_nvn2(int on);
 void vka_draw_force(int on);   // draws on whatever the memory (the selftest, whose memory may be a mapped allocation)
 int vka_draw_texture_on(void);
-// DM_VK_NANSCAN (vka_nanscan.c): NaN / infinite texels in each pass's float attachments, logged with the pass's shaders
+// DM_VK_NANSCAN (rt-vk-backend diag/host/nanscan.rs): NaN / infinite texels in each pass's float attachments, logged with the pass's shaders
 int vka_nan_on(void);
 // The command encoder thread (vka_enc.c, DM_VK_ENC): the replay thread's vkCmd* calls into its command buffer, made on a thread of their own
 extern int vka_desc_lock_on; extern _Atomic uint64_t vka_desc_lock_calls, vka_desc_lock_waits;   // DM_VK_DESC_LOCK (vka_dev.c desc_lock_install)

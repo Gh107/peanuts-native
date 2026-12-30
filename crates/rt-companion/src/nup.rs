@@ -31,7 +31,7 @@ const NSP: u8 = 8;
 
 // nup_image.h supplies the same operations to the host and standalone tests.
 #[repr(C)]
-struct Ops {
+pub(crate) struct Ops {
     split: unsafe extern "C" fn(*const c_char, *mut c_char, usize, *mut c_char, usize) -> i32,
     open: unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> *mut Image,
     close: unsafe extern "C" fn(*mut Image),
@@ -113,7 +113,7 @@ impl Drop for Handle {
     }
 }
 
-struct Provider {
+pub(crate) struct Provider {
     layers: Vec<Arc<Layer>>,
     handles: RwLock<Vec<Option<Handle>>>,
     description: CString,
@@ -137,17 +137,17 @@ fn split(ops: &Ops, spec: *const c_char) -> Option<([c_char; 1100], [c_char; 128
     (ok != 0).then_some((file, sel))
 }
 
-// SAFETY: these entry points are called through peanuts_nup.h. Ops is static,
+// SAFETY: these entry points are called by the host (host/) and the provider's own test. Ops is static,
 // strings are terminated, and the runtime stops all callbacks before destruction.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_matches(ops: &Ops, spec: *const c_char) -> i32 {
+pub(crate) unsafe extern "C" fn pn_nup_matches(ops: &Ops, spec: *const c_char) -> i32 {
     i32::from(
         !spec.is_null() && (unsafe { (ops.is_dump)(spec) } != 0 || split(ops, spec).is_some()),
     )
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_create(
+pub(crate) unsafe extern "C" fn pn_nup_create(
     ops: &'static Ops,
     spec: *const c_char,
     title: u64,
@@ -217,13 +217,13 @@ unsafe extern "C" fn pn_nup_create(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_close(n: *mut Provider) {
+pub(crate) unsafe extern "C" fn pn_nup_close(n: *mut Provider) {
     if !n.is_null() {
         drop(unsafe { Box::from_raw(n) })
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_describe(n: *const Provider) -> *const c_char {
+pub(crate) unsafe extern "C" fn pn_nup_describe(n: *const Provider) -> *const c_char {
     unsafe { n.as_ref() }.map_or(c"none".as_ptr(), |p| p.description.as_ptr())
 }
 
@@ -243,7 +243,11 @@ fn log_error(message: String) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_romfs_open(p: &Provider, path: *const c_char, size: *mut u64) -> i32 {
+pub(crate) unsafe extern "C" fn pn_nup_romfs_open(
+    p: &Provider,
+    path: *const c_char,
+    size: *mut u64,
+) -> i32 {
     let path = unsafe { CStr::from_ptr(path) };
     for layer in &p.layers {
         let Some(index) = layer.find(path.to_bytes()) else {
@@ -293,7 +297,7 @@ unsafe extern "C" fn pn_nup_romfs_open(p: &Provider, path: *const c_char, size: 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_romfs_read(
+pub(crate) unsafe extern "C" fn pn_nup_romfs_read(
     p: &Provider,
     id: i32,
     off: u64,
@@ -330,7 +334,7 @@ unsafe extern "C" fn pn_nup_romfs_read(
     if ok != 0 { n as i64 } else { -1 }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_romfs_close(p: &Provider, id: i32) {
+pub(crate) unsafe extern "C" fn pn_nup_romfs_close(p: &Provider, id: i32) {
     let handle = p
         .handles
         .write()
@@ -340,9 +344,9 @@ unsafe extern "C" fn pn_nup_romfs_close(p: &Provider, id: i32) {
     drop(handle);
 }
 
-type Visitor = unsafe extern "C" fn(*mut c_void, *const c_char, i32);
+pub(crate) type Visitor = unsafe extern "C" fn(*mut c_void, *const c_char, i32);
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pn_nup_romfs_list(
+pub(crate) unsafe extern "C" fn pn_nup_romfs_list(
     p: &Provider,
     path: *const c_char,
     cb: Option<Visitor>,

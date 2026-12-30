@@ -4,7 +4,7 @@
 #   pack_origfill.py <pack> <game> --module sdk        another module's file (--module all: every module of pack.tsv's modules row)
 # <pack> is the pack folder (<titleID>-work/android-pack); <game> the .nup, the dump folder, an exefs folder, or the module's own file.
 # The file holds the bytes the game's own module has at the runs of <module>.changed.tsv (offset and length, in the table's order), one run after the other: what a
-# companion package's code reads in place of the rewritten words (engine/peanuts/peanuts.c rt_orig_load), and what a package's load plan needs before it is installed
+# companion package's code reads in place of the rewritten words (crates/rt-companion/src/host/memory.rs load_original), and what a package's load plan needs before it is installed
 # (rt_code_rewritten: without the file every patch of main is refused, and the companion steers the game with button presses instead of calling it). The rewriter
 # writes exactly these bytes with a rewrite; here they are taken from the game's file again, so the result is the file a rebuild of the same pack would write.
 # Nothing is written unless the pack's code is made from this very file: the table's build ID is the module's, and outside the table's runs every byte of
@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / 'packer'), str(REPO / 'scripts')]
 import nso  # noqa: E402
 
-PART = '.orig.bin.part'   # the unfinished file's suffix (the runtime waits for a fresh one: peanuts.c rt_orig_pending)
+PART = '.orig.bin.part'   # the unfinished file's suffix (the runtime waits for a fresh one: rt-companion host/runtime.rs waits_for_original)
 
 
 class Refused(Exception):

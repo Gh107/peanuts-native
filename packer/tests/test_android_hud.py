@@ -69,7 +69,7 @@ class Wiring(unittest.TestCase):
         for f in ('graphRect', 'graphPlain', 'graphSolid', 'graphBars', 'graphColumns', 'systemLatency', 'overlayCorner'):   # looked up by name: the link must keep them
             self.assertIn('Java_dev_peanuts_Bridge_' + f, cm)
         self.assertRegex(cm, r'peanuts_ovl_block peanuts_ovl_corner\b')
-        self.assertIn('pn_graph_frame(nxhost_overlay_set, nxhost_overlay_state);', (REPO / 'engine' / 'peanuts' / 'peanuts.c').read_text())
+        self.assertIn('pn_graph_frame(Some(c::nxhost_overlay_set), Some(c::nxhost_overlay_state))', (REPO / 'crates/rt-companion/src/host.rs').read_text(encoding='utf-8'))
         v = (REPO / 'engine' / 'gfx' / 'vk_android' / 'vka_present.c').read_text()
         self.assertRegex(v, r'__attribute__\(\(weak\)\) int peanuts_ovl_corner\(int slot, int dflt\);')
         self.assertIn('.corner = peanuts_ovl_corner,', v)

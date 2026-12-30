@@ -39,3 +39,4 @@ pub use vk_bits::*;
 #[cfg(test)]
 mod marks_test;
 mod selftest;
+pub use selftest::{PnTestFrame, pn_rg_test_commands, pn_rg_test_failures};

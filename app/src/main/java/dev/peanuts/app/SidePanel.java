@@ -870,7 +870,7 @@ final class SidePanel extends FrameLayout {
 
     /**
      * Cheats: the cheats this run started with (GameActivity.cheats: the profile's file and the player's imported ones, merged), one switch each, live in the host
-     * (Native.cheatSet, hle_cheats.c nxhost_cheat_set) and kept per game (Prefs.cheatOn). Only when the game started with Game settings › Cheats on: otherwise the
+     * (Native.cheatSet, host_os/cheats.rs nxhost_cheat_set) and kept per game (Prefs.cheatOn). Only when the game started with Game settings › Cheats on: otherwise the
      * list is empty and the section is not shown (Cheats.panel). Grouped by the file's sections
      */
     private void cheatRows(dev.peanuts.ingame.Cards k) {

@@ -17,6 +17,7 @@ style = "both"
 usize_is_size_t = true
 
 [export]
+include = ["PnVkbReplayDevice"]   # vka_dev.c gives it to diag/host
 exclude = [
     "vka_fg_lsfg4",   # declared by vka_framegen.c as the vka_fg_backend it is
     "Java_dev_peanuts_Bridge_shaderWatch", "Java_dev_peanuts_Bridge_shaderWatchLearn",   # the Java bridge's

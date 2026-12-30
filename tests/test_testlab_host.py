@@ -396,7 +396,7 @@ class InputPolicyTests(unittest.TestCase):
                 'schema = "peanuts-testlab-scenarios/1"\n\n'
                 '[scenario."hal.probe"]\n'
                 'version = "one"\n'
-                'source = "engine/gfx/vk_android/vka_conformance.c:run_hal_probe"\n',
+                'source = "crates/rt-vk-backend/src/diag/host/conformance/hal.rs:probe"\n',
                 encoding="utf-8",
             )
             rc, stderr = self._run_main(

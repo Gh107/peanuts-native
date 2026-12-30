@@ -21,7 +21,7 @@ struct Seen {
     int partial{};
     std::array<s32, 4> last{};
     u64 last_area{};
-    // The host's copy of the page, kept the way engine/peanuts/peanuts.c keeps it: a size change
+    // The host's copy of the page, kept the way rt-companion's host/page.rs keeps it: a size change
     // starts a fresh whole copy, otherwise only the handed box is copied.
     std::vector<u32> mirror;
     u32 mirror_w{}, mirror_h{};

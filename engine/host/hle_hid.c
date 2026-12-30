@@ -197,7 +197,7 @@ void hid_keys_init(void) {
 //   Look at a screen, decide, press, look again: menus whose timing moves from run to run (loading) need no blind timed script.
 // On Android (the launcher sets DM_CTL=<app files>/ctl.txt, tools/nxctl.sh appends to it) the reader starts at the file's end, so a previous run's lines are not
 // replayed; "env" lines go to the replay (dm_gfx_ctl_env: applied at the next frame boundary, VKA_ENV switches read again), and the replay takes "capture <n>",
-// "screenshot [path]" and "stats" (dm_gfx_ctl, vka_ctl.c). A file that shrank (rewritten) is read again from its start
+// "screenshot [path]" and "stats" (dm_gfx_ctl, rt-vk-backend diag/host/ctl.rs). A file that shrank (rewritten) is read again from its start
 void dm_gfx_ctl_env(const char *key, const char *val); int dm_gfx_ctl(const char *line);
 static void players_script(int p, char *keys);   // DM_CTL p<n> lines
 static void *ctl_main(void *arg) {
@@ -507,7 +507,7 @@ void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) {
     if (buttons) *buttons = styles_set() ? r.buttons : 0;
     if (axes) for (int i = 0; i < 4; i++) axes[i] = styles_set() ? r.axes[i] : 0;
 }
-// The cheat VM's key mask (hle_cheats.c "all keys of the mask held"): the OR of every player's controller buttons
+// The cheat VM's key mask (host_os/cheats.rs "all keys of the mask held"): the OR of every player's controller buttons
 // (the keyboard / touch source's bits included) plus the eight stick-direction pseudo buttons of the merged axes —
 // one flat bitset, not exactly any one npad read (fill() publishes per-npad states with attributes, merges and
 // latches), and nothing here consumes a latch or bumps the sampling: the game's own reads keep them both. Mask bits:

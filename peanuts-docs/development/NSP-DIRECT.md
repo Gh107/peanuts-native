@@ -12,7 +12,7 @@ Compressed dumps (`.nsz` / `.xcz`, or an `.nsp`/`.xci` holding `.ncz` entries) f
 - **Direct RomFS reader (`crates/archives/src/nx/direct.rs`, JNI `Native.readRomfsFile`):**
   Opens `nsp:<base>[|<update>]` or `nsp:<dlc>|aoc/<index>` using hardware-accelerated AES-CTR (`aesni` on x86-64, ARMv8 Crypto Extensions on arm64-v8a) and gives concurrent reads across threads. Exposes a flat sorted BFS entry table and its binary-search lookup (`crates/archives/src/nx/flat_raw.rs`), range reads, and `Native.readRomfsFile` for `RomfsCheck`.
 - **Host + companion shared live image (`crates/rt-horizon/src/nsp/mod.rs`, `engine/host/romfs_image.h`):**
-  Live image cache with weak references keyed on `(spec, keys_path, title_id, main_build)` after key validation. When the host (`hle_fs.c`) and the companion (`peanuts_nup.h`) mount the same `nsp:` spec in one process, they share one `romfs_img`, one entry index, one set of open FDs, and one set of BKTR/LZ4 tables. `romfs_image_close` invokes the image's refcount callback (`fd == -2 && aux_free`) without altering the `romfs_img` layout.
+  Live image cache with weak references keyed on `(spec, keys_path, title_id, main_build)` after key validation. When the host (`host_os/fs.rs`) and the companion (`peanuts_nup.h`) mount the same `nsp:` spec in one process, they share one `romfs_img`, one entry index, one set of open FDs, and one set of BKTR/LZ4 tables. `romfs_image_close` invokes the image's refcount callback (`fd == -2 && aux_free`) without altering the `romfs_img` layout.
 - **LZ4 cache (`crates/archives/src/nx/nca.rs`):**
   Compressed NCA sections share an 8-shard 16 MiB LRU cache. Reads that cover a full LZ4 entry decode directly into the caller's buffer and bypass the cache.
 

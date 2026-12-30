@@ -470,6 +470,162 @@ pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
+/// What the start says of the cheats (`rt-horizon` `host_os/cheats.rs`).
+pub struct CheatEnv {
+    /// `DM_CHEATS`: their folder; without it `<DM_ROOT>/cheats`.
+    pub folder: Option<&'static CStr>,
+    pub root: Option<&'static CStr>,
+    /// `DM_CHEATS_ANY_BUILD=1`: with no file of this build, the folder's single file of another one.
+    pub any_build: bool,
+    /// `DM_CHEATS_ON=<name>,...`: cheats turned on at the start.
+    pub wanted: Option<&'static CStr>,
+    /// `DM_CHEATS_DEBUG`, set to anything: every applied write is logged.
+    pub debug: bool,
+}
+
+pub fn cheats() -> CheatEnv {
+    CheatEnv {
+        folder: pn_env_get("DM_CHEATS"),
+        root: pn_env_get("DM_ROOT"),
+        any_build: switch("DM_CHEATS_ANY_BUILD") == Some(true),
+        wanted: pn_env_get("DM_CHEATS_ON"),
+        debug: pn_env_get("DM_CHEATS_DEBUG").is_some(),
+    }
+}
+
+/// Where the start keeps the game's files (`rt-horizon` `host_os/fs.rs`).
+pub struct FsEnv {
+    /// `DM_ROMFS`: the RomFS, a folder, an image or a package; without it `romfs` in the game's folder.
+    pub romfs: Option<&'static CStr>,
+    /// `DM_NSP_ROMFS`, a diagnostic: the dumps to read it from in place of that.
+    pub nsp_romfs: Option<&'static CStr>,
+    /// `DM_ROMFS_OVERLAY`, `DM_SDCARD_OVERLAY`: the mods' folders, separated by ':'.
+    pub romfs_overlay: Option<&'static CStr>,
+    pub sd_overlay: Option<&'static CStr>,
+    /// `DM_ROMFS_SUBST`: other files for damaged ones, in place of the profile's list.
+    pub romfs_subst: Option<&'static CStr>,
+    /// `DM_ROOT`: the game's folder; without it `dm-work` in `HOME`.
+    pub root: Option<&'static CStr>,
+    pub home: Option<&'static CStr>,
+    /// `DM_TEMP` as [`crate::temp_dir`] resolves it.
+    pub temp: Option<&'static CStr>,
+    pub sd_card: Option<&'static CStr>,
+    pub save: Option<&'static CStr>,
+    /// `DM_SAVE_SYNC`: the folder a cloud keeps.
+    pub save_sync: Option<&'static CStr>,
+    /// `DM_MII_MODEL`: the MiiModel of the player's firmware.
+    pub mii_model: Option<&'static CStr>,
+    /// `DM_PROGRAM_ID`, `DM_NX_KEYS`: the title and the keys file for the dumps.
+    pub program: Option<&'static CStr>,
+    pub keys: Option<&'static CStr>,
+    /// `DM_NUP_CACHE_MB`, `DM_NUP_DISK_MB`, `TMPDIR`: the cache of a package's files.
+    pub nup_cache: Option<&'static CStr>,
+    pub nup_disk: Option<&'static CStr>,
+    pub tmpdir: Option<&'static CStr>,
+}
+
+pub fn fs() -> FsEnv {
+    let temp = crate::strings::pn_rt_config_str(crate::strings::PnConfigStrId::Temp);
+    FsEnv {
+        romfs: pn_env_get("DM_ROMFS"),
+        nsp_romfs: pn_env_get("DM_NSP_ROMFS"),
+        romfs_overlay: pn_env_get("DM_ROMFS_OVERLAY"),
+        sd_overlay: pn_env_get("DM_SDCARD_OVERLAY"),
+        romfs_subst: pn_env_get("DM_ROMFS_SUBST"),
+        root: pn_env_get("DM_ROOT"),
+        home: pn_env_get("HOME"),
+        // SAFETY: the table never frees a string.
+        temp: (!temp.is_null()).then(|| unsafe { CStr::from_ptr(temp) }),
+        sd_card: pn_env_get("DM_SDCARD"),
+        save: pn_env_get("DM_SAVE"),
+        save_sync: pn_env_get("DM_SAVE_SYNC"),
+        mii_model: pn_env_get("DM_MII_MODEL"),
+        program: pn_env_get("DM_PROGRAM_ID"),
+        keys: pn_env_get("DM_NX_KEYS"),
+        nup_cache: pn_env_get("DM_NUP_CACHE_MB"),
+        nup_disk: pn_env_get("DM_NUP_DISK_MB"),
+        tmpdir: pn_env_get("TMPDIR"),
+    }
+}
+
+/// `DM_ROMFS_PROGRAM_<n>`: the RomFS of the game's program `n`.
+pub fn program_romfs(n: c_int) -> Option<&'static CStr> {
+    pn_env_get(&"DM_ROMFS_PROGRAM_%d".replace("%d", &n.to_string()))
+}
+
+/// `DM_AOC_OVERLAY_<n>`: the mods' folders for add-on content `n`.
+pub fn add_on_overlay(n: c_int) -> Option<&'static CStr> {
+    pn_env_get(&"DM_AOC_OVERLAY_%d".replace("%d", &n.to_string()))
+}
+
+/// `DM_ROMFS_ZSTD_CHECK=0`: a `.zs` file that is no zstd stream is served as it is stored.
+pub fn romfs_zstd_check() -> bool {
+    !pn_env_get("DM_ROMFS_ZSTD_CHECK").is_some_and(|v| v.to_bytes().starts_with(b"0"))
+}
+
+/// `DM_FSLOG`: the file that lists every read, and `DM_FSLOG_HASH`: with a hash of what was read.
+pub fn fs_log() -> (Option<&'static CStr>, bool) {
+    (
+        pn_env_get("DM_FSLOG"),
+        pn_env_get("DM_FSLOG_HASH").is_some(),
+    )
+}
+
+/// `DM_SAVE_WATCH`, `DM_SAVE_DUMP_AFTER`: after how many seconds without a Commit, and with one, the threads are dumped; 0 never.
+pub fn save_watch() -> (i64, i64) {
+    let seconds = |v: Option<&CStr>| v.map_or(0, |v| leading(v.to_bytes()));
+    (
+        seconds(pn_env_get("DM_SAVE_WATCH")),
+        seconds(pn_env_get("DM_SAVE_DUMP_AFTER")),
+    )
+}
+
+/// `DM_TEST_KILL_AT`, `DM_TEST_FS_FAIL` (`write:<n>[:<errno>]`): the save write at which the tests kill the process or fail it.
+pub fn save_test() -> (Option<&'static CStr>, Option<&'static CStr>) {
+    (pn_env_get("DM_TEST_KILL_AT"), pn_env_get("DM_TEST_FS_FAIL"))
+}
+
+/// `DM_TEST_FS_FAILAT`: the steps of a save the tests let fail.
+pub fn fs_test_fail_at() -> Option<&'static CStr> {
+    pn_env_get("DM_TEST_FS_FAILAT")
+}
+
+/// `DM_XBOX_LABELS`, `DM_PAD_LABELLED`: the letters on the buttons of the player's pad.
+pub fn button_labels() -> (i64, i64) {
+    let number = |v: Option<&CStr>| v.map_or(0, |v| leading(v.to_bytes()));
+    (
+        number(pn_env_get("DM_XBOX_LABELS")),
+        number(pn_env_get("DM_PAD_LABELLED")),
+    )
+}
+
+/// The number `text` begins with, 0 for none (`atoi`).
+pub fn leading(text: &[u8]) -> i64 {
+    let text = text.trim_ascii_start();
+    let digits = text.strip_prefix(b"-").or(text.strip_prefix(b"+"));
+    let digits = digits.unwrap_or(text).iter();
+    let number = digits
+        .take_while(|c| c.is_ascii_digit())
+        .fold(0i64, |n, c| {
+            n.saturating_mul(10).saturating_add(i64::from(c - b'0'))
+        });
+    if text.starts_with(b"-") {
+        -number
+    } else {
+        number
+    }
+}
+
+/// `DM_AOC_DIR`: the folder with the player's add-on content (`rt-horizon` `host_os`).
+pub fn add_on_dir() -> Option<&'static CStr> {
+    pn_env_get("DM_AOC_DIR")
+}
+
+/// `DM_AOC_OWNED`: 0 for a run without the add-on content.
+pub fn add_ons_owned() -> Option<&'static CStr> {
+    pn_env_get("DM_AOC_OWNED")
+}
+
 /// `DM_UE_MALLOC`: the `ue_malloc` rows of the game's profile (`rt-horizon` `ue_malloc.rs`).
 pub fn ue_malloc_rows() -> Option<&'static CStr> {
     pn_env_get("DM_UE_MALLOC")
@@ -495,9 +651,58 @@ pub fn touch_log() -> bool {
     *ON.get_or_init(|| pn_env_get("DM_TOUCH_LOG").is_some())
 }
 
+/// What the start says of the companion on the second screen (`rt-companion` `host/runtime.rs`).
+pub struct CompanionEnv {
+    /// `PN_COMPANION`: `off` looks for no package.
+    pub companion: Option<&'static CStr>,
+    /// `DM_ROMFS` and `DM_ROMFS_OVERLAY`: the game's RomFS and the mods' folders over it.
+    pub romfs: Option<&'static CStr>,
+    pub overlay: Option<&'static CStr>,
+    /// `DM_PROGRAM_ID`: the program ID the host reports in place of the profile's, in hex.
+    pub program_id: Option<&'static CStr>,
+    /// `PN_BUILD_ID`: main's whole build ID.
+    pub build_id: Option<&'static CStr>,
+    /// `DM_AOC_DIR`: the folder of the add-on content.
+    pub add_ons: Option<&'static CStr>,
+    /// `DM_SAVE`: the first user's save folder.
+    pub save: Option<&'static CStr>,
+}
+
+pub fn companion_env() -> CompanionEnv {
+    CompanionEnv {
+        companion: pn_env_get("PN_COMPANION"),
+        romfs: pn_env_get("DM_ROMFS"),
+        overlay: pn_env_get("DM_ROMFS_OVERLAY"),
+        program_id: pn_env_get("DM_PROGRAM_ID"),
+        build_id: pn_env_get("PN_BUILD_ID"),
+        add_ons: pn_env_get("DM_AOC_DIR"),
+        save: pn_env_get("DM_SAVE"),
+    }
+}
+
+/// `PN_AMIIBO=1`: the player turned amiibo on for this game (`rt-horizon` `host_os/amiibo.rs`).
+pub fn amiibo() -> bool {
+    pn_env_get("PN_AMIIBO") == Some(c"1")
+}
+
+/// `HOME`: the app's files folder.
+pub fn home() -> Option<&'static CStr> {
+    pn_env_get("HOME")
+}
+
+/// `DM_AUDIO_CLOCK`: `own` or `frames`, in place of the profile's `audio_clock` (`rt-companion` `host.rs`).
+pub fn audio_clock() -> Option<&'static CStr> {
+    pn_env_get("DM_AUDIO_CLOCK").filter(|v| !v.is_empty())
+}
+
 /// `DM_COOP`: local wireless over IP, `None` while it is off (unset, empty, `off` or `0`; `rt-horizon` `host_os/coop.rs`).
 pub fn coop() -> Option<&'static CStr> {
     pn_env_get("DM_COOP").filter(|v| !matches!(v.to_bytes(), b"" | b"off" | b"0"))
+}
+
+/// `DM_NET_LOOPBACK`: 1 for the game's own UDP sockets inside the process (`rt-horizon` `udp_local.rs`).
+pub fn net_loopback() -> Option<&'static CStr> {
+    pn_env_get("DM_NET_LOOPBACK")
 }
 
 /// `DM_COOP_MODS=<16 hex digits>`: the fingerprint of the active gameplay mods and cheats, 0 for none and for anything else.

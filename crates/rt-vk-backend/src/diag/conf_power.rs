@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Based on the device probes in engine/gfx/vk_android/vka_conformance.c.
+// Based on the device probes in crates/rt-vk-backend/src/diag/host/conformance.rs.
 //! Thermal zones and battery readings for the Vulkan conformance report.
 
 use std::fs;
@@ -42,8 +42,7 @@ fn temperature(mut zone: impl FnMut(u8, &str) -> Option<String>) -> f64 {
 }
 
 /// Degrees Celsius of the first matching zone, zero when unavailable.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_temp_c() -> f64 {
+pub fn pn_vkb_conf_temp_c() -> f64 {
     temperature(|id, file| {
         fs::read_to_string(format!("/sys/class/thermal/thermal_zone{id}/{file}")).ok()
     })
@@ -65,8 +64,7 @@ fn power(mut read: impl FnMut(&str) -> Option<i64>) -> f64 {
 }
 
 /// Magnitude in watts, independent of the kernel's current sign convention.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_power_w() -> f64 {
+pub fn pn_vkb_conf_power_w() -> f64 {
     power(|field| read_number(&Path::new(BATTERY).join(field)))
 }
 
@@ -79,8 +77,7 @@ fn battery_pct(value: i64, capacity: impl FnOnce() -> Option<i64>) -> i32 {
 }
 
 /// The runner's battery percentage, otherwise the kernel's, or -1.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_battery_pct(value: i64) -> i32 {
+pub fn pn_vkb_conf_battery_pct(value: i64) -> i32 {
     battery_pct(value, || read_number(&Path::new(BATTERY).join("capacity")))
 }
 
@@ -93,8 +90,7 @@ fn charging(value: i64, status: impl FnOnce() -> String) -> bool {
 }
 
 /// The runner's charging state, otherwise whether sysfs says Charging or Full.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_conf_charging(value: i64) -> bool {
+pub fn pn_vkb_conf_charging(value: i64) -> bool {
     charging(value, || {
         fs::read_to_string(Path::new(BATTERY).join("status")).unwrap_or_default()
     })

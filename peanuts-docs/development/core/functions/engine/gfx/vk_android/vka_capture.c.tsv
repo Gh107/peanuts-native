@@ -31,4 +31,39 @@ function	pent_cmp		b2a40a78d1	gone			replaced by the sort by address in memory.r
 function	plane_block		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/images.rs::block	tests/test_capture_old_c.py::test_same_files_and_lines_as_the_old_c	
 function	uf		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::small_float	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
 function	un8		b2a40a78d1	moved	crates/rt-vk-backend/src/diag/capture/picture.rs::unorm	crates/rt-vk-backend/src/diag/capture/picture.rs::floats_are_shown_as_srgb	
-function	vcap_sub_off			moved	crates/rt-vk-backend/src/diag/capture/images.rs::pn_vkb_cap_staging_bytes	crates/rt-vk-backend/src/diag/capture/images.rs::capture_staging_pads_each_subresource
+function	vcap_sub_off			moved	crates/rt-vk-backend/src/diag/capture/images.rs::pn_vkb_cap_staging_bytes	crates/rt-vk-backend/src/diag/capture/images.rs::capture_staging_pads_each_subresource	
+function	be32			gone			replaced by u32::to_be_bytes
+function	cap_chunk_begin			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_begin	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_chunk_bytes			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_bytes	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_end			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_close	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_head			moved	crates/rt-vk-backend/src/diag/host/capture.rs::put_head	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_log			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_log	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_now			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_now	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_presented			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_presented	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_program			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_program	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_read			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_read	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_record			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_record	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_sampler			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_sampler	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_samplers			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_samplers	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_setting			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_setting	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_start			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_start	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_stop			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_stop	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_texture			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_texture	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	cap_textures			moved	crates/rt-vk-backend/src/diag/host/capture.rs::cap_textures	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	mkdir_p			gone			replaced by std::fs::create_dir_all
+function	nvn_cap_present			moved	crates/rt-vk-backend/src/diag/host/capture.rs::nvn_cap_present	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	nvn_cap_submit			moved	crates/rt-vk-backend/src/diag/host/capture.rs::nvn_cap_submit	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	nvn_cap_submit_end			moved	crates/rt-vk-backend/src/diag/host/capture.rs::nvn_cap_submit_end	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	png_chunk			moved	crates/rt-vk-backend/src/diag/host/png.rs::chunk	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_cb_begin			moved	crates/rt-vk-backend/src/diag/host/capture.rs::begin	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_cb_run			moved	crates/rt-vk-backend/src/diag/host/capture.rs::run	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_digest			moved	crates/rt-vk-backend/src/diag/host/capture.rs::digest	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_hbuf_free			moved	crates/rt-vk-backend/src/diag/host/capture.rs::drop	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_hbuf_make			moved	crates/rt-vk-backend/src/diag/host/capture.rs::with_usage	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_iface			moved	crates/rt-vk-backend/src/diag/host/capture.rs::interfaces	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_img_copy			moved	crates/rt-vk-backend/src/diag/host/capture.rs::copy_image	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_img_level0			moved	crates/rt-vk-backend/src/diag/host/capture.rs::level_0	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_png			moved	crates/rt-vk-backend/src/diag/host/capture.rs::picture	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_shlib_path			moved	crates/rt-vk-backend/src/diag/host/capture.rs::library_path	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+function	vcap_subs			moved	crates/rt-vk-backend/src/diag/host/capture.rs::subresources	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	
+branch	if (!strncmp(*e, "DM_", 3) && strncmp(*e, "DM_NVN_CAPTURE=", 15))	cap_head		moved	crates/rt-vk-backend/src/diag/host/capture.rs::put_head	tests/test_capture_old_c.py::TestCaptureOldC.test_same_files_and_lines_as_the_old_c	

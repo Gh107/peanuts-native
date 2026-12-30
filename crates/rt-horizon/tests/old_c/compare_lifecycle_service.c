@@ -11,6 +11,7 @@ void dm_term_install(void);
 #define pn_hz_count_flush old_count_flush   // the same function, traced
 void dm_host_shutdown(const char *why);
 void dm_term_install(void);
+void dm_cheats_exit(void);   // host_os/cheats.rs on both sides
 #include "../../../../archive/c-reference/engine/host/hle_lifecycle.c"
 #undef dm_host_shutdown
 #undef dm_term_install
@@ -29,7 +30,6 @@ void diag_flush_repeats(int try_only) { TRACE("<repeats %d>", try_only); }
 void plat_after_ns(uint64_t ns, void (*fn)(void *), void *ctx) { TRACE("<after %llu %d>", (unsigned long long)ns, ctx != NULL); late = fn; if (asked_at_once) { (is_rust ? dm_host_shutdown : old_dm_host_shutdown)("again"); late(ctx); } }
 void plat_on_signal(int sig, void (*fn)(void *), void *ctx) { TRACE("<on %d %d>", sig == SIGTERM, ctx != NULL); signalled = fn; }
 void dm_rec_finish(void) { TRACE("<record>"); }
-void dm_cheats_exit(void) { TRACE("<cheats>"); }
 void dm_audio_suspend(int on) { TRACE("<audio %d>", on); }
 void dm_gfx_suspend(int on) { TRACE("<graphics %d>", on); }
 static void ends(int rust, const void *arg) {

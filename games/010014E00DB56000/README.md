@@ -48,7 +48,7 @@ No `pad_layout`: the virtual gamepad starts in the 2D layout (the default).
 SDK 6.4.0 boots, one each:
 
 - **Resolved: `UNIMPL eglGetDisplay`, then `Break` right after `nv::InitializeGraphics` and `vi::OpenDefaultDisplay`** (`main+0x5ed9d0`): the game renders with GL through EGL. The host's GL layer answers the EGL imports and `eglGetProcAddress`.
-- **Resolved: SIGBUS in `__vfprintf` under `aoc_load`, from `h_aoc_Count`** (a store to `0x…67ff0`, right below a page of the guest thread's stack): the first add-on content query lists `DM_AOC_DIR` and logs, a few KB of stack, and the game asks from a thread with little left. `aoc::CountAddOnContent` and `ListAddOnContent` now run on the big host stack (`HLE_FORCE_BIG`, `hle_misc.c`).
+- **Resolved: SIGBUS in `__vfprintf` under `aoc_load`, from `h_aoc_Count`** (a store to `0x…67ff0`, right below a page of the guest thread's stack): the first add-on content query lists `DM_AOC_DIR` and logs, a few KB of stack, and the game asks from a thread with little left. `aoc::CountAddOnContent` and `ListAddOnContent` now run on the big host stack (`HLE_FORCE_BIG`, `host_os/misc.rs`).
 - `vi::CreateLayer(w, h)` keeps the layer's size for the window surface.
 
 ## Saves

@@ -27,7 +27,7 @@ module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_thread_native_wait(int entering) { (void)entering; }
 void *dm_bigstack_caller(void *ra) { return ra; }
 const void *plat_table(const char *name, unsigned long *size) { (void)name; *size = 0; return NULL; }
-int dm_sk_poll(void *fds, uint64_t n, int ms) { (void)fds; (void)n; (void)ms; return 0; }   // hle_net.c's: no descriptor here is upstream's
+int dm_sk_poll(void *fds, uint64_t n, int ms) { (void)fds; (void)n; (void)ms; return 0; }   // host_os/net.rs's: no descriptor here is upstream's
 int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t *e, const int64_t *tv) { (void)nfds; (void)r; (void)w; (void)e; (void)tv; return 0; }
 int dm_sk_geterr(void) { return 0; }
 void dm_nifm_local_mode(int on) { (void)on; }

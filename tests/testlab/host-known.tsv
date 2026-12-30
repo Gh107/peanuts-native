@@ -22,7 +22,5 @@ peanuts_tests	tests/test_sparse_plain_default.py	Replay.test_reads_take_the_defa
 peanuts_tests	tests/test_kits.py	Wiring.test_unsigned_kits_wiring expects the old Kits.shareLine(c, t, pack(c, t)) call; commit 2a14af78b changed BuildLogShare.java	-
 peanuts_tests	tests/test_tex_follow.py	Default.test_replay_default_is_on expects old VKA_ENV DM_VK_TEX_FOLLOW source	-
 peanuts_tests	tests/test_wp20_companion_and_rewrite.py	ModuleNotFoundError: No module named 'tests' when run as a script	-
-peanuts_tests	tests/test_amiibo_host.py	Host.test_virtual_tag compiles a temp copy of peanuts_amiibo.c without engine/include; commit 37dec1c62 added the pn_rt_env.h include	-
-peanuts_tests	tests/test_companion_search.py	CompanionSearch compiles search.c without pn_rt_env.h, so pn_env_get from commit 37dec1c62 is undefined	-
 peanuts_tests	tests/test_online_env_paths.py	Wiring.test_control_lines_refuse_them expected 2 env control-line handlers; commit 37dec1c62 changed the source patterns	-
 peanuts_tests	tests/test_separators.py	new KitLayouts.label uses a middle-dot string literal; the pure-Java touch class cannot call PUi.joined	-

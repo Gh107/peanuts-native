@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 /**
  * Recommended settings per game and phone (game.tsv recommend rows, games/README.md; app/README.md "Recommended settings"): rows of "&lt;match&gt; &lt;setting&gt;=&lt;value&gt; …"
  * in the profile's order, a later matching row winning for the settings it names. A match is "any" or conditions on what the GPU driver reports (the readiness check's
- * facts, vka_readiness.c: gpu.vendor, gpu.device, driver.id, vk.api, feature.*, ext.*, limit.*), never on a name. A row that sets the GPU driver sets only that and is
+ * facts, rt-vk-backend diag/host/readiness.rs: gpu.vendor, gpu.device, driver.id, vk.api, feature.*, ext.*, limit.*), never on a name. A row that sets the GPU driver sets only that and is
  * matched against the phone's own driver's facts (the system driver: the baseline every phone has); every other row against the facts of the driver the game starts with.
  * A recommended value is computed, never stored: the game's own value (its Game settings, the in-game panel) wins, then the recommendation, then the main screen's
  * default (Settings), then the built-in default. No Android classes: the JVM test runs it on the Mac.

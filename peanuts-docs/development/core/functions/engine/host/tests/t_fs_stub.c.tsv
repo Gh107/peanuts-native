@@ -1,0 +1,11 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_account_users			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_game_imports			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_guest_as_contains			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mii_standin			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_rom_redirect			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_save_commit_extra			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_mod_save_hidden			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_thread_save_request			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	dm_thread_service_request			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py
+function	front_save_failed			gone			replaced by compare_fs_service.c (tests/test_services_old_c.py test_fs) and tests/test_fs_host.py

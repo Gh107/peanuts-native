@@ -1099,6 +1099,11 @@ fn encoded(format: i32) -> Option<(usize, Encode)> {
     })
 }
 
+/// Whether [`encode_rows`] takes this `NVNformat`.
+pub fn encodes(format: i32) -> bool {
+    encoded(format).is_some()
+}
+
 /// Which texel stands for texel `i` of a block with only `w` x `h` inside the image: one at the edge.
 fn inside(i: usize, [w, h]: [usize; 2]) -> usize {
     (i / 4).min(h - 1) * 4 + (i % 4).min(w - 1)

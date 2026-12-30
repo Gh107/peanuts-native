@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // Ported from pokopia-native's co-op module (MIT, engine/peanuts/coop/LICENSE, credited in app/NOTICE.md); its relay UDP parts are Recompia's (GPL-3.0).
-//! A game's local wireless (`nn::ldn`) over IP: one node, its state behind one lock, and the C interface that rt-horizon's `host_os/coop.rs` and `engine/host/hle_net.c` call.
+//! A game's local wireless (`nn::ldn`) over IP: one node, its state behind one lock, and the C interface that rt-horizon's `host_os/coop.rs` and `host_os/net.rs` call.
 //!
 //! - [`calls`]: the `nn::ldn` calls and the state machine.
 //! - [`sockets`]: the `nn::socket` calls on the virtual network.

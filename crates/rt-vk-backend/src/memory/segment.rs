@@ -124,7 +124,7 @@ pub(super) fn take_spare(len: u64) -> Option<Spare> {
 }
 
 /// The device with its functions.
-pub(super) struct Device<'a> {
+pub(crate) struct Device<'a> {
     pub at: &'a PnVkbSegDevice,
     pub vk: SegVk,
 }
