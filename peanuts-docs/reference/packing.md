@@ -21,7 +21,7 @@
 ### The Mac host does not link: dav1d, and a weak reference to the Vulkan replay
 
 - **Symptom:** `make -C engine/host` stops at `hle_movie_av1.c: fatal error: 'dav1d/dav1d.h' file not found`, then, with that fixed, at `Undefined symbols: "_vka_env_gen", referenced from: _probe_install in probe.o`.
-- **Cause:** the Android build brought `hle_movie_av1.c` and `third_party/dav1d` but not upstream's Makefile rules that build dav1d for the Mac; and `probe.c`'s weak reference to the Vulkan replay's live-control generation (`vka_ctl.c`, Android only), which it checks for null, is refused by Apple's linker unless told it may stay undefined.
+- **Cause:** the Android build brought `hle_movie_av1.c` and `third_party/dav1d` but not upstream's Makefile rules that build dav1d for the Mac; and `probe.c`'s weak reference to the Vulkan replay's live-control generation (`rt-vk-backend diag/host/live.rs`, Android only), which it checks for null, is refused by Apple's linker unless told it may stay undefined.
 - **Fix:** `engine/host/Makefile` builds dav1d into `gen/dav1d/libdav1d.a` as upstream's does (seedds/nxnative `engine/host/Makefile`) and links it, and passes `-Wl,-U,_vka_env_gen`.
 - **Found on:** [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../games/040015100B514001/README.md): the heap check, which boots the game in the Mac host.
 

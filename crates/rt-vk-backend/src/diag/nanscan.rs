@@ -36,6 +36,10 @@
 //! The replay thread records, the completion thread reports. The state has a lock of its own, which is not held while the
 //! replay records a scan: that takes the texture table's lock, under which `DM_VK_NANSCAN` is asked for too.
 
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-host", test))]
+pub(super) mod replay;
+
 use super::cfmt::{G, Hex};
 use super::{PnVkbDiagHost, take_line};
 use rt_config::PnLiveControls;

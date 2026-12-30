@@ -107,7 +107,6 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_android_fpenv
 	$(B)/t_android_qsched
 	$(B)/t_android_compwake
-	$(B)/t_android_ctlenv
 	$(B)/t_android_memu
 	$(B)/t_android_memuahead
 # tests that were built as prerequisites of run but never ran
@@ -479,14 +478,6 @@ $(B)/t_android_sampfilter: t_android_sampfilter.c ../../include/pn_texture.h $(R
 run: $(B)/t_android_vprange
 $(B)/t_android_vprange: t_android_vprange.c ../../gfx/nvn/nvn_vprange.h ../../gfx/nvn/nvn_obj.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all -I../../gfx/nvn/include -o $@ $<
-# Live control's "env KEY=VALUE" lines leave the process environment alone (vka_ctlenv.h; vka_ctl.c apply): a getenv reader thread beside many new keys under
-# AddressSanitizer, the old setenv order in a child (reported), and what the override-aware readers see. Run by run; android-ctlenv builds and runs it
-run: $(B)/t_android_ctlenv
-$(B)/t_android_ctlenv: t_android_ctlenv.c $(VKA)/vka_ctlenv.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined -pthread -o $@ t_android_ctlenv.c
-.PHONY: android-ctlenv
-android-ctlenv: $(B)/t_android_ctlenv
-	$(B)/t_android_ctlenv
 # transform feedback on the Vulkan replay, the part with no Vulkan (rt-pso): the capture layout of a control section and the module rewrite,
 # validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules. Built with run; android-tf builds and runs it
 run: $(B)/t_android_tf

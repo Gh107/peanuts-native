@@ -39,7 +39,7 @@ SYNTHETIC_ENV = {"DM_VK_PSO_ASYNC": "2"}
 SYNTHETIC_ENV_SCENARIO = (
     '[scenario."test.env"]\n'
     'version = 1\n'
-    'source = "engine/gfx/vk_android/vka_conformance.c:run_mem_alias"\n'
+    'source = "crates/rt-vk-backend/src/diag/host/conformance/memory.rs:alias"\n'
     'env = { DM_VK_PSO_ASYNC = "2" }\n'
     'budgets = [ { metric = "pass1_ok", eq = 1 } ]\n'
 )
@@ -962,7 +962,7 @@ class DeviceHelpersTests(unittest.TestCase):
         )
         lines = text.splitlines()
         failed = next(line for line in lines if line.startswith("NEW-FAIL  mem.leak_10k"))
-        self.assertIn("source: engine/gfx/vk_android/vka_conformance.c:", failed)
+        self.assertIn("source: crates/rt-vk-backend/src/diag/host/conformance/memory.rs:", failed)
         self.assertIn("logs: build/testlab/logs/device-1-run.log", lines)
         self.assertIn("report: build/testlab/reports/qualcommstock-abc-1.json", lines)
         self.assertIn("baseline: no baseline for qualcommstock; rejudged only", lines)

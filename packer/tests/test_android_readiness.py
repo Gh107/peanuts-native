@@ -1,6 +1,6 @@
 """The Android launcher's readiness check: Readiness.java's decisions on the JVM (javac compiles it with app/src/jvmtest's ReadinessJvmTest), and every profile's
 readiness.tsv: well-formed rows (required / degraded, a number or version as the minimum, a title), each naming a fact that the host's nxhost_vk_readiness
-(engine/gfx/vk_android/vka_readiness.c) or the launcher (ram_gib, android.sdk) reports, so a typo cannot turn into a check that always fails. The rows go through the same
+(crates/rt-vk-backend/src/diag/host/readiness.rs) or the launcher (ram_gib, android.sdk) reports, so a typo cannot turn into a check that always fails. The rows go through the same
 conversion as build.gradle's reqsOf into Readiness.parseReqs. Skipped without a JDK (the table checks run anyway)."""
 import re
 import shutil
@@ -13,9 +13,8 @@ REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / 'app/src/main/java/dev/peanuts/app'
 TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/ReadinessJvmTest.java'
 ONLINE_ENV = REPO / 'app/src/main/java/dev/peanuts/online/OnlineEnv.java'
-PROBE = REPO / 'engine/gfx/vk_android/vka_readiness.c'
+PROBE = REPO / 'crates/rt-vk-backend/src/diag/host/readiness.rs'
 FIXTURE = REPO / 'app/src/jvmtest/honor-pnm-n49.readiness.txt'   # the tested phone's facts on its own driver (nxhost_vk_readiness, 2026-11-03)
-VK_HEADER = REPO / 'third_party/vulkan-headers/include/vulkan/vulkan_core.h'
 
 
 def tables():
@@ -32,21 +31,15 @@ def gradle_rows(path):   # build.gradle reqsOf: level|fact|min|what, ';' between
 
 
 def probe_facts():
-    """The fact keys vka_readiness.c can write (a set of exact keys, and prefixes whose names come from a table in the file)"""
+    """The fact keys readiness.rs can write: those of its lines, and those made of the names in its tables"""
     src = PROBE.read_text(encoding='utf-8')
-    keys = set(re.findall(r'"((?:vk|gpu|driver|queue|limit|sparse|memory|format|ext)\.[A-Za-z0-9_]+)=', src))
-    keys |= set(re.findall(r'put_(?:ver|str)\(&o, "([\w.]+)"', src))
-    keys |= {'feature.' + m for m in re.findall(r'B\("([A-Za-z0-9_]+)"', src)}
-    keys |= {'sparse.format.' + m for m in re.findall(r'\{"([a-z0-9]+)", VK_FORMAT_', src)}
-    keys |= {'format.' + m for m in re.findall(r'\{"([a-z0-9]+)", VK_FORMAT_', src)}
-    for line in re.findall(r'"limit\.[^"]*"', src):
-        keys |= set(re.findall(r'(limit\.[A-Za-z0-9_]+)=', line))
-    match = re.search(r'k_exts\[\] = \{(.*?)\};', src, re.S)
-    assert match is not None   # require the source pattern before reading it.
-    ext = match.group(1)
-    names = dict(re.findall(r'#define (VK_\w+_EXTENSION_NAME)\s+"(\w+)"', VK_HEADER.read_text(encoding='utf-8')))   # the macros' strings, as the driver lists them
-    for macro in re.findall(r'\b(VK_\w+_EXTENSION_NAME)\b', ext): keys.add('ext.' + names[macro])
-    keys |= {'ext.' + m for m in re.findall(r'"(VK_[A-Za-z0-9_]+)"', ext)}
+    names = lambda table: re.findall(r'"(\w+)"', re.search(r'const ' + table + r': \[[^=]*= *\[(.*?)\];', src, re.S).group(1))
+    keys = set(re.findall(r'["n]((?:vk|gpu|driver|queue|limit|sparse|memory|format|ext|feature)\.[A-Za-z0-9_]+)=', src))
+    keys |= set('limit.' + m for m in names('LIMITS') + re.findall(r'limit\(&\w+, "(\w+)"\)', src))
+    for table in ('FEATURES_SAID', 'FEATURES_SAID_11', 'FEATURES_SAID_12', 'FEATURES_SAID_13', 'FEATURES_SAID_MESH'):
+        keys |= {'feature.' + m for m in names(table)}
+    for m in names('SPARSE_FORMATS'): keys |= {'format.' + m, 'sparse.format.' + m}
+    keys |= {'ext.' + m for m in names('EXTENSIONS')}
     return keys | {'ram_gib', 'android.sdk'}
 
 

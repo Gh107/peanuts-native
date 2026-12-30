@@ -265,7 +265,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
 int vka_oq_on(void) { exec_setup(); return pn_vkb_oq_on(); }
 uint64_t vka_post_release(void *ops, int n) { return pn_vkb_effects_release(ops, n); }
 double gpb_gpu_ms(uint64_t f) { return pn_vkb_frame_gpu_ms(f); }
-void vka_perf_thread(int nice);   // vka_perf.c
+void vka_perf_thread(int nice);   // rt-vk-backend diag/host/perf
 enum { NHREC = 16 };
 static struct { uint64_t fence, frame, queue, draws, ops, skipped, t_ns, sub_ns; } g_hrec[NHREC];
 static uint64_t g_sub_draws0, g_sub_ops0, g_sub_skip0, g_sub_t0;

@@ -6,7 +6,7 @@
 //   DM_VK_DRIVER=<folder>   the folder holds the driver and its meta.json ("libraryName": the .so to load), as the driver zips Eden and others use
 //   DM_VK_DRIVER=<path>.so  that library (its folder must hold whatever else it loads)
 //   unset, empty, "system"  the system libvulkan.so, as before
-// DM_VK_HOOKDIR overrides where the hook libraries are (by default the folder libnxhost.so was loaded from, inside the APK). Restart only (vka_ctl.c g_restart).
+// DM_VK_HOOKDIR overrides where the hook libraries are (by default the folder libnxhost.so was loaded from, inside the APK). Restart only (rt-vk-backend diag/live_switches.rs RESTART).
 // A driver that fails to load falls back to the system one, with a [RED] line saying why.
 #include "vka.h"
 #include <dlfcn.h>
@@ -85,7 +85,7 @@ static void *driver_open(void) {
     VLOG("custom GPU driver: %s%s (hooks in %s), pipeline cache vk_pipelines-%s" VKA_PCACHE_GEN ".bin", d.dir, d.name, hook, g_tag);
     return lib;
 }
-// Opened once per process: the readiness check (vka_readiness.c) may open it before the replay's vka_init does, and both get the same library (adrenotools would
+// Opened once per process: the readiness check (rt-vk-backend diag/host/readiness.rs) may open it before the replay's vka_init does, and both get the same library (adrenotools would
 // otherwise load the custom driver into a second namespace)
 void *vka_driver_open(void) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static int tried; static void *lib;

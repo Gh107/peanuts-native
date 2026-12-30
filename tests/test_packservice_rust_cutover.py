@@ -360,7 +360,6 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         self.assertIn("branches: [dev, core-v2]", wf)
         self.assertIn("pull_request:", wf)
         for required_path in (
-            "engine/gfx/vk_android/vka_conformance.c",
             "engine/gfx/vk_android/vka_hal.*",
             "engine/gfx/vk_android/vka_shadow.c",
             "engine/gfx/vk_android/vka_bcn_fallback.c",

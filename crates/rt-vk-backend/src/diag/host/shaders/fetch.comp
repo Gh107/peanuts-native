@@ -1,5 +1,5 @@
 #version 450
-// DM_VK_NANSCAN (vka_nanscan.c): the texels of a small test texture as the device samples them (texelFetch, level 0, layer 0), into a buffer
+// DM_VK_NANSCAN (../nanscan.rs): the texels of a small test texture as the device samples them (texelFetch, level 0, layer 0), into a buffer
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2DArray img;
 layout(set = 0, binding = 1) buffer O { vec4 t[]; } o;

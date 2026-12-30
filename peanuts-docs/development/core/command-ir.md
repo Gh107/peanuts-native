@@ -1,6 +1,6 @@
 # Command IR: Schema, Generator and Rust View
 
-Every NVN command-buffer call the host records becomes one record in guest command memory: an 8-byte header `{uint32 op; uint32 size}` (size includes the header, a multiple of 8) followed by the op's payload. `hle_nvn.c` writes the records, the Vulkan replay (`vka_exec.c exec()`) walks them per submission, the frame capture (`vka_capture.c`, `crates/rt-nvn/src/capture.rs`) stores them with relocations, and `nxreplay` (`vka_replay.c`) replays them. Since schema version 1 the op numbers and payload layouts have one source; the capture walk (`crates/rt-nvn/src/capture.rs`: `cap_rec_fields`, `cap_layout`) is still kept by hand beside it.
+Every NVN command-buffer call the host records becomes one record in guest command memory: an 8-byte header `{uint32 op; uint32 size}` (size includes the header, a multiple of 8) followed by the op's payload. `hle_nvn.c` writes the records, the Vulkan replay (`vka_exec.c exec()`) walks them per submission, the frame capture (`rt-vk-backend diag/host/capture.rs`, `crates/rt-nvn/src/capture.rs`) stores them with relocations, and `nxreplay` (`rt-vk-backend diag/host/frame_replay.rs`) replays them. Since schema version 1 the op numbers and payload layouts have one source; the capture walk (`crates/rt-nvn/src/capture.rs`: `cap_rec_fields`, `cap_layout`) is still kept by hand beside it.
 
 ## The schema: `engine/gfx/nvn/ir/ops.toml`
 

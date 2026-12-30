@@ -86,7 +86,7 @@ translator's build.
 
 - Four tools take only `DM_*` (and `DMSH_VK_*`): the Advanced table (`AdvancedTable.java`), the unknown-key check of
   `Readiness.java`, the app's switch list in `app/build.gradle` (`NX_ENV_SWITCHES`) and the run capture
-  (`vka_capture.c`). A switch with another prefix works, since `env.txt` passes every key through and
+  (`rt-vk-backend diag/host/capture.rs`). A switch with another prefix works, since `env.txt` passes every key through and
   `packer/env_switches.py` gives a `PN_` switch its own row, but it is missing from those four.
 - 620 of the 661 rows are `DM_`. A switch's name is stored in players' `env.txt` files and in profiles, so no switch is
   renamed, and the project's current name does not justify a second prefix.

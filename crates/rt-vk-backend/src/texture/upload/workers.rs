@@ -5,18 +5,20 @@
 //! deswizzled on the replay thread one after another.
 //!
 //! Each upload is a batch of its own that a helper holds while it works on it: one that wakes up late finds its batch
-//! empty, never the parts of the next.
+//! empty, never the parts of the next. A batch is waited for ([`Batch::run`]), or done while the frame's recording goes on
+//! ([`Later`]).
 
 use super::super::lock;
+use super::kept::encode_or_find;
 use super::whole::copy_rows;
-use rt_texture::astc_blocks::encode_rows;
 use rt_texture::upload::{Rows, decode_rows, part_texel_rows};
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{
     AtomicBool, AtomicUsize, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed,
 };
-use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 const NAME: &CStr = c"vk-upload";
 /// The most helpers, whatever the switch says.
@@ -124,13 +126,8 @@ impl Part {
             blocks.set_len(size);
             let to = self.to.wrapping_add(self.rows.y0 as usize * self.pitch);
             let to = std::slice::from_raw_parts_mut(to, n * self.pitch);
-            encode_rows(
-                format,
-                [w as usize, h as usize],
-                &blocks,
-                self.rows.pitch,
-                to,
-            )
+            let size = [w as usize, h as usize];
+            encode_or_find(format, size, &blocks, self.rows.pitch, to)
         }
     }
 }
@@ -141,115 +138,156 @@ pub(super) struct Batch {
     bad: Vec<AtomicBool>,
     next: AtomicUsize,
     done: AtomicUsize,
+    /// What the parts read, when it is nobody else's: it lives as long as they do.
+    _own: Vec<Vec<u8>>,
 }
 
-// SAFETY: a part's memory is only touched by the one thread that took it, while `run` waits for all of them.
+// SAFETY: a part's memory is only touched by the one thread that took it, while `run` or `Later::settle` waits for all of them.
 unsafe impl Send for Batch {}
 // SAFETY: as above.
 unsafe impl Sync for Batch {}
 
-struct Crew {
-    batch: Option<Arc<Batch>>,
-    /// Raised with each batch.
-    number: u64,
-}
-
-static CREW: Mutex<Crew> = Mutex::new(Crew {
-    batch: None,
-    number: 0,
-});
+/// What the helpers have to do, the first one first.
+static WAITING: Mutex<VecDeque<Arc<Batch>>> = Mutex::new(VecDeque::new());
 static COME: Condvar = Condvar::new();
 static DONE: Condvar = Condvar::new();
-/// How many helpers there are; held during an upload, of which there is one at a time.
+/// How many helpers there are.
 static HELPERS: Mutex<usize> = Mutex::new(0);
 
+type Enter = unsafe extern "C" fn(*const c_char);
+
+/// Whether there are helpers; as many are started as are wanted.
+fn helpers(want: i32, enter: Enter) -> bool {
+    let want = usize::try_from(want).unwrap_or(0).min(MOST);
+    let mut there = lock(&HELPERS);
+    while *there < want && start(enter) {
+        *there += 1;
+    }
+    want != 0 && *there != 0
+}
+
 impl Batch {
+    /// `own`: the memory the parts read, or nothing when it is another's.
+    ///
     /// # Safety
-    /// Until `run` returns, each part's storage can be read, and its piece written by nobody else.
-    pub(super) unsafe fn new(parts: Vec<Part>, pieces: usize) -> Self {
+    /// Until `run` returns, or [`Later::settle`] after [`Later::add`], each part's storage can be read, and its piece written
+    /// by nobody else.
+    pub(super) unsafe fn new(parts: Vec<Part>, pieces: usize, own: Vec<Vec<u8>>) -> Self {
         Batch {
             parts,
             bad: (0..pieces).map(|_| AtomicBool::new(false)).collect(),
             next: AtomicUsize::new(0),
             done: AtomicUsize::new(0),
+            _own: own,
         }
     }
 
-    /// Runs all parts, on `helpers` threads beside this one, or alone when another upload has them. By piece: whether it
-    /// failed.
-    pub(super) fn run(self, helpers: i32, enter: unsafe extern "C" fn(*const c_char)) -> Vec<bool> {
-        let want = usize::try_from(helpers).unwrap_or(0).min(MOST);
+    /// Runs all parts, on `want` threads beside this one. By piece: whether it failed.
+    pub(super) fn run(self, want: i32, enter: Enter) -> Vec<bool> {
         let batch = Arc::new(self);
-        let held = match HELPERS.try_lock() {
-            _ if want == 0 || batch.parts.len() < 2 => None,
-            Ok(held) => Some(held),
-            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        };
-        let with = held.is_some_and(|mut there| {
-            while *there < want && start(enter) {
-                *there += 1;
-            }
-            let with = *there > 0;
-            if with {
-                batch.share();
-            }
-            with
-        });
-        if !with {
-            batch.work();
+        if batch.parts.len() > 1 && helpers(want, enter) {
+            // before what can wait
+            lock(&WAITING).push_front(batch.clone());
+            COME.notify_all();
         }
-        batch.bad.iter().map(|b| b.load(Relaxed)).collect()
+        batch.finish()
     }
 
-    /// With the helpers, until every part is done.
-    fn share(self: &Arc<Self>) {
-        let mut crew = lock(&CREW);
-        crew.batch = Some(self.clone());
-        crew.number += 1;
-        COME.notify_all();
-        drop(crew);
+    /// Every part done, by the helpers that have it and this thread. By piece: whether it failed.
+    fn finish(self: &Arc<Self>) -> Vec<bool> {
         self.work();
-        let mut crew = lock(&CREW);
+        let mut waiting = lock(&WAITING);
         while self.done.load(Acquire) < self.parts.len() {
-            crew = DONE.wait(crew).unwrap_or_else(PoisonError::into_inner);
+            waiting = DONE.wait(waiting).unwrap_or_else(PoisonError::into_inner);
         }
-        crew.batch = None;
+        drop(waiting);
+        self.bad.iter().map(|b| b.load(Relaxed)).collect()
     }
 
-    /// Takes parts until none is left.
-    fn work(&self) {
+    /// Takes parts until none is left, and offers the batch to nobody else then.
+    fn work(self: &Arc<Self>) {
         while let Some(part) = self.parts.get(self.next.fetch_add(1, Relaxed)) {
             // a part that panics must not keep the upload waiting
             if !catch_unwind(AssertUnwindSafe(|| part.run())).unwrap_or(false) {
                 self.bad[part.piece].store(true, Relaxed);
             }
             if self.done.fetch_add(1, AcqRel) + 1 == self.parts.len() {
-                let _crew = lock(&CREW);
+                let _waiting = lock(&WAITING);
                 DONE.notify_all();
             }
         }
+        lock(&WAITING).retain(|b| !Arc::ptr_eq(b, self));
+    }
+}
+
+/// Batches nobody waits for yet: the helpers do them while the thread that recorded their copies goes on, until the copies
+/// are sent.
+pub(super) struct Later {
+    batches: Vec<Arc<Batch>>,
+    /// Of the memory they read.
+    bytes: usize,
+}
+
+impl Later {
+    pub(super) const fn new() -> Self {
+        Later {
+            batches: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// The bytes that are read for what is not done yet.
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Hands `batch`, which reads `bytes` bytes, to the helpers; `Err`: there are none, it is still to be run.
+    pub(super) fn add(
+        &mut self,
+        batch: Batch,
+        bytes: usize,
+        want: i32,
+        enter: Enter,
+    ) -> Result<(), Batch> {
+        if !helpers(want, enter) {
+            return Err(batch);
+        }
+        let batch = Arc::new(batch);
+        lock(&WAITING).push_back(batch.clone());
+        COME.notify_all();
+        self.batches.push(batch);
+        self.bytes += bytes;
+        Ok(())
+    }
+
+    /// Every part of every batch done, with this thread. How many pieces failed.
+    pub(super) fn settle(&mut self) -> usize {
+        self.bytes = 0;
+        // all of them first: a part that a helper still has must not keep this thread from the others
+        for batch in &self.batches {
+            batch.work();
+        }
+        let bad = self.batches.drain(..).map(|b| b.finish());
+        bad.map(|b| b.into_iter().filter(|&bad| bad).count()).sum()
     }
 }
 
 /// One more helper; false: there is none to be had.
-fn start(enter: unsafe extern "C" fn(*const c_char)) -> bool {
+fn start(enter: Enter) -> bool {
     let name = NAME.to_string_lossy().into_owned();
     let made = std::thread::Builder::new().name(name).spawn(move || {
         // SAFETY: a note about this thread.
         unsafe { enter(NAME.as_ptr()) };
-        let mut seen = 0;
         loop {
-            let mut crew = lock(&CREW);
-            while crew.number == seen {
-                crew = COME.wait(crew).unwrap_or_else(PoisonError::into_inner);
-            }
-            seen = crew.number;
-            let batch = crew.batch.clone();
-            drop(crew);
-            if let Some(batch) = batch {
-                batch.work();
-            }
+            let mut waiting = lock(&WAITING);
+            let batch = loop {
+                match waiting.front() {
+                    Some(batch) => break batch.clone(),
+                    None => waiting = COME.wait(waiting).unwrap_or_else(PoisonError::into_inner),
+                }
+            };
+            drop(waiting);
+            batch.work();
         }
     });
     made.is_ok()
@@ -259,9 +297,55 @@ fn start(enter: unsafe extern "C" fn(*const c_char)) -> bool {
 mod tests {
     use super::*;
     use rt_ir::objects::{PnNvnTexDesc, PnNvnTexLayout};
+    use rt_texture::astc_blocks::encode_rows;
     use rt_texture::layout::{pn_tex_layout, tiled_level};
 
     unsafe extern "C" fn enter(_: *const c_char) {}
+
+    /// Many small batches at once, as a frame's new textures: all are done when they are settled, whatever else runs meanwhile.
+    #[test]
+    fn what_is_done_later_is_done_when_settled() {
+        const PITCH: usize = 16 * 4;
+        for round in 0..200usize {
+            let mut later = Later::new();
+            let mut to = vec![0u8; 40 * PITCH * 8];
+            for (k, to) in to.chunks_mut(PITCH * 8).enumerate() {
+                let own = vec![(round + k) as u8 | 1; PITCH * 8];
+                let parts = (0..8).map(|y| Part {
+                    rows: Rows {
+                        level: Default::default(),
+                        y0: y,
+                        y1: y + 1,
+                        pitch: PITCH,
+                    },
+                    from: own.as_ptr(),
+                    to: to.as_mut_ptr(),
+                    pitch: PITCH,
+                    piece: 0,
+                    work: Work::Encoded {
+                        format: 0x4D,
+                        size: [16, 32],
+                        linear: Some(PITCH),
+                    },
+                });
+                let parts = parts.collect();
+                // SAFETY: the batch has what it reads, and `to` outlives it.
+                let batch = unsafe { Batch::new(parts, 1, vec![own]) };
+                assert!(later.add(batch, PITCH * 8, 3, enter).is_ok());
+            }
+            assert_eq!(later.bytes(), 40 * PITCH * 8);
+            assert_eq!((later.settle(), later.bytes()), (0, 0));
+            for (k, got) in to.chunks(PITCH * 8).enumerate() {
+                let from = vec![(round + k) as u8 | 1; PITCH * 8];
+                let mut want = vec![0; PITCH * 8];
+                assert!(encode_rows(0x4D, [16, 32], &from, PITCH, &mut want));
+                assert!(got == want, "{round} {k}");
+            }
+        }
+        // SAFETY: no parts.
+        let none = unsafe { Batch::new(Vec::new(), 0, Vec::new()) };
+        assert!(Later::new().add(none, 0, 0, enter).is_err(), "no helpers");
+    }
 
     /// Batches of all sizes one after another: a helper that wakes up late, or stops between two parts, takes no part of
     /// another batch, and every part of each is done once before `run` returns.
@@ -297,7 +381,7 @@ mod tests {
                 work: Work::Kept,
             });
             // SAFETY: the parts take different rows, and both buffers outlive the run.
-            let batch = unsafe { Batch::new(parts.collect(), 1) };
+            let batch = unsafe { Batch::new(parts.collect(), 1, Vec::new()) };
             assert_eq!(batch.run(3, enter), [false]);
             assert!(piece.iter().all(|&b| b == round as u8 | 1), "{round}");
         }
@@ -359,7 +443,7 @@ mod tests {
                 },
             });
             // SAFETY: the parts take different rows of the band, and both buffers outlive the run.
-            let batch = unsafe { Batch::new(parts.collect(), 1) };
+            let batch = unsafe { Batch::new(parts.collect(), 1, Vec::new()) };
             assert_eq!(batch.run(3, enter), [false]);
             assert!(
                 band[16..bytes.len() + 16] == whole[bytes],
@@ -388,7 +472,7 @@ mod tests {
             work: Work::Kept,
         };
         // SAFETY: nothing is read or written.
-        let batch = unsafe { Batch::new([0, 2, 2].map(part).into(), 3) };
+        let batch = unsafe { Batch::new([0, 2, 2].map(part).into(), 3, Vec::new()) };
         assert_eq!(batch.run(0, enter), [true, false, true]);
     }
 }

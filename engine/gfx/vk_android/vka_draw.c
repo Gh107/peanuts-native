@@ -2688,7 +2688,7 @@ void vka_draw_prof(char *b, size_t n, double draws) {
     PnVkbDrawProfile p = {.times = d, .tick_us = tick_us(), .pushes_skipped = pc[4], .pushes = pc[5]};
     pn_vkb_draw_profile(&p, b, n);
 }
-// The pace line's view of the draw path (vka_perf.c pace_tick, on the recording thread): the timed draws' mean per draw (us) and by phase, and the shortcuts' shares.
+// The pace line's view of the draw path (rt-vk-backend diag/host/perf pace_tick, on the recording thread): the timed draws' mean per draw (us) and by phase, and the shortcuts' shares.
 // *all_ms: the time of every draw since the last call, timed or not
 void vka_draw_pace(char *b, size_t n, double *all_ms) {
     static dprof last; static uint64_t was[7], all;

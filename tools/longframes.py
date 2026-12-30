@@ -47,7 +47,7 @@ FIELDS = {
     'lko': r"lock waited for: replay [\d.]+, others " + NUM,
     'new_n': r'new images (\d+), ',
     'new_ms': r'new images \d+, ' + NUM + ' ms',
-    'kept': r'kept-result pipelines waited for ' + NUM + ' ms',   # the pipelines' share of the replay recording (vka_perf.c, 2026-12-06)
+    'kept': r'kept-result pipelines waited for ' + NUM + ' ms',   # the pipelines' share of the replay recording (rt-vk-backend diag/host/perf, 2026-12-06)
     'pfill': r'pipeline states filled ' + NUM + ' ms',
     'skip': r'skipped draws (\d+)',
 }

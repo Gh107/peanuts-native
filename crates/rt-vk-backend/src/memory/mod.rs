@@ -45,7 +45,9 @@ mod alias {
     }
 }
 mod gident;
-mod segment;
+#[cfg(unix)]
+mod placed_probe;
+pub(crate) mod segment;
 #[cfg(unix)]
 mod shadow;
 mod ubo_slots;
@@ -56,6 +58,8 @@ mod windows;
 #[cfg(unix)]
 pub use alias::*;
 pub use gident::*;
+#[cfg(unix)]
+pub use placed_probe::*;
 pub use segment::*;
 #[cfg(unix)]
 pub use shadow::*;

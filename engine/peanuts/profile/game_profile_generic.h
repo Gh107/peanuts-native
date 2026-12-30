@@ -79,7 +79,7 @@
 #define DM_GAME_IMAGE_RAW32 (g_profile.image_raw32)   // profile image_raw32 (vka_tex_desc.c id_view)
 #define DM_GAME_TBUF_COPY_OFF (g_profile.tbuf_copy_off)   // game.tsv tbuf_copy off (vka_draw.c tbuf_view)
 #define DM_GAME_SPARSE_PLAIN_ALL (g_profile.sparse_plain_all)   // profile sparse_plain_all: 0 not set (the replay's default, on), 1 on, 2 off (vka_sparse_plain.h; rt-texture content.rs / vka_tex_sync.c vka_tex_mirror_mip)
-#define DM_GAME_BASELINE (g_profile.baseline)   // game.tsv baseline (vka_ctl.c gate_default: below a default gate's epoch the game keeps its old default)
+#define DM_GAME_BASELINE (g_profile.baseline)   // game.tsv baseline (rt-vk-backend diag/host/live.rs gate_default: below a default gate's epoch the game keeps its old default)
 #define DM_GAME_ADDRESS_SPACE (g_profile.address_space)   // game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)
 #define DM_GAME_IKB_APPEAR_DELAY ((int)g_profile.ikb_appear_delay)   // game.tsv ikb_appear_delay (host_os/swkbd.rs appear)
 #define DM_GAME_IKB_WORD_GUARD (g_profile.ikb_word_guard)   // game.tsv ikb_word_guard (host_os/swkbd.rs unset_words)

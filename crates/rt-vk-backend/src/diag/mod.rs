@@ -16,10 +16,14 @@ mod capture;
 pub(crate) mod cfmt;
 mod conf_draw;
 mod conf_fill;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conf_memory;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conf_power;
 mod conf_submit;
+#[cfg_attr(not(any(target_os = "android", feature = "c-host")), allow(dead_code))]
 mod conformance;
+mod device;
 mod dispatch;
 mod draws;
 mod encoder;
@@ -27,7 +31,12 @@ mod fault;
 mod fg_dump;
 mod gpu_marks;
 mod gpu_profile;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-host"))]
+mod host;
 mod live_keys;
+#[cfg(any(target_os = "android", feature = "c-host", test))]
+mod live_switches;
 mod lost;
 mod nanscan;
 mod overlap;
@@ -46,7 +55,7 @@ pub use capture::*;
 pub use conf_draw::*;
 pub use conf_fill::*;
 pub use conf_submit::*;
-pub use conformance::*;
+pub use device::*;
 pub use dispatch::*;
 pub use draws::*;
 pub use encoder::*;
@@ -255,6 +264,11 @@ pub struct PnVkbDiagHost {
 }
 
 impl PnVkbDiagHost {
+    /// One that answers nothing.
+    // SAFETY: optional functions only, for which zero is none.
+    #[cfg(any(target_os = "android", feature = "c-host"))]
+    pub(crate) const NONE: Self = unsafe { std::mem::zeroed() };
+
     pub(crate) fn cfg(&self) -> Option<&PnEngineConfig> {
         // SAFETY: the host returns null or its configuration, which lives as long as the process.
         self.cfg.and_then(|f| unsafe { f().as_ref() })

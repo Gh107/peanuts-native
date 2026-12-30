@@ -127,14 +127,13 @@ class CheckNoHotpathEnvTest(unittest.TestCase):
             ("engine/host/hle_new.h", "getenv()"),
         ])
 
-    def test_vka_env_boundary_files_may_use_vka_env_but_not_getenv(self) -> None:
-        self.write("engine/gfx/vk_android/vka.h", "#define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))\n")
+    def test_the_vka_env_boundary_may_use_vka_env_but_not_getenv(self) -> None:
         self.write(
-            "engine/gfx/vk_android/vka_ctl.c",
-            'double vka_env_slow(vka_envc *c, const char *key, double def) { return 0; }\nconst char *h(void) { return getenv("X"); }\n',
+            "engine/gfx/vk_android/vka.h",
+            '#define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))\nconst char *h(void) { return getenv("X"); }\n',
         )
         _, violations = lint.run_check(self.tmp)
-        self.assertEqual([(v.path, v.line, v.kind) for v in violations], [("engine/gfx/vk_android/vka_ctl.c", 2, "getenv()")])
+        self.assertEqual([(v.path, v.line, v.kind) for v in violations], [("engine/gfx/vk_android/vka.h", 2, "getenv()")])
 
     def test_allowlist_glob_suppresses_and_counts(self) -> None:
         self.write("engine/gfx/tests/t_a.c", 'int main(void) { return getenv("T_A") != 0; }\n')

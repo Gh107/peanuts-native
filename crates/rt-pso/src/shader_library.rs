@@ -31,6 +31,14 @@ pub struct View {
     pub(crate) differs: u32,
 }
 
+impl View {
+    /// Its header's game: 16 bytes, zeroes behind a shorter name.
+    pub fn game(&self) -> *const c_char {
+        // SAFETY: a checked image has its header.
+        unsafe { self.header.add(40).cast() }
+    }
+}
+
 fn u16_at(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes(b[i..i + 2].try_into().unwrap())
 }

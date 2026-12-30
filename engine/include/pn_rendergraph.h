@@ -1309,18 +1309,6 @@ typedef struct PnRgUbTracker {
     uint32_t backoff;
 } PnRgUbTracker;
 
-typedef struct PnTestFrame {
-    uint64_t target;
-    uint64_t graphics;
-    uint64_t compute;
-    uint64_t vertices;
-    uint64_t uniform;
-    uint64_t storage;
-    uint64_t event;
-    uint64_t readback;
-    uint32_t frame;
-} PnTestFrame;
-
 /**
  * A barrier that orders everything before it against everything after it.
  */
@@ -2466,25 +2454,6 @@ uint64_t pn_rg_ub_reach(const struct PnRgUbEntry *q, uint32_t n, uint64_t from);
  * Keeps the zero-size fallback and respects smaller device limits.
  */
 uint64_t pn_rg_ub_bind_size(uint64_t size, uint64_t limit, bool round);
-
-/**
- * # Safety
- * cmd points to 8192 writable bytes reserved for one self-test submission.
- */
-bool pn_rg_test_commands(uint8_t *cmd, uint32_t phase, struct PnTestFrame f, uint64_t scaled);
-
-/**
- * Returns a mask of failed readbacks: window, checker, filter, scissor,
- * mip, samples, scaled edge and conditional rendering respectively.
- * # Safety
- * rb is the completed self-test readback, 112 bytes for frame zero or
- * 176 bytes for the texture tests. Only bytes written by the GPU are read.
- */
-uint32_t pn_rg_test_failures(const uint8_t *rb,
-                             bool texture,
-                             uint32_t scale,
-                             bool queries,
-                             bool precise);
 
 #ifdef __cplusplus
 }  // extern "C"

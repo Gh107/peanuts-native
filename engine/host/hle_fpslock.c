@@ -537,7 +537,7 @@ static int fps_limit_start(void) {
     if (atomic_compare_exchange_strong(&g_fps_limit, &was, l)) { g_fps_limit_src = e ? "DM_FPS_LIMIT" : "game profile fps_limit"; if (l) LOG("main: frame limit %d fps (%s)", l, g_fps_limit_src); }
     return atomic_load(&g_fps_limit);
 }
-// the thermal cap (rt-scheduler frame_rate.rs; on Android only for a game that opts in, vka_perf.c dm_thermal_now) holds a limit above 30 at 30, as the player's own choice
+// the thermal cap (rt-scheduler frame_rate.rs; on Android only for a game that opts in, rt-vk-backend diag/host/perf dm_thermal_now) holds a limit above 30 at 30, as the player's own choice
 // of 30 would, also one through FPSLocker rows (Hogwarts Legacy). A game without a limit keeps its own rate. The state is sampled whatever the limit, so its 30 calm seconds
 // also count while the limit is 30 or less. The hold logs when it starts and when the device has cooled (a limit lowered to 30 or less while hot logs as itself)
 int dm_thermal_capped(void);

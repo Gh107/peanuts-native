@@ -81,5 +81,24 @@ fn one_sweep_evicts_every_overwritten_upload() {
         // nothing left to evict: the list stays
         pn_vkb_tex_reuse_storage(new);
         assert_eq!((*cache).live(), [images[2]]);
+
+        // one the CPU writes goes when nothing drew with it in this frame and the last, a large one when most is written
+        let im = images[2];
+        (*im).last_frame = 99;
+        assert!(!pn_vkb_tex_drop_written(im, 0, 0x1000), "drawn");
+        ((*im).last_frame, (*im).L.size) = (98, 1 << 20);
+        assert!(!pn_vkb_tex_drop_written(im, 0, 0x1000), "a part");
+        (*im).holds = 1;
+        assert!(!pn_vkb_tex_drop_written(im, 0, 1 << 20), "held");
+        (*im).holds = 0;
+        assert!(pn_vkb_tex_drop_written(im, 0, 1 << 19));
+        assert!((*cache).live().is_empty());
+        assert!(!pn_tex_map_get(&raw mut (*cache).early, 3).is_null());
+
+        // and none once a shader read the pool, which names images without the replay's knowledge
+        let im = upload(6, 0x20000);
+        assert!(pn_tex_live_add(&raw mut (*cache).live, im, (*im).mem));
+        pn_vkb_pool_reads_draw();
+        assert!(!pn_vkb_tex_drop_written(im, 0, 0x1000));
     }
 }

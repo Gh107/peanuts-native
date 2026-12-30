@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	find			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	main			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	reader			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	rounds			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	setenv			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	test_reader_values			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs
+function	unsetenv			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment
+function	walk_getenv			gone			replaced by the tests of crates/rt-vk-backend/src/diag/live_switches.rs, a table that never touches the environment

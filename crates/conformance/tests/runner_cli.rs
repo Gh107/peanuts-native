@@ -122,7 +122,7 @@ fn scenario_list_preserves_toml_order_and_sources() {
         data["sources"]["perf.soak"]
             .as_str()
             .expect("source")
-            .starts_with("engine/gfx/vk_android/vka_conformance.c:")
+            .starts_with("crates/rt-vk-backend/src/diag/host/conformance/passes.rs:")
     );
     let scenarios = common::load_scenarios_default(&repo);
     let env = data["env"].as_object().expect("env");
@@ -197,7 +197,7 @@ fn invalid_scenario_env_is_rejected_with_clear_errors() {
             &format!(
                 "schema = \"peanuts-testlab-scenarios/1\"\n\n\
                  [scenario.\"test.env\"]\nversion = 1\n\
-                 source = \"engine/gfx/vk_android/vka_conformance.c:run_pipe_bake_once\"\n\
+                 source = \"crates/rt-vk-backend/src/diag/host/conformance/draws.rs:bake_once\"\n\
                  {env_line}\n"
             ),
         );

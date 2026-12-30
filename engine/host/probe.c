@@ -385,8 +385,8 @@ static void watch_install(void) {
                pthread_t t; pthread_create(&t, NULL, poll_run, NULL); pthread_detach(t); } }
     watch_start();
 }
-// A switch the live control can change (DM_PROBE_LIVE, DM_PROBE_WATCH, DM_DRS): its table first (vka_ctl.c nxhost_env_str: an "env KEY=VALUE" line never reaches the
-// process environment, vka_ctlenv.h), pn_env_get on a host without it. NULL when unset or empty; the text is in b
+// A switch the live control can change (DM_PROBE_LIVE, DM_PROBE_WATCH, DM_DRS): its table first (rt-vk-backend diag/host/live.rs nxhost_env_str: an "env KEY=VALUE" line never reaches the
+// process environment, rt-vk-backend diag/live_switches.rs), pn_env_get on a host without it. NULL when unset or empty; the text is in b
 int nxhost_env_str(const char *key, char *out, size_t n) __attribute__((weak));
 static const char *live_env(const char *key, char *b, size_t n) {
     if (nxhost_env_str) return nxhost_env_str(key, b, n) ? b : NULL;
@@ -413,7 +413,7 @@ static void watch_start(void) {   // DM_PROBE_WATCH at start, or later through t
 
 
 // ---------- Dev tools, changed while the game runs (DM_DEVTOOLS=1 at start; off by default, nothing below runs without it) ----------
-// A thread looks at the live control's generation (vka_ctl.c: an "env KEY=VALUE" line in DM_CTL, tools/nxctl.sh env) five times a second and, when it moved,
+// A thread looks at the live control's generation (rt-vk-backend diag/host/live.rs: an "env KEY=VALUE" line in DM_CTL, tools/nxctl.sh env) five times a second and, when it moved,
 // reads DM_PROBE_LIVE and DM_PROBE_WATCH again
 extern _Atomic uint32_t vka_env_gen __attribute__((weak));
 static int devtools_on(void) { static int on = -1; if (on < 0) { const char *e = pn_env_get("DM_DEVTOOLS"); on = e && atoi(e) > 0; } return on; }
@@ -481,7 +481,7 @@ static float *uc_sreg(ucontext_t *uc, int n) {   // the low lane of vector regis
 static float *uc_sreg(ucontext_t *uc, int n) { (void)uc; (void)n; return NULL; }
 #endif
 static module_t *g_drs_mod;
-extern _Atomic uint32_t vka_env_gen __attribute__((weak));   // the live control's generation (vka_ctl.c): DM_DRS changed while the game runs is taken at the next decision
+extern _Atomic uint32_t vka_env_gen __attribute__((weak));   // the live control's generation (rt-vk-backend diag/host/live.rs): DM_DRS changed while the game runs is taken at the next decision
 int nxhost_fps(float *out, int n) __attribute__((weak));   // the measured frame rate (rt-framegen)
 int nxhost_fps_limit_get(void) __attribute__((weak));   // a frame limiter's cap where the host has one
 static int drs_cap(void) {   // the frame rate the dynamic resolution aims at: the limiter's cap, else the frame rate cap (DM_FPS_TARGET; 0 or unset: the game's 60)

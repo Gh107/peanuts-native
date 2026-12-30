@@ -13,23 +13,23 @@ use std::mem::MaybeUninit;
 /// `cap_treg` and `cap_sreg` in the file.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct TextureRow {
-    id: i32,
-    ok: u8,
-    has_view: u8,
+pub(in crate::diag) struct TextureRow {
+    pub id: i32,
+    pub ok: u8,
+    pub has_view: u8,
     /// Its pool was finalized: the ID stays registered, without storage.
-    gone: u8,
-    image: u8,
-    texture: PnNvnTexture,
-    view: [u16; 8],
+    pub gone: u8,
+    pub image: u8,
+    pub texture: PnNvnTexture,
+    pub view: [u16; 8],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct SamplerRow {
-    id: i32,
-    pad: i32,
-    sampler: PnTexSampler,
+pub(in crate::diag) struct SamplerRow {
+    pub id: i32,
+    pub pad: i32,
+    pub sampler: PnTexSampler,
 }
 
 // SAFETY: no gap between the fields.

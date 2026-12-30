@@ -265,7 +265,7 @@ impl Tex {
             })
             .collect();
         // SAFETY: the storage stays while this runs, and the scratch spans are this upload's.
-        let batch = unsafe { Batch::new(parts, spans.len()) };
+        let batch = unsafe { Batch::new(parts, spans.len(), Vec::new()) };
         let bad = batch.run(threads, self.host.upload.helper);
         if bad.contains(&true) {
             self.red_once(&SAID, || {

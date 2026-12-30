@@ -17,7 +17,7 @@ Native ARM64 execution gives Peanuts Native a structural power advantage over JI
     +--> Power-Aware Pacing: HostPowerAwareSpinFutex (25 us wfe -> FUTEX_WAIT)
     |      Eliminates hot ALU spin-waits + keeps inactive features at 0 threads
     |
-    +--> 5s Adaptive Loop: vka_perf.c (pn_hal_live_due) -> vka_hal.c -> pn_hal_live_step
+    +--> 5s Adaptive Loop: rt-vk-backend diag/host/perf (pn_hal_live_due) -> vka_hal.c -> pn_hal_live_step
            3-tick hysteresis: LSFG flow 65 -> 55 -> 42 -> pause, RAM cap scaling
 ```
 
@@ -93,25 +93,25 @@ Epoch Gates `NvnDropPoolFtOnFinalize`, `VkImgDead`, `VkImgGpuOnce`, and `VkTexLi
 On non-UMA drivers lacking `VK_EXT_map_memory_placed` and `ExportedAlias`, full-slab `memcmp` scans caused 116+ ms/frame CPU stalls on stock Mali and Samsung SPAL drivers. `ShadowBufferPool` (`crates/rt-vk-backend/src/memory/shadow.rs`) replaces brute-force scans with page write-protection tracking:
 
 - **Dirty-span invalidation and 256 KiB hot-chunk hysteresis**: retired `dirty_span` ranges are invalidated before fast-path evaluation or re-protection, and repeatedly written 256 KiB chunks bypass repeated trap/re-protect fault storms.
-- **Shadow efficiency telemetry (`vka_perf.c`)**: each 5-second `pace_tick()` emits `shadow pool` deltas (`slabs`, `syncs`, `fast_skips` with the clean slabs passed over a sync, `pages_copied`, `hot_chunks`) via `vka_shadow_stats()`.
+- **Shadow efficiency telemetry (`rt-vk-backend diag/host/perf`)**: each 5-second `pace_tick()` emits `shadow pool` deltas (`slabs`, `syncs`, `fast_skips` with the clean slabs passed over a sync, `pages_copied`, `hot_chunks`) via `vka_shadow_stats()`.
 - **Bounded frame-generation slabs (`crates/rt-framegen`)**: when Lossless Scaling is enabled, `SlabPlanner` suballocates optical-flow and motion-vector intermediates inside `MAX_SLABS = 16` pooled `16 MiB` device slabs (`LSFG_SLAB_BYTES`) rather than churning Vulkan allocations on dynamic-resolution transitions.
 
-### 4. Tight CPU busy-wait spinning and ADPF work-duration pacing (`vka_perf.c`)
+### 4. Tight CPU busy-wait spinning and ADPF work-duration pacing (`rt-vk-backend diag/host/perf`)
 
 Guest spin loops (`dm_spin_wait`) and tight polling in `hle_thread.c` / `vka_worker.c` kept prime/gold CPU cores executing tight ALU loops at peak voltage while making zero rendering progress. Peanuts Native replaces blind spinning with two coordinated host mechanisms:
 
 - **Tiered spin-to-futex wait budget (`HostPowerAwareSpinFutex`, `PackerRewriterSpinWait`)**: `PnHostPolicyConfig::thread_pacing = PnThreadPacingPolicy::PowerSave` and `spin_budget_us = 25` bound brief lock contention to low-power ARM64 `wfe` / `yield` pauses before parking cleanly in `FUTEX_WAIT`, letting CPU cores drop into deep idle C-states.
-- **ADPF hint context and work-duration telemetry (`vka_perf.c`)**:
+- **ADPF hint context and work-duration telemetry (`rt-vk-backend diag/host/perf`)**:
   - `vka_perf_thread()` sets `THREAD_PRIORITY_URGENT_DISPLAY` (`nice -8`) and registers up to `MAXT = 16` frame-carrying threads into Android's `APerformanceHintManager` (`API 33+`; `ASessionCreationConfig_setGraphicsPipeline` on `API 36` when `dev.adpf_pipeline` is enabled, falling back cleanly to a plain hint context if refused).
   - Starting at `API 35`, `vka_perf_frame()` reports `CLOCK_THREAD_CPUTIME_ID` CPU duration plus actual GPU work duration (`AWorkDuration_setActualGpuDurationNanos`, `APerformanceHint_reportActualWorkDuration2`) when `live->adpf_gpu` is active. With `DM_VK_ADPF_SPAN`, reports measure recording-start to GPU-end (`vka_floor_span_of`, `vka_frame_start_ns`) against `vka_floor_period_ns()` so the OS governor sees slack rather than treating idle vsync waits as 100% target load.
   - **60-present period debounce (`vka_period_min_ns`)**: `vka_perf_frame()` requires `60` consecutive presents within `2%` of the candidate period before lowering `vka_period_min_ns`, preventing a single 120 Hz menu tick (`8.3 ms`) from forcing a 60 FPS game (`16.7 ms`) onto an `8.3 ms` clock target.
   - **Throttled thermal queries (`dm_thermal_now`)**: caches `AThermal_getCurrentThermalStatus` at most once per second (avoiding per-frame binder overhead) when `vka_rt_thermal_cap()` is enabled, mapping Android thermal states (`0..5`) onto the `[0 .. 3]` (`nominal`, `fair`, `serious`, `critical`) thermal-cap scale.
   - **Off-thread long-frame sampling (`dm-lfthreads`)**: when `dev.longframe_threads_ms > 0` (`250 ms` default), a detached sampler thread maintains a `TS_RING = 16` ring of up to `TS_MAX = 192` thread `/proc/self/task/<tid>/schedstat` snapshots so `[longframe]` diagnostics never block the present thread.
-  - **5-second pace and scheduling telemetry (`pace_tick`, `pace_cost`)**: every `pace_log_ms` (`5000 ms`), `vka_perf.c` samples `vkpace` p50/p90 GPU busy vs recording-start-to-GPU-end spans and emits `pace cost` attribution:
+  - **5-second pace and scheduling telemetry (`pace_tick`, `pace_cost`)**: every `pace_log_ms` (`5000 ms`), `rt-vk-backend diag/host/perf` samples `vkpace` p50/p90 GPU busy vs recording-start-to-GPU-end spans and emits `pace cost` attribution:
     - **Recording phases**: `draws`, `texture prepare` (`vka_tex_prepare`), `submission start` (split into GPU command-buffer slot waits, segment joins, and queue-idle waits), `commit` (encoder drain, uploads, `vkQueueSubmit`), and `other records`, which the `pace work` line splits by kind of work (`crates/rt-vk-backend/src/diag/work.rs`).
     - **Lock and queue contention**: submit-lock wait time vs driver submit time, plus present-path and GPU-clock-floor lock hold durations (`vka_qhold_stats`).
     - **Kernel scheduler & clock readouts**: reads `/proc/self/task/<tid>/schedstat` (`run_ns`, `wait_ns`, voluntary blocked vs involuntary preempted switches) for both replay and encoder threads, `/sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq` (`max_freq`), and `/sys/class/kgsl/kgsl-3d0/gpuclk` (`max_gpuclk` or `devfreq`) so thermal clock throttling vs CPU scheduling bottlenecks are immediately distinguishable.
-  - **Long-frame hitch attribution (`mtl_frame_extra`, `mtl_gpu_extra`)**: when any frame exceeds `100 ms`, `vka_perf.c` isolates replay worker queue stalls (`vka_worker_waits`), encoder ring waits (`vka_enc_waits`), pipeline cache saves/prewarm waits (`vka_pso_waits`), pool placement and give-back waits (`vka_mem_waits`), new image creation/upload time (`vka_tex_new_stats`), kept-result pipeline waits (`vka_pso_frame_waits`), and GPU span vs busy delta (`vka_gpu_span_ms` vs `mtl_gpu_ms`, separating GPU stalls waiting on CPU recording from actual GPU shader cost), printed 8 frames later alongside the top 3 busiest threads from `dm-lfthreads`.
+  - **Long-frame hitch attribution (`mtl_frame_extra`, `mtl_gpu_extra`)**: when any frame exceeds `100 ms`, `rt-vk-backend diag/host/perf` isolates replay worker queue stalls (`vka_worker_waits`), encoder ring waits (`vka_enc_waits`), pipeline cache saves/prewarm waits (`vka_pso_waits`), pool placement and give-back waits (`vka_mem_waits`), new image creation/upload time (`vka_tex_new_stats`), kept-result pipeline waits (`vka_pso_frame_waits`), and GPU span vs busy delta (`vka_gpu_span_ms` vs `mtl_gpu_ms`, separating GPU stalls waiting on CPU recording from actual GPU shader cost), printed 8 frames later alongside the top 3 busiest threads from `dm-lfthreads`.
 
 ### 5. KGSL clock-floor pinning (`gpu_floor/beat.rs`) and `floor_auto()` mechanics
 
@@ -137,10 +137,10 @@ The single largest heat contributor in `v0.1.8-1` onward was unconditional GPU c
 
 ## Live 5-second thermal and memory-pressure adaptive loop
 
-To curb sustained throttling and allocator churn during long play, `vka_perf.c` drives a closed-loop thermal and memory-pressure controller across `vka_hal.c`, `crates/rt-gpu-hal/src/adaptive.rs`, and `vka_framegen.c`:
+To curb sustained throttling and allocator churn during long play, `rt-vk-backend diag/host/perf` drives a closed-loop thermal and memory-pressure controller across `vka_hal.c`, `crates/rt-gpu-hal/src/adaptive.rs`, and `vka_framegen.c`:
 
 ```text
-  vka_perf.c : pace_tick() every frame; pn_hal_live_due() every 5 s
+  rt-vk-backend diag/host/perf : pace_tick() every frame; pn_hal_live_due() every 5 s
        |  AThermal_getCurrentThermalStatus() + /proc/meminfo
        v
   vka_hal.c : vka_hal_live_adapt_tick() -> pn_hal_live_step() (+ PSI / major faults)

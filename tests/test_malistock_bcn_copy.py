@@ -28,7 +28,7 @@ TOUCHED = (
     "engine/gfx/nvn/nvn_obj.h",
     "tests/conformance/scenarios.toml",
     "tests/conformance/baselines/malistock.json",
-    "engine/gfx/vk_android/vka_conformance.c",
+    "crates/rt-vk-backend/src/diag/host/conformance/textures.rs",
     "crates/rt-gpu-hal/tests/hal_tests.rs",
     "tests/test_malistock_bcn_copy.py",
 )
@@ -149,9 +149,8 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         self.assertIn("SWBCN_PREV.lock()", stats_rs)
 
     def test_conformance_scenario_is_registered(self) -> None:
-        conf = (VKA_DIR / "vka_conformance.c").read_text(encoding="utf-8")
-        self.assertIn('"tex.bcn_copy"', conf)
-        self.assertTrue(re.search(r"run_tex_bcn_copy\(", conf))
+        conf = (ROOT / "crates/rt-vk-backend/src/diag/host/conformance.rs").read_text(encoding="utf-8")
+        self.assertIn('scenario("tex.bcn_copy", "textures", textures::bcn_copies)', conf)
 
     def test_host_padded_decode(self) -> None:
         run_native("t_bcn_copy.c", "-O2", "-Wall", "-Wextra", "-Werror", "-DVKA_BCN_HOST_TEST",
