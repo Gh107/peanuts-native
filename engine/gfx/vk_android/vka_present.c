@@ -172,7 +172,7 @@ static void swap_destroy(bool surface_too) {
     for (int i = 0; i < NFRAME; i++) if (g_fr[i].held) { vka_tex_drop(g_fr[i].held); g_fr[i].held = NULL; }
 }
 static bool swap_create(void) {
-    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE()), g_fg_on || nxhost_framegen_enabled())) return false;
+    if (!pn_vkb_swapchain_make(g_vkp, &g_sc, g_win, pq_wanted(), pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE()), nxhost_framegen_enabled())) return false;
     g_clock.last_desired = 0;
     return true;
 }

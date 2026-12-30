@@ -20,7 +20,7 @@ const WORD: u64 = 4;
 const KEPT: usize = 32;
 
 struct Mark {
-    /// Its words are the submission's until this fence.
+    /// The submission's own fence: its scratch memory, and so the words, can be used again or freed after it.
     fence: u64,
     words: [*const AtomicU32; 2],
     what: String,
@@ -36,7 +36,7 @@ pub(super) struct After(u64, u64);
 
 fn how_far([before, after]: [u32; 2]) -> &'static str {
     match (before, after) {
-        (0, _) => "not reached by the GPU",
+        (0, _) => "no sign of the GPU there",
         (_, 0) => "begun, its copy not finished",
         _ => "done: the GPU stands behind it",
     }
@@ -73,7 +73,9 @@ impl Tex {
             marks.remove(0);
         }
         marks.push(Mark {
-            fence: self.last_fence(),
+            // Not `last_fence`: the replay's worker reserves fences ahead of what is being recorded.
+            // SAFETY: a plain query.
+            fence: unsafe { (self.host.retire_fence)() },
             words: words.map(|w| w.cast_const()),
             what: format!(
                 "texture serial {} {}x{} VkFormat {}, image {}x{} -> {}x{} (frame {})",
@@ -109,14 +111,23 @@ pub(crate) fn stalled() {
     };
     // SAFETY: a plain query.
     let done = unsafe { (t.host.lifetime.done)() };
-    for m in lock(&MARKS).iter().filter(|m| m.fence > done) {
+    // All words before the first line: writing lines takes time, and the GPU may go on meanwhile.
+    let seen: Vec<_> = lock(&MARKS)
+        .iter()
+        .filter(|m| m.fence > done)
         // SAFETY: the GPU has not reached the fence, so the memory is still the submission's.
-        let words = m.words.map(|w| unsafe { (*w).load(Relaxed) });
+        .map(|m| {
+            (
+                m.fence,
+                m.what.clone(),
+                m.words.map(|w| unsafe { (*w).load(Relaxed) }),
+            )
+        })
+        .collect();
+    for (fence, what, words) in seen {
         t.red(&SAID, KEPT as i32, || {
             format!(
-                "GPU stall: change of scale of {} in submission {}: {}",
-                m.what,
-                m.fence,
+                "GPU stall: change of scale of {what} in submission {fence}: {}",
                 how_far(words)
             )
         });
@@ -129,7 +140,7 @@ mod tests {
 
     #[test]
     fn the_words_say_how_far_the_gpu_got() {
-        assert_eq!(how_far([0, 0]), "not reached by the GPU");
+        assert_eq!(how_far([0, 0]), "no sign of the GPU there");
         assert_eq!(how_far([1, 0]), "begun, its copy not finished");
         assert_eq!(how_far([1, 1]), "done: the GPU stands behind it");
     }
