@@ -764,7 +764,6 @@ pub unsafe extern "C" fn pn_sched_latency_limit(
 }
 
 /// The game's present was handed over: until when its thread still waits, 0 = not at all.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_latency_handed() -> u64 {
     if ON.load(Relaxed) {
         HANDED.swap(0, Relaxed)

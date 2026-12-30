@@ -130,7 +130,7 @@ void dm_legacy_stack_region(void) {
 #define APP_POOL DM_GAME_APP_POOL   // game profile app_pool (Mario 0xCD500000)
 // The total GetInfo TotalMemorySize / TotalNonSystemMemorySize report: the pool, or a smaller value where DM_APP_POOL_MB=<MiB> is set (a test value, any device). The SDK sizes its cache of freed pages from the total it reads at startup, so a smaller
 // total keeps that cache small. Only the report changes: SetHeapSize and the map limit keep the pool, so no map is refused below it, and used memory is reported as is.
-// A memory read whose used memory comes within 64 MiB of the reported total lifts it to the pool for the session (one line). nvn_vpool.c's sparse-pool rule keeps app_pool
+// A memory read whose used memory comes within 64 MiB of the reported total lifts it to the pool for the session (one line). rt-nvn host/virtual_pools.rs's sparse-pool rule keeps app_pool
 #define REP_LIFT_MARGIN (UINT64_C(64) << 20)
 static _Atomic uint64_t g_rep_total;   // 0 until the first read
 static uint64_t reported_total(void) {
@@ -1001,7 +1001,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         case 0xF0000002u: v = 0; break;   // ThreadTickCount's older ID, which the kernel still answers: an older SDK's caller gets the same as I_ThreadTickCount, not the >= 64 error below
         // The Switch 2's remote region: nnosInitialize builds nn::os::detail::RemoteRegionManager's address space allocator over [type 29, type 29 + type 30), and
         // nn::os::GetRemoteMemoryUsage returns types 31 and 32. The SDK's only user is the GPU driver's boot (nv::InitializeGraphics → nn::gs::sdk::BootGraphicsSystem →
-        // BootWithRemoteMemory), which the host's own nv::InitializeGraphics replaces (engine/gfx/hle_nv.c), so the process has no remote region and no remote memory (Donkey Kong Bananza)
+        // BootWithRemoteMemory), which the host's own nv::InitializeGraphics replaces (rt-horizon host_os/nv.rs), so the process has no remote region and no remote memory (Donkey Kong Bananza)
         case I_RemoteAddr: case I_RemoteSize: case I_RemoteUsage0: case I_RemoteUsage1: v = 0; break;
         // Mesosphere's handle of the current process (65001, InfoType_MesosphereCurrentProcess; 65000 is its meta info): the pseudo handle, as the host is one process.
         // exlaunch passes it to svcMapProcessMemory; answered 0, every view it asked for was refused as an invalid handle

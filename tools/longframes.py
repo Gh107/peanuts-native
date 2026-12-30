@@ -3,7 +3,7 @@
 
     python3 tools/longframes.py <game log> [--min-ms 50] [--top 20]
 
-Each line (nvn_present.c, with the attribution of 2026-11-03: the GPU's busy time and span, the frame's waits, CPU, page faults, file reads and, on Android, the replay's
+Each line (crates/rt-nvn/src/host/frame.rs, with the attribution of 2026-11-03: the GPU's busy time and span, the frame's waits, CPU, page faults, file reads and, on Android, the replay's
 waits) goes to the first cause that took at least 40 % of the frame: pipelines made on the frame path, texture uploads, the GPU waiting for the recording (span minus
 busy: a stall of the replay thread inside a submission), GPU work, the game's waits on GPU fences, the game waiting for the replay worker, the game thread's own CPU,
 file reads, page faults read from storage (major), else "unexplained". Lines of 2026-11-03 (perf3) add: lookups that waited for a memory pool placement's lock (first), the

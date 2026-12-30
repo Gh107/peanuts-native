@@ -10,7 +10,7 @@
 //! unmaps the object's memory after `Finalize` returns).
 //!
 //! A pool initialized again at the same address is another pool: the table has its `Initialize` serial. A reader that goes on
-//! to read the texture's storage holds `nvn_pool_use` (`engine/gfx/nvn/nvn_pool.c`, a read lock) from its check until it is
+//! to read the texture's storage holds `nvn_pool_use` (`rt-nvn host/pools.rs`, a read lock) from its check until it is
 //! done; `nvnMemoryPoolFinalize` takes it for writing before the pool leaves the table, so a pool cannot be finalized, and its
 //! memory unmapped, under such a reader.
 
@@ -78,7 +78,6 @@ impl Live {
 ///
 /// # Safety
 /// `pool` must point to the game's `NVNmemoryPool`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_pool_init(
     pool: *mut PnNvnMemoryPool,
     flags: u32,
@@ -101,7 +100,6 @@ pub unsafe extern "C" fn pn_mem_pool_init(
 }
 
 /// A pool object the host made itself (the frame replayer).
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_pool_note(pool: *const PnNvnMemoryPool) {
     live().add(pool.addr());
 }
@@ -155,7 +153,6 @@ fn holds(pool: &PnNvnMemoryPool, mem: u64, off: i64, size: u64) -> bool {
 
 /// How often a live pool went, by a `Finalize` or a new `Initialize` at its address: while it is the same, every pool that was
 /// live still is.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_pool_gone_count() -> u64 {
     GONE.load(Ordering::Acquire)
 }
@@ -175,7 +172,6 @@ pub(crate) fn pool_snapshot(pool: *const PnNvnMemoryPool) -> Option<(u64, u32, b
 ///
 /// # Safety
 /// `flags` and `sparse` must be null or writable. `pool` may be any address: only a live pool's is read.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_pool_live(
     pool: *const PnNvnMemoryPool,
     flags: *mut u32,

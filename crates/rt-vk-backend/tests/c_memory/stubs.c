@@ -102,6 +102,9 @@ static void on_signal(int sig, siginfo_t *info, void *uc) {
 void svc_guest_range(uint8_t **base, size_t *size) { *base = GUEST; *size = GUEST_SIZE; }
 uint64_t dm_guest_unmapped(uintptr_t a, size_t n) { (void)a, (void)n; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
+#ifdef NEW
+int vka_dirty_chunk_skip(void) { return 0; }   // vka_shadow.c
+#endif
 int nvn_shader_pools_deferred(void) { return 0; }
 int nvn_sparse_has(void) { return 0; }
 static uint64_t sparse_maps = 1;

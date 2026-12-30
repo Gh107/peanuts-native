@@ -5,7 +5,7 @@
 //!
 //! On the Switch a memory pool's storage is the game's (4 KB aligned, NVN's rule), and NVN maps it at a GPU address of
 //! its own, aligned to the GPU's big page (64 KB). The host has no GPU address space of its own: a pool's GPU address is
-//! its CPU address (`nvn_pool.c` `nvnMemoryPoolGetBufferAddress`). An engine that cuts a pool at 64 KB alignment relative
+//! its CPU address (`rt-nvn host/pools.rs` `nvnMemoryPoolGetBufferAddress`). An engine that cuts a pool at 64 KB alignment relative
 //! to the pool's GPU address loses up to 60 KB at the front when the storage is only 4 KB aligned (Vanillaware's ring
 //! heaps: 13 Sentinels, Unicorn Overlord, peanuts-docs/reference/nvn-objects.md). A block of 64 KB or more from the SDK's
 //! allocator therefore starts on a 64 KB boundary, so storage taken from it lands where hardware would put the pool's GPU

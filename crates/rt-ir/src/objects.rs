@@ -199,7 +199,7 @@ pub struct PnNvnTextureBuilder {
     /// As the texture's.
     pub modes: u8,
     pub swz: u16,
-    /// `SetGLTextureName`: the texture is an OpenGL texture's image (`nvn_internal.h`, "GL interop"); 0: none.
+    /// `SetGLTextureName`: the texture is an OpenGL texture's image (`rt-nvn` `host/textures.rs`); 0: none.
     pub gl_name: u32,
 }
 
@@ -304,7 +304,7 @@ pub struct PnNvnWindow {
     pub ticket: [u64; 4],
     /// Last fence reserved when image `i` was presented.
     pub pfence: [u64; 4],
-    /// Device origin when the window was initialized (`nvn_present.c` `nvnWindowInitialize`).
+    /// Device origin when the window was initialized (`nvnWindowInitialize`).
     pub origin_ll: i32,
     /// `SetNumActiveTextures` (0: all).
     pub nactive: i32,

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Events, fences and reports.
 
-use super::{Named, PnNvnImpl, PnNvnRecSwitch, Switch, implementations, log_first, named, record};
+use super::{Kind, PnNvnImpl, PnNvnRecSwitch, Switch, implementations, log_first, named, record};
 use rt_ir::objects::{PnNvnCommandBuffer, PnNvnEvent, PnNvnSync};
 use rt_ir::*;
 use std::ffi::{c_int, c_void};
@@ -86,7 +86,7 @@ unsafe extern "C" fn reset_counter(c: &mut PnNvnCommandBuffer, counter: c_int) {
 }
 
 unsafe extern "C" fn report_counter(c: &mut PnNvnCommandBuffer, counter: c_int, address: u64) {
-    named(Named::Report, address, 16);
+    named(Kind::Report, address, 16);
     let r = record::<PReportCounter>(c, OP_REPORT_COUNTER);
     (r.r#type, r.addr) = (u64::from(counter as u32), address);
 }
@@ -106,7 +106,7 @@ unsafe extern "C" fn report_value(c: &mut PnNvnCommandBuffer, value: u32, addres
         // SAFETY: takes numbers only.
         unsafe { report_counter(c, TIMESTAMP, address) };
     }
-    named(Named::Report, address, 4);
+    named(Kind::Report, address, 4);
     signal(c, address, SIGNAL_WRITE, value);
 }
 
@@ -134,14 +134,16 @@ mod tests {
     const FAILED: c_int = 3;
 
     unsafe extern "C" fn room(_: *mut PnNvnCommandBuffer, _: u32) {}
-    extern "C" fn named(_: c_int, _: u64, _: u64) {}
+    fn named(_: Kind, _: u64, _: u64) {}
     extern "C" fn place(_: *const c_void, _: u64, _: *const c_char) {}
-    unsafe extern "C" fn call_site(_: u64, _: *mut c_char, _: usize) {}
+    fn call_site(_: u64) -> String {
+        String::new()
+    }
     unsafe extern "C" fn unmapped(_: usize, _: usize) -> u64 {
         0
     }
-    extern "C" fn switch(_: PnNvnRecSwitch) -> c_int {
-        0
+    fn switch(_: PnNvnRecSwitch) -> bool {
+        false
     }
 
     /// Records one fence of the sync.

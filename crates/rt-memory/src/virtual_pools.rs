@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Virtual memory pools (flags 0x200): GPU address ranges with no storage of their own, into which `nvnMemoryPoolMapVirtual`
-//! maps pages of physical pools (`engine/gfx/nvn/nvn_vpool.c`). The replay reads them through the page table here.
+//! maps pages of physical pools (`rt-nvn host/virtual_pools.rs`). The replay reads them through the page table here.
 //!
 //! **An alias.** When one base describes every request (the same physical pool, the same physical minus virtual offset), the
 //! pool's storage points straight at that memory of the physical pool: the same as one set of physical pages on the console,
@@ -597,7 +597,6 @@ unsafe fn slice<'a>(p: *const PnNvnMappingRequest, n: c_int) -> &'a [PnNvnMappin
 ///
 /// # Safety
 /// As for [`pn_mem_vp_map`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_vp_alias(
     o: *mut PnNvnMemoryPool,
     requests: *const PnNvnMappingRequest,
@@ -658,7 +657,6 @@ pub unsafe extern "C" fn pn_mem_vp_alias(
 }
 
 /// Whether there is a virtual pool with a range of its own.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_any_pool() -> bool {
     COUNT.load(Acquire) > 0
 }
@@ -682,7 +680,6 @@ pub extern "C" fn pn_mem_vp_generation() -> u64 {
 }
 
 /// Whether `[a, a + n)` touches a virtual pool's own range, which is inaccessible whatever the table maps.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_touches(a: u64, n: u64) -> bool {
     pools().touches(a, n)
 }
@@ -692,7 +689,6 @@ pub extern "C" fn pn_mem_vp_touches(a: u64, n: u64) -> bool {
 ///
 /// # Safety
 /// `physical` must be writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_vp_run(a: u64, n: u64, physical: *mut u64) -> u64 {
     if !pn_mem_vp_any_pool() || n == 0 {
         return 0;
@@ -709,7 +705,6 @@ pub unsafe extern "C" fn pn_mem_vp_run(a: u64, n: u64, physical: *mut u64) -> u6
 ///
 /// # Safety
 /// `from`, `to` and `physical` must each take `max` values.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_vp_runs(
     from: *mut u64,
     to: *mut u64,
@@ -738,7 +733,6 @@ pub unsafe extern "C" fn pn_mem_vp_runs(
 ///
 /// # Safety
 /// `to` must take `n` bytes. `object` may be any address.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_vp_copy(
     object: *const PnNvnMemoryPool,
     to: *mut u8,
@@ -782,7 +776,6 @@ pub unsafe extern "C" fn pn_mem_vp_copy(
 
 /// Whether the content of `[a, a + n)` may have changed since an upload: a page mapped after `generation`, or a physical page
 /// behind it written after `stamp`.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_since(
     object: *const PnNvnMemoryPool,
     a: u64,
@@ -798,7 +791,6 @@ pub extern "C" fn pn_mem_vp_since(
 }
 
 /// Protects the physical pages behind `[a, a + n)`, before an upload, as for any texture.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_protect(object: *const PnNvnMemoryPool, a: u64, n: u64) {
     let protect = |at: u64, n: u64| {
         dirty::protect(at as usize, n as usize);
@@ -810,7 +802,6 @@ pub extern "C" fn pn_mem_vp_protect(object: *const PnNvnMemoryPool, a: u64, n: u
 }
 
 /// Whether every page of `[a, a + n)` has memory behind it.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_mapped(object: *const PnNvnMemoryPool, a: u64, n: u64) -> bool {
     pools().at(object.addr(), a).is_some_and(|p| {
         let start = a - p.base;
@@ -819,7 +810,6 @@ pub extern "C" fn pn_mem_vp_mapped(object: *const PnNvnMemoryPool, a: u64, n: u6
 }
 
 /// Whether some page of `[a, a + n)` has memory behind it.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_vp_any(object: *const PnNvnMemoryPool, a: u64, n: u64) -> bool {
     pools()
         .at(object.addr(), a)

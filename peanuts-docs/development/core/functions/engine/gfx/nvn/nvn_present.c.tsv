@@ -12,6 +12,59 @@ function	fstep_on			moved	crates/rt-scheduler/src/frame_rate.rs::cap	tests/test_
 function	fstep_tick			moved	crates/rt-scheduler/src/frame_rate.rs::next	tests/test_nvn_old_c.py::NvnOldC.test_present	
 function	rt_period_ns			moved	crates/rt-scheduler/src/frame_rate.rs::deadline	crates/rt-scheduler/src/frame_rate.rs::late_frames_raise_the_hold_but_not_the_deadline	
 function	thermal_capped			moved	crates/rt-scheduler/src/frame_rate.rs::hot	crates/rt-scheduler/src/frame_rate.rs::heat_holds_30_until_30_calm_seconds	
-function	gfx_enter			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_enter	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again
-function	gfx_leave			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_leave	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again
-function	NVN(nvnWindowGetCrop)			moved	crates/rt-nvn/src/window.rs::pn_nvn_window_get_crop	crates/rt-nvn/src/window.rs::crop_readback_uses_first_image_until_a_positive_crop
+function	gfx_enter			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_enter	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again	
+function	gfx_leave			moved	crates/rt-nvn/src/suspend.rs::pn_nvn_gfx_leave	crates/rt-nvn/src/suspend.rs::suspend_waits_for_all_callers_then_resume_admits_again	
+function	NVN(nvnWindowGetCrop)			moved	crates/rt-nvn/src/window.rs::pn_nvn_window_get_crop	crates/rt-nvn/src/window.rs::crop_readback_uses_first_image_until_a_positive_crop	
+function	NVN(nvnQueueAcquireTexture)			moved	crates/rt-nvn/src/host/present.rs::queue_acquire	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnQueuePresentTexture)			moved	crates/rt-nvn/src/host/present.rs::present	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnQueueSubmitCommands)			moved	crates/rt-nvn/src/host/submit.rs::submit	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowAcquireTexture)			moved	crates/rt-nvn/src/host/present.rs::acquire	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderGetPresentInterval)			moved	crates/rt-nvn/src/host/window.rs::builder_interval	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderSetDefaults)			moved	crates/rt-nvn/src/window.rs::pn_nvn_window_builder_defaults	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderSetDevice)			moved	crates/rt-nvn/src/host/window.rs::builder_set_device	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderSetNativeWindow)			moved	crates/rt-nvn/src/host/window.rs::builder_set_native	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderSetPresentInterval)			moved	crates/rt-nvn/src/host/window.rs::builder_set_interval	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowBuilderSetTextures)			moved	crates/rt-nvn/src/host/window.rs::builder_set_textures	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowGetPresentInterval)			moved	crates/rt-nvn/src/host/window.rs::interval	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowInitialize)			moved	crates/rt-nvn/src/host/window.rs::initialize	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowSetCrop)			moved	crates/rt-nvn/src/host/window.rs::set_crop	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN(nvnWindowSetPresentInterval)			moved	crates/rt-nvn/src/host/window.rs::set_interval	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN_NOPROTO(nvnWindowBuilderSetNumActiveTextures)			moved	crates/rt-nvn/src/host/window.rs::builder_set_active	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	NVN_NOPROTO(nvnWindowSetNumActiveTextures)			moved	crates/rt-nvn/src/host/window.rs::set_active	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	dm_brightness_now			gone			dead: a weak stand-in no file replaced, so the summary line always had no brightness
+function	dm_fps_limit_step			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_lock_engine			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_lock_floor			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_lock_tick			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_step_fold			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_target			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fps_target_gen			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_fs_time			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_gfx_enter			moved	crates/rt-nvn/src/host/submit.rs::enter	engine/gfx/tests/t_nvn.c::main	
+function	dm_gfx_leave			moved	crates/rt-nvn/src/host/submit.rs::drop	engine/gfx/tests/t_nvn.c::main	
+function	dm_gfx_suspend			moved	crates/rt-nvn/src/host/submit.rs::dm_gfx_suspend	engine/gfx/tests/t_nvn.c::main	
+function	dm_guest_wait_take			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_guest_work_qos			gone			dead: nothing called it
+function	dm_keys_stop			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_longframe_note			gone			replaced by crates/rt-nvn/src/host/frame.rs long_frame: a weak stand-in no file replaced
+function	dm_movie_playing			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_nvn_frame_count			moved	crates/rt-nvn/src/host/frame.rs::dm_nvn_frame_count	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	dm_nvn_sub_cpu_ns			moved	crates/rt-nvn/src/host/frame.rs::summary	tests/test_nvn_old_c.py::NvnOldC.test_present	the C name is only the comparison's
+function	dm_thermal_capped			moved	crates/rt-nvn/src/host/rate.rs::dm_thermal_capped	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	dm_ue_cvar_tick			gone			replaced by the host's own function: a stand-in for a build without that part of the host. The desktop replay has its stand-ins in crates/desktop-host/src/lib.rs
+function	dm_yield_top			gone			dead: nothing called it
+function	dump_frame			moved	crates/rt-nvn/src/host/frame.rs::watch	tests/test_nvn_old_c.py::NvnOldC.test_present	frame.rs has it in read, end, watch and summary
+function	fpslocker_window_interval			moved	crates/rt-config/src/nvn.rs::fpslocker_interval	crates/rt-nvn/tests/signatures.rs::an_implementation_takes_what_the_game_passes	
+function	fstep_hold			moved	crates/rt-nvn/src/host/rate.rs::frames_may_be_held	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	nvn_game_fps			moved	crates/rt-nvn/src/host/rate.rs::nvn_game_fps	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	nvn_present_config			gone			dead: only t_nvn.c called it, which now asks crates/rt-scheduler/src/frame_rate.rs pn_sched_rate_config
+function	present_cfg			moved	crates/rt-nvn/src/host/rate.rs::configure	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	present_crop			moved	crates/rt-nvn/src/host/present.rs::crop_of	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	present_itv			moved	crates/rt-nvn/src/host/rate.rs::vsyncs	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	present_period			moved	crates/rt-nvn/src/host/rate.rs::period	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	rt_on			moved	crates/rt-config/src/nvn.rs::deadline_declared	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	set_time_constraint			moved	crates/rt-nvn/src/host/rate.rs::declare_deadline	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	sleep_until_ns			moved	crates/rt-nvn/src/host/rate.rs::sleep_until	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	thermal_cap_on			moved	crates/rt-nvn/src/host/rate.rs::heat_caps	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	trow			moved	crates/rt-nvn/src/host/frame.rs::row	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	tsummary			moved	crates/rt-nvn/src/host/frame.rs::summary	tests/test_nvn_old_c.py::NvnOldC.test_present	

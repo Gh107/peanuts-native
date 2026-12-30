@@ -51,11 +51,11 @@
 //! - [`sa_align`]: 64 KB alignment of the SDK allocator's large blocks, and its counters.
 //! - [`code_plan`]: code words a profile has written into main before it is sealed: frame rate plans and options (`loader.c`).
 //! - [`aspect_plan`]: a game's own 16:9 number made the picture's shape, at the same point.
-//! - [`live_pools`]: the game's live memory pools, for threads that read a texture's pool later (`nvn_pool.c`, `vka_tex.c`).
-//! - [`flushed`]: what the CPU published with `nvnMemoryPoolFlushMappedRange` (`nvn_pool.c`, `vka_tex.c`).
+//! - [`live_pools`]: the game's live memory pools, for threads that read a texture's pool later (`rt-nvn host/pools.rs`, `vka_tex.c`).
+//! - [`flushed`]: what the CPU published with `nvnMemoryPoolFlushMappedRange` (`rt-nvn host/pools.rs`, `vka_tex.c`).
 //! - `dirty`: what the CPU wrote since the GPU's copy of it was made, by write protection (`nvn_dirty.h`).
 //! - [`thread_blocks`]: the block of memory a thread holds until it ends, the segment lookup's cache (`vka_mem.c`).
-//! - [`virtual_pools`]: the page tables of NVN virtual pools, and what the replay reads through them (`nvn_vpool.c`, `vka_mem.c`,
+//! - [`virtual_pools`]: the page tables of NVN virtual pools, and what the replay reads through them (`rt-nvn host/virtual_pools.rs`, `vka_mem.c`,
 //!   `vka_tex.c`).
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.

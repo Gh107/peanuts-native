@@ -136,7 +136,8 @@ line	ref	note	disposition	proof	phase	function
 3108	PEANUTS	PEANUTS: DM_VK_REUP_SAME (may narrow [lo, hi) to the changed pages)	test	crates/rt-texture/tests/abi_tests.rs::same_scan_and_fill_roundtrip: verifies pn_tex_same_fill/pn_tex_same_scan detect unchanged vs modified pages for DM_VK_REUP_SAME.		vka_tex_prepare
 3117	PEANUTS	PEANUTS: same_note (DM_VK_REUP_SAME)	obsolete	Call-site label on same_note (vka_tex.c:3110).	w20	vka_tex_prepare
 3124	PEANUTS	PEANUTS: DM_VK_REUP_LOG	obsolete	Diagnostic log call-site label on reup_print (vka_tex.c:3117).	w20	vka_tex_prepare
-3125	PEANUTS	PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)	obsolete	Call-site pointer label on nvn_dirty_fault_sites_tick (vka_tex.c:3118); implementation lives in engine/gfx/nvn/nvn_dirty.c.	w20	vka_tex_prepare
+3125	PEANUTS	PEANUTS: DM_DIRTY_FAULT_SITES (rt-memory dirty/host.rs)	obsolete	Call-site pointer label on nvn_dirty_fault_sites_tick (vka_tex.c:3118); implementation lives in engine/gfx/nvn/nvn_dirty.c.	w20	vka_tex_prepare
+-	PEANUTS	PEANUTS: DM_DIRTY_FAULT_SITES (nvn_dirty.c)	obsolete	comment reworded; tracked by the current row	w20	vka_tex_prepare
 3131	PEANUTS	PEANUTS(upstream-candidate)	obsolete	label without a text (vka_tex.c:3124)	w22	vka_tex_prepare
 3162	PEANUTS	PEANUTS(upstream-candidate)	test	crates/rt-vk-backend/src/texture/registry.rs::a_registration_is_kept_until_the_id_is_registered_anew: pn_vkb_reg_places and pn_vkb_reg_at enumerate registered texture slots across both pools.		vka_cap_treg
 -	PEANUTS	PEANUTS(upstream-candidate)	obsolete	upstream #3446 renamed mtl_tex_write_region to gpb_tex_write_region		limit_mark_registered

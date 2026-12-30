@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Shader-code pools: which uses of one the GPU needs its memory for (`engine/gfx/nvn/nvn_shpool.c`;
+//! Shader-code pools: which uses of one the GPU needs its memory for (`host/shader_pools.rs`;
 //! `DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`).
 //!
 //! From Anka Native (EddizEge's MIT fork, v0.2.2; `app/NOTICE.md`), with its default changed: off (0) on Android for every
@@ -57,8 +57,27 @@ use std::sync::{Mutex, PoisonError};
 
 const MAX: usize = 1024;
 
-/// The kinds of use, in the order of `nvn_internal.h` `SHK_*`. The first two are the ways to name a program's address; every
-/// other one hands the GPU data.
+/// What hands the GPU an address. The first two are the ways to name a program's; every other one hands it data.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Address,
+    BufferObject,
+    Texture,
+    Mapping,
+    VertexBuffer,
+    IndexBuffer,
+    Uniform,
+    Storage,
+    Indirect,
+    Copy,
+    Update,
+    Clear,
+    Report,
+    TransformFeedback,
+    Condition,
+}
+
+/// The kinds' names, in their order.
 const KINDS: [&str; PN_NVN_SHP_KINDS] = [
     "the pool's address",
     "a buffer object",
@@ -118,14 +137,20 @@ pub struct PnNvnShpAnswer {
     pool: bool,
 }
 
+impl PnNvnShpAnswer {
+    pub const NONE: Self = Self {
+        lo: 0,
+        hi: 0,
+        count: 0,
+        pool: false,
+    };
+}
+
 /// The live shader-code pools of the table. The recorder asks for a use only while it is not 0.
-#[allow(non_upper_case_globals)] // a C name
-#[unsafe(no_mangle)]
-pub static mut pn_nvn_shp_live: i32 = 0;
+static LIVE: AtomicI32 = AtomicI32::new(0);
 
 pub(crate) fn live_count() -> &'static AtomicI32 {
-    // SAFETY: it is aligned, and both sides only access it as an atomic.
-    unsafe { AtomicI32::from_ptr(&raw mut pn_nvn_shp_live) }
+    &LIVE
 }
 
 /// `DM_VK_PLACE_SHADER_POOLS`, `DM_VK_SHPOOL_LOG`.
@@ -383,7 +408,6 @@ fn mib(bytes: u64) -> f64 {
 }
 
 /// The switches, before the first pool.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_setup(place: bool, log_uses: bool) {
     PLACE.store(place, Relaxed);
     LOG.store(log_uses, Relaxed);
@@ -407,7 +431,6 @@ pub extern "C" fn pn_nvn_shp_setup(place: bool, log_uses: bool) {
 
 /// A shader-code pool with storage is initialized: the object's address, its storage and its `Initialize` serial. Placed as
 /// any other pool and with no log, there is no table.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_add(
     object: *const std::ffi::c_void,
     storage: u64,
@@ -429,7 +452,6 @@ pub extern "C" fn pn_nvn_shp_add(
 }
 
 /// A pool is finalized.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_remove(object: *const std::ffi::c_void) {
     if live() != 0 {
         table(|t| t.remove(object.addr()));
@@ -442,7 +464,6 @@ pub extern "C" fn pn_nvn_shp_remove(object: *const std::ffi::c_void) {
 /// # Safety
 /// `answers` must point to the calling thread's [`PN_NVN_SHP_ANSWERS`] answers, zeroed at first; `place` must be null or
 /// writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_shp_use(
     answers: *mut PnNvnShpAnswer,
     kind: u32,
@@ -490,7 +511,6 @@ pub unsafe extern "C" fn pn_nvn_shp_use(
 ///
 /// # Safety
 /// `answers` as for [`pn_nvn_shp_use`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_shp_holds(answers: *mut PnNvnShpAnswer, a: u64, n: u64) -> bool {
     if n == 0 || live() == 0 {
         return false;
@@ -501,7 +521,6 @@ pub unsafe extern "C" fn pn_nvn_shp_holds(answers: *mut PnNvnShpAnswer, a: u64, 
 }
 
 /// The summary of the log, at a present that has one.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_shp_report(presents: u64) {
     if LOG.load(Relaxed) {
         table(|t| t.report(presents, PLACE.load(Relaxed)));

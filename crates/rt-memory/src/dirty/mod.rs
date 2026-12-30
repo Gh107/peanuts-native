@@ -12,9 +12,13 @@
 //!
 //! - [`fault`]: the pages and ranges, and what runs in the fault signal.
 //! - `index`: the ranges by address.
+//! - `host`: the switches and the hooks, in a host only.
 //! - `report`: the crash report, `DM_DIRTY_FAULT_SITES` and the diagnosis of one texture.
 
 mod fault;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-dirty"))]
+pub mod host;
 mod index;
 mod report;
 #[cfg(test)]

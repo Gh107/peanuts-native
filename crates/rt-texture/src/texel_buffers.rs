@@ -42,7 +42,7 @@
 //! Legacy binds over 1,600 static skinning buffers a frame, whose copies cost 4-5 ms of replay CPU (a profile can still force
 //! in-place views with `tbuf_copy off`).
 //!
-//! Each copied range is watched with the dirty tracker (`nvn_dirty.c`: its pages write-protected, a CPU write stamps them): a
+//! Each copied range is watched with the dirty tracker (`rt-memory dirty/host.rs`: its pages write-protected, a CPU write stamps them): a
 //! range with no CPU write over [`QUIET`] submissions in a row is static and viewed in place; a CPU write seen after that
 //! sends it back to copies for good (the worst case is that one write racing one frame the GPU reads); a range written
 //! [`WRITES`] times while watched is refilled, copied for good and no longer protected (no page faults for the game's

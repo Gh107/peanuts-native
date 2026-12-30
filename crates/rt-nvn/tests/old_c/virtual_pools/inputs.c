@@ -13,6 +13,9 @@ int main(int argc, char **argv) {
     if (argc < 5) return 1;
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull;
     unsigned count = (unsigned)atoi(argv[2]), maps = (unsigned)atoi(argv[3]), finalized = (unsigned)atoi(argv[4]);
+#ifdef NEW
+    PnNvnProfile profile = {.app_pool = DM_GAME_APP_POOL}; pn_nvn_profile(&profile);
+#endif
     uint8_t *storage = mmap((void *)STORAGE, (PHYSICAL + 1) * physical_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     typedef struct { NVNmemoryPool physical[PHYSICAL], pools[MOST]; } game_t;
     game_t *game = mmap((void *)GAME, sizeof *game, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);

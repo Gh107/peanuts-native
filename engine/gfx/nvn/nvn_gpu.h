@@ -9,8 +9,7 @@
 void gpb_set_depth_zero(int on);          // NVN depth mode: 1 = near is 0 (D3D / Vulkan), 0 = near is -w (GL, NVN's default); picks the shaders' depth convention in the pipeline key (vka_draw.c gl_depth)
 void gpb_set_origin_lower_left(int on);   // NVN window origin: 1 = lower left (GL, NVN's default), 0 = upper left (D3D / Vulkan); lower left flips the viewport (vka_draw.c)
 void gpb_set_queue_origin_lower_left(int on); // Raster flip captured at NVN queue creation; selected under the submit lock.
-void gpb_set_present_origin_lower_left(int on);   // the presented window's origin, captured at nvnWindowInitialize (nvn_present.c); the present and raw screenshots flip by it
-void bf_want_note(const char *key);
+void gpb_set_present_origin_lower_left(int on);   // the presented window's origin, captured at nvnWindowInitialize (rt-nvn host/window.rs); the present and raw screenshots flip by it
 
 // Memory pool: [mem, mem+size) is expanded outward to page boundaries to build a zero-copy buffer; look up the buffer and offset by GPU address (= CPU address)
 void gpb_pool_add(const void *mem, uint64_t size);
@@ -21,8 +20,7 @@ void gpb_pool_need(const void *addr, uint64_t len, const char *why);
 void gpb_pool_place(const void *addr, uint64_t len, const char *why);   // as gpb_pool_need for a range the GPU never needs in one piece (a texture's storage): its parts are placed, never joined (vka_mem.c)
 int vka_mem_tex_pool_deferred(uint64_t size);          // vka_mem.c: 1 when addressed non-linear texture pools stay deferred while gmem_map is inactive
 void vka_mem_tex_pool_defer_note(uint64_t addr, uint64_t size);   // vka_mem.c: remember a deferred texture range to materialize when gmem_map turns on
-int nvn_shader_pools_deferred(void);                 // nvn_shpool.c "Shader-code pools": 1 = SHADER_CODE pools are not placed for their address (DM_VK_PLACE_SHADER_POOLS=0)
-int nvn_shader_code_readable(uint64_t a, uint64_t n);   // nvn_shpool.c: [a, a+n) lies in one live shader-code pool of its table (read on the CPU as guest memory)
+int nvn_shader_pools_deferred(void);                 // rt-nvn host/shader_pools.rs "Shader-code pools": 1 = SHADER_CODE pools are not placed for their address (DM_VK_PLACE_SHADER_POOLS=0)
 // memory pool Finalize: evict the textures built on this pool (pool object address) from the storage-sharing table
 void gpb_alias_drop_pool(const void *pool);
 int gpb_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off);   // 1 on success; buf is the VkBuffer that holds the range, off the offset in it

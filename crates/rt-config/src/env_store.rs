@@ -312,7 +312,7 @@ pub fn guest_spawn_test() -> Option<i32> {
 }
 
 /// C's `atoi`.
-fn atoi(value: &str) -> i32 {
+pub(crate) fn atoi(value: &str) -> i32 {
     let blank = |c| matches!(c, '\t'..='\r' | ' ');
     let value = value.trim_start_matches(blank);
     let (sign, digits) = match value.strip_prefix('-') {
@@ -358,7 +358,7 @@ pub fn hle_count() -> Option<&'static HleCount> {
 }
 
 /// The C side's `pn_env_get`: the value as it is, valid for the whole run.
-fn pn_env_get(key: &str) -> Option<&'static CStr> {
+pub(crate) fn pn_env_get(key: &str) -> Option<&'static CStr> {
     let value = global_store().read().ok()?.get_ptr(key);
     // SAFETY: the store never moves or frees a string.
     (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) })

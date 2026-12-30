@@ -5,6 +5,10 @@
 #include <string.h>
 #include "nvn.h"
 #include "nvn_tex.h"
+#ifdef NEW
+#include "nvn_obj.h"
+#include "rust_calls.h"
+#endif
 
 static uint64_t sum = 0xcbf29ce484222325ull;
 static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 * i & 0xff)) * 0x100000001b3ull; }
@@ -13,8 +17,10 @@ static _Noreturn void die(const char *why) { puts(why); exit(1); }
 #define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
 #define ONCE_LOG(...) do { static int once_; if (!once_++) LOG("[nvn] " __VA_ARGS__); } while (0)
 #define CTX(t) ((const tex_t *)(t))
+#ifndef NEW
 typedef struct { uint32_t magic; nvn_texdesc d; nvn_texlayout L; uint8_t *mem; } tex_t;
 typedef struct { uint8_t set_levels : 1, set_layers : 1; uint8_t base_level; uint16_t min_layer; } view_t;
+#endif
 static uint8_t *storage, *source; enum { STORAGE = 1 << 20 };
 static void dm_guest_write_prepare(void *p, size_t n) { num(1); num((uint64_t)((uint8_t *)p - storage)); num(n); }
 static void gpb_tex_cpu_written(const tex_t *t) { (void)t; num(2); }
@@ -24,6 +30,7 @@ static void gpb_tex_write_region(const tex_t *t, unsigned level, unsigned layer0
 static int is_switch2;
 #ifdef NEW
 #define LAYOUT(d, l) pn_tex_layout(d, is_switch2, l)
+#define write_texels(t, v, region, from, row, image) RUST(nvnTextureWriteTexelsStrided)((const NVNtexture *)(t), (const NVNtextureView *)(v), region, from, (ptrdiff_t)(row), (ptrdiff_t)(image))
 #else
 static const char *pn_env_get(const char *name) { (void)name; return NULL; }
 #define LAYOUT(d, l) nvn_tex_layout(d, l)

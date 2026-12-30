@@ -419,7 +419,7 @@ int android_user_select(const char *const *names, const int *offered, int n, int
     nxhost_user_select_fn fn = atomic_load(&g_us_fn);
     if (!fn) return -2;
     input_hold(1);
-    if (dm_thread_native_wait) dm_thread_native_wait(1);   // the game's thread waits for the player here (a native wait, as nvn_present.c's pacing sleeps): a stop of all threads does not wait the screen out
+    if (dm_thread_native_wait) dm_thread_native_wait(1);   // the game's thread waits for the player here (a native wait, as rt-nvn host/rate.rs's pacing sleeps): a stop of all threads does not wait the screen out
     int r = fn(atomic_load(&g_us_ctx), names, offered, n, def);
     if (dm_thread_native_wait) dm_thread_native_wait(0);
     input_hold(0);
@@ -790,13 +790,13 @@ void nxhost_codecs_log(void) {
 }
 // ---- Frame rate cap ----
 void dm_fps_target_set(int t, const char *src); int dm_fps_target(void); int dm_fps_lock_rates(void); int nvn_game_fps(void); int nxhost_fps_limit_get(void);
-int dm_thermal_capped(void);   // nvn_present.c
+int dm_thermal_capped(void);   // rt-nvn host/rate.rs
 void nxhost_fps_cap_set(int fps) { dm_fps_target_set(fps, "the launcher's in-game panel"); }
 int nxhost_fps_cap_status(char *buf, int n) {
     int loaded = dm_main_build()[0] != 0, rates = loaded ? dm_fps_lock_rates() : 0;   // the limiters are looked for once, so only after main is loaded
     int cap = loaded ? dm_fps_target() : 0;   // the cap is read (and kept) only once main is loaded: a status asked before the host starts (the launcher's UI) took the target before DM_FPS_TARGET and the profile were there and kept 0
     // the fourth: the rate the frame limit holds (hle_fpslock.c nxhost_fps_limit_get; a frame-step game holds 60, 30 or 20 only, so 45 and 40 run at 30), 0 = none
-    // the fifth: 1 while the thermal cap holds rates above 30 at 30 (nvn_present.c dm_thermal_capped; opt-in, a profile's thermal_cap), for the in-game panel and the stats page
+    // the fifth: 1 while the thermal cap holds rates above 30 at 30 (rt-nvn host/rate.rs dm_thermal_capped; opt-in, a profile's thermal_cap), for the in-game panel and the stats page
     if (buf && n > 0) snprintf(buf, (size_t)n, "%d %d %d %d %d", cap, rates, loaded ? nvn_game_fps() : 0, loaded ? nxhost_fps_limit_get() : 0, loaded && dm_thermal_capped());   // the fifth
     return cap;
 }

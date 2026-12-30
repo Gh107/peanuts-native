@@ -42,7 +42,7 @@ rt-rendergraph = { path = "../rt-rendergraph", optional = true }
 rt-scheduler = { path = "../rt-scheduler", optional = true }
 rt-pso = { path = "../rt-pso", optional = true }
 rt-texture = { path = "../rt-texture", optional = true }
-rt-nvn = { path = "../rt-nvn", optional = true }
+rt-nvn = { path = "../rt-nvn", optional = true, features = ["c-host"] }
 rt-horizon = { path = "../rt-horizon", optional = true }
 rt-vk-backend = { path = "../rt-vk-backend", optional = true }
 rt-framegen = { path = "../rt-framegen", optional = true, features = ["native-replay"] }

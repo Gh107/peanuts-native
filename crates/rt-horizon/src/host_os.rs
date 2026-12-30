@@ -22,6 +22,9 @@ mod guest_clock;
 mod mii;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
+mod nv;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
 mod nvdrv;
 mod objmap;
 /// cbindgen:ignore
@@ -30,6 +33,9 @@ mod opus;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod sdkinit;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod vi;
 
 #[cfg(any(target_os = "android", feature = "c-host"))]
 use std::ffi::c_int;
@@ -69,6 +75,20 @@ struct ForceEntry {
     function: *const c_void,
     why: *const c_char,
 }
+
+/// Entries for the section, each `name => function, why;`.
+#[cfg(target_os = "android")]
+macro_rules! takeovers {
+    ($($name:literal => $function:path, $why:literal;)*) => {
+        [$(super::ForceEntry {
+            name: $name.as_ptr(),
+            function: $function as *const std::ffi::c_void,
+            why: $why.as_ptr(),
+        }),*]
+    };
+}
+#[cfg(target_os = "android")]
+use takeovers;
 
 // SAFETY: literals and functions, never written.
 unsafe impl Sync for HleEntry {}

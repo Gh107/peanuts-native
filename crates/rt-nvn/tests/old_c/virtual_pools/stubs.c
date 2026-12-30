@@ -1,4 +1,4 @@
-// The stand-ins nvn_vpool.c is built with. The address ranges it reserves lie at the same addresses in every run: the log names them. The dirty tracker is the real one of the side
+// The stand-ins nvn_vpool.c is built with. The address ranges it reserves lie at the same addresses in every run: the log names them. The dirty tracker is the real one of the side; which pools a mapping uses is in memory_pools
 // link: -Wl,--wrap=mprotect
 #include <errno.h>
 #include <pthread.h>
@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
+#include "rust_calls.h"
 #include "pn_memory.h"
 #endif
 
@@ -43,22 +43,15 @@ int munmap(void *addr, size_t len) {
 #define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
 #define NVN(name, ret, ...) static ret h_##name(__VA_ARGS__)
 enum { SHK_MAP = 3 };
-static void shp_bind(int k, uint64_t a, uint64_t n) { num(3); num((uint64_t)k); num(a); num(n); }
+#define shp_bind(k, a, n) ((void)0)
 #include "tracker.h"
-static void used(const void *pool, int64_t off, uint64_t n) { num(6); at(pool); num((uint64_t)off); num(n); }
-
 #ifdef NEW
-static void mapping_used(const PnNvnMemoryPool *p, enum PnNvnPoolUse kind, int64_t off, uint64_t n) {
-    if (kind != PnNvnPoolUse_Mapping) abort();
-    used(p, off, n);
-}
-#define pn_nvn_pool_used mapping_used
 #define RESERVE(o) pn_mem_vp_reserve(o, DM_GAME_APP_POOL)
 #define RELEASE(o) pn_mem_vp_release(o)
 #else
 uint8_t *vpool_reserve(pool_t *o);
 void vpool_release(pool_t *o);
-#define pc_use(p, kind, off, n) used(p, off, n)
+#define pc_use(p, kind, off, n) ((void)0)
 #define RESERVE(o) do { uint8_t *range = vpool_reserve(o); if (range) (o)->mem = range; } while (0)   // as nvn_pool.c did
 #define RELEASE(o) do { if ((o)->vp) vpool_release(o); } while (0)
 #endif

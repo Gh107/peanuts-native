@@ -61,11 +61,10 @@ static uint8_t *lib_make(size_t *size) {
 // a resident 16x16 mip copied into a new 32x32 texture, followed by a CPU fill of level 0 with no flush. Read both back through Vulkan.
 static int streamed_mip_test(uint8_t *cmd, uint8_t *rb) {
     // A real NVN pool: it has a liveness generation and its writes go through the same dirty-page tracking as the game's.
-    unsigned long bytes; const struct { const char *name; void *fn; } *api = plat_table("swnvn", &bytes);
     PFNNVNMEMORYPOOLINITIALIZEPROC init = NULL; PFNNVNMEMORYPOOLFINALIZEPROC fini = NULL;
-    for (size_t i = 0; i < bytes / sizeof *api; i++) {
-        if (!strcmp(api[i].name, "nvnMemoryPoolInitialize")) init = (PFNNVNMEMORYPOOLINITIALIZEPROC)api[i].fn;
-        if (!strcmp(api[i].name, "nvnMemoryPoolFinalize")) fini = (PFNNVNMEMORYPOOLFINALIZEPROC)api[i].fn;
+    for (size_t i = 0; i < PN_NVN_NAMES; i++) {   // the implementations of crates/rt-nvn, on this thread's own stack
+        if (!strcmp(nvn_names[i], "nvnMemoryPoolInitialize")) init = (PFNNVNMEMORYPOOLINITIALIZEPROC)nvn_big_real[i];
+        if (!strcmp(nvn_names[i], "nvnMemoryPoolFinalize")) fini = (PFNNVNMEMORYPOOLFINALIZEPROC)nvn_big_real[i];
     }
     if (!init || !fini) return 1;
     size_t size = 2u << 16; uint8_t *mem = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

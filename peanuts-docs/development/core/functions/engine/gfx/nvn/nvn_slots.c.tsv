@@ -10,3 +10,7 @@ function	nvn_nop			moved	crates/rt-nvn/src/slots.rs::nothing	crates/rt-nvn/src/s
 function	nvn_nops_register			moved	crates/rt-nvn/src/slots.rs::fill	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
 function	nvn_unimpl_c			moved	crates/rt-nvn/src/slots.rs::nvn_unimpl_c	crates/rt-nvn/src/slots.rs::each_name_has_one_slot	
 branch	if (pn_env_get("DM_NVN_PROF"))	nvn_nops_register		moved	crates/rt-nvn/src/slots.rs::fill	crates/rt-nvn/src/slots.rs::only_command_buffers_functions_are_called_on_the_games_stack	
+function	HLE_FORCE(nvnBootstrapLoader)			moved	crates/rt-nvn/src/host.rs::lookup	engine/gfx/tests/t_nvn.c::main	
+function	nvn_counting			moved	crates/rt-config/src/nvn.rs::calls_counted	tests/test_nvn_old_c.py::NvnOldC.test_present	
+function	nvn_init_slots			moved	crates/rt-nvn/src/host.rs::start	engine/gfx/tests/t_nvn.c::main	
+function	nvn_lookup			moved	crates/rt-nvn/src/host.rs::lookup	engine/gfx/tests/t_nvn.c::main	

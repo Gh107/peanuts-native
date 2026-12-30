@@ -7,7 +7,8 @@
 static uint64_t sum = 0xcbf29ce484222325ull;
 static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 * i & 0xff)) * 0x100000001b3ull; }
 #ifdef NEW
-#include "pn_engine_config.h"
+#include "rust_calls.h"
+#define nvn_tex_layout(d, l) pn_tex_layout(d, false, l)
 static void set_env(const char *name, const char *value) { pn_rt_env_set_override(name, value); }
 #else
 static const char *sparse3d;

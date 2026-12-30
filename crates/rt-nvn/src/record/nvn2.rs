@@ -871,7 +871,6 @@ extern "C" fn set_overlay_bool(_: &mut Parameters, _enable: u32) {}
 /// # Safety
 /// As the game's call: a network and parameters initialized by this crate, whose textures are null or readable. `caller` is that
 /// call.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_dlss(
     c: *mut PnNvnCommandBuffer,
     network: *const c_void,

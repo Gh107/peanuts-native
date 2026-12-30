@@ -24,6 +24,9 @@ static uint64_t below(uint64_t n) {
 #define LOG(fmt, ...) fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__)   // as dm.h: the Rust part writes its lines there itself
 static void die(const char *why, ...) { puts(why); exit(1); }
 
+#ifdef NEW
+#include "rust_calls.h"
+#endif
 #include "tracker.h"
 #ifdef NEW
 #define END(at, n) nvn_dirty_remove_range(at, n)

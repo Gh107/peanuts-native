@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Two things the log says of the game's memory pools (`engine/gfx/nvn/nvn_pool.c`).
+//! Two things the log says of the game's memory pools (`host/pools.rs`).
 //!
 //! **The census (`DM_NVN_POOLS=1`)**: what the pools hold, to tell which of them the GPU needs as its own memory (on Android
 //! every pool with storage becomes placed Vulkan memory, committed whole: `peanuts-docs/reference/memory.md` "Placed pools
@@ -38,7 +38,6 @@ pub struct PnNvnPoolPlacement {
 }
 
 /// Shader code takes precedence over the flags that rule out texture storage.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_pool_placement(flags: u32, storage: bool) -> PnNvnPoolPlacement {
     let shader = flags & SHADER_CODE != 0;
     PnNvnPoolPlacement {
@@ -322,7 +321,6 @@ impl Census {
 }
 
 /// `DM_NVN_POOLS`: whether the census is kept. Before the first pool.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_census_on(on: bool) {
     ON.store(on, Relaxed);
 }
@@ -331,7 +329,6 @@ pub extern "C" fn pn_nvn_census_on(on: bool) {
 ///
 /// # Safety
 /// `pool` must point to an initialized pool object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_pool_added(pool: *const PnNvnMemoryPool) {
     static UNALIGNED: AtomicU32 = AtomicU32::new(0);
     // SAFETY: the caller's contract.
@@ -358,7 +355,6 @@ pub unsafe extern "C" fn pn_nvn_pool_added(pool: *const PnNvnMemoryPool) {
 ///
 /// # Safety
 /// `pool` must point to a pool object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_pool_removed(pool: *const PnNvnMemoryPool) {
     if ON.load(Relaxed) {
         // SAFETY: the caller's contract.
@@ -371,7 +367,6 @@ pub unsafe extern "C" fn pn_nvn_pool_removed(pool: *const PnNvnMemoryPool) {
 ///
 /// # Safety
 /// `pool` must be null or point to a pool object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_pool_used(
     pool: *const PnNvnMemoryPool,
     kind: PnNvnPoolUse,
@@ -389,7 +384,6 @@ pub unsafe extern "C" fn pn_nvn_pool_used(
 ///
 /// # Safety
 /// `unmapped` must be right about the pools' storage.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_census_log(
     present: u64,
     unmapped: unsafe extern "C" fn(at: usize, n: u64) -> c_int,
@@ -402,7 +396,6 @@ pub unsafe extern "C" fn pn_nvn_census_log(
 
 /// Bytes of a buffer backed by this pool for the replay's bounds table. Virtual storage
 /// can move, and an oversized buffer still names the part that fits.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_buffer_span(flags: u32, capacity: u64, offset: i64, size: u64) -> u64 {
     if flags & VIRTUAL != 0 || offset < 0 {
         return 0;
@@ -412,7 +405,6 @@ pub extern "C" fn pn_nvn_buffer_span(flags: u32, capacity: u64, offset: i64, siz
 
 /// Both a pool and its buffers hide the storage when the game cannot map it on the CPU.
 /// This does not change their GPU addresses.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_pool_map(flags: u32, storage: *mut u8, offset: i64) -> *mut u8 {
     const CPU_NO_ACCESS: u32 = 1;
     if flags & CPU_NO_ACCESS != 0 {
@@ -428,7 +420,6 @@ pub extern "C" fn pn_nvn_pool_map(flags: u32, storage: *mut u8, offset: i64) -> 
 /// # Safety
 /// For a positive count, `requests` describes that many live mapping requests.
 /// Each non-null physical pool stays readable during the calls to `used` and `bind`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_mapping_uses(
     requests: *const PnNvnMappingRequest,
     count: c_int,

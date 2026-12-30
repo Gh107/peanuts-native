@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// When a present goes on screen (engine/gfx/nvn/nvn_present.c `h_nvnQueuePresentTexture`), with vsync's meaning: a slot is
+// When a present goes on screen (rt-nvn host/present.rs), with vsync's meaning: a slot is
 // the slot before it plus one period.
 
 /// Where one present lands and where the beat stands after it (ns, the caller's clock).
@@ -30,7 +30,6 @@ pub fn present_pace(beat: u64, now: u64, period: u64) -> PnPresentPace {
 }
 
 /// [`present_pace`] for the C side. The beat moves with a frame that was held (`drain`).
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_sched_present_pace(beat: u64, now: u64, period: u64) -> PnPresentPace {
     let slip = crate::drain::beat_slip();
     present_pace(if beat == 0 { 0 } else { beat + slip }, now, period)

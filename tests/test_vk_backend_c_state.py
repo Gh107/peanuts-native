@@ -18,14 +18,14 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from native_tools import ROOT, host_hal_lib  # noqa: E402
+from native_tools import ROOT, c_host_lib, host_hal_lib  # noqa: E402
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'the harness is built with gcc or clang on Linux')
 class CState(unittest.TestCase):
-    def makes_the_old_sums(self, part: str, how: str = '--new'):
+    def makes_the_old_sums(self, part: str, how: str = '--new', lib=host_hal_lib):
         generate = ROOT / 'crates/rt-vk-backend/tests' / part / 'generate.py'
-        r = subprocess.run([sys.executable, str(generate), how, str(host_hal_lib())], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(generate), how, str(lib())], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-4000:])
 
     def test_state_key_and_dynamic_state(self):
@@ -47,7 +47,7 @@ class CState(unittest.TestCase):
         self.makes_the_old_sums('c_writes')
 
     def test_guest_memory(self):
-        self.makes_the_old_sums('c_memory')
+        self.makes_the_old_sums('c_memory', lib=lambda: c_host_lib('rt-host', 'rt-memory/c-dirty'))
 
     def test_present_drawing(self):
         self.makes_the_old_sums('c_present')

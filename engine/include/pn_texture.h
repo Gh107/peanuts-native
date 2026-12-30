@@ -420,24 +420,6 @@ typedef uint8_t PnTbufState;
 #endif // __cplusplus
 
 /**
- * What a write did.
- */
-typedef enum PnTexWritten {
-    /**
-     * Nothing, and a log line says why (an empty region of a linear texture needs none).
-     */
-    PnTexWritten_Nothing,
-    /**
-     * The region's bytes and no others.
-     */
-    PnTexWritten_Region,
-    /**
-     * The storage may differ anywhere.
-     */
-    PnTexWritten_Storage,
-} PnTexWritten;
-
-/**
  * What a new image holds at first.
  */
 enum PnTexContent
@@ -3171,18 +3153,6 @@ int32_t pn_tex_cube_range(int32_t set,
                           uint32_t faces,
                           uint32_t *base,
                           uint32_t *layers);
-
-/**
- * Writes a region from rows `*row` and slices `*slice` bytes apart (0: tightly packed); both take what was used.
- *
- * # Safety
- * `to` must be a texture's storage and its description, `from` must have the region's texels, and `row` and `slice` be writable.
- */
-enum PnTexWritten pn_tex_write_texels(const struct PnTexStored *to,
-                                      const uint8_t *from,
-                                      size_t *row,
-                                      size_t *slice,
-                                      void (*prepare)(void *at, size_t n));
 
 /**
  * A copy from a texture to another that the GPU made, made in the destination's storage as well. False: it cannot be (3D, a

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! What `nvnDeviceGetInteger` answers (`engine/gfx/nvn/nvn_device.c`): one rule for every game, from what the game's own sdk
+//! What `nvnDeviceGetInteger` answers: one rule for every game, from what the game's own sdk
 //! module states (its SDK version, its build spec, NVN2's constants).
 
 use crate::generation::{Device, Generation, RUN_TIME};
@@ -85,7 +85,6 @@ impl Device {
 }
 
 /// The answer to `nvnDeviceGetInteger`; `second`: the sdk was built for the Switch 2.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_device_info(item: u32, second: bool) -> PnNvnDeviceAnswer {
     let device = &Generation::of_console(second).device;
     device.answer(item).unwrap_or_else(|| {
@@ -110,7 +109,6 @@ pub extern "C" fn pn_nvn_device_info(item: u32, second: bool) -> PnNvnDeviceAnsw
 ///
 /// `sdk`: the SDK's major version, 0 when not known. `own_minor`: the game's sdk's own constant for the minor version, -1
 /// when it has none.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_api(sdk: i32, second: bool, own_minor: i32) -> PnNvnVersion {
     let device = &Generation::of_console(second).device;
     let mut api = PnNvnVersion {
@@ -134,7 +132,6 @@ pub extern "C" fn pn_nvn_api(sdk: i32, second: bool, own_minor: i32) -> PnNvnVer
 
 /// The newest GPU code the device takes: at least the version of the game's own run-time GLSLC (`own`, 0.0 without one;
 /// Catherine: Full Body), whose outputs the build also translates.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_gpu_code(own: PnNvnVersion) -> PnNvnVersion {
     own.max(GPU_CODE)
 }

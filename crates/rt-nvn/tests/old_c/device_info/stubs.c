@@ -6,7 +6,7 @@
 #include <string.h>
 #include "nvn_obj.h"
 #ifdef NEW
-#include "pn_nvn.h"
+#include "rust_calls.h"
 #endif
 
 static uint64_t sum = 0xcbf29ce484222325ull;
@@ -18,7 +18,8 @@ static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 *
 #define NVN_NOPROTO NVN
 #define DM_SDK_OLD(major) ((major) > 0 && (major) <= 10)
 static const char *api;
-static const char *pn_env_get(const char *name) { (void)name; return api; }
+static const char *switch_of(const char *name) { (void)name; return api; }
+#define pn_env_get switch_of
 #ifndef NEW
 static int nvn_gob_switch2;
 #endif

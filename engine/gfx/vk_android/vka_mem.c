@@ -138,7 +138,7 @@ static int swap_fault(void *addr, int is_write, void *uc) {
 }
 static void swap_prep(void *addr, size_t len) { uintptr_t a = (uintptr_t)addr; if (atomic_load(&g_sw_owner) == (long)gettid()) return; while (len && in_swap(a, a + len)) sched_yield(); }
 static bool g_sw_begun; static int g_sw_fail;   // the swap is counted in the protections' cache; a memory call of it failed (sw_*, below). Under g_swmu
-// The swap's hooks go in before nvn_dirty's (hooks run in the order they were registered): gpb_pool_add registers them, and nvn_pool.c tracks a pool only after gpb_pool_add.
+// The swap's hooks go in before nvn_dirty's (hooks run in the order they were registered): gpb_pool_add registers them, and rt-nvn host/pools.rs tracks a pool only after gpb_pool_add.
 // A pool is no longer placed at gpb_pool_add, so the first swap can come long after the tracker's hooks
 // The last swaps for the crash report (fault_explain): range, end time and the function that ran it (under g_swmu; read without a lock by the crash report only)
 enum { NHIST = 64 };
@@ -291,7 +291,7 @@ static int prot_runs(uintptr_t lo, uintptr_t hi, prun *out, int max) {
 // run was mapped (no -1 run, which the new map fills) and the runs were read at all (prot_known)
 static void prot_apply(const prun *r, int n) { for (int i = 0; i < n; i++) if (r[i].prot >= 0 && r[i].prot != (PROT_READ | PROT_WRITE)) sw_mprotect(r[i].lo, r[i].hi - r[i].lo, r[i].prot); }
 static void prot_readonly(const prun *r, int n) { for (int i = 0; i < n; i++) if (r[i].prot >= 0 && (r[i].prot & PROT_WRITE)) sw_mprotect(r[i].lo, r[i].hi - r[i].lo, r[i].prot & ~PROT_WRITE); }
-// Place and unplace read the runs before swap_begin and put them back at the end, so a protection the dirty tracker (nvn_dirty.c) changed in the range in between would be
+// Place and unplace read the runs before swap_begin and put them back at the end, so a protection the dirty tracker (rt-memory dirty/host.rs) changed in the range in between would be
 // undone (a page it unprotected made read-only again: state NONE, read-only, a writer spins; one it protected made writable: its writes missed). Placing, the tracker is
 // held over the range (nvn_dirty_hold: its protected pages released, none protected until the swap ends), since a pool is placed when the GPU first gets an address in it
 // (gpb_pool_need), and its textures may be tracked by then. Unplace waits for fences before holding the tracker (the replay thread protects pages while advancing fences),
@@ -321,7 +321,7 @@ static void copy_readable(uint8_t *to, uintptr_t lo, const prun *r, int n) {   /
     for (int i = 0; i < n; i++) { uint8_t *d = to + (r[i].lo - lo); size_t k = r[i].hi - r[i].lo; if (r[i].prot >= 0 && (r[i].prot & PROT_READ)) memcpy(d, (const void *)r[i].lo, k); else memset(d, 0, k); }
 }
 // Every page of a new placed map is faulted in at once, while the map is still one mapping. The Adreno 840's kernel driver (kgsl) fills a page of its mapping on the first touch, and in a mapping that
-// mprotect has split it takes the page at the touch's distance from the start of that piece, not from the start of the allocation: after the dirty tracker had write-protected a texture's pages (nvn_dirty.c;
+// mprotect has split it takes the page at the touch's distance from the start of that piece, not from the start of the allocation: after the dirty tracker had write-protected a texture's pages (rt-memory dirty/host.rs;
 // each protection splits the mapping), the first touch of a page past such a split read and wrote the allocation's first pages instead of its own. The game's writes went to the wrong memory, the GPU read
 // zeros where the CPU had written, and the CPU read another texture's bytes: Donkey Kong Bananza's textures uploaded with blocks of other textures (ASTC 5x4 storage holding 8x8 blocks, which the Adreno
 // decodes to NaN: black cores with white bloom on lamps, rocks and signs; magenta and wrong colours elsewhere). A page already in the page table keeps its page through any split, so none is left to be filled
@@ -1448,7 +1448,7 @@ static void join_placed(const pool_ent *p, uintptr_t a, uintptr_t e, const char 
     else if (!q && k < 8) VRED("memory pool %#lx+%#llx (placed by parts): the GPU is given %#lx+%#lx (%s) across parts placed earlier, which are not joined (%s): lookups over the whole range fail (draws that need it in one piece are skipped)",
                                (unsigned long)p->mem, (unsigned long long)p->size, (unsigned long)a, (unsigned long)(e - a), why, join_cap() ? "more than 32 joins waiting" : "DM_VK_PLACE_JOIN_MB=0");
 }
-// placed for the GPU, joined only for one that needs the range in one piece. A texture's own storage is never looked up in one piece (vka_tex.c reads it on the CPU through staging; raw global memory finds each address's segment on its own; a linear texture's write-back and a buffer texture ask for themselves, nvn_texture.c), so its ask places the parts and queues no join: Kirby and the Forgotten Land's 1.4 GiB shader-code pool grew one segment to 352 MiB by joins for textures, each join longer than the last (17 to 84 ms of a frame), until one more was past DM_VK_PLACE_JOIN_MB and refused ([RED] … which are not joined). A command that names an address in the range still asks with join (gpb_pool_need), and joins its own range then
+// placed for the GPU, joined only for one that needs the range in one piece. A texture's own storage is never looked up in one piece (vka_tex.c reads it on the CPU through staging; raw global memory finds each address's segment on its own; a linear texture's write-back and a buffer texture ask for themselves, rt-nvn host/textures.rs), so its ask places the parts and queues no join: Kirby and the Forgotten Land's 1.4 GiB shader-code pool grew one segment to 352 MiB by joins for textures, each join longer than the last (17 to 84 ms of a frame), until one more was past DM_VK_PLACE_JOIN_MB and refused ([RED] … which are not joined). A command that names an address in the range still asks with join (gpb_pool_need), and joins its own range then
 static void pool_need(const void *addr, uint64_t len, const char *why, int join);
 void gpb_pool_need(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 1); }
 void gpb_pool_place(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 0); }
@@ -2213,7 +2213,7 @@ static int64_t proc_write_bytes(void) { return pn_mem_proc_write_bytes(); }
 static void fb_line(char *b, size_t n) {
     pn_mem_format_fileback_line(pn_mem_pieces_count(), pn_mem_pieces_bytes(), g_fbs.moved, g_fbs.pools, g_fbs.back, g_fbs.cut, g_fb_fd >= 0 ? vkfb_disk(g_fb_fd) : -1, proc_write_bytes(), g_fbs.wb0, g_fbs.fails + g_fbs.back_fails, b, n);
 }
-int dm_gfx_fileback_line(char *b, size_t n) {   // nvn_shpool.c shp_report: the totals line (0: no pool was moved and none failed)
+int dm_gfx_fileback_line(char *b, size_t n) {   // rt-nvn host/shader_pools.rs report: the totals line (0: no pool was moved and none failed)
     pthread_mutex_lock(&g_fbmu);
     int any = g_fbs.pools || g_fbs.fails; if (any) fb_line(b, n);
     pthread_mutex_unlock(&g_fbmu);
@@ -2235,7 +2235,7 @@ static int fb_runs(uintptr_t lo, uintptr_t hi, prun *pr, int *npr, vkfb_run *rr,
     for (int i = 0; i < *npr; i++) if (pr[i].prot & PROT_READ) rr[(*nrr)++] = (vkfb_run){pr[i].lo, pr[i].hi};
     return 1;
 }
-void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // nvn_pool.c nvnMemoryPoolInitialize, after gpb_pool_add; kind 1 shader code, 2 other
+void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // rt-nvn host/pools.rs nvnMemoryPoolInitialize, after gpb_pool_add; kind 1 shader code, 2 other
     int k = fb_kinds(); if (!(k & kind) || !size) return;
     if (kind == 2 && size < (64ull << 20)) return;
     uintptr_t lo = (uintptr_t)mem, hi = lo + size; const char *what = kind == 1 ? "shader code" : "texture";

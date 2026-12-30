@@ -11,6 +11,9 @@ static uint64_t below(uint64_t n) {
 int main(int argc, char **argv) {
     if (argc < 6) return 1;
     random_state = (uint64_t)atoi(argv[1]) * 0x9e3779b97f4a7c15ull; uint64_t most = (uint64_t)atoi(argv[2]), storage = (uint64_t)atoi(argv[3]) << 10; DM_GAME_TEX_FLUSH_UPLOAD = atoi(argv[4]); follow = atoi(argv[5]);
+#ifdef NEW
+    PnNvnProfile profile = {.flushed_textures = uploads != 0}; pn_nvn_profile(&profile);
+#endif
     uint8_t *base = (uint8_t *)0x200000000000ull; uint64_t serial = 0;
     static pool_t pools[POOLS]; uint64_t each = storage / POOLS & ~0x1ffull;   // side by side; what lies in one ends in it
     for (int i = 0; i < POOLS; i++) pools[i] = (pool_t){.mem = base + (uint64_t)i * each, .size = each};

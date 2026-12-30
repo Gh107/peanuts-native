@@ -169,7 +169,7 @@ Most service calls can be found before they crash, before the first boot or the 
 ### ReadFile into write-protected texture pool pages
 
 - **Symptom:** `[RED] fs ReadFile into … failed at +0 (EFAULT): VM region … protection 1`, now and then.
-- **Cause:** the destination was texture pool memory, which the dirty-page tracker write-protects after each upload (`nvn_dirty.c`). `ReadFile` lifts the protection first (`dm_guest_write_prepare`), but the graphics layer can protect the pages again before `pread` writes them, and a system call gets EFAULT where a plain write would fault into the tracker's handler; at 60 fps uploads come twice as often.
+- **Cause:** the destination was texture pool memory, which the dirty-page tracker write-protects after each upload (`crates/rt-memory/src/dirty/host.rs`). `ReadFile` lifts the protection first (`dm_guest_write_prepare`), but the graphics layer can protect the pages again before `pread` writes them, and a system call gets EFAULT where a plain write would fault into the tracker's handler; at 60 fps uploads come twice as often.
 - **Fix:** on EFAULT the host now prepares the rest of the buffer again (unprotect, mark dirty, so the texture is uploaded again) and reads on, up to eight times (`h_fs_ReadFile`; the first case is logged, `[fs] ReadFile … prepared again`).
 - **Found on:** [Monster Train 2](../../games/010051701FB46000/README.md) at 60 fps: two runs in three as the route map loads, never at 30 fps.
 - **Check:** four runs at 60 fps: one retry, no failed read.
@@ -463,7 +463,7 @@ Most service calls can be found before they crash, before the first boot or the 
 ### Scripted input frames counted twice on Android
 
 - **Symptom:** (Android) `DM_KEYS` `f<frame>` steps and `DM_REC` recordings ran at 2.00 times the log's `[nvn] frame <n>` count, so a smoke route's `keys` and its `reach` row counted different frames, and a route written on a phone pressed at other moments on the Mac.
-- **Cause:** an NVN game's present ticks the presented-frame count (`dm_guest_frame_tick`) in `nvn_present.c` `dump_frame`, beside the `[nvn] frame` count. On Android the same frame then reached the Vulkan replay's present thread (`vka_present.c`), which ticked it again for every shown frame. `DM_DETCLOCK`, which steps on the same tick, advanced twice a frame there too.
+- **Cause:** an NVN game's present ticks the presented-frame count (`dm_guest_frame_tick`) in `crates/rt-nvn/src/host/frame.rs` `dump_frame`, beside the `[nvn] frame` count. On Android the same frame then reached the Vulkan replay's present thread (`vka_present.c`), which ticked it again for every shown frame. `DM_DETCLOCK`, which steps on the same tick, advanced twice a frame there too.
 - **Fix:** only the game's present ticks; the present thread still runs the companion's per-frame tick. The count equals the `[nvn] frame` count on the Mac and on a phone, and a guest Vulkan game (`vka_guest.c`) counts its own presents as before. `packer/tests/test_guest_frame_count.py` checks that each present path ticks once. `DM_DETCLOCK` now advances once per game present on a phone too, so a step shorter than the game's own frame period (for example 16666667 on a 30 fps game) can stop the game at its first frames, as on the Mac (the note in `games/0100F2C0115B6000/README.md`): the step must be at least the game's frame period.
 - **Found on:** [Horizon Chase 2](https://github.com/igawa6/peanuts-native/pull/1567) while writing its smoke route (Retroid Pocket Nova, Turnip 27.0.0-R2: 1.999 to 2.000 at 60 and 120 Hz); [issue #2462](https://github.com/igawa6/peanuts-native/issues/2462).
 
@@ -902,14 +902,14 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** SIGSEGV in `vi::CreateLayer(Layer**, Display*, int, int)` (`sdk+0x3f9bc4`, from SDL3's Switch video driver at `main+0x239304`).
 - **Cause:** the overload with the layer's size; the host had only the two-argument one.
-- **Fix:** it returns the static layer (`hle_vi.c`).
+- **Fix:** it returns the static layer (`crates/rt-horizon/src/host_os/vi.rs`).
 - **Found on:** [Absolum](../../games/0100A83022A22000/README.md) (SDK 18.3.2, FNA on .NET NativeAOT with SDL3; one boot each).
 
 ### `vi::CreateLayer` with `LayerCreationSettings` (SDK 22)
 
 - **Symptom:** SIGSEGV at `sdk+0x44ea94` reading address 0, in `vi::CreateLayer`, right after `am::GetSelfController()`; the caller is the game's window setup (`main+0x978cb6c`).
 - **Cause:** SDK 22 adds `CreateLayer(Layer**, Display*, const LayerCreationSettings*)`; the game builds the settings with the SDK's `LayerCreationSettings(int w, int h)` (`{w, h, 2}`, `sdk+0x4526a0`), and the SDK's `CreateLayer` asks the applet's self controller, which the host never made.
-- **Fix:** the host takes it over like the sized overload (`hle_vi.c`): the static layer, and the size recorded for an EGL surface.
+- **Fix:** the host takes it over like the sized overload (`crates/rt-horizon/src/host_os/vi.rs`): the static layer, and the size recorded for an EGL surface.
 - **Found on:** [EA SPORTS FC 27](../../games/0100C49025D3E000/README.md) (SDK 22.2.0): 1920x1080.
 
 ### vi layer and display calls without vi service objects
@@ -925,21 +925,21 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** a call through null (`CRASH sig=11 addr=0 pc=0`) with `lr` just past a game call to a `vi::SetLayerNextHdr…Metadata` / `vi::QueryDisplayHdr…` / VRR import; in the SDK the call goes on to `vi2`, whose backend table (or layer object) is still zero.
 - **Cause:** the Switch 2 SDK's `vi` versions forward to `vi2`, which is set up by the vi service the host replaces: its layer object and its dispatch table are never made.
-- **Fix:** `hle_vi.c` (block "Switch 2 SDKs: HDR, VRR and extended swap intervals") answers them as an SDR display at a fixed refresh rate: HDR off, no VRR, layer metadata accepted with nothing to apply, the extended swap interval left to NVN's. Every `vi::` import a Switch 2 game's `main` has should be checked against the hooks before the first boot ([Listing a game's unhooked imports](#listing-a-games-unhooked-imports-before-they-are-met)).
+- **Fix:** `crates/rt-horizon/src/host_os/vi.rs` (block "Switch 2 SDKs: HDR, VRR and extended swap intervals") answers them as an SDR display at a fixed refresh rate: HDR off, no VRR, layer metadata accepted with nothing to apply, the extended swap interval left to NVN's. Every `vi::` import a Switch 2 game's `main` has should be checked against the hooks before the first boot ([Listing a game's unhooked imports](#listing-a-games-unhooked-imports-before-they-are-met)).
 - **Found on:** [Donkey Kong Bananza](../../games/040074A01BF12000/README.md) (`SetLayerNextHdrContentGamutMetadata`, `main+0x2036f4`); [Mario Kart World](../../games/0400C3F00006E000/README.md) 1.8.0 (`SetLayerNextHdrAdjustableBezierMetadata`, `main+0x959ae4`, at the world-map loading screen; the only `vi::` import of its `main` no hook named).
 
 ### Layer frame numbers
 
 - **Symptom:** SIGSEGV in `android::Surface::getQueuedFrameNumber` under `nn::vi::GetLatestFrameNumber`.
 - **Cause:** Unreal paces frames by the layer's frame number (`main+0x10140e8`); the SDK reads the vi service's surface, which the host never made.
-- **Fix:** `hle_vi.c` answers with the frames presented so far; `ListFrameHistory` returns no entries.
+- **Fix:** `crates/rt-horizon/src/host_os/vi.rs` answers with the frames presented so far; `ListFrameHistory` returns no entries.
 - **Found on:** [Octopath Traveler 0](../../games/01005270232F2000/README.md).
 
 ### Default display panel identifier
 
 - **Symptom:** SIGSEGV in `vi::GetDefaultDisplayPanelIdentifier` (`main+0xa9a4`, before the window).
 - **Cause:** the SDK's version calls through the vi service object the host never made. The game reads a u32 kind and, from kind 2, 0x14 more bytes; anything else makes it use zeros.
-- **Fix:** the host answers an all-zero identifier (`hle_vi.c`).
+- **Fix:** the host answers an all-zero identifier (`crates/rt-horizon/src/host_os/vi.rs`).
 - **Note:** a passed TV latency calibration in this game is saved per TV panel identity, the host's all-zero one included ([TV latency calibration's late, beat-timed listening window](game-state.md#tv-latency-calibrations-late-beat-timed-listening-window)).
 - **Found on:** [Rhythm Heaven Groove](../../games/0100D9F01D474000/README.md) (SDK 21.4.0, one boot).
 
@@ -1472,7 +1472,7 @@ The collector also reads `.nrolz` containers, which Super Mario Sunshine 1.1.4 u
 
 - **Symptom:** `[RED] sf: the game connects to service chat:u itself, which the host does not serve`, then `game called nn::diag abort: Result 0xe15` under `nn::chat::Initialize`; with `Initialize` taken over, a null read or an abort in another `nn::chat` call (`sdk+0x6bc148`, `sdk+0x6bf2c8`).
 - **Cause:** a Switch 2 game can initialize GameChat at boot. The SDK's `Initialize` opens `chat:u`, and its other calls go through the service object that `Initialize` makes.
-- **Fix:** `nn::chat::Initialize` (ready, no chat), `IsChatting` (no) and `SetScreenSharingMode` (nobody to share with) are hooked (`hle_misc.c`), and `AttachToRoomInfoChangedEvent` (bound, never signalled), `SetSharingKey` and `ClearSharingKey` (nothing to share). Another GameChat call a game imports needs a hook of its own: unhooked, it reads the service object `Initialize` would have made (Mario Kart World 1.8.0: a null read at `sdk+0x6bc148` in `AttachToRoomInfoChangedEvent`). Every GameChat call Mario Kart World 1.8.0 imports is hooked now, as one state: no room (`GetRoomInfo`: no members), applets that close at once, and no camera. Its camera storage is set up at boot whatever the chat state, and each picture becomes a texture (an `nn::gs::NativeImageHandle` through `nvnNativeImage`; it aborts if one fails); the SDK's own `CalculateLocalCameraVideoBufferSize` aborted first (`sdk+0x6bf2c8`), because the taken-over `Initialize` never counts GameChat initialized. The host sizes the storage for its own layout (linear RGBA8, 256-byte rows, each picture 4 KiB aligned), keeps the pictures black in the game's buffer, makes the textures over them (`dm_chat_camera_image`, read by the native images of `nvn_texture.c`, from upstream's Fire Emblem Fortune's Weave work), and answers `RequestNext*CameraImage` with a sync handle that never signals (`DM_SYNC_NEVER`, which `nn::gs::TryWaitNativeSync` reads as not reached): no picture ever comes, so nothing shows.
+- **Fix:** `nn::chat::Initialize` (ready, no chat), `IsChatting` (no) and `SetScreenSharingMode` (nobody to share with) are hooked (`hle_misc.c`), and `AttachToRoomInfoChangedEvent` (bound, never signalled), `SetSharingKey` and `ClearSharingKey` (nothing to share). Another GameChat call a game imports needs a hook of its own: unhooked, it reads the service object `Initialize` would have made (Mario Kart World 1.8.0: a null read at `sdk+0x6bc148` in `AttachToRoomInfoChangedEvent`). Every GameChat call Mario Kart World 1.8.0 imports is hooked now, as one state: no room (`GetRoomInfo`: no members), applets that close at once, and no camera. Its camera storage is set up at boot whatever the chat state, and each picture becomes a texture (an `nn::gs::NativeImageHandle` through `nvnNativeImage`; it aborts if one fails); the SDK's own `CalculateLocalCameraVideoBufferSize` aborted first (`sdk+0x6bf2c8`), because the taken-over `Initialize` never counts GameChat initialized. The host sizes the storage for its own layout (linear RGBA8, 256-byte rows, each picture 4 KiB aligned), keeps the pictures black in the game's buffer, makes the textures over them (`dm_chat_camera_image`, read by the native images of `crates/rt-nvn/src/host/textures.rs`, from upstream's Fire Emblem Fortune's Weave work), and answers `RequestNext*CameraImage` with a sync handle that never signals (`DM_SYNC_NEVER`, which `nn::gs::TryWaitNativeSync` reads as not reached): no picture ever comes, so nothing shows.
 - **Found on:** Hyrule Warriors: Age of Imprisonment (upstream nxnative, d70ee900; its profile is not on this branch); [Mario Kart World](../../games/0400C3F00006E000/README.md) 1.8.0 on the phone.
 
 ### GameChat queries from the title screen (SDK 21)
@@ -1486,7 +1486,7 @@ The collector also reads `.nrolz` containers, which Super Mario Sunshine 1.1.4 u
 
 - **Symptom:** at boot, `game called nn::diag abort` at `sdk+0x46e8b8` in `nn::gs::sdk::CheckGraphicsSystemInitialized`; with that answered, an abort on Result `0x30af3` from `nn::camera::sdk::CreateCameraContext`.
 - **Cause:** a Switch 2 game can link the camera library into its own `main` and initialize it at boot whether or not a camera is there. `nn::camera::Initialize` first checks the sdk's graphics-system flag, which only `BootGraphicsSystem` sets, inside the driver's `nv::InitializeGraphics` that the host takes over. It then asks the sdk for a context, a session through the graphics server's user session, which the host does not have.
-- **Fix:** `CheckGraphicsSystemInitialized` is answered from the host's record of `nv::InitializeGraphics` (`engine/gfx/hle_nv.c`). `CreateCameraContext` hands out a host session (`hle_misc.c`, `dm_sf_host_session` in `hle_sf.c`) on which every request succeeds with zeroed output. This is a stub, not a camera: zeroed answers read as no camera (command 3 "Default" gives context 0). Open: the context is closed through `svcCloseHandle`, which ignores host session handles, so its slot stays taken (one context per boot so far).
+- **Fix:** `CheckGraphicsSystemInitialized` is answered from the host's record of `nv::InitializeGraphics` (`crates/rt-horizon/src/host_os/nv.rs`). `CreateCameraContext` hands out a host session (`hle_misc.c`, `dm_sf_host_session` in `hle_sf.c`) on which every request succeeds with zeroed output. This is a stub, not a camera: zeroed answers read as no camera (command 3 "Default" gives context 0). Open: the context is closed through `svcCloseHandle`, which ignores host session handles, so its slot stays taken (one context per boot so far).
 - **Found on:** [Mario Kart World](../../games/0400C3F00006E000/README.md) 1.8.0 on the phone (`nn::camera::Initialize` at `main+0xcdebc0`).
 
 ### The camera commands of SDK 21's own camera module

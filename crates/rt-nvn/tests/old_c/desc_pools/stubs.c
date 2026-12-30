@@ -7,10 +7,6 @@
 #include "nvn_obj.h"
 #ifdef NEW
 #include "rust_calls.h"
-#define h_nvnTexturePoolGetSize RUST(nvnTexturePoolGetSize)
-#define h_nvnTexturePoolGetMemoryOffset RUST(nvnTexturePoolGetMemoryOffset)
-#define h_nvnSamplerPoolGetSize RUST(nvnSamplerPoolGetSize)
-#define h_nvnSamplerPoolGetMemoryOffset RUST(nvnSamplerPoolGetMemoryOffset)
 #else
 #include "old_nvn_dpool.h"
 typedef nvn_dpool_tab PnDescPools;
@@ -33,7 +29,8 @@ static void num(uint64_t v) { for (int i = 0; i < 8; i++) sum = (sum ^ (v >> 8 *
 #define OLOG(...) ((void)0)
 #define NVN(name, ret, ...) static ret h_##name(__VA_ARGS__)
 static const char *range;
-static const char *pn_env_get(const char *name) { (void)name; return range; }
+static const char *switch_of(const char *name) { (void)name; return range; }
+#define pn_env_get switch_of
 void gpb_set_tex_pool_n(int n) { num(1); num((uint64_t)n); }
 static uint64_t registered;
 void gpb_reg_tex(int id, const tex_t *t, const view_t *v) { (void)t; (void)v; num(2); num((uint64_t)id); registered++; }

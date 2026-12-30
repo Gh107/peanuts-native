@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Textures the CPU fills in place, until a flush says so (`engine/gfx/nvn/nvn_texture.c`; `DM_VK_TEX_FOLLOW` and the profile's
+//! Textures the CPU fills in place, until a flush says so (`host/textures.rs`; `DM_VK_TEX_FOLLOW` and the profile's
 //! `tex_flush_upload`).
 //!
 //! Tears of the Kingdom streams its textures (TexToGo, already in the GPU's block-linear layout) straight into CPU-cached
@@ -260,7 +260,6 @@ pub enum PnNvnFlushRoute {
 }
 
 /// Chosen once per flush, so whether it runs and which callback it uses agree.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_ft_route(mode: i32, profile_key: i32) -> PnNvnFlushRoute {
     if rt_texture::pn_tex_tf_key(mode, profile_key) != 0 {
         PnNvnFlushRoute::CpuWritten
@@ -275,7 +274,6 @@ pub extern "C" fn pn_nvn_ft_route(mode: i32, profile_key: i32) -> PnNvnFlushRout
 ///
 /// # Safety
 /// `t` must point to a texture object, whose pool is null or an initialized one.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ft_add(t: *const PnNvnTexture) {
     // SAFETY: the caller's contract.
     let (t, pool) = unsafe { (*t, (*t).pool.as_ref()) };
@@ -296,7 +294,6 @@ pub extern "C" fn pn_nvn_ft_forget(serial: u64) {
 }
 
 /// A pool is finalized: its textures leave.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_ft_forget_pool(pool: *const PnNvnMemoryPool) {
     if let Some(r) = &mut *table() {
         r.forget(pool);
@@ -304,7 +301,6 @@ pub extern "C" fn pn_nvn_ft_forget_pool(pool: *const PnNvnMemoryPool) {
 }
 
 /// Whether the texture is registered: its storage holds whatever the CPU has written.
-#[unsafe(no_mangle)]
 pub extern "C" fn pn_nvn_ft_has(serial: u64) -> bool {
     serial != 0
         && table()
@@ -316,7 +312,6 @@ pub extern "C" fn pn_nvn_ft_has(serial: u64) -> bool {
 ///
 /// # Safety
 /// `mark` must not come back into this table.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ft_flush(
     at: u64,
     size: u64,
@@ -335,7 +330,6 @@ pub unsafe extern "C" fn pn_nvn_ft_flush(
 ///
 /// # Safety
 /// Both must be writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ft_stats(registered: *mut u64, marks: *mut u64) {
     let n = table().as_ref().map_or(0, |r| r.textures.len() as u64);
     // SAFETY: the caller's contract.

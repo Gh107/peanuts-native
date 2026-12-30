@@ -2122,12 +2122,6 @@ typedef struct PnAacCodec {
     bool (*get_int32)(void *format, const char *key, int32_t *value);
 } PnAacCodec;
 
-typedef void *(*PnMovieAlloc)(size_t, size_t, void*);
-
-typedef void (*PnMovieFree)(void*, void*);
-
-typedef void *(*PnMovieRealloc)(void*, size_t, void*);
-
 typedef struct PnAv1Policy {
     bool hardware;
     bool parallel;
@@ -4394,19 +4388,6 @@ int32_t pn_hz_aac_decode(struct PnAac *aac,
                          int32_t most);
 
 /**
- * Forward the game's callbacks when the SDK uses NvOsAlloc for android::HeapObject.
- *
- * # Safety
- * `lookup` returns guest symbol addresses or null. The SDK setter must have the
- * SetGraphicsAllocator ABI. The callbacks and user data live as long as the SDK uses them.
- */
-bool pn_hz_movie_allocator(void *(*lookup)(const char*),
-                           PnMovieAlloc alloc,
-                           PnMovieFree free,
-                           PnMovieRealloc realloc,
-                           void *user);
-
-/**
  * Hardware availability is negative before the first probe. Only zero rules out a probe.
  *
  * # Safety
@@ -5375,7 +5356,7 @@ void pn_hz_ue_cvar_main(const uint8_t *base,
                         PnGuestPrepare prepare);
 
 /**
- * Every present (`nvn_present.c`, whose own empty one is weak): raises the pool the game set too small. Nothing in a program that
+ * Every present (`rt-nvn` `host/present.rs`): raises the pool the game set too small. Nothing in a program that
  * loaded no main.
  */
 void dm_ue_cvar_tick(void);

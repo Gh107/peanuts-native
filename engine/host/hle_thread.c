@@ -110,7 +110,9 @@ typedef struct thr {
 
 } thr_t;
 static thr_t *g_all;
-int pn_in_host_work(void) { return dm_host_work; }   // the calling thread is inside host work (dm.h; the count is defined in nvn_present.c): rt-horizon/src/host_os/guest_clock.rs asks
+__thread _Atomic int dm_host_work;   // see dm.h
+void dm_host_work_add(int n) { dm_host_work += n; }   // for crates/rt-nvn/src/host/submit.rs, whose submits and presents are host work
+int pn_in_host_work(void) { return dm_host_work; }   // the calling thread is inside host work (dm.h): rt-horizon/src/host_os/guest_clock.rs asks
 static _Atomic uint64_t g_preempt_n, g_preempt_ns;   // same-core handoffs: count and total wait (svc_thread)
 static int g_core_preempt;   // also check already-runnable peers after every thread SVC (profile / DM_CORE_PREEMPT=1)
 // DM_CORE_PREEMPT=lock gives each pinned core a FIFO ticket lock. A thread drops it on entry to an SVC
@@ -1058,19 +1060,6 @@ uint32_t svc_thread_main_init(void) {
     return t->handle;
 }
 
-uint32_t dm_guest_work_qos(unsigned *count) {
-    uint32_t qos = PLAT_QOS_UNSPECIFIED; unsigned n = 0;
-    pthread_mutex_lock(&G);
-    for (thr_t *t = g_all; t; t = t->all) {
-        if (t->handle == 0x1001) continue;
-        if (!n) qos = t->qos; else if (qos != t->qos) qos = UINT32_MAX;
-        n++;
-    }
-    pthread_mutex_unlock(&G);
-    if (count) *count = n;
-    return qos;
-}
-
 // ---------- Synchronization objects ----------
 static int sig_obj(uint32_t h, int *bad) {    // 1 = signaled (holding G)
     unsigned i = h - 0x1000;
@@ -1133,7 +1122,7 @@ void dm_thread_describe(uint64_t id, char *buf, size_t n) {
     pthread_mutex_unlock(&G);
 }
 
-// The calling thread's time in guest waits since its last call (nvn_present.c's [longframe] attribution): in all, the longest one, its kind and the name of the thread
+// The calling thread's time in guest waits since its last call (rt-nvn host/frame.rs's [longframe] attribution): in all, the longest one, its kind and the name of the thread
 // that ended it ("host" for a host thread's signal, "timeout" when none did); SleepThread's sleeps; native HLE waits (a service's blocking call). 0 = not a guest thread
 static const char *const g_wkname[] = {"", "mutex", "condvar", "address", "sync"};
 int dm_guest_wait_take(uint64_t *total_ns, uint64_t *max_ns, uint64_t *sleep_ns, uint64_t *native_ns, char *what, size_t n) {
@@ -1459,26 +1448,6 @@ void pn_clock_poll(uint64_t site, uint64_t *regs, int is_svc, uint64_t pc) {
         if (!is_svc) thr_svc_leave();
         me->clock_poll.ret = now_ns();
     }
-}
-// The threads that yielded or passed through spin waits most since the last call (the power line every 300 frames, nvn_present.c): "handle name N (back-off sleeps M)", at most two,
-// N the yields (spin wait passes that yielded among them), with the spin wait passes and the last one's site ("; spin passes K, last at main+0x…")
-void dm_yield_top(char *out, size_t n) {
-    thr_t *top[2] = {0}; uint64_t d[2] = {0}, b[2] = {0}, s[2] = {0}, r[2] = {0};
-    pthread_mutex_lock(&G);
-    for (thr_t *t = g_all; t; t = t->all) {
-        uint64_t y = t->nyield - t->nyield_seen, bo = t->nbackoff - t->nbackoff_seen, sp = t->nspin - t->nspin_seen, k = y + sp;
-        t->nyield_seen = t->nyield; t->nbackoff_seen = t->nbackoff; t->nspin_seen = t->nspin;
-        if (k > r[0]) { top[1] = top[0]; d[1] = d[0]; b[1] = b[0]; s[1] = s[0]; r[1] = r[0]; top[0] = t; d[0] = y; b[0] = bo; s[0] = sp; r[0] = k; }
-        else if (k > r[1]) { top[1] = t; d[1] = y; b[1] = bo; s[1] = sp; r[1] = k; }
-    }
-    size_t o = 0; char nb[32];
-    for (int i = 0; i < 2 && top[i] && o < n; i++) {
-        o += snprintf(out + o, n - o, "%s%#x '%s' %llu times (back-off sleeps %llu", i ? ", " : "", top[i]->handle, thr_name(top[i], nb, sizeof nb), (unsigned long long)d[i], (unsigned long long)b[i]);
-        if (o < n && s[i]) o += snprintf(out + o, n - o, "; spin passes %llu, last at %s+%#llx", (unsigned long long)s[i], top[i]->spin_mod, (unsigned long long)top[i]->spin_site);
-        if (o < n) o += snprintf(out + o, n - o, ")");
-    }
-    pthread_mutex_unlock(&G);
-    if (!o && n) snprintf(out, n, "none");
 }
 // Sleep until dl (host monotonic ns) on time: macOS nanosleep / mach_wait_until carry timer slack; measured, 33 ms sleeps take about 36.4 ms, 5 ms take 6.1 ms, 1 ms take 1.26 ms (the same at any QoS).
 // Metroid Dread's sound thread sleeps "33 ms minus this round's work" (main+0xf95b0), and on the host its period became 36.9 ms; cutscenes render a frame whenever the audio play position that thread updates moves, so they ran at about 27 fps (30 on the Switch).

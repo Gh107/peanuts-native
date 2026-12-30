@@ -234,7 +234,7 @@ void gpb_pso_line(char *out, size_t n) {
     // PEANUTS: 1024, was 520: the misses by part and by list, the state fills (2026-12-06)
     { static char last[1024]; char b[1024]; pn_vkb_programs_line(b, sizeof b); if (b[0] && strcmp(b, last)) { memcpy(last, b, sizeof last); VLOG("%s", b); } }
 }
-// The long-frame log's counters (nvn_present.c), cumulative: pipelines made on the frame path and their time, not the background's, the prewarm's or shader modules
+// The long-frame log's counters (rt-nvn host/frame.rs), cumulative: pipelines made on the frame path and their time, not the background's, the prewarm's or shader modules
 void gpb_create_stats(uint64_t *lib, uint64_t *pso) { if (lib) *lib = 0; if (pso) *pso = counts().frame; }
 void gpb_create_ns(uint64_t *lib_ns, uint64_t *pso_ns) { if (lib_ns) *lib_ns = 0; if (pso_ns) *pso_ns = counts().frame_ns; }
 // "draws with a hybrid pipeline" of the [longframe] line: on Android, draws recorded with a fast-linked GPL pipeline (before its optimized one took its place); made = pipelines

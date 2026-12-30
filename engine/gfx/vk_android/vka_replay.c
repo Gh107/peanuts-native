@@ -1,6 +1,6 @@
 // The frame replayer on the phone: replays a frame captured with DM_NVN_CAPTURE on Android (vka_capture.c) against this build's Vulkan replay, without the game, and compares the
 // presented frame with the live one. It walks the capture as the removed Apple replayer did: the same chunk walk and record relocation (rt-nvn capture.rs), the replay's own
-// gpb_* entry points (vka_*.c) and the NVN layer's side tables (nvn_pool.c, nvn_dpool.c) through two setters. It lives in libnxhost.so (nxhost_replay); app/host/nxreplay.c is the executable that runs it
+// gpb_* entry points (vka_*.c) and the NVN layer's side tables (rt-nvn host/pools.rs, rt-nvn host/desc_pools.rs) through two setters. It lives in libnxhost.so (nxhost_replay); app/host/nxreplay.c is the executable that runs it
 // from adb shell (peanuts-docs/development/android/TESTING.md "Frame capture and replay"):
 //   nxreplay <capture> [--warm n] [--repeat n] [--max-pixels n] [--png path | --no-png] [--list] [--dump serial,...] [--dump-rt] [--dump-gpu] [--out dir] [--no-flip] [--sync]
 // --warm n: n replays in one process, each after the one before (pipelines and images made by the first are kept: the steady-state time); --repeat n: n fresh processes.
@@ -13,7 +13,7 @@
 #include "../nvn/nvn_gpu.h"
 #include "../nvn/nvn_dirty.h"
 #include "../nvn/nvn_hmap.h"
-void nvn_pool_note(const void *pool);   // nvn_pool.c: the replay reads pools only through the live pool table
+void nvn_pool_note(const void *pool);   // rt-nvn host/pools.rs: the replay reads pools only through the live pool table
 #include "../nvn/dmsh_chain.h"
 #include <fcntl.h>
 #include <spawn.h>
@@ -133,7 +133,7 @@ static void map_region(uint32_t idx, const cap_regn *h, const uint8_t *bytes) {
 }
 static int rp_pools_added;
 static nvn_hmap g_seen_pool = {.klen = 8};
-static void add_pools(const uint8_t *d, size_t n) {   // the replay's pool list, as nvn_pool.c registers a pool (MemoryPoolInitialize)
+static void add_pools(const uint8_t *d, size_t n) {   // the replay's pool list, as rt-nvn host/pools.rs registers a pool (MemoryPoolInitialize)
     for (size_t o = 0; o + sizeof(cap_padd) <= n; o += sizeof(cap_padd)) {
         cap_padd a; memcpy(&a, d + o, sizeof a);
         if (!dec_addr(NULL, &a.mem, 0, 0) || !a.mem) RFAIL("a pool lies in no captured region");

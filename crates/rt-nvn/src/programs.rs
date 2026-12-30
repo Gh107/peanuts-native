@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Programs: a stage's shader key, the keys `nvnProgramSetShaders` made, and the copy of a program a `BindProgram` record
-//! names (`engine/gfx/nvn/nvn_program.c`).
+//! names (`host/programs.rs` has the calls).
 //!
 //! **Keys.** They are kept by the program's serial, which `SetShaders` gives and a copy of the `NVNprogram` carries, not by
 //! the object's address: a game may copy its program objects after `SetShaders` and draw with the copies (Ori and the Will
@@ -269,7 +269,6 @@ pub struct PnNvnProgramBuilder {
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_defaults(b: *mut PnNvnProgramBuilder) {
     if b.is_null() {
         return;
@@ -282,7 +281,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_defaults(b: *mut PnNvnProgramBuilde
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_set_device(
     b: *mut PnNvnProgramBuilder,
     dev: *mut c_void,
@@ -300,7 +298,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_set_device(
 ///
 /// # Safety
 /// `b` must be null or point to a writable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_set_shaders(
     b: *mut PnNvnProgramBuilder,
     n: i32,
@@ -325,7 +322,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_set_shaders(
 ///
 /// # Safety
 /// `p` must be null or point to a writable [`PnNvnProgram`]; `b` must be null or point to a readable [`PnNvnProgramBuilder`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_init(
     p: *mut PnNvnProgram,
     b: *const PnNvnProgramBuilder,
@@ -363,7 +359,6 @@ pub unsafe extern "C" fn pn_nvn_prog_builder_init(
 ///
 /// # Safety
 /// `b` must be null or point to a readable [`PnNvnProgramBuilder`]; each output pointer must be null or writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_builder_extract(
     b: *const PnNvnProgramBuilder,
     dev: *mut *mut c_void,
@@ -415,7 +410,6 @@ pub unsafe extern "C" fn pn_nvn_prog_set(
 ///
 /// # Safety
 /// `p` must point to a program object or to a copy's program; `key` must have room for 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_key(p: *const PnNvnProgram, stage: u32, key: *mut u8) -> bool {
     // SAFETY: the caller's contract.
     let (magic, nstage, serial) = unsafe { ((*p).magic, (*p).nstage, (*p).serial) };
@@ -451,7 +445,6 @@ pub unsafe extern "C" fn pn_nvn_prog_key_ready(p: *const PnNvnProgram, stage: u3
 ///
 /// # Safety
 /// `p` as for [`pn_nvn_prog_key`]; `stage` below 6; `key` must point to 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_key_made(p: *const PnNvnProgram, stage: u32, key: *const u8) {
     // SAFETY: the caller's contract.
     let (serial, key) = unsafe { ((*p).serial, key.cast::<StageKey>().read_unaligned()) };
@@ -473,7 +466,6 @@ pub unsafe extern "C" fn pn_nvn_prog_owns(p: *const PnNvnProgram) -> bool {
 ///
 /// # Safety
 /// `p` must point to a program object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_drop(p: *const PnNvnProgram) {
     // SAFETY: the caller's contract.
     let serial = unsafe { (*p).serial };
@@ -485,7 +477,6 @@ pub unsafe extern "C" fn pn_nvn_prog_drop(p: *const PnNvnProgram) {
 ///
 /// # Safety
 /// `p` must point to a program object.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNvnProgramCopy {
     // SAFETY: the caller's contract.
     let p = unsafe { *p };
@@ -514,7 +505,6 @@ pub unsafe extern "C" fn pn_nvn_prog_bind(p: *const PnNvnProgram) -> *const PnNv
 ///
 /// # Safety
 /// `p` must point to a program object; `copy` must be writable and aligned.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_prog_copy(p: *const PnNvnProgram, copy: *mut PnNvnProgramCopy) {
     // SAFETY: the caller's contract.
     let p = unsafe { *p };
@@ -571,7 +561,6 @@ pub unsafe extern "C" fn pn_nvn_ctl_lens(control: *const c_void, nctl: *mut u32,
 ///
 /// # Safety
 /// `control` must point to a control section.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_ctl_size(control: *const c_void) -> u32 {
     // SAFETY: the caller's contract.
     unsafe { read_section(control) }.0.whole
@@ -581,7 +570,6 @@ pub unsafe extern "C" fn pn_nvn_ctl_size(control: *const c_void) -> u32 {
 ///
 /// # Safety
 /// `sd` must point to a stage whose control section is null or readable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
     // SAFETY: the caller's contract.
     let sd = unsafe { *sd };
@@ -603,7 +591,6 @@ pub unsafe extern "C" fn pn_nvn_stage_code(sd: *const PnNvnShaderData) -> u32 {
 /// # Safety
 /// `sd` must point to a stage with a readable control section and `ncode` readable bytes of code; `key` must have room for
 /// 8 bytes.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_stage_key(
     sd: *const PnNvnShaderData,
     ncode: u32,
@@ -633,9 +620,93 @@ pub unsafe extern "C" fn pn_nvn_stage_key(
     unsafe { ptr::copy_nonoverlapping(hash.finalize().as_ptr(), key, 8) };
 }
 
+/// One extended NVN 55 stage. The extension changes the array stride, not the shader key.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PnNvnShaderDataExt {
+    pub data: u64,
+    pub control: *const c_void,
+    pub ext: u64,
+}
+
+/// Convert the extended stages to the plain stage array that SetShaders consumes.
+///
+/// # Safety
+/// For 1 to 6 stages, `stages` must point to that many readable entries. `set` must accept
+/// `program` and consume the plain array synchronously without retaining its address.
+pub unsafe extern "C" fn pn_nvn_prog_set_extended(
+    program: *mut PnNvnProgram,
+    n: i32,
+    stages: *const PnNvnShaderDataExt,
+    set: unsafe extern "C" fn(*mut PnNvnProgram, i32, *const PnNvnShaderData) -> bool,
+) -> bool {
+    if !(0..=6).contains(&n) {
+        rt_config::log::log(format_args!("[RED] ProgramSetShadersExt stage count {n}"));
+        return false;
+    }
+    let mut plain = [PnNvnShaderData {
+        data: 0,
+        control: ptr::null(),
+    }; 6];
+    for (i, target) in plain[..n as usize].iter_mut().enumerate() {
+        // SAFETY: i is within the caller's n entries. For zero stages the pointer is never used.
+        let stage = unsafe { stages.add(i).read() };
+        *target = PnNvnShaderData {
+            data: stage.data,
+            control: stage.control,
+        };
+        if stage.ext != 0 {
+            crate::record::log_first!(
+                1,
+                "[nvn] ProgramSetShadersExt extension field nonzero ({:#x}): unused by the host",
+                stage.ext
+            );
+        }
+    }
+    // SAFETY: the array lives until the callback returns.
+    unsafe { set(program, n, plain.as_ptr()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extended_stages_keep_their_order_and_control_sections() {
+        assert_eq!(size_of::<PnNvnShaderDataExt>(), 0x18);
+        unsafe extern "C" fn set(
+            p: *mut PnNvnProgram,
+            n: i32,
+            plain: *const PnNvnShaderData,
+        ) -> bool {
+            // SAFETY: the test gives us a program and the adapter supplies n plain stages.
+            unsafe {
+                (*p).nstage = n as u32;
+                ptr::copy_nonoverlapping(plain, (&raw mut (*p).sd).cast(), n as usize);
+            }
+            n != 0
+        }
+        let mut p = program(1, 3);
+        let stages: [_; 6] = std::array::from_fn(|i| PnNvnShaderDataExt {
+            data: 0x1000 + i as u64,
+            control: if i % 2 == 0 { SECTION } else { OTHER_SECTION },
+            ext: i as u64,
+        });
+        // SAFETY: invalid counts and zero must not access the input. The last call supplies six stages.
+        unsafe {
+            for n in [-1, 7] {
+                assert!(!pn_nvn_prog_set_extended(&mut p, n, ptr::null(), set));
+                assert_eq!(p.nstage, 3);
+            }
+            assert!(!pn_nvn_prog_set_extended(&mut p, 0, ptr::null(), set));
+            assert_eq!(p.nstage, 0);
+            assert!(pn_nvn_prog_set_extended(&mut p, 6, stages.as_ptr(), set));
+        }
+        assert_eq!(p.nstage, 6);
+        for (stage, plain) in stages.iter().zip(p.sd) {
+            assert_eq!((plain.data, plain.control), (stage.data, stage.control));
+        }
+    }
 
     const SECTION: *const c_void = ptr::without_provenance(0x1000);
     const OTHER_SECTION: *const c_void = ptr::without_provenance(0x2000);

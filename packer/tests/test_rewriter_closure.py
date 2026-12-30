@@ -15,7 +15,7 @@ import pack_android  # noqa: E402
 
 # imported by the rewrite, not hashed by its key: module -> SHA-256 of the bytes checked to be what the current keys were made with
 UNKEYED = {
-    'nso_syms.py': '9a7773dcf1119bf2621952c056a9f3b76eb3abf36895451e8a919d7c92cfbf9b',     # defined(): the SDK symbols of the address region, StandardAllocator and engine region gates
+    'nso_syms.py': '125e3526c66267d95d47596ef34d0db935346e386d987f2822739a61cbe83208',     # defined(): the SDK symbols of the address region, StandardAllocator and engine region gates
     'rewrite_pool.py': 'bc7116306e46ea6ebfb439e8c556eac18e4b3af423e2e85b9f56add2501b9955',     # the spawned workers where there is no fork (Windows): the same results as forked ones
     'xmod.py': 'b8cdb46f3a92f054a72fafcf4ab4132ea6b3a1bf0e4e839f46d1f850fd2a68a7',             # far_pointers(): ptr rows of <module>.xmod.tsv (a build with code mods; its layout is hashed by xmod_keys)
 }

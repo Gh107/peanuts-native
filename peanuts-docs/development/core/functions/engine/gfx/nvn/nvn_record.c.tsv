@@ -229,3 +229,17 @@ function	ssbo_slot_check			moved	crates/rt-nvn/src/record/binds.rs::bind_storage
 function	tex_snap			moved	crates/rt-nvn/src/record/targets.rs::copied	tests/test_nvn_old_c.py::NvnOldC.test_record	
 branch	if (DM_GAME_RENDER_COND)	NVN(nvnCommandBufferSetRenderEnable)		moved	crates/rt-nvn/src/record/settings.rs::set_render_enable	tests/test_nvn_old_c.py::NvnOldC.test_record	
 branch	if (DM_GAME_RENDER_COND)	NVN(nvnCommandBufferSetRenderEnableConditional)		moved	crates/rt-nvn/src/record/settings.rs::set_render_enable_conditional	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearTexture)			moved	crates/rt-nvn/src/host/commands.rs::clear_floats	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferClearTextureui)			moved	crates/rt-nvn/src/host/commands.rs::clear_numbers	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCopyBufferToTexture)			moved	crates/rt-nvn/src/host/commands.rs::copy_to_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCopyTextureToBuffer)			moved	crates/rt-nvn/src/host/commands.rs::copy_to_buffer	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferCopyTextureToTexture)			moved	crates/rt-nvn/src/record/targets.rs::pn_nvn_rec_copy_texture	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDispatchCompute)			moved	crates/rt-nvn/src/host/commands.rs::dispatch	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDispatchComputeIndirect)			moved	crates/rt-nvn/src/host/commands.rs::dispatch_indirect	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDownsample)			moved	crates/rt-nvn/src/host/commands.rs::downsample	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferDownsampleTextureView)			moved	crates/rt-nvn/src/record/targets.rs::pn_nvn_rec_downsample	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN(nvnCommandBufferSetRenderTargets)			moved	crates/rt-nvn/src/record/targets.rs::pn_nvn_rec_targets	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	NVN_NOPROTO(nvnCommandBufferEvaluateDlss)			moved	crates/rt-nvn/src/record/nvn2.rs::pn_nvn_rec_dlss	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	call_site			moved	crates/rt-nvn/src/host/commands.rs::call_site	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec_setup			moved	crates/rt-nvn/src/host/commands.rs::setup	tests/test_nvn_old_c.py::NvnOldC.test_record	
+function	rec_switch			moved	crates/rt-nvn/src/host/commands.rs::switch	tests/test_nvn_old_c.py::NvnOldC.test_record	

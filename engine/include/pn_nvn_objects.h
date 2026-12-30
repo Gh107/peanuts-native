@@ -357,7 +357,7 @@ typedef struct PnNvnTextureBuilder {
     uint8_t modes;
     uint16_t swz;
     /**
-     * `SetGLTextureName`: the texture is an OpenGL texture's image (`nvn_internal.h`, "GL interop"); 0: none.
+     * `SetGLTextureName`: the texture is an OpenGL texture's image (`rt-nvn` `host/textures.rs`); 0: none.
      */
     uint32_t gl_name;
 } PnNvnTextureBuilder;
@@ -407,7 +407,7 @@ typedef struct PnNvnWindow {
      */
     uint64_t pfence[4];
     /**
-     * Device origin when the window was initialized (`nvn_present.c` `nvnWindowInitialize`).
+     * Device origin when the window was initialized (`nvnWindowInitialize`).
      */
     int32_t origin_ll;
     /**

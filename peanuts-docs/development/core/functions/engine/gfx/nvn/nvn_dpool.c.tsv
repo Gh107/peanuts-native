@@ -15,3 +15,16 @@ function	NVN(nvnTexturePoolGetSize)			moved	crates/rt-nvn/src/desc_pools.rs::poo
 function	NVN(nvnSamplerPoolGetMemoryPool)			moved	crates/rt-nvn/src/desc_pools.rs::memory_pool	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
 function	NVN(nvnSamplerPoolGetMemoryOffset)			moved	crates/rt-nvn/src/desc_pools.rs::memory_offset	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
 function	NVN(nvnSamplerPoolGetSize)			moved	crates/rt-nvn/src/desc_pools.rs::pool_size	crates/rt-nvn/src/desc_pools.rs::descriptor_queries_return_the_original_storage_and_unrounded_size	Preserve the guest-visible object state
+function	NVN(nvnSamplerPoolFinalize)			moved	crates/rt-nvn/src/host/desc_pools.rs::finalize_samplers	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnSamplerPoolInitialize)			moved	crates/rt-nvn/src/host/desc_pools.rs::initialize_samplers	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnSamplerPoolRegisterSampler)			moved	crates/rt-nvn/src/host/desc_pools.rs::register_sampler	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnSamplerPoolRegisterSamplerBuilder)			moved	crates/rt-nvn/src/host/desc_pools.rs::register_sampler	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnTexturePoolFinalize)			moved	crates/rt-nvn/src/host/desc_pools.rs::finalize_textures	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnTexturePoolInitialize)			moved	crates/rt-nvn/src/host/desc_pools.rs::initialize_textures	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnTexturePoolRegisterImage)			moved	crates/rt-nvn/src/host/desc_pools.rs::register_image	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	NVN(nvnTexturePoolRegisterTexture)			moved	crates/rt-nvn/src/host/desc_pools.rs::register_texture	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	dpool_store			moved	crates/rt-nvn/src/host/desc_pools.rs::initialize_textures	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	nvn_dpool_base			moved	crates/rt-nvn/src/host/desc_pools.rs::nvn_dpool_base	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	nvn_dpool_base_first			moved	crates/rt-nvn/src/host/desc_pools.rs::nvn_dpool_base_first	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	nvn_dpool_base_set			moved	crates/rt-nvn/src/host/desc_pools.rs::nvn_dpool_base_set	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	
+function	texpool_range			moved	crates/rt-nvn/src/host/desc_pools.rs::range	tests/test_nvn_old_c.py::NvnOldC.test_desc_pools	

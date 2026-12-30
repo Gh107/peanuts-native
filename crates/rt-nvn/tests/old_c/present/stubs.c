@@ -11,8 +11,9 @@
 #include "nvn_obj.h"
 #include "pn_scheduler.h"
 #ifdef NEW
-#include "pn_nvn.h"
-#define g_tsv_flush() pn_nvn_fs_flush()
+#include <sys/syscall.h>
+#include "rust_calls.h"
+#define g_tsv_flush() test_table_flush()
 #else
 #define g_tsv_flush() (g_tsv ? fflush(g_tsv) : 1)
 #endif
@@ -36,7 +37,8 @@ static uint64_t below(uint64_t n) {
 
 // ---- switches: NAME=value;NAME=value
 static const char *switches;
-static const char *pn_env_get(const char *name) {
+#define pn_env_get switch_of
+static const char *switch_of(const char *name) {
     static char found[16][256]; static int used; size_t n = strlen(name);
     for (const char *s = switches; s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL)
         if (!strncmp(s, name, n) && s[n] == '=') { char *to = found[used++ % 16]; snprintf(to, 256, "%.*s", (int)strcspn(s + n + 1, ";"), s + n + 1); return to; }
@@ -59,43 +61,71 @@ typedef struct { uint32_t numer, denom; } plat_timebase_t;
 static void plat_timebase(plat_timebase_t *t) { t->numer = 1; t->denom = 1; }
 static uint64_t plat_abs_time(void) { return clock_now; }
 static uint64_t plat_clock_ns(clockid_t c) { (void)c; return cpu_now; }
-#define clock_gettime(c, to) ((to)->tv_sec = 1700000000, (to)->tv_nsec = 5000000, 0)   // the wall clock of the DM_MARK_DRAWS line
+#ifdef NEW
+int clock_gettime(clockid_t c, struct timespec *to) {   // the wall clock of the DM_MARK_DRAWS line
+    if (c != CLOCK_REALTIME) return (int)syscall(SYS_clock_gettime, c, to);
+    to->tv_sec = 1700000000; to->tv_nsec = 5000000; return 0;
+}
+#else
+#define clock_gettime(c, to) ((to)->tv_sec = 1700000000, (to)->tv_nsec = 5000000, 0)
+#endif
 static uint64_t late;   // a wait ends this much after its time
 static void plat_wait_until(uint64_t t) { num(1); num(t); if (t > clock_now) clock_now = t; clock_now += late; }
-#define usleep(us) (num(2), num(us), clock_now += (us) * 1000ull)
+int usleep(useconds_t us) { num(2); num(us); clock_now += us * 1000ull; return 0; }
 static int64_t footprint = 700ll << 20;
 static int64_t plat_footprint_bytes(void) { return footprint; }
 enum { PLAT_QOS_UNSPECIFIED };
 static struct rusage usage;
-#define getrusage(who, to) (*(to) = usage, 0)
+int getrusage(int who, struct rusage *to) { (void)who; *to = usage; return 0; }
 
 // ---- the host and the rest of the layer
-typedef struct { const char *name; uint8_t *base; } module_t;
+typedef struct { char name[16]; uint8_t *base; } module_t;
 static module_t *module_of(const void *p) { (void)p; return NULL; }
 #define dm_host_mutex_lock pthread_mutex_lock
+enum { TOUCHED = 24 };   // functions whose calls and time the inputs raise, by their place in names.txt
+static int touched(int i);
+#ifdef NEW
+#define COUNT(i) ((_Atomic uint64_t *)&nvn_slot[touched(i)].cnt)
+#define TICKS(i) ((_Atomic uint64_t *)&nvn_prof_ticks[touched(i)])
+extern _Atomic uint64_t g_sync_ns;
+static uint64_t g_fs_start, g_fs_wait;
+#else
 typedef struct { _Atomic uint64_t cnt; void *fn; } nvn_slot_t;
 #undef NVN_NFUNC
-#define nvn_slot test_slot   // (pn_nvn.h has the real ones)
-#define nvn_real test_real
-#define nvn_prof_ticks test_ticks
-#define nvn_names test_names
-enum { NVN_NFUNC = 24 };
+static const char *const nvn_names[] = {
+ALL_NAMES
+};
+enum { NVN_NFUNC = sizeof nvn_names / sizeof nvn_names[0] };
 static nvn_slot_t nvn_slot[NVN_NFUNC]; static void *nvn_real[NVN_NFUNC]; static _Atomic uint64_t nvn_prof_ticks[NVN_NFUNC], g_sync_ns;
-static const char *const nvn_names[NVN_NFUNC] = {"nvnA0", "nvnA1", "nvnA2", "nvnA3", "nvnQueueSubmitCommands", "nvnA5", "nvnA6", "nvnA7", "nvnA8", "nvnA9", "nvnB0", "nvnB1", "nvnB2", "nvnB3", "nvnB4", "nvnB5", "nvnB6", "nvnB7", "nvnB8",
-                                                 "nvnB9", "nvnC0", "nvnC1", "nvnC2", "nvnC3"};
+#define COUNT(i) (&nvn_slot[touched(i)].cnt)
+#define TICKS(i) (&nvn_prof_ticks[touched(i)])
+#endif
+static int touched(int i) {   // the submission is one of them: its time is told on its own
+    static int submit = -1; if (submit < 0) while (strcmp(nvn_names[++submit], "nvnQueueSubmitCommands")) {}
+    return i ? i * 29 : submit;
+}
 static int counting; static int nvn_counting(void) { return counting; }
-static void cs_dump(void) { num(3); }
-static void pc_log(uint64_t n) { num(4); num(n); }
-static void shp_report(uint64_t n) { num(5); num(n); }
+// other parts of the layer, of which the sets of theirs have more
+static void cs_dump(void) {}
+static void pc_log(uint64_t n) { (void)n; }
+static void shp_report(uint64_t n) { (void)n; }
+static int dm_gfx_fileback_line(char *b, size_t n) { (void)b; (void)n; return 0; }
+#ifdef NEW   // the old C has its own for when the host is not there
+static void dm_fps_lock_tick(void) {}
+static void dm_fps_step_fold(void) {}
+static void dm_ue_cvar_tick(void) {}
+static void dm_host_work_add(int n) { (void)n; }
+static void dm_thread_native_wait(int entering) { (void)entering; }
+#endif
 static void dm_guest_frame_tick(void) { num(6); }
 static void dm_cheats_present(void) { num(7); }
 int dm_thermal_now(void);
-static int thermal, movie, limit, brightness = -1;
+static int thermal, movie, limit;
 int dm_thermal_now(void) { return thermal; }
 extern uint8_t *dm_fps_state;
 static int dm_fps_elapsed_step(void) { return dm_fps_state && ((uint32_t *)dm_fps_state)[15] == 1; }
 int nxhost_fps_limit_get(void) { return limit; }
-double dm_brightness_now(void) { return brightness < 0 ? -1 : brightness * 0.37; }
+double dm_brightness_now(void) { return -1; }
 int dm_movie_playing(void) { return movie; }
 void dm_vi_layer_crop(int c[4]) { memset(c, 0, 16); }
 void dm_vi_frame_queued(uint64_t f) { num(8); num(f); }
@@ -108,9 +138,9 @@ static void nvn_cap_present(const tex_t *t, const int *crop) { (void)t; num((uin
 static struct { uint64_t passes, draws, up, reup, faults, pages, calls, prot, prot_ns, follow[NVN_TF_N], libs, psos, lib_ns, pso_ns, bytes, hybrid, upload_ns, drawable_ns, open_ns, read_ns, read_bytes, wait, wait_max, sleep, native; } made;
 void gpb_stats(uint64_t *p, uint64_t *d) { *p = made.passes; *d = made.draws; }
 void gpb_pkg_stats(uint64_t *a, uint64_t *b) { *a = made.up; *b = made.reup; }
-void nvn_dirty_stats(uint64_t *a, uint64_t *b) { *a = made.faults; *b = made.pages; }
-void nvn_dirty_mp_stats(uint64_t *a, uint64_t *b, uint64_t *c) { *a = made.calls; *b = made.prot; *c = made.prot_ns; }
-void nvn_dirty_mp_fail(uint64_t *n, int *e) { *n = 3; *e = 12; }
+void nvn_dirty_stats(uint64_t *a, uint64_t *b) { *a = *b = 0; }
+void nvn_dirty_mp_stats(uint64_t *a, uint64_t *b, uint64_t *c) { *a = *b = *c = 0; }
+void nvn_dirty_mp_fail(uint64_t *n, int *e) { *n = 0; *e = 0; }
 void nvn_tex_follow_counts(uint64_t *c) { memcpy(c, made.follow, sizeof made.follow); }
 void gpb_create_stats(uint64_t *a, uint64_t *b) { *a = made.libs; *b = made.psos; }
 void gpb_create_ns(uint64_t *a, uint64_t *b) { *a = made.lib_ns; *b = made.pso_ns; }

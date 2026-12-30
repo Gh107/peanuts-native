@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Draws, dispatches and transform feedback.
 
-use super::{BufferRange, Named, PnNvnImpl, given, implementations, log_first, named};
+use super::{BufferRange, Kind, PnNvnImpl, given, implementations, log_first, named};
 use super::{record, start};
 use rt_ir::objects::PnNvnCommandBuffer;
 use rt_ir::*;
@@ -44,8 +44,8 @@ const PLAIN_INDEXED: PDrawIdx = PDrawIdx {
 /// 0x28 bytes instead of 0x40 (`nvn_obj.h` `draw_rec` has the why).
 #[inline(always)]
 pub(super) fn draw(c: &mut PnNvnCommandBuffer, d: PDraw) {
-    named(Named::Indirect, d.ind, 16);
-    named(Named::Indirect, d.mdi_cnt, 4);
+    named(Kind::Indirect, d.ind, 16);
+    named(Kind::Indirect, d.mdi_cnt, 4);
     if d.ind != 0 || d.mdi_cnt != 0 {
         return whole_draw(c, d);
     }
@@ -77,9 +77,9 @@ fn draw_indexed(c: &mut PnNvnCommandBuffer, d: PDrawIdx) {
         };
         (d.count as u64) << shift
     };
-    named(Named::IndexBuffer, d.ibuf, size);
-    named(Named::Indirect, d.ind, 20);
-    named(Named::Indirect, d.mdi_cnt, 4);
+    named(Kind::IndexBuffer, d.ibuf, size);
+    named(Kind::Indirect, d.ind, 20);
+    named(Kind::Indirect, d.mdi_cnt, 4);
     if d.ind != 0 || d.mdi_cnt != 0 {
         *record::<PDrawIdx>(c, OP_DRAW_IDX) = d;
         return;
@@ -308,7 +308,6 @@ unsafe extern "C" fn multi_draw_arrays_indirect_count(
 ///
 /// # Safety
 /// `c` must point to a command buffer.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_nvn_rec_dispatch(
     c: *mut PnNvnCommandBuffer,
     x: c_int,
@@ -317,7 +316,7 @@ pub unsafe extern "C" fn pn_nvn_rec_dispatch(
     ind: u64,
     caller: u64,
 ) {
-    named(Named::Indirect, ind, 12);
+    named(Kind::Indirect, ind, 12);
     // SAFETY: the caller's contract.
     let r = record::<PDispatch>(unsafe { &mut *c }, OP_DISPATCH);
     (r.x, r.y, r.z, r.caller, r.ind) = (x, y, z, caller, ind);
@@ -332,7 +331,7 @@ unsafe extern "C" fn bind_transform_feedback_buffer(
     address: u64,
     size: u64,
 ) {
-    named(Named::TransformFeedback, address, size);
+    named(Kind::TransformFeedback, address, size);
     let r = record::<PTfBind>(c, OP_TF_BIND);
     (r.index, r.addr, r.size) = (index, address, size);
 }
@@ -352,7 +351,7 @@ unsafe extern "C" fn bind_transform_feedback_buffers(
 
 #[inline(always)]
 fn transform_feedback(c: &mut PnNvnCommandBuffer, what: c_int, ctl: u64) {
-    named(Named::TransformFeedback, ctl, 0);
+    named(Kind::TransformFeedback, ctl, 0);
     let r = record::<PTfState>(c, OP_TF_STATE);
     (r.what, r.ctl) = (what, ctl);
 }
@@ -375,7 +374,7 @@ unsafe extern "C" fn resume_transform_feedback(c: &mut PnNvnCommandBuffer, ctl: 
 
 /// The control buffer has an indirect draw's arguments 16 bytes in.
 unsafe extern "C" fn draw_transform_feedback(c: &mut PnNvnCommandBuffer, prim: c_int, ctl: u64) {
-    named(Named::TransformFeedback, ctl, 0);
+    named(Kind::TransformFeedback, ctl, 0);
     let ind = ctl.wrapping_add(16);
     whole_draw(c, PDraw { prim, ind, ..PLAIN });
 }
