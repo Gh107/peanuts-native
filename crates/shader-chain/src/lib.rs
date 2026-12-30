@@ -46,12 +46,14 @@ pub use job::{
 pub use library::{
     BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec,
     RawLibraryEntry, RawLibraryModule, SPIRV_MAGIC, decode_module_bytes, verify_library,
-    write_index_json, write_library,
+    verify_library_with_cancel, write_index_json, write_index_json_with_cancel, write_library,
+    write_library_with_check,
 };
 pub use pipeline::{
     ClassifiedBinding, DrvReadInfo, FinishInput, FinishOutcome, FinishedModule, FinishedShader,
     FnCompressor, ModuleCompressor, NoopProgressSink, PipelineConfig, RawCompressor,
     ShaderProgressSink, TranslatorRes, finish_shader, run_two_phase_pipeline,
+    run_two_phase_pipeline_streaming,
 };
 pub use shard::{
     SHARD_CHUNK, SHARD_MAGIC, SHARD_VERSION_V1, SHARD_VERSION_V2, ScannedEntry, ShardAppender,

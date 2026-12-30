@@ -2,10 +2,11 @@
 // Copyright (C) 2026 davdxpx
 
 //! Real `ShaderChainRunner` implementation backed by `crates/shader-chain`:
-//! `pipeline` (`run_two_phase_pipeline` + in-process `spv-passes`), `xlate`
+//! `pipeline` (`run_two_phase_pipeline_streaming` + in-process `spv-passes`), `xlate`
 //! (`libdmsh_xlate` + `libSPIRV-Tools-shared` + `DMSH_VK_NO_VAL=1` lazy fallback),
 //! `shard` (resumable CRC32-framed `DMVKBAT1` v2 `.rb` shards), `delta` (`vk_delta.tsv`
-//! reuse across cached libraries), and `library` (2-pass streaming `dmsh_vk.lib` + `index.json`).
+//! reuse across validated cached libraries), and `library` (2-pass streaming `dmsh_vk.lib`
+//! verified pre-rename + streaming `index.json`).
 //!
 //! Uses `RawCompressor` (`DMSH_VK_CODEC_RAW`) by default because `third_party/zstd/`
 //! only vendors the decompressor (`zstddeclib.c`).
@@ -13,34 +14,39 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use shader_chain::abi::{DMSH_VK_ABI_REV, DMSH_VK_LIB_FILE, Stage, abi_digest, parse_key};
+use shader_chain::abi::{
+    DMSH_VK_ABI_REV, DMSH_VK_LIB_FILE, DMSH_VK_MOD_BASE, DMSH_VK_SSBO_ALIGN, DMSH_VK_SUBGROUP_SIZE,
+    DmshVkEntry, Stage, abi_digest, parse_key,
+};
 use shader_chain::delta::{self, MANIFEST, Manifest};
 use shader_chain::error::ShaderChainError;
 use shader_chain::job::{
-    CTL_MAGIC_BYTES, ShaderJob, ShaderJobEntry, early_fragment_tests, is_nvn2_ctl, order_jobs,
-    pairs_tag, partition_phases, split_btcd_record, tess_mode_read,
+    CTL_MAGIC_BYTES, ShaderJob, ShaderJobEntry, early_fragment_tests, extract_ps_input_locations,
+    is_nvn2_ctl, order_jobs, pairs_tag, split_btcd_record, tess_mode_read,
 };
 use shader_chain::library::{
     BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec,
-    verify_library, write_index_json, write_library,
+    RawLibraryEntry, decode_module_bytes, verify_library_with_cancel, write_index_json_with_cancel,
+    write_library_with_check,
 };
 use shader_chain::pipeline::{
     FinishInput, FinishOutcome, FinishedShader, NoopProgressSink, PipelineConfig, RawCompressor,
-    TranslatorRes, finish_shader, run_two_phase_pipeline,
+    TranslatorRes, finish_shader, run_two_phase_pipeline_streaming,
 };
 use shader_chain::shard::{
     SHARD_CHUNK, ShardAppender, ShardHead, ShardIndex, ShardStamp, ShardWriteItem,
 };
 use shader_chain::xlate::{SpirvValLib, ValidatorMode, XlateLib, XlateOutput};
 use shader_split::tsv::parse_shader_map;
+use spv_passes::SpvModule;
 
 use crate::events::{BuildEvent, EventSink};
 use crate::orchestrator::{CancelToken, ShaderChainOutput, ShaderChainRequest, ShaderChainRunner};
@@ -48,8 +54,8 @@ use crate::pack_tsv::atomic_write_bytes;
 
 const DEFAULT_BATCH_SIZE: usize = 64;
 const DEFAULT_XLATE_JOBS: usize = 1;
-const FALLBACK_CHAIN_ID: &str = "000000000000";
-const FALLBACK_ABI_ID: &str = "000000000000";
+const MAX_BTCD_RECORD_BYTES: u64 = 64 * 1024 * 1024;
+const SHA_CHUNK_BYTES: usize = 256 * 1024;
 
 /// Seam over `libdmsh_xlate` so tests can substitute a mock translator while exercising
 /// the real `spv-passes`, shard cache, delta reuse, and streaming `dmsh_vk.lib` writer.
@@ -62,7 +68,7 @@ pub trait ShaderTranslator: Send + Sync {
         tag: &str,
     ) -> Result<XlateOutput, String>;
 
-    /// Stable stamp identifying translator flags/version for shard cache invalidation.
+    /// Stable stamp identifying translator binary/version for shard cache invalidation.
     fn stamp_id(&self) -> String {
         "default".to_string()
     }
@@ -104,6 +110,22 @@ impl Drop for XlateGateGuard<'_> {
     }
 }
 
+fn sha256_file_short(path: &Path) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; SHA_CHUNK_BYTES];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize())[..16].to_string())
+}
+
 /// Real translator backed by `shader_chain::xlate::XlateLib` (`libdmsh_xlate`).
 pub struct XlateLibTranslator {
     lib: Arc<XlateLib>,
@@ -114,12 +136,11 @@ pub struct XlateLibTranslator {
 impl XlateLibTranslator {
     pub fn load(path: &Path, max_concurrent: usize) -> Result<Self, String> {
         let lib = XlateLib::load(path).map_err(|e| e.to_string())?;
-        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("lib");
-        let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let digest = sha256_file_short(path)?;
         Ok(Self {
             lib: Arc::new(lib),
             gate: XlateGate::new(max_concurrent),
-            stamp: format!("xlate:{fname}:{len}"),
+            stamp: format!("xlate:{digest}"),
         })
     }
 }
@@ -226,6 +247,14 @@ impl ShaderChainConfig {
     pub fn has_translator(&self) -> bool {
         self.translator.is_some() || self.xlate_lib.is_some()
     }
+
+    pub fn has_explicit_shader_options(&self) -> bool {
+        self.xlate_lib.is_some()
+            || self.spirv_val_lib.is_some()
+            || self.shader_cache.is_some()
+            || self.no_val
+            || self.check_library
+    }
 }
 
 /// Real `ShaderChainRunner` powered by `crates/shader-chain`.
@@ -255,6 +284,42 @@ impl Drop for TempDirGuard {
     }
 }
 
+fn is_safe_single_component(s: &str) -> bool {
+    if s.is_empty()
+        || s == "."
+        || s == ".."
+        || s.contains('/')
+        || s.contains('\\')
+        || s.contains(':')
+        || s.contains('\0')
+    {
+        return false;
+    }
+    let mut comps = Path::new(s).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+fn validate_pkg_filename(name: &str) -> Result<(), String> {
+    if !is_safe_single_component(name)
+        || !Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("bin"))
+    {
+        return Err(format!(
+            "unsafe package filename in shader_map.tsv: {name:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_title_id(title_id: &str) -> Result<(), String> {
+    if !is_safe_single_component(title_id) {
+        return Err(format!("unsafe title_id for cache path: {title_id:?}"));
+    }
+    Ok(())
+}
+
 fn parse_header_define(path: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let prefix = format!("#define {name} ");
@@ -270,29 +335,36 @@ fn parse_header_define(path: &Path, name: &str) -> Option<String> {
     None
 }
 
-fn resolve_chain_ids(cfg: &ShaderChainConfig) -> (String, String, String) {
+fn resolve_chain_ids(cfg: &ShaderChainConfig) -> Result<(String, String, String), String> {
     let header_dir = cfg.repo_root.as_deref().map(|r| r.join("engine/gfx/nvn"));
     let chain = cfg
         .chain_id
         .clone()
+        .filter(|s| !s.trim().is_empty())
         .or_else(|| {
             header_dir
                 .as_deref()
                 .and_then(|d| parse_header_define(&d.join("dmsh_chain.h"), "DMSH_CHAIN"))
         })
-        .unwrap_or_else(|| FALLBACK_CHAIN_ID.to_string());
+        .ok_or_else(|| {
+            "missing DMSH_CHAIN: pass --repo-root pointing to a source tree with engine/gfx/nvn/dmsh_chain.h or set chain_id explicitly".to_string()
+        })?;
     let vk_chain = cfg
         .vk_chain_id
         .clone()
+        .filter(|s| !s.trim().is_empty())
         .or_else(|| {
             header_dir
                 .as_deref()
                 .and_then(|d| parse_header_define(&d.join("dmsh_chain_vk.h"), "DMSH_VK_CHAIN"))
         })
-        .unwrap_or_else(|| FALLBACK_CHAIN_ID.to_string());
+        .ok_or_else(|| {
+            "missing DMSH_VK_CHAIN: pass --repo-root pointing to a source tree with engine/gfx/nvn/dmsh_chain_vk.h or set vk_chain_id explicitly".to_string()
+        })?;
     let abi = cfg
         .abi_id
         .clone()
+        .filter(|s| !s.trim().is_empty())
         .or_else(|| {
             header_dir
                 .as_deref()
@@ -303,8 +375,10 @@ fn resolve_chain_ids(cfg: &ShaderChainConfig) -> (String, String, String) {
                 .as_deref()
                 .and_then(|d| abi_digest(&d.join("dmsh_abi_vk.h"), &d.join("dmsh_abi.h")).ok())
         })
-        .unwrap_or_else(|| FALLBACK_ABI_ID.to_string());
-    (chain, vk_chain, abi)
+        .ok_or_else(|| {
+            "missing DMSH_VK_ABI: pass --repo-root pointing to a source tree with engine/gfx/nvn/dmsh_chain_vk.h (or dmsh_abi_vk.h + dmsh_abi.h) or set abi_id explicitly".to_string()
+        })?;
+    Ok((chain, vk_chain, abi))
 }
 
 fn is_env_truthy(val: &str) -> bool {
@@ -404,8 +478,8 @@ fn load_pairs_tsv(path: &Path, out: &mut BTreeMap<String, BTreeSet<String>>) {
 }
 
 /// Indexes `BTCDBTCD` record `(offset, total_len)` pairs inside a single `.bin` package file
-/// without holding record payloads in RAM.
-fn index_btcd_file(path: &Path) -> Result<Vec<(u64, u64)>, String> {
+/// without holding record payloads in RAM, polling `cancel` and enforcing record bounds.
+fn index_btcd_file(path: &Path, cancel: &AtomicBool) -> Result<Vec<(u64, u64)>, String> {
     let mut f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let file_len = f
         .metadata()
@@ -415,7 +489,13 @@ fn index_btcd_file(path: &Path) -> Result<Vec<(u64, u64)>, String> {
     let mut pos = 0u64;
     let mut hdr = [0u8; 0x38];
     while pos < file_len {
-        if pos + 0x38 > file_len {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".to_string());
+        }
+        let hdr_end = pos
+            .checked_add(0x38)
+            .ok_or_else(|| format!("{}: offset overflow at {pos}", path.display()))?;
+        if hdr_end > file_len {
             return Err(format!(
                 "{}: truncated BTCDBTCD header at offset {pos}",
                 path.display()
@@ -437,23 +517,50 @@ fn index_btcd_file(path: &Path) -> Result<Vec<(u64, u64)>, String> {
             .checked_add(code_len)
             .and_then(|v| v.checked_add(ctl_len))
             .ok_or_else(|| format!("{}: record length overflow at {pos}", path.display()))?;
-        if pos.saturating_add(rec_len) > file_len {
+        if rec_len > MAX_BTCD_RECORD_BYTES {
+            return Err(format!(
+                "{}: record at {pos} ({rec_len} bytes) exceeds max {MAX_BTCD_RECORD_BYTES}",
+                path.display()
+            ));
+        }
+        let rec_end = pos
+            .checked_add(rec_len)
+            .ok_or_else(|| format!("{}: record end overflow at {pos}", path.display()))?;
+        if rec_end > file_len {
             return Err(format!(
                 "{}: record at {pos} ({rec_len} bytes) exceeds file size {file_len}",
                 path.display()
             ));
         }
         offsets.push((pos, rec_len));
-        pos += rec_len;
+        pos = rec_end;
     }
     Ok(offsets)
 }
 
-fn read_btcd_record(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-    let mut f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+fn read_btcd_record_cached(
+    handles: &mut HashMap<String, File>,
+    pkg_name: &str,
+    path: &Path,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<u8>, String> {
+    if len > MAX_BTCD_RECORD_BYTES {
+        return Err(format!(
+            "{}: record ({len} bytes) exceeds max {MAX_BTCD_RECORD_BYTES}",
+            path.display()
+        ));
+    }
+    let buf_len = usize::try_from(len)
+        .map_err(|_| format!("{}: record length {len} exceeds usize", path.display()))?;
+    if !handles.contains_key(pkg_name) {
+        let f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        handles.insert(pkg_name.to_string(), f);
+    }
+    let f = handles.get_mut(pkg_name).unwrap();
     f.seek(SeekFrom::Start(offset))
         .map_err(|e| format!("seek {}: {e}", path.display()))?;
-    let mut buf = vec![0u8; len as usize];
+    let mut buf = vec![0u8; buf_len];
     f.read_exact(&mut buf)
         .map_err(|e| format!("read {}: {e}", path.display()))?;
     Ok(buf)
@@ -464,75 +571,277 @@ struct ExtractedShader {
     c1: Vec<u8>,
     early_z: bool,
     arch: Option<String>,
+    nvn2_cs: Option<[u32; 7]>,
+    tf: Option<Value>,
 }
 
-fn extract_code_and_c1(rec: &[u8], stage: Stage) -> Result<ExtractedShader, String> {
+fn u32_le(d: &[u8], off: usize) -> Option<u32> {
+    d.get(off..off + 4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+}
+
+fn u16_le(d: &[u8], off: usize) -> Option<u16> {
+    d.get(off..off + 2)
+        .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
+}
+
+type MergedVertexAb = (Vec<u8>, Vec<u8>);
+
+/// Ports `packer/dmsh_build.py:vertex_ab` for split VertexA + VertexB NVN1 vertex shaders.
+/// Returns `Ok(None)` for ordinary single-program vertex shaders, `Ok(Some((merged, c1)))`
+/// for valid VertexA+B pairs, and `Err(...)` for malformed type-0 programs claiming a part B.
+fn merge_vertex_ab(key: &str, code: &[u8], ctl: &[u8]) -> Result<Option<MergedVertexAb>, String> {
+    if code.len() < 0x80 || ctl.len() < 0x760 || code[..4] != [0x78, 0x56, 0x34, 0x12] {
+        return Ok(None);
+    }
+    let w0 = u32_le(code, 0x30).unwrap_or(0);
+    if (w0 & 0x1f) != 1 || ((w0 >> 10) & 0xf) != 0 {
+        return Ok(None);
+    }
+    let a_sph = u32_le(ctl, 0x748).unwrap_or(0) as usize;
+    let a_len = u32_le(ctl, 0x74c).unwrap_or(0) as usize;
+    let b_sph = u32_le(ctl, 0x754).unwrap_or(0) as usize;
+    let b_len = u32_le(ctl, 0x758).unwrap_or(0) as usize;
+    if (a_sph | a_len | b_sph | b_len) == 0 {
+        return Ok(None);
+    }
+    let bw0 = if b_sph >= 0x80 && b_sph + 0x50 <= code.len() {
+        u32_le(code, b_sph).unwrap_or(0)
+    } else {
+        0
+    };
+    let c1_start = u32_le(ctl, 0x700).unwrap_or(0) as usize;
+    let code_end = u32_le(ctl, 0x704).unwrap_or(0) as usize;
+    let (Some(a_end), Some(b_start), Some(b_end)) = (
+        a_sph.checked_add(a_len),
+        b_sph.checked_sub(0x30),
+        b_sph.checked_add(b_len),
+    ) else {
+        return Err(format!("{key}: VertexA+B offset overflow"));
+    };
+    let page = 0x100usize;
+    let has_a_c1 = c1_start == ((a_end + page - 1) & !(page - 1))
+        && b_start == c1_start + page
+        && code_end == code.len()
+        && code.len() == ((b_end + page - 1) & !(page - 1))
+        && a_end <= c1_start
+        && b_start <= b_sph
+        && b_end <= code.len()
+        && code[a_end..c1_start].iter().all(|&b| b == 0)
+        && code[b_start..b_sph].iter().all(|&b| b == 0)
+        && code[b_end..].iter().all(|&b| b == 0);
+    if a_sph != 0x30
+        || (b_start != c1_start && !has_a_c1)
+        || (bw0 & 0x1f) != 1
+        || ((bw0 >> 10) & 0xf) != 1
+        || a_len < 0x50
+        || b_len < 0x50
+        || (a_len - 0x50) % 32 != 0
+        || (b_len - 0x50) % 32 != 0
+        || b_end > code.len()
+    {
+        return Err(format!(
+            "{key}: vertex shader type 0 without valid VertexB (ctl+0x748: {a_sph:#x} {a_len:#x} {b_sph:#x} {b_len:#x})"
+        ));
+    }
+
+    let mut sph = [0u32; 20];
+    let sa0 = u32_le(code, a_sph).unwrap_or(0);
+    let sb0 = u32_le(code, b_sph).unwrap_or(0);
+    sph[0] = sb0 | (sa0 & !(0xf << 10));
+    for (i, slot) in sph.iter_mut().enumerate().take(4).skip(1) {
+        let sai = u32_le(code, a_sph + 4 * i).unwrap_or(0);
+        let sbi = u32_le(code, b_sph + 4 * i).unwrap_or(0);
+        *slot = (sai & 0xff_ffff).max(sbi & 0xff_ffff) | (sbi & !0xff_ffff);
+    }
+    sph[4] = u32_le(code, b_sph + 16).unwrap_or(0);
+    for (i, slot) in sph.iter_mut().enumerate().skip(5) {
+        let sai = u32_le(code, a_sph + 4 * i).unwrap_or(0);
+        let sbi = u32_le(code, b_sph + 4 * i).unwrap_or(0);
+        *slot = sai | sbi;
+    }
+
+    let mut part_a = code[a_sph + 0x50..a_end].to_vec();
+    let part_b = &code[b_sph + 0x50..b_end];
+    let a_ins_len = part_a.len();
+    for o in (0..a_ins_len).step_by(8) {
+        if o % 32 == 0 {
+            continue;
+        }
+        let ins = u64::from_le_bytes(part_a[o..o + 8].try_into().unwrap());
+        if (ins >> 52) == 0xe30 && (ins & 0x1f) == 0xf {
+            let rel = (a_ins_len as i64 - (o as i64 + 8)) as u64 & 0xff_ffff;
+            let bra = (0xe24u64 << 52) | (rel << 20) | (ins & 0xf_ffff);
+            part_a[o..o + 8].copy_from_slice(&bra.to_le_bytes());
+        }
+    }
+
+    let c1 = if has_a_c1 {
+        code[c1_start..b_start].to_vec()
+    } else {
+        code[b_end..].to_vec()
+    };
+    let mut merged = Vec::with_capacity(0x30 + 0x50 + part_a.len() + part_b.len());
+    merged.extend_from_slice(&code[..0x30]);
+    for w in sph {
+        merged.extend_from_slice(&w.to_le_bytes());
+    }
+    merged.extend_from_slice(&part_a);
+    merged.extend_from_slice(part_b);
+    Ok(Some((merged, c1)))
+}
+
+/// Ports `packer/dmsh_build.py:tf_layout` for VS/GS transform feedback streams.
+fn decode_tf_layout(ctl: &[u8]) -> Option<Value> {
+    if ctl.len() < 0x6ec {
+        return None;
+    }
+    let strides = [
+        u16_le(ctl, 0x6dc)?,
+        u16_le(ctl, 0x6de)?,
+        u16_le(ctl, 0x6e0)?,
+        u16_le(ctl, 0x6e2)?,
+    ];
+    if strides.iter().all(|&s| s == 0) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(4);
+    for (b, &stride) in strides.iter().enumerate() {
+        if stride == 0 {
+            out.push(json!([]));
+            continue;
+        }
+        let count = ctl[0x6e8 + b] as usize;
+        if !(1..=128).contains(&count) {
+            return None;
+        }
+        let loc_off = 0xdc + 0x80 * b;
+        let sz_off = 0x4dc + 0x80 * b;
+        if loc_off + count > ctl.len() || sz_off + count > ctl.len() {
+            return None;
+        }
+        let locs = &ctl[loc_off..loc_off + count];
+        let sizes = &ctl[sz_off..sz_off + count];
+        if locs.iter().any(|&x| !(0x20..0x40).contains(&x))
+            || sizes.iter().any(|&n| !(1..=4).contains(&n))
+        {
+            return None;
+        }
+        let sum_sizes: u32 = sizes.iter().map(|&n| u32::from(n)).sum();
+        if u32::from(stride) != 4 * sum_sizes {
+            return None;
+        }
+        let outputs: Vec<Value> = locs
+            .iter()
+            .zip(sizes.iter())
+            .map(|(&o, &n)| json!([o - 0x20, n]))
+            .collect();
+        out.push(json!({ "stride": stride, "outputs": outputs }));
+    }
+    Some(Value::Array(out))
+}
+
+fn extract_code_and_c1(key: &str, rec: &[u8], stage: Stage) -> Result<ExtractedShader, String> {
     let (code_raw, ctl) =
-        split_btcd_record(rec).ok_or_else(|| "invalid BTCDBTCD record".to_string())?;
+        split_btcd_record(rec).ok_or_else(|| format!("{key}: invalid BTCDBTCD record"))?;
     if is_nvn2_ctl(ctl) {
         if ctl.len() < 0x48 {
-            return Err("truncated NVN2 control section".to_string());
+            return Err(format!("{key}: truncated NVN2 control section"));
         }
-        let c1_start = u32::from_le_bytes(ctl[0x40..0x44].try_into().unwrap()) as usize;
-        let c1_end = u32::from_le_bytes(ctl[0x44..0x48].try_into().unwrap()) as usize;
+        let inst_len = u32_le(ctl, 0x38).unwrap_or(0) as usize;
+        let c1_start = u32_le(ctl, 0x40).unwrap_or(0) as usize;
+        let c1_end = u32_le(ctl, 0x44).unwrap_or(0) as usize;
         let c1 = if c1_start <= c1_end && c1_end <= code_raw.len() {
             code_raw[c1_start..c1_end].to_vec()
         } else {
             Vec::new()
         };
-        let code = if c1_start > 0 && c1_start <= code_raw.len() {
+        let code = if inst_len > 0 && inst_len <= code_raw.len() {
+            code_raw[..inst_len].to_vec()
+        } else if inst_len == 0 && c1_start > 0 && c1_start <= code_raw.len() {
             code_raw[..c1_start].to_vec()
         } else {
             code_raw.to_vec()
+        };
+        let nvn2_cs = if stage == Stage::Cs && ctl.len() >= 0xbc {
+            Some([
+                u32::from(ctl[0xb1]),
+                u32::from(ctl[0xb2]),
+                u32::from(ctl[0xb3]),
+                u32::from(u16_le(ctl, 0xba).unwrap_or(0)),
+                u32::from(ctl[0xa9]) * 4,
+                u32::from(ctl[0xb4]),
+                u32::from(ctl[0xb5]),
+            ])
+        } else {
+            None
         };
         return Ok(ExtractedShader {
             code,
             c1,
             early_z: false,
             arch: Some("sm86".to_string()),
+            nvn2_cs,
+            tf: None,
         });
     }
 
-    let (c1, early_z) = if ctl.len() >= 0x708 {
-        let c1o = u32::from_le_bytes(ctl[0x700..0x704].try_into().unwrap()) as usize;
-        let c1t = u32::from_le_bytes(ctl[0x704..0x708].try_into().unwrap()) as usize;
-        let c1 = if c1o <= c1t && c1t <= code_raw.len() {
+    let mut c1 = if ctl.len() >= 0x708 {
+        let c1o = u32_le(ctl, 0x700).unwrap_or(0) as usize;
+        let c1t = u32_le(ctl, 0x704).unwrap_or(0) as usize;
+        if c1o <= c1t && c1t <= code_raw.len() {
             code_raw[c1o..c1t].to_vec()
         } else {
             Vec::new()
-        };
-        let after_hdr = if stage != Stage::Cs && code_raw.len() > 0x30 {
-            &code_raw[0x30..]
-        } else if stage == Stage::Cs
-            && code_raw.len() > 0x100
-            && code_raw.starts_with(&[0x79, 0x56, 0x34, 0x12])
-        {
-            &code_raw[0x100..]
-        } else {
-            code_raw
-        };
-        let ez = stage == Stage::Fs && early_fragment_tests(ctl, after_hdr);
-        (c1, ez)
+        }
     } else {
-        (Vec::new(), false)
+        Vec::new()
     };
 
-    let code = if stage != Stage::Cs && code_raw.len() > 0x30 {
-        code_raw[0x30..].to_vec()
-    } else if stage == Stage::Cs
-        && code_raw.starts_with(&[0x79, 0x56, 0x34, 0x12])
-        && code_raw.len() > 0x100
-    {
-        code_raw[0x100..].to_vec()
+    let code_owned: Vec<u8>;
+    let code_slice = if stage == Stage::Vs {
+        if let Some((merged, ab_c1)) = merge_vertex_ab(key, code_raw, ctl)? {
+            c1 = ab_c1;
+            code_owned = merged;
+            code_owned.as_slice()
+        } else {
+            code_raw
+        }
     } else {
-        code_raw.to_vec()
+        code_raw
     };
+
+    let code = if stage != Stage::Cs {
+        if code_slice.len() > 0x30 {
+            code_slice[0x30..].to_vec()
+        } else {
+            code_slice.to_vec()
+        }
+    } else if code_slice.starts_with(&[0x79, 0x56, 0x34, 0x12]) && code_slice.len() >= 0x100 {
+        if code_slice[0x30..0x100].iter().any(|&b| b != 0) {
+            return Err(format!(
+                "{key}: compute code area +0x30..+0x100 is not all zero"
+            ));
+        }
+        code_slice[0x100..].to_vec()
+    } else {
+        code_slice.to_vec()
+    };
+
+    let tf = if matches!(stage, Stage::Vs | Stage::Gs) {
+        decode_tf_layout(ctl)
+    } else {
+        None
+    };
+    let early_z = stage == Stage::Fs && early_fragment_tests(ctl, &code);
 
     Ok(ExtractedShader {
         code,
         c1,
         early_z,
         arch: None,
+        nvn2_cs: None,
+        tf,
     })
 }
 
@@ -556,6 +865,8 @@ fn build_shader_job(
     code_path: PathBuf,
     c1: &[u8],
     arch: Option<&str>,
+    nvn2_cs: Option<[u32; 7]>,
+    tf: Option<&Value>,
     early_z: bool,
     fact: Option<&Value>,
     extra_attr: &HashMap<u32, Value>,
@@ -563,6 +874,12 @@ fn build_shader_job(
     let mut job = ShaderJob::new_vulkan(key.to_string(), stage, code_path, c1);
     if let Some(a) = arch {
         job.arch = Some(a.to_string());
+    }
+    if let Some(cs_info) = nvn2_cs {
+        job.nvn2_cs = Some(cs_info);
+    }
+    if let Some(tf_val) = tf {
+        job.tf = Some(tf_val.clone());
     }
     if early_z {
         job.early_fragment_tests = Some(true);
@@ -627,11 +944,15 @@ fn fact_local_and_shared(fact: Option<&Value>) -> ([u16; 3], u32) {
     (local, shared)
 }
 
-fn finished_to_shard_and_lib(
+/// Appends a finished shader directly to `appender`, returning a `LibraryEntryInput` whose
+/// module payloads are `BlobSource::FileSlice` pointing into the shard file (avoiding keeping
+/// raw SPIR-V buffers in RAM for cold builds).
+fn flush_finished_to_shard(
     fs: FinishedShader,
     stamp: &ShardStamp,
     pairs_tag: Option<String>,
-) -> (ShardWriteItem, LibraryEntryInput, Value) {
+    appender: &mut ShardAppender,
+) -> Result<(LibraryEntryInput, Value), ShaderChainError> {
     let mods_meta: Vec<[u64; 4]> = fs
         .modules
         .iter()
@@ -673,21 +994,41 @@ fn finished_to_shard_and_lib(
             .as_ref()
             .map(|s| s.iter().copied().collect::<Vec<_>>()),
         refl: Some(refl_json),
-        modules: mods_meta,
+        modules: mods_meta.clone(),
         reused: None,
     };
-    let payloads: Vec<Vec<u8>> = fs.modules.iter().map(|m| m.stored.clone()).collect();
-    let key_u64 = parse_key(&fs.key).unwrap_or(0);
-    let lib_mods: Vec<ModuleWriteSpec> = fs
-        .modules
-        .into_iter()
-        .map(|m| ModuleWriteSpec {
-            variant: m.variant,
-            decompressed_size: m.raw_size,
-            codec: m.codec,
-            payload: BlobSource::Bytes(m.stored),
-        })
-        .collect();
+    let payloads: Vec<Vec<u8>> = fs.modules.into_iter().map(|m| m.stored).collect();
+    let shard_item = ShardWriteItem {
+        head,
+        module_payloads: payloads,
+    };
+    let mut mod_off = appender.append(&shard_item)?;
+    let shard_path = appender.path().to_path_buf();
+    let mut lib_mods = Vec::with_capacity(mods_meta.len());
+    for m in &mods_meta {
+        let variant = u8::try_from(m[0])
+            .map_err(|_| ShaderChainError::Format(format!("invalid variant {}", m[0])))?;
+        let raw_size = u32::try_from(m[1])
+            .map_err(|_| ShaderChainError::Format(format!("invalid module size {}", m[1])))?;
+        let len = m[2];
+        let codec = u8::try_from(m[3])
+            .map_err(|_| ShaderChainError::Format(format!("invalid codec {}", m[3])))?;
+        let next_off = mod_off
+            .checked_add(len)
+            .ok_or_else(|| ShaderChainError::Format("shard module offset overflow".into()))?;
+        lib_mods.push(ModuleWriteSpec {
+            variant,
+            decompressed_size: raw_size,
+            codec,
+            payload: BlobSource::FileSlice {
+                path: shard_path.clone(),
+                offset: mod_off,
+                len,
+            },
+        });
+        mod_off = next_off;
+    }
+    let key_u64 = parse_key(&fs.key)?;
     let lib_entry = LibraryEntryInput {
         key: key_u64,
         entry: fs.entry,
@@ -709,14 +1050,7 @@ fn finished_to_shard_and_lib(
         "vs_pad": fs.vs_pad,
         "entry_hash": fs.entry_hash,
     });
-    (
-        ShardWriteItem {
-            head,
-            module_payloads: payloads,
-        },
-        lib_entry,
-        idx_val,
-    )
+    Ok((lib_entry, idx_val))
 }
 
 fn shard_entry_to_lib(
@@ -742,18 +1076,22 @@ fn shard_entry_to_lib(
     let mut mod_off = loc.mod_off;
     let mut modules = Vec::with_capacity(loc.head.modules.len());
     for m in &loc.head.modules {
+        let variant = u8::try_from(m[0]).ok()?;
+        let decompressed_size = u32::try_from(m[1]).ok()?;
         let len = m[2];
+        let codec = u8::try_from(m[3]).ok()?;
+        let next_off = mod_off.checked_add(len)?;
         modules.push(ModuleWriteSpec {
-            variant: m[0] as u8,
-            decompressed_size: m[1] as u32,
-            codec: m[3] as u8,
+            variant,
+            decompressed_size,
+            codec,
             payload: BlobSource::FileSlice {
                 path: loc.path.clone(),
                 offset: mod_off,
                 len,
             },
         });
-        mod_off += len;
+        mod_off = next_off;
     }
     let key_u64 = parse_key(&loc.head.key).ok()?;
     let ps_in = loc
@@ -788,11 +1126,46 @@ fn shard_entry_to_lib(
     ))
 }
 
-fn raw_entry_to_lib(
-    raw: shader_chain::library::RawLibraryEntry,
+fn delta_entry_to_lib(
+    raw: RawLibraryEntry,
     manifest_hash: &str,
-) -> Option<(LibraryEntryInput, Value)> {
+    src_index: Option<&HashMap<String, Value>>,
+) -> Option<(LibraryEntryInput, Value, Option<BTreeSet<u32>>)> {
     let key_u64 = parse_key(&raw.key).ok()?;
+    let parsed_entry = DmshVkEntry::from_bytes(&raw.entry);
+    let stage_opt = Stage::from_u8(parsed_entry.stage);
+
+    let mut ps_inputs = None;
+    if stage_opt == Some(Stage::Fs)
+        && let Some(base_mod) = raw.modules.iter().find(|m| m.variant == DMSH_VK_MOD_BASE)
+        && let Ok(spv_bytes) =
+            decode_module_bytes(&base_mod.stored, base_mod.codec, &raw_only_decompress)
+        && let Ok(module) = SpvModule::parse(&spv_bytes)
+        && let Ok(locs) = extract_ps_input_locations(&module)
+    {
+        ps_inputs = Some(locs);
+    }
+
+    let idx_val = if let Some(val) = src_index.and_then(|m| m.get(&raw.key)) {
+        let mut carried = val.clone();
+        if let Some(obj) = carried.as_object_mut() {
+            obj.entry("entry_hash".to_string())
+                .or_insert_with(|| json!(manifest_hash));
+        }
+        carried
+    } else {
+        json!({
+            "stage": stage_opt.map_or("?", |s| s.as_short_name()),
+            "flags": parsed_entry.flags,
+            "uint_mask": parsed_entry.uint_mask,
+            "caps": [],
+            "exts": [],
+            "drv_reads": {},
+            "vs_pad": [],
+            "entry_hash": manifest_hash,
+        })
+    };
+
     let modules = raw
         .modules
         .into_iter()
@@ -803,10 +1176,6 @@ fn raw_entry_to_lib(
             payload: BlobSource::Bytes(m.stored),
         })
         .collect();
-    let idx_val = json!({
-        "reused_delta": true,
-        "entry_hash": manifest_hash,
-    });
     Some((
         LibraryEntryInput {
             key: key_u64,
@@ -820,13 +1189,29 @@ fn raw_entry_to_lib(
             modules,
         },
         idx_val,
+        ps_inputs,
     ))
+}
+
+fn load_sibling_index_shaders(lib_path: &Path) -> Option<HashMap<String, Value>> {
+    let idx_path = lib_path.parent()?.join("index.json");
+    let text = fs::read_to_string(idx_path).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let map = v
+        .get("shaders")?
+        .as_object()?
+        .iter()
+        .map(|(k, val)| (k.clone(), val.clone()))
+        .collect();
+    Some(map)
 }
 
 fn discover_delta_libraries(
     cache_root: Option<&Path>,
     current_vk_chain: &str,
-) -> Vec<LibraryReader> {
+    title_id: &str,
+    abi: &str,
+) -> Vec<(LibraryReader, Option<HashMap<String, Value>>)> {
     let Some(root) = cache_root else {
         return Vec::new();
     };
@@ -851,7 +1236,18 @@ fn discover_delta_libraries(
     paths.sort_by_key(|a| std::cmp::Reverse(a.0));
     paths
         .into_iter()
-        .filter_map(|(_, p)| LibraryReader::open(&p).ok())
+        .filter_map(|(_, p)| {
+            let reader = LibraryReader::open(&p).ok()?;
+            if reader.game() != title_id
+                || reader.header.subgroup_size != DMSH_VK_SUBGROUP_SIZE
+                || reader.header.ssbo_align != DMSH_VK_SSBO_ALIGN
+                || reader.abi() != abi
+            {
+                return None;
+            }
+            let idx = load_sibling_index_shaders(&p);
+            Some((reader, idx))
+        })
         .collect()
 }
 
@@ -899,8 +1295,58 @@ struct PreparedJob {
     c1: Vec<u8>,
     early_z: bool,
     arch: Option<String>,
+    nvn2_cs: Option<[u32; 7]>,
+    tf: Option<Value>,
     tess_modes: Option<[Option<u32>; 3]>,
     fact: Option<Value>,
+}
+
+struct ShardWriterState {
+    dir: PathBuf,
+    next_seq: usize,
+    active: Option<ShardAppender>,
+    in_active: usize,
+}
+
+impl ShardWriterState {
+    fn new(dir: PathBuf) -> Self {
+        let next_seq = next_shard_seq(&dir);
+        Self {
+            dir,
+            next_seq,
+            active: None,
+            in_active: 0,
+        }
+    }
+
+    fn append_finished(
+        &mut self,
+        fs: FinishedShader,
+        stamp: &ShardStamp,
+        pairs_tag: Option<String>,
+    ) -> Result<(LibraryEntryInput, Value), ShaderChainError> {
+        if self.active.is_none() || self.in_active >= SHARD_CHUNK {
+            self.flush()?;
+            fs::create_dir_all(&self.dir)?;
+            let path = self.dir.join(format!("b_{:04}.rb", self.next_seq));
+            self.next_seq += 1;
+            let (app, _) = ShardAppender::open(&path)?;
+            self.active = Some(app);
+            self.in_active = 0;
+        }
+        let app = self.active.as_mut().unwrap();
+        let out = flush_finished_to_shard(fs, stamp, pairs_tag, app)?;
+        self.in_active += 1;
+        Ok(out)
+    }
+
+    fn flush(&mut self) -> Result<(), ShaderChainError> {
+        if let Some(mut app) = self.active.take() {
+            app.flush()?;
+        }
+        self.in_active = 0;
+        Ok(())
+    }
 }
 
 impl ShaderChainRunner for ShaderChainEngine {
@@ -916,7 +1362,8 @@ impl ShaderChainRunner for ShaderChainEngine {
             return Err("cancelled".to_string());
         }
 
-        let (chain, vk_chain, abi) = resolve_chain_ids(&self.config);
+        validate_title_id(&req.title_id)?;
+        let (chain, vk_chain, abi) = resolve_chain_ids(&self.config)?;
         let out_dir = req.out_shaders_dir.join(format!("v-{vk_chain}"));
         let out_dir_str = out_dir.to_string_lossy().into_owned();
         let cache_root = self
@@ -924,10 +1371,16 @@ impl ShaderChainRunner for ShaderChainEngine {
             .shader_cache
             .as_deref()
             .map(|c| c.join(&req.title_id));
-        let shard_dir = cache_root
-            .as_deref()
-            .map(|c| c.join(format!("v-{vk_chain}")).join("shards"))
-            .unwrap_or_else(|| out_dir.join("shards"));
+
+        // Keep temporary shards out of the final pack directory when no persistent cache is configured.
+        let (shard_dir, _temp_shards_guard) = match cache_root.as_deref() {
+            Some(c) => (c.join(format!("v-{vk_chain}")).join("shards"), None),
+            None => {
+                let tmp_shards = out_dir.join(format!(".shards_{}", std::process::id()));
+                let _ = fs::remove_dir_all(&tmp_shards);
+                (tmp_shards.clone(), Some(TempDirGuard(tmp_shards)))
+            }
+        };
 
         // 1. Resolve translator and validator mode.
         let translator: Arc<dyn ShaderTranslator> = if let Some(ref t) = self.config.translator {
@@ -960,6 +1413,10 @@ impl ShaderChainRunner for ShaderChainEngine {
         let mut pkg_indices: HashMap<String, (PathBuf, Vec<(u64, u64)>)> = HashMap::new();
         let mut unique_rows: BTreeMap<String, (String, usize, Stage)> = BTreeMap::new();
         for row in map_rows {
+            if cancel.is_cancelled() {
+                return Err("cancelled".to_string());
+            }
+            validate_pkg_filename(&row.package)?;
             if unique_rows.contains_key(&row.key) {
                 continue;
             }
@@ -968,7 +1425,7 @@ impl ShaderChainRunner for ShaderChainEngine {
             if !pkg_indices.contains_key(&row.package) {
                 let p = pkg_dir.join(&row.package);
                 if p.is_file() {
-                    let idx = index_btcd_file(&p)?;
+                    let idx = index_btcd_file(&p, cancel.as_atomic())?;
                     pkg_indices.insert(row.package.clone(), (p, idx));
                 }
             }
@@ -1014,79 +1471,132 @@ impl ShaderChainRunner for ShaderChainEngine {
         let mut done_keys: HashSet<String> = HashSet::new();
         let mut ps_inputs_map: HashMap<String, BTreeSet<u32>> = HashMap::new();
 
-        // 3. Resumable `.rb` shard cache lookup.
-        sink.emit(
-            &BuildEvent::new("shader_build", "shard_scan", elapsed())
-                .with_progress(0, total as u64)
-                .with_pack(&req.title_id, &out_dir_str),
-        );
-        let mut shard_index = ShardIndex::new();
-        let cut = shard_index.refresh(&shard_dir, &stamp, &pair_tags, true);
-        if !cut.is_empty() {
+        // 3. Resumable `.rb` shard cache lookup (only when persistent cache is configured).
+        if cache_root.is_some() {
             sink.emit(
-                &BuildEvent::new("shader_build", "warning", elapsed())
-                    .with_message(format!(
-                        "removed {} corrupt shard(s): {}",
-                        cut.len(),
-                        cut.join(", ")
-                    ))
+                &BuildEvent::new("shader_build", "shard_scan", elapsed())
+                    .with_progress(0, total as u64)
                     .with_pack(&req.title_id, &out_dir_str),
             );
-        }
-        for job in &ordered {
-            if let Some(loc) = shard_index.get(&job.key)
-                && loc.head.st == "ok"
-                && let Some((ent, idx_val, ps_in)) = shard_entry_to_lib(loc)
-            {
-                if let Some(ps) = ps_in {
-                    ps_inputs_map.insert(job.key.clone(), ps);
+            let mut shard_index = ShardIndex::new();
+            let cut = shard_index
+                .refresh_with_cancel(
+                    &shard_dir,
+                    &stamp,
+                    &pair_tags,
+                    true,
+                    Some(cancel.as_atomic()),
+                )
+                .map_err(|e| match e {
+                    ShaderChainError::Cancelled => "cancelled".to_string(),
+                    other => other.to_string(),
+                })?;
+            if !cut.is_empty() {
+                sink.emit(
+                    &BuildEvent::new("shader_build", "warning", elapsed())
+                        .with_message(format!(
+                            "removed {} corrupt shard(s): {}",
+                            cut.len(),
+                            cut.join(", ")
+                        ))
+                        .with_pack(&req.title_id, &out_dir_str),
+                );
+            }
+            for job in &ordered {
+                if let Some(loc) = shard_index.get(&job.key)
+                    && loc.head.st == "ok"
+                    && let Some((ent, idx_val, ps_in)) = shard_entry_to_lib(loc)
+                {
+                    if let Some(ps) = ps_in {
+                        ps_inputs_map.insert(job.key.clone(), ps);
+                    }
+                    index_map.insert(job.key.clone(), idx_val);
+                    lib_entries.push(ent);
+                    done_keys.insert(job.key.clone());
                 }
-                index_map.insert(job.key.clone(), idx_val);
-                lib_entries.push(ent);
-                done_keys.insert(job.key.clone());
             }
         }
 
-        // 4. Optional delta manifest reuse from older cached libraries.
+        // 4. Optional validated delta manifest reuse from compatible older cached libraries.
         if let Some(manifest) = load_delta_manifest(req.profile_dir.as_deref()) {
-            let candidates = delta::reuse_candidates(
-                Some(&manifest),
-                &ordered.iter().map(|j| j.key.clone()).collect::<Vec<_>>(),
-                &done_keys,
-            );
-            if !candidates.is_empty() {
-                let older_libs = discover_delta_libraries(cache_root.as_deref(), &vk_chain);
-                if !older_libs.is_empty() {
-                    sink.emit(
-                        &BuildEvent::new("shader_build", "delta", elapsed())
-                            .with_pack(&req.title_id, &out_dir_str)
-                            .with_message(format!(
-                                "checking {} delta candidates across {} libs",
-                                candidates.len(),
-                                older_libs.len()
-                            )),
+            let manifest_ok = manifest.game == req.title_id
+                && manifest.version == vk_chain
+                && manifest.inputs == inputs_digest;
+            if !manifest_ok {
+                sink.emit(
+                    &BuildEvent::new("shader_build", "warning", elapsed())
+                        .with_message(format!(
+                            "ignoring stale {MANIFEST} (game={} version={} inputs={})",
+                            manifest.game, manifest.version, manifest.inputs
+                        ))
+                        .with_pack(&req.title_id, &out_dir_str),
+                );
+            } else {
+                let candidates = delta::reuse_candidates(
+                    Some(&manifest),
+                    &ordered.iter().map(|j| j.key.clone()).collect::<Vec<_>>(),
+                    &done_keys,
+                );
+                if !candidates.is_empty() {
+                    let older_with_idx = discover_delta_libraries(
+                        cache_root.as_deref(),
+                        &vk_chain,
+                        &req.title_id,
+                        &abi,
                     );
-                    for key in candidates {
-                        if cancel.is_cancelled() {
-                            return Err("cancelled".to_string());
-                        }
-                        let (matched, entry_opt, _errs) =
-                            delta::find_entry(&manifest, &key, &older_libs, &raw_only_decompress);
-                        if matched.is_some()
-                            && let Some(raw_ent) = entry_opt
-                            && let Some(h) = manifest.hashes.get(&key)
-                            && let Some((lib_ent, idx_val)) = raw_entry_to_lib(raw_ent, h)
-                        {
-                            index_map.insert(key.clone(), idx_val);
-                            lib_entries.push(lib_ent);
-                            done_keys.insert(key);
+                    if !older_with_idx.is_empty() {
+                        sink.emit(
+                            &BuildEvent::new("shader_build", "delta", elapsed())
+                                .with_pack(&req.title_id, &out_dir_str)
+                                .with_message(format!(
+                                    "checking {} delta candidates across {} libs",
+                                    candidates.len(),
+                                    older_with_idx.len()
+                                )),
+                        );
+                        let idx_by_ver: HashMap<String, &HashMap<String, Value>> = older_with_idx
+                            .iter()
+                            .filter_map(|(r, idx)| idx.as_ref().map(|m| (r.version(), m)))
+                            .collect();
+                        let readers: Vec<LibraryReader> = older_with_idx
+                            .iter()
+                            .map(|(r, _)| LibraryReader {
+                                path: r.path.clone(),
+                                file_size: r.file_size,
+                                header: r.header,
+                                index: r.index.clone(),
+                            })
+                            .collect();
+                        for key in candidates {
+                            if cancel.is_cancelled() {
+                                return Err("cancelled".to_string());
+                            }
+                            let (matched, entry_opt, _errs) =
+                                delta::find_entry(&manifest, &key, &readers, &raw_only_decompress);
+                            if let Some(matched_ver) = matched
+                                && let Some(raw_ent) = entry_opt
+                                && let Some(h) = manifest.hashes.get(&key)
+                                && let Some((lib_ent, idx_val, ps_in)) = delta_entry_to_lib(
+                                    raw_ent,
+                                    h,
+                                    idx_by_ver.get(&matched_ver).copied(),
+                                )
+                            {
+                                if let Some(ps) = ps_in {
+                                    ps_inputs_map.insert(key.clone(), ps);
+                                }
+                                index_map.insert(key.clone(), idx_val);
+                                lib_entries.push(lib_ent);
+                                done_keys.insert(key);
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 5. Translate & finish remaining shaders (phase 1: non-VS, phase 2: VS).
+        // 5. Translate & finish remaining shaders on a SINGLE Rayon pool, streaming each
+        //    finished shader straight into a `.rb` shard and storing only `FileSlice` references.
         let remaining: Vec<ShaderJobEntry> = ordered
             .iter()
             .filter(|j| !done_keys.contains(&j.key))
@@ -1101,157 +1611,156 @@ impl ShaderChainRunner for ShaderChainEngine {
                 .map_err(|e| format!("create work dir {}: {e}", work_root.display()))?;
             let _work_guard = TempDirGuard(work_root.clone());
 
-            let (non_vs, vs) = partition_phases(&remaining);
             let batch_size = self.config.batch_size.max(1);
-            let mut shard_seq = next_shard_seq(&shard_dir);
-            let mut shard_buf: Vec<ShardWriteItem> = Vec::new();
-            let mut flush_shards = |buf: &mut Vec<ShardWriteItem>| -> Result<(), String> {
-                if buf.is_empty() {
-                    return Ok(());
-                }
-                fs::create_dir_all(&shard_dir)
-                    .map_err(|e| format!("create shard dir {}: {e}", shard_dir.display()))?;
-                let shard_path = shard_dir.join(format!("b_{shard_seq:04}.rb"));
-                shard_seq += 1;
-                let (mut app, _) = ShardAppender::open(&shard_path).map_err(|e| e.to_string())?;
-                for item in buf.drain(..) {
-                    app.append(&item).map_err(|e| e.to_string())?;
-                }
-                app.flush().map_err(|e| e.to_string())?;
-                Ok(())
+            let prepared_map: Mutex<HashMap<String, PreparedJob>> = Mutex::new(HashMap::new());
+            let xlate_err_map: Mutex<HashMap<String, String>> = Mutex::new(HashMap::new());
+            let shard_state = Mutex::new(ShardWriterState::new(shard_dir.clone()));
+            let lib_entries_mtx = Mutex::new(lib_entries);
+            let index_mtx = Mutex::new(index_map);
+            let done_counter = std::sync::atomic::AtomicUsize::new(0);
+            let compressor = RawCompressor;
+
+            let pipe_cfg = PipelineConfig {
+                workers: req.jobs.max(1),
+                cancel: cancel.arc_flag(),
+                validator: Arc::clone(&validator),
+                compressor: Arc::new(RawCompressor),
+                progress: Arc::new(NoopProgressSink),
             };
 
-            let completed_new = AtomicUsize::new(0);
-            for phase in [non_vs, vs] {
-                if phase.is_empty() {
-                    continue;
-                }
-                if cancel.is_cancelled() {
-                    return Err("cancelled".to_string());
-                }
-
-                let mut prepared: HashMap<String, PreparedJob> =
-                    HashMap::with_capacity(phase.len());
-                let mut xlate_errors: HashMap<String, String> = HashMap::new();
-                for (chunk_idx, chunk) in phase.chunks(batch_size).enumerate() {
-                    if cancel.is_cancelled() {
-                        return Err("cancelled".to_string());
-                    }
-                    let mut batch_jobs = Vec::with_capacity(chunk.len());
-                    for entry in chunk {
-                        let Some((pkg_path, offsets)) = pkg_indices.get(&entry.source_file) else {
-                            xlate_errors.insert(
-                                entry.key.clone(),
-                                format!("missing package {}", entry.source_file),
-                            );
-                            continue;
-                        };
-                        let Some(&(rec_off, rec_len)) = offsets.get(entry.record_index) else {
-                            xlate_errors.insert(
-                                entry.key.clone(),
-                                format!("record {} out of range", entry.record_index),
-                            );
-                            continue;
-                        };
-                        let rec = read_btcd_record(pkg_path, rec_off, rec_len)?;
-                        let ExtractedShader {
-                            code,
-                            c1,
-                            early_z,
-                            arch,
-                        } = extract_code_and_c1(&rec, entry.stage)?;
-                        let tess_modes = if entry.stage == Stage::Tes
-                            && rec.windows(4).any(|w| w == CTL_MAGIC_BYTES)
-                        {
-                            tess_mode_read(&rec)
-                        } else {
-                            None
-                        };
-                        let code_path = work_root.join(format!("{}.bin", entry.key));
-                        fs::write(&code_path, &code)
-                            .map_err(|e| format!("write {}: {e}", code_path.display()))?;
-                        let fact = facts.get(&entry.key).cloned();
-                        batch_jobs.push(build_shader_job(
-                            &entry.key,
-                            entry.stage,
-                            code_path.clone(),
-                            &c1,
-                            arch.as_deref(),
-                            early_z,
-                            fact.as_ref(),
-                            &HashMap::new(),
-                        ));
-                        prepared.insert(
-                            entry.key.clone(),
-                            PreparedJob {
-                                code_path,
+            let pipe_res = run_two_phase_pipeline_streaming(
+                &remaining,
+                &pipe_cfg,
+                &ps_inputs_map,
+                |phase_jobs| {
+                    let mut handles: HashMap<String, File> = HashMap::new();
+                    let mut prep_guard = prepared_map.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut err_guard = xlate_err_map.lock().unwrap_or_else(|e| e.into_inner());
+                    for (chunk_idx, chunk) in phase_jobs.chunks(batch_size).enumerate() {
+                        if cancel.is_cancelled() {
+                            return Err(ShaderChainError::Cancelled);
+                        }
+                        let mut batch_jobs = Vec::with_capacity(chunk.len());
+                        for entry in chunk {
+                            let Some((pkg_path, offsets)) = pkg_indices.get(&entry.source_file)
+                            else {
+                                err_guard.insert(
+                                    entry.key.clone(),
+                                    format!("missing package {}", entry.source_file),
+                                );
+                                continue;
+                            };
+                            let Some(&(rec_off, rec_len)) = offsets.get(entry.record_index) else {
+                                err_guard.insert(
+                                    entry.key.clone(),
+                                    format!("record {} out of range", entry.record_index),
+                                );
+                                continue;
+                            };
+                            let rec = read_btcd_record_cached(
+                                &mut handles,
+                                &entry.source_file,
+                                pkg_path,
+                                rec_off,
+                                rec_len,
+                            )
+                            .map_err(ShaderChainError::Format)?;
+                            let ExtractedShader {
+                                code,
                                 c1,
                                 early_z,
                                 arch,
-                                tess_modes,
-                                fact,
-                            },
-                        );
-                    }
-                    if !batch_jobs.is_empty() {
-                        let tag = format!("p_{chunk_idx}_{}", chunk[0].key);
-                        let out = translator.translate_batch(&batch_jobs, &work_root, &tag)?;
-                        if out.return_code != 0 && out.return_code != 1 {
-                            return Err(format!(
-                                "translator failed with exit code {} on batch {tag}: {}",
-                                out.return_code,
-                                out.log.lines().last().unwrap_or("")
+                                nvn2_cs,
+                                tf,
+                            } = extract_code_and_c1(&entry.key, &rec, entry.stage)
+                                .map_err(ShaderChainError::Format)?;
+                            let tess_modes = if entry.stage == Stage::Tes
+                                && rec.windows(4).any(|w| w == CTL_MAGIC_BYTES)
+                            {
+                                tess_mode_read(&rec)
+                            } else {
+                                None
+                            };
+                            let code_path = work_root.join(format!("{}.bin", entry.key));
+                            fs::write(&code_path, &code)?;
+                            let fact = facts.get(&entry.key).cloned();
+                            batch_jobs.push(build_shader_job(
+                                &entry.key,
+                                entry.stage,
+                                code_path.clone(),
+                                &c1,
+                                arch.as_deref(),
+                                nvn2_cs,
+                                tf.as_ref(),
+                                early_z,
+                                fact.as_ref(),
+                                &HashMap::new(),
                             ));
+                            prep_guard.insert(
+                                entry.key.clone(),
+                                PreparedJob {
+                                    code_path,
+                                    c1,
+                                    early_z,
+                                    arch,
+                                    nvn2_cs,
+                                    tf,
+                                    tess_modes,
+                                    fact,
+                                },
+                            );
                         }
-                        for (k, v) in parse_xlate_errors(&out.log) {
-                            xlate_errors.insert(k, v);
+                        if !batch_jobs.is_empty() {
+                            let tag = format!("p_{chunk_idx}_{}", chunk[0].key);
+                            let out = translator
+                                .translate_batch(&batch_jobs, &work_root, &tag)
+                                .map_err(ShaderChainError::Format)?;
+                            if out.return_code != 0 && out.return_code != 1 {
+                                return Err(ShaderChainError::Format(format!(
+                                    "translator failed with exit code {} on batch {tag}: {}",
+                                    out.return_code,
+                                    out.log.lines().last().unwrap_or("")
+                                )));
+                            }
+                            for (k, v) in parse_xlate_errors(&out.log) {
+                                err_guard.insert(k, v);
+                            }
                         }
                     }
-                }
-
-                let ps_snapshot = &ps_inputs_map;
-                let prepared_ref = &prepared;
-                let xlate_err_ref = &xlate_errors;
-                let pairs_ref = &pairs;
-                let work_ref = &work_root;
-                let val_ref = validator.as_ref();
-                let translator_ref = translator.as_ref();
-                let done_ref = &completed_new;
-                let title_id = req.title_id.as_str();
-                let out_str = out_dir_str.as_str();
-                let compressor = RawCompressor;
-
-                let pipe_cfg = PipelineConfig {
-                    workers: req.jobs.max(1),
-                    cancel: cancel.arc_flag(),
-                    validator: Arc::clone(&validator),
-                    compressor: Arc::new(RawCompressor),
-                    progress: Arc::new(NoopProgressSink),
-                };
-
-                let phase_results = run_two_phase_pipeline(phase, &pipe_cfg, |job, _, val_ctx| {
+                    Ok(())
+                },
+                |job, ps_snapshot, val_ctx| {
                     let key = &job.key;
                     let res = (|| -> Result<FinishOutcome, ShaderChainError> {
-                        if let Some(err_msg) = xlate_err_ref.get(key) {
+                        if let Some(err_msg) = xlate_err_map
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(key)
+                            .cloned()
+                        {
                             return Ok(FinishOutcome::NeedsFallback {
                                 reason: format!("translation failed: {err_msg}"),
                             });
                         }
-                        let Some(prep) = prepared_ref.get(key) else {
+                        let prep_opt = prepared_map
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(key);
+                        let Some(prep) = prep_opt else {
                             return Ok(FinishOutcome::NeedsFallback {
                                 reason: "missing prepared shader job".to_string(),
                             });
                         };
-                        let spv_path = work_ref.join(format!("{key}.spv"));
+                        let spv_path = work_root.join(format!("{key}.spv"));
                         if !spv_path.is_file() {
                             return Ok(FinishOutcome::NeedsFallback {
                                 reason: "translator did not produce .spv output".to_string(),
                             });
                         }
                         let spirv = fs::read(&spv_path)?;
-                        let tres = read_translator_res(&work_ref.join(format!("{key}.res.json")));
+                        let tres = read_translator_res(&work_root.join(format!("{key}.res.json")));
                         let (local, shared) = fact_local_and_shared(prep.fact.as_ref());
-                        let paired_ps_keys: Vec<String> = pairs_ref
+                        let paired_ps_keys: Vec<String> = pairs
                             .get(key)
                             .map(|s| s.iter().cloned().collect())
                             .unwrap_or_default();
@@ -1264,113 +1773,113 @@ impl ShaderChainRunner for ShaderChainEngine {
                             local,
                             shared,
                             early_fragment_tests: prep.early_z,
-                            has_tf: false,
+                            has_tf: prep.tf.is_some(),
                             no_facts: prep.fact.is_none(),
                             dual_want: false,
                             tess_modes: prep.tess_modes,
                             mesh_prim_locs: Vec::new(),
-                            paired_ps_keys: paired_ps_keys.clone(),
+                            paired_ps_keys,
                             known_attr_locs: HashSet::new(),
                         };
-                        let outcome =
-                            finish_shader(&fin_in, ps_snapshot, &compressor, val_ctx, val_ref)?;
+                        let outcome = finish_shader(
+                            &fin_in,
+                            ps_snapshot,
+                            &compressor,
+                            val_ctx,
+                            validator.as_ref(),
+                        )?;
                         match outcome {
                             FinishOutcome::NeedsIntRetranslate { locations } => {
                                 let mut extra_attr = HashMap::new();
                                 for loc in &locations {
                                     extra_attr.insert(*loc, json!({"type": "uint"}));
                                 }
-                                let retry_dir = work_ref.join(format!("int_{key}"));
+                                let retry_dir = work_root.join(format!("int_{key}"));
                                 let retry_job = build_shader_job(
                                     key,
                                     job.stage,
                                     prep.code_path.clone(),
                                     &prep.c1,
                                     prep.arch.as_deref(),
+                                    prep.nvn2_cs,
+                                    prep.tf.as_ref(),
                                     prep.early_z,
                                     prep.fact.as_ref(),
                                     &extra_attr,
                                 );
-                                match translator_ref.translate_batch(
+                                let retry_out = translator.translate_batch(
                                     &[retry_job],
                                     &retry_dir,
                                     &format!("int_{key}"),
-                                ) {
+                                );
+                                let outcome = match retry_out {
                                     Ok(out) if out.return_code == 0 || out.return_code == 1 => {
                                         let retry_spv_path = retry_dir.join(format!("{key}.spv"));
                                         if !retry_spv_path.is_file() {
-                                            let _ = fs::remove_dir_all(&retry_dir);
-                                            return Ok(FinishOutcome::NeedsFallback {
+                                            Ok(FinishOutcome::NeedsFallback {
                                                 reason: "int retranslate produced no .spv"
                                                     .to_string(),
-                                            });
+                                            })
+                                        } else {
+                                            let retry_spv = fs::read(&retry_spv_path)?;
+                                            let retry_res = read_translator_res(
+                                                &retry_dir.join(format!("{key}.res.json")),
+                                            );
+                                            let mut fin_retry = fin_in;
+                                            fin_retry.spirv = retry_spv;
+                                            fin_retry.res = retry_res;
+                                            fin_retry.known_attr_locs =
+                                                locations.into_iter().collect();
+                                            finish_shader(
+                                                &fin_retry,
+                                                ps_snapshot,
+                                                &compressor,
+                                                val_ctx,
+                                                validator.as_ref(),
+                                            )
                                         }
-                                        let retry_spv = fs::read(&retry_spv_path)?;
-                                        let retry_res = read_translator_res(
-                                            &retry_dir.join(format!("{key}.res.json")),
-                                        );
-                                        let _ = fs::remove_dir_all(&retry_dir);
-                                        let mut fin_retry = fin_in;
-                                        fin_retry.spirv = retry_spv;
-                                        fin_retry.res = retry_res;
-                                        fin_retry.known_attr_locs = locations.into_iter().collect();
-                                        finish_shader(
-                                            &fin_retry,
-                                            ps_snapshot,
-                                            &compressor,
-                                            val_ctx,
-                                            val_ref,
-                                        )
                                     }
-                                    Ok(out) => {
-                                        let _ = fs::remove_dir_all(&retry_dir);
-                                        Ok(FinishOutcome::NeedsFallback {
-                                            reason: format!(
-                                                "int retranslate failed (rc={})",
-                                                out.return_code
-                                            ),
-                                        })
-                                    }
-                                    Err(msg) => {
-                                        let _ = fs::remove_dir_all(&retry_dir);
-                                        Ok(FinishOutcome::NeedsFallback {
-                                            reason: format!("int retranslate error: {msg}"),
-                                        })
-                                    }
-                                }
+                                    Ok(out) => Ok(FinishOutcome::NeedsFallback {
+                                        reason: format!(
+                                            "int retranslate failed (rc={})",
+                                            out.return_code
+                                        ),
+                                    }),
+                                    Err(msg) => Ok(FinishOutcome::NeedsFallback {
+                                        reason: format!("int retranslate error: {msg}"),
+                                    }),
+                                };
+                                let _ = fs::remove_dir_all(&retry_dir);
+                                outcome
                             }
                             other => Ok(other),
                         }
                     })();
 
-                    let n = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                    let n = done_counter.fetch_add(1, Ordering::Relaxed) + 1;
                     sink.emit(
                         &BuildEvent::new("shader_build", "translate", elapsed())
                             .with_progress((reused_count + n) as u64, total as u64)
-                            .with_pack(title_id, out_str),
+                            .with_pack(&req.title_id, &out_dir_str),
                     );
                     res
-                })
-                .map_err(|e| match e {
-                    ShaderChainError::Cancelled => "cancelled".to_string(),
-                    other => other.to_string(),
-                })?;
-
-                for (key, outcome) in phase_results {
+                },
+                |key, outcome| {
                     match outcome {
                         FinishOutcome::Done(fs) => {
-                            if let Some(ref ps_in) = fs.ps_inputs {
-                                ps_inputs_map.insert(key.clone(), ps_in.clone());
-                            }
                             let ptag = pair_tags.get(&key).and_then(Clone::clone);
-                            let (shard_item, lib_ent, idx_val) =
-                                finished_to_shard_and_lib(*fs, &stamp, ptag);
-                            shard_buf.push(shard_item);
-                            if shard_buf.len() >= SHARD_CHUNK {
-                                flush_shards(&mut shard_buf)?;
-                            }
-                            lib_entries.push(lib_ent);
-                            index_map.insert(key, idx_val);
+                            let (lib_ent, idx_val) = shard_state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .append_finished(*fs, &stamp, ptag)?;
+                            lib_entries_mtx
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push(lib_ent);
+                            index_mtx
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(key, idx_val);
                         }
                         FinishOutcome::NeedsFallback { reason } => {
                             sink.emit(
@@ -1389,9 +1898,23 @@ impl ShaderChainRunner for ShaderChainEngine {
                             );
                         }
                     }
-                }
-            }
-            flush_shards(&mut shard_buf)?;
+                    Ok(())
+                },
+            );
+
+            shard_state
+                .into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .flush()
+                .map_err(|e| e.to_string())?;
+            pipe_res.map_err(|e| match e {
+                ShaderChainError::Cancelled => "cancelled".to_string(),
+                other => other.to_string(),
+            })?;
+            lib_entries = lib_entries_mtx
+                .into_inner()
+                .unwrap_or_else(|e| e.into_inner());
+            index_map = index_mtx.into_inner().unwrap_or_else(|e| e.into_inner());
         }
 
         if cancel.is_cancelled() {
@@ -1401,7 +1924,8 @@ impl ShaderChainRunner for ShaderChainEngine {
             return Err("no shaders compiled successfully into dmsh_vk.lib".to_string());
         }
 
-        // 6. 2-pass streaming dmsh_vk.lib + streaming index.json + inputs.tsv.
+        // 6. 2-pass streaming dmsh_vk.lib (with optional pre-rename verify_library) + streaming
+        //    index.json + inputs.tsv.
         fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
         let lib_path = out_dir.join(DMSH_VK_LIB_FILE);
         let meta =
@@ -1411,59 +1935,45 @@ impl ShaderChainRunner for ShaderChainEngine {
                 .with_progress(lib_entries.len() as u64, total as u64)
                 .with_pack(&req.title_id, &out_dir_str),
         );
-        let (_size, entry_count, mod_count) =
-            write_library(&lib_path, &meta, lib_entries, Some(cancel.as_atomic())).map_err(
-                |e| match e {
-                    ShaderChainError::Cancelled => "cancelled".to_string(),
-                    other => other.to_string(),
-                },
-            )?;
 
-        let index_path = out_dir.join("index.json");
-        sink.emit(
-            &BuildEvent::new("shader_build", "index", elapsed())
-                .with_progress(entry_count as u64, total as u64)
-                .with_pack(&req.title_id, &out_dir_str),
-        );
-        write_index_json(
-            &index_path,
-            &chain,
-            &vk_chain,
-            &req.title_id,
-            &inputs_digest,
-            index_map.iter().map(|(k, v)| (k.as_str(), v)),
-        )
-        .map_err(|e| e.to_string())?;
+        let check_val_lib: Option<Arc<SpirvValLib>> = if self.config.check_library {
+            match validator.as_ref() {
+                ValidatorMode::Library(lib) => Some(Arc::clone(lib)),
+                ValidatorMode::Disabled | ValidatorMode::LazyFallback { .. } => {
+                    if let Some(ref p) = self.config.spirv_val_lib {
+                        Some(Arc::new(SpirvValLib::load(p).map_err(|e| e.to_string())?))
+                    } else {
+                        None
+                    }
+                }
+            }
+        } else {
+            None
+        };
 
-        let inputs_tsv = format!(
-            "game\t{}\nchain\t{chain}\nvk_chain\t{vk_chain}\nabi\t{abi}\ninputs\t{inputs_digest}\nentries\t{entry_count}\nmodules\t{mod_count}\nreused\t{reused_count}\n",
-            req.title_id
-        );
-        atomic_write_bytes(&out_dir.join("inputs.tsv"), inputs_tsv.as_bytes())
-            .map_err(|e| format!("write inputs.tsv: {e}"))?;
-
-        if self.config.check_library {
-            let problems = match validator.as_ref() {
-                ValidatorMode::Library(lib) => {
+        let pre_check = |tmp_lib: &Path| -> Result<(), ShaderChainError> {
+            let problems = match check_val_lib.as_ref() {
+                Some(lib) => {
                     let lib = Arc::clone(lib);
-                    verify_library(
-                        &lib_path,
+                    verify_library_with_cancel(
+                        tmp_lib,
                         raw_only_decompress,
                         Some(move |bytes: &[u8]| {
                             let ctx = lib.create_context().map_err(|e| e.to_string())?;
                             ctx.validate(bytes)
                         }),
-                    )
+                        Some(cancel.as_atomic()),
+                    )?
                 }
-                ValidatorMode::Disabled | ValidatorMode::LazyFallback { .. } => verify_library(
-                    &lib_path,
+                None => verify_library_with_cancel(
+                    tmp_lib,
                     raw_only_decompress,
                     None::<fn(&[u8]) -> Result<(), String>>,
-                ),
-            }
-            .map_err(|e| e.to_string())?;
+                    Some(cancel.as_atomic()),
+                )?,
+            };
             if !problems.is_empty() {
-                return Err(format!(
+                return Err(ShaderChainError::Format(format!(
                     "dmsh_vk.lib check failed ({} problem(s)): {}",
                     problems.len(),
                     problems
@@ -1472,9 +1982,49 @@ impl ShaderChainRunner for ShaderChainEngine {
                         .cloned()
                         .collect::<Vec<_>>()
                         .join("; ")
-                ));
+                )));
             }
-        }
+            Ok(())
+        };
+
+        let (_size, entry_count, mod_count) = write_library_with_check(
+            &lib_path,
+            &meta,
+            lib_entries,
+            Some(cancel.as_atomic()),
+            self.config.check_library.then_some(&pre_check),
+        )
+        .map_err(|e| match e {
+            ShaderChainError::Cancelled => "cancelled".to_string(),
+            other => other.to_string(),
+        })?;
+
+        let index_path = out_dir.join("index.json");
+        sink.emit(
+            &BuildEvent::new("shader_build", "index", elapsed())
+                .with_progress(entry_count as u64, total as u64)
+                .with_pack(&req.title_id, &out_dir_str),
+        );
+        write_index_json_with_cancel(
+            &index_path,
+            &chain,
+            &vk_chain,
+            &req.title_id,
+            &inputs_digest,
+            index_map.iter().map(|(k, v)| (k.as_str(), v)),
+            Some(cancel.as_atomic()),
+        )
+        .map_err(|e| match e {
+            ShaderChainError::Cancelled => "cancelled".to_string(),
+            other => other.to_string(),
+        })?;
+
+        let inputs_tsv = format!(
+            "game\t{}\nchain\t{chain}\nvk_chain\t{vk_chain}\nabi\t{abi}\ninputs\t{inputs_digest}\nentries\t{entry_count}\nmodules\t{mod_count}\nreused\t{reused_count}\n",
+            req.title_id
+        );
+        atomic_write_bytes(&out_dir.join("inputs.tsv"), inputs_tsv.as_bytes())
+            .map_err(|e| format!("write inputs.tsv: {e}"))?;
 
         sink.emit(
             &BuildEvent::new("shader_build", "done", elapsed())
@@ -1519,6 +2069,57 @@ mod tests {
     }
 
     #[test]
+    fn resolve_chain_ids_fails_closed_when_missing() {
+        let cfg = ShaderChainConfig::default();
+        let err = resolve_chain_ids(&cfg).unwrap_err();
+        assert!(err.contains("DMSH_CHAIN"), "unexpected err: {err}");
+
+        let partial = ShaderChainConfig {
+            chain_id: Some("aaaaaaaaaaaa".to_string()),
+            ..Default::default()
+        };
+        let err2 = resolve_chain_ids(&partial).unwrap_err();
+        assert!(err2.contains("DMSH_VK_CHAIN"), "unexpected err: {err2}");
+
+        let partial2 = ShaderChainConfig {
+            chain_id: Some("aaaaaaaaaaaa".to_string()),
+            vk_chain_id: Some("bbbbbbbbbbbb".to_string()),
+            ..Default::default()
+        };
+        let err3 = resolve_chain_ids(&partial2).unwrap_err();
+        assert!(err3.contains("DMSH_VK_ABI"), "unexpected err: {err3}");
+    }
+
+    #[test]
+    fn package_filename_and_title_id_reject_path_traversal() {
+        assert!(validate_pkg_filename("vs_other.bin").is_ok());
+        assert!(validate_pkg_filename("ps_01.bin").is_ok());
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../vs.bin",
+            "sub/vs.bin",
+            "sub\\vs.bin",
+            "C:vs.bin",
+            "vs.txt",
+            "vs.bin\0x",
+        ] {
+            assert!(
+                validate_pkg_filename(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        assert!(validate_title_id("0100000000000000").is_ok());
+        for bad in ["", ".", "..", "../tid", "a/b", "a\\b", "c:tid", "a\0b"] {
+            assert!(
+                validate_title_id(bad).is_err(),
+                "expected rejection for title_id {bad:?}"
+            );
+        }
+    }
+
+    #[test]
     fn validator_mode_respects_no_val_and_env_lazy_fallback() {
         let cfg = ShaderChainConfig {
             no_val: true,
@@ -1554,5 +2155,55 @@ mod tests {
         fs::write(dir.join("b_0003.rb"), b"").unwrap();
         assert_eq!(next_shard_seq(&dir), 4);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nvn1_cs_nonzero_header_padding_fails_loudly() {
+        let mut code = vec![0u8; 0x120];
+        code[0..4].copy_from_slice(&[0x79, 0x56, 0x34, 0x12]);
+        code[0x40] = 0xAA; // non-zero in +0x30..+0x100
+        let ctl = vec![0u8; 0x880];
+        let mut rec = vec![0u8; 0x38];
+        rec[0..8].copy_from_slice(b"BTCDBTCD");
+        rec[0x28..0x2c].copy_from_slice(&(ctl.len() as u32).to_le_bytes());
+        rec[0x2c..0x30].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        rec.extend_from_slice(&code);
+        rec.extend_from_slice(&ctl);
+        let err = extract_code_and_c1("0000000000000001", &rec, Stage::Cs)
+            .err()
+            .expect("expected error for non-zero CS header padding");
+        assert!(err.contains("not all zero"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn nvn2_inst_len_and_cs_descriptors_match_dmsh_ampere() {
+        let mut code = vec![0u8; 0x200];
+        code[0..8].copy_from_slice(b"NVN2CODE");
+        code[0x100..0x104].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        let mut ctl = vec![0u8; 0xc0];
+        ctl[0..4].copy_from_slice(&[0x34, 0x12, 0x76, 0x98]);
+        ctl[4..8].copy_from_slice(&0xc9u32.to_le_bytes());
+        ctl[0x38..0x3c].copy_from_slice(&0xc0u32.to_le_bytes()); // inst_len < c1_start
+        ctl[0x40..0x44].copy_from_slice(&0x100u32.to_le_bytes()); // c1_start
+        ctl[0x44..0x48].copy_from_slice(&0x200u32.to_le_bytes()); // c1_end
+        ctl[0xa9] = 4;
+        ctl[0xb1] = 2;
+        ctl[0xb2] = 3;
+        ctl[0xb3] = 5;
+        ctl[0xb4] = 1;
+        ctl[0xb5] = 2;
+        ctl[0xba..0xbc].copy_from_slice(&0x400u16.to_le_bytes());
+        let mut rec = vec![0u8; 0x38];
+        rec[0..8].copy_from_slice(b"BTCDBTCD");
+        rec[0x28..0x2c].copy_from_slice(&(ctl.len() as u32).to_le_bytes());
+        rec[0x2c..0x30].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        rec.extend_from_slice(&code);
+        rec.extend_from_slice(&ctl);
+        let ex = extract_code_and_c1("0000000000000002", &rec, Stage::Cs).unwrap();
+        assert_eq!(ex.code.len(), 0xc0);
+        assert_eq!(ex.c1.len(), 0x100);
+        assert_eq!(&ex.c1[0..4], &[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(ex.arch.as_deref(), Some("sm86"));
+        assert_eq!(ex.nvn2_cs, Some([2, 3, 5, 0x400, 16, 1, 2]));
     }
 }

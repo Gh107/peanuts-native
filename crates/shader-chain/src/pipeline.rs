@@ -1078,6 +1078,48 @@ where
         + Send
         + Sync,
 {
+    let empty_ps = HashMap::new();
+    let results = std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
+    run_two_phase_pipeline_streaming(
+        jobs,
+        config,
+        &empty_ps,
+        |_| Ok(()),
+        process_one,
+        |key, outcome| {
+            results
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((key, outcome));
+            Ok(())
+        },
+    )?;
+    Ok(results.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Runs a two-phase (non-VS first with LPT, then VS with LPT) pipeline on a **single** Rayon
+/// thread pool, invoking `prepare_phase` before each phase (for batched translation) and
+/// streaming every completed outcome straight into `on_result` (so finished SPIR-V buffers are
+/// flushed to shards and dropped immediately rather than accumulating in RAM).
+pub fn run_two_phase_pipeline_streaming<P, F, C>(
+    jobs: &[ShaderJobEntry],
+    config: &PipelineConfig,
+    initial_ps_inputs: &HashMap<String, BTreeSet<u32>>,
+    mut prepare_phase: P,
+    process_one: F,
+    on_result: C,
+) -> Result<(), ShaderChainError>
+where
+    P: FnMut(&[ShaderJobEntry]) -> Result<(), ShaderChainError>,
+    F: Fn(
+            &ShaderJobEntry,
+            &HashMap<String, BTreeSet<u32>>,
+            Option<&SpirvValContext>,
+        ) -> Result<FinishOutcome, ShaderChainError>
+        + Send
+        + Sync,
+    C: Fn(String, FinishOutcome) -> Result<(), ShaderChainError> + Send + Sync,
+{
     let ordered = order_jobs(jobs);
     let (non_vs, vs) = partition_phases(&ordered);
     let total = ordered.len();
@@ -1088,9 +1130,7 @@ where
         .build()
         .map_err(|e| ShaderChainError::Format(format!("failed to create Rayon pool: {e}")))?;
 
-    let mut all_results: Vec<(String, FinishOutcome)> = Vec::with_capacity(total);
-    let mut ps_inputs: HashMap<String, BTreeSet<u32>> = HashMap::new();
-
+    let ps_inputs = std::sync::Mutex::new(initial_ps_inputs.clone());
     config.progress.on_phase("translate");
 
     for phase in [non_vs, vs] {
@@ -1100,45 +1140,45 @@ where
         if config.cancel.load(Ordering::Relaxed) {
             return Err(ShaderChainError::Cancelled);
         }
-        let ps_snapshot = &ps_inputs;
-        let phase_out: Vec<Result<(String, FinishOutcome), ShaderChainError>> =
-            pool.install(|| {
-                phase
-                    .par_iter()
-                    .map_init(
-                        || {
-                            config
-                                .validator
-                                .create_thread_context()
-                                .map_err(|e| e.to_string())
-                        },
-                        |val_ctx_res, job| {
-                            if config.cancel.load(Ordering::Relaxed) {
-                                return Err(ShaderChainError::Cancelled);
-                            }
-                            let val_ctx = val_ctx_res
-                                .as_ref()
-                                .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
-                            let outcome = process_one(job, ps_snapshot, val_ctx.as_ref())?;
-                            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                            config.progress.on_progress(n, total, "translate");
-                            Ok((job.key.clone(), outcome))
-                        },
-                    )
-                    .collect()
-            });
-
-        for item in phase_out {
-            let (key, outcome) = item?;
-            if let FinishOutcome::Done(ref fs) = outcome
-                && let Some(ref locs) = fs.ps_inputs
-            {
-                ps_inputs.insert(key.clone(), locs.clone());
-            }
-            all_results.push((key, outcome));
+        prepare_phase(phase)?;
+        if config.cancel.load(Ordering::Relaxed) {
+            return Err(ShaderChainError::Cancelled);
         }
+        let ps_snapshot = ps_inputs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let phase_err: Result<(), ShaderChainError> = pool.install(|| {
+            phase.par_iter().try_for_each_init(
+                || {
+                    config
+                        .validator
+                        .create_thread_context()
+                        .map_err(|e| e.to_string())
+                },
+                |val_ctx_res, job| {
+                    if config.cancel.load(Ordering::Relaxed) {
+                        return Err(ShaderChainError::Cancelled);
+                    }
+                    let val_ctx = val_ctx_res
+                        .as_ref()
+                        .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
+                    let outcome = process_one(job, &ps_snapshot, val_ctx.as_ref())?;
+                    if let FinishOutcome::Done(ref fs) = outcome
+                        && let Some(ref locs) = fs.ps_inputs
+                    {
+                        ps_inputs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(job.key.clone(), locs.clone());
+                    }
+                    on_result(job.key.clone(), outcome)?;
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    config.progress.on_progress(n, total, "translate");
+                    Ok(())
+                },
+            )
+        });
+        phase_err?;
     }
 
     config.progress.on_phase("done");
-    Ok(all_results)
+    Ok(())
 }
