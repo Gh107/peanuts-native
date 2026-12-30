@@ -155,3 +155,50 @@ fn promotes_the_secondary_index_zero_in_place_in_either_order() {
         m[loc..loc + 8].rotate_left(4);
     }
 }
+
+#[test]
+fn moves_a_split_secondary_as_one_source() {
+    let mut m = module(&[1, 1], Some(0));
+    let at = m
+        .iter()
+        .position(|&op| op == (4 << 16) | OP_DECORATE)
+        .unwrap();
+    m.splice(
+        at..at,
+        [
+            ins(15, &[4, 1, 0x6e69_616d, 0, 20, 21, 22]),
+            ins(16, &[1, 7]),
+            ins(OP_DECORATE, &[22, 31, 2]), // upper two components
+        ]
+        .concat(),
+    );
+    let var = m
+        .iter()
+        .position(|&op| op == (4 << 16) | OP_VARIABLE)
+        .unwrap();
+    m[var + 5] = 9;
+    m[var + 9] = 9;
+    m.splice(
+        var..var,
+        [ins(23, &[8, 4, 2]), ins(32, &[9, 3, 8])].concat(),
+    );
+    modules::validate(&m, "vulkan1.1");
+    let out = dual_src(&m).unwrap();
+    modules::validate(&out, "vulkan1.1");
+    assert_eq!(out.len(), m.len() + 4, "only one Index is new");
+    for id in [21, 22] {
+        assert!(
+            out.windows(4)
+                .any(|x| x == [4 << 16 | OP_DECORATE, id, 30, 0])
+        );
+        assert!(
+            out.windows(4)
+                .any(|x| x == [4 << 16 | OP_DECORATE, id, 32, 1])
+        );
+    }
+    assert!(
+        out.windows(4)
+            .any(|x| x == [4 << 16 | OP_DECORATE, 22, 31, 2])
+    );
+    assert!(dual_src(&out).is_err());
+}
