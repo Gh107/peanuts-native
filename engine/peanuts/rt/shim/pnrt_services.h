@@ -5,7 +5,7 @@
 //   shim_r5.cpp               Common::GetPowerStatus                                       -> PowerStatus
 //   core/perf_stats.h         PerfStats::GetTotals                                         -> ReadPerfTotals
 // The host's side is reached through weak C symbols (declared in the .cpp files): the Android host defines them (engine/gfx/vk_android/vka_readback.inc,
-// engine/peanuts/peanuts_services.c); a build without them (the PC test programs, unless a test defines its own) answers "unavailable" exactly as before.
+// crates/rt-companion/src/host/services.rs); a build without them (the PC test programs, unless a test defines its own) answers "unavailable" exactly as before.
 #pragma once
 
 #include <string>

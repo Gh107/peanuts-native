@@ -5,10 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-only"
 authors = ["davdxpx"]
-description = "A game's RomFS read straight from its NSP or XCI (archives::nx) behind libnximport's nximport_romfs_* C ABI, for engine/peanuts/nsp_romfs.py"
+description = "The importer on a computer (nximport_cli), and a game's RomFS read straight from its NSP or XCI behind the nximport_romfs_* C ABI, for engine/peanuts/nsp_romfs.py"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 archives = { path = "../archives" }
+
+[features]
+# the importer's C functions and the hooks of its tests (tests/native/import)
+c-tests = ["archives/test-hooks"]

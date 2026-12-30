@@ -1,0 +1,15 @@
+kind	name	function	commit	fate	where	test	why
+function	Java_dev_peanuts_Bridge_battery			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
+function	Java_dev_peanuts_Bridge_onlinePlayers			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_onlinePlayers	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	Java_dev_peanuts_Bridge_onlineState			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_onlineState	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	Java_dev_peanuts_Bridge_opMode			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_opMode	tests/test_companion_abi.py::Bridge.test_every_native_method_is_in_the_host	
+function	mono_ns			moved	crates/rt-companion/src/host/c.rs::now_ns	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	pn_companion_bind_services_api			moved	crates/rt-companion/src/host/runtime.rs::bind_api	tests/test_companion_host_old_c.py::TestCompanionHostOldC.test_same_as_the_old_c	
+function	pn_host_aoc_open			moved	crates/rt-companion/src/host/services.rs::pn_host_aoc_open	crates/rt-companion/src/host/services.rs::specs_of_add_on_content	
+function	pn_host_battery_set			moved	crates/rt-companion/src/host/services.rs::push_battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
+function	pn_host_perf_totals			moved	crates/rt-companion/src/host/services.rs::pn_host_perf_totals	crates/rt-companion/src/host/services.rs::totals_over_the_ring_of_gpu_times	
+function	pn_host_power			moved	crates/rt-companion/src/host/services.rs::pn_host_power	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
+function	pn_host_power_read			moved	crates/rt-companion/src/host/services.rs::battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
+function	pn_svc_battery_pct			moved	crates/rt-companion/src/host/services.rs::api_battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	
+function	pn_svc_frame_count			moved	crates/rt-companion/src/host/services.rs::api_frames	crates/rt-companion/src/host/services.rs::totals_over_the_ring_of_gpu_times	
+function	read_line			moved	crates/rt-companion/src/host/services.rs::battery	crates/rt-companion/src/host/services.rs::a_battery_that_was_pushed_and_the_kernels_lines	

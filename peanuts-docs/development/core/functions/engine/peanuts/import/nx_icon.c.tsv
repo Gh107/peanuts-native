@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	nx_jpeg_to_png			moved	crates/archives/src/import/icon.rs::jpeg_to_png	crates/archives/src/import/icon.rs::a_jpeg_becomes_a_png	

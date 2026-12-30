@@ -1,7 +1,56 @@
 kind	name	function	commit	fate	where	test	why
+function	count_base			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	crash_dump_now			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	dm_game_imports			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	dm_guest_write_prepare			gone			replaced by the same file in tests/native/import, over the Rust importer
 function	dm_main_imports			gone			dead: the file system is in librt_host.a and asks for it no more
 function	dm_mii_standin			gone			dead: the file system is in librt_host.a and asks for it no more
 function	dm_mod_rom_redirect			gone			dead: the file system is in librt_host.a and asks for it no more
 function	dm_mod_save_commit_extra			gone			dead: the file system is in librt_host.a and asks for it no more
 function	dm_mod_save_hidden			gone			dead: the file system is in librt_host.a and asks for it no more
+function	dm_thread_save_request			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	dm_thread_service_request			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	file_of			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	files_differ			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	fs_read			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	guest_sym			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	img_of			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	index_differs			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	list_cb			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	mount_rom			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	now_ns			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_clock_ns			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_clone_changed			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_clone_tree			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_device_model			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_getxattr			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_mem_region			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_removexattr			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_rename_swap			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_setxattr			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_sha256			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_sha256_final			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_sha256_init			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_sha256_update			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_swap_recover			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	plat_update_tree			gone			replaced by the same file in tests/native/import, over the Rust importer
 function	pn_hz_save_failed			gone			dead: the file system is in librt_host.a and asks for it no more
+function	ranges_differ			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	ranges_run			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	refused			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rm_cb			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rnd			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	sect_close			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	sect_open			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	sect_run			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	sect_threads			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	set_env			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_aoc			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_base_only			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_host			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_importer			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_overlay			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_provider			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_refused			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	test_stub_base			gone			replaced by the same file in tests/native/import, over the Rust importer

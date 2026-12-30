@@ -4,7 +4,7 @@ import java.io.File;
 import java.util.Locale;
 
 /**
- * Compressed game files, .nsz and .xcz (issue #149): what the build says about them. The importer (engine/peanuts/import, nx_ncz.rs) does the work: it unpacks a
+ * Compressed game files, .nsz and .xcz (issue #149): what the build says about them. The importer (crates/archives/src/import, ncz.rs) does the work: it unpacks a
  * solid file into a temporary file beside the .nup and checks it before it writes (one in blocks as it writes), reporting that as the steps
  * "unpack/&lt;file&gt;" and "check/&lt;file&gt;" ahead of the writer's own. Plain Java (JVM-tested: tests/test_compressed.py).
  */
@@ -52,7 +52,7 @@ public final class Compressed {
         return share + (int) ((last - share) * frac / of);
     }
 
-    /** What the importer's messages about a game file whose bytes do not match its own checksums say after the file and its part (nx_verify.rs, nximport.c) */
+    /** What the importer's messages about a game file whose bytes do not match its own checksums say after the file and its part (import/verify.rs, package.rs) */
     static final String DAMAGED = " is damaged: ";
 
     /**
@@ -63,18 +63,18 @@ public final class Compressed {
         if (message == null) return null;
         String m = message.toLowerCase(Locale.ROOT), file = fileIn(message);
         String game = name == null || name.isEmpty() ? "the game" : name, same = unchanged ? " Nothing was changed." : "";
-        // any game file shorter than the contents its own table lists (nx_nca.c): Retry cannot help, a new copy does (issues #488, #674)
+        // any game file shorter than the contents its own table lists (nx/nca.rs): Retry cannot help, a new copy does (issues #488, #674)
         if (m.contains("lies outside its file"))
             return fileIn(message, "A game file") + " is cut off, so " + game + " was not imported." + same
                     + " The file is shorter than its own contents say, so it was not copied or downloaded completely. Copy the file again, then build the game again.";
-        // #1524: a file that does not begin as a dump does (nx_nca.c: no PFS0, XCI or NCA header, "<path>: not an NSP, XCI or NCA"): the same file
+        // #1524: a file that does not begin as a dump does (nx/container.rs: no PFS0, XCI or NCA header, "<path>: not an NSP, XCI or NCA"): the same file
         // stops the same way at every Retry, and the card said only "Tap Retry". The importer names the file by its path; the card by its name
         if (m.contains(": not an nsp, xci or nca")) {
             return fileIn(message, "A game file") + " is not a game dump the app can read, so " + game + " was not imported." + same
                     + " It does not begin as an NSP, XCI or NCA file does: it may be another kind of file with a game's name, or a download that has not finished."
                     + " Copy the file from your own dump again, then build the game again.";
         }
-        // #1662, #2559, #2682: an NCA with a rights id whose ticket the file does not have (nx_nca.c, nx_direct.c): the same file stops the same way at
+        // #1662, #2559, #2682: an NCA with a rights id whose ticket the file does not have (nx/nca.rs, nx/direct.rs): the same file stops the same way at
         // every Retry, and only a dump with its ticket helps. A personalized one is the console's own, which no other device can use
         if (m.contains("personalized"))
             return fileIn(message, "A game file") + " has a ticket that works only on the console it was made for, so " + game + " was not imported." + same
@@ -90,7 +90,7 @@ public final class Compressed {
             return fileIn(message, "A game file") + " is damaged, so " + game + " was not imported." + same
                     + " Its contents do not match the checksums inside it, so it changed when it was copied or downloaded. Copy the file again, or dump it again from"
                     + " your console, then build the game again.";
-        // #1697, #1745, #1750: a title's meta NCA that does not read as an NCA, which the importer tells apart by the file's other NCAs (nx_nca.c
+        // #1697, #1745, #1750: a title's meta NCA that does not read as an NCA, which the importer tells apart by the file's other NCAs (nx/titles.rs
         // meta_not_nca). The card said "Tap Retry", which never helps; one whose keys read none of the file's NCAs is Compressed.keys'
         if (m.contains("does not read as an nca") && m.contains("other ncas read with the same keys"))
             return fileIn(message, "A game file") + " is damaged, so " + game + " was not imported." + same + " One part of it does not read as game data, while its"
@@ -115,7 +115,7 @@ public final class Compressed {
      */
     public static String keys(String message, String name, boolean unchanged) {
         if (message == null) return null;
-        // #1697, #1745, #1750: no NCA of the file reads with the keys' header key (nx_nca.c meta_not_nca): the keys, or a file that is no dump.
+        // #1697, #1745, #1750: no NCA of the file reads with the keys' header key (nx/titles.rs meta_not_nca): the keys, or a file that is no dump.
         // A player whose keys build other games has the second; new keys mend the first, then Retry
         if (message.contains("(wrong header key, or not a dump?)")) {
             String game = name == null || name.isEmpty() ? "the game" : name;
@@ -147,7 +147,7 @@ public final class Compressed {
     /** The file an importer message names first (its messages start "<file name>: " or "<file name> is"), else "The compressed game file" */
     static String fileIn(String message) { return fileIn(message, "The compressed game file"); }
 
-    /** The same, with another name for a file it cannot name. "<nca> in <path>: ..." (nximport.c) names the file by its path: its own name is taken */
+    /** The same, with another name for a file it cannot name. "<nca> in <path>: ..." (import/package.rs) names the file by its path: its own name is taken */
     static String fileIn(String message, String otherwise) {
         int c = message.indexOf(": "), s = message.indexOf(" is ");
         int end = c < 0 ? s : s < 0 ? c : Math.min(c, s);

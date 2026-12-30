@@ -19,7 +19,7 @@ macro_rules! not_here {
 not_here! {
     "ALooper_pollOnce" "ALooper_prepare" "ALooper_wake" "ASensorEventQueue_disableSensor" "ASensorEventQueue_getEvents" "ASensorEventQueue_registerSensor" "ASensorManager_createEventQueue" "ASensorManager_destroyEventQueue" "ASensorManager_getDefaultSensor" "ASensorManager_getInstanceForPackage"
     "crash_dump_now" "crash_watch_hold" "dm_audio_reset" "dm_audio_suspend" "dm_backtrace" "dm_fpslocker_plan_active"
-    "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_as_contains" "dm_guest_frame" "dm_guest_heap_range"
+    "dm_game_imports" "dm_gfx_suspend" "dm_guest_alias_range" "dm_guest_frame" "dm_guest_heap_range"
     "dm_guest_heap_read" "dm_guest_heap_write" "dm_guest_resume_all" "dm_guest_sleep_ns" "dm_guest_stop_all"
     "dm_guest_stopped_in" "dm_guest_suspend" "dm_guest_write_prepare" "dm_guest_x18" "dm_gfx_ctl" "dm_gfx_ctl_env" "dm_gfx_shot_at" "dm_host_helper_qos" "dm_host_lock" "dm_host_work_add" "dm_main_build_id" "dm_main_dir" "dm_mod_log"
     "dm_module_base" "dm_movie_playing" "dm_pcmout_append" "dm_pcmout_close" "dm_pcmout_open" "dm_pcmout_released"
@@ -29,9 +29,9 @@ not_here! {
     "guest_clock_read_wait" "guest_ns" "guest_sym_next" "hle_bind_system_event" "hle_clear_system_event" "hle_dup_readable_handle"
     "hle_new_event" "hle_signal_event_handle" "hle_signal_bound_system_event" "hle_signal_system_event" "hle_signal_system_event_binding"
     "hle_system_event_binding" "module_of" "module_sym" "now_ns" "nro_find" "nro_import_stub" "nro_load" "nro_refused"
-    "nro_unload" "nx_container_close" "nx_container_find" "nx_container_open_rt" "nx_dump_titles" "nx_nca_close"
-    "nx_nca_find_section" "nx_nca_open" "nx_nca_set_update_base" "nx_node_find" "nx_node_free" "nx_node_read"
-    "nx_pfs0_tree" "nx_sec_read_tc" "nx_sec_share" "nximport_keys" "nximport_last_error" "plat_abs_time" "plat_after_ns"
+    "nro_unload"
+
+    "plat_abs_time" "plat_after_ns"
     "plat_clock_ns" "plat_clone_changed" "plat_clone_tree" "plat_cond_timedwait_rel" "plat_device_model" "plat_getxattr"
     "plat_icache_invalidate" "plat_mem_read" "plat_mem_region" "plat_mem_write" "plat_on_signal" "plat_queue_async"
     "plat_queue_create" "plat_queue_drain" "plat_removexattr" "plat_rename_swap" "plat_sem_create" "plat_sem_destroy" "plat_sem_signal" "plat_sem_wait_ns" "plat_setxattr" "plat_sha256"
@@ -60,8 +60,6 @@ std::arch::global_asm!(
     ".p2align 3",
     ".weak g_t0_ns",
     "g_t0_ns: .quad 0",
-    ".weak nx_keys",
-    "nx_keys: .quad 0",
     ".weak vka_vertex_hook",
     "vka_vertex_hook: .quad 0",
     ".text",
@@ -82,3 +80,16 @@ not_here! {
     "pn_mem_fb_find_sim_time" "pn_mem_fb_set_tick" "pn_sched_latency_limit" "pn_hal_os_trim" "pn_sched_latency_on" "pn_sched_latency_pad" "pn_sched_latency_poll" "pn_sched_latency_slip"
     "pn_sched_limit_next" "pn_sched_rate_chosen" "pn_sched_rate_held" "pn_sched_rate_limit"
 }
+
+// A test without a guest address block has no guest stacks: the same answer as in `rt-scheduler`'s `big_stack.rs`, which asks.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+std::arch::global_asm!(
+    ".text",
+    ".weak dm_guest_as_contains",
+    "dm_guest_as_contains:",
+    #[cfg(target_arch = "x86_64")]
+    "xor eax, eax",
+    #[cfg(target_arch = "aarch64")]
+    "mov w0, #0",
+    "ret",
+);

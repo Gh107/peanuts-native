@@ -624,15 +624,13 @@ peanuts-local: $(B)/t_peanuts_local
 
 # the host side of the companion runtime, on a Linux PC: make GAME=<id> peanuts-host (in `run` on a Linux host). The host's files are compiled as they
 # are, as if for Android (their declarations; what differs on a PC is replaced in each test). t_peanuts_stopworld: every game thread stopped (hle_thread.c
-# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads.
-# t_peanuts_host: engine/peanuts/peanuts.c's tick thread, presence, pad reads and guarded reads
+# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads. The rest is rt-companion's (tests/test_companion_host_old_c.py) and rt-horizon's
+# (tests/test_services_old_c.py test_hid)
 PN_ASIF = -D__ANDROID__=1 -D__aarch64__=1 -D_ASM_X86_SIGCONTEXT_H -include stdbool.h
 .PHONY: peanuts-host
-peanuts-host: $(B)/t_peanuts_stopworld $(B)/t_peanuts_host $(B)/t_peanuts_frametime
+peanuts-host: $(B)/t_peanuts_stopworld
 # Twice at most: on a busy computer its stops miss their 200 ms now and then (4 of 60 runs on a CI runner); whether a phone's can is not known
 	$(B)/t_peanuts_stopworld || $(B)/t_peanuts_stopworld
-	$(B)/t_peanuts_host "$(abspath $(B))"
-	$(B)/t_peanuts_frametime
 ifeq ($(shell uname -s),Linux)
 run: peanuts-host
 endif
@@ -640,11 +638,6 @@ endif
 # handler ignores PCs inside libgcc's out-of-line ARM64 atomic helpers.
 $(B)/t_peanuts_stopworld: t_peanuts_stopworld.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) $(if $(ARM64),-mno-outline-atomics) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_peanuts_stopworld.c $(call RT_LINK,scheduler) $(PLAT_LIB)
-$(B)/t_peanuts_host: t_peanuts_host.c stub_android/android/log.h ../../peanuts/peanuts.c ../../peanuts/peanuts.h ../../peanuts/peanuts_frametime.h ../../peanuts/peanuts_graph.h ../../peanuts/rt/peanuts_rt.h ../dm.h $(GAME_H) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_host.c -lpthread -lm
-# The ring test uses the same Rust frame times as the Android host.
-$(B)/t_peanuts_frametime: t_peanuts_frametime.c ../../peanuts/peanuts_frametime.h $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -o $@ t_peanuts_frametime.c $(call RT_LINK,companion)
 # t_peanuts_syncstress: a hunt for lost wake-ups in hle_thread.c's waits and signals with real threads (single cases, then a storm of SYNC_SECS seconds; with --stops the
 # game is stopped and resumed throughout): make GAME=<id> peanuts-sync [SYNC_SECS=300] [SYNC_ARGS=--stops]. peanuts-sync-control builds the host's old condition
 # variable order (-DDM_TEST_CV_OLD_ORDER, a lost wake-up that is known) and passes when the test catches it

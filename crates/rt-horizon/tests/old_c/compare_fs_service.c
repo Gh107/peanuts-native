@@ -91,8 +91,6 @@ void *guest_sym(const char *name) { (void)name; abort(); }
 static int imports;
 int dm_game_imports(const char *prefix) { TRACE("<imports %s>", prefix); return imports; }
 int gate_obs_max(void) { return 0; }
-int nximport_keys(const char *path) { TRACE("<keys %s>", path); return -1; }
-const char *nximport_last_error(void) { return "no keys there"; }
 static void told(void *ctx, int err) { (void)ctx; TRACE("<told %d>", err); }
 void nxhost_save_failed_callback(void (*)(void *ctx, int err), void *ctx);
 

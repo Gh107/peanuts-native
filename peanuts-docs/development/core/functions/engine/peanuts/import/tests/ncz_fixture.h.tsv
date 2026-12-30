@@ -1,0 +1,9 @@
+kind	name	function	commit	fate	where	test	why
+function	nz_convert			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	nz_find			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	nz_is			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	nz_ncz			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	nz_xor			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	zf_frame			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	zl_frame			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	zl_ok			gone			replaced by the same file in tests/native/import, over the Rust importer

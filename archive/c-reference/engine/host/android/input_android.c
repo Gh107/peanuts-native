@@ -728,7 +728,7 @@ static void cpu_line(const char *what) {
     else LOG("[lifecycle] %s: threads' CPU since the process started %.2f s (%d threads)%s%s", what, (double)total / hz, threads, tlen ? "; busiest: " : "", tl);   // the first line: no earlier reading
     memcpy(g_cpu, cur, (size_t)n * sizeof cur[0]); g_ncpu = n; g_cpu_at = now;
 }
-__attribute__((weak)) void peanuts_lifecycle(int suspended);   // engine/peanuts/peanuts.c; absent in a build without it
+__attribute__((weak)) void peanuts_lifecycle(int suspended);   // rt-companion host/runtime.rs; absent in a build without it
 void vka_pso_pause(int on);   // resume can precede the first guest frame
 static void suspend_apply(const char *why) {
     int want = g_bg || g_pause;

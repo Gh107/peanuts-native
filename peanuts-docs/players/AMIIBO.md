@@ -10,7 +10,7 @@ amiibo is off by default. **Settings › Users › amiibo** turns it on for ever
 comes first. A change counts from the game's next start (`dev.peanuts.amiibo.AmiiboSwitch`, its own prefs file `peanuts_amiibo`).
 
 - A game started with amiibo on gets `PN_AMIIBO=1`. The host's loader then resolves the game's `nn::nfc` and `nn::nfp` imports to
-  `engine/peanuts/peanuts_amiibo.c` before its own take-over table (`engine/host/loader.c` `force_lookup`, one marked hook under the compile-time `PN_AMIIBO`
+  `crates/rt-horizon/src/host_os/amiibo.rs` before its own take-over table (`engine/host/loader.c` `force_lookup`, one marked hook under the compile-time `PN_AMIIBO`
   of `app/host/CMakeLists.txt`). The file's take-overs sit in a table of their own (the section `pnamiibo`), so `host_os/nfp.rs`'s block stays in the
   host unchanged; the loader's own duplicate check only looks inside one table.
 - Every other game gets `host_os/nfp.rs`'s nfc and nfp block, exactly as without amiibo: NFC reported off by `nn::nfc`, `nn::nfp` with no tag. Peanuts'
@@ -18,7 +18,7 @@ comes first. A change counts from the game's next start (`dev.peanuts.amiibo.Ami
 
 ## How a game sees it
 
-With amiibo on, the SDK's `nn::nfp` calls are taken over by `engine/peanuts/peanuts_amiibo.c` in place of `host_os/nfp.rs`'s block. The take-over sits above
+With amiibo on, the SDK's `nn::nfp` calls are taken over by `crates/rt-horizon/src/host_os/amiibo.rs` in place of `host_os/nfp.rs`'s block. The take-over sits above
 the NFC service and above the figures' encryption: a game asks for plain structures and gets them from what the app hands over.
 
 | Call | Answer |

@@ -1,2 +1,19 @@
 kind	name	function	commit	fate	where	test	why
-function	damaged		13a1e82042	gone			replaced by copy_file, which it called
+function	damaged		13a1e82042	gone			replaced by the same file in tests/native/import, over the Rust importer
+function	byte_at			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	copy_file			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	exists			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	flipped			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	locate			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	no_temp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	patch			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	prog			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	refused			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rm_tree			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	run			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	same			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	same_file			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	slurp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	stops			gone			replaced by the same file in tests/native/import, over the Rust importer
+branch	if (getenv("NCZ_TEST_KEEP"))	main		gone			replaced by the same file in tests/native/import, over the Rust importer

@@ -4,7 +4,7 @@
 // The image is the index a .nup package or a DMROMFS1 image gives (engine/host/romfs_image.h: romfs_img, img_ent), built from the RomFS of the game's program
 // NCA -- the update's patch RomFS over the base's when the dumps hold an update -- so the host's lookups, listings and sizes (crates/rt-horizon/src/host_os/fs) are the same
 // code for all three. A file's entry has IMG_ENT_NSP set: a is its offset in the NCA section, b its size, and its bytes come from pn_nsp_read (the importer's
-// section reader, engine/peanuts/import: decrypted, patched and decompressed as they are read; nothing is hashed, as on the import path's readers).
+// section reader, crates/archives/src/nx: decrypted, patched and decompressed as they are read; nothing is hashed, as on the import path's readers).
 //
 // Spec (DM_ROMFS, and what the host makes of a DM_AOC_DIR entry <index>.nsp):
 //   nsp:<file>[|<file>...]              the game: its base, and its update when one is among the files (the highest version); which file is which is read from
@@ -16,7 +16,7 @@
 // dump (NSZ / XCZ), a personalized ticket, an encryption the importer does not read, or dumps of another title or version than the running game, the open
 // fails with the reason in why and nothing is mounted.
 //
-// Built into the host where DM_NSP_DIRECT is defined (the Android host: app/host/CMakeLists.txt, with nx_nca.c). Elsewhere the
+// Built into the host where DM_NSP_DIRECT is defined (the Android host: app/host/CMakeLists.txt). Elsewhere the
 // spec is recognised and refused, so a host without the reader says so instead of taking "nsp:..." for a folder.
 #pragma once
 #include <errno.h>

@@ -23,7 +23,6 @@ A function other files call, and a file, take the prefix of the folder's subsyst
 | `engine/peanuts/` | `peanuts_<what>.c` | `pn_`; `nxhost_` only for what `libnxhost.so` exports |
 | `engine/peanuts/net/` | `pn_<what>` | `pn_` |
 | `crates/rt-multiplayer/src/local/node/` | `<what>.rs` | `coop_` for its C interface |
-| `engine/peanuts/import/` | `nx_<format>`, `nximport_<what>` | `nx_` for the Switch formats (NCA, NCZ, crypto), `nximport_` for the importer's API |
 
 - A file's own helper is `static` and needs no prefix.
 - A helper in a header (`static inline`) takes the header's prefix: a new helper in `vka_panel.h` is `vka_panel_<what>`.
@@ -41,8 +40,7 @@ such as `dm_guest_*`, `dm_mod_*`, `dm_thread_*`), so:
   which `engine/peanuts` already uses (61 functions other files call; 25 of them added in December 2026, against 22 new
   `dm_`).
 
-`nx_` is the same: it stays the importer's prefix in `engine/peanuts/import/` (all 64 of its functions other files call
-are there), and new code elsewhere does not use it.
+`nx_` was the importer's prefix in C; the importer is Rust now, and no new C uses it.
 
 ## C: case and words
 

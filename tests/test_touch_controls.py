@@ -173,10 +173,10 @@ class Wiring(unittest.TestCase):
         # the companion's virtual pad has its own HID source; dm_input_set is the on-screen controls' whole state, and the companion writing it let go of a button
         # held on them (0.2.1: MK8D, A held, the game let go after a few seconds while the controls drew it held). tests/test_services_old_c.py test_hid checks the merge
         import re
-        rt = (ROOT / 'engine/peanuts/peanuts.c').read_text(encoding='utf-8')
+        rt = (ROOT / 'crates/rt-companion/src/host/runtime.rs').read_text(encoding='utf-8')
         code = re.sub(r'//[^\n]*', '', rt)
         self.assertNotIn('dm_input_set(', code)
-        self.assertEqual(code.count('dm_companion_pad_set(g_vpad_btn'), 2)
+        self.assertEqual(code.count('dm_companion_pad_set(*buttons'), 1)
         pad = (ROOT / 'crates/rt-horizon/src/host_os/hid/pad.rs').read_text(encoding='utf-8')
         self.assertIn('let taps = FRONT_END.pressed.swap(0, SeqCst) | COMPANION.pressed.swap(0, SeqCst);', pad)
         self.assertIn('buttons = FRONT_END.buttons.load(SeqCst) | COMPANION.buttons.load(SeqCst);', pad)

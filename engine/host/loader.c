@@ -220,7 +220,7 @@ static void force_init(void) {
         }
 }
 static void *force_lookup(const char *name) {
-#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets engine/peanuts/peanuts_amiibo.c's nfc and nfp in place of host_os/nfp.rs's; NULL for any other
+#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets crates/rt-horizon/src/host_os/amiibo.rs's nfc and nfp in place of host_os/nfp.rs's; NULL for any other
     { void *peanuts_amiibo_force(const char *), *pn_hz_count_wrap(const char *, const char *, void *); void *p = peanuts_amiibo_force(name); if (p) return pn_hz_count_wrap("FORCE", name, p); }
 #endif
 #if PLAT_ANDROID   // the online hooks (engine/peanuts/net, Android's host only) win while PN_ONLINE=1
@@ -916,7 +916,7 @@ int dm_fpslocker_plan_active(void) { for (int i=0;i<g_nmod;i++) if (g_mod[i].fps
 static int fpslocker_clock_selected(void) { for (int i=0;i<g_nmod;i++) if (g_mod[i].fpslocker_clock) return 1;return 0; }
 
 // Seal the code area immediately after copying into anonymous pages (16 KB pages): [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
-// what lies between (ro and data on the same page can only go together) is writable
+// what lies between is writable (data on the last page of the code: rt-memory code_plan.rs pn_mem_text_seal)
 extern int plat_bss_fileback(void *addr, size_t len) __attribute__((weak));
 static void map_image(module_t *m, const char *dir) {
     char path[1024]; snprintf(path, sizeof path, "%s/%s.patched.bin", dir, m->name);
@@ -936,7 +936,7 @@ static void map_image(module_t *m, const char *dir) {
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
         free(raw); install_key_page(m); window_apply(m); fiber_pac_apply(m); pac_patch_text(m); option_apply_patches(m); fpslocker_apply_plan(m);
         if (bl && mprotect(m->base + m->back_off, bl, PROT_READ | PROT_EXEC)) die("%s mprotect back patch", m->name);
-        uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
+        uint64_t rx = pn_mem_text_seal(m->text_end, m->data_off);
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
         if (pre > m->patch_len && mprotect(a + m->patch_len, pre - m->patch_len, PROT_NONE)) die("%s mprotect gap", m->name);
@@ -947,7 +947,7 @@ static void map_image(module_t *m, const char *dir) {
     m->base = module_mmap(m->name, m->size, m->nro);   // module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
     memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); fiber_pac_apply(m); pac_patch_text(m); option_apply_patches(m); fpslocker_apply_plan(m);
-    uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
+    uint64_t rx = pn_mem_text_seal(m->text_end, m->data_off);
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;
     if (mprotect(m->base + po, m->size - po, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);

@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "old_audio_follow.h"
-#include "../../../../engine/peanuts/peanuts_audiosync.h"
+#include "../../../../archive/c-reference/engine/peanuts/peanuts_audiosync.h"
 
 #ifndef SECONDS
 #define SECONDS 20   // of sound; the library of the tests is not optimized

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The section maps of an NCA, for the archive reader (nca.rs) and the importer (crates/rt-host/src/nx_maps.rs): an update's relocation and subsection
-//! tables (BKTR), a sparse section's table (laid out as a relocation table) and a compressed section's. Only `core`, no allocation and nothing that can
-//! panic: the importer links it without the standard library. The bytes come from a file nobody has checked.
+//! The section maps of an NCA (nca.rs): an update's relocation and subsection tables (BKTR), a sparse section's table (laid out as a relocation table) and
+//! a compressed section's. Only `core`, no allocation and nothing that can panic: tests/test_nx_maps_old_c.py links it without the standard library. The
+//! bytes come from a file nobody has checked.
 //!
 //! Each table is a bucket tree of 16 KiB nodes. The root: how many entry sets @4, where the last entry ends @8. Then the sets: how many entries @4,
 //! where the set's last entry ends @8, the entries from @0x10.
@@ -209,6 +209,23 @@ fn comp_bad(x: &CompEntry, table_off: u64) -> bool {
 #[inline]
 pub fn find_by_start<T>(v: &[T], at: u64, start: impl Fn(&T) -> u64) -> Option<&T> {
     v.get(v.partition_point(|x| start(x) <= at).checked_sub(1)?)
+}
+
+/// Where `size` bytes at `off` of a patched section lie in the base, when they are one unbroken run of its bytes
+#[allow(dead_code)] // the importer's
+pub fn to_base(r: &[Reloc], off: u64, size: u64) -> Option<u64> {
+    let at = |v: u64| find_by_start(r, v, |x| x.virt).filter(|x| x.patch == 0);
+    let phys = |x: &Reloc, v: u64| x.phys.wrapping_add(v.wrapping_sub(x.virt));
+    let from = phys(at(off)?, off);
+    let (mut cur, end) = (off, off.wrapping_add(size));
+    while cur < end {
+        let x = at(cur).filter(|x| cur < x.end)?;
+        if phys(x, cur) != from.wrapping_add(cur.wrapping_sub(off)) {
+            return None;
+        }
+        cur = x.end;
+    }
+    Some(from)
 }
 
 /// By key; no two keys are equal. A sound table is sorted already. A damaged one takes a heap sort: `core`'s own sorts can panic, and a file chooses this order

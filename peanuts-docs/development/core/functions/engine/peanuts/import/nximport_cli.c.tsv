@@ -1,0 +1,12 @@
+kind	name	function	commit	fate	where	test	why
+function	check			moved	crates/nx-romfs/src/bin/nximport_cli.rs::check_compressed	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	check_plain			moved	crates/nx-romfs/src/bin/nximport_cli.rs::check_plain	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	check_plain_nca			moved	crates/nx-romfs/src/bin/nximport_cli.rs::check_nca	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	die			gone			replaced by the error run gives to main
+function	list_cb			gone			replaced by the closure of the command verify
+function	main			moved	crates/nx-romfs/src/bin/nximport_cli.rs::run	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	now			gone			replaced by std::time::Instant
+function	on_int			moved	crates/nx-romfs/src/bin/nximport_cli.rs::stop_on_ctrl_c	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	peak			moved	crates/nx-romfs/src/bin/nximport_cli.rs::peak	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	progress			moved	crates/nx-romfs/src/bin/nximport_cli.rs::show	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	tick			gone			replaced by the closure in check_compressed

@@ -4,7 +4,7 @@
 // Bounded Zstandard slice decompressor backed by the vendored single-file
 // `third_party/zstd/zstddeclib.c` streaming decoder.
 
-use std::ffi::{CStr, c_char, c_uint, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::error::ArchiveError;
 
@@ -42,6 +42,102 @@ unsafe extern "C" {
     fn ZSTD_isError(code: usize) -> c_uint;
     fn ZSTD_getErrorName(code: usize) -> *const c_char;
     fn ZSTD_DStreamOutSize() -> usize;
+    fn ZSTD_getErrorCode(code: usize) -> c_int;
+    fn ZSTD_DCtx_setParameter(zds: *mut ZstdDStream, param: c_int, value: c_int) -> usize;
+    fn ZSTD_decompressDCtx(
+        zds: *mut ZstdDStream,
+        dst: *mut c_void,
+        cap: usize,
+        src: *const c_void,
+        n: usize,
+    ) -> usize;
+}
+
+/// What the decompressor says is wrong
+pub(crate) struct ZstdError(usize);
+
+impl ZstdError {
+    pub(crate) fn name(&self) -> &'static str {
+        // SAFETY: a static C string for every code
+        unsafe { CStr::from_ptr(ZSTD_getErrorName(self.0)) }
+            .to_str()
+            .unwrap_or("unknown error")
+    }
+
+    pub(crate) fn window_too_large(&self) -> bool {
+        const ZSTD_ERROR_FRAME_PARAMETER_WINDOW_TOO_LARGE: c_int = 16;
+        // SAFETY: a plain query
+        unsafe { ZSTD_getErrorCode(self.0) == ZSTD_ERROR_FRAME_PARAMETER_WINDOW_TOO_LARGE }
+    }
+}
+
+fn said(r: usize) -> Result<usize, ZstdError> {
+    // SAFETY: a plain query
+    if unsafe { ZSTD_isError(r) } != 0 {
+        Err(ZstdError(r))
+    } else {
+        Ok(r)
+    }
+}
+
+/// A decompression context, for whole frames and for one stream (the importer's NCZs)
+pub(crate) struct Decoder(DStreamGuard);
+
+// SAFETY: a context belongs to no thread, and `&mut self` keeps two from using it at once
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    /// None: no memory
+    pub(crate) fn new() -> Option<Self> {
+        // SAFETY: takes nothing; null when there is no memory
+        let p = unsafe { ZSTD_createDStream() };
+        (!p.is_null()).then_some(Self(DStreamGuard(p)))
+    }
+
+    /// The largest window (log2) a stream may ask for
+    pub(crate) fn window_limit(&mut self, log: i32) -> bool {
+        const ZSTD_D_WINDOW_LOG_MAX: c_int = 100;
+        // SAFETY: our own context
+        said(unsafe { ZSTD_DCtx_setParameter(self.0.0, ZSTD_D_WINDOW_LOG_MAX, log) }).is_ok()
+    }
+
+    /// The frames `src` into `out`: how many bytes they gave
+    pub(crate) fn decode(&mut self, src: &[u8], out: &mut [u8]) -> Result<usize, ZstdError> {
+        // SAFETY: both slices with their lengths
+        said(unsafe {
+            ZSTD_decompressDCtx(
+                self.0.0,
+                out.as_mut_ptr().cast(),
+                out.len(),
+                src.as_ptr().cast(),
+                src.len(),
+            )
+        })
+    }
+
+    /// Goes on in the stream: from src[*pos..] into out[*n..], both moved on by what it took and gave. 0: a frame ended
+    pub(crate) fn step(
+        &mut self,
+        src: &[u8],
+        pos: &mut usize,
+        out: &mut [u8],
+        n: &mut usize,
+    ) -> Result<usize, ZstdError> {
+        let mut from = ZstdInBuffer {
+            src: src.as_ptr().cast(),
+            size: src.len(),
+            pos: *pos,
+        };
+        let mut to = ZstdOutBuffer {
+            dst: out.as_mut_ptr().cast(),
+            size: out.len(),
+            pos: *n,
+        };
+        // SAFETY: both buffers live across the call, and zstd keeps the places inside them
+        let r = unsafe { ZSTD_decompressStream(self.0.0, &mut to, &mut from) };
+        (*pos, *n) = (from.pos, to.pos);
+        said(r)
+    }
 }
 
 fn zstd_error_name(code: usize) -> String {

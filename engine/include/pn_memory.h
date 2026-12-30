@@ -1593,6 +1593,11 @@ int32_t pn_mem_code_words(const char *spec,
                           uint64_t text_end);
 
 /**
+ * [`sealed`] on this device, for the loader.
+ */
+uint64_t pn_mem_text_seal(uint64_t text_end, uint64_t data_off);
+
+/**
  * Before the first pool.
  *
  * # Safety

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The Rust that nup_image.h calls, alone: for the tests that build it without the host's whole Rust core (nsp_compare and nup_test). One library, so that a
+//! The Rust that nup_image.h calls, alone: for the tests that build it without the host's whole Rust core (nup_test). One library, so that a
 //! test has one copy of std.
 #[path = "../../../crates/rt-horizon/src/nsp_toc.rs"]
 mod nsp_toc;

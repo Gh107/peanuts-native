@@ -575,7 +575,7 @@ public final class LibrarySettings {
     }
 
     /** The firmware's shared fonts → files/firmware/fonts (the importer; a note when it is not in the build). source is a folder or a firmware .zip
-     * path (nximport_firmware_fonts takes either); deleteAfter is a temp copy (pickedFirmwareZip, when the picked zip was not on local storage) to
+     * path (the importer's firmwareFonts takes either); deleteAfter is a temp copy (pickedFirmwareZip, when the picked zip was not on local storage) to
      * remove once the importer is done with it, whichever way the extraction went, or null when source is a real picked path that stays as it is. */
     private static void extractFonts(Activity a, String source, File deleteAfter) {
         ImporterPort imp = ImporterPort.get();

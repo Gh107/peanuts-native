@@ -18,20 +18,16 @@ Code placement ([hooks.md](hooks.md)): new code under `dev/peanuts/…` and `eng
 
 Matching: an NSP/XCI's title id and type come from its content metadata (CNMT: base, patch = update, add-on = DLC); an update's base is title id with the low 11 bits = 0x800 → base; a DLC's base = (title id >> 12 << 12) | 0 … use the CNMT "application id" field. Updates/DLC are listed under the base game they belong to.
 
-## Importer C API — `engine/peanuts/import/nximport.h`, JNI in `engine/peanuts/import/nximport_jni.c` → `dev.peanuts.importer.Native`
+## Importer: `crates/archives/src/import`, JNI in `crates/android-pack-jni/src/importer.rs` → `dev.peanuts.importer.Native`
 
-```c
-typedef struct NxImportInfo { char title_id[17]; char app_id[17]; int kind; /* 0 base 1 update 2 dlc */ unsigned version; char name[256]; char publisher[256]; } NxImportInfo;
-int  nximport_keys(const char *prod_keys_path);                 // 0 ok; loads header/key-area/titlekek keys
-int  nximport_probe(const char *nsp_or_xci, NxImportInfo *out, int max, int *count);  // every title in the file (an XCI/NSP can hold base+update+dlc)
-int  nximport_icon(const char *file, const char *title_id, const char *out_png);     // the control NACP icon (English or first) → PNG file
-int  nximport_write_nup(const char *out_nup, const char **inputs, int n_inputs, const char *base_title_id,
-                        void (*progress)(void *user, const char *step, long long done, long long total), void *user);  // base + its update + dlcs from the given NSP/XCI files → one .nup,
-                        // each base and update package with its meta block (SPEC §5: main.npdm, NACP, display version; the base's icon, title and publisher; issue #158)
-int  nximport_write_nup_take(..., const NxTake *take, ...);     // the same with the player's choice: which update (all, none, one version) and which add-ons stay out (issue #867)
-int  nximport_firmware_fonts(const char *firmware_dir, const char *out_dir);   // shared fonts (FontStandard / FontNintendoExtended NCAs, bfttf XOR 0x06186249) → ttf files
-const char *nximport_last_error(void);
-```
+- `load_keys`: the header, key area and title key encryption keys of a `prod.keys`.
+- `probe`: every title in a file (an XCI or NSP can hold base, update and DLC), with its name, publisher, version and size.
+- `icon`: the control NACP's icon (English, or the first) as a PNG file.
+- `write_nup`: base, its update and DLCs from the given files into one `.nup`, each base and update package with its meta block (SPEC §5: main.npdm, NACP, display version; the base's icon, title and publisher; issue #158), with the player's choice: which update (all, none, one version) and which add-ons stay out (issue #867).
+- `firmware_fonts`: the shared fonts (FontStandard / FontNintendoExtended NCAs, bfttf XOR 0x06186249) as ttf files.
+
+More: [IMPORTER.md](IMPORTER.md).
+
 The `.nup` layout and compression are upstream's (`engine/host/nup_image.h`, `scripts/pack_dump.py` for the folder layout: `base/exefs`, `base/romfs`, `update/<version>/exefs|romfs`, `addon/<title id>/romfs`); write the format the host reads (uncompressed entries are fine; `DM_NUP_ZSTD` entries optional).
 
 ## Library UI — `dev.peanuts.ui`

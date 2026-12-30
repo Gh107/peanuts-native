@@ -16,7 +16,7 @@ A computer builds a game much faster than the phone. There are two ways to do it
 
 On macOS, and for work on this repository, `peanuts_build.py` takes a game from its files to the phone. In the rest of this page, "the builder" means this script:
 
-1. **Import**: `.nsp`, `.xci`, `.nsz` or `.xcz` files become a `.nup` (`nximport_cli`, built from `engine/peanuts/import` with cmake the first time).
+1. **Import**: `.nsp`, `.xci`, `.nsz` or `.xcz` files become a `.nup` (`nximport_cli`, built from `crates/nx-romfs` with cargo the first time).
 2. **Pack**: `scripts/pack_android.py` makes the pack from the `.nup` (or from a dump folder, which skips step 1).
 3. **Push** (`--push`): `scripts/push-pack.py` copies the pack and the game to the phone over adb.
 
@@ -28,11 +28,9 @@ A game with no profile in `games` (the builder stops with `no profile for <id>`)
 
 | | Packer environment | Importer (for `.nsp` / `.xci`) |
 |---|---|---|
-| macOS | `scripts/peanuts-packer.command setup` | `brew install cmake`, Xcode command line tools |
-| Linux | Python 3.14 with the packages of `packer/environment.yml`: see [Linux](#linux) below | cmake, gcc |
-| Windows | `scripts\peanuts-packer.bat setup` | cmake, MinGW-w64 GCC and zlib with its static library (MSYS2 UCRT64: `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-zlib`) on PATH |
-
-On macOS and Linux the importer also needs zlib's headers (part of the Xcode command line tools; `zlib1g-dev` or `zlib-devel` on Linux).
+| macOS | `scripts/peanuts-packer.command setup` | Rust ([rustup.rs](https://rustup.rs)), Xcode command line tools |
+| Linux | Python 3.14 with the packages of `packer/environment.yml`: see [Linux](#linux) below | Rust, gcc |
+| Windows | `scripts\peanuts-packer.bat setup` | Rust and the C compiler it links with (Visual Studio Build Tools) |
 
 `peanuts_build.py` itself uses only the standard library and Python 3.9 syntax, but it runs `scripts/pack_android.py` with the same interpreter, and the packer needs its environment (Python 3.14, `packer/environment.yml`). The launchers take care of that; run the script directly only with that environment's Python.
 
@@ -52,7 +50,7 @@ The helper verifies the three portable DLL fingerprints and the translator’s e
 
 ### Linux
 
-Two ways to get the packer environment. Either way the importer needs cmake, gcc and zlib's headers, and `--push` needs `adb`.
+Two ways to get the packer environment. Either way the importer needs Rust and gcc, and `--push` needs `adb`.
 
 1. The distribution's own Python, when it is 3.14 (the way that was tested). Install Python 3.14, Capstone 5 and lz4 for it, SPIRV-Tools (`spirv-val` on PATH) and the .NET 10 runtime (`dotnet` on PATH) from your distribution. `zbic` is not packaged, so it goes into a venv that sees the system packages:
 
@@ -206,7 +204,7 @@ with the defaults, the same `dmsh_vk.lib` byte for byte; FINAL FANTASY RESONANCE
 
 A tester on Windows should run and report:
 
-1. The importer build (`peanuts_build.py <nsp files> --dry-run`): does cmake find the compiler, and does `nximport_cli` build?
+1. The importer build (`peanuts_build.py <nsp files> --dry-run`): does cargo find the compiler, and does `nximport_cli` build?
 2. The probe output for the base and update files.
 3. A real `.nup` run, then `nximport_cli verify` ending in `ok,`.
 4. A real pack, and `sha256sum` (or `certutil -hashfile ... SHA256`) of `shaders/v-*/dmsh_vk.lib` in the pack, compared with the macOS build's hash.

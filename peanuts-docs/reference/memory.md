@@ -46,6 +46,14 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [FINAL FANTASY X/X-2 HD Remaster](../../games/0100BC300CB48000/README.md); after the fix its startup heap is 3.08 GB.
 - **Check:** the memory SVC tests compare used-memory queries with an ordinary large-bss module and a larger NRO present together.
 
+### A small module's data on the last page of its code
+
+- **Symptom:** (Android) the game ends while it loads its modules, right after `ro::LoadModule`: `CRASH sig=11 addr=nro8+0x2180`, a write from the host (`libnxhost.so`), `SEGV_ACCERR: mapped, no permission`, and the fault map shows the module's first 16 KiB as `r-xp`.
+- **Cause:** the loader sealed a module's code in whole 16 KiB pages. A module's segments are only 4 KiB apart on the console: Math.nro of FINAL FANTASY VIII Remastered is text, read-only data and data of 4 KiB each, and Platform.nro has its data at `0x3000`. Both had their data on the sealed page, and the first relocation of it was the crash. On a Mac, whose pages are 16 KiB, the build moves the data of such modules instead (seedds' `mod_layout.py`); the Android build has no such step.
+- **Fix:** (2026-12-30, unit test, not run with the game) where the data begins on the last 16 KiB page of the code, the code is sealed in the device's own pages (`rt-memory` `code_plan.rs` `pn_mem_text_seal`). Every other module is sealed as before. On a device with 16 KiB pages such a module still cannot be loaded, and the log says so with a `[RED]` line.
+- **Check:** the test `data_on_the_codes_last_page_stays_writable`; in the game's log no `CRASH` after `ro::LoadModule`. A pack does not have to be made again.
+- **Found on:** FINAL FANTASY VIII Remastered (davdxpx/peanuts-kits#559), app 0.2.3 on an Adreno 740.
+
 ### Thread stacks backed by active NRO data
 
 - **Symptom:** repeated `[RED] MapMemory refused (0xd401)` for a stack source inside a loaded NRO's writable data, then an abort in `MapAliasStack` / `CreateThread`.

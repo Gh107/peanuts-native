@@ -7,8 +7,6 @@
 //! Paths are bytes that end at a NUL, in whatever encoding the game used: nothing here asks for UTF-8, folds case or
 //! shortens a name. A result that does not fit its buffer is refused, never cut: a cut path could name another file, and
 //! the player's saves are found by these rules.
-//!
-//! No other module is used here: `nsp_test` (`engine/peanuts/import/CMakeLists.txt`) compiles this file alone.
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char, c_int};

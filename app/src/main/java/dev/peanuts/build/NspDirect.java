@@ -349,7 +349,7 @@ public final class NspDirect {
         return (le32(b, o) & 0xffffffffL) | ((long) le32(b, o + 4) << 32);
     }
 
-    /** The folders the importer makes in a direct folder and empties at the next import (nx_direct.c) */
+    /** The folders the importer makes in a direct folder and empties at the next import (import/exefs.rs) */
     private static final String[] FOLDERS = {"base", "updates", ".staging"};
     /** The files it writes in them, by their path in the direct folder; .staging holds the new version and, while the two are swapped, the earlier one */
     private static final Pattern MADE = Pattern.compile("(\\.staging/(old-)?)?(base|updates/\\d+)/(exefs|control)/[^/]+");
@@ -412,7 +412,7 @@ public final class NspDirect {
         try {
             Manifest m = read(directDir);
             if (!m.titleId.equalsIgnoreCase(titleId) || !code(m).isFile()) return false;
-            // an import that was killed while it swapped the versions: the next one puts them right (nx_direct.c)
+            // an import that was killed while it swapped the versions: the next one puts them right (import/exefs.rs)
             if (new File(directDir, MANIFEST + ".partial").exists()) return false;
             // Format 1 can still play, but a rebuild must capture its content selection.
             if (m.pick.isEmpty() || !m.sources.keySet().containsAll(m.referencedPaths())) return false;
@@ -430,7 +430,7 @@ public final class NspDirect {
         }
     }
 
-    /** The game's code is not in this direct folder as its manifest says: an import that ended while it swapped the versions (nx_direct.c), or a file taken out. Build puts it right */
+    /** The game's code is not in this direct folder as its manifest says: an import that ended while it swapped the versions (import/exefs.rs), or a file taken out. Build puts it right */
     public static boolean unfinished(File directDir) {
         if (!isDirect(directDir)) return false;
         if (new File(directDir, MANIFEST + ".partial").exists()) return true;
@@ -507,8 +507,7 @@ public final class NspDirect {
         byte[] data = readRomfsFile(romfsPathOrSpec, relPath, maxBytes);
         if (data != null || testReader != null) return data;
         String clean = rel(relPath), why = Importer.lastError();
-        // nx_direct.c nximport_romfs_read_file: "<spec>: <path> not found", matched whole, so a message an earlier read on this thread left (the JNI's
-        // readRomfsFile returns null without calling the importer when its buffer cannot be had) counts only when it is this very file's
+        // crates/android-pack-jni/src/importer.rs romfs_file: "<spec>: <path> not found", matched whole, so a message an earlier read on this thread left counts only when it is this very file's
         if (why.equals(toNativeSpec(romfsPathOrSpec) + ": " + clean + " not found")) return null;
         throw new IOException(clean + " of the game could not be read from its NSP or XCI files: " + (why.isEmpty() ? "the importer gave no reason" : why));
     }

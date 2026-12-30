@@ -91,6 +91,10 @@ PROFILE_MOVES = {
         ("engine/host/main.c",
          'pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY, DM_GAME_MOVIE_NV12_COLORSPACE);'),
     ),
+    "engine/peanuts/peanuts.c": (
+        ("engine/host/main.c",
+         '{ void pn_companion_profile(uint64_t, int32_t); pn_companion_profile(DM_GAME_PROGRAM_ID, DM_GAME_AUDIO_CLOCK_OWN); }'),
+    ),
     "engine/host/hle_cheats.c": (
         ("engine/host/main.c",
          'dm_cheats_init(DM_GAME_PROGRAM_ID);'),

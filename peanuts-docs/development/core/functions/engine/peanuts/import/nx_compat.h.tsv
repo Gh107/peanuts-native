@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	nx_cpu_count			gone			replaced by std::thread::available_parallelism
+function	nx_pread			gone			replaced by read_at (crates/archives/src/nx/read_at.rs)
+function	nx_pwrite			gone			replaced by write_at (crates/archives/src/import/disk.rs)

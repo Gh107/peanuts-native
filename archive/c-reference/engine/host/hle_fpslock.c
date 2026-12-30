@@ -301,7 +301,7 @@ static void lock_find(void) {
 static int floor_only(void) { for (int r = 0; r < nrow; r++) if (!pn_hz_fps_lock_follows_game(rows[r]->kind)) return 0; return nrow > 0 && !fb.n; }
 int dm_fps_lock_engine(void) { lock_found(); return (nrow || fb.n) && !floor_only(); }
 // Whether main is an Unreal main (the rewriter found its variables). Unreal advances its world by the time between frames, so its game time is real time at any cap and
-// whatever the frame rate it presents (peanuts.c, the game's pace for the audio output)
+// whatever the frame rate it presents (rt-companion host.rs, the game's pace for the audio output)
 int dm_fps_lock_unreal(void) { lock_found(); return ue[0].what != NULL || ue_missing; }
 int dm_fps_lock_floor(void) { lock_found(); for (int r = 0; r < nrow; r++) if (pn_hz_fps_lock_follows_game(rows[r]->kind)) return 1; return 0; }   // the game picks its interval at or above a floor the host writes, or by the step count it writes
 static int steps_row(void) { lock_found(); for (int r = 0; r < nrow; r++) if (rows[r]->kind == STEPS_I32) return 1; return 0; }

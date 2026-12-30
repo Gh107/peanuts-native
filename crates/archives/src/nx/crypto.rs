@@ -3,9 +3,9 @@
 //
 // AES-128 modes of Nintendo Switch content: ECB (key areas, title keys), CTR (NCA sections, a counter made from the section's template and the byte
 // offset) and XTS (NCA headers, sectors of 0x200 with the sector number big-endian as the tweak, unlike IEEE 1619's little-endian). The cipher is
-// aes_raw.rs, which the importer's C uses too.
+// aes_raw.rs.
 
-use crate::aes_raw::Aes;
+use super::aes_raw::Aes;
 
 const AES_BLOCK_SIZE: usize = 16;
 
@@ -32,7 +32,7 @@ pub fn ecb_decrypt(key: &Aes128Key, data: &mut [u8]) {
     }
 }
 
-/// The counter of byte offset `off` of a section: the template's first 8 bytes, then off / 16 big-endian (nx_nca.c ctr_for)
+/// The counter of byte offset `off` of a section: the template's first 8 bytes, then off / 16 big-endian as an NCA counts
 pub fn ctr_for(tmpl: &[u8; 16], off: u64) -> [u8; 16] {
     let mut c = [0u8; 16];
     c[..8].copy_from_slice(&tmpl[..8]);
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn xts_nintendo_sector_of_a_fixture() {
-        // sector 1 (header bytes 0x200..0x400) of the program NCA of engine/peanuts/import's direct_test fixture (plain-base.nsp), with that fixture's
+        // sector 1 (header bytes 0x200..0x400) of the program NCA of tests/native/import's direct_test fixture (plain-base.nsp), with that fixture's
         // made-up header key: it decrypts to the NCA3 magic only as sector 1, its number big-endian in the tweak
         let hk = hex("ad4df30bae771bdc76606e02b9eef064366190e591ce077b74cc8d360c055f30");
         let (k1, k2) = (key(&h(&hk[..16])), key(&h(&hk[16..])));

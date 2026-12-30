@@ -640,6 +640,7 @@ version = "0.3.0-alpha.1"
 dependencies = [
  "jni-sys",
  "libc",
+ "rt-config",
  "serde",
  "thiserror",
  "toml",
@@ -670,6 +671,8 @@ dependencies = [
 name = "rt-horizon"
 version = "0.3.0-alpha.1"
 dependencies = [
+ "aes",
+ "ctr",
  "libc",
  "rt-config",
  "rt-scheduler",
@@ -859,6 +862,20 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shader-chain"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "crc32fast",
+ "hex",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "spv-passes",
+ "thiserror",
 ]
 
 [[package]]

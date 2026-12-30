@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	pn_local_utf16			gone			replaced by from_utf8_lossy and encode_utf16 (crates/rt-companion/src/host/bridge.rs java_string)

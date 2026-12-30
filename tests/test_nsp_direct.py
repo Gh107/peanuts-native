@@ -1,8 +1,7 @@
 """Tests NSP Direct Stage 2 Python integration: engine/peanuts/nsp_romfs.py, packer/romfs.py, and scripts/pack_dump.py.
 
 Pure-Python manifest / pack_dump tests run unconditionally. End-to-end encrypted NSP / XCI / LZ4 / DLC
-RomFS parity and mmap tests run whenever libnximport and direct_test are available (via DM_NXIMPORT_LIB
-and DM_DIRECT_TEST, or in standard build directories).
+RomFS parity and mmap tests run over dumps that tests/native/import/direct_test.c writes, on a POSIX system with a C compiler and Rust.
 """
 import os
 import subprocess
@@ -15,38 +14,12 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'packer'))
 sys.path.insert(0, str(REPO / 'engine/peanuts'))
 sys.path.insert(0, str(REPO / 'scripts'))
+sys.path.insert(0, str(REPO / 'tests'))
 
 import nsp_romfs  # noqa: E402
+import old_importer  # noqa: E402
 import romfs  # noqa: E402
 import pack_dump  # noqa: E402
-
-
-def _find_native():
-    lib_env = os.environ.get('DM_NXIMPORT_LIB', '').strip()
-    dt_env = os.environ.get('DM_DIRECT_TEST', '').strip()
-    lib_names = ['libnximport.dll', 'nximport.dll'] if sys.platform == 'win32' else ['libnximport.so', 'libnximport.dylib']
-    dt_names = ['direct_test.exe', 'direct_test'] if sys.platform == 'win32' else ['direct_test']
-
-    search_dirs = [
-        REPO / 'engine/peanuts/import/build',
-        Path(r'D:\Development\emulators\builds\peanuts-native\nximport-direct'),
-    ]
-    lib_path = Path(lib_env) if lib_env and Path(lib_env).is_file() else None
-    dt_path = Path(dt_env) if dt_env and Path(dt_env).is_file() else None
-    for d in search_dirs:
-        if lib_path is None:
-            for nm in lib_names:
-                p = d / nm
-                if p.is_file():
-                    lib_path = p
-                    break
-        if dt_path is None:
-            for nm in dt_names:
-                p = d / nm
-                if p.is_file():
-                    dt_path = p
-                    break
-    return lib_path, dt_path
 
 
 def _make_npdm(tid_int):
@@ -168,21 +141,20 @@ class ManifestAndPackDumpTests(unittest.TestCase):
         self.assertEqual(rfs.relative_to(d).as_posix(), 'nsp-direct.tsv:romfs')
 
 
-LIB_PATH, DT_PATH = _find_native()
-
-
-@unittest.skipUnless(LIB_PATH and DT_PATH, 'libnximport / direct_test not built')
 class NativeDirectRomfsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        old_importer.needs_c()
         cls.tmp = tempfile.TemporaryDirectory(prefix='nsp_direct_native_')
-        cls.root = Path(cls.tmp.name)
-        r = subprocess.run([str(DT_PATH), '--export-fixture', str(cls.root)], capture_output=True, text=True)
-        if r.returncode != 0:
-            raise RuntimeError(f'direct_test --export-fixture failed ({r.returncode}): {r.stdout}\n{r.stderr}')
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.root = Path(cls.tmp.name) / 'dumps'
+        cls.root.mkdir()
+        _, lib = old_importer.new_build()
+        exe = old_importer.c_test(Path(cls.tmp.name), 'direct_test', old_importer.old_objects(Path(cls.tmp.name)))
+        old_importer.run_c_test(exe, lib, '--export-fixture', cls.root)
         cls._old_lib = os.environ.get('DM_NXIMPORT_LIB')
         cls._old_keys = os.environ.get('DM_NX_KEYS')
-        os.environ['DM_NXIMPORT_LIB'] = str(LIB_PATH)
+        os.environ['DM_NXIMPORT_LIB'] = str(lib)
         os.environ['DM_NX_KEYS'] = str(cls.root / 'prod.keys')
         nsp_romfs.clear_cache()
 
@@ -330,49 +302,19 @@ class NativeDirectRomfsTests(unittest.TestCase):
         self.assertEqual((dlc_path / rel).read_bytes(), want)
 
 
-class RustReaderSwitchTests(unittest.TestCase):
-    """DM_NX_READER=rust: nsp_romfs.py loads nx-romfs (crates/nx-romfs, the same nximport_romfs_* functions in Rust) and only it; otherwise
-    libnximport as before. The APK carries libnx_romfs.so and PackService names it before env.txt, where the switch is set"""
-    def setUp(self):
-        self.saved = {k: os.environ.get(k) for k in ('DM_NX_READER', 'DM_NX_ROMFS_LIB')}
-
-    def tearDown(self):
-        for k, v in self.saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-    def test_the_switch_picks_the_library(self):
-        os.environ.pop('DM_NX_READER', None)
-        self.assertEqual(nsp_romfs._rust_candidates(), [], 'off: libnximport')
-        os.environ['DM_NX_READER'] = 'c'
-        self.assertEqual(nsp_romfs._rust_candidates(), [])
-        os.environ['DM_NX_READER'] = 'rust'
-        os.environ.pop('DM_NX_ROMFS_LIB', None)
-        names = nsp_romfs._rust_candidates()
-        self.assertEqual(len(names), 1)
-        self.assertIn('nx_romfs', names[0])
-        os.environ['DM_NX_ROMFS_LIB'] = 'libnx_romfs.so'
-        self.assertEqual(nsp_romfs._rust_candidates()[0], 'libnx_romfs.so')
+class ReaderLibraryTests(unittest.TestCase):
+    """nsp_romfs.py loads nx-romfs (crates/nx-romfs): the APK carries libnx_romfs.so and PackService names it"""
+    def test_a_library_that_is_not_there_says_so(self):
         with self.assertRaises(nsp_romfs.Error) as e:
-            nsp_romfs._load_first(['/no/such/libnx_romfs.so'], rust=True)
-        self.assertIn('DM_NX_READER=rust', str(e.exception))
-        with self.assertRaises(nsp_romfs.Error) as e:   # off: the importer's message, as before the switch
-            nsp_romfs._load_first(['/no/such/libnximport.so'])
-        self.assertIn('cannot load libnximport', str(e.exception))
+            nsp_romfs._load_first(['/no/such/libnx_romfs.so'])
+        self.assertIn('cannot load nx-romfs', str(e.exception))
 
     def test_the_apk_carries_it_and_the_packer_names_it(self):
         svc = (REPO / 'app/src/ondevice/java/dev/peanuts/app/PackService.java').read_text(encoding='utf-8')
-        self.assertIn('PackEngine.setenv("DM_NX_ROMFS_LIB", nxRomfs == null ? "" : "libnx_romfs.so");', svc)
-        self.assertLess(svc.index('"DM_NX_ROMFS_LIB"'), svc.index('PackJobPlanner.readEnvAssignments(new File(od, "env.txt"))'), 'env.txt can set DM_NX_READER after it')
-        self.assertNotIn('setenv("DM_NX_READER"', svc, 'off unless env.txt turns it on')
+        self.assertIn('PackEngine.setenv("DM_NXIMPORT_LIB", nxRomfs == null ? "" : "libnx_romfs.so");', svc)
         gradle = (REPO / 'app/build.gradle').read_text(encoding='utf-8')
         self.assertIn("'-p', 'nx-romfs'", gradle)
         self.assertIn("new File(relDir, 'libnx_romfs.so')", gradle)
-        rows = (REPO / 'peanuts-docs/reference/env_switches.tsv').read_text(encoding='utf-8')
-        self.assertIn('\nDM_NX_READER\tswitch\t', rows)
-        self.assertIn('\nDM_NX_ROMFS_LIB\tpath\t', rows)
 
 
 if __name__ == '__main__':

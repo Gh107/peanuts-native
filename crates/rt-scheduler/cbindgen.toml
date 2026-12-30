@@ -18,7 +18,7 @@ trailer = """
 """
 
 [export]
-# declared by peanuts_audiosync.h, which says why the sound follows the game
+# called by rt-companion's host.rs and rt-horizon's sound; audio_follow.rs says why the sound follows the game
 exclude = ["pn_as_frame", "pn_as_frame_ns", "pn_audio_follow", "pn_as_resync"]
 include = [
     "PN_AUDIO_CONCEAL_FRAMES",

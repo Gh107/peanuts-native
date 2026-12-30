@@ -29,6 +29,7 @@ Building, testing and changing the app, its games and its kits. How a change get
 | [CONTROL.md](CONTROL.md) | Driving the app from a computer over adb, for tests and scripts |
 | [SESSION-REPORT.md](SESSION-REPORT.md) | The session report: a game session's numbers, from the quick menu or with adb, as a test build's evidence |
 | [HOME.md](HOME.md) | How Home looks, moves and answers |
+| [IMPORTER.md](IMPORTER.md) | The importer: NSP, XCI, NSZ and XCZ to a `.nup`, its checks, resume and speed |
 | [DESIGN-library.md](DESIGN-library.md) | The library flow: first run, the game folder, the library |
 | [naming.md](naming.md) | What new code is named: the prefix of each subsystem, switches, files, tests, and the old names that stay |
 | [hooks.md](hooks.md) | Where Peanuts code hooked into the files that came from Banana Native, as of the detach on 2026-12-02: kept as history |

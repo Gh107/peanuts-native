@@ -2,20 +2,91 @@ kind	name	function	commit	fate	where	test	why
 function	cmp_comp			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
 function	cmp_reloc			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
 function	cmp_sub			moved	crates/archives/src/nx/maps_raw.rs::sort	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	A sort that keeps equal offsets in table order; qsort left that to the C library.
-function	find_comp			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
-function	find_reloc			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
-function	find_reloc_in			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
-function	find_sub			moved	crates/rt-host/src/nx_maps.rs::piece	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	With the cut at the entry's end that its callers wrote out.
+function	find_comp			moved	crates/archives/src/nx/maps_raw.rs::find_by_start	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	
+function	find_reloc			moved	crates/archives/src/nx/maps_raw.rs::find_by_start	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	
+function	find_reloc_in			moved	crates/archives/src/nx/maps_raw.rs::find_by_start	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	
+function	find_sub			moved	crates/archives/src/nx/maps_raw.rs::find_by_start	tests/test_nx_maps_old_c.py::TestNxMapsOldC.test_same_entries_and_pieces_as_the_old_c	
 branch	if (getenv("NX_DEBUG"))	nx_nca_set_base		gone			replaced by the same line with `sb &&`: an update that takes the whole RomFS from the base has none.
-function	ctr_for			moved	crates/rt-host/src/nx_nca.rs::nx_nca_ctr_for	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Pure AES-CTR counter computation moved to no_std Rust.
-function	derive_keys			moved	crates/rt-host/src/nx_nca.rs::nx_nca_derive_keys	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Key derivation from master keys moved to no_std Rust reusing nx_aes.
-function	hexid			moved	crates/rt-host/src/nx_nca.rs::write_hex_id	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	CNMT content id hex formatting moved into nx_nca_parse_cnmt.
-function	keys_same			moved	crates/rt-host/src/nx_nca.rs::nx_nca_keys_same	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Key table equality comparison moved to no_std Rust.
-function	leaf_name			moved	crates/rt-host/src/nx_nca.rs::nx_nca_leaf_name	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Path leaf-name extraction moved to no_std Rust.
-function	name_cmp			moved	crates/rt-host/src/nx_nca.rs::name_cmp	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Unsigned byte-order node name comparison moved into nx_nca_node_insert_pos.
-function	nx_container_find			moved	crates/rt-host/src/nx_nca.rs::nx_container_find	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Case-insensitive container entry lookup exported directly from no_std Rust.
-function	nx_hex			moved	crates/rt-host/src/nx_nca.rs::nx_hex	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Exact hex decoding exported directly from no_std Rust.
-function	nx_hex_prefix			moved	crates/rt-host/src/nx_nca.rs::nx_hex_prefix	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	32-hex-digit NCA id prefix decoding exported directly from no_std Rust.
-function	nx_node_find			moved	crates/rt-host/src/nx_nca.rs::nx_node_find	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Tree path lookup exported directly from no_std Rust.
-function	trim			moved	crates/rt-host/src/nx_nca.rs::trim_ascii	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	ASCII whitespace trimming moved into prod.keys and title.keys line parsers.
-function	u16			moved	crates/rt-host/src/nx_nca.rs::read_u16	tests/test_nx_nca_old_c.py::TestNxNcaOldC.test_same_results_as_the_old_c	Only used for CNMT header fields, now parsed in nx_nca_parse_cnmt.
+function	ctr_for			moved	crates/archives/src/nx/crypto.rs::ctr_for	crates/archives/src/nx/crypto.rs::ctr_counter_of_an_offset	
+function	derive_keys			moved	crates/archives/src/nx/keys.rs::parse	tests/test_importer_old_c.py::TestImporterOldC.test_keys_files_of_every_kind	
+function	hexid			moved	crates/archives/src/nx/titles.rs::hexid	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	keys_same			gone			replaced by nothing to compare: each load gives its own Keys, and who reads with the old ones keeps them
+function	leaf_name			moved	crates/archives/src/nx/container.rs::leaf	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	name_cmp			gone			replaced by the order of byte slices in Tree::add (crates/archives/src/import/tree.rs)
+function	nx_container_find			moved	crates/archives/src/nx/container.rs::find	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_hex			moved	crates/archives/src/nx/keys.rs::hex	tests/test_importer_old_c.py::TestImporterOldC.test_keys_files_of_every_kind	
+function	nx_hex_prefix			moved	crates/archives/src/nx/nca.rs::named_like	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	nx_node_find			moved	crates/archives/src/import/tree.rs::find	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	trim			gone			replaced by str::trim in Keys::parse
+function	u16			moved	crates/archives/src/nx/read_at.rs::u16le	crates/archives/src/nx/titles.rs::cnmt_records	
+function	add_entry			gone			replaced by a push onto the entries in read_fs0 (crates/archives/src/nx/container.rs)
+function	bktr_read			moved	crates/archives/src/nx/nca.rs::bktr_read	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	comp_free			moved	crates/archives/src/nx/nca.rs::drop	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	comp_load			moved	crates/archives/src/nx/nca.rs::prepare	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	comp_read			moved	crates/archives/src/nx/nca.rs::comp_read	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	container_open			moved	crates/archives/src/nx/container.rs::from_reader	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	ctr_read			gone			replaced by ctr_read_at with one position for both (Nca::ctr_read)
+function	ctr_read_at			moved	crates/archives/src/nx/nca.rs::ctr_read	crates/archives/src/nx/nca.rs::key_area_ctr_and_plain_sections	
+function	find_titlekey			gone			replaced by a search over the tickets and title.keys in Nca::open_in
+function	header_reads			moved	crates/archives/src/nx/nca.rs::header_reads	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	keys_publish			gone			replaced by the shared pointer of load_keys (crates/archives/src/import/mod.rs): a reader keeps the keys it has
+function	load_tickets			moved	crates/archives/src/nx/container.rs::load_tickets	crates/archives/src/nx/container.rs::nsp_entries_and_common_tickets	
+function	load_title_keys			moved	crates/archives/src/nx/keys.rs::load	tests/test_importer_old_c.py::TestImporterOldC.test_keys_files_of_every_kind	
+function	meta_not_nca			moved	crates/archives/src/nx/titles.rs::meta_not_nca	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nacp_strings			moved	crates/archives/src/import/control.rs::first_title	crates/archives/src/import/control.rs::titles_plain_and_deflated	
+function	named_by_sha			moved	crates/archives/src/nx/nca.rs::named_by_sha	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nca_read			moved	crates/archives/src/nx/nca.rs::raw_read	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nca_readv			moved	crates/archives/src/nx/read_at.rs::read_pieces	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_bktr_maps_to_base			moved	crates/archives/src/nx/nca.rs::base_offset	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_comp_cache_free			gone			replaced by the memory of the block store and of each read going with its owner
+function	nx_container_close			gone			replaced by the drop of a Container
+function	nx_container_open			moved	crates/archives/src/import/mod.rs::open_to_stream	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_container_open_rt			moved	crates/rt-horizon/src/nsp/mod.rs::open	tests/test_nsp_mount.py::TestNspMount.test_the_host_reads_dumps_as_it_reads_their_nup	
+function	nx_container_titles			moved	crates/archives/src/nx/titles.rs::titles_of	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_dump_titles			moved	crates/archives/src/nx/titles.rs::titles	tests/test_nsp_mount.py::TestNspMount.test_the_host_reads_dumps_as_it_reads_their_nup	
+function	nx_err			gone			replaced by NxError, which each call gives back
+function	nx_file_size			moved	crates/archives/src/nx/read_at.rs::of	crates/archives/src/nx/read_at.rs::slices_files_and_ranges	
+function	nx_nca_close			gone			replaced by the drop of an Nca
+function	nx_nca_find_section			moved	crates/archives/src/nx/nca.rs::find_section	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_nca_open			moved	crates/archives/src/nx/nca.rs::open	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_nca_open_store			moved	crates/archives/src/nx/nca.rs::open_in	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_nca_set_base			moved	crates/archives/src/nx/nca.rs::set_base	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_nca_set_update_base			moved	crates/archives/src/nx/nca.rs::set_update_base	tests/test_nsp_mount.py::TestNspMount.test_the_host_reads_dumps_as_it_reads_their_nup	
+function	nx_node_add			moved	crates/archives/src/import/tree.rs::add	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_node_free			gone			replaced by the drop of a Tree
+function	nx_node_new			gone			replaced by Node values in crates/archives/src/import/tree.rs
+function	nx_node_read			gone			replaced by Nca::read at the node's place
+function	nx_node_read_tc			gone			replaced by Nca::read at the node's place, from any thread
+function	nx_node_read_whole			moved	crates/archives/src/import/tree.rs::read_whole	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_pfs0_tree			moved	crates/archives/src/import/tree.rs::pfs0	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_pread_all			moved	crates/archives/src/nx/read_at.rs::read_at	crates/archives/src/nx/read_at.rs::slices_files_and_ranges	
+function	nx_romfs_tree			moved	crates/archives/src/import/tree.rs::romfs	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_chunk_end			moved	crates/archives/src/nx/nca.rs::piece_end	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_prepare			moved	crates/archives/src/nx/nca.rs::prepare	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	nx_sec_read			moved	crates/archives/src/nx/nca.rs::read	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_read_raw			moved	crates/archives/src/nx/nca.rs::read_raw	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_read_tc			moved	crates/archives/src/nx/nca.rs::read	tests/test_nsp_mount.py::TestNspMount.test_the_host_reads_dumps_as_it_reads_their_nup	
+function	nx_sec_read_unchecked			moved	crates/archives/src/nx/nca.rs::read_unchecked	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_share			gone			replaced by Nca::prepare: every section reads through the shared block store
+function	nx_shcache_budget			gone			replaced by the_block_store_keeps_its_size, which has a store of its own
+function	nx_shcache_stats			gone			replaced by the_block_store_keeps_its_size, which has a store of its own
+function	nx_title_control			moved	crates/archives/src/import/control.rs::open_nca	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nximport_keys			moved	crates/archives/src/import/mod.rs::load_keys	tests/test_importer_old_c.py::TestImporterOldC.test_keys_files_of_every_kind	
+function	nximport_last_error			moved	crates/nx-romfs/src/lib.rs::nximport_last_error	crates/nx-romfs/src/lib.rs::errors_reach_last_error	
+function	preadv_all			moved	crates/archives/src/nx/read_at.rs::read_pieces	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	read_fs0			moved	crates/archives/src/nx/container.rs::read_fs0	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	read_titles			moved	crates/archives/src/nx/titles.rs::titles_of	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	romfs_walk			moved	crates/archives/src/import/tree.rs::dir	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	sec_read_plain			moved	crates/archives/src/nx/nca.rs::plain_read	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	shc_drop			moved	crates/archives/src/nx/nca.rs::drop_at	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	shc_forget			moved	crates/archives/src/nx/nca.rs::drop	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	shc_get			moved	crates/archives/src/nx/nca.rs::get	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	shc_put			moved	crates/archives/src/nx/nca.rs::put	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	shc_shard			moved	crates/archives/src/nx/nca.rs::shard	crates/archives/src/nx/nca.rs::the_block_store_keeps_its_size	
+function	sparse_load			moved	crates/archives/src/nx/nca.rs::sparse_load	crates/archives/src/nx/nca.rs::sums_of_a_damaged_header_that_wrap_are_refused	
+function	sparse_read			moved	crates/archives/src/nx/nca.rs::sparse_read	crates/archives/src/nx/nca.rs::a_sparse_section	
+function	u32			moved	crates/archives/src/nx/read_at.rs::u32le	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	u64			moved	crates/archives/src/nx/read_at.rs::u64le	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+branch	if (getenv("NX_DEBUG"))	comp_load		gone			replaced by what NX_DEBUG prints now: why a call failed, each checked section and the blocks of a .nup (crates/archives/src/import)
+branch	if (getenv("NX_DEBUG"))	sparse_load		gone			replaced by what NX_DEBUG prints now: why a call failed, each checked section and the blocks of a .nup (crates/archives/src/import)
+branch	if (sb && getenv("NX_DEBUG"))	nx_nca_set_base		gone			replaced by what NX_DEBUG prints now: why a call failed, each checked section and the blocks of a .nup (crates/archives/src/import)

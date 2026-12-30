@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 
 /**
  * The console's own profile pictures, from the player's firmware: the AvatarImage system data (010000000000080A) that the firmware import extracts into
- * files/firmware/avatar (nximport.c), its chara/*.szs files, each a 256 x 256 RGBA picture packed with Yaz0. Nothing of it ships with the app. The pictures
+ * files/firmware/avatar (import/fonts.rs), its chara/*.szs files, each a 256 x 256 RGBA picture packed with Yaz0. Nothing of it ships with the app. The pictures
  * have a transparent background, so the user's background colour shows behind them.
  */
 public final class FirmwarePictures {

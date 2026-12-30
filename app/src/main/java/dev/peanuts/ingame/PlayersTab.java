@@ -63,7 +63,7 @@ public final class PlayersTab extends LinearLayout {
             }
         }
 
-        /** Snapshot of the user's current online lobby, decoupled from {@code dev.peanuts.online}. */
+        /** Snapshot of the user's current online lobby, without the online package's classes. */
         final class LobbyInfo {
             public final String code;
             public final boolean isHost;

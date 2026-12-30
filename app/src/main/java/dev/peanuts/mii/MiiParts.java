@@ -11,7 +11,7 @@ import java.util.zip.Inflater;
 
 /**
  * The console's Mii parts, read from the player's own firmware: the MiiModel system data (0100000000000802) that Setup extracts into files/firmware/miimodel
- * (nximport.c font_try_mii). Nothing of it ships with the app. Two files are read: a texture file (NXTexture*.dat, magic NFTR) with the face parts as pictures, and
+ * (crates/archives/src/import/fonts.rs). Nothing of it ships with the app. Two files are read: a texture file (NXTexture*.dat, magic NFTR) with the face parts as pictures, and
  * a shape file (Shape*.dat, magic NFSR) with the head's meshes. The layout is the one crates/rt-horizon/src/mii.rs describes for its stand-in, field by field as the
  * vee project reads it (github.com/j0lol/vee, vee_resources tex.rs / shape.rs, MIT or Apache-2.0):
  * <ul>

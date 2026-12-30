@@ -1,6 +1,6 @@
 kind	name	function	commit	fate	where	test	why
 function	area_of			moved	crates/rt-horizon/src/amiibo.rs::area_of	crates/rt-horizon/src/amiibo.rs::area_crud_eviction_and_write_queue_overflow	Per-access-ID area lookup moved to rt-horizon.
-function	copy			moved	crates/rt-horizon/src/amiibo.rs::copy_cstr	crates/rt-horizon/src/amiibo.rs::parse_areas_edge_cases_and_max_limit	Bounded string copy moved to rt-horizon.
+function	copy			gone			replaced by Vec<u8> and String in crates/rt-horizon/src/amiibo.rs
 function	date			moved	crates/rt-horizon/src/amiibo.rs::parse_date	crates/rt-horizon/src/amiibo.rs::parse_date_validation_and_defaults	YYYY-MM-DD parser moved to rt-horizon.
 function	hexval			moved	crates/rt-horizon/src/amiibo.rs::hex_val	crates/rt-horizon/src/amiibo.rs::parse_rejects_missing_or_malformed_required_fields	Hex digit decoder moved to rt-horizon.
 function	lift_locked			moved	crates/rt-horizon/src/amiibo.rs::lift	crates/rt-horizon/src/amiibo.rs::unflushed_dirty_drop_on_lift_stop_remove_finalize	Tag lift transition and dirty drop moved to rt-horizon.
@@ -10,3 +10,56 @@ function	queue_write			moved	crates/rt-horizon/src/amiibo.rs::queue_write	crates
 function	register_info			moved	crates/rt-horizon/src/amiibo.rs::pack_register_info	crates/rt-horizon/src/amiibo.rs::info_struct_packing_exact_bytes	NfpRegisterInfo byte packer moved to rt-horizon.
 function	tag_gone			moved	crates/rt-horizon/src/amiibo.rs::tag_info	crates/rt-horizon/src/amiibo.rs::state_machine_search_place_mount_unmount_and_lift	Tag-not-found result moved to rt-horizon PN_AMIIBO_RES_TAG_GONE.
 function	unhex			moved	crates/rt-horizon/src/amiibo.rs::unhex_exact	crates/rt-horizon/src/amiibo.rs::parse_valid_and_required_fields	Fixed-length hex decoder moved to rt-horizon.
+function	Java_dev_peanuts_Bridge_amiiboPlace			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_amiiboPlace	tests/test_amiibo_host.py::Wiring.test_host_build_and_bridge	
+function	Java_dev_peanuts_Bridge_amiiboRemove			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_amiiboRemove	tests/test_amiibo_host.py::Wiring.test_host_build_and_bridge	
+function	Java_dev_peanuts_Bridge_amiiboStatus			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_amiiboStatus	tests/test_amiibo_host.py::Wiring.test_host_build_and_bridge	
+function	Java_dev_peanuts_Bridge_amiiboWaitLib			moved	crates/rt-companion/src/host/bridge.rs::Java_dev_peanuts_Bridge_amiiboWaitLib	tests/test_amiibo_host.py::Wiring.test_host_build_and_bridge	
+function	PN_FORCE(_ZN2nn3nfc10InitializeEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nfc_initialize	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfc12IsNfcEnabledEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nfc_is_enabled	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfc8FinalizeEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nfc_finalize	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfc8GetStateEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nfc_state	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::tag_info	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp10InitializeEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::initialize	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii)			moved	crates/rt-horizon/src/host_os/amiibo.rs::list_devices	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::model_info	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp13GetCommonInfoEPNS0_10CommonInfoERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::common_info	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp13StartRestorerEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::applet	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::stop_detection	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::device_state	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::start_detection	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp15GetRegisterInfoEPNS0_12RegisterInfoERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::register_info	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp18GetApplicationAreaEPvPmRKNS0_12DeviceHandleEm)			moved	crates/rt-horizon/src/host_os/amiibo.rs::get_area	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp18SetApplicationAreaERKNS0_12DeviceHandleEPKvm)			moved	crates/rt-horizon/src/host_os/amiibo.rs::set_area	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::attach_activate	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp19OpenApplicationAreaERKNS0_12DeviceHandleEj)			moved	crates/rt-horizon/src/host_os/amiibo.rs::open_area	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp19StartGameDataEraserEPNS0_12DeviceHandleERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::applet	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::attach_deactivate	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp21CreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::create_area	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp23RecreateApplicationAreaERKNS0_12DeviceHandleERKNS0_25ApplicationAreaCreateInfoE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::recreate_area	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::attach_availability	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nickname	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp29StartNicknameAndOwnerSettingsEPNS0_12DeviceHandleEPbPNS0_12RegisterInfoERKNS0_24AmiiboSettingsStartParamERKNS0_7TagInfoERKS4_)			moved	crates/rt-horizon/src/host_os/amiibo.rs::nickname	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp5FlushERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::flush	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::mount_all	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::mount	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp7UnmountERKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::unmount	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp8FinalizeEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::finalize	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp8GetStateEv)			moved	crates/rt-horizon/src/host_os/amiibo.rs::library_state	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	PN_FORCE(_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE)			moved	crates/rt-horizon/src/host_os/amiibo.rs::npad_id	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	applet_done			moved	crates/rt-horizon/src/host_os/amiibo.rs::applet	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	create			moved	crates/rt-horizon/src/host_os/amiibo.rs::create	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	do_write			moved	crates/rt-horizon/src/host_os/amiibo.rs::write	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	enabled			moved	crates/rt-horizon/src/host_os/amiibo.rs::is_enabled	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	ensure			moved	crates/rt-horizon/src/host_os/amiibo.rs::start_helper	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	mono_ns			moved	crates/rt-horizon/src/host_os/amiibo.rs::now_ns	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	mount			moved	crates/rt-horizon/src/host_os/amiibo.rs::mount	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	nickname			moved	crates/rt-horizon/src/host_os/amiibo.rs::nickname	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	nxhost_peanuts_amiibo_place			moved	crates/rt-horizon/src/host_os/amiibo.rs::nxhost_peanuts_amiibo_place	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	nxhost_peanuts_amiibo_remove			moved	crates/rt-horizon/src/host_os/amiibo.rs::nxhost_peanuts_amiibo_remove	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	nxhost_peanuts_amiibo_status			moved	crates/rt-horizon/src/host_os/amiibo.rs::nxhost_peanuts_amiibo_status	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	nxhost_peanuts_amiibo_wait_lib			moved	crates/rt-horizon/src/host_os/amiibo.rs::nxhost_peanuts_amiibo_wait_lib	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	peanuts_amiibo_force			moved	crates/rt-horizon/src/host_os/amiibo.rs::peanuts_amiibo_force	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	put			moved	crates/rt-horizon/src/host_os/amiibo.rs::put	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	signal_after			moved	crates/rt-horizon/src/host_os/amiibo.rs::signal	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	start_once			moved	crates/rt-horizon/src/host_os/amiibo.rs::start_helper	tests/test_amiibo_host.py::Host.test_virtual_tag	
+function	ticker			moved	crates/rt-horizon/src/host_os/amiibo.rs::help	tests/test_amiibo_host.py::Host.test_virtual_tag	

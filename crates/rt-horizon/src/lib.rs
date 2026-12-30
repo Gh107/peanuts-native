@@ -5,7 +5,7 @@
 //!
 //! - [`account`]: the console's users, their saves and pictures, and whom the user selector offers (`host_os/account.rs`).
 //! - [`add_on`]: the add-on content (DLC) a game is told it has (`host_os/misc.rs`).
-//! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`peanuts_amiibo.c`).
+//! - [`amiibo`]: the virtual amiibo stand's parser, `nn::nfp` state machine, info packers, area store, write queue and status (`host_os/amiibo.rs`).
 //! - [`app_error`]: what a game's own error screen says, for the log (`host_os/offline.rs`).
 //! - [`audren`]: the SDK audio renderer's work buffer size and command lists (`host_os/audio_renderer.rs`).
 //! - [`audren_mix`]: its output, from the mix buffers to 48 kHz stereo (`host_os/audio_renderer.rs`).
@@ -73,6 +73,7 @@
 
 pub mod account;
 pub mod add_on;
+/// cbindgen:ignore
 pub mod amiibo;
 pub mod app_error;
 /// cbindgen:ignore
@@ -164,11 +165,6 @@ mod movie_vorbis;
 #[cfg(any(target_os = "android", all(test, unix)))]
 /// cbindgen:ignore
 mod npns;
-/// cbindgen:ignore
-#[cfg(any(target_os = "android", feature = "c-media"))]
-mod vpx;
-// The host links the importer section reader on Android. Standalone tests
-// include the same module from engine/host/tests/nsp_host.rs.
 pub mod nro;
 /// cbindgen:ignore
 #[cfg(any(
@@ -230,3 +226,6 @@ pub mod ue_malloc;
 #[allow(dead_code)] // the table that has them all is Android's
 mod vi;
 pub mod video_layout;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-media"))]
+mod vpx;

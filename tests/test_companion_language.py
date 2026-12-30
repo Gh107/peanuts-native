@@ -1,4 +1,4 @@
-"""The language a companion is told (engine/peanuts/peanuts.c rt_start: PnRtConfig.language) is the one the game is given: rt-horizon's dm_lang_index, run for
+"""The language a companion is told (crates/rt-companion/src/host/runtime.rs start: PnRtConfig.language) is the one the game is given: rt-horizon's dm_lang_index, run for
 real against DM_LANG, and checked against the runtime's numbering (1 + Eden's Settings::Language, engine/peanuts/rt/shim/common/settings.h)."""
 import os
 import re
@@ -66,8 +66,8 @@ class CompanionLanguage(unittest.TestCase):
         self.assertEqual(self.index(None), 2)
 
     def test_rt_start_passes_it(self):
-        src = (ROOT / 'engine/peanuts/peanuts.c').read_text(encoding='utf-8')
-        self.assertIn('c.language = dm_lang_index();', src)
+        src = (ROOT / 'crates/rt-companion/src/host/runtime.rs').read_text(encoding='utf-8')
+        self.assertIn('config.language = c::dm_lang_index();', src)
 
 
 if __name__ == '__main__':

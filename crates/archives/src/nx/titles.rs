@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// The titles of a container, from the .cnmt in each meta NCA's PFS0 (nx_nca.c nx_container_titles): base, update or add-on, its version, and the
-// NCA ids of its program, control and data contents for program index 0.
+// The titles of a container, from the .cnmt in each meta NCA's PFS0: base, update or add-on, its version, and its program, control and data contents.
 
-use super::container::{Container, Kind};
+use super::container::{Container, Entry, Kind};
 use super::keys::Keys;
-use super::nca::{FS_PFS0, Nca};
+use super::nca::{FS_PFS0, Nca, header_reads};
 use super::read_at::{u16le, u32le, u64le};
 use super::{NxError, Result};
 
@@ -15,6 +14,13 @@ pub enum TitleKind {
     Base,
     Update,
     AddOn,
+}
+
+/// What the .cnmt records of a content besides its id: the whole NCA's SHA-256 and its size
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    pub sha: [u8; 32],
+    pub size: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,14 +34,28 @@ pub struct Title {
     pub program: String,
     pub control: String,
     pub data: String,
+    pub program_is: Recorded,
+    pub control_is: Recorded,
+    pub data_is: Recorded,
+    /// a base's or an update's program indices (bit n: a program record of index n), whichever is read
+    pub programs: u32,
+    /// the meta NCA it was read from
+    pub meta: String,
 }
 
 fn hexid(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The titles of a .cnmt's bytes; None for a system or delta meta, which is no title of the library
+/// The title of a .cnmt's bytes; None for a system or delta meta, which is no title of the library
+#[cfg(test)]
 pub fn parse_cnmt(b: &[u8]) -> Option<Title> {
+    parse_cnmt_of(b, 0, &mut 0)
+}
+
+/// The same for program index `program` of a multi-program application (Hotline Miami Collection: a picker and two games; an add-on's records are its
+/// own whatever their index). `last`: the highest index (1 to 15) seen so far
+fn parse_cnmt_of(b: &[u8], program: u8, last: &mut u8) -> Option<Title> {
     if b.len() < 0x20 {
         return None;
     }
@@ -66,6 +86,11 @@ pub fn parse_cnmt(b: &[u8]) -> Option<Title> {
         program: String::new(),
         control: String::new(),
         data: String::new(),
+        program_is: Recorded::default(),
+        control_is: Recorded::default(),
+        data_is: Recorded::default(),
+        programs: 0,
+        meta: String::new(),
     };
     for k in 0..cc {
         let ro = 0x20 + ext + 0x38 * k;
@@ -74,24 +99,88 @@ pub fn parse_cnmt(b: &[u8]) -> Option<Title> {
         }
         // a record: the content's SHA-256 (0x20), its NCA id (0x10), its size (6 bytes), its type, its program index
         let r = &b[ro..ro + 0x38];
-        if kind != TitleKind::AddOn && r[0x37] != 0 {
-            continue; // a multi-program application: a base's and an update's records of program index 0 (nx_program)
+        if kind != TitleKind::AddOn {
+            let index = r[0x37];
+            if r[0x36] == 1 && index < 32 {
+                t.programs |= 1 << index;
+            }
+            if index < 16 {
+                *last = index.max(*last);
+            }
+            if index != program {
+                continue;
+            }
         }
-        let slot = match r[0x36] {
-            1 => &mut t.program,
-            3 => &mut t.control,
-            2 => &mut t.data,
+        let (slot, is) = match r[0x36] {
+            1 => (&mut t.program, &mut t.program_is),
+            3 => (&mut t.control, &mut t.control_is),
+            2 => (&mut t.data, &mut t.data_is),
             _ => continue,
         };
         if slot.is_empty() {
             *slot = hexid(&r[0x20..0x30]);
+            is.sha.copy_from_slice(&r[..0x20]);
+            is.size = u64le(r, 0x30) & 0xFFFF_FFFF_FFFF;
         }
     }
     Some(t)
 }
 
+/// A title's meta NCA whose header does not decrypt to an NCA's said only "<nca>: not an NCA (wrong header key?)", and the app's card "Tap Retry", which can
+/// never help (#1697, #1745, #1750). The rest of the file tells the cases apart, and the message says which, starting with the file's name, which the card
+/// names (dev.peanuts.build.Compressed): a header in the clear (a tool decrypted the NCA); one damaged NCA in a file whose other NCAs read with the same keys;
+/// or a file none of whose NCAs read with them (the header_key is not a console's, or the file is no dump). Any other failure keeps the message it had, a
+/// cut-off file's too
+fn meta_not_nca(c: &Container, e: &Entry, keys: &Keys, had: NxError) -> NxError {
+    let (Some(hk), len) = (&keys.header_key, c.file.len()) else {
+        return had;
+    };
+    if e.off > len || e.size > len - e.off {
+        return had;
+    }
+    let head = |e: &Entry| {
+        let mut h = [0u8; 0x400];
+        (e.size >= 0xC00 && c.file.read_at(e.off, &mut h).is_ok()).then_some(h)
+    };
+    let Some(h) = head(e).filter(|h| !header_reads(*h, hk)) else {
+        return had;
+    };
+    let says = format!("{}: {} does not read as an NCA", c.leaf(), e.name);
+    if matches!(&h[0x200..0x204], b"NCA3" | b"NCA2") {
+        return NxError(format!(
+            "{says}: its header is not encrypted, as a tool that decrypts NCAs leaves it"
+        ));
+    }
+    let mut others = 0;
+    for f in &c.entries {
+        if std::ptr::eq(f, e) || !(f.name.ends_with(".nca") || f.name.ends_with(".ncz")) {
+            continue;
+        }
+        let Some(h) = head(f) else { continue };
+        if header_reads(h, hk) {
+            return NxError(format!(
+                "{says}, while the file's other NCAs read with the same keys: the file is damaged"
+            ));
+        }
+        others += 1;
+    }
+    let nor = match others {
+        0 => "is there another NCA in the file to try",
+        1 => "does the file's other NCA",
+        _ => "do any of the file's other NCAs",
+    };
+    NxError(format!(
+        "{says}, nor {nor} (wrong header key, or not a dump?)"
+    ))
+}
+
 /// The titles of every meta NCA of the container (a bare NCA is its own meta)
 pub fn titles(c: &Container, keys: &Keys) -> Result<Vec<Title>> {
+    titles_of(c, keys, 0, &mut 0)
+}
+
+/// The same with a base's and an update's contents of program index `program`; `last`: the highest index (1 to 15) any of them has
+pub fn titles_of(c: &Container, keys: &Keys, program: u8, last: &mut u8) -> Result<Vec<Title>> {
     let mut out = Vec::new();
     for e in &c.entries {
         if !(e.name.ends_with(".cnmt.nca") || c.kind == Kind::BareNca) {
@@ -100,7 +189,7 @@ pub fn titles(c: &Container, keys: &Keys) -> Result<Vec<Title>> {
         let m = match Nca::open(c, e, keys) {
             Ok(m) => m,
             Err(_) if c.kind == Kind::BareNca => continue,
-            Err(err) => return Err(err),
+            Err(err) => return Err(meta_not_nca(c, e, keys, err)),
         };
         if m.content_type != 1 {
             continue;
@@ -118,18 +207,22 @@ pub fn titles(c: &Container, keys: &Keys) -> Result<Vec<Title>> {
                 NxError(format!("{}: {}: {}", c.leaf(), e.name, m.key_why))
             }
         })?;
-        let Some((_, off, size)) = files
+        let Some((name, off, size)) = files
             .iter()
             .find(|f| f.0.len() > 5 && f.0.ends_with(".cnmt"))
         else {
             return Err(NxError(format!("{}: no .cnmt in {}", c.path, e.name)));
         };
-        if *size < 0x20 || *size > 1 << 20 {
+        if *size < 0x20 {
             return Err(NxError(format!("{}: no .cnmt in {}", c.path, e.name)));
+        }
+        if *size > 1 << 20 {
+            return Err(NxError(format!("{} is too large ({size} bytes)", name)));
         }
         let mut b = vec![0u8; *size as usize];
         m.read(s, *off, &mut b)?;
-        if let Some(t) = parse_cnmt(&b) {
+        if let Some(mut t) = parse_cnmt_of(&b, program, last) {
+            t.meta = e.name.clone();
             out.push(t);
         }
     }

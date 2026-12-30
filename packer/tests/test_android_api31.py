@@ -102,7 +102,7 @@ class Api31(unittest.TestCase):
 
     def test_internal_senders(self):
         """The in-app senders of those broadcasts name this package (sent as this app, they hold the permission); the installer's PendingIntent too"""
-        for rel, needle in (('main/java/dev/peanuts/companion/Companion.java', 'new android.content.Intent(STATE).setPackage(c.getPackageName())'),
+        for rel, needle in (('main/java/dev/peanuts/companion/CompanionDisplayController.java', 'new android.content.Intent(Companion.STATE).setPackage(c.getPackageName())'),
                             ('main/java/dev/peanuts/ui/AppScreens.java', 'new Intent(STATE).setPackage(a.getPackageName())'),
                             ('main/java/dev/peanuts/ctl/Ctl.java', 'new Intent(GameLive.ACTION).setPackage(app.getPackageName())'),
                             ('main/java/dev/peanuts/app/Updater.java', 'new Intent(app.getPackageName() + ACTION).setPackage(app.getPackageName())')):

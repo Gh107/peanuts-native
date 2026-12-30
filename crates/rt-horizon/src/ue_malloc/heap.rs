@@ -559,7 +559,7 @@ pub extern "C" fn dm_ue_heap_owns(a: u64, n: u64) -> c_int {
 }
 
 /// The game's Unreal heap is on the host: a companion's reads and writes of its objects are let through
-/// (`engine/peanuts/peanuts.c` rt_mem_allowed).
+/// (`rt-companion` `host/memory.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn dm_ue_heap_live() -> c_int {
     c_int::from(!zone().is_null())

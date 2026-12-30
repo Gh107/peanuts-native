@@ -1082,7 +1082,7 @@ public final class BuildService extends Service {
         log("import: " + inputs.size() + " input" + (inputs.size() == 1 ? "" : "s") + ", " + BuildLogBundle.size(nupBytes) + ", into " + out + " (" + freeLine(dir) + ")");
         try {
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("The app cannot make a folder for the imported game. Check that the game folder can be written to, then tap Retry.\n" + dir);
-            File tmp = new File(dir, out.getName() + ".part");   // what a killed import of the same files left stays: the importer goes on from there (nx_resume.rs)
+            File tmp = new File(dir, out.getName() + ".part");   // what a killed import of the same files left stays: the importer goes on from there (import/resume.rs)
             deleteUnpacked(tmp);   // what an import the app did not live to finish left (the importer's own folder for the temporary files)
             // The old .nup stays where it is until the new one is complete, so a failed or stopped import leaves the game as it was. Only the player's own
             // second choice (not enough room for both, Reimport.lowSpace) deletes it first; the pack made from it is marked before the file goes
@@ -1144,14 +1144,14 @@ public final class BuildService extends Service {
         return out;
     }
 
-    /** What an import wrote so far: the .part, its log of the files that are finished (the importer's, nx_resume.rs), and its temporary files */
+    /** What an import wrote so far: the .part, its log of the files that are finished (the importer's, import/resume.rs), and its temporary files */
     private void deletePart(File part) {
         new File(part.getPath() + ".done").delete();
         part.delete();
         deleteUnpacked(part);
     }
 
-    /** The importer's folder for the temporary files of solid .nsz files beside a .part (".<name>.unpack", nximport.h): emptied and removed. The importer
+    /** The importer's folder for the temporary files of solid .nsz files beside a .part (".<name>.unpack", import/mod.rs TmpDir): emptied and removed. The importer
      *  clears it itself, and its files are unlinked as soon as they are open; only a killed import can leave the folder, or on a storage that keeps an open
      *  file's name, the file */
     private void deleteUnpacked(File part) {
@@ -1338,7 +1338,7 @@ public final class BuildService extends Service {
         return new File(dp != null ? dp : new File("."), r.titleId + "-work");
     }
 
-    /** Where the runtime looks (engine/peanuts/peanuts.c rt_find_package, dev.peanuts.companion.Games.Entry.companionRoot): beside the pack, <pack>/../peanuts (the app's packs/peanuts for a pack
+    /** Where the runtime looks (crates/rt-companion/src/host/package.rs, dev.peanuts.companion.Games.Entry.companionRoot): beside the pack, <pack>/../peanuts (the app's packs/peanuts for a pack
      *  the app owns, <title ID>-work/peanuts for one beside the dump); without a pack, beside the dump */
     static File companionRoot(File pack, File work) {
         File parent = pack == null ? null : pack.getAbsoluteFile().getParentFile();

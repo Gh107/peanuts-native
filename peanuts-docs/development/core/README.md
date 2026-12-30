@@ -33,7 +33,7 @@ Peanuts Native executes Nintendo Switch 1 titles natively on Android ARM64 handh
 +------------------------------------------------------------------------------+
 | 4. C Runtime Host, Vulkan Replay & Target GPUs (engine/)                     |
 |    - Thin C bridges: vka_rt_config.c, vka_hal.c, vka_shadow.c,               |
-|      vka_bcn_fallback.c, lsfg_chain.c, peanuts_services.c                    |
+|      vka_bcn_fallback.c, lsfg_chain.c                                        |
 |    - GPUs: TurnipAdreno | QualcommStock | MaliPanVk | MaliStock |            |
 |            XclipseRadv | GenericFallback (Vulkan 1.2+)                       |
 +------------------------------------------------------------------------------+
@@ -105,13 +105,13 @@ Every crate, C bridge, Java module, and pull request must uphold six engineering
 | `spv-passes` | `crates/spv-passes` | All 39 SPIR-V post-passes (`P_STRIP_UNUSED_CAPS = 1` .. `P_IO_LOCATIONS = 39`), cycle guards, `spvn_*` C ABI (`catch_unwind`) | Replaced `spvn.c` (removed); `packer/vk_android_spv.py` stays as the fallback |
 | `rewriter` | `crates/rewriter` | Parallel Rayon ARM64 NSO/NRO rewriter (`rewrite_module`), `apply_patch_ops` with `ExpectMismatch`, `FrameStepProgram` | Replaces `packer/patch_nso.py` + `rwspin.c` |
 | `golden` | `crates/golden` | Byte-for-byte SHA-256 parity and microbenchmark suite comparing Rust crates against reference Python tools | Hard parity gate before retiring Python code |
-| `nx-romfs` | `crates/nx-romfs` | A game's RomFS read straight from its NSP or XCI (`archives::nx`: containers, NCA headers and keys, sections decrypted as they are read, the flat index) behind libnximport's `nximport_romfs_*` C ABI, so `engine/peanuts/nsp_romfs.py` loads it unchanged (`DM_NXIMPORT_LIB`) | Not the default yet (the APK does not carry it). Equal to libnximport on every fixture of `direct_test` (plain, LZ4-compressed, XCI, base with its BKTR update, add-on: the index and every file's SHA-256) and in `tests/test_nsp_direct.py` with `DM_NXIMPORT_LIB` set to it; sparse sections by its own test |
+| `nx-romfs` | `crates/nx-romfs` | A game's RomFS read straight from its NSP or XCI (`archives::nx`) behind the `nximport_romfs_*` C ABI that `engine/peanuts/nsp_romfs.py` loads (`DM_NXIMPORT_LIB`), and `nximport_cli`, the importer (`archives::import`) as a program. Its feature `c-tests` gives the C tests of `tests/native/import` the importer's old C functions | On: the APK carries `libnx_romfs.so`. Equal to the C reader it replaced on every fixture of `direct_test` (`tests/test_importer_old_c.py`) and in `tests/test_nsp_direct.py`; sparse sections by its own test |
 | `peanuts-pack` | `crates/peanuts-pack` | Native host CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, `inspect-unityfs`) | Desktop & CI native packer entry point |
 | `android-pack-jni` | `crates/android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) exporting `PnkNative` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, etc.) | Bridges `PackService` (`RustPackCutover`) & `PnkImporter` |
 | `rt-config` | `crates/rt-config` | `PnEngineConfig`, 14 `PnEngineFamily` presets, 15 typed policy enums, `PnLiveControls` (240 keys), `PnConfigStrTable` (51 slots), `PnLaunchSession`, `PnEpochGateId` (`1..15`) | Eliminates hot-path `getenv()` & `ctl.txt` polling |
 | `rt-gpu-hal` | `crates/rt-gpu-hal` | `PnGpuBackend` (6 profiles), `PnMemStrategy`, `PN_QUIRK_*` bitmask, per-format `bcn_native_mask`, `PnAdaptiveState` | Bridges `vka_hal.c`, `vka_shadow.c` |
 | `rt-framegen` | `crates/rt-framegen` | Safe PE32/PE32+ `Lossless.dll` validator & 25-module SPIR-V extractor, `SlabPlanner` (16 x 16 MiB slabs), `PnLsfgReadiness`, `PnFgPacer` | Bridges `vka_framegen.c` & `lsfg/*` |
-| `rt-companion` | `crates/rt-companion` | Versioned `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `CompanionRegistry` (max 32 extensions), `anchors.rs`, zero-idle guard | Bridges `peanuts.c` & `peanuts_services.c` |
+| `rt-companion` | `crates/rt-companion` | Versioned `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `CompanionRegistry` (max 32 extensions), `anchors.rs`, zero-idle guard | `src/host.rs`: the companion's side of the Android host |
 | `nvn-ir-gen` | `crates/nvn-ir-gen` | Host tool: writes the command IR's C header (`nvn_ir_gen.h`) and Rust types from `engine/gfx/nvn/ir/ops.toml` ([command-ir.md](command-ir.md)) | Replaces the hand-written op enum and payload structs in `nvn_obj.h` |
 | `rt-ir` | `crates/rt-ir` | Read-only view over the NVN command records (`segment_records`, `SubmissionView`, generated payload types), and the layouts of the NVN objects in the game's memory (`objects`, C ABI `engine/include/pn_nvn_objects.h`) | Input of the Phase 1 pass planner |
 | `rt-memory` | `crates/rt-memory` | Image and view lifetime by generation-checked handles retired after their last fence (`Lifetimes`), the placed guest segments' holes (`guest`, the table `vka_mem.c` keeps through `pn_mem_holes_*`), the guest memory strategy from the startup probes (`PnMemChoice`, incl. the AHardwareBuffer alias), the CPU's writes by write protection (`dirty`; `dirty/fault.rs` runs in the fault signal: `tests/test_dirty_fault_path.py` checks what it calls), the tile blocks behind sparse images (`sparse_tiles`), C ABI `engine/include/pn_memory.h` | Linked into every host (`PN_HAS_RT_MEMORY`); `DM_VK_MEM_SHADOW` follows `vka_tex.c`'s image and view lifetime beside it, `DM_VK_MEM_LIFETIME` lets it decide retire fences and stale views |
@@ -174,7 +174,7 @@ Every Switch title flows through two decoupled pipelines: an offline or on-devic
 1. **Startup configuration (`crates/rt-config`):** `pn_engine_config_from_env` resolves `profile/profile.bin` (compiled from `profile/runtime.toml`), active `engine_baseline` / `engine_holds`, and any diagnostic overrides once into an immutable `PnEngineConfig`. Every C/C++ file under `engine/gfx/` and `engine/host/` reads typed fields without calling `getenv()` (deny-by-default in `scripts/check_no_hotpath_env.py`, exceptions with a reason in `scripts/hotpath_env_allowlist.tsv`).
 2. **Hardware classification (`crates/rt-gpu-hal`):** `pn_hal_evaluate` inspects `VkDriverId`, vendor ID, extension availability, and per-format BC1 to BC7 capabilities to select a `PnGpuBackend`, `PnMemStrategy` (`PlacedMap`, `ExportedAlias`, or `ShadowBufferPool`), `PN_QUIRK_*` flags, image cache ceiling (`PnDeviceTier`), and LSFG defaults.
 3. **Frame pacing and live telemetry (`rt-vk-backend diag/host/perf`, `rt-vk-backend diag/host/live.rs`):** Interactive quick-menu toggles update lock-free `PnLiveControls` atomics via `pn_live_controls_apply_kv` without stalling draw threads. Every 5 seconds, `rt-vk-backend diag/host/perf` feeds live thermal severity and available RAM into `pn_hal_adapt_step`, adjusting LSFG flow budget (`65 -> 55 -> 42 -> pause`) and image cache eviction smoothly.
-4. **Zero-idle extensions (`crates/rt-companion`):** `pn_companion_is_active()` returns `0` when no `PnRuntimeExtension` is registered, causing `peanuts.c` and `peanuts_services.c` to bypass companion ticks with zero locks, allocations, or threads.
+4. **Zero-idle extensions (`crates/rt-companion`):** `pn_companion_is_active()` returns `0` when no `PnRuntimeExtension` is registered, causing `rt-companion`'s `host.rs` to bypass companion ticks with zero locks, allocations, or threads.
 
 ## Thermal and power discipline
 
@@ -205,7 +205,7 @@ Dual-Screen Companion support and per-game native extensions (such as custom cou
 
 - `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1 = 1`) passes validated read-only and controlled callbacks (`mem_read`, `mem_write`, `log_line`, `frame_count`, `battery_pct`, `romfs_exists`) to registered `PnRuntimeExtension` modules (up to `PN_COMPANION_MAX_EXTENSIONS = 32`).
 - Extension memory offsets and pointer chains move out of C code into `.pnk` `profile/anchors.toml` (`format = "pnk-anchors/1"`, `Code`, `Data`, `PointerChain` capped at depth 8 and `4096 B` size).
-- When `pn_companion_is_active()` returns `0`, `engine/peanuts/peanuts.c` and `peanuts_services.c` skip companion work with zero allocations, zero locks, and zero background threads.
+- When `pn_companion_is_active()` returns `0`, `crates/rt-companion/src/host.rs` skips companion work with zero allocations, zero locks, and zero background threads.
 
 ## Kit-to-engine lifecycle (`.pnk` v1)
 

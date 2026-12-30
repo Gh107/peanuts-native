@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	line			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	meta_to_gen			gone			replaced by the same file in tests/native/import, over the Rust importer

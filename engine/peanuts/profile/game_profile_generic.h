@@ -83,7 +83,7 @@
 #define DM_GAME_ADDRESS_SPACE (g_profile.address_space)   // game.tsv address_space, the NPDM's address space type: 39 = the Switch's 64 GB alias region (hle_svc.c mem_init_once, guest_layout.h)
 #define DM_GAME_IKB_APPEAR_DELAY ((int)g_profile.ikb_appear_delay)   // game.tsv ikb_appear_delay (host_os/swkbd.rs appear)
 #define DM_GAME_IKB_WORD_GUARD (g_profile.ikb_word_guard)   // game.tsv ikb_word_guard (host_os/swkbd.rs unset_words)
-#define DM_GAME_AUDIO_CLOCK_OWN (g_profile.audio_clock_own)   // game.tsv audio_clock own (peanuts.c peanuts_tick: the audio follower counts no frames)
+#define DM_GAME_AUDIO_CLOCK_OWN (g_profile.audio_clock_own)   // game.tsv audio_clock own (rt-companion host.rs peanuts_tick: the audio follower counts no frames)
 #define DM_GAME_DEPTH_MODE ((int)g_profile.depth_mode)   // game.tsv depth_mode: 0 not set, 1 gl (near = -w), 2 zero (near = 0) (rt-vk-backend pipeline/programs.rs, the first launch's shader parts)
 #define DM_GAME_MEM_FILEBACK (g_profile.mem_fileback)   // game.tsv mem_fileback on (vka_mem.c fb_kinds)
 #define DM_GAME_POOL_GIVEBACK_ASYNC (g_profile.pool_giveback_async)   // game.tsv pool_giveback async (vka_mem.c giveback_async)

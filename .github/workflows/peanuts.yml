@@ -1,5 +1,5 @@
 # PEANUTS: repository verification on a GitHub-hosted Linux runner: the tool tests (scripts/run_tool_tests.py, every tests/test_*.py the
-# Rust and Guards workflows do not run), importer ctest, profiles, and the PR checks.
+# Rust and Guards workflows do not run), profiles, and the PR checks.
 # Optional upstream workflows guarded by vars.UPSTREAM_CI run only when UPSTREAM_CI is 'true'.
 name: Tools
 
@@ -43,21 +43,13 @@ jobs:
         run: python -m pip install -r .github/requirements/lint.txt
       - name: The large tables
         run: if [ -f scripts/tables.py ]; then python scripts/tables.py get; fi
-      # Standalone importer uses the runner's stable rustc directly, without Cargo or Android targets.
-      - name: Select host Rust for importer and tool tests
+      - name: Select host Rust for the tool tests
         run: |
           rustup run stable rustc --version
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
       # four at a time; a failing module needs its row (owner, kind, why) in tests/known_failures.tsv, which only shrinks
       - name: Tool tests
         run: python scripts/run_tool_tests.py -j 4
-      # PEANUTS: the importer's own C tests (ctest), ncz_test (.nsz / .xcz, issue #149) among them; they need cmake, rustc, a C compiler and zlib, which the runner has
-      - name: Importer tests (engine/peanuts/import, no game data)
-        if: ${{ !cancelled() }}
-        run: |
-          cmake -S engine/peanuts/import -B "$RUNNER_TEMP/nximport" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/nximport" -j 4
-          ctest --test-dir "$RUNNER_TEMP/nximport" --output-on-failure
       - name: Profiles, runtime profile and runtime version
         if: ${{ !cancelled() }}
         run: |

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! The flat index of a RomFS, for the archive reader (direct.rs) and the standalone importer (crates/rt-host/src/nx_flat.rs), so with only `core`: entry 0
+//! The flat index of a RomFS, for the archive reader (direct.rs) with only `core`: entry 0
 //! is the root, a directory's children follow one another in name order (bytes, a shorter prefix first), directories breadth first, and a path is found by
 //! binary search.
 
 use core::cmp::Ordering;
 
-/// One entry, laid out as libnximport's NxRomfsEnt (nximport.h): a file's size, or a directory's child count and first child
+/// One entry, laid out as nx-romfs hands it to nsp_romfs.py (NxEnt): a file's size, or a directory's child count and first child
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RomfsEnt {

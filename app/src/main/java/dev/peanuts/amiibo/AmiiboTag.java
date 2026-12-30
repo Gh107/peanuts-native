@@ -6,7 +6,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * An own amiibo described for the host's stand (engine/peanuts/peanuts_amiibo.c nxhost_peanuts_amiibo_place): "key=value" lines with its ID and UID, the
+ * An own amiibo described for the host's stand (crates/rt-horizon/src/host_os/amiibo.rs nxhost_peanuts_amiibo_place): "key=value" lines with its ID and UID, the
  * nickname a game reads (the character's name), the owner's Mii (the player's, a CharInfo), the dates, where the host writes, the game that runs and the
  * games' data kept for it. No Android class: the JVM tests check the lines.
  */

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Read-only RomFS view over encrypted NSP/XCI dumps via libnximport (ctypes), for packer/romfs.py.
+"""Read-only RomFS view over encrypted NSP/XCI dumps via crates/nx-romfs (ctypes), for packer/romfs.py.
 
 Paths are named `<direct_dir>/nsp-direct.tsv:romfs[/<subpath>]` or
 `<direct_dir>/nsp-direct.tsv:aoc/<index>[/<subpath>]`, mirroring NUP's `<file>.nup:<selector>[/<subpath>]`.
-`nsp-direct.tsv` is written by `nximport_extract_exefs()` and lists the base, optional update, and optional
+`nsp-direct.tsv` is written by the importer (crates/archives/src/import/exefs.rs) and lists the base, optional update, and optional
 add-on dump paths; zero RomFS bytes are copied on disk.
 
-Requires `libnximport.so` (Android/Linux), `libnximport.dll` (Windows), or `libnximport.dylib` (macOS)
-(override with `DM_NXIMPORT_LIB`), and `DM_NX_KEYS=<prod.keys>`. DM_NX_READER=rust loads nx-romfs instead (crates/nx-romfs: the same
-nximport_romfs_* functions in Rust; `DM_NX_ROMFS_LIB`, else `libnx_romfs.so`), and only it.
+Requires `libnx_romfs.so` (Android/Linux), `nx_romfs.dll` (Windows) or `libnx_romfs.dylib` (macOS), from the library path or crates/target/release
+(`cargo build --release -p nx-romfs`); `DM_NXIMPORT_LIB` names another. And `DM_NX_KEYS=<prod.keys>`.
 """
 import ctypes
 import errno
@@ -50,35 +49,13 @@ def _load_lib():
     with _lib_lock:
         if _lib is not None:
             return _lib
-        cands = _rust_candidates()
-        if cands:
-            return _load_first(cands, rust=True)
-        env_lib = os.environ.get('DM_NXIMPORT_LIB', '').strip()
-        if env_lib:
-            cands.append(env_lib)
-        if sys.platform == 'win32':
-            names = ['libnximport.dll', 'nximport.dll']
-        elif sys.platform == 'darwin':
-            names = ['libnximport.dylib']
-        else:
-            names = ['libnximport.so']
-        cands.extend(names)
-        here = Path(__file__).resolve().parent
-        for nm in names:
-            cands.append(str(here / 'import' / 'build' / nm))
-        return _load_first(cands)
+        name = 'nx_romfs.dll' if sys.platform == 'win32' else 'libnx_romfs.dylib' if sys.platform == 'darwin' else 'libnx_romfs.so'
+        named = os.environ.get('DM_NXIMPORT_LIB', '').strip()
+        built = Path(__file__).resolve().parents[2] / 'crates/target/release' / name
+        return _load_first(([named] if named else []) + [name, str(built)])
 
 
-def _rust_candidates():
-    """DM_NX_READER=rust: nx-romfs only (DM_NX_ROMFS_LIB, else the platform's libnx_romfs name); otherwise none, and libnximport is loaded"""
-    if os.environ.get('DM_NX_READER', '').strip() != 'rust':
-        return []
-    env = os.environ.get('DM_NX_ROMFS_LIB', '').strip()
-    names = ['nx_romfs.dll'] if sys.platform == 'win32' else ['libnx_romfs.dylib'] if sys.platform == 'darwin' else ['libnx_romfs.so']
-    return ([env] if env else []) + names
-
-
-def _load_first(cands, rust=False):
+def _load_first(cands):
     """The first candidate that loads, its functions declared; Error naming the last failure"""
     global _lib
     last_err = None
@@ -107,9 +84,7 @@ def _load_first(cands, rust=False):
             return lib
         except OSError as e:
             last_err = e
-    if rust:
-        raise Error(f'cannot load nx-romfs for DM_NX_READER=rust ({last_err}); set DM_NX_ROMFS_LIB or unset DM_NX_READER')
-    raise Error(f'cannot load libnximport ({last_err}); set DM_NXIMPORT_LIB or ensure libnximport is on the library path')
+    raise Error(f'cannot load nx-romfs ({last_err}); set DM_NXIMPORT_LIB or ensure libnx_romfs is on the library path')
 
 
 def _last_error(lib):

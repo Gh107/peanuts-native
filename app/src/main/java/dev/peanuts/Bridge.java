@@ -4,11 +4,11 @@ import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** The host's Peanuts entry points (engine/peanuts/peanuts_jni.c, in the game's libnxlaunch, loaded by Native.load before the game starts). */
+/** The host's Peanuts entry points (crates/rt-companion/src/host/bridge.rs, in libnxhost, loaded by Native.load before the game starts). */
 public final class Bridge {
     private Bridge() {}
 
-    /** The newest snapshot as "key=value" lines (peanuts.h); empty before the host runs or without Peanuts in it. */
+    /** The newest snapshot as "key=value" lines (crates/rt-companion/src/host.rs); empty before the host runs or without Peanuts in it. */
     public static native String snapshot();
     /** The companion page's size as w << 16 | h, 0 while there is no page. */
     public static native int frameSize();
@@ -18,19 +18,19 @@ public final class Bridge {
     public static native void frameAgain();
     /** A touch on the page, in page pixels. */
     public static native void touch(int id, float x, float y, boolean down);
-    /** The page's window is shown or gone: the runtime's presence; gone releases held fingers (engine/peanuts/peanuts.c nxhost_peanuts_present) */
+    /** The page's window is shown or gone: the runtime's presence; gone releases held fingers (crates/rt-companion/src/host/page.rs present) */
     public static native void present(boolean shown);
     /** The page view's size in pixels: the runtime's panel. Touches are in these pixels from then on (nxhost_peanuts_panel) */
     public static native void panel(int w, int h);
-    /** The device's battery for a companion that shows it (engine/peanuts/peanuts_services.c) */
+    /** The device's battery for a companion that shows it (crates/rt-companion/src/host/services.rs) */
     public static native void battery(int percent, boolean charging);
     /** The battery's power in watts for the run log's pace line, NaN while it charges (crates/rt-gpu-hal/src/adaptive.rs) */
     public static native void power(float watts);
     /** 0 still deciding, 1 a companion package loaded, 2 none for this title, 3 found but refused (logcat "peanuts" says why). */
     public static native int rtState();
-    /** One pending haptic pulse, packed (see peanuts_jni.c): kind(4 bits) &lt;&lt; 25 | respect_system &lt;&lt; 24 | amplitude(1..255) &lt;&lt; 16 | ms(1..65535); 0 = none to play. */
+    /** One pending haptic pulse, packed (crates/rt-companion/src/host/page.rs): kind(4 bits) &lt;&lt; 25 | respect_system &lt;&lt; 24 | amplitude(1..255) &lt;&lt; 16 | ms(1..65535); 0 = none to play. */
     public static native int haptic();
-    /** The newest game frame times in ms into out, oldest first: how many were written (0 before the first frame; engine/peanuts/peanuts_jni.c) */
+    /** The newest game frame times in ms into out, oldest first: how many were written (0 before the first frame; crates/rt-companion/src/frametime.rs) */
     public static native int frameTimes(float[] out);
     /** Monotonic count of frame intervals pushed into the ring (rt-companion frametime.rs). */
     public static native long frameTimesSeq();
@@ -48,12 +48,12 @@ public final class Bridge {
     /** The corner of the screen for the overlay's stats block (slot 1), as rt-vk-backend present/overlay.rs: 0 top left, 1 top right, 2 bottom left, 3 bottom right (rt-companion graph.rs) */
     public static native void overlayCorner(int corner);
 
-    /** The console mode the game sees now: 1 docked, 0 handheld (engine/peanuts/peanuts_services.c, the host's oe::GetOperationMode); it can change while the game runs */
+    /** The console mode the game sees now: 1 docked, 0 handheld (crates/rt-companion/src/host/bridge.rs, the host's oe::GetOperationMode); it can change while the game runs */
     public static native int opMode();
     /** opMode(), or -1 when the host does not have it (an older libnxhost), is not loaded, or the game has not shown a frame yet (asking earlier would fix the mode) */
     public static int opModeSafe() { try { return opMode(); } catch (UnsatisfiedLinkError e) { return -1; } }
 
-    /** The amiibo stand (engine/peanuts/peanuts_amiibo.c) as "key=value" lines: lib, state, search, searching_ms, on, ready, reads, access */
+    /** The amiibo stand (crates/rt-horizon/src/host_os/amiibo.rs) as "key=value" lines: lib, state, search, searching_ms, on, ready, reads, access */
     public static native String amiiboStatus();
     /** Puts an amiibo on the stand (dev.peanuts.amiibo.AmiiboTag.describe): 1 the searching game found it, 2 kept for its next search, 0 refused */
     public static native int amiiboPlace(String desc);
@@ -113,7 +113,7 @@ public final class Bridge {
 
     public static final int RT_PENDING = 0, RT_LOADED = 1, RT_NONE = 2, RT_FAILED = 3;
 
-    /** Core::Mods::HapticKind (engine/peanuts/peanuts.h): what raised a pulse. */
+    /** Core::Mods::HapticKind (crates/rt-companion/src/host/page.rs): what raised a pulse. */
     public static final int HAPTIC_TAP = 0, HAPTIC_WRITE = 1, HAPTIC_SELECT = 2, HAPTIC_DRAG = 3, HAPTIC_DROP = 4,
             HAPTIC_MARKER = 5, HAPTIC_REFUSED = 6, HAPTIC_HOLD = 7, HAPTIC_SWIPE = 8;
 

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "old_graph.h"
-#include "../../../../engine/peanuts/peanuts_graph.h"
+#include "../../../../archive/c-reference/engine/peanuts/peanuts_graph.h"
 #include "pn_core_host_api.h"
 void Java_dev_peanuts_Bridge_graphRect(void *, void *, int32_t, int32_t, int32_t, int32_t);
 void Java_dev_peanuts_Bridge_graphPlain(void *, void *, uint8_t);

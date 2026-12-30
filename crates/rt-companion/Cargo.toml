@@ -9,7 +9,12 @@ description = "PnCoreHostApi v1 ABI, zero-idle RuntimeExtension registry, and .p
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# host.rs, which calls back into the C host, on Linux too: for its tests, which bring what it calls, and the comparison with the old C
+c-host = ["dep:rt-config"]
+
 [dependencies]
+rt-config = { path = "../rt-config", optional = true }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
@@ -19,3 +24,4 @@ libc = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni-sys.workspace = true
+rt-config = { path = "../rt-config" }

@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.util.List;
 
 /**
- * The .nup importer's Java face (dev.peanuts.importer.Native, the JNI over engine/peanuts/import): without the native library, {@link #available()} is false
+ * The .nup importer's Java face (dev.peanuts.importer.Native, the JNI over crates/archives/src/import): without the native library, {@link #available()} is false
  * and an NSP/XCI build says so.
  */
 public final class Importer {

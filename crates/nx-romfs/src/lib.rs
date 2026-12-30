@@ -1,53 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// The RomFS half of libnximport's C ABI (engine/peanuts/import/nximport.h: nximport_keys, nximport_last_error, nximport_romfs_open/close/count/
-// entries/names/find/read) over archives::nx, so engine/peanuts/nsp_romfs.py reads a direct NSP or XCI through it unchanged (DM_NXIMPORT_LIB). The
-// keys come from DM_NX_KEYS as nx_direct.c takes them, or from nximport_keys. Every entry point catches a panic and answers as for an error.
+// A game's RomFS read straight from its NSP or XCI, for engine/peanuts/nsp_romfs.py (ctypes, DM_NXIMPORT_LIB): nximport_keys, nximport_last_error and
+// nximport_romfs_open/close/count/entries/names/find/read over archives::nx. The keys come from DM_NX_KEYS, or from nximport_keys. Every entry point catches
+// a panic and answers as for an error. With the feature c-tests the whole importer has C functions, for the C tests (tests/native/import).
 
+use archives::import;
 use archives::nx::direct::{DirectRomfs, RomfsEnt};
-use archives::nx::keys::Keys;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, Mutex};
+
+#[cfg(feature = "c-tests")]
+mod c_tests;
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
 }
 
-/// The loaded keys and the path they came from
-static KEYS: Mutex<Option<(PathBuf, Arc<Keys>)>> = Mutex::new(None);
-
 fn set_error(msg: &str) {
+    if import::debug() {
+        eprintln!("nximport: {msg}");
+    }
     let c = CString::new(msg.replace('\0', " ")).unwrap_or_default();
     LAST_ERROR.with(|e| *e.borrow_mut() = c);
-}
-
-fn load_keys(path: &Path) -> Result<Arc<Keys>, String> {
-    let k = Arc::new(Keys::load(path).map_err(|e| e.0)?);
-    *KEYS.lock().unwrap_or_else(|p| p.into_inner()) = Some((path.to_path_buf(), k.clone()));
-    Ok(k)
-}
-
-/// DM_NX_KEYS when set (loaded again when it names another file), else the keys nximport_keys loaded
-fn keys() -> Result<Arc<Keys>, String> {
-    if let Some(p) = std::env::var_os("DM_NX_KEYS").filter(|p| !p.is_empty()) {
-        let p = PathBuf::from(p);
-        if let Some((have, k)) = KEYS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            if *have == p {
-                return Ok(k.clone());
-            }
-        }
-        return load_keys(&p);
-    }
-    KEYS.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|(_, k)| k.clone())
-        .ok_or_else(|| "DM_NX_KEYS is not set and keys are not loaded".to_string())
 }
 
 fn guard<T>(fail: T, f: impl FnOnce() -> Result<T, String>) -> T {
@@ -84,7 +62,8 @@ pub unsafe extern "C" fn nximport_keys(path: *const c_char) -> c_int {
         let p = unsafe { CStr::from_ptr(path) }
             .to_string_lossy()
             .into_owned();
-        load_keys(Path::new(&p)).map(|_| 0)
+        import::load_keys(Path::new(&p)).map_err(|e| e.0)?;
+        Ok(0)
     })
 }
 
@@ -103,9 +82,9 @@ pub unsafe extern "C" fn nximport_romfs_open(spec: *const c_char) -> *mut c_void
             .to_string_lossy()
             .into_owned();
         if !s.starts_with("nsp:") || s.len() - 4 >= 2048 {
-            return Err("not a dump spec (expected nsp:<file>[|<file>...])".into()); // the spec before the keys, as nx_direct.c
+            return Err("not a dump spec (expected nsp:<file>[|<file>...])".into()); // before the keys
         }
-        let k = keys()?;
+        let k = import::romfs_keys().map_err(|e| e.0)?;
         let r = DirectRomfs::open(&s, &k).map_err(|e| e.0)?;
         Ok(Box::into_raw(Box::new(r)).cast())
     })
@@ -231,8 +210,8 @@ mod tests {
     }
 
     #[test]
-    fn the_entry_layout_is_libnximports() {
-        // NxRomfsEnt: u64 size, u64 first, u32 name_off, u16 name_len, u8 is_dir, u8 pad (nximport.h, nsp_romfs.py _NxRomfsEnt)
+    fn the_entry_layout_is_the_pythons() {
+        // NxRomfsEnt: u64 size, u64 first, u32 name_off, u16 name_len, u8 is_dir, u8 pad (nsp_romfs.py _NxRomfsEnt)
         assert_eq!(std::mem::size_of::<RomfsEnt>(), 24);
         assert_eq!(std::mem::align_of::<RomfsEnt>(), 8);
     }

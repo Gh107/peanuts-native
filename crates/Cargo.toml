@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "archives",
     "shader-split",
+    "shader-chain",
     "rewriter",
     "spv-passes",
     "golden",

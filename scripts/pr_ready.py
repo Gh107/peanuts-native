@@ -838,7 +838,7 @@ NAMING = 'peanuts-docs/development/naming.md'
 NAMING_C = re.compile(r'^(engine|app/host|app/src/main/cpp|packer/android)/.*\.[ch]$')
 NAMING_SKIP = re.compile(r'^engine/peanuts/rt/(mods|shim)/|(^|/)third_party/')   # lifted and vendored code keeps its upstream names
 # a prefix the standard calls historical: (what new code takes, the folders where it is still the prefix of new code)
-HISTORICAL = {'dm': ('pn_', ()), 'nx': ('pn_', ('engine/peanuts/import',)), 'mtl': ('gpb_', ())}
+HISTORICAL = {'dm': ('pn_', ()), 'nx': ('pn_', ()), 'mtl': ('gpb_', ())}
 # a function definition's first line: m[1] its storage words (static, inline), m[2] the name, m[3] its prefix, m[4] its second word
 C_DEF = re.compile(r'^(?!(?:typedef|return|extern|else|case|goto)\b)((?:(?:static|inline)\s+)*)[A-Za-z_][\w \*]*?\b(([a-z][a-z0-9]*)_([a-z0-9]+)\w*)\s*\((?![^{]*\)\s*;)')
 GETENV = re.compile(r'\b(?:getenv|secure_getenv|env_int)\(\s*"([A-Z][A-Z0-9_]*)"')

@@ -104,7 +104,7 @@ pub unsafe extern "C" fn dm_account_save_dir(
     c_int::from(unsafe { pn_hz_user_save_dir(uid, base, out, cap) })
 }
 
-/// The save directory of the user the game starts with: what the companion runtime reads as the game's save (`peanuts.c` rt_start).
+/// The save directory of the user the game starts with: what the companion runtime reads as the game's save (`rt-companion` `host/runtime.rs`).
 ///
 /// # Safety
 /// As [`dm_account_save_dir`].

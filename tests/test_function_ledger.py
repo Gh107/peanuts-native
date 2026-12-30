@@ -116,7 +116,7 @@ class Rows(unittest.TestCase):
 
     def test_native_tests_require_a_real_entry_point(self):
         for path in ("engine/host/tests/t_pctl.c", "engine/peanuts/rt/test/nup_test.cpp",
-                     "engine/peanuts/import/tests/nsp_test.c"):
+                     "tests/native/import/nsp_test.c"):
             with self.subTest(path=path):
                 self.assertIsNone(fl.target_ok(path + "::main", "test"))
                 self.assertIsNotNone(fl.target_ok(path + "::helper", "test"))

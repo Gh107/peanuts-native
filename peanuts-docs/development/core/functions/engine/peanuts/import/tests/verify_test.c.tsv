@@ -1,0 +1,18 @@
+kind	name	function	commit	fate	where	test	why
+function	at_sec			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	carried			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	copy_file			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	cut			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	exists			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	flip			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	good			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	locate			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	pfs0_row			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	read_all			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	refused			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	rm_tree			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	run			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	slurp			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	unlocate			gone			replaced by the same file in tests/native/import, over the Rust importer
+branch	if (getenv("VERIFY_TEST_KEEP"))	main		gone			replaced by the same file in tests/native/import, over the Rust importer

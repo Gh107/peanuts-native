@@ -1,14 +1,14 @@
 kind	name	function	commit	fate	where	test	why
-function	block_hash			moved	crates/rt-host/src/nx_verify.rs::block_hash	crates/rt-host/src/nx_verify.rs::a_read_checks_whole_blocks_and_asks_for_the_others	
-function	level_check			moved	crates/rt-host/src/nx_verify.rs::check_level	crates/rt-host/src/nx_verify.rs::a_read_checks_whole_blocks_and_asks_for_the_others	
-function	u32			moved	crates/rt-host/src/nx_verify.rs::u32le	crates/rt-host/src/nx_verify.rs::slack_in_the_hash_levels_is_not_in_use	
-function	u64			moved	crates/rt-host/src/nx_verify.rs::u64le	crates/rt-host/src/nx_verify.rs::slack_in_the_hash_levels_is_not_in_use	
-function	check_levels			moved	crates/rt-host/src/nx_verify.rs::check_levels	tests/test_nca_verify_old_c.py::TestNcaVerifyOldC.test_same_answers_errors_and_counts_as_the_old_c	
-function	damaged			gone			replaced by the macro damaged! in crates/rt-host/src/nx_verify.rs, with the same two buffers
-function	layers_error			moved	crates/rt-host/src/nx_verify.rs::layers_error	tests/test_nca_verify_old_c.py::TestNcaVerifyOldC.test_same_answers_errors_and_counts_as_the_old_c	
-function	level_read			moved	crates/rt-host/src/nx_verify.rs::read_level	tests/test_nca_verify_old_c.py::TestNcaVerifyOldC.test_same_answers_errors_and_counts_as_the_old_c	
-function	nx_sec_check_count			moved	crates/rt-host/src/nx_verify.rs::nx_sec_check_count	crates/rt-host/src/nx_verify.rs::a_section_is_set_up_read_and_freed	
-function	nx_sec_verify			moved	crates/rt-host/src/nx_verify.rs::nx_sec_verify	crates/rt-host/src/nx_verify.rs::a_section_is_set_up_read_and_freed	
-function	v_free			moved	crates/rt-host/src/nx_verify.rs::v_free	crates/rt-host/src/nx_verify.rs::a_section_is_set_up_read_and_freed	
-function	v_read			moved	crates/rt-host/src/nx_verify.rs::v_read	crates/rt-host/src/nx_verify.rs::a_section_is_set_up_read_and_freed	
-branch	if (getenv("NX_DEBUG"))	nx_sec_verify		moved	crates/rt-host/src/nx_verify.rs::say_checked	tests/test_nca_verify_old_c.py::TestNcaVerifyOldC.test_same_answers_errors_and_counts_as_the_old_c	One write to stderr with the same line.
+function	block_hash			moved	crates/archives/src/import/verify.rs::block_hash	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	level_check			moved	crates/archives/src/import/verify.rs::level_matches	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	u32			moved	crates/archives/src/nx/read_at.rs::u32le	crates/archives/src/import/verify.rs::slack_in_the_hash_levels_is_not_in_use	
+function	u64			moved	crates/archives/src/nx/read_at.rs::u64le	crates/archives/src/import/verify.rs::slack_in_the_hash_levels_is_not_in_use	
+function	check_levels			moved	crates/archives/src/import/verify.rs::load_levels	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	damaged			moved	crates/archives/src/import/verify.rs::damaged	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	layers_error			moved	crates/archives/src/import/verify.rs::refused	tests/test_importer_old_c.py::TestImporterOldC.test_damaged_dumps	
+function	level_read			moved	crates/archives/src/import/verify.rs::load_levels	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	nx_sec_check_count			moved	crates/archives/src/import/verify.rs::count	tests/test_importer_old_c.py::TestImporterOldC.test_the_same_nup_from_every_dump	
+function	nx_sec_verify			moved	crates/archives/src/import/verify.rs::check	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+function	v_free			gone			replaced by the drop of a Verify
+function	v_read			moved	crates/archives/src/import/verify.rs::read	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	
+branch	if (getenv("NX_DEBUG"))	nx_sec_verify		moved	crates/archives/src/import/verify.rs::check	tests/test_importer_old_c.py::TestImporterOldC.test_the_c_tests	

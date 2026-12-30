@@ -15,7 +15,7 @@ import java.util.Set;
  * <ul>
  * <li>the PNG beside the .nup, "&lt;the .nup's name without .nup&gt;.png": the PC builder's (scripts/peanuts_build.py), and the one {@link #keep} writes
  *     for a .nup that carries no icon of its own (one the importer made before #158, or another tool's without a meta block);</li>
- * <li>the icon inside the .nup, in its base package's meta block (SPEC §5, type 3): the importer writes it since #158 (engine/peanuts/import/nximport.c pkg_meta), the
+ * <li>the icon inside the .nup, in its base package's meta block (SPEC §5, type 3): the importer writes it since #158 (crates/archives/src/import/package.rs add_meta), the
  *     nup packer and scripts/nup_meta.py do too. Read by upstream's own reader, Nup.peek(f).gameMeta(), through reflection as {@link Upstream} reads Nup.</li>
  * </ul>
  * The app never writes into a .nup (peanuts-docs/development/android/NUP.md: scripts/nup_meta.py does, when the user runs it). No Android classes: NupIconJvmTest runs it.

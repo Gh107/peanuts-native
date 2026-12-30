@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	holds			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	main			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	makes			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	sel_cb			gone			replaced by the same file in tests/native/import, over the Rust importer
+function	stitch			gone			replaced by the same file in tests/native/import, over the Rust importer

@@ -1,18 +1,18 @@
 kind	name	function	commit	fate	where	test	why
-function	count_tree			moved	crates/archives/src/nx/table_raw.rs::count	engine/peanuts/import/tests/nsp_test.c::main	Shares the table traversal with the importer.
-function	crypt_ok			moved	crates/rt-horizon/src/nsp/mod.rs::check	engine/peanuts/import/tests/nsp_test.c::main	
+function	count_tree			moved	crates/archives/src/nx/table_raw.rs::count	tests/native/import/nsp_test.c::main	Shares the table traversal with the importer.
+function	crypt_ok			moved	crates/rt-horizon/src/nsp/mod.rs::check	tests/native/import/nsp_test.c::main	
 function	fd_part			moved	crates/rt-horizon/src/romfs_image.rs::descriptor	crates/rt-horizon/src/romfs_image.rs::file_picker_descriptors_are_nonnegative_decimal_ints	
 function	index_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	crates/rt-horizon/src/nsp/mod.rs::index_groups_children_and_keeps_file_offsets	Builds the directory index from checked tables.
-function	keys_ready			moved	crates/rt-horizon/src/nsp/mod.rs::open	engine/peanuts/import/tests/nsp_test.c::main	
-function	leaf			moved	crates/rt-horizon/src/nsp/mod.rs::leaf	engine/peanuts/import/tests/nsp_test.c::main	
-function	main_build_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	engine/peanuts/import/tests/nsp_test.c::main	
-function	name_ok			moved	crates/archives/src/nx/table_raw.rs::name_ok	engine/peanuts/import/tests/nsp_test.c::main	Checks individual RomFS path components.
-function	nsp_destroy			moved	crates/rt-horizon/src/nsp/mod.rs::drop	engine/peanuts/import/tests/nsp_test.c::main	
-function	nsp_shared_release			moved	crates/rt-horizon/src/nsp/mod.rs::release	engine/peanuts/import/tests/nsp_test.c::main	
-function	open_nca			moved	crates/rt-horizon/src/nsp/mod.rs::open	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_describe			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_describe	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_is_spec			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_is_spec	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_last_error			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_last_error	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_open			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_open_with_keys	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_read			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_read	engine/peanuts/import/tests/nsp_test.c::main	
-function	pn_nsp_shared_count			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_shared_count	engine/peanuts/import/tests/nsp_test.c::main	
+function	keys_ready			moved	crates/rt-horizon/src/nsp/mod.rs::open	tests/native/import/nsp_test.c::main	
+function	leaf			moved	crates/rt-horizon/src/nsp/mod.rs::leaf	tests/native/import/nsp_test.c::main	
+function	main_build_of			moved	crates/rt-horizon/src/nsp/mod.rs::build	tests/native/import/nsp_test.c::main	
+function	name_ok			moved	crates/archives/src/nx/table_raw.rs::name_ok	tests/native/import/nsp_test.c::main	Checks individual RomFS path components.
+function	nsp_destroy			moved	crates/rt-horizon/src/nsp/mod.rs::release	tests/native/import/nsp_test.c::main	
+function	nsp_shared_release			moved	crates/rt-horizon/src/nsp/mod.rs::release	tests/native/import/nsp_test.c::main	
+function	open_nca			moved	crates/rt-horizon/src/nsp/mod.rs::open	tests/native/import/nsp_test.c::main	
+function	pn_nsp_describe			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_describe	tests/native/import/nsp_test.c::main	
+function	pn_nsp_is_spec			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_is_spec	tests/native/import/nsp_test.c::main	
+function	pn_nsp_last_error			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_last_error	tests/native/import/nsp_test.c::main	
+function	pn_nsp_open			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_open_with_keys	tests/native/import/nsp_test.c::main	
+function	pn_nsp_read			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_read	tests/native/import/nsp_test.c::main	
+function	pn_nsp_shared_count			moved	crates/rt-horizon/src/nsp/mod.rs::pn_nsp_shared_count	tests/native/import/nsp_test.c::main	

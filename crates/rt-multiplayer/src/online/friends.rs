@@ -395,7 +395,7 @@ pub unsafe extern "C" fn pn_mp_online_players(out: *mut c_char, cap: usize) -> u
     .unwrap_or(0)
 }
 
-/// Alias declared in `engine/peanuts/net/pn_net.h` for `peanuts_services.c`.
+/// Alias declared in `engine/peanuts/net/pn_net.h`, for `rt-companion`'s `host/bridge.rs`.
 /// cbindgen:ignore
 ///
 /// # Safety

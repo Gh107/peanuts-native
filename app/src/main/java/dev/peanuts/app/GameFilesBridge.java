@@ -26,7 +26,7 @@ public final class GameFilesBridge {
         return out;
     }
 
-    /** The most one read of a game played from its NSP or XCI files gives (the importer's one-shot read caps it, nximport_jni.c readRomfsFile) */
+    /** The most one read of a game played from its NSP or XCI files gives (the importer's one-shot read caps it, crates/android-pack-jni/src/importer.rs) */
     static final int DIRECT_MAX = 16 << 20;
 
     /**

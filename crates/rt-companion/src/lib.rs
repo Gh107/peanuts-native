@@ -5,15 +5,20 @@
 //! Modular companion and native extension runtime boundary (`rt-companion`):
 //! - [`PnCoreHostApi`] v1 C ABI function-pointer table
 //! - [`PnRuntimeExtension`] descriptor & zero-idle-cost extension registry
+//! - the companion's side of the Android host: the runtime beside the game, its memory, its page and the launcher's calls (`host`)
 //! - `.pnk` `profile/anchors.toml` strict parser & validator
 
 pub mod anchors;
 mod frametime;
 mod graph;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", all(target_os = "linux", feature = "c-host")))]
+mod host;
 pub mod host_api;
 pub mod mode;
 /// cbindgen:ignore
 mod nup;
+mod profile;
 pub mod registry;
 
 pub use anchors::{

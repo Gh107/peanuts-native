@@ -553,11 +553,11 @@ android {
                 def cmakeRustArgs = ["-DPN_RT_HOST_LIB=$nxRustHostLib".toString()]
                 if (nxGenericHost) {
                     arguments(*(['-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
-                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))
+                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs))
                 } else {
                     arguments(*(["-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
                     // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
-                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))   // the importer library
+                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs))
                 }
             }
         }
@@ -659,6 +659,7 @@ def cratesDir = new File(repo, 'crates')
 def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'archives/src'))
     inputs.dir(new File(cratesDir, 'shader-split/src'))
+    inputs.file(new File(cratesDir, 'android-pack-jni/Cargo.toml'))
     inputs.dir(new File(cratesDir, 'spv-passes/src'))
     inputs.files(new File(cratesDir, 'spv-passes/Cargo.toml'), new File(cratesDir, 'spv-passes/build.rs'))   // build.rs embeds the passes' source hash (RUST_SOURCE)
     inputs.dir(new File(cratesDir, 'rewriter/src'))
@@ -678,7 +679,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'rt-host/src'))
     inputs.dir(new File(cratesDir, 'android-pack-jni/src'))
     inputs.dir(new File(cratesDir, 'nx-romfs/src'))
-    inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'), new File(cratesDir, 'archives/build.rs'), new File(repo, 'third_party/zstd/zstddeclib.c'))
+    inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'), new File(cratesDir, 'archives/build.rs'), new File(repo, 'third_party/zstd/zstddeclib.c'), new File(repo, 'third_party/stb/stb_image.h'), new File(repo, 'third_party/stb/stb_image_write.h'))
     outputs.dir(nxRustDir)
     doLast {
         def win = System.getProperty('os.name').toLowerCase(java.util.Locale.ROOT).contains('win')
@@ -711,7 +712,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
         def aOut = new File(nxRustDir.get().asFile, 'lib/arm64-v8a/librt_host.a')
         soOut.parentFile.mkdirs(); aOut.parentFile.mkdirs()
         java.nio.file.Files.copy(new File(relDir, 'libpeanuts_pack.so').toPath(), soOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        // PEANUTS: nx-romfs, the direct NSP/XCI RomFS reader in Rust that nsp_romfs.py loads with DM_NX_READER=rust (PackService sets DM_NX_ROMFS_LIB)
+        // PEANUTS: nx-romfs, the reader of a direct NSP/XCI's RomFS that nsp_romfs.py loads (PackService sets DM_NXIMPORT_LIB)
         java.nio.file.Files.copy(new File(relDir, 'libnx_romfs.so').toPath(), new File(soOut.parentFile, 'libnx_romfs.so').toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         java.nio.file.Files.copy(new File(hostRelDir, 'librt_host.a').toPath(), aOut.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
@@ -891,6 +892,7 @@ if (nxPackEngine == 'native') {
             include 'third_party/ryujinx/src/**/*.cs', 'third_party/ryujinx/src/**/*.csproj'
             // and the translator library's own sources: xlate_tree.py checks libdmsh_xlate.so was built from this tree
             include 'packer/dmsh_xlate_android/*.cs', 'packer/dmsh_xlate_android/*.csproj'
+            include 'crates/android-pack-jni/src/shader_save.rs'
             include 'crates/spv-passes/src/*.rs'   // Rust post-passes in vk_android_build.py VK_FILES
             include 'packer/rwspin_native/rwspin.c'   // PEANUTS: the source of libdmsh_rwspin.so (patch_nso.py RWSPIN_SHA names its SHA-256)
             exclude '**/bin/**', '**/obj/**'

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""The app's JNI bridge (app/src/main/java/dev/peanuts/build/PnkNative.java) against the host build of crates/android-pack-jni through real JNI
+"""The app's JNI bridge (app/src/main/java/dev/peanuts/build/PnkNative.java, importer/Native.java) against the host build of crates/android-pack-jni through real JNI
 calls (tests/jni_host/JniHost.java): strings in and out with a character outside the BMP, byte arrays, a null string. Needs Cargo and a
 JDK (JAVA_HOME, else PATH); skips without them."""
 
@@ -15,6 +15,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import old_importer  # noqa: E402
+
 LIB = {"win32": "peanuts_pack.dll", "darwin": "libpeanuts_pack.dylib"}.get(sys.platform, "libpeanuts_pack.so")
 
 
@@ -40,12 +43,23 @@ class PackJniHostTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             c = subprocess.run([javac, "-encoding", "UTF-8", "-d", str(d / "classes"), str(ROOT / "app/src/main/java/dev/peanuts/build/PnkNative.java"),
+                                str(ROOT / "app/src/main/java/dev/peanuts/importer/Native.java"),
                                 str(ROOT / "tests/jni_host/JniHost.java")], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
+            dumps = []
+            try:   # the importer over dumps that a C program writes; without a C compiler only its answers to what is not there
+                old_importer.needs_c()
+                (d / "dumps").mkdir()
+                (d / "c").mkdir()
+                old_importer.run_c_test(old_importer.c_test(d / "c", "dumps", old_importer.old_objects(d / "c")), old_importer.new_build()[1], d / "dumps")
+                dumps = [str(d / "dumps")]
+            except unittest.SkipTest:
+                pass
             # -Xcheck:jni: the JVM checks every JNI call (an exception left pending, a wrong reference). A UTF-8 locale on Linux, where a C locale
             # would refuse the folder name outside ASCII
             env = {**os.environ, "LC_ALL": "C.UTF-8"} if sys.platform.startswith("linux") else None
-            r = subprocess.run([java, "-Xcheck:jni", "-cp", str(d / "classes"), "JniHost", str(lib.resolve()), str(d / "work")], capture_output=True,
+            r = subprocess.run([java, "-Xcheck:jni", f"-Djava.library.path={lib.resolve().parent}", "-cp", str(d / "classes"), "JniHost",
+                                str(lib.resolve()), str(d / "work"), *dumps], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("jni host: ok", r.stdout)

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// prod.keys and title.keys as the C importer reads them (nx_nca.c nximport_keys, derive_keys, load_title_keys): "name = hex" lines; the key area keys and
+// prod.keys and title.keys: "name = hex" lines; the key area keys and
 // title keks a file lacks are derived from its master keys and sources as Eden and hactool do. The keys are never written anywhere.
 
 use super::crypto::Aes128Key;
+use super::read_at::os_text;
 use super::{NxError, Result};
 use std::path::Path;
 
@@ -26,7 +27,7 @@ pub struct TitleKey {
     pub key: [u8; 16],
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Keys {
     pub header_key: Option<[u8; 32]>,
     /// [key area][generation]
@@ -36,7 +37,7 @@ pub struct Keys {
 }
 
 fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
-    if s.len() != 2 * N || !s.is_ascii() {
+    if s.len() != 2 * N || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; N];
@@ -103,7 +104,7 @@ impl Keys {
                 }
             }
         }
-        // derive_keys: a key the file has is kept as it is
+        // a file with master_key_<g> but not the keys made from it gets them, as Eden and hactool do (issue #1427); one it has is kept as it is
         for (g, m) in mk.iter().enumerate() {
             let Some(m) = m else { continue };
             if k.titlekek[g].is_none() {
@@ -136,12 +137,10 @@ impl Keys {
 
     /// prod.keys at `path`, and title.keys beside it when there is one; the file must have header_key and key_area_key_application_00 (directly or derived)
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| NxError(format!("cannot open {}: {e}", path.display())))?;
-        let titles = path
-            .parent()
-            .map(|d| d.join("title.keys"))
-            .and_then(|p| std::fs::read_to_string(p).ok());
+        let read = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned());
+        let text = read(path)
+            .map_err(|e| NxError(format!("cannot open {}: {}", path.display(), os_text(&e))))?;
+        let titles = path.parent().and_then(|d| read(&d.join("title.keys")).ok());
         let k = Self::parse(&text, titles.as_deref())?;
         if k.header_key.is_none() {
             return Err(NxError(format!("{} has no header_key", path.display())));

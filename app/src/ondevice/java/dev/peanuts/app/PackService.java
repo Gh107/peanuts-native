@@ -1437,12 +1437,9 @@ public final class PackService extends Service {
         // Empty without the library in the APK or without the worker; env.txt DM_OODLE_OOZ_LIB= (empty) forces the game's own decoder
         String ooz = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("unoodle");
         PackEngine.setenv("DM_OODLE_OOZ_LIB", ooz == null ? "" : "libunoodle.so");
-        // direct NSP/XCI RomFS (engine/peanuts/nsp_romfs.py via libnximport.so + prod.keys)
-        String nxImp = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("nximport");
-        PackEngine.setenv("DM_NXIMPORT_LIB", nxImp == null ? "" : "libnximport.so");
-        // the same reader in Rust (crates/nx-romfs): off unless env.txt sets DM_NX_READER=rust
+        // direct NSP/XCI RomFS (engine/peanuts/nsp_romfs.py via crates/nx-romfs + prod.keys)
         String nxRomfs = pyLib == null ? null : ((dalvik.system.BaseDexClassLoader) getClassLoader()).findLibrary("nx_romfs");
-        PackEngine.setenv("DM_NX_ROMFS_LIB", nxRomfs == null ? "" : "libnx_romfs.so");
+        PackEngine.setenv("DM_NXIMPORT_LIB", nxRomfs == null ? "" : "libnx_romfs.so");
         File nxKeys = dev.peanuts.PeanutsPrefs.keysFile(this);
         PackEngine.setenv("DM_NX_KEYS", nxKeys.isFile() ? nxKeys.getPath() : "");
         if (nxKeys.isFile()) dev.peanuts.build.NspDirect.setKeysPath(nxKeys.getPath());
@@ -1589,7 +1586,7 @@ public final class PackService extends Service {
         File splitIn = null;
         String splitMode = "auto";
         if (dev.peanuts.build.NspDirect.isDirect(dump)) {
-            // the Rust split reads the folder itself: the extracted ExeFS, the encrypted RomFS and its add-ons through libnximport (android-pack-jni nsp_direct.rs)
+            // the Rust split reads the folder itself: the extracted ExeFS, the encrypted RomFS and its add-ons (android-pack-jni nsp_direct.rs)
             splitIn = dump;
             splitMode = "nspdirect";
         } else if (Nup.isNup(dump)) {
