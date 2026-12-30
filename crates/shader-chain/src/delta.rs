@@ -39,11 +39,15 @@ pub struct Manifest {
 }
 
 fn is_lower_hex_len(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn is_upper_hex_len(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
 }
 
 fn is_decimal_digits(s: &str) -> bool {
@@ -70,27 +74,34 @@ pub fn manifest_problems(text: &str) -> Vec<String> {
         match cols[0] {
             "version" => {
                 if cols.len() != 2 || !is_lower_hex_len(cols[1], 12) {
-                    bad.push(format!("line {lineno}: a version row that is not one value of its form"));
+                    bad.push(format!(
+                        "line {lineno}: a version row that is not one value of its form"
+                    ));
                 } else if !seen.insert("version") {
                     bad.push(format!("line {lineno}: version twice"));
                 }
             }
             "game" => {
                 if cols.len() != 2 || !is_upper_hex_len(cols[1], 16) {
-                    bad.push(format!("line {lineno}: a game row that is not one value of its form"));
+                    bad.push(format!(
+                        "line {lineno}: a game row that is not one value of its form"
+                    ));
                 } else if !seen.insert("game") {
                     bad.push(format!("line {lineno}: game twice"));
                 }
             }
             "inputs" => {
                 if cols.len() != 2 || !is_lower_hex_len(cols[1], 12) {
-                    bad.push(format!("line {lineno}: a inputs row that is not one value of its form"));
+                    bad.push(format!(
+                        "line {lineno}: a inputs row that is not one value of its form"
+                    ));
                 } else if !seen.insert("inputs") {
                     bad.push(format!("line {lineno}: inputs twice"));
                 }
             }
             "from" => {
-                if cols.len() != 3 || !is_lower_hex_len(cols[1], 12) || !is_decimal_digits(cols[2]) {
+                if cols.len() != 3 || !is_lower_hex_len(cols[1], 12) || !is_decimal_digits(cols[2])
+                {
                     bad.push(format!(
                         "line {lineno}: not a key and a hash ({} characters)",
                         line.len()
@@ -151,13 +162,16 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, ShaderChainError> {
             "game" => game = cols[1].to_string(),
             "inputs" => inputs = cols[1].to_string(),
             "from" if cols.len() == 3 => {
-                let count = cols[2]
-                    .parse::<usize>()
-                    .map_err(|_| ShaderChainError::Manifest(format!("bad from count: {}", cols[2])))?;
+                let count = cols[2].parse::<usize>().map_err(|_| {
+                    ShaderChainError::Manifest(format!("bad from count: {}", cols[2]))
+                })?;
                 froms.insert(cols[1].to_string(), count);
             }
             "stamp" if cols.len() == 4 => {
-                stamps.insert(cols[1].to_string(), (cols[2].to_string(), cols[3].to_string()));
+                stamps.insert(
+                    cols[1].to_string(),
+                    (cols[2].to_string(), cols[3].to_string()),
+                );
             }
             k if cols.len() == 2 && is_lower_hex_len(k, 16) => {
                 hashes.insert(k.to_string(), cols[1].to_string());
@@ -304,8 +318,7 @@ pub fn reuse_candidates(
     };
     keys.iter()
         .filter(|k| {
-            !done.contains(k.as_str())
-                && m.hashes.get(k.as_str()).is_some_and(|h| h != "-")
+            !done.contains(k.as_str()) && m.hashes.get(k.as_str()).is_some_and(|h| h != "-")
         })
         .cloned()
         .collect()

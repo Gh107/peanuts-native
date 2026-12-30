@@ -39,9 +39,9 @@ pub use error::ShaderChainError;
 pub use job::{
     ShaderJob, ShaderJobEntry, UboSampler, build_keys, c2_array, compute_vs_pad_locations,
     const_sampler, decode_tex, decode_ubo_tex, early_fragment_tests, extract_ps_input_locations,
-    extract_ps_input_mask, is_nvn2_ctl, order_jobs, order_jobs_by_key, pairs_tag,
-    partition_phases, split_btcd_record, tess_mode_read, type2_sampler, type2_texture, ubo_img,
-    ubo_tex_c2_sampler, ubo_tex_step,
+    extract_ps_input_mask, is_nvn2_ctl, order_jobs, order_jobs_by_key, pairs_tag, partition_phases,
+    split_btcd_record, tess_mode_read, type2_sampler, type2_texture, ubo_img, ubo_tex_c2_sampler,
+    ubo_tex_step,
 };
 pub use library::{
     BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec,

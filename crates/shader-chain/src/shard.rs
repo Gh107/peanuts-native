@@ -49,7 +49,12 @@ pub struct ShardStamp {
 
 impl ShardStamp {
     /// Returns true if `head` matches this stamp, `expected_key`, and `expected_pairs`.
-    pub fn matches(&self, head: &ShardHead, expected_key: &str, expected_pairs: Option<&str>) -> bool {
+    pub fn matches(
+        &self,
+        head: &ShardHead,
+        expected_key: &str,
+        expected_pairs: Option<&str>,
+    ) -> bool {
         head.vk == self.vk_tools
             && head.inputs == self.inputs
             && head.raw == self.raw
@@ -409,7 +414,10 @@ pub fn scan_shard(path: &Path) -> Result<Vec<ScannedEntry>, ShaderChainError> {
         let mut json_bytes = vec![0u8; jlen as usize];
         f.read_exact(&mut json_bytes)?;
         let head: ShardHead = serde_json::from_slice(&json_bytes).map_err(|e| {
-            ShaderChainError::ShardCorrupt(format!("{}: invalid JSON at {off}: {e}", path.display()))
+            ShaderChainError::ShardCorrupt(format!(
+                "{}: invalid JSON at {off}: {e}",
+                path.display()
+            ))
         })?;
         let mod_off = off + jlen;
         let mod_bytes: u64 = head
@@ -477,7 +485,12 @@ impl ShardIndex {
         let Ok(read_dir) = fs::read_dir(dir) else {
             return cut;
         };
-        type ShardCandidate = (Option<SystemTime>, String, PathBuf, (u64, Option<SystemTime>));
+        type ShardCandidate = (
+            Option<SystemTime>,
+            String,
+            PathBuf,
+            (u64, Option<SystemTime>),
+        );
         let mut found: Vec<ShardCandidate> = Vec::new();
         for entry in read_dir.flatten() {
             let path = entry.path();
@@ -560,7 +573,9 @@ fn scan_v2_prefix(file: &mut File) -> Result<(Vec<ScannedEntry>, u64), ShaderCha
     let mut hdr = [0u8; 16];
     file.read_exact(&mut hdr)?;
     if &hdr[0..8] != SHARD_MAGIC {
-        return Err(ShaderChainError::ShardCorrupt("invalid v2 shard magic".into()));
+        return Err(ShaderChainError::ShardCorrupt(
+            "invalid v2 shard magic".into(),
+        ));
     }
     let ver = u32::from_le_bytes(hdr[8..12].try_into().unwrap());
     if ver != SHARD_VERSION_V2 {

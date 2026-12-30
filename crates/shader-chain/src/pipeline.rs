@@ -18,15 +18,14 @@ use crate::abi::{
     BindingKind, DMSH_C0_CS_UBO, DMSH_C0_CS_UBO_SLOTS, DMSH_C0_ROW, DMSH_C0_SSBO_SLOTS,
     DMSH_GMEM_LOG_CB_OFFSET, DMSH_GMEM_MAP_CB_SLOT, DMSH_SHARED_SPILL_CB_OFFSET, DMSH_VK_BF_ATOMIC,
     DMSH_VK_BF_FETCH1D, DMSH_VK_BF_NOSLOT, DMSH_VK_BF_RW, DMSH_VK_BF_SAMP_RAW, DMSH_VK_CODEC_RAW,
-    DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH, DMSH_VK_F_HMMA,
-    DMSH_VK_F_INT_OUT, DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM, DMSH_VK_F_NO_FACTS,
-    DMSH_VK_F_NV_PASSTHROUGH, DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64, DMSH_VK_F_SUBGROUP,
-    DMSH_VK_F_TF, DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT,
-    DMSH_VK_MOD_UINT_MIXED, DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT,
-    DMSH_VK_POOL_TEX_BINDING, DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL,
-    DMSH_VK_SPEC_ALPHA_FUNC, DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT,
-    DMSH_VK_TYPE_SINT, DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash,
-    parse_key,
+    DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH, DMSH_VK_F_HMMA, DMSH_VK_F_INT_OUT,
+    DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM, DMSH_VK_F_NO_FACTS, DMSH_VK_F_NV_PASSTHROUGH,
+    DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64, DMSH_VK_F_SUBGROUP, DMSH_VK_F_TF,
+    DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT, DMSH_VK_MOD_UINT_MIXED,
+    DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT, DMSH_VK_POOL_TEX_BINDING,
+    DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL, DMSH_VK_SPEC_ALPHA_FUNC,
+    DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT, DMSH_VK_TYPE_SINT,
+    DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash, parse_key,
 };
 use crate::error::ShaderChainError;
 use crate::job::{
@@ -273,7 +272,12 @@ fn classify_resource(r: &ResourceInfo, res: &TranslatorRes) -> ClassifiedBinding
 
     let texlike = matches!(
         desc,
-        VK_COMBINED | VK_SAMPLED_IMAGE | VK_UNIFORM_TEXEL | VK_STORAGE_IMAGE | VK_STORAGE_TEXEL | VK_SAMPLER
+        VK_COMBINED
+            | VK_SAMPLED_IMAGE
+            | VK_UNIFORM_TEXEL
+            | VK_STORAGE_IMAGE
+            | VK_STORAGE_TEXEL
+            | VK_SAMPLER
     );
 
     if nm == "support_buffer" {
@@ -314,9 +318,7 @@ fn classify_resource(r: &ResourceInfo, res: &TranslatorRes) -> ClassifiedBinding
             VK_SAMPLED_IMAGE => BindingKind::TexPool,
             _ => BindingKind::Unknown,
         };
-    } else if texlike
-        && let Some(((treg, toff), samp)) = decode_ubo_tex(nm)
-    {
+    } else if texlike && let Some(((treg, toff), samp)) = decode_ubo_tex(nm) {
         match desc {
             VK_SAMPLER => match samp {
                 UboSampler::ConstId(id) => {
@@ -1099,26 +1101,32 @@ where
             return Err(ShaderChainError::Cancelled);
         }
         let ps_snapshot = &ps_inputs;
-        let phase_out: Vec<Result<(String, FinishOutcome), ShaderChainError>> = pool.install(|| {
-            phase
-                .par_iter()
-                .map_init(
-                    || config.validator.create_thread_context().map_err(|e| e.to_string()),
-                    |val_ctx_res, job| {
-                        if config.cancel.load(Ordering::Relaxed) {
-                            return Err(ShaderChainError::Cancelled);
-                        }
-                        let val_ctx = val_ctx_res
-                            .as_ref()
-                            .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
-                        let outcome = process_one(job, ps_snapshot, val_ctx.as_ref())?;
-                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                        config.progress.on_progress(n, total, "translate");
-                        Ok((job.key.clone(), outcome))
-                    },
-                )
-                .collect()
-        });
+        let phase_out: Vec<Result<(String, FinishOutcome), ShaderChainError>> =
+            pool.install(|| {
+                phase
+                    .par_iter()
+                    .map_init(
+                        || {
+                            config
+                                .validator
+                                .create_thread_context()
+                                .map_err(|e| e.to_string())
+                        },
+                        |val_ctx_res, job| {
+                            if config.cancel.load(Ordering::Relaxed) {
+                                return Err(ShaderChainError::Cancelled);
+                            }
+                            let val_ctx = val_ctx_res
+                                .as_ref()
+                                .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
+                            let outcome = process_one(job, ps_snapshot, val_ctx.as_ref())?;
+                            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                            config.progress.on_progress(n, total, "translate");
+                            Ok((job.key.clone(), outcome))
+                        },
+                    )
+                    .collect()
+            });
 
         for item in phase_out {
             let (key, outcome) = item?;

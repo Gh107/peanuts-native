@@ -13,10 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use shader_chain::abi::{
     DMSH_VK_BF_RW, DMSH_VK_CODEC_RAW, DMSH_VK_CODEC_ZSTD, DMSH_VK_ENTRY_SIZE, DMSH_VK_HEADER_SIZE,
-    DMSH_VK_KIND_CBUF, DMSH_VK_LIB_MAGIC, DMSH_VK_LIB_VERSION, DMSH_VK_MOD_BASE,
-    DMSH_VK_MOD_UINT, DMSH_VK_STAGE_FS, DmshVkBind, DmshVkEntry, DmshVkHeader, DmshVkModule,
-    Stage, abi_digest, c1_off, entry_hash, mod_off, pad_ascii_12, pad_ascii_16, split_c1_off,
-    split_mod_off,
+    DMSH_VK_KIND_CBUF, DMSH_VK_LIB_MAGIC, DMSH_VK_LIB_VERSION, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT,
+    DMSH_VK_STAGE_FS, DmshVkBind, DmshVkEntry, DmshVkHeader, DmshVkModule, Stage, abi_digest,
+    c1_off, entry_hash, mod_off, pad_ascii_12, pad_ascii_16, split_c1_off, split_mod_off,
 };
 use shader_chain::delta::{
     MANIFEST, check, coverage, fast_restamp, format_manifest, manifest_problems, not_built_there,
@@ -34,8 +33,8 @@ use shader_chain::pipeline::{
     finish_shader, run_two_phase_pipeline,
 };
 use shader_chain::shard::{
-    SHARD_VERSION_V1, ShardAppender, ShardHead, ShardIndex, ShardStamp, ShardWriteItem,
-    scan_shard, write_shard_v1,
+    SHARD_VERSION_V1, ShardAppender, ShardHead, ShardIndex, ShardStamp, ShardWriteItem, scan_shard,
+    write_shard_v1,
 };
 
 struct TempDir {
@@ -211,7 +210,10 @@ fn gt_4gib_offset_encoding_roundtrip() {
         codec: DMSH_VK_CODEC_ZSTD,
         off_hi: m_hi,
     };
-    assert_eq!(DmshVkModule::from_bytes(&mod_rec.to_bytes()).offset(), large_off);
+    assert_eq!(
+        DmshVkModule::from_bytes(&mod_rec.to_bytes()).offset(),
+        large_off
+    );
 
     let root = repo_root();
     let py = format!(
@@ -341,7 +343,10 @@ fn library_write_read_verify_and_python_parity() {
         &c1,
         &[(0, &spv)],
     );
-    assert_eq!(rust_hashes.get("0000000000000002").map(String::as_str), Some(h1.as_str()));
+    assert_eq!(
+        rust_hashes.get("0000000000000002").map(String::as_str),
+        Some(h1.as_str())
+    );
 
     let root = repo_root();
     let py = format!(
@@ -351,7 +356,10 @@ fn library_write_read_verify_and_python_parity() {
     );
     if let Some(out) = run_python(&py) {
         let py_hashes: HashMap<String, String> = serde_json::from_str(&out).expect("parse py json");
-        assert_eq!(rust_hashes, py_hashes, "Rust and Python library_hashes must match exactly");
+        assert_eq!(
+            rust_hashes, py_hashes,
+            "Rust and Python library_hashes must match exactly"
+        );
     }
 
     // Verify fast_restamp and stamp_only.
@@ -393,14 +401,13 @@ fn library_write_read_verify_and_python_parity() {
 #[test]
 fn manifest_format_parse_and_python_parity() {
     let mut hashes = BTreeMap::new();
-    hashes.insert("0000000000000002".to_string(), "abcdef0123456789".to_string());
+    hashes.insert(
+        "0000000000000002".to_string(),
+        "abcdef0123456789".to_string(),
+    );
     hashes.insert("0000000000000001".to_string(), "-".to_string());
     let froms = vec![("111111111111".to_string(), 42usize)];
-    let stamps = vec![(
-        "222222222222".to_string(),
-        "a".repeat(64),
-        "b".repeat(64),
-    )];
+    let stamps = vec![("222222222222".to_string(), "a".repeat(64), "b".repeat(64))];
 
     let text = format_manifest(
         "333333333333",
@@ -439,7 +446,10 @@ fn manifest_format_parse_and_python_parity() {
         vec!["0000000000000002"]
     );
     let mut got_hashes = HashMap::new();
-    got_hashes.insert("0000000000000002".to_string(), "abcdef0123456789".to_string());
+    got_hashes.insert(
+        "0000000000000002".to_string(),
+        "abcdef0123456789".to_string(),
+    );
     let (_, _, diffs) = check(Some(&parsed), &keys, &got_hashes);
     assert!(diffs.is_empty());
     assert_eq!(
@@ -641,7 +651,9 @@ fn streaming_index_json_and_compressor_adapter() {
     assert_eq!(parsed["shaders"]["0000000000000002"]["stage"], "vs");
 
     // FnCompressor falls back to raw when output isn't smaller
-    let comp = FnCompressor::new(DMSH_VK_CODEC_ZSTD, |b: &[u8]| (vec![0u8; b.len() + 1], DMSH_VK_CODEC_ZSTD));
+    let comp = FnCompressor::new(DMSH_VK_CODEC_ZSTD, |b: &[u8]| {
+        (vec![0u8; b.len() + 1], DMSH_VK_CODEC_ZSTD)
+    });
     let (stored, codec) = shader_chain::ModuleCompressor::compress(&comp, b"abcd");
     assert_eq!(codec, DMSH_VK_CODEC_RAW);
     assert_eq!(stored, b"abcd");
@@ -704,7 +716,8 @@ fn pipeline_two_phase_lpt_and_cancel() {
             known_attr_locs: HashSet::new(),
         };
         if job.stage == Stage::Fs {
-            let outcome = finish_shader(&input, ps_inputs, &RawCompressor, val_ctx, &cfg.validator)?;
+            let outcome =
+                finish_shader(&input, ps_inputs, &RawCompressor, val_ctx, &cfg.validator)?;
             if let FinishOutcome::Done(mut f) = outcome {
                 f.ps_inputs = Some(BTreeSet::from([0, 3]));
                 return Ok(FinishOutcome::Done(f));
@@ -715,7 +728,10 @@ fn pipeline_two_phase_lpt_and_cancel() {
     })
     .expect("two phase pipeline");
     assert_eq!(results.len(), 3);
-    assert!(*vs_saw_ps_input.lock().unwrap(), "VS phase must see PS inputs from phase 1");
+    assert!(
+        *vs_saw_ps_input.lock().unwrap(),
+        "VS phase must see PS inputs from phase 1"
+    );
 
     // Cooperative cancellation
     let cancel_cfg = PipelineConfig::new(1);
@@ -804,7 +820,10 @@ fn regression_shard_truncated_header_and_footer_and_io_error() {
     let mut idx = ShardIndex::new();
     let cut = idx.refresh(&td.path, &stamp, &HashMap::new(), true);
     assert!(!cut.contains(&"transient.rb".to_string()));
-    assert!(io_dir.exists(), "transient I/O error must not delete shard path");
+    assert!(
+        io_dir.exists(),
+        "transient I/O error must not delete shard path"
+    );
 }
 
 #[test]
@@ -868,7 +887,10 @@ fn regression_lazy_fallback_error_and_temp_guard_cancel_and_utf8() {
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
         .collect();
-    assert!(leftover_tmp.is_empty(), "TempFileGuard must remove .tmp files");
+    assert!(
+        leftover_tmp.is_empty(),
+        "TempFileGuard must remove .tmp files"
+    );
 
     // MINOR 5: delta::selection must not panic on multi-byte UTF-8 crossing byte 16.
     let map_keys = BTreeSet::from(["0000000000000001".to_string()]);

@@ -528,7 +528,11 @@ impl LibraryReader {
         self.entry_with_file(&mut f, idx)
     }
 
-    fn entry_with_file(&self, f: &mut File, idx: usize) -> Result<RawLibraryEntry, ShaderChainError> {
+    fn entry_with_file(
+        &self,
+        f: &mut File,
+        idx: usize,
+    ) -> Result<RawLibraryEntry, ShaderChainError> {
         let mut ebuf = [0u8; DMSH_VK_ENTRY_SIZE];
         f.seek(SeekFrom::Start(
             u64::from(self.header.entry_off) + (idx * DMSH_VK_ENTRY_SIZE) as u64,
@@ -642,10 +646,7 @@ impl LibraryReader {
     }
 
     /// Hashes all entries in parallel using Rayon.
-    pub fn all_hashes<F>(
-        &self,
-        decompress: &F,
-    ) -> Result<HashMap<String, String>, ShaderChainError>
+    pub fn all_hashes<F>(&self, decompress: &F) -> Result<HashMap<String, String>, ShaderChainError>
     where
         F: Fn(&[u8], u8) -> Result<Vec<u8>, ShaderChainError> + Sync,
     {

@@ -338,9 +338,7 @@ fn parse_tex_handle(name: &str, require_full: bool) -> Option<(bool, Option<u32>
     };
     let (slots_opt, tail) = if let Some(idx) = after_prefix.find("_cb") {
         let num_start = idx + 3;
-        let num_end = after_prefix[num_start..]
-            .find('_')
-            .map(|x| num_start + x)?;
+        let num_end = after_prefix[num_start..].find('_').map(|x| num_start + x)?;
         let digits = &after_prefix[num_start..num_end];
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -380,7 +378,13 @@ pub fn decode_tex(name: &str) -> Option<(Option<u32>, Option<u32>, u32)> {
     let (is_img, slots_opt, h, _) = parse_tex_handle(name, false)?;
     let tb = slots_opt.map_or(2, |s| s & 0xffff);
     let sb = slots_opt
-        .and_then(|s| if (s >> 16) != 0 { Some((s >> 16) - 1) } else { None })
+        .and_then(|s| {
+            if (s >> 16) != 0 {
+                Some((s >> 16) - 1)
+            } else {
+                None
+            }
+        })
         .unwrap_or(tb);
     let o0 = h & 0x3fff;
     let o1 = (h >> 14) & 0x3fff;

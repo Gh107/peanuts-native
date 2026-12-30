@@ -61,8 +61,8 @@ mod sys {
     }
 
     pub fn symbol(handle: &RawHandle, name: &str) -> Result<*mut c_void, String> {
-        let c_name = CString::new(name)
-            .map_err(|_| format!("symbol name contains NUL byte: {name}"))?;
+        let c_name =
+            CString::new(name).map_err(|_| format!("symbol name contains NUL byte: {name}"))?;
         // SAFETY: `handle.0` is a live dlopen handle and `c_name` is NUL-terminated.
         let ptr = unsafe { dlsym(handle.0, c_name.as_ptr()) };
         if ptr.is_null() {
@@ -123,8 +123,8 @@ mod sys {
     }
 
     pub fn symbol(handle: &RawHandle, name: &str) -> Result<*mut c_void, String> {
-        let c_name = CString::new(name)
-            .map_err(|_| format!("symbol name contains NUL byte: {name}"))?;
+        let c_name =
+            CString::new(name).map_err(|_| format!("symbol name contains NUL byte: {name}"))?;
         // SAFETY: `handle.0` is a live HMODULE and `c_name` is NUL-terminated ASCII.
         let ptr = unsafe { GetProcAddress(handle.0, c_name.as_ptr()) };
         if ptr.is_null() {
@@ -349,7 +349,9 @@ impl SpirvValLib {
         // SAFETY: `target_env` was produced by `spvParseTargetEnv`.
         let ctx = unsafe { (self.ctx_create)(self.target_env) };
         if ctx.is_null() {
-            return Err(ShaderChainError::DynLib("spvContextCreate returned NULL".into()));
+            return Err(ShaderChainError::DynLib(
+                "spvContextCreate returned NULL".into(),
+            ));
         }
         // SAFETY: no preconditions.
         let opts = unsafe { (self.opt_create)() };
@@ -419,7 +421,9 @@ impl SpirvValContext {
             let detail = if d.error.is_null() {
                 String::new()
             } else {
-                unsafe { CStr::from_ptr(d.error) }.to_string_lossy().into_owned()
+                unsafe { CStr::from_ptr(d.error) }
+                    .to_string_lossy()
+                    .into_owned()
             };
             format!("error: line {}: {detail}", d.index)
         } else {
@@ -505,7 +509,8 @@ impl ValidatorMode {
                     if let Some(Some(cached)) = slot.as_ref() {
                         Arc::clone(cached)
                     } else {
-                        let newly_loaded = Arc::new(SpirvValLib::load(lib_path).map_err(|e| e.to_string())?);
+                        let newly_loaded =
+                            Arc::new(SpirvValLib::load(lib_path).map_err(|e| e.to_string())?);
                         *slot = Some(Some(Arc::clone(&newly_loaded)));
                         newly_loaded
                     }
