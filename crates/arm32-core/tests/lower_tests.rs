@@ -330,12 +330,18 @@ fn halts() {
             ..
         }
     ));
-    // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8); all non-crypto Advanced SIMD
-    // forms are lowered now
+    // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8), and otherwise goes on to the
+    // next instruction (CO-05); all non-crypto Advanced SIMD forms are lowered now
     let unk = t32(0xEC90, 0x0B05, 0x2000, ItState(0x08)); // fldmiax r0, {d0, d1} (eq), the last IT slot
-    let Terminator::If { then, .. } = &unk.term else {
+    let Terminator::If {
+        cond: Cond::Eq,
+        then,
+        otherwise,
+    } = &unk.term
+    else {
         panic!("{:?}", unk.term)
     };
+    assert_eq!(**otherwise, Terminator::Jump(0x2005));
     assert!(matches!(
         **then,
         Terminator::Halt {

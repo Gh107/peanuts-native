@@ -98,9 +98,8 @@ fn xorshift(x: &mut u64) -> u32 {
 }
 
 /// Random A32 and T32 blocks, mostly flag-setting, give the same exit, state and memory before and after the pass,
-/// from random states. A fault is compared without NZCV: a write the pass removed is dead at the end of the block,
-/// but would have been current where an earlier instruction faulted (the runtime re-runs a faulting block from its
-/// start, arm32.md §4.9).
+/// from random states, NZCV included when a block faults: the pass keeps every flag live across an access that can
+/// fault (arm32.md §4.4, §4.9).
 #[test]
 fn optimized_blocks_run_the_same() {
     let a32 = [

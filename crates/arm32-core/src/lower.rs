@@ -12,7 +12,8 @@
 //! - **Faults** (arm32.md §3.6): a single access comes before any register write, and a multiple load writes its
 //!   registers and then its base after every access. The `MemA` forms (`LDRD`/`STRD`, `LDM`/`STM`, VFP loads and
 //!   stores) check word alignment first (arm32.md §4.5).
-//! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE, `UDF`, `BKPT`.
+//! - **Always halts**, whatever the condition: UNDEFINED, UNPREDICTABLE and `BKPT`. `UDF` halts only when its
+//!   condition passes.
 //!
 //! This stage lowers the integer instructions, the exclusives and barriers, CP15, the counter, VFP (arm32.md §4.6:
 //! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR), and all non-crypto Advanced
