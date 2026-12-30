@@ -181,9 +181,39 @@ fn pipeline_fold_keeps_nested_composite_constituents() {
     assert!(ops.contains(&(44, vec![17, 19, 18, 10])));
     assert!(!ops.iter().any(|(op, _)| (48..=52).contains(op)));
     assert!(rt_pso::spec_fold(&w, &[(9, 0)], true).is_none());
-    assert!(rt_pso::spec_fold(&module(41, true), &[(3, 99)], false).is_none());
     assert!(
         spec_freeze(&w, 3, 99).is_none(),
         "lane workaround unchanged"
     );
+}
+
+#[test]
+fn pipeline_fold_evaluates_dependent_integer_expressions() {
+    let mut w = module(41, true); // %14 = %11 + %11
+    w[3] = 19;
+    let at = w.iter().position(|&x| x == (5 << 16) | 54).unwrap();
+    w.splice(
+        at..at,
+        [
+            ins(OP_CONST, &[5, 16, 3]),
+            ins(OP_SPEC_OP, &[5, 17, 130, 14, 16]),
+            ins(OP_SPEC_OP, &[5, 18, 132, 17, 16]),
+        ]
+        .concat(),
+    );
+    modules::validate(&w, "vulkan1.1");
+    for (values, expected) in [(&[][..], 33), (&[(3, u32::MAX)][..], u32::MAX - 14)] {
+        let folded = rt_pso::spec_fold(&w, values, true).unwrap();
+        modules::validate(&folded, "vulkan1.1");
+        let ops = walk(&folded);
+        assert!(ops.contains(&(OP_CONST, vec![5, 18, expected])));
+        assert!(!ops.iter().any(|(op, _)| (48..=52).contains(op)));
+    }
+    assert!(spec_freeze(&w, 3, 99).is_none());
+    let expr = w.iter().position(|&x| x == (6 << 16) | OP_SPEC_OP).unwrap();
+    w[expr + 3] = 134; // OpUDiv is unsupported
+    assert!(rt_pso::spec_fold(&w, &[(3, 99)], false).is_none());
+    w[expr + 3] = 128;
+    w[expr + 4] = 16; // forward reference
+    assert!(rt_pso::spec_fold(&w, &[], false).is_none());
 }
