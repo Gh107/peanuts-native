@@ -7193,6 +7193,15 @@ const char *pn_vkb_ubwc_hint(const char *gpu_model,
                              size_t cap);
 
 /**
+ * Boolean grammar of the live control file. An empty value restores the
+ * switch default. Unlike startup options, controls compare the entire value.
+ *
+ * # Safety
+ * A non-null value must point to a readable NUL-terminated string.
+ */
+bool pn_live_control_bool(const char *value, bool fallback);
+
+/**
  * Takes a draw's vertex buffers and state into what the command buffer holds; what to set now, as `PN_VKB_DYN_*`.
  *
  * # Safety
