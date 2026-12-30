@@ -73,7 +73,6 @@ uint32_t vcap_subs(const vka_img *im, cap_tsub **subs, uint64_t *total) {
     if (*subs) pn_vkb_cap_subs(im, (PnVkbCapSub *)*subs, n, total);
     return *subs ? n : 0;
 }
-VkDeviceSize vcap_sub_off(const cap_tsub *subs, uint32_t i) { VkDeviceSize o = 0; for (uint32_t j = 0; j < i; j++) o += (subs[j].bytes + 15) & ~15ull; return o; }
 void vcap_img_copy(VkCommandBuffer cb, vka_img *im, const cap_tsub *subs, uint32_t nsub, VkBuffer b, int to_image) {
     VkBufferImageCopy *c = calloc(nsub ? nsub : 1, sizeof *c); VkDeviceSize off = 0;
     for (uint32_t i = 0; i < nsub; i++) {
@@ -268,7 +267,7 @@ static int cap_samplers(void) {
 static const char *cap_read(vka_img *im, const PnVkbCapSub *all, uint32_t n, uint8_t *out) {
     const cap_tsub *subs = (const cap_tsub *)all;
     vcap_hbuf hb;
-    if (!vcap_hbuf_make(&hb, vcap_sub_off(subs, n) + 16)) return "no readback buffer for a texture";
+    if (!vcap_hbuf_make(&hb, pn_vkb_cap_staging_bytes(all, n) + 16)) return "no readback buffer for a texture";
     const char *wrong = "no command buffer for a texture readback";
     VkCommandBuffer cb = vcap_cb_begin();
     if (cb) {

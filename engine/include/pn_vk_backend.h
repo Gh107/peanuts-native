@@ -6310,6 +6310,15 @@ uint32_t pn_vkb_cap_subs(const vka_img *image,
 uint32_t pn_vkb_cap_aspect(const vka_img *image, uint32_t plane);
 
 /**
+ * Bytes of staging storage for the first count image copies. Each subresource
+ * is padded separately to 16 bytes, unlike the packed payload on disk.
+ *
+ * # Safety
+ * A non-null subs must point to count readable subresource records.
+ */
+uint64_t pn_vkb_cap_staging_bytes(const struct PnVkbCapSub *subs, uint32_t count);
+
+/**
  * An address in a record: a region and an offset take its place. `len`: the bytes the record uses there, 0 when not known.
  * Always 1.
  *

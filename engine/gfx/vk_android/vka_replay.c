@@ -163,7 +163,7 @@ static void fill_tex(const uint8_t *d, size_t n) {
         RFAIL("texture ser=%llu: captured as %ux%u VkFormat %u, %u levels, %u layers; this build makes it %ux%u VkFormat %d, %u levels, %u layers (the replay's image creation changed)",
               (unsigned long long)h.t.serial, h.width, h.height, h.pixfmt, h.levels, h.slices, im->w, im->h, im->f.vk, im->levels, im->layers);
     }
-    vcap_hbuf hb; if (!vcap_hbuf_make(&hb, vcap_sub_off(subs, ns) + 16)) { vcap_cb_run(cb); RFAIL("no staging buffer for texture ser=%llu", (unsigned long long)h.t.serial); }
+    vcap_hbuf hb; if (!vcap_hbuf_make(&hb, pn_vkb_cap_staging_bytes((const PnVkbCapSub *)subs, ns) + 16)) { vcap_cb_run(cb); RFAIL("no staging buffer for texture ser=%llu", (unsigned long long)h.t.serial); }
     VkDeviceSize off = 0; const uint8_t *src = px;
     for (uint32_t i = 0; i < ns; i++) {
         cap_tsub c; memcpy(&c, cs + (size_t)i * sizeof c, sizeof c);
