@@ -342,7 +342,7 @@ pub fn can_build(
     profile_dir: Option<&Path>,
     env_flags: &BTreeMap<String, String>,
 ) -> CapabilityReport {
-    let native_import = import_sys::is_native_available();
+    let native_import = crate::import::is_native_available();
     let input_kind = detect_input_kind(input).to_string();
     let mut reasons = Vec::new();
     let mut missing_formats = Vec::new();
@@ -380,9 +380,7 @@ pub fn can_build(
                 unsupported = true;
                 push_unique(
                     &mut reasons,
-                    format!(
-                        ".{input_kind} input requires native import-sys backend (not compiled on this target)"
-                    ),
+                    format!(".{input_kind} input requires native importer support"),
                 );
             }
         }

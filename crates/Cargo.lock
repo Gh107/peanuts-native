@@ -368,14 +368,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
-name = "import-sys"
-version = "0.3.0-alpha.1"
-dependencies = [
- "cc",
- "thiserror",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -481,7 +473,6 @@ dependencies = [
  "base64",
  "ed25519-dalek",
  "hex",
- "import-sys",
  "pnk",
  "pnk-format",
  "pnk-profile",

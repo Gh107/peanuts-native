@@ -12,6 +12,7 @@ name = "peanuts_pack"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+archives = { path = "../archives" }
 jni-sys.workspace = true
 pack-pipeline = { path = "../pack-pipeline" }
 pnk.workspace = true
@@ -21,7 +22,6 @@ serde_json = { workspace = true, features = ["raw_value"] }
 spv-passes = { path = "../spv-passes" }
 
 [dev-dependencies]
-archives = { path = "../archives" }
 base64.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true

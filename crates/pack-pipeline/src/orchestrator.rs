@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 
 //! End-to-end native build orchestrator supporting dump folders, `.nup`,
-//! `.nsp`/`.xci`/`.nsz`/`.xcz` (via `import-sys`), multi-program collections,
+//! `.nsp`/`.xci`/`.nsz`/`.xcz` (via `pack-pipeline::import` / `archives::import`), multi-program collections,
 //! overlapped code-rewrite + shader-split via `std::thread::scope`,
 //! cooperative cancellation with cleanup, and a clean `ShaderChainRunner` seam
 //! for `crates/shader-chain`.
@@ -55,7 +55,6 @@ impl BuildError {
             Self::InvalidArg(_) => "invalid_arg",
             Self::Unsupported(_) => "unsupported",
             Self::Import(import::ImportError::Cancelled) => "cancelled",
-            Self::Import(import::ImportError::Unsupported(_)) => "import_unsupported",
             Self::Import(_) => "import_failed",
             Self::ShaderChain(_) => "shader_chain_failed",
             Self::Pipeline { .. } => "pipeline_failed",
@@ -560,10 +559,7 @@ impl BuildOrchestrator {
                 return Err(BuildError::InvalidArg(msg));
             };
             if !import::is_native_available() {
-                let msg = format!(
-                    "native import-sys backend unavailable for {}",
-                    req.input.display()
-                );
+                let msg = format!("native importer unavailable for {}", req.input.display());
                 sink.emit(
                     &BuildEvent::new("error", "probe", elapsed())
                         .with_error("import_unsupported", &msg),

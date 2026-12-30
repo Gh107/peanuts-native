@@ -1258,7 +1258,7 @@ fn split_shaders_to_dir_with(
             && meta.is_dir()
             && nsp_direct::is_direct(input_path))
     {
-        // a direct NSP/XCI dump folder (nsp-direct.tsv): the extracted ExeFS, the encrypted RomFS and add-ons through libnximport
+        // a direct NSP/XCI dump folder (nsp-direct.tsv): the extracted ExeFS, the encrypted RomFS and add-ons where they are
         nsp_direct::scan(input_path, &mut collector)?;
         "nspdirect".to_string()
     } else if mode_trimmed.is_empty() || mode_trimmed == "auto" {

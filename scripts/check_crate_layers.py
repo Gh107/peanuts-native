@@ -33,7 +33,7 @@ LAYERS = {
     "rt-framegen": "runtime", "rt-companion": "runtime", "rt-horizon": "runtime", "rt-multiplayer": "runtime",
     "rt-vk-backend": "backend", "rt-nvn": "backend", "rt-arm32": "backend",
     "archives": "build", "shader-split": "build", "shader-chain": "build", "spv-passes": "build", "rewriter": "build",
-    "import-sys": "build", "pack-pipeline": "build", "android-pack-jni": "build",
+    "pack-pipeline": "build", "android-pack-jni": "build",
     "peanuts-pack": "build", "golden": "build", "nx-romfs": "build", "arm32-xlate": "build",
     "nvn-ir-gen": "tool", "conformance": "tool",
     "rt-host": "link",

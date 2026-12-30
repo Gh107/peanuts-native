@@ -9,7 +9,7 @@
 pub mod capability;
 pub mod events;
 pub mod feed;
-pub use import_sys as import;
+pub mod import;
 pub mod nsp_direct;
 pub mod oldkit;
 mod ops;

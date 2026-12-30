@@ -7,7 +7,6 @@ members = [
     "rewriter",
     "spv-passes",
     "golden",
-    "import-sys",
     "pack-pipeline",
     "android-pack-jni",
     "peanuts-pack",
@@ -43,7 +42,6 @@ aes = "0.8"   # tests only: checks the AES-128 of archives::aes_raw
 ctr = "0.9"
 base64 = "0.22"
 capstone = { version = "0.14", default-features = false, features = ["full", "arch_arm64"] }
-cc = "1.14"
 crc32fast = "1.5"
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
 hex = "0.4"

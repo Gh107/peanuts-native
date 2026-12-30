@@ -14,7 +14,6 @@ path = "src/main.rs"
 [features]
 default = []
 mimalloc = ["dep:mimalloc"]
-bundled-c = ["pack-pipeline/bundled-c"]
 
 [dependencies]
 archives = { path = "../archives" }
