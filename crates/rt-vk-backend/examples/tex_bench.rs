@@ -28,6 +28,7 @@ fn main() {}
 /// What the crates call of the runtime's C on Android, in parts this never comes to.
 #[cfg(target_os = "android")]
 mod absent {
+    #![allow(non_upper_case_globals)]
     macro_rules! absent {
         ($($name:ident)*) => {
             $(#[unsafe(no_mangle)]
@@ -36,8 +37,15 @@ mod absent {
             })*
         };
     }
+    // Pointers a constructor of rt-scheduler fills.
+    #[unsafe(no_mangle)]
+    static mut dm_core_excl_release: usize = 0;
+    #[unsafe(no_mangle)]
+    static mut dm_fontll_enter: usize = 0;
+    #[unsafe(no_mangle)]
+    static mut dm_fontll_leave: usize = 0;
     absent! {
-        dm_core_excl_release dm_core_excl_set dm_fontll_enter dm_fontll_leave dm_module_base dm_thread_core_excl_wait
+        dm_core_excl_set dm_module_base dm_thread_core_excl_wait
         dm_thread_describe dm_thread_id_self dm_thread_native_wait module_of module_sym
     }
 }
