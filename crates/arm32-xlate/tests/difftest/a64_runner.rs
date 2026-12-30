@@ -2,8 +2,9 @@
 // Copyright (C) 2026 davdxpx
 // Runs a test sequence as translated AArch64 code (arm32.md §7): discovery, optional dead-flag elimination,
 // codegen, then `mmap(RW)` → copy → `dc cvau`/`ic ivau` → `mprotect(RX)`, and entry through the one shared
-// `arm32_core::trampoline` on a reserved 4 GiB guest window laid out as `elf32_builder::layout`. A `Fallback` or
-// `IndirectMiss` halt runs the interpreter until it reaches a translated entry, as the runtime will, and enters again.
+// `arm32_core::trampoline` on a reserved 4 GiB guest window laid out as `elf32_builder::layout`. An expected
+// `IndirectMiss` runs the interpreter until it reaches a translated entry, as the runtime will, and enters again; any
+// other halt, `Fallback` included, ends the run, and an unexpected `Poll` fails it.
 //
 // Probes installed through `ctx.exit_stub` and `ctx.dispatcher` record x18 and x24 inside CODE (CO-13) and count
 // the dispatcher's entries, so a test can tell return-ring hits from misses (CO-09).

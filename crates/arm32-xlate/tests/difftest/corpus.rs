@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// The hand-written differential corpus (arm32.md §7): each case runs under qemu-arm, the
-// interpreter and translated code (`three_way::check`), and where the architecture fixes the answer the test also
-// checks it directly, so the three cannot agree on a wrong value. Every encoding is from LLVM's assembler
+// The hand-written differential corpus (arm32.md §7): most cases run under the oracle, the interpreter and
+// translated code (`three_way::check`). The two-thread cases run only natively, the SVC case leaves the oracle out,
+// the fallback cases compare it only up to the fallback word, and CO-17 and the overlapping permutes compare it only
+// on what the architecture fixes. Where the architecture fixes the answer the test also checks it directly, so the
+// runners cannot agree on a wrong value. Every encoding is from LLVM's assembler
 // (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then `llvm-objdump -d`),
 // with its source in the comment. Carry-over cases credit the pull request they come from.
 
@@ -469,8 +471,8 @@ fn co05_fallback_words_halt_at_the_word() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-06: Q flag and rounding. carry-over: #3624. The T32
-// Do not issue a real system call to either oracle.
+// CO-06: Q flag and rounding, and the T32 SVC resume PC. carry-over: #3624.
+// The SVC case leaves the oracle out: under qemu-user, and on the CPU, an SVC is a real system call.
 #[test]
 fn co06_thumb_svc_resumes_after_two_bytes() {
     let case = Case {
@@ -678,7 +680,8 @@ fn co08_thumb_reached_only_through_a_pointer() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// CO-09: the return ring. carry-over: #3332 packer/prepare_encoder.py:8-78, tests/translation.c:76.
+// CO-09: the return ring. carry-over: #3332 engine/host/arm32/prepare_encoder.py:8-78 and
+// engine/host/arm32/tests/translation.c:76.
 
 const CO09_RECURSE: &[u32] = &[
     0xEB00_0000, // bl rec

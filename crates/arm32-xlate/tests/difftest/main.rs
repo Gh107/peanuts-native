@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Differential tests of the AArch32 translator (arm32.md §7): every case runs under the qemu-arm oracle,
-// the IR interpreter and the translated AArch64 code (`three_way`), over a hand-written corpus (`corpus`) and a
-// seeded fuzzer (`fuzz`). The native runs need Linux on AArch64; elsewhere the oracle and the interpreter run.
+// Differential tests of the AArch32 translator (arm32.md §7): the cases run under an oracle (qemu-arm, or the CPU
+// with `ARM32_ORACLE=cpu`), the IR interpreter and the translated AArch64 code (`three_way`), over a hand-written
+// corpus (`corpus`) and a seeded fuzzer (`fuzz`); some corpus cases compare less, and say so. The native runs need
+// Linux or Android on AArch64; elsewhere the oracle and the interpreter run.
 
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),
