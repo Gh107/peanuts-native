@@ -35,7 +35,7 @@
 #define WRK_CFG(field, def) (def)
 #define WRK_LIVE(field, def) (def)
 #endif
-uint64_t vka_frame(void); void vka_exec_sub_frame(uint64_t f);
+void vka_exec_sub_frame(uint64_t f);
 void vka_rp_gate(uint64_t g, VkEvent ev);   // vka_exec.c
 static uint64_t wns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 // Where the time goes (logged every 300 presents): the worker busy replaying, idle waiting for a job; the game waiting for room in the queue

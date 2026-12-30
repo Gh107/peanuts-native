@@ -83,7 +83,8 @@ vka_fns vk;
 vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
 void *vka_fn(const char *name) { VKA_INSTANCE_FNS(VKA_NAMED) VKA_DEVICE_FNS(VKA_NAMED) return NULL; }   // the table's function of that name as it is now, and the device, for rt-vk-backend diag/host
 PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){V.pd, V.dev, V.q, &V.qmu, V.props.deviceName, V.qf, V.sb_align, V.push_desc, V.vin_dyn, V.null_desc, V.placed, V.fd_alias, V.perf_hint != NULL, DM_GAME_ID, DM_GAME_BASELINE}; }
-static int g_state, g_fault_on;   // g_state: 0 not tried, 1 up, -1 failed; g_fault_on: VK_EXT_device_fault enabled (fault_report)
+static int g_state;   // 0 not tried, 1 up, -1 failed
+static int g_fault_on;   // VK_EXT_device_fault enabled (fault_report)
 static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
     for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++)
@@ -720,7 +721,8 @@ static int init_once(void) {
     }
     // PEANUTS begin: an advertised placed-map feature can still reject guest pool remaps (#47, PanVK).
     if (placed && V.placed) {
-        char why[160]; const PnVkbSegDevice pd = vka_seg_device(&vk, V.pd, V.dev, &V.memp, V.guest_type, V.bda, 0); V.placed = pn_vkb_placed_works(&pd, V.placed_align, why, sizeof why);
+        const PnVkbSegDevice pd = vka_seg_device(&vk, V.pd, V.dev, &V.memp, V.guest_type, V.bda, 0);
+        char why[160]; V.placed = pn_vkb_placed_works(&pd, V.placed_align, why, sizeof why);
         VLOG("guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;
@@ -1328,7 +1330,6 @@ static int crumb_ready(void) {   // (made on first use, on the replay thread)
 void vka_wd_pass_done(VkCommandBuffer cb, uint64_t pass) {
     if (!cb || !atomic_load_explicit(&g_wd_on, memory_order_relaxed) || !crumb_ready()) return;
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 0, NULL);
-    uint64_t vka_frame(void);
     uint32_t rec[4] = {(uint32_t)vka_frame(), (uint32_t)pass, 0, 0};
     vk.vkCmdUpdateBuffer(cb, g_crumb_buf, 0, sizeof rec, rec);
 }
@@ -2086,7 +2087,6 @@ void vka_floor_done(int counted) {     // the completion thread, that submission
 void vka_gpu_floor(void) {
     int mode = floor_mode(); if (mode < 0 || mode == 2) return;
     int s = floor_top();
-    uint64_t vka_frame(void);
     uint64_t f = vka_frame();
     if (mode == 1) s = floor_auto(s, f);
     static uint64_t sent_f;   // the KGSL rule again every 30 frames (it is lost when the GMU registers the context again)

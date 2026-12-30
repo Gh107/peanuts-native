@@ -77,7 +77,8 @@ static inline int vka_red_repeat(void) { return 1; }
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
 extern vka_fns vk;   // a missing optional entry point is NULL
 // VKA_ENV caches a numeric switch per site; live controls bump vka_env_gen (vka_env_slow refreshes). Register fixed sizes in rt-vk-backend diag/live_switches.rs.
-typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc; typedef struct { uint32_t gen; int set; char v[1024]; } vka_ctlenv_strc;   // a call site's caches (rt-vk-backend diag/host/live.rs)
+typedef struct { _Atomic uint32_t gen; _Atomic double v; } vka_envc;
+typedef struct { uint32_t gen; int set; char v[1024]; } vka_ctlenv_strc;   // VKA_ENV_STR's cache at a call site (rt-vk-backend diag/host/live.rs)
 extern _Atomic uint32_t vka_env_gen;
 double vka_env_slow(vka_envc *c, const char *key, double def);
 static inline double vka_env_c(vka_envc *c, const char *key, double def) {
@@ -96,15 +97,13 @@ static inline const char *vka_env_str_c(vka_ctlenv_strc *c, const char *key) {
     return c->gen == g ? (c->set ? c->v : NULL) : vka_env_str_slow(c, g, key);
 }
 #define VKA_ENV_STR(key) ({ static _Thread_local vka_ctlenv_strc c_; vka_env_str_c(&c_, key); })
-// Log window shared by DM_VK_SB_PEEK/UB_PEEK/TEX_PEEK/RANGE_WATCH/ZLOG and report counters (from DM_VK_LOG_FROM, at most DM_VK_LOG_LINES).
-#define VKA_LOG_FROM() ((uint64_t)VKA_ENV("DM_VK_LOG_FROM", 0))
-#define VKA_LOG_LINES(def) VKA_ENV("DM_VK_LOG_LINES", def)
 void vka_floor_span(uint64_t frame, uint64_t ns);   // vka_exec.c: a submission of frame ended ns after the frame began (the adaptive floor)
 void vka_floor_stats(char *b, size_t n);
 void vka_floor_commit(int counted);   // DM_VK_GPU_FLOOR_AUTO=2: a submission counted by vka_floor_tail_add handed to the queue / done
 void vka_floor_done(int counted);
 void vka_gpu_floor(void);               // gpb_sub_begin: DM_VK_GPU_FLOOR's GPU clock floor on the queue (vka_dev.c)
 void vka_ctl_sub(void);                 // gpb_sub_begin: live switches queued since the last frame are applied
+uint64_t vka_frame(void);              // the frame the replay is at
 void vka_ctl_frame(uint64_t f);         // gpb_set_frame: per-frame counters for "capture" and "stats"
 void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_exec.c: clears / copies, submissions, recording time so far
 
