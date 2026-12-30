@@ -2840,40 +2840,26 @@ static int depth_only(const vka_dstate *d, const p_set_rt *rt, int has_rt) {
 }
 // Pair i's colour draws: the depth images they tested EQUAL against and when; the frame its prepass draw was last cut (rt-rendergraph/src/prepass.rs)
 static PnRgPrepassPair g_pp_dep[64];
-// Diagnostic (prepass_unlisted): the depth-only mesh draws of the last frames, and the pairs already reported
-static struct { uint64_t key, ind, dep, frame, fs; } g_dom[16]; static int g_dom_next;
-static uint64_t g_unlisted[64][2]; static int g_unlisted_n;
-static int prepass_listed(uint64_t prepass, uint64_t colour) {
+// Report each unlisted depth/colour pair once. Rust keeps the recent indirect draws
+// and the reports already made, and returns a bit per matching depth draw.
+static void prepass_unlisted(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_t key, uint64_t ind, const vka_shader *fs, uint64_t f, uint64_t dep) {
 #ifdef DM_RUNTIME_PROFILE   // PEANUTS: the generic host reads the profile's own table instead of a static const initialized from the macro
     const uint64_t (*cut)[4] = g_profile.mesh_prepass_cut;
 #else
     static const uint64_t cut[][4] = DM_GAME_MESH_PREPASS_CUT;
 #endif
-    for (int i = 0; i < (int)DM_GAME_NMESH_PREPASS_CUT; i++) if (cut[i][0] == prepass && cut[i][1] == colour) return 1;
-    return 0;
-}
-// A depth-only mesh draw is remembered; an EQUAL mesh draw from the indirect record of one in this frame or the one before, into the same depth image, whose pair no row
-// lists, gets a [RED] line once per pair: a depth prepass the workaround does not cover (direct draws are not matched: no record ties them)
-static void prepass_unlisted(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_t key, uint64_t ind, const vka_shader *fs, uint64_t f) {
-    uint64_t dep = depth_id(rt, has_rt);
     if (!ind || !dep) return;
-    if (depth_only(d, rt, has_rt)) {
-        int s = g_dom_next;
-        for (int k = 0; k < 16; k++) if (g_dom[k].key == key && g_dom[k].ind == ind) { s = k; break; }
-        if (s == g_dom_next) g_dom_next = (g_dom_next + 1) % 16;
-        g_dom[s].key = key; g_dom[s].ind = ind; g_dom[s].dep = dep; g_dom[s].frame = f; g_dom[s].fs = fs ? fs->key : 0;
-        return;
-    }
-    if (d->ds.df != NVN_DEPTH_FUNC_EQUAL) return;
-    for (int k = 0; k < 16; k++) {
-        if (g_dom[k].ind != ind || g_dom[k].dep != dep || f - g_dom[k].frame > 1 || g_dom[k].key == key || prepass_listed(g_dom[k].key, key)) continue;
-        int seen = 0;
-        for (int j = 0; j < g_unlisted_n; j++) if (g_unlisted[j][0] == g_dom[k].key && g_unlisted[j][1] == key) seen = 1;
-        if (seen || g_unlisted_n >= 64) continue;
-        g_unlisted[g_unlisted_n][0] = g_dom[k].key; g_unlisted[g_unlisted_n++][1] = key;
+    static PnRgPrepassLog log;
+    PnRgMeshDraw draw = {.key = key, .ind = ind, .dep = dep, .frame = f, .fs = fs ? fs->key : 0};
+    uint32_t matches = pn_rg_prepass_unlisted(&log, draw, depth_only(d, rt, has_rt),
+                                               d->ds.df == NVN_DEPTH_FUNC_EQUAL,
+                                               (const uint64_t *)cut, DM_GAME_NMESH_PREPASS_CUT);
+    while (matches) {
+        unsigned k = (unsigned)__builtin_ctz(matches);
+        matches &= matches - 1;
         VRED("mesh_prepass_cut: a depth-only draw of mesh %016llx (pixel shader %016llx), then an EQUAL draw of mesh %016llx (pixel shader %016llx) from the same indirect record "
              "and depth image, and no profile row lists the pair: its prepass is drawn as the game asks (packer/mesh_prepass_pairs.py; rendering.md \"Depth-only mesh "
-             "prepass drawn as spikes on Qualcomm's driver\")", (unsigned long long)g_dom[k].key, (unsigned long long)g_dom[k].fs, (unsigned long long)key, fs ? (unsigned long long)fs->key : 0ull);
+             "prepass drawn as spikes on Qualcomm's driver\")", (unsigned long long)log.recent[k].key, (unsigned long long)log.recent[k].fs, (unsigned long long)key, fs ? (unsigned long long)fs->key : 0ull);
     }
 }
 // -1: a prepass draw, not drawn; 1: a colour draw to test LEQUAL for EQUAL; 2 + i: a colour draw that prepass_draw gives its depth first (pair i); 0: neither
@@ -2887,7 +2873,7 @@ static int mesh_cut(const vka_dstate *d, const p_set_rt *rt, int has_rt, uint64_
     int m = DRAW_LIVE_I32(mesh_prepass_skip, -1);
     if (m < 0 ? V.memu || !vka_hal_defaults()->mesh_prepass_skip : !m) return 0;   // (through compute the driver's mesh stage, whose fault this is, is not used)
     uint64_t vka_frame(void), f = vka_frame() + 1, dep = depth_id(rt, has_rt);
-    prepass_unlisted(d, rt, has_rt, key, ind, fs, f);
+    prepass_unlisted(d, rt, has_rt, key, ind, fs, f, dep);
     for (int i = 0; i < DM_GAME_NMESH_PREPASS_CUT && i < 64; i++) {
         if (key == cut[i][1]) {
             if (d->ds.df != NVN_DEPTH_FUNC_EQUAL) return 0;
