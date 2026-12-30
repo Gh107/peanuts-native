@@ -26,14 +26,15 @@ extern const old_hle_ent __start_oldhle[], __stop_oldhle[], pn_hle_libc[], __sta
 
 static uint64_t clock_ns; static int asked_at_once; static void (*late)(void *), (*signalled)(void *);
 uint64_t now_ns(void) { return clock_ns += 123456789; }
-void diag_flush_repeats(int try_only) { TRACE("<repeats %d>", try_only); }
+extern const hle_force_ent pn_hle_diag_force[6];   // the game's log, host_os/game_log.rs on both sides: its pending count is written first
+static void game_says(const char *text) { ((void (*)(const void *, const char *, size_t))pn_hle_diag_force[0].fn)(NULL, text, strlen(text)); }
 void plat_after_ns(uint64_t ns, void (*fn)(void *), void *ctx) { TRACE("<after %llu %d>", (unsigned long long)ns, ctx != NULL); late = fn; if (asked_at_once) { (is_rust ? dm_host_shutdown : old_dm_host_shutdown)("again"); late(ctx); } }
 void plat_on_signal(int sig, void (*fn)(void *), void *ctx) { TRACE("<on %d %d>", sig == SIGTERM, ctx != NULL); signalled = fn; }
 void dm_rec_finish(void) { TRACE("<record>"); }
 void dm_audio_suspend(int on) { TRACE("<audio %d>", on); }
 void dm_gfx_suspend(int on) { TRACE("<graphics %d>", on); }
 static void ends(int rust, const void *arg) {
-    int way = *(const int *)arg; is_rust = rust; asked_at_once = way == 1;
+    int way = *(const int *)arg; is_rust = rust; asked_at_once = way == 1; game_says("a line"), game_says("a line"), game_says("a line");
     if (way == 2) { (rust ? dm_term_install : old_dm_term_install)(); signalled(NULL); }
     (rust ? dm_host_shutdown : old_dm_host_shutdown)("GPU hang");
     abort();   // (it does not return)

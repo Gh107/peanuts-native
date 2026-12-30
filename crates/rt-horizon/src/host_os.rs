@@ -40,6 +40,9 @@ mod friends;
 mod fs;
 mod game_env;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod game_log;
+/// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod glslc;
 #[cfg(any(target_os = "android", feature = "c-host"))]
@@ -63,11 +66,15 @@ mod module;
 #[cfg(any(target_os = "android", feature = "c-media"))]
 mod movie;
 /// cbindgen:ignore
-#[cfg(any(target_os = "android", feature = "c-media"))]
+#[cfg(any(target_os = "android", feature = "c-media", feature = "c-services"))]
+#[cfg_attr(not(any(target_os = "android", feature = "c-media")), allow(dead_code))]
 mod native;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod net;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod nfp;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod nv;
@@ -81,6 +88,11 @@ mod offline;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-opus"))]
 mod opus;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod pl;
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod profile;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod ro;
@@ -100,6 +112,9 @@ mod stand_ins;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod swkbd;
 /// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod system;
+/// cbindgen:ignore
 #[cfg(all(test, feature = "c-media"))]
 pub(crate) mod test_host;
 /// cbindgen:ignore
@@ -111,6 +126,9 @@ mod touch;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod vi;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-services"))]
+mod vsync;
 
 #[cfg(any(target_os = "android", feature = "c-services"))]
 use applet::Applet;

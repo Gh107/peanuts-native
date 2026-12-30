@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_oe.c and hle_sdk16.c.
-//! The console's languages (`hle_oe.c`, `hle_sdk16.c`): the list of `nn::settings::Language` with its codes, which of them a
+//! The console's languages (`hle_oe.c`, `host_os/system.rs`): the list of `nn::settings::Language` with its codes, which of them a
 //! language tag in `DM_LANG` asks for, the region that goes with one, and how the SDK compares a language with a code. The SDK's
 //! entry points, the switch and the log stay in C.
 //!

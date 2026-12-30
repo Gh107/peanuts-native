@@ -1,6 +1,6 @@
 # fonts: stand-in shared fonts (open licence only)
 
-`NotoSans-Regular-subset.ttf` is the stand-in the host serves for the shared-font types on Android (`engine/host/hle_sdk16.c`, `$DM_FONT_DIR/standard.ttf`), so that text no longer depends on the phone's `/system/fonts`. The launcher copies it into the app's files folder and sets `DM_FONT_DIR` to it (`app/build.gradle` `nxFontAssets`, `GameFonts.java`).
+`NotoSans-Regular-subset.ttf` is the stand-in the host serves for the shared-font types on Android (`crates/rt-horizon/src/host_os/pl.rs`, `$DM_FONT_DIR/standard.ttf`), so that text no longer depends on the phone's `/system/fonts`. The launcher copies it into the app's files folder and sets `DM_FONT_DIR` to it (`app/build.gradle` `nxFontAssets`, `GameFonts.java`).
 
 Nintendo's fonts are never included, downloaded or imitated here.
 

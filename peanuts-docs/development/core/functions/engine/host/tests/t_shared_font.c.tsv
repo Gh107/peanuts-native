@@ -1,0 +1,23 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_applet_enter			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_applet_leave			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_backtrace			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_game_imports			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_host_helper_qos			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_sdk_major			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	dm_sdk_ounce			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	forced			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	guest_sym			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	hle_bind_system_event			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	hle_hid_connected_npad			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	hle_signal_system_event			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	hle_signal_system_event_binding			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	hle_system_event_binding			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	main			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	mk_sfnt			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	module_of			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	now_ns			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	original			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	original_init			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	original_work			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases
+function	put			gone			replaced by compare_sdk16_service.c (tests/test_services_old_c.py test_sdk16), which has its cases

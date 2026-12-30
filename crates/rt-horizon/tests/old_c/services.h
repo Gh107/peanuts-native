@@ -7,7 +7,6 @@
 #include "hle.h"
 #include "../include/pn_rt_env.h"
 
-#ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
 // (labels, not functions: a comparison may have the module's own declarations of them)
 #ifdef __aarch64__
 #define NOT_HERE_(name) __asm__(".text\n.weak " #name "\n" #name ": brk #1\n");
@@ -15,6 +14,7 @@
 #define NOT_HERE_(name) __asm__(".text\n.weak " #name "\n" #name ": ud2\n");
 #endif
 #define NOT_HERE(name) NOT_HERE_(name)
+#ifndef OWN_COOP   // rt-multiplayer's node, which this library does not hold (compare_offline_service.c has a stand-in that answers)
 NOT_HERE(coop_disc_set) NOT_HERE(coop_env_node) NOT_HERE(coop_ldn_add_accept_filter) NOT_HERE(coop_ldn_close_ap)
 NOT_HERE(coop_ldn_close_station) NOT_HERE(coop_ldn_connect) NOT_HERE(coop_ldn_connect_private) NOT_HERE(coop_ldn_create_network)
 NOT_HERE(coop_ldn_create_network_private) NOT_HERE(coop_ldn_destroy_network) NOT_HERE(coop_ldn_disconnect) NOT_HERE(coop_ldn_disconnect_reason)
@@ -26,6 +26,9 @@ NOT_HERE(coop_vnet_connect) NOT_HERE(coop_vnet_fcntl) NOT_HERE(coop_vnet_getsock
 NOT_HERE(coop_vnet_ioctl) NOT_HERE(coop_vnet_is) NOT_HERE(coop_vnet_recvfrom) NOT_HERE(coop_vnet_sendto)
 NOT_HERE(coop_vnet_setsockopt) NOT_HERE(coop_vnet_socket) NOT_HERE(coop_vnet_close) NOT_HERE(coop_vnet_getpeername)
 NOT_HERE(coop_vnet_poll)
+#endif
+#ifndef OWN_SCHED   // rt-scheduler's, which this library does not hold either
+NOT_HERE(pn_sched_latency_slip)
 #endif
 
 typedef struct { const char *name; void *fn; const char *why; int nothing; } old_hook;
@@ -55,6 +58,17 @@ static void same_table(const hle_force_ent *table, size_t bytes) {
     for (int i = 0; i < old_count; i++)
         if (strcmp(old_hooks[i].name, table[i].name) || strcmp(old_hooks[i].why, table[i].why)) { printf("DIFF hook %d: %s (%s), not %s (%s)\n", i, table[i].name, table[i].why, old_hooks[i].name, old_hooks[i].why); failures++; }
 }
+// The same when the C file's hooks are in several tables now: every name once, with its reason, in any order
+typedef struct { const hle_force_ent *at; size_t bytes; } force_table;
+static void same_tables(const force_table *tables, int n) {
+    static hle_force_ent found[256]; int all = 0;
+    for (int t = 0; t < n; t++) all += (int)(tables[t].bytes / sizeof *found);
+    for (int i = 0; i < old_count; i++)
+        for (int t = 0; t < n; t++) for (size_t k = 0; k < tables[t].bytes / sizeof *found; k++) if (!strcmp(tables[t].at[k].name, old_hooks[i].name)) found[i] = tables[t].at[k];
+    for (int i = 0; i < old_count; i++) if (!found[i].name) { printf("%s is in no table\n", old_hooks[i].name); exit(1); }
+    same_table(found, (size_t)all * sizeof *found);
+}
+#define TABLE(t) {t, sizeof t}
 static void dump(const char *what, const void *p, size_t n) { TRACE("%s", what); for (size_t i = 0; i < n; i++) TRACE(" %02x", ((const uint8_t *)p)[i]); TRACE("\n"); }
 static void env(const char *name, const char *value) { if (value) setenv(name, value, 1); else unsetenv(name); pn_env_refresh(); }
 #define R(n) ((int)(rnd() % (unsigned)(n)))

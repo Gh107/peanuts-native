@@ -199,5 +199,5 @@ void dm_cheats_init(uint64_t program);   // Called once in host_preload after lo
 void dm_gfx_suspend(int on);
 void dm_gfx_shot_at(long k, const char *path);
 void dm_shot_written(const char *path, int ok);   // The graphics side finished writing a screenshot to disk (diag.c: DM_TICK_HOLD=E:SHOT unfreezes on this)
-void diag_flush_repeats(int try_only);   // #976, prints the game log's pending "(last message repeated N times)" (hle_sdk16.c; crash.c holds a weak no-op for builds without it); try_only: skip if its lock is held
+void diag_flush_repeats(int try_only);   // #976, prints the game log's pending "(last message repeated N times)" (host_os/game_log.rs; crash.c holds a weak no-op for builds without it); try_only: skip if its lock is held
 void dm_host_shutdown(const char *why);   // Graceful exit (host_os/lifecycle.rs): stop background threads and audio, drain graphics, then _exit(0); used by SIGTERM and the iOS App termination callback   // graphics side: screenshot of the k-th frame after the current presented frame (nvn_mtl.m)

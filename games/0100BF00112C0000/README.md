@@ -44,7 +44,7 @@ Brought up on the Mac: the ATLUS logo, the title, the puzzle type choice, the Go
 
 ## Services
 
-- **Resolved: abort in `sm::Initialize` under `nn::settings::GetAvailableLanguageCodeCount()`** (`main+0x117590`: it compares `LanguageCode::Make(0 … count − 1)` with `GetDesiredLanguage`'s code). The host returns the count of its language table, beside Paper Mario's `GetAvailableLanguageCodes` (`hle_sdk16.c`). The other imports no hook names run in `sdk` (the `LanguageCode` comparison, `ClockSnapshot`'s constructor and getters, fibers, `NumberLineAllocator`).
+- **Resolved: abort in `sm::Initialize` under `nn::settings::GetAvailableLanguageCodeCount()`** (`main+0x117590`: it compares `LanguageCode::Make(0 … count − 1)` with `GetDesiredLanguage`'s code). The host returns the count of its language table, beside Paper Mario's `GetAvailableLanguageCodes` (`host_os/system.rs`). The other imports no hook names run in `sdk` (the `LanguageCode` comparison, `ClockSnapshot`'s constructor and getters, fibers, `NumberLineAllocator`).
 
 ## Files
 
@@ -69,7 +69,7 @@ General host changes first needed here; each applies to every game:
 - **Commit at the first pass boundary after a buffer → texture copy** (`g_cut_copy`, `sub_cut`; always on, even with `DM_NVN_CUT=0`): same section.
 - **`nv12-uv-stride` in the movie decoder's output format** (`md_format` in `host_os/movie.rs`): [Output format keys (`md_format`)](../../peanuts-docs/reference/movies.md#output-format-keys-md_format).
 - **The end-of-stream flag on an output without a picture, and no reorder queue for H.264 POC type 2** (`pump` in `host_os/movie.rs`, `hle_movie_avc.c` (the Mac's decoder, now in `archive/c-reference`)): [No picture carries the end-of-stream flag](../../peanuts-docs/reference/movies.md#no-picture-carries-the-end-of-stream-flag).
-- **`nn::settings::GetAvailableLanguageCodeCount`** (`hle_sdk16.c`): same section.
+- **`nn::settings::GetAvailableLanguageCodeCount`** (`host_os/system.rs`): same section.
 
 ## Open
 

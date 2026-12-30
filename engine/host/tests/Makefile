@@ -122,7 +122,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 # Android (PN_ASIF) with the real platform layer beside them (PLAT_LIB) and runs them in `run`, each even when one before it failed; any other computer leaves them out
 # and says so. A test's own definitions are taken before PLAT_LIB's (muldefs). CI's arm64 runner is where they run (rust-core.yml "C host tests").
 ARM64 = $(filter aarch64,$(shell uname -m))
-ARM64_T = t_bigstack t_condvar t_condvar_old t_diag_dedup t_fpslock t_heap_size t_language t_net_bigstack t_nfc t_notify_sched t_nro t_oe t_pollwait t_preempt t_resolution t_shared_font t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
+ARM64_T = t_bigstack t_condvar t_condvar_old t_fpslock t_heap_size t_net_bigstack t_notify_sched t_nro t_oe t_pollwait t_preempt t_resolution t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
 # Built, but not run: t_pollwait counts a back-off too early on Linux (the test or the host, not known yet), t_preempt was not done after a minute, t_svc_memory_dirty wants
 # a computer with 16 KiB pages
 ARM64_OPEN = t_pollwait t_preempt t_svc_memory_dirty
@@ -159,8 +159,8 @@ $(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h ../../include/
 .PHONY: symbols
 symbols: $(B)/t_symbols
 	$(B)/t_symbols
-$(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)
+$(B)/t_system_event: t_system_event.c ../hle_thread.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -Wl,--wrap=pthread_create -Wl,--wrap=pthread_detach -Wl,--wrap=nanosleep -o $@ t_system_event.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: system-event
 system-event: $(B)/t_system_event
 	$(B)/t_system_event
@@ -232,18 +232,6 @@ $(B)/t_pctl: t_pctl.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../
 pctl: $(B)/t_pctl
 	TMPDIR="$(abspath $(B))" $(B)/t_pctl
 run: pctl
-$(B)/t_shared_font: t_shared_font.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_shared_font.c $(call RT_LINK,horizon) $(PLAT_LIB)
-# nn::nfc answered without nfc:user (NFC disabled), beside the nfp no-tag answers
-$(B)/t_nfc: t_nfc.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_nfc.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_diag_dedup: t_diag_dedup.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_diag_dedup.c $(call RT_LINK,horizon) $(PLAT_LIB)
-.PHONY: nfc
-nfc: $(B)/t_nfc
-	$(B)/t_nfc
-$(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -fsanitize=address,undefined -I.. $(GINC) -o $@ t_language.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_motion.c $(call RT_LINK,horizon)
 run: $(B)/t_pad_motion

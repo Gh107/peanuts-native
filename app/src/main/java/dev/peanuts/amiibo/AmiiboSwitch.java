@@ -10,7 +10,7 @@ import java.util.Map;
 /**
  * amiibo as an opt-in (igawa6/peanuts-native#582): a game finds amiibo on Peanuts' stand only when the player turned it on, for every game (Settings ›
  * Users › amiibo, off by default) or for this one (the game's own amiibo switch in its Game options, which comes first). A game started with it on gets
- * PN_AMIIBO=1, and the host's loader gives it engine/peanuts/peanuts_amiibo.c's nfc and nfp; every other game gets hle_sdk16.c's own block, as without amiibo.
+ * PN_AMIIBO=1, and the host's loader gives it engine/peanuts/peanuts_amiibo.c's nfc and nfp; every other game gets rt-horizon host_os/nfp.rs's own block, as without amiibo.
  * A change counts from the game's next start. In a file of its own (MODE_MULTI_PROCESS): the launcher writes it, the game's process reads it as it starts.
  */
 public final class AmiiboSwitch {

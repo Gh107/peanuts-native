@@ -857,6 +857,38 @@ pub fn movie_skip() -> u8 {
     }
 }
 
+/// `DM_SHARED_FONT`, `DM_SHARED_FONT_EXT`, `DM_FONT_DIR`: the player's fonts for the console's shared ones (`rt-horizon`
+/// `host_os/shared_font.rs`), `None` where one is not set or empty.
+pub struct FontEnv {
+    pub standard: Option<&'static CStr>,
+    pub extension: Option<&'static CStr>,
+    pub folder: Option<&'static CStr>,
+}
+
+pub fn fonts() -> FontEnv {
+    let path = |v: Option<&'static CStr>| v.filter(|v| !v.is_empty());
+    FontEnv {
+        standard: path(pn_env_get("DM_SHARED_FONT")),
+        extension: path(pn_env_get("DM_SHARED_FONT_EXT")),
+        folder: path(pn_env_get("DM_FONT_DIR")),
+    }
+}
+
+/// `DM_VSYNC_HZ`: the rate of the display's vsync event (`rt-horizon` `host_os/vsync.rs`); 60 for one that is not above 0.
+pub fn vsync_hz() -> Option<f64> {
+    let hz = pn_env_get("DM_VSYNC_HZ").map(atof)?;
+    Some(if hz > 0.0 { hz } else { 60.0 })
+}
+
+/// A number as C's `atof` reads it: 0 for text that begins with none.
+fn atof(value: &CStr) -> f64 {
+    unsafe extern "C" {
+        fn atof(text: *const c_char) -> f64;
+    }
+    // SAFETY: a C string.
+    unsafe { atof(value.as_ptr()) }
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

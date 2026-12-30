@@ -2,11 +2,10 @@
 harness includes the file with stand-ins for the host's event binding. Without PN_AMIIBO=1 the loader's lookup gets nothing from it and the app's calls are
 refused. With it, the lookup finds every take-over, and the harness runs the game's calls as a game makes them (search, placed while searching, read, an
 area created and written, unmount and the tag lifted a second later, placed in advance and found by the next search) and checks the structures, the
-results and the files written. Made-up IDs only. Also the wiring: hle_sdk16.c's own nfc and nfp block stays whole, the loader asks peanuts_amiibo_force
+results and the files written. Made-up IDs only. Also the wiring: the host's own nfc and nfp (host_os/nfp.rs) take over the same calls, the loader asks peanuts_amiibo_force
 first under PN_AMIIBO, the Android host defines it and compiles the file, the game's start adds PN_AMIIBO=1 only through AmiiboSwitch, Bridge declares
 the calls."""
 from pathlib import Path
-import hashlib
 import os
 import re
 import shutil
@@ -17,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'engine/peanuts/peanuts_amiibo.c'
-SDK16 = ROOT / 'engine/host/hle_sdk16.c'
+NFP = ROOT / 'crates/rt-horizon/src/host_os/nfp.rs'
 LOADER = ROOT / 'engine/host/loader.c'
 
 # The host's own headers are for arm64 Android and Apple only: the test compiles a copy of the file beside a stand-in hle.h with what it uses
@@ -72,7 +71,7 @@ static void describe(const char *extra) {
              "today=2026-11-24\nwrites=5\ndir=%s\ntitle=0100000000aa0000\n%s", mii_hex, dir, extra);
 }
 
-// Without PN_AMIIBO=1: the loader finds nothing here (and gives the game hle_sdk16.c's block), the app's calls are refused
+// Without PN_AMIIBO=1: the loader finds nothing here (and gives the game host_os/nfp.rs's answers), the app's calls are refused
 static int off(void) {
     char st[512];
     CHECK(peanuts_amiibo_force("_ZN2nn3nfp10InitializeEv") == NULL, "off: no take-over for the loader");
@@ -228,18 +227,14 @@ def own_entries():
 
 
 class Wiring(unittest.TestCase):
-    def test_upstream_block_stays_whole(self):
-        """hle_sdk16.c is not touched: every game amiibo is off for gets its nfc and nfp block as upstream wrote it"""
-        s = SDK16.read_text(encoding='utf-8')
+    def test_the_hosts_own_answers_stay_apart(self):
+        """host_os/nfp.rs knows nothing of the stand: every game amiibo is off for gets its nfc and nfp answers (test_services_old_c.py compares them with upstream's)"""
+        s = NFP.read_text(encoding='utf-8')
         self.assertNotIn('PN_AMIIBO', s)
-        block = s[s.index('// ---------- nfc: the NFC library beside nfp ----------'):s.index('// ---------- vi: vsync event ----------')]
-        code = ' '.join(re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', block, flags=re.S)).split())   # comments and spacing left out
-        self.assertEqual(hashlib.sha256(code.encode()).hexdigest()[:16], '1bce2e44ac96a9eb',
-                         'the nfc/nfp block of hle_sdk16.c changed: amiibo goes through the stand (peanuts_amiibo.c). If the edit is meant, put the new digest here')
         own = own_entries()
-        theirs = set(re.findall(r'HLE_FORCE\("(_ZN2nn3nf[cp][^"]+)"', s))
+        theirs = re.findall(r'c"(_ZN2nn3nf[cp][^"]+)" =>', s)
         self.assertEqual(len(own), len(set(own)), 'no name twice in the stand\'s table')
-        self.assertEqual(set(own), theirs, 'peanuts_amiibo.c takes over exactly the symbols the upstream block does')
+        self.assertEqual(sorted(own), sorted(theirs), 'peanuts_amiibo.c takes over exactly the symbols the host does')
         self.assertNotIn('HLE_FORCE("', SRC.read_text(encoding='utf-8'), 'none of them in hle.h\'s table, where the loader would die on the duplicate')
 
     def test_loader_asks_the_stand_first(self):

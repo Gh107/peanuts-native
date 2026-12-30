@@ -1511,7 +1511,7 @@ typedef struct PnOodle {
 } PnOodle;
 
 /**
- * Zero-initialized by the host and accessed under its diagnostic mutex.
+ * Accessed under the host's diagnostic mutex.
  */
 typedef struct PnDiagRun {
     uint8_t last[512];
@@ -1907,6 +1907,22 @@ typedef struct PnHipcAnswer {
     const uint8_t *output;
     size_t output_size;
 } PnHipcAnswer;
+
+/**
+ * `dm_pf_display_version_t` of `profile_rt.h`: the version a build of main is, both as C strings.
+ */
+typedef struct PnDisplayVersion {
+    char build[48];
+    char version[16];
+} PnDisplayVersion;
+
+typedef struct PnAppProfile {
+    /**
+     * `ndisplay_versions` of them, NULL for none.
+     */
+    const struct PnDisplayVersion *display_versions;
+    uint32_t ndisplay_versions;
+} PnAppProfile;
 
 /**
  * A callback of the game's without an argument, one with a text, and one with a text in UTF-8.
@@ -4153,6 +4169,12 @@ void pn_hz_host_os_init(const char *profile_env,
                         const char *romfs_subst);
 
 extern void hle_bind_system_event(void *event, int32_t autoclear);
+
+/**
+ * # Safety
+ * The lists have the lengths given, and stay.
+ */
+void pn_hz_app_profile(const struct PnAppProfile *profile);
 
 /**
  * What the game's profile says of its inline keyboards, before the game runs: `ikb_appear_delay`, the `Calc`s from `Appear` to the

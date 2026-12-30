@@ -739,7 +739,7 @@ android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxfon
 tasks.named('preBuild') { dependsOn nxFontAssets }
 
 // The Nintendo extension shared font's stand-in (button icons in game text, e.g. "Press L + R"): packer/make_ext_font.py makes assets/fonts/nintendo_ext.ttf at
-// every build where its inputs changed (no font file in the sources); GameFonts places it beside standard.ttf in DM_FONT_DIR (hle_sdk16.c, shared-font type 5).
+// every build where its inputs changed (no font file in the sources); GameFonts places it beside standard.ttf in DM_FONT_DIR (rt-horizon host_os/pl.rs, shared-font type 5).
 // Its letters come from the bundled Noto Sans above (SIL OFL, so the APK ships no system font's glyphs); -PnxLetterFont=<a .ttf> names another. It needs a python3
 // with fontTools (packer/environment.yml). Without fontTools the APK is built without it, and the games draw '?' for the icons (said here, and by the host's [YELLOW] line)
 def nxFontOut = layout.buildDirectory.dir('generated/nxextfont/assets/fonts')

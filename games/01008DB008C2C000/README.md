@@ -34,7 +34,7 @@ The same keys as Sword's profile, for the same reasons ([Sword, What it needs](.
 
 ## Android (Peanuts Native)
 
-packed on Linux with both add-on contents (41,516 shaders, all valid) and played on an AYN Thor (Adreno 740, Turnip) from a shared save at the Isle of Armor station: 60 fps by the frame time row, the companion's town map and live party on the second screen. With a Chinese save most characters drew as "?" until the firmware's Chinese shared fonts were served (`engine/host/hle_sdk16.c`, the importer's `cjk_*.ttf`).
+packed on Linux with both add-on contents (41,516 shaders, all valid) and played on an AYN Thor (Adreno 740, Turnip) from a shared save at the Isle of Armor station: 60 fps by the frame time row, the companion's town map and live party on the second screen. With a Chinese save most characters drew as "?" until the firmware's Chinese shared fonts were served (`crates/rt-horizon/src/host_os/pl.rs`, the importer's `cjk_*.ttf`).
 
 - Cold first-boot route on **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740, 12 GB RAM, Android 13) on `dev` (`07cc0805`, `main` `a16802625e7826bf83b6f9708e475b91`, `DM_VK_PREWARM_SEED=0` with `temp/01008DB008C2C000` empty) from a fresh save through the language, photo and name choices, the stadium opening, Postwick indoors (the living room, Hop's visit, the bedroom and the Bag), Hop and Wooloo outside, the Postwick river bridge and the pause menu:
   - **Turnip `27.0.0-R2`** (Mesa `27.0.0-devel`, `git-2648b2059f`, driver ID `18`): **60.1 fps**, `1,610` graphics + `72` compute pipelines (`0` failed, `359` on the frame path, `30,465` draws skipped waiting), `935` pipeline keys written (`935` vertex, layout `3710792d`).

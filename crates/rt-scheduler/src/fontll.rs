@@ -228,7 +228,7 @@ fn font_leave(slot: Option<usize>, finalized: bool) {
     }
 }
 
-// Initialize and LoadFont in hle_sdk16.c pass the slot back as an opaque token.
+// Initialize and LoadFont in rt-horizon host_os/pl.rs pass the slot back as an opaque token.
 unsafe extern "C" fn font_enter_load(engine: Ptr, what: *const c_char) -> Ptr {
     font_enter(engine, unsafe { CStr::from_ptr(what) })
         .map_or(std::ptr::null_mut(), |at| (at + 1) as Ptr)

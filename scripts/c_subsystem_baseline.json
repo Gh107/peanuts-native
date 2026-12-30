@@ -197,7 +197,6 @@
     "engine/host/hle_hid.c": 1085,
     "engine/host/hle_mod.c": 10,
     "engine/host/hle_oe.c": 472,
-    "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_svc.c": 1038,
     "engine/host/hle_thread.c": 1908,
     "engine/host/loader.c": 1129,
@@ -290,7 +289,6 @@
     "engine/host/tests/t_bigstack.c": 147,
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
-    "engine/host/tests/t_diag_dedup.c": 96,
     "engine/host/tests/t_fps_pace.c": 51,
     "engine/host/tests/t_fpslock.c": 365,
     "engine/host/tests/t_game_args.c": 19,
@@ -306,7 +304,6 @@
       "ceiling": 7,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_language.c": 69,
     "engine/host/tests/t_lockspin.c": 285,
     "engine/host/tests/t_mod.c": {
       "ceiling": 124,
@@ -316,7 +313,6 @@
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 131,
     "engine/host/tests/t_net_eventfd.c": 97,
-    "engine/host/tests/t_nfc.c": 86,
     "engine/host/tests/t_notify_sched.c": 100,
     "engine/host/tests/t_nro.c": 131,
     "engine/host/tests/t_nvn_progsnap.c": 162,
@@ -362,13 +358,9 @@
       "exception": "host test infrastructure: the Rust core libraries linked into a C host test (Makefile RT_LINK), no engine logic"
     },
     "engine/host/tests/t_sa_align.c": 35,
-    "engine/host/tests/t_shared_font.c": {
-      "ceiling": 207,
-      "exception": "upstream/dev intake 15348bac7b (#3923)"
-    },
     "engine/host/tests/t_svc_memory.c": 695,
     "engine/host/tests/t_symbols.c": 108,
-    "engine/host/tests/t_system_event.c": 192,
+    "engine/host/tests/t_system_event.c": 188,
     "engine/host/tests/t_thread_leak.c": 35,
     "engine/host/tests/t_touch.c": 60,
     "engine/host/tests/t_touch_hist.c": 45,

@@ -1,5 +1,5 @@
 // Service-event lifetimes through real binding / CloseHandle SVCs and the vi
-// hook. Hold worker startup and advance its fallback clock explicitly so event
+// hook (rt-horizon host_os/vsync.rs, whose thread and sleep are this file's: --wrap). Hold worker startup and advance its fallback clock explicitly so event
 // destruction and address / handle reuse always happen before the first tick.
 #include "../hle_thread.c"
 #define HOOKS_MISC
@@ -16,12 +16,15 @@ static uint64_t clock_ns;
 typedef struct { uint32_t wh, rh; } test_event;
 static test_event *observe;
 static void destroy_event(test_event *ev);
-static int test_create(pthread_t *th, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
-    (void)attr; assert(njobs < 32); *th = (pthread_t)(uintptr_t)(njobs + 1);
+static void *purchase_read(void *arg);
+int __real_pthread_create(pthread_t *th, const pthread_attr_t *attr, void *(*fn)(void *), void *arg);
+int __wrap_pthread_create(pthread_t *th, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
+    if (fn == purchase_read) return __real_pthread_create(th, attr, fn, arg);
+    assert(njobs < 32); *th = (pthread_t)(uintptr_t)(njobs + 1);
     jobs[njobs] = fn; args[njobs++] = arg; return 0;
 }
-static int test_detach(pthread_t th) { (void)th; return 0; }
-static int test_sleep(const struct timespec *ts, struct timespec *left) {
+int __wrap_pthread_detach(pthread_t th) { (void)th; return 0; }
+int __wrap_nanosleep(const struct timespec *ts, struct timespec *left) {
     (void)left;
     // Bound an old worker that incorrectly follows a replacement event: inspect
     // its first tick, then destroy the replacement so even that worker can exit.
@@ -33,15 +36,8 @@ static int test_sleep(const struct timespec *ts, struct timespec *left) {
     clock_ns += (uint64_t)ts->tv_sec * 1000000000ull + ts->tv_nsec;
     return 0;
 }
-#define pthread_create test_create
-#define pthread_detach test_detach
-#define nanosleep test_sleep
-#include "../hle_sdk16.c"
-#undef pthread_create
-#undef pthread_detach
-#undef nanosleep
-void dm_applet_enter(const char *name) { (void)name; }   // hle_oe.c: the shop stand-ins hold the game out of focus
-void dm_applet_leave(void) {}
+extern const hle_force_ent pn_hle_vsync_force[2];
+SERVICE(pn_hle_vsync_force, Result, h_vi_VsyncEvent, "_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE", (void *ev, void *disp), (ev, disp))
 
 struct dm_flags g_flag;
 module_t *g_mod;
