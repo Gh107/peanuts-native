@@ -17,6 +17,7 @@
 //! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
+//! - [`diag`]: repeat counts for consecutive guest log lines (`hle_sdk16.c`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`hle_net.c`).
 //! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
@@ -84,6 +85,7 @@ pub mod console_six_axis;
 #[cfg(unix)]
 pub mod decoder_run;
 pub mod decoder_search;
+pub mod diag;
 pub mod eos;
 pub mod eventfd;
 pub mod font_file;
