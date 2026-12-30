@@ -450,20 +450,13 @@ static int shot_buf(VkDeviceSize n) {
     }
     g_ssize = n; return 1;
 }
-static int shot_bpp(VkFormat f) {
-    switch (f) {
-    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return 4;
-    case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
-    default: return 0;
-    }
-}
 void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, int cy, int cw, int ch) {   // present thread, before vkEndCommandBuffer
     g_rec_shot.on = 0;
     if (!atomic_load_explicit(&g_shot_want, memory_order_relaxed) || !im || !im->inited) return;
     atomic_store(&g_shot_want, 0);
     { char sp[64]; void vka_tex_dump_record(VkCommandBuffer, const char *); if (vka_env_str("DM_VK_IMG_DUMP", sp, sizeof sp)) vka_tex_dump_record(cb, sp); }   // DM_VK_IMG_DUMP (vka_tex_desc.c)
     if (!fmt) fmt = im->f.vk;   // the window texture's format (vka_present.c present_fmt): the copy gives the bits, read in that format
-    int bpp = shot_bpp(fmt);
+    int bpp = pn_vkb_shot_bpp(fmt);
     if (!bpp || im->samples != 1 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { VLOG("ctl: screenshot: the window texture's format %d is not one the writer takes (RGBA8, BGRA8, RGB10A2, RGBA16F)", im->f.vk); return; }
     if (cx < 0 || cy < 0 || cw <= 0 || ch <= 0 || (uint32_t)(cx + cw) > im->w || (uint32_t)(cy + ch) > im->h) { cx = cy = 0; cw = (int)im->w; ch = (int)im->h; }
     if (!shot_buf((VkDeviceSize)cw * ch * bpp)) { VLOG("ctl: screenshot: no host-visible buffer of %d x %d", cw, ch); return; }
@@ -496,12 +489,6 @@ static void *shot_main(void *arg) {
     }
     free(flt); free(z); free(j->rgb); free(j); return NULL;
 }
-static uint8_t half8(uint16_t h) {   // an RGBA16F channel, clamped to [0, 1] and sRGB-encoded roughly (gamma 1/2.2)
-    uint32_t e = h >> 10 & 31, m = h & 1023; if (h & 0x8000) return 0;
-    float v = e == 0 ? m / 16777216.0f : e == 31 ? 1.0f : (1.0f + m / 1024.0f) * (float)(1u << e) / 32768.0f;
-    if (!(v > 0)) return 0; if (v >= 1) return 255;
-    return (uint8_t)(powf(v, 1 / 2.2f) * 255 + 0.5f);
-}
 void vka_ctl_shot_done(VkFence fence) {   // present thread, after the present's submission
     { void vka_tex_dump_done(VkFence, const char *); ctl_dir(); vka_tex_dump_done(fence, g_ctl_dir); }   // DM_VK_IMG_DUMP's files beside the screenshot
     if (!g_rec_shot.on) return;
@@ -510,29 +497,7 @@ void vka_ctl_shot_done(VkFence fence) {   // present thread, after the present's
     int w = g_rec_shot.w, h = g_rec_shot.h, fmt = g_rec_shot.fmt, swap_rb = vka_swap_rb();
     shot_job *j = calloc(1, sizeof *j); uint8_t *rgb = j ? malloc((size_t)w * h * 3) : NULL;
     if (!rgb) { free(j); return; }
-    for (int y = 0; y < h; y++) {
-        int sy = g_rec_shot.flip ? h - 1 - y : y; uint8_t *d = rgb + (size_t)y * w * 3;
-        if (fmt == VK_FORMAT_R16G16B16A16_SFLOAT) {
-            const uint16_t *s = (const uint16_t *)g_smap + (size_t)sy * w * 4;
-            for (int x = 0; x < w; x++) {
-                uint8_t r = half8(s[4 * x]), g = half8(s[4 * x + 1]), b = half8(s[4 * x + 2]);
-                d[3 * x] = swap_rb ? b : r; d[3 * x + 1] = g; d[3 * x + 2] = swap_rb ? r : b;
-            }
-        } else {
-            const uint8_t *s = (const uint8_t *)g_smap + (size_t)sy * w * 4;
-            for (int x = 0; x < w; x++, s += 4) {
-                if (fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32) {
-                    uint32_t p; memcpy(&p, s, 4);
-                    uint8_t r = (uint8_t)((p & 1023) >> 2), g = (uint8_t)((p >> 10 & 1023) >> 2), b = (uint8_t)((p >> 20 & 1023) >> 2);
-                    d[3 * x] = swap_rb ? b : r; d[3 * x + 1] = g; d[3 * x + 2] = swap_rb ? r : b;
-                } else if (fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB) {
-                    d[3 * x] = swap_rb ? s[0] : s[2]; d[3 * x + 1] = s[1]; d[3 * x + 2] = swap_rb ? s[2] : s[0];
-                } else {
-                    d[3 * x] = swap_rb ? s[2] : s[0]; d[3 * x + 1] = s[1]; d[3 * x + 2] = swap_rb ? s[0] : s[2];
-                }
-            }
-        }
-    }
+    if (!pn_vkb_shot_rgb(g_smap, w, h, fmt, g_rec_shot.flip, swap_rb, rgb)) { free(rgb); free(j); return; }
     j->rgb = rgb; j->w = w; j->h = h; j->frame = g_rec_shot.frame;
     pthread_mutex_lock(&g_smu);
     if (g_shot_path[0]) snprintf(j->path, sizeof j->path, "%s", g_shot_path);

@@ -6352,6 +6352,26 @@ bool pn_vkb_cap_picture(const uint8_t *pixels,
                         uint8_t *out);
 
 /**
+ * Bytes per pixel accepted by the live screenshot command, or zero.
+ */
+uint32_t pn_vkb_shot_bpp(int32_t format);
+
+/**
+ * Convert a copied window texture to tightly packed RGB for the PNG worker.
+ *
+ * # Safety
+ * For a supported format, pixels and out must cover width * height pixels of
+ * pn_vkb_shot_bpp(format) and three bytes respectively, without overlapping.
+ */
+bool pn_vkb_shot_rgb(const uint8_t *pixels,
+                     uint32_t width,
+                     uint32_t height,
+                     int32_t format,
+                     bool flip,
+                     bool swap_rb,
+                     uint8_t *out);
+
+/**
  * Whether the last `pipe.bake_once` lookup missed its pipeline while asynchronous pipelines were on:
  * 1 missed, 0 did not, -1 not measured.
  */
