@@ -439,28 +439,31 @@ public final class WebDavCloudClient {
         }
     }
 
-    public void upload(String uid, String titleId, byte[] zipBytes, CloudSaveEntry meta) throws IOException {
+    public void upload(String uid, String titleId, java.io.File archive, CloudSaveEntry meta) throws IOException {
         if (!CloudSaveEntry.validTitleId(titleId)) throw new IllegalArgumentException("invalid title id");
-        if (zipBytes == null || zipBytes.length == 0) throw new IOException("empty save archive");
-        if (zipBytes.length > MAX_SAVE_BYTES) throw new IOException("save archive exceeds limit");
+        if (archive == null || archive.length() == 0) throw new IOException("empty save archive");
+        if (archive.length() > MAX_SAVE_BYTES) throw new IOException("save archive exceeds limit");
         String u = safeUid(uid);
         if (u == null) throw new IllegalArgumentException("invalid user id");
         ensureDir(u);
         String upper = titleId.toUpperCase(Locale.ROOT);
-        put(dirUrl(u) + "/" + upper + ".zip", "application/zip", zipBytes);
+        put(dirUrl(u) + "/" + upper + ".zip", "application/zip", archive, null);
         if (meta != null) {
             byte[] metaBytes = CloudJson.write(meta.toMetaJson()).getBytes(StandardCharsets.UTF_8);
-            put(dirUrl(u) + "/" + upper + ".meta.json", "application/json", metaBytes);
+            put(dirUrl(u) + "/" + upper + ".meta.json", "application/json", null, metaBytes);
         }
     }
 
-    private void put(String url, String contentType, byte[] data) throws IOException {
+    private void put(String url, String contentType, java.io.File archive, byte[] data) throws IOException {
         HttpURLConnection h = open("PUT", url);
         try {
             h.setRequestProperty("Content-Type", contentType);
             h.setDoOutput(true);
-            h.setFixedLengthStreamingMode(data.length);
-            try (OutputStream o = h.getOutputStream()) { o.write(data); }
+            h.setFixedLengthStreamingMode(archive != null ? archive.length() : data.length);
+            try (OutputStream o = h.getOutputStream()) {
+                if (archive != null) java.nio.file.Files.copy(archive.toPath(), o);
+                else o.write(data);
+            }
             int code = h.getResponseCode();
             if (code == 401 || code == 403) throw new AuthException(code);
             if (code < 200 || code >= 300) throw new IOException("PUT HTTP " + code);

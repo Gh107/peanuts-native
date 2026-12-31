@@ -618,10 +618,13 @@ public final class RustendoAccountJvmTest {
             check(RustendoCatalog.verify(Collections.singletonMap("signature", catJws), jwksMap, clock.get(), catIat * 1000L + 1000L, (w, t) -> {}) == null, "rollback catalog rejected");
 
             // Cloud saves (/api/saves, scsi.rs contract)
+            java.io.File stagedZip = java.io.File.createTempFile("save-", ".zip");
+            stagedZip.deleteOnExit();
             byte[] fakeZip = "PK-fake-cloud-save".getBytes(java.nio.charset.StandardCharsets.UTF_8);
             String saveId = "0100152000022000";
-            check(acct.uploadSave(uid, "bad-id", fakeZip, null) == NextendoAccount.Outcome.REFUSED, "invalid save title id rejected");
-            NextendoAccount.Outcome up = acct.uploadSave(uid, saveId, fakeZip, "pn1:1700000000:abc:3:Thor");
+            java.nio.file.Files.write(stagedZip.toPath(), fakeZip);
+            check(acct.uploadSave(uid, "bad-id", stagedZip, null) == NextendoAccount.Outcome.REFUSED, "invalid save title id rejected");
+            NextendoAccount.Outcome up = acct.uploadSave(uid, saveId, stagedZip, "pn1:1700000000:abc:3:Thor");
             check(up == NextendoAccount.Outcome.OK, "upload save: " + up);
             NextendoAccount.Answer listAns = acct.listSaves(uid);
             check(listAns.ok(), "list saves ok");

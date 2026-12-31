@@ -420,12 +420,11 @@ public final class CloudSavesHubPage {
                 CloudSaveState.Status st = CloudSaveState.compare(snap, remotes.get(g.titleId), ledger.get(g.titleId));
                 if (st == CloudSaveState.Status.CONFLICT) { conflicts++; continue; }
                 if (st != CloudSaveState.Status.LOCAL_ONLY && st != CloudSaveState.Status.LOCAL_NEWER) continue;
-                try {
-                    byte[] zip = SaveCloudBridge.exportZip(app, uid, g.titleId, backend.maxSaveBytes());
-                    CloudSaveEntry meta = new CloudSaveEntry(g.titleId, zip.length, local.modifiedEpochSec, local.sha256, Build.MODEL, local.fileCount, "");
-                    if (backend.upload(app, uid, g.titleId, zip, meta).ok) {
+                try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, g.titleId, backend.maxSaveBytes(), local)) {
+                    CloudSaveEntry meta = new CloudSaveEntry(g.titleId, zip.file.length(), local.modifiedEpochSec, local.sha256, Build.MODEL, local.fileCount, "");
+                    if (backend.upload(app, uid, g.titleId, zip.file, meta).ok) {
                         CloudSaveLedger.recordSync(ledgerFile, g.titleId, new CloudSaveState.LedgerEntry(
-                                local.sha256, local.modifiedEpochSec, zip.length, local.sha256, System.currentTimeMillis(), Build.MODEL));
+                                local.sha256, local.modifiedEpochSec, zip.file.length(), local.sha256, System.currentTimeMillis(), Build.MODEL));
                         uploaded++;
                     } else failed++;
                 } catch (IOException | RuntimeException e) {

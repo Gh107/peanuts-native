@@ -180,16 +180,15 @@ public final class GameCloudSaveSheet {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             String msg;
-            try {
-                byte[] zip = SaveCloudBridge.exportZip(app, uid, titleId, backend.maxSaveBytes());
-                CloudSaveEntry meta = new CloudSaveEntry(titleId, zip.length, local.modifiedEpochSec, local.sha256,
+            try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, titleId, backend.maxSaveBytes(), local)) {
+                CloudSaveEntry meta = new CloudSaveEntry(titleId, zip.file.length(), local.modifiedEpochSec, local.sha256,
                         Build.MODEL, local.fileCount, "");
-                CloudSaveBackend.Result<Void> r = backend.upload(app, uid, titleId, zip, meta);
+                CloudSaveBackend.Result<Void> r = backend.upload(app, uid, titleId, zip.file, meta);
                 if (!r.ok) {
                     msg = r.message;
                 } else {
                     CloudSaveLedger.recordSync(CloudSaveStore.ledgerFile(app, backend.id(), uid), titleId,
-                            new CloudSaveState.LedgerEntry(local.sha256, local.modifiedEpochSec, zip.length,
+                            new CloudSaveState.LedgerEntry(local.sha256, local.modifiedEpochSec, zip.file.length(),
                                     local.sha256, System.currentTimeMillis(), Build.MODEL));
                     msg = "Uploaded " + gameName + " to " + backend.displayName() + ".";
                 }

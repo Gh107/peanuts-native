@@ -67,10 +67,10 @@ public final class RustendoCloudBackend implements CloudSaveBackend {
         return Result.ok(r.value, r.httpCode);
     }
 
-    @Override public Result<Void> upload(Context c, String uid, String titleId, byte[] zipBytes, CloudSaveEntry meta) {
+    @Override public Result<Void> upload(Context c, String uid, String titleId, java.io.File archive, CloudSaveEntry meta) {
         String info = meta == null ? null : CloudSaveEntry.formatInfoHeader(
                 meta.modifiedEpochSec, meta.sha256, meta.fileCount, meta.deviceName);
-        RustendoProvider.CloudResult<Void> r = RustendoProvider.cloudUpload(c, uid, titleId, zipBytes, info);
+        RustendoProvider.CloudResult<Void> r = RustendoProvider.cloudUpload(c, uid, titleId, archive, info);
         if (!r.ok) return Result.fail(r.outcome, r.httpCode, errorMessage(r.outcome, "upload"));
         return Result.ok(null, r.httpCode);
     }

@@ -186,7 +186,7 @@ final class NextendoApi {
 
     /** Binary request with optional bearer token, extra headers, request body, and capped response size. */
     BinaryReply callBytes(String method, String path, String bearer, Map<String, String> extraHeaders,
-                          byte[] body, String contentType, int maxBytes) throws IOException {
+                          java.io.File body, String contentType, int maxBytes) throws IOException {
         if (waiting()) throw new Waiting();
         if (bearer != null && !tokenReads(bearer)) throw new IOException("a token that does not read");
         HttpURLConnection h = (HttpURLConnection) new URL(base + path).openConnection();
@@ -206,8 +206,8 @@ final class NextendoApi {
             if (body != null) {
                 h.setDoOutput(true);
                 h.setRequestProperty("Content-Type", contentType == null ? "application/octet-stream" : contentType);
-                h.setFixedLengthStreamingMode(body.length);
-                try (OutputStream o = h.getOutputStream()) { o.write(body); }
+                h.setFixedLengthStreamingMode(body.length());
+                try (OutputStream o = h.getOutputStream()) { java.nio.file.Files.copy(body.toPath(), o); }
             }
             int code = h.getResponseCode();
             unansweredAt = 0;

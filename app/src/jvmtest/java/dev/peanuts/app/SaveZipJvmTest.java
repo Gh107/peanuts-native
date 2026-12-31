@@ -87,6 +87,7 @@ public final class SaveZipJvmTest {
         damagedCopy(new File(t, "damagedCopy"));
         roundTrip(t);
         deviceOnly(new File(t, "deviceOnly"));
+        cloudSnapshot(t);
         unpacking(t);
         changingParts(new File(t, "changingParts"));
         gone();
@@ -101,6 +102,33 @@ public final class SaveZipJvmTest {
         SaveStore.backup(only, bk, "only");
         check(SaveStore.beforeNewBuild(only, List.of(), bk, "next", new File(t, "only-stamp"), "v3").isEmpty(),
                 "a device-only backup has no synthetic main folder");
+    }
+
+    static void cloudSnapshot(File t) throws IOException {
+        File save = new File(t, "cloud-save"), staging = new File(t, "staging");
+        save.mkdirs();
+        byte[] noise = new byte[131072];
+        new java.util.Random(7).nextBytes(noise);
+        Files.write(new File(save, "data").toPath(), noise);
+        write(new File(SaveStore.device(save), "part"), "original");
+        String hash = SaveCloudArchive.inspect(SaveStore.parts(save)).sha256;
+        long size;
+        try (SaveCloudArchive zip = SaveCloudArchive.stage(save, staging, "sample", 0, hash)) {
+            size = zip.file.length();
+            check(size > noise.length, "incompressible archive");
+        }
+        try (SaveCloudArchive zip = SaveCloudArchive.stage(save, staging, "sample", size, hash)) {
+            check(zip.file.length() == size, "exact archive cap");
+        }
+        try (SaveCloudArchive zip = SaveCloudArchive.stage(save, staging, "sample", size - 1, hash)) {
+            throw new AssertionError("oversize archive");
+        } catch (IOException e) { check(e.getMessage().contains("size limit"), "refused over cap"); }
+        write(new File(SaveStore.device(save), "part"), "modified");
+        try (SaveCloudArchive zip = SaveCloudArchive.stage(save, staging, "sample", 0, hash)) {
+            throw new AssertionError("approved hash no longer matches");
+        } catch (IOException e) { check(e.getMessage().contains("changed"), "stale inspection refused"); }
+        check(staging.list().length == 0, "all staging data removed");
+        check(!SaveStore.inUse(save), "backup released save lock");
     }
 
     static void where(File t) {

@@ -90,17 +90,17 @@ public final class FolderCloudClient {
         return Files.readAllBytes(f.toPath());
     }
 
-    public void upload(String uid, String titleId, byte[] zipBytes, CloudSaveEntry meta) throws IOException {
+    public void upload(String uid, String titleId, java.io.File archive, CloudSaveEntry meta) throws IOException {
         if (!CloudSaveEntry.validTitleId(titleId)) throw new IOException("invalid title id");
-        if (zipBytes == null || zipBytes.length == 0) throw new IOException("empty save archive");
-        if (zipBytes.length > MAX_SAVE_BYTES) throw new IOException("save archive exceeds limit");
+        if (archive == null || archive.length() == 0) throw new IOException("empty save archive");
+        if (archive.length() > MAX_SAVE_BYTES) throw new IOException("save archive exceeds limit");
         File dir = userDir(uid);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create user sync folder");
         String upper = titleId.toUpperCase(Locale.ROOT);
-        writeAtomic(fileIn(dir, upper + ".zip"), zipBytes);
+        writeAtomic(fileIn(dir, upper + ".zip"), archive, null);
         if (meta != null) {
             byte[] metaBytes = CloudJson.write(meta.toMetaJson()).getBytes(StandardCharsets.UTF_8);
-            writeAtomic(fileIn(dir, upper + ".meta.json"), metaBytes);
+            writeAtomic(fileIn(dir, upper + ".meta.json"), null, metaBytes);
         }
     }
 
@@ -114,19 +114,21 @@ public final class FolderCloudClient {
         if (meta.exists() && !meta.delete()) throw new IOException("cannot delete save metadata");
     }
 
-    private static void writeAtomic(File target, byte[] bytes) throws IOException {
-        File tmp = new File(target.getPath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(bytes);
-            out.getFD().sync();
-        }
+    private static void writeAtomic(File target, File archive, byte[] bytes) throws IOException {
+        File tmp = File.createTempFile("save-", ".tmp", target.getParentFile());
         try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
-            if (!tmp.delete()) { /* ignore */ }
-            throw e;
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                if (archive != null) Files.copy(archive.toPath(), out);
+                else out.write(bytes);
+                out.getFD().sync();
+            }
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            tmp.delete();
         }
     }
 }

@@ -136,8 +136,11 @@ public final class CloudSaveSystemJvmTest {
             FolderCloudClient fc = new FolderCloudClient(tmp);
             check(fc.usable(), "folder usable");
             byte[] zip = "PK-folder-test-archive".getBytes(StandardCharsets.UTF_8);
+            File archive = Files.createTempFile("upload-", ".zip").toFile();
+            archive.deleteOnExit();
+            Files.write(archive.toPath(), zip);
             CloudSaveEntry meta = new CloudSaveEntry(TID, zip.length, 1700002222L, H2, "RG406V", 2, "");
-            fc.upload(UID, TID, zip, meta);
+            fc.upload(UID, TID, archive, meta);
             List<CloudSaveEntry> list = fc.list(UID);
             check(list.size() == 1 && TID.equals(list.get(0).titleId) && H2.equals(list.get(0).sha256), "folder list");
             check(Arrays.equals(zip, fc.download(UID, TID, 1024)), "folder download");
@@ -146,7 +149,7 @@ public final class CloudSaveSystemJvmTest {
             try { fc.download("../escape", TID, 1024); } catch (IOException e) { rejected = true; }
             check(rejected, "traversal uid rejected");
             boolean badTid = false;
-            try { fc.upload(UID, "../../evil", zip, meta); } catch (IOException e) { badTid = true; }
+            try { fc.upload(UID, "../../evil", archive, meta); } catch (IOException e) { badTid = true; }
             check(badTid, "traversal title id rejected");
 
             fc.delete(UID, TID);
@@ -232,8 +235,11 @@ public final class CloudSaveSystemJvmTest {
 
             check(client.testConnection() == 207, "webdav testConnection");
             byte[] zip = "PK-webdav-save".getBytes(StandardCharsets.UTF_8);
+            File archive = Files.createTempFile("upload-", ".zip").toFile();
+            archive.deleteOnExit();
+            Files.write(archive.toPath(), zip);
             CloudSaveEntry meta = new CloudSaveEntry(TID, zip.length, 1700003333L, H3, "Thor", 4, "");
-            client.upload(UID, TID, zip, meta);
+            client.upload(UID, TID, archive, meta);
             check(mkcolCount.get() >= 2, "mkcol created prefix and user dir");
 
             List<CloudSaveEntry> listed = client.list(UID);

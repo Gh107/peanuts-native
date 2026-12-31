@@ -796,11 +796,11 @@ public final class RustendoProvider implements OnlineProvider {
         return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode);
     }
 
-    public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, byte[] zipBytes, String infoHeader) {
-        if (zipBytes == null || zipBytes.length == 0 || zipBytes.length > RustendoAccount.MAX_SAVE_BYTES) {
+    public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, java.io.File archive, String infoHeader) {
+        if (archive == null || archive.length() == 0 || archive.length() > RustendoAccount.MAX_SAVE_BYTES) {
             return new CloudResult<>(false, null, NextendoAccount.Outcome.REFUSED.name(), 400);
         }
-        RustendoAccount.BinaryResult r = INSTANCE.core(c).uploadSaveResult(uid, titleId, zipBytes, infoHeader);
+        RustendoAccount.BinaryResult r = INSTANCE.core(c).uploadSaveResult(uid, titleId, archive, infoHeader);
         return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode);
     }
 
