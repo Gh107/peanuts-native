@@ -78,6 +78,39 @@ public final class CloudSaveSystemJvmTest {
             check(loaded.size() == 1 && H1.equals(loaded.get(TID).lastSyncedHash), "ledger persisted");
             CloudSaveLedger.removeEntry(lf, TID);
             check(CloudSaveLedger.load(lf).isEmpty(), "ledger removed");
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                for (int i = 0; i < 12; i++) {
+                    String other = "0000000000000001";
+                    java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+                    boolean remove = i % 2 == 1;
+                    java.util.concurrent.Future<Void> a = workers.submit(() -> {
+                        start.await();
+                        if (remove) CloudSaveLedger.removeEntry(lf, TID);
+                        else CloudSaveLedger.recordSync(lf, TID, loaded.get(TID));
+                        return null;
+                    });
+                    java.util.concurrent.Future<Void> b = workers.submit(() -> {
+                        start.await();
+                        CloudSaveLedger.recordSync(lf, other, loaded.get(TID));
+                        return null;
+                    });
+                    a.get();
+                    b.get();
+                    Map<String, CloudSaveState.LedgerEntry> after = CloudSaveLedger.load(lf);
+                    check(after.containsKey(TID) != remove && after.containsKey(other), "concurrent ledger changes");
+                    CloudSaveLedger.removeEntry(lf, other);
+                }
+            } finally {
+                workers.shutdownNow();
+            }
+            Files.write(lf.toPath(), new byte[]{42});
+            try {
+                CloudSaveLedger.recordSync(lf, TID, loaded.get(TID));
+                throw new AssertionError("cannot replace an unreadable baseline");
+            } catch (IOException expected) {
+                check(Arrays.equals(Files.readAllBytes(lf.toPath()), new byte[]{42}), "preserved invalid ledger");
+            }
         } finally {
             deleteTree(tmp);
         }
