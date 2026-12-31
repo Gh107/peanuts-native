@@ -139,7 +139,7 @@ unsafe extern "C" {
     pub fn prog_key(p: *const PnNvnProgram, stage: u32, key: *mut u8) -> c_int;
     // rt-memory dirty: makes the pages writable and marks them before a write
     pub fn dm_guest_write_prepare(at: *mut c_void, len: usize);
-    // the host: main.c, hle.c, hle_thread.c, plat
+    // the host: main.c, rt-horizon host_os/module.rs, hle_thread.c, plat
     pub static g_t0_ns: u64;
     pub safe fn now_ns() -> u64;
     pub fn dm_module_dir() -> *const c_char;

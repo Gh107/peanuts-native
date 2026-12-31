@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 unsafe extern "C" {
-    // loader.c and hle.c; a module_t stays C's
+    // loader.c, and rt-horizon host_os/module.rs; a module_t stays C's
     fn module_sym(module: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dm_module_base(name: *const c_char, size: *mut u64) -> *mut u8;
 }

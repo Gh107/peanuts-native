@@ -37,7 +37,7 @@ type Module = *mut c_void;
 unsafe extern "C" {
     safe fn dm_thread_service_connect();
     fn plat_sha256(data: *const c_void, n: usize, out: *mut u8);
-    /// `hle.c`: whether the offline Epic Online Services stand-in answers (`eos.rs`; `DM_EOS_STANDIN`).
+    /// `imports.rs`: whether the offline Epic Online Services stand-in answers (`eos.rs`; `DM_EOS_STANDIN`).
     safe fn eos_standin_on() -> c_int;
     // loader.c
     fn guest_sym_next(caller: *const c_void, name: *const c_char) -> *mut c_void;

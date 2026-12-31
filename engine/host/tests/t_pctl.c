@@ -9,7 +9,7 @@ static int unexpected, checks, fails;
 void *guest_sym(const char *name) { (void)name; unexpected++; return NULL; }
 module_t *module_of(const void *p) { (void)p; unexpected++; return NULL; }
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; unexpected++; }
-const char *dm_main_build_id(void) { return ""; }   // hle.c: for a co-op node, which this test does not have
+const char *dm_main_build_id(void) { return ""; }   // rt-horizon host_os/module.rs: for a co-op node, which this test does not have
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s\n", msg); } } while (0)
 static void *hook(const char *name) {
     const hle_force_ent *e = pn_hle_misc_force;

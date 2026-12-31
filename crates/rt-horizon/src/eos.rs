@@ -23,7 +23,7 @@
 //! Every export of the SDK's NRO has its row in [`exports`]; a name not there (another SDK version) is answered by its pattern ([`guess`]). The
 //! enum values are the SDK's own (`eos_result.h`, `eos_types.h`).
 //!
-//! The calls arrive through the unimplemented-import stubs (`hle.c` `unimpl_c`): an `EOS_*` import no module defines is a named stub, and with
+//! The calls arrive through the unimplemented-import stubs (`host_os/imports.rs` `unimpl_c`): an `EOS_*` import no module defines is a named stub, and with
 //! the stand-in on that stub answers from here. `nn::ro`'s side (LoadModule of the SDK succeeding without loading it, LookupModuleSymbol giving
 //! the same stubs) is in `host_os/ro.rs`. One log line names each stood-in call, with its answer, the first time it is called; the first completions a
 //! Tick calls are logged too.

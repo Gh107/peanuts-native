@@ -112,3 +112,27 @@ pub fn main_build() -> &'static CStr {
     let main = modules().iter().find(|m| m.name() == c"main");
     main.map_or(c"", Module::build_id)
 }
+
+/// [`main_build`], for a mod library (`dm_mod.h` `main_build`) and the crates beside this one.
+#[cfg(any(target_os = "android", feature = "c-imports"))]
+#[unsafe(no_mangle)]
+extern "C" fn dm_main_build_id() -> *const c_char {
+    main_build().as_ptr()
+}
+
+/// Where a loaded module is and its size, null and 0 without it (`dm_mod.h` `module_base`).
+///
+/// # Safety
+///
+/// `name` is a string, `size` null or room for one.
+#[cfg(any(target_os = "android", feature = "c-imports"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dm_module_base(name: *const c_char, size: *mut u64) -> *mut u8 {
+    // SAFETY: the caller's.
+    let (name, size) = unsafe { (CStr::from_ptr(name), size.as_mut()) };
+    let found = modules().iter().find(|m| m.name() == name);
+    if let Some(size) = size {
+        *size = found.map_or(0, |m| m.size as u64);
+    }
+    found.map_or(std::ptr::null_mut(), |m| m.base)
+}

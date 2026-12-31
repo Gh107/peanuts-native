@@ -48,7 +48,7 @@ unsafe extern "C" {
         count: c_int,
     ) -> c_int;
     fn coop_vnet_is(node: Node, fd: c_int) -> c_int;
-    /// `hle.c`: main's build ID, "" for none.
+    /// `module.rs`: main's build ID, "" for none.
     fn dm_main_build_id() -> *const c_char;
     // hle_thread.c
     safe fn dm_guest_sleep_ns(ns: i64);

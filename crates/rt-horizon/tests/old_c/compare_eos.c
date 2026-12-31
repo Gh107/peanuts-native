@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// crates/rt-horizon/src/eos.rs against the C it was ported from (old_eos.h): the same random calls to both, through the functions hle.c and hle_ro.c use. Every run is a process of
+// crates/rt-horizon/src/eos.rs against the C it was ported from (old_eos.h): the same random calls to both, through the functions host_os/imports.rs and ro.rs use. Every run is a process of
 // its own, since both sides keep their state for the life of the host. A handle is an address, so the first answer pairs an old one with a new one, and the pair must hold from then on.
 // Built and run by tests/test_eos_old_c.py.
 #include <fcntl.h>
@@ -266,7 +266,7 @@ static int run(int number) {
     hoard = number % 4 == 1;
     for (int step = 0; step < STEPS && !failed; step++) {
         clear();
-        if (!R(8)) {   // the questions hle.c and hle_ro.c ask
+        if (!R(8)) {   // the questions host_os/imports.rs and ro.rs ask
             int late = !sdk; sdk = sdk || !R(6);
             int was = eos_standin_on(), now = pn_hz_eos_on(sdk); new_log();
             seen->state[SWITCH_LATE] += late && sdk && step && was;

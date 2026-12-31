@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the host gives every module of the game beside the services: the guest object table ([`objmap`]), the clocks and the
-//! suspended application ([`guest_clock`]), the entropy ([`entropy`]), the environment ([`game_env`]) and the
-//! hardware Opus decoders ([`opus`]).
+//! What the host gives every module of the game beside the services: what its imports bind to ([`imports`]), the gates in the
+//! place of its SVCs ([`gates`]), the guest object table ([`objmap`]), the clocks and the suspended application
+//! ([`guest_clock`]), the entropy ([`entropy`]), the environment ([`game_env`]) and the hardware Opus decoders ([`opus`]).
 //!
 //! It calls back into the C host, and C calls it by the names `dm.h` declares. Only the Android host holds it: the host
 //! tests bring clocks and tables of their own under the same names. The feature `c-host` links it for the comparison with
 //! the C it was ported from (`tests/test_host_os_old_c.py`), and `c-services` the services, which are the rest of the modules
-//! here (`tests/test_services_old_c.py`, `engine/host/tests`).
+//! here (`tests/test_services_old_c.py`, `engine/host/tests`). With `c-imports` they have the real imports and gates too.
 
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
@@ -51,11 +51,17 @@ mod game_log;
 /// cbindgen:ignore
 #[cfg(target_os = "android")]
 mod glslc;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-imports"))]
+mod gates;
 #[cfg(any(target_os = "android", feature = "c-host"))]
 mod guest_clock;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod hid;
+/// cbindgen:ignore
+#[cfg(any(target_os = "android", feature = "c-imports"))]
+mod imports;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod launcher;
 /// cbindgen:ignore

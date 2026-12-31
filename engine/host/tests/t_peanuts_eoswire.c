@@ -1,17 +1,13 @@
-// The offline EOS stand-in's wiring in the host, with the real hle.c (named stubs, unimpl_c), loader.c (nro_import_stub, the refused rows), rt-horizon's host_os/ro.rs (nn::ro) and
+// The offline EOS stand-in's wiring in the host, with the real loader.c (nro_import_stub, the refused rows), rt-horizon's host_os/imports.rs (named stubs, unimpl_c), host_os/ro.rs (nn::ro) and
 // eos.rs (the switch, the answers, the log), whose own tests drive it alone; t_peanuts_nroarena.c has the detection from nro.tsv. Each case runs in a child of its own,
 // since the stand-in reads DM_EOS_STANDIN once:
-//   1. no switch: an EOS_* stub bound before the modules were known answers 0 until the game's modules include the SDK, then the stand-in's answer (hle.c asks at the call);
+//   1. no switch: an EOS_* stub bound before the modules were known answers 0 until the game's modules include the SDK, then the stand-in's answer (unimpl_c asks at the call);
 //   2. a name from an nn::ro lookup is the game's buffer, which it reuses: the stub keeps its own copy (the stand-in's answer and the stub hash are the first name's);
 //   3. the stand-in's module defines the SDK's exports only: a lookup of an EOS_* name the SDK does not export fails, as on Horizon;
 //   4. DM_EOS_STANDIN=0: the old refused-load path (the stub answers 0, RegisterModuleInfo and LoadModule fail);
 //   5. DM_EOS_STANDIN=1: on for a game without the SDK.
 // make GAME=<id> peanuts-eoswire (part of peanuts-host). No game files.
-#define _GNU_SOURCE   // dladdr (hle.c) on glibc
 #include "../hle.h"
-#undef dm_slot_get   // the guest slots are read with arm64 code (plat.h); no guest runs here
-#define dm_slot_get(s) NULL
-#include "../hle.c"
 #include "../loader.c"
 #include "../../../tests/native/host_hooks.h"
 #include <assert.h>
@@ -19,7 +15,8 @@
 #include <unistd.h>
 
 struct dm_flags g_flag;
-uint64_t unimpl_stubs[MAX_STUB];
+uint64_t unimpl_stubs[4096];   // entry.S
+uint64_t unimpl_c(unsigned idx, const uint64_t *r);
 uint64_t now_ns(void) { return 0; }
 uint64_t guest_ns(void) { return 0; }
 uint64_t guest_ticks_given(void) { return 0; }
@@ -30,6 +27,8 @@ void dm_thread_service_connect(void) {}
 void thr_svc_enter(uint64_t *r, uint64_t a) { (void)r; (void)a; }
 void thr_svc_leave(void) {}
 void dm_spin_wait(uint64_t r, uint64_t a) { (void)r; (void)a; }
+void dm_guest_suspend_wait(void) {}
+void pn_clock_poll(uint64_t s, uint64_t *r, int v, uint64_t p) { (void)s; (void)r; (void)v; (void)p; }
 uint64_t svc_dispatch(int n, uint64_t *r, uint64_t a) { (void)n; (void)r; (void)a; return 0; }
 int dm_host_has_pac(void) { return 1; }
 void *vka_guest_import(const char *name) { (void)name; return NULL; }

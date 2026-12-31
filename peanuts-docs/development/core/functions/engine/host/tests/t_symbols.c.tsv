@@ -1,4 +1,6 @@
 kind	name	function	commit	fate	where	test	why
+function	guest_ticks			gone			replaced by the guest_ticks_given stub with the same fixed return value for the guest counter read
 function	hlecount_seal			gone			replaced by pn_hz_count_seal, which the test links from librt_host.a
 function	hlecount_wrap			gone			replaced by pn_hz_count_wrap, which the test links from librt_host.a
-function	guest_ticks			gone			replaced by the guest_ticks_given stub with the same fixed return value for the guest counter read
+function	reset_sections			gone			replaced by a child process for the empty tables: the Rust reads the table once
+function	test_section			gone			replaced by plat_table itself, which the test now defines

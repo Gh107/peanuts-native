@@ -23,7 +23,7 @@ use std::sync::atomic::{
 const OBS_SEAD_RATE: c_int = 27;
 
 unsafe extern "C" {
-    // hle.c
+    // gates.rs
     fn gate_obs_set(gate: c_int, called: unsafe extern "C" fn(regs: *mut u64, param: c_int));
     fn gate_obs_present(gate: c_int) -> c_int;
 }

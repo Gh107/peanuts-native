@@ -25,7 +25,7 @@ void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_thread_native_wait(int entering) { (void)entering; }
 const void *plat_table(const char *name, unsigned long *size) { (void)name; *size = 0; return NULL; }
-const char *dm_main_build_id(void) { return ""; }   // hle.c: for a co-op node, which this test does not have
+const char *dm_main_build_id(void) { return ""; }   // rt-horizon host_os/module.rs: for a co-op node, which this test does not have
 
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", text); } } while (0)

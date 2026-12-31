@@ -1,2 +1,21 @@
 kind	name	function	commit	fate	where	test	why
+function	dm_guest_suspend_wait			gone			dead: the weak answer for units linked without the guest clock; every host links crates/rt-horizon/src/host_os/guest_clock.rs dm_guest_suspend_wait
+function	dm_guest_x18			moved	crates/rt-horizon/src/host_os/gates.rs::dm_guest_x18	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	dm_main_build_id			moved	crates/rt-horizon/src/host_os/module.rs::dm_main_build_id	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	dm_module_base			moved	crates/rt-horizon/src/host_os/module.rs::dm_module_base	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
 function	eos_standin_call			gone			dead: the weak answer for units linked without hle_eos.c; every host links pn_hz_eos_call
+function	eos_standin_on			moved	crates/rt-horizon/src/host_os/imports.rs::eos_standin_on	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_dispatch			moved	crates/rt-horizon/src/host_os/gates.rs::gate_dispatch	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_h			moved	crates/rt-horizon/src/host_os/gates.rs::place	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_obs_attached			moved	crates/rt-horizon/src/host_os/gates.rs::gate_obs_attached	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_obs_max			moved	crates/rt-horizon/src/host_os/gates.rs::gate_obs_max	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_obs_present			moved	crates/rt-horizon/src/host_os/gates.rs::gate_obs_present	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_obs_set			moved	crates/rt-horizon/src/host_os/gates.rs::gate_obs_set	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	gate_register			moved	crates/rt-horizon/src/host_os/gates.rs::gate_register	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	hle_find			moved	crates/rt-horizon/src/host_os/imports.rs::hosted	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	hle_implements			moved	crates/rt-horizon/src/host_os/imports.rs::hle_implements	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	name_h			gone			replaced by the standard library's hash table in crates/rt-horizon/src/host_os/imports.rs
+function	pnk_tune_attach			gone			replaced by the first value of crates/rt-horizon/src/host_os/gates.rs OBSERVERS, which has the tuning gate from the start
+function	resolve_import			moved	crates/rt-horizon/src/host_os/imports.rs::resolve_import	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	stubs_report			moved	crates/rt-horizon/src/host_os/imports.rs::stubs_report	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	
+function	unimpl_c			moved	crates/rt-horizon/src/host_os/imports.rs::unimpl_c	tests/test_services_old_c.py::TestServicesOldC.test_imports_and_gates	

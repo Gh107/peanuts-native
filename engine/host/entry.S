@@ -9,7 +9,7 @@
     .p2align 3
 _unimpl_stubs:
     .set k, 0
-    .rept 4096                // = hle.c MAX_STUB
+    .rept 4096                // = rt-horizon host_os/imports.rs STUBS_MAX
     movz x9, #k
     b _unimpl_entry
     .set k, k + 1

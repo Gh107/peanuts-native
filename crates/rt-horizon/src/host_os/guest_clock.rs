@@ -213,7 +213,7 @@ pub extern "C" fn guest_clock_freeze(on: c_int) {
 
 // The suspended application: paused by the player or on its return, or in the background (nxhost_lifecycle). The frozen clock
 // stops only the threads that read it; guest sleeps and timed waits run on host time, so a thread that loops on one, on a yield
-// or on a spin gate went on waking hundreds of times a second. Each guest thread stops at its next SVC (hle.c gate_dispatch),
+// or on a spin gate went on waking hundreds of times a second. Each guest thread stops at its next SVC (gates.rs `gate_dispatch`),
 // spin gate (dm_spin_wait) or sleep (dm_guest_sleep_ns) and waits without waking until the suspend ends. Host work under way is
 // never stopped. Set after the graphics suspend has drained the GPU's work, lifted before the graphics resume.
 static SUSPENDED: AtomicBool = AtomicBool::new(false);

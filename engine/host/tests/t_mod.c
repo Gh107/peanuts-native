@@ -18,7 +18,7 @@ uint64_t dm_guest_x18(void) { return 0; }
 void dm_pad_raw(uint32_t *npad, uint64_t *buttons, int32_t axes[4]) { (void)npad; (void)axes; if (buttons) *buttons = 0; }
 int dm_aoc_usable(int index) { (void)index; return 0; }
 static const char *t_build = "";
-const char *dm_main_build_id(void) { return t_build; }   // hle.c
+const char *dm_main_build_id(void) { return t_build; }   // rt-horizon host_os/module.rs
 static int live(const char *key, char *out, size_t n) { return !strcmp(key, "test") && snprintf(out, n, "ok") == 2; }
 static int t_frames;
 uint64_t vka_frame(void) { t_frames++; return 7; }   // the renderer's (engine/gfx/vk_android)

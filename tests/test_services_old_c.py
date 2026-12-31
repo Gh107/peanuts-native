@@ -16,13 +16,13 @@ else:
 
 
 class TestServicesOldC(unittest.TestCase):
-    def same(self, service: str, *args: str | Path) -> None:
+    def same(self, service: str, *args: str | Path, library: str = "c-services") -> None:
         with tempfile.TemporaryDirectory() as profile:
             shutil.copy(ROOT / "engine/peanuts/profile/game_profile_generic.h", Path(profile) / "game_profile.h")
             # by its full path: run_native looks in tests/native
             run_native(str(ROOT / f"crates/rt-horizon/tests/old_c/compare_{service}_service.c"), "-std=gnu11", "-O1", "-g", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-format", "-Wno-attributes",
                        "-D_GNU_SOURCE", "-D__ANDROID__=1", "-DPN_HAS_RT_CONFIG=1", f"-I{profile}", f"-I{ROOT / 'engine/host'}", f"-I{ROOT / 'engine/include'}", f"-I{ROOT / 'engine/peanuts/profile'}",
-                       f"-I{ROOT / 'tests/native'}", *args, c_host_lib("rt-horizon", "c-services"), "-lpthread", "-ldl", "-lm")
+                       f"-I{ROOT / 'tests/native'}", *args, c_host_lib("rt-horizon", library), "-lpthread", "-ldl", "-lm")
 
     def test_time(self) -> None:
         self.same("time")
@@ -57,6 +57,9 @@ class TestServicesOldC(unittest.TestCase):
 
     def test_misc(self) -> None:
         self.same("misc")
+
+    def test_imports_and_gates(self) -> None:
+        self.same("imports", "-Wno-misleading-indentation", library="c-imports")
 
     def test_ro(self) -> None:
         self.same("ro")

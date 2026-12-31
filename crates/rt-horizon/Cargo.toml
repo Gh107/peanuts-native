@@ -31,5 +31,7 @@ mod-host = []
 c-opus = []
 # the services of host_os (time, ro, sf, account, ...) off Android too: for their comparisons with the old C and the C host's own tests, which bring what they call of the C
 c-services = []
+# those with host_os/imports.rs and gates.rs, which most of their tests bring stand-ins for
+c-imports = ["c-services"]
 # sound and movies (host_os/audio_out.rs, audio_renderer.rs, codec_video.rs, movie.rs) off Android: for their tests, which bring the device, the decoders and the SDK
 c-media = []

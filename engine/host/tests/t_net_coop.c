@@ -18,7 +18,7 @@ int __wrap_coop_vnet_poll(coop_node *n, coop_pollfd *p, uint64_t count, int ms) 
 }
 
 module_t *g_mod;
-const char *dm_main_build_id(void) { return dm_main_build(); }   // hle.c
+const char *dm_main_build_id(void) { return dm_main_build(); }   // rt-horizon host_os/module.rs
 int g_nmod;
 static uint64_t current_binding = 1;
 static int signals, checks, failures;

@@ -805,7 +805,7 @@ static void preempt_install(void) {
     struct sigaction sa = {.sa_sigaction = on_preempt_sig, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART};
     sigemptyset(&sa.sa_mask); sigaction(SIGURG, &sa, NULL);
 }
-// called by the gate on SVC entry / exit (gate_dispatch in hle.c)
+// called by the gate on SVC entry / exit (gate_dispatch, rt-horizon host_os/gates.rs)
 void thr_svc_enter(uint64_t *regs, uint64_t pc) {
     thr_t *t = pthread_getspecific(g_keythr); if (!t) return;
     if (dm_core_excl_held && dm_core_excl_release) dm_core_excl_release();   // an SVC is where a thread blocks (dm_core_excl_held above)

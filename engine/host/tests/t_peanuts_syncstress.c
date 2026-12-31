@@ -51,7 +51,7 @@ void crash_thread_init(void) {}
 void guest_thread_init(void) {}
 void guest_thread_set_id(uint64_t id) { (void)id; }
 void guest_gate_stack(int own_stack) { (void)own_stack; }
-void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // hle.c's observation gates (hle_thread.c guest_lock_attach registers one)
+void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // rt-horizon host_os/gates.rs's observation gates (hle_thread.c guest_lock_attach registers one)
 void *guest_sym(const char *name) { (void)name; return NULL; }
 uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 uint64_t guest_ns(void) { return now_ns(); }
@@ -96,7 +96,7 @@ static void fail(const char *fmt, ...) {
 static int g_fail;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); g_fail += !ok; fflush(stdout); }
 
-// One SVC of a game thread, through the gate's entry and exit as gate_dispatch (hle.c) makes them
+// One SVC of a game thread, through the gate's entry and exit as gate_dispatch (rt-horizon host_os/gates.rs) makes them
 GUEST static uint64_t svc6(int num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t *o1, uint64_t *o2) {
     uint64_t r[100]; r[0] = a0; r[1] = a1; r[2] = a2; r[3] = a3; r[4] = a4; r[5] = a5; for (int i = 6; i < 100; i++) r[i] = 0;
     thr_svc_enter(r, 0); svc_thread(num, r); thr_svc_leave();

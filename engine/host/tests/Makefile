@@ -38,6 +38,13 @@ $(SVC_LIB): rt-services-cargo ;
 .PHONY: rt-services-cargo
 rt-services-cargo:
 	CARGO_PROFILE_RELEASE_LTO=off $(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/services -p rt-host --features rt-horizon/c-services
+# And the same with rt-horizon's host_os/imports.rs and gates.rs (c-imports), which take entry.S's stubs and hle_thread.c's calls from the test
+IMP_LIB = $(RT_TARGET)/imports/release/librt_host.a
+IMP_LINK = $(patsubst $(RT_LIB),$(IMP_LIB),$(call RT_LINK,$(1)))
+$(IMP_LIB): rt-imports-cargo ;
+.PHONY: rt-imports-cargo
+rt-imports-cargo:
+	CARGO_PROFILE_RELEASE_LTO=off $(CARGO) build --release --locked --quiet --manifest-path $(RT_CRATES)/Cargo.toml --target-dir $(RT_TARGET)/imports -p rt-host --features rt-horizon/c-imports
 .PHONY: rt-link
 rt-link: $(B)/t_rt_link
 	$(B)/t_rt_link
@@ -152,8 +159,8 @@ NO_HOST_BUILD = t_altstack
 no-host-build: $(addprefix $(B)/,$(NO_HOST_BUILD))
 run: $(B)/t_pack_modules
 run: $(B)/t_game_args
-$(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-deprecated-declarations -I.. $(GINC) -o $@ t_symbols.c $(call RT_LINK,memory) $(PLAT_LIB)
+$(B)/t_symbols: t_symbols.c ../loader.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(IMP_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-deprecated-declarations -I.. $(GINC) -o $@ t_symbols.c $(call IMP_LINK,memory) $(PLAT_LIB)
 .PHONY: symbols
 symbols: $(B)/t_symbols
 	$(B)/t_symbols
@@ -658,13 +665,13 @@ peanuts-host: peanuts-sync
 peanuts-nro: $(B)/t_peanuts_nroarena
 	$(B)/t_peanuts_nroarena "$(abspath $(B))" 2> $(B)/t_peanuts_nroarena.log
 peanuts-host: peanuts-nro
-# t_peanuts_eoswire: the offline EOS stand-in in the host (hle.c's stubs, loader.c, rt-horizon host_os/ro.rs and eos.rs): asked at the call, DM_EOS_STANDIN=0 and =1, a reused lookup name, an unknown name
+# t_peanuts_eoswire: the offline EOS stand-in in the host (loader.c, rt-horizon host_os/imports.rs's stubs, host_os/ro.rs and eos.rs): asked at the call, DM_EOS_STANDIN=0 and =1, a reused lookup name, an unknown name
 .PHONY: peanuts-eoswire
 peanuts-eoswire: $(B)/t_peanuts_eoswire
 	$(B)/t_peanuts_eoswire 2> $(B)/t_peanuts_eoswire.log
 peanuts-host: peanuts-eoswire
-$(B)/t_peanuts_eoswire: t_peanuts_eoswire.c t_pn_force_none.c ../hle.c ../loader.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DHOOKS_RO -Istub_android -I.. $(GINC) -o $@ t_peanuts_eoswire.c t_pn_force_none.c $(call SVC_LINK,memory)
+$(B)/t_peanuts_eoswire: t_peanuts_eoswire.c t_pn_force_none.c ../loader.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(IMP_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DHOOKS_RO -Istub_android -I.. $(GINC) -o $@ t_peanuts_eoswire.c t_pn_force_none.c $(call IMP_LINK,memory)
 $(B)/t_peanuts_nroarena: t_peanuts_nroarena.c t_pn_force_none.c ../loader.c ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -Istub_android -I.. $(GINC) -o $@ t_peanuts_nroarena.c t_pn_force_none.c $(call RT_LINK,memory)
 $(B)/t_peanuts_syncstress: t_peanuts_syncstress.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)

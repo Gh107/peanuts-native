@@ -74,7 +74,7 @@ Status column: **done** is implemented on Android in this milestone; **stub** lo
 | `loader.c` | `vm_remap` of signed `__TEXT` sections (iOS embedding) | not needed: Android takes the macOS path (mmap RW, copy, mprotect RX), which the probe found allowed | done |
 | `crash.c`, `probe.c`, `host_os/cheats.rs` | `sys_icache_invalidate` | `__builtin___clear_cache` | done |
 | `crash.c`, `probe.c`, `hle_thread.c` | `uc_mcontext->__ss` / `__ns` / `__es` | `uc_mcontext.regs` / `sp` / `pc` / `pstate`; the `fpsimd_context` and `esr_context` records of `__reserved` (`PLAT_UC_*`, `plat_uc_fpsimd`, `plat_uc_esr`) | done |
-| `loader.c`, `hle.c`, `crates/rt-nvn/src/slots.rs` | `getsectiondata(&_mh_execute_header, "__DATA", …)` | ELF sections `swhle`, `swforce`, `swnvn` bounded by `__start_` / `__stop_` (`plat_table`) | done |
+| `loader.c`, `crates/rt-horizon/src/host_os/imports.rs`, `crates/rt-nvn/src/slots.rs` | `getsectiondata(&_mh_execute_header, "__DATA", …)` | ELF sections `swhle`, `swforce`, `swnvn` bounded by `__start_` / `__stop_` (`plat_table`) | done |
 | `loader.c`, `host_os/ro.rs`, `rt-horizon/src/save_sync.rs`, `crates/rt-nvn/src/host/programs.rs` | CommonCrypto SHA-256 | a FIPS 180-4 implementation in `plat_android.c` (`plat_sha256_*`); the program keys: the `sha2` crate (`crates/rt-nvn/src/programs.rs`). No AES or other hash is used by the host | done |
 | `crates/rt-nvn/src/host/programs.rs` | `CFDictionary` (program keys) | a table by the program's serial (`crates/rt-nvn/src/programs.rs`) | done |
 | `rt-horizon ue_malloc/heap.rs` | `malloc_create_zone`, `malloc_zone_*`, `malloc_size`, `malloc_good_size` | the process heap (Scudo) and `malloc_usable_size` (`plat_zone_*`) | done |

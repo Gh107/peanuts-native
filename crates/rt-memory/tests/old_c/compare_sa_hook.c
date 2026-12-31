@@ -34,7 +34,7 @@ void *module_sym(module_t *m, const char *name) {
     if (!strcmp(name, "_ZNK2nn3mem17StandardAllocator18GetAllocatableSizeEv")) return (void *)largest;
     die("no %s", name);
 }
-uint8_t *dm_module_base(const char *name, uint64_t *size) {   // hle.c's
+uint8_t *dm_module_base(const char *name, uint64_t *size) {   // rt-horizon host_os/module.rs's
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, name)) { if (size) *size = g_mod[i].size; return g_mod[i].base; }
     if (size) *size = 0;
     return NULL;
