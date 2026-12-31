@@ -523,7 +523,11 @@ impl Output {
 
     fn append(&self, block: *mut Block) -> bool {
         let _game = self.game.lock();
-        self.queue.push(block)
+        // Both counters belong to the game under this lock. Moving a buffer to the
+        // release ring does not free its place until the game collects it.
+        let issued = self.queue.tail.load(Relaxed);
+        let returned = self.released.head.load(Relaxed);
+        issued.wrapping_sub(returned) < PLACES as u32 && self.queue.push(block)
     }
 
     fn has_released(&self) -> bool {
