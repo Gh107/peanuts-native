@@ -81,7 +81,7 @@ struct Found<'a> {
 }
 
 /// The updates and then the add-ons of `app` that go in, in the inputs' order. The one place that chooses between two of the same: of two updates of one
-/// version, and of two versions of one add-on, the first stays
+/// version the first stays. Replace a duplicate add-on in place so its position stays stable.
 fn chosen<'a>(all: &[Found<'a>], app: u64, take: &Take) -> Vec<Found<'a>> {
     let mut out: Vec<Found<'a>> = Vec::new();
     for kind in [TitleKind::Update, TitleKind::AddOn] {
@@ -98,12 +98,44 @@ fn chosen<'a>(all: &[Found<'a>], app: u64, take: &Take) -> Vec<Found<'a>> {
                         o.t.title_id == t.title_id
                     }
             };
-            if !out.iter().any(same) {
+            if let Some(held) = out.iter_mut().find(|o| same(o)) {
+                if super::newer_addon(t, held.t) {
+                    *held = *f;
+                }
+            } else {
                 out.push(*f);
             }
         }
     }
     out
+}
+
+#[test]
+fn choose_addon_with_data_then_newest_without_reordering() {
+    use crate::nx::container::Kind;
+    use crate::nx::titles::{cnmt, parse_cnmt};
+    let c = Container {
+        path: String::new(),
+        file: Arc::new(Vec::<u8>::new()),
+        kind: Kind::BareNca,
+        entries: vec![],
+        tickets: vec![],
+        personal: 0,
+    };
+    let addon = |id, v, data| parse_cnmt(&cnmt(0x82, id, v, 1, data)).unwrap();
+    let old = addon(0x1001, 1, &[(2, 0, [1; 16])]);
+    let new = addon(0x1001, 2, &[(2, 0, [2; 16])]);
+    let empty = addon(0x1001, 3, &[]);
+    let other = addon(0x1002, 1, &[(2, 0, [3; 16])]);
+    for pair in [[&old, &new], [&new, &old], [&empty, &new], [&new, &empty]] {
+        let all = [pair[0], &other, pair[1]].map(|t| Found { c: &c, t });
+        let selected = chosen(&all, 1, &Take::default());
+        assert_eq!(selected.len(), 2);
+        assert_eq!(selected[0].t, &new);
+        assert_eq!(selected[1].t, &other);
+        let take = Take::new(-1, ["0000000000001001"].into_iter());
+        assert_eq!(chosen(&all, 1, &take).len(), 1);
+    }
 }
 
 /// What a title's file is in the messages: "<file>: the base game", "<file>: the update v131072", "<file>: the DLC <id>". The app's card takes the file from

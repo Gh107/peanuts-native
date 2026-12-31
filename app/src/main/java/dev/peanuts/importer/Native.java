@@ -6,7 +6,7 @@ public final class Native {
     private Native() {}
     public interface Progress { void on(String step, long done, long total); }
     public static native int    keys(String prodKeysPath);
-    public static native String probe(String file);                                  // JSON array: [{"title_id","app_id","kind","version","name","publisher","size","unpack","check"}], null on failure
+    public static native String probe(String file);                                  // JSON array: [{"title_id","app_id","kind","version","programs","has_data","name","publisher","size","unpack","check"}], null on failure
     public static native int    icon(String file, String titleId, String outPng);     // titleId null = the first title with an icon
     public static native int    writeNup(String out, String[] inputs, String baseTitleId, long update, String[] without, Progress cb);   // update: -1 every one, 0 none, else only this version; without: add-ons left out (dev.peanuts.build.FileChoice)
     public static native int    extractExefs(String outDir, String[] inputs, String baseTitleId, Progress cb); // direct NSP/XCI: extracts ExeFS + writes nsp-direct.tsv (zero RomFS copy)

@@ -26,7 +26,16 @@ public final class Reimport {
     /** A package inside the .nup (file: null), or a dump found for the game (an NSP or XCI) */
     public static final class Part {
         public final int kind; public final String titleId; public final long version; public final File file;
-        public Part(int kind, String titleId, long version, File file) { this.kind = kind; this.titleId = titleId == null ? "" : titleId.toUpperCase(Locale.ROOT); this.version = version; this.file = file; }
+        /** A packaged DLC has data. A dump may only announce the title and version. */
+        public final boolean hasData;
+        public Part(int kind, String titleId, long version, File file) { this(kind, titleId, version, file, true); }
+        public Part(int kind, String titleId, long version, File file, boolean hasData) {
+            this.kind = kind;
+            this.titleId = titleId == null ? "" : titleId.toUpperCase(Locale.ROOT);
+            this.version = version;
+            this.file = file;
+            this.hasData = hasData;
+        }
     }
 
     /** What an import again would do; missing != null: nothing, and why */

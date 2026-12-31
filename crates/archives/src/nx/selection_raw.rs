@@ -18,6 +18,20 @@ pub struct Record<'a, T> {
     pub content: &'a [u8],
 }
 
+/// A title with data beats a placeholder, then the newest version wins.
+pub fn addon_rank(content: &[u8], version: u32) -> (bool, u32) {
+    (!content.is_empty(), version)
+}
+
+impl<T> Record<'_, T> {
+    pub fn better_addon_than(&self, old: &Self) -> bool {
+        self.kind == Kind::Addon
+            && self.app == old.app
+            && self.title == old.title
+            && addon_rank(self.content, self.version) > addon_rank(old.content, old.version)
+    }
+}
+
 pub struct Choice<T> {
     pub base: Option<T>,
     pub update: Option<T>,
@@ -112,8 +126,9 @@ pub fn choose<'a, T: Copy>(
                     continue;
                 }
             }
-            found = Some(t);
-            break;
+            if found.is_none_or(|old| t.better_addon_than(&old)) {
+                found = Some(t);
+            }
         }
         return Ok(Choice {
             base: None,
@@ -254,6 +269,51 @@ mod tests {
     }
 
     #[test]
+    fn an_unpinned_addon_prefers_data_then_version_within_one_title() {
+        let dlc = Record {
+            item: 1,
+            kind: Kind::Addon,
+            title: 0x1001,
+            app: 1,
+            version: 0,
+            content: b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        };
+        let rows = [
+            Record {
+                item: 2,
+                content: b"",
+                ..dlc
+            },
+            Record {
+                item: 3,
+                version: 131072,
+                content: b"",
+                ..dlc
+            },
+            dlc,
+            Record {
+                item: 4,
+                version: 65536,
+                ..dlc
+            },
+        ];
+        for (i, &first) in rows.iter().enumerate() {
+            for (j, &second) in rows.iter().enumerate() {
+                let other = Record {
+                    title: 0x2001,
+                    version: u32::MAX,
+                    item: 5,
+                    ..dlc
+                };
+                let selected = choose([first, other, second].into_iter(), 0, false, Some(1), None)
+                    .ok()
+                    .unwrap();
+                assert_eq!(selected.addon, Some(rows[i.max(j)].item));
+            }
+        }
+    }
+
+    #[test]
     fn a_dlc_pin_checks_application_index_version_and_data() {
         let dlc = Record {
             item: 1,
@@ -266,6 +326,17 @@ mod tests {
         let token = b"0000000000000001/7/0000000000001001/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let select = |r, index| choose([r].into_iter(), 1, true, Some(index), Some(token));
         assert_eq!(select(dlc, 1).ok().unwrap().addon, Some(1));
+        let newer = Record {
+            item: 2,
+            version: 8,
+            ..dlc
+        };
+        for rows in [[dlc, newer], [newer, dlc]] {
+            let pinned = choose(rows.into_iter(), 1, true, Some(1), Some(token))
+                .ok()
+                .unwrap();
+            assert_eq!(pinned.addon, Some(1));
+        }
         assert!(select(dlc, 2).is_err());
         assert!(select(Record { version: 8, ..dlc }, 1).is_err());
         assert!(

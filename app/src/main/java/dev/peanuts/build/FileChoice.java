@@ -3,6 +3,7 @@ package dev.peanuts.build;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.TreeSet;
@@ -91,17 +92,28 @@ public final class FileChoice {
     public boolean asAll(Collection<Reimport.Part> files) { return all() || !files.isEmpty() && holds(files, files); }
 
     /**
-     * Whether the .nup that is there holds what a build of these files takes in: the same update (the newest inside, which the game starts with), no DLC that is
-     * left out, and every DLC the files give. nup: its packages; files: the titles the files hold. The files not read (empty): true, as before there was a choice
+     * The .nup must have the requested update and every included DLC, with no excluded DLC.
+     * A packaged DLC always has data. Only a newer dump with a data record can replace it
+     * (selection_raw::choose). If the files or the .nup could not be read, keep the .nup.
      */
     public boolean holds(Collection<Reimport.Part> nup, Collection<Reimport.Part> files) {
         if (files.isEmpty() || nup.isEmpty()) return true;
         long in = NONE, want = NONE;
-        TreeSet<String> dlc = new TreeSet<>();
-        for (Reimport.Part p : nup) if (p.kind == Reimport.UPDATE) in = Math.max(in, p.version); else if (p.kind == Reimport.DLC) dlc.add(p.titleId);
-        for (Reimport.Part p : files) if (p.kind == Reimport.UPDATE && update(p.version)) want = Math.max(want, p.version);
-        for (String id : dlc) if (!dlc(id)) return false;
-        for (Reimport.Part p : files) if (p.kind == Reimport.DLC && !p.titleId.isEmpty() && dlc(p.titleId) && !dlc.contains(p.titleId)) return false;
+        HashMap<String, Long> versions = new HashMap<>();
+        for (Reimport.Part p : nup) {
+            if (p.kind == Reimport.UPDATE) in = Math.max(in, p.version);
+            else if (p.kind == Reimport.DLC) {
+                if (!dlc(p.titleId)) return false;
+                versions.merge(p.titleId, p.version, Math::max);
+            }
+        }
+        for (Reimport.Part p : files) {
+            if (p.kind == Reimport.UPDATE && update(p.version)) want = Math.max(want, p.version);
+            else if (p.kind == Reimport.DLC && !p.titleId.isEmpty() && dlc(p.titleId)) {
+                Long held = versions.get(p.titleId);
+                if (held == null || (p.hasData && p.version > held)) return false;
+            }
+        }
         // nothing picked (ANY): a .nup with a newer update than the files give stays (its file moved or deleted since), never a downgrade the
         // player did not choose; only a newer update in the files imports again. A picked version or No update must match
         return update == ANY ? want <= in : in == want;
