@@ -54,6 +54,9 @@ public interface CloudSaveBackend {
 
     // Blocking calls (invoke off the UI thread).
     Result<List<CloudSaveEntry>> list(Context c, String uid);
+    default Result<List<CloudSaveEntry>> listForTitle(Context c, String uid, String titleId) {
+        return list(c, uid);
+    }
     Result<byte[]> download(Context c, String uid, String titleId);
     Result<Void> upload(Context c, String uid, String titleId, java.io.File archive, CloudSaveEntry meta);
     Result<Void> delete(Context c, String uid, String titleId);

@@ -16,9 +16,16 @@ public final class CloudSaveEntry {
     public final String deviceName;
     public final int fileCount;
     public final String rawInfo;
+    final boolean unverifiedArchive;
 
     public CloudSaveEntry(String titleId, long sizeBytes, long modifiedEpochSec, String sha256,
                           String deviceName, int fileCount, String rawInfo) {
+        this(titleId, sizeBytes, modifiedEpochSec, sha256, deviceName, fileCount, rawInfo, false);
+    }
+
+    private CloudSaveEntry(String titleId, long sizeBytes, long modifiedEpochSec, String sha256,
+                           String deviceName, int fileCount, String rawInfo, boolean unverifiedArchive) {
+        this.unverifiedArchive = unverifiedArchive;
         this.titleId = titleId == null ? "" : titleId.toUpperCase(Locale.ROOT);
         this.sizeBytes = Math.max(0, sizeBytes);
         this.modifiedEpochSec = Math.max(0, modifiedEpochSec);
@@ -74,9 +81,10 @@ public final class CloudSaveEntry {
         return new CloudSaveEntry(titleId, sizeBytes, mod, sha, device, files, info);
     }
 
-    public Map<String, Object> toMetaJson() {
+    Map<String, Object> toMetaJson(String archiveVersion) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("format", 1);
+        m.put("format", 2);
+        if (!archiveVersion.isEmpty()) m.put("archive_version", archiveVersion);
         m.put("title_id", titleId);
         m.put("size", sizeBytes);
         m.put("modified", modifiedEpochSec);
@@ -86,13 +94,19 @@ public final class CloudSaveEntry {
         return m;
     }
 
-    public static CloudSaveEntry fromMetaJson(String titleId, long fallbackSize, long fallbackMod, Map<String, Object> j) {
-        if (j == null) return new CloudSaveEntry(titleId, fallbackSize, fallbackMod, "", "", 0, "");
-        long sz = CloudJson.num(j, "size", fallbackSize);
+    // The save hash names the unpacked contents. Only a separate archive version
+    // can prove that a sidecar still belongs to the ZIP currently being listed.
+    static CloudSaveEntry fromMetaJson(String titleId, long size, long fallbackMod, Map<String, Object> j,
+                                       String archiveVersion) {
+        if (j == null || archiveVersion.isEmpty() || !archiveVersion.equals(j.get("archive_version"))
+                || !titleId.equals(j.get("title_id")) || size <= 0 || CloudJson.num(j, "size", -1) != size
+                || !(j.get("sha256") instanceof String) || !((String) j.get("sha256")).matches("[0-9A-Fa-f]{64}")) {
+            return new CloudSaveEntry(titleId, size, fallbackMod, "", "", 0, "", true);
+        }
         long mod = CloudJson.num(j, "modified", fallbackMod);
         String sha = CloudJson.str(j, "sha256", 64);
         int files = CloudJson.numInt(j, "files", 0);
         String dev = CloudJson.str(j, "device", 64);
-        return new CloudSaveEntry(titleId, sz > 0 ? sz : fallbackSize, mod > 0 ? mod : fallbackMod, sha, dev, files, "");
+        return new CloudSaveEntry(titleId, size, mod > 0 ? mod : fallbackMod, sha, dev, files, "");
     }
 }

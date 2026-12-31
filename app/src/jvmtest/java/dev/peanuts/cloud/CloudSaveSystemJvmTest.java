@@ -133,6 +133,18 @@ public final class CloudSaveSystemJvmTest {
         }
     }
 
+    private static void expectUnverified(CloudSaveEntry entry, String staleHash, long size) {
+        check(entry.sizeBytes == size && entry.sha256.isEmpty() && entry.deviceName.isEmpty(), "discard stale sidecar");
+        CloudSaveState.LedgerEntry ledger = new CloudSaveState.LedgerEntry(staleHash, entry.modifiedEpochSec,
+                size, staleHash, 1, "");
+        for (String hash : new String[]{staleHash, H1}) {
+            CloudSaveState.LocalSnapshot local = new CloudSaveState.LocalSnapshot(hash, size, 1, entry.modifiedEpochSec);
+            check(CloudSaveState.compare(local, entry, ledger) == CloudSaveState.Status.CONFLICT,
+                    "no false match or automatic overwrite even with equal size and time");
+        }
+        check(CloudSaveState.compare(null, entry, ledger) == CloudSaveState.Status.CLOUD_ONLY, "manual restore available");
+    }
+
     private static void testFolderClient() throws Exception {
         File tmp = Files.createTempDirectory("pn-folder-").toFile();
         try {
@@ -164,6 +176,24 @@ public final class CloudSaveSystemJvmTest {
             try { fc.upload(UID, "../../evil", archive, meta); } catch (IOException e) { badTid = true; }
             check(badTid, "traversal title id rejected");
 
+            check(fc.list(UID, "0000000000000001").isEmpty(), "single title lookup skips unrelated archives");
+            File sidecar = new File(new File(tmp, UID), TID + ".meta.json");
+            byte[] old = Files.readAllBytes(sidecar.toPath());
+            // Interrupt between writes with both same-size and resized replacements.
+            byte[] next = zip.clone();
+            next[0] ^= 1;
+            Files.write(archive.toPath(), next);
+            fc.upload(UID, TID, archive, null);
+            expectUnverified(fc.list(UID, TID).get(0), H2, next.length);
+            fc.upload(UID, TID, archive, new CloudSaveEntry(TID, next.length, 1700002222L, H1, "other", 1, ""));
+            check(H1.equals(fc.list(UID).get(0).sha256), "matching replacement");
+            Files.write(sidecar.toPath(), old); // delayed metadata from the first writer
+            expectUnverified(fc.list(UID).get(0), H2, next.length);
+            Files.write(archive.toPath(), Arrays.copyOf(zip, zip.length + 1));
+            fc.upload(UID, TID, archive, null);
+            expectUnverified(fc.list(UID).get(0), H2, zip.length + 1);
+            Files.delete(sidecar.toPath());
+            expectUnverified(fc.list(UID).get(0), H2, zip.length + 1);
             fc.delete(UID, TID);
             check(fc.list(UID).isEmpty(), "folder delete");
         } finally {
@@ -180,6 +210,9 @@ public final class CloudSaveSystemJvmTest {
         AtomicInteger listCode = new AtomicInteger(207);
         Map<String, byte[]> files = new ConcurrentHashMap<>();
         AtomicInteger mkcolCount = new AtomicInteger();
+        AtomicInteger generation = new AtomicInteger();
+        AtomicInteger zipDownloads = new AtomicInteger();
+        AtomicInteger validator = new AtomicInteger();
         String wantAuth = "Basic " + Base64.getEncoder().encodeToString("alice:secretPass".getBytes(StandardCharsets.UTF_8));
 
         HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -202,9 +235,15 @@ public final class CloudSaveSystemJvmTest {
                 ex.close();
             } else if ("PUT".equals(method)) {
                 files.put(path, body);
+                if (path.endsWith(".zip")) {
+                    int id = generation.incrementAndGet();
+                    if (validator.get() != 2) ex.getResponseHeaders().set("ETag",
+                            (validator.get() == 1 ? "W/" : "") + "\"v" + id + "\"");
+                }
                 ex.sendResponseHeaders(201, -1);
                 ex.close();
             } else if ("GET".equals(method)) {
+                if (path.endsWith(".zip")) zipDownloads.incrementAndGet();
                 byte[] data = files.get(path);
                 if (data == null) { ex.sendResponseHeaders(404, -1); ex.close(); }
                 else {
@@ -225,7 +264,8 @@ public final class CloudSaveSystemJvmTest {
                             xml.append("<d:response><d:href>").append(e.getKey())
                                     .append("</d:href><d:propstat><d:prop><d:getcontentlength>")
                                     .append(e.getValue().length)
-                                    .append("</d:getcontentlength><d:getlastmodified>Thu, 01 Jan 2026 12:00:00 GMT</d:getlastmodified></d:prop></d:propstat></d:response>");
+                                    .append("</d:getcontentlength><d:getetag>&quot;v").append(generation.get())
+                                    .append("&quot;</d:getetag><d:getlastmodified>Thu, 01 Jan 2026 12:00:00 GMT</d:getlastmodified></d:prop></d:propstat></d:response>");
                         }
                     }
                 }
@@ -283,6 +323,24 @@ public final class CloudSaveSystemJvmTest {
             check(listed.size() == 1 && TID.equals(listed.get(0).titleId) && H3.equals(listed.get(0).sha256)
                     && "Thor".equals(listed.get(0).deviceName), "webdav list + meta");
             check(Arrays.equals(zip, client.download(UID, TID, 1024)), "webdav download");
+            int beforeList = zipDownloads.get();
+            String metaPath = "/dav/peanuts-saves/" + UID + "/" + TID + ".meta.json";
+            byte[] stale = files.get(metaPath);
+            byte[] next = zip.clone();
+            next[0] ^= 1;
+            Files.write(archive.toPath(), next);
+            client.upload(UID, TID, archive, null);
+            expectUnverified(client.list(UID).get(0), H3, zip.length);
+            client.upload(UID, TID, archive, new CloudSaveEntry(TID, next.length, 1700003333L, H1, "other", 4, ""));
+            check(H1.equals(client.list(UID).get(0).sha256), "fresh WebDAV generation");
+            files.put(metaPath, stale);
+            expectUnverified(client.list(UID).get(0), H3, zip.length);
+            for (int mode : new int[]{1, 2}) {
+                validator.set(mode);
+                client.upload(UID, TID, archive, meta);
+                expectUnverified(client.list(UID).get(0), H3, zip.length);
+            }
+            check(zipDownloads.get() == beforeList, "listing never downloads a ZIP");
             client.delete(UID, TID);
             check(client.list(UID).isEmpty(), "webdav delete");
 

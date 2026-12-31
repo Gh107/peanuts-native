@@ -74,7 +74,7 @@ public final class GameCloudSaveSheet {
                 });
                 return;
             }
-            CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
+            CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.listForTitle(app, uid, titleId);
             java.util.Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
             if (remotes == null) {
                 UI.post(() -> {

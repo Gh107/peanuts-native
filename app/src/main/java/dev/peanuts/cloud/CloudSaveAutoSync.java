@@ -63,7 +63,7 @@ public final class CloudSaveAutoSync {
             SaveCloudBridge.LocalInfo local = SaveCloudBridge.inspect(app, uid, titleId);
             if (!local.exists || local.running || local.busy || local.sha256.isEmpty()) return;
 
-            CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
+            CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.listForTitle(app, uid, titleId);
             Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
             if (remotes == null) {
                 Log.w(TAG, "auto-sync list skipped (" + backend.id() + "): " + lr.errorCode);

@@ -3,6 +3,11 @@ package dev.peanuts.cloud;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -52,6 +57,10 @@ public final class FolderCloudClient {
     }
 
     public List<CloudSaveEntry> list(String uid) throws IOException {
+        return list(uid, null);
+    }
+
+    List<CloudSaveEntry> list(String uid, String titleId) throws IOException {
         File dir = userDir(uid);
         if (!root.isDirectory()) throw new IOException("Synced folder unavailable");
         if (Files.notExists(dir.toPath())) return Collections.emptyList();
@@ -65,12 +74,40 @@ public final class FolderCloudClient {
             String tid = name.substring(0, 16);
             if (!CloudSaveEntry.validTitleId(tid)) continue;
             String upper = tid.toUpperCase(Locale.ROOT);
-            long size = f.length();
-            long mod = Math.max(0, f.lastModified() / 1000L);
+            if (titleId != null && !upper.equalsIgnoreCase(titleId)) continue;
+            File zip = fileIn(dir, name);
+            long size = zip.length();
+            long mod = Math.max(0, zip.lastModified() / 1000L);
             Map<String, Object> meta = readMeta(fileIn(dir, upper + ".meta.json"));
-            out.add(CloudSaveEntry.fromMetaJson(upper, size, mod, meta));
+            String version = "";
+            if (meta != null && meta.containsKey("archive_version") && size <= MAX_SAVE_BYTES
+                    && CloudJson.num(meta, "size", -1) == size) {
+                version = archiveVersion(zip, size);
+            }
+            out.add(CloudSaveEntry.fromMetaJson(upper, size, mod, meta, version));
         }
         return out;
+    }
+
+    private static MessageDigest digest() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
+    }
+
+    private static String version(MessageDigest digest) {
+        return "sha256:" + Base64.getEncoder().encodeToString(digest.digest());
+    }
+
+    private static String archiveVersion(File zip, long size) throws IOException {
+        MessageDigest digest = digest();
+        byte[] buffer = new byte[64 * 1024];
+        try (InputStream in = Files.newInputStream(zip.toPath())) {
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                if ((size -= n) < 0) return "";
+                digest.update(buffer, 0, n);
+            }
+        }
+        return size == 0 ? version(digest) : "";
     }
 
     private Map<String, Object> readMeta(File f) {
@@ -98,9 +135,9 @@ public final class FolderCloudClient {
         File dir = userDir(uid);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create user sync folder");
         String upper = titleId.toUpperCase(Locale.ROOT);
-        writeAtomic(fileIn(dir, upper + ".zip"), archive, null);
+        String version = writeAtomic(fileIn(dir, upper + ".zip"), archive, null);
         if (meta != null) {
-            byte[] metaBytes = CloudJson.write(meta.toMetaJson()).getBytes(StandardCharsets.UTF_8);
+            byte[] metaBytes = CloudJson.write(meta.toMetaJson(version)).getBytes(StandardCharsets.UTF_8);
             writeAtomic(fileIn(dir, upper + ".meta.json"), null, metaBytes);
         }
     }
@@ -115,11 +152,12 @@ public final class FolderCloudClient {
         if (meta.exists() && !meta.delete()) throw new IOException("cannot delete save metadata");
     }
 
-    private static void writeAtomic(File target, File archive, byte[] bytes) throws IOException {
+    private static String writeAtomic(File target, File archive, byte[] bytes) throws IOException {
+        MessageDigest digest = archive == null ? null : digest();
         File tmp = File.createTempFile("save-", ".tmp", target.getParentFile());
         try {
             try (FileOutputStream out = new FileOutputStream(tmp)) {
-                if (archive != null) Files.copy(archive.toPath(), out);
+                if (archive != null) Files.copy(archive.toPath(), new DigestOutputStream(out, digest));
                 else out.write(bytes);
                 out.getFD().sync();
             }
@@ -128,6 +166,7 @@ public final class FolderCloudClient {
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            return digest == null ? "" : version(digest);
         } finally {
             tmp.delete();
         }

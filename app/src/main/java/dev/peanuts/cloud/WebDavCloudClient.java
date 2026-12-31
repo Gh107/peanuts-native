@@ -47,7 +47,7 @@ public final class WebDavCloudClient {
     private static final int MAX_META_BYTES = 16_384;
 
     private static final String PROPFIND_BODY = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-            + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>";
+            + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>";
 
     public final String baseUrl;
     public final String prefix;
@@ -373,10 +373,17 @@ public final class WebDavCloudClient {
         Map<String, CloudSaveEntry> raw = parsePropfind(xml);
         List<CloudSaveEntry> out = new ArrayList<>();
         for (CloudSaveEntry e : raw.values()) {
-            Map<String, Object> meta = fetchMeta(dUrl + e.titleId + ".meta.json");
-            out.add(CloudSaveEntry.fromMetaJson(e.titleId, e.sizeBytes, e.modifiedEpochSec, meta));
+            Map<String, Object> meta = e.rawInfo.isEmpty() ? null : fetchMeta(dUrl + e.titleId + ".meta.json");
+            out.add(CloudSaveEntry.fromMetaJson(e.titleId, e.sizeBytes, e.modifiedEpochSec, meta, e.rawInfo));
         }
         return out;
+    }
+
+    // A weak validator can cover different archive bytes. A later HEAD would
+    // identify a competing writer's ZIP, so use only the tag returned by PUT.
+    private static String archiveVersion(String tag) {
+        if (tag == null || tag.length() > 1024 || !tag.matches("\"[!#-~]*\"")) return "";
+        return "etag:" + tag;
     }
 
     static Map<String, CloudSaveEntry> parsePropfind(String xml) throws IOException {
@@ -412,7 +419,7 @@ public final class WebDavCloudClient {
         final StringBuilder text = new StringBuilder();
         int depth;
         boolean readingHref;
-        String href;
+        String href, tag;
         long length, modified;
 
         @Override public void startElement(String ns, String name, String q, Attributes attrs) throws SAXException {
@@ -423,7 +430,7 @@ public final class WebDavCloudClient {
             if (depth > 2 && dav && "response".equals(name)) throw new SAXException("Nested response");
             if (depth == 2) {
                 if (!(dav && "response".equals(name))) throw new SAXException("Expected response");
-                href = null;
+                href = tag = null;
                 length = modified = 0;
             }
             readingHref = depth == 3 && dav && "href".equals(name);
@@ -452,6 +459,8 @@ public final class WebDavCloudClient {
                 } else if ("getcontentlength".equals(name)) {
                     try { length = Math.max(0, Long.parseLong(value)); }
                     catch (NumberFormatException e) { length = 0; }
+                } else if ("getetag".equals(name)) {
+                    tag = value;
                 } else if ("getlastmodified".equals(name)) {
                     modified = parseHttpDate(value);
                 } else if (depth == 2) {
@@ -467,7 +476,7 @@ public final class WebDavCloudClient {
             if (name.length() != 20 || !name.regionMatches(true, 16, ".zip", 0, 4)) return;
             String id = name.substring(0, 16).toUpperCase(Locale.ROOT);
             if (!CloudSaveEntry.validTitleId(id)) return;
-            if (entries.put(id, new CloudSaveEntry(id, length, modified, "", "", 0, "")) != null)
+            if (entries.put(id, new CloudSaveEntry(id, length, modified, "", "", 0, archiveVersion(tag))) != null)
                 throw new SAXException("Duplicate save");
         }
     }
@@ -513,14 +522,14 @@ public final class WebDavCloudClient {
         if (u == null) throw new IllegalArgumentException("invalid user id");
         ensureDir(u);
         String upper = titleId.toUpperCase(Locale.ROOT);
-        put(dirUrl(u) + "/" + upper + ".zip", "application/zip", archive, null);
+        String version = put(dirUrl(u) + "/" + upper + ".zip", "application/zip", archive, null);
         if (meta != null) {
-            byte[] metaBytes = CloudJson.write(meta.toMetaJson()).getBytes(StandardCharsets.UTF_8);
+            byte[] metaBytes = CloudJson.write(meta.toMetaJson(version)).getBytes(StandardCharsets.UTF_8);
             put(dirUrl(u) + "/" + upper + ".meta.json", "application/json", null, metaBytes);
         }
     }
 
-    private void put(String url, String contentType, java.io.File archive, byte[] data) throws IOException {
+    private String put(String url, String contentType, java.io.File archive, byte[] data) throws IOException {
         HttpURLConnection h = open("PUT", url);
         try {
             h.setRequestProperty("Content-Type", contentType);
@@ -533,6 +542,7 @@ public final class WebDavCloudClient {
             int code = h.getResponseCode();
             if (code == 401 || code == 403) throw new AuthException(code);
             if (code < 200 || code >= 300) throw new IOException("PUT HTTP " + code);
+            return archiveVersion(h.getHeaderField("ETag"));
         } finally {
             h.disconnect();
         }

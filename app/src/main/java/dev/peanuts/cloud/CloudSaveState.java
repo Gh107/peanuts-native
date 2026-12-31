@@ -91,6 +91,9 @@ public final class CloudSaveState {
         if (!hasLocal && !hasRemote) return Status.EMPTY;
         if (hasLocal && !hasRemote) return Status.LOCAL_ONLY;
         if (!hasLocal) return Status.CLOUD_ONLY;
+        // A replacement can preserve both the length and the modification time.
+        // Never let ledger fallback authorize an overwrite of an unverified ZIP.
+        if (remote.unverifiedArchive) return Status.CONFLICT;
 
         // Content hashes match identically: always synced regardless of clock skew or ledger state.
         if (!remote.sha256.isEmpty() && local.sha256.equals(remote.sha256)) {
