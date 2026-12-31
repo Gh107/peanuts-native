@@ -770,8 +770,8 @@ DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`third_party/zstd-zbi
 NXHOST_VK_SELFTEST	diagnostic	`=<frames>` (Android, at the first window) runs the Vulkan selftest for that many frames on a thread of its own and logs its result (`vka_present.c`, `nxhost_vk_selftest`); unset or 0, off
 NXIMPORT_THREADS	switch	`=<n>` worker threads the importer's pipeline uses (`crates/archives/src/import/mod.rs` `threads`; the app's own number wins when set); unset: the online CPU count, capped to 6, at least 2
 NXIMPORT_TMPDIR	path	The folder where the importer unpacks a solid NCZ before reading it (`crates/archives/src/import/mod.rs`); the folder stays, its files go at the end; unset: a hidden folder beside the `.nup`, removed at the end
-NXPACK_PYHOME	path	The Python home the pack worker runs (`engine/peanuts/pack_worker/pack_worker.c`); unset: the one its own path lies in (`<home>/bin/nxpack_worker`)
-NXPACK_YIELD_CPUS	switch	`<first>-<last>` the cores the pack worker moves itself to, at the lowest priority, while a game of the app runs (`engine/peanuts/pack_worker/pack_worker.c`); default `0-2`
+NXPACK_PYHOME	path	The Python home the pack worker runs (`engine/peanuts/pack_worker/pack_worker.rs`); unset: the one its own path lies in (`<home>/bin/nxpack_worker`)
+NXPACK_YIELD_CPUS	switch	`<first>-<last>` the cores the pack worker moves itself to, at the lowest priority, while a game of the app runs (`engine/peanuts/pack_worker/pack_worker.rs`); default `0-2`
 NX_AES_PORTABLE	test	`1` makes the importer use its portable AES code instead of the CPU's AES instructions (`crates/archives/src/aes_raw.rs`), for tests
 NX_DEBUG	diagnostic	`=1` (the importer, `crates/archives/src/import/mod.rs` `debug`) also prints to stderr why a call failed (`nximport: <message>`), each section that is checked as it is read, and after a `.nup` how many blocks of it were
 NX_EXIT_RECORD	path	The file the game process's native crash handler writes `state=native` to (`app/src/main/cpp/nxlaunch.c`); the launcher sets it (`ExitWatch`) and reads the file after the run
