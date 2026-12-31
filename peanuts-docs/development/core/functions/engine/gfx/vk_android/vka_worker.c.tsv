@@ -9,3 +9,4 @@ function	mtl_queue_wait_fence		ba5eb6f58a	gone			replaced by gpb_queue_wait_fenc
 function	mtl_set_queue_origin_lower_left		ba5eb6f58a	gone			replaced by gpb_set_queue_origin_lower_left in upstream #3446
 function	mtl_sub_begin		ba5eb6f58a	gone			replaced by gpb_sub_begin in upstream #3446
 function	mtl_sub_commit		ba5eb6f58a	gone			replaced by gpb_sub_commit in upstream #3446
+function	fence_syncs		8064f97258	moved	crates/rt-nvn/src/worker_job.rs::pn_nvn_job_publish	crates/rt-nvn/src/worker_job.rs::allocation_failures_preserve_commands_and_sync_order
