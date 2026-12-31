@@ -327,6 +327,9 @@ fn validate_region(input: &PnRwValidateIn, src_cap: usize) -> Option<ValidatedLa
     })
 }
 
+// Bound rectangle comparisons during long WriteTexels bursts (Asterwake 91f97728).
+const SCAN_LIMIT: usize = 256;
+
 #[derive(Debug, Default)]
 struct RwInner {
     queue: Vec<RwEntry>,
@@ -334,6 +337,8 @@ struct RwInner {
     draining: bool,
     drain_cursor: usize,
     since_barrier: usize,
+    copied_right: u32,
+    copied_bottom: u32,
     small_set: HashSet<TexelKey>,
     large_indices: Vec<usize>,
 }
@@ -342,6 +347,8 @@ impl RwInner {
     fn reset_overlap(&mut self) {
         self.small_set.clear();
         self.large_indices.clear();
+        self.copied_right = 0;
+        self.copied_bottom = 0;
         self.since_barrier = 0;
     }
 
@@ -389,11 +396,12 @@ impl RwInner {
     }
 
     fn overlaps(&self, idx: usize) -> bool {
-        // Bound rectangle comparisons during long WriteTexels bursts (Asterwake 91f97728).
-        // Tiny writes already have a constant-time texel set. Keep them barrier-free even
-        // in a large burst, unless the list of large rectangles itself needs draining.
-        const SCAN_LIMIT: usize = 256;
         let w = &self.queue[idx];
+        // Atlas strips often advance along one axis. Beyond the exclusive edge of
+        // every copied rectangle we need neither a scan nor a transfer barrier.
+        if w.x as u32 >= self.copied_right || w.y as u32 >= self.copied_bottom {
+            return false;
+        }
         let small = is_small_extent(w.w, w.h);
         if self.large_indices.len() >= SCAN_LIMIT
             || (!small && idx - self.since_barrier >= SCAN_LIMIT)
@@ -689,6 +697,14 @@ impl PnTexRwQueue {
         }
         inner.queue[idx].copied = true;
         let w = &inner.queue[idx];
+        // validate_region checked nonnegative origins and ends within u32 image dimensions.
+        inner.copied_right = inner.copied_right.max(w.x as u32 + w.w);
+        inner.copied_bottom = inner.copied_bottom.max(w.y as u32 + w.h);
+        // At the cap any write inside the bounds needs a barrier. Neither
+        // index will be consulted again until that barrier clears both.
+        if inner.large_indices.len() >= SCAN_LIMIT {
+            return;
+        }
         if is_small_extent(w.w, w.h) {
             for dy in 0..w.h {
                 for dx in 0..w.w {
@@ -721,8 +737,7 @@ impl PnTexRwQueue {
         if !inner.draining {
             return;
         }
-        inner.small_set.clear();
-        inner.large_indices.clear();
+        inner.reset_overlap();
         inner.since_barrier = inner.drain_cursor.saturating_sub(1);
     }
 

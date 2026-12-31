@@ -743,7 +743,7 @@ fn overlap_tracker_disjoint_1x1_burst_o1_and_no_barrier() {
 }
 
 #[test]
-fn rectangle_bursts_bound_the_scan_and_keep_the_first_write_after_a_barrier() {
+fn disjoint_strips_avoid_barriers_even_past_the_scan_limit() {
     let q = PnTexRwQueue::new();
     let src = [0u8; 5 * 4 * 4];
     let mut inp = base_in(5, 4);
@@ -751,14 +751,53 @@ fn rectangle_bursts_bound_the_scan_and_keep_the_first_write_after_a_barrier() {
     inp.im_w = 4096;
     // SAFETY: the queue is local and the input covers a complete 5 by 4 rectangle.
     unsafe {
-        for i in 0..514 {
+        for i in 0..515 {
             inp.x = i.min(512) * 5;
             assert_eq!(q.push(1, 1, &inp, src.as_ptr(), src.len()).enqueued, 1);
         }
         q.drain_begin();
-        for i in 0..514 {
+        for i in 0..515 {
             let w = q.drain_next().unwrap();
-            assert_eq!(w.overlaps_prev, matches!(i, 256 | 512 | 513), "copy {i}");
+            // Rectangle 512 is beyond the index cap. Its two repeats each need a barrier.
+            assert_eq!(w.overlaps_prev, i >= 513, "copy {i}");
+            if w.overlaps_prev {
+                q.drain_barrier();
+            }
+            q.drain_note_copied(w.idx);
+        }
+        q.drain_end();
+    }
+}
+
+#[test]
+fn copied_bounds_include_small_writes_and_reset_with_the_barrier() {
+    let q = PnTexRwQueue::new();
+    let src = [0u8; 5 * 4 * 4];
+    let mut inp = base_in(5, 4);
+    inp.storage_size = 100 << 20;
+    inp.im_h = 4096;
+    // SAFETY: local queue and a complete payload for every rectangle.
+    unsafe {
+        for i in 0..256 {
+            inp.y = i * 4;
+            assert_eq!(q.push(1, 1, &inp, src.as_ptr(), src.len()).enqueued, 1);
+        }
+        // Outside the previous rows, then inside the bounds but in a gap. The
+        // scan stays bounded, so the gap conservatively requires a barrier.
+        for (x, y) in [(20, 1024), (10, 1024), (10, 1024)] {
+            let small = PnRwValidateIn {
+                x,
+                y,
+                w: 1,
+                h: 1,
+                ..inp
+            };
+            assert_eq!(q.push(1, 1, &small, src.as_ptr(), src.len()).enqueued, 1);
+        }
+        q.drain_begin();
+        for i in 0..259 {
+            let w = q.drain_next().unwrap();
+            assert_eq!(w.overlaps_prev, i >= 257, "copy {i}");
             if w.overlaps_prev {
                 q.drain_barrier();
             }
