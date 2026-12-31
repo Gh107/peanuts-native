@@ -131,7 +131,7 @@ pub struct PnVkbTexHost {
     pub read_recorded: unsafe extern "C" fn(),
     /// Waits for everything submitted; 0 = it did not end.
     pub queue_idle: unsafe extern "C" fn() -> c_int,
-    /// Submits `cmd` and waits for its `fence`; 0 = it was not done.
+    /// Submits `cmd` and waits for its `fence`; 0 = not submitted, 1 = complete, -1 = submitted but completion unknown.
     pub submit_and_wait: unsafe extern "C" fn(cmd: *mut c_void, fence: u64) -> c_int,
     /// `vkCreateComputePipelines` for one pipeline, with the pipeline cache; its `VkResult` or -1, with the nanoseconds it
     /// took. `stop`: it waits for its turn among the background compiles and is not started once this is not zero any more;

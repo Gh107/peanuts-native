@@ -5053,7 +5053,7 @@ typedef struct PnVkbTexHost {
      */
     int (*queue_idle)(void);
     /**
-     * Submits `cmd` and waits for its `fence`; 0 = it was not done.
+     * Submits `cmd` and waits for its `fence`; 0 = not submitted, 1 = complete, -1 = submitted but completion unknown.
      */
     int (*submit_and_wait)(void *cmd, uint64_t fence);
     /**

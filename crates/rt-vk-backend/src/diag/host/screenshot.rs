@@ -12,6 +12,7 @@ use super::live::switch;
 use super::replay::{barrier, vka_frame, vka_present_origin_ll, vka_replay_device};
 use super::vk::*;
 use super::{lock, png, say};
+use crate::readback::{Completion, Readback};
 use rt_config::env_store::pn_rt_env_get;
 use rt_texture::image::PnTexImg;
 use std::ffi::{CStr, CString, c_char, c_int};
@@ -22,6 +23,7 @@ use std::sync::{Mutex, OnceLock};
 unsafe extern "C" {
     // vka_present.c
     safe fn vka_swap_rb() -> c_int;
+    safe fn vka_queue_idle() -> c_int;
     // vka_tex.c: DM_VK_IMG_DUMP
     fn vka_tex_dump_record(cmd: Handle, what: *const c_char);
     fn vka_tex_dump_done(fence: u64, folder: *const c_char);
@@ -41,14 +43,14 @@ struct Copied {
 
 /// The present thread's: a buffer that is kept, and the copy that is under way.
 struct Shot {
-    buffer: Option<(u64, HostBuffer)>,
+    buffer: Readback<Option<(u64, HostBuffer)>, ()>,
     copied: Option<Copied>,
 }
 // SAFETY: the buffer's memory is the present thread's.
 unsafe impl Send for Shot {}
 
 static SHOT: Mutex<Shot> = Mutex::new(Shot {
-    buffer: None,
+    buffer: Readback::new(None),
     copied: None,
 });
 
@@ -113,13 +115,20 @@ unsafe extern "C" fn vka_ctl_shot_record(
     mut h: c_int,
 ) {
     let mut shot = lock(&SHOT);
-    shot.copied = None;
-    if !WANTED.load(Relaxed) {
+    if shot.copied.is_some() || !WANTED.load(Relaxed) {
         return;
     }
     // SAFETY: the caller's image and command buffer, and strings.
     unsafe {
         let Some(im) = im.as_ref().filter(|im| im.inited != 0) else {
+            return;
+        };
+        // A present slot owns its fence and may already have recycled it. After a
+        // timeout use queue completion, only when another screenshot is requested.
+        let Some(buffer) = shot
+            .buffer
+            .begin(|pending| !pending || vka_queue_idle() != 0)
+        else {
             return;
         };
         WANTED.store(false, SeqCst);
@@ -147,11 +156,11 @@ unsafe extern "C" fn vka_ctl_shot_record(
         }
         let size = [w as u32, h as u32];
         let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(texel);
-        if shot.buffer.as_ref().is_none_or(|b| b.0 < bytes) {
-            shot.buffer = None; // the old one goes first
-            shot.buffer = HostBuffer::with_usage(bytes, BUFFER_TRANSFER_DST).map(|b| (bytes, b));
+        if buffer.as_ref().is_none_or(|b| b.0 < bytes) {
+            *buffer = None; // the old one goes first
+            *buffer = HostBuffer::with_usage(bytes, BUFFER_TRANSFER_DST).map(|b| (bytes, b));
         }
-        let Some((_, to)) = &shot.buffer else {
+        let Some((_, to)) = buffer.as_ref() else {
             say!("ctl: screenshot: no host-visible buffer of {w} x {h}");
             return;
         };
@@ -185,7 +194,7 @@ unsafe extern "C" fn vka_ctl_shot_record(
 ///
 /// # Safety
 ///
-/// `fence` is that submission's.
+/// `fence` is that submission's, or zero when recording or submission failed.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vka_ctl_shot_done(fence: u64) {
     // SAFETY: the caller's fence, and a string.
@@ -194,13 +203,14 @@ unsafe extern "C" fn vka_ctl_shot_done(fence: u64) {
     let Some(copied) = shot.copied.take() else {
         return;
     };
-    let device = vka_replay_device().device;
-    // SAFETY: as above.
-    if unsafe { vkWaitForFences(device, 1, &fence, 1, 2_000_000_000) } != 0 {
-        say!("ctl: screenshot: the present's copy did not finish in 2 s");
-        return;
+    let status = Completion::present(fence, || {
+        // SAFETY: the nonzero fence belongs to this present.
+        unsafe { vkWaitForFences(vka_replay_device().device, 1, &fence, 1, 2_000_000_000) }
+    });
+    if matches!(status, Completion::Pending) {
+        say!("[RED] ctl: screenshot: the present's copy did not finish in 2 s");
     }
-    let Some((_, buffer)) = &shot.buffer else {
+    let Some(Some((_, buffer))) = shot.buffer.finish(status, ()) else {
         return;
     };
     let ([w, h], frame) = (copied.size, copied.frame);
