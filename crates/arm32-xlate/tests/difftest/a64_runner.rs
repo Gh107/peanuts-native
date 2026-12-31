@@ -16,7 +16,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use arm32_core::format::{EntryRecord, HashSlot, build_hash_table};
-use arm32_core::interp::{self, CodeSource, FlatMemory, GuestMemory, MemFault};
+use arm32_core::interp::{
+    self, CodeSource, FlatMemory, GuestMemory, MemFault, compare_exchange_unshared,
+};
 use arm32_core::{GuestState, HaltReason};
 use arm32_xlate::codegen::translate_blocks;
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
@@ -250,6 +252,26 @@ impl GuestMemory for WindowMem<'_> {
             )
         };
         Ok(())
+    }
+
+    // Only the test thread touches the window, so plain accesses keep every order.
+    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+        self.read(addr, buf)
+    }
+
+    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+        self.write(addr, data)
+    }
+
+    fn compare_exchange(
+        &mut self,
+        addr: u32,
+        size: u32,
+        expected: u64,
+        new: u64,
+        _release: bool,
+    ) -> Result<bool, MemFault> {
+        compare_exchange_unshared(self, addr, size, expected, new)
     }
 }
 

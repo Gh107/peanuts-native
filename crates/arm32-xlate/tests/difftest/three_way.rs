@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use arm32_core::interp::{self, FlatMemory, GuestMemory, MemFault};
+use arm32_core::interp::{self, FlatMemory, GuestMemory, MemFault, compare_exchange_unshared};
 use arm32_core::state::FPSCR_MASK;
 use arm32_core::{GuestState, HaltReason, ItState, decode::next_it_state, decode_t32};
 
@@ -182,6 +182,26 @@ impl GuestMemory for TestMem {
             .ok_or(MemFault { addr })?;
         r.copy_from_slice(data);
         Ok(())
+    }
+
+    // No other thread sees a `TestMem`, so plain accesses keep every order.
+    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+        self.read(addr, buf)
+    }
+
+    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+        self.write(addr, data)
+    }
+
+    fn compare_exchange(
+        &mut self,
+        addr: u32,
+        size: u32,
+        expected: u64,
+        new: u64,
+        _release: bool,
+    ) -> Result<bool, MemFault> {
+        compare_exchange_unshared(self, addr, size, expected, new)
     }
 }
 
