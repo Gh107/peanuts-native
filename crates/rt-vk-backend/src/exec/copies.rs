@@ -279,15 +279,8 @@ impl Copying<'_> {
         unsafe { (*self.p.decoded.add(which)).fetch_add(1, Relaxed) }
     }
 
-    fn buffers(&self, mut from: u64, mut to: u64, mut n: u64) {
-        // SAFETY: plain notes.
-        unsafe {
-            (self.p.gpu_copies)(from, to, n);
-            (self.p.shadow_reads)(from, n);
-        }
-        self.diag_read(from, n);
-        // SAFETY: as above.
-        unsafe { (self.p.shadow_writes)(to, n) };
+    pub(super) fn buffers(&self, mut from: u64, mut to: u64, mut n: u64) {
+        let (source_start, target_start, requested) = (from, to, n);
         while n != 0 {
             let ((a, source), (b, target)) = (self.run(from, n), self.run(to, n));
             let k = a.min(b);
@@ -305,19 +298,27 @@ impl Copying<'_> {
                         Address(to)
                     )
                 });
-                return;
+                break;
             }
             self.copy(source, target, k);
             (from, to, n) = (from.wrapping_add(k), to.wrapping_add(k), n - k);
         }
+        // Publish a single ordered copy, including only the prefix recorded before
+        // a placement gap. A split must not change which source snapshot is read.
+        let copied = requested - n;
+        if copied != 0 {
+            // SAFETY: plain notes for the commands recorded above.
+            unsafe {
+                (self.p.gpu_copies)(source_start, target_start, copied);
+                (self.p.shadow_reads)(source_start, copied);
+                (self.p.shadow_writes)(target_start, copied);
+            }
+            self.diag_read(source_start, copied);
+        }
     }
 
-    fn fill(&self, mut to: u64, mut n: u64, value: u32) {
-        // SAFETY: plain notes.
-        unsafe {
-            (self.p.gpu_fills)(to, n, value);
-            (self.p.shadow_writes)(to, n);
-        }
+    pub(super) fn fill(&self, mut to: u64, mut n: u64, value: u32) {
+        let (start, requested) = (to, n);
         if (to | n) & 3 != 0 {
             static SAID: AtomicI32 = AtomicI32::new(0);
             self.h.red_once(&SAID, || {
@@ -331,31 +332,34 @@ impl Copying<'_> {
         let f = &self.d.fns;
         while n != 0 {
             let (k, (buffer, at)) = self.run(to, n);
-            if k == 0 {
+            if k == 0 || (at | k) & 3 != 0 {
                 static SAID: AtomicI32 = AtomicI32::new(0);
                 self.h.red_once(&SAID, || {
-                    format!("buffer fill at {} is not in placed guest RAM", Address(to))
+                    format!("buffer fill at {} has no aligned placement", Address(to))
                 });
-                return;
+                break;
             }
             // SAFETY: a buffer the replay has, outside a pass.
-            unsafe { call!(f.fill_buffer(self.cmd(), buffer, at, k & !3, value)) };
+            unsafe { call!(f.fill_buffer(self.cmd(), buffer, at, k, value)) };
             (to, n) = (to.wrapping_add(k), n - k);
+        }
+        let filled = requested - n;
+        if filled != 0 {
+            // SAFETY: the recorded prefix consists of complete words.
+            unsafe {
+                (self.p.gpu_fills)(start, filled, value);
+                (self.p.shadow_writes)(start, filled);
+            }
         }
     }
 
     /// Bytes of the record's, in the GPU's order: through scratch memory.
-    fn update(&self, data: &[u8], to: u64) {
+    pub(super) fn update(&self, data: &[u8], to: u64) {
         let n = data.len() as u64;
-        // SAFETY: plain notes; the bytes outlive the call.
-        unsafe {
-            (self.p.gpu_updates)(to, n, data.as_ptr().cast());
-            (self.p.shadow_writes)(to, n);
-        }
         if n == 0 {
             return;
         }
-        let Some(s) = self.scratch(n, 16) else {
+        let Some(s) = self.staging(n, 16) else {
             return;
         };
         // SAFETY: the scratch memory has room for them.
@@ -372,10 +376,17 @@ impl Copying<'_> {
                         Address(at)
                     )
                 });
-                return;
+                break;
             }
             self.copy((s.buffer, s.offset + done), target, k);
             done += k;
+        }
+        if done != 0 {
+            // SAFETY: the recorded prefix of data outlives both calls.
+            unsafe {
+                (self.p.gpu_updates)(to, done, data.as_ptr().cast());
+                (self.p.shadow_writes)(to, done);
+            }
         }
     }
 

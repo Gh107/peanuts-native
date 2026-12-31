@@ -1752,9 +1752,7 @@ mod tests {
         0
     }
 
-    #[test]
-    fn copy_separates_1d_and_3d_indirect_records() {
-        TRACE.with(|t| t.borrow_mut().clear());
+    fn copy_fixture() -> (PnVkbExecHost, PnVkbClearHost, PnVkbCopyHost, Device) {
         let exec = PnVkbExecHost {
             cfg: stub_cfg,
             live: stub_live,
@@ -1823,6 +1821,71 @@ mod tests {
         };
         dev.fns.copy_buffer = Some(stub_copy_buffer);
         dev.fns.fill_buffer = Some(stub_fill_buffer);
+        (exec, clear, copy_host, dev)
+    }
+
+    #[test]
+    fn buffer_notes_follow_recording_and_stop_at_a_placement_gap() {
+        unsafe extern "C" fn placed(addr: u64, n: u64, buf: *mut u64, off: *mut u64) -> u64 {
+            // SAFETY: the host receives writable placement outputs.
+            unsafe { stub_gpu_run(addr, n.min(12u64.saturating_sub(addr)), buf, off) }
+        }
+        unsafe extern "C" fn copied(from: u64, to: u64, n: u64) {
+            TRACE.with(|t| t.borrow_mut().push(format!("copied {from} {to} {n}")));
+        }
+        unsafe extern "C" fn filled(to: u64, n: u64, _: u32) {
+            TRACE.with(|t| t.borrow_mut().push(format!("filled {to} {n}")));
+        }
+        unsafe extern "C" fn updated(to: u64, n: u64, _: *const c_void) {
+            TRACE.with(|t| t.borrow_mut().push(format!("updated {to} {n}")));
+        }
+        unsafe extern "C" fn shadow(to: u64, n: u64) {
+            TRACE.with(|t| t.borrow_mut().push(format!("shadow {to} {n}")));
+        }
+        unsafe extern "C" fn fail(_: u64, _: u64, _: *mut PnVkbScratch) -> c_int {
+            0
+        }
+        let (exec, clear, mut host, dev) = copy_fixture();
+        host.gpu_run = placed;
+        host.gpu_copies = copied;
+        host.gpu_fills = filled;
+        host.gpu_updates = updated;
+        host.shadow_reads = shadow;
+        host.shadow_writes = shadow;
+        host.scratch = fail;
+        TRACE.with(|t| t.borrow_mut().clear());
+        let ctx = Copying {
+            h: &exec,
+            c: &clear,
+            p: &host,
+            d: &dev,
+            t: Scale::default(),
+        };
+        ctx.update(&[1; 8], 8);
+        ctx.fill(1, 8, 3);
+        ctx.fill(8, 8, 3);
+        ctx.buffers(0, 8, 8);
+        ctx.buffers(12, 0, 4);
+        let mut events = TRACE.with(|t| t.borrow().clone());
+        events.retain(|event| !event.starts_with("red:"));
+        assert_eq!(
+            events,
+            [
+                "fill:0x500+8:4=3",
+                "filled 8 4",
+                "shadow 8 4",
+                "copy:0x500+0->0x500+8:4",
+                "copied 0 8 4",
+                "shadow 0 4",
+                "shadow 8 4",
+            ]
+        );
+    }
+
+    #[test]
+    fn copy_separates_1d_and_3d_indirect_records() {
+        TRACE.with(|t| t.borrow_mut().clear());
+        let (exec, clear, copy_host, dev) = copy_fixture();
         let ctx = Copying {
             h: &exec,
             c: &clear,
