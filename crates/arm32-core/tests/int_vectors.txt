@@ -1,0 +1,249 @@
+# Integer test vectors for the saturating, parallel, packing, multiply, unprivileged and system-level forms.
+# Each line: the set, the word (T32: one or two halfwords) and LLVM's disassembly of it. Made by assembling one
+# source as A32 and as T32 (clang -march=armv8-a, with +crc for the CRC32 rows at the end) and disassembling with
+# llvm-objdump. Not edited by hand.
+a32 E1031052 | qadd r1, r2, r3
+a32 E1264055 | qsub r4, r5, r6
+a32 E1497058 | qdadd r7, r8, r9
+a32 E16CA05B | qdsub r10, r11, r12
+a32 E6121F13 | sadd16 r1, r2, r3
+a32 E6121F33 | sasx r1, r2, r3
+a32 E6154F56 | ssax r4, r5, r6
+a32 E6187F79 | ssub16 r7, r8, r9
+a32 E61BAF9C | sadd8 r10, r11, r12
+a32 E6121FF3 | ssub8 r1, r2, r3
+a32 E6221F13 | qadd16 r1, r2, r3
+a32 E6221F33 | qasx r1, r2, r3
+a32 E6221F53 | qsax r1, r2, r3
+a32 E6221F73 | qsub16 r1, r2, r3
+a32 E6221F93 | qadd8 r1, r2, r3
+a32 E6221FF3 | qsub8 r1, r2, r3
+a32 E6321F13 | shadd16 r1, r2, r3
+a32 E6321F33 | shasx r1, r2, r3
+a32 E6321F53 | shsax r1, r2, r3
+a32 E6321F73 | shsub16 r1, r2, r3
+a32 E6321F93 | shadd8 r1, r2, r3
+a32 E6321FF3 | shsub8 r1, r2, r3
+a32 E6521F13 | uadd16 r1, r2, r3
+a32 E6521F33 | uasx r1, r2, r3
+a32 E6521F53 | usax r1, r2, r3
+a32 E6521F73 | usub16 r1, r2, r3
+a32 E6521F93 | uadd8 r1, r2, r3
+a32 E6521FF3 | usub8 r1, r2, r3
+a32 E6621F13 | uqadd16 r1, r2, r3
+a32 E6621F33 | uqasx r1, r2, r3
+a32 E6621F53 | uqsax r1, r2, r3
+a32 E6621F73 | uqsub16 r1, r2, r3
+a32 E6621F93 | uqadd8 r1, r2, r3
+a32 E6621FF3 | uqsub8 r1, r2, r3
+a32 E6721F13 | uhadd16 r1, r2, r3
+a32 E6721F33 | uhasx r1, r2, r3
+a32 E6721F53 | uhsax r1, r2, r3
+a32 E6721F73 | uhsub16 r1, r2, r3
+a32 E6721F93 | uhadd8 r1, r2, r3
+a32 E6754FF6 | uhsub8 r4, r5, r6
+a32 E6821FB3 | sel r1, r2, r3
+a32 E781F312 | usad8 r1, r2, r3
+a32 E7814312 | usada8 r1, r2, r3, r4
+a32 E6821013 | pkhbt r1, r2, r3
+a32 E6821393 | pkhbt r1, r2, r3, lsl #7
+a32 E68541D6 | pkhtb r4, r5, r6, asr #3
+a32 E6854056 | pkhtb r4, r5, r6, asr #32
+a32 E6A01012 | ssat r1, #0x1, r2
+a32 E6BF1F92 | ssat r1, #0x20, r2, lsl #31
+a32 E6A73254 | ssat r3, #0x8, r4, asr #4
+a32 E6AF3054 | ssat r3, #0x10, r4, asr #32
+a32 E6E01012 | usat r1, #0x0, r2
+a32 E6FF1292 | usat r1, #0x1f, r2, lsl #5
+a32 E6E850D6 | usat r5, #0x8, r6, asr #1
+a32 E6A01F32 | ssat16 r1, #0x1, r2
+a32 E6AF3F34 | ssat16 r3, #0x10, r4
+a32 E6E01F32 | usat16 r1, #0x0, r2
+a32 E6EF5F36 | usat16 r5, #0xf, r6
+a32 E1610382 | smulbb r1, r2, r3
+a32 E16103C2 | smulbt r1, r2, r3
+a32 E16103A2 | smultb r1, r2, r3
+a32 E16406E5 | smultt r4, r5, r6
+a32 E1014382 | smlabb r1, r2, r3, r4
+a32 E10143C2 | smlabt r1, r2, r3, r4
+a32 E10143A2 | smlatb r1, r2, r3, r4
+a32 E10587E6 | smlatt r5, r6, r7, r8
+a32 E12103A2 | smulwb r1, r2, r3
+a32 E12406E5 | smulwt r4, r5, r6
+a32 E1214382 | smlawb r1, r2, r3, r4
+a32 E12587C6 | smlawt r5, r6, r7, r8
+a32 E1421483 | smlalbb r1, r2, r3, r4
+a32 E14214C3 | smlalbt r1, r2, r3, r4
+a32 E14214A3 | smlaltb r1, r2, r3, r4
+a32 E14658E7 | smlaltt r5, r6, r7, r8
+a32 E701F312 | smuad r1, r2, r3
+a32 E701F332 | smuadx r1, r2, r3
+a32 E701F352 | smusd r1, r2, r3
+a32 E701F372 | smusdx r1, r2, r3
+a32 E7014312 | smlad r1, r2, r3, r4
+a32 E7014332 | smladx r1, r2, r3, r4
+a32 E7014352 | smlsd r1, r2, r3, r4
+a32 E7058776 | smlsdx r5, r6, r7, r8
+a32 E7421413 | smlald r1, r2, r3, r4
+a32 E7421433 | smlaldx r1, r2, r3, r4
+a32 E7421453 | smlsld r1, r2, r3, r4
+a32 E7465877 | smlsldx r5, r6, r7, r8
+a32 E751F312 | smmul r1, r2, r3
+a32 E751F332 | smmulr r1, r2, r3
+a32 E7514312 | smmla r1, r2, r3, r4
+a32 E7514332 | smmlar r1, r2, r3, r4
+a32 E75143D2 | smmls r1, r2, r3, r4
+a32 E75587F6 | smmlsr r5, r6, r7, r8
+a32 E0421493 | umaal r1, r2, r3, r4
+a32 E0465897 | umaal r5, r6, r7, r8
+a32 E4B21004 | ldrt r1, [r2], #4
+a32 E4321FFF | ldrt r1, [r2], #-4095
+a32 E4A43000 | strt r3, [r4], #0
+a32 E4F6500C | ldrbt r5, [r6], #12
+a32 E4687001 | strbt r7, [r8], #-1
+a32 E6B21003 | ldrt r1, [r2], r3
+a32 E6321103 | ldrt r1, [r2], -r3, lsl #2
+a32 E6A54FC6 | strt r4, [r5], r6, asr #31
+a32 E6F870E9 | ldrbt r7, [r8], r9, ror #1
+a32 E66BA00C | strbt r10, [r11], -r12
+a32 E0F210B4 | ldrht r1, [r2], #4
+a32 E0721FBF | ldrht r1, [r2], #-255
+a32 E0E430B0 | strht r3, [r4], #0
+a32 E0F650D1 | ldrsbt r5, [r6], #1
+a32 E07870F2 | ldrsht r7, [r8], #-2
+a32 E0B210B3 | ldrht r1, [r2], r3
+a32 E02540B6 | strht r4, [r5], -r6
+a32 E0B870D9 | ldrsbt r7, [r8], r9
+a32 E03BA0FC | ldrsht r10, [r11], -r12
+a32 E4A1F004 | strt pc, [r1], #4
+a32 E12FFF23 | bxj r3
+a32 F1080080 | cpsie i
+a32 F10C01C0 | cpsid aif
+a32 F10A0050 | cpsie f, #0x10
+a32 F1020010 | cps #0x10
+a32 E129F001 | msr CPSR_fc, r1
+a32 E321F010 | msr CPSR_c, #16
+a32 E12DF002 | msr CPSR_fsc, r2
+t32 FA83 F182 | qadd r1, r2, r3
+t32 FA86 F4A5 | qsub r4, r5, r6
+t32 FA89 F798 | qdadd r7, r8, r9
+t32 FA8C FABB | qdsub r10, r11, r12
+t32 FA92 F103 | sadd16 r1, r2, r3
+t32 FAA2 F103 | sasx r1, r2, r3
+t32 FAE5 F406 | ssax r4, r5, r6
+t32 FAD8 F709 | ssub16 r7, r8, r9
+t32 FA8B FA0C | sadd8 r10, r11, r12
+t32 FAC2 F103 | ssub8 r1, r2, r3
+t32 FA92 F113 | qadd16 r1, r2, r3
+t32 FAA2 F113 | qasx r1, r2, r3
+t32 FAE2 F113 | qsax r1, r2, r3
+t32 FAD2 F113 | qsub16 r1, r2, r3
+t32 FA82 F113 | qadd8 r1, r2, r3
+t32 FAC2 F113 | qsub8 r1, r2, r3
+t32 FA92 F123 | shadd16 r1, r2, r3
+t32 FAA2 F123 | shasx r1, r2, r3
+t32 FAE2 F123 | shsax r1, r2, r3
+t32 FAD2 F123 | shsub16 r1, r2, r3
+t32 FA82 F123 | shadd8 r1, r2, r3
+t32 FAC2 F123 | shsub8 r1, r2, r3
+t32 FA92 F143 | uadd16 r1, r2, r3
+t32 FAA2 F143 | uasx r1, r2, r3
+t32 FAE2 F143 | usax r1, r2, r3
+t32 FAD2 F143 | usub16 r1, r2, r3
+t32 FA82 F143 | uadd8 r1, r2, r3
+t32 FAC2 F143 | usub8 r1, r2, r3
+t32 FA92 F153 | uqadd16 r1, r2, r3
+t32 FAA2 F153 | uqasx r1, r2, r3
+t32 FAE2 F153 | uqsax r1, r2, r3
+t32 FAD2 F153 | uqsub16 r1, r2, r3
+t32 FA82 F153 | uqadd8 r1, r2, r3
+t32 FAC2 F153 | uqsub8 r1, r2, r3
+t32 FA92 F163 | uhadd16 r1, r2, r3
+t32 FAA2 F163 | uhasx r1, r2, r3
+t32 FAE2 F163 | uhsax r1, r2, r3
+t32 FAD2 F163 | uhsub16 r1, r2, r3
+t32 FA82 F163 | uhadd8 r1, r2, r3
+t32 FAC5 F466 | uhsub8 r4, r5, r6
+t32 FAA2 F183 | sel r1, r2, r3
+t32 FB72 F103 | usad8 r1, r2, r3
+t32 FB72 4103 | usada8 r1, r2, r3, r4
+t32 EAC2 0103 | pkhbt r1, r2, r3
+t32 EAC2 11C3 | pkhbt r1, r2, r3, lsl #7
+t32 EAC5 04E6 | pkhtb r4, r5, r6, asr #3
+t32 EAC5 0426 | pkhtb r4, r5, r6, asr #32
+t32 F302 0100 | ssat r1, #0x1, r2
+t32 F302 71DF | ssat r1, #0x20, r2, lsl #31
+t32 F324 1307 | ssat r3, #0x8, r4, asr #4
+t32 F382 0100 | usat r1, #0x0, r2
+t32 F382 115F | usat r1, #0x1f, r2, lsl #5
+t32 F3A6 0548 | usat r5, #0x8, r6, asr #1
+t32 F322 0100 | ssat16 r1, #0x1, r2
+t32 F324 030F | ssat16 r3, #0x10, r4
+t32 F3A2 0100 | usat16 r1, #0x0, r2
+t32 F3A6 050F | usat16 r5, #0xf, r6
+t32 FB12 F103 | smulbb r1, r2, r3
+t32 FB12 F113 | smulbt r1, r2, r3
+t32 FB12 F123 | smultb r1, r2, r3
+t32 FB15 F436 | smultt r4, r5, r6
+t32 FB12 4103 | smlabb r1, r2, r3, r4
+t32 FB12 4113 | smlabt r1, r2, r3, r4
+t32 FB12 4123 | smlatb r1, r2, r3, r4
+t32 FB16 8537 | smlatt r5, r6, r7, r8
+t32 FB32 F103 | smulwb r1, r2, r3
+t32 FB35 F416 | smulwt r4, r5, r6
+t32 FB32 4103 | smlawb r1, r2, r3, r4
+t32 FB36 8517 | smlawt r5, r6, r7, r8
+t32 FBC3 1284 | smlalbb r1, r2, r3, r4
+t32 FBC3 1294 | smlalbt r1, r2, r3, r4
+t32 FBC3 12A4 | smlaltb r1, r2, r3, r4
+t32 FBC7 56B8 | smlaltt r5, r6, r7, r8
+t32 FB22 F103 | smuad r1, r2, r3
+t32 FB22 F113 | smuadx r1, r2, r3
+t32 FB42 F103 | smusd r1, r2, r3
+t32 FB42 F113 | smusdx r1, r2, r3
+t32 FB22 4103 | smlad r1, r2, r3, r4
+t32 FB22 4113 | smladx r1, r2, r3, r4
+t32 FB42 4103 | smlsd r1, r2, r3, r4
+t32 FB46 8517 | smlsdx r5, r6, r7, r8
+t32 FBC3 12C4 | smlald r1, r2, r3, r4
+t32 FBC3 12D4 | smlaldx r1, r2, r3, r4
+t32 FBD3 12C4 | smlsld r1, r2, r3, r4
+t32 FBD7 56D8 | smlsldx r5, r6, r7, r8
+t32 FB52 F103 | smmul r1, r2, r3
+t32 FB52 F113 | smmulr r1, r2, r3
+t32 FB52 4103 | smmla r1, r2, r3, r4
+t32 FB52 4113 | smmlar r1, r2, r3, r4
+t32 FB62 4103 | smmls r1, r2, r3, r4
+t32 FB66 8517 | smmlsr r5, r6, r7, r8
+t32 FBE3 1264 | umaal r1, r2, r3, r4
+t32 FBE7 5668 | umaal r5, r6, r7, r8
+t32 F852 1E04 | ldrt r1, [r2, #4]
+t32 F852 1E00 | ldrt r1, [r2]
+t32 F844 3EFF | strt r3, [r4, #255]
+t32 F816 5E0C | ldrbt r5, [r6, #12]
+t32 F808 7E01 | strbt r7, [r8, #1]
+t32 F832 1E04 | ldrht r1, [r2, #4]
+t32 F824 3E00 | strht r3, [r4]
+t32 F916 5E01 | ldrsbt r5, [r6, #1]
+t32 F938 7E02 | ldrsht r7, [r8, #2]
+t32 E852 1FFF | ldrex r1, [r2, #0x3fc]
+t32 E845 4302 | strex r3, r4, [r5, #0x8]
+t32 F3C3 8F00 | bxj r3
+t32 B662 | cpsie i
+t32 B677 | cpsid aif
+t32 F3AF 8530 | cpsie f, #0x10
+t32 F3AF 8110 | cps #0x10
+t32 F381 8900 | msr CPSR_fc, r1
+t32 F382 8D00 | msr CPSR_fsc, r2
+a32 E1021043 | crc32b r1, r2, r3
+a32 E1254046 | crc32h r4, r5, r6
+a32 E1487049 | crc32w r7, r8, r9
+a32 E10BA24C | crc32cb r10, r11, r12
+a32 E1221243 | crc32ch r1, r2, r3
+a32 E1454246 | crc32cw r4, r5, r6
+t32 FAC2 F183 | crc32b r1, r2, r3
+t32 FAC5 F496 | crc32h r4, r5, r6
+t32 FAC8 F7A9 | crc32w r7, r8, r9
+t32 FADB FA8C | crc32cb r10, r11, r12
+t32 FAD2 F193 | crc32ch r1, r2, r3
+t32 FAD5 F4A6 | crc32cw r4, r5, r6

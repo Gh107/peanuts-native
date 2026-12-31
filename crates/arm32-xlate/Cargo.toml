@@ -1,0 +1,13 @@
+[package]
+name = "arm32-xlate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Prepare's AArch32 to AArch64 translator: discovery, optimisation, code generation and the artifact writer"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+arm32-core = { path = "../arm32-core" }
