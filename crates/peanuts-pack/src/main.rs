@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 
+mod build_cmd;
 mod inspect_cmd;
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use pack_bridge::{
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+use pack_pipeline::{
     app_baseline_window, extract_archive_to_dir, feed::verify_and_filter_feed, inspect_uepak_json,
     inspect_unityfs_json, pack_version, parse_spv_pass_spec, rewrite_nso_file_with_variant,
     rewrite_pack_modules, split_shaders_to_dir_with_profile, spv_passes_run,
@@ -23,6 +28,11 @@ fn usage() -> &'static str {
     "peanuts-pack — Peanuts Native native build engine CLI
 
 Usage:
+  peanuts-pack build <input> [--out <dir>] [--keys <prod.keys>] [--update <ver>] [-J <n>] [--no-shaders] [--any-version] [--force-nup] [--dry-run] [--own-profile] [--made-by <str>] [--pnk <path>] [--profile-dir <dir>] [--sdk-patches <tsv>] [--repo-root <dir>] [--variant <name>] [--xlate-lib <lib>] [--spirv-val-lib <lib>] [--shader-cache <dir>] [--no-val] [--check-shaders] [--events <jsonl|legacy>] [--json]
+  peanuts-pack can-build <input> [--profile-dir <dir>] [--env KEY=VAL]... [--json]
+  peanuts-pack probe <input>... --keys <prod.keys> [--json]
+  peanuts-pack verify-nup <nup_path> [--list] [--json]
+  peanuts-pack bench [<input>] [--profile-dir <dir>] [--out <dir>] [--sdk-patches <tsv>] [--repo-root <dir>] [--xlate-lib <lib>] [--spirv-val-lib <lib>] [--shader-cache <dir>] [--no-val] [--no-shaders] [-J <n>] [--iterations <n>] [--json]
   peanuts-pack split-shaders <input_path> <out_dir> [--mode <auto|dir|romfs|pfs0|nup|nso|uepak|ushaderbytecode|unityfs|file|nspdirect>] [--profile <game.tsv>] [--json]
   peanuts-pack extract-archive <archive_path> <out_dir> [--filter <pattern>] [--json]
   peanuts-pack rewrite-nso <nso_path> <out_dir> [--module <name>] [--target <android|apple>] [--patches <tsv>]... [--match-rules <json>] [--game-tsv <game.tsv>] [--variant <name>] [--json]
@@ -610,6 +620,11 @@ fn run_plan_overlay(args: &[String]) -> Result<(String, String), PnkError> {
 
 fn dispatch(subcommand: &str, rest: &[String]) -> Result<(String, String), PnkError> {
     match subcommand {
+        "build" => build_cmd::run_build(rest, usage()),
+        "can-build" => build_cmd::run_can_build(rest, usage()),
+        "probe" => build_cmd::run_probe(rest, usage()),
+        "verify-nup" => build_cmd::run_verify_nup(rest, usage()),
+        "bench" => build_cmd::run_bench(rest, usage()),
         "split-shaders" => run_split_shaders(rest),
         "extract-archive" => run_extract_archive(rest),
         "rewrite-nso" => run_rewrite_nso(rest),

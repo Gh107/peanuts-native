@@ -601,7 +601,7 @@ typedef struct PnTexImgLink {
 } PnTexImgLink;
 
 /**
- * An image's memory, which `vka_imgmem.c` fills: a run of a shared block, or an allocation of its own.
+ * An image's memory, which `imgmem_plan/allocator.rs` fills: a run of a shared block, or an allocation of its own.
  */
 typedef struct vka_imem {
     struct VkDeviceMemory_T *dm;

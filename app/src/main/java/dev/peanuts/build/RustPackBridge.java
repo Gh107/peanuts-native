@@ -39,10 +39,16 @@ public final class RustPackBridge {
                 String variant) {
             return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"rewritePack is not implemented\"}";
         }
+        default String canBuild(String inputPath, String profileDir, String envJson) {
+            return "{\"ok\":false,\"code\":\"native_unavailable\",\"error\":\"canBuild is not implemented\"}";
+        }
         String compileProfile(String runtimeTomlPath, String outProfileBinPath);
     }
 
     public static final Backend NATIVE_BACKEND = new Backend() {
+        @Override public String canBuild(String inputPath, String profileDir, String envJson) {
+            return PnkNative.canBuild(inputPath, profileDir, envJson);
+        }
         @Override public String splitShaders(String inputPath, String outDir, String mode) {
             return PnkNative.splitShaders(inputPath, outDir, mode);
         }
@@ -73,6 +79,42 @@ public final class RustPackBridge {
             return PnkNative.compileProfile(runtimeTomlPath, outProfileBinPath);
         }
     };
+
+    /** Result of `nativeCanBuild` (matching `peanuts-pack can-build --json`). */
+    public static final class CanBuildResult {
+        public final String mode;
+        public final String inputKind;
+        public final List<String> reasons;
+        public final List<String> missingFormats;
+        public final boolean needsOodle;
+        public final boolean needsRuntimeCapture;
+        public final boolean nativeImportAvailable;
+
+        public CanBuildResult(
+                String mode,
+                String inputKind,
+                List<String> reasons,
+                List<String> missingFormats,
+                boolean needsOodle,
+                boolean needsRuntimeCapture,
+                boolean nativeImportAvailable) {
+            this.mode = mode == null ? "unsupported" : mode;
+            this.inputKind = inputKind == null ? "unknown" : inputKind;
+            this.reasons = Collections.unmodifiableList(new ArrayList<>(reasons));
+            this.missingFormats = Collections.unmodifiableList(new ArrayList<>(missingFormats));
+            this.needsOodle = needsOodle;
+            this.needsRuntimeCapture = needsRuntimeCapture;
+            this.nativeImportAvailable = nativeImportAvailable;
+        }
+
+        public boolean isNative() {
+            return "native".equals(mode);
+        }
+
+        public boolean isBuildable() {
+            return !"unsupported".equals(mode);
+        }
+    }
 
     /** Result of `nativeSplitShaders`. */
     public static final class SplitResult {
@@ -214,6 +256,86 @@ public final class RustPackBridge {
 
     public static String nativeVersion() {
         return PnkNative.version();
+    }
+
+    public CanBuildResult canBuild(File inputPath, File profileDir, java.util.Map<String, String> envFlags)
+            throws PackBridgeException {
+        Objects.requireNonNull(inputPath, "inputPath");
+        String prof = profileDir == null ? "" : profileDir.getPath();
+        String envJson = encodeStringMapJson(envFlags);
+        return parseCanBuildJson(backend.canBuild(inputPath.getPath(), prof, envJson));
+    }
+
+    private static String encodeStringMapJson(java.util.Map<String, String> map) {
+        if (map == null || map.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append('{');
+        boolean first = true;
+        for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null) {
+                continue;
+            }
+            if (!first) sb.append(',');
+            first = false;
+            appendJsonString(sb, e.getKey());
+            sb.append(':');
+            appendJsonString(sb, e.getValue());
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private static void appendJsonString(StringBuilder sb, String s) {
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\b': sb.append("\\b"); break;
+                case '\f': sb.append("\\f"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                    break;
+            }
+        }
+        sb.append('"');
+    }
+
+    public static CanBuildResult parseCanBuildJson(String json) throws PackBridgeException {
+        JSONObject obj = requireOkObject(json);
+        try {
+            String mode = obj.getString("mode");
+            String inputKind = obj.getString("input_kind");
+            List<String> reasons = parseStringArray(obj.optJSONArray("reasons"));
+            List<String> missing = parseStringArray(obj.optJSONArray("missing_formats"));
+            boolean needsOodle = obj.optBoolean("needs_oodle", false);
+            boolean needsRuntime = obj.optBoolean("needs_runtime_capture", false);
+            boolean nativeImport = obj.optBoolean("native_import_available", false);
+            return new CanBuildResult(mode, inputKind, reasons, missing, needsOodle, needsRuntime, nativeImport);
+        } catch (JSONException e) {
+            throw new PackBridgeException("json", "Invalid canBuild payload: " + e.getMessage());
+        }
+    }
+
+    private static List<String> parseStringArray(JSONArray arr) throws JSONException {
+        if (arr == null) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) {
+            out.add(arr.getString(i));
+        }
+        return out;
     }
 
     public SplitResult splitShaders(File inputPath, File outDir, String mode) throws PackBridgeException {

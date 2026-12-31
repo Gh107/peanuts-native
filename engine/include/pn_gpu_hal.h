@@ -642,16 +642,6 @@ typedef struct PnAdpfFrameDecision {
 } PnAdpfFrameDecision;
 
 /**
- * rt-config's `pn_rt_env_get`: a switch's value, or null when it is not set.
- */
-typedef const char *(*PnCompatGetFn)(const char*);
-
-/**
- * rt-config's `pn_rt_env_set_override` (or a C function that calls it).
- */
-typedef void (*PnCompatSetFn)(const char*, const char*);
-
-/**
  * Typed per-backend defaults. `true` means the switch is on when nothing sets it.
  */
 typedef struct PnBackendDefaults {
@@ -897,6 +887,62 @@ typedef struct PnBackendDefaults {
      */
     bool half_bcast;
 } PnBackendDefaults;
+
+/**
+ * What a rule asks besides the HAL's defaults.
+ */
+typedef struct PnHalAutoFacts {
+    /**
+     * The device lists `VK_EXT_mesh_shader`.
+     */
+    bool mesh_ext;
+    /**
+     * NVN2 mesh draws through compute (`V.memu`).
+     */
+    bool memu;
+    /**
+     * The device has vertex input dynamic state (before `DM_VK_VIN_DYN`).
+     */
+    bool vin_dyn_ext;
+    /**
+     * The profile has `subgroup_one_lane` keys.
+     */
+    bool prof_one_lane;
+    /**
+     * The profile has `mesh_prepass_cut` rows.
+     */
+    bool prof_prepass_cut;
+    /**
+     * The profile's `push_desc_qcom_old` is off.
+     */
+    bool prof_push_desc_off;
+    /**
+     * Scaled vertex formats the device reports without `VERTEX_BUFFER`.
+     */
+    uint32_t scaled_missing;
+} PnHalAutoFacts;
+
+/**
+ * One switch Auto set.
+ */
+typedef struct PnHalAutoRule {
+    const char *key;
+    /**
+     * What else the rule keys on, besides the driver; null for nothing.
+     */
+    const char *why;
+    char val[8];
+} PnHalAutoRule;
+
+/**
+ * rt-config's `pn_rt_env_get`: a switch's value, or null when it is not set.
+ */
+typedef const char *(*PnCompatGetFn)(const char*);
+
+/**
+ * rt-config's `pn_rt_env_set_override` (or a C function that calls it).
+ */
+typedef void (*PnCompatSetFn)(const char*, const char*);
 
 /**
  * What the defaults depend on besides the backend.
@@ -1290,6 +1336,41 @@ uintptr_t pn_hal_adpf_format_features(char *out,
  * Resets global ADPF state (used by tests).
  */
 void pn_hal_adpf_reset(void);
+
+/**
+ * The automatic defaults this driver takes, in a fixed order; returns how many it wrote to `out` (at most `max`). None
+ * without defaults.
+ *
+ * # Safety
+ * `defaults` is null or valid, `facts` is valid, and `out` has room for `max` rules.
+ */
+uintptr_t pn_hal_auto_rules(const struct PnBackendDefaults *defaults,
+                            const struct PnHalAutoFacts *facts,
+                            struct PnHalAutoRule *out,
+                            uintptr_t max);
+
+/**
+ * The log line for one rule (no newline), into the `n` bytes at `out`. `name`: the driver's name as reported, printed only.
+ *
+ * # Safety
+ * `out` has room for `n` bytes, `rule` is one of `pn_hal_auto_rules`, and `name` is null or a C string.
+ */
+void pn_hal_auto_line(char *out,
+                      uintptr_t n,
+                      const struct PnHalAutoRule *rule,
+                      int32_t driver_id,
+                      const char *name);
+
+/**
+ * A Qualcomm driver's version as Qualcomm writes it (512.676.53), for the log, into the `n` bytes at `out`. Whether it is
+ * "before 512.800" is `qcom_driver_before_512_800`'s.
+ *
+ * # Safety
+ * `out` has room for `n` bytes.
+ */
+void pn_hal_qcom_version(uint32_t driver_version,
+                         char *out,
+                         uintptr_t n);
 
 /**
  * Mask contribution of one BC1..BC7 probe (zero-based), from VkFormatProperties.optimalTilingFeatures.

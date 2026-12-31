@@ -7,7 +7,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D tex;   // a linear sampler
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D dst;
 layout(push_constant) uniform P { vec2 base, scale, rcp; ivec2 size; int enc; } pc;   // input rectangle origin and input texels per output texel; 1 / the input image's size
-#include "dlss_srgb.h"
+#include "dlss_srgb.glsl"
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(p, pc.size))) return;

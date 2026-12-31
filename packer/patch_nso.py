@@ -2549,7 +2549,7 @@ if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patch file)
     assert not hasattr(FRAME_STEP[BUILD_ID], 'reads_state') or FRAME_STEP[BUILD_ID].reads_state == bool(USE_FS_STATE), 'frame step reads_state'
 elif NAME == 'main' and BUILD_ID in FRAME_STEP:   # stubs without a clock: the same sites and patch area, no state page, nothing for the host's frame step (ctx.state is None)
     use_area(0); FRAME_STEP[BUILD_ID](types.SimpleNamespace(here=here, emit=emit, site=fs_site, put=lambda off, words, why: fs_put(off, words, why, 'stub'), state=None,
-                                                            render_scale=0, build_id=MOD.build_id.hex()))
+                                                            render_scale=0, limit_only=0, build_id=MOD.build_id.hex()))
 
 # ---- Spin waits (every module) ----
 # A guest loop that polls memory until another thread changes it fills only its own core on the Switch, where any higher-priority thread pinned there preempts it, so the

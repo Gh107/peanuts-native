@@ -1,9 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Image memory allocation policy: fullest-fit block selection, CPU/GPU block split, small-spare reuse (4–128 MiB),
-//! and fragmented block drain/compaction planning (`vka_imgmem.c`).
+//! and fragmented block drain/compaction planning.
 //!
-//! All policy decisions live here in pure Rust so `vka_imgmem.c` stays a thin Vulkan binding layer under its C ceiling.
+//! The Vulkan allocations and bindings are in [`allocator`].
+
+/// cbindgen:ignore
+mod allocator;
+
+/// Limits and optional dedicated-allocation query from the replay's device.
+///
+/// # Safety
+/// `requirements` is null or the device's vkGetImageMemoryRequirements2, valid for its lifetime.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_imgmem_device(max_alloc: u64, requirements: super::PnVkbFn) {
+    // SAFETY: the replay installs the device once before using image memory.
+    unsafe { allocator::configure(max_alloc, requirements) }
+}
 
 use std::ffi::c_void;
 
@@ -281,7 +294,7 @@ impl SparePool {
     }
 }
 
-// ---------- C ABI for vka_imgmem.c ----------
+// ---------- C ABI for image allocation policy ----------
 
 /// Picks the best shared block index from `blocks[0..count]` for an image needing `need_units`.
 /// Returns the index, or `-1` if no block fits.
@@ -379,7 +392,7 @@ pub extern "C" fn pn_imgmem_spare_drain_one() -> u64 {
     entry.handle
 }
 
-/// Counters passed from `vka_imgmem.c` to format the `image memory:` stats line in Rust.
+/// Counters used to format the `image memory:` stats line in Rust.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PnImgMemStats {

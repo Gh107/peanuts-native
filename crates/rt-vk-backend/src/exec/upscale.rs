@@ -412,8 +412,7 @@ pub unsafe extern "C" fn pn_vkb_upscale(c: *const c_void, scaled: bool) -> u32 {
 
 // ---------------------------------------------------------------------------
 // DLSS stand-in upscaler orchestration (FSR 1 + Snapdragon GSR2 3-pass + copy)
-// moved from `engine/gfx/vk_android/vka_dlss.c`. Shader SPIR-V blobs stay in C
-// (`vka_dlss_fsr.h`, `gsr2/vka_gsr2_spv.h`) and arrive via `PnVkbDlssHost`.
+// moved from `engine/gfx/vk_android/vka_dlss.c`. Only GSR2 still comes from the host.
 // ---------------------------------------------------------------------------
 
 /// Compute pipeline indices for the DLSS stand-in passes.
@@ -425,6 +424,20 @@ pub const PN_VKB_DLSS_PIPE_GACT: usize = 4;
 pub const PN_VKB_DLSS_PIPE_GUP: usize = 5;
 pub const PN_VKB_DLSS_PIPE_COPY: usize = 6;
 pub const PN_VKB_DLSS_NPIPE: usize = 7;
+
+fn dlss_shaders(gsr2: [PnVkbSpirv; 3]) -> [PnVkbSpirv; PN_VKB_DLSS_NPIPE] {
+    use super::dlss_shaders::{COPY, EASU, PREP, RCAS};
+    let [convert, activate, upscale] = gsr2;
+    [
+        PnVkbSpirv::from_words(&PREP),
+        PnVkbSpirv::from_words(&EASU),
+        PnVkbSpirv::from_words(&RCAS),
+        convert,
+        activate,
+        upscale,
+        PnVkbSpirv::from_words(&COPY),
+    ]
+}
 
 /// Work-image slot indices owned by C's `vka_dlss.c`.
 pub const PN_VKB_DLSS_W_T: u32 = 0;
@@ -919,8 +932,8 @@ const _: () = assert!(size_of::<[u32; 32]>() == 128);
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbDlssHost {
-    /// Compiled SPIR-V words/bytes for `PN_VKB_DLSS_PIPE_*`, kept in C headers (`vka_dlss_fsr.h`, `gsr2/vka_gsr2_spv.h`).
-    pub shaders: [PnVkbSpirv; PN_VKB_DLSS_NPIPE],
+    /// Snapdragon GSR2 convert, activate and upscale (gsr2/vka_gsr2_spv.h).
+    pub gsr2: [PnVkbSpirv; 3],
     /// Whether `VK_KHR_push_descriptor` is enabled on the device.
     pub push_desc: extern "C" fn() -> bool,
     /// Creates descriptor set layout, pipeline layout, nearest/linear samplers, and the `count` compute pipelines; returns `VkResult`.
@@ -1033,8 +1046,9 @@ impl DlssState {
             log.red("DLSS stand-in: no push descriptors: the bilinear blit instead");
             return false;
         }
-        // SAFETY: `host.shaders` holds `PN_VKB_DLSS_NPIPE` entries pointing at static SPIR-V arrays in C.
-        let r = unsafe { (host.init)(host.shaders.as_ptr(), host.shaders.len()) };
+        let shaders = dlss_shaders(host.gsr2);
+        // SAFETY: init consumes the table synchronously and all shader words are static.
+        let r = unsafe { (host.init)(shaders.as_ptr(), shaders.len()) };
         if r != 0 {
             log.red(&format!(
                 "DLSS stand-in: pipelines {r}: the bilinear blit instead"
@@ -2589,13 +2603,44 @@ mod tests {
         })
     }
 
+    #[test]
+    fn dlss_pipeline_slots_and_byte_counts() {
+        use super::super::dlss_shaders::{COPY, EASU, PREP, RCAS};
+        let gsr2 = [
+            PnVkbSpirv::from_words(&[1]),
+            PnVkbSpirv::from_words(&[2]),
+            PnVkbSpirv::from_words(&[3]),
+        ];
+        let table = dlss_shaders(gsr2);
+        for (i, words) in [
+            (PN_VKB_DLSS_PIPE_PREP, &PREP[..]),
+            (PN_VKB_DLSS_PIPE_EASU, &EASU[..]),
+            (PN_VKB_DLSS_PIPE_RCAS, &RCAS[..]),
+            (PN_VKB_DLSS_PIPE_COPY, &COPY[..]),
+        ] {
+            assert_eq!(table[i].words, words.as_ptr());
+            assert_eq!(table[i].bytes, size_of_val(words));
+            assert_eq!(words[0], 0x07230203);
+        }
+        for (i, code) in [
+            PN_VKB_DLSS_PIPE_GCONV,
+            PN_VKB_DLSS_PIPE_GACT,
+            PN_VKB_DLSS_PIPE_GUP,
+        ]
+        .into_iter()
+        .zip(gsr2)
+        {
+            assert_eq!(table[i].words, code.words);
+        }
+    }
+
     fn fake_host() -> PnVkbDlssHost {
         let empty = PnVkbSpirv {
             words: null(),
             bytes: 0,
         };
         PnVkbDlssHost {
-            shaders: [empty; PN_VKB_DLSS_NPIPE],
+            gsr2: [empty; 3],
             push_desc: fake_push_desc,
             init: fake_init,
             format_features: fake_format_features,

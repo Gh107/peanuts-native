@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! First-fit aligned extent allocator for image memory blocks (`vka_imgmem.c`).
+//! First-fit aligned extent allocator for image memory blocks (`imgmem_plan/allocator.rs`).
 //!
 //! Tracks free space as a sorted list of disjoint, non-touching `[start, start + len)` runs in
-//! unit coordinates (256-byte units in `vka_imgmem.c`). Allocations take exactly the units needed
+//! unit coordinates (256-byte units in `imgmem_plan/allocator.rs`). Allocations take exactly the units needed
 //! at the first aligned slot that fits; frees binary-search the insertion point and coalesce with
 //! adjacent left and right free extents.
 
@@ -15,7 +15,15 @@ pub struct PnMemExtents {
 }
 
 impl PnMemExtents {
-    fn new(units: u32) -> Self {
+    pub fn units(&self) -> u32 {
+        self.units
+    }
+
+    pub fn used(&self) -> u32 {
+        self.used
+    }
+
+    pub fn new(units: u32) -> Self {
         let mut free = Vec::with_capacity(16);
         if units > 0 {
             free.push((0, units));
@@ -27,7 +35,7 @@ impl PnMemExtents {
         }
     }
 
-    fn alloc(&mut self, n: u32, align: u32) -> i64 {
+    pub fn alloc(&mut self, n: u32, align: u32) -> i64 {
         if n == 0 || align == 0 || !align.is_power_of_two() {
             return -1;
         }
@@ -65,7 +73,7 @@ impl PnMemExtents {
         -1
     }
 
-    fn release(&mut self, a: u32, n: u32) -> i32 {
+    pub fn release(&mut self, a: u32, n: u32) -> i32 {
         if n == 0 || n > self.used {
             return -2;
         }

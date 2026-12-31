@@ -18,14 +18,15 @@ use crate::abi::{
     BindingKind, DMSH_C0_CS_UBO, DMSH_C0_CS_UBO_SLOTS, DMSH_C0_ROW, DMSH_C0_SSBO_SLOTS,
     DMSH_GMEM_LOG_CB_OFFSET, DMSH_GMEM_MAP_CB_SLOT, DMSH_SHARED_SPILL_CB_OFFSET, DMSH_VK_BF_ATOMIC,
     DMSH_VK_BF_FETCH1D, DMSH_VK_BF_NOSLOT, DMSH_VK_BF_RW, DMSH_VK_BF_SAMP_RAW, DMSH_VK_CODEC_RAW,
-    DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH, DMSH_VK_F_HMMA, DMSH_VK_F_INT_OUT,
-    DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM, DMSH_VK_F_NO_FACTS, DMSH_VK_F_NV_PASSTHROUGH,
-    DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64, DMSH_VK_F_SUBGROUP, DMSH_VK_F_TF,
-    DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT, DMSH_VK_MOD_UINT_MIXED,
-    DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT, DMSH_VK_POOL_TEX_BINDING,
-    DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL, DMSH_VK_SPEC_ALPHA_FUNC,
-    DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT, DMSH_VK_TYPE_SINT,
-    DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash, parse_key,
+    DMSH_VK_CODEC_ZSTD, DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH,
+    DMSH_VK_F_HMMA, DMSH_VK_F_INT_OUT, DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM,
+    DMSH_VK_F_NO_FACTS, DMSH_VK_F_NV_PASSTHROUGH, DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64,
+    DMSH_VK_F_SUBGROUP, DMSH_VK_F_TF, DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT,
+    DMSH_VK_MOD_UINT_MIXED, DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT,
+    DMSH_VK_POOL_TEX_BINDING, DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL,
+    DMSH_VK_SPEC_ALPHA_FUNC, DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT,
+    DMSH_VK_TYPE_SINT, DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash,
+    parse_key,
 };
 use crate::error::ShaderChainError;
 use crate::job::{
@@ -49,17 +50,70 @@ const VK_STORAGE_BUFFER: i64 = 7;
 
 // ---- Pluggable module compressor
 
+/// Default Zstd compression level matching `packer/vk_android_build.py` (`ZSTD_LEVEL = 19`).
+pub const DEFAULT_ZSTD_LEVEL: i32 = 19;
+
 /// Trait for compressing SPIR-V module payloads before writing shards or `dmsh_vk.lib`.
-///
-/// NOTE: `third_party/zstd/` only vendors the decompressor (`zstddeclib.c`). This crate ships
-/// `RawCompressor` (`DMSH_VK_CODEC_RAW`) as the built-in default and `FnCompressor` so a
-/// vendored/external zstd compressor can plug in cleanly later.
 pub trait ModuleCompressor: Send + Sync {
     fn codec(&self) -> u8;
     fn compress(&self, spirv_bytes: &[u8]) -> (Vec<u8>, u8);
 }
 
-/// Default pass-through compressor storing uncompressed SPIR-V words (`DMSH_VK_CODEC_RAW`).
+/// Zstandard compressor (`DMSH_VK_CODEC_ZSTD`) backed by `archives::zstd_compress`
+/// (`third_party/zstd/zstd.c`). Falls back to `DMSH_VK_CODEC_RAW` when compressed bytes
+/// are not strictly smaller than `spirv_bytes` (matching `packer/vk_android_build.py`).
+#[derive(Debug, Clone, Copy)]
+pub struct ZstdCompressor {
+    level: i32,
+}
+
+impl Default for ZstdCompressor {
+    fn default() -> Self {
+        Self::new(DEFAULT_ZSTD_LEVEL)
+    }
+}
+
+impl ZstdCompressor {
+    pub fn new(level: i32) -> Self {
+        Self {
+            level: archives::normalize_zstd_level(level),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let level = match std::env::var("DMSH_VK_ZSTD_LEVEL") {
+            Ok(v) if !v.trim().is_empty() => v
+                .trim()
+                .parse::<i32>()
+                .map(archives::normalize_zstd_level)
+                .unwrap_or(DEFAULT_ZSTD_LEVEL),
+            _ => DEFAULT_ZSTD_LEVEL,
+        };
+        Self::new(level)
+    }
+
+    pub fn level(&self) -> i32 {
+        self.level
+    }
+}
+
+impl ModuleCompressor for ZstdCompressor {
+    fn codec(&self) -> u8 {
+        DMSH_VK_CODEC_ZSTD
+    }
+
+    fn compress(&self, spirv_bytes: &[u8]) -> (Vec<u8>, u8) {
+        match archives::zstd_compress(spirv_bytes, self.level) {
+            Ok(compressed) if compressed.len() < spirv_bytes.len() => {
+                (compressed, DMSH_VK_CODEC_ZSTD)
+            }
+            _ => (spirv_bytes.to_vec(), DMSH_VK_CODEC_RAW),
+        }
+    }
+}
+
+/// Pass-through compressor storing uncompressed SPIR-V words (`DMSH_VK_CODEC_RAW`).
+/// Kept as an opt-out (`DMSH_VK_RAW=1`) and test helper.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RawCompressor;
 
@@ -1055,7 +1109,7 @@ impl PipelineConfig {
             workers: workers.max(1),
             cancel: Arc::new(AtomicBool::new(false)),
             validator: Arc::new(ValidatorMode::Disabled),
-            compressor: Arc::new(RawCompressor),
+            compressor: Arc::new(ZstdCompressor::default()),
             progress: Arc::new(NoopProgressSink),
         }
     }
@@ -1078,6 +1132,48 @@ where
         + Send
         + Sync,
 {
+    let empty_ps = HashMap::new();
+    let results = std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
+    run_two_phase_pipeline_streaming(
+        jobs,
+        config,
+        &empty_ps,
+        |_| Ok(()),
+        process_one,
+        |key, outcome| {
+            results
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((key, outcome));
+            Ok(())
+        },
+    )?;
+    Ok(results.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Runs a two-phase (non-VS first with LPT, then VS with LPT) pipeline on a **single** Rayon
+/// thread pool, invoking `prepare_phase` before each phase (for batched translation) and
+/// streaming every completed outcome straight into `on_result` (so finished SPIR-V buffers are
+/// flushed to shards and dropped immediately rather than accumulating in RAM).
+pub fn run_two_phase_pipeline_streaming<P, F, C>(
+    jobs: &[ShaderJobEntry],
+    config: &PipelineConfig,
+    initial_ps_inputs: &HashMap<String, BTreeSet<u32>>,
+    mut prepare_phase: P,
+    process_one: F,
+    on_result: C,
+) -> Result<(), ShaderChainError>
+where
+    P: FnMut(&[ShaderJobEntry]) -> Result<(), ShaderChainError>,
+    F: Fn(
+            &ShaderJobEntry,
+            &HashMap<String, BTreeSet<u32>>,
+            Option<&SpirvValContext>,
+        ) -> Result<FinishOutcome, ShaderChainError>
+        + Send
+        + Sync,
+    C: Fn(String, FinishOutcome) -> Result<(), ShaderChainError> + Send + Sync,
+{
     let ordered = order_jobs(jobs);
     let (non_vs, vs) = partition_phases(&ordered);
     let total = ordered.len();
@@ -1088,9 +1184,7 @@ where
         .build()
         .map_err(|e| ShaderChainError::Format(format!("failed to create Rayon pool: {e}")))?;
 
-    let mut all_results: Vec<(String, FinishOutcome)> = Vec::with_capacity(total);
-    let mut ps_inputs: HashMap<String, BTreeSet<u32>> = HashMap::new();
-
+    let ps_inputs = std::sync::Mutex::new(initial_ps_inputs.clone());
     config.progress.on_phase("translate");
 
     for phase in [non_vs, vs] {
@@ -1100,45 +1194,45 @@ where
         if config.cancel.load(Ordering::Relaxed) {
             return Err(ShaderChainError::Cancelled);
         }
-        let ps_snapshot = &ps_inputs;
-        let phase_out: Vec<Result<(String, FinishOutcome), ShaderChainError>> =
-            pool.install(|| {
-                phase
-                    .par_iter()
-                    .map_init(
-                        || {
-                            config
-                                .validator
-                                .create_thread_context()
-                                .map_err(|e| e.to_string())
-                        },
-                        |val_ctx_res, job| {
-                            if config.cancel.load(Ordering::Relaxed) {
-                                return Err(ShaderChainError::Cancelled);
-                            }
-                            let val_ctx = val_ctx_res
-                                .as_ref()
-                                .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
-                            let outcome = process_one(job, ps_snapshot, val_ctx.as_ref())?;
-                            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                            config.progress.on_progress(n, total, "translate");
-                            Ok((job.key.clone(), outcome))
-                        },
-                    )
-                    .collect()
-            });
-
-        for item in phase_out {
-            let (key, outcome) = item?;
-            if let FinishOutcome::Done(ref fs) = outcome
-                && let Some(ref locs) = fs.ps_inputs
-            {
-                ps_inputs.insert(key.clone(), locs.clone());
-            }
-            all_results.push((key, outcome));
+        prepare_phase(phase)?;
+        if config.cancel.load(Ordering::Relaxed) {
+            return Err(ShaderChainError::Cancelled);
         }
+        let ps_snapshot = ps_inputs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let phase_err: Result<(), ShaderChainError> = pool.install(|| {
+            phase.par_iter().try_for_each_init(
+                || {
+                    config
+                        .validator
+                        .create_thread_context()
+                        .map_err(|e| e.to_string())
+                },
+                |val_ctx_res, job| {
+                    if config.cancel.load(Ordering::Relaxed) {
+                        return Err(ShaderChainError::Cancelled);
+                    }
+                    let val_ctx = val_ctx_res
+                        .as_ref()
+                        .map_err(|e| ShaderChainError::DynLib(e.clone()))?;
+                    let outcome = process_one(job, &ps_snapshot, val_ctx.as_ref())?;
+                    if let FinishOutcome::Done(ref fs) = outcome
+                        && let Some(ref locs) = fs.ps_inputs
+                    {
+                        ps_inputs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(job.key.clone(), locs.clone());
+                    }
+                    on_result(job.key.clone(), outcome)?;
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    config.progress.on_progress(n, total, "translate");
+                    Ok(())
+                },
+            )
+        });
+        phase_err?;
     }
 
     config.progress.on_phase("done");
-    Ok(all_results)
+    Ok(())
 }

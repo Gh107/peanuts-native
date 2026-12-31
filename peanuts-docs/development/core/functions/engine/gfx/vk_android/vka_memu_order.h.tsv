@@ -1,0 +1,6 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_memu_order_add			moved	crates/rt-vk-backend/src/replay_helpers.rs::vka_memu_order_add	engine/host/tests/t_android_memu.c::main	
+function	vka_memu_order_cut			moved	crates/rt-vk-backend/src/replay_helpers.rs::vka_memu_order_cut	engine/host/tests/t_android_memu.c::main	
+function	vka_memu_order_find			moved	crates/rt-vk-backend/src/replay_helpers.rs::vka_memu_order_find	engine/host/tests/t_android_memu.c::main	
+function	vka_memu_order_reset			moved	crates/rt-vk-backend/src/replay_helpers.rs::vka_memu_order_reset	engine/host/tests/t_android_memu.c::main	
+function	vka_memu_order_take			moved	crates/rt-vk-backend/src/replay_helpers.rs::vka_memu_order_take	engine/host/tests/t_android_memu.c::main	

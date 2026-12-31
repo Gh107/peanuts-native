@@ -48,8 +48,13 @@ pub(crate) fn verify_and_filter_feed_with_keys(
     }
     let mut last_err = "feed signature did not verify against any active trusted key".to_string();
     for key in keys {
-        let res =
-            verify_and_evaluate_feed(feed_json, sig_hex, key, installed_json, &crate::app_support());
+        let res = verify_and_evaluate_feed(
+            feed_json,
+            sig_hex,
+            key,
+            installed_json,
+            &crate::app_support(),
+        );
         if res.signature_verified {
             return serde_json::to_string(&res).unwrap_or_else(|e| {
                 serde_json::json!({

@@ -2775,15 +2775,12 @@ typedef struct PnVkbExecDevice {
      */
     double tick_ns;
     /**
-     * The present's rotation vertex shader, and the pixel shaders that write a push constant as a float, an unsigned and a
-     * signed colour.
+     * Pixel shaders for float, unsigned and signed colour clears.
      */
-    struct PnVkbSpirv triangle;
     struct PnVkbSpirv fills[3];
     /**
-     * Its pixel shader, which samples a colour, and those that write the sampled depth, of a texture and of sample 0.
+     * Pixel shaders for sampled depth and sample zero.
      */
-    struct PnVkbSpirv turn;
     struct PnVkbSpirv depth_copy;
     struct PnVkbSpirv depth_resolve;
     /**
@@ -3425,9 +3422,9 @@ typedef struct PnVkbUpscaleHost {
  */
 typedef struct PnVkbDlssHost {
     /**
-     * Compiled SPIR-V words/bytes for `PN_VKB_DLSS_PIPE_*`, kept in C headers (`vka_dlss_fsr.h`, `gsr2/vka_gsr2_spv.h`).
+     * Snapdragon GSR2 convert, activate and upscale (gsr2/vka_gsr2_spv.h).
      */
-    struct PnVkbSpirv shaders[PN_VKB_DLSS_NPIPE];
+    struct PnVkbSpirv gsr2[3];
     /**
      * Whether `VK_KHR_push_descriptor` is enabled on the device.
      */
@@ -3636,6 +3633,17 @@ typedef struct PnVkbFgDevice {
      * `shaderFloat16`: without it LSFG 4 computes with 32 bits.
      */
     bool halves;
+    /**
+     * LSFG 3.1 uses the reported feature even when LSFG 4 is forced to FP32.
+     */
+    bool float16;
+    bool extended_formats;
+    bool null_descriptor;
+    bool force_dummy;
+    /**
+     * Optimal tiling features common to R8, RGBA8 and RGBA16F.
+     */
+    uint32_t formats;
     /**
      * `shaderStorageImageWriteWithoutFormat`, which it cannot do without.
      */
@@ -4502,13 +4510,6 @@ typedef struct PnVkbPresentHost {
      * The corner chosen for an overlay block (0 the top left; `overlay.rs` `place`), null = the usual one.
      */
     int (*corner)(int slot, int usual);
-    /**
-     * SPIR-V of `rot.vert` and `rot.frag`, which the replay's scaled copies draw with, too. Sizes in bytes.
-     */
-    const uint32_t *turn_vertex;
-    size_t turn_vertex_size;
-    const uint32_t *turn_fragment;
-    size_t turn_fragment_size;
     /**
      * `vkGetInstanceProcAddr` and the `VkInstance`, for the window system's functions.
      */
@@ -5540,7 +5541,7 @@ typedef struct PnImgBlockCand {
 } PnImgBlockCand;
 
 /**
- * Counters passed from `vka_imgmem.c` to format the `image memory:` stats line in Rust.
+ * Counters used to format the `image memory:` stats line in Rust.
  */
 typedef struct PnImgMemStats {
     uint64_t block_size;
@@ -7966,6 +7967,30 @@ int pn_vkb_lsfg31_load(char *why,
 int pn_vkb_lsfg31_ready(PnLsfgShaderArchive *out, char *why, int size);
 
 /**
+ * Checks LSFG 3.1 before loading the DLL or reusing its modules.
+ *
+ * # Safety
+ * `why` is null or has `size` writable bytes.
+ */
+int pn_vkb_lsfg31_check(char *why, int size);
+
+/**
+ * Registers the optional ZeroFG library without linking it into builds that omit it.
+ *
+ * # Safety
+ * The replay passes a zfg_config and the six named C functions from fg_device
+ * after texture initialization and after releasing any previous generator.
+ */
+void pn_vkb_zfg_device(const void *config,
+                       uint32_t instance_api,
+                       PnVkbFn create,
+                       PnVkbFn resize,
+                       PnVkbFn interpolate,
+                       PnVkbFn destroy,
+                       PnVkbFn new_image,
+                       PnVkbFn barrier);
+
+/**
  * Load all six required commands before any guest wrapper can run.
  *
  * # Safety
@@ -9004,8 +9029,7 @@ void pn_vkb_async_line(char *out, size_t n);
  *
  * # Safety
  *
- * `host` points to a table whose functions are what they are named after and whose shaders outlive the process's Vulkan
- * device.
+ * `host` points to a table whose functions are what they are named after.
  */
 struct PnVkbPresent *pn_vkb_present_new(const struct PnVkbPresentHost *host);
 
@@ -9948,6 +9972,14 @@ bool pn_vkb_tex_shares(const vka_img *im,
                        const PnFormatPlan *f,
                        bool learn,
                        bool run);
+
+/**
+ * Limits and optional dedicated-allocation query from the replay's device.
+ *
+ * # Safety
+ * `requirements` is null or the device's vkGetImageMemoryRequirements2, valid for its lifetime.
+ */
+void pn_vkb_imgmem_device(uint64_t max_alloc, PnVkbFn requirements);
 
 /**
  * Picks the best shared block index from `blocks[0..count]` for an image needing `need_units`.

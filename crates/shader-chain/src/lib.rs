@@ -44,14 +44,17 @@ pub use job::{
     ubo_tex_step,
 };
 pub use library::{
-    BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, ModuleWriteSpec,
-    RawLibraryEntry, RawLibraryModule, SPIRV_MAGIC, decode_module_bytes, verify_library,
-    write_index_json, write_library,
+    BlobSource, LibraryEntryInput, LibraryHeaderMeta, LibraryReader, MAX_MODULE_DECOMPRESSED_BYTES,
+    ModuleWriteSpec, RawLibraryEntry, RawLibraryModule, SPIRV_MAGIC, decode_module_bytes,
+    verify_library, verify_library_with_cancel, write_index_json, write_index_json_with_cancel,
+    write_library, write_library_with_check, zstd_decompress_module,
+    zstd_decompress_module_with_limit,
 };
 pub use pipeline::{
-    ClassifiedBinding, DrvReadInfo, FinishInput, FinishOutcome, FinishedModule, FinishedShader,
-    FnCompressor, ModuleCompressor, NoopProgressSink, PipelineConfig, RawCompressor,
-    ShaderProgressSink, TranslatorRes, finish_shader, run_two_phase_pipeline,
+    ClassifiedBinding, DEFAULT_ZSTD_LEVEL, DrvReadInfo, FinishInput, FinishOutcome, FinishedModule,
+    FinishedShader, FnCompressor, ModuleCompressor, NoopProgressSink, PipelineConfig,
+    RawCompressor, ShaderProgressSink, TranslatorRes, ZstdCompressor, finish_shader,
+    run_two_phase_pipeline, run_two_phase_pipeline_streaming,
 };
 pub use shard::{
     SHARD_CHUNK, SHARD_MAGIC, SHARD_VERSION_V1, SHARD_VERSION_V2, ScannedEntry, ShardAppender,

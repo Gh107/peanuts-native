@@ -35,7 +35,7 @@ def program(new: bool, headers: Path) -> str:
         if new:
             return (ROOT / VKA / path).read_text(encoding='utf-8')
         return subprocess.run(['git', 'show', f'{BASE}:{VKA}/{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
-    for name in HEADERS[:1] if new else HEADERS:
+    for name in () if new else HEADERS:
         (headers / name).write_text(read(name), encoding='utf-8')
     present, frame = read('vka_present.c'), (HERE / 'present.c').read_text(encoding='utf-8')
     first = '// ---------- What is drawn into the swapchain image' if new else '// ---------- Pre-rotation: the rotated copy into the swapchain image'
@@ -45,7 +45,7 @@ def program(new: bool, headers: Path) -> str:
     scaling = between(present, '    const PnVkbPresentTarget to = {' if new else '    if (crt && crt_ready(g_swap_fmt)', '    } else vka_img_barrier(cb, ' + ('(VkImage)g_sc' if new else 'g_simg[idx]')) + '    }\n'
     head, rest = frame.split('// ---------- DRAWING\n')
     middle, tail = rest.split('// ---------- SCALING\n')
-    includes = ''.join(f'#include "{name}"\n' for name in (HEADERS[:1] if new else HEADERS))
+    includes = ''.join(f'#include "{name}"\n' for name in (() if new else HEADERS))
     return ('#define NEW 1\n' if new else '') + head + includes + drawing + middle + scaling + tail
 
 

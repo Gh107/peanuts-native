@@ -87,3 +87,67 @@ pub unsafe extern "C" fn pn_vkb_lsfg31_ready(
     unsafe { say(why, size, text) }
     answer
 }
+
+fn readiness(d: &super::PnVkbFgDevice) -> rt_framegen::PnLsfgReadiness {
+    // Each of R8, RGBA8 and RGBA16F must support both operations.
+    let storage = d.formats & 0x2 != 0; // VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT
+    let linear = d.formats & 0x1000 != 0; // VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+    rt_framegen::readiness::evaluate_readiness(&rt_framegen::PnLsfgReadinessInput {
+        shader_float16: d.float16,
+        storage_extended_formats: d.extended_formats,
+        storage_write_without_format: d.any_format_writes,
+        storage_r8: storage,
+        storage_rgba8: storage,
+        storage_rgba16f: storage,
+        linear_filter_r8: linear,
+        linear_filter_rgba8: linear,
+        linear_filter_rgba16f: linear,
+        has_null_descriptor: d.null_descriptor,
+        force_no_null_desc: d.force_dummy,
+        group_threads: d.group_threads,
+        shared_bytes: d.shared_bytes,
+        ..Default::default()
+    })
+    .status
+}
+
+/// Checks LSFG 3.1 before loading the DLL or reusing its modules.
+///
+/// # Safety
+/// `why` is null or has `size` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_lsfg31_check(why: *mut c_char, size: c_int) -> c_int {
+    use rt_framegen::PnLsfgReadiness::*;
+    let Some(d) = lock(&super::DEVICE).as_ref().map(|d| d.own) else {
+        return 0;
+    };
+    let miss = match readiness(&d) {
+        Ready => return 1,
+        ReadyDummyDescFallback => {
+            let suffix = if d.force_dummy {
+                " (DM_VK_FORCE_NO_NULL_DESC=1)"
+            } else {
+                ""
+            };
+            super::message(
+                false,
+                format!(
+                    "lsfg: nullDescriptor unavailable{suffix}, using 1x1 zeroed dummy descriptor fallback"
+                ),
+            );
+            return 1;
+        }
+        MissingFloat16 => "shaderFloat16",
+        MissingStorageFormat => {
+            "storage images of R8, RGBA8 or RGBA16F, or writes to them without a format"
+        }
+        MissingLinearFilter => "filtered images of R8, RGBA8 or RGBA16F",
+        SmallGroups => {
+            "threads in a compute group or shared memory (LSFG 3.1 needs 1024 threads and 12 KiB)"
+        }
+        DisabledBuild => return 0,
+    };
+    // SAFETY: per contract.
+    unsafe { say(why, size, &format!("the GPU lacks {miss}")) }
+    0
+}

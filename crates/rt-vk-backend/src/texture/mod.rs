@@ -30,6 +30,7 @@ mod read;
 mod registry;
 mod rest;
 mod samplers;
+mod scale_marks;
 mod scratch;
 mod starved;
 #[cfg(unix)]
@@ -65,6 +66,7 @@ pub use pool::*;
 pub use read::*;
 pub use registry::*;
 pub use samplers::*;
+pub(crate) use scale_marks::stalled as scale_changes_stalled;
 pub(crate) use scratch::key_ahead;
 pub use tiled_wb::*;
 pub use upload::*;

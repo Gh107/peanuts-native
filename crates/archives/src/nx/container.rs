@@ -225,7 +225,7 @@ pub(crate) fn pfs0(files: &[(&str, &[u8])], hfs: bool) -> Vec<u8> {
     for (name, bytes) in files {
         let mut e = vec![0u8; es];
         e[0..8].copy_from_slice(&(data.len() as u64).to_le_bytes());
-        e[8..16].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        e[8..16].copy_from_slice(&bytes.len().to_le_bytes());
         e[16..20].copy_from_slice(&(strings.len() as u32).to_le_bytes());
         tab.extend(e);
         strings.extend(name.as_bytes());

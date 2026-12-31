@@ -22,10 +22,10 @@ void vka_shlib_close(vka_shlib *L);
 const dmsh_vk_entry *vka_shlib_find(const vka_shlib *L, uint64_t key);   // NULL = not in the library
 const dmsh_vk_module *vka_shlib_module(const vka_shlib *L, const dmsh_vk_entry *e, int variant);   // NULL = no module of that variant
 uint64_t vka_shlib_entry_hash(const vka_shlib *L, const dmsh_vk_entry *e);
-static inline const dmsh_vk_bind *vka_shlib_binds(const vka_shlib *L, const dmsh_vk_entry *e) { return L->bind + e->bind; }
-static inline uint64_t vka_shlib_c1_off(const dmsh_vk_entry *e) { return (uint64_t)e->c1_off_hi << 32 | e->c1_off; }
-static inline uint64_t vka_shlib_mod_off(const dmsh_vk_module *m) { return (uint64_t)m->off_hi << 32 | m->off; }
-static inline const uint8_t *vka_shlib_c1(const vka_shlib *L, const dmsh_vk_entry *e) { return e->c1_len ? L->blob + vka_shlib_c1_off(e) : NULL; }
+const dmsh_vk_bind *vka_shlib_binds(const vka_shlib *L, const dmsh_vk_entry *e);
+uint64_t vka_shlib_c1_off(const dmsh_vk_entry *e);
+uint64_t vka_shlib_mod_off(const dmsh_vk_module *m);
+const uint8_t *vka_shlib_c1(const vka_shlib *L, const dmsh_vk_entry *e);
 void vka_shlib_str(const char field[16], char out[17]);
 // The caller frees the returned words, including any HAL replacement.
 size_t ZSTD_decompress(void *, size_t, const void *, size_t);

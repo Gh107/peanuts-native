@@ -92,7 +92,7 @@ In [images.rs](../../../../crates/rt-vk-backend/src/texture/images.rs):
 - **Format-list view usage (`view_formats.rs`):** `pn_tex_view_usage` continues to strip `VK_IMAGE_USAGE_STORAGE_BIT` from views whose format lacks storage support (such as `RGB9E5` itself), while preserving storage usage on the `R32_UINT` view.
 - **Image families (`rt-memory` `imgfam.rs`):** images of a family are made uncompressed for the same reason. There is one `VkImageCompressionControlEXT` for both, so the driver never gets two in one `pNext` chain.
 - **Bandwidth impact:** Because `needs_no_compression` returns `false` for non-storage images and for every format outside `{E5B9G9R9_UFLOAT_PACK32, R32_UINT + alias}`, normal color targets, sRGB twins, depth buffers, and plain storage textures keep full UBWC/AFBC compression.
-- **Zero-shared memory aliasing (`vka_imgmem.c`):** Zero-shared images rely on `VK_IMAGE_CREATE_ALIAS_BIT` and are unaffected by the guard; on `MaliStock` and `PowerVR`, `PN_QUIRK_NO_IMAGE_ALIASING` already suppresses both zero-shared and family aliasing independently.
+- **Zero-shared memory aliasing (`imgmem_plan/allocator.rs`):** Zero-shared images rely on `VK_IMAGE_CREATE_ALIAS_BIT` and are unaffected by the guard; on `MaliStock` and `PowerVR`, `PN_QUIRK_NO_IMAGE_ALIASING` already suppresses both zero-shared and family aliasing independently.
 
 ## The `pNext` chain
 

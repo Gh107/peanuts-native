@@ -7,8 +7,8 @@ fn main() {
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set"),
     );
-    let zstd_src = manifest_dir.join("../../third_party/zstd/zstddeclib.c");
-    println!("cargo:rerun-if-changed=../../third_party/zstd/zstddeclib.c");
+    let zstd_src = manifest_dir.join("../../third_party/zstd/zstd.c");
+    println!("cargo:rerun-if-changed=../../third_party/zstd/zstd.c");
 
     let mut build = cc::Build::new();
     build
@@ -16,8 +16,9 @@ fn main() {
         .warnings(false)
         .define("ZSTDLIB_VISIBILITY", Some(""))
         .define("ZSTDERRORLIB_VISIBILITY", Some(""))
+        .define("ZDICTLIB_VISIBILITY", Some(""))
         .flag_if_supported("-fvisibility=hidden");
-    build.compile("zstddec");
+    build.compile("zstd");
 
     // the importer's icon (src/import/icon.rs): stb's two headers are C files of their own when these names are set
     for (file, define) in [

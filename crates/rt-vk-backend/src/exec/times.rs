@@ -771,6 +771,7 @@ pub extern "C" fn pn_vkb_times_report_stamp(cmd: *mut c_void, query: u32, top: b
 pub extern "C" fn pn_vkb_times_stall() {
     with(|h, d| {
         EXEC.times.stall(h, d);
+        crate::texture::scale_changes_stalled();
         let (frame, ran) = EXEC.times.stuck(d).unwrap_or_default();
         crate::diag::lost_stall(frame, ran);
     });

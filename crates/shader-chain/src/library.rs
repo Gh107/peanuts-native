@@ -171,6 +171,27 @@ pub fn write_library(
     entries: impl IntoIterator<Item = LibraryEntryInput>,
     cancel: Option<&AtomicBool>,
 ) -> Result<(u64, usize, usize), ShaderChainError> {
+    write_library_with_check(
+        path,
+        meta,
+        entries,
+        cancel,
+        None::<&dyn Fn(&Path) -> Result<(), ShaderChainError>>,
+    )
+}
+
+/// As [`write_library`], running `pre_rename_check(&tmp_path)` after `sync_all()` and before
+/// renaming `<path>.tmp` into place so corrupt or invalid libraries never replace a good file.
+pub fn write_library_with_check<F>(
+    path: &Path,
+    meta: &LibraryHeaderMeta,
+    entries: impl IntoIterator<Item = LibraryEntryInput>,
+    cancel: Option<&AtomicBool>,
+    pre_rename_check: Option<&F>,
+) -> Result<(u64, usize, usize), ShaderChainError>
+where
+    F: Fn(&Path) -> Result<(), ShaderChainError> + ?Sized,
+{
     let mut items: Vec<LibraryEntryInput> = entries.into_iter().collect();
     items.sort_by_key(|e| e.key);
     for w in items.windows(2) {
@@ -356,6 +377,15 @@ pub fn write_library(
             "written library size mismatch (expected {total_size}, actual {actual_size})"
         )));
     }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
+    if let Some(check) = pre_rename_check {
+        check(&tmp)?;
+    }
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
     fs::rename(&tmp, path)?;
     guard.disarm();
     Ok((total_size, ne as usize, nm as usize))
@@ -369,6 +399,19 @@ pub fn write_index_json<'a>(
     game: &str,
     inputs: &str,
     shaders: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+) -> Result<(), ShaderChainError> {
+    write_index_json_with_cancel(path, chain, vk_chain, game, inputs, shaders, None)
+}
+
+/// As [`write_index_json`], polling `cancel` between entries.
+pub fn write_index_json_with_cancel<'a>(
+    path: &Path,
+    chain: &str,
+    vk_chain: &str,
+    game: &str,
+    inputs: &str,
+    shaders: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), ShaderChainError> {
     ensure_parent_dir(path)?;
     let tmp = temp_sibling_path(path);
@@ -387,6 +430,9 @@ pub fn write_index_json<'a>(
         w.write_all(b",\"shaders\":{")?;
         let mut first = true;
         for (key, value) in shaders {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(ShaderChainError::Cancelled);
+            }
             if !first {
                 w.write_all(b",")?;
             }
@@ -616,6 +662,9 @@ impl LibraryReader {
     }
 
     /// Reads entry `i` and computes its `DMVKENT1` entry hash.
+    ///
+    /// For `DMSH_VK_CODEC_ZSTD`, decompression is strictly capped to
+    /// `module.size.min(MAX_MODULE_DECOMPRESSED_BYTES)` regardless of the caller's fallback closure.
     pub fn hash_of<F>(
         &self,
         idx: usize,
@@ -627,8 +676,23 @@ impl LibraryReader {
         let raw = self.entry(idx)?;
         let mut decomp: Vec<(u32, Vec<u8>)> = Vec::with_capacity(raw.modules.len());
         for m in &raw.modules {
-            let bytes = decode_module_bytes(&m.stored, m.codec, decompress)?;
-            if bytes.len() != m.size as usize {
+            let raw_size = m.size as usize;
+            if raw_size > MAX_MODULE_DECOMPRESSED_BYTES {
+                return Err(ShaderChainError::Format(format!(
+                    "{}: entry {}: module {} claims {} bytes, exceeds limit {}",
+                    self.path.display(),
+                    raw.key,
+                    m.variant,
+                    m.size,
+                    MAX_MODULE_DECOMPRESSED_BYTES
+                )));
+            }
+            let bytes = if m.codec == DMSH_VK_CODEC_ZSTD {
+                zstd_decompress_module_with_limit(&m.stored, m.codec, raw_size)?
+            } else {
+                decode_module_bytes(&m.stored, m.codec, decompress)?
+            };
+            if bytes.len() != raw_size {
                 return Err(ShaderChainError::Format(format!(
                     "{}: entry {}: module {} is {} bytes, record says {}",
                     self.path.display(),
@@ -662,6 +726,31 @@ impl LibraryReader {
     }
 }
 
+/// Upper bound for decompressing a single SPIR-V module payload (256 MiB).
+pub const MAX_MODULE_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
+/// Decompresses a `DMSH_VK_CODEC_ZSTD` module payload using `archives::zstd_decompress_with_limit`,
+/// strictly enforcing `max_bytes`.
+pub fn zstd_decompress_module_with_limit(
+    stored: &[u8],
+    codec: u8,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ShaderChainError> {
+    if codec != DMSH_VK_CODEC_ZSTD {
+        return Err(ShaderChainError::Format(format!(
+            "unexpected codec {codec}"
+        )));
+    }
+    archives::zstd_decompress_with_limit(stored, max_bytes)
+        .map_err(|e| ShaderChainError::Format(format!("zstd decompress: {e}")))
+}
+
+/// Decompresses a `DMSH_VK_CODEC_ZSTD` module payload using `archives::zstd_decompress_with_limit`
+/// capped to [`MAX_MODULE_DECOMPRESSED_BYTES`].
+pub fn zstd_decompress_module(stored: &[u8], codec: u8) -> Result<Vec<u8>, ShaderChainError> {
+    zstd_decompress_module_with_limit(stored, codec, MAX_MODULE_DECOMPRESSED_BYTES)
+}
+
 /// Decodes a module payload according to its codec (`CODEC_RAW` or `CODEC_ZSTD`).
 pub fn decode_module_bytes<F>(
     stored: &[u8],
@@ -689,6 +778,20 @@ where
     D: Fn(&[u8], u8) -> Result<Vec<u8>, ShaderChainError> + Sync,
     V: Fn(&[u8]) -> Result<(), String> + Sync,
 {
+    verify_library_with_cancel(path, decompress, validator, None)
+}
+
+/// As [`verify_library`], polling `cancel` during entry scanning and parallel module checks.
+pub fn verify_library_with_cancel<D, V>(
+    path: &Path,
+    decompress: D,
+    validator: Option<V>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<String>, ShaderChainError>
+where
+    D: Fn(&[u8], u8) -> Result<Vec<u8>, ShaderChainError> + Sync,
+    V: Fn(&[u8]) -> Result<(), String> + Sync,
+{
     let reader = LibraryReader::open(path)?;
     let mut bad = Vec::new();
     let h = reader.header;
@@ -703,6 +806,9 @@ where
     let mut mbuf = [0u8; DMSH_VK_MOD_SIZE];
 
     for i in 0..h.entry_count as usize {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(ShaderChainError::Cancelled);
+        }
         f.seek(SeekFrom::Start(
             u64::from(h.entry_off) + (i * DMSH_VK_ENTRY_SIZE) as u64,
         ))?;
@@ -771,6 +877,9 @@ where
     let mod_errs: Vec<String> = jobs
         .par_iter()
         .filter_map(|(tag, at, stored_len, raw_size, codec)| {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Some(format!("{tag}: cancelled"));
+            }
             let mut rf = match File::open(path) {
                 Ok(rf) => rf,
                 Err(e) => return Some(format!("{tag}: open: {e}")),
@@ -782,9 +891,22 @@ where
             if let Err(e) = rf.read_exact(&mut buf) {
                 return Some(format!("{tag}: read: {e}"));
             }
-            let spv = match decode_module_bytes(&buf, *codec, &decompress) {
-                Ok(s) => s,
-                Err(e) => return Some(format!("{tag}: {e}")),
+            let max_bytes = (*raw_size as usize).min(MAX_MODULE_DECOMPRESSED_BYTES);
+            if *raw_size as usize > MAX_MODULE_DECOMPRESSED_BYTES {
+                return Some(format!(
+                    "{tag}: claims {raw_size} bytes, exceeds limit {MAX_MODULE_DECOMPRESSED_BYTES}"
+                ));
+            }
+            let spv = if *codec == DMSH_VK_CODEC_ZSTD {
+                match zstd_decompress_module_with_limit(&buf, *codec, max_bytes) {
+                    Ok(s) => s,
+                    Err(e) => return Some(format!("{tag}: {e}")),
+                }
+            } else {
+                match decode_module_bytes(&buf, *codec, &decompress) {
+                    Ok(s) => s,
+                    Err(e) => return Some(format!("{tag}: {e}")),
+                }
             };
             if spv.len() != *raw_size as usize || spv.len() < 4 || spv[..4] != magic_bytes {
                 return Some(format!("{tag}: not SPIR-V of {raw_size} bytes"));
@@ -799,6 +921,9 @@ where
         })
         .collect();
     bad.extend(mod_errs);
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ShaderChainError::Cancelled);
+    }
     Ok(bad)
 }
 

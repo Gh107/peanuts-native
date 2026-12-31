@@ -4,8 +4,10 @@
 
 mod crt;
 mod fsr;
+mod rotate;
 mod sgsr;
 
 pub use crt::CRT;
 pub use fsr::{EASU, RCAS, VERTEX};
+pub use rotate::{ROT_FRAG, ROT_VERT};
 pub use sgsr::SGSR;

@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 
 if __package__:
-    from .native_tools import HOST_CC, ROOT
+    from .native_tools import HOST_CC, ROOT, host_hal_lib
 else:
-    from native_tools import HOST_CC, ROOT
+    from native_tools import HOST_CC, ROOT, host_hal_lib
 
 SOURCE = "engine/gfx/vk_android/vka_dev.c"
 WAITS = "    vka_wait_done(vka_fence_queued(), UINT64_MAX);"
@@ -33,7 +33,7 @@ class FenceRing(unittest.TestCase):
             (Path(tmp) / "fences.inc").write_text("".join(parts), encoding="utf-8")
             exe = Path(tmp) / "fences"
             subprocess.run([HOST_CC, "-std=gnu11", "-D_GNU_SOURCE", "-w", "-O1", "-g", ROOT / "tests/native/t_fence_ring.c", f"-I{tmp}", f"-I{ROOT / 'engine/gfx/vk_android'}",
-                            f"-I{ROOT / 'third_party/vulkan-headers/include'}", "-o", exe, "-lpthread"], check=True)
+                            f"-I{ROOT / 'third_party/vulkan-headers/include'}", "-o", exe, host_hal_lib(), "-lpthread", "-ldl", "-lm"], check=True)
             return [subprocess.run([exe, str(seed)], capture_output=True, text=True, timeout=90) for seed in seeds]
 
     def test_every_effect_runs_once_and_in_order(self) -> None:

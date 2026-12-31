@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_shlib_binds			moved	crates/rt-pso/src/shader_library/access.rs::vka_shlib_binds	engine/host/tests/t_android_shlib.c::main	
+function	vka_shlib_c1			moved	crates/rt-pso/src/shader_library/access.rs::vka_shlib_c1	engine/host/tests/t_android_shlib.c::main	
+function	vka_shlib_c1_off			moved	crates/rt-pso/src/shader_library/access.rs::vka_shlib_c1_off	engine/host/tests/t_android_shlib.c::main	
+function	vka_shlib_mod_off			moved	crates/rt-pso/src/shader_library/access.rs::vka_shlib_mod_off	engine/host/tests/t_android_shlib.c::main	

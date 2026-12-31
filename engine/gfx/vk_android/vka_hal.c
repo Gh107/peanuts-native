@@ -191,10 +191,10 @@ void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
     if (!caps) return;
     g_init_caps = *caps;
     g_init_ram_avail_mb = read_ram_available_mb();
-
     int force_shadow = 0;
     int force_bcn_fb = 0;
 #if defined(__ANDROID__)
+    pn_vkb_imgmem_device(V.max_alloc, (PnVkbFn)vk.vkGetImageMemoryRequirements2);
     vka_rt_hal_force_flags(&force_shadow, &force_bcn_fb);
     g_caps_off = pn_hal_caps_off(vka_rt_str(PnConfigStrId_CapsOff), &V.null_desc, &V.divisor, &V.dual_src, &V.logic_op);   // DM_VK_CAPS_OFF (a diagnosis)
 #endif

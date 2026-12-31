@@ -11,6 +11,8 @@ mod lsfg31;
 #[cfg(test)]
 mod tests;
 mod times;
+mod zerofg;
+pub use zerofg::*;
 /// cbindgen:ignore
 pub(crate) mod vk;
 
@@ -43,6 +45,13 @@ pub struct PnVkbFgDevice {
     pub dll: *const c_char,
     /// `shaderFloat16`: without it LSFG 4 computes with 32 bits.
     pub halves: bool,
+    /// LSFG 3.1 uses the reported feature even when LSFG 4 is forced to FP32.
+    pub float16: bool,
+    pub extended_formats: bool,
+    pub null_descriptor: bool,
+    pub force_dummy: bool,
+    /// Optimal tiling features common to R8, RGBA8 and RGBA16F.
+    pub formats: u32,
     /// `shaderStorageImageWriteWithoutFormat`, which it cannot do without.
     pub any_format_writes: bool,
     /// `maxComputeWorkGroupInvocations`, `maxComputeSharedMemorySize`, `maxPerStageDescriptorStorageImages`.
@@ -486,13 +495,13 @@ pub struct PnVkbFgBackend {
     slots: c_int,
     uses_flow: c_int,
     load: unsafe extern "C" fn(*mut c_char, c_int) -> c_int,
-    ready: unsafe extern "C" fn(*mut c_char, c_int) -> c_int,
+    ready: Option<unsafe extern "C" fn(*mut c_char, c_int) -> c_int>,
     build: unsafe extern "C" fn(PnVkbFgSize, c_int, *const *const PnTexImg, *const u64) -> c_int,
     begin: unsafe extern "C" fn(*mut c_void),
     input: unsafe extern "C" fn(u64) -> u64,
     record: unsafe extern "C" fn(*mut c_void, u32, u64, c_int, usize) -> usize,
     free: unsafe extern "C" fn(),
-    debug_images: unsafe extern "C" fn(*mut PnVkbFgDebugImage, c_int) -> c_int,
+    debug_images: Option<unsafe extern "C" fn(*mut PnVkbFgDebugImage, c_int) -> c_int>,
 }
 
 // SAFETY: constants and functions that lock what they share.
@@ -505,11 +514,19 @@ pub static vka_fg_lsfg4: PnVkbFgBackend = PnVkbFgBackend {
     slots: SLOTS as c_int,
     uses_flow: 1,
     load,
-    ready,
+    ready: Some(ready),
     build,
     begin,
     input,
     record,
     free,
-    debug_images,
+    debug_images: Some(debug_images),
 };
+
+fn message(error: bool, line: String) {
+    if let (Some((host, _)), Ok(line)) = (replay(), CString::new(line)) {
+        let print = if error { host.red } else { host.log };
+        // SAFETY: the message outlives the call.
+        unsafe { print(line.as_ptr()) }
+    }
+}

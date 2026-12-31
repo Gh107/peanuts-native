@@ -236,6 +236,11 @@ public class JSONArray {
         if (!(v instanceof JSONObject)) throw new JSONException("Not a JSONObject at " + index);
         return (JSONObject) v;
     }
+    public String getString(int index) {
+        Object v = items.get(index);
+        if (!(v instanceof String)) throw new JSONException("Not a String at " + index);
+        return (String) v;
+    }
 }
 """
 
@@ -334,7 +339,9 @@ public final class RustPackBridgeJvmTest {
         check(cr.engineBaseline == 4 && cr.bytesWritten > 0, "bad compile result");
 
         // 3. Mocked RustPackBridge Backend round-trip.
+        String canBuildOkJson = Files.readString(opsDir.resolve("can_build.json"), StandardCharsets.UTF_8);
         RustPackBridge bridge = new RustPackBridge(new RustPackBridge.Backend() {
+            @Override public String canBuild(String in, String prof, String env) { return canBuildOkJson; }
             @Override public String splitShaders(String in, String out, String mode) { return splitOkJson; }
             @Override public String extractArchive(String arch, String out, String flt) { return extractOkJson; }
             @Override public String rewriteNso(String nso, String out, String mod, String tgt) { return rewriteOkJson; }
@@ -342,6 +349,13 @@ public final class RustPackBridgeJvmTest {
             @Override public String compileProfile(String rt, String out) { return compileOkJson; }
         });
 
+        RustPackBridge.CanBuildResult cb = bridge.canBuild(opsDir.toFile(), null, java.util.Map.of("FOO", "bar"));
+        check("native".equals(cb.mode) && "dir".equals(cb.inputKind) && cb.isNative() && cb.isBuildable(), "bridge canBuild mode/kind");
+        check(!cb.needsOodle && !cb.needsRuntimeCapture && cb.reasons.isEmpty() && cb.missingFormats.isEmpty(), "bridge canBuild flags");
+        RustPackBridge.CanBuildResult hybridCb = RustPackBridge.parseCanBuildJson(
+            "{\"mode\":\"hybrid_python_split\",\"input_kind\":\"nup\",\"reasons\":[\"ue3\"],\"missing_formats\":[\"ue3_oodle\"],\"needs_oodle\":true,\"needs_runtime_capture\":false,\"native_import_available\":true}");
+        check(!hybridCb.isNative() && hybridCb.isBuildable() && hybridCb.needsOodle, "hybrid canBuild parse");
+        check(hybridCb.reasons.size() == 1 && "ue3_oodle".equals(hybridCb.missingFormats.get(0)), "hybrid canBuild arrays");
         check(bridge.splitShaders(new File("in.romfs"), new File("out"), null).uniqueCount == 2, "bridge split");
         check(bridge.extractArchive(new File("in.romfs"), new File("out"), null).extractedFiles == 1, "bridge extract");
         check(bridge.rewriteNso(new File("main.nso"), new File("out"), "main", "android").patchedSha256.length() == 64, "bridge rewrite");
@@ -395,6 +409,24 @@ class RustPackBridgeTests(unittest.TestCase):
             ]
             cargo_res = subprocess.run(cargo_cmd, cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(cargo_res.returncode, 0, cargo_res.stdout + cargo_res.stderr)
+
+            cb_cmd = [
+                "cargo",
+                "run",
+                "--manifest-path",
+                str(ROOT / "crates/Cargo.toml"),
+                "-p",
+                "peanuts-pack",
+                "--locked",
+                "--offline",
+                "--",
+                "can-build",
+                str(ops_dir),
+                "--json",
+            ]
+            cb_res = subprocess.run(cb_cmd, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(cb_res.returncode, 0, cb_res.stdout + cb_res.stderr)
+            (ops_dir / "can_build.json").write_text(cb_res.stdout, encoding="utf-8")
 
             json_pkg = d / "src/org/json"
             json_pkg.mkdir(parents=True)
