@@ -21,6 +21,7 @@
 #       ROMANCE OF THE THREE KINGDOMS 8 REMAKE's newer RDB keeps them in .fdata files (a PDRK header, then IDRK entries of zlib or LZ4 chunks)
 #   · SPKG (the older KTGL of Fire Emblem: Three Houses): shader packages of G2S containers, loose and inside the LINKDATA archive DATA0.bin / DATA1.bin, see kt_shaders and linkdata_jobs
 #       DEAD OR ALIVE Xtreme 3 Scarlet's data_NN.lnk carry their index inside, with entries of 0x10-aligned zlib chunks, see linkdata_entries and kt_lnk   # PEANUTS(upstream-candidate)
+#   - .ZL_ (KTGL chunked zlib stage packages, Marvel Ultimate Alliance 3: The Black Order): see kt_zl and plain_blob
 #   · SDF (Capcom's RE Engine, Monster Hunter Rise): shader definitions inside the PAK archives (KPKA, entries zstd / deflate compressed), only the newest copy of each path, see kpka_jobs and sdf_shaders
 #   · Trinity packs (Game Freak, Pokémon Legends: Z-A): BNSH inside the files of arc/data.trpfs (Oodle Mermaid, decoded by the game's own decoder in the Mac host), see trpfs_jobs and trinity_shaders
 #   · SPK (Capcom's MT Framework, The Great Ace Attorney Chronicles): the shader package inside an ARC archive (zlib entries), code area + control section per shader, see mtarc_members and mtspk_shaders
@@ -1051,6 +1052,28 @@ def gust_gz(d):
         if not z.eof or z.unused_data: return None
         o += n
     return None
+
+def kt_zl(d):
+    """Koei Tecmo's KTGL '.ZL_' chunked zlib (Marvel Ultimate Alliance 3: The Black Order's STAGE/ST*/ST*.pktf.ZL_ stage shader packages): u32 inflated length,
+    then chunks of a u32 stored length and one zlib stream (up to 32 KB inflated each, the last shorter), ended by a zero length at the end of the file.
+    → the inflated data, or None when d is not in that form"""
+    import zlib
+    if len(d) < 8: return None
+    total = struct.unpack_from('<I', d, 0)[0]
+    o, out, got = 4, [], 0
+    while True:
+        if o + 4 > len(d): return None
+        n = struct.unpack_from('<I', d, o)[0]; o += 4
+        if not n: break
+        if o + n > len(d) or d[o] != 0x78: return None
+        z = zlib.decompressobj()
+        try: part = z.decompress(d[o:o + n])
+        except zlib.error: return None
+        if not z.eof or z.unused_data or len(part) > 0x8000: return None
+        got += len(part)
+        if got > total: return None
+        out.append(part); o += n
+    return b''.join(out) if got == total and o == len(d) else None
 
 def kt_shaders(d, label, out):
     """Three Houses' KTGL keeps its shaders in SPKG packages (patch*/nx/shader/*.spkg, and 132 entries of DATA1.bin), each holding G2S containers ('_S2G3000', as in Age of Calamity) of GLSLC outputs,
@@ -4932,7 +4955,7 @@ def scan_whole(path, rel, head, found, trees):   # scan_file_in for a file no ar
 def plain_blob(path, rel, head):
     """A file of no archive reader's, read as scan_file_in's last branch reads it: zstd by its magic (Paper Mario: The Thousand-Year Door names its zstd files .zst: 8,726, its shaders
     among them), standard gzip (Skyward Sword HD's Shaders.arc.gz wraps paired GLSLC outputs; the later probes see the decoded bytes, not the gzip timestamp), Gust's chunked zlib (gust_gz),
-    HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames; read raw, the split found 121 shaders and the game
+    Koei Tecmo's KTGL '.ZL_' chunked zlib (kt_zl), HAL's .cmp containers (Kirby and the Forgotten Land: 7,201 of them, 5,121 zstd frames with 19,364 BNSH inside and 2,080 LZ4 frames; read raw, the split found 121 shaders and the game
     asked for 900 it did not have), Yaz0. → (the bytes, kind): kind 'monolith' for a loose Monolith container (HCPS / XBC1 / DRSM / cmp-zlib, which Xenoblade DE ships without an ARH/ARD
     archive; the generic prefilter would drop even HCPS), 'phyre' for a Phyre program, else None (the bytes then unsized and Yaz0-decoded, for the probes that follow)"""
     if head[:4] == ZSTD_MAGIC: d = unzs(path)
@@ -4941,6 +4964,7 @@ def plain_blob(path, rel, head):
     if d[:4] == b'SHN!': return d, 'shn'   # PEANUTS: upstream's shader archive of its own reader (shn_shaders), asked before the gzip probe as upstream's scan_whole asked
     if d[:3] == b'\x1f\x8b\x08': d = ungzip(d, '/' + rel); head = d[:16]
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z
+    if path.lower().endswith('.zl_') and (z := kt_zl(d)) is not None: d = z; head = d[:16]
     if d[:4] in (b'HCPS', b'xbc1', b'DRSM') or d[:8] == b'cmp\0zlib': return d, 'monolith'
     if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC: return d, 'phyre'
     if head[:4] != ZSTD_MAGIC and head[4:8] in (ZSTD_MAGIC, LZ4_FRAME_MAGIC): d = unsized(d, '/' + rel)

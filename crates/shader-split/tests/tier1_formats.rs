@@ -10,7 +10,10 @@ use std::process::Command;
 
 use archives::arh::{build_arh1, build_arh2, build_cmp_zlib, build_xbc1};
 use archives::cpk::{build_cpk, CpkBuildEntry};
-use archives::ktgl::{build_idrk_entry, build_kt_gz, DOK_MAGIC, G2S_MAGIC, PDRK_MAGIC, SPKG_MAGIC};
+use archives::ktgl::{
+    build_idrk_entry, build_kt_gz, build_kt_zl, decompress_kt_zl, DOK_MAGIC, G2S_MAGIC, PDRK_MAGIC,
+    SPKG_MAGIC,
+};
 use archives::lz4_block::compress_lz4_block;
 use archives::nx::read_at::ReadAt;
 use archives::ue3::{build_ue3_chunk, BMSG_MAGIC, DNBC_MAGIC, UE3_TAG};
@@ -608,6 +611,97 @@ fn arh_case_insensitive_pairing_and_orphan_fail_closed() {
         "expected orphan ARH fail-closed error, got {err:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kt_zl_stage_package_scanner_and_python_parity() {
+    let (v_ctl, v_code) = make_stage_shader(1, 0x8888, 0x100);
+    let k_vs = skey(&v_ctl, &v_code, (0, 0));
+    let raw = wrap_glslc(&v_ctl, &v_code);
+    let zl = build_kt_zl(&raw, 0x8000);
+    assert_eq!(decompress_kt_zl(&zl, 1024 * 1024).unwrap().unwrap(), raw);
+
+    for rel in ["STAGE/ST110/ST110.pktf.ZL_", "STAGE/ST110/ST110.pktf.zl_"] {
+        let mut col = ShaderCollector::new(SplitConfig::default());
+        scan_reader(
+            Cursor::new(&zl),
+            zl.len() as u64,
+            rel,
+            &format!("/{rel}"),
+            &mut col,
+            DEFAULT_MAX_BLOB_BYTES,
+        )
+        .unwrap();
+        assert!(col.unique_shaders().contains_key(&k_vs), "{rel}");
+    }
+
+    // Malformed `.zl_` data falls through to the loose scan of its original bytes.
+    let mut bad = zl.clone();
+    bad.pop();
+    let mut col_bad = ShaderCollector::new(SplitConfig::default());
+    scan_reader(
+        Cursor::new(&bad),
+        bad.len() as u64,
+        "STAGE/ST110/ST110.pktf.ZL_",
+        "/STAGE/ST110/ST110.pktf.ZL_",
+        &mut col_bad,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    assert!(col_bad.unique_shaders().is_empty());
+
+    let mut col_raw = ShaderCollector::new(SplitConfig::default());
+    scan_reader(
+        Cursor::new(&raw),
+        raw.len() as u64,
+        "STAGE/ST110/ST110.pktf.ZL_",
+        "/STAGE/ST110/ST110.pktf.ZL_",
+        &mut col_raw,
+        DEFAULT_MAX_BLOB_BYTES,
+    )
+    .unwrap();
+    assert!(col_raw.unique_shaders().contains_key(&k_vs));
+
+    let reg = ScannerRegistry::default_tier1();
+    let scanner = reg
+        .find("STAGE/ST110/ST110.pktf.ZL_", &zl[..4], zl.len() as u64)
+        .unwrap();
+    assert_eq!(scanner.name(), "kt_zl");
+    let mut cur = Cursor::new(&zl);
+    let mut col_reg = ShaderCollector::new(SplitConfig::default());
+    let ctx = ScanContext {
+        rel: "STAGE/ST110/ST110.pktf.ZL_",
+        label: "/STAGE/ST110/ST110.pktf.ZL_",
+        total_size: zl.len() as u64,
+        max_blob_bytes: DEFAULT_MAX_BLOB_BYTES,
+        depth: 0,
+    };
+    scanner.scan_reader(&mut cur, &ctx, &mut col_reg).unwrap();
+    assert!(col_reg.unique_shaders().contains_key(&k_vs));
+
+    let dir = temp_dir("kt_zl");
+    let zl_path = dir.join("ST110.pktf.ZL_");
+    std::fs::write(&zl_path, &zl).unwrap();
+    let py_script = r#"
+import json, sys
+sys.path.insert(0, 'packer')
+import shader_split as ss
+d = open(sys.argv[1], 'rb').read()
+z = ss.kt_zl(d)
+print(json.dumps({'len': len(z), 'prefix': z[:4].hex()}))
+"#;
+    if let Some(json) = run_python_parity(py_script, &[zl_path.to_str().unwrap()]) {
+        assert!(json.contains(&format!("\"len\": {}", raw.len())), "{json}");
+        assert!(
+            json.contains(&format!("\"prefix\": \"{}\"", hex(&raw[..4]))),
+            "{json}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[test]

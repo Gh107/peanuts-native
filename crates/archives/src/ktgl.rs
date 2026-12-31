@@ -2,8 +2,8 @@
 // Copyright (C) 2026 davdxpx
 //
 // Koei Tecmo KTGL container readers: IDRK/PDRK streaming RDB entry scanner,
-// SPKG/G2S/DOK constants, kt_gz chunked zlib decoder, and .lnk archive helpers.
-// Format refactored from packer/shader_split.py (idrk_entries, idrk_data, kt_gz, lnk_entries, kt_lnk).
+// SPKG/G2S/DOK constants, kt_gz and .ZL_ chunked zlib decoders, and .lnk archive helpers.
+// Format refactored from packer/shader_split.py (idrk_entries, idrk_data, kt_gz, kt_zl, lnk_entries, kt_lnk).
 
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -27,6 +27,8 @@ pub const DOK_MAGIC: [u8; 8] = *b"_DOK0000";
 
 /// Maximum chunk uncompressed size in IDRK chunked streams (16 KiB).
 pub const IDRK_CHUNK_MAX_BYTES: usize = 0x4000;
+/// Maximum chunk uncompressed size in KTGL `.ZL_` streams (32 KiB).
+pub const KTGL_ZL_CHUNK_MAX_BYTES: usize = 0x8000;
 
 /// Metadata for a single `IDRK0000` entry inside an RDB `.bin` / `.fdata` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,6 +364,100 @@ pub fn decompress_kt_gz(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
     Ok(Some(out))
 }
 
+fn inflate_kt_zl_chunk(stream: &[u8]) -> Option<Vec<u8>> {
+    if stream.first() != Some(&0x78) {
+        return None;
+    }
+    let mut dec = DecompressorOxide::new();
+    let mut out = vec![0u8; KTGL_ZL_CHUNK_MAX_BYTES];
+    let mut in_pos = 0usize;
+    let mut out_pos = 0usize;
+    let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+        | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    loop {
+        let (status, consumed, produced) =
+            decompress(&mut dec, &stream[in_pos..], &mut out, out_pos, flags);
+        in_pos += consumed;
+        out_pos += produced;
+        if status == miniz_oxide::inflate::TINFLStatus::Done {
+            break;
+        }
+        // Any remaining output past the 32 KiB chunk cap, or an incomplete stream, is invalid.
+        if status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput
+            || (status as i32) < 0
+            || (consumed == 0 && produced == 0)
+        {
+            return None;
+        }
+    }
+    if in_pos != stream.len() {
+        return None;
+    }
+    out.truncate(out_pos);
+    Some(out)
+}
+
+/// Decompresses a KTGL `.ZL_` chunked-zlib file: u32 total inflated length, then chunks of
+/// a u32 stored length and one complete zlib stream (at most 32 KiB inflated each), ended
+/// by a u32 zero at EOF. Returns `Ok(None)` when `d` is not in that exact form; a valid
+/// file whose inflated length exceeds `max_bytes` returns `SizeLimitExceeded`.
+pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, ArchiveError> {
+    if d.len() < 8 {
+        return Ok(None);
+    }
+    let total = u32::from_le_bytes(d[0..4].try_into().unwrap()) as usize;
+    let keep = total <= max_bytes;
+    let mut out = Vec::new();
+    if keep {
+        out.try_reserve_exact(total)
+            .map_err(|_| ArchiveError::SizeLimitExceeded {
+                format: "KTGL zl",
+                claimed: total as u64,
+                limit: max_bytes as u64,
+            })?;
+    }
+    let mut o = 4usize;
+    let mut got = 0usize;
+    loop {
+        let Some(header_end) = o.checked_add(4).filter(|&e| e <= d.len()) else {
+            return Ok(None);
+        };
+        let n = u32::from_le_bytes(d[o..header_end].try_into().unwrap()) as usize;
+        o = header_end;
+        if n == 0 {
+            break;
+        }
+        let Some(end) = o.checked_add(n).filter(|&e| e <= d.len()) else {
+            return Ok(None);
+        };
+        let Some(part) = inflate_kt_zl_chunk(&d[o..end]) else {
+            return Ok(None);
+        };
+        let Some(next_got) = got.checked_add(part.len()) else {
+            return Ok(None);
+        };
+        got = next_got;
+        if got > total {
+            return Ok(None);
+        }
+        if keep {
+            out.extend_from_slice(&part);
+        }
+        o = end;
+    }
+    if got != total || o != d.len() {
+        return Ok(None);
+    }
+    if !keep {
+        return Err(ArchiveError::SizeLimitExceeded {
+            format: "KTGL zl",
+            claimed: total as u64,
+            limit: max_bytes as u64,
+        });
+    }
+    Ok(Some(out))
+}
+
 /// Entry descriptor from a self-indexed KTGL `.lnk` archive (`b0NN`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LnkEntry {
@@ -554,6 +650,19 @@ pub fn build_kt_gz(payload: &[u8], chunk_size: usize) -> Vec<u8> {
     out
 }
 
+/// Builds a synthetic KTGL `.ZL_` chunked-zlib stream for tests.
+pub fn build_kt_zl(payload: &[u8], chunk_size: usize) -> Vec<u8> {
+    assert!(chunk_size > 0 && chunk_size <= KTGL_ZL_CHUNK_MAX_BYTES);
+    let mut out = (payload.len() as u32).to_le_bytes().to_vec();
+    for chunk in payload.chunks(chunk_size) {
+        let z = miniz_oxide::deflate::compress_to_vec_zlib(chunk, 6);
+        out.extend_from_slice(&(z.len() as u32).to_le_bytes());
+        out.extend_from_slice(&z);
+    }
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,5 +707,115 @@ mod tests {
             decompress_kt_gz(&gz, 1024),
             Err(ArchiveError::SizeLimitExceeded { format: "KTGL gz", .. })
         ));
+    }
+
+    #[test]
+    fn roundtrip_kt_zl_chunks_and_limits() {
+        let payload: Vec<u8> = (0..85_248u32).map(|i| (i % 251) as u8).collect();
+        let zl = build_kt_zl(&payload, KTGL_ZL_CHUNK_MAX_BYTES);
+        assert_eq!(
+            decompress_kt_zl(&zl, payload.len()).unwrap().unwrap(),
+            payload
+        );
+        let incompressible: Vec<u8> = (0..KTGL_ZL_CHUNK_MAX_BYTES as u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        let zl_full = build_kt_zl(&incompressible, KTGL_ZL_CHUNK_MAX_BYTES);
+        assert_eq!(
+            decompress_kt_zl(&zl_full, KTGL_ZL_CHUNK_MAX_BYTES)
+                .unwrap()
+                .unwrap(),
+            incompressible
+        );
+        assert_eq!(
+            decompress_kt_zl(&build_kt_zl(b"", 0x4000), 0)
+                .unwrap()
+                .unwrap(),
+            b""
+        );
+        assert!(matches!(
+            decompress_kt_zl(&zl, 1024),
+            Err(ArchiveError::SizeLimitExceeded {
+                format: "KTGL zl",
+                ..
+            })
+        ));
+        // A malformed stream with a large leading length is still not this format.
+        let mut malformed = (payload.len() as u32).to_le_bytes().to_vec();
+        malformed.extend_from_slice(&0u32.to_le_bytes());
+        assert!(decompress_kt_zl(&malformed, 1024).unwrap().is_none());
+        let mut bad_chunk = (payload.len() as u32).to_le_bytes().to_vec();
+        bad_chunk.extend_from_slice(&1u32.to_le_bytes());
+        bad_chunk.push(0x78);
+        assert!(decompress_kt_zl(&bad_chunk, 1024).unwrap().is_none());
+    }
+
+    #[test]
+    fn malformed_kt_zl_is_rejected() {
+        let payload: Vec<u8> = (0..64 * 1024).map(|i| (i % 251) as u8).collect();
+        let good = build_kt_zl(&payload, 0x4000);
+        let first_z_off = 8;
+        let mut bad_zlib = good.clone();
+        bad_zlib[first_z_off + 2] ^= 1;
+        let mut bad_header = good.clone();
+        bad_header[first_z_off] = 0x79;
+
+        let z = miniz_oxide::deflate::compress_to_vec_zlib(&payload[..0x4000], 6);
+        let mut trailing_zlib = (payload.len() as u32).to_le_bytes().to_vec();
+        trailing_zlib.extend_from_slice(&((z.len() + 4) as u32).to_le_bytes());
+        trailing_zlib.extend_from_slice(&z);
+        trailing_zlib.extend_from_slice(b"junk");
+        trailing_zlib.extend_from_slice(&good[4 + 4 + z.len()..]);
+
+        let mut past_file = (payload.len() as u32).to_le_bytes().to_vec();
+        past_file.extend_from_slice(&(good.len() as u32).to_le_bytes());
+        past_file.extend_from_slice(&good[8..]);
+
+        let mut total_large = good.clone();
+        total_large[0..4].copy_from_slice(&((payload.len() as u32) + 1).to_le_bytes());
+        let mut total_small = good.clone();
+        total_small[0..4].copy_from_slice(&((payload.len() as u32) - 1).to_le_bytes());
+
+        let mut no_terminator = good.clone();
+        no_terminator.truncate(good.len() - 4);
+        let mut trailing = good.clone();
+        trailing.push(b'x');
+        let mut truncated_chunk = good.clone();
+        let len = truncated_chunk.len();
+        truncated_chunk.truncate(len - 12);
+
+        let over_z =
+            miniz_oxide::deflate::compress_to_vec_zlib(&vec![0u8; KTGL_ZL_CHUNK_MAX_BYTES + 1], 6);
+        let mut over_cap = ((KTGL_ZL_CHUNK_MAX_BYTES + 1) as u32)
+            .to_le_bytes()
+            .to_vec();
+        over_cap.extend_from_slice(&(over_z.len() as u32).to_le_bytes());
+        over_cap.extend_from_slice(&over_z);
+        over_cap.extend_from_slice(&0u32.to_le_bytes());
+        let mut data_after_zero = 1u32.to_le_bytes().to_vec();
+        data_after_zero.extend_from_slice(&0u32.to_le_bytes());
+        data_after_zero.push(b'x');
+
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("empty", Vec::new()),
+            ("short", good[..4].to_vec()),
+            ("no terminator", no_terminator),
+            ("trailing bytes", trailing),
+            ("truncated chunk", truncated_chunk),
+            ("length past file", past_file),
+            ("total too large", total_large),
+            ("total too small", total_small),
+            ("bad zlib", bad_zlib),
+            ("bad header", bad_header),
+            ("bytes after zlib stream", trailing_zlib),
+            ("chunk over 32 KB", over_cap),
+            ("claimed data after zero", data_after_zero),
+        ];
+        for (name, bad) in cases {
+            assert!(
+                decompress_kt_zl(&bad, 1024 * 1024).unwrap().is_none(),
+                "{name} should be rejected"
+            );
+        }
     }
 }

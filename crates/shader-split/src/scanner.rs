@@ -77,13 +77,14 @@ impl ScannerRegistry {
     }
 
     /// Creates a registry populated with the Tier-1 streaming container scanners
-    /// (CRI CPK, Unreal Engine 3, Koei Tecmo SPKG/kt_gz, Koei Tecmo IDRK/PDRK,
+    /// (CRI CPK, Unreal Engine 3, Koei Tecmo SPKG/kt_gz, Koei Tecmo `.ZL_`, Koei Tecmo IDRK/PDRK,
     /// Monolith XBC1/HCPS loose entries, FromSoftware BDF3, Capcom KPKA,
     /// Capcom MT Framework ARC, Bezel Engine BEA/SCNE, and Game Freak Trinity ONEPACK).
     pub fn default_tier1() -> Self {
         let mut reg = Self::new();
         reg.register(cpk::CpkScanner);
         reg.register(ktgl::KtIdrkScanner);
+        reg.register(ktgl::KtZlScanner);
         reg.register(ktgl::KtSpkgScanner);
         reg.register(ue3::Ue3Scanner);
         reg.register(arh::MonolithXbcScanner);

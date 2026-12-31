@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// Koei Tecmo KTGL container scanners: SPKG / kt_gz (ssr_kt.py) and IDRK / PDRK (ssr_idrk.py).
+// Koei Tecmo KTGL container scanners: SPKG / kt_gz (ssr_kt.py), `.ZL_` (kt_zl) and IDRK / PDRK (ssr_idrk.py).
 // Integrates with extract/linkdata.rs helpers for GLSLC and nested archive scanning.
 
 use std::io::{Read, Seek};
 
 use archives::ktgl::{
-    IDRK_MAGIC, PDRK_MAGIC, SPKG_MAGIC, decompress_kt_gz, idrk_decode_to_vec, idrk_read_head,
-    scan_idrk_entries_reader,
+    IDRK_MAGIC, PDRK_MAGIC, SPKG_MAGIC, decompress_kt_gz, decompress_kt_zl, idrk_decode_to_vec,
+    idrk_read_head, scan_idrk_entries_reader,
 };
 use archives::scanner::read_bounded_vec;
 
@@ -94,6 +94,31 @@ impl ContainerScanner for KtSpkgScanner {
     ) -> Result<(), SplitError> {
         let data = read_bounded_vec(reader, "KTGL", 0, ctx.total_size, ctx.max_blob_bytes)?;
         scan_kt_blob(&data, ctx.label, out, ctx.max_blob_bytes)
+    }
+}
+
+/// [`ContainerScanner`] for KTGL `.ZL_` chunked-zlib stage packages.
+pub struct KtZlScanner;
+
+impl ContainerScanner for KtZlScanner {
+    fn name(&self) -> &'static str {
+        "kt_zl"
+    }
+
+    fn matches_head(&self, rel: &str, _head: &[u8], _total_size: u64) -> bool {
+        rel.to_ascii_lowercase().ends_with(".zl_")
+    }
+
+    fn scan_reader(
+        &self,
+        reader: &mut dyn ReadSeek,
+        ctx: &ScanContext<'_>,
+        out: &mut ShaderCollector,
+    ) -> Result<(), SplitError> {
+        let data = read_bounded_vec(reader, "KTGL", 0, ctx.total_size, ctx.max_blob_bytes)?;
+        let decoded = decompress_kt_zl(&data, ctx.max_blob_bytes)?;
+        let data: &[u8] = decoded.as_deref().unwrap_or(&data);
+        scan_blob_with_limit(data, ctx.label, out, ctx.max_blob_bytes)
     }
 }
 

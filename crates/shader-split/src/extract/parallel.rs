@@ -21,7 +21,7 @@ pub(super) fn candidate(rel: &str, size: u64, limit: usize) -> bool {
         && size <= limit.min(MAX_FILE) as u64
         && rel.rsplit_once('.').is_some_and(|(_, ext)| {
             [
-                "cmp", "cmpbin", "bnsh", "bfsha", "dksh", "glslc", "gz", "spkg",
+                "cmp", "cmpbin", "bnsh", "bfsha", "dksh", "glslc", "gz", "spkg", "zl_",
             ]
             .iter()
             .any(|s| ext.eq_ignore_ascii_case(s))
@@ -283,6 +283,11 @@ mod tests {
     #[test]
     fn candidate_obeys_both_limits() {
         assert!(candidate("shader.CMPBIN", MAX_FILE as u64, MAX_FILE));
+        assert!(candidate(
+            "STAGE/ST110/ST110.pktf.ZL_",
+            MAX_FILE as u64,
+            MAX_FILE
+        ));
         assert!(!candidate("shader.cmp", MAX_FILE as u64 + 1, MAX_BATCH));
         assert!(!candidate("shader.bnsh", 1025, 1024));
         assert!(!candidate("shader.cmp", 7, MAX_FILE));

@@ -73,10 +73,11 @@ pub use cpk::{
 };
 pub use error::ArchiveError;
 pub use ktgl::{
-    DOK_MAGIC, G2S_MAGIC, IDRK_CHUNK_MAX_BYTES, IDRK_MAGIC, IdrkEntry, LnkEntry, PDRK_MAGIC,
-    SPKG_MAGIC, build_idrk_entry, build_kt_gz, decompress_kt_gz, decompress_kt_lnk,
-    idrk_decode_to_vec, idrk_decode_to_writer, idrk_read_head, kt_gz_expanded_size,
-    parse_lnk_entries_reader, scan_idrk_entries_reader,
+    DOK_MAGIC, G2S_MAGIC, IDRK_CHUNK_MAX_BYTES, IDRK_MAGIC, IdrkEntry, KTGL_ZL_CHUNK_MAX_BYTES,
+    LnkEntry, PDRK_MAGIC, SPKG_MAGIC, build_idrk_entry, build_kt_gz, build_kt_zl,
+    decompress_kt_gz, decompress_kt_lnk, decompress_kt_zl, idrk_decode_to_vec,
+    idrk_decode_to_writer, idrk_read_head, kt_gz_expanded_size, parse_lnk_entries_reader,
+    scan_idrk_entries_reader,
 };
 pub use lz4_block::{
     compress_lz4_block, decompress_lz4_block, decompress_lz4_block_into, decompress_lz4_block_max,

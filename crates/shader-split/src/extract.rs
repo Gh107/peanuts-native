@@ -2633,6 +2633,12 @@ fn scan_stream<R: Read + Seek>(
     }
 
     let buf = into_bytes(reader, &head[..head_len])?;
+    if rel.to_ascii_lowercase().ends_with(".zl_") {
+        if let Some(decoded) = archives::ktgl::decompress_kt_zl(&buf, max_blob_bytes)? {
+            drop(buf);
+            return scan_blob_with_limit(&decoded, label, out, max_blob_bytes);
+        }
+    }
     if linkdata::loose(rel, &buf) {
         let mut buf = buf;
         let (data, base) = linkdata::decode_for_scan(&mut buf, label, max_blob_bytes, false)?;
