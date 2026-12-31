@@ -3,6 +3,9 @@
 # (its banner until about 45 s); Link then stands with Zelda walking ahead
 # capture: the frame regress.py capture records for regress.py replay (Link stands in the cave, after the banner)
 save	run
+# Android needs a copied opening-cave save under --saves/<title ID>/opening-cave for Continue.
+android_save	opening-cave
+# The A-button timings come from the Mac run. This route is untested on Android.
 keys	20:A*6/4
 secs	95
 quick	60
