@@ -295,11 +295,6 @@ const REPLAY: PnVkbExecHost = PnVkbExecHost {
     shadow_done,
 };
 
-const NO_CODE: PnVkbSpirv = PnVkbSpirv {
-    words: std::ptr::null(),
-    bytes: 0,
-};
-
 const PROOFS: Proofs = Proofs {
     bind: |_, generation| {
         *generation = world(|w| {
@@ -402,9 +397,6 @@ fn begin(kind: u32) -> Option<Device> {
             system_memory: kind >> 2 & 1 != 0,
             tick_ns: if on(4) { 52.083_332_f32.into() } else { 0.0 },
             depth_clear: 1,
-            fills: [NO_CODE; 3],
-            depth_copy: NO_CODE,
-            depth_resolve: NO_CODE,
             push_descriptors: false,
             proc_addr,
             fns: PnVkbExecFns {

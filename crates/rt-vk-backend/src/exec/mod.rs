@@ -25,6 +25,7 @@ macro_rules! call {
 type Site = (&'static std::ffi::CStr, u32);
 
 pub mod blits;
+mod clear_shaders;
 pub mod clears;
 pub mod completion;
 pub mod conditions;
@@ -314,11 +315,6 @@ pub struct PnVkbExecDevice {
     pub depth_clear: i32,
     /// Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
     pub tick_ns: f64,
-    /// Pixel shaders for float, unsigned and signed colour clears.
-    pub fills: [PnVkbSpirv; 3],
-    /// Pixel shaders for sampled depth and sample zero.
-    pub depth_copy: PnVkbSpirv,
-    pub depth_resolve: PnVkbSpirv,
     /// Descriptors are pushed; else the replay has sets.
     pub push_descriptors: bool,
     /// `vkGetDeviceProcAddr`, for what the replay's table has not.

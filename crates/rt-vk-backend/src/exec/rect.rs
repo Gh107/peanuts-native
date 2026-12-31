@@ -238,8 +238,8 @@ impl Rects {
             let set = d
                 .layout(STAGE_VERTEX | STAGE_PIXEL, PLACE_AND_VALUE as u32)
                 .and_then(|layout| {
-                    let codes = std::iter::once(&super::TRIANGLE).chain(&d.d.fills);
-                    let shaders: Result<Vec<u64>, i32> = codes.map(|c| d.shader(c)).collect();
+                    let codes = std::iter::once(super::TRIANGLE).chain(super::clear_shaders::FILLS);
+                    let shaders: Result<Vec<u64>, i32> = codes.map(|c| d.shader(&c)).collect();
                     Ok((layout, shaders?))
                 });
             match set {
