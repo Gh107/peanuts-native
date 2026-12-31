@@ -13,6 +13,8 @@ mod iostore;
 mod jvm;
 mod shader_save;
 mod touch_try;
+#[cfg(test)]
+mod worker_cpu;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;

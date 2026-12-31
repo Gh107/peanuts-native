@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Standalone Python 3.14 launcher for the on-device packer's pool workers.
 //! PackService runs <home>/bin/nxpack_worker through Android's linker64.
+#[cfg(target_os = "android")]
+mod worker_cpu;
+
 use std::env;
 use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
@@ -116,11 +119,7 @@ mod android {
             else {
                 continue;
             };
-            let name = buf[..n].split(|&b| b == 0).next().unwrap();
-            if name.len() > 5
-                && name.ends_with(b":game")
-                && String::from_utf8_lossy(name).contains("dev.nxnative.android")
-            {
+            if worker_cpu::is_game(&buf[..n]) {
                 return true;
             }
         }
@@ -141,12 +140,7 @@ mod android {
         loop {
             let game = game_running();
             if last != Some(game) {
-                let mut mask = [0u64; 16]; // bionic arm64 cpu_set_t
-                for cpu in 0..unsafe { get_nprocs_conf() }.min(1024) {
-                    if !game || (lo..=hi).contains(&cpu) {
-                        mask[cpu as usize / 64] |= 1 << (cpu % 64);
-                    }
-                }
+                let mask = worker_cpu::cpu_mask(unsafe { get_nprocs_conf() }, game, lo..=hi);
                 let bind =
                     |tid| unsafe { sched_setaffinity(tid, size_of_val(&mask), mask.as_ptr()) };
                 bind(0);

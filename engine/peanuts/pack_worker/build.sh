@@ -16,7 +16,7 @@ cd "$ROOT/crates"
 "${RUSTC:-rustc}" --edition=2021 -C opt-level=s -C panic=abort -C lto --target aarch64-linux-android --remap-path-prefix="$ROOT"/= \
   -C linker="$BIN/aarch64-linux-android33-clang" -C link-arg=-Wl,-z,max-page-size=16384 \
   -C 'link-arg=-Wl,-rpath,$ORIGIN/../../lib' -C strip=symbols -L native="$S/lib" \
-  -o "$S/python/bin/nxpack_worker" "$HERE/pack_worker.rs"
+  -o "$S/python/bin/nxpack_worker" "$ROOT/crates/android-pack-jni/src/pack_worker.rs"
 ls -l "$S/python/bin/nxpack_worker"
 # The packer's Rust libraries, in the Python home's lib-dynload: shader_split.py's Yaz0 and uepak.py's AES (Unreal pak indexes), from the same sources as
 # crates/archives. No Cargo dependencies or Python ABI. The remap keeps local paths out of their panic locations.

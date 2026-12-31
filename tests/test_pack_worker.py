@@ -25,7 +25,7 @@ class PackWorker(unittest.TestCase):
             (home / "lib").symlink_to(Path(sys.base_prefix) / "lib", target_is_directory=True)
             exe = home / "bin/nxpack_worker"
             lib = sysconfig.get_config_var("LIBDIR")
-            subprocess.run([RUSTC, "--edition=2021", ROOT / "engine/peanuts/pack_worker/pack_worker.rs",
+            subprocess.run([RUSTC, "--edition=2021", ROOT / "crates/android-pack-jni/src/pack_worker.rs",
                             "-L", f"native={lib}", "-C", f"link-arg=-Wl,-rpath,{lib}", "-o", exe],
                            cwd=ROOT / "crates", check=True)
             env = dict(os.environ, NXPACK_PYHOME="", PYTHONHOME="/missing", PYTHONPATH="/ignored")

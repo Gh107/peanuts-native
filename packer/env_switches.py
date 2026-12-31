@@ -121,7 +121,7 @@ def fork_rows():
         for l in TABLE.read_text(encoding='utf-8').split('\n'):
             if len(l.split('\t')) == 3 and re.fullmatch(r'[A-Z][A-Z0-9_]*', l.split('\t')[0]) and not l.startswith(('DM_', 'DMSH_VK_')): have[l.split('\t')[0]] = l
     read = {}
-    for p in tracked() + IMPORT_RS:
+    for p in tracked() + IMPORT_RS + ['crates/android-pack-jni/src/pack_worker.rs']:
         if p.endswith(CODE) and (REPO / p).is_file():
             text = (REPO / p).read_text(encoding='utf-8', errors='replace')
             for n in re.findall(r'(?:getenv|env_int|pn_env_get|env_on|env::var(?:_os)?)\(\s*c?"([A-Z][A-Z0-9_]*)"', text): read.setdefault(n, set()).add(p)

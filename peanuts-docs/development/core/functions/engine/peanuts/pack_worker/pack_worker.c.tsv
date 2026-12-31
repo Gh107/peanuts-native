@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	game_running		fb083e3c4f	moved	crates/android-pack-jni/src/pack_worker.rs::game_running	crates/android-pack-jni/src/worker_cpu.rs::game_process_name
+function	home_of		fb083e3c4f	moved	crates/android-pack-jni/src/pack_worker.rs::home_of	tests/test_pack_worker.py::PackWorker.test_isolated_worker
+function	main		fb083e3c4f	moved	crates/android-pack-jni/src/pack_worker.rs::main	tests/test_pack_worker.py::PackWorker.test_isolated_worker
+function	yield_watch		fb083e3c4f	moved	crates/android-pack-jni/src/pack_worker.rs::yield_watch	crates/android-pack-jni/src/worker_cpu.rs::yield_and_restore
