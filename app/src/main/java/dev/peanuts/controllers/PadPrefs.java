@@ -46,8 +46,9 @@ public final class PadPrefs {
     /** The single Joy-Con a device is (JoyCon), null for any other */
     public static JoyCon joyCon(InputDevice d) {
         if (d == null) return null;
-        int stick = d.getProductId() == JoyCon.LEFT_ID ? MotionEvent.AXIS_X : MotionEvent.AXIS_RX;
-        return JoyCon.of(d.getVendorId(), d.getProductId(), d.getMotionRange(stick, InputDevice.SOURCE_JOYSTICK) != null);
+        return JoyCon.of(d.getVendorId(), d.getProductId(),
+                d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null,
+                d.getMotionRange(MotionEvent.AXIS_RX, InputDevice.SOURCE_JOYSTICK) != null);
     }
 
     public static PadKind kind(InputDevice d) { return PadKind.of(d.getVendorId(), d.getProductId(), d.getName(), d.isExternal()); }

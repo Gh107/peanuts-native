@@ -59,6 +59,9 @@ public final class ControllersBridge {
 
     /** The name of a Joy-Con or a pair of them, null for any other controller */
     public static String joyCon(Context c, InputDevice d) { return PadPrefs.joyCon(d) == null ? null : JoyCons.name(d, JoyCons.connected(c).half(d.getId())); }
+    /** The other device on the same player's Controllers page, or -1 for a single Joy-Con */
+    public static int joyConPartner(Context c, InputDevice d) { return JoyCons.connected(c).half(d.getId()); }
+
     /** A Joy-Con is connected that plays alone: its L and R are SL and SR */
     public static boolean singleJoyCon(Context c) {
         JoyConPairs p = JoyCons.connected(c);

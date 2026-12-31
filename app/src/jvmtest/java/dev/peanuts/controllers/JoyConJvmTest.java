@@ -13,10 +13,30 @@ public final class JoyConJvmTest {
 
     private static float[] moved(JoyCon j, float x, float y, boolean paired) { float[] s = new float[4]; j.stick(s, x, y, paired); return s; }
 
+    private static void exit(int first, int second, boolean sideways) {
+        java.util.Set<Integer> held = new java.util.HashSet<>();
+        held.add(first);
+        check(!JoyCon.testExitHeld(held, sideways), "one button is not enough");
+        held.add(second);
+        check(JoyCon.testExitHeld(held, sideways) && !JoyCon.testExitHeld(held, !sideways), "only the matching exit chord");
+        held.remove(first);
+        check(!JoyCon.testExitHeld(held, sideways), "releasing a button cancels the hold");
+    }
+
     public static void main(String[] args) {
-        check(JoyCon.of(0x057e, 0x2006, true) == JoyCon.LEFT && JoyCon.of(0x057e, 0x2007, true) == JoyCon.RIGHT, "a left and a right one");
-        check(JoyCon.of(0x057e, 0x2009, true) == null && JoyCon.of(0x057e, 0x200e, true) == null && JoyCon.of(0x045e, 0x2006, true) == null, "no other controller");
-        check(JoyCon.of(0x057e, 0x2006, false) == null, "nor one without hid-nintendo, whose codes are others");
+        exit(JoyCon.LEFT.key(0x137, false), JoyCon.LEFT.key(0x139, false), true);
+        exit(JoyCon.RIGHT.key(0x136, false), JoyCon.RIGHT.key(0x138, false), true);
+        exit(KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, true);
+        exit(JoyCon.LEFT.key(0x13a, true), JoyCon.RIGHT.key(0x13b, true), false);
+        exit(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, false);
+
+        check(JoyCon.of(0x057e, 0x2006, true, false) == JoyCon.LEFT && JoyCon.of(0x057e, 0x2007, false, true) == JoyCon.RIGHT, "each half has only its own stick");
+        check(JoyCon.of(0x057e, 0x2009, true, false) == null && JoyCon.of(0x057e, 0x200e, true, false) == null && JoyCon.of(0x045e, 0x2006, true, false) == null, "no other controller");
+        for (int id : new int[] {0x2006, 0x2007}) {
+            check(JoyCon.of(0x057e, id, true, true) == null, "both sticks exposed");
+            check(JoyCon.of(0x057e, id, false, false) == null, "no stick exposed");
+            check(JoyCon.of(0x057e, id, id == 0x2007, id == 0x2006) == null, "wrong stick exposed");
+        }
 
         // as the player holds it: the right, bottom, top and left button of the four, whose letters go on
         int[] letters = {KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y};
