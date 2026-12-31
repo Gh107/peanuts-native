@@ -5,7 +5,7 @@
 //! (arm32.md §5.1).
 //!
 //! Prepare (`arm32-xlate`) writes artifacts; the runtime (`rt-arm32`) parses and validates them with
-//! [`ArtifactView::parse`] and [`ArtifactView::verify_modules`], then builds the in-memory hash table via
+//! [`ArtifactView::parse`], [`ArtifactView::verify_modules`] and [`ArtifactView::verify_options`], then builds the in-memory hash table via
 //! [`build_hash_table`].
 
 use core::fmt;
@@ -48,6 +48,27 @@ pub const EMPTY_KEY: u64 = u64::MAX;
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
+    h.finalize().into()
+}
+
+/// The `options_digest` of a translation (arm32.md §6.1): SHA-256 of `b"PNA32OPT"`, then as `u32`s the encoding
+/// version (1), `max_block_insns` and the number of HLE bindings, then each binding, sorted by name: the name's length
+/// as a `u32`, its bytes and the binding's id. A binding counts by its name and its id; its key comes from the
+/// modules, which `input_digest` covers. Repeated identical bindings count once.
+pub fn options_digest(max_block_insns: u32, hle: &[(&str, u32)]) -> [u8; 32] {
+    let mut bindings = hle.to_vec();
+    bindings.sort_unstable();
+    bindings.dedup();
+    let mut h = Sha256::new();
+    h.update(b"PNA32OPT");
+    for v in [1, max_block_insns, bindings.len() as u32] {
+        h.update(v.to_le_bytes());
+    }
+    for (name, id) in bindings {
+        h.update((name.len() as u32).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(id.to_le_bytes());
+    }
     h.finalize().into()
 }
 
@@ -539,7 +560,8 @@ fn insn_in(off: u32, code_len: usize) -> bool {
             .is_some_and(|end| end <= code_len)
 }
 
-/// Errors reported by [`ArtifactView::parse`] and [`ArtifactView::verify_modules`].
+/// Errors reported by [`ArtifactView::parse`], [`ArtifactView::verify_modules`] and
+/// [`ArtifactView::verify_options`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormatError {
     Truncated,
@@ -563,6 +585,8 @@ pub enum FormatError {
     ModuleMismatch {
         index: usize,
     },
+    /// The artifact was translated with other options than the runtime's (arm32.md §6.2).
+    OptionsMismatch,
     BadEntries,
     BadRevmap,
     BadLayout,
@@ -593,6 +617,9 @@ impl fmt::Display for FormatError {
             }
             FormatError::ModuleMismatch { index } => {
                 write!(f, "module {index} SHA-256 mismatch")
+            }
+            FormatError::OptionsMismatch => {
+                write!(f, "options_digest differs from the runtime's options")
             }
             FormatError::BadEntries => write!(f, "invalid ENTRIES section"),
             FormatError::BadRevmap => write!(f, "invalid REVMAP section"),
@@ -836,6 +863,16 @@ impl<'a> ArtifactView<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Checks that the artifact was translated with the runtime's own options, `expected` being [`options_digest`] of
+    /// them (arm32.md §6.2).
+    pub fn verify_options(&self, expected: &[u8; 32]) -> Result<(), FormatError> {
+        if &self.header.options_digest == expected {
+            Ok(())
+        } else {
+            Err(FormatError::OptionsMismatch)
+        }
     }
 
     pub fn module_count(&self) -> usize {

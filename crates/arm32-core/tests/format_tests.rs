@@ -9,7 +9,7 @@ use arm32_core::format::{
     FLAG_HAS_T32, FallbackRecord, FormatError, HASH_MUL, HASH_PROBES, HEADER_SIZE, HashTableError,
     Header, HleRecord, LayoutRecord, ModuleRecord, RegionKind, RevmapKind, RevmapRecord,
     SECTION_ALIGN, SECTION_COUNT, SECTION_ENTRY_SIZE, SectionEntry, SectionKind, TRAILER_SIZE,
-    XLATE_ABI, XLATE_REVISION, build_hash_table, sha256,
+    XLATE_ABI, XLATE_REVISION, build_hash_table, options_digest, sha256,
 };
 
 fn align_up(v: usize, align: usize) -> usize {
@@ -240,6 +240,38 @@ fn round_trip_and_module_verification() {
         view.verify_modules(&changed),
         Err(FormatError::ModuleMismatch { index: 1 })
     );
+}
+
+/// An artifact made with other options is refused (arm32.md §6.2). The digest is pinned to the encoding §6.1 gives,
+/// computed apart from this crate; binding order and repeats do not count, a name, an id or the block limit does.
+#[test]
+fn options_digest_binds_the_options() {
+    let view_buf = sample_artifact();
+    let view = ArtifactView::parse(&view_buf).unwrap();
+    view.verify_options(&sha256(b"opts")).unwrap();
+    assert_eq!(
+        view.verify_options(&options_digest(256, &[])),
+        Err(FormatError::OptionsMismatch)
+    );
+
+    let base = options_digest(256, &[("nnosGetTick", 7), ("abort", 3)]);
+    let hex: String = base.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        "35b87d99d7f210ef47a45e6010a1ae62ce102898d955e90875079c8a09ad7894"
+    );
+    assert_eq!(
+        options_digest(256, &[("abort", 3), ("nnosGetTick", 7), ("abort", 3)]),
+        base
+    );
+    for other in [
+        options_digest(255, &[("abort", 3), ("nnosGetTick", 7)]),
+        options_digest(256, &[("abort", 4), ("nnosGetTick", 7)]),
+        options_digest(256, &[("abortx", 3), ("nnosGetTick", 7)]),
+        options_digest(256, &[("nnosGetTick", 7)]),
+    ] {
+        assert_ne!(other, base);
+    }
 }
 
 #[test]

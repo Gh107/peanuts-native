@@ -780,7 +780,8 @@ that a module's `.text` does not change while it is mapped. Not checked yet: whe
 ## 6. AOT artifact format (`ARTIFACT_FORMAT = 1`)
 
 One file per title build, covering all modules. Every integer is little-endian. `format::ArtifactView::parse` checks
-every rule below that the file alone can show; `verify_modules` checks the module digests.
+every rule below that the file alone can show; `verify_modules` checks the module digests and `verify_options` the
+options digest.
 
 ### 6.1 Header (0x80 bytes) and section table
 
@@ -820,6 +821,10 @@ size: u64 }`, in ascending `kind`.
 
 All eight sections are present, possibly empty.
 
+**`options_digest`** (`format::options_digest`) is SHA-256 of `b"PNA32OPT"`, then as `u32`s the encoding version (1),
+`max_block_insns` and the number of HLE bindings, then each binding, sorted by name: the name's length as a `u32`, its
+bytes and the binding's id. Repeated identical bindings count once.
+
 ### 6.2 Binding and rejection
 
 **`MODULES` record (64 bytes), in load order**
@@ -841,6 +846,7 @@ artifact when:
 - magic, `format_version` or `xlate_abi` differ from its own
 - `xlate_revision` differs from the translator revision the runtime was built with
 - any module's SHA-256 differs from the file it is loading
+- `options_digest` differs from the digest of the runtime's own options
 - the module count or order differs
 - the trailer digest fails
 - a record is malformed: an `ENTRIES` or `REVMAP` offset that is not a whole aligned instruction inside `CODE`, an
@@ -939,6 +945,9 @@ A list of `{ key: u32, reason: u32 }`, sorted by key. It is diagnostic only; the
   `w25` = id. A binding takes precedence over a block at the same key.
 - **Calls.** Calls to it push the ring as usual.
 - **Unresolved symbols** produce a diagnostic, not an error.
+- **In `options_digest`** a binding counts by its symbol name and its id (§6.1). The id is what the stub exits with,
+  and the name decides which function is bound. The key is left out: it follows from the modules, which
+  `input_digest` covers.
 
 Binding by defining symbol covers every caller, including internal and virtual calls, and writes nothing into guest
 memory. A GOT/PLT redirect, as in #3332, writes guest memory and covers only imported calls.
