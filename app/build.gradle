@@ -679,7 +679,7 @@ def nxRustAndroid = tasks.register('nxRustAndroid') {
     inputs.dir(new File(cratesDir, 'rt-host/src'))
     inputs.dir(new File(cratesDir, 'android-pack-jni/src'))
     inputs.dir(new File(cratesDir, 'nx-romfs/src'))
-    inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'), new File(cratesDir, 'archives/build.rs'), new File(repo, 'third_party/zstd/zstddeclib.c'), new File(repo, 'third_party/stb/stb_image.h'), new File(repo, 'third_party/stb/stb_image_write.h'))
+    inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'), new File(cratesDir, 'archives/build.rs'), new File(repo, 'third_party/zstd/zstd.c'), new File(repo, 'third_party/stb/stb_image.h'), new File(repo, 'third_party/stb/stb_image_write.h'))
     outputs.dir(nxRustDir)
     doLast {
         def win = System.getProperty('os.name').toLowerCase(java.util.Locale.ROOT).contains('win')

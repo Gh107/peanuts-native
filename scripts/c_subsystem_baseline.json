@@ -62,14 +62,13 @@
     },
     "engine/gfx/vk_android/vka.h": 801,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
-    "engine/gfx/vk_android/vka_auto.h": 70,
     "engine/gfx/vk_android/vka_bcn_fallback.c": 42,
     "engine/gfx/vk_android/vka_bind.c": 249,
     "engine/gfx/vk_android/vka_bind.h": 92,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 11,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
-    "engine/gfx/vk_android/vka_dev.c": 2109,
+    "engine/gfx/vk_android/vka_dev.c": 2108,
     "engine/gfx/vk_android/vka_dlss.c": 148,
     "engine/gfx/vk_android/vka_draw.c": {
       "ceiling": 3847,
@@ -87,16 +86,12 @@
     "engine/gfx/vk_android/vka_exec.c": 1103,
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
-    "engine/gfx/vk_android/vka_fg_zerofg.c": {
-      "ceiling": 103,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
     "engine/gfx/vk_android/vka_fileback.h": {
       "ceiling": 158,
       "exception": "statvfs free-bytes helper"
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
-    "engine/gfx/vk_android/vka_framegen.c": 538,
+    "engine/gfx/vk_android/vka_framegen.c": 529,
     "engine/gfx/vk_android/vka_fsr3.c": 379,
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,

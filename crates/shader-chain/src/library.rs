@@ -662,6 +662,9 @@ impl LibraryReader {
     }
 
     /// Reads entry `i` and computes its `DMVKENT1` entry hash.
+    ///
+    /// For `DMSH_VK_CODEC_ZSTD`, decompression is strictly capped to
+    /// `module.size.min(MAX_MODULE_DECOMPRESSED_BYTES)` regardless of the caller's fallback closure.
     pub fn hash_of<F>(
         &self,
         idx: usize,
@@ -673,8 +676,23 @@ impl LibraryReader {
         let raw = self.entry(idx)?;
         let mut decomp: Vec<(u32, Vec<u8>)> = Vec::with_capacity(raw.modules.len());
         for m in &raw.modules {
-            let bytes = decode_module_bytes(&m.stored, m.codec, decompress)?;
-            if bytes.len() != m.size as usize {
+            let raw_size = m.size as usize;
+            if raw_size > MAX_MODULE_DECOMPRESSED_BYTES {
+                return Err(ShaderChainError::Format(format!(
+                    "{}: entry {}: module {} claims {} bytes, exceeds limit {}",
+                    self.path.display(),
+                    raw.key,
+                    m.variant,
+                    m.size,
+                    MAX_MODULE_DECOMPRESSED_BYTES
+                )));
+            }
+            let bytes = if m.codec == DMSH_VK_CODEC_ZSTD {
+                zstd_decompress_module_with_limit(&m.stored, m.codec, raw_size)?
+            } else {
+                decode_module_bytes(&m.stored, m.codec, decompress)?
+            };
+            if bytes.len() != raw_size {
                 return Err(ShaderChainError::Format(format!(
                     "{}: entry {}: module {} is {} bytes, record says {}",
                     self.path.display(),
@@ -706,6 +724,31 @@ impl LibraryReader {
             .collect();
         Ok(pairs?.into_iter().collect())
     }
+}
+
+/// Upper bound for decompressing a single SPIR-V module payload (256 MiB).
+pub const MAX_MODULE_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
+/// Decompresses a `DMSH_VK_CODEC_ZSTD` module payload using `archives::zstd_decompress_with_limit`,
+/// strictly enforcing `max_bytes`.
+pub fn zstd_decompress_module_with_limit(
+    stored: &[u8],
+    codec: u8,
+    max_bytes: usize,
+) -> Result<Vec<u8>, ShaderChainError> {
+    if codec != DMSH_VK_CODEC_ZSTD {
+        return Err(ShaderChainError::Format(format!(
+            "unexpected codec {codec}"
+        )));
+    }
+    archives::zstd_decompress_with_limit(stored, max_bytes)
+        .map_err(|e| ShaderChainError::Format(format!("zstd decompress: {e}")))
+}
+
+/// Decompresses a `DMSH_VK_CODEC_ZSTD` module payload using `archives::zstd_decompress_with_limit`
+/// capped to [`MAX_MODULE_DECOMPRESSED_BYTES`].
+pub fn zstd_decompress_module(stored: &[u8], codec: u8) -> Result<Vec<u8>, ShaderChainError> {
+    zstd_decompress_module_with_limit(stored, codec, MAX_MODULE_DECOMPRESSED_BYTES)
 }
 
 /// Decodes a module payload according to its codec (`CODEC_RAW` or `CODEC_ZSTD`).
@@ -848,9 +891,22 @@ where
             if let Err(e) = rf.read_exact(&mut buf) {
                 return Some(format!("{tag}: read: {e}"));
             }
-            let spv = match decode_module_bytes(&buf, *codec, &decompress) {
-                Ok(s) => s,
-                Err(e) => return Some(format!("{tag}: {e}")),
+            let max_bytes = (*raw_size as usize).min(MAX_MODULE_DECOMPRESSED_BYTES);
+            if *raw_size as usize > MAX_MODULE_DECOMPRESSED_BYTES {
+                return Some(format!(
+                    "{tag}: claims {raw_size} bytes, exceeds limit {MAX_MODULE_DECOMPRESSED_BYTES}"
+                ));
+            }
+            let spv = if *codec == DMSH_VK_CODEC_ZSTD {
+                match zstd_decompress_module_with_limit(&buf, *codec, max_bytes) {
+                    Ok(s) => s,
+                    Err(e) => return Some(format!("{tag}: {e}")),
+                }
+            } else {
+                match decode_module_bytes(&buf, *codec, &decompress) {
+                    Ok(s) => s,
+                    Err(e) => return Some(format!("{tag}: {e}")),
+                }
             };
             if spv.len() != *raw_size as usize || spv.len() < 4 || spv[..4] != magic_bytes {
                 return Some(format!("{tag}: not SPIR-V of {raw_size} bytes"));

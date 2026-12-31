@@ -1,0 +1,4 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_auto_line			moved	crates/rt-gpu-hal/src/auto_defaults.rs::pn_hal_auto_line	tests/test_auto_old_c.py::TestAutoOldC.test_same_rules_and_lines_as_the_old_c	
+function	vka_auto_rules			moved	crates/rt-gpu-hal/src/auto_defaults.rs::pn_hal_auto_rules	tests/test_auto_old_c.py::TestAutoOldC.test_same_rules_and_lines_as_the_old_c	
+function	vka_qcom_version			moved	crates/rt-gpu-hal/src/auto_defaults.rs::pn_hal_qcom_version	tests/test_auto_old_c.py::TestAutoOldC.test_same_rules_and_lines_as_the_old_c	

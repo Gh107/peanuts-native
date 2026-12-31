@@ -9,7 +9,6 @@
 #include "vka_fd_alias.h"
 #include "vka_compwake.h"
 #include "vk_android.h"   // vka_guest_enabled
-#include "vka_auto.h"
 #include "vka_hal.h"
 #include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
 #include "../../include/pn_scheduler.h"
@@ -42,14 +41,14 @@ static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #define DEV_LIVE(field, def) (def)
 #define DEV_LIVE_F32(field, def) (def)
 #endif
-// One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
+// One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (rt-gpu-hal auto_defaults.rs), once per run at device creation; a switch
 // that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
-static void auto_log(const vka_auto_in *in, const char *name) {
-    vka_auto_rule r[16]; int n = vka_auto_rules(in, r, 16);
-    for (int i = 0; i < n; i++) {
+static void auto_log(const PnHalAutoFacts *facts, const char *name) {
+    PnHalAutoRule r[16]; size_t n = pn_hal_auto_rules(vka_hal_defaults(), facts, r, 16);
+    for (size_t i = 0; i < n; i++) {
         char b[256];
         if (vka_rt_auto_key_set(r[i].key)) continue;
-        vka_auto_line(b, sizeof b, &r[i], in->driver_id, name);
+        pn_hal_auto_line(b, sizeof b, &r[i], V.driver_id, name);
         LOG("%s", b);
     }
 }
@@ -185,7 +184,7 @@ static void VKAPI_CALL desc_destroy_iv(VkDevice d, VkImageView iv, const VkAlloc
 int vka_desc_lock_on;
 // Before vka_enc_install, so the encoder's own entry for the push (R.vkCmdPushDescriptorSetKHR) is the locked one
 static void desc_lock_install(const char *driver_name) {
-    char ver[32]; vka_qcom_version(V.props.driverVersion, ver, sizeof ver);
+    char ver[32]; pn_hal_qcom_version(V.props.driverVersion, ver, sizeof ver);
     int dl = DEV_CFG(dev.desc_lock, -1);
     int set = dl >= 0;
     vka_desc_lock_on = set ? (dl != 0) : vka_hal_defaults()->desc_lock;
@@ -687,7 +686,7 @@ static int init_once(void) {
         V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || vka_hal_defaults()->vin_scaled_cvt);
         VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", scaled_missing, (unsigned)(sizeof sc / sizeof *sc),
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
-    auto_log(&(vka_auto_in){.driver_id = V.driver_id, .d = vka_hal_defaults(), .mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
+    auto_log(&(PnHalAutoFacts){.mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF, .scaled_missing = scaled_missing}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry

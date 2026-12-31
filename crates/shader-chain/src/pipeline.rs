@@ -18,14 +18,15 @@ use crate::abi::{
     BindingKind, DMSH_C0_CS_UBO, DMSH_C0_CS_UBO_SLOTS, DMSH_C0_ROW, DMSH_C0_SSBO_SLOTS,
     DMSH_GMEM_LOG_CB_OFFSET, DMSH_GMEM_MAP_CB_SLOT, DMSH_SHARED_SPILL_CB_OFFSET, DMSH_VK_BF_ATOMIC,
     DMSH_VK_BF_FETCH1D, DMSH_VK_BF_NOSLOT, DMSH_VK_BF_RW, DMSH_VK_BF_SAMP_RAW, DMSH_VK_CODEC_RAW,
-    DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH, DMSH_VK_F_HMMA, DMSH_VK_F_INT_OUT,
-    DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM, DMSH_VK_F_NO_FACTS, DMSH_VK_F_NV_PASSTHROUGH,
-    DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64, DMSH_VK_F_SUBGROUP, DMSH_VK_F_TF,
-    DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT, DMSH_VK_MOD_UINT_MIXED,
-    DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT, DMSH_VK_POOL_TEX_BINDING,
-    DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL, DMSH_VK_SPEC_ALPHA_FUNC,
-    DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT, DMSH_VK_TYPE_SINT,
-    DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash, parse_key,
+    DMSH_VK_CODEC_ZSTD, DMSH_VK_F_ALPHA_TEST, DMSH_VK_F_EARLY_Z, DMSH_VK_F_GL_DEPTH,
+    DMSH_VK_F_HMMA, DMSH_VK_F_INT_OUT, DMSH_VK_F_INTERLOCK, DMSH_VK_F_MESH_PRIM,
+    DMSH_VK_F_NO_FACTS, DMSH_VK_F_NV_PASSTHROUGH, DMSH_VK_F_NV_VIEWPORT, DMSH_VK_F_SOFTFLOAT64,
+    DMSH_VK_F_SUBGROUP, DMSH_VK_F_TF, DMSH_VK_F_VIEWPORT_CULL, DMSH_VK_MOD_BASE, DMSH_VK_MOD_UINT,
+    DMSH_VK_MOD_UINT_MIXED, DMSH_VK_POOL_SAMP_BINDING, DMSH_VK_POOL_SAMP_COUNT,
+    DMSH_VK_POOL_TEX_BINDING, DMSH_VK_POOL_TEX_COUNT, DMSH_VK_SET_DRAW, DMSH_VK_SET_POOL,
+    DMSH_VK_SPEC_ALPHA_FUNC, DMSH_VK_SPEC_GL_DEPTH, DMSH_VK_STAGE_BINDINGS, DMSH_VK_TYPE_FLOAT,
+    DMSH_VK_TYPE_SINT, DMSH_VK_TYPE_UINT, DmshVkBind, DmshVkEntry, Stage, dim_byte, entry_hash,
+    parse_key,
 };
 use crate::error::ShaderChainError;
 use crate::job::{
@@ -49,17 +50,70 @@ const VK_STORAGE_BUFFER: i64 = 7;
 
 // ---- Pluggable module compressor
 
+/// Default Zstd compression level matching `packer/vk_android_build.py` (`ZSTD_LEVEL = 19`).
+pub const DEFAULT_ZSTD_LEVEL: i32 = 19;
+
 /// Trait for compressing SPIR-V module payloads before writing shards or `dmsh_vk.lib`.
-///
-/// NOTE: `third_party/zstd/` only vendors the decompressor (`zstddeclib.c`). This crate ships
-/// `RawCompressor` (`DMSH_VK_CODEC_RAW`) as the built-in default and `FnCompressor` so a
-/// vendored/external zstd compressor can plug in cleanly later.
 pub trait ModuleCompressor: Send + Sync {
     fn codec(&self) -> u8;
     fn compress(&self, spirv_bytes: &[u8]) -> (Vec<u8>, u8);
 }
 
-/// Default pass-through compressor storing uncompressed SPIR-V words (`DMSH_VK_CODEC_RAW`).
+/// Zstandard compressor (`DMSH_VK_CODEC_ZSTD`) backed by `archives::zstd_compress`
+/// (`third_party/zstd/zstd.c`). Falls back to `DMSH_VK_CODEC_RAW` when compressed bytes
+/// are not strictly smaller than `spirv_bytes` (matching `packer/vk_android_build.py`).
+#[derive(Debug, Clone, Copy)]
+pub struct ZstdCompressor {
+    level: i32,
+}
+
+impl Default for ZstdCompressor {
+    fn default() -> Self {
+        Self::new(DEFAULT_ZSTD_LEVEL)
+    }
+}
+
+impl ZstdCompressor {
+    pub fn new(level: i32) -> Self {
+        Self {
+            level: archives::normalize_zstd_level(level),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let level = match std::env::var("DMSH_VK_ZSTD_LEVEL") {
+            Ok(v) if !v.trim().is_empty() => v
+                .trim()
+                .parse::<i32>()
+                .map(archives::normalize_zstd_level)
+                .unwrap_or(DEFAULT_ZSTD_LEVEL),
+            _ => DEFAULT_ZSTD_LEVEL,
+        };
+        Self::new(level)
+    }
+
+    pub fn level(&self) -> i32 {
+        self.level
+    }
+}
+
+impl ModuleCompressor for ZstdCompressor {
+    fn codec(&self) -> u8 {
+        DMSH_VK_CODEC_ZSTD
+    }
+
+    fn compress(&self, spirv_bytes: &[u8]) -> (Vec<u8>, u8) {
+        match archives::zstd_compress(spirv_bytes, self.level) {
+            Ok(compressed) if compressed.len() < spirv_bytes.len() => {
+                (compressed, DMSH_VK_CODEC_ZSTD)
+            }
+            _ => (spirv_bytes.to_vec(), DMSH_VK_CODEC_RAW),
+        }
+    }
+}
+
+/// Pass-through compressor storing uncompressed SPIR-V words (`DMSH_VK_CODEC_RAW`).
+/// Kept as an opt-out (`DMSH_VK_RAW=1`) and test helper.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RawCompressor;
 
@@ -1055,7 +1109,7 @@ impl PipelineConfig {
             workers: workers.max(1),
             cancel: Arc::new(AtomicBool::new(false)),
             validator: Arc::new(ValidatorMode::Disabled),
-            compressor: Arc::new(RawCompressor),
+            compressor: Arc::new(ZstdCompressor::default()),
             progress: Arc::new(NoopProgressSink),
         }
     }
