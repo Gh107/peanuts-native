@@ -64,6 +64,10 @@ public final class PadPanelJvmTest {
         // Confirm / back follow the game's mapping: by position the right button (BUTTON_B) is the Switch's A
         int[] cb = PadPanel.confirmBack("", 0);
         check(cb[0] == PadPanel.KEY_BUTTON_B && cb[1] == PadPanel.KEY_BUTTON_A, "by position: confirm right, back bottom");
+        cb = PadPanel.confirmBack("", 1);
+        check(cb[0] == PadPanel.KEY_BUTTON_A && cb[1] == PadPanel.KEY_BUTTON_B, "Joy-Con: confirm A, back B");
+        cb = PadPanel.confirmBack("BUTTON_A=B,BUTTON_B=A", 1);
+        check(cb[0] == PadPanel.KEY_BUTTON_B && cb[1] == PadPanel.KEY_BUTTON_A, "game map overrides Joy-Con labels");
         cb = PadPanel.confirmBack("", 2);
         check(cb[0] == PadPanel.KEY_BUTTON_A && cb[1] == PadPanel.KEY_BUTTON_B, "swap buttons A/B: by label");
         cb = PadPanel.confirmBack("BUTTON_X=A,BUTTON_B=Y", 0);

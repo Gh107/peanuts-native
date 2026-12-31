@@ -39,16 +39,22 @@ public enum JoyCon {
         {0x13e, KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR},
     };
 
-    /** The Joy-Con a device is, null for any other. ownStick: it reports the stick as hid-nintendo does; without that driver a Joy-Con's codes are others */
-    public static JoyCon of(int vendor, int product, boolean ownStick) {
-        if (vendor != PadKind.NINTENDO || !ownStick) return null;
-        return product == LEFT_ID ? LEFT : product == RIGHT_ID ? RIGHT : null;
+    /** The Joy-Con a device is, null for any other. hid-nintendo exposes only the half's own stick */
+    public static JoyCon of(int vendor, int product, boolean x, boolean rx) {
+        if (vendor != PadKind.NINTENDO || x == rx) return null;
+        return product == LEFT_ID && x ? LEFT : product == RIGHT_ID && rx ? RIGHT : null;
     }
 
     /** The key a button is, held sideways or as one half of a pair; KEYCODE_UNKNOWN for one that does nothing (Capture) */
     public int key(int scanCode, boolean paired) {
         for (int[] k : this == LEFT ? LEFT_KEYS : RIGHT_KEYS) if (k[0] == scanCode) return k[paired ? 2 : 1];
         return KeyEvent.KEYCODE_UNKNOWN;
+    }
+
+    /** Test every button: a sideways half has only one of + and −, so it uses the two rail buttons instead */
+    public static boolean testExitHeld(java.util.Set<Integer> held, boolean sideways) {
+        return sideways ? held.contains(KeyEvent.KEYCODE_BUTTON_L1) && held.contains(KeyEvent.KEYCODE_BUTTON_R1)
+                : held.contains(KeyEvent.KEYCODE_BUTTON_START) && held.contains(KeyEvent.KEYCODE_BUTTON_SELECT);
     }
 
     /** The stick's x and y (to the right and down on the upright Joy-Con) into the player's sticks (x, y, right x, right y): a pair's own one, else the left as who holds it sideways moves it */

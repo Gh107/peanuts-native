@@ -538,9 +538,10 @@ public final class InGamePanel {
         String id = String.valueOf(a.getIntent().getStringExtra("title_id"));
         String spec = Prefs.padMap(a, id);
         InputDevice d = device < 0 ? null : InputDevice.getDevice(device);
-        String own = d == null || dev.peanuts.controllers.PadPrefs.joyCon(d) != null ? "" : dev.peanuts.controllers.PadPrefs.get(a, d).map;   // a later entry wins in PadMap.parse, as the controller's own does in the host
+        boolean joyCon = dev.peanuts.controllers.PadPrefs.joyCon(d) != null;
+        String own = d == null || joyCon ? "" : dev.peanuts.controllers.PadPrefs.get(a, d).map;   // a later entry wins in PadMap.parse, as the controller's own does in the host
         if (!own.isEmpty()) spec = spec.isEmpty() ? own : spec + "," + own;
-        return PadPanel.confirmBack(spec, 0);   // 0, the Xbox button label swap is removed (owner 2026-11-26), as GameActivity's padButtons
+        return PadPanel.confirmBack(spec, joyCon ? 1 : 0);   // JoyCons sends the face buttons by Nintendo label
     }
 
     // ---- The game menu's rows ----

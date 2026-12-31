@@ -53,7 +53,7 @@ import dev.peanuts.users.Bottom;
 public final class ControllersActivity extends Activity implements InputManager.InputDeviceListener, DisplayManager.DisplayListener {
     private static final long SETTLE_MS = 700;   // after a step, the next waits this long: one press never fills two steps
     private static final long HELD_MS = 1000;    // a press held longer is no answer in the set-up
-    private static final long QUIT_MS = 2000;    // B held this long leaves the set-up (or its end), + and − held together Test every button, with the controller alone
+    private static final long QUIT_MS = 2000;    // B held this long leaves the set-up (or its end), the exit chord leaves Test every button, with the controller alone
     private static final int PAGE = 0, BUTTONS = 1, STICKS = 2, WIZARD = 3, DONE = 4, TEST = 5;
 
     private static final class DeviceCaps {
@@ -110,6 +110,8 @@ public final class ControllersActivity extends Activity implements InputManager.
     private long quitDown;
     private final BackAsMinus minus = new BackAsMinus();
     private final Set<Integer> pageDown = new HashSet<>();   // keys that went down on the page: only their release acts (not one held over from the set-up); in Test every button, the keys held
+    private int testPartner = -1;
+    private boolean testSideways;
     private TextView testLine;     // Test every button: what was pressed last
     private TextView statusText;
     private PUi.Setting rumbleRow, motionRow;
@@ -364,6 +366,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         motionRow = null;
         rumbleActive = false;
         pageDown.clear();
+        if (mode == TEST) quitDown = 0;
         frame.removeViews(1, frame.getChildCount() - 1);
         content = PUi.page(this, frame, land() ? 960 : 760);
         ((View) content.getParent()).setFocusable(false);   // the scroll view: with nothing to focus (the set-up's buttons are touch only) a press framed the whole screen
@@ -915,9 +918,12 @@ public final class ControllersActivity extends Activity implements InputManager.
 
     // ---- Test every button: nothing reacts but the drawing ----
 
-    /** The controller big; every press of it only lights up (B, L and R too), so every button can be tried. The arrow by touch, or + and − held, leave */
+    /** The controller big; every press of it only lights up (B, L and R too), so every button can be tried. The arrow by touch, or the two buttons named below held together, leave */
     private void renderTest() {
         InputDevice d = shown();
+        boolean joyCon = PadPrefs.joyCon(d) != null;
+        testPartner = joyCon ? ControllersBridge.joyConPartner(this, d) : -1;
+        testSideways = joyCon && testPartner < 0;
         String leave = leave(d);
         View back = PUi.back(this, v -> { mode = PAGE; render(); });
         back.setFocusable(false);   // touch: every press of the controller is being tried
@@ -931,8 +937,9 @@ public final class ControllersActivity extends Activity implements InputManager.
         second(c -> testHalf(c, d, "Every press only lights up. Hold " + leave + " to leave."));
     }
 
-    /** + and − in the controller's own words (Menu and View on an Xbox layout) */
+    /** The exit buttons in the controller's own words (Menu and View on an Xbox layout) */
     private String leave(InputDevice d) {
+        if (testSideways) return "SL and SR";
         int layout = PadPrefs.get(this, d).layout;
         String kind = PadView.kind(PadPrefs.kind(d));
         return PadSetup.partName("plus", layout, kind) + " and " + PadSetup.partName("minus", layout, kind);
@@ -1309,17 +1316,26 @@ public final class ControllersActivity extends Activity implements InputManager.
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         InputDevice d = active();
         boolean mine = d != null && e.getDeviceId() == d.getId();
+        if (mode == TEST && testPartner >= 0 && e.getDeviceId() == testPartner) mine = true;
         KeyEvent pad = mine ? minus.key(e, true) : e;   // a controller without a Select button has its − on Back (#2983)
+        if (mine && mode == TEST && (testSideways || testPartner >= 0) && e.getScanCode() != 0) {
+            // A window that already translated the Joy-Con sends a zero scan code.
+            JoyCon side = PadPrefs.joyCon(e.getDevice());
+            if (side == null) return true;
+            int key = side.key(e.getScanCode(), !testSideways);
+            if (key == KeyEvent.KEYCODE_UNKNOWN) return true;
+            pad = new KeyEvent(e.getDownTime(), e.getEventTime(), e.getAction(), key,
+                    e.getRepeatCount(), e.getMetaState(), e.getDeviceId(), 0, e.getFlags(), e.getSource());
+        }
         if (mine) for (PadView v : views) v.key(pad);
         if (mode == TEST || mode == WIZARD || mode == DONE || mode == BUTTONS && capture != null) e = pad;   // a button is asked for; else its Back goes back
         int code = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, first = down && e.getRepeatCount() == 0;
-        if (mode == TEST) {   // every press of the shown controller only lights up; + and − held together leave
+        if (mode == TEST) {   // every press of the shown controller only lights up
             if (!mine) return code == KeyEvent.KEYCODE_BACK ? super.dispatchKeyEvent(e) : true;   // the system's Back (a gesture) still leaves
             if ((e.getFlags() & KeyEvent.FLAG_FALLBACK) != 0) return true;
             if (first) { pageDown.add(code); if (testLine != null) testLine.setText(pressed(d, code)); } else if (!down) pageDown.remove(code);
-            boolean both = pageDown.contains(KeyEvent.KEYCODE_BUTTON_START) && pageDown.contains(KeyEvent.KEYCODE_BUTTON_SELECT);
-            if (!both) quitDown = 0;
+            if (!JoyCon.testExitHeld(pageDown, testSideways)) quitDown = 0;
             else if (quitDown == 0) { long at = quitDown = SystemClock.uptimeMillis(); ui.postDelayed(() -> { if (quitDown == at && mode == TEST) { quitDown = 0; mode = PAGE; render(); } }, QUIT_MS); }
             return true;
         }
