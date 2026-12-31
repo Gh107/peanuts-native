@@ -347,9 +347,8 @@ pub enum Op {
         lo: Value,
         hi: Value,
     },
-    /// (i32 acc, i32 value) → i32: `CRC32*`, over the low `size` bytes of `value`. No lowering creates it yet:
-    /// `CRC32*` ends its block with `Halt Fallback` (arm32.md §6.5 reason 3), in the interpreter as well. The op, its
-    /// verifier rule and its interpreter case are ready for the lowering that takes it.
+    /// (i32 acc, i32 value) → i32: `CRC32*`, over the low `size` bytes of `value`. Only the interpreter runs it;
+    /// code generation leaves a block that holds it to the interpreter (arm32.md §6.3).
     Crc32 {
         size: MemSize,
         castagnoli: bool,
@@ -490,6 +489,16 @@ pub enum Op {
     /// (i32 addr): an alignment fault unless `addr` is a multiple of `bytes` (a power of two): the word-aligned
     /// `MemA` of `LDRD`, `LDM`, `VLDR`, `VLDM` and their stores, or the alignment a `VLDn`/`VSTn` names.
     CheckAlign { bytes: u8, addr: Value },
+    /// (i32 value): `Halt Undefined` with `info` (the raw word) at `resume` (with `resume_it`) when bit 9 of `value`,
+    /// the E bit an `MSR` with the `x` field writes, is 1: the engine runs little-endian only (arm32.md §4.3).
+    /// Nothing when it is 0. Only the interpreter runs it; code generation leaves a block that holds it to the
+    /// interpreter (arm32.md §6.3).
+    CheckEndian {
+        value: Value,
+        info: u32,
+        resume: Key,
+        resume_it: ItState,
+    },
 
     // ---- Advanced SIMD (arm32.md §4.6) ----
     /// → V64 (D register `n`) or, with `q`, V128 (Q register `n / 2`, `n` even).
@@ -669,6 +678,7 @@ impl Op {
             | SetFpscr(v)
             | SetFpscrNzcv(v)
             | CheckAlign { addr: v, .. }
+            | CheckEndian { value: v, .. }
             | SetV { value: v, .. }
             | VGetLane { vec: v, .. }
             | VDup { value: v, .. } => vec![v],
@@ -793,6 +803,7 @@ impl Op {
                 | SetFpscr(_)
                 | SetFpscrNzcv(_)
                 | CheckAlign { .. }
+                | CheckEndian { .. }
                 | SetV { .. }
                 // FP ops raise the cumulative flags
                 | FBin { .. }
@@ -1253,6 +1264,10 @@ impl Op {
                     return Err(format!("alignment {bytes}"));
                 }
                 want(addr, I32)?;
+                vec![]
+            }
+            CheckEndian { value, .. } => {
+                want(value, I32)?;
                 vec![]
             }
             GetV { q, n } => {
@@ -2508,7 +2523,7 @@ mod tests {
             );
         }
 
-        // VMULL.P64 remains unsupported (falls back to CRYPTO_CRC)
+        // VMULL.P64 remains unsupported (falls back to CRYPTO_CRC, the crypto reason)
         assert!(
             Op::Neon {
                 op: VOp::Mull,

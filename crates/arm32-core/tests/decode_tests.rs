@@ -439,6 +439,7 @@ fn a32_system() {
         mask: MsrMask {
             nzcvq: true,
             g: false,
+            e: false,
         },
         src: MsrSrc::Reg(r(1)),
     };
@@ -447,6 +448,7 @@ fn a32_system() {
         mask: MsrMask {
             nzcvq: false,
             g: true,
+            e: false,
         },
         src: MsrSrc::Imm(0x000F_0000),
     };
@@ -610,12 +612,26 @@ fn t32_system() {
     assert_eq!(t32(0x3E, 0xF3AF, 0x8000, none).0, Op::Hint(Hint::Nop)); // nop.w
     assert_eq!(t32(0x42, 0xF7FA, 0xABCD, none).0, Op::Udf { imm: 0xABCD }); // udf.w #0xabcd
     assert_eq!(t32(0x12C, 0xF3EF, 0x8000, none).0, Op::Mrs { rd: r(0) }); // mrs r0, apsr
-    let msr = |nzcvq, g, rn| Op::Msr {
-        mask: MsrMask { nzcvq, g },
+    let msr = |nzcvq, g, e, rn| Op::Msr {
+        mask: MsrMask { nzcvq, g, e },
         src: MsrSrc::Reg(r(rn)),
     };
-    assert_eq!(t32(0x130, 0xF381, 0x8800, none).0, msr(true, false, 1)); // msr apsr_nzcvq, r1
-    assert_eq!(t32(0x134, 0xF382, 0x8400, none).0, msr(false, true, 2)); // msr apsr_g, r2
+    assert_eq!(
+        t32(0x130, 0xF381, 0x8800, none).0,
+        msr(true, false, false, 1)
+    ); // msr apsr_nzcvq, r1
+    assert_eq!(
+        t32(0x134, 0xF382, 0x8400, none).0,
+        msr(false, true, false, 2)
+    ); // msr apsr_g, r2
+    // the x field holds E; the c field changes nothing at PL0
+    assert_eq!(
+        t32(0x13C, 0xF381, 0x8300, none).0,
+        msr(false, false, true, 1)
+    ); // msr CPSR_xc, r1
+    assert_eq!(t32(0x140, 0xF381, 0x8F00, none).0, msr(true, true, true, 1)); // msr CPSR_fsxc, r1
+    assert_eq!(a32(0x144, 0xE12F_F001), msr(true, true, true, 1)); // msr CPSR_fsxc, r1
+    assert_eq!(a32(0x148, 0xE122_F001), msr(false, false, true, 1)); // msr CPSR_x, r1
     // A coprocessor instruction is the A32 word with condition AL
     assert_eq!(t32(0x138, 0xEE1D, 0x0F70, none).0, a32(0, 0xEE1D_0F70)); // mrc p15, 0, r0, c13, c0, 3
 }
@@ -1359,7 +1375,7 @@ fn vfp_loads_and_stores() {
     vfp_both(0x0CC, 0xED8D_1A00, fm(false, F32, 2, 13, 0, true)); // vstr s2, [sp]
     vfp_both(0x0D0, 0xEDC3_0B02, fm(false, F64, 16, 3, 8, true)); // vstr d16, [r3, #8]
     vfp_both(0x0D4, 0xED9F_4B04, fm(true, F64, 4, 15, 16, true)); // vldr d4, [pc, #16]
-    let multi = |load, size, d, count, rn, mode, wback| Op::FpMemMulti {
+    let multi_x = |load, size, d, count, rn, mode, wback, extra_word| Op::FpMemMulti {
         load,
         size,
         d,
@@ -1367,6 +1383,10 @@ fn vfp_loads_and_stores() {
         rn: r(rn),
         mode,
         wback,
+        extra_word,
+    };
+    let multi = |load, size, d, count, rn, mode, wback| {
+        multi_x(load, size, d, count, rn, mode, wback, false)
     };
     use BlockMode::*;
     vfp_both(0x0D8, 0xEC90_0A04, multi(true, F32, 0, 4, 0, Ia, false)); // vldmia r0, {s0-s3}
@@ -1376,6 +1396,22 @@ fn vfp_loads_and_stores() {
     vfp_both(0x0E8, 0xECBD_8A10, multi(true, F32, 16, 16, 13, Ia, true)); // vpop {s16-s31}
     vfp_both(0x0EC, 0xECC4_2A01, multi(false, F32, 5, 1, 4, Ia, false)); // vstmia r4, {s5}
     vfp_both(0x12C, 0xEC90_0B04, multi(true, F64, 0, 2, 0, Ia, false)); // vldmia r0, {d0, d1}
+    // FLDMX, FSTMX: an odd imm8 moves imm8 / 2 D registers and the base by imm8 * 4
+    vfp_both(
+        0x130,
+        0xEC90_0B05,
+        multi_x(true, F64, 0, 2, 0, Ia, false, true),
+    ); // fldmiax r0, {d0-d1}
+    vfp_both(
+        0x134,
+        0xED22_0B05,
+        multi_x(false, F64, 0, 2, 2, Db, true, true),
+    ); // fstmdbx r2!, {d0-d1}
+    vfp_both(
+        0x138,
+        0xED2D_8B11,
+        multi_x(false, F64, 8, 8, 13, Db, true, true),
+    ); // fstmdbx sp!, {d8-d15}
 }
 
 #[test]
@@ -1452,7 +1488,6 @@ fn vfp_conditions_and_edge_cases() {
     }
     vfp_both(0, 0xEC50_0B12, Op::Unpredictable); // vmov r0, r0, d2: the same register twice
     vfp_both(0, 0xEC90_0B22, Op::Unpredictable); // vldmia r0, {d0-d16}: 17 registers
-    vfp_both(0, 0xEC90_0B05, Op::Unknown); // fldmiax r0, {d0, d1}: an odd word count
     vfp_both(0, 0xEE80_0AC1, Op::Undefined); // vdiv with bit 6 set: unallocated
     vfp_both(0, 0xEEBA_0A6F, Op::Unpredictable); // vcvt.f32.s16 with 31 fraction bits
     // T32 allows SP as a core register in ARMv8-A, and still rejects PC as a VSTR base

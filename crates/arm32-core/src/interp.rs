@@ -232,11 +232,42 @@ pub fn exec_block(state: &mut GuestState, mem: &mut dyn GuestMemory, block: &Blo
                 }
             }
         };
-        if let Err(f) = run {
-            return Flow::Fault(f);
+        match run {
+            Ok(()) => {}
+            Err(Stop::Fault(f)) => return Flow::Fault(f),
+            Err(Stop::Halt {
+                reason,
+                info,
+                resume,
+                resume_it,
+            }) => {
+                return Flow::Halt {
+                    reason,
+                    info,
+                    resume,
+                    resume_it,
+                };
+            }
         }
     }
     term(state, &vals, &block.term)
+}
+
+/// Why an op stopped its block: a memory fault, or a halt an op raises itself ([`Op::CheckEndian`]).
+enum Stop {
+    Fault(MemFault),
+    Halt {
+        reason: HaltReason,
+        info: u32,
+        resume: Key,
+        resume_it: ItState,
+    },
+}
+
+impl From<MemFault> for Stop {
+    fn from(f: MemFault) -> Stop {
+        Stop::Fault(f)
+    }
 }
 
 fn term(state: &GuestState, vals: &[u128], t: &Terminator) -> Flow {
@@ -463,7 +494,7 @@ fn exec(
     mem: &mut dyn GuestMemory,
     vals: &mut [u128],
     inst: &Inst,
-) -> Result<(), MemFault> {
+) -> Result<(), Stop> {
     let v = |x: Value| vals[x.0 as usize] as u64;
     let vq = |x: Value| vals[x.0 as usize];
     let w = |x: Value| vals[x.0 as usize] as u32;
@@ -894,6 +925,22 @@ fn exec(
         }
         Op::CheckAlign { bytes, addr } => {
             aligned(w(addr), u32::from(bytes))?;
+            (0, 0)
+        }
+        Op::CheckEndian {
+            value,
+            info,
+            resume,
+            resume_it,
+        } => {
+            if w(value) & 1 << 9 != 0 {
+                return Err(Stop::Halt {
+                    reason: HaltReason::Undefined,
+                    info,
+                    resume,
+                    resume_it,
+                });
+            }
             (0, 0)
         }
         Op::FUn {

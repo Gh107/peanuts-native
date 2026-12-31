@@ -324,11 +324,11 @@ Where AArch64 differs, the ARM definition wins.
 | Integer ALU | `Binary {Add, Sub, And, Orr, Eor, Bic, Orn, Mul, UDiv, SDiv}`, `Unary {Not, Clz, Rbit, Rev, Rev16, Revsh}`, `Select %bit %a %b`, `IsZero`, `TestBit n`, `BitToI32`, `Ext {signed, bits}`, `Bfx {lsb, width, signed}`, `Bfi {lsb, width}`, `ShiftConst {kind, 1..31}` (no carry), `UMull`, `SMull`, `Add64`, `Lo32`, `Hi32`, `Pair64` | Division by 0 gives 0; `INT_MIN / -1` gives `INT_MIN` |
 | Flag-producing ALU | `AddWithCarry %x %y %cin` gives `(i32, nzcv)` | `AddWithCarry`. `SUB`/`CMP` = `(x, NOT y, 1)`; `SBC` = `(x, NOT y, C)`; `RSB` = `(NOT x, y, 1)`; `RSC` = `(NOT x, y, C)`. C = NOT borrow, as on AArch64 |
 | Shifter | `ShiftImm {kind, imm5} %x %cin` and `ShiftReg {kind} %x %amt %cin` give `(i32, i1)`; `ExpandImmA32 {imm12} %cin`, `ExpandImmT32 {imm12} %cin` | the §4.4 tables |
-| Saturating and DSP | `SSat`/`USat {bits}`, `SSat16`/`USat16 {bits}`, `QArith {QADD\|QSUB\|QDADD\|QDSUB}` (each gives the result and a saturation bit), `Par {op, kind}` (S/U/Q/SH/UQ/UH with ADD8/ADD16/SUB8/SUB16/ASX/SAX; gives the result and GE), `Sel`, `Usad8`, `MulHalf`, `MulWord`, `MulHalfLong`, `MulDual`, `MulDualLong`, `MulHigh {sub, round}`, `Umaal`, `Crc32` (no lowering creates it yet, §6.5) | Every op that can set Q returns the bit, and lowering emits `SetQ` for it |
+| Saturating and DSP | `SSat`/`USat {bits}`, `SSat16`/`USat16 {bits}`, `QArith {QADD\|QSUB\|QDADD\|QDSUB}` (each gives the result and a saturation bit), `Par {op, kind}` (S/U/Q/SH/UQ/UH with ADD8/ADD16/SUB8/SUB16/ASX/SAX; gives the result and GE), `Sel`, `Usad8`, `MulHalf`, `MulWord`, `MulHalfLong`, `MulDual`, `MulDualLong`, `MulHigh {sub, round}`, `Umaal`, `Crc32` (only the interpreter runs it, §4.9) | Every op that can set Q returns the bit, and lowering emits `SetQ` for it |
 | Memory | `Load {size, signed}`, `Store {size}`, `LoadPair64`, `StorePair64`, `LoadAcq {size}`, `StoreRel {size}`, `LoadExcl {size, acquire}`, `StoreExcl {size, release}` (gives an `i32` status), `ClearExcl`, `Barrier {DMB\|DSB\|ISB, option}`, `CheckAlign {bytes} %addr` | §4.5 |
 | FP scalar | `Bitcast` (i32 and f32, i64 and f64), `FBin {Add\|Sub\|Mul\|Div\|MaxNm\|MinNm, size}`, `FUn {Abs\|Neg\|Sqrt, size}`, `FMulAdd {size} %addend %a %b`, `FCmp {size, signalling}` (gives `nzcv`), `FCvt {to}`, `FRint {size, rounding, exact}`, `FToFixed {from, signed, bits, frac, rounding}` (a rounding other than toward zero only with `bits` 32 and `frac` 0), `FixedToF {to, signed, bits, frac, rounding}`, `FToHalf {from}`, `HalfToF {to}`, `GetFpscr`, `SetFpscr`, `SetFpscrNzcv` | §4.6 |
 | NEON | `GetV/SetV {q, n}`, `VGetLane/VSetLane {size, index}`, `VDup {q, size}`, `Neon {op, elem, form} %a %b %acc` (the decoded `VOp`, one per Advanced SIMD data-processing instruction; `form` says how the operands are shaped: same width, long, wide, narrow, by immediate, or one half of `VTRN`/`VUZP`/`VZIP`), `VExt {q, imm4}`, `VTbl {len} %table... %index %dst`. `VLDn`/`VSTn` lower to `CheckAlign` for the alignment they name, then `Load`/`Store` per element (`LoadPair64`/`StorePair64` per register for one-member `VLD1`/`VST1`) and lane ops | §4.6 |
-| System | `GetTpidr {rw\|ro}`, `SetTpidrurw`, `ReadCounter {phys\|virt}` (gives `i64`); `CNTFRQ` reads as `Const32 19,200,000` | §4.7 |
+| System | `GetTpidr {rw\|ro}`, `SetTpidrurw`, `ReadCounter {phys\|virt}` (gives `i64`); `CNTFRQ` reads as `Const32 19,200,000`; `CheckEndian %value` (only the interpreter runs it, §4.9) | §4.7, §4.3 |
 
 **Terminators**
 
@@ -396,6 +396,9 @@ PC alignment `Fault` (§2.2).
 **Other rules**
 
 - `SETEND`, and any access from PL0 to a privileged system register, ends the block with `Halt Undefined`.
+- **`MSR` with the `x` field.** At PL0 the only bit it writes is E (bit 9). The engine runs little-endian only, so
+  E = 0 changes nothing, and E = 1 halts `Undefined` at the `MSR`, as `SETEND` does, before any flag is written:
+  lowering emits `CheckEndian` on the source value first. `MRS` reads E as 0. The `c` field changes nothing.
 - A32 condition `0b1111` is the unconditional instruction space, not "never".
 
 ### 4.4 Flags: shifter carry-out and liveness
@@ -596,7 +599,8 @@ sub  x16, x16, x17
 
 The runtime's `svcGetSystemTick` uses the same formula and fields, so both report one clock, as #3624's do.
 
-Cryptography and CRC32 instructions are decoded but lowered through the fallback in this version (§6.5 reason 3).
+`CRC32` and `CRC32C` lower to `Crc32`, which only the interpreter runs (§4.9). Cryptography instructions are decoded
+but lowered through the fallback in this version (§6.5 reason 3).
 
 ### 4.8 Block discovery and translation coverage
 
@@ -658,6 +662,12 @@ the interpreter have one semantic definition.
   0x180: all registers, PC, ITSTATE, flags and the monitor) to before the faulting instruction. The runtime part
   stays, so a stop request stored into `halt_req` during the access is kept. Single-access instructions leave memory
   untouched; multi-access stores (`STM`, `PUSH`, `VSTM`, `VSTn`) may leave earlier stores visible (§3.6).
+- **Interpreter-only ops.** `Crc32` and `CheckEndian` run only here. Code generation leaves a block that holds one to
+  the interpreter (§6.3), which runs it and goes on.
+- **A fallback here is final.** A `Halt Fallback` from `run` (an instruction with no lowering, reasons 1 to 3 of
+  §6.5) means nothing in the engine can run that instruction. `run` returns it once, at the instruction, with the
+  state before it. The runtime does not enter the interpreter or translated code at that key again: it stops the
+  thread and reports the key and the reason.
 
 **Resuming after a fault in translated code**
 
@@ -896,8 +906,9 @@ to translated output fails CI until `xlate_revision` is bumped and both are pinn
 entry and every HLE stub.
 
 **A block code generation cannot translate** does not stop the translation. Its key gets a `Halt Fallback` exit
-(reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. Code generation lists the
-key with the error, for `FALLBACK`. The output is the same as if that block had been the exit from the start.
+(reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. Blocks that hold an
+interpreter-only op (`Crc32`, `CheckEndian`, §4.9) are such blocks. Code generation lists the key with the error,
+for `FALLBACK`. The output is the same as if that block had been the exit from the start.
 
 **`REVMAP`** is a list of `{ code_off: u32, key: u32, it_state: u8, kind: u8, _: u16 }`.
 
@@ -946,7 +957,7 @@ A list of `{ key: u32, reason: u32 }`, sorted by key. It is diagnostic only; the
 |---|---|
 | 1 | Instruction with no lowering |
 | 2 | UNPREDICTABLE encoding |
-| 3 | Crypto or CRC32 instruction not lowered in this version |
+| 3 | Crypto instruction (`AES*`, `SHA*`, `VMULL.P64`) not lowered in this version |
 | 4 | Block that code generation could not translate (§6.3) |
 
 ### 6.6 HLE bindings
@@ -984,17 +995,20 @@ programs. They compare r0 to r15, NZCV, Q and GE, the T bit, ITSTATE, FPSCR (mas
 the test page, and how the run stopped. The native leg runs on Linux and Android on AArch64; elsewhere the oracle
 and the interpreter run. Some corpus cases compare less, and say so: the two-thread cases run only natively and check
 their result directly, the `SVC` case leaves the oracle out, the fallback cases compare it only up to the fallback
-word, and CO-17, the overlapping permutes and the `STM` that stores its base after a lower register compare it only
-on what the architecture fixes. Where the architecture fixes the answer, a case also checks it directly.
+word, the cases for interpreter-only ops (§4.9) leave translated code out, and CO-17, the overlapping permutes and
+the `STM` that stores its base after a lower register compare it only on what the architecture fixes. Where the
+architecture fixes the answer, a case also checks it directly.
 
 - **Corpus** (`corpus.rs`): hand-written cases, one or more per carry-over vector below.
 - **Fuzzer** (`fuzz.rs`): seeded random straight-line A32 and T32 blocks, limited to what the Cortex-A57 implements
   at AArch32 EL0 (ARMv8.0 A32 and T32, VFP, Advanced SIMD and the ARMv8 AArch32 additions such as `LDA`/`STL`,
   `VRINT*`, `VCVT{A,N,P,M}`, `VSEL`, `VMAXNM`/`VMINNM`). `ARM32_FUZZ_SEED` and `ARM32_FUZZ_CASES` pick the seed and
-  the cases per instruction set. Exclusives, `MRS`, `VMSR`, CP15, CRC32 and crypto are left out of it; the corpus
-  covers them but `MRS` and the CP15 accesses other than the barriers.
-- **Crypto and CRC32** are decoded but take the fallback in this version (§6.5 reason 3). Whether the Switch's A57
-  implements the crypto extension at AArch32 EL0 is not checked yet.
+  the cases per instruction set. Exclusives, `MRS`, `MSR` with the `x` field, `VMSR`, CP15, CRC32 and crypto are
+  left out of it; the corpus covers them but `MRS` and the CP15 accesses other than the barriers.
+- **Crypto** is decoded but takes the fallback in this version (§6.5 reason 3). Whether the Switch's A57 implements
+  the crypto extension at AArch32 EL0 is not checked yet. `CRC32` and `MSR` with the `x` field run in the
+  interpreter (§4.9) and are compared with the oracle there; `MSR` with E = 1 is checked directly, as qemu would
+  switch to big-endian.
 
 Each test that carries a finding over from an earlier pull request names its source in a comment, such as
 `// carry-over: #3271 packer/tests/test_a32_translate_mem.py:135-144`.

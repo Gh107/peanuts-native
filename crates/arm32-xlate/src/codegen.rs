@@ -6,8 +6,9 @@
 //! This stage translates the integer, flag, shifter, multiply, DSP, memory (plain, pair, acquire/release, exclusive,
 //! barrier, alignment checks), system (`TPIDR*`, `CNTVCT`/`CNTPCT`), VFP (with per-block FP mode tracking), all
 //! non-crypto Advanced SIMD (NEON) ops (in `codegen_neon`) and control-flow ops, plus HLE stubs and
-//! `REVMAP` emission. `Op::Crc32`, which no lowering creates yet, is not translated: a block holding it exits with
-//! `Halt Fallback` (`fallback::NO_CODEGEN`, arm32.md §6.3). Crypto instructions take the fallback at lowering.
+//! `REVMAP` emission. `Op::Crc32` and `Op::CheckEndian`, which only the interpreter runs, are not translated: a
+//! block holding one exits with `Halt Fallback` (`fallback::NO_CODEGEN`, arm32.md §6.3), and the interpreter runs
+//! it. Crypto instructions take the fallback at lowering.
 //!
 //! Invariants:
 //! - `x18`, `x24` and `sp` are never modified.

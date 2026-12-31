@@ -352,7 +352,7 @@ fn decode(set: &str, word: &str) -> Op {
 #[test]
 fn integer_vectors_decode_to_llvms_text() {
     let msr = |nzcvq, g, src| Op::Msr {
-        mask: MsrMask { nzcvq, g },
+        mask: MsrMask { nzcvq, g, e: false },
         src,
     };
     let nop = Op::Hint(Hint::Other);
@@ -398,7 +398,7 @@ fn integer_vectors_decode_to_llvms_text() {
 
 #[test]
 fn integer_unallocated_and_unpredictable() {
-    use Op::{Undefined, Unknown, Unpredictable};
+    use Op::{Undefined, Unpredictable};
     // Each word is a vector from int_vectors.txt with one field changed by hand, or (marked "asm") assembled. The
     // comment is LLVM's disassembly of the word, or what the edit was where LLVM prints <unknown>.
     let a32 = [
@@ -440,7 +440,6 @@ fn integer_unallocated_and_unpredictable() {
         (0xF108_0000, Unpredictable, "cpsie none"),
         (0xF101_0200, Undefined, "setend be (arm32.md §4.3)"),
         (0xE12F_FF2F, Unpredictable, "bxj pc"),
-        (0xE12A_F001, Unknown, "msr CPSR_fx, r1: the x field holds E"),
     ];
     for (word, want, what) in a32 {
         assert_eq!(decode_a32(word, 0).op, want, "{word:08X}: {what}");
@@ -507,12 +506,6 @@ fn integer_unallocated_and_unpredictable() {
         (0xF3BF, 0x8F1F, Undefined, "enterx (ThumbEE, gone in ARMv8)"),
         (0xF3CF, 0x8F00, Unpredictable, "bxj pc"),
         (0xF3AF, 0x8400, Unpredictable, "cpsie.w none"),
-        (
-            0xF381,
-            0x8300,
-            Unknown,
-            "msr CPSR_xc, r1: the x field holds E",
-        ),
     ];
     for (hw0, hw1, want, what) in t32 {
         assert_eq!(

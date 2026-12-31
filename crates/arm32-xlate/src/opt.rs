@@ -199,7 +199,7 @@ fn flags_backward(inst: &mut Inst, live: u8, uses: &[u8], stats: &mut OptStats) 
         ),
         Op::CondHolds(c) => (live | cond_reads(*c), true),
         // Faulting memory and alignment ops may expose NZCV if resumed at the faulting PC and later stopped at Poll
-        // (arm32.md §4.9), so keep all flags live across them.
+        // (arm32.md §4.9), so keep all flags live across them, and across the endianness check, which can halt.
         Op::Load { .. }
         | Op::LoadAcq { .. }
         | Op::LoadPair64(_)
@@ -208,7 +208,8 @@ fn flags_backward(inst: &mut Inst, live: u8, uses: &[u8], stats: &mut OptStats) 
         | Op::StoreRel { .. }
         | Op::StorePair64 { .. }
         | Op::StoreExcl { .. }
-        | Op::CheckAlign { .. } => (ALL, true),
+        | Op::CheckAlign { .. }
+        | Op::CheckEndian { .. } => (ALL, true),
         _ => (live, true),
     }
 }

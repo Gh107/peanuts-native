@@ -19,8 +19,9 @@
 //! `VMLA` and its kin round twice, only `VF*` is fused; `VCMP` writes FPSCR, not APSR), and all non-crypto Advanced
 //! SIMD forms: what [`neon::supported`] holds (three-register same-length and different-length forms except
 //! `VMULL.P64`, by-scalar, immediate shifts, two-register misc, narrowing moves, pair permutes, fixed-point `VCVT`,
-//! and f32↔f16 `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. Crypto,
-//! `VMULL.P64`, CRC32 and `Op::Unknown` end the block with `Halt Fallback` (arm32.md §6.5 reasons 1 and 3).
+//! and f32↔f16 `VCVT`), the modified immediates, `VDUP`, `VEXT`, `VTBL`/`VTBX` and every `VLDn`/`VSTn`. `CRC32`
+//! lowers to [`Op::Crc32`], which only the interpreter runs. Crypto, `VMULL.P64` and `Op::Unknown` end the block with
+//! `Halt Fallback` (arm32.md §6.5 reasons 1 and 3).
 
 use crate::decode::{
     Addressing, Barrier, BlockMode, DecodedInsn, DpOp, FpOp2, FpOp3, FpRounding, FpSize, MemOffset,
@@ -41,7 +42,7 @@ pub mod fallback {
     pub const NO_LOWERING: u32 = 1;
     /// An UNPREDICTABLE encoding.
     pub const UNPREDICTABLE: u32 = 2;
-    /// A crypto or CRC32 instruction, not lowered in v1.
+    /// A crypto instruction (`AES*`, `SHA*`, `VMULL.P64`), not lowered in v1.
     pub const CRYPTO_CRC: u32 = 3;
     /// A block that code generation could not translate: its key exits to the interpreter (arm32.md §6.3).
     pub const NO_CODEGEN: u32 = 4;
@@ -875,6 +876,15 @@ impl Lower<'_> {
                     MsrSrc::Reg(r) => self.reg(r),
                     MsrSrc::Imm(i) => self.c32(i),
                 };
+                if mask.e {
+                    // first, so that a halt leaves the state as it was before the instruction
+                    self.b.effect(Op::CheckEndian {
+                        value: v,
+                        info: self.insn.raw,
+                        resume: self.this_key(),
+                        resume_it: self.it,
+                    });
+                }
                 if mask.nzcvq {
                     let flags = self.b.value(Op::I32ToNzcv(v));
                     self.set_all(flags);
@@ -1139,8 +1149,25 @@ impl Lower<'_> {
                 rn,
                 mode,
                 wback,
-            } => self.fp_mem_multi(load, size, d, count, rn, mode, wback),
-            D::Crc32 { .. } => self.fallback(fallback::CRYPTO_CRC),
+                extra_word,
+            } => self.fp_mem_multi(load, size, d, count, rn, mode, wback, extra_word),
+            D::Crc32 {
+                size,
+                castagnoli,
+                rd,
+                rn,
+                rm,
+            } => {
+                let acc = self.reg(rn);
+                let value = self.reg(rm);
+                let r = self.b.value(Op::Crc32 {
+                    size,
+                    castagnoli,
+                    acc,
+                    value,
+                });
+                self.write(rd, r)
+            }
             D::VThree { op, .. } | D::VMisc { op, .. } if is_crypto(op) => {
                 self.fallback(fallback::CRYPTO_CRC)
             }
@@ -2409,7 +2436,8 @@ impl Lower<'_> {
         }
     }
 
-    /// `VLDM`/`VSTM`: every access, then the registers, then the base (arm32.md §3.6).
+    /// `VLDM`/`VSTM`: every access, then the registers, then the base (arm32.md §3.6). With `extra_word`
+    /// (`FLDMX`/`FSTMX`) the range is 4 bytes longer, at its top, and nothing accesses that word.
     #[allow(clippy::too_many_arguments)]
     fn fp_mem_multi(
         &mut self,
@@ -2420,12 +2448,13 @@ impl Lower<'_> {
         rn: Reg,
         mode: BlockMode,
         wback: bool,
+        extra_word: bool,
     ) -> End {
         let step = match size {
             FpSize::F32 => 4,
             FpSize::F64 => 8,
         };
-        let bytes = step * u32::from(count);
+        let bytes = step * u32::from(count) + if extra_word { 4 } else { 0 };
         let base = self.reg(rn);
         let start = if mode == BlockMode::Db {
             let b = self.c32(bytes);

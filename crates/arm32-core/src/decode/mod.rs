@@ -212,13 +212,16 @@ pub enum Hint {
     Other,
 }
 
-/// Which `APSR` fields an `MSR` writes.
+/// Which `CPSR` fields an `MSR` writes at PL0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MsrMask {
     /// N, Z, C, V and Q.
     pub nzcvq: bool,
     /// GE\[3:0\].
     pub g: bool,
+    /// The `x` field: at PL0 only its E bit (bit 9) is writable. The engine runs little-endian only, so writing 1
+    /// halts `Undefined` and writing 0 changes nothing (arm32.md §4.3).
+    pub e: bool,
 }
 
 /// The saturating additions and subtractions; `D` doubles `rn`, with saturation, first.
@@ -686,8 +689,8 @@ pub enum Op {
         top: bool,
         imm5: u8,
     },
-    /// `CRC32B/H/W` and, with `castagnoli`, `CRC32CB/H/W`: rd = CRC of the low `size` of `rm` into `rn`. Decoded,
-    /// but lowered through the fallback in v1 (arm32.md §7).
+    /// `CRC32B/H/W` and, with `castagnoli`, `CRC32CB/H/W`: rd = CRC of the low `size` of `rm` into `rn`. It lowers
+    /// to `ir::Op::Crc32`, which only the interpreter runs (arm32.md §4.7).
     Crc32 {
         size: MemSize,
         castagnoli: bool,
@@ -855,8 +858,8 @@ pub enum Op {
     Mrs {
         rd: Reg,
     },
-    /// `MSR APSR_<fields>, …`, and `MSR CPSR_<fields>` whose only other field is `c`: at PL0 a write to the `c`
-    /// field changes nothing. A write to the `x` field (which holds the E bit) decodes as [`Op::Unknown`].
+    /// `MSR APSR_<fields>, …` and `MSR CPSR_<fields>`: at PL0 a write to the `c` field changes nothing, and one to
+    /// the `x` field sets `mask.e`.
     Msr {
         mask: MsrMask,
         src: MsrSrc,
@@ -1006,7 +1009,9 @@ pub enum Op {
         d: u8,
         addr: Addressing,
     },
-    /// `VLDM`, `VSTM`, `VPUSH`, `VPOP`: `count` consecutive registers from `d`. `mode` is `Ia` or `Db`.
+    /// `VLDM`, `VSTM`, `VPUSH`, `VPOP`: `count` consecutive registers from `d`. `mode` is `Ia` or `Db`. With
+    /// `extra_word`, `FLDMX`/`FSTMX` (odd `imm8`, D registers): the range and the writeback are 4 bytes longer, and
+    /// nothing accesses the word at its top.
     FpMemMulti {
         load: bool,
         size: FpSize,
@@ -1015,6 +1020,7 @@ pub enum Op {
         rn: Reg,
         mode: BlockMode,
         wback: bool,
+        extra_word: bool,
     },
     // Advanced SIMD. A register number counts D registers; with `q` the operands are the Q registers `d / 2` and so on,
     // and their numbers are even.

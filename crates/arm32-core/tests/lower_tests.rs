@@ -332,7 +332,8 @@ fn halts() {
     ));
     // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8), and otherwise goes on to the
     // next instruction (CO-05); all non-crypto Advanced SIMD forms are lowered now
-    let unk = t32(0xEC90, 0x0B05, 0x2000, ItState(0x08)); // fldmiax r0, {d0, d1} (eq), the last IT slot
+    // ldc p15, c5, [r0] (eq), the last IT slot: built by hand from the LDC fields, as LLVM has no CP15 LDC for ARMv8
+    let unk = t32(0xED90, 0x5F00, 0x2000, ItState(0x08));
     let Terminator::If {
         cond: Cond::Eq,
         then,
@@ -593,4 +594,77 @@ fn vmull_p64_uses_crypto_fallback_reason() {
     ));
     let p8 = a32(0xF281_0E02);
     assert_eq!(p8.term, Terminator::Jump(0x1004));
+}
+
+#[test]
+fn crc32_lowers_to_its_op() {
+    // crc32cw r4, r4, r1 (A32) and crc32b r0, r0, r3 (T32): one Crc32 op, its result written to rd
+    for (block, size, castagnoli, rd) in [
+        (a32(0xE144_4241), MemSize::B32, true, Reg::from_bits(4)),
+        (
+            t32(0xFAC0, 0xF083, 0x2000, ItState::NONE),
+            MemSize::B8,
+            false,
+            Reg::from_bits(0),
+        ),
+    ] {
+        let crc: Vec<Op> = ops(&block)
+            .into_iter()
+            .filter(|op| matches!(op, Op::Crc32 { .. }))
+            .collect();
+        assert!(
+            matches!(crc[..], [Op::Crc32 { size: s, castagnoli: c, .. }] if s == size && c == castagnoli),
+            "{crc:?}"
+        );
+        assert_eq!(writes(&block), [rd]);
+        assert!(matches!(block.term, Terminator::Jump(_)));
+    }
+}
+
+#[test]
+fn msr_checks_the_endianness_only_with_the_x_field() {
+    let checks = |block: &Block| -> Vec<(u32, u32, ItState)> {
+        ops(block)
+            .into_iter()
+            .filter_map(|op| match op {
+                Op::CheckEndian {
+                    info,
+                    resume,
+                    resume_it,
+                    ..
+                } => Some((info, resume, resume_it)),
+                _ => None,
+            })
+            .collect()
+    };
+    // msr CPSR_x, r2 and msr CPSR_fsxc, r1: the check resumes at the MSR with the raw word
+    assert_eq!(
+        checks(&a32(0xE122_F002)),
+        [(0xE122_F002, 0x1000, ItState::NONE)]
+    );
+    assert_eq!(
+        checks(&a32(0xE12F_F001)),
+        [(0xE12F_F001, 0x1000, ItState::NONE)]
+    );
+    let it = ItState(0x18); // the first slot of `it ne`
+    assert_eq!(
+        checks(&t32(0xF382, 0x8200, 0x2000, it)),
+        [(0x8200_F382, 0x2001, it)]
+    );
+    // the check comes before the flags are written, so a halt leaves them as they were
+    let fsxc = ops(&a32(0xE12F_F001));
+    let at = |p: fn(&Op) -> bool| fsxc.iter().position(p).unwrap();
+    assert!(
+        at(|op| matches!(op, Op::CheckEndian { .. })) < at(|op| matches!(op, Op::SetNzcv { .. }))
+    );
+    // msr CPSR_f, r1 and msr CPSR_c, r1: no check
+    assert!(checks(&a32(0xE128_F001)).is_empty());
+    assert!(checks(&a32(0xE121_F001)).is_empty());
+    // msrne CPSR_x, r2: the check is guarded by the condition
+    let ne = a32(0x1122_F002);
+    assert!(ne.body.iter().all(|s| !matches!(
+        s,
+        Stmt::Inst(i) if matches!(i.op, Op::CheckEndian { .. })
+    )));
+    assert_eq!(checks(&ne).len(), 1);
 }

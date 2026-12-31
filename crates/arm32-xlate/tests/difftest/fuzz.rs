@@ -6,9 +6,9 @@
 // Candidates are random words from instruction classes (data processing, multiply, media, VFP, Advanced SIMD,
 // crypto and CRC32, loads and stores), kept only when the decoder places them in that subset: nothing UNDEFINED or
 // UNPREDICTABLE, nothing that reads or writes the PC, no system registers whose value depends on the CPU (MRS,
-// CP15, VMRS of an ID register, VMSR), no exclusives (the corpus has them). Every load and store goes through r12,
-// set to the middle of the test page by a MOVW/MOVT pair just before it, with a small immediate offset and no
-// writeback, so it stays in the page.
+// CP15, VMRS of an ID register, VMSR), no exclusives, CRC32 or MSR with the x field (the corpus has them). Every
+// load and store goes through r12, set to the middle of the test page by a MOVW/MOVT pair just before it, with a
+// small immediate offset and no writeback, so it stays in the page.
 //
 // `ARM32_FUZZ_SEED` sets the seed (it is printed), `ARM32_FUZZ_CASES` the cases per instruction set (default 5,000)
 // and `ARM32_FUZZ_CASE` runs one case. A failure prints the seed, the case number and a shrunk reproducer.
@@ -184,8 +184,9 @@ fn keep(insn: &DecodedInsn, mem: bool) -> bool {
         Op::Vmrs { reg, .. } => reg == 1,
         Op::Vmsr { .. } | Op::Mrs { .. } | Op::Cp15 { .. } | Op::Cp15Pair { .. } => false,
         Op::Hint(_) => false,
-        // decoded, but executed by nothing in this version (arm32.md §6.5 reason 3)
+        // only the interpreter runs these, and the corpus covers them (arm32.md §4.9)
         Op::Crc32 { .. } => false,
+        Op::Msr { mask, .. } if mask.e => false,
         Op::VThree { op, .. } | Op::VMisc { op, .. }
             if matches!(
                 op,

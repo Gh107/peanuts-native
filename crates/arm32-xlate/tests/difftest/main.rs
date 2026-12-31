@@ -207,8 +207,8 @@ fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
     const PIN_FUZZ_CASES: u64 = 1_000;
     const PIN_SEED: u64 = 0x5EED_A32A_7332;
     const PINNED: (u32, &str) = (
-        6,
-        "32ac7f841607bd4df35d727613c2dcb9ff0218f5890e0f0fb98fef7db67c4e2b",
+        7,
+        "317184ca097ee1b79c8d67df7b3185fe1aaf907bbb5882788ffada6759eee1c4",
     );
     let mut programs: Vec<(String, Vec<u8>, bool)> = corpus::programs()
         .into_iter()
@@ -229,6 +229,17 @@ fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
             ));
         }
     }
+    let interpreted: Vec<String> = corpus::interpreter_programs()
+        .into_iter()
+        .map(|(name, code)| {
+            programs.push((
+                name.to_string(),
+                code_bytes(code),
+                matches!(code, Code::T32(_)),
+            ));
+            name.to_string()
+        })
+        .collect();
     let mut all = Vec::new();
     for (name, code, thumb) in &programs {
         let image = Image {
@@ -245,7 +256,15 @@ fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
         for optimize in [false, true] {
             let c = translate(&modules, &d, &[], &TranslateOptions { optimize })
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(c.untranslated.is_empty(), "{name}: {:?}", c.untranslated);
+            if interpreted.contains(name) {
+                // CRC32 and MSR with the x field: their blocks exit to the interpreter (arm32.md §6.3)
+                assert!(!c.untranslated.is_empty(), "{name}: every block translated");
+                for (key, _) in &c.untranslated {
+                    all.extend_from_slice(&key.to_le_bytes());
+                }
+            } else {
+                assert!(c.untranslated.is_empty(), "{name}: {:?}", c.untranslated);
+            }
             all.extend_from_slice(&(c.code.len() as u64).to_le_bytes());
             all.extend_from_slice(&c.code);
             for e in &c.entries {

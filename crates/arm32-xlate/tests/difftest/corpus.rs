@@ -2,7 +2,8 @@
 // Copyright (C) 2026 davdxpx
 // The hand-written differential corpus (arm32.md §7): most cases run under the oracle, the interpreter and
 // translated code (`three_way::check`). The two-thread cases run only natively, the SVC case leaves the oracle out,
-// the fallback cases compare it only up to the fallback word, and CO-17, the overlapping permutes and the STM that
+// the fallback cases compare it only up to the fallback word, the cases only the interpreter runs (CRC32, MSR with the
+// x field) leave translated code out, and CO-17, the overlapping permutes and the STM that
 // stores its base after a lower register compare it only on what the architecture fixes. Where the architecture fixes
 // the answer the test also checks it directly, so the runners cannot agree on a wrong value. Every encoding is from
 // LLVM's assembler (`clang --target=armv8a-linux-gnueabihf -mfpu=crypto-neon-fp-armv8 -march=armv8-a+crc`, then
@@ -451,17 +452,11 @@ fn co04_vtbl_vtbx_out_of_range() {
 
 // ---------------------------------------------------------------------------------------------------------------
 // CO-05: words with no lowering. carry-over: #3271 packer/a32/translate.py:106 (not reproduced).
-// In this version nothing executes CRC32 or crypto (arm32.md §6.5 reason 3): the interpreter and translated code both
-// stop with `Halt Fallback` at the word, for the runtime to emulate. So the oracle checks the state before the word,
-// and the interpreter and translated code must agree on the halt. The conditional half of the vector, a false-condition
-// word with no lowering, is in lower_tests.rs: every A32 word without a lowering is unconditional, and in T32 they are
-// UNPREDICTABLE inside an IT block, so qemu cannot judge it.
-
-const CO05: &[u32] = &[
-    0xE280_0001, // add r0, r0, #1
-    0xE101_1042, // crc32b r1, r1, r2
-    0xE280_0001, // add r0, r0, #1
-];
+// In this version nothing executes crypto (arm32.md §6.5 reason 3): the interpreter and translated code both stop with
+// `Halt Fallback` at the word, and the interpreter's halt is final (arm32.md §4.9). So the oracle checks the state
+// before the word, and the interpreter and translated code must agree on the halt. The conditional half of the vector,
+// a false-condition word with no lowering, is in lower_tests.rs: every A32 word without a lowering is unconditional,
+// and in T32 they are UNPREDICTABLE inside an IT block, so qemu cannot judge it.
 
 const CO05_AES: &[u32] = &[
     0xE280_0001, // add r0, r0, #1
@@ -469,10 +464,16 @@ const CO05_AES: &[u32] = &[
     0xE280_0001, // add r0, r0, #1
 ];
 
+const CO05_PMULL: &[u32] = &[
+    0xE280_0001, // add r0, r0, #1
+    0xF2A1_0E02, // vmull.p64 q0, d1, d2
+    0xE280_0001, // add r0, r0, #1
+];
+
 #[test]
 fn co05_fallback_words_halt_at_the_word() {
     let test = "co05_fallback_words_halt_at_the_word";
-    for code in [CO05, CO05_AES] {
+    for code in [CO05_AES, CO05_PMULL] {
         let mut s = state(false, &[(1, 0xFFFF_FFFF), (2, 0x1234_5678)]);
         s.d[2] = 0x8899_AABB_CCDD_EEFF;
         let before = run(test, s.clone(), Code::A32(&code[..1]), &[]);
@@ -497,6 +498,226 @@ fn co05_fallback_words_halt_at_the_word() {
             before,
             "the state up to the word is the oracle's"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Instructions only the interpreter runs (arm32.md §4.9): CRC32 and MSR with the x field. Code generation leaves their
+// blocks to the interpreter (arm32.md §6.3), so these cases compare the interpreter with the oracle.
+
+/// The interpreter's result, compared with the oracle when there is one.
+fn interp_and_oracle(test: &str, state: StateIn, code: Code<'_>, page: &[u8]) -> Arch {
+    let (a, _) = three_way::run_interp(&state, &code_bytes(code), page);
+    if let Some(q) = qemu(test) {
+        let oracle = Arch::from_qemu(&qemu_runner::run(&q, &state, code, page).unwrap());
+        assert_eq!(three_way::diff(&oracle, &a), "", "{test}");
+    }
+    a
+}
+
+const CRC32_A32: &[u32] = &[
+    0xE140_0041, // crc32w r0, r0, r1
+    0xE140_0042, // crc32w r0, r0, r2
+    0xE100_0043, // crc32b r0, r0, r3
+    0xE144_4241, // crc32cw r4, r4, r1
+    0xE144_4242, // crc32cw r4, r4, r2
+    0xE104_4243, // crc32cb r4, r4, r3
+    0xE125_5041, // crc32h r5, r5, r1
+    0xE125_5047, // crc32h r5, r5, r7
+    0xE145_5042, // crc32w r5, r5, r2
+    0xE105_5043, // crc32b r5, r5, r3
+    0xE126_6241, // crc32ch r6, r6, r1
+    0xE126_6247, // crc32ch r6, r6, r7
+    0xE146_6242, // crc32cw r6, r6, r2
+    0xE106_6243, // crc32cb r6, r6, r3
+];
+
+const CRC32_T32: &[u16] = &[
+    0xFAC0, 0xF0A1, // crc32w r0, r0, r1
+    0xFAC0, 0xF0A2, // crc32w r0, r0, r2
+    0xFAC0, 0xF083, // crc32b r0, r0, r3
+    0xFAD4, 0xF4A1, // crc32cw r4, r4, r1
+    0xFAD4, 0xF4A2, // crc32cw r4, r4, r2
+    0xFAD4, 0xF483, // crc32cb r4, r4, r3
+    0xFAC5, 0xF591, // crc32h r5, r5, r1
+    0xFAC5, 0xF597, // crc32h r5, r5, r7
+    0xFAC5, 0xF5A2, // crc32w r5, r5, r2
+    0xFAC5, 0xF583, // crc32b r5, r5, r3
+    0xFAD6, 0xF691, // crc32ch r6, r6, r1
+    0xFAD6, 0xF697, // crc32ch r6, r6, r7
+    0xFAD6, 0xF6A2, // crc32cw r6, r6, r2
+    0xFAD6, 0xF683, // crc32cb r6, r6, r3
+];
+
+/// CRC32 and CRC32C of "123456789", by words and a byte and by halfwords, words and a byte, give the check values of
+/// the two polynomials after the final inversion (0xCBF43926 and 0xE3069283), whatever the oracle says. The bits above
+/// each operand's size are set, and must not count.
+#[test]
+fn crc32_runs_in_the_interpreter() {
+    let test = "crc32_runs_in_the_interpreter";
+    let all = 0xFFFF_FFFF;
+    for code in [Code::A32(CRC32_A32), Code::T32(CRC32_T32)] {
+        let regs = [
+            (0, all),
+            (1, 0x3433_3231), // "1234"
+            (2, 0x3837_3635), // "5678"
+            (3, 0xAAAA_AA39), // "9"
+            (4, all),
+            (5, all),
+            (6, all),
+            (7, 0xAAAA_3433), // "34"
+        ];
+        let a = interp_and_oracle(test, state(matches!(code, Code::T32(_)), &regs), code, &[]);
+        assert_eq!(a.end, "Undefined", "ran to the closing UDF");
+        assert_eq!((!a.r[0], !a.r[5]), (0xCBF4_3926, 0xCBF4_3926), "CRC32");
+        assert_eq!((!a.r[4], !a.r[6]), (0xE306_9283, 0xE306_9283), "CRC32C");
+    }
+}
+
+const FLDMX_A32: &[u32] = &[
+    0xECA1_0B07, // fstmiax r1!, {d0, d1, d2}
+    0xED32_4B05, // fldmdbx r2!, {d4, d5}
+    0xEC93_6B03, // fldmiax r3, {d6}
+    0xE3A0_4001, // mov r4, #1
+];
+
+const FLDMX_T32: &[u16] = &[
+    0xECA1, 0x0B07, // fstmiax r1!, {d0, d1, d2}
+    0xED32, 0x4B05, // fldmdbx r2!, {d4, d5}
+    0xEC93, 0x6B03, // fldmiax r3, {d6}
+    0xF04F, 0x0401, // mov.w r4, #0x1
+];
+
+/// FSTMX and FLDMX move imm8 / 2 D registers and the base by imm8 * 4; nothing touches the word at the top.
+#[test]
+fn fldmx_and_fstmx_move_the_base_by_the_extra_word() {
+    let test = "fldmx_and_fstmx_move_the_base_by_the_extra_word";
+    let page = page_pattern();
+    let p = layout::PAGE;
+    let q = |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    for code in [Code::A32(FLDMX_A32), Code::T32(FLDMX_T32)] {
+        let mut s = state(
+            matches!(code, Code::T32(_)),
+            &[(1, p + 0x10), (2, p + 0x80), (3, p + 0xC0)],
+        );
+        s.d[0] = 0x0011_2233_4455_6677;
+        s.d[1] = 0x8899_AABB_CCDD_EEFF;
+        s.d[2] = 0x0123_4567_89AB_CDEF;
+        let a = run(test, s, code, &page);
+        assert_eq!(a.end, "Undefined", "ran to the closing UDF");
+        assert_eq!(
+            a.r[1],
+            p + 0x10 + 7 * 4,
+            "fstmiax r1!: 3 registers and the extra word"
+        );
+        assert_eq!(
+            (q(&a.page, 0x10), q(&a.page, 0x18), q(&a.page, 0x20)),
+            (
+                0x0011_2233_4455_6677,
+                0x8899_AABB_CCDD_EEFF,
+                0x0123_4567_89AB_CDEF
+            )
+        );
+        assert_eq!(
+            a.page[0x28..0x2C],
+            page[0x28..0x2C],
+            "the extra word is not stored"
+        );
+        assert_eq!(
+            a.r[2],
+            p + 0x80 - 5 * 4,
+            "fldmdbx r2!: 2 registers and the extra word"
+        );
+        assert_eq!(
+            (a.d[4], a.d[5]),
+            (q(&page, 0x6C), q(&page, 0x74)),
+            "loaded from r2 - 20"
+        );
+        assert_eq!((a.r[3], a.d[6], a.r[4]), (p + 0xC0, q(&page, 0xC0), 1));
+    }
+}
+
+const MSR_X_A32: &[u32] = &[
+    0xE12F_F001, // msr CPSR_fsxc, r1
+    0xE3A0_3001, // mov r3, #1
+];
+
+const MSR_X_T32: &[u16] = &[
+    0xF381, 0x8F00, // msr CPSR_fsxc, r1
+    0xF04F, 0x0301, // mov.w r3, #0x1
+];
+
+const MSR_E_A32: &[u32] = &[
+    0xE122_F002, // msr CPSR_x, r2
+    0xE3A0_3001, // mov r3, #1
+];
+
+const MSR_E_T32: &[u16] = &[
+    0xF382, 0x8200, // msr CPSR_x, r2
+    0xF04F, 0x0301, // mov.w r3, #0x1
+];
+
+const MSRNE_E_A32: &[u32] = &[
+    0x1122_F002, // msrne CPSR_x, r2
+    0xE3A0_3001, // mov r3, #1
+];
+
+const MSRNE_E_T32: &[u16] = &[
+    0xBF18, // it ne
+    0xF382, 0x8200, // msrne CPSR_x, r2
+    0xF04F, 0x0301, // mov.w r3, #0x1
+];
+
+/// `MSR` with the x field: E = 0 changes nothing but the flags and GE, as on the oracle. E = 1 halts `Undefined` at the
+/// `MSR` with the state before it, as `SETEND` does (arm32.md §4.3); the oracle is left out, as qemu would switch to
+/// big-endian. A false condition skips the check.
+#[test]
+fn msr_with_the_x_field_halts_only_for_big_endian() {
+    let test = "msr_with_the_x_field_halts_only_for_big_endian";
+    for code in [Code::A32(MSR_X_A32), Code::T32(MSR_X_T32)] {
+        let thumb = matches!(code, Code::T32(_));
+        let a = interp_and_oracle(test, state(thumb, &[(1, 0xA80F_01DF)]), code, &[]);
+        assert_eq!(
+            (a.end.as_str(), a.nzcv, a.qge, a.r[3], a.thumb),
+            ("Undefined", 0xA000_0000, 0x080F_0000, 1, thumb)
+        );
+    }
+    // the raw word, as for every Undefined halt (T32: hw0 | hw1 << 16)
+    for (code, raw) in [
+        (Code::A32(MSR_E_A32), 0xE122_F002),
+        (Code::T32(MSR_E_T32), 0x8200_F382),
+    ] {
+        // the flag bits of r2 are set, and must not be written
+        let s = state(matches!(code, Code::T32(_)), &[(2, 0xF00F_0200)]);
+        let (a, st) = three_way::run_interp(&s, &code_bytes(code), &[]);
+        assert_eq!(
+            (a.end.as_str(), a.r[15], a.r[3], a.nzcv, a.qge, st.halt_info),
+            ("Undefined", layout::CODE, 0, 0, 0, raw),
+            "E = 1 halts at the MSR"
+        );
+    }
+    for (i, code) in [Code::A32(MSRNE_E_A32), Code::T32(MSRNE_E_T32)]
+        .into_iter()
+        .enumerate()
+    {
+        let at = layout::CODE + if i == 1 { 2 } else { 0 };
+        for (z, want) in [
+            (true, (layout::CODE + if i == 1 { 10 } else { 8 }, 1)),
+            (false, (at, 0)),
+        ] {
+            let mut s = state(i == 1, &[(2, 0x200)]);
+            s.apsr = if z { 0x4000_0000 } else { 0 };
+            let (a, _) = three_way::run_interp(&s, &code_bytes(code), &[]);
+            assert_eq!(
+                (a.end.as_str(), a.r[15], a.r[3]),
+                ("Undefined", want.0, want.1),
+                "z={z} t32={}",
+                i == 1
+            );
+            if !z && i == 1 {
+                assert_eq!(a.it, 0x18, "the halt keeps the IT slot");
+            }
+        }
     }
 }
 
@@ -1347,8 +1568,8 @@ pub fn programs() -> Vec<(&'static str, Code<'static>)> {
         ("CO02_LOOP", Code::A32(CO02_LOOP)),
         ("CO03", Code::A32(CO03)),
         ("CO04", Code::A32(CO04)),
-        ("CO05", Code::A32(CO05)),
         ("CO05_AES", Code::A32(CO05_AES)),
+        ("CO05_PMULL", Code::A32(CO05_PMULL)),
         ("CO06", Code::A32(CO06)),
         ("CO07_A32", Code::A32(CO07_A32)),
         ("CO07_T32", Code::T32(CO07_T32)),
@@ -1377,5 +1598,21 @@ pub fn programs() -> Vec<(&'static str, Code<'static>)> {
         ("BX_T32", Code::T32(BX_T32)),
         ("VCVT_FROM_FIXED_A32", Code::A32(VCVT_FROM_FIXED_A32)),
         ("VCVT_FROM_FIXED_T32", Code::T32(VCVT_FROM_FIXED_T32)),
+        ("FLDMX_A32", Code::A32(FLDMX_A32)),
+        ("FLDMX_T32", Code::T32(FLDMX_T32)),
+    ]
+}
+
+/// The corpus programs whose blocks code generation leaves to the interpreter, for the pinned translation.
+pub fn interpreter_programs() -> Vec<(&'static str, Code<'static>)> {
+    vec![
+        ("CRC32_A32", Code::A32(CRC32_A32)),
+        ("CRC32_T32", Code::T32(CRC32_T32)),
+        ("MSR_X_A32", Code::A32(MSR_X_A32)),
+        ("MSR_X_T32", Code::T32(MSR_X_T32)),
+        ("MSR_E_A32", Code::A32(MSR_E_A32)),
+        ("MSR_E_T32", Code::T32(MSR_E_T32)),
+        ("MSRNE_E_A32", Code::A32(MSRNE_E_A32)),
+        ("MSRNE_E_T32", Code::T32(MSRNE_E_T32)),
     ]
 }

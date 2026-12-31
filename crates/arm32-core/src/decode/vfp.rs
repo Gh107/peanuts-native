@@ -6,8 +6,9 @@
 //! instruction is the A32 word with condition AL, or with condition 1111 for the ARMv8 forms.
 //!
 //! The Advanced SIMD instructions that share the transfer space (`VDUP` from a core register, and the lane moves of
-//! every size) are decoded here too. `FLDMX`/`FSTMX` decode as [`Op::Unknown`]. `VMRS`/`VMSR` carry the 4-bit FP
-//! system register index so the EL0 check (`reg != 1`, i.e. not FPSCR) runs only when the predicate passes.
+//! every size) are decoded here too. `FLDMX`/`FSTMX` decode as `VLDM`/`VSTM` with `extra_word`. `VMRS`/`VMSR`
+//! carry the 4-bit FP system register index so the EL0 check (`reg != 1`, i.e. not FPSCR) runs only when the
+//! predicate passes.
 
 use super::{Addressing, BlockMode, FpOp2, FpOp3, FpRounding, FpSize, MemOffset, Op};
 use crate::isa::{Cond, Reg};
@@ -437,8 +438,9 @@ fn load_store(w: u32, t32: bool) -> Op {
         };
     }
     // VLDM, VSTM (VPUSH and VPOP are their SP forms)
+    // FLDMX, FSTMX: an odd imm8 with D registers moves imm8 / 2 of them, and the base by imm8 * 4
+    let extra_word = size == FpSize::F64 && imm8 & 1 != 0;
     let count = match size {
-        FpSize::F64 if imm8 & 1 != 0 => return Op::Unknown, // FLDMX, FSTMX
         FpSize::F64 => imm8 / 2,
         FpSize::F32 => imm8,
     };
@@ -457,5 +459,6 @@ fn load_store(w: u32, t32: bool) -> Op {
         rn,
         mode: if index { BlockMode::Db } else { BlockMode::Ia },
         wback,
+        extra_word,
     }
 }
