@@ -321,6 +321,9 @@ fn discover_profile_dir(req: &BuildRequest, title_id: &str) -> Option<PathBuf> {
     }
     if let Some(ref root) = req.repo_root {
         let tid = normalize_title_id(title_id);
+        if !is_hex_title_id(tid) || tid.bytes().all(|b| b == b'0') {
+            return None;
+        }
         let tid_up = tid.to_ascii_uppercase();
         let tid_lo = tid.to_ascii_lowercase();
         for rel in ["games", "dm/games"] {
@@ -329,9 +332,11 @@ fn discover_profile_dir(req: &BuildRequest, title_id: &str) -> Option<PathBuf> {
             if cand.is_dir() {
                 return Some(cand);
             }
-            let cand_lo = base.join(&tid_lo);
-            if cand_lo.is_dir() {
-                return Some(cand_lo);
+            if tid_lo != tid_up {
+                let cand_lo = base.join(&tid_lo);
+                if cand_lo.is_dir() {
+                    return Some(cand_lo);
+                }
             }
         }
     }
@@ -1442,11 +1447,40 @@ mod tests {
         };
         assert_eq!(discover_profile_dir(&req, tid_up), Some(dm_up.clone()));
         assert_eq!(discover_profile_dir(&req, tid_lo), Some(dm_up.clone()));
+        assert_eq!(
+            discover_profile_dir(&req, &format!("0x{tid_lo}")),
+            Some(dm_up.clone())
+        );
+        assert_eq!(
+            discover_profile_dir(&req, &format!("0X{tid_up}")),
+            Some(dm_up.clone())
+        );
 
         // games/<TID> takes precedence over dm/games/<TID>.
         let games_up = d.join("games").join(tid_up);
         fs::create_dir_all(&games_up).unwrap();
         assert_eq!(discover_profile_dir(&req, tid_up), Some(games_up));
+
+        // games/<tid> takes precedence over dm/games/<TID>.
+        let d_prec = temp_dir("discover_games_lo_prec");
+        let prec_games_lo = d_prec.join("games").join(tid_lo);
+        let prec_dm_up = d_prec.join("dm/games").join(tid_up);
+        fs::create_dir_all(&prec_games_lo).unwrap();
+        fs::create_dir_all(&prec_dm_up).unwrap();
+        let req_prec = BuildRequest {
+            repo_root: Some(d_prec.clone()),
+            ..Default::default()
+        };
+        let found_prec = discover_profile_dir(&req_prec, tid_up);
+        #[cfg(unix)]
+        assert_eq!(found_prec, Some(prec_games_lo));
+        #[cfg(windows)]
+        assert_eq!(
+            found_prec
+                .as_deref()
+                .map(|p| p.to_string_lossy().to_ascii_lowercase()),
+            Some(prec_games_lo.to_string_lossy().to_ascii_lowercase()),
+        );
 
         // Lowercase directory under dm/games/<tid> is also discovered.
         let d_lo = temp_dir("discover_dm_games_lo");
@@ -1468,8 +1502,36 @@ mod tests {
             Some(dm_lo.to_string_lossy().to_ascii_lowercase()),
         );
 
+        // Invalid, traversal, empty, and all-zero title IDs never resolve under repo_root.
+        let d_inv = temp_dir("discover_invalid_tid");
+        fs::create_dir_all(d_inv.join("games/0000000000000000")).unwrap();
+        fs::create_dir_all(d_inv.join("games/a/b")).unwrap();
+        let req_inv = BuildRequest {
+            repo_root: Some(d_inv.clone()),
+            ..Default::default()
+        };
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "/tmp/x",
+            "0x",
+            "0000000000000000",
+        ] {
+            assert_eq!(
+                discover_profile_dir(&req_inv, bad),
+                None,
+                "expected None for title_id={bad:?}"
+            );
+        }
+
         let _ = fs::remove_dir_all(d);
+        let _ = fs::remove_dir_all(d_prec);
         let _ = fs::remove_dir_all(d_lo);
+        let _ = fs::remove_dir_all(d_inv);
     }
 
     #[test]
@@ -1503,6 +1565,25 @@ mod tests {
         assert_eq!(
             discover_profile_dir(&req_tsv, tid_hex_up),
             Some(by_tsv.clone())
+        );
+        assert_eq!(
+            discover_profile_dir(&req_tsv, &format!("0X{tid_hex_up}")),
+            Some(by_tsv.clone())
+        );
+        let by_tsv_upper_prefix = d.join("prof_tsv_0X");
+        fs::create_dir_all(&by_tsv_upper_prefix).unwrap();
+        fs::write(
+            by_tsv_upper_prefix.join("game.tsv"),
+            format!("title_id\t0X{tid_hex_up}\n"),
+        )
+        .unwrap();
+        let req_tsv_upper = BuildRequest {
+            profile_dir: Some(by_tsv_upper_prefix.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            discover_profile_dir(&req_tsv_upper, &format!("0x{tid_hex_lo}")),
+            Some(by_tsv_upper_prefix)
         );
 
         // Empty or all-zero title_id honors explicit profile_dir regardless of its title_id.
