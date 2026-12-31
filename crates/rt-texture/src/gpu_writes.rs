@@ -926,7 +926,13 @@ impl PnTexGw {
             let floor = inner.entries.len().saturating_sub(coalesce_window);
             for i in (floor..inner.entries.len()).rev() {
                 let e = &inner.entries[i];
-                if e.kind == GwKind::Opaque && e.lo <= dst && e.hi >= end {
+                // Only entries that retire together can stand in for this log record.
+                if fence != 0
+                    && e.fence == fence
+                    && e.kind == GwKind::Opaque
+                    && e.lo <= dst
+                    && e.hi >= end
+                {
                     return false;
                 }
             }
@@ -1506,6 +1512,23 @@ mod tests {
         // A lookup of one byte is not simply every span
         ix.query(spans[0].0, spans[0].0 + 1, spans.len(), &mut bits);
         assert!(bits.iter().map(|w| w.count_ones()).sum::<u32>() < 10);
+    }
+
+    #[test]
+    fn completed_bitmap_writes_survive_later_covering_writes() {
+        let gw = PnTexGw::new();
+        // SAFETY: this test owns the ledger.
+        unsafe {
+            gw.add_locked(GwKind::Opaque, 0x1000, 0x4000, 0, 1, None);
+            gw.commit_locked(12);
+            assert!(gw.add_opaque_fenced_locked(0x2000, 0x2000, 11, 32));
+            assert!(!gw.add_opaque_fenced_locked(0x2000, 0x1000, 11, 32));
+            assert!(gw.add_opaque_fenced_locked(0x3000, 0x2000, 11, 32));
+            assert_eq!(gw.drain_done_locked(11).len(), 2);
+            assert!(gw.tbuf_pending_locked(0x1000, 0x4000));
+            assert_eq!(gw.drain_done_locked(12).len(), 1);
+            assert!(gw.drain_done_locked(12).is_empty());
+        }
     }
 
     #[test]

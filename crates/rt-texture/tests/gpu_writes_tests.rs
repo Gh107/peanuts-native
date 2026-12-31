@@ -824,15 +824,15 @@ fn read_callbacks_false_and_none_propagate() {
 fn add_opaque_fenced_coalesce_window_and_update_fallback() {
     let gw = PnTexGw::new();
     unsafe {
-        // Covering opaque entry within window skips duplicate and leaves other_count unchanged.
+        // Same-fence covering opaque entry within window skips duplicate and leaves other_count unchanged.
         assert!(gw.add_opaque_fenced_locked(0x4000, 0x1000, 3, 32));
         assert_eq!(gw.other_count(), 1);
-        assert!(!gw.add_opaque_fenced_locked(0x4100, 0x100, 4, 32));
+        assert!(!gw.add_opaque_fenced_locked(0x4100, 0x100, 3, 32));
         assert_eq!(gw.other_count(), 1);
         assert_eq!(gw.len_locked(), 1);
 
         // Outside coalesce window (window = 0), entry is appended and bumps other_count.
-        assert!(gw.add_opaque_fenced_locked(0x4100, 0x100, 4, 0));
+        assert!(gw.add_opaque_fenced_locked(0x4100, 0x100, 3, 0));
         assert_eq!(gw.other_count(), 2);
         assert_eq!(gw.len_locked(), 2);
 
