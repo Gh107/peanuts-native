@@ -1,6 +1,7 @@
 kind	name	function	commit	fate	where	test	why
 function	vka_shader_pfb_pick			moved	crates/rt-pso/src/relay_cache.rs::twin_pick	crates/rt-pso/tests/relay_cache_tests.rs::twins_follow_the_c_rule	
 function	mtl_prog_prefetch		ba5eb6f58a	gone			replaced by gpb_prog_prefetch in upstream #3446
+function	vka_shader_free			gone			dead: its last caller was vka_memu.c, and rt-vk-backend diag/host/memu.rs::keep drops a form another thread made first
 function	mtl_prog_release		ba5eb6f58a	gone			replaced by gpb_prog_release in upstream #3446
 function	terrain_normal_centroid		ba5eb6f58a	gone			replaced by vka_shader_centroid_loc (upstream #3505)
 branch	else if (!*best && *old && vka_shlib_open(&g_lib, old, NULL, NULL, DM_GAME_ID, NULL, err, sizeof err))	lib_load		moved	crates/rt-pso/src/shader_library.rs::pn_shlib_prefer	crates/rt-pso/src/shader_library.rs::library_priority	Rank by ABI before modification time.

@@ -162,11 +162,6 @@ _Static_assert(sizeof(PnVkbReplayShader) == sizeof(vka_shader) && sizeof(PnVkbCo
 #undef SHADER_AT
 _Static_assert(sizeof(PnVkbProgramShaders) == sizeof(vka_progsh) && offsetof(PnVkbProgramShaders, bad) == offsetof(vka_progsh, bad), "a PnVkbProgramShaders is a vka_progsh");
 _Static_assert(DMSH_VK_KIND_SUPPORT == 4 && DMSH_VK_SET_DRAW == 0 && VKA_GS_CLAIM_BINDING == 255, "pipeline/shaders.rs has these as numbers");
-void vka_shader_free(vka_shader *s) {   // a derived one another thread made meanwhile: nothing uses it or its modules yet (NULL: nothing)
-    if (!s) return;
-    pn_vkb_modules_free(s->modules);
-    free(s);
-}
 static const char *stage_name(int s) { static const char *n[] = {"vertex", "tess control", "tess evaluation", "geometry", "fragment", "compute", "task", "mesh"}; return s >= 0 && s < 8 ? n[s] : "?"; }
 unsigned vka_shader_dyn_count(int proven) { return pn_played_handles(proven != 0); }
 // A pixel shader drawn behind another mesh module than its own (vka_draw.c mesh_cut's depth draw): its inputs moved or made constant by map, a shader of its own. NULL: refused (logged)
