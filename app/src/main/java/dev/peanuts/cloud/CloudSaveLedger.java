@@ -4,7 +4,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
@@ -16,33 +16,32 @@ public final class CloudSaveLedger {
     private CloudSaveLedger() {}
 
     public static Map<String, CloudSaveState.LedgerEntry> load(File file) {
-        Map<String, CloudSaveState.LedgerEntry> out = new LinkedHashMap<>();
-        if (file == null || !file.isFile() || file.length() > (2 << 20)) return out;
         try {
-            String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            Map<String, Object> root = CloudJson.object(raw);
-            if (root == null) return out;
-            Object entriesObj = root.get("entries");
-            if (!(entriesObj instanceof Map<?, ?>)) return out;
-            for (Map.Entry<?, ?> e : ((Map<?, ?>) entriesObj).entrySet()) {
-                String k = String.valueOf(e.getKey()).toUpperCase(Locale.ROOT);
-                if (!CloudSaveEntry.validTitleId(k) || !(e.getValue() instanceof Map<?, ?>)) continue;
-                @SuppressWarnings("unchecked")
-                CloudSaveState.LedgerEntry entry = CloudSaveState.LedgerEntry.fromJson((Map<String, Object>) e.getValue());
-                if (entry != null) out.put(k, entry);
-            }
+            return read(file);
         } catch (IOException | RuntimeException e) {
-            // Corrupt or unreadable ledger degrades safely to empty (forces conflict prompt rather than silent overwrite).
+            // A comparison without a baseline must ask about conflicting saves.
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private static Map<String, CloudSaveState.LedgerEntry> read(File file) throws IOException {
+        Map<String, CloudSaveState.LedgerEntry> out = new LinkedHashMap<>();
+        if (file == null || Files.notExists(file.toPath())) return out;
+        if (file.length() > (2 << 20)) throw new IOException("Ledger too large");
+        String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        Map<String, Object> root = CloudJson.object(raw);
+        if (root == null || !(root.get("entries") instanceof Map<?, ?>)) throw new IOException("Invalid ledger");
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) root.get("entries")).entrySet()) {
+            String k = String.valueOf(e.getKey()).toUpperCase(Locale.ROOT);
+            if (!CloudSaveEntry.validTitleId(k) || !(e.getValue() instanceof Map<?, ?>)) continue;
+            @SuppressWarnings("unchecked")
+            CloudSaveState.LedgerEntry entry = CloudSaveState.LedgerEntry.fromJson((Map<String, Object>) e.getValue());
+            if (entry != null) out.put(k, entry);
         }
         return out;
     }
 
-    public static void save(File file, Map<String, CloudSaveState.LedgerEntry> entries) throws IOException {
-        if (file == null) throw new IOException("invalid ledger path");
-        File dir = file.getParentFile();
-        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
-            throw new IOException("cannot create ledger directory");
-        }
+    private static void save(File file, Map<String, CloudSaveState.LedgerEntry> entries) throws IOException {
         Map<String, Object> jsonEntries = new LinkedHashMap<>();
         if (entries != null) {
             for (Map.Entry<String, CloudSaveState.LedgerEntry> e : entries.entrySet()) {
@@ -57,33 +56,55 @@ public final class CloudSaveLedger {
         root.put("entries", jsonEntries);
         byte[] bytes = CloudJson.write(root).getBytes(StandardCharsets.UTF_8);
 
-        File tmp = new File(file.getPath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(bytes);
-            out.getFD().sync();
-        }
+        if (bytes.length > (2 << 20)) throw new IOException("Ledger too large");
+        File tmp = File.createTempFile("ledger-", ".tmp", file.getParentFile());
         try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp.toPath());
+        }
+    }
+
+    // Only a writer holding the ledger lock may set aside an unreadable baseline.
+    private static Map<String, CloudSaveState.LedgerEntry> readForChange(File file) throws IOException {
+        try {
+            return read(file);
         } catch (IOException e) {
-            if (!tmp.delete()) { /* ignore */ }
-            throw e;
+            if (!file.isFile()) throw e;
+            String path = file.getPath() + ".bad";
+            File backup = new File(path);
+            for (int i = 1; backup.exists(); i++) backup = new File(path + "." + i);
+            // If the move fails, leave the original alone and abort the update.
+            Files.move(file.toPath(), backup.toPath());
+            return new LinkedHashMap<>();
+        }
+    }
+
+    // The monitor serializes threads in this VM. A separate lock file remains
+    // stable across atomic replacements of the ledger by another process.
+    private static synchronized void change(File file, String id, CloudSaveState.LedgerEntry entry) throws IOException {
+        if (file == null) throw new IOException("Invalid ledger path");
+        file = file.getCanonicalFile();
+        Files.createDirectories(file.getParentFile().toPath());
+        try (FileOutputStream out = new FileOutputStream(file.getPath() + ".lock", true);
+             FileLock lock = out.getChannel().lock()) {
+            if (!lock.isValid()) throw new IOException("Ledger lock unavailable");
+            Map<String, CloudSaveState.LedgerEntry> map = readForChange(file);
+            if (entry != null) map.put(id, entry);
+            else if (map.remove(id) == null) return;
+            save(file, map);
         }
     }
 
     public static void recordSync(File file, String titleId, CloudSaveState.LedgerEntry entry) throws IOException {
-        String id = titleId.toUpperCase(Locale.ROOT);
-        if (!CloudSaveEntry.validTitleId(id) || entry == null) return;
-        Map<String, CloudSaveState.LedgerEntry> map = load(file);
-        map.put(id, entry);
-        save(file, map);
+        if (CloudSaveEntry.validTitleId(titleId) && entry != null) change(file, titleId.toUpperCase(Locale.ROOT), entry);
     }
 
     public static void removeEntry(File file, String titleId) throws IOException {
-        String id = titleId.toUpperCase(Locale.ROOT);
-        if (!CloudSaveEntry.validTitleId(id) || file == null || !file.isFile()) return;
-        Map<String, CloudSaveState.LedgerEntry> map = load(file);
-        if (map.remove(id) != null) save(file, map);
+        if (CloudSaveEntry.validTitleId(titleId) && file != null) change(file, titleId.toUpperCase(Locale.ROOT), null);
     }
 }
