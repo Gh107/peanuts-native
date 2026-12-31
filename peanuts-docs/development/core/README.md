@@ -32,7 +32,7 @@ Peanuts Native executes Nintendo Switch 1 titles natively on Android ARM64 handh
                                        v
 +------------------------------------------------------------------------------+
 | 4. C Runtime Host, Vulkan Replay & Target GPUs (engine/)                     |
-|    - Thin C bridges: vka_rt_config.c, vka_hal.c, vka_shadow.c,               |
+|    - Thin C bridges: vka_rt_config.c, vka_hal.c,                             |
 |      lsfg_chain.c                                                            |
 |    - GPUs: TurnipAdreno | QualcommStock | MaliPanVk | MaliStock |            |
 |            XclipseRadv | GenericFallback (Vulkan 1.2+)                       |
@@ -109,7 +109,7 @@ Every crate, C bridge, Java module, and pull request must uphold six engineering
 | `peanuts-pack` | `crates/peanuts-pack` | Native host CLI (`split-shaders`, `extract-archive`, `rewrite-nso`, `probe-kit`, `compile-profile`, `diff-kit`, `spv-pass`, `inspect-uepak`, `inspect-unityfs`) | Desktop & CI native packer entry point |
 | `android-pack-jni` | `crates/android-pack-jni` | `cdylib` (`libpeanuts_pack.so`) exporting `PnkNative` (`nativeProbeKit`, `nativeInstallKit`, `nativeCompileProfile`, `nativeDiffKitImpact`, `nativeRewriteNso`, `nativeSplitShaders`, etc.) | Bridges `PackService` (`RustPackCutover`) & `PnkImporter` |
 | `rt-config` | `crates/rt-config` | `PnEngineConfig`, 14 `PnEngineFamily` presets, 15 typed policy enums, `PnLiveControls` (240 keys), `PnConfigStrTable` (51 slots), `PnLaunchSession`, `PnEpochGateId` (`1..15`) | Eliminates hot-path `getenv()` & `ctl.txt` polling |
-| `rt-gpu-hal` | `crates/rt-gpu-hal` | `PnGpuBackend` (6 profiles), `PnMemStrategy`, `PN_QUIRK_*` bitmask, per-format `bcn_native_mask`, `PnAdaptiveState` | Bridges `vka_hal.c`, `vka_shadow.c` |
+| `rt-gpu-hal` | `crates/rt-gpu-hal` | `PnGpuBackend` (6 profiles), `PnMemStrategy`, `PN_QUIRK_*` bitmask, per-format `bcn_native_mask`, `PnAdaptiveState` | Bridges `vka_hal.c` |
 | `rt-framegen` | `crates/rt-framegen` | Safe PE32/PE32+ `Lossless.dll` validator & 25-module SPIR-V extractor, `SlabPlanner` (16 x 16 MiB slabs), `PnLsfgReadiness`, `PnFgPacer` | Bridges `vka_framegen.c` & `lsfg/*` |
 | `rt-companion` | `crates/rt-companion` | Versioned `PnCoreHostApi` (`PN_CORE_HOST_API_VERSION_1`), `CompanionRegistry` (max 32 extensions), `anchors.rs`, zero-idle guard | `src/host.rs`: the companion's side of the Android host |
 | `nvn-ir-gen` | `crates/nvn-ir-gen` | Host tool: writes the command IR's C header (`nvn_ir_gen.h`) and Rust types from `engine/gfx/nvn/ir/ops.toml` ([command-ir.md](command-ir.md)) | Replaces the hand-written op enum and payload structs in `nvn_obj.h` |

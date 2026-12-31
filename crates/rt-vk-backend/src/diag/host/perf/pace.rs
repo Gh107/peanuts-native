@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI32, AtomicU64};
 
 unsafe extern "C" {
-    // vka_rt_config.c, vka_hal.c, vka_shadow.c
+    // vka_rt_config.c, vka_hal.c, memory/shadow/host.rs
     safe fn vka_rt_thermal_cap() -> c_int;
     safe fn vka_hal_live_adapt_tick(heat: c_int, frame_ms_tenths: u32, target_ms_tenths: u32);
     fn vka_shadow_stats(

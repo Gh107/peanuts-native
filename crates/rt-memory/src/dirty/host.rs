@@ -30,7 +30,7 @@ unsafe extern "C" {
     safe fn dm_guest_write_prep_register(prepare: extern "C" fn(at: *mut c_void, len: usize));
     /// `loader.c`: null for an address outside the game's modules. It only compares it.
     safe fn module_of(at: *const c_void) -> *mut c_void;
-    /// `vka_shadow.c`: `DM_DIRTY_CHUNK`, from the replay's live controls and the HAL.
+    /// `rt-vk-backend` memory/shadow/host.rs: `DM_DIRTY_CHUNK`, from the replay's live controls and the HAL.
     safe fn vka_dirty_chunk_skip() -> c_int;
 }
 

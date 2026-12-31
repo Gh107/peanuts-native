@@ -15,6 +15,9 @@
 //! The memory is coherent, or cached and not coherent (`DM_VK_SHADOW_CACHED`): then the host's writes are flushed, and its reads
 //! invalidated first.
 
+#[cfg(any(target_os = "android", feature = "c-shadow"))]
+mod host;
+
 use super::segment::{Device, PnVkbSegDevice};
 use super::vk::*;
 use crate::texture::PnVkbFn;
@@ -62,9 +65,8 @@ pub struct PnVkbShadowHost {
 unsafe impl Send for PnVkbShadowHost {}
 
 /// A segment's copy.
-#[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PnVkbShadowSeg {
+pub struct Segment {
     pub buffer: u64,
     pub memory: u64,
     /// The buffer's device address, 0 on a device without them.
@@ -73,9 +75,8 @@ pub struct PnVkbShadowSeg {
 }
 
 /// What the pool did since the start.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PnVkbShadowStats {
+pub struct Stats {
     /// Now.
     pub slabs: u64,
     pub hot_chunks: u64,
@@ -140,7 +141,7 @@ struct Pool {
     under_way: Vec<(u64, Range<u64>)>,
     /// Counts the submissions.
     epoch: u64,
-    stats: PnVkbShadowStats,
+    stats: Stats,
 }
 
 static POOL: Mutex<Pool> = Mutex::new(Pool {
@@ -149,7 +150,7 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     recorded: Vec::new(),
     under_way: Vec::new(),
     epoch: 1,
-    stats: PnVkbShadowStats {
+    stats: Stats {
         slabs: 0,
         hot_chunks: 0,
         syncs: 0,
@@ -427,7 +428,7 @@ struct Sync<'a> {
     epoch: u64,
     /// The newest fence the GPU is done with.
     done: u64,
-    stats: &'a mut PnVkbShadowStats,
+    stats: &'a mut Stats,
     flushes: &'a mut Vec<MappedRange>,
 }
 
@@ -698,12 +699,7 @@ impl Device<'_> {
     }
 
     /// A buffer of `len` bytes, bound and mapped; its memory's type and size. The error: what failed, for a line.
-    fn shadow(
-        &self,
-        len: u64,
-        cached: bool,
-        out: &mut PnVkbShadowSeg,
-    ) -> Result<(u32, u64), String> {
+    fn shadow(&self, len: u64, cached: bool, out: &mut Segment) -> Result<(u32, u64), String> {
         let failed = |name: &'static str| move |r: i32| format!("{name} {r}");
         out.buffer = self
             .buffer(len, null(), self.guest_usage())
@@ -734,35 +730,22 @@ impl Device<'_> {
 /// The device the pool lives on, before anything else is asked of it.
 ///
 /// # Safety
-/// `host` points to a device whose functions are the ones they are named after, and to callbacks for any thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shadow_start(host: *const PnVkbShadowHost) {
-    // SAFETY: as documented.
-    pool().host = Some(unsafe { *host });
+/// `host`'s functions are the ones they are named after, and its callbacks may be called on any thread.
+pub unsafe fn start(host: PnVkbShadowHost) {
+    pool().host = Some(host);
 }
 
-/// A slab for the guest's `[lo, hi)`, filled with what is there. false: it cannot be made; what Vulkan refused is logged.
-///
-/// # Safety
-/// `out` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shadow_alloc(
-    lo: usize,
-    hi: usize,
-    cached: bool,
-    out: *mut PnVkbShadowSeg,
-) -> bool {
+/// A slab for the guest's `[lo, hi)`, filled with what is there. None: it cannot be made; what Vulkan refused is logged.
+pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
     static LOGGED: AtomicU32 = AtomicU32::new(u32::MAX);
     let host = pool().host;
     // SAFETY: the host's own device.
     let device = host
         .as_ref()
         .and_then(|h| Some((h, unsafe { Device::new(&h.device) }?)));
-    let Some((host, device)) = device.filter(|_| hi > lo) else {
-        return false;
-    };
+    let (host, device) = device.filter(|_| hi > lo)?;
     let len = hi - lo;
-    let mut seg = PnVkbShadowSeg {
+    let mut seg = Segment {
         buffer: 0,
         memory: 0,
         address: 0,
@@ -777,7 +760,7 @@ pub unsafe extern "C" fn pn_vkb_shadow_alloc(
         Err(why) => {
             red(why);
             device.destroy(seg.buffer, seg.memory);
-            return false;
+            return None;
         }
     };
     let flags = device.type_flags(kind);
@@ -818,29 +801,20 @@ pub unsafe extern "C" fn pn_vkb_shadow_alloc(
         red(format!("vkFlushMappedMemoryRanges {flushed}"));
         device.unmap(seg.memory);
         device.destroy(seg.buffer, seg.memory);
-        return false;
+        return None;
     }
     seg.address = device.address(seg.buffer);
     let mut pool = pool();
     let at = pool.slabs.partition_point(|s| s.lo < lo);
     pool.slabs.insert(at, slab);
-    // SAFETY: as documented.
-    unsafe { *out = seg };
-    true
+    Some(seg)
 }
 
 /// The slab of `[lo, hi)` goes. `waited`: the GPU is done with it, so its buffer and memory go too; else they stay for good.
 ///
 /// # Safety
 /// `buffer` and `memory` are the slab's, and not used after this.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shadow_free(
-    lo: usize,
-    hi: usize,
-    buffer: u64,
-    memory: u64,
-    waited: bool,
-) {
+pub unsafe fn free(lo: usize, hi: usize, buffer: u64, memory: u64, waited: bool) {
     let mut pool = pool();
     if let Some(at) = pool.slabs.iter().position(|s| (s.lo, s.hi) == (lo, hi)) {
         pool.slabs.remove(at);
@@ -861,14 +835,12 @@ pub unsafe extern "C" fn pn_vkb_shadow_free(
 }
 
 /// A new submission is recorded.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_begin() {
+pub fn begin() {
     pool().epoch += 1;
 }
 
 /// The GPU reads these bytes from now on; more than 16 MiB: all from `at` on.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_read(at: u64, len: u64) {
+pub fn read(at: u64, len: u64) {
     if len == 0 {
         return;
     }
@@ -885,21 +857,18 @@ pub extern "C" fn pn_vkb_shadow_read(at: u64, len: u64) {
 }
 
 /// The GPU may read everything.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_read_all() {
+pub fn read_all() {
     pool().slabs.iter_mut().for_each(Slab::read_all);
 }
 
 /// The submission being recorded writes these bytes, all of them.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_write(at: u64, len: u64) {
+pub fn write(at: u64, len: u64) {
     physical(at, end_of(at, len), |at, end| pool().record(at, end));
 }
 
 /// A shader of the submission being recorded may write any of these bytes, a storage buffer's: what it leaves alone stays the
 /// CPU's.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_store(at: u64, len: u64) {
+pub fn store(at: u64, len: u64) {
     physical(at, end_of(at, len), |at, end| {
         let mut pool = pool();
         let pool = &mut *pool;
@@ -913,22 +882,19 @@ pub extern "C" fn pn_vkb_shadow_store(at: u64, len: u64) {
 
 /// Copies what the GPU reads and the guest has written, before a submission or a part of one. `done`: the newest fence the GPU is
 /// done with.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_sync(done: u64) {
+pub fn sync(done: u64) {
     pool().sync(done);
 }
 
 /// A part of the submission goes to the GPU: what was recorded so far is its own until `fence`.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_mark(fence: u64) {
+pub fn mark(fence: u64) {
     if fence != 0 {
         pool().mark(fence);
     }
 }
 
-/// The submission goes to the GPU with `fence`; whether it writes anything, for [`pn_vkb_shadow_done`].
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_commit(fence: u64) -> bool {
+/// The submission goes to the GPU with `fence`; whether it writes anything, for [`done`].
+pub fn commit(fence: u64) -> bool {
     let mut pool = pool();
     pool.mark(fence);
     let pool = &mut *pool;
@@ -939,36 +905,27 @@ pub extern "C" fn pn_vkb_shadow_commit(fence: u64) -> bool {
 }
 
 /// The submission was not made.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_discard() {
+pub fn discard() {
     pool().recorded.clear();
 }
 
 /// The GPU is done with `fence`: the guest gets what was written.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_done(fence: u64) {
+pub fn done(fence: u64) {
     pool().done(fence);
 }
 
-/// # Safety
-/// `out` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_shadow_stats(out: *mut PnVkbShadowStats) {
+pub fn stats() -> Stats {
     let pool = pool();
     let hot = pool.slabs.iter().flat_map(|s| &s.chunks).filter(|c| c.hot);
-    // SAFETY: as documented.
-    unsafe {
-        *out = PnVkbShadowStats {
-            slabs: pool.slabs.len() as u64,
-            hot_chunks: hot.count() as u64,
-            ..pool.stats
-        };
+    Stats {
+        slabs: pool.slabs.len() as u64,
+        hot_chunks: hot.count() as u64,
+        ..pool.stats
     }
 }
 
 /// Before a frame capture reads the slabs, with the GPU idle.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_capture(done: u64) {
+pub fn capture(done: u64) {
     let mut pool = pool();
     pool.sync(done);
     if let Some(host) = &pool.host {
@@ -979,8 +936,7 @@ pub extern "C" fn pn_vkb_shadow_capture(done: u64) {
 }
 
 /// The GPU's copy of a part of one page; null: it has none.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_page(at: usize, len: usize) -> *const u8 {
+pub fn page(at: usize, len: usize) -> *const u8 {
     let pool = pool();
     let next = pool.slabs.partition_point(|s| s.lo <= at);
     let slab = next.checked_sub(1).map(|i| &pool.slabs[i]);
@@ -997,8 +953,7 @@ pub extern "C" fn pn_vkb_shadow_page(at: usize, len: usize) -> *const u8 {
 }
 
 /// Before a captured frame is replayed again: every copy is made anew. No submission is under way.
-#[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_shadow_reset() {
+pub fn reset() {
     for s in &mut pool().slabs {
         s.clean = None;
         s.written.fill(0);

@@ -59,7 +59,7 @@ static void (*write_prepare)(void *, size_t);
 static int (*fault_hook)(void *, int, void *);
 void dm_fault_hook_register(int (*fn)(void *, int, void *)) { fault_hook = fn; }
 void dm_fault_explain_register(void (*fn)(void *)) { (void)fn; }
-int vka_dirty_chunk_skip(void) { return 0; }   // vka_shadow.c
+int vka_dirty_chunk_skip(void) { return 0; }   // rt-vk-backend memory/shadow/host.rs
 void dm_guest_write_prep_register(void (*fn)(void *, size_t)) { write_prepare = fn; }
 static void memory_fault(int sig, siginfo_t *info, void *ctx) {
     if (fault_hook && fault_hook(info->si_addr, 1, ctx)) return;

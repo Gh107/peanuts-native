@@ -162,7 +162,7 @@ fn start() {
                 ))
             };
         }
-        pn_vkb_shadow_start(&PnVkbShadowHost {
+        super::start(PnVkbShadowHost {
             device: PnVkbSegDevice {
                 device: null_mut(),
                 physical: null_mut(),
@@ -207,7 +207,7 @@ fn start() {
 /// Guest memory with its slab.
 struct Memory {
     guest: *mut u8,
-    seg: PnVkbShadowSeg,
+    seg: Segment,
     _one: MutexGuard<'static, ()>,
 }
 
@@ -219,22 +219,9 @@ impl Memory {
         told(&FLUSHED);
         told(&INVALIDATED);
         let guest = memory();
-        let mut seg = PnVkbShadowSeg {
-            buffer: 0,
-            memory: 0,
-            address: 0,
-            mapped: null_mut(),
-        };
         // SAFETY: writable.
-        unsafe {
-            guest.write_bytes(0x11, LEN);
-            assert!(pn_vkb_shadow_alloc(
-                guest.addr(),
-                guest.addr() + LEN,
-                cached,
-                &mut seg
-            ));
-        }
+        unsafe { guest.write_bytes(0x11, LEN) };
+        let seg = alloc(guest.addr(), guest.addr() + LEN, cached).expect("a slab");
         Self {
             guest,
             seg,
@@ -282,30 +269,23 @@ impl Drop for Memory {
         dirty::pn_mem_dirty_remove(self.guest.cast(), LEN);
         // SAFETY: this memory's, which nothing uses any more.
         unsafe {
-            pn_vkb_shadow_free(lo, lo + LEN, seg.buffer, seg.memory, true);
+            super::free(lo, lo + LEN, seg.buffer, seg.memory, true);
             libc::munmap(self.guest.cast(), LEN);
         }
         assert_eq!(stats().slabs, 0);
     }
 }
 
-fn stats() -> PnVkbShadowStats {
-    let mut out = PnVkbShadowStats::default();
-    // SAFETY: writable.
-    unsafe { pn_vkb_shadow_stats(&mut out) };
-    out
-}
-
 /// One sync's copied pages, and the slabs it passed over.
 fn sync() -> (u64, u64) {
     let before = stats();
-    pn_vkb_shadow_sync(0);
+    super::sync(0);
     let after = stats();
     (after.pages - before.pages, after.skipped - before.skipped)
 }
 
 fn next() -> (u64, u64) {
-    pn_vkb_shadow_begin();
+    super::begin();
     sync()
 }
 
@@ -313,7 +293,7 @@ fn next() -> (u64, u64) {
 fn untracked_memory_is_copied_once_a_submission() {
     let m = Memory::new(false);
     assert_eq!(next(), (0, 0), "nothing is read");
-    pn_vkb_shadow_read(m.at(100), page() as u64);
+    super::read(m.at(100), page() as u64);
     m.write(0, 0x22);
     assert_eq!(sync(), (pages_of() + 1, 0));
     assert_eq!(m.slab(0), 0x22);
@@ -321,7 +301,7 @@ fn untracked_memory_is_copied_once_a_submission() {
     assert_eq!(sync(), (0, 0), "the same submission");
     assert_eq!(next(), (pages_of() + 1, 0));
     assert_eq!(m.slab(0), 0x33);
-    pn_vkb_shadow_read(m.at(LEN - 1), LONGEST_READ + 1);
+    super::read(m.at(LEN - 1), LONGEST_READ + 1);
     assert_eq!(next(), ((LEN / PAGE) as u64, 0), "a read without an end");
 }
 
@@ -329,7 +309,7 @@ fn untracked_memory_is_copied_once_a_submission() {
 fn a_tracked_slab_costs_nothing_until_it_is_written() {
     let m = Memory::new(false);
     m.track();
-    pn_vkb_shadow_read(m.at(0), 2 * page() as u64);
+    super::read(m.at(0), 2 * page() as u64);
     assert_eq!(next(), (2 * pages_of(), 0));
     assert_eq!(next(), (0, 1), "passed over");
     m.write(1, 0x44);
@@ -337,11 +317,11 @@ fn a_tracked_slab_costs_nothing_until_it_is_written() {
     assert_eq!(m.slab(page()), 0x44);
     m.write(5, 0x55);
     assert_eq!(next(), (0, 0), "a page the GPU does not read");
-    pn_vkb_shadow_read(m.at(5 * page()), 1);
+    super::read(m.at(5 * page()), 1);
     assert_eq!(sync(), (1, 0), "until it does");
     assert_eq!(m.slab(5 * page()), 0x55);
     m.write(0, 0x66);
-    pn_vkb_shadow_read(m.at(3 * page()), 1);
+    super::read(m.at(3 * page()), 1);
     assert_eq!(next(), (pages_of() + 1, 0), "a written page and a new one");
 }
 
@@ -349,7 +329,7 @@ fn a_tracked_slab_costs_nothing_until_it_is_written() {
 fn a_chunk_written_every_time_is_left_unprotected_for_a_while() {
     let m = Memory::new(false);
     m.track();
-    pn_vkb_shadow_read(m.at(0), 2 * page() as u64);
+    super::read(m.at(0), 2 * page() as u64);
     next();
     let faults = || {
         let (mut faults, mut prepared) = (0, 0);
@@ -379,29 +359,29 @@ fn a_chunk_written_every_time_is_left_unprotected_for_a_while() {
 fn what_the_gpu_wrote_comes_back_with_its_fence() {
     let m = Memory::new(false);
     m.track();
-    pn_vkb_shadow_read(m.at(0), 2 * page() as u64);
+    super::read(m.at(0), 2 * page() as u64);
     next();
-    pn_vkb_shadow_begin();
-    pn_vkb_shadow_write(m.at(7 * page()), 8);
-    pn_vkb_shadow_write(m.at(PAGE), 8);
-    pn_vkb_shadow_write(m.at(PAGE + 8), 8);
-    assert!(pn_vkb_shadow_commit(10));
-    assert!(!pn_vkb_shadow_commit(11), "nothing more");
+    super::begin();
+    super::write(m.at(7 * page()), 8);
+    super::write(m.at(PAGE), 8);
+    super::write(m.at(PAGE + 8), 8);
+    assert!(super::commit(10));
+    assert!(!super::commit(11), "nothing more");
     m.gpu_writes(PAGE, 0x7a, 16);
-    pn_vkb_shadow_read(m.at(7 * page()), 1);
+    super::read(m.at(7 * page()), 1);
     assert_eq!([next(), next()], [(0, 0); 2], "a page still to be copied");
     m.write(0, 0x66);
     let left_out = u64::from(page() > PAGE);
     assert_eq!(next().0, pages_of() - left_out, "but the GPU's own page");
     assert_eq!(m.slab(PAGE), 0x7a);
-    pn_vkb_shadow_done(9);
+    super::done(9);
     assert_ne!(m.guest(PAGE), 0x7a);
-    pn_vkb_shadow_done(10);
+    super::done(10);
     assert_eq!((m.guest(PAGE + 15), m.slab(PAGE + 15)), (0x7a, 0x7a));
     assert_ne!(m.guest(PAGE + 16), 0x7a);
-    pn_vkb_shadow_write(m.at(0), 8);
-    pn_vkb_shadow_discard();
-    assert!(!pn_vkb_shadow_commit(12));
+    super::write(m.at(0), 8);
+    super::discard();
+    assert!(!super::commit(12));
 }
 
 #[test]
@@ -409,8 +389,8 @@ fn cached_memory_is_flushed_and_invalidated_in_whole_atoms() {
     let m = Memory::new(true);
     assert_eq!(told(&FLUSHED), [(0, WHOLE_SIZE)]);
     let page = PAGE as u64;
-    pn_vkb_shadow_read(m.at(PAGE), 2 * page);
-    pn_vkb_shadow_read(m.at(LEN - PAGE), page);
+    super::read(m.at(PAGE), 2 * page);
+    super::read(m.at(LEN - PAGE), page);
     let calls = FLUSHES.load(Relaxed);
     next();
     assert_eq!(
@@ -423,10 +403,10 @@ fn cached_memory_is_flushed_and_invalidated_in_whole_atoms() {
         calls + 1,
         "one call, and none for nothing"
     );
-    pn_vkb_shadow_write(m.at(100), 10);
-    pn_vkb_shadow_commit(20);
+    super::write(m.at(100), 10);
+    super::commit(20);
     m.gpu_writes(100, 0x77, 10);
-    pn_vkb_shadow_done(20);
+    super::done(20);
     assert_eq!(told(&INVALIDATED), [(64, 64)]);
     assert_eq!(
         [99, 100, 109, 110].map(|i| m.guest(i)),
@@ -437,17 +417,17 @@ fn cached_memory_is_flushed_and_invalidated_in_whole_atoms() {
 #[test]
 fn a_capture_reads_the_copies_and_a_replay_makes_them_anew() {
     let m = Memory::new(true);
-    pn_vkb_shadow_begin();
-    pn_vkb_shadow_read(m.at(0), PAGE as u64);
-    pn_vkb_shadow_capture(0);
+    super::begin();
+    super::read(m.at(0), PAGE as u64);
+    super::capture(0);
     assert_eq!(told(&INVALIDATED), [(0, WHOLE_SIZE)]);
     m.gpu_writes(128, 0x9e, 1);
-    let page = |offset| pn_vkb_shadow_page(m.guest.addr() + offset, 64);
+    let page = |offset| super::page(m.guest.addr() + offset, 64);
     assert_eq!(page(128), m.seg.mapped.wrapping_add(128).cast_const());
     assert!(page(PAGE).is_null(), "never copied");
     assert!(page(PAGE - 32).is_null(), "over the page's end");
     assert!(page(LEN).is_null());
-    pn_vkb_shadow_reset();
+    super::reset();
     assert!(page(128).is_null());
     assert_eq!(next(), (1, 0));
     assert_eq!(m.slab(128), 0x11);
@@ -455,14 +435,14 @@ fn a_capture_reads_the_copies_and_a_replay_makes_them_anew() {
 
 /// A storage buffer over page 1, the GPU's writes in it by `gpu`, the CPU's meanwhile by `cpu`.
 fn stores(m: &Memory, fence: u64, gpu: impl FnOnce(), cpu: impl FnOnce()) {
-    pn_vkb_shadow_begin();
-    pn_vkb_shadow_store(m.at(page()), page() as u64);
-    pn_vkb_shadow_read(m.at(page()), page() as u64);
-    pn_vkb_shadow_sync(fence - 1);
-    assert!(pn_vkb_shadow_commit(fence));
+    super::begin();
+    super::store(m.at(page()), page() as u64);
+    super::read(m.at(page()), page() as u64);
+    super::sync(fence - 1);
+    assert!(super::commit(fence));
     gpu();
     cpu();
-    pn_vkb_shadow_done(fence);
+    super::done(fence);
 }
 
 #[test]
@@ -496,17 +476,17 @@ fn what_the_cpu_writes_beside_a_shaders_stores_stays() {
 #[test]
 fn a_copy_under_way_comes_back_whole_under_a_new_storage_buffer() {
     let m = Memory::new(false);
-    pn_vkb_shadow_begin();
-    pn_vkb_shadow_write(m.at(page() + 16), 16);
-    assert!(pn_vkb_shadow_commit(1));
+    super::begin();
+    super::write(m.at(page() + 16), 16);
+    assert!(super::commit(1));
     m.gpu_writes(page() + 16, 0x51, 16);
-    pn_vkb_shadow_store(m.at(page()), page() as u64);
-    pn_vkb_shadow_done(1);
+    super::store(m.at(page()), page() as u64);
+    super::done(1);
     assert_eq!(
         [15, 16, 31, 32].map(|i| m.guest(page() + i)),
         [0x11, 0x51, 0x51, 0x11]
     );
-    pn_vkb_shadow_discard();
+    super::discard();
 }
 
 #[test]
@@ -540,12 +520,12 @@ fn a_write_through_a_virtual_pool_comes_back_to_its_physical_memory() {
     }
     let at = sparse.mem.addr() as u64;
     // From the part before it, which is not mapped.
-    pn_vkb_shadow_write(at + size - 8, 24);
-    pn_vkb_shadow_store(at + size + 64, 16);
-    assert!(pn_vkb_shadow_commit(1));
+    super::write(at + size - 8, 24);
+    super::store(at + size + 64, 16);
+    assert!(super::commit(1));
     m.gpu_writes(4 * page(), 0x61, 16);
     m.gpu_writes(4 * page() + 64, 0x62, 4);
-    pn_vkb_shadow_done(1);
+    super::done(1);
     assert_eq!(
         [0, 15, 16, 64, 68].map(|i| m.guest(4 * page() + i)),
         [0x61, 0x61, 0x11, 0x62, 0x11]

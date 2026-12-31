@@ -49,7 +49,7 @@ mod gident;
 mod placed_probe;
 pub(crate) mod segment;
 #[cfg(unix)]
-mod shadow;
+pub mod shadow;
 mod ubo_slots;
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) mod vk;
@@ -61,8 +61,6 @@ pub use gident::*;
 #[cfg(unix)]
 pub use placed_probe::*;
 pub use segment::*;
-#[cfg(unix)]
-pub use shadow::*;
 pub use windows::*;
 
 /// Returns whether GPU-retired pool unplace/give-back should run asynchronously on the

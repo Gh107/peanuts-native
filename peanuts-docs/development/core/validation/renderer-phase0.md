@@ -6,7 +6,7 @@ Checked on 2026-12-16 on the Anbernic RG406V (`Mali-G57 MC4`, system driver `v1.
 
 ### What could break
 
-Capture and `nxreplay` were written for placed memory, where guest RAM is the GPU's memory. On `ShadowBufferPool` the GPU reads host-visible copies of the pools (`vka_shadow.c`), filled from guest RAM for pages the CPU wrote, and only copies and image write-backs (`vka_shadow_note_write`) go back to guest RAM.
+Capture and `nxreplay` were written for placed memory, where guest RAM is the GPU's memory. On `ShadowBufferPool` the GPU reads host-visible copies of the pools (`crates/rt-vk-backend/src/memory/shadow.rs`), filled from guest RAM for pages the CPU wrote, and only copies and image write-backs (`vka_shadow_note_write`) go back to guest RAM.
 
 | Assumption | Effect on `ShadowBufferPool` | Seen on the device |
 |---|---|---|

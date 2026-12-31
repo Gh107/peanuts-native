@@ -17,11 +17,14 @@ style = "both"
 usize_is_size_t = true
 
 [export]
-include = ["PnVkbReplayDevice"]   # vka_dev.c gives it to diag/host
+include = ["PnVkbReplayDevice", "PnVkbShadowHost"]   # vka_dev.c gives the first to diag/host, vka_mem.c the second to memory/shadow
 exclude = [
     "ZEROFG", "vka_fg_lsfg4",   # declared by vka_framegen.c as the vka_fg_backend it is
     "Java_dev_peanuts_Bridge_shaderWatch", "Java_dev_peanuts_Bridge_shaderWatchLearn",   # the Java bridge's
     "vka_rcg_ready", "vka_rcg_pred", "vka_rcg_per", "vka_rcg_cmd",   # declared by vka.h
+    "vka_shadow_init", "vka_shadow_on", "vka_shadow_alloc", "vka_shadow_free_seg", "vka_shadow_begin_sub", "vka_shadow_note_read", "vka_shadow_note_read_all",   # by vka_hal.h
+    "vka_shadow_note_write", "vka_shadow_note_store", "vka_shadow_sync_pre", "vka_shadow_mark_pending", "vka_shadow_commit", "vka_shadow_discard", "vka_shadow_sync_post",
+    "vka_shadow_stats", "vka_shadow_cap_prepare", "vka_shadow_cap_page", "vka_shadow_replay_reset", "vka_dirty_chunk_skip",   # the last by nvn_dirty.h
 ]
 
 [export.rename]

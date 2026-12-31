@@ -310,6 +310,14 @@ static PnVkbSegDevice seg_dev(void) {
     d.placed_range = V.placed_range != 0; d.unmap_reserve = V.unmap_reserve != 0;
     return d;
 }
+// What the shadow pool lives on (rt-vk-backend memory/shadow/host.rs)
+PnVkbShadowHost vka_shadow_host(void) {
+    return (PnVkbShadowHost){
+        .device = seg_dev(),
+        .flush = (PnVkbFn)vk.vkFlushMappedMemoryRanges, .invalidate = (PnVkbFn)vk.vkInvalidateMappedMemoryRanges, .atom = V.props.limits.nonCoherentAtomSize,
+        .guest_unmapped = dm_guest_unmapped, .guest_read = dm_guest_read_mapped, .guest_write = dm_guest_write_prepare,
+    };
+}
 static void unmap_placed(VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_unplace(&d, U64(m)); }
 static void seg_destroy(VkBuffer b, VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_free(&d, U64(b), U64(m)); }
 // Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes, several times its segments in count):

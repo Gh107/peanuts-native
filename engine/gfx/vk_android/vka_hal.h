@@ -207,7 +207,7 @@ uint8_t vka_hal_driver_profile(void);
 const char *vka_hal_mem_name(void);
 
 #if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
-// ShadowBufferPool (vka_shadow.c): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
+// ShadowBufferPool (rt-vk-backend memory/shadow/host.rs): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
 void vka_shadow_init(void);
 int vka_shadow_on(void);
 int vka_shadow_alloc(uintptr_t lo, uintptr_t hi, VkBuffer *buf, VkDeviceMemory *mem, VkDeviceAddress *bda, uint8_t **mapped_out);

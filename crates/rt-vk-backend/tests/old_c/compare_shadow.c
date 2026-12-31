@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The shadow buffer pool before (old_shadow.h) and after (vka_shadow.c with src/memory/shadow): tests/test_shadow_old_c.py builds this file once with each as SHADOW, runs
+// The shadow buffer pool before (old_shadow.h, with OLD) and after (src/memory/shadow): tests/test_shadow_old_c.py builds this file once with each, runs
 // both and compares every line: what Vulkan and the host are asked, and after each step the slabs, the guest's memory and the counts. The guest's memory is tracked by
 // rt-memory's own tracker, with real pages and faults; a made-up GPU writes its results into the slabs. Each configuration has a process and a log of its own.
 // Usage: <program> <the configurations>, in an empty folder.
 #include <android/hardware_buffer.h>
-#include SHADOW
+#ifdef OLD
+#include "old_shadow.h"
+#else
+#include "vka.h"
+#include "vka_hal.h"
+#include "vka_fd_alias.h"
+#include "../nvn/nvn_dirty.h"
+PnVkbShadowHost vka_shadow_host(void) {   // vka_mem.c
+    return (PnVkbShadowHost){
+        .device = vka_seg_device(&vk, V.pd, V.dev, &V.memp, V.guest_type, V.bda, 0),
+        .flush = (PnVkbFn)vk.vkFlushMappedMemoryRanges, .invalidate = (PnVkbFn)vk.vkInvalidateMappedMemoryRanges, .atom = V.props.limits.nonCoherentAtomSize,
+        .guest_unmapped = dm_guest_unmapped, .guest_read = dm_guest_read_mapped, .guest_write = dm_guest_write_prepare,
+    };
+}
+#endif
 int AHardwareBuffer_allocate(const AHardwareBuffer_Desc *d, AHardwareBuffer **o) { (void)d; (void)o; return -1; }
 void AHardwareBuffer_release(AHardwareBuffer *b) { (void)b; }
 int AHardwareBuffer_sendHandleToUnixSocket(const AHardwareBuffer *b, int s) { (void)b; (void)s; return -1; }
