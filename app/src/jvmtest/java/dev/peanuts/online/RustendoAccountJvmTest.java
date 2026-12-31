@@ -263,6 +263,7 @@ public final class RustendoAccountJvmTest {
         AtomicInteger presenceStatus = new AtomicInteger(-1);
         AtomicInteger allowOnline = new AtomicInteger(1);
         java.util.concurrent.atomic.AtomicBoolean unverified = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<String> saveReply = new java.util.concurrent.atomic.AtomicReference<>();
         Map<String, byte[]> savedBlobs = new java.util.concurrent.ConcurrentHashMap<>();
         Map<String, String> savedInfos = new java.util.concurrent.ConcurrentHashMap<>();
         AtomicInteger lobbyActive = new AtomicInteger(0);
@@ -404,6 +405,8 @@ public final class RustendoAccountJvmTest {
                 send(ex, 200, "{\"pins\":[{\"host\":\"mk8dx.rustendo.network\",\"spki_sha256\":\"" + B64_PIN + "\"}]}");
             } else if ("/api/saves".equals(path)) {
                 check(auth != null && auth.startsWith("Bearer at"), "saves list requires bearer");
+                String override = saveReply.get();
+                if (override != null) { send(ex, 200, override); return; }
                 StringBuilder sb = new StringBuilder("{\"saves\":[");
                 boolean first = true;
                 for (Map.Entry<String, byte[]> e : savedBlobs.entrySet()) {
@@ -626,6 +629,13 @@ public final class RustendoAccountJvmTest {
             check(acct.uploadSave(uid, "bad-id", stagedZip, null) == NextendoAccount.Outcome.REFUSED, "invalid save title id rejected");
             NextendoAccount.Outcome up = acct.uploadSave(uid, saveId, stagedZip, "pn1:1700000000:abc:3:Thor");
             check(up == NextendoAccount.Outcome.OK, "upload save: " + up);
+            for (String bad : new String[]{"", "{}", "{\"saves\":null}", "{\"saves\":{}}",
+                    "{\"saves\":[1]}", "{\"saves\":[{}]}", "{\"saves\":[{\"application_id\":\"bad\"}]}"}) {
+                saveReply.set(bad);
+                NextendoAccount.Answer invalid = acct.listSaves(uid);
+                check(!invalid.ok() || RustendoAccount.parseSavesList(invalid.reply.json) == null, "unknown saves: " + bad);
+            }
+            saveReply.set(null);
             NextendoAccount.Answer listAns = acct.listSaves(uid);
             check(listAns.ok(), "list saves ok");
             List<RustendoAccount.SaveMeta> metas = RustendoAccount.parseSavesList(listAns.reply.json);

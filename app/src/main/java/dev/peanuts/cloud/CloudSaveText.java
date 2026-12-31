@@ -49,6 +49,7 @@ public final class CloudSaveText {
     public static final String CLOUD_LABEL = "In cloud";
     public static final String NO_LOCAL = "No local save yet";
     public static final String NO_CLOUD = "Not backed up yet";
+    public static final String SAVE_BUSY = "A save operation is in progress. Try again when it finishes.";
     public static final String GAME_RUNNING = "Stop the game before uploading or downloading its save.";
     public static final String WEBDAV_TITLE = "WebDAV / Nextcloud";
     public static final String WEBDAV_URL_HINT = "https://cloud.example.org/remote.php/dav/files/name";

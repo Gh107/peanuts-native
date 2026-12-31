@@ -67,6 +67,13 @@ public final class GameCloudSaveSheet {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             SaveCloudBridge.LocalInfo local = SaveCloudBridge.inspect(app, uid, titleId);
+            if (local.running || local.busy) {
+                UI.post(() -> {
+                    try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
+                    Toasts.makeText(app, local.running ? CloudSaveText.GAME_RUNNING : CloudSaveText.SAVE_BUSY, Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
             java.util.Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
             if (remotes == null) {

@@ -183,7 +183,11 @@ public final class UserSaves {   // public: Settings › Users lists a user's sa
      * lock and keeps it while the game runs, so no backup or restore of any user's save meets a running game. For the first user's save SaveStore takes it itself
      */
     static Object locked(Context a, Game g, File target, SaveUi.Work work) throws IOException {
-        File base = Folders.save(a, g);
+        return locked(Folders.save(a, g), target, work);
+    }
+
+    // Use the same base that resolved the target, even if the save location changes while staging.
+    static Object locked(File base, File target, SaveUi.Work work) throws IOException {
         if (base == null || SaveStore.same(base, target)) return work.run();
         try (SaveStore.Lock l = SaveStore.lock(base)) {
             return work.run();

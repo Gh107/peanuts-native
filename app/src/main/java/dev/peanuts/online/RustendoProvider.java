@@ -784,8 +784,10 @@ public final class RustendoProvider implements OnlineProvider {
     public static CloudResult<List<CloudEntryData>> cloudList(Context c, String uid) {
         NextendoAccount.Answer a = INSTANCE.core(c).listSaves(uid);
         if (!a.ok()) return new CloudResult<>(false, null, a.outcome.name(), a.code());
+        List<RustendoAccount.SaveMeta> saves = RustendoAccount.parseSavesList(a.reply == null ? null : a.reply.json);
+        if (saves == null) return new CloudResult<>(false, null, "invalid_listing", a.code());
         List<CloudEntryData> out = new ArrayList<>();
-        for (RustendoAccount.SaveMeta m : RustendoAccount.parseSavesList(a.reply == null ? null : a.reply.json)) {
+        for (RustendoAccount.SaveMeta m : saves) {
             out.add(new CloudEntryData(m.titleId, m.sizeBytes, m.modifiedEpochSec, m.info));
         }
         return new CloudResult<>(true, out, a.outcome.name(), a.code());

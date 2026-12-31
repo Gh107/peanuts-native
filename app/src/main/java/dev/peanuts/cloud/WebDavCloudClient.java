@@ -5,30 +5,36 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.net.URL;
-import java.net.URLDecoder;
-import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+
+import org.xml.sax.Attributes;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.DefaultHandler;
 
 /**
  * Pure-Java WebDAV client for universal cloud save storage (Nextcloud, ownCloud, Synology, Caddy, self-hosted).
@@ -39,11 +45,6 @@ public final class WebDavCloudClient {
     public static final long MAX_SAVE_BYTES = 256L << 20;
     private static final int MAX_XML_BYTES = 2 << 20;
     private static final int MAX_META_BYTES = 16_384;
-
-    private static final Pattern RESPONSE_BLOCK = Pattern.compile("<(?:[A-Za-z0-9_-]+:)?response\\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?response>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern HREF_TAG = Pattern.compile("<(?:[A-Za-z0-9_-]+:)?href\\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?href>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern LENGTH_TAG = Pattern.compile("<(?:[A-Za-z0-9_-]+:)?getcontentlength\\b[^>]*>\\s*([0-9]+)\\s*</(?:[A-Za-z0-9_-]+:)?getcontentlength>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-    private static final Pattern MOD_TAG = Pattern.compile("<(?:[A-Za-z0-9_-]+:)?getlastmodified\\b[^>]*>(.*?)</(?:[A-Za-z0-9_-]+:)?getlastmodified>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
     private static final String PROPFIND_BODY = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
             + "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>";
@@ -331,7 +332,7 @@ public final class WebDavCloudClient {
         return rawWebDav("MKCOL", url, null, null, null, 0).code;
     }
 
-    private void ensureDir(String uid) throws IOException {
+    private int ensureDir(String uid) throws IOException {
         String cur = baseUrl;
         for (String seg : prefix.split("/")) {
             if (seg.isEmpty()) continue;
@@ -345,6 +346,7 @@ public final class WebDavCloudClient {
         if (code >= 400 && code != 405 && code != 409) {
             throw new IOException("MKCOL user dir failed with HTTP " + code);
         }
+        return code;
     }
 
     public int testConnection() throws IOException {
@@ -361,11 +363,12 @@ public final class WebDavCloudClient {
         String dUrl = dirUrl(uid) + "/";
         byte[] b = PROPFIND_BODY.getBytes(StandardCharsets.UTF_8);
         RawResponse resp = rawWebDav("PROPFIND", dUrl, "1", "application/xml; charset=utf-8", b, MAX_XML_BYTES);
-        int code = resp.code;
-        if (code == 404) return Collections.emptyList();
-        if (code == 401 || code == 403) throw new AuthException(code);
-        if (code < 200 || code >= 300) throw new IOException("PROPFIND HTTP " + code);
-        String xml = new String(resp.body, StandardCharsets.UTF_8);
+        // On first use only a newly created collection and a fresh listing establish its contents.
+        if (resp.code == 404 && ensureDir(uid) == 201)
+            resp = rawWebDav("PROPFIND", dUrl, "1", "application/xml; charset=utf-8", b, MAX_XML_BYTES);
+        if (resp.code == 401 || resp.code == 403) throw new AuthException(resp.code);
+        if (resp.code != 207) throw new IOException("PROPFIND HTTP " + resp.code);
+        String xml = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(resp.body)).toString();
 
         Map<String, CloudSaveEntry> raw = parsePropfind(xml);
         List<CloudSaveEntry> out = new ArrayList<>();
@@ -376,34 +379,85 @@ public final class WebDavCloudClient {
         return out;
     }
 
-    static Map<String, CloudSaveEntry> parsePropfind(String xml) {
-        Map<String, CloudSaveEntry> out = new LinkedHashMap<>();
-        if (xml == null || xml.isEmpty()) return out;
-        Matcher rm = RESPONSE_BLOCK.matcher(xml);
-        while (rm.find()) {
-            String block = rm.group(1);
-            Matcher hm = HREF_TAG.matcher(block);
-            if (!hm.find()) continue;
-            String href = decodeHref(hm.group(1).trim());
-            int slash = href.lastIndexOf('/');
-            String name = slash >= 0 ? href.substring(slash + 1) : href;
-            if (!name.toLowerCase(Locale.ROOT).endsWith(".zip") || name.length() != 20) continue;
-            String tid = name.substring(0, 16);
-            if (!CloudSaveEntry.validTitleId(tid)) continue;
-
-            long len = 0;
-            Matcher lm = LENGTH_TAG.matcher(block);
-            if (lm.find()) {
-                try { len = Math.max(0, Long.parseLong(lm.group(1).trim())); }
-                catch (NumberFormatException e) { /* ignore */ }
-            }
-            long mod = 0;
-            Matcher mm = MOD_TAG.matcher(block);
-            if (mm.find()) mod = parseHttpDate(mm.group(1).trim());
-            String upper = tid.toUpperCase(Locale.ROOT);
-            out.put(upper, new CloudSaveEntry(upper, len, mod, "", "", 0, ""));
+    static Map<String, CloudSaveEntry> parsePropfind(String xml) throws IOException {
+        // Parse the entire bounded document, never a prefix or a login page. A character
+        // stream keeps the DTD check and parser on the same encoding on Android and the JVM.
+        if (xml == null || xml.contains("<!DOCTYPE")) throw new IOException("Invalid WebDAV listing");
+        if (xml.startsWith("\ufeff")) xml = xml.substring(1);
+        SAXParserFactory factory = SAXParserFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Listing listing = new Listing();
+        try {
+            factory.newSAXParser().parse(new InputSource(new StringReader(xml)), listing);
+        } catch (ParserConfigurationException | SAXException e) {
+            throw new IOException("Invalid WebDAV listing", e);
         }
-        return out;
+        return listing.entries;
+    }
+
+    private static final class Listing extends DefaultHandler {
+        final Map<String, CloudSaveEntry> entries = new LinkedHashMap<>();
+        final StringBuilder text = new StringBuilder();
+        int depth;
+        boolean readingHref;
+        String href;
+        long length, modified;
+
+        @Override public void startElement(String ns, String name, String q, Attributes attrs) throws SAXException {
+            if (readingHref) throw new SAXException("Nested href content");
+            depth++;
+            boolean dav = "DAV:".equals(ns);
+            if (depth == 1 && !(dav && "multistatus".equals(name))) throw new SAXException("Expected multistatus");
+            if (depth > 2 && dav && "response".equals(name)) throw new SAXException("Nested response");
+            if (depth == 2) {
+                if (!(dav && "response".equals(name))) throw new SAXException("Expected response");
+                href = null;
+                length = modified = 0;
+            }
+            readingHref = depth == 3 && dav && "href".equals(name);
+            if (depth > 32 || (dav && "error".equals(name))) throw new SAXException("Invalid response");
+            text.setLength(0);
+        }
+
+        @Override public void characters(char[] ch, int start, int count) throws SAXException {
+            if (depth == 1) {
+                for (int i = start; i < start + count; i++)
+                    if (!Character.isWhitespace(ch[i])) throw new SAXException("Invalid multistatus");
+            }
+            text.append(ch, start, count);
+        }
+
+        @Override public void endElement(String ns, String name, String q) throws SAXException {
+            if ("DAV:".equals(ns)) {
+                String value = text.toString().trim();
+                if (readingHref) {
+                    readingHref = false;
+                    if (href != null || value.isEmpty()) throw new SAXException("Invalid href");
+                    try { href = URI.create(value).getPath(); }
+                    catch (IllegalArgumentException e) { throw new SAXException("Invalid href", e); }
+                } else if (depth == 3 && "status".equals(name) && !value.matches("HTTP/[^ ]+ 2[0-9]{2}( .*)?")) {
+                    throw new SAXException("Failed resource");
+                } else if ("getcontentlength".equals(name)) {
+                    try { length = Math.max(0, Long.parseLong(value)); }
+                    catch (NumberFormatException e) { length = 0; }
+                } else if ("getlastmodified".equals(name)) {
+                    modified = parseHttpDate(value);
+                } else if (depth == 2) {
+                    addResponse();
+                }
+            }
+            depth--;
+        }
+
+        private void addResponse() throws SAXException {
+            if (href == null || href.isEmpty()) throw new SAXException("Missing href");
+            String name = href.substring(href.lastIndexOf('/') + 1);
+            if (name.length() != 20 || !name.regionMatches(true, 16, ".zip", 0, 4)) return;
+            String id = name.substring(0, 16).toUpperCase(Locale.ROOT);
+            if (!CloudSaveEntry.validTitleId(id)) return;
+            if (entries.put(id, new CloudSaveEntry(id, length, modified, "", "", 0, "")) != null)
+                throw new SAXException("Duplicate save");
+        }
     }
 
     private Map<String, Object> fetchMeta(String url) {
@@ -488,12 +542,6 @@ public final class WebDavCloudClient {
         } finally {
             h.disconnect();
         }
-    }
-
-    private static String decodeHref(String raw) {
-        String s = raw.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">");
-        try { return URLDecoder.decode(s, "UTF-8"); }
-        catch (Exception e) { return s; }
     }
 
     private static long parseHttpDate(String s) {

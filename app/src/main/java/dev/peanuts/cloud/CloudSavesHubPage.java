@@ -371,6 +371,10 @@ public final class CloudSavesHubPage {
             for (SaveCloudBridge.GameInfo g : lib) {
                 SaveCloudBridge.LocalInfo local = SaveCloudBridge.inspect(app, uid, g.titleId);
                 CloudSaveEntry rem = remotes.remove(g.titleId);
+                if (local.running || local.busy) {
+                    rows.put(g.titleId, new String[]{g.name, local.running ? CloudSaveText.GAME_RUNNING : CloudSaveText.SAVE_BUSY});
+                    continue;
+                }
                 if (!local.exists && rem == null) continue;
                 CloudSaveState.LocalSnapshot snap = local.exists
                         ? new CloudSaveState.LocalSnapshot(local.sha256, local.sizeBytes, local.fileCount, local.modifiedEpochSec)

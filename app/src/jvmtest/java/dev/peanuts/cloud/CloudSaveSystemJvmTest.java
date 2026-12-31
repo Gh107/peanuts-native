@@ -177,6 +177,7 @@ public final class CloudSaveSystemJvmTest {
         check(WebDavCloudClient.validateBaseUrl("http://cloud.example.org/dav") == null, "remote http rejected");
         check(WebDavCloudClient.validateBaseUrl("https://u:p@cloud.example.org/dav") == null, "userinfo rejected");
 
+        AtomicInteger listCode = new AtomicInteger(207);
         Map<String, byte[]> files = new ConcurrentHashMap<>();
         AtomicInteger mkcolCount = new AtomicInteger();
         String wantAuth = "Basic " + Base64.getEncoder().encodeToString("alice:secretPass".getBytes(StandardCharsets.UTF_8));
@@ -231,8 +232,9 @@ public final class CloudSaveSystemJvmTest {
                 xml.append("</d:multistatus>");
                 byte[] resp = xml.toString().getBytes(StandardCharsets.UTF_8);
                 ex.getResponseHeaders().set("Content-Type", "application/xml");
-                ex.sendResponseHeaders(207, resp.length);
-                ex.getResponseBody().write(resp);
+                int code = listCode.get();
+                ex.sendResponseHeaders(code, code == 204 ? -1 : resp.length);
+                if (code != 204) ex.getResponseBody().write(resp);
                 ex.close();
             } else {
                 ex.sendResponseHeaders(405, -1);
@@ -246,6 +248,29 @@ public final class CloudSaveSystemJvmTest {
             for (char ch : pw) check(ch == '\0', "webdav password char[] zeroed");
 
             check(client.testConnection() == 207, "webdav testConnection");
+            for (int code : new int[]{200, 204, 404, 500}) {
+                listCode.set(code);
+                try {
+                    client.list(UID);
+                    throw new AssertionError("unconfirmed HTTP " + code);
+                } catch (IOException expected) { /* no listing, even if the body looks valid */ }
+            }
+            listCode.set(207);
+            check(client.list(UID).isEmpty(), "confirmed empty multistatus");
+            mkcolCount.set(0);
+            String start = "<multistatus xmlns=\"DAV:\">", end = "</multistatus>";
+            String entry = "<response><href>/" + TID + "%2Ezip</href></response>";
+            check(WebDavCloudClient.parsePropfind(start + entry + end).containsKey(TID), "default namespace");
+            for (String bad : new String[]{"", "<html/>", "<multistatus/>", start + entry,
+                    start + "<response><href><path>/</path></href></response>" + end,
+                    start + "<response/>" + end, start + entry + entry + end,
+                    start + "<response><href>/</href><status>HTTP/1.1 403 Forbidden</status></response>" + end,
+                    "<!DOCTYPE multistatus>" + start + end}) {
+                try {
+                    WebDavCloudClient.parsePropfind(bad);
+                    throw new AssertionError("accepted unreadable listing: " + bad);
+                } catch (IOException expected) { /* no partial or synthetic empty list */ }
+            }
             byte[] zip = "PK-webdav-save".getBytes(StandardCharsets.UTF_8);
             File archive = Files.createTempFile("upload-", ".zip").toFile();
             archive.deleteOnExit();

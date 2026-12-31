@@ -42,6 +42,17 @@ class Wiring(unittest.TestCase):
         for action in ('CloudSaveLedger.load(', 'SaveCloudBridge.exportZip(', 'backend.upload('):
             self.assertLess(stop, bulk.index(action))
 
+    def test_secondary_saves_use_the_game_lock(self):
+        bridge = (CLOUD.parent / 'app/SaveCloudBridge.java').read_text(encoding='utf-8')
+        self.assertIn('SaveStore.inUse(base)', bridge)
+        self.assertLess(bridge.index('if (running || busy)'), bridge.index('SaveStore.parts(save)'))
+        for call in ('SaveCloudArchive.stage', 'SaveStore.restore'):
+            self.assertRegex(bridge, r'UserSaves\.locked\(base, save,\s*\(\) -> ' + call.replace('.', r'\.') + r'\(')
+
+    def test_rustendo_rejects_unknown_listing(self):
+        provider = (CLOUD.parent / 'online/RustendoProvider.java').read_text(encoding='utf-8')
+        self.assertIn('if (saves == null) return new CloudResult<>(false,', provider)
+
     def test_provider_scoped_view_does_not_change_global_default(self):
         acc = (ROOT / 'app/src/main/java/dev/peanuts/online/AccountPage.java').read_text(encoding='utf-8')
         self.assertIn('CloudSavesHubPage.openProvider(a, provider.id(), uid, u.name)', acc)

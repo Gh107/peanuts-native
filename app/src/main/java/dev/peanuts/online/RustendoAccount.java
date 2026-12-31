@@ -1040,14 +1040,14 @@ final class RustendoAccount {
 
     static List<SaveMeta> parseSavesList(Map<String, Object> json) {
         List<SaveMeta> out = new ArrayList<>();
-        if (json == null) return out;
-        Object raw = json.get("saves");
-        if (!(raw instanceof List<?>)) return out;
+        // A missing or malformed listing cannot establish that a save is absent.
+        Object raw = json == null ? null : json.get("saves");
+        if (!(raw instanceof List<?>)) return null;
         for (Object item : (List<?>) raw) {
-            if (!(item instanceof Map<?, ?>)) continue;
+            if (!(item instanceof Map<?, ?>)) return null;
             Map<String, Object> m = NextendoJson.asObj(item);
             String appId = NextendoJson.str(m, "application_id", 16);
-            if (!validSaveTitleId(appId)) continue;
+            if (!validSaveTitleId(appId)) return null;
             long size = Math.max(0, NextendoJson.num(m, "size", 0));
             long mod = Math.max(0, NextendoJson.num(m, "modified", 0));
             String info = NextendoJson.str(m, "info", 4096);

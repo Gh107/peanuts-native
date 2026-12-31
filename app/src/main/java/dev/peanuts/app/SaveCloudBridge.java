@@ -78,22 +78,29 @@ public final class SaveCloudBridge {
     }
 
     public static File resolveSaveDir(Context c, String uid, String titleId) {
-        Game g = findGame(c, titleId);
-        if (g == null) return null;
-        File base = Folders.save(c, g);
+        return userFolder(c, uid, Folders.save(c, findGame(c, titleId)));
+    }
+
+    private static File userFolder(Context c, String uid, File base) {
         if (base == null) return null;
         String u = uid == null || uid.isEmpty() ? Users.defaultUid(c) : uid;
         return Users.saveDir(base, u);
+    }
+
+    private static boolean inUse(File base, File save) {
+        return SaveStore.inUse(base) || (!SaveStore.same(base, save) && SaveStore.inUse(save));
     }
 
     /** Computes deterministic SHA-256 over all files in {@code main/} and optional {@code device/} save parts. */
     public static LocalInfo inspect(Context c, String uid, String titleId) {
         if (titleId == null) return new LocalInfo(null, "", 0, 0, 0, false, false, false);
         String upper = titleId.toUpperCase(Locale.ROOT);
-        File save = resolveSaveDir(c, uid, upper);
+        File base = Folders.save(c, findGame(c, upper));
+        File save = userFolder(c, uid, base);
         if (save == null) return new LocalInfo(null, "", 0, 0, 0, false, false, false);
-        boolean running = SaveStore.inUse(save);
+        boolean running = inUse(base, save);
         boolean busy = SaveUi.busy(upper);
+        if (running || busy) return new LocalInfo(save, "", 0, 0, 0, running, busy, save.isDirectory());
         Map<String, File> parts = SaveStore.parts(save);
         SaveCloudArchive.Info info = SaveCloudArchive.inspect(parts);
         return new LocalInfo(save, info.sha256, info.sizeBytes, info.fileCount,
@@ -106,12 +113,17 @@ public final class SaveCloudBridge {
         if (titleId == null) throw new IOException("Invalid title ID.");
         String upper = titleId.toUpperCase(Locale.ROOT);
         if (SaveUi.busy(upper)) throw new IOException("A save operation is already running.");
-        File save = resolveSaveDir(c, uid, upper);
+        Game game = findGame(c, upper);
+        File base = Folders.save(c, game);
+        File save = userFolder(c, uid, base);
         if (save == null) throw new IOException("Save folder not found.");
-        if (SaveStore.inUse(save)) throw new IOException("Stop the game before uploading its save.");
+        if (inUse(base, save)) throw new IOException("Stop the game before uploading its save.");
 
         File root = new File(c.getApplicationContext().getCacheDir(), "cloud");
-        return SaveCloudArchive.stage(save, root, SaveUi.stamp(), maxBytes, expected.sha256);
+        if (game == null || expected == null || expected.saveDir == null || !SaveStore.same(save, expected.saveDir))
+            throw new IOException("Save folder changed. Refresh and try again.");
+        return (SaveCloudArchive) UserSaves.locked(base, save,
+                () -> SaveCloudArchive.stage(save, root, SaveUi.stamp(), maxBytes, expected.sha256));
     }
 
     /**
@@ -124,9 +136,10 @@ public final class SaveCloudBridge {
         String upper = titleId.toUpperCase(Locale.ROOT);
         if (SaveUi.busy(upper)) throw new IOException("A save operation is already running.");
         Game g = findGame(c, upper);
-        File save = resolveSaveDir(c, uid, upper);
+        File base = Folders.save(c, g);
+        File save = userFolder(c, uid, base);
         if (g == null || save == null) throw new IOException("Game is not in the library.");
-        if (SaveStore.inUse(save)) throw new IOException("Stop the game before downloading a save.");
+        if (inUse(base, save)) throw new IOException("Stop the game before downloading a save.");
 
         File stageRoot = new File(new File(c.getApplicationContext().getFilesDir(), "cloud"), "import-" + upper + "-" + System.nanoTime());
         File zipFile = new File(stageRoot, "cloud.zip");
@@ -142,7 +155,8 @@ public final class SaveCloudBridge {
             }
             File root = SaveZip.importRoot(unpackDir);
             File backupsDir = SaveUi.target(c, g);
-            SaveStore.Restored res = SaveStore.restore(root, save, backupsDir, SaveUi.stamp());
+            SaveStore.Restored res = (SaveStore.Restored) UserSaves.locked(base, save,
+                    () -> SaveStore.restore(root, save, backupsDir, SaveUi.stamp()));
             return res.before != null
                     ? "Downloaded save (" + res.now.files + " files). Previous save backed up locally."
                     : "Downloaded save (" + res.now.files + " files).";
