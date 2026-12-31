@@ -1536,7 +1536,6 @@ public final class MainActivity extends Activity {
         final boolean automated = dev.peanuts.ctl.Ctl.inControlPlay() || intentAutoLaunch;
         final Game asked = card;   // PEANUTS: the card as asked for, before its edition switch: what Play without mods starts again (modsNotReady)
         dev.peanuts.play.PlayMode.launching(this, card.titleId);   // PEANUTS: the device's player ID for Peanuts Local, made in the launcher before any start, and a fresh Nextendo game token (PlayMode)
-        dev.peanuts.cloud.CloudSaveAutoSync.noteLaunched(this, Users.defaultUid(this), card.titleId);
         if (needAccess(new File(card.gameDir))) return;
         if (Edition.on(this, card.titleId) && Edition.offered(card)) {   // the card's edition switch: program 1 of its set, as a game of its own (Edition.forPlay)
             Game e = Edition.forPlay(this, card);
@@ -1861,6 +1860,7 @@ public final class MainActivity extends Activity {
         dev.peanuts.ctl.Ctl.started(listId, g.gameDir, g.packDir);   // a control command's Play learns that the game was started, and with which pack
         dev.peanuts.GameReturn.remember(this, listId, g.name, g.gameDir, g.packDir);   // the app's icon goes back to this game while it runs (GameReturn)
         if (switched != null) {   // the next program on the display of the program before, else here
+            dev.peanuts.cloud.CloudSaveAutoSync.watchStart(this, intent);
             int display = switched.display;
             if (display == android.view.Display.INVALID_DISPLAY || display == android.view.Display.DEFAULT_DISPLAY || !dev.peanuts.screens.Screens.startOn(this, intent, display)) startActivity(intent);
             return;

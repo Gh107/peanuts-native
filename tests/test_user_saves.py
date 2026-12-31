@@ -42,8 +42,9 @@ class TheRunningGameHasTheStartedUsersSave(unittest.TestCase):
     def test_started_user(self):
         g = read('GameActivity.java')
         d = g[g.index('private File saveDir('):g.index('private File defaultSave(')]
-        self.assertIn('File played = Users.saveDir(dir, dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)));', d)
-        self.assertIn('Users.env(Users.list(this), dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this)))', g, "the user the host gets (DM_USER)")
+        self.assertIn('startUid = dev.peanuts.users.WhoPlaysActivity.startUser(this, getIntent(), Users.defaultUid(this))', g)
+        self.assertIn('File played = Users.saveDir(dir, startUser());', d)
+        self.assertIn('Users.env(Users.list(this), startUser())', g, "the user the host gets (DM_USER)")
         self.assertIn('static File runSave() { return savePlayed; }', g)
         lock = g[g.index('private static synchronized void holdLock('):]
         lock = lock[:lock.index('\n    }\n')]

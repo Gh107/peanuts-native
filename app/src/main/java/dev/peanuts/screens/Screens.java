@@ -44,6 +44,7 @@ public final class Screens {
      */
     public static void startGame(Activity launcher, Intent intent) {
         if (dev.peanuts.users.WhoPlaysActivity.ask(launcher, intent)) return;   // Who's playing? first, with two or more users (Settings › Users); it starts the game
+        dev.peanuts.cloud.CloudSaveAutoSync.watchStart(launcher, intent);
         int own = displayOf(launcher);
         Display tv = role(launcher, launcher.getDisplay()) != ScreenRole.TV ? tv(launcher, own) : null;
         if (tv != null && !PeanutsPrefs.TV_GAME.equals(shows(launcher, tv))) tv = null;   // a screen without an answer: the game starts here and asks (Companion)

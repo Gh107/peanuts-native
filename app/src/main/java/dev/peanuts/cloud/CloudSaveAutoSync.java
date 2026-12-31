@@ -4,7 +4,13 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.content.Intent;
+import android.os.Binder;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.RemoteException;
+import android.os.ResultReceiver;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -12,6 +18,8 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import dev.peanuts.app.SaveCloudBridge;
 import dev.peanuts.ui.Toasts;
@@ -25,45 +33,84 @@ public final class CloudSaveAutoSync {
     private CloudSaveAutoSync() {}
 
     private static final String TAG = "peanuts-cloud";
-    private static volatile String pendingUid;
-    private static volatile String pendingTitleId;
+    private static final String ACK = "dev.peanuts.cloud.started";
+    private static final AtomicReference<Launch> pending = new AtomicReference<>();
 
-    /** Called by the launcher when a game starts; tracks nothing when auto-upload is off. */
-    public static void noteLaunched(Context c, String uid, String titleId) {
-        if (!CloudSaveStore.autoUpload(c)) return;
-        pendingUid = uid;
-        pendingTitleId = titleId;
+    private static final class Launch {
+        final String uid, titleId;
+        final File played;
+        final IBinder process;
+        final AtomicBoolean waiting = new AtomicBoolean();
+
+        Launch(String uid, String titleId, File played, IBinder process) {
+            this.uid = uid;
+            this.titleId = titleId;
+            this.played = played;
+            this.process = process;
+        }
     }
 
-    /** Called when the launcher returns to the front; uploads only after the game releases its save lock. */
+    /** The launcher owns the receiver. A cancelled picker or failed start sends nothing. */
+    public static void watchStart(Context c, Intent game) {
+        if (!CloudSaveStore.autoUpload(c)) return;
+        // Program 1 shares the application's save. The ledger and provider use its library key.
+        String card = game.getStringExtra("peanuts_list_id");
+        String titleId = card == null ? game.getStringExtra("title_id") : card;
+        if (!CloudSaveEntry.validTitleId(titleId)) return;
+        game.putExtra(ACK, new ResultReceiver(null) {
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                String uid = data.getString("uid"), path = data.getString("played");
+                IBinder process = data.getBinder("process");
+                if (uid != null && !uid.isEmpty() && path != null && process != null)
+                    pending.set(new Launch(uid, titleId, new File(path), process));
+            }
+        });
+    }
+
+    /** Called in :game after Native.start succeeded, with the same user and directory as the host. */
+    @SuppressWarnings("deprecation") // Android 12 has only the untyped overload
+    public static void started(Intent game, String uid, File played) {
+        ResultReceiver receiver = game.getParcelableExtra(ACK);
+        if (receiver == null) return;
+        Bundle data = new Bundle();
+        data.putString("uid", uid);
+        data.putString("played", played.getAbsolutePath());
+        data.putBinder("process", new Binder());
+        receiver.send(0, data);
+    }
+
     public static void onLauncherResumed(Context c) {
-        if (!CloudSaveStore.autoUpload(c)) return;
-        String uid = pendingUid;
-        String tid = pendingTitleId;
-        if (uid == null || tid == null) return;
-        SaveCloudBridge.LocalInfo info = SaveCloudBridge.inspect(c, uid, tid);
-        if (info.running || info.busy) return;
-        pendingUid = null;
-        pendingTitleId = null;
-        onGameStopped(c, uid, tid);
-    }
-
-    public static void onGameStopped(Context c, String uid, String titleId) {
-        Context app = c.getApplicationContext();
-        if (!CloudSaveStore.autoUpload(app)) return;
-        CloudSaveBackend backend = CloudSaveBackends.selected(app, uid);
-        if (backend == null || !backend.has(CloudSaveCapability.UPLOAD) || !backend.has(CloudSaveCapability.AUTO_SYNC)) return;
-        if (CloudSaveStore.wifiOnly(app) && !onWifi(app) && backend.kind() != CloudSaveBackend.Kind.FOLDER) {
-            CloudSaveStore.lastAutoNote(app, "Skipped upload (waiting for Wi-Fi)");
+        if (!CloudSaveStore.autoUpload(c)) {
+            pending.set(null);
             return;
         }
-        new Thread(() -> runOnce(app, backend, uid, titleId), "pn-cloud-autosync").start();
+        Launch run = pending.get();
+        if (run == null || !run.waiting.compareAndSet(false, true)) return;
+        Context app = c.getApplicationContext();
+        IBinder.DeathRecipient stopped = () -> new Thread(() -> runOnce(app, run), "pn-cloud-autosync").start();
+        // Home can resume before :game exits and releases its save lock.
+        try { run.process.linkToDeath(stopped, 0); }
+        catch (RemoteException gone) { stopped.binderDied(); }
     }
 
-    private static void runOnce(Context app, CloudSaveBackend backend, String uid, String titleId) {
+    private static void runOnce(Context app, Launch run) {
+        String uid = run.uid, titleId = run.titleId;
         try {
+            if (pending.get() != run || !CloudSaveStore.autoUpload(app)) return;
             SaveCloudBridge.LocalInfo local = SaveCloudBridge.inspect(app, uid, titleId);
-            if (!local.exists || local.running || local.busy || local.sha256.isEmpty()) return;
+            if (local.running || local.busy) {
+                run.waiting.set(false); // a later resume can check after the other operation finishes
+                return;
+            }
+            if (!pending.compareAndSet(run, null) || !local.exists || local.sha256.isEmpty()
+                    || !run.played.equals(local.saveDir.getAbsoluteFile()) || !CloudSaveStore.autoUpload(app)) return;
+
+            CloudSaveBackend backend = CloudSaveBackends.selected(app, uid);
+            if (backend == null || !backend.has(CloudSaveCapability.UPLOAD) || !backend.has(CloudSaveCapability.AUTO_SYNC)) return;
+            if (CloudSaveStore.wifiOnly(app) && !onWifi(app) && backend.kind() != CloudSaveBackend.Kind.FOLDER) {
+                CloudSaveStore.lastAutoNote(app, "Skipped upload (waiting for Wi-Fi)");
+                return;
+            }
 
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.listForTitle(app, uid, titleId);
             Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
@@ -106,6 +153,7 @@ public final class CloudSaveAutoSync {
         } catch (dev.peanuts.app.SaveCloudArchive.UnreadableBackup e) {
             CloudSaveStore.lastAutoNote(app, titleId + " - " + e.getMessage());
         } catch (IOException | RuntimeException e) {
+            pending.compareAndSet(run, null);
             Log.w(TAG, "auto-sync skipped: " + e.getClass().getSimpleName());
         }
     }
