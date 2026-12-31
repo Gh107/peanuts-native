@@ -416,6 +416,9 @@ static void cmd_dispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z)
     count[8]++;
 }
 static uint64_t nreads;
+#ifdef NEW
+static int pending_read;
+#endif
 static VkResult queue_submit(VkQueue q, uint32_t n, const VkSubmitInfo *i, VkFence f) {
     put(53);
     put64((uintptr_t)q); put(n); put(i->sType); next_list(i->pNext); put(i->waitSemaphoreCount); put(i->commandBufferCount); put64((uintptr_t)*i->pCommandBuffers); put(i->signalSemaphoreCount);
@@ -428,7 +431,11 @@ static VkResult wait_for_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool
     put(54);
     put(n); put64((uintptr_t)*f); put(all); put64(ns);
     waited++;
-    return nreads % 89 == 7 ? VK_TIMEOUT : VK_SUCCESS;
+    VkResult result = nreads % 89 == 7 ? VK_TIMEOUT : VK_SUCCESS;
+#ifdef NEW
+    pending_read = result == VK_TIMEOUT;
+#endif
+    return result;
 }
 static void cmd_pipeline_barrier(VkCommandBuffer cb, VkPipelineStageFlags src, VkPipelineStageFlags dst, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb,
                                  const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {

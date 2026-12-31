@@ -56,7 +56,8 @@ _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (gpb_wait)
 #define g_synclog vka_synclog_n
 static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 static uint64_t g_n_sub; static uint8_t g_oq_counting; static uint32_t g_work_tick;
-static int g_rc_rec, g_rcl = -1;   // DM_VK_RC_LOG lines left (rcl_op)
+static int g_rc_rec;
+static int g_rcl = -1;   // DM_VK_RC_LOG lines left (rcl_op)
 int vka_origin_ll(void) { return __atomic_load_n(&g_origin_ll, __ATOMIC_RELAXED); }
 int vka_queue_origin_ll(void) { return g_queue_origin_ll; }
 int vka_depth_zero(void) { return g_depth_zero; }

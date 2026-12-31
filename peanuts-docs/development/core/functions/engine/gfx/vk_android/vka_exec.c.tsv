@@ -109,3 +109,7 @@ function	memu_walk		96e37d0973	moved	crates/rt-vk-backend/src/exec/meshes.rs::wa
 function	exec_log_from		3171df37c5	gone			replaced by SUB_LIVE(log_from_frame) in rcl_op, the control kept per submission
 function	oq_lost		3171df37c5	gone			replaced by the draw case of exec, which asks once whether samples are counted
 function	oq_skipped		3171df37c5	gone			replaced by the draw case of exec, which asks once whether samples are counted
+branch	if (!PN_SCHED(pn_sched_replay_nice(&s, EXEC_LIVE_I32(replay_nice, PN_REPLAY_NICE), &nice), false))	replay_nice	4a1f23abf6	gone			replaced by EXEC_LIVE(replay_nice, PN_REPLAY_NICE) in the same scheduler call
+branch	if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0) && g_nx)	sub_commit	4a1f23abf6	gone			replaced by EXEC_LIVE(partlog, 0) in the same debug condition
+branch	if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0))	chunk	4a1f23abf6	gone			replaced by EXEC_LIVE(partlog, 0) in the same debug condition
+branch	if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE_BOOL(partlog, 0))	chunk_check	4a1f23abf6	gone			replaced by EXEC_LIVE(partlog, 0) in the same debug condition
