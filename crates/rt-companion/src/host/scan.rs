@@ -100,11 +100,9 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Candidate {
-    at: u64,
-    last: u64,
-}
+#[path = "scan_batch.rs"]
+mod batch;
+use batch::Candidate;
 
 struct Scan {
     candidates: Vec<Candidate>,
@@ -189,14 +187,15 @@ impl Scan {
     /// Keeps the candidates `is` says yes to, by their value now and the last one.
     fn filter(&mut self, command: &Text<128>, is: impl Fn(u64, u64) -> bool) {
         let kind = self.kind;
-        self.candidates.retain_mut(|c| {
-            let mut raw = [0; 8];
-            if !c::kernel_read(c.at, &mut raw[..kind.size()]) {
-                return false;
-            }
-            let now = kind.load(&raw);
-            is(now, std::mem::replace(&mut c.last, now))
-        });
+        batch::refine(
+            &mut self.candidates,
+            kind.size(),
+            c::kernel_read,
+            |bytes, last| {
+                let now = kind.load(bytes);
+                is(now, std::mem::replace(last, now))
+            },
+        );
         self.state = after(command);
         self.state
             .add(format_args!(": {} candidates", self.candidates.len()));
@@ -261,7 +260,7 @@ impl Scan {
                 self.find(command, Kind::U64, |v| v >= from && v <= to);
             }
             b"clear" => {
-                self.candidates.clear();
+                batch::clear(&mut self.candidates);
                 self.state = Text::from_bytes(b"idle");
             }
             _ => {
