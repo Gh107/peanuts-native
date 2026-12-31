@@ -51,19 +51,17 @@ static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a 
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
 typedef PnVkbEffect pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers)
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
-static int g_origin_ll = 1, g_queue_origin_ll = 1, g_depth_zero;
+static int g_origin_ll = 1, g_queue_origin_ll = 1, g_present_ll = -1, g_depth_zero;
 _Atomic int vka_synclog_n;   // DM_VK_SYNCLOG: lines left (gpb_wait)
 #define g_synclog vka_synclog_n
 static double ms_now(void) { return (now_ns() % 1000000000000ull) / 1e6; }
 static uint64_t g_n_sub; static uint8_t g_oq_counting; static uint32_t g_work_tick;
-static int g_rc_rec;       // a submission (number g_n_sub) is being recorded: gpb_sub_begin to its commit
-static int g_rcl = -1;   // DM_VK_RC_LOG lines left (rcl_op)
+static int g_rc_rec, g_rcl = -1;   // DM_VK_RC_LOG lines left (rcl_op)
 int vka_origin_ll(void) { return __atomic_load_n(&g_origin_ll, __ATOMIC_RELAXED); }
 int vka_queue_origin_ll(void) { return g_queue_origin_ll; }
 int vka_depth_zero(void) { return g_depth_zero; }
 void gpb_set_origin_lower_left(int on) { if (__atomic_exchange_n(&g_origin_ll, on != 0, __ATOMIC_RELAXED) != (on != 0)) VLOG("window origin: %s", on ? "lower left (the present flips the picture)" : "upper left"); }
 void vka_rp_set_queue_origin(int on) { g_queue_origin_ll = on != 0; }
-static int g_present_ll = -1;
 void gpb_set_present_origin_lower_left(int on) {
     int v = on != 0, was = __atomic_exchange_n(&g_present_ll, v, __ATOMIC_RELAXED);
     if (was != v && v != vka_origin_ll()) VLOG("window origin: the window was initialized under the %s origin and presents by it, the device has %s since", v ? "lower-left" : "upper-left", v ? "upper-left" : "lower-left");
@@ -447,10 +445,12 @@ int vka_rp_flush_wait(void) {
     vka_enc_stop();
     vka_shadow_sync_pre();
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));   // what this part writes stays the GPU's in the submission's next sync
-    vka_up_flush(); vka_up_throttle();
+    vka_up_flush();
+    vka_up_throttle();
     vka_tex_gw_part();
     VkResult r = vk.vkEndCommandBuffer(g_cb);
-    if (!r) r = vka_submit_fence(g_cb, 0, g_sync_fence, gate_take());
+    if (!r)
+        r = vka_submit_fence(g_cb, 0, g_sync_fence, gate_take());
     r = pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck);
     if (!r) vk.vkResetFences(V.dev, 1, &g_sync_fence);
     if (r) {
