@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	guest_window_enter			moved	crates/rt-vk-backend/src/present/guest_wsi.rs::pn_vkb_guest_window_enter	crates/rt-vk-backend/src/present/guest_wsi.rs::replaced_window_rejects_old_surfaces_and_swapchains	Keep guest window generations under the present mutex.
+function	guest_window_invalidate			moved	crates/rt-vk-backend/src/present/guest_wsi.rs::pn_vkb_guest_window_invalidate	crates/rt-vk-backend/src/present/guest_wsi.rs::replaced_window_rejects_old_surfaces_and_swapchains	Keep guest window generations under the present mutex.

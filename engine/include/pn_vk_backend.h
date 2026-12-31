@@ -4563,6 +4563,12 @@ typedef struct PnVkbVkAppInfo {
     uint32_t api_version;
 } PnVkbVkAppInfo;
 
+typedef struct PnVkbGuestWindow {
+    uint64_t epoch;
+    uint32_t users;
+    bool available;
+} PnVkbGuestWindow;
+
 /**
  * Picture settings for the acquired image. The transform is the swapchain's actual turn,
  * which may differ from what the player requested.
@@ -9074,6 +9080,16 @@ void pn_vkb_guest_extensions(struct PnVkbVkExtension *extensions, uint32_t count
 const struct PnVkbVkAppInfo *pn_vkb_guest_app_info(const struct PnVkbVkAppInfo *info,
                                                    uint32_t loader,
                                                    struct PnVkbVkAppInfo *raised);
+
+/**
+ * Reject new calls before waiting for the old window's users.
+ */
+void pn_vkb_guest_window_invalidate(struct PnVkbGuestWindow *window);
+
+/**
+ * A successful entry is paired with a leave under the same window mutex.
+ */
+bool pn_vkb_guest_window_enter(struct PnVkbGuestWindow *window, uint64_t epoch);
 
 /**
  * A change to this setting requires a new swapchain.
