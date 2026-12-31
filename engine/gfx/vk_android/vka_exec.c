@@ -40,7 +40,8 @@ static uint64_t g_q_use, g_gate_next;
 static int g_sub_rg_rules = -1, g_sub_cp = -1, g_sub_inst_coal, g_sub_oq_split, g_sub_cont;
 #define S (*g_sp)
 enum { NSLOT = 16, NCHUNK = 32 };
-static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; VkFence vf; int vf_on; } g_slot[NSLOT];   // vf: set when its commit had no timeline signal (vf_on)   // x: the command buffers a submission goes on in once it hands its first part to the queue (chunk)
+enum { SLOT_TIMELINE, SLOT_PRIVATE, SLOT_IDLE };
+static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; VkFence vf; int wait; } g_slot[NSLOT];   // x: the command buffers a submission goes on in once it hands its first part to the queue (chunk)
 static unsigned g_slot_i;
 static const VkCommandBufferBeginInfo g_once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 void vka_enc_reset_ahead(VkCommandBuffer cb, const VkCommandBuffer *more, int n);   // vka_enc.c
@@ -296,15 +297,16 @@ static void replay_nice(void) {   // (the rules: crates/rt-scheduler/src/thread_
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 static void aux_sub_reset(unsigned k);
 static int slot_ready(unsigned k) {
-    if (!g_slot[k].vf_on) return (!g_slot[k].fence || vka_wait_done(g_slot[k].fence, UINT64_MAX)) && !vka_hung();
-    if (!vka_wait_private(g_slot[k].vf, "private replay fence")) return 0;
-    VkResult r = vk.vkResetFences(V.dev, 1, &g_slot[k].vf);
-    if (r != VK_SUCCESS) {
+    if (g_slot[k].wait == SLOT_TIMELINE) return (!g_slot[k].fence || vka_wait_done(g_slot[k].fence, UINT64_MAX)) && !vka_hung();
+    if (g_slot[k].wait == SLOT_IDLE) {
+        if (!vka_queue_idle() || vka_hung()) return 0;   // waits only for work already queued, never for a future signal from this worker
+    } else {
+        if (!vka_wait_private(g_slot[k].vf, "private replay fence")) return 0;
+        VkResult r = vk.vkResetFences(V.dev, 1, &g_slot[k].vf);
         if (r == VK_ERROR_DEVICE_LOST) vka_gpu_stuck(r, "reset of private replay fence");
-        VRED_ONCE("reset of private replay fence failed (%d)", r);
-        return 0;
+        if (r) { VRED_ONCE("reset of private replay fence failed (%d)", r); return 0; }
     }
-    g_slot[k].vf_on = 0; pn_vkb_times_done(k);
+    g_slot[k].wait = SLOT_TIMELINE; g_slot[k].fence = 0; pn_vkb_times_done(k);
     return 1;
 }
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
@@ -574,9 +576,10 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     tc0 = now_ns();
     vka_up_flush(); vka_up_throttle();   // before the submission that may use what it made
     uint64_t tc1 = now_ns(); g_t_cm_up += tc1 - tc0;
-    if (!signal && !g_slot[k].vf) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[k].vf)) g_slot[k].vf = VK_NULL_HANDLE; }
+    if (!r && !signal && !g_slot[k].vf) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[k].vf)) g_slot[k].vf = VK_NULL_HANDLE; }
     if (!r) r = vka_submit_fence(g_cb, signal, !signal ? g_slot[k].vf : VK_NULL_HANDLE, gate_take());
-    if (!r && !signal && g_slot[k].vf) g_slot[k].vf_on = 1;   // (no fence made: the slot waits for the timeline, as a signalled one)
+    // A failed final submit may still have earlier chunks in flight. Neither it nor a failed private fence can be waited on.
+    g_slot[k].wait = signal ? SLOT_TIMELINE : (!r && g_slot[k].vf ? SLOT_PRIVATE : SLOT_IDLE);
     g_t_cm_sub += now_ns() - tc1;
     g_hrec[fence % NHREC].sub_ns = now_ns();
     if (g_diag & PN_VKB_DIAG_OVERLAP) pn_vkb_overlap_queued(fence);
@@ -610,7 +613,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
              (unsigned long long)(g_stat_draws - g_sub_draws0), g_nx + 1, (g_sub_t0 % 1000000000000ull) / 1e6, ms_now());
     g_cb = VK_NULL_HANDLE;
     unsigned kn = g_slot_i % NSLOT;   // the slot the next submission takes
-    if (!vka_hung() && !g_slot[kn].vf_on && g_slot[kn].fence <= vka_done()) vka_enc_reset_ahead(g_slot[kn].cb, g_slot[kn].x, NCHUNK);
+    if (!vka_hung() && g_slot[kn].wait == SLOT_TIMELINE && g_slot[kn].fence <= vka_done()) vka_enc_reset_ahead(g_slot[kn].cb, g_slot[kn].x, NCHUNK);
     return fence;
 }
 uint64_t vka_rp_sub_commit(uint64_t reserved) { uint64_t t0 = now_ns(), f = sub_commit(reserved, 0, 0); g_t_commit += now_ns() - t0; return f; }
