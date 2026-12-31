@@ -93,7 +93,7 @@ fn today(
         } else {
             600
         },
-        chunk_first_default: if m { 24 } else { 0 },
+        chunk_first_default: if m { 24 } else if p { 16 } else { 0 },
         d16_array_uncompressed: t && adreno_740, // vka_tex.c vka_tex_init
         scratch_depth: m, // vka_tex.c vka_tex_init
         rgba8ui_uncompressed: false, // rt-vk-backend texture/images.rs (Adreno 735 and 750: its own test)

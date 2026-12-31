@@ -320,9 +320,18 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         depth_eq_relax: false,
         chunk_draws_default,
         chunk_pass_default,
-        // The GPU starts on a frame's first passes while the rest is still recorded. Mali-G57, r40p0: Mario vs. Donkey Kong
-        // 37 -> 41.8 fps, Super Mario Bros. Wonder (held at 30) the same speed and GPU time. The other drivers: not measured.
-        chunk_first_default: if mali_stock { 24 } else { 0 },
+        // The GPU starts on a frame's first passes while the rest is still recorded.
+        // Mali-G57, r40p0: Mario vs. Donkey Kong 37 -> 41.8 fps, Super Mario Bros. Wonder (held at 30) the same speed
+        // and GPU time. PowerVR CXTP-48-1536 (Pixel 11 Pro), Mario Kart 8 Deluxe 1x: 38.2-38.5 -> 41.4-42.1 fps alone
+        // (47.1 fps with lower CPU/frame when ADPF clocks are not held down); 16 avoids extra early submits while
+        // matching peak overlap. The other drivers: not measured.
+        chunk_first_default: if mali_stock {
+            24
+        } else if backend == PnGpuBackend::PowerVr {
+            16
+        } else {
+            0
+        },
         d16_array_uncompressed: turnip && input.adreno_740,
         fixed_topology_gs: mali_stock,
         precise_pos: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
