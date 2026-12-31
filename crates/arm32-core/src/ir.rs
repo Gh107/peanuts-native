@@ -347,8 +347,9 @@ pub enum Op {
         lo: Value,
         hi: Value,
     },
-    /// (i32 acc, i32 value) → i32: `CRC32*`, over the low `size` bytes of `value`. Lowering sends these to the
-    /// fallback in v1; the op is here for the interpreter.
+    /// (i32 acc, i32 value) → i32: `CRC32*`, over the low `size` bytes of `value`. No lowering creates it yet:
+    /// `CRC32*` ends its block with `Halt Fallback` (arm32.md §6.5 reason 3), in the interpreter as well. The op, its
+    /// verifier rule and its interpreter case are ready for the lowering that takes it.
     Crc32 {
         size: MemSize,
         castagnoli: bool,
