@@ -42,6 +42,8 @@ int main(void) {
     result=VK_ERROR_DEVICE_LOST; assert(!slot_ready(0) && stuck==result);
     assert(!resets && !times && g_slot[0].vf_on);
     result=0; reset_error=-1; assert(!slot_ready(0) && !times && g_slot[0].vf_on);
+    stuck=0; reset_error=VK_ERROR_DEVICE_LOST;
+    assert(!slot_ready(0) && stuck==VK_ERROR_DEVICE_LOST && !times && g_slot[0].vf_on);
     reset_error=0; assert(slot_ready(0) && times==1 && !g_slot[0].vf_on);
     assert(!slot_ready(0)); done=1; hung=1; assert(!slot_ready(0));
     hung=0; assert(slot_ready(0) && times==1);
