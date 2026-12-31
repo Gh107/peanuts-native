@@ -11,6 +11,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 jni-sys.workspace = true
+libc = "0.2"
 rt-config = { path = "../rt-config" }
 rt-framegen = { path = "../rt-framegen" }
 rt-gpu-hal = { path = "../rt-gpu-hal" }
@@ -20,9 +21,6 @@ rt-pso = { path = "../rt-pso" }
 rt-rendergraph = { path = "../rt-rendergraph" }
 rt-scheduler = { path = "../rt-scheduler" }
 rt-texture = { path = "../rt-texture" }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 [features]
 # diag/host, which calls back into the replay's C, off Android too: for the desktop replay and the comparison with the old C
