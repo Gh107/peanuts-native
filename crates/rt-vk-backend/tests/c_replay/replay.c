@@ -27,6 +27,9 @@
 #include "pn_rendergraph.h"
 #include "vka_rcgpu.h"
 #include "vka_cmdhandle.h"
+#ifdef NEW
+#define pn_bcn_decode_pitched vka_bcn_fallback_decode   // the stand-in below, by the name BASE calls
+#endif
 
 // ---------- the check sum
 static uint64_t g_sum = 0xcbf29ce484222325ull;

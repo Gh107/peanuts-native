@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 TRACK_B_C_FILES = (
     "vka_hal.c",
-    "vka_bcn_fallback.c",
     "vka_shadow.c",
     "vka_rt_config.c",
     "vka_framegen.c",
@@ -48,10 +47,9 @@ TRACK_B_C_FILES = (
 
 
 class HalRtMigrationTests(unittest.TestCase):
-    def test_vka_hal_and_bcn_delegate_to_rust_ffi_under_guard(self) -> None:
+    def test_vka_hal_delegates_to_rust_ffi_under_guard(self) -> None:
         hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
         hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
-        bcn_c = (VKA_DIR / "vka_bcn_fallback.c").read_text(encoding="utf-8")
 
         for sym in (
             "vka_hal_info_t",
@@ -76,17 +74,6 @@ class HalRtMigrationTests(unittest.TestCase):
             "pn_hal_mem_strategy_name(",
         ):
             self.assertIn(fn, hal_c)
-
-        self.assertNotIn("PN_HAS_RT_GPU_HAL", bcn_c)
-        self.assertIn("pn_texture.h", bcn_c)
-        for fn in (
-            "pn_bcn_is_nvn_format(",
-            "pn_bcn_format_info(",
-            "pn_bcn_decode_pitched(",
-        ):
-            self.assertIn(fn, bcn_c)
-        self.assertNotIn("getenv(", bcn_c)
-        self.assertNotIn("VKA_ENV", bcn_c)
 
     def test_vka_ctl_syncs_pn_live_controls_and_framegen_queries_hal(self) -> None:
         ctl = (ROOT / "crates/rt-vk-backend/src/diag/live_switches.rs").read_text(encoding="utf-8")
@@ -138,7 +125,6 @@ class HalRtMigrationTests(unittest.TestCase):
         for required in (
             "engine/gfx/vk_android/vka_rt_config.c",
             "engine/gfx/vk_android/vka_shadow.c",
-            "engine/gfx/vk_android/vka_bcn_fallback.c",
             "engine/gfx/vk_android/vka_dev.c",
             "engine/gfx/vk_android/vka_present.c",
             "engine/gfx/vk_android/vka_pso.c",

@@ -69,10 +69,6 @@ pub struct PnVkbUploadHost {
     pub decodes_threaded: unsafe extern "C" fn() -> c_int,
     /// The calling thread, called `name`, computes for the replay from now on.
     pub helper: unsafe extern "C" fn(name: *const c_char),
-    /// What the test lab does to texels that were decoded, to see that it notices; null but in its builds.
-    pub decoded: Option<
-        unsafe extern "C" fn(texels: *mut u8, w: u32, h: u32, z: u32, pitch: usize, bytes: usize),
-    >,
 }
 
 /// Bytes of the CPU's own, not cleared.
@@ -200,11 +196,7 @@ impl Tex {
                 std::slice::from_raw_parts_mut(to, h as usize * z as usize * pitch),
             )
         };
-        let ok = rt_texture::bcn::decode_surface(format, w, h, z, from, src_pitch, texels, pitch);
-        if let Some(spoil) = self.host.upload.decoded.filter(|_| ok) {
-            // SAFETY: as above.
-            unsafe { spoil(to, w, h, z, pitch, pitch / w as usize) };
-        }
+        rt_texture::bcn::decode_surface(format, w, h, z, from, src_pitch, texels, pitch);
     }
 }
 

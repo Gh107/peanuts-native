@@ -4918,10 +4918,6 @@ typedef struct PnVkbUploadHost {
      * The calling thread, called `name`, computes for the replay from now on.
      */
     void (*helper)(const char *name);
-    /**
-     * What the test lab does to texels that were decoded, to see that it notices; null but in its builds.
-     */
-    void (*decoded)(uint8_t *texels, uint32_t w, uint32_t h, uint32_t z, size_t pitch, size_t bytes);
 } PnVkbUploadHost;
 
 /**

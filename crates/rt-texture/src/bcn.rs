@@ -3,19 +3,37 @@
 //! Software BC1-BC7 block decoders ported to safe Rust from engine/gfx/vk_android/vka_bcn_fallback.c (igawa6).
 //! Which formats a driver takes itself is `rt-gpu-hal`'s (`bcn_native_mask`).
 
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PnBcnTargetFormat {
-    Rgba8Unorm = 0,
-    Rgba8Srgb = 1,
-    R8Unorm = 2,
-    R8Snorm = 3,
-    Rg8Unorm = 4,
-    Rg8Snorm = 5,
-    Rgba16Sfloat = 6,
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// [`pn_bcn_testlab_spoil`] was called.
+static SPOIL: AtomicBool = AtomicBool::new(false);
+
+/// The test lab's injection `bcn` (`TESTLAB_INJECT_BCN`, `vka_tex.c`), only in its builds: from now on the low three bits of each
+/// decoded texel's first byte are wrong, to see that a scenario notices.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_bcn_testlab_spoil() {
+    SPOIL.store(true, Relaxed);
 }
 
-#[repr(C)]
+fn spoil(rows: &mut [u8], pitch: usize, width: usize, texel: usize) {
+    for row in rows.chunks_mut(pitch) {
+        for first in row[..width * texel].iter_mut().step_by(texel) {
+            *first ^= 7;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PnBcnTargetFormat {
+    Rgba8Unorm,
+    Rgba8Srgb,
+    R8Unorm,
+    R8Snorm,
+    Rg8Unorm,
+    Rg8Snorm,
+    Rgba16Sfloat,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PnBcnFormatInfo {
     pub target_format: PnBcnTargetFormat,
@@ -1258,29 +1276,18 @@ fn decode_layout(
             }
         }
     }
+    if SPOIL.load(Relaxed)
+        && let Some(info) = bcn_format_info(nvn_format)
+    {
+        let texel = info.bytes_per_pixel.into();
+        spoil(&mut dst[..req_dst], dst_stride, width as usize, texel);
+    }
     true
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_bcn_is_nvn_format(nvn_format: i32) -> bool {
     is_bcn_nvn_format(nvn_format)
-}
-
-/// Queries target Vulkan-equivalent format metadata for an NVN BC1-BC7 format code.
-///
-/// # Safety
-/// `out` must be a valid, aligned, non-null pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_bcn_format_info(nvn_format: i32, out: *mut PnBcnFormatInfo) -> bool {
-    if out.is_null() {
-        return false;
-    }
-    let Some(info) = bcn_format_info(nvn_format) else {
-        return false;
-    };
-    // SAFETY: Caller guarantees `out` is valid and aligned.
-    unsafe { *out = info };
-    true
 }
 
 /// Decodes a BC1-BC7 surface into an uncompressed RGBA8/R8/RG8/RGBA16F destination buffer.

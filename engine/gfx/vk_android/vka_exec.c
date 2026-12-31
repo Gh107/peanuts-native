@@ -721,7 +721,7 @@ static void cpy_complete(vka_img *im, int lv, void *cb) { vka_tex_soft_copy(im, 
 static int cpy_mirror(void *cb, const vka_img *im, const PnNvnTexture *t, uint32_t lv, uint32_t layer, const int32_t (*r)[6], uint64_t b, uint64_t o, size_t row, size_t n) {
     return vka_tex_b2t_mirror(cb, im, (const tex_t *)t, lv, layer, (const NVNcopyRegion *)r, (VkBuffer)(uintptr_t)b, o, row, n);
 }
-static int cpy_decode(int nf, uint32_t w, uint32_t h, const uint8_t *src, size_t srow, uint8_t *dst, size_t drow) { return vka_bcn_fallback_decode(nf, w, h, 1, src, srow, dst, drow); }
+static int cpy_decode(int nf, uint32_t w, uint32_t h, const uint8_t *src, size_t srow, uint8_t *dst, size_t drow) { return pn_bcn_decode_pitched(nf, w, h, 1, src, srow, dst, drow); }
 static const PnVkbCopyHost copy_host = {
     .gpu_run = cpy_run, .scratch = cpy_scratch, .gpu_copies = vka_tex_gw_copy, .gpu_fills = vka_tex_gw_fill, .gpu_updates = vka_tex_gw_update, .gpu_writes = vka_tex_gw_opaque,
     .read_as_gpu = vka_tex_gw_read, .read_now = vka_cpu_read_gpu, .shadow_reads = vka_shadow_note_read, .shadow_writes = vka_shadow_note_write, .image = cpy_image, .make_plain = cpy_plain,
