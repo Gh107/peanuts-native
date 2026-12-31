@@ -19,7 +19,7 @@ void vka_imem_trim(int);
 void vka_imem_stats(char *, size_t);
 uint64_t vka_imem_allocations(void);
 
-static int required, fail_bind, fail_alloc, live, buffers, dedicated;
+static int required, preferred, fail_bind, fail_alloc, live, buffers, dedicated;
 static uintptr_t serial;
 static void unused(void) { abort(); }
 static void requirements(VkDevice dev, const VkImageMemoryRequirementsInfo2 *in, VkMemoryRequirements2 *out) {
@@ -28,6 +28,7 @@ static void requirements(VkDevice dev, const VkImageMemoryRequirementsInfo2 *in,
     VkMemoryDedicatedRequirements *d = out->pNext;
     assert(d->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS);
     d->requiresDedicatedAllocation = required;
+    d->prefersDedicatedAllocation = preferred;
 }
 static VkResult allocate(VkDevice dev, const VkMemoryAllocateInfo *a, const VkAllocationCallbacks *cb, VkDeviceMemory *m) {
     if (fail_alloc) { fail_alloc--; return VK_ERROR_OUT_OF_DEVICE_MEMORY; }
@@ -145,6 +146,39 @@ int main(void) {
     assert(!vka_imem_bind(y, 0, &r, &b) && (!cached || b.dm == spare));
     vka_imem_free(&b);
     vka_imem_trim(1);
+
+    // The driver only prefers dedicated memory: an image alone gets it, whatever its size, and it is never another's
+    preferred = 1;
+    for (r.size = 513; r.size <= 4u << 20; r.size += (4u << 20) - 513) {
+        assert(!live);
+        assert(!vka_imem_bind(x, 0, &r, &a) && dedicated && !a.blk && !a.off);
+        vka_imem_free(&a);
+        assert(!live);
+    }
+    // Neither an image that prefers its own takes a spare, nor one that does not its dedicated memory
+    r.size = 4u << 20;
+    preferred = 0;
+    assert(!vka_imem_bind(x, 0, &r, &a) && !dedicated);
+    spare = a.dm;
+    vka_imem_free(&a);
+    preferred = 1;
+    assert(!vka_imem_bind(y, 0, &r, &b) && dedicated && b.dm != spare);
+    vka_imem_free(&b);
+    assert(live == cached);
+    preferred = 0;
+    assert(!vka_imem_bind(y, 0, &r, &b) && (!cached || b.dm == spare));
+    vka_imem_free(&b);
+    vka_imem_trim(1);
+    // A preference does not keep images from sharing
+    preferred = 1;
+    assert(!vka_imem_bind_zero(x, 0, &r, "d", 1, &a, &fresh) && fresh && !dedicated);
+    assert(!vka_imem_bind_zero(y, 0, &r, "d", 1, &b, &fresh) && !fresh && a.dm == b.dm);
+    vka_imem_free(&a);
+    vka_imem_free(&b);
+    assert(!vka_imem_bind_fam(x, 0, &r, r.size, "e", 1, &a, &fresh, &grew) && fresh && !dedicated);
+    vka_imem_free(&a);
+    preferred = 0;
+
     char stats[1024];
     vka_imem_stats(stats, sizeof stats);
     assert(*stats && !live && !vka_imem_allocations());
