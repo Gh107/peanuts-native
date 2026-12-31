@@ -39,7 +39,9 @@ fn home_of(program: &OsStr) -> Option<PathBuf> {
 
 fn run(home: &CStr, args: &[CString]) -> i32 {
     let argv: Vec<_> = args.iter().map(|s| s.as_ptr()).collect();
-    // PyInitConfig starts isolated. Keep the strings alive until Python has copied them.
+    // SAFETY: `config` is checked for null before use and freed once below; `home`, `argv`,
+    // and the literals stay alive until `Py_InitializeFromInitConfig` finishes copying them.
+    // `message` is only read as a C string when non-null.
     unsafe {
         let config = PyInitConfig_Create();
         if config.is_null() {
@@ -132,6 +134,8 @@ mod android {
         let (mut lo, mut hi) = (0i32, 2i32);
         if let Some(value) = env::var_os("NXPACK_YIELD_CPUS") {
             let value = CString::new(value.as_bytes()).unwrap();
+            // SAFETY: `value` and the format literal are valid NUL-terminated C strings, and
+            // `lo`/`hi` are valid writable `c_int` outputs matching `%d-%d`.
             if unsafe { sscanf(value.as_ptr(), c"%d-%d".as_ptr(), &mut lo, &mut hi) } != 2 {
                 (lo, hi) = (0, 2);
             }
@@ -140,7 +144,9 @@ mod android {
         loop {
             let game = game_running();
             if last != Some(game) {
+                // SAFETY: `get_nprocs_conf` takes no arguments and has no memory preconditions.
                 let mask = worker_cpu::cpu_mask(unsafe { get_nprocs_conf() }, game, lo..=hi);
+                // SAFETY: `mask` lives for the call and `size_of_val(&mask)` matches its buffer.
                 let bind =
                     |tid| unsafe { sched_setaffinity(tid, size_of_val(&mask), mask.as_ptr()) };
                 bind(0);
@@ -148,6 +154,7 @@ mod android {
                     for task in tasks.flatten() {
                         if let Ok(tid) = task.file_name().to_string_lossy().parse::<i32>() {
                             bind(tid);
+                            // SAFETY: `setpriority` takes scalar values only (`PRIO_PROCESS` = 0).
                             unsafe {
                                 setpriority(0, tid as u32, if game { 19 } else { 0 });
                             }
