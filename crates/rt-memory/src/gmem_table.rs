@@ -36,29 +36,28 @@ fn whole_chunks(lo: u64, hi: u64) -> Range<u64> {
 
 /// Writes the table of the chunks `(lo, hi, device address)`, which are in address order. It is never read: it lies in memory
 /// the GPU reads, where that can be slow. Where two chunks' hints meet in one entry, the later one stays.
-fn fill(table: &mut [Entry], sink: u64, chunks: impl Iterator<Item = (u64, u64, u64)> + Clone) {
+fn fill(
+    table: &mut [Entry],
+    sink: u64,
+    chunks: impl ExactSizeIterator<Item = (u64, u64, u64)> + Clone,
+) {
     let Some((first, rest)) = table.split_first_mut() else {
         return;
     };
     *first = [0; PN_MEM_GMEM_ENTRY];
     first[HINT_AT..].copy_from_slice(&sink.to_le_bytes());
-    let mut left = chunks.clone();
-    for entry in rest.iter_mut() {
+    let (used, unused) = rest.split_at_mut(chunks.len().min(rest.len()));
+    for (entry, (lo, hi, bda)) in used.iter_mut().zip(chunks.clone()) {
         let (words, hint) = entry.split_at_mut(HINT_AT);
-        match left.next() {
-            Some((lo, hi, bda)) => {
-                words[..8].copy_from_slice(&lo.to_le_bytes());
-                words[8..16].copy_from_slice(&hi.to_le_bytes());
-                words[16..].copy_from_slice(&bda.wrapping_sub(lo).to_le_bytes());
-                hint.fill(0);
-            }
-            None => {
-                words.fill(0xff);
-                hint[..4].fill(0);
-                hint[4..].fill(0xff);
-            }
-        }
+        words[..8].copy_from_slice(&lo.to_le_bytes());
+        words[8..16].copy_from_slice(&hi.to_le_bytes());
+        words[16..].copy_from_slice(&bda.wrapping_sub(lo).to_le_bytes());
+        hint.fill(0);
     }
+    // Most slots can be unused. Write the sentinel in bulk before scattering hints into either part.
+    let mut empty = [0xff; PN_MEM_GMEM_ENTRY];
+    empty[HINT_AT..HINT_AT + 4].fill(0);
+    unused.fill(empty);
     for (at, (lo, hi, _)) in (1u32..).zip(chunks).take(rest.len()) {
         for c in whole_chunks(lo, hi) {
             let slot = c as usize % PN_MEM_GMEM_ENTRIES;
@@ -151,6 +150,19 @@ mod tests {
         let table = made(0, &[(3 * MIB, 9 * MIB, 0)]);
         let hints = [1, 2, 3, 4].map(|e: usize| hint(&table[e]));
         assert_eq!(hints, [0, 2 << 13 | 1, 3 << 13 | 1, 0]);
+    }
+
+    #[test]
+    fn rebuilding_a_shorter_map_resets_entries_before_writing_hints() {
+        let old = [1, 2, 3, 4].map(|i| (i * 2 * MIB, (i + 1) * 2 * MIB, 0));
+        let mut table = made(0, &old);
+        let new = [(4 * MIB, 8 * MIB, 0), (8 * MIB, 9 * MIB, 0)];
+        fill(&mut table, 8192, new.into_iter());
+        assert_eq!(hint(&table[1]), 0);
+        assert_eq!(word(&table[2], 3), 2 << 13 | 1);
+        assert_eq!(word(&table[3], 0), u64::MAX);
+        assert_eq!(word(&table[3], 3), 0xffff_ffff_0000_0000 | 3 << 13 | 1);
+        assert_eq!(word(&table[4], 3), 0xffff_ffff_0000_0000);
     }
 
     #[test]
