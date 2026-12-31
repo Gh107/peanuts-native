@@ -23,7 +23,6 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 unsafe extern "C" {
     // loader.c and hle.c; a module_t stays C's
-    fn module_of(address: *const c_void) -> *mut c_void;
     fn module_sym(module: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dm_module_base(name: *const c_char, size: *mut u64) -> *mut u8;
 }
@@ -83,7 +82,7 @@ impl Sdk {
             if base.is_null() {
                 null_mut()
             } else {
-                module_of(base.cast())
+                crate::module_of(base.cast())
             }
         };
         let find = |name: &CStr| match sdk.is_null() {
