@@ -2,7 +2,6 @@
 #include "vka.h"
 #include "vka_hal.h"
 #include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle, DM_VK_LATENCY
-#include "../../include/pn_vk_backend.h"
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
@@ -10,7 +9,6 @@
 #include "game_profile.h"
 #endif
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
 static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     uint32_t bits = atomic_load_explicit(bits_field, memory_order_acquire);
     float f = def;
@@ -24,11 +22,8 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #define PRES_LIVE() NULL
 #define PRES_LIVE_BOOL(field, def) (def)
 #endif
-#include <android/native_window.h>
 #include <dlfcn.h>
 #include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
 __attribute__((weak)) void dm_guest_frame_tick(void) {}   // rt-nvn host/frame.rs's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
@@ -281,13 +276,12 @@ static int present_one(const pq_item *it) {
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != pn_tex_raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
     unsigned k = g_fi++ % NFRAME;
-    if (!g_fr[k].cb) {
-        if (!g_ppool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &g_ppool); }
-        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_ppool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        vk.vkAllocateCommandBuffers(V.dev, &ai, &g_fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].fence); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
-        fi.flags = 0;   // unsignalled: the first acquire takes it as it is
-        vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].acqf);
+    if (!g_fr[k].cb && !pn_vkb_slot_create(&g_ppool, &g_fr[k].cb, &g_fr[k].fence, &g_fr[k].acq, &g_fr[k].acqf,
+            (PnVkbFn)vk.vkDestroyCommandPool, (PnVkbFn)vk.vkDestroyFence,
+            (PnVkbFn)vk.vkCreateSemaphore, (PnVkbFn)vk.vkDestroySemaphore)) {
+        VRED_ONCE("present slot allocation failed");
+        vka_tex_drop(im);
+        return 0;
     }
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     VkResult rb_fw = VK_SUCCESS;   // the wait's result is kept for the texture readback below (it was a variable of the loop)

@@ -343,8 +343,8 @@ int main(void) {
     @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_frame_generation_waits_only_for_submitted_inputs(self):
         src = (ROOT / 'engine/gfx/vk_android/vka_framegen.c').read_text(encoding='utf-8')
-        reuse = src.index('\n', src.index('    }', src.index('if (!F.fr[k].cb)')))
-        submit = src.index('\n', src.index('VkResult r = vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence)'))
+        reuse = src.index('    if (F.fr[k].submitted) {', src.index('pn_vkb_slot_create('))
+        submit = src.index('    F.fr[k].submitted = r == VK_SUCCESS;', reuse)
         hang = src.rindex('\n', 0, src.index('if (vka_hung()) { vka_tex_drop(im); F.fr[k].submitted = 0;'))
         hang = src[hang:src.index('\n', hang + 1)]   # the check after the CPU pre-wait, before the submit
         def body(head):   # a function of the file as it is
@@ -399,7 +399,7 @@ static int frame(void *im, VkResult r) {
     int k = 0, count = F.pacer.frame_count, ng = 1;
     F.pacer.frame_count = count + 1;
     F.pacer.issued = F.pacer.warm_streak = 1;
-''' + src[reuse:src.index('vk.vkResetFences', reuse)] + src[submit:src.index('    { static int last, left;', submit)] + r'''
+''' + src[reuse:src.index('\n', src.index('    if (F.fr[k].held)', reuse))] + src[submit:src.index('    { static int last, left;', submit)] + r'''
     return ng;
 }
 static int hang_frame(void *im) {

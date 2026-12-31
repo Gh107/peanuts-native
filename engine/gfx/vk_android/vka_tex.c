@@ -1,33 +1,18 @@
-// NVN textures as Vulkan images, and the texture / sampler pools as update-after-bind descriptor arrays.
-// An image lives in its own device memory, not over the pool: Vulkan's optimal tiling is not the Tegra block-linear layout. A texture the CPU filled (packaged data, WriteTexels,
-// a CPU write the dirty tracker saw: gpb_tex_cpu_written) is deswizzled from its pool storage (rt-texture/src/layout.rs, deswizzle.rs) into scratch memory and copied in;
-// every other texture starts cleared to zero and is GPU content from then on (render targets, copy destinations), as nvn_mtl.m's private textures are.
-// Images are found by the texture's serial (the game copies texture objects by value). A texture over the same storage and shape as a live one shares its image, so a clear through
-// one object and a present through another meet. Every image stays in VK_IMAGE_LAYOUT_GENERAL after its first use: no layout tracking until the draw path needs it
+// NVN texture IDs point to optimal-tiling Vulkan images. CPU fills are deswizzled from pool storage into scratch memory.
+// Textures of the same storage and shape share one image in GENERAL layout, including GPU-only render targets.
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_hal.h"
-#if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
-#endif
 #include "../nvn/nvn_gpu.h"
 #include "../tex/nvn_deswizzle.h"
 #include "../nvn/dmsh_abi_vk.h"
 #include "../nvn/nvn_dirty.h"
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #include "vka_abi_compat.h"
-#include "../../include/pn_texture.h"   // the format plan (pn_tex_*, crates/rt-texture format.rs)
-#include "../../include/pn_memory.h"   // DM_VK_MEM_SHADOW (MEM_SH)
-#include "../../include/pn_rt_env.h"   // startup-only env overrides (pn_env_get)
 #pragma weak vka_fileback_bytes
-#include "../../include/pn_pso.h"
 #include "game_profile.h"
 #include "vka_presentpin.h"   // PEANUTS(upstream-candidate): the present's pin only on a serial miss (engine/host/tests/t_android_presentpin.c)
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all, on by default (first_mode, vka_tex_mirror_mip)
@@ -40,7 +25,6 @@ __attribute__((weak)) uint64_t dm_codec_video_gen(const void *mem) { (void)mem; 
 __attribute__((weak)) uint64_t dm_codec_video_epoch(void) { return 1; }    // (no codec: no video pool, ever)
 __attribute__((weak)) uint64_t dm_codec_video_writes(void) { return 0; }
 __attribute__((weak)) int dm_movie_playing(void) { return 0; }
-uint64_t vka_frame(void);
 
 // ---------- Formats ----------
 static VkFormatFeatureFlags feats(VkFormat f) { return pn_vkb_tex_image_features(f); }
@@ -49,13 +33,11 @@ static inline int tex_epoch_default(uint32_t gate_id) {
 }
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
 /* pn_engine_config.h currently emits un-suffixed (1 << 31..43) from cbindgen; use explicit UINT64_C masks locally until fixed in rt-config. */
-#define TEX_DBG_BIT_SAMP_LOG       (UINT64_C(1) << 24)
 #define TEX_DBG_BIT_ZEROLOG        (UINT64_C(1) << 30)
 #define TEX_DBG_BIT_SHARE_MISS     (UINT64_C(1) << 31)
 #define TEX_DBG_BIT_XP_TS          (UINT64_C(1) << 35)
 #define TEX_DBG_BIT_POOL_SLOT_BIND (UINT64_C(1) << 40)
 #define TEX_DBG_BIT_EAGER_TEX      (UINT64_C(1) << 41)
-#define TEX_DBG_BIT_MEMLOG_IMG     (UINT64_C(1) << 43)
 static inline float tex_bits_f32(uint32_t bits) {
     float f = 0.0f;
     memcpy(&f, &bits, sizeof f);
@@ -66,15 +48,11 @@ static inline const char *tex_temp_dir_or(const char *fallback) { return vka_rt_
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
 #define TEX_LIVE_I32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
-#define TEX_LIVE_U32(field, def) \
-    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
 #define TEX_LIVE_F32(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? tex_bits_f32(atomic_load_explicit(&l_->field, memory_order_relaxed)) : (def); })
 #define TEX_CFG_BOOL(field, def) \
     ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (c_->field ? 1 : 0) : (def); })
 #define TEX_CFG_I32(field, def) \
-    ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->field : (def); })
-#define TEX_CFG_U32(field, def) \
     ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? c_->field : (def); })
 #define TEX_DBG_ON(bit) ((vka_rt_debug_flags() & (bit)) != 0)
 #define TEX_DBG_LIVE_BOOL(bit, field, def) \
@@ -83,14 +61,14 @@ static inline const char *tex_temp_dir_or(const char *fallback) { return vka_rt_
 static inline const char *tex_temp_dir_or(const char *fallback) { return fallback; }
 #define TEX_LIVE_BOOL(field, def) (def)
 #define TEX_LIVE_I32(field, def) (def)
-#define TEX_LIVE_U32(field, def) (def)
 #define TEX_LIVE_F32(field, def) (def)
 #define TEX_CFG_BOOL(field, def) (def)
 #define TEX_CFG_I32(field, def) (def)
-#define TEX_CFG_U32(field, def) (def)
 #define TEX_DBG_ON(bit) (0)
 #define TEX_DBG_LIVE_BOOL(bit, field, def) (def)
 #endif
+#define TEX_LIVE_U32 TEX_LIVE_I32
+#define TEX_CFG_U32 TEX_CFG_I32
 #define MEM_SH(...) PN_MEM_SH_IF(TEX_LIVE_BOOL(mem_shadow, 0) || pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime), __VA_ARGS__)   // DM_VK_MEM_SHADOW, or _LIFETIME (rt-memory decides with the cache): nothing without librt_memory.a
 static inline int tex_sparse_plain_all_on(void) {
     int32_t v = TEX_CFG_I32(tex.sparse_plain_all, -1);
@@ -385,6 +363,14 @@ int vka_tex_gml_take(VkDescriptorBufferInfo *bi) {   // 0 = no log free (the cal
     g_gml_none++; pthread_mutex_unlock(&g_tmu);
     VRED_ONCE("more than %d raw global memory write logs in flight: stores of later draws are not followed into textures", GML_N);
     return 0;
+}
+static int grow_live_index(vka_img ***by, int *cap, int need) {
+    int next = need <= INT32_MAX - 256 ? need + 256 : need;
+    vka_img **grown = realloc(*by, (size_t)next * sizeof *grown);
+    if (!grown) return 0;
+    *by = grown;
+    *cap = next;
+    return 1;
 }
 static int img_by_mem(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(vka_img *const *)a)->mem, y = (uintptr_t)(*(vka_img *const *)b)->mem; return x < y ? -1 : x > y; }
 typedef struct { uint64_t fence, lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES]; int nchunks; } gml_ctx;
@@ -1330,6 +1316,11 @@ void vka_tex_drop_pool(const void *pool) {
     pthread_mutex_unlock(&g_tmu);
 }
 
+static view_ent *view_record(VkImageView view) {
+    view_ent *v = malloc(sizeof *v);
+    if (!v) vk.vkDestroyImageView(V.dev, view, NULL);
+    return v;
+}
 // PEANUTS: report the format actually bound after format-list fallback; neither the registration nor the shader's requested class is sufficient to choose a sampler.
 static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, int strict, VkFormat *actual) {
     VkComponentMapping id = {0}; if (!swz) swz = &id;
@@ -1361,7 +1352,10 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = vu.usage != im->usage ? &vu : NULL, .image = im->img, .viewType = type, .format = fmt, .components = *swz, .subresourceRange = {asp, level, nlevels, layer, nlayers}};
     VkImageView view = VK_NULL_HANDLE; VkResult r = vk.vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
-    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){im->views, view, fmt, type, asp, level, nlevels, layer, nlayers, {swz->r, swz->g, swz->b, swz->a}}; im->views = v; MEM_SH(pn_mem_sh_view((uint64_t)(uintptr_t)view, (uint64_t)(uintptr_t)im)); }
+    else {
+        view_ent *v = view_record(view);
+        if (!v) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+        *v = (view_ent){im->views, view, fmt, type, asp, level, nlevels, layer, nlayers, {swz->r, swz->g, swz->b, swz->a}}; im->views = v; MEM_SH(pn_mem_sh_view((uint64_t)(uintptr_t)view, (uint64_t)(uintptr_t)im)); }
     pthread_mutex_unlock(&g_tmu);
     return view;
 }
@@ -2998,7 +2992,10 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         if (nd) {
             int keep = TEX_LIVE_BOOL(gw_sort_keep, 1);
             #define GW_TAKES(im) ((im)->from_mem && !(im)->gpu_owned && (im)->mem && !(im)->vpool && !pn_vkb_tex_pool_gone(im))
-            if (bycap < g_nlive) { bycap = g_nlive + 256; by = realloc(by, (size_t)bycap * sizeof *by); by_gen = ~0ull; }
+            if (bycap < g_nlive && grow_live_index(&by, &bycap, g_nlive))
+                by_gen = ~0ull;
+            int linear = bycap < g_nlive;
+            if (linear) goto scan_writes;   // Already drained: visit the unsorted live list.
             if (keep) {
                 if (by_gen != g_tc.live_gen) { nall = 0; for (int j = 0; j < g_nlive; j++) if (g_live[j]->mem) by[nall++] = g_live[j]; qsort(by, (size_t)nall, sizeof *by, img_by_mem); by_gen = g_tc.live_gen; }
                 nby = nall; for (int j = 0; j < nby; j++) if (GW_TAKES(by[j]) && by[j]->L.size > maxsz) maxsz = by[j]->L.size;
@@ -3007,12 +3004,14 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 for (int j = 0; j < g_nlive; j++) { vka_img *im = g_live[j]; if (GW_TAKES(im)) { by[nby++] = im; if (im->L.size > maxsz) maxsz = im->L.size; } }
                 qsort(by, (size_t)nby, sizeof *by, img_by_mem);
             }
+scan_writes:
             for (size_t i = 0; i < nd; i++) {
                 const PnGwEntryView *w = &dr[i];
-                int lo = 0, hi = nby;   // the first image starting at or after the write's end
+                int lo = linear ? g_nlive : 0, hi = nby;   // the first image starting at or after the write's end
                 while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
-                for (int j = lo - 1; j >= 0 && (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo; j--) {
-                    vka_img *im = by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                for (int j = lo - 1; j >= 0 && (linear || (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo); j--) {
+                    vka_img *im = linear ? g_live[j] : by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                    if (linear && (a >= w->hi || !GW_TAKES(im))) continue;
                     if (w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
                     if (keep && !GW_TAKES(im)) continue;
                     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;

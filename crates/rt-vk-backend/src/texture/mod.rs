@@ -32,6 +32,7 @@ mod rest;
 mod samplers;
 mod scale_marks;
 mod scratch;
+mod slot;
 mod starved;
 #[cfg(unix)]
 #[path = "../diag/tex_bench.rs"]
@@ -253,6 +254,71 @@ fn tex() -> Option<&'static Tex> {
 /// The replay's callbacks and its device for the crate's other parts, None before [`pn_vkb_tex_init`].
 pub(crate) fn replay() -> Option<(&'static PnVkbTexHost, &'static PnVkbTexDevice)> {
     tex().map(|t| (&t.host, &t.dev))
+}
+
+/// Create a presentation slot, or a frame generation slot when both acquire outputs are null.
+/// The replay owns all handles, including any existing pool passed in.
+///
+/// # Safety
+///
+/// The Vulkan functions belong to the replay device. Output addresses point to
+/// distinct writable Vulkan handle fields, and the pool is initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_slot_create(
+    pool: *mut c_void,
+    command: *mut c_void,
+    fence: *mut c_void,
+    semaphore: *mut c_void,
+    acquire: *mut c_void,
+    destroy_pool: PnVkbFn,
+    destroy_fence: PnVkbFn,
+    create_semaphore: PnVkbFn,
+    destroy_semaphore: PnVkbFn,
+) -> bool {
+    let (Some(t), Some(dp), Some(df), Some(cs), Some(ds)) = (
+        tex(),
+        destroy_pool,
+        destroy_fence,
+        create_semaphore,
+        destroy_semaphore,
+    ) else {
+        return false;
+    };
+    // SAFETY: the same device table, with the function types restored from PFN_vkVoidFunction.
+    let driver = unsafe {
+        slot::Driver {
+            create_pool: t.vk.create_command_pool,
+            create_fence: t.vk.create_fence,
+            allocate: t.vk.allocate_command_buffers,
+            destroy_pool: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(dp),
+            destroy_fence: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(df),
+            create_semaphore: std::mem::transmute::<
+                unsafe extern "C" fn(),
+                vk::Create<slot::SemaphoreInfo>,
+            >(cs),
+            destroy_semaphore: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(ds),
+        }
+    };
+    // SAFETY: the caller's handles are written only after complete success.
+    unsafe {
+        let pool = pool.cast::<u64>();
+        let Ok(made) = driver.create(
+            t.dev.device,
+            t.dev.queue_family,
+            *pool,
+            !semaphore.is_null(),
+        ) else {
+            return false;
+        };
+        *pool = made.pool;
+        *command.cast::<Handle>() = made.command;
+        *fence.cast::<u64>() = made.fence;
+        if !semaphore.is_null() {
+            *semaphore.cast::<u64>() = made.semaphore;
+            *acquire.cast::<u64>() = made.acquire;
+        }
+    }
+    true
 }
 
 /// Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function
