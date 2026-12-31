@@ -1,6 +1,6 @@
 # kit notes	format 1
 version	1.0.2	2026-12-31	0.2.3
-changed	The Android smoke test starts with an empty save. Nothing changes in play.	Gh107
+changed	The Android smoke test starts with an empty save. Nothing changes in play.	Gh107	694
 version	1.0.1	2026-12-24	0.2.3	105de6be9138f84973a51c51bd3a4fd04c98135e4ff178e0df9ad4d500b27f1f
 changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.0.0	2026-12-10	0.2.0	3389c76895a76f3860ee39ea77e13cc19e08d68eac474ff53e2223dd7faeed83
