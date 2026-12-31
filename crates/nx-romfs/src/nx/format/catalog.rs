@@ -1,5 +1,5 @@
 use super::{Entry, NONE, invalid, region, row, rows, span, u32_at, u64_at};
-use sha2::{Digest, Sha256};
+use archives::sha256_raw::sha256;
 use std::{collections::HashSet, fs::File, io};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ impl Media<'_> {
             .checked_sub(n)
             .ok_or_else(|| invalid("NX display data exceeds mount budget"))?;
         let data = region(self.file, self.off + at, n, 8 << 20)?;
-        if Sha256::digest(&data)[..] != m[28..60] {
+        if sha256(&data)[..] != m[28..60] {
             return Err(invalid("damaged NX media"));
         }
         Ok(Some(data))
@@ -100,7 +100,7 @@ impl Media<'_> {
     }
 }
 
-pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snapshot>)> {
+pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, u8, Vec<Snapshot>)> {
     if &cat[..8] != b"NXCT\x01\0\x80\0"
         || u64_at(cat, 8) != cat.len() as u64
         || u32_at(cat, 20) != 1
@@ -110,8 +110,9 @@ pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snap
     }
     let app = rows(cat, 48, 20, 80)?;
     let app_id = u64_at(app, 0);
-    if app[8] != 1 {
-        return Err(invalid("Peanuts requires a Switch 1 NX archive"));
+    let platform = app[8];
+    if !matches!(platform, 1 | 2) {
+        return Err(invalid("unknown NX platform"));
     }
     let programs = rows(cat, 56, 24, 64)?;
     let deps = rows(cat, 80, 36, 56)?;
@@ -273,5 +274,10 @@ pub(super) fn parse(f: &File, h: &[u8], cat: &[u8]) -> io::Result<(u64, Vec<Snap
             data = &data[24 + n * 48..];
         }
     }
-    Ok((app_id, snapshots))
+    // Only extracted trees are platform-independent. The native content
+    // association rules in native.rs are specific to Switch 1.
+    if platform == 2 && snapshots.iter().any(|s| s.content_id().is_some()) {
+        return Err(invalid("native Switch 2 NX content is unsupported"));
+    }
+    Ok((app_id, platform, snapshots))
 }

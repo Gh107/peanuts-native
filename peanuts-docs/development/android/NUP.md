@@ -7,17 +7,52 @@ pack as it does for a folder.
 
 ## Reading NX archives
 
-The reader in `crates/nx-romfs/src/nx` projects a single Switch 1 application into the same package index used by the
+The reader in `crates/nx-romfs/src/nx` projects a single application into the same package index used by the
 packer and the host. The format reference is [NXFormat 1.0.4](https://github.com/fab918/nxformat/blob/5945353a297884108240dd496ad00462961942a4/docs/SPEC.md)
 ([MIT](https://github.com/fab918/nxformat/blob/5945353a297884108240dd496ad00462961942a4/LICENSE)).
-The reader supports extracted trees and native snapshots with plaintext DNCAs. It resolves a patch against the
+The reader supports extracted trees for Switch 1 and Switch 2. The platform byte is part of each snapshot identity.
+Native snapshots with plaintext DNCAs require Switch 1. The reader resolves a patch against the
 base named in the catalog before applying its compression map. Encrypted sections and ambiguous dependencies fail the mount.
 
 Offsets in the package view are logical. Read through the view, including for metadata and the companion's RomFS.
-Raw reads check the enclosing 16 KiB slices. Compressed reads check the decoded block and cache up to 8 MiB per view.
+Raw reads check the enclosing 16 KiB slices. A partial read inside one slice can reuse its verified bytes.
+Compressed reads check the whole decoded block. Partial reads share a cache limited to 8 MiB of payload and
+512 entries per view. Whole compressed blocks decode into the caller's buffer. Aligned raw reads go directly
+to the caller and can combine consecutive blocks up to 1 MiB. To measure these paths on synthetic data, run
+`cargo test --release -p nx-romfs --lib read_bench -- --ignored --nocapture` from `crates/`.
 A cold mount can stream native files to compute missing digests. Concurrent mounts can share a view on Android.
 Closing the last handle releases the file. The host accepts selectors such as `Game.nx:update/65536/romfs`.
-NX is read-only. Imports still produce NUP.
+The app opens NX read-only. Imports still produce NUP.
+
+### Compact an existing NX archive on a computer
+
+The optional desktop command writes a separate file. Use Python 3.14 or later with `compression.zstd`,
+or install the Python `zstandard` package. Build the desktop library from `crates/` and run the script
+from the checkout root. Substitute `nx_romfs.dll` on Windows or `libnx_romfs.dylib` on macOS.
+
+```sh
+(cd crates && cargo build --locked --release -p nx-romfs --lib --features compact)
+python3 scripts/nx_compact.py --library crates/target/release/libnx_romfs.so "<source>.nx" "<smaller>.nx"
+```
+
+The command rewrites the selected generation, removing space left by earlier edits. It tries an independent
+Zstd frame per physical block at level 3 by default (`--level 1` through `19`). It keeps a RAW block
+unless changing codecs saves at least 1/32 of its size after alignment. It preserves shared references,
+file boundaries and snapshot identities. Matching slice checks identify candidates for sharing. The command
+compares all decoded bytes before redirecting block references. Already compressed assets may save nothing.
+
+Use `--dense` on a raw archive to group consecutive blocks of each eligible file into chunks of up to 1 MiB.
+It leaves the layout of files with compressed, shared or non-contiguous blocks alone. The default for this
+mode is level 19. Packing takes longer, and a small read can require decoding a full 1 MiB chunk.
+
+Use `--fast-reads` on the original archive to raise the threshold to 1/8 (12.5%). This leaves more blocks
+raw so they can be read directly. The command keeps existing compressed blocks if it cannot shrink them,
+so running it again on a compact copy will not undo the previous compression.
+
+Allow room for a temporary copy alongside the output. The command checks source slices, decodes and compares
+new frames, then reads the staged files back and checks their SHA-256 digests. It publishes only a smaller
+archive and refuses to replace an existing destination. On Unix the output filesystem must support hard links.
+Keep the original until you have checked the new copy.
 
 ## The format in one paragraph
 
