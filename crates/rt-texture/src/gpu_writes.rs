@@ -219,6 +219,8 @@ struct SpanCell {
 /// spans that touch it; a span over `max_cells` cells or more, or an empty one, is in `wide`, which every lookup marks. A
 /// position is removed before its entry moves or changes its range, and inserted again after.
 struct SpanIndex {
+    // Stored positions count from this rolling origin. A prefix drain leaves survivors in place in the index.
+    origin: u32,
     shift: u32,
     max_cells: u64,
     table: Vec<SpanCell>,
@@ -230,6 +232,7 @@ struct SpanIndex {
 impl SpanIndex {
     fn new(shift: u32, max_cells: u64) -> Self {
         Self {
+            origin: 0,
             shift,
             max_cells,
             table: Vec::new(),
@@ -328,6 +331,7 @@ impl SpanIndex {
     }
 
     fn insert(&mut self, i: u32, lo: u64, hi: u64) {
+        let i = i.wrapping_add(self.origin);
         let Some((c0, c1)) = self.cells(lo, hi) else {
             self.wide.push(i);
             return;
@@ -351,6 +355,7 @@ impl SpanIndex {
     }
 
     fn remove(&mut self, i: u32, lo: u64, hi: u64) {
+        let i = i.wrapping_add(self.origin);
         let Some((c0, c1)) = self.cells(lo, hi) else {
             Self::drop_pos(&mut self.wide, i);
             return;
@@ -363,6 +368,7 @@ impl SpanIndex {
     }
 
     fn clear(&mut self) {
+        self.origin = 0;
         for s in &mut self.table {
             s.cell = SPAN_FREE;
             s.pos.clear();
@@ -384,7 +390,7 @@ impl SpanIndex {
             let c0 = a >> self.shift;
             let c1 = (b - 1) >> self.shift;
             for &pos in &self.wide {
-                let p = pos as usize;
+                let p = pos.wrapping_sub(self.origin) as usize;
                 if p < n {
                     bits[p >> 6] |= 1u64 << (p & 63);
                 }
@@ -397,7 +403,7 @@ impl SpanIndex {
                             continue;
                         }
                         for &pos in &s.pos {
-                            let p = pos as usize;
+                            let p = pos.wrapping_sub(self.origin) as usize;
                             if p < n {
                                 bits[p >> 6] |= 1u64 << (p & 63);
                             }
@@ -409,7 +415,7 @@ impl SpanIndex {
                         let Some(idx) = self.find(c) else { continue };
                         let s = &self.table[idx];
                         for &pos in &s.pos {
-                            let p = pos as usize;
+                            let p = pos.wrapping_sub(self.origin) as usize;
                             if p < n {
                                 bits[p >> 6] |= 1u64 << (p & 63);
                             }
@@ -529,6 +535,7 @@ struct GwInner {
     entries: Vec<GwEntry>,
     retired: Vec<GwEntry>,
     retired_max_fence: u64,
+    stale_filters: usize,
     compact_done: u64,
     next_compact_len: usize,
     next_seq: u64,
@@ -545,6 +552,7 @@ impl GwInner {
             entries: Vec::new(),
             retired: Vec::new(),
             retired_max_fence: 0,
+            stale_filters: 0,
             compact_done: 0,
             next_compact_len: GW_MID_DRAIN_LEN + 1,
             next_seq: 1,
@@ -1409,21 +1417,38 @@ impl PnTexGw {
             inner.retired_max_fence = max_f;
         }
         if has_active {
-            let mut kept = Vec::with_capacity(inner.entries.len());
-            for e in inner.entries.drain(..) {
-                if e.fence != 0 && e.fence <= done {
+            let complete = |e: &GwEntry| e.fence != 0 && e.fence <= done;
+            let prefix = inner.entries.iter().take_while(|e| complete(e)).count();
+            if prefix > 0
+                && prefix < inner.entries.len() / 2
+                && !inner.entries[prefix..].iter().any(complete)
+            {
+                for (i, e) in inner.entries.drain(..prefix).enumerate() {
+                    inner.gwix_all.remove(i as u32, e.lo, e.hi);
+                    if e.is_tbuf() {
+                        inner.gwix_tb.remove(i as u32, e.lo, e.hi);
+                        tb_dropped += 1;
+                    }
+                    drained.push(e.to_view());
+                }
+                for index in [&mut inner.gwix_all, &mut inner.gwix_tb] {
+                    index.origin = index.origin.wrapping_add(prefix as u32);
+                }
+            } else {
+                inner.entries.retain(|e| {
+                    if !complete(e) {
+                        return true;
+                    }
                     if e.is_tbuf() {
                         tb_dropped += 1;
                     }
                     drained.push(e.to_view());
-                } else {
-                    kept.push(e);
-                }
+                    false
+                });
+                inner.gwix_all.clear();
+                inner.gwix_tb.clear();
+                inner.index_from(0);
             }
-            inner.entries = kept;
-            inner.gwix_all.clear();
-            inner.gwix_tb.clear();
-            inner.index_from(0);
         }
         if has_retired && has_active {
             drained.sort_by_key(|v| v.seq);
@@ -1437,18 +1462,24 @@ impl PnTexGw {
             .len()
             .saturating_add(GW_MID_DRAIN_LEN / 2)
             .max(GW_MID_DRAIN_LEN + 1);
-        self.gwf.rebuild(|f| {
-            for e in inner.retired.iter().chain(inner.entries.iter()) {
-                f.add(e.lo, e.hi);
-            }
-        });
-        self.gwtbf.rebuild(|f| {
-            for e in inner.retired.iter().chain(inner.entries.iter()) {
-                if e.is_tbuf() {
+        // The filters only rule out misses. Extra bits are safe until enough removals
+        // justify a rebuild. Never skip publication of the exact lengths or the span indexes.
+        inner.stale_filters = inner.stale_filters.saturating_add(drained.len());
+        if inner.stale_filters >= (inner.entries.len() + inner.retired.len()) / 4 {
+            inner.stale_filters = 0;
+            self.gwf.rebuild(|f| {
+                for e in inner.retired.iter().chain(inner.entries.iter()) {
                     f.add(e.lo, e.hi);
                 }
-            }
-        });
+            });
+            self.gwtbf.rebuild(|f| {
+                for e in inner.retired.iter().chain(inner.entries.iter()) {
+                    if e.is_tbuf() {
+                        f.add(e.lo, e.hi);
+                    }
+                }
+            });
+        }
         self.len
             .store(inner.entries.len() as i32, Ordering::Release);
         drained
@@ -1584,6 +1615,35 @@ mod tests {
             )
         };
         assert_eq!(buf.as_deref(), Some(&second[..]));
+    }
+
+    #[test]
+    fn prefix_retirement_keeps_survivors_searchable_through_wrap_and_gaps() {
+        let gw = PnTexGw::new();
+        // SAFETY: no other thread uses the ledger.
+        unsafe {
+            let inner = &mut *gw.inner.get();
+            inner.gwix_all.origin = u32::MAX;
+            inner.gwix_tb.origin = u32::MAX;
+            for i in 1..=32 {
+                gw.add_locked(GwKind::Opaque, i * 0x20000, 32, 0, 1, None);
+                gw.commit_locked(i);
+            }
+            for done in 1..=3 {
+                assert_eq!(gw.drain_done_locked(done).len(), 1);
+                for i in 1..=32 {
+                    assert_eq!(gw.tbuf_pending_locked(i * 0x20000, 1), i > done);
+                    assert_eq!(gw.since_locked(i * 0x20000, 1, 0), i > done);
+                }
+            }
+            assert_eq!((*gw.inner.get()).gwix_all.origin, 2);
+            assert!(gw.add_opaque_fenced_locked(0x100, 32, 4, 0));
+            assert_eq!(gw.drain_done_locked(4).len(), 2);
+            assert_eq!((*gw.inner.get()).gwix_all.origin, 0);
+            assert!(gw.tbuf_pending_locked(32 * 0x20000, 1));
+            assert_eq!(gw.drain_done_locked(32).len(), 28);
+            assert!(!gw.has_any());
+        }
     }
 
     #[test]
