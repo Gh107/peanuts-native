@@ -1,3 +1,12 @@
 kind	name	function	commit	fate	where	test	why
 function	set_tag			moved	crates/rt-vk-backend/src/custom_driver.rs::pn_vkb_driver_tag	crates/rt-vk-backend/src/custom_driver.rs::the_name_is_the_folders_and_safe_in_a_file	
 branch	if (strncmp(m, "Adreno740", 9))	ubwc_hint		moved	crates/rt-gpu-hal/src/turnip_hints.rs::needs_ubwc_hint	crates/rt-gpu-hal/src/turnip_hints.rs::turnip_and_the_gpu_are_told_by_their_names	
+function	adreno_system_version			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::system_version	crates/rt-vk-backend/src/custom_driver/loader.rs::version_across_reads
+function	driver_open			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::open	tests/test_vka_driver.py::Driver.test_turnip
+function	meta_library			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::open	tests/test_vka_driver.py::Driver.test_turnip
+function	ubwc_hint			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::ubwc_hint	tests/test_vka_driver.py::Driver.test_turnip
+function	vka_driver_notes			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::vka_driver_notes	tests/test_vka_driver.py::Driver.test_turnip
+function	vka_driver_open			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::vka_driver_open	tests/test_vka_driver.py::Driver.test_turnip
+function	vka_driver_tag			moved	crates/rt-vk-backend/src/custom_driver/loader.rs::vka_driver_tag	tests/test_vka_driver.py::Driver.test_turnip
+branch	if (d.turnip)	driver_open		moved	crates/rt-vk-backend/src/custom_driver/loader.rs::open	tests/test_vka_driver.py::Driver.test_turnip
+branch	if (getenv("FD_DEV_FEATURES") || !VKA_ENV("DM_VK_TU_UBWC_HINT", 1))	ubwc_hint		moved	crates/rt-vk-backend/src/custom_driver/loader.rs::ubwc_hint	tests/test_vka_driver.py::Driver.test_turnip

@@ -27,6 +27,9 @@ libc = "0.2"
 [features]
 # diag/host, which calls back into the replay's C, off Android too: for the desktop replay and the comparison with the old C
 c-host = []
+# custom_driver/loader.rs, which calls back into the replay too: for the desktop replay and its own test. Apart from c-host: the old
+# capture's comparison has that and a driver tag of its own
+c-driver = []
 # The replay's configuration reads (runtime_config.rs) off Android too: for the desktop replay. Not in c-host, whose comparison tests define some of these names themselves
 replay-config = []
 # memory/shadow/host.rs, for the desktop replay and its comparison. Apart from c-host: the old capture's comparison has that and a shadow of its own
