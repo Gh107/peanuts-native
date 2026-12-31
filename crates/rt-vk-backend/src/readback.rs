@@ -52,6 +52,21 @@ impl<B, H> Readback<B, H> {
         Some(&mut self.buffer)
     }
 
+    /// Prepare the destination before waiting for the source writes, unless a
+    /// previous copy still owns it. In that case one wait covers both copies.
+    pub(crate) fn begin_copy(
+        &mut self,
+        prepare: impl FnOnce(&mut B) -> bool,
+        idle: impl FnOnce() -> bool,
+    ) -> Option<&mut B> {
+        if self.pending.is_some() {
+            let buffer = self.begin(|_| idle())?;
+            prepare(buffer).then_some(buffer)
+        } else {
+            (prepare(&mut self.buffer) && idle()).then_some(&mut self.buffer)
+        }
+    }
+
     /// Only a completed copy has valid bytes. A rejected submission has no GPU owner.
     pub(crate) fn finish(&mut self, status: Completion, hold: H) -> Option<&B> {
         debug_assert!(self.pending.is_none());
@@ -76,6 +91,32 @@ mod tests {
         fn drop(&mut self) {
             self.0.set(self.0.get() + 1);
         }
+    }
+
+    #[test]
+    fn only_a_pending_copy_needs_the_wait_before_preparation() {
+        let mut reader = Readback::new(0);
+        let waits = Cell::new(0);
+        let idle = || {
+            waits.set(waits.get() + 1);
+            true
+        };
+        assert!(reader.begin_copy(|_| false, idle).is_none());
+        assert_eq!(waits.get(), 0);
+        let prepare = |buffer: &mut usize| {
+            *buffer = waits.get();
+            true
+        };
+        assert_eq!(reader.begin_copy(prepare, idle).copied(), Some(0));
+        assert_eq!(waits.get(), 1);
+        reader.finish(Completion::Pending, ());
+        assert!(
+            reader
+                .begin_copy(|_| panic!("still in use"), || false)
+                .is_none()
+        );
+        assert_eq!(reader.begin_copy(prepare, idle).copied(), Some(2));
+        assert_eq!(waits.get(), 2);
     }
 
     #[test]

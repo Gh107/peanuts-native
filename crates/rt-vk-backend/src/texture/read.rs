@@ -383,9 +383,6 @@ impl Reader {
         out: Out,
     ) -> Completion {
         let slice = p.row * p.rows;
-        if !self.ready(t) || !self.room(t, (slice * p.slices) as u64) {
-            return Completion::NotSubmitted;
-        }
         let begin = BeginInfo {
             flags: ONE_TIME_SUBMIT,
             ..Default::default()
@@ -485,8 +482,11 @@ pub unsafe extern "C" fn pn_vkb_tex_read(
                     p.slices <= MAX_SLICES && (p.is_3d || first + p.slices <= im.layers as usize);
                 if im.same_bytes && fits && p.image.is_some() {
                     let mut reader = lock(&READER);
-                    // SAFETY: wait for the source writes and any previous read before resizing.
-                    if let Some(buffer) = reader.begin(|_| unsafe { (t.host.queue_idle)() != 0 }) {
+                    let size = (p.row * p.rows * p.slices) as u64;
+                    // SAFETY: the host waits for this device's queue.
+                    let idle = || unsafe { (t.host.queue_idle)() != 0 };
+                    if let Some(buffer) = reader.begin_copy(|b| b.ready(t) && b.room(t, size), idle)
+                    {
                         let status = buffer.copy(t, held.image, &im, r, &p, out);
                         if reader.finish(status, held).is_some() {
                             from = Some("image (GPU-written)");
