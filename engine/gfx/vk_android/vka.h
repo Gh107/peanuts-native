@@ -464,7 +464,7 @@ void vka_dobj_census(uint64_t frame);   // DM_VK_DISP_OBJ: the dispatch objects 
 #define vka_gp_commit pn_vkb_gp_commit
 #define vka_gp_sub_frame pn_vkb_gp_sub_frame
 void vka_img_barrier(VkCommandBuffer cb, VkImage img, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to);
-// NVN2's DLSS stand-in upscalers (vka_dlss.c): mode 2 = FSR 1 with the jitter taken out, 3 = Snapdragon GSR2 3-pass; writes the output rectangle of d (level dl) from
+// NVN2's DLSS stand-in upscalers (rt-vk-backend diag/host/dlss.rs): mode 2 = FSR 1 with the jitter taken out, 3 = Snapdragon GSR2 3-pass; writes the output rectangle of d (level dl) from
 // the input rectangle of s (level sl), outside any render pass. Returns the mode done (3, or 2 when GSR2 lacks depth / motion), 0 = not done (the caller blits).
 // sfmt: the input texture's view format (an sRGB texture's decodes; its image may be shared with the UNORM twin); enc: the output texture is sRGB (stored as its UNORM
 // twin), so the result is written sRGB-encoded

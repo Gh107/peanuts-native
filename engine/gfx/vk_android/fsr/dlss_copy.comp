@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// NVN2's DLSS stand-in (vka_dlss.c vka_dlss_scale): a rectangle of a colour image, read through a view that decodes an sRGB texture, scaled bilinearly to the output size
+// NVN2's DLSS stand-in (rt-vk-backend diag/host/dlss.rs vka_dlss_scale): a rectangle of a colour image, read through a view that decodes an sRGB texture, scaled bilinearly to the output size
 // into the replay's RGBA16F work image, sRGB-encoded with pc.enc. It takes the place of a blit where the input and the output texture differ in sRGB (a blit converts by the
 // images' formats, and the replay stores sRGB textures as their UNORM twin), and writes FSR 3.1's linear result to an sRGB output (rt-vk-backend diag/host/fsr3.rs)
 layout(local_size_x = 8, local_size_y = 8) in;

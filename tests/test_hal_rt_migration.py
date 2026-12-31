@@ -39,7 +39,6 @@ TRACK_B_C_FILES = (
     "vka_sparse.c",
     "vka_shader.c",
     "vka_worker.c",
-    "vka_dlss.c",
     "vka_guest.c",
 )
 

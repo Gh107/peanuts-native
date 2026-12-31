@@ -178,7 +178,7 @@ ported to a compute shader in [`engine/gfx/vk_android/sgsr/ndsr_sgsr.comp`](../e
 
 The shader file itself carries Qualcomm's 2025 header of the file it was ported from (`sgsr1_shader_mobile_edge_direction.frag`, SPDX-License-Identifier: BSD-3-Clause). Thanks to them.
 
-The Vulkan replay's stand-in for NVN2's DLSS (`engine/gfx/vk_android/vka_dlss.c`) runs Qualcomm's [Snapdragon Game Super Resolution 2](https://github.com/SnapdragonStudios/snapdragon-gsr)
+The Vulkan replay's stand-in for NVN2's DLSS (`crates/rt-vk-backend/src/exec/upscale.rs`) runs Qualcomm's [Snapdragon Game Super Resolution 2](https://github.com/SnapdragonStudios/snapdragon-gsr)
 (GSR2) 3-pass shaders, adapted to compute passes in [`engine/gfx/vk_android/gsr2`](../engine/gfx/vk_android/gsr2/LICENSE) and compiled into the host (`gsr2/vka_gsr2_spv.h`):
 Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved, under the BSD-3-Clause license, whose full text, conditions and disclaimer are in
 [`engine/gfx/vk_android/gsr2/LICENSE`](../engine/gfx/vk_android/gsr2/LICENSE) and apply to the shaders in source and binary form. Its FSR 1 mode uses AMD's FidelityFX FSR 1

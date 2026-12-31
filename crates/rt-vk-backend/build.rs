@@ -1,8 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Keep the SDK headers checked by tools/fsr3_shaders.py as the single shader source.
+//! Keep the headers their own tools check (tools/fsr3_shaders.py) or that carry a notice as the single shader source.
 //! Convert their uint32_t arrays at build time, never on the replay thread.
 use std::{env, fs, path::PathBuf};
+
+/// The array that opens `source`, as a Rust one.
+fn array(source: &str) -> String {
+    let (_, body) = source.split_once('{').unwrap();
+    let (body, _) = body.split_once('}').unwrap();
+    let words: Vec<u32> = body
+        .trim()
+        .trim_end_matches(',')
+        .split(',')
+        .map(|word| u32::from_str_radix(word.trim().strip_prefix("0x").unwrap(), 16).unwrap())
+        .collect();
+    assert_eq!(words[0], 0x07230203);
+    format!("&{words:?}")
+}
 
 fn main() {
     let dir = "../../engine/gfx/vk_android/fsr3";
@@ -23,15 +37,13 @@ fn main() {
     ] {
         let path = format!("{dir}/{name}.h");
         let source = fs::read_to_string(&path).unwrap();
-        let (_, body) = source.split_once('{').unwrap();
-        let (body, _) = body.split_once('}').unwrap();
-        let words: Vec<u32> = body
-            .trim()
-            .trim_end_matches(',')
-            .split(',')
-            .map(|word| u32::from_str_radix(word.trim().strip_prefix("0x").unwrap(), 16).unwrap())
-            .collect();
-        assert_eq!(words[0], 0x07230203);
-        fs::write(out.join(format!("{name}.rs")), format!("&{words:?}")).unwrap();
+        fs::write(out.join(format!("{name}.rs")), array(&source)).unwrap();
+    }
+    let path = "../../engine/gfx/vk_android/gsr2/vka_gsr2_spv.h";
+    println!("cargo:rerun-if-changed={path}");
+    let source = fs::read_to_string(path).unwrap();
+    for name in ["convert", "activate", "upscale"] {
+        let (_, from) = source.split_once(&format!("vka_gsr2_{name}[]")).unwrap();
+        fs::write(out.join(format!("gsr2_{name}.rs")), array(from)).unwrap();
     }
 }

@@ -6,6 +6,7 @@
 mod capture;
 mod conformance;
 mod ctl;
+mod dlss;
 mod frame_replay;
 mod fsr3;
 mod live;

@@ -1,5 +1,5 @@
 #version 450
-// NVN2's DLSS stand-in (vka_dlss.c), FSR 1 mode, pass 1 of 3: the input colour's subrectangle (render size) into the replay's RGBA16F work image, tonemapped
+// NVN2's DLSS stand-in (rt-vk-backend exec/upscale.rs), FSR 1 mode, pass 1 of 3: the input colour's subrectangle (render size) into the replay's RGBA16F work image, tonemapped
 // c / (1 + max(c)) when pc.tm is set (the colour is the scene's linear HDR; dlss_rcas.comp undoes it), so EASU and RCAS work on a 0..1 picture
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D tex;
