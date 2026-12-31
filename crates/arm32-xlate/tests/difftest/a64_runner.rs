@@ -318,6 +318,10 @@ pub fn translate(code: &[u8], seeds: &[u32], optimized: bool) -> Result<Translat
         }
     }
     let compiled = translate_blocks(&d.blocks, &[]).map_err(|e| format!("codegen: {e:?}"))?;
+    // a block handed to the interpreter would hide a code generation gap from the comparison
+    if !compiled.untranslated.is_empty() {
+        return Err(format!("untranslated blocks: {:?}", compiled.untranslated));
+    }
     let exec = ExecBuf::new(&compiled.code);
     let (table, shift) = build_hash_table(&compiled.entries, exec.ptr as u64)
         .map_err(|e| format!("hash table: {e:?}"))?;
