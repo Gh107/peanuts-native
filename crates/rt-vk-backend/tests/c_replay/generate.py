@@ -30,6 +30,41 @@ CASES = tuple(f'case OP_{what}' for what in ('CLEAR_COLOR: if (!S.rc', 'CLEAR_DS
 RUNS = 168
 
 
+def recorded_buffers(source: str) -> str:
+    """Apply the publication fix to BASE. Keep its placement, commands and diagnostics."""
+    copy, fill = source.split('static void buf_fill(')
+    fill, update = fill.split('static void buf_update(')
+    fill = 'static void buf_fill(' + fill
+    update = 'static void buf_update(' + update
+
+    def publish(body: str, first: str, after: str, save: str, count: str) -> str:
+        # Move BASE's bookkeeping past the recording loop. A gap ends that loop,
+        # but must still publish everything that was successfully recorded.
+        start = body.index('    ' + first)
+        end = body.index('    ' + after, start)
+        notes = body[start:end]
+        loop, close = body[end:].rsplit('}', 1)
+        gap = next(line for line in loop.splitlines() if 'if (!k)' in line)
+        assert 'return;' in gap
+        loop = loop.replace(gap, gap.replace('return;', 'break;'))
+        return (body[:start] + save + loop + count + '    if (!n) return;\n'
+                + notes + '}' + close)
+
+    copy = publish(copy, 'vka_tex_gw_copy', 'while (n)',
+                   '    uint64_t requested = n, from = src, to = dst;\n',
+                   '    n = requested - n; src = from; dst = to;\n')
+    fill = publish(fill, 'vka_tex_gw_fill', 'if ((dst | n)',
+                   '    uint64_t requested = n, to = dst;\n',
+                   '    n = requested - n; dst = to;\n')
+    fill = fill.replace('if (!k)', 'if (!k || ((o | k) & 3))').replace(
+        'buffer fill at %#llx is not in placed guest RAM', 'buffer fill at %#llx has no aligned placement')
+    update = publish(update, 'vka_tex_gw_update', 'vka_span s;',
+                     '    uint64_t done = 0;\n', '    n = done;\n')
+    update = update.replace('for (uint64_t done = 0;', 'for (;').replace(
+        '!vka_scratch(n, 16, &s)', '!vka_scratch(n, 16, &s) || !s.ptr')
+    return copy + fill + update
+
+
 def program(new: bool) -> str:
     text = (ROOT / EXEC).read_text(encoding='utf-8') if new else \
         subprocess.run(['git', 'show', f'{BASE}:{EXEC}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
@@ -56,6 +91,7 @@ def program(new: bool) -> str:
         'CASES': ''.join(line for line in text.splitlines(True) if line.lstrip().startswith(CASES)),
     }
     if not new:
+        parts['BUFFERS'] = recorded_buffers(parts['BUFFERS'])
         # BASE submitted invalid array layers and volume slices. Apply today's bounds to
         # the C reference too. The fixture's images fit in one batch (at most 5 layers).
         stride = '    if (row % f->bpb) { VRED_ONCE("buffer copy row stride'
