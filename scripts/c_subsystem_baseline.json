@@ -63,9 +63,7 @@
     "engine/gfx/vk_android/vka.h": 801,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
     "engine/gfx/vk_android/vka_bind.h": 85,
-    "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 11,
-    "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
     "engine/gfx/vk_android/vka_dev.c": 2108,
     "engine/gfx/vk_android/vka_dlss.c": 148,
     "engine/gfx/vk_android/vka_draw.c": {
@@ -80,7 +78,7 @@
       "platform_lines": 9,
       "platform_exception": "x86_64 desktop replay (testlab level 2): wait_change() without WFE, enc_cnt() and the counter frequency without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_exec.c": 1103,
+    "engine/gfx/vk_android/vka_exec.c": 1098,
     "engine/gfx/vk_android/vka_fd_alias.h": 46,
     "engine/gfx/vk_android/vka_fg_backend.h": 27,
     "engine/gfx/vk_android/vka_fileback.h": {
@@ -88,7 +86,7 @@
       "exception": "statvfs free-bytes helper"
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
-    "engine/gfx/vk_android/vka_framegen.c": 529,
+    "engine/gfx/vk_android/vka_framegen.c": 524,
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
     "engine/gfx/vk_android/vka_guest.c": {
@@ -97,13 +95,11 @@
       "platform_exception": "desktop replay (testlab level 2): GUEST_BIGSTACK for x86_64 and arm64 macOS",
       "exception": "upstream/dev intake ba5eb6f58a; Mach-O desktop replay guard; upstream/dev intake cd676cc6d6"
     },
-    "engine/gfx/vk_android/vka_guest_wsi.h": 17,
     "engine/gfx/vk_android/vka_hal.c": {
       "ceiling": 493,
       "exception": "pass ASTC 4x4 probe fields to rt-gpu-hal and expose vka_hal_bcn_astc"
     },
     "engine/gfx/vk_android/vka_hal.h": 238,
-    "engine/gfx/vk_android/vka_mclear_spv.h": 44,
     "engine/gfx/vk_android/vka_mem.c": 2427,
     "engine/gfx/vk_android/vka_memu.c": 220,
     "engine/gfx/vk_android/vka_memu.h": 34,
@@ -128,7 +124,7 @@
       "ceiling": 159,
       "exception": "upstream/dev intake cd676cc6d6; drop eager NVN_TEXTURE_FLAGS_IMAGE on upscale while preserving storage use on downscale (+1)"
     },
-    "engine/gfx/vk_android/vka_rg_facts.c": 177,
+    "engine/gfx/vk_android/vka_rg_facts.c": 176,
     "engine/gfx/vk_android/vka_rt_config.c": 67,
     "engine/gfx/vk_android/vka_selftest_spv.h": 197,
     "engine/gfx/vk_android/vka_shader.c": 364,
