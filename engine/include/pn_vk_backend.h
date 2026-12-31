@@ -2710,14 +2710,6 @@ typedef struct PnVkbExecHost {
 } PnVkbExecHost;
 
 /**
- * A shader's words.
- */
-typedef struct PnVkbSpirv {
-    const uint32_t *words;
-    size_t bytes;
-} PnVkbSpirv;
-
-/**
  * The Vulkan functions this part calls, from the replay's table once everything that wraps one for good is in it. What is
  * wrapped while a game runs (`DM_VK_WATCHDOG`) is a function that looks into the table.
  */
@@ -2779,15 +2771,6 @@ typedef struct PnVkbExecDevice {
      * Nanoseconds a timestamp tick; 0 = the queue has no timestamps.
      */
     double tick_ns;
-    /**
-     * Pixel shaders for float, unsigned and signed colour clears.
-     */
-    struct PnVkbSpirv fills[3];
-    /**
-     * Pixel shaders for sampled depth and sample zero.
-     */
-    struct PnVkbSpirv depth_copy;
-    struct PnVkbSpirv depth_resolve;
     /**
      * Descriptors are pushed; else the replay has sets.
      */
@@ -3275,6 +3258,14 @@ typedef struct PnVkbMeshDraw {
      */
     uint64_t (*stops)[10];
 } PnVkbMeshDraw;
+
+/**
+ * A shader's words.
+ */
+typedef struct PnVkbSpirv {
+    const uint32_t *words;
+    size_t bytes;
+} PnVkbSpirv;
 
 /**
  * What the pass needs of the replay (`vka_rcgpu.h`). It is handed over as the library is loaded, so what the device decides

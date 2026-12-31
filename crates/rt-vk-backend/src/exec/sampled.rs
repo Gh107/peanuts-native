@@ -202,8 +202,8 @@ impl Kept {
             self.setup(d)?;
             let [copy, resolve, stencil] = &mut self.depth;
             if self.nearest == 0 {
-                once(copy, || d.shader(&d.d.depth_copy))?;
-                once(resolve, || d.shader(&d.d.depth_resolve))?;
+                once(copy, || d.shader(&super::clear_shaders::COPY))?;
+                once(resolve, || d.shader(&super::clear_shaders::RESOLVE))?;
                 self.nearest = d.sampler(&SamplerInfo {
                     // VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
                     wrap: [2; 3],

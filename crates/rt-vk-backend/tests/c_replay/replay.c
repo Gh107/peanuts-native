@@ -19,9 +19,9 @@
 #include "vka_hal.h"
 #ifndef NEW
 #include "vka_present_rot.h"
-#endif
 #include "vka_mclear_spv.h"
 #include "vka_depthcopy_spv.h"
+#endif
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
 #include "pn_rendergraph.h"

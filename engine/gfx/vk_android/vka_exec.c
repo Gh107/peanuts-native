@@ -4,8 +4,6 @@
 #include "../../include/pn_rendergraph.h"   // PN_RG_END_*: the cause each pass end names (vka_rp_end_why)
 #include "../nvn/nvn_gpu.h"
 #include "../../include/pn_scheduler.h"   // GPU timestamps
-#include "vka_depthcopy_spv.h"
-#include "vka_mclear_spv.h"
 #include "vka_qsched.h"
 #include "vka_cmdhandle.h"
 #include "vka_hal.h"
@@ -240,8 +238,6 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
     const PnVkbExecDevice d = {
         .device = V.dev, .host_query_reset = f12.hostQueryReset, .precise = f2.features.occlusionQueryPrecise, .feedback_loops = V.fb_loop != 0, .system_memory = vka_hal_defaults()->oq_sysmem != 0, .tick_ns = V.qf < nq && qp[V.qf].timestampValidBits ? V.props.limits.timestampPeriod : 0,
         .depth_clear = vka_hal_defaults()->ds_clear_pass,
-        .fills = {{vka_mclr_float_frag, sizeof vka_mclr_float_frag}, {vka_mclr_uint_frag, sizeof vka_mclr_uint_frag}, {vka_mclr_sint_frag, sizeof vka_mclr_sint_frag}},
-        .depth_copy = {vka_depthcopy_frag, sizeof vka_depthcopy_frag}, .depth_resolve = {vka_depthresolve_frag, sizeof vka_depthresolve_frag},
         .push_descriptors = V.push_desc != 0, .proc_addr = (PnVkbFn)vk.vkGetDeviceProcAddr,
         .fns = {
 #define FN(f) (PnVkbFn)vk.f

@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	check_spv			moved	crates/rt-vk-backend/src/exec/clear_shaders.rs::fragment_modules_have_valid_headers_and_distinct_depth_paths	crates/rt-vk-backend/src/exec/clear_shaders.rs::fragment_modules_have_valid_headers_and_distinct_depth_paths	Check the modules where the replay owns them.
