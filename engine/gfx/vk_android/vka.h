@@ -71,7 +71,7 @@ static inline int vka_red_repeat(void) { return 1; }
     X(vkCmdPushDescriptorSetKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
     X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) \
     X(vkCmdBeginQuery) X(vkCmdEndQuery) \
-    X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)   // transform feedback (vka_tf.c); NULL without the extension
+    X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)   // transform feedback (rt-vk-backend diag/host/tf.rs); NULL without the extension
 #define VKA_DECL(f) PFN_##f f;
 #define VKA_NAMED(f) if (!strcmp(name, #f)) return (void *)vk.f;   // vka_fn (vka_dev.c)
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
@@ -137,7 +137,7 @@ typedef struct {
     int fb_loop;                                    // VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)
     int gl_ahb;                                     // VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)
     int cond_render;                                // VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)
-    int xfb;                                        // VK_EXT_transform_feedback is on (DM_VK_XFB=0 leaves it off): NVN transform feedback is captured (vka_tf.c)
+    int xfb;                                        // VK_EXT_transform_feedback is on (DM_VK_XFB=0 leaves it off): NVN transform feedback is captured (rt-vk-backend diag/host/tf.rs)
     int cache_ctl;                                  // pipelineCreationCacheControl (core 1.3): a pipeline may be asked for with FAIL_ON_PIPELINE_COMPILE_REQUIRED (rt-vk-backend pipeline/make.rs: the cache-only tries)
     int gpl;                                        // graphics pipeline libraries with fast linking (VK_EXT_graphics_pipeline_library): a pipeline the cache lacks is linked from stage libraries at once, the optimized one made in the background (rt-vk-backend pipeline/parts.rs, workers.rs)
     uint32_t max_push, max_vin_bindings, subgroup_size, subgroup_min, subgroup_max, subgroup_stages;   // subgroup_stages: VkShaderStageFlags with subgroup operations
@@ -618,7 +618,7 @@ typedef struct {
     float blend_color[4], alpha_ref;
     p_prim_restart restart; int rast_discard, tf_on;
     int patch;                         // nvnCommandBufferSetPatchSize (OP_PATCH_SIZE); NVN's default 3
-    p_tf_bind tf[4];                   // the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures
+    p_tf_bind tf[4];                   // the transform feedback buffers bound (OP_TF_BIND), for rt-vk-backend diag/host/tf.rs's captures
     int inited;
     // Stamps (unique across every queue's state) of what a state record last changed, so a draw can tell an input it derived from is unchanged without comparing
     // it: the vertex attribute formats and streams, the vertex buffers, each stage's storage buffers, its texture / sampler / image handles, the pushed constants
@@ -636,7 +636,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per
 void vka_rp_end(void);   // a pass end whose cause is not named yet (PN_RG_END_UNKNOWN)
 void vka_rp_end_why(uint32_t why);   // a pass end with its cause, PN_RG_END_* (pn_rendergraph.h): see vka_draw.c
 uint64_t vka_rp_bytes(void);   // what one more pass over the last pass's targets would load and store
-// Transform feedback captures that share a pass (vka_tf.c)
+// Transform feedback captures that share a pass (rt-vk-backend diag/host/tf.rs)
 extern PnRgTfQueue vka_tf_q;   // the copies that wait for the pass's end; .ended: the pass was kept open past an End (DM_VK_TF_PASS)
 int vka_tf_blocked(const vka_dstate *d, const vka_res *r, int n, int pool, const p_draw_idx *di, int written);   // this capture reads or writes a range whose copy waits, or may, or needs what the pass wrote (written): the pass ends first
 void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends since the last call, by cause (one caller: rt-vk-backend diag/host/perf's statistics)
@@ -798,4 +798,4 @@ void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback);
 int vka_rt_fd_alias_enabled(void);
 int vka_rt_thermal_cap(void);
 #endif
-#include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
+#include "vka_tf.h"   // PEANUTS: NVN transform feedback (rt-vk-backend diag/host/tf.rs)

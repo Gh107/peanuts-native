@@ -17,6 +17,7 @@ mod replay;
 mod scene;
 mod screenshot;
 mod selftest;
+mod tf;
 mod vk;
 
 use super::PnVkbDiagHost;

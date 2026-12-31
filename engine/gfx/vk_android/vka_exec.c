@@ -1032,7 +1032,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             break;
         }
         case OP_DISPATCH: pn_vkb_mesh_write(); rc_settle(); if (!draw_skip() && g_cb) { rc_draw_begin(); vka_dispatch(&S.d, a); rc_draw_end(); } break;
-        case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // transform feedback's byte counts, and what was captured copied out at End / Pause (vka_tf.c); the state itself: vka_state_op above
+        case OP_TF_STATE: vka_tf_state(a, g_cb); break;   // transform feedback's byte counts, and what was captured copied out at End / Pause (rt-vk-backend diag/host/tf.rs); the state itself: vka_state_op above
         case OP_DRAW_TEX:
             rc_settle();   // before draw_skip, as the other draws: without a predicate the record-time answer counts
             if (!draw_skip()) {

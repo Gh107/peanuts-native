@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! NVN transform feedback: where a draw's capture goes, what Begin, Pause, Resume and End leave behind, and whether a
 //! capture may go into a pass that was kept open for it ([`rt_rendergraph::tf_carry`], `DM_VK_TF_PASS`). The commands are
-//! recorded by `vka_tf.c`.
+//! recorded by `diag/host/tf.rs`.
 //!
 //! The bytes written are counted here, not by the GPU: only direct draws of point, line and triangle lists from the vertex
 //! stage capture, and those write their vertices times the stride.
@@ -206,8 +206,8 @@ struct Reads<'a> {
 ///
 /// # Safety
 /// `t` is valid and no other call uses it meanwhile, `strides` has 4 values, `state` is valid.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tf_plan(
+#[allow(clippy::too_many_arguments)] // the draw's own values, as the replay has them
+pub unsafe fn pn_vkb_tf_plan(
     t: *mut PnVkbTf,
     strides: *const u16,
     state: *const PnVkbState,
@@ -226,8 +226,7 @@ pub unsafe extern "C" fn pn_vkb_tf_plan(
 ///
 /// # Safety
 /// As [`pn_vkb_tf_plan`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tf_captured(t: *mut PnVkbTf) {
+pub unsafe fn pn_vkb_tf_captured(t: *mut PnVkbTf) {
     // SAFETY: the contract.
     unsafe { &mut *t }.captured();
 }
@@ -236,8 +235,7 @@ pub unsafe extern "C" fn pn_vkb_tf_captured(t: *mut PnVkbTf) {
 ///
 /// # Safety
 /// As [`pn_vkb_tf_plan`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tf_state(t: *mut PnVkbTf, what: i32, control: u64) -> bool {
+pub unsafe fn pn_vkb_tf_state(t: *mut PnVkbTf, what: i32, control: u64) -> bool {
     // SAFETY: the contract.
     unsafe { &mut *t }.state(what, control)
 }
@@ -246,8 +244,7 @@ pub unsafe extern "C" fn pn_vkb_tf_state(t: *mut PnVkbTf, what: i32, control: u6
 ///
 /// # Safety
 /// `t` is valid, `out` holds 32 bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tf_control(t: *const PnVkbTf, out: *mut u8) {
+pub unsafe fn pn_vkb_tf_control(t: *const PnVkbTf, out: *mut u8) {
     // SAFETY: the contract.
     unsafe { out.cast::<[u32; 8]>().write_unaligned((*t).control()) }
 }
@@ -259,9 +256,8 @@ pub unsafe extern "C" fn pn_vkb_tf_control(t: *const PnVkbTf, out: *mut u8) {
 ///
 /// # Safety
 /// `q` and `t` are valid and no other call uses them meanwhile, `state` is valid, `res` has `nres` bindings.
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // the draw's own values, as the replay has them
-pub unsafe extern "C" fn pn_vkb_tf_blocked(
+pub unsafe fn pn_vkb_tf_blocked(
     q: *mut PnRgTfQueue,
     t: *const PnVkbTf,
     state: *const PnVkbState,
@@ -349,8 +345,7 @@ pub unsafe extern "C" fn pn_vkb_tf_check_storage(
 ///
 /// # Safety
 /// As [`pn_vkb_tf_check`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_tf_line(q: *mut PnRgTfQueue, frame: u64) {
+pub unsafe fn pn_vkb_tf_line(q: *mut PnRgTfQueue, frame: u64) {
     // SAFETY: the contract.
     if let Some(line) = unsafe { &mut *q }.line(frame) {
         diag::log(|| line);

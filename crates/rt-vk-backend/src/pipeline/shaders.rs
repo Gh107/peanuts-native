@@ -69,7 +69,7 @@ pub struct PnVkbConstants {
     pub at: u64,
 }
 
-/// `vka_shader` (`vka.h`): the shader as the replay reads it. What a derived shader (`vka_memu.c`, `vka_tf.c`, a remapped
+/// `vka_shader` (`vka.h`): the shader as the replay reads it. What a derived shader (a mesh draw's form, a capture variant, a remapped
 /// one) differs in, its maker sets in a copy.
 #[repr(C)]
 pub struct PnVkbReplayShader {
@@ -153,6 +153,17 @@ fn note_scale(host: &PnVkbShaderHost, sh: &mut PnVkbReplayShader, stage: u8, use
 }
 
 impl PnVkbReplayShader {
+    /// A copy a derived shader is made from. Another thread may set its atomics meanwhile.
+    pub(crate) fn copied(&self) -> Self {
+        Self {
+            drawn: PnVkbPipelineShader {
+                atomics: self.drawn.atomics.load(Acquire).into(),
+                ..self.drawn
+            },
+            ..*self
+        }
+    }
+
     fn new(key: u64, lib: &View) -> Self {
         // SAFETY: numbers, and null pointers, which stand for none.
         let mut sh: Self = unsafe { std::mem::zeroed() };

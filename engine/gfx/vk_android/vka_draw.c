@@ -1,4 +1,4 @@
-// Draws and dispatches of the Vulkan replay: nvn_mtl.m's draw path on Vulkan. vka_exec.c walks the records; state records land in the queue's vka_dstate (vka_state_op), and each draw resolves its program to shaders (vka_shader.c), opens the dynamic-rendering pass of the bound targets if none is open, takes a pipeline keyed on the state Vulkan cannot set dynamically here (vka_pso.c), writes set 0 from the binding records (bind_walk.rs's walker: push descriptors when they fit, else a set from the submission slot's pool), sets the dynamic state and draws. The pass stays open across draws and closes at anything else (vka_rp_end), followed by a full barrier. What is not here yet, each logged once: SINT attachments and integer vertex formats (no variants), line loops and quads through indirect draws, tessellation's patch size, texel buffers, viewport swizzles other than a y flip PEANUTS: transform feedback from the vertex stage is captured (vka_tf.c); from a geometry stage, or of an indirect draw, it is not (logged once)
+// Draws and dispatches of the Vulkan replay: nvn_mtl.m's draw path on Vulkan. vka_exec.c walks the records; state records land in the queue's vka_dstate (vka_state_op), and each draw resolves its program to shaders (vka_shader.c), opens the dynamic-rendering pass of the bound targets if none is open, takes a pipeline keyed on the state Vulkan cannot set dynamically here (vka_pso.c), writes set 0 from the binding records (bind_walk.rs's walker: push descriptors when they fit, else a set from the submission slot's pool), sets the dynamic state and draws. The pass stays open across draws and closes at anything else (vka_rp_end), followed by a full barrier. What is not here yet, each logged once: SINT attachments and integer vertex formats (no variants), line loops and quads through indirect draws, tessellation's patch size, texel buffers, viewport swizzles other than a y flip PEANUTS: transform feedback from the vertex stage is captured (rt-vk-backend diag/host/tf.rs); from a geometry stage, or of an indirect draw, it is not (logged once)
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_hal.h"
@@ -633,7 +633,7 @@ static void rp_end(void) {
         if (!ub_keep)
             ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
         if (g_diag & PN_VKB_DIAG_ACCESS) pn_vkb_overlap_op(PN_VKB_OP_CAPTURE);
-        vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
+        vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (rt-vk-backend diag/host/tf.rs)
         pn_mem_vw_invalidate_gathered();
     }
     R.on = 0; R.dloop = 0; vka_tex_feedback(NULL, NULL, 0);   // PEANUTS: R.dloop
@@ -2945,6 +2945,7 @@ int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride) {   // PEANU
 // The draw call itself is crates/rt-vk-backend, drawcall.rs: what it asks of the replay
 static int call_scratch(uint64_t n, uint64_t align, PnVkbScratch *out) { return vka_scratch(n, align, (vka_span *)out); }   // (one layout: vka_exec.c)
 static uint64_t call_place(uint64_t addr, uint64_t n, void **buf, uint64_t *at) { return vka_gpu_addr_run(addr, n, (VkBuffer *)buf, at); }
+int vka_xfb(void) { return V.xfb; }   // for rt-vk-backend diag/host/tf.rs
 static void call_capture(void *cb) { vka_tf_begin(cb); }
 static void call_captured(void *cb) { vka_tf_end(cb); }
 #define CALL(f) (const PnVkbFn *)&vk.f
@@ -2972,7 +2973,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (mesh) d->b.base_instance = 0;
     memu_ent *memu_e = NULL;   // a mesh draw through compute (vka_memu_draw.inc): drawn as a vertex draw of the arena
     int eq_relax = 0;   // mesh_cut: EQUAL drawn as LEQUAL
-    int tfc = 0;   // PEANUTS: this draw captures transform feedback (vka_tf.c)
+    int tfc = 0;   // PEANUTS: this draw captures transform feedback (rt-vk-backend diag/host/tf.rs)
     if (mesh) {
         if (!V.mesh && !V.memu) SKIPD(PN_VKB_SKIP_MESH, "mesh draw (nvnCommandBufferDrawMeshTasks) on a device without VK_EXT_mesh_shader (or DM_VK_MESH=0): skipped");
         // The program whose task and mesh shaders run: the fragment stage's when it has a mesh shader (a program's stages are bound together), else the one bound at the
@@ -3026,7 +3027,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (bad) { g_skipped++; g_skip_dev[PN_VKB_SKIP_SHADER]++; return; }   // a refused or missing shader (logged when it was made)
         if (!sh[0]) SKIP("draw with no vertex shader bound: skipped");
         if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM)) SKIP("pixel shader %016llx reads per-primitive mesh outputs and is drawn with a vertex shader: skipped", (unsigned long long)sh[1]->key);
-        // PEANUTS: transform feedback is captured where it can be (vka_tf.c): the draw then takes the vertex shader's capture variant. Where it cannot (the reason is
+        // PEANUTS: transform feedback is captured where it can be (rt-vk-backend diag/host/tf.rs): the draw then takes the vertex shader's capture variant. Where it cannot (the reason is
         // logged once there), the draw is made as before: skipped under rasterizer discard, else drawn without capture
         if (d->tf_on && !g_pp_side) { vka_shader *tv = vka_tf_capture(sh, d, dw, di); if (tv) { sh[0] = tv; tfc = 1; } }
         if (d->rast_discard && d->tf_on && !tfc) SKIP("transform feedback not captured (the reason is logged once, above): the draw is skipped");

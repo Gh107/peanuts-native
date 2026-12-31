@@ -23,7 +23,7 @@ unsafe extern "C" {
     fn gpb_prog_prefetch(p: *const PnNvnProgram);
     // vka_mem.c
     fn gpb_addr(at: u64, size: u64, buffer: *mut *mut c_void, offset: *mut u64) -> c_int;
-    /// `vka_tf.c` notes what a control section says its shader captures by transform feedback, where the shader's key is made:
+    /// rt-vk-backend (`diag/host/tf.rs`) notes what a control section says its shader captures by transform feedback, where the shader's key is made:
     /// the section is only guaranteed valid during `SetShaders`.
     fn nvn_tf_ctl_note(key: *const u8, control: *const c_void);
 }

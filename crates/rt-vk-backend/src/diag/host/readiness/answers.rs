@@ -134,6 +134,12 @@ pub const MESH: (i32, &str) = (
     "\
     task*9 maxTaskSharedMemorySize maxTaskPayloadAndSharedMemorySize mesh*8 maxMeshSharedMemorySize rest*32",
 );
+pub const TRANSFORM_FEEDBACK: (i32, &str) = (
+    1_000_028_001,
+    "\
+    maxTransformFeedbackStreams maxTransformFeedbackBuffers maxTransformFeedbackBufferSize! \
+    maxTransformFeedbackStreamDataSize maxTransformFeedbackBufferDataSize maxTransformFeedbackBufferDataStride rest*5",
+);
 pub const PUSH: (i32, &str) = (1_000_080_000, "maxPushDescriptors");
 pub const PLACED: (i32, &str) = (1_000_272_001, "minPlacedMemoryMapAlignment!");
 
@@ -257,6 +263,11 @@ mod tests {
             (FEATURES_12, "subgroupBroadcastDynamicId", 4 + 46),
             (MESH, "maxMeshSharedMemorySize", (16 + 76) / 4),
             (MAINTENANCE_3, "maxMemoryAllocationSize", (16 + 8) / 4),
+            (
+                TRANSFORM_FEEDBACK,
+                "maxTransformFeedbackBufferDataStride",
+                (16 + 24) / 4,
+            ),
         ] {
             assert_eq!(Answer::new(answer).at(name), at, "{name}");
         }

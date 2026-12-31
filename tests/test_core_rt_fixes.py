@@ -158,7 +158,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
         exec_c = (ROOT / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
         draw_c = (ROOT / "engine/gfx/vk_android/vka_draw.c").read_text(encoding="utf-8")
-        tf_c = (ROOT / "engine/gfx/vk_android/vka_tf.c").read_text(encoding="utf-8")
+        tf_rs = (ROOT / "crates/rt-vk-backend/src/diag/host/tf.rs").read_text(encoding="utf-8")
 
         # 1. Missing queue timestamps logged as optional feature via VLOG (query pool creation still a [RED] line).
         times = (ROOT / "crates/rt-vk-backend/src/exec/times.rs").read_text(encoding="utf-8")
@@ -241,14 +241,14 @@ class CoreRtStructuralTests(unittest.TestCase):
             "if (g_cb) vka_barrier(g_cb);",
         ):
             self.assertIn(needle, fl_body)
-        self.assertIn("if (!vka_rp_cb()) return;", tf_c)
+        self.assertIn("if vka_rp_cb().is_null() {\n        return;", tf_rs)
 
         # 5. CR=0 check + NDK clang -c compile check on modified C files.
         for rel in (
             "engine/gfx/vk_android/vka.h",
             "engine/gfx/vk_android/vka_exec.c",
             "engine/gfx/vk_android/vka_draw.c",
-            "engine/gfx/vk_android/vka_tf.c",
+            "crates/rt-vk-backend/src/diag/host/tf.rs",
             "tests/test_core_rt_fixes.py",
         ):
             self.assertEqual((ROOT / rel).read_bytes().count(b"\r"), 0, f"CR bytes found in {rel}")
@@ -293,7 +293,6 @@ class CoreRtStructuralTests(unittest.TestCase):
             for rel in (
                 "engine/gfx/vk_android/vka_exec.c",
                 "engine/gfx/vk_android/vka_draw.c",
-                "engine/gfx/vk_android/vka_tf.c",
             ):
                 obj = obj_dir / (Path(rel).name + ".o")
                 res = subprocess.run(flags + [str(ROOT / rel), "-o", str(obj)], capture_output=True, text=True)

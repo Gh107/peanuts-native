@@ -7,9 +7,9 @@ pub mod bind_walk;
 pub mod builds;
 pub mod cache_files;
 pub mod clip_dist;
-mod cs_img;
 pub mod compile_guard;
 pub mod contain;
+mod cs_img;
 pub mod demote_kill;
 pub mod description;
 pub mod dual_src;
@@ -114,16 +114,16 @@ pub use half_bcast::half_bcast;
 pub use has_cap::{has_cap, pn_pso_has_cap};
 pub use img_decl::{
     PN_PSO_IMG_DECL_MAX, PN_PSO_IMG_FLOAT_CAST, PN_PSO_IMG_FLOAT_H2, PN_PSO_IMG_FLOAT_H4,
-    PN_PSO_IMG_FLOAT_NONE, PnPsoImgDecl, pn_pso_img_decl_find,
-    pn_pso_img_float_rule, pn_pso_img_int_bytes,
+    PN_PSO_IMG_FLOAT_NONE, PnPsoImgDecl, pn_pso_img_decl_find, pn_pso_img_float_rule,
+    pn_pso_img_int_bytes,
 };
 pub use img_floatize::img_floatize;
 pub use img_retype::img_retype;
 pub use input_remap::input_remap;
 pub use memu_sink::{MemuSinkStats, memu_sink};
 pub use memu_spv::{
-    memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok,
-    pn_pso_memu_fs_flat, pn_pso_memu_fs_input_locs, pn_pso_memu_payload_direct_ok,
+    memu_fs_flat, memu_fs_input_locs, memu_payload_direct_ok, pn_pso_memu_fs_flat,
+    pn_pso_memu_fs_input_locs, pn_pso_memu_payload_direct_ok,
 };
 pub use memu_vs::{
     PN_PSO_MEMU_PRIM_ID_LOC, PnMemuLayout, memu_vs, pn_pso_memu_record, pn_pso_memu_vs,
@@ -131,13 +131,11 @@ pub use memu_vs::{
 };
 pub use msaa_to_1x::{PnClassMasks, msaa_to_1x, pn_pso_class_masks, pn_pso_retyped_dim};
 pub use pool_fb::{
-    PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pool_fb, relay_pixel,
-    relay_plan, relay_vertex,
+    PN_PSO_PFB_EARLY, PN_PSO_PFB_VTX_STORES, PoolFbArgs, PoolFbOut, RelayPlan, pool_fb,
+    relay_pixel, relay_plan, relay_vertex,
 };
 pub use pos_invariant::{pos_invariant, pos_invariant_if_on};
-pub use ppcover::{
-    PnPsoPpcoverEnt, ppcover_drop_cover, ppcover_key, ppcover_slot,
-};
+pub use ppcover::{PnPsoPpcoverEnt, ppcover_drop_cover, ppcover_key, ppcover_slot};
 pub use precise_depth::precise_depth;
 pub use precise_pos::precise_pos;
 pub use pso_atlas::{
@@ -148,8 +146,8 @@ pub use pso_atlas::{
 };
 pub use pso_cache::{
     FNV1A_64_OFFSET, FNV1A_64_PRIME, PN_PSO_PREWARM_CAP_LOW_MEM, PN_PSO_PREWARM_MIN_AVAIL_PCT,
-    PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us,
-    prewarm_cap_for_ram, prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
+    PN_PSO_PREWARM_TIGHT_RAM_MB, blob_hash, cs_lane_wait_us, prewarm_cap_for_ram,
+    prewarm_prefetch_mode_for_ram, prewarm_should_stop, should_save_blob,
 };
 pub use pso_gate::{
     PN_PSO_GATE_CAP, PN_PSO_GATE_CAP_MAX, PN_PSO_GATE_FAIR_MS, PN_PSO_GATE_HEAVY_MS,
@@ -179,7 +177,7 @@ pub use table_pool::{PnTabPool, table_pool};
 pub use tbuf_atomic::{
     TbufAtomicResult, pn_pso_tbuf_atomic_desc, rewrite_tbuf_atomics_base, stage_binding_base,
 };
-pub use tf::{PnTfLayout, xfb};
+pub use tf::{PnTfLayout, pn_pso_tf_layout_read, xfb};
 pub use vin_retype::vin_retype;
 pub use zonly::{
     pn_pso_vk_int_class, pn_pso_zonly_fixed, pn_pso_zonly_float_outs, pn_pso_zonly_targets,
