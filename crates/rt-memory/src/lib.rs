@@ -60,6 +60,19 @@
 //! - [`ffi`]: the C ABI (`engine/include/pn_memory.h`), called per resource lifetime event, per
 //!   prune and once at device setup.
 
+#![deny(clashing_extern_declarations)]
+
+#[cfg(any(
+    target_os = "android",
+    feature = "c-host",
+    all(unix, feature = "c-dirty")
+))]
+unsafe extern "C" {
+    /// loader.c compares the address against module ranges without dereferencing it.
+    /// The result is null outside the game modules and otherwise belongs to the loader.
+    safe fn module_of(at: *const std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
 pub mod app_pool;
 pub mod aspect_plan;
 pub mod bounds;

@@ -28,8 +28,6 @@ unsafe extern "C" {
     safe fn dm_fault_hook_register(hook: FaultHook);
     safe fn dm_fault_explain_register(explain: extern "C" fn(at: *mut c_void));
     safe fn dm_guest_write_prep_register(prepare: extern "C" fn(at: *mut c_void, len: usize));
-    /// `loader.c`: null for an address outside the game's modules. It only compares it.
-    safe fn module_of(at: *const c_void) -> *mut c_void;
     /// `rt-vk-backend` memory/shadow/host.rs: `DM_DIRTY_CHUNK`, from the replay's live controls and the HAL.
     safe fn vka_dirty_chunk_skip() -> c_int;
 }
@@ -39,7 +37,7 @@ static SITES_MS: OnceLock<i32> = OnceLock::new();
 
 /// The module a code address of the game lies in, and the offset in it.
 pub fn code_place(at: u64) -> Option<(String, u64)> {
-    let module = module_of(std::ptr::without_provenance(at as usize));
+    let module = crate::module_of(std::ptr::without_provenance(at as usize));
     // SAFETY: null or a module of the loader's, which stays, with its name as a C string.
     let (name, base) = unsafe {
         let module = module.cast::<Module>().as_ref()?;

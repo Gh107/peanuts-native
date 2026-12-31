@@ -35,7 +35,17 @@ extern const hle_force_ent pn_hle_oe_force[62], pn_hle_hid_force[41];
 
 // ---------- The rest of the host ----------
 dm_game_profile_t g_profile; static uint8_t events[8][0x80]; static int real_clock, waits; static volatile int leaves_late;
-uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return real_clock ? (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec : 0; }
+// Both script workers read the clock before parsing even an invalid entry. Hold
+// that first read until the calling thread has bound and cleared the event.
+static pthread_mutex_t script_clock = PTHREAD_MUTEX_INITIALIZER;
+uint64_t now_ns(void) {
+    if (!real_clock) return 0;
+    struct timespec t;
+    pthread_mutex_lock(&script_clock);
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    pthread_mutex_unlock(&script_clock);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
 static void arg(const void *p) { uintptr_t d = (uintptr_t)p - (uintptr_t)events; if (d < sizeof events) TRACE(" e%d", (int)(d / 0x80)); else TRACE(" queue's"); }   // (each side has its own event of the queue)
 static int quiet; int hle_signal_bound_system_event(void *ev) { (void)ev; TRACE("<style>"); return 1; }
 void hle_bind_system_event(void *ev, int autoclear) { if (quiet) return; TRACE("<bind"); arg(ev); TRACE(" %d>", autoclear); }
@@ -104,7 +114,12 @@ static void parameter(int rust, const void *a) {
 static void cut_parameter(int rust, const void *a) { begin(rust, &(setup){.mode = 1}); char p[200]; snprintf(p, sizeof p, "%s/five", folder); env("DM_LAUNCH_PARAM", p); uint8_t buf[8] = {0}; TRACE("%u", CALL(unsigned, "_ZN2nn2oe21TryPopLaunchParameterEPmPvm", (size_t *, uint8_t *, size_t))(NULL, buf, *(const size_t *)a)); dump("", buf, 8); }
 static void scripted(int rust, const void *a) {
     const char *const *s = a; begin(rust, &(setup){.mode = 1}); real_clock = 1; env("DM_OE_SCRIPT", s[0]); CALL(void, "_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", (unsigned))(1); CALL(void, "_ZN2nn2oe42SetGraphicsScaleChangedNotificationEnabledEb", (unsigned))(1);
-    uint32_t m = 0; CALL(void *, "_ZN2nn2oe27GetNotificationMessageEventEv", (void))(); usleep(400000); while (CALL(unsigned, "_ZN2nn2oe25TryPopNotificationMessageEPj", (uint32_t *))(&m)) TRACE("message %u\n", m);
+    uint32_t m = 0;
+    pthread_mutex_lock(&script_clock);
+    CALL(void *, "_ZN2nn2oe27GetNotificationMessageEventEv", (void))();
+    pthread_mutex_unlock(&script_clock);
+    usleep(400000);
+    while (CALL(unsigned, "_ZN2nn2oe25TryPopNotificationMessageEPj", (uint32_t *))(&m)) TRACE("message %u\n", m);
 }
 static void no_applet(int rust, const void *a) { begin(rust, &(setup){.mode = 1}); if (*(const int *)a) EITHER(dm_focus_set)(4); EITHER(dm_applet_leave)(); }
 static void put(const char *name, size_t n) { char p[200]; snprintf(p, sizeof p, "%s/%s", folder, name); FILE *f = fopen(p, "wb"); for (size_t i = 0; i < n; i++) fputc((int)(i * 7 & 255), f); fclose(f); }
@@ -117,7 +132,10 @@ int main(void) {
     snprintf(folder, sizeof folder, "/tmp/compare_oe.XXXXXX"); if (!mkdtemp(folder)) return 2; put("five", 5), put("empty", 0), put("most", 4096), put("more", 4097);
     static const char *const files[] = {NULL, "", "none", "/five", "/empty", "/most", "/more", "/gone", "/."}; for (int i = 0; i < 9; i++) same_trace("launch parameter", parameter, &files[i], i < 3 ? "0 00 00 00 0 0" : i == 3 || i == 5 ? "bytes from" : "[RED]", 0);
     for (size_t n = 4; n < 7; n++) same_trace("a small buffer", cut_parameter, &n, n < 5 ? "longer than 4 bytes" : "5 bytes from", 0);
-    static const char *const scripts[] = {"focus=3@0,focus=1@0.05,opmode=0@0.1,gscale=2@0.15,,gscale=-1@0.2,bg=1@0.25,bg=0@0.3", "opmode=1@0,focus=2@-4", "focus=1", "sleep=1@0"}; for (int i = 0; i < 4; i++) same_trace_of_threads("DM_OE_SCRIPT", scripted, &scripts[i], i < 2 ? "message 15" : "DM_OE_SCRIPT", i > 1);
+    static const char *const scripts[] = {"focus=3@0,focus=1@0.05,opmode=0@0.1,gscale=2@0.15,,gscale=-1@0.2,bg=1@0.25,bg=0@0.3", "opmode=1@0,focus=2@-4", "focus=1", "sleep=1@0"};
+    for (int i = 0; i < 2; i++) same_trace_of_threads("DM_OE_SCRIPT", scripted, &scripts[i], "message 15", 0);
+    same_trace("DM_OE_SCRIPT", scripted, &scripts[2], "should be key=value@seconds", 1);
+    same_trace("DM_OE_SCRIPT", scripted, &scripts[3], "unknown key", 1);
     for (int i = 0; i < 2; i++) same_trace("not an applet", no_applet, &i, i ? "invalid state 4" : "without dm_applet_enter", 1);
     char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", folder); if (system(cmd)) return 2;
     return done("oe");
