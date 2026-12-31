@@ -22,7 +22,7 @@ class CloudLaunch(unittest.TestCase):
         self.assertIn("savePlayed != null && testSave == null && !dev.peanuts.build.ShaderCapture.active", game)
         bridge = (JAVA / "app/SaveCloudBridge.java").read_text(encoding="utf-8")
         self.assertIn("SaveStore.inUse(base)", bridge)
-        self.assertIn("UserSaves.locked(c, game, save", bridge)
+        self.assertIn("UserSaves.locked(base, save", bridge)
 
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "requires JDK")
     def test_cross_process_handoff_and_busy_resume(self):
@@ -31,7 +31,7 @@ class CloudLaunch(unittest.TestCase):
             for name, text in STUBS.items():
                 (d / (name.rsplit(".", 1)[1] + ".java")).write_text(
                     "package " + name.rsplit(".", 1)[0] + ";\n" + text, encoding="utf-8")
-            sources = ["CloudSaveAutoSync", "CloudSaveEntry", "CloudSaveState", "CloudSaveCapability", "CloudJson"]
+            sources = ["CloudSaveAutoSync", "CloudUpload", "CloudSaveText", "CloudSaveEntry", "CloudSaveState", "CloudSaveCapability", "CloudJson"]
             subprocess.run(["javac", "-encoding", "UTF-8", "-d", tmp, *map(str, d.glob("*.java")),
                             *(str(CLOUD / (s + ".java")) for s in sources)], check=True)
             subprocess.run(["java", "-cp", tmp, "dev.peanuts.cloud.Probe"], check=True, timeout=20)
@@ -39,6 +39,7 @@ class CloudLaunch(unittest.TestCase):
 
 STUBS = {
     "android.content.Context": """public class Context {
+        public java.io.File getCacheDir(){throw new AssertionError("no previous save");}
         public Context getApplicationContext() { return this; }
         public <T> T getSystemService(Class<T> type) { return null; }
     }""",
@@ -92,12 +93,16 @@ STUBS = {
         public static void i(String k,String v){}
     }""",
     "dev.peanuts.app.SaveCloudArchive": """public class SaveCloudArchive implements AutoCloseable {
+        public static class UnreadableBackup extends java.io.IOException {}
         public java.io.File file=new java.io.File("archive");
         public void close(){}
     }""",
     "dev.peanuts.app.SaveCloudBridge": """import java.io.*;
     import java.util.concurrent.*;
     public class SaveCloudBridge {
+        public static void keepPrevious(Object a,String uid,String title,String provider,File f,String hash){
+            throw new AssertionError("no previous save");
+        }
         public static volatile Thread worker;
         public static CountDownLatch allow=new CountDownLatch(1);
         public static CountDownLatch inspecting=new CountDownLatch(1);
@@ -147,6 +152,11 @@ STUBS = {
             return new CloudSaveBackend();
         }
     }
+    class CloudDownload implements AutoCloseable {
+        File file;
+        CloudDownload(File directory){throw new AssertionError("no previous save");}
+        public void close(){}
+    }
     class CloudSaveBackend {
         enum Kind { FOLDER }
         static class Result<T> { boolean ok=true; T value; String errorCode; }
@@ -160,6 +170,7 @@ STUBS = {
             Result<List<CloudSaveEntry>> r=new Result<>(); r.value=Collections.emptyList(); return r;
         }
         Result<List<CloudSaveEntry>> listForTitle(Context c,String uid,String title){return list(c,uid);}
+        Result<Void> download(Context c,String uid,String tid,File f){throw new AssertionError("no previous save");}
         Result<Void> upload(Context c,String uid,String tid,File f,CloudSaveEntry entry){
             if(!uid.equals("B") || !tid.equals("0100000000000000"))throw new AssertionError("wrong provider");
             uploads++;
