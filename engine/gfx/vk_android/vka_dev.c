@@ -640,9 +640,9 @@ static int init_once(void) {
                   V.task_groups = pmesh.maxTaskWorkGroupCount[0]; V.mesh_groups = pmesh.maxMeshWorkGroupCount[0]; }
     {
         int me = DEV_CFG(dev.mesh_emu, -1);
-        V.cs_groups = V.props.limits.maxComputeWorkGroupCount[0];   // compute through vka_memu.c (peanuts-docs/reference/rendering.md "Mesh draws through compute")
+        V.cs_groups = V.props.limits.maxComputeWorkGroupCount[0];   // compute through rt-vk-backend diag/host/memu.rs (peanuts-docs/reference/rendering.md "Mesh draws through compute")
         V.memu = me >= 0 ? (me != 0) : !V.task;
-        if (V.memu) VLOG("mesh draws through compute (vka_memu.c): %s", me >= 0 ? "DM_VK_MESH_EMU=1" : V.mesh ? "the device has mesh shaders but no task shaders" : "the device has no mesh shaders (DM_VK_MESH_EMU=0: skipped instead)");
+        if (V.memu) VLOG("mesh draws through compute (rt-vk-backend diag/host/memu.rs): %s", me >= 0 ? "DM_VK_MESH_EMU=1" : V.mesh ? "the device has mesh shaders but no task shaders" : "the device has no mesh shaders (DM_VK_MESH_EMU=0: skipped instead)");
     }
     VLOG("mesh shading (NVN2 task and mesh programs): %s", V.task ? "on" : V.mesh ? "mesh shaders only (no taskShader)" : !mesh_ext ? "not on this device" : !x_mesh ? (mesh_qcom ? "off on Qualcomm's driver: mesh draws through compute (its mesh pipelines draw foliage wrong; DM_VK_MESH=1 takes them)" : "off (DM_VK_MESH=0)") : "extension without the mesh stage");
     if (V.mesh) VLOG("mesh shading limits: workgroups mesh %u / task %u invocations, mesh output %u vertices / %u primitives / %u components / %u bytes, task payload %u bytes, mesh shared %u bytes",

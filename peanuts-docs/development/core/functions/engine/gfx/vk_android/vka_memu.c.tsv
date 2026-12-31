@@ -1,3 +1,19 @@
 kind	name	function	commit	fate	where	test	why
-function	arena_free		526d5fe78b	gone			replaced by single shared mesh arena (g_big, fence-retired g_old ring, and per-sub control buffers) in vka_memu.c
-function	arena_make		526d5fe78b	gone			replaced by single shared mesh arena allocation and doubling growth (big_grow) in vka_memu.c
+function	arena_free		526d5fe78b	gone			replaced by single shared mesh arena (g_big, fence-retired g_old ring, and per-sub control buffers) (now rt-vk-backend diag/host/memu.rs)
+function	arena_make		526d5fe78b	gone			replaced by single shared mesh arena allocation and doubling growth (big_grow) (now rt-vk-backend diag/host/memu.rs)
+function	arena_ctl			moved	crates/rt-vk-backend/src/diag/host/memu.rs::Buffer.new	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	big_grow			moved	crates/rt-vk-backend/src/diag/host/memu.rs::Arenas.grow	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	buf_free			moved	crates/rt-vk-backend/src/diag/host/memu.rs::Buffer.free	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	derive			moved	crates/rt-vk-backend/src/diag/host/memu.rs::derive	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	make_module			moved	crates/rt-vk-backend/src/diag/host/memu.rs::make_module	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	old_reap			moved	crates/rt-vk-backend/src/diag/host/memu.rs::Arenas.begin	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	stage_name			moved	crates/rt-vk-backend/src/diag/host/memu.rs::stage_name	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_arena			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_arena	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_by_key			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_by_key	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_cs_of			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_cs_of	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_helpers			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_helpers	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_of			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_of	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_retire			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_retire	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_stats			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_stats	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_vs_feeds			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_vs_feeds	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	
+function	vka_memu_vs_of			moved	crates/rt-vk-backend/src/diag/host/memu.rs::vka_memu_vs_of	tests/test_memu_host_old_c.py::TestMemuHostOldC.test_same_calls_as_the_old_c	

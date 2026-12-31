@@ -72,6 +72,7 @@ functions! {
     vkBeginCommandBuffer(cmd: Handle, info: *const BeginInfo) -> i32;
     vkEndCommandBuffer(cmd: Handle) -> i32;
     vkQueueSubmit(queue: Handle, n: u32, info: *const SubmitInfo, fence: u64) -> i32;
+    vkCmdFillBuffer(cmd: Handle, buffer: u64, offset: u64, size: u64, word: u32);
     vkCreateFence(device: Handle, info: *const FenceInfo, a: Alloc, out: *mut u64) -> i32;
     vkDestroyFence(device: Handle, fence: u64, a: Alloc);
     vkWaitForFences(device: Handle, n: u32, fences: *const u64, all: u32, ns: u64) -> i32;
@@ -133,6 +134,7 @@ pub(super) struct Features {
 pub(super) const OCCLUSION_QUERY_PRECISE: usize = 23;
 pub(super) const STORAGE_IMAGE_EXTENDED_FORMATS: usize = 29;
 pub(super) const STORAGE_IMAGE_WRITE_ANY: usize = 32;
+pub(super) const SHADER_CLIP_DISTANCE: usize = 37;
 
 /// The features of the replay's device.
 pub(super) fn features() -> [u32; 55] {

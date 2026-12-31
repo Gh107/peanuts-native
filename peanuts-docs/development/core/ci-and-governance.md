@@ -314,7 +314,7 @@ Peanuts Native maintains explicit license boundaries across its inherited base a
 |---|---|---|
 | Upstream base (`nxnative` / `Swap2-Native`) | `MIT` | Preserved in [LICENSE](../../../LICENSE) and retained on unmodified MIT files |
 | Rust Core Workspace (`crates/`) & `davdxpx/pnk-crates` | `GPL-3.0-only` | Declared in [crates/Cargo.toml](../../../crates/Cargo.toml) (`license = "GPL-3.0-only"`, `Copyright (C) 2026 davdxpx`), enforced per-file by `check_copyright_headers.py` |
-| GPL runtime & translator modules (`lsfg`, `libdmsh_xlate.so`, `vka_memu.c`, `ooz`) | `GPL-3.0-or-later` | Detailed in [app/NOTICE.md](../../../app/NOTICE.md); linking these and `crates/` makes the distributed Android APK and `libnxhost.so` a GPL-3.0 work as a whole |
+| GPL runtime & translator modules (`lsfg`, `libdmsh_xlate.so`, `rt-pso` / `rt-vk-backend` `memu`, `ooz`) | `GPL-3.0-or-later` | Detailed in [app/NOTICE.md](../../../app/NOTICE.md); linking these and `crates/` makes the distributed Android APK and `libnxhost.so` a GPL-3.0 work as a whole |
 | Third-party attributions | Upstream notices | Isolated under `third_party/`, `NOTICE`, `THIRD_PARTY_NOTICES*`, and [app/NOTICE.md](../../../app/NOTICE.md) |
 
 ## Authorship and governance attribution

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Compiles the mesh emulation's helper passes (memu_setup.comp, memu_dist.comp: GLSL written for vka_memu_abi.h, not game code) to SPIR-V 1.3 with glslangValidator and
-# writes them as word arrays into ../vka_memu_helpers_spv.h, which vka_memu.c includes. Run it after changing a pass or vka_memu_abi.h; needs glslangValidator and spirv-val
+# writes them as word arrays into ../vka_memu_helpers_spv.h, which rt-vk-backend/build.rs reads. Run it after changing a pass or vka_memu_abi.h; needs glslangValidator and spirv-val
 import os, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

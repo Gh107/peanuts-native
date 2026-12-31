@@ -34,7 +34,6 @@ TRACK_B_C_FILES = (
     "vka_draw.c",
     "vka_exec.c",
     "vka_enc.c",
-    "vka_memu.c",
     "vka_mem.c",
     "vka_sparse.c",
     "vka_shader.c",

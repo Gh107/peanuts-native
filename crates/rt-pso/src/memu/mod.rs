@@ -28,7 +28,7 @@ mod build;
 mod compute;
 mod layout;
 mod module;
-mod replay;
+pub mod replay;
 
 pub use crate::PnMemuLayout;
 pub use compute::compute;

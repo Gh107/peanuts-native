@@ -35,7 +35,7 @@ const CLAIM_BINDING: u32 = 255;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbShaderHost {
-    /// `multiViewport`; mesh draws go through compute (`vka_memu.c`), whose shaders get no module of their own.
+    /// `multiViewport`; mesh draws go through compute (`diag/host/memu.rs`), whose shaders get no module of their own.
     pub multi_viewport: bool,
     pub mesh_compute: bool,
     /// A shader's images are viewed in the formats it declares (`DM_VK_IMG_DECL`). Not on Qualcomm's driver (512.676, Adreno
@@ -79,7 +79,7 @@ pub struct PnVkbReplayShader {
     pub c1_size: u64,
     /// Refused: it has no module.
     pub refused: i32,
-    /// `vka_memu_sh`
+    /// `Emulation` (`diag/host/memu.rs`)
     pub mesh: *mut c_void,
     pub mesh_form: u8,
     /// Its library entry's hash, for the pipeline cache's stamp; 0: it is not in the library.

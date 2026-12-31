@@ -76,7 +76,7 @@ pub struct PnVkbAheadHost {
             out: *mut PnVkbLayout,
         ) -> bool,
     >,
-    /// The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`vka_memu.c`).
+    /// The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`diag/host/memu.rs`).
     pub mesh_form: Option<unsafe extern "C" fn(key: u64) -> bool>,
     /// Whether a mesh shader's vertex shader writes what this pixel shader reads; true for every other one.
     pub feeds: Option<

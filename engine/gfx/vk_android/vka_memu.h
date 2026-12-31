@@ -6,19 +6,11 @@
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
 #include "vka_memu_spv.h"
-#include "../nvn/dmsh_abi_vk.h"
 struct vka_shader;
-// A task or mesh shader's emulation: its layout and, made at first use, its compute forms (by GL depth) and the vertex shader of its output
-typedef struct vka_memu_sh {
-    int state;                       // 1 usable, -1 refused (logged once)
-    PnMemuLayout L;
-    uint32_t nsb;                    // its storage buffer descriptors (with the emulation's two: within maxPerStageDescriptorStorageBuffers)
-    dmsh_vk_entry ce, ve;            // the entries of its compute form (the stage compute) and of its vertex shader (no binding)
-    struct vka_shader *cs[2], *vs;
-} vka_memu_sh;
-#define VKA_MEMU_KEY_CS 0x4d454d555f43535full   // a compute form's key: the shader's key XOR this (XOR VKA_MEMU_KEY_GL for GL depth): no library key
-#define VKA_MEMU_KEY_GL 0x00000000474c3130ull
-#define VKA_MEMU_KEY_VS 0x4d454d555f56535full
+typedef const PnMemuLayout vka_memu_sh;   // what the draws read of a task or mesh shader's emulation; memu.rs has the rest
+#define VKA_MEMU_KEY_CS PN_VKB_MEMU_KEY_CS   // a compute form's key: the shader's key XOR this (XOR VKA_MEMU_KEY_GL for GL depth): no library key
+#define VKA_MEMU_KEY_GL PN_VKB_MEMU_KEY_GL
+#define VKA_MEMU_KEY_VS PN_VKB_MEMU_KEY_VS
 vka_memu_sh *vka_memu_of(struct vka_shader *s);                 // NULL: s cannot be drawn through compute (logged)
 struct vka_shader *vka_memu_cs_of(struct vka_shader *s, int gl); // its compute form, NULL = not made (logged)
 struct vka_shader *vka_memu_vs_of(struct vka_shader *s);         // its vertex shader (a mesh shader's), NULL = not made

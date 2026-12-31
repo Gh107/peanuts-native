@@ -175,7 +175,7 @@ const RESTART: &[&str] = &[
     "DM_VK_DEPTH_ONLY_BLEND", // read at pipeline creation (vka_pso.c pstate_fill)
     "DM_VK_FD_ALIAS",   // the exported alias, chosen when the device is made (vka_fd_alias.h)
     "DM_VK_DISP_OBJ", // its table is made at the first dispatch (crates/rt-vk-backend diag/dispatch.rs)
-    "DM_VK_MESH_PAYLOAD_DIRECT", // read when a mesh shader's compute form is made (vka_memu.c)
+    "DM_VK_MESH_PAYLOAD_DIRECT", // read when a mesh shader's compute form is made (diag/host/memu.rs)
 ];
 
 /// Switches the replay reads again after a change (`VKA_ENV`, or at use); a table, so the log line can say which kind a key is.

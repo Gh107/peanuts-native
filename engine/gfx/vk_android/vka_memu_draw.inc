@@ -121,8 +121,8 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
         if (!E->vs || !E->mcs || (ts && !E->tcs)) return 1;
         if (!memu_pipe(E->mcs, &E->ml, &E->mp)) return 1;
         if (ts && !memu_pipe(E->tcs, &E->tl, &E->tp)) return 1;
-        pn_pso_memu_record(&mi->L, r);
-        r[VKA_MEMU_R_FLAGS] |= ts ? VKA_MEMU_F_TASK : 0; r[VKA_MEMU_R_WT] = ts ? ti->L.payload_words : 0;
+        pn_pso_memu_record(mi, r);
+        r[VKA_MEMU_R_FLAGS] |= ts ? VKA_MEMU_F_TASK : 0; r[VKA_MEMU_R_WT] = ts ? ti->payload_words : 0;
         r[VKA_MEMU_R_MAXG] = V.cs_groups < 65535 ? V.cs_groups : 65535;
         if (dw->ind) {   // {count, first}, as the GPU holds it now
             VkBuffer b; VkDeviceSize o;
@@ -130,7 +130,7 @@ int vka_memu_batch(int phase, const vka_dstate *d, const p_draw *dw, const uint8
             VkBufferCopy c = {o, MB.rec.off + ((VkDeviceSize)E->rec * VKA_MEMU_REC_WORDS + VKA_MEMU_R_COUNT) * 4, pn_vkb_mesh_memu_copy_bytes(dw->instances)};
             vk.vkCmdCopyBuffer(g_cb, b, MB.rec.buf, 1, &c);
         } else { r[VKA_MEMU_R_COUNT] = dw->count > 0 ? (uint32_t)dw->count : 0; r[VKA_MEMU_R_FIRST] = dw->first > 0 ? (uint32_t)dw->first : 0; }
-        E->indexed = mi->L.indexed; E->points = mi->L.points; E->ok = 1; MB.ntask += ts != NULL;
+        E->indexed = mi->indexed; E->points = mi->points; E->ok = 1; MB.ntask += ts != NULL;
         MB.rw |= (bf >> 1) & 1;
         return 1;
     }

@@ -18,7 +18,23 @@ fn array(source: &str) -> String {
     format!("&{words:?}")
 }
 
+/// The mesh emulation's helper passes (engine/gfx/vk_android/memu/spv.py).
+fn helpers() {
+    let path = "../../engine/gfx/vk_android/vka_memu_helpers_spv.h";
+    println!("cargo:rerun-if-changed={path}");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let source = fs::read_to_string(path).unwrap();
+    for (name, file) in [
+        ("SPV_MEMU_SETUP", "memu_setup.rs"),
+        ("SPV_MEMU_DIST", "memu_dist.rs"),
+    ] {
+        let (_, from) = source.split_once(name).unwrap();
+        fs::write(out.join(file), array(from)).unwrap();
+    }
+}
+
 fn main() {
+    helpers();
     let dir = "../../engine/gfx/vk_android/fsr3";
     println!("cargo:rerun-if-changed={dir}");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

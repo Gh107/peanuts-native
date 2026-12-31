@@ -349,7 +349,7 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
     vka_prog_put(p->serial, out);
     return 1;
 }
-// A task / mesh shader's base words for its compute form (vka_memu.c). malloc'd
+// A task / mesh shader's base words for its compute form (rt-vk-backend diag/host/memu.rs). malloc'd
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn) {
     PnModuleShader sh = words_of(s);
     PnModuleMade o;

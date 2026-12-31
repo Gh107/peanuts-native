@@ -10,6 +10,7 @@ mod dlss;
 mod frame_replay;
 mod fsr3;
 mod live;
+mod memu;
 mod nanscan;
 mod perf;
 mod png;

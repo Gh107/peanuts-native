@@ -645,6 +645,16 @@ extern int g_vattr_clear;
 #define PN_VKB_MESH_IND_3D 3
 
 /**
+ * The key of a task or mesh shader's compute form is the shader's with this in it, and the second for GL depth; that of the
+ * vertex shader of its output has the third. No library has such keys.
+ */
+#define PN_VKB_MEMU_KEY_CS 5567941543379293023
+
+#define PN_VKB_MEMU_KEY_GL 1196175664
+
+#define PN_VKB_MEMU_KEY_VS 5567941543380538207
+
+/**
  * Non-indexed quad records converted together before the render pass.
  */
 #define PN_VKB_QUAD_BATCH 256
@@ -3961,7 +3971,7 @@ typedef struct PnVkbAheadHost {
                    bool compute,
                    struct PnVkbLayout *out);
     /**
-     * The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`vka_memu.c`).
+     * The key is a compute form's or vertex shader's of a mesh draw that goes through compute (`diag/host/memu.rs`).
      */
     bool (*mesh_form)(uint64_t key);
     /**
@@ -4198,7 +4208,7 @@ typedef struct PnVkbConstants {
  */
 typedef struct PnVkbShaderHost {
     /**
-     * `multiViewport`; mesh draws go through compute (`vka_memu.c`), whose shaders get no module of their own.
+     * `multiViewport`; mesh draws go through compute (`diag/host/memu.rs`), whose shaders get no module of their own.
      */
     bool multi_viewport;
     bool mesh_compute;
@@ -4244,7 +4254,7 @@ typedef struct PnVkbReplayShader {
      */
     int32_t refused;
     /**
-     * `vka_memu_sh`
+     * `Emulation` (`diag/host/memu.rs`)
      */
     void *mesh;
     uint8_t mesh_form;

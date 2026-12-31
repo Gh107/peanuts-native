@@ -31,6 +31,11 @@ pub const PN_VKB_PRIM_MESH: i32 = 0x100;
 /// `PDraw::instances` marker on an indirect mesh draw (`prim == PN_VKB_PRIM_MESH`, `ind != 0`) indicating a 3D `{x, y, z}`
 /// record (12 bytes) instead of a 1D `{count, first}` record (8 bytes). Matches `MESH_INDIRECT_3D` in `rt-nvn`.
 pub const PN_VKB_MESH_IND_3D: i32 = 3;
+/// The key of a task or mesh shader's compute form is the shader's with this in it, and the second for GL depth; that of the
+/// vertex shader of its output has the third. No library has such keys.
+pub const PN_VKB_MEMU_KEY_CS: u64 = 0x4d45_4d55_5f43_535f;
+pub const PN_VKB_MEMU_KEY_GL: u64 = 0x474c_3130;
+pub const PN_VKB_MEMU_KEY_VS: u64 = 0x4d45_4d55_5f56_535f;
 /// Return points of a look: the replay follows calls 16 deep.
 const RETURNS: usize = 17;
 /// Records a look goes over at most.

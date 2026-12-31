@@ -51,11 +51,25 @@ pub unsafe extern "C" fn vka_memu_cs_ex(
     let mut mode = 0;
     // SAFETY: the caller supplies the buffers and mode is writable.
     let out = unsafe { pn_pso_memu_cs(w, nw, flags, &mut mode, out_nw, err, errn) };
-    if !out.is_null() && mode != 0 {
-        let counter = if mode == 1 { &DIRECT } else { &FALLBACK };
-        counter.fetch_add(1, Relaxed);
+    if !out.is_null() {
+        count(mode);
     }
     out
+}
+
+/// [`vka_memu_cs_ex`] for the replay's Rust.
+pub fn compute_form(w: &[u32], direct: bool) -> Result<Vec<u32>, String> {
+    let (module, mode) = super::compute::convert(w, direct)?;
+    count(mode);
+    Ok(module)
+}
+
+fn count(mode: u32) {
+    match mode {
+        0 => {}
+        1 => _ = DIRECT.fetch_add(1, Relaxed),
+        _ => _ = FALLBACK.fetch_add(1, Relaxed),
+    }
 }
 
 /// # Safety
