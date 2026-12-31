@@ -117,7 +117,7 @@ int main(void) {
     snprintf(folder, sizeof folder, "/tmp/compare_oe.XXXXXX"); if (!mkdtemp(folder)) return 2; put("five", 5), put("empty", 0), put("most", 4096), put("more", 4097);
     static const char *const files[] = {NULL, "", "none", "/five", "/empty", "/most", "/more", "/gone", "/."}; for (int i = 0; i < 9; i++) same_trace("launch parameter", parameter, &files[i], i < 3 ? "0 00 00 00 0 0" : i == 3 || i == 5 ? "bytes from" : "[RED]", 0);
     for (size_t n = 4; n < 7; n++) same_trace("a small buffer", cut_parameter, &n, n < 5 ? "longer than 4 bytes" : "5 bytes from", 0);
-    static const char *const scripts[] = {"focus=3@0,focus=1@0.05,opmode=0@0.1,gscale=2@0.15,,gscale=-1@0.2,bg=1@0.25,bg=0@0.3", "opmode=1@0,focus=2@-4", "focus=1", "sleep=1@0"}; for (int i = 0; i < 4; i++) same_trace("DM_OE_SCRIPT", scripted, &scripts[i], i < 2 ? "message 15" : "DM_OE_SCRIPT", i > 1);
+    static const char *const scripts[] = {"focus=3@0,focus=1@0.05,opmode=0@0.1,gscale=2@0.15,,gscale=-1@0.2,bg=1@0.25,bg=0@0.3", "opmode=1@0,focus=2@-4", "focus=1", "sleep=1@0"}; for (int i = 0; i < 4; i++) same_trace_of_threads("DM_OE_SCRIPT", scripted, &scripts[i], i < 2 ? "message 15" : "DM_OE_SCRIPT", i > 1);
     for (int i = 0; i < 2; i++) same_trace("not an applet", no_applet, &i, i ? "invalid state 4" : "without dm_applet_enter", 1);
     char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", folder); if (system(cmd)) return 2;
     return done("oe");
