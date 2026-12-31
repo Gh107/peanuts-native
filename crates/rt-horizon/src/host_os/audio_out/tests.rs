@@ -461,11 +461,9 @@ fn a_stop_gives_every_block_back() {
     let event = Event::default();
     let output = Box::leak(bare(2, &event));
     let (queue, released) = (&output.queue, &output.released);
-    for at in [&queue.head, &queue.tail] {
+    // Both rings start empty with every issued buffer already collected.
+    for at in [&queue.head, &queue.tail, &released.head, &released.tail] {
         at.store(u32::MAX - 2, SeqCst);
-    }
-    for at in [&released.head, &released.tail] {
-        at.store(u32::MAX - 1, SeqCst);
     }
     let mut samples = [[1i16; 4]; 5];
     let mut blocks: Vec<_> = samples.iter_mut().map(|s| block(s)).collect();
