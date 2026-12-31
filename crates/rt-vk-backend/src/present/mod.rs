@@ -10,6 +10,7 @@ mod crop;
 mod fg_state;
 mod guest_crop;
 mod guest_ext;
+mod guest_wsi;
 mod options;
 mod overlay;
 mod pane;

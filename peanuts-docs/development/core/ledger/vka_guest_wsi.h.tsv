@@ -1,3 +1,3 @@
 line	ref	note	disposition	proof	phase	function
-1	note	under the window mutex. Invalidating the generation rejects new work while surfaceDestroyed drains in-flight WSI calls. Vulkan handles remain owned by the guest.	open		intake	
+1	note	under the window mutex. Invalidating the generation rejects new work while surfaceDestroyed drains in-flight WSI calls. Vulkan handles remain owned by the guest.	test	crates/rt-vk-backend/src/present/guest_wsi.rs::replaced_window_rejects_old_surfaces_and_swapchains
 -	PEANUTS	PEANUTS: under the window mutex. Invalidating the generation rejects new work while surfaceDestroyed drains in-flight WSI calls. Vulkan handles remain owned by the guest.	obsolete	upstream #3464 stripped PEANUTS prefix; tracked open in this ledger		

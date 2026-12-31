@@ -34,8 +34,7 @@ __attribute__((weak)) void dm_guest_frame_tick(void) {}   // rt-nvn host/frame.r
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
 __attribute__((weak)) int peanuts_ovl_corner(int slot, int dflt);   // the stats block's corner chosen in the launcher (crates/rt-companion/src/graph.rs); absent in a build without engine/peanuts
 // ---------- The window ----------
-#include "vka_guest_wsi.h"  // the guest swapchain may reference the window without an NVN present thread.
-static guest_window_state g_guest_window;
+static PnVkbGuestWindow g_guest_window;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pcv = PTHREAD_COND_INITIALIZER;
 static ANativeWindow *g_win_new; static uint64_t g_win_gen, g_win_ack;   // set by nxhost_set_window; the present thread takes it and acknowledges the generation
@@ -52,7 +51,7 @@ void nxhost_set_window(ANativeWindow *w) {
     // thread starts with it and takes the window from g_win_new (window_take), so a window that came first waits there.
     pthread_mutex_lock(&g_pmu);
     if (w != g_win_new) {  // never submit against a replaced guest window.
-        guest_window_invalidate(&g_guest_window);
+        pn_vkb_guest_window_invalidate(&g_guest_window);
         while (g_guest_window.users) pthread_cond_wait(&g_pcv, &g_pmu);
         g_guest_window.available = w != NULL;
     }
@@ -75,7 +74,7 @@ void nxhost_set_window(ANativeWindow *w) {
 ANativeWindow *vka_guest_acquire_window(uint64_t *epoch) {
     pthread_mutex_lock(&g_pmu);
     *epoch = g_guest_window.epoch;
-    ANativeWindow *w = !g_thread_up && g_win_new && guest_window_enter(&g_guest_window, *epoch) ? g_win_new : NULL;
+    ANativeWindow *w = !g_thread_up && g_win_new && pn_vkb_guest_window_enter(&g_guest_window, *epoch) ? g_win_new : NULL;
     if (w) ANativeWindow_acquire(w);
     pthread_mutex_unlock(&g_pmu);
     return w;
@@ -83,7 +82,7 @@ ANativeWindow *vka_guest_acquire_window(uint64_t *epoch) {
 
 ANativeWindow *vka_guest_begin_wsi(uint64_t epoch) {
     pthread_mutex_lock(&g_pmu);
-    ANativeWindow *w = !g_thread_up && guest_window_enter(&g_guest_window, epoch) ? g_win_new : NULL;
+    ANativeWindow *w = !g_thread_up && pn_vkb_guest_window_enter(&g_guest_window, epoch) ? g_win_new : NULL;
     pthread_mutex_unlock(&g_pmu);
     return w;
 }

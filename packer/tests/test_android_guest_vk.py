@@ -1,7 +1,5 @@
 # the Android loader advertises and consumes Android WSI, never Switch VI.
 import hashlib
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,34 +10,6 @@ import pack_android   # noqa: E402
 
 
 class GuestVulkan(unittest.TestCase):
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
-    def test_extension_translation(self):
-        root = Path(__file__).resolve().parents[2]
-        code = r'''
-#include <assert.h>
-#include "vka_guest_wsi.h"
-int main(void) {
-    guest_window_state w = {0};
-    guest_window_invalidate(&w); w.available = 1;
-    uint64_t old_surface = w.epoch, old_swap = w.epoch;
-    assert(guest_window_enter(&w, old_swap));  // one present is in the driver
-    guest_window_invalidate(&w);
-    assert(w.users == 1 && !guest_window_enter(&w, old_swap));  // teardown drains, no new present or acquire
-    --w.users;
-    assert(!guest_window_enter(&w, old_surface));
-    guest_window_invalidate(&w); w.available = 1;  // Android supplies another window
-    assert(!guest_window_enter(&w, old_surface) && !guest_window_enter(&w, old_swap));
-    assert(guest_window_enter(&w, w.epoch));  // a newly bound guest surface/swapchain works
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory() as tmp:
-            src, exe = Path(tmp) / 'wsi.c', Path(tmp) / 'wsi'
-            src.write_text(code)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-I', str(root / 'engine/gfx/vk_android'),
-                            '-I', str(root / 'third_party/vulkan-headers/include'), str(src), '-o', str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
-
     def test_packer_bank(self):
         # pack_android.verified_guest_bank: a profile without guest_spirv keeps the NVN path; a wrong build, range or digest stops the pack.
         class G:
