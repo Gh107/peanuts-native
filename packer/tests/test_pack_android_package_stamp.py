@@ -66,13 +66,15 @@ class PackageStamp(unittest.TestCase):
                 self.assertFalse(pack_android.package_stamp(self.lib).exists())
         self.assertTrue(self.pack(built=True))
 
-    def pack(self, built):
+    def pack(self, built, child=None):
         """pack_shaders with a library whose profile inputs are current; → whether it started the library build"""
         root = Path(self.d.name); started = []
         args = argparse.Namespace(shader_cache=root / 'cache', shader_pkg=self.pkg, shader_python=None, in_process=False, J=1)
         g = argparse.Namespace(id='test', dir=root / 'profile')
         def run(cmd, env):
-            started.append(cmd); return argparse.Namespace(returncode=1)
+            started.append(cmd)
+            if child: return child(Path(cmd[cmd.index('vulkan') + 1]))
+            return argparse.Namespace(returncode=1)
         with patch.multiple(pack_android, require_shaders=lambda g: None, vk_chain=lambda: 'test', library_current=lambda *a: True,
                             lib_stamp=lambda l: {'game': 'test', 'inputs': 'x'}, shader_python=lambda p: 'python', child_env=lambda **kw: kw,
                             peanuts_env=lambda s: {}, selected_keys=lambda p: None, absent_optional=lambda *a: set()), \
@@ -81,6 +83,30 @@ class PackageStamp(unittest.TestCase):
                 with self.assertRaisesRegex(pack_android.Error, 'exit code 1'): pack_android.pack_shaders(args, g, root / 'game', root / 'out', root / 'v')
             else: pack_android.pack_shaders(args, g, root / 'game', root / 'out', root / 'v')
         return bool(started)
+
+    def test_package_changes_during_build_never_authorize_reuse(self):
+        self.stamp()
+        write(self.pkg / 'pkg' / 'b.bin', b'new')
+        def mutate(snapshot):
+            self.assertNotEqual(snapshot, self.pkg)
+            self.assertFalse(pack_android.package_current(self.lib, self.pkg))
+            write(self.pkg / 'pkg' / 'b.bin', b'edited')
+            self.assertEqual((snapshot / 'pkg' / 'b.bin').read_bytes(), b'new')
+            return argparse.Namespace(returncode=0)
+        with self.assertRaisesRegex(pack_android.Error, 'changed during translation'):
+            self.pack(False, mutate)
+        self.assertFalse(pack_android.package_current(self.lib, self.pkg))
+        self.assertTrue(self.pack(False, lambda _: argparse.Namespace(returncode=0)))
+        self.assertTrue(pack_android.package_current(self.lib, self.pkg))
+
+    def test_interrupted_replacement_invalidates_the_previous_package(self):
+        self.stamp()
+        extra = self.pkg / 'pkg' / 'b.bin'
+        write(extra, b'added')
+        self.assertTrue(self.pack(True))
+        extra.unlink()
+        self.assertFalse(pack_android.package_current(self.lib, self.pkg))
+        self.assertFalse(pack_android.package_current(self.lib, self.pkg.with_name('missing')))
 
     def test_pack_shaders_takes_the_library_of_this_package(self):
         self.stamp()
