@@ -5,7 +5,7 @@
 //! Ryujinx's fallback for a buffer-texture handle it cannot trace to one slot is a 32-entry array of buffer textures and
 //! one of samplers (`<stage>_tb_cb0_40000000`, `<stage>_s_cb0_40000000`: DMSH_VK_KIND_TEX_DYN / SAMP_DYN), indexed by the
 //! handle's texture ID (low 20 bits) and sampler ID (high 12), capped at 31. The replay binds slot k at element k and
-//! fills that shader's c2 handle tables with slot indices (vka_bind.c), so the shader's own arithmetic lands on the slot
+//! fills that shader's c2 handle tables with slot indices (bind_walk.rs), so the shader's own arithmetic lands on the slot
 //! it read, which is right only when every handle that reaches those indices was read from c2's texture or sampler
 //! tables. A handle from the game's own uniform or storage buffers would index the array by its real texture ID instead.
 //! The profile key `tex_dyn_slots` used to say so per game; this proves it per shader.

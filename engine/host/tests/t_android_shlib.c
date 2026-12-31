@@ -1,11 +1,11 @@
-// The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c), on the Mac: a library built here by hand (header checks,
+// The Android Vulkan replay's shader library reader and binding walker (rt-pso), on the Mac: a library built here by hand (header checks,
 // lookups, a raw and a zstd module, refusals), the walker against hand-made NVN state, and, when it is on this machine, the real Donkey Kong Bananza library: every entry's
 // records walked, modules decompressed. The real library is game-derived and private: DM_VK_SHLIB=<path to dmsh_vk.lib> names it (the work folder's
 // android-shaders/lib/v-<DMSH_VK_CHAIN>/dmsh_vk.lib); without it that part is skipped. DM_VK_SHLIB_ALL=1 decompresses every module (about 1.7 GB of SPIR-V) instead of a sample
 #include "../../gfx/vk_android/vka_shlib.h"
 #include "../../gfx/vk_android/vka_bind.h"
 #include "../../gfx/vk_android/vka_abi_compat.h"
-#include "../../include/pn_memory.h"
+#include "../../include/pn_vk_backend.h"
 #include "../../gfx/nvn/dmsh_chain.h"
 #include "../../gfx/nvn/dmsh_chain_vk.h"
 #include <stdio.h>
@@ -16,6 +16,8 @@
 static int g_fail;
 #define CHECK(c, ...) do { if (!(c)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+#define walk(s, st, e, b, ssbo_align, dev_align, ...) pn_pso_vka_walk(s, st, (const PnVkaEntry *)(e), (const PnVkaBind *)(b), ssbo_align, dev_align, 1, __VA_ARGS__)
+#define tabpool_ids(s, st, e, b, ...) pn_pso_vka_tabpool_ids(s, st, (const PnVkaEntry *)(e), (const PnVkaBind *)(b), __VA_ARGS__)
 // ---------- A library made here ----------
 static const uint8_t ZMOD[] = {   // zstd -19 of 64 words: the SPIR-V header (0x07230203, 0x00010300, 0, 1, 0), then 3 i for i < 59
     0x28,0xb5,0x2f,0xfd,0x64,0x00,0x00,0xad,0x03,0x00,0x22,0x0f,0x1b,0x1c,0x50,0xdb,0x66,0x50,0xd7,0x75,0x5d,0xd7,0x75,0x5d,0xd7,0x75,0x5d,0xd7,0x75,0x5d,0xd7,0x75,0x5d,0xd7,
@@ -157,7 +159,7 @@ static void test_walk_split_ubo_handle(void) {   // Cover both orders of the pac
         dmsh_vk_entry e = {.stage = DMSH_VK_STAGE_FS, .bind_count = 1};
         for (unsigned order = 0; order < 2; order++) {
             vka_res r = {0};
-            CHECK(vka_walk(&s, 1, &e, &b, 0, 64, rd, NULL, &r, 1, NULL, NULL, 0) == 1, "split UBO handle walks");
+            CHECK(walk(&s, 1, &e, &b, 0, 64, rd, NULL, &r, 1, NULL, NULL, 0) == 1, "split UBO handle walks");
             if (textures[i])
                 CHECK(r.what == VKA_R_TEX && r.tid == (int)textures[i] + 100 && r.sid == 260 + 200,
                       "binding %u order %u: decoded %d/%d", b.binding, order, r.tid, r.sid);
@@ -208,7 +210,7 @@ static void test_walk(void) {
     };
     dmsh_vk_entry e = {.stage = DMSH_VK_STAGE_FS, .bind_count = sizeof b / sizeof *b};
     vka_res r[32]; char why[200] = ""; int pool = 0;
-    int n = vka_walk(&s, 1, &e, b, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
+    int n = walk(&s, 1, &e, b, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
     CHECK(n == 19, "walk: %d results (%s)", n, why);
     if (n == 19) {
         CHECK(r[0].what == VKA_R_BUF && r[0].addr == 0x10100 && r[0].size == 64 && r[0].binding == 256, "cbuf 2");
@@ -235,7 +237,7 @@ static void test_walk(void) {
     // resolve the same recorded handle differently without changing its sampler.
     for (int bank = 0; bank < 3; bank++) {
         s.tex_base = bank << 20;
-        int count = vka_walk(&s, 1, &e, b, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
+        int count = walk(&s, 1, &e, b, 0, 64, rd, NULL, r, 32, &pool, why, sizeof why);
         CHECK(count == 19 && r[2].tid == s.tex_base + 7 &&
               r[2].sid == 203 && r[3].tid == s.tex_base + 9 && r[3].sid == 211 &&
               r[7].tid == s.tex_base + 13, "pool %d: direct texture/image or sampler crossed pools", bank);
@@ -252,7 +254,7 @@ static void test_walk(void) {
         };
         dmsh_vk_entry ed = {.stage = DMSH_VK_STAGE_VS, .bind_count = 2};
         vka_res rd_[16]; int pl = 0; char wy[200] = "";
-        int nd = vka_walk(&d, 0, &ed, db, 0, 64, rd, NULL, rd_, 16, &pl, wy, sizeof wy);
+        int nd = walk(&d, 0, &ed, db, 0, 64, rd, NULL, rd_, 16, &pl, wy, sizeof wy);
         CHECK(nd == 8, "dyn walk: %d results (%s)", nd, wy);
         if (nd == 8) {
             CHECK(rd_[0].what == VKA_R_NULL && rd_[1].what == VKA_R_TBUF && rd_[1].tid == 107 && rd_[2].what == VKA_R_TBUF && rd_[2].tid == 109 && rd_[3].what == VKA_R_NULL, "dyn texture elements: %d %d/%d", rd_[1].what, rd_[1].tid, rd_[2].tid);
@@ -261,12 +263,12 @@ static void test_walk(void) {
         }
         CHECK(pl == VKA_POOL_DYN, "dyn arrays set only the dynamic bit: %d", pl);
         uint8_t c2[DMSH_DRV_SIZE]; uint32_t w;
-        vka_drv_fill(&d, 0, 2, pl, c2);
+        pn_vkb_drv_fill(&d, 0, 2, pl, c2);
         memcpy(&w, c2 + DMSH_C2_TEX + DMSH_C2_ROW * 1, 4); CHECK(w == (1u | 1u << 20), "c2 combined slot 1 holds its index (with the sampler flag): %#x", w);
         memcpy(&w, c2 + DMSH_C2_SEPTEX + DMSH_C2_ROW * 2, 4); CHECK(w == 2, "c2 separate texture 2 holds its index: %#x", w);
         memcpy(&w, c2 + DMSH_C2_SAMP + DMSH_C2_ROW * 2, 4); CHECK(w == 2u << 20, "c2 sampler 2 holds its index << 20: %#x", w);
         memcpy(&w, c2 + DMSH_C2_SEPTEX + DMSH_C2_ROW * 3, 4); CHECK(w == 0, "c2 unbound slot stays 0");
-        vka_drv_fill(&d, 0, 2, 0, c2);
+        pn_vkb_drv_fill(&d, 0, 2, 0, c2);
         memcpy(&w, c2 + DMSH_C2_SEPTEX + DMSH_C2_ROW * 2, 4); CHECK(w == 9, "without the dynamic bit c2 holds the handle: %u", w);
     }
     // An array of handles in a uniform buffer (BindlessToArray, Fire Emblem Fortune's Weave's c[14][8 i + 0x340] cube maps): element k is the handle at the base + 8k, its sampler from the same word
@@ -275,36 +277,34 @@ static void test_walk(void) {
         for (int k = 0; k < 3; k++) memcpy(g_mem + 0x40 + 8 * k, &hs[k], 4);
         dmsh_vk_bind ab = {.kind = DMSH_VK_KIND_TEX_UBO, .desc = 1, .binding = 256, .count = 3, .reg = 0, .off = 0x40, .skind = DMSH_VK_KIND_SAMP_UBO, .sreg = 0, .soff = 0x40, .dim = 2};
         dmsh_vk_entry ea = {.stage = DMSH_VK_STAGE_FS, .bind_count = 1};
-        int na = vka_walk(&s, 1, &ea, &ab, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
+        int na = walk(&s, 1, &ea, &ab, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
         CHECK(na == 3 && r[0].tid == 121 && r[0].sid == 231 && r[1].tid == 122 && r[1].sid == 232 && r[2].tid == 123 && r[2].sid == 233 && r[2].elem == 2,
               "uniform buffer handle array: %d, %d/%d %d/%d %d/%d", na, r[0].tid, r[0].sid, r[1].tid, r[1].sid, r[2].tid, r[2].sid);
-        vka_texu_elem = 0;   // DM_VK_TEXU_ELEM=0: every element from the base, as before
-        na = vka_walk(&s, 1, &ea, &ab, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
+        na = pn_pso_vka_walk(&s, 1, (const PnVkaEntry *)&ea, (const PnVkaBind *)&ab, 0, 64, 0, rd, NULL, r, 32, NULL, why, sizeof why);   // DM_VK_TEXU_ELEM=0: every element from the base, as before
         CHECK(na == 3 && r[1].tid == 121 && r[2].sid == 231, "DM_VK_TEXU_ELEM=0: %d/%d", r[1].tid, r[2].sid);
-        vka_texu_elem = 1;
-        // such arrays read through the texture pool (vka_tabpool_record): two arrays over the one table (one per sampler) become their samplers' records, the
-        // walk binds a sampler for each and marks the stage a pool reader, and vka_tabpool_ids gives the table's texture IDs once, for the draw to make
+        // such arrays read through the texture pool (pn_pso_vka_tabpool_record): two arrays over the one table (one per sampler) become their samplers' records, the
+        // walk binds a sampler for each and marks the stage a pool reader, and pn_pso_vka_tabpool_ids gives the table's texture IDs once, for the draw to make
         dmsh_vk_bind tb[2] = {{.kind = DMSH_VK_KIND_TEX_UBO, .desc = 1, .binding = 256, .count = 3, .reg = 0, .off = 0x40, .skind = DMSH_VK_KIND_SAMP, .sreg = 5, .soff = 0xFFFF, .dim = 2},
                               {.kind = DMSH_VK_KIND_TEX_UBO, .desc = 1, .binding = 257, .count = 3, .reg = 0, .off = 0x40, .skind = DMSH_VK_KIND_SAMP_ID, .sreg = 44, .soff = 0xFFFF, .dim = 2}};
         dmsh_vk_entry et = {.stage = DMSH_VK_STAGE_FS, .bind_count = 2}; int ids[8], tp = 0; uint8_t dim = 0;
-        CHECK(vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim) == 0, "an array bound as it is has no pool table");
-        vka_tabpool_record(&tb[0]); vka_tabpool_record(&tb[1]);
-        na = vka_walk(&s, 1, &et, tb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
+        CHECK(tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim) == 0, "an array bound as it is has no pool table");
+        pn_pso_vka_tabpool_record((PnVkaBind *)&tb[0]); pn_pso_vka_tabpool_record((PnVkaBind *)&tb[1]);
+        na = walk(&s, 1, &et, tb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
         CHECK(na == 2 && r[0].desc == 0 && r[0].sid == 211 && !r[0].tid && r[1].sid == 44 && (tp & VKA_POOL_READS), "table through the pool: %d results, samplers %d %d, pool %d", na, r[0].sid, r[1].sid, tp);   // the bound sampler handle is pool-local, the walk adds samp_base
-        int ni = vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim);
+        int ni = tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim);
         CHECK(ni == 3 && ids[0] == 121 && ids[1] == 122 && ids[2] == 123 && dim == 2, "the table's textures, once: %d (%d %d %d) dim %d", ni, ids[0], ids[1], ids[2], dim);
-        CHECK(vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 2, &dim) == 2, "no more than asked");
+        CHECK(tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 2, &dim) == 2, "no more than asked");
         uint32_t zero = 0; memcpy(g_mem + 0x48, &zero, 4);   // an empty entry names no texture
-        ni = vka_tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim);
+        ni = tabpool_ids(&s, 1, &et, tb, rd, NULL, ids, 8, &dim);
         CHECK(ni == 2 && ids[1] == 123, "an empty entry is left out: %d", ni);
         memcpy(g_mem + 0x48, &hs[1], 4);
         // combined table handles keep their sampler IDs
         dmsh_vk_bind cb = {.kind = DMSH_VK_KIND_TEX_UBO, .desc = 1, .binding = 256, .count = 3, .reg = 0, .off = 0x40,
                           .skind = DMSH_VK_KIND_SAMP_UBO, .sreg = 0, .soff = 0x40, .dim = 2};
-        vka_tabpool_record(&cb); et.bind_count = 1; tp = 0;
-        na = vka_walk(&s, 1, &et, &cb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
+        pn_pso_vka_tabpool_record((PnVkaBind *)&cb); et.bind_count = 1; tp = 0;
+        na = walk(&s, 1, &et, &cb, 0, 64, rd, NULL, r, 32, &tp, why, sizeof why);
         CHECK(na == 1 && !r[0].sid && !r[0].tid && cb.kind == DMSH_VK_KIND_SAMP_ID && (tp & VKA_POOL_READS), "a combined table keeps an unused default binding and marks pool reads");
-        ni = vka_tabpool_ids(&s, 1, &et, &cb, rd, NULL, ids, 8, &dim);
+        ni = tabpool_ids(&s, 1, &et, &cb, rd, NULL, ids, 8, &dim);
         CHECK(ni == 3 && ids[0] == 121 && ids[1] == 122 && ids[2] == 123, "combined table textures are still made before the draw");
     }
     // An image whose handle the game keeps in its uniform buffer (DMSH_VK_KIND_IMG_UBO; Unreal Engine 5.6 on the Switch 2, Orbitals' compute shaders: c[3] word 2): a storage
@@ -315,67 +315,67 @@ static void test_walk(void) {
         dmsh_vk_bind ib[] = {{.kind = DMSH_VK_KIND_IMG_UBO, .desc = 3, .binding = 8, .count = 1, .reg = 0, .off = 0x88, .flags = DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC, .dim = 2},
                              {.kind = DMSH_VK_KIND_IMG_UBO, .desc = 3, .binding = 9, .count = 1, .reg = 0, .off = 0x8c, .flags = DMSH_VK_BF_RW, .dim = 2}};
         dmsh_vk_entry ei = {.stage = DMSH_VK_STAGE_CS, .bind_count = 2};
-        int ni = vka_walk(&cs, 5, &ei, ib, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
+        int ni = walk(&cs, 5, &ei, ib, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
         CHECK(ni == 2 && r[0].what == VKA_R_IMG && r[0].tid == 117 && (r[0].flags & DMSH_VK_BF_ATOMIC) && r[1].what == VKA_R_NULL,
               "image handle in a uniform buffer: %d, what %d tid %d, then %d (%s)", ni, ni > 0 ? r[0].what : -1, ni > 0 ? r[0].tid : -1, ni > 1 ? r[1].what : -1, why);
     }
     // A storage buffer off the device's alignment is refused (SHADERS.md open problem 2)
     dmsh_vk_bind un = {.kind = DMSH_VK_KIND_SBUF, .desc = 7, .binding = 256, .count = 1, .reg = 4};
     dmsh_vk_entry e1 = {.stage = DMSH_VK_STAGE_FS, .bind_count = 1};
-    n = vka_walk(&s, 1, &e1, &un, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
+    n = walk(&s, 1, &e1, &un, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why);
     CHECK(n == VKA_WALK_REFUSE && strstr(why, "aligned"), "unaligned storage buffer, library without ssbo_align: %d %s", n, why);
-    n = vka_walk(&s, 1, &e1, &un, 0, 16, rd, NULL, r, 32, NULL, why, sizeof why);
+    n = walk(&s, 1, &e1, &un, 0, 16, rd, NULL, r, 32, NULL, why, sizeof why);
     CHECK(n == 1 && r[0].addr == 0x20010, "the same buffer on a 16-byte device");
-    n = vka_walk(&s, 1, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why);   // a library built with ssbo_align: bound rounded down, the range grown
+    n = walk(&s, 1, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why);   // a library built with ssbo_align: bound rounded down, the range grown
     CHECK(n == 1 && r[0].addr == 0x20000 && r[0].size == 32, "storage buffer rounded down to ssbo_align: %#llx +%llu", (unsigned long long)r[0].addr, (unsigned long long)r[0].size);
     // Shared memory past the device's limit (DMSH_VK_KIND_SHARED_SPILL): the record's slice bytes come back as the size; a record without them is refused
     dmsh_vk_bind sp = {.kind = DMSH_VK_KIND_SHARED_SPILL, .desc = 7, .binding = 3, .count = 1, .flags = DMSH_VK_BF_RW, .reg = -1, .bytes = 49152};
     dmsh_vk_entry ec = {.stage = DMSH_VK_STAGE_CS, .bind_count = 1, .shared = 0};
-    n = vka_walk(&s, 5, &ec, &sp, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why);
+    n = walk(&s, 5, &ec, &sp, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why);
     CHECK(n == 1 && r[0].what == VKA_R_SHARED_SPILL && r[0].size == 49152 && r[0].binding == 3, "shared memory spill: %d what %d size %llu (%s)", n, n > 0 ? r[0].what : -1, n > 0 ? (unsigned long long)r[0].size : 0ull, why);
     sp.bytes = 0;
-    CHECK(vka_walk(&s, 5, &ec, &sp, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "shared memory spill without slice bytes refused");
+    CHECK(walk(&s, 5, &ec, &sp, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "shared memory spill without slice bytes refused");
     dmsh_vk_bind unk = {.kind = DMSH_VK_KIND_UNKNOWN, .binding = 256};
-    CHECK(vka_walk(&s, 1, &e1, &unk, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "unknown kind refused");
+    CHECK(walk(&s, 1, &e1, &unk, 0, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "unknown kind refused");
 
     // Driver segments
     static uint8_t d[DMSH_DRV_SIZE];
-    vka_drv_fill(&s, 1, 0, 0, d);
+    pn_vkb_drv_fill(&s, 1, 0, 0, d);
     uint64_t a; uint32_t sz, bi; float ps;
     memcpy(&a, d + DMSH_C0_SSBO_PS + 16 * 3, 8); memcpy(&sz, d + DMSH_C0_SSBO_PS + 16 * 3 + 8, 4); CHECK(a == 0x20040 && sz == 128, "c0 pixel storage table");
     memcpy(&bi, d + DMSH_C0_BASE_INSTANCE, 4); memcpy(&ps, d + DMSH_C0_POINT_SIZE, 4); CHECK(bi == 61 && ps == 2047.0f, "c0 base instance / point size");
     CHECK(d[DMSH_C0_SAMPLE_TABLE] == 0x26 && d[DMSH_C0_SAMPLE_TABLE + 3] == 0xEA, "4-sample table");
     s.ubo[5][7] = (vka_range){0xabc00, 144}; s.dispatch[0] = 3; s.dispatch[1] = 4; s.dispatch[2] = 5;
-    vka_drv_fill(&s, 5, 0, 0, d);
+    pn_vkb_drv_fill(&s, 5, 0, 0, d);
     memcpy(&a, d + DMSH_C0_CS_UBO + 16 * 7, 8); uint32_t dz; memcpy(&dz, d + DMSH_C0_DISPATCH + 8, 4); CHECK(a == 0xabc00 && dz == 5, "c0 compute tables");
     static const uint8_t zero12[12]; CHECK(!memcmp(d + DMSH_C0_DISPATCH_NVN2, zero12, 12), "NVN1 compute: c0 + 4..0xF stay 0");
-    s.nvn2 = 1; vka_drv_fill(&s, 5, 0, 0, d);
+    s.nvn2 = 1; pn_vkb_drv_fill(&s, 5, 0, 0, d);
     uint32_t g[3], g200[3], c00; memcpy(g, d + DMSH_C0_DISPATCH_NVN2, 12); memcpy(g200, d + DMSH_C0_DISPATCH, 12); memcpy(&c00, d, 4);
     CHECK(g[0] == 3 && g[1] == 4 && g[2] == 5 && g200[0] == 3 && g200[2] == 5 && c00 == 0, "NVN2 compute: counts at c0 + 4 and 0x200, c0 + 0 stays 0: %u,%u,%u", g[0], g[1], g[2]);
-    vka_drv_fill(&s, 1, 0, 0, d); memcpy(g, d + DMSH_C0_DISPATCH_NVN2, 12); CHECK(!memcmp(g, zero12, 12), "NVN2 pixel stage: no counts at c0 + 4");
+    pn_vkb_drv_fill(&s, 1, 0, 0, d); memcpy(g, d + DMSH_C0_DISPATCH_NVN2, 12); CHECK(!memcmp(g, zero12, 12), "NVN2 pixel stage: no counts at c0 + 4");
     s.nvn2 = 0;
-    vka_drv_fill(&s, 1, 2, 0, d);
+    pn_vkb_drv_fill(&s, 1, 2, 0, d);
     uint32_t w; memcpy(&w, d + DMSH_C2_TEX + 8, 4); CHECK(w == (7 | 3u << 20), "c2 combined slot 1");
     memcpy(&w, d + DMSH_C2_IMG + 16, 4); CHECK(w == 13, "c2 image slot 2");
     memcpy(&w, d + DMSH_C2_SAMP + 40, 4); CHECK(w == 11u << 20, "c2 sampler slot 5");
-    vka_drv_fill(&s, 1, 2, 1, d); memcpy(&w, d + DMSH_C2_TEX + 8, 4); CHECK(w == (7 | 3u << 20), "c2 of a pool reader holds the game's own IDs: %#x", w);
-    s.push[0][4] = 0x5a; vka_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && vka_drv_size(DMSH_PUSH_BANK) == DMSH_PUSH_SIZE, "push block");
-    static uint8_t sup[65536]; vka_support_fill(sup, sizeof sup); float one; memcpy(&one, sup + 192 + 16 * 72, 4); CHECK(one == 1.0f && sup[0] == 0, "support buffer");
+    pn_vkb_drv_fill(&s, 1, 2, 1, d); memcpy(&w, d + DMSH_C2_TEX + 8, 4); CHECK(w == (7 | 3u << 20), "c2 of a pool reader holds the game's own IDs: %#x", w);
+    s.push[0][4] = 0x5a; pn_vkb_drv_fill(&s, 0, DMSH_PUSH_BANK, 0, d); CHECK(d[4] == 0x5a && pn_pso_vka_drv_size(DMSH_PUSH_BANK) == DMSH_PUSH_SIZE, "push block");
+    static uint8_t sup[65536]; pn_pso_vka_support_fill(sup, sizeof sup); float one; memcpy(&one, sup + 192 + 16 * 72, 4); CHECK(one == 1.0f && sup[0] == 0, "support buffer");
     CHECK(vka_vk_stage(1) == DMSH_VK_STAGE_FS && vka_vk_stage(2) == DMSH_VK_STAGE_GS && vka_nvn_stage(DMSH_VK_STAGE_TCS) == 3 && vka_nvn_stage(vka_vk_stage(4)) == 4, "stage maps");
     CHECK(vka_vk_stage(6) == DMSH_VK_STAGE_TS && vka_vk_stage(7) == DMSH_VK_STAGE_MS && vka_nvn_stage(DMSH_VK_STAGE_TS) == 6 && vka_nvn_stage(DMSH_VK_STAGE_MS) == 7
           && vka_vk_stage(8) == -1 && vka_nvn_stage(8) == -1 && VKA_NSTAGE == 8, "task / mesh stage maps");
     for (int st = 0; st < VKA_NSTAGE; st++) CHECK(vka_nvn_stage(vka_vk_stage(st)) == st, "stage map round trip %d", st);
     // NVN2 task and mesh stages: their storage buffer tables at c0 0x670 and 0x770 (the task table's last row ends where the mesh table starts), the graphics words beside them
     for (int r = 0; r < 16; r++) { s.ssbo[6][r] = (vka_range){0x60000 + 0x100 * (uint64_t)r, 0x40 + (uint64_t)r}; s.ssbo[7][r] = (vka_range){0x70000 + 0x100 * (uint64_t)r, 0x80 + (uint64_t)r}; }
-    vka_drv_fill(&s, 6, 0, 0, d);
+    pn_vkb_drv_fill(&s, 6, 0, 0, d);
     memcpy(&a, d + DMSH_C0_SSBO_TS + 16 * 15, 8); memcpy(&sz, d + DMSH_C0_SSBO_TS + 16 * 15 + 8, 4); CHECK(a == 0x60f00 && sz == 0x4f, "c0 task storage table: %#llx %u", (unsigned long long)a, sz);
     memcpy(&a, d + DMSH_C0_SSBO_MS, 8); memcpy(&bi, d + DMSH_C0_BASE_INSTANCE, 4); CHECK(a == 0 && bi == 61, "task stage: no mesh table, base instance");
-    vka_drv_fill(&s, 7, 0, 0, d);
+    pn_vkb_drv_fill(&s, 7, 0, 0, d);
     memcpy(&a, d + DMSH_C0_SSBO_MS + 16 * 2, 8); memcpy(&sz, d + DMSH_C0_SSBO_MS + 16 * 2 + 8, 4); CHECK(a == 0x70200 && sz == 0x82, "c0 mesh storage table");
     memcpy(&a, d + DMSH_C0_SSBO_TS, 8); CHECK(a == 0, "mesh stage: no task table");
     CHECK(DMSH_C0_SSBO_TS + 16 * DMSH_C0_SSBO_SLOTS <= DMSH_C0_SSBO_MS && DMSH_C0_SSBO_MS + 16 * DMSH_C0_SSBO_SLOTS <= DMSH_DRV_SIZE, "task / mesh tables inside the segment");
-    CHECK(vka_walk(&s, 7, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == 1, "walk of a mesh-stage shader");
-    CHECK(vka_walk(&s, 8, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "NVN stage 8 refused");
+    CHECK(walk(&s, 7, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == 1, "walk of a mesh-stage shader");
+    CHECK(walk(&s, 8, &e1, &un, DMSH_VK_SSBO_ALIGN, 64, rd, NULL, r, 32, NULL, why, sizeof why) == VKA_WALK_REFUSE, "NVN stage 8 refused");
 }
 
 // ---------- The real library ----------
@@ -402,7 +402,7 @@ static void test_real(void) {
         CHECK(vka_shlib_find(&L, e->key) == e, "lookup of entry %u", i);
         int nvn = vka_nvn_stage(e->stage);
         char why[200] = ""; int pool = 0;
-        int k = vka_walk(&s, nvn, e, vka_shlib_binds(&L, e), L.h->ssbo_align, 64, rd_zero, NULL, res, 4096, &pool, why, sizeof why);
+        int k = walk(&s, nvn, e, vka_shlib_binds(&L, e), L.h->ssbo_align, 64, rd_zero, NULL, res, 4096, &pool, why, sizeof why);
         if (k < 0) { refused++; if (refused < 4) printf("  %016llx refused: %s\n", (unsigned long long)e->key, why); continue; }
         CHECK(nvn >= 0, "%016llx: stage %u", (unsigned long long)e->key, e->stage);
         if (nvn < 0) continue;

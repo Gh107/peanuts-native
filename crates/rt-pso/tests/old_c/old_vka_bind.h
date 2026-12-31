@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 #include "vka_bind.h"
-#include "pn_vk_backend.h"
 
 static inline uint64_t old_vbind_tex_slot(const vka_bstate *s, int st, unsigned reg) {
     if (reg >= 32 && reg - 32 < DMSH_C2_IMG_SLOTS && s->img[st][reg - 32]) {
@@ -413,6 +412,27 @@ static inline size_t old_vbind_drv_size(int bank) {
     return bank == DMSH_PUSH_BANK ? DMSH_PUSH_SIZE : DMSH_DRV_SIZE;
 }
 
+// as before 28c1a0e3c7, with that commit's bytes for NVN2
+static void old_vbind_sample_rows(uint8_t *d, uint32_t samples, int nvn2) {
+    static const uint8_t pos[5][16] = {
+        {0x88},
+        {0xCC, 0x44},
+        {0x26, 0x6E, 0xA2, 0xEA},
+        {0x59, 0xB7, 0x9D, 0x35, 0xD3, 0x71, 0xFB, 0x1F},
+        {0x99, 0x57, 0xA5, 0x7C, 0x63, 0xDA, 0xBD, 0x3B, 0xE6, 0x18, 0x24, 0xC2, 0x80, 0x4F, 0xFE, 0x01},
+    };
+    if (samples < 1 || samples > 16 || (samples & (samples - 1))) {
+        samples = 1;
+    }
+    int l = __builtin_ctz(samples);
+    uint32_t info[4] = {samples - 1, (uint32_t)l, 0, 0};
+    memcpy(d + DMSH_C0_SAMPLE_TABLE, pos[l], DMSH_C0_SAMPLE_BYTES);
+    memcpy(d + DMSH_C0_SAMPLE_INFO, info, sizeof info);
+    for (uint32_t i = 0; nvn2 && i < samples; i++) {
+        d[DMSH_C0_SAMPLE_TABLE + i] ^= 0x88;
+    }
+}
+
 static inline void old_vbind_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
     if (bank == DMSH_PUSH_BANK) {
         memcpy(d, s->push[st == 5], DMSH_PUSH_SIZE);
@@ -435,7 +455,7 @@ static inline void old_vbind_drv_fill(const vka_bstate *s, int st, int bank, int
             memcpy(d + DMSH_C0_BASE_INSTANCE, &s->base_instance, 4);
         }
         if (st == 1) {
-            pn_vkb_sample_rows(d + DMSH_C0_SAMPLE_TABLE, s->samples, s->nvn2 != 0);
+            old_vbind_sample_rows(d, s->samples, s->nvn2 != 0);
         }
         if (st == 5) {
             memcpy(d + DMSH_C0_DISPATCH, s->dispatch, 12);
