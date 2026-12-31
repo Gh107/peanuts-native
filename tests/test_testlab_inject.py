@@ -543,19 +543,17 @@ class InjectionSourceTests(unittest.TestCase):
     def test_injections_are_guarded_in_existing_engine_files(self):
         tex = (REPO / "engine/gfx/vk_android/vka_tex.c").read_text(encoding="utf-8")
         exe = (REPO / "engine/gfx/vk_android/vka_exec.c").read_text(encoding="utf-8")
-        bcn = (REPO / "engine/gfx/vk_android/vka_bcn_fallback.c").read_text(encoding="utf-8")
         self.assertIn("#ifdef TESTLAB_INJECT_LEAK", tex)
         slow = exe.index("#ifdef TESTLAB_INJECT_SLOW")
         self.assertLess(exe.index("g_sub_t0 = now_ns()"), slow)
         end = exe.index("#endif", slow)
         self.assertIn("usleep(16000);", exe[slow:end])
         self.assertLess(end, exe.index("g_rec_ns += now_ns() - g_sub_t0"))
-        self.assertIn("#ifdef TESTLAB_INJECT_BCN", bcn)
+        self.assertIn("#ifdef TESTLAB_INJECT_BCN\n    pn_bcn_testlab_spoil();\n#endif", tex)
         self.assertIn("#ifdef TESTLAB_INJECT_CLEAR", exe)
         for path in (
             REPO / "engine/gfx/vk_android/vka_tex.c",
             REPO / "engine/gfx/vk_android/vka_exec.c",
-            REPO / "engine/gfx/vk_android/vka_bcn_fallback.c",
         ):
             self.assertTrue(path.is_file())
 

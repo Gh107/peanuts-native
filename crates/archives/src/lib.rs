@@ -8,15 +8,19 @@
 pub mod aes256;
 mod aes_raw;
 pub mod arh;
+pub mod bdt;
+pub mod bea;
 pub mod bounded;
 pub mod cityhash;
 pub mod cpk;
 pub mod error;
 pub mod import;
+pub mod kpka;
 pub mod ktgl;
 pub mod lz4_block;
 pub mod lz4_frame;
 pub mod lzma_raw;
+pub mod mtarc;
 pub mod nso;
 pub mod nup;
 pub mod nx;
@@ -25,6 +29,7 @@ pub mod romfs;
 pub mod sarc;
 pub mod scanner;
 pub mod sha256_raw;
+pub mod trinity;
 pub mod ue3;
 pub mod uepak;
 pub mod unityfs;
@@ -37,7 +42,28 @@ pub use arh::{
     build_arh1, build_arh2, build_cmp_zlib, build_xbc1, decode_monolith_cmp_zlib, decode_xbc1,
     is_arh_head, parse_arh_entries, parse_arh_entries_with_limit,
 };
+pub use bdt::{
+    BDF3_MAGIC, BHD5_MAGIC, BND3_MAGIC, BdtReader, Bhd5Entry, Bnd3Entry, DCX_MAGIC,
+    DEFAULT_MAX_BHD5_ENTRIES, DEFAULT_MAX_BND3_ENTRIES, build_bhd5, build_bnd3, build_dcx_dflt,
+    decode_dcx, parse_bhd5, parse_bhd5_reader, parse_bhd5_with_limit, parse_bnd3_entries,
+};
+pub use bea::{
+    ASST_MAGIC, BEA_MAGIC, BeaEntry, BeaReader, DEFAULT_MAX_BEA_ENTRIES, build_bea,
+};
 pub use bounded::{BoundedReader, copy_stream_bounded};
+pub use kpka::{
+    DEFAULT_MAX_KPKA_BLOCKS, DEFAULT_MAX_KPKA_ENTRIES, KPKA_BLOCKS, KPKA_IN_BLOCKS, KPKA_MAGIC,
+    KpkaBlockTable, KpkaEntry, KpkaOodleDecoder, KpkaReader, build_kpka, build_kpka_blocked,
+};
+pub use mtarc::{
+    DEFAULT_MAX_MTARC_ENTRIES, MTARC_MAGIC, MTSPK_MAGIC, MtArcEntry, MtArcReader, build_mtarc_v7,
+    build_mtarc_v9,
+};
+pub use trinity::{
+    DEFAULT_MAX_TRINITY_FILES, DEFAULT_MAX_TRINITY_PACKS, ONEPACK_MAGIC, TRINITY_COMP_OODLE,
+    TrinityDescriptor, TrinityFileEntry, TrinityFsReader, TrinityPackInfo, build_synthetic_trinity,
+    parse_trpfd,
+};
 pub use cityhash::city64;
 pub use cpk::{
     CPK_MAGIC, CRILAYLA_MAGIC, CpkBuildEntry, CpkEntry, CpkReader, DEFAULT_MAX_CPK_ENTRIES,
@@ -104,6 +130,7 @@ pub use yaz0::{
 };
 pub use zstd_dec::{
     ZSTD_MAGIC, compress as zstd_compress,
+    decompress_prefix_with_limit as zstd_decompress_prefix,
     decompress_slice_with_limit as zstd_decompress_with_limit,
     normalize_compression_level as normalize_zstd_level,
 };

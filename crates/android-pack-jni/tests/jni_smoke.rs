@@ -730,6 +730,16 @@ fn jni_crate_rewrite_pack_multimodule_nup_patches_and_variants() {
         assert!(out1.join(format!("{m}.gates.tsv")).is_file(), "missing {m}.gates.tsv");
         assert!(out1.join(format!("{m}.cuts.tsv")).is_file(), "missing {m}.cuts.tsv");
     }
+    // the rewriter's lines come with each module, and a finished pack answers whether it lacks a rule
+    assert_eq!(v1["variants"][0]["log"][0], "main: variant 60: 1 cuts added");
+    assert_eq!(pack_pipeline::pack_lacks(&out1, "main").unwrap(), None);
+    assert!(pack_pipeline::pack_lacks(&out1, "subsdk7").is_err());
+    // tables that cannot be read are no answer, never "nothing is missing"
+    let changed = std::fs::read(out1.join("sdk.changed.tsv")).unwrap();
+    std::fs::write(out1.join("sdk.changed.tsv"), "0x100\n").unwrap();
+    assert!(pack_pipeline::pack_lacks(&out1, "sdk").is_err());
+    std::fs::write(out1.join("sdk.changed.tsv"), changed).unwrap();
+    assert_eq!(pack_pipeline::pack_lacks(&out1, "sdk").unwrap(), None);
     assert!(out1.join("60/main.patched.bin").is_file());
     assert_ne!(
         std::fs::read(out1.join("main.patched.bin")).unwrap(),

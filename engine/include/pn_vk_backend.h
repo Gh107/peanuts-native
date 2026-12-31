@@ -711,7 +711,7 @@ extern int g_vattr_clear;
 #define PN_VKB_DLSS_W_COUNT 11
 
 /**
- * FSR 3.1 compute pass indices (matching `g_kinds` / `g_code` in `vka_fsr3.c`).
+ * FSR 3.1 compute pass indices (matching `KINDS` and `shaders` in `diag/fsr3_shaders.rs`).
  */
 #define PN_VKB_FSR3_PASS_PREP 0
 
@@ -1025,6 +1025,11 @@ extern int g_vattr_clear;
  * makes more than 8.
  */
 #define PN_VKB_SWAPCHAIN_IMAGES 64
+
+/**
+ * Where the table is in bank 0's segment, as `DMSH_C0_SAMPLE_TABLE`.
+ */
+#define PN_VKB_SAMPLE_TABLE 1568
 
 /**
  * Mesh draws on a device without `VK_EXT_mesh_shader`.
@@ -3374,7 +3379,7 @@ typedef struct PnVkbSampledHost {
 } PnVkbSampledHost;
 
 /**
- * The upscalers of `vka_dlss.c` and `vka_fsr3.c`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
+ * The upscalers of `vka_dlss.c` and `diag/host/fsr3.rs`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
  * not done. `format`: the view that reads the input as the game's texture does, 0 = the image's own. `encoded`: the output is
  * sRGB. `record`: the evaluation (`p_dlss`).
  */
@@ -3601,7 +3606,7 @@ typedef struct PnVkbFsr3Spd {
 } PnVkbFsr3Spd;
 
 /**
- * Full per-evaluation FSR 3.1 execution plan returned to `vka_fsr3.c`.
+ * Full per-evaluation FSR 3.1 execution plan returned to `diag/host/fsr3.rs`.
  */
 typedef struct PnVkbFsr3Plan {
     bool first;
@@ -4913,10 +4918,6 @@ typedef struct PnVkbUploadHost {
      * The calling thread, called `name`, computes for the replay from now on.
      */
     void (*helper)(const char *name);
-    /**
-     * What the test lab does to texels that were decoded, to see that it notices; null but in its builds.
-     */
-    void (*decoded)(uint8_t *texels, uint32_t w, uint32_t h, uint32_t z, size_t pitch, size_t bytes);
 } PnVkbUploadHost;
 
 /**
@@ -9386,16 +9387,17 @@ bool pn_vkb_swapchain_refresh(struct PnVkbPresent *present,
                               bool frame_generation);
 
 /**
- * Writes the sample table and its index words, 32 bytes, for a pass of `samples` samples (a count that is none counts as 1).
- * `nvn2`: a Switch 2 game's.
+ * Fills a driver segment as the GPU's driver would ([`pn_pso_vka_drv_fill`]), the pixel stage's sample table with it.
  *
  * # Safety
  *
- * `out` must be valid for writes of 32 bytes.
+ * As [`pn_pso_vka_drv_fill`].
  */
-void pn_vkb_sample_rows(uint8_t *out,
-                        uint32_t samples,
-                        bool nvn2);
+void pn_vkb_drv_fill(const PnVkaBstate *s,
+                     int st,
+                     int bank,
+                     int pool,
+                     uint8_t *d);
 
 /**
  * Takes the counters of `frame`, all of them since the start: `work` = draws and dispatches that ran, `dev` = the

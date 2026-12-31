@@ -39,7 +39,7 @@ static ONE_OFF: Mutex<OneOff> = Mutex::new(OneOff { pool: 0, cmd: 0 });
 /// A command buffer that is being recorded, until it is run: one at a time.
 pub struct Commands {
     pub cmd: Handle,
-    _one: MutexGuard<'static, OneOff>,
+    one: MutexGuard<'static, OneOff>,
 }
 
 impl Commands {
@@ -50,7 +50,7 @@ impl Commands {
         }
         let d = vka_replay_device();
         let mut one = ONE_OFF.lock().unwrap_or_else(PoisonError::into_inner);
-        // SAFETY: the device, complete descriptions, and a command buffer that is not in use: `run` waited for it.
+        // SAFETY: the device, complete descriptions, and a command buffer that is not in use: `run` waited for it or gave it up.
         unsafe {
             if one.pool == 0 {
                 let info = CommandPoolInfo {
@@ -81,12 +81,14 @@ impl Commands {
             };
             vkBeginCommandBuffer(cmd, &info);
             barrier(cmd, FILE, line!()); // after everything submitted before it
-            Some(Commands { cmd, _one: one })
+            Some(Commands { cmd, one })
         }
     }
 
-    /// Submits it and waits for it: whether it is done.
-    pub fn run(self) -> bool {
+    /// Submits it and waits for it, no longer than the replay waits before it calls the GPU hung (`DM_VK_HANG_S`): whether it is
+    /// done. When it is not, the GPU may still get to it: the buffers it uses must be given up ([`HostBuffer::give_up`]).
+    /// The image is not held: a run that goes on after a hang (`DM_VK_HANG_EXIT=0`) can still drop it.
+    pub fn run(mut self) -> bool {
         let d = vka_replay_device();
         let mut done = false;
         // SAFETY: the command buffer `begin` started; the queue is used under its lock.
@@ -99,14 +101,19 @@ impl Commands {
             {
                 let info = SubmitInfo::new(0, null(), null(), 1, &self.cmd, 0, null());
                 let r = on_queue(|| vkQueueSubmit(d.queue, 1, &info, fence));
-                done = r == 0 && vkWaitForFences(d.device, 1, &fence, 1, 30_000_000_000) == 0;
+                let limit = vka_hang_ns();
+                done = r == 0 && vkWaitForFences(d.device, 1, &fence, 1, limit) == 0;
                 if !done {
                     log(format_args!(
-                        "[RED] vk: capture / replay copy: submit {r}, fence not reached in 30 s"
+                        "[RED] vk: capture / replay copy: submit {r}, fence not reached in {} s",
+                        limit as f64 / 1e9
                     ));
                 }
                 if done || r != 0 {
-                    vkDestroyFence(d.device, fence, null()); // a fence the GPU may still signal is left alone
+                    vkDestroyFence(d.device, fence, null());
+                } else {
+                    // the GPU may still use the fence and the command buffer: left alone, the next work gets its own
+                    *self.one = OneOff { pool: 0, cmd: 0 };
                 }
             }
         }
@@ -169,6 +176,11 @@ impl HostBuffer {
             b.bytes = at.cast();
         }
         Some(b)
+    }
+
+    /// Never freed: work that uses it did not end in time, and the GPU may still get to it.
+    pub fn give_up(self) {
+        std::mem::forget(self);
     }
 }
 
@@ -281,8 +293,11 @@ pub unsafe fn level_0(im: *mut PnTexImg) -> Option<Vec<u8>> {
             staging.buffer,
             false,
         );
-        let read = || std::slice::from_raw_parts(staging.bytes, first.bytes as usize).to_vec();
-        commands.run().then(read)
+        if !commands.run() {
+            staging.give_up();
+            return None;
+        }
+        Some(std::slice::from_raw_parts(staging.bytes, first.bytes as usize).to_vec())
     }
 }
 
@@ -698,6 +713,7 @@ unsafe extern "C" fn cap_read(
         };
         copy_image(commands.cmd, im, subs, staging.buffer, false);
         if !commands.run() {
+            staging.give_up();
             return c"a texture readback did not finish".as_ptr();
         }
         let mut at = 0;

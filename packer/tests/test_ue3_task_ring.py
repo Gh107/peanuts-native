@@ -41,6 +41,8 @@ def ldp_w(t, t2, n, off): return 0x29400000 | (off // 4 & 0x7F) << 15 | t2 << 10
 def b(words): return 0x14000000 | (words & 0x3FFFFFF)
 def beq(words): return 0x54000000 | (words & 0x7FFFF) << 5
 def bl(words): return 0x94000000 | (words & 0x3FFFFFF)
+def cbz_x(t, words): return 0xB4000000 | (words & 0x7FFFF) << 5 | t
+TBZ_X20_35 = 0xB6180014   # tbz x20, #35
 MOV_X8_X1, MOV_W10_0, CMP_W8_W9 = 0xAA0103E8, 0x5280000A, 0x6B09011F
 LDR_X9_RING = 0xF9400269   # ldr x9, [x19]
 
@@ -120,12 +122,19 @@ class Sites(unittest.TestCase):
         self.assertEqual([k for k, _, _ in run(code(words, pop())[0])], ['push', 'pop'])
 
     def test_pop_reached_by_one_branch(self):   # the head's compare branches over the empty path, which ends in a b: the walk goes back through the one b.ne that reaches the pop
-        def hop(extra=()):
+        def hop(extra=(), branch=beq(3) | 1):
             # ldr w8 head; ldr w9 tail; cmp; b.ne P; mov w21, wzr; b E; P: ...; E: mov x0, #0; ret, then extra words
-            return [ldr_w(8, 19, 0x1c), ldr_w(9, 19, 0x18), CMP_W8_W9, beq(3) | 1, 0x2A1F03F5, b(7), ORIG[POP_AT], MOV_W10_0, ORIG[POP_AT + 8], ORIG[POP_AT + 12], LDR_ITEM, RET,
+            return [ldr_w(8, 19, 0x1c), ldr_w(9, 19, 0x18), CMP_W8_W9, branch, 0x2A1F03F5, b(7), ORIG[POP_AT], MOV_W10_0, ORIG[POP_AT + 8], ORIG[POP_AT + 12], LDR_ITEM, RET,
                     0xD2800000, RET, *extra]
         img, base = code(push(), hop())
         self.assertEqual([(k, a) for k, a, _ in run(img)], [('push', first(push(), ORIG[PUSH_AT])), ('pop', base + 24)])
+        # a 64-bit cbz and a tbz of a high bit reach it as well: their top bytes (0xb4, 0xb6) are above a bl's (0x94 to 0x97), and they are no calls
+        for branch in (cbz_x(20, 3), TBZ_X20_35 | 3 << 5):
+            self.assertEqual([(k, a) for k, a, _ in run(code(push(), hop(branch=branch))[0])], [('push', first(push(), ORIG[PUSH_AT])), ('pop', base + 24)])
+        # an indirect jump before the pop, with only a cbz x20's target between: that word is no function start, so the jump is in the pop's function
+        words = [0xD61F0020, NOP, *hop()]   # br x1; the target
+        self.assertEqual(run(code(push(), [*words, cbz_x(20, 1 - len(words))])[0]), [])
+        self.assertEqual([k for k, _, _ in run(code(push(), [*words, bl(1 - len(words))])[0])], ['push', 'pop'])   # a bl's target is one
         # a second direct reference to the pop's first word (another path that did not load the head): refused
         n = len(hop()); self.assertEqual(run(code(push(), hop((b(6 - n),)))[0]), [])
         # a call to it: refused
@@ -137,14 +146,16 @@ class Sites(unittest.TestCase):
         self.assertEqual(run(code(push(), straight)[0]), [])   # the b.ne jumps into the window from a path the walk did not take
 
     def test_tail_call_after_the_push(self):   # b to a function some bl calls: x9-x15 die there, as at a call
-        def module(target_called):
+        def module(target_called, other=None):
             words = push(after=(b(20),)) + [NOP] * 20   # the b lands 20 words on: F
             at = len(push(after=(b(20),))) - 1 + 20
             words[at:at + 2] = [0xAA0A03E0, RET]   # F: mov x0, x10; ret: reads x10 if reached as a jump
             if target_called: words += [bl(at - len(words))]   # a bl elsewhere calls F: F is a function start
+            if other: words += [other(at - len(words))]
             return code(words, pop(), pad=64)[0]
         self.assertEqual([k for k, _, _ in run(module(True))], ['push', 'pop'])
         self.assertEqual(run(module(False)), [])   # into the middle of code nothing calls: followed, and x10 is read there
+        self.assertEqual(run(module(False, lambda d: cbz_x(20, d))), [])   # a cbz x20 to F is no call either
 
     def test_range(self):
         img, pop_base = code(push(), pop())

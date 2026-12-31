@@ -34,6 +34,8 @@ diagnostic in `tools/` ([AGENTS.md, Rules](../AGENTS.md#rules)).
 - **The rewriter key is a byte hash** of the rewriter and the patch files. An edit that leaves the output the same adds its
   `rewriter_equiv/` copy; one that changes it says "Rewrite output: changes" in the pull request
   ([ARCHITECTURE.md, Rules](../peanuts-docs/project/ARCHITECTURE.md#rules), P4).
+  The key does not know the Rust rewriter (`crates/rewriter`), which most phones rewrite with: a rule is changed in both, and a fix of the Rust one's
+  output alone needs its question in `crates/rewriter/src/stale.rs`, or finished packs keep the old code.
 - **The split's scan digest** covers `shader_split.py` and every module it imports from this folder, `formats/`, `games/` and
   `engine/peanuts/`: after a change to one, a phone's next build of a game keeps no scan results from earlier builds
   (`engine/peanuts/reuse/split_reuse.py`) and scans every file again.

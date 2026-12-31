@@ -392,7 +392,6 @@ class PackServiceRustCutoverTests(unittest.TestCase):
         for required_path in (
             "engine/gfx/vk_android/vka_hal.*",
             "engine/gfx/vk_android/vka_shadow.c",
-            "engine/gfx/vk_android/vka_bcn_fallback.c",
             "engine/gfx/vk_android/vka_framegen.c",
             "engine/gfx/vk_android/lsfg/**",
             "app/src/conformance/**",

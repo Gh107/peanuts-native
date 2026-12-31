@@ -12,7 +12,7 @@
 //!   ([`RESERVED`]: nvnDeviceGetInteger 0x11 / 0x12): 16 host entries for a 272-entry pool instead of 512.
 //!   Applications never register into the reserved IDs (Fire Emblem: Three Houses' pools fill from 256 up); registrations
 //!   into them are skipped, and the Android replay reads a bound handle's ID below 256 of a small pool as no descriptor
-//!   (`vka_bind.c` `ubo_tex_id` / `ubo_samp_id`) instead of base + ID, which is in the previous pool's range.
+//!   (`rt-pso` `bind_walk.rs` `ubo_tex_id` / `ubo_samp_id`) instead of base + ID, which is in the previous pool's range.
 //! - `limit`: the IDs the host table can address (textures [`PN_NVN_DP_TEX_IDS`], samplers 16,384); 0 for none. Only small
 //!   pools are held to it: a large pool always gets a range at the table's end, and its IDs past the table are dropped where
 //!   they are registered (`vka_tex_desc.c` `gpb_reg_samp`, `vka_tex.c` `treg`). Trails through Daybreak II keeps three

@@ -62,9 +62,7 @@
     },
     "engine/gfx/vk_android/vka.h": 801,
     "engine/gfx/vk_android/vka_abi_compat.h": 49,
-    "engine/gfx/vk_android/vka_bcn_fallback.c": 42,
-    "engine/gfx/vk_android/vka_bind.c": 249,
-    "engine/gfx/vk_android/vka_bind.h": 92,
+    "engine/gfx/vk_android/vka_bind.h": 85,
     "engine/gfx/vk_android/vka_cmdhandle.h": 28,
     "engine/gfx/vk_android/vka_compwake.h": 11,
     "engine/gfx/vk_android/vka_depthcopy_spv.h": 60,
@@ -92,7 +90,6 @@
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
     "engine/gfx/vk_android/vka_framegen.c": 529,
-    "engine/gfx/vk_android/vka_fsr3.c": 379,
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
     "engine/gfx/vk_android/vka_guest.c": {

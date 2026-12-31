@@ -936,6 +936,8 @@ public final class RustPackCutover {
                 result.modulesCount,
                 result.variants.size(),
                 result.totalElapsedMs);
+        for (RustPackBridge.RewritePackModuleResult m : result.modules) for (String line : m.log) emit(sink, line);
+        for (RustPackBridge.RewritePackModuleResult m : result.variants) for (String line : m.log) emit(sink, line);
         emit(sink, "[rust-pack] rewritePack ok: " + summary);
         return Outcome.success(result, summary);
     }

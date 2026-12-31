@@ -113,7 +113,7 @@ const VKA_R_GMEM_MAP: u8 = 8;
 const VKA_R_GMEM_LOG: u8 = 9;
 const VKA_R_SHARED_SPILL: u8 = 10;
 
-// Compile-time guards matching `vka_bind.c`'s NVN driver segment layout assertions and proving
+// Compile-time guards matching `vka_bind.h`'s NVN driver segment layout assertions and proving
 // every bank 0 / bank 2 slice write in `pn_pso_vka_drv_fill` stays strictly within `PN_PSO_VKA_DRV_SIZE`.
 const _: () = {
     assert!(DMSH_C2_TEX + DMSH_C2_ROW * DMSH_C2_TEX_SLOTS == DMSH_C2_SEPTEX);
@@ -142,17 +142,26 @@ pub struct PnVkaRange {
 pub struct PnVkaBstate {
     pub ubo: [[PnVkaRange; 16]; 8],
     pub ssbo: [[PnVkaRange; 16]; 8],
+    /// Raw guest handles, including patched and deferred binds.
     pub tex: [[u64; 256]; 8],
     pub samp: [[u64; 128]; 8],
     pub img: [[u64; 32]; 8],
+    /// NVN2 pushed constants: graphics, compute.
     pub push: [[u8; 256]; 2],
+    /// The executing queue's selected pools.
     pub tex_base: c_int,
     pub samp_base: c_int,
+    /// Their lowest ID with host entries: 256 for a small pool (`desc_pools.rs`), else 0; IDs below it read as none.
     pub tex_first: c_int,
     pub samp_first: c_int,
+    /// The draw's base instance (`c0 + DMSH_C0_BASE_INSTANCE`).
     pub base_instance: u32,
+    /// The dispatch's group counts (`c0 + DMSH_C0_DISPATCH`, and with `nvn2` also `c0 + DMSH_C0_DISPATCH_NVN2`).
     pub dispatch: [u32; 3],
+    /// A Switch 2 game (NVN2): its compute reads the group counts at `c0 + DMSH_C0_DISPATCH_NVN2`, its pixel stage's sample
+    /// table counts from the pixel's centre. Set by the replay (`vka_nvn2`).
     pub nvn2: u32,
+    /// The pass's sample count (the pixel stage's sample table).
     pub samples: u32,
 }
 
@@ -466,7 +475,7 @@ fn c0_ssbo_base(st: usize) -> Option<usize> {
     }
 }
 
-/// Combined texture slot handle (`vka_tex_slot`): past slot 31 an image slot shares the word.
+/// Combined texture slot handle: past slot 31 an image slot shares the word.
 ///
 /// # Safety
 /// `s` is null or points to a readable `PnVkaBstate`.
@@ -480,7 +489,7 @@ pub unsafe extern "C" fn pn_pso_vka_tex_slot(s: *const PnVkaBstate, st: c_int, r
     tex_slot_inner(state, st as usize, reg)
 }
 
-/// The handle the driver's c2 holds at byte `off` for a stage (`vka_c2_handle`).
+/// The handle the driver's c2 holds at byte `off` for a stage.
 ///
 /// # Safety
 /// `s` is null or points to a readable `PnVkaBstate`.
@@ -498,7 +507,7 @@ pub unsafe extern "C" fn pn_pso_vka_c2_handle(
     c2_handle_inner(state, st as usize, off)
 }
 
-/// Walks one stage's binding records for NVN stage `st` (`vka_walk`).
+/// Walks one stage's binding records for NVN stage `st`; `vka_bind.h` has what the answers mean.
 ///
 /// # Safety
 /// `s` and `e` point to readable structs; when `e.bind_count > 0`, `bs` points to `e.bind_count`
@@ -707,7 +716,7 @@ pub unsafe extern "C" fn pn_pso_vka_walk(
                     }
                 }
                 // A fallback array of dynamic handles (nvn_mtl.m NVN_RB_TEXD / SAMPD): element
-                // k is slot k, since c2 holds slot indices for the shader (vka_drv_fill,
+                // k is slot k, since c2 holds slot indices for the shader (pn_vkb_drv_fill,
                 // VKA_POOL_DYN).
                 DMSH_VK_KIND_TEX_DYN => {
                     if !uses_pool.is_null() {
@@ -866,7 +875,7 @@ pub unsafe extern "C" fn pn_pso_vka_walk(
 }
 
 /// Rewrites a handle-table array record into its sampler's record while keeping where its table is
-/// (`vka_tabpool_record` in `vka_bind.h`).
+/// (`VKA_BF_TABPOOL` in `vka_bind.h`).
 ///
 /// # Safety
 /// `x` is null or points to a readable and writable `PnVkaBind`.
@@ -900,7 +909,7 @@ pub unsafe extern "C" fn pn_pso_vka_tabpool_record(x: *mut PnVkaBind) {
 }
 
 /// Collects texture IDs from every pool-read handle table referenced by `e`'s binding records
-/// (`vka_tabpool_ids` in `vka_bind.h`).
+/// (`VKA_BF_TABPOOL` in `vka_bind.h`).
 ///
 /// # Safety
 /// `s` and `e` point to readable structs; when `e.bind_count > 0`, `bs` points to `e.bind_count`
@@ -1026,7 +1035,7 @@ pub unsafe extern "C" fn pn_pso_vka_tabpool_ids(
     n
 }
 
-/// Byte size of driver segment `bank` (`vka_drv_size` in `vka_bind.h`).
+/// Byte size of driver segment `bank`.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_pso_vka_drv_size(bank: c_int) -> usize {
     if bank == PN_PSO_VKA_PUSH_BANK {
@@ -1036,11 +1045,11 @@ pub extern "C" fn pn_pso_vka_drv_size(bank: c_int) -> usize {
     }
 }
 
-/// Fills a driver segment as the GPU's driver would (`vka_drv_fill` in `vka_bind.h`):
+/// Fills a driver segment as the GPU's driver would (`vka_bind.h`):
 /// `DMSH_DRV_SIZE` bytes for banks 0 and 2, `DMSH_PUSH_SIZE` for `DMSH_PUSH_BANK`.
 ///
 /// Pixel-stage sample rows at `DMSH_C0_SAMPLE_TABLE..+32` (bank 0, stage 1) are left zeroed here
-/// and filled by `pn_vkb_sample_rows` (`crates/rt-vk-backend/src/sample_table.rs`) in `vka_drv_fill`
+/// and filled by `pn_vkb_drv_fill` (`crates/rt-vk-backend/src/sample_table.rs`),
 /// so `rt-pso` stays layer-pure with a single source of truth for NVN/NVN2 sample positions.
 ///
 /// # Safety
@@ -1162,7 +1171,7 @@ pub unsafe extern "C" fn pn_pso_vka_drv_fill(
     }
 }
 
-/// Fills Ryujinx's support buffer (`vka_support_fill` in `vka_bind.h`): zeros, with
+/// Fills Ryujinx's support buffer: zeros, with
 /// `render_scale[73]` (`nvn_mtl.m support_buf`) floats at `192 + 16 * i` set to `1.0`.
 ///
 /// # Safety
@@ -2028,7 +2037,7 @@ mod tests {
                 2047.0
             );
             // Pixel-stage sample rows at DMSH_C0_SAMPLE_TABLE..+32 (0x620..0x640) are left zeroed
-            // by pn_pso_vka_drv_fill and written by pn_vkb_sample_rows in vka_drv_fill.
+            // by pn_pso_vka_drv_fill and written by pn_vkb_drv_fill.
             assert_eq!(&d[0x620..0x640], &[0u8; 32]);
 
             // Bank 0 compute NVN2 stage.

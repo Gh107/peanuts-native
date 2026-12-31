@@ -7,6 +7,7 @@ mod capture;
 mod conformance;
 mod ctl;
 mod frame_replay;
+mod fsr3;
 mod live;
 mod nanscan;
 mod perf;

@@ -324,7 +324,7 @@ final class RewriteKey {
         }
     }
 
-    private static String sha256Hex(String s) throws IOException {
+    static String sha256Hex(String s) throws IOException {
         StringBuilder out = new StringBuilder();
         for (byte b : sha256().digest(s.getBytes(StandardCharsets.UTF_8))) out.append(String.format(Locale.ROOT, "%02x", b & 0xff));
         return out.toString();

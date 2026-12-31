@@ -69,9 +69,7 @@ const PYTHON_ONLY_REWRITE_ENV_KEYS: &[&str] = &["DM_NUP_FD", "DM_PATCH_VARIANT"]
 const UNSUPPORTED_PROFILE_MARKERS: &[&str] = &[
     ".trpfs",
     ".trpfd",
-    ".kpka",
     ".pkz",
-    ".bdt",
     ".ttdat",
     ".mvgl",
     ".p3a",
@@ -498,6 +496,63 @@ mod tests {
         let d = std::env::temp_dir().join(format!("pn_cap_test_{name}_{nanos}"));
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn wave3_bdt_kpka_are_native_while_smash_arc_and_trinity_stay_hybrid() {
+        for (tag, map_src) in [
+            ("bdt", "dvdbnd0.bdt#deadbeef/shader.vpo"),
+            ("kpka", "re_chunk_000.pak.kpka#0123456789abcdef#SDF#var0"),
+        ] {
+            let d = temp_dir(tag);
+            let prof = d.join("prof");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(
+                prof.join("shader_map.tsv"),
+                format!(
+                    "package\tindex\tstage\tdm_ctl_sha16\tsource\nbase\t0\tvert\t0123456789abcdef\t{map_src}\n"
+                ),
+            )
+            .unwrap();
+            let report = can_build(&d, Some(&prof), &BTreeMap::new());
+            assert_eq!(
+                report.mode,
+                CapabilityMode::Native,
+                "case={tag} reasons={:?}",
+                report.reasons
+            );
+            assert!(report.missing_formats.is_empty(), "case={tag}");
+            let _ = fs::remove_dir_all(d);
+        }
+
+        for (tag, map_src, want_fmt) in [
+            ("smash_arc", "data.arc#SHDR#0123456789", "arc"),
+            (
+                "trpfs",
+                "arc/data.trpfs#pack.trpak#0123456789abcdef",
+                "trpfs",
+            ),
+            ("trpfd", "arc/data.trpfd", "trpfd"),
+        ] {
+            let d = temp_dir(tag);
+            let prof = d.join("prof");
+            fs::create_dir_all(&prof).unwrap();
+            fs::write(
+                prof.join("shader_map.tsv"),
+                format!(
+                    "package\tindex\tstage\tdm_ctl_sha16\tsource\nbase\t0\tvert\t0123456789abcdef\t{map_src}\n"
+                ),
+            )
+            .unwrap();
+            let report = can_build(&d, Some(&prof), &BTreeMap::new());
+            assert_eq!(report.mode, CapabilityMode::HybridPythonSplit, "case={tag}");
+            assert!(
+                report.missing_formats.contains(&want_fmt.to_string()),
+                "case={tag} missing={:?}",
+                report.missing_formats
+            );
+            let _ = fs::remove_dir_all(d);
+        }
     }
 
     #[test]

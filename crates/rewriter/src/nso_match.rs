@@ -400,6 +400,19 @@ fn json_str(s: &str) -> String {
 /// One patch's outcome for `<name>.match.tsv`: (patch name, cut offsets or None, implementation or why not).
 pub type Outcome = (String, Option<Vec<usize>>, String);
 
+/// The line `resolve` prints for an outcome; `red`: a patch that does not apply is a `[RED]` line.
+pub fn outcome_line((name, offsets, why): &Outcome, red: bool) -> String {
+    let quote = if name.contains('\'') && !name.contains('"') { '"' } else { '\'' };
+    match offsets {
+        Some(at) => {
+            let at: Vec<String> = at.iter().map(|o| format!("{o:#x}")).collect();
+            let one = if why.ends_with(" of 1") { String::new() } else { format!(" ({why})") };
+            format!("function patch {quote}{name}{quote}: matched at {}{one}", at.join(", "))
+        }
+        None => format!("{}function patch {quote}{name}{quote} skipped: {why}", if red { "[RED] " } else { "" }),
+    }
+}
+
 /// `resolve(image, text_end, rules, outcomes=...)`: the verified cuts (the image unchanged), each patch's outcome appended.
 pub fn resolve(image: &[u8], text_end: usize, rules: &[MatchRule], outcomes: &mut Vec<Outcome>) -> Result<Vec<AppliedCut>, String> {
     if rules.is_empty() {

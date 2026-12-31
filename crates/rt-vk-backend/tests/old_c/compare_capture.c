@@ -76,6 +76,7 @@ uint64_t gpb_sub_commit(void) { return 0; }
 int prog_key(const prog_t *p, unsigned s, uint8_t key[8]) { uint64_t k = mix(p->serial * 8 + s); if (k % 5 == 0) return 0; memcpy(key, &k, 8); return 1; }
 int vka_init(void) { return 1; }
 int vka_hung(void) { return 0; }
+uint64_t vka_hang_ns(void) { return 30000000000ull; }   // (what the C waited)
 uint64_t vka_frame(void) { return 77; }
 int vka_nvn2(void) { return 0; }
 int vka_origin_ll(void) { return g_cfg & 1; }
@@ -137,9 +138,19 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
 
 // ---------- Vulkan: one buffer, filled with what the copy asks for ----------
 static struct { size_t n; uint8_t *p; } g_buf;
+// After a wait that ran out the GPU may still use the command buffer and the buffer: the C freed the one and recorded the other again, the Rust must not
+static uintptr_t g_cb, g_busy_cb;
+static int g_buf_busy;
+static void in_use(int busy, const char *what) {
+#ifndef CAPTURE
+    if (busy) { fprintf(stderr, "%s is still in use\n", what); abort(); }
+#else
+    (void)busy; (void)what;
+#endif
+}
 static VkResult create_pool(VkDevice d, const VkCommandPoolCreateInfo *i, const VkAllocationCallbacks *a, VkCommandPool *o) { (void)d; (void)i; (void)a; *o = (VkCommandPool)(uintptr_t)1; return g_cfg % 23 == 5 ? VK_ERROR_DEVICE_LOST : VK_SUCCESS; }
-static VkResult alloc_cb(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *o) { (void)d; (void)i; *o = (VkCommandBuffer)(uintptr_t)1; return VK_SUCCESS; }
-static VkResult reset_cb(VkCommandBuffer c, VkCommandBufferResetFlags f) { (void)c; (void)f; return VK_SUCCESS; }
+static VkResult alloc_cb(VkDevice d, const VkCommandBufferAllocateInfo *i, VkCommandBuffer *o) { (void)d; (void)i; *o = (VkCommandBuffer)++g_cb; return VK_SUCCESS; }
+static VkResult reset_cb(VkCommandBuffer c, VkCommandBufferResetFlags f) { (void)f; in_use((uintptr_t)c == g_busy_cb, "the command buffer"); return VK_SUCCESS; }
 static VkResult begin_cb(VkCommandBuffer c, const VkCommandBufferBeginInfo *i) { (void)c; (void)i; return VK_SUCCESS; }
 static VkResult end_cb(VkCommandBuffer c) { (void)c; return VK_SUCCESS; }
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags a, VkPipelineStageFlags b, VkDependencyFlags f, uint32_t n, const VkMemoryBarrier *m, uint32_t bn, const VkBufferMemoryBarrier *bm, uint32_t in, const VkImageMemoryBarrier *im) {
@@ -148,14 +159,14 @@ static void barrier(VkCommandBuffer c, VkPipelineStageFlags a, VkPipelineStageFl
 static VkResult create_fence(VkDevice d, const VkFenceCreateInfo *i, const VkAllocationCallbacks *a, VkFence *o) { (void)d; (void)i; (void)a; *o = (VkFence)(uintptr_t)1; return VK_SUCCESS; }
 static void destroy_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a) { (void)d; (void)f; (void)a; }
 static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *i, VkFence f) { (void)q; (void)n; (void)i; (void)f; return VK_SUCCESS; }
-static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) { (void)d; (void)n; (void)f; (void)all; (void)t; g_now += 7000000; return g_wait_fails ? VK_TIMEOUT : VK_SUCCESS; }
-static VkResult create_buffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *o) { (void)d; (void)a; g_buf.n = i->size; *o = (VkBuffer)(uintptr_t)1; return VK_SUCCESS; }
+static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) { (void)d; (void)n; (void)f; (void)all; (void)t; g_now += 7000000; if (g_wait_fails) { g_busy_cb = g_cb; g_buf_busy = 1; } return g_wait_fails ? VK_TIMEOUT : VK_SUCCESS; }
+static VkResult create_buffer(VkDevice d, const VkBufferCreateInfo *i, const VkAllocationCallbacks *a, VkBuffer *o) { (void)d; (void)a; g_buf_busy = 0; g_buf.n = i->size; *o = (VkBuffer)(uintptr_t)1; return VK_SUCCESS; }
 static void requirements(VkDevice d, VkBuffer b, VkMemoryRequirements *r) { (void)d; (void)b; *r = (VkMemoryRequirements){g_buf.n, 16, 1}; }
 static VkResult alloc_memory(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *o) { (void)d; (void)a; *o = VK_NULL_HANDLE; if (mix(i->allocationSize) % 61 == 0) return VK_ERROR_OUT_OF_DEVICE_MEMORY; g_buf.p = calloc(1, g_buf.n); *o = (VkDeviceMemory)(uintptr_t)1; return VK_SUCCESS; }
 static VkResult bind_buffer(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { (void)d; (void)b; (void)m; (void)o; return VK_SUCCESS; }
 static VkResult map_memory(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **p) { (void)d; (void)m; (void)o; (void)n; (void)f; *p = g_buf.p; return VK_SUCCESS; }
-static void destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)d; (void)b; (void)a; }
-static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { (void)d; (void)m; (void)a; free(g_buf.p); }
+static void destroy_buffer(VkDevice d, VkBuffer b, const VkAllocationCallbacks *a) { (void)d; (void)b; (void)a; in_use(g_buf_busy, "the buffer"); }
+static void free_memory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *a) { (void)d; (void)m; (void)a; in_use(g_buf_busy, "the memory"); free(g_buf.p); }
 static void image_to_buffer(VkCommandBuffer c, VkImage img, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *r) {
     (void)c; (void)l; (void)b;
     const vka_img *im = &g_im[(uintptr_t)img - 1];

@@ -59,7 +59,7 @@ const STAGE_MASK_TASK: u8 = 1;
 const STAGE_MASK_MESH: u8 = 2;
 const STAGE_MASK_BOTH: u8 = STAGE_MASK_TASK | STAGE_MASK_MESH;
 
-/// State records read by task/mesh compute emulation (`vka_walk`, `stage_writes`, `vka_drv_fill`, `vka_memu_batch`).
+/// State records read by task/mesh compute emulation (`pn_pso_vka_walk`, `stage_writes`, `pn_vkb_drv_fill`, `vka_memu_batch`).
 /// Strictly graphics-only state records (`OP_BIND_STATE`, `OP_BIND_V*`, `OP_STENCIL`, `OP_POLY_OFFSET`, `OP_VIEWPORTS`,
 /// `OP_DEPTH_*`, `OP_VP_SWIZZLE`, `OP_BLEND_COLOR`, `OP_ALPHA_REF`, `OP_PRIM_RESTART`, `OP_PATCH_SIZE`, `OP_RAST_DISCARD`,
 /// `OP_TF_*`) and non-state records (`OP_SCISSOR`, `OP_DISCARD`, `OP_TILED_CACHE`) are skipped during look-ahead walks.
@@ -505,7 +505,7 @@ struct StateRec {
 }
 
 /// Returns the stage mask (`1` = task/st6, `2` = mesh/st7, `3` = both/shared) for a `MEMU_STATE_OPS`
-/// record, or `None` if it cannot affect compute-emulated task/mesh draws (`vka_bind.c`, `vka_memu_draw.inc`).
+/// record, or `None` if it cannot affect compute-emulated task/mesh draws (`bind_walk.rs`, `vka_memu_draw.inc`).
 #[inline]
 fn memu_state_stage_mask(r: &Record) -> Option<u8> {
     let stage_to_mask = |stage: i32| match stage {

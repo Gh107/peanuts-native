@@ -26,6 +26,7 @@ unsafe extern "C" {
     pub fn vka_after(fence: u64, run: unsafe extern "C" fn(*mut c_void), arg: *mut c_void);
     pub fn vka_mem_type(bits: u32, want: u32, avoid: u32) -> u32;
     pub safe fn vka_hung() -> c_int;
+    pub safe fn vka_hang_ns() -> u64;
     pub safe fn gpb_finish();
     pub safe fn gpb_wait(fence: u64, ns: u64) -> c_int;
     // vka_exec.c

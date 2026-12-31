@@ -1279,7 +1279,7 @@ def ue3_ring_sites(img, ranges):
                     if 0x14 <= b3 <= 0x17 or 0x94 <= b3 <= 0x97: d = w & 0x3FFFFFF; d -= (d >> 25) << 26
                     elif b3 & 0x7E == 0x36: d = w >> 5 & 0x3FFF; d -= (d >> 13) << 14
                     else: d = w >> 5 & 0x7FFFF; d -= (d >> 18) << 19
-                    out.setdefault(a + 4 * d, []).append((a, b3 >= 0x94))
+                    out.setdefault(a + 4 * d, []).append((a, 0x94 <= b3 <= 0x97))
             refs_.append(out)
         return refs_[0]
     starts_ = []
