@@ -48,9 +48,7 @@ typedef struct {
     int kind;
     uint64_t serial, fence, frame; int origin_ll;   // J_SUB: the queue, its window origin, the fence reserved for it, the game's frame when it submitted; J_WAIT: the queue, the fence it waits for
     uint64_t prog_serial;                        // J_PROG_FORGET: the serial the finalize retires, or 0 (gpb_prog_forget)
-    const uint8_t **h; int nh;                   // J_SUB: the command handles, in order
-    qs_wsnap *ws; int nws;                       // J_SUB: what the syncs of its WAIT_SYNC records held when it was submitted
-    int w0done, w0kind; volatile uint32_t *w0word; uint32_t w0mode, w0value; uint64_t w0fence;   // J_SUB: its first wait, when no event signal comes before it (PnQueueSub.w0kind)
+    PnNvnJob job;
     uint64_t ticket; tex_t t; double period; int has_crop, crop[4]; vka_img *pin;   // J_PRESENT (pin: vka_present_fill)
 } job_t;
 enum { NJOB = 256 };
@@ -58,7 +56,7 @@ static job_t g_q[NJOB]; static uint64_t g_qin, g_qout, g_pres_in, g_pres_out;   
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static int g_on = -1, g_frames = 1, g_up;
 // The submission being gathered on the game's thread (the host submits under its own lock: one at a time)
-static job_t g_cur; static int g_cur_cap, g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
+static PnNvnJob g_cur; static int g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
 int vka_worker_on(void) {
     if (g_on < 0) { g_on = WRK_CFG(dev.worker_enabled, 1); int wf = (int)WRK_CFG(dev.worker_frames, 1u); g_frames = wf > 0 ? wf : 1; }
     return g_on;
@@ -230,11 +228,31 @@ static bool qs_gate_cb(void *c, PnQueueSub *s, size_t w, uint32_t mode, uint32_t
     vka_rp_gate(g, ev);
     return 1;
 }
+typedef struct { qs_sub replay; PnNvnJob job; } node_t;
+static node_t g_nodes[PN_QUEUE_COUNT * PN_QUEUE_BACKLOG_MAX + 1], *g_free;
+static size_t g_used;   // One worker. The extra slot triggers backlog release.
+_Static_assert(sizeof(qs_wsnap) == sizeof(PnNvnJobWait) && offsetof(qs_wsnap, fence) == offsetof(PnNvnJobWait, fence), "wait snapshot layout");
+static void release_job(void *ctx, PnQueueSub *p) {
+    node_t *node = (node_t *)p;
+    pn_nvn_job_release(&node->job);
+    p->next = (PnQueueSub *)g_free;
+    g_free = node;
+}
+static qs_sub *take_job(const job_t *j) {
+    node_t *node = g_free;
+    if (node) g_free = (node_t *)node->replay.sub.next;
+    else if (g_used < sizeof g_nodes / sizeof *g_nodes) node = &g_nodes[g_used++];
+    else return NULL;
+    *node = (node_t){.job = j->job, .replay = {.origin_ll = j->origin_ll, .h = j->job.h, .nh = j->job.nh, .ws = (qs_wsnap *)j->job.ws, .nws = j->job.nws,
+        .sub = {.serial = j->serial, .frame = j->frame, .w0kind = j->job.w0kind, .w0word = j->job.w0word,
+                .w0mode = j->job.w0mode, .w0value = j->job.w0value, .w0fence = j->job.w0fence}}};
+    return &node->replay;
+}
 static int qs_on(void) {
     if (g_qs_on < 0) {
         int ew = WRK_CFG(dev.event_wait, 1);
         g_qs_on = ew != 0;   // on unless DM_VK_EVENT_WAIT=0
-        g_qs = (qs){QS_CALLBACKS, .run = qs_run_cb, .done = qs_done_cb, .now = qs_now_cb, .timeout = qs_timeout_cb, .park_ns = 200ull * 1000000ull};
+        g_qs = (qs){.read = qs_read_cb, .release = release_job, .run = qs_run_cb, .done = qs_done_cb, .now = qs_now_cb, .timeout = qs_timeout_cb, .park_ns = 200ull * 1000000ull};
         g_evlog = WRK_CFG(dev.event_log, 0); if (g_evlog > 0 || vka_qtrace_on()) g_qs.note = qs_note_cb;
         g_gate_on = (ew != 2);
         // DM_VK_EVENT_GATE=0: the old name of DM_VK_EVENT_WAIT=2
@@ -331,24 +349,26 @@ static void *worker_main(void *arg) {
         if (qon) qs_step(have);
         if (!have) continue;
         aff_check();
-        if (j.kind == J_SUB && qon) {
-            qs_sub *q = calloc(1, sizeof *q);
-            q->sub.serial = j.serial; q->sub.fence = j.fence; q->sub.frame = j.frame; q->origin_ll = j.origin_ll; q->h = j.h; q->nh = j.nh; q->ws = j.ws; q->nws = j.nws;
-            q->sub.w0kind = j.w0kind; q->sub.w0word = (size_t)j.w0word; q->sub.w0mode = j.w0mode; q->sub.w0value = j.w0value; q->sub.w0fence = j.w0fence;
-            vka_qtrace(QT_SUB, j.serial, j.fence, j.frame, (uint32_t)j.w0kind, j.w0mode, j.w0value, 0, j.w0word);
+        qs_sub *q = qon && (j.kind == J_SUB || j.kind == J_WAIT) ? take_job(&j) : NULL;
+        if (qon && (j.kind == J_SUB || j.kind == J_WAIT) && !q) {
+            pn_nvn_job_release(&j.job);
+            vka_gpu_stuck(VK_ERROR_OUT_OF_HOST_MEMORY, "replay scheduler storage");
+        } else if (j.kind == J_SUB && qon) {
+            q->sub.fence = j.fence;
+            vka_qtrace(QT_SUB, j.serial, j.fence, j.frame, (uint32_t)j.job.w0kind, j.job.w0mode, j.job.w0value, 0, (const void *)j.job.w0word);
             qs_submit(&g_qs, q); qs_poll(&g_qs); qs_publish();
         } else if (j.kind == J_SUB) {
             vka_rp_queue_activate(j.serial); vka_rp_set_queue_origin(j.origin_ll);
             vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_sub_begin(j.fence);   // PEANUTS: pass the reserved fence before any commands are recorded
-            uint32_t rg_seq = 0; int rg_on = j.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.h, (uint32_t)j.nh, NULL);   // PEANUTS: DM_VK_RG_SHADOW (rt-vk-backend diag/host/rg_facts.rs)
+            uint32_t rg_seq = 0; int rg_on = j.job.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.job.h, (uint32_t)j.job.nh, NULL);   // PEANUTS: DM_VK_RG_SHADOW (rt-vk-backend diag/host/rg_facts.rs)
             if (rg_on) vka_rg_enter(j.fence, &rg_seq);
-            for (int i = 0; i < j.nh; i++) vka_rp_exec(j.h[i], j.fence);
+            for (int i = 0; i < j.job.nh; i++) vka_rp_exec(j.job.h[i], j.fence);
             if (rg_on) vka_rg_commit(0);
             vka_rp_sub_commit(j.fence);
             if (rg_on) vka_rg_leave(0);
-            free(j.h); free(j.ws);
+            pn_nvn_job_release(&j.job);
         } else if (j.kind == J_WAIT) {
-            if (qon) { qs_sub *q = calloc(1, sizeof *q); q->sub.serial = j.serial; q->sub.wait_fence = j.fence; q->sub.frame = j.frame; vka_qtrace(QT_SUB, j.serial, 0, j.frame, 3, 0, 0, 0, NULL); qs_submit(&g_qs, q); qs_publish(); }
+            if (q) { q->sub.wait_fence = j.fence; vka_qtrace(QT_SUB, j.serial, 0, j.frame, 3, 0, 0, 0, NULL); qs_submit(&g_qs, q); qs_publish(); }
         } else if (j.kind == J_PRESENT) {
             // Presented after every submission before it was handed to the queue and signalled (vka_present_fill waits for the last value signalled): a park still open here
             // is released first, so the frame holds the work the game submitted before the present
@@ -395,30 +415,6 @@ static void push(const job_t *j) {
     pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_mu);
 }
-// Syncs fenced inside the submission's command lists (OP_FENCE_SYNC), given the submission's fence now: the lists are walked as exec walks them (jumps, calls). On the
-// way, each WAIT_SYNC record's sync as it stands at that point (a fence earlier in the same submission included): what the replay's wait looks at (vka_qsched.h qs_wait_sync)
-static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, int *cap) {
-    for (;;) {
-        op_hdr h; memcpy(&h, p, sizeof h);
-        const void *a = p + 8;
-        if (h.op == OP_END) return;
-        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (pn_vkb_cmd_bad(p, dm_guest_unmapped)) { VRED_ONCE("submit: a JUMP to %p, which names no record: the list ends there", (const void *)p); return; } continue; }
-        if (h.op == OP_CALL) { uint64_t t; memcpy(&t, a, 8);
-            if (pn_vkb_cmd_bad((const void *)(uintptr_t)t, dm_guest_unmapped)) VRED_ONCE("submit: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
-            else if (depth < 16) fence_syncs((const uint8_t *)(uintptr_t)t, fence, depth + 1, j, cap); }
-        if (h.op == OP_FENCE_SYNC) { sync_t *s; memcpy(&s, a, 8); pn_nvn_sync_submitted(s, fence); }
-        if (h.op == OP_WAIT_SYNC && j) {
-            const sync_t *s; memcpy(&s, a, 8);
-            if (j->nws == *cap) { *cap = *cap ? 2 * *cap : 8; j->ws = realloc(j->ws, (size_t)*cap * sizeof *j->ws); }
-            j->ws[j->nws++] = (qs_wsnap){p, pn_nvn_sync_known(s)};
-            if (!j->w0done) { j->w0done = 1; j->w0kind = 2; j->w0fence = j->ws[j->nws - 1].fence; }
-        }
-        if (h.op == OP_WAIT_EVENT && j && !j->w0done) { p_wait_event w; memcpy(&w, a, sizeof w); j->w0done = 1; if (w.val) { j->w0kind = 1; j->w0word = w.val; j->w0mode = w.mode; j->w0value = w.value; } }
-        if (h.op == OP_SIGNAL_EVENT && j) j->w0done = 1;   // a wait after a signal of its own: another queue may wait for that signal, so it is cut at the wait instead
-        if (h.size < 8) return;
-        p += h.size;
-    }
-}
 // ---------- The gpb_* calls of the host's submit (rt-nvn host/submit.rs nvnQueueSubmitCommands) and present ----------
 // Replayed inline (DM_VK_WORKER=0, or no worker thread), on the game's thread: with the host's FPCR (vka_fpenv.h) for the recording and what the driver compiles
 // meanwhile, and the game's put back before the call returns to it
@@ -428,26 +424,30 @@ void gpb_queue_forget(uint64_t serial) { if (up()) { job_t j = {J_FORGET}; j.ser
 void gpb_prog_forget(const prog_t *p, uint64_t serial) { if (up()) { job_t j = {J_PROG_FORGET}; j.serial = (uint64_t)(uintptr_t)p; j.prog_serial = serial; push(&j); } else { uint64_t f = vka_fp_host(NULL); vka_rp_prog_forget(p, serial); vka_fp_back(f); } }
 void gpb_sub_begin(void) {
     if (!up()) { uint64_t f = vka_fp_host(NULL); vka_rp_sub_begin(0); vka_fp_back(f); return; }   // inline reserves at commit
-    g_in_sub = 1; g_cur.nh = 0;
+    g_in_sub = 1;
 }
 void gpb_exec(const uint8_t *handle) {
     if (!g_in_sub) { uint64_t f = vka_fp_host(NULL); vka_rp_exec(handle, 0); vka_fp_back(f); return; }
-    if (!handle) return;
-    if (g_cur.nh == g_cur_cap) { g_cur_cap = g_cur_cap ? 2 * g_cur_cap : 64; g_cur.h = realloc(g_cur.h, (size_t)g_cur_cap * sizeof *g_cur.h); }
-    g_cur.h[g_cur.nh++] = handle;
+    if (handle) pn_nvn_job_handle(&g_cur, handle);
 }
 uint64_t gpb_sub_commit(void) {
     if (!g_in_sub) { uint64_t f = vka_fp_host(NULL), r = vka_rp_sub_commit(0); vka_fp_back(f); return r; }
     g_in_sub = 0;
-    job_t j = {J_SUB}; j.serial = g_pend_serial; j.origin_ll = g_pend_origin; j.nh = g_cur.nh;
-    j.h = malloc((size_t)(j.nh ? j.nh : 1) * sizeof *j.h); if (j.nh) memcpy(j.h, g_cur.h, (size_t)j.nh * sizeof *j.h);
-    { int bad, bi; const uint8_t *bv; int n = j.nh; j.nh = pn_vkb_cmd_keep(j.h, n, dm_guest_unmapped, &bad, &bi, &bv);   // a handle that names no record would fault in the walk below (exec/cmdhandle.rs)
-      if (bad) VRED_ONCE("submit: command handle %d of %d is %p, which names no record: left out (%d of this submission)", bi, n, (const void *)bv, bad); }
-    j.fence = vka_fence_next(); j.frame = vka_frame();
-    if (pn_nvn_rec_waits()) {
-        int cap = 0;
-        for (int i = 0; i < j.nh; i++) fence_syncs(j.h[i], j.fence, 0, &j, &cap);
+    job_t j = {.kind = J_SUB, .serial = g_pend_serial, .origin_ll = g_pend_origin, .job = g_cur};
+    g_cur = (PnNvnJob){0};
+    int bad, bi, n = j.job.nh;
+    const uint8_t *bv;
+    j.job.nh = pn_vkb_cmd_keep(j.job.h, n, dm_guest_unmapped, &bad, &bi, &bv);
+    if (bad) VRED_ONCE("submit: command handle %d of %d is %p, which names no record: left out (%d of this submission)", bi, n, (const void *)bv, bad);
+    if (!pn_nvn_job_prepare(&j.job, wrk_no_record, pn_nvn_rec_waits())) {
+        pn_nvn_job_release(&j.job);
+        VRED("replay submission storage exhausted before reserving its fence");
+        vka_gpu_stuck(VK_ERROR_OUT_OF_HOST_MEMORY, "replay submission storage");
+        return vka_fence_last();
     }
+    j.frame = vka_frame();
+    j.fence = vka_fence_next();
+    pn_nvn_job_publish(&j.job, j.fence);   // formerly fence_syncs
     push(&j);
     return j.fence;
 }
