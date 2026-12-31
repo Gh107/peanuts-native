@@ -7,7 +7,6 @@
 // replay thread alone calls in here (the render graph refuses other threads). A build without its library (PN_HAS_RT_RENDERGRAPH unset) plans nothing.
 #if defined(__ANDROID__)
 #include "vka.h"
-#include "vka_cmdhandle.h"
 #include "vka_hal.h"
 #include "vka_tf.h"
 #include "../../include/pn_rendergraph.h"
@@ -39,7 +38,7 @@ static uint64_t g_ndone;   // compared submissions, for the summary line
 static const uint8_t *seg_cb(void *ctx, uint64_t addr, size_t *len) {
     *len = pn_nvn_twin_len(ctx, addr);
     const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
-    return p && !vka_cmd_bad(p) ? p : NULL;
+    return p && !pn_vkb_cmd_bad(p, dm_guest_unmapped) ? p : NULL;
 }
 // One attachment as the pass begin attaches it (vka_draw.c): a colour target through its view's format when that is a colour format, the depth target in its
 // texture's own format when that is a depth or stencil format (the render graph tells the view from the record itself). kind out: that format's vka_fmt kind, -1 when it

@@ -434,7 +434,7 @@ bool pn_nvn_rec_waits(void);
  *
  * `DM_NVN_RECORD_TWIN=3` is as 2, and reads the game's memory in each of [`WAYS`] by turns, a frame each.
  *
- * `bad` is whether an address cannot be a record's (`vka_cmdhandle.h`), `mode` is `DM_NVN_RECORD_TWIN` and `frame` is the game's.
+ * `bad` is whether an address cannot be a record's (`pn_vkb_cmd_bad`), `mode` is `DM_NVN_RECORD_TWIN` and `frame` is the game's.
  * `memory_types` are the device's, `memory_type` is the one of the GPU's memory that the game sees (none: no such one), and
  * `shadow` is whether the game's memory is the host's own after all (the shadow strategy).
  *

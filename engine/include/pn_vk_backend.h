@@ -2923,6 +2923,11 @@ typedef struct PnVkbTargets {
 } PnVkbTargets;
 
 /**
+ * `dm_guest_unmapped`: how many pages of `[at, at + len)` the guest has not mapped. It never reads them.
+ */
+typedef uint64_t (*PnVkbUnmapped)(size_t at, size_t len);
+
+/**
  * What a condition needs of the replay beside the clears' and the copies' callbacks.
  */
 typedef struct PnVkbConditionHost {
@@ -3210,7 +3215,7 @@ typedef struct PnVkbInstStats {
  */
 typedef struct PnVkbMeshHost {
     /**
-     * Whether a jump's or a call's target cannot be a record (`vka_cmdhandle.h`).
+     * Whether a jump's or a call's target cannot be a record (`pn_vkb_cmd_bad`).
      */
     int (*no_record)(const uint8_t *target);
     /**
@@ -7030,6 +7035,25 @@ uint32_t pn_vkb_clear_texture(const struct PnVkbTargets *t, const void *c);
  * `c` is valid with a live image; on the replay thread, with a command buffer and no pass open.
  */
 void pn_vkb_clear_outside(const struct PnVkbClear *c);
+
+/**
+ * Whether `handle` cannot be a record.
+ */
+int pn_vkb_cmd_bad(const void *handle, PnVkbUnmapped unmapped);
+
+/**
+ * Compact a submission in order and report the first rejection for the log.
+ *
+ * # Safety
+ * For a positive count, handles names that many writable pointers. The
+ * three outputs are writable and distinct from the array and each other.
+ */
+int pn_vkb_cmd_keep(const uint8_t **handles,
+                    int count,
+                    PnVkbUnmapped unmapped,
+                    int *bad,
+                    int *first,
+                    const uint8_t **value);
 
 /**
  * Records an effect of the submission being recorded.

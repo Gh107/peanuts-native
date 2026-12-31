@@ -7,7 +7,6 @@
 #include "vka_depthcopy_spv.h"
 #include "vka_mclear_spv.h"
 #include "vka_qsched.h"
-#include "vka_cmdhandle.h"
 #include "vka_hal.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
@@ -831,7 +830,7 @@ int vka_memu_on(void); int vka_memu_has(const uint8_t *p); void vka_memu_cur(con
 bool pn_nvn_rec_meshes(void);   // crates/rt-nvn/src/record/nvn2.rs
 static bool g_memu_cover; static vka_dstate g_memu_st;
 _Static_assert(NVN_PRIM_MESH == PN_VKB_PRIM_MESH, "a mesh draw, as meshes.rs knows one");
-static int msh_no_record(const uint8_t *p) { return vka_cmd_bad(p); }
+static int msh_no_record(const uint8_t *p) { return pn_vkb_cmd_bad(p, dm_guest_unmapped); }
 static void msh_state(void) {
     const vka_dstate *s = &S.d; vka_dstate *d = &g_memu_st;
     memcpy(&d->b.ubo[6], &s->b.ubo[6], sizeof(s->b.ubo[0]) * 2);
@@ -949,9 +948,9 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         switch (h.op) {
         case OP_END: return 0;
         case OP_BEGIN: break;
-        case OP_JUMP: memcpy(&p, a, 8); if (vka_cmd_bad(p)) { VRED_ONCE("replay: a JUMP to %p, which names no record: the list ends there", (const void *)p); return 0; } continue;
+        case OP_JUMP: memcpy(&p, a, 8); if (pn_vkb_cmd_bad(p, dm_guest_unmapped)) { VRED_ONCE("replay: a JUMP to %p, which names no record: the list ends there", (const void *)p); return 0; } continue;
         case OP_CALL: { uint64_t t; memcpy(&t, a, 8);
-            if (vka_cmd_bad((const void *)(uintptr_t)t)) VRED_ONCE("replay: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
+            if (pn_vkb_cmd_bad((const void *)(uintptr_t)t, dm_guest_unmapped)) VRED_ONCE("replay: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
             else if (depth < 16) { g_xret[g_nxret++] = p + h.size; int pk = exec((const uint8_t *)(uintptr_t)t, depth + 1); g_nxret--; if (pk) return 1; } else VRED_ONCE("command lists nested deeper than 16");
             break; }
         case OP_SIGNAL_EVENT: { uint64_t val; uint32_t m, v; memcpy(&val, a, 8); memcpy(&m, (const uint8_t *)a + 8, 4); memcpy(&v, (const uint8_t *)a + 12, 4); post((pop){1, m, v, 0, val});
@@ -1014,7 +1013,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             uint32_t merged = 1; size_t adv = 0;
             if (g_sub_inst_coal && h.size >= 8) {
                 const uint8_t *nx = p + h.size; op_hdr nh;
-                if (!vka_cmd_bad(nx) && (memcpy(&nh, nx, sizeof nh), nh.op == h.op)) {
+                if (!pn_vkb_cmd_bad(nx, dm_guest_unmapped) && (memcpy(&nh, nx, sizeof nh), nh.op == h.op)) {
                     uint64_t ps[5];
                     for (int i = 0; i < 5; i++) ps[i] = S.d.bst[i] ? S.d.bst[i]->serial : 0;
                     merged = pn_vkb_instance_coalesce(p, (const PnVkbState *)&S.d, ps, S.rc.gpu ? PN_VKB_INST_COND_ACTIVE : 0, di ? (void *)&ti : (void *)&t, &adv);
@@ -1080,7 +1079,7 @@ void vka_rp_gate(uint64_t g, VkEvent ev) {
 }
 void vka_rp_exec(const uint8_t *handle, uint64_t fence) {
     if (fence) atomic_store_explicit(&g_cur_fence, fence, memory_order_release);
-    if (handle && vka_cmd_bad(handle)) { VRED_ONCE("replay: command handle %p names no record: not replayed", (const void *)handle); return; }   // inline replay (vka_cmdhandle.h)
+    if (handle && pn_vkb_cmd_bad(handle, dm_guest_unmapped)) { VRED_ONCE("replay: command handle %p names no record: not replayed", (const void *)handle); return; }   // inline replay (exec/cmdhandle.rs)
     if (handle) { g_pk = NULL; g_nxret = 0; exec(handle, 0); }
 }
 // The worker's replay of one handle of a submission: 1 when it stopped at a wait that does not hold yet (out: where it goes on)
