@@ -33,7 +33,14 @@ class Wiring(unittest.TestCase):
         self.assertRegex(g, r"(?m)^def nxRustAndroid = tasks\.register\('nxRustAndroid'\)")   # top level: no switch leaves it out
         self.assertRegex(g, r"(?m)^tasks\.named\('preBuild'\) \{ dependsOn nxRustAndroid \}$")
         self.assertNotIn('nxRust =', g)
-        self.assertIn('throw new GradleException("The APK needs Rust', g)
+        self.assertRegex(g, r"if \(providers\.gradleProperty\('nxRust'\)\.getOrElse\('true'\) == 'false'\) throw new GradleException\(")
+
+    def test_cargo_builds_both_artifacts_and_propagates_failure(self):
+        g = GRADLE.read_text(encoding='utf-8')
+        task = g.split("def nxRustAndroid = tasks.register('nxRustAndroid') {", 1)[1].split('\n}', 1)[0]
+        for package in ('android-pack-jni', 'rt-host'):
+            self.assertRegex(task, rf"runCargo\(\[cargo, 'build', [^\n]*'-p', '{package}'")
+        self.assertRegex(task, r'if \(p\.waitFor\(\) != 0\) throw new GradleException\(')
 
     def test_game_log_names_the_library(self):
         self.assertIn('Native.note(dev.peanuts.build.PnkNative.logLine());', (REPO / 'app/src/main/java/dev/peanuts/app/GameActivity.java').read_text(encoding='utf-8'))
