@@ -268,6 +268,16 @@ impl SpanIndex {
     fn grow(&mut self) -> bool {
         let cap = if self.table.is_empty() {
             64
+        } else if self
+            .table
+            .iter()
+            .filter(|slot| !slot.pos.is_empty())
+            .count()
+            <= self.table.len() / 4
+        {
+            // Prefix drains leave empty cells behind to preserve probe chains. Rehash
+            // in the same space when churn, rather than active ranges, filled it.
+            self.table.len()
         } else {
             self.table.len().saturating_mul(2)
         };
@@ -1615,6 +1625,18 @@ mod tests {
             )
         };
         assert_eq!(buf.as_deref(), Some(&second[..]));
+    }
+
+    #[test]
+    fn changing_addresses_do_not_grow_the_index_indefinitely() {
+        let mut ix = SpanIndex::new(GWIX_SHIFT, GWIX_MAX_CELLS);
+        for i in 0..4096u64 {
+            let lo = i << GWIX_SHIFT;
+            ix.insert(0, lo, lo + 1);
+            ix.remove(0, lo, lo + 1);
+            ix.origin = ix.origin.wrapping_add(1);
+        }
+        assert_eq!(ix.table.len(), 64);
     }
 
     #[test]
