@@ -5,6 +5,8 @@
 //! gets no core. (The optimizer once kept the priority of the thread that queued its first job, the replay thread's: its
 //! compiles, 60-130 ms each on Turnip, took the recording's core.)
 
+#![deny(unused_doc_comments)]
+
 use super::make::Host;
 use std::ffi::CStr;
 
@@ -27,9 +29,10 @@ mod nice {
     const PROCESS: i32 = 0;
     const BACKGROUND: i32 = 10;
 
-    /// cbindgen:ignore
     unsafe extern "C" {
+        /// cbindgen:ignore
         fn getpriority(which: i32, who: u32) -> i32;
+        /// cbindgen:ignore
         fn setpriority(which: i32, who: u32, priority: i32) -> i32;
     }
 

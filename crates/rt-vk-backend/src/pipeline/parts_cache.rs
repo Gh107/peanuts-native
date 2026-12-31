@@ -13,6 +13,8 @@
 //!
 //! A cache in use is kept by who uses it, so no lock is held across a call of the driver.
 
+#![deny(unused_doc_comments)]
+
 use super::cache::{self, Owned, Unread};
 use super::driver::{log, red};
 use super::gate::built;
@@ -224,8 +226,8 @@ fn header(path: &str) -> usize {
 pub(super) fn purge() {
     #[cfg(target_os = "android")]
     {
-        /// cbindgen:ignore
         unsafe extern "C" {
+            /// cbindgen:ignore
             fn mallopt(what: c_int, value: c_int) -> c_int;
         }
         const M_PURGE: c_int = -101;
