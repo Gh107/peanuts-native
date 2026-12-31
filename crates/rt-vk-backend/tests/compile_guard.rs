@@ -696,6 +696,14 @@ fn another_build_of_the_compiler_is_told_by_its_first_page() {
 }
 
 #[test]
+fn shared_compiler_list_uses_the_native_path_separator() {
+    let dir = Path::new("cache").join("game");
+    let custom = dir.join("vk_pipelines-installed-fp0.bin");
+    let system = dir.join("vk_pipelines-fp0.bin");
+    assert_eq!(shared_base(custom.to_str().unwrap()), system.to_str().unwrap());
+}
+
+#[test]
 fn the_phones_list_lies_beside_the_systems_files() {
     let system = "/t/0100CBF022E18000/vk_pipelines-fp0.bin";
     for name in ["-fp0", "-MC7-241-TURBO60-ID9-fp0", "-a-fp1-b-fp0"] {
