@@ -271,7 +271,7 @@ $(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout
 $(B)/t_resolution: t_resolution.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call SVC_LINK,horizon) $(PLAT_LIB)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(if $(ARM64),$(PLAT_O)) $(call SVC_LINK,horizon) $(PLAT_LIB)   # the object itself: from the archive it would come after the services' weak stand-ins, and not be taken
 .PHONY: resolution
 resolution: $(B)/t_resolution
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps native || exit 1; done; done
