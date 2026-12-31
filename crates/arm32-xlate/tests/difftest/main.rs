@@ -16,7 +16,11 @@ mod fuzz;
 mod qemu_runner;
 mod three_way;
 
-use elf32_builder::{Code, StateIn, layout};
+use arm32_core::format::{XLATE_REVISION, sha256};
+use arm32_xlate::codegen::translate_blocks;
+use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
+use arm32_xlate::opt::optimize_built;
+use elf32_builder::{Code, StateIn, code_bytes, layout};
 
 const N: u32 = 1 << 31;
 const Z: u32 = 1 << 30;
@@ -193,5 +197,73 @@ fn fuzz_t32() {
             .cloned()
             .collect::<Vec<_>>()
             .join("\n")
+    );
+}
+
+/// The code every corpus program and the first `PIN_FUZZ_CASES` fuzz cases of each instruction set translate to,
+/// unoptimized and optimized, pinned with the revision it was taken at (arm32.md §6.2). A change to the code
+/// generation changes the hash: bump `XLATE_REVISION`, then pin both again. Runs everywhere, as it only translates.
+#[test]
+fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
+    const PIN_FUZZ_CASES: u64 = 1_000;
+    const PIN_SEED: u64 = 0x5EED_A32A_7332;
+    const PINNED: (u32, &str) = (
+        5,
+        "91fb7ab5349e4084e24c26df8242cf66ebe18739b0fe9f069b21d644331b0f64",
+    );
+    let mut programs: Vec<(String, Vec<u8>, bool)> = corpus::programs()
+        .into_iter()
+        .map(|(name, code)| {
+            (
+                name.to_string(),
+                code_bytes(code),
+                matches!(code, Code::T32(_)),
+            )
+        })
+        .collect();
+    for thumb in [false, true] {
+        for i in 0..PIN_FUZZ_CASES {
+            programs.push((
+                format!("fuzz {thumb} {i}"),
+                fuzz::generated_code(thumb, PIN_SEED, i),
+                thumb,
+            ));
+        }
+    }
+    let mut all = Vec::new();
+    for (name, code, thumb) in &programs {
+        let image = Image {
+            base: layout::CODE,
+            bytes: code,
+            text: 0..code.len() as u32,
+        };
+        let seed = Seed {
+            key: layout::CODE | u32::from(*thumb),
+            reason: Reason::Entry,
+        };
+        let mut d = discover(&[image], &[seed], &DiscoverOptions::default());
+        for optimized in [false, true] {
+            if optimized {
+                for built in d.blocks.values_mut() {
+                    optimize_built(built);
+                }
+            }
+            let c = translate_blocks(&d.blocks, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(c.untranslated.is_empty(), "{name}: {:?}", c.untranslated);
+            all.extend_from_slice(&(c.code.len() as u64).to_le_bytes());
+            all.extend_from_slice(&c.code);
+            for e in &c.entries {
+                all.extend_from_slice(&e.to_bytes());
+            }
+            for r in &c.revmap {
+                all.extend_from_slice(&r.to_bytes());
+            }
+        }
+    }
+    let hash: String = sha256(&all).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        (XLATE_REVISION, hash.as_str()),
+        PINNED,
+        "the translated code changed: bump XLATE_REVISION and pin the new hash"
     );
 }

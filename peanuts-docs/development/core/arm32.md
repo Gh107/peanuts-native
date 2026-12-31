@@ -857,7 +857,9 @@ artifact when:
 translator revision are bound.
 
 **Keeping `xlate_revision` honest.** A golden test (`codegen_tests.rs`) hashes the artifact of a fixed synthetic
-module set, so a change to translated output that leaves `xlate_revision` unchanged fails CI.
+module set. A second test (`difftest/main.rs`) hashes the code that every corpus program and the first 1,000 fuzz cases
+of each instruction set translate to, unoptimized and optimized, and pins it with the revision it was taken at. A change
+to translated output fails CI until `xlate_revision` is bumped and both are pinned again.
 
 ### 6.3 Code, entries and reverse map
 

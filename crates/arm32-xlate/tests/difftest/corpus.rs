@@ -164,10 +164,6 @@ fn co01_exclusives_a32_t32() {
 /// Two guest threads take a spinlock built from LDREX/STREX and released by STL, with plain loads and stores in
 /// the critical section and no DMB: the acquire/release forms the translator emits (LDAXR/STLXR, STLR) must order
 /// them (CO-01).
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    target_arch = "aarch64"
-))]
 const CO01_SPINLOCK: &[u32] = &[
     0xE190_2F9F, // spin: ldrex r2, [r0]
     0xE352_0000, // cmp r2, #0
@@ -262,10 +258,6 @@ fn co02_single_lane_loads_from_read_only_memory() {
     assert_eq!(a.d[10] & 0xFFFF_FFFF, u64::from(CO02[0]));
 }
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    target_arch = "aarch64"
-))]
 const CO02_LOOP: &[u32] = &[
     0xF4A0_000F, // vld1.8 {d0[0]}, [r0]
     0xE183_FC94, // stl r4, [r3] (release the writer after the first load)
@@ -1305,4 +1297,47 @@ fn vcvt_from_fixed_point_rounds_to_nearest() {
             assert_eq!(a.fpscr & 0x9F, 0x10, "IXC only");
         }
     }
+}
+
+/// Every program of the corpus, by name, for the pinned translation in `main.rs`.
+pub fn programs() -> Vec<(&'static str, Code<'static>)> {
+    vec![
+        ("CO01_A32", Code::A32(CO01_A32)),
+        ("CO01_T32", Code::T32(CO01_T32)),
+        ("CO01_SPINLOCK", Code::A32(CO01_SPINLOCK)),
+        ("CO02", Code::A32(CO02)),
+        ("CO02_LOOP", Code::A32(CO02_LOOP)),
+        ("CO03", Code::A32(CO03)),
+        ("CO04", Code::A32(CO04)),
+        ("CO05", Code::A32(CO05)),
+        ("CO05_AES", Code::A32(CO05_AES)),
+        ("CO06", Code::A32(CO06)),
+        ("CO07_A32", Code::A32(CO07_A32)),
+        ("CO07_T32", Code::T32(CO07_T32)),
+        ("CO08_MOVW", Code::A32(CO08_MOVW)),
+        ("CO08_ADR", Code::A32(CO08_ADR)),
+        ("CO09_RECURSE", Code::A32(CO09_RECURSE)),
+        ("CO09_LOOP", Code::A32(CO09_LOOP)),
+        ("CO09_BLX_LR", Code::A32(CO09_BLX_LR)),
+        ("CO09_LONGJMP", Code::A32(CO09_LONGJMP)),
+        ("CO09_T32_LOOP", Code::T32(CO09_T32_LOOP)),
+        ("CO09_BLX_IMM", Code::A32(CO09_BLX_IMM)),
+        ("CO09_T32_BLX", Code::T32(CO09_T32_BLX)),
+        ("CO15", Code::A32(CO15)),
+        ("CO16", Code::A32(CO16)),
+        ("CO17", Code::A32(CO17)),
+        ("INT_A32", Code::A32(INT_A32)),
+        ("MEM_A32", Code::A32(MEM_A32)),
+        ("STM_BASE_A32", Code::A32(STM_BASE_A32)),
+        ("STM_BASE_T32", Code::T32(STM_BASE_T32)),
+        ("CP15_BARRIERS_A32", Code::A32(CP15_BARRIERS_A32)),
+        ("CP15_BARRIERS_T32", Code::T32(CP15_BARRIERS_T32)),
+        ("IT_T32", Code::T32(IT_T32)),
+        ("TBB_T32", Code::T32(TBB_T32)),
+        ("TBH_T32", Code::T32(TBH_T32)),
+        ("CBZ_T32", Code::T32(CBZ_T32)),
+        ("BX_T32", Code::T32(BX_T32)),
+        ("VCVT_FROM_FIXED_A32", Code::A32(VCVT_FROM_FIXED_A32)),
+        ("VCVT_FROM_FIXED_T32", Code::T32(VCVT_FROM_FIXED_T32)),
+    ]
 }

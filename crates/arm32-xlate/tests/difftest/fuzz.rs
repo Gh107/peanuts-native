@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use arm32_core::decode::{MemOffset, VKind, VOp, VPost};
 use arm32_core::{DecodedInsn, ItState, Op, decode::next_it_state, decode_a32, decode_t32};
 
-use super::elf32_builder::{Code, StateIn, a32, layout};
+use super::elf32_builder::{Code, StateIn, a32, code_bytes, layout};
 use super::three_way::{self, Case};
 
 /// SplitMix64.
@@ -420,6 +420,18 @@ fn case_rng(seed: u64, isa: u64, index: u64) -> Rng {
         r.next();
     }
     Rng::new(r.next() ^ index.wrapping_mul(0x9FB2_1C65_1E98_DF25))
+}
+
+/// The code of fuzz case `index` with `seed`, as the runners get it, for the pinned translation in `main.rs`.
+pub fn generated_code(thumb: bool, seed: u64, index: u64) -> Vec<u8> {
+    let mut rng = case_rng(seed, u64::from(thumb), index);
+    if thumb {
+        let (_, units) = t32_case(&mut rng);
+        code_bytes(Code::T32(&units.concat()))
+    } else {
+        let (_, units) = a32_case(&mut rng);
+        code_bytes(Code::A32(&units.concat()))
+    }
 }
 
 /// Code with the units the shrink keeps.
