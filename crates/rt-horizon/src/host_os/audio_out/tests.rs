@@ -461,11 +461,9 @@ fn a_stop_gives_every_block_back() {
     let event = Event::default();
     let output = Box::leak(bare(2, &event));
     let (queue, released) = (&output.queue, &output.released);
-    for at in [&queue.head, &queue.tail] {
+    // Both rings start empty with every issued buffer already collected.
+    for at in [&queue.head, &queue.tail, &released.head, &released.tail] {
         at.store(u32::MAX - 2, SeqCst);
-    }
-    for at in [&released.head, &released.tail] {
-        at.store(u32::MAX - 1, SeqCst);
     }
     let mut samples = [[1i16; 4]; 5];
     let mut blocks: Vec<_> = samples.iter_mut().map(|s| block(s)).collect();
@@ -1196,4 +1194,27 @@ fn resampling() {
     assert_eq!(r.need(12), 6);
     r.run(&[0, 100, 200, 300, 400, 500], &mut out);
     assert_eq!(out[4..8], [0, 50, 100, 150]);
+}
+
+#[test]
+fn each_append_reserves_its_place_in_the_release_ring() {
+    let _alone = alone();
+    let event = Event::default();
+    let output = bare(2, &event);
+    let mut samples = [[0i16; 2]; PLACES + 1];
+    let mut blocks: Vec<_> = samples.iter_mut().map(|s| block(s)).collect();
+    for b in &mut blocks[..PLACES] {
+        assert!(output.append(b));
+    }
+    pull(&output, (PLACES - 1) * 4);
+    assert!(!output.append(&mut blocks[PLACES]));
+    output.release_pending();
+    assert!(!output.append(&mut blocks[PLACES]));
+    assert_eq!(output.take_released(), &raw mut blocks[0]);
+    assert!(output.append(&mut blocks[PLACES]));
+    output.release_pending();
+    for b in &mut blocks[1..] {
+        assert_eq!(output.take_released(), std::ptr::from_mut(b));
+    }
+    assert!(output.take_released().is_null());
 }
