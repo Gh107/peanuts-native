@@ -942,27 +942,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             String maliAdvice = !android12 && placed && dev.peanuts.ui.MaliDriver.arm(f) ? dev.peanuts.ui.MaliDriver.advice(driverLabel, f) : null;
             String tooOld = GameLaunchPolicy.vulkanTooOld(f.get("vk.api"));
             String msg = GameLaunchPolicy.readinessFailureMessage(failTitles, android12, placed, custom, driverLabel, maliAdvice, tooOld, noDevice ? Readiness.noDeviceNote(f, ownPick ? picked.label() : null, custom || dev.peanuts.ui.MaliDriver.arm(f)) : null);
-            readinessDialog("Not ready for this game", msg, details(fails, warns, gpu), report, tooOld != null ? null : placed || noDevice ? "Start anyway (black screen)" : "Try anyway", true);
+            readinessDialog("Not ready for this game", msg, LaunchReadiness.details(fails, warns, gpu), report, tooOld != null ? null : placed || noDevice ? "Start anyway (black screen)" : "Try anyway", true);
         } else {   // warnings only ("Ready, with limits"): no notice at the start, it stopped every start; the log has the line (readinessLine) and Settings › Readiness check the details
             start();
         }
     }
 
     static String android12Note(boolean adreno) { return GameLaunchPolicy.android12Note(adreno); }   // Android 12 start-up notice
-    private static String details(List<Readiness.Check> fails, List<Readiness.Check> warns, String gpu) {
-        StringBuilder m = new StringBuilder();
-        for (Readiness.Check c : fails) GameLaunchPolicy.appendCheckEntry(m, "\u2715", c.title, c.message);
-        for (Readiness.Check c : warns) GameLaunchPolicy.appendCheckEntry(m, "!", c.title, c.message);
-        return m.append(gpu).toString();
-    }
-
-    /** What the notice was about (the warnings, the GPU and driver): "Don't show again" holds until one of them changes */
-    private static String warnKey(Map<String, String> f, List<Readiness.Check> warns) {
-        List<String> titles = new ArrayList<>(warns.size());
-        for (Readiness.Check c : warns) titles.add(c.title);
-        return GameLaunchPolicy.readinessWarnKey(Readiness.gpu(f), titles);
-    }
-
     /**
      * The start-up notice. Required items missing: Try anyway, Back, Details (go null, a GPU driver below Vulkan 1.2: Back and Details only). Only degraded items: Continue (one tap), with "Don't show this again" (until the GPU,
      * the driver or the warnings change), Back and Details; Settings › Readiness check shows the details again at any time.
@@ -981,7 +967,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
         if (go != null) b.setPositiveButton(go, (d, w) -> {   // (null: no start offered, Back only)
             if (again != null && again.isChecked())
-                Prefs.of(this).edit().putString(Prefs.gameKey("readiness_seen", id), warnKey(rFacts, Readiness.of(rChecks, Readiness.Status.WARNING))).apply();
+                Prefs.of(this).edit().putString(Prefs.gameKey("readiness_seen", id), LaunchReadiness.warnKey(rFacts, Readiness.of(rChecks, Readiness.Status.WARNING))).apply();
             triedAnyway = required;
             start();
         });
