@@ -327,7 +327,8 @@ impl Window {
                 0.0
             };
             say!(
-                "shadow pool ({seconds:.1} s): slabs={slabs} syncs={synced} fast_skips={skipped} ({each:.1} slabs a sync) pages_copied={copied} hot_chunks={hot}; a frame: copied {:.2} MB, sync {:.2} ms",
+                "shadow pool ({seconds:.1} s): slabs={slabs} syncs={synced} fast_skips={skipped} ({each:.1} slabs a sync) pages_copied={copied} hot_chunks={hot} untracked={}; a frame: copied {:.2} MB, sync {:.2} ms",
+                crate::memory::shadow::untracked(),
                 a_frame(copied.wrapping_shl(12) as f64),
                 a_frame(since(ns, before.ns))
             );

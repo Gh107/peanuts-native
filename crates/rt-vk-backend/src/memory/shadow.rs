@@ -995,6 +995,13 @@ pub fn done(fence: u64) {
     pool().done(fence);
 }
 
+/// Slabs the GPU reads whose writes nobody tracks: every page of them is copied for each submission.
+pub fn untracked() -> u64 {
+    let pool = pool();
+    let loose = pool.slabs.iter().filter(|s| s.active && s.span.is_null());
+    loose.count() as u64
+}
+
 pub fn stats() -> Stats {
     let pool = pool();
     let hot = pool.slabs.iter().flat_map(|s| &s.chunks).filter(|c| c.hot);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// engine/gfx/vk_android/vka_shadow.c as it was before crates/rt-vk-backend/src/memory/shadow.rs, for compare_shadow.c only
+// engine/gfx/vk_android/vka_shadow.c as it was before crates/rt-vk-backend/src/memory/shadow.rs, for compare_shadow.c only; but for what
+// both have since: the CPU's bytes of a page the GPU still writes (copy_beside, g_marked)
 // ShadowBufferPool: host-visible VkBuffer backing with dirty-page chunk tracking
 // for GPUs without VK_EXT_map_memory_placed or fd_alias. Slabs are coherent, or host-cached
 // without coherence (DM_VK_SHADOW_CACHED): then CPU writes are flushed and CPU reads invalidated.
@@ -82,7 +83,7 @@ static sh_slab_t *g_slabs;
 static int g_nslabs, g_slabcap;
 
 static sh_write_t *g_rec;
-static int g_nrec, g_reccap;
+static int g_nrec, g_reccap, g_marked;   // g_marked: of g_rec, what a part of the submission took to the GPU already
 
 static sh_inflight_t *g_fly;
 static int g_nfly, g_flycap;
@@ -465,7 +466,7 @@ void vka_shadow_note_write(uint64_t addr, uint64_t len) {   // (called whether t
     uint64_t end = addr + len < addr ? UINT64_MAX : addr + len;
 
     pthread_mutex_lock(&g_shmu);
-    if (g_nrec > 0) {
+    if (g_nrec > g_marked) {
         sh_write_t *prev = &g_rec[g_nrec - 1];
         uint64_t pend = prev->addr + prev->len;
         if (addr <= pend && end >= prev->addr) {
@@ -509,6 +510,18 @@ static inline uint64_t bounds_to_chunk_mask(size_t d_lo, size_t d_hi, uint64_t v
     return m & valid;
 }
 
+/* The bytes of page p that no write under way covers. */
+static void copy_beside(sh_slab_t *s, uint32_t p) {
+    uint8_t theirs[4096] = {0};
+    uintptr_t at = s->lo + ((size_t)p << 12);
+    size_t len = s->hi - at < 4096 ? s->hi - at : 4096;
+    for (int i = 0; i < g_nfly + g_marked; i++) {
+        uint64_t lo = i < g_nfly ? g_fly[i].addr : g_rec[i - g_nfly].addr, hi = lo + (i < g_nfly ? g_fly[i].len : g_rec[i - g_nfly].len);
+        for (uint64_t b = lo > at ? lo : at; b < hi && b < at + len; b++) theirs[b - at] = 1;
+    }
+    for (size_t b = 0; b < len; b++) if (!theirs[b]) copy_guest_to_shadow(s->shadow + ((size_t)p << 12) + b, at + b, 1);
+}
+
 /* Write-only memcpy of active/dirty pages in a chunk (never reads back from uncached shadow). */
 static void sync_chunk_pages(sh_slab_t *s, uint32_t ci, uint64_t mask, uint64_t done, uint64_t *copied_pages_out) {
     sh_chunk_t *c = &s->chunks[ci];
@@ -518,7 +531,12 @@ static void sync_chunk_pages(sh_slab_t *s, uint32_t ci, uint64_t mask, uint64_t 
         while (m) {
             uint32_t b = (uint32_t)__builtin_ctzll(m);
             m &= m - 1ull;
-            if (s->gpu_fence[base_p + b] > done) mask &= ~(1ull << b);
+            if (s->gpu_fence[base_p + b] <= done) continue;
+            mask &= ~(1ull << b);
+            if (s->noncoh) { c->synced_mask &= ~(1ull << b); c->synced_all = 0; c->has_new_active = s->has_new_active = 1; continue; }
+            copy_beside(s, base_p + b);
+            c->synced_mask |= 1ull << b;
+            ++*copied_pages_out;
         }
     }
     if (!mask) return;
@@ -793,6 +811,7 @@ static void mark_writes_fence_locked(uint64_t fence) {
             }
         }
     }
+    g_marked = g_nrec;
 }
 
 void vka_shadow_mark_pending(uint64_t pending_fence) {
@@ -815,7 +834,7 @@ int vka_shadow_commit(uint64_t fence) {
         while (ncap < g_nfly + g_nrec) ncap *= 2;
         sh_inflight_t *nf = realloc(g_fly, (size_t)ncap * sizeof *nf);
         if (!nf) {
-            g_nrec = 0;
+            g_nrec = g_marked = 0;
             pthread_mutex_unlock(&g_shmu);
             return 0;
         }
@@ -825,7 +844,7 @@ int vka_shadow_commit(uint64_t fence) {
     for (int i = 0; i < g_nrec; i++) {
         g_fly[g_nfly++] = (sh_inflight_t){fence, g_rec[i].addr, g_rec[i].len};
     }
-    g_nrec = 0;
+    g_nrec = g_marked = 0;
     pthread_mutex_unlock(&g_shmu);
     return 1;
 }
@@ -833,7 +852,7 @@ int vka_shadow_commit(uint64_t fence) {
 void vka_shadow_discard(void) {
     if (!vka_shadow_on()) return;
     pthread_mutex_lock(&g_shmu);
-    g_nrec = 0;
+    g_nrec = g_marked = 0;
     pthread_mutex_unlock(&g_shmu);
 }
 
