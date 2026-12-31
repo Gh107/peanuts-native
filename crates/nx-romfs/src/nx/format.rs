@@ -1,7 +1,8 @@
-//! NXFormat 0.2/0.3, Switch 1 single-application profile.
+//! NXFormat 0.2/0.3, single application. Switch 2 requires extracted trees.
 //! The two header pages describe generations. Keep one packed index for all
 //! snapshots, including files whose block references are shared.
 use crate::nx::{checksum::crc32c, invalid, read_at};
+use archives::sha256_raw;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -10,6 +11,8 @@ use std::{
 };
 
 mod catalog;
+#[cfg(feature = "compact")]
+pub(super) mod compact;
 pub use catalog::{Display, Snapshot, SnapshotType};
 
 pub(crate) const FILE_HASHES: u32 = 0x504e0001;
@@ -54,10 +57,19 @@ impl Block<'_> {
         {
             return Err(invalid("invalid NX slice range"));
         }
-        for (i, part) in bytes.chunks(SLICE).enumerate() {
-            if crc32c(part) != u32_at(self.checks, (start / SLICE + i) * 4) {
-                return Err(invalid(format!("NX block {} failed CRC-32C", self.index)));
-            }
+        let mut check = self.checks[start / SLICE * 4..].chunks_exact(4);
+        let mut matches = |crc: u32| check.next() == Some(&crc.to_le_bytes()[..]);
+        let mut groups = bytes.chunks_exact(4 * SLICE);
+        if !groups.all(|part| {
+            super::checksum::four_slices(part)
+                .into_iter()
+                .all(&mut matches)
+        }) || !groups
+            .remainder()
+            .chunks(SLICE)
+            .all(|part| matches(crc32c(part)))
+        {
+            return Err(invalid(format!("NX block {} failed CRC-32C", self.index)));
         }
         Ok(())
     }
@@ -141,27 +153,30 @@ fn header(f: &File) -> io::Result<[u8; 256]> {
 
 impl Archive {
     pub fn read(f: &File) -> io::Result<Self> {
-        let h = header(f)?;
+        Self::read_generation(f, header(f)?)
+    }
+
+    fn read_generation(f: &File, h: [u8; 256]) -> io::Result<Self> {
         // Bound allocations even for sparse files with hostile count fields.
         let load = |pos, limit| region(f, u64_at(&h, pos), u64_at(&h, pos + 8), limit);
         let cat = load(24, 16 << 20)?;
         let manifest = load(72, 128 << 20)?;
         if cat.len() < 128
             || manifest.len() < 96
-            || Sha256::digest(&cat)[..] != h[120..152]
-            || Sha256::digest(&manifest)[..] != h[152..184]
+            || sha256_raw::sha256(&cat)[..] != h[120..152]
+            || sha256_raw::sha256(&manifest)[..] != h[152..184]
         {
             return Err(invalid("damaged NX catalog or manifest"));
         }
-        let (application_id, mut snapshots) = catalog::parse(f, &h, &cat)?;
+        let (application_id, platform, mut snapshots) = catalog::parse(f, &h, &cat)?;
         let index = region(f, u64_at(&h, 88), u64_at(&h, 96) * 24, 64 << 20)?;
         let checks = load(104, 64 << 20)?;
-        if Sha256::new()
-            .chain_update(&index)
-            .chain_update(&checks)
-            .finalize()[..]
-            != h[184..216]
-        {
+        // Use the importer's hardware-dispatched SHA for the bulk tables
+        // that every mount must authenticate before reading any blocks.
+        let mut digest = sha256_raw::Sha256::new();
+        digest.update(&index);
+        digest.update(&checks);
+        if digest.finish()[..] != h[184..216] {
             return Err(invalid("damaged NX block index"));
         }
         let mut end = 8192;
@@ -206,7 +221,7 @@ impl Archive {
             path_bytes: 64 << 20,
         };
         for snap in &mut snapshots {
-            tree.collect(application_id, snap)?;
+            tree.collect(application_id, platform, snap)?;
         }
         Ok(Self {
             application_id,
@@ -256,7 +271,7 @@ struct Tree<'a> {
 }
 
 impl Tree<'_> {
-    fn collect(&mut self, app: u64, s: &mut Snapshot) -> io::Result<()> {
+    fn collect(&mut self, app: u64, platform: u8, s: &mut Snapshot) -> io::Result<()> {
         let mut stack = vec![(s.root, String::new(), 0)];
         let mut seen = HashSet::new();
         let mut nodes = BTreeMap::new();
@@ -304,7 +319,8 @@ impl Tree<'_> {
             }
         }
         let mut hash = Sha256::new();
-        hash.update(b"NX-SNAPSHOT-ID\0\x03\0\x01");
+        hash.update(b"NX-SNAPSHOT-ID\0\x03\0");
+        hash.update([platform]);
         hash.update(app.to_le_bytes());
         hash.update(s.program_id.unwrap_or(u64::MAX).to_le_bytes());
         hash.update([s.snapshot_type as u8]);
@@ -384,3 +400,6 @@ mod tests {
         assert!(blocks.get(&entry, 1).is_err());
     }
 }
+
+#[cfg(test)]
+mod io_tests;

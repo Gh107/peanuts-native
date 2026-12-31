@@ -1,6 +1,6 @@
 use super::{LogicalFile, Store, Stored, View, invalid, native};
 use crate::nx::format::{Archive, SnapshotType::*};
-use sha2::{Digest, Sha256};
+use archives::sha256_raw::sha256;
 use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -140,10 +140,11 @@ fn u32_at(b: &mut [u8], i: usize, v: usize) {
 fn u64_at(b: &mut [u8], i: usize, v: u64) {
     b[i..i + 8].copy_from_slice(&v.to_le_bytes());
 }
-fn name(b: &mut [u8], pool: &mut Vec<u8>, s: &str) {
-    u32_at(b, 0, pool.len());
+fn name(b: &mut [u8], pool: &mut [u8], cursor: &mut usize, s: &str) {
+    u32_at(b, 0, *cursor);
     u32_at(b, 4, s.len());
-    pool.extend(s.as_bytes());
+    pool[*cursor..*cursor + s.len()].copy_from_slice(s.as_bytes());
+    *cursor += s.len();
 }
 
 impl Index {
@@ -197,22 +198,34 @@ impl Index {
         if strings > 512 << 20 {
             return Err(invalid("NX index too large"));
         }
-        let mut toc = vec![0; strings];
+        // Write the TOC into its final allocation. Large directories used
+        // to coexist with a second full copy while building the prefix.
+        let names: usize = self
+            .dirs
+            .iter()
+            .map(|d| d.name.len())
+            .chain(self.files.iter().map(|f| f.path.len()))
+            .sum();
+        let toc_len = strings + names;
+        let meta_len: usize = self.pkgs.iter().map(|p| p.meta.len()).sum();
+        let mut prefix = Vec::with_capacity((128 + toc_len + meta_len).next_multiple_of(16));
+        prefix.resize(128 + toc_len, 0);
+        let (toc, pool) = prefix[128..].split_at_mut(strings);
         toc[..4].copy_from_slice(b"TOC\x01");
-        u32_at(&mut toc, 4, np);
-        u64_at(&mut toc, 8, nd as u64);
-        u64_at(&mut toc, 16, nf as u64);
-        u64_at(&mut toc, 24, strings as u64);
-        let mut pool = Vec::new();
+        u32_at(toc, 4, np);
+        u64_at(toc, 8, nd as u64);
+        u64_at(toc, 16, nf as u64);
+        u64_at(toc, 24, strings as u64);
+        let mut cursor = 0;
         let mut child = 0;
         for (i, d) in self.dirs.iter().enumerate() {
             let rec = &mut toc[dirs + 24 * i..];
-            name(rec, &mut pool, &d.name);
+            name(rec, pool, &mut cursor, &d.name);
             u32_at(rec, 8, child);
             u32_at(rec, 12, d.children.len());
             for c in d.children.values() {
                 u32_at(
-                    &mut toc,
+                    toc,
                     kids + 4 * child,
                     match *c {
                         Child::Dir(k) => k,
@@ -223,13 +236,13 @@ impl Index {
             }
         }
         for (i, f) in self.files.iter().enumerate() {
-            name(&mut toc[files + 80 * i..], &mut pool, &f.path);
+            name(&mut toc[files + 80 * i..], pool, &mut cursor, &f.path);
         }
-        u64_at(&mut toc, 32, pool.len() as u64);
-        toc.extend(pool);
-        let mut prefix = vec![0; 128 + toc.len()];
+        u64_at(toc, 32, pool.len() as u64);
+
         for (i, p) in self.pkgs.iter().enumerate() {
-            let rec = &mut toc[48 + 64 * i..];
+            let meta_start = prefix.len();
+            let rec = &mut prefix[128 + 48 + 64 * i..];
             u64_at(rec, 0, p.id);
             u32_at(rec, 8, p.root);
             for (at, tree) in [(12, "exefs"), (16, "romfs")] {
@@ -243,7 +256,7 @@ impl Index {
             rec[24] = p.kind;
             rec[25] = u8::from(p.standalone);
             if !p.meta.is_empty() {
-                u64_at(rec, 32, prefix.len() as u64);
+                u64_at(rec, 32, meta_start as u64);
                 u32_at(rec, 40, p.meta.len());
                 prefix.extend(&p.meta);
             }
@@ -253,7 +266,7 @@ impl Index {
         let mut pos = blob;
         let mut data = Vec::with_capacity(nf);
         for (i, f) in self.files.into_iter().enumerate() {
-            let rec = &mut toc[files + 80 * i..];
+            let rec = &mut prefix[128 + files + 80 * i..];
             rec[32..64].copy_from_slice(&f.digest);
             if f.size == 0 {
                 continue;
@@ -269,14 +282,13 @@ impl Index {
         }
         prefix[..8].copy_from_slice(b"NUP\x01\x80\0\x01\0");
         u64_at(&mut prefix, 8, 128);
-        u64_at(&mut prefix, 16, toc.len() as u64);
-        let digest = Sha256::digest(&toc);
+        u64_at(&mut prefix, 16, toc_len as u64);
+        let digest = sha256(&prefix[128..128 + toc_len]);
         prefix[24..56].copy_from_slice(&digest);
         prefix[80..96].copy_from_slice(&digest[..16]);
         u64_at(&mut prefix, 56, blob);
         u64_at(&mut prefix, 64, pos);
         u32_at(&mut prefix, 72, np);
-        prefix[128..128 + toc.len()].copy_from_slice(&toc);
         Ok(View {
             prefix,
             files: data,

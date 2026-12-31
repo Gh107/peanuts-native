@@ -1,4 +1,4 @@
-//! Bounded Switch 1 archive access. Reads the NXFormat catalog and manifest
+//! Bounded archive access. Reads the NXFormat catalog and manifest
 //! once per mount and checks data blocks on demand.
 //!
 //! Format reference: fab918/nxformat, NXFormat 1.0.4 (MIT)
