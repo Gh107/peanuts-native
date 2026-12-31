@@ -138,7 +138,7 @@
  */
 #define PN_TEX_RS_ONE 4
 
-#define PN_TEX_RS_DENY_MAX 256
+#define PN_TEX_RS_DENY_MAX 2048
 
 /**
  * Sampler IDs: every pool's span (Three Houses binds two pools, Dark Souls Remastered 12 of 2,304 samplers).

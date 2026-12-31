@@ -131,7 +131,7 @@ pub extern "C" fn pn_tex_rs_bytes(bytes: u64, q: u32) -> u64 {
     bytes.wrapping_mul(q.into()).wrapping_mul(q.into()) / 16
 }
 
-pub const PN_TEX_RS_DENY_MAX: usize = 256;
+pub const PN_TEX_RS_DENY_MAX: usize = 2048;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -439,5 +439,7 @@ mod tests {
         assert_eq!(t.n as usize, PN_TEX_RS_DENY_MAX);
         assert_eq!(deny(&mut t, 1280, 720, 37, 8, 0), 0);
         assert!(denied(&t, 255, 1, 1, 0));
+        assert!(denied(&t, 1000, 1, 1, 0));
+        assert!(denied(&t, (PN_TEX_RS_DENY_MAX - 1) as u32, 1, 1, 0));
     }
 }
