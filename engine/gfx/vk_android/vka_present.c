@@ -520,7 +520,7 @@ static int present_one(const pq_item *it) {
     g_fr[k].held = im;
     g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
     if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, th1, now_ns()), (void)0);
-    if (!r) vka_ctl_shot_done(g_fr[k].fence);
+    vka_ctl_shot_done(r ? VK_NULL_HANDLE : g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
     if (r) {

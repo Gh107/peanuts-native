@@ -167,7 +167,14 @@ static void read_one(int checked) {
     gpb_read_texels(&t, level, layer, &r, out, row, slice);
     if (!checked || (begun && !waited)) sum = calls;
     for (size_t i = 0; i < n; i++) put(out[i]);
+#ifdef NEW
+    // A timed-out copy owns exactly one reference until the next successful idle.
+    // Compare any other holds against the original synchronous reader.
+    if (held != pending_read) abort();
+    put(held - pending_read);
+#else
     put(held);
+#endif
     count[6] += waited;
     count[7]++;
     nreads++;

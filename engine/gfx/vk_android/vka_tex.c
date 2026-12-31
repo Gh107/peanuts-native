@@ -1629,7 +1629,7 @@ static int read_submit(void *cmd, uint64_t fence) {
     pthread_mutex_lock(&V.qmu);
     VkResult r = vk.vkQueueSubmit(V.q, 1, &si, fe);
     pthread_mutex_unlock(&V.qmu);
-    return !r && !vk.vkWaitForFences(V.dev, 1, &fe, VK_TRUE, vka_hang_ns());
+    return r ? 0 : vk.vkWaitForFences(V.dev, 1, &fe, VK_TRUE, vka_hang_ns()) ? -1 : 1;
 }
 static int tex_compile(const void *info, bool in_frame, const int *stop, uint64_t *pipe, uint64_t *ns) {
     VkPipelineCache cache = vka_pso_cache();
@@ -2785,8 +2785,8 @@ void vka_tex_dump_record(VkCommandBuffer cb, const char *spec) {
 }
 void vka_tex_dump_done(VkFence fence, const char *dir) {   // after the present's submission
     if (!g_idump.n) return;
-    int n = g_idump.n; g_idump.n = 0;
-    if (!vka_wait_private(fence, "texture dump")) return;
+    int n = fence ? g_idump.n : 0; g_idump.n = 0;
+    if (fence && !vka_wait_private(fence, "texture dump")) return;
     for (int i = 0; i < n; i++) {
         char p[1200]; snprintf(p, sizeof p, "%s/imgdump-%llu-%ux%u-vk%d.bin", dir, (unsigned long long)g_idump.e[i].serial, g_idump.e[i].w, g_idump.e[i].h, g_idump.e[i].vkf);
         FILE *f = fopen(p, "wb");

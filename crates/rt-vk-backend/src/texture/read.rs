@@ -7,6 +7,7 @@
 use super::vk::*;
 use super::{Tex, lock, tex};
 use crate::diag::cfmt::Hex;
+use crate::readback::{Completion, Readback};
 use rt_texture::read_texels::{Out, Plan, PnTexRead};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
@@ -56,7 +57,22 @@ struct Scratch {
     height: u32,
 }
 
-static READER: Mutex<Reader> = Mutex::new(Reader {
+struct HeldImage {
+    image: *mut c_void,
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+// SAFETY: the host's texture reference can be released by any thread.
+unsafe impl Send for HeldImage {}
+
+impl Drop for HeldImage {
+    fn drop(&mut self) {
+        // SAFETY: one reference from hold_image, moved into READER if the wait fails.
+        unsafe { (self.release)(self.image) }
+    }
+}
+
+static READER: Mutex<Readback<Reader, HeldImage>> = Mutex::new(Readback::new(Reader {
     pool: 0,
     cmd: null_mut(),
     fence: 0,
@@ -71,7 +87,7 @@ static READER: Mutex<Reader> = Mutex::new(Reader {
         width: 0,
         height: 0,
     },
-});
+}));
 
 /// The first of `types` with one of `wants`' properties, in their order.
 fn memory_type(t: &Tex, types: u32, wants: &[u32]) -> Result<u32, i32> {
@@ -365,13 +381,8 @@ impl Reader {
         r: &PnTexRead,
         p: &Plan,
         out: Out,
-    ) -> bool {
+    ) -> Completion {
         let slice = p.row * p.rows;
-        // SAFETY: a wait for the queue.
-        let idle = |t: &Tex| unsafe { (t.host.queue_idle)() } != 0;
-        if !self.ready(t) || !self.room(t, (slice * p.slices) as u64) || !idle(t) {
-            return false;
-        }
         let begin = BeginInfo {
             flags: ONE_TIME_SUBMIT,
             ..Default::default()
@@ -380,19 +391,21 @@ impl Reader {
         unsafe {
             if (t.vk.reset_command_buffer)(self.cmd, 0) != 0
                 || (t.vk.reset_fences)(t.device(), 1, &self.fence) != 0
+                || (t.vk.begin_command_buffer)(self.cmd, &begin) != 0
             {
-                return false;
+                return Completion::NotSubmitted;
             }
-            (t.vk.begin_command_buffer)(self.cmd, &begin);
         }
         let recorded = self.record(t, held, im, r, p);
         // SAFETY: as above; the fence is this submission's.
-        let done = unsafe {
-            (t.vk.end_command_buffer)(self.cmd);
-            recorded && (t.host.submit_and_wait)(self.cmd, self.fence) != 0
-        };
-        if !done {
-            return false;
+        unsafe {
+            if (t.vk.end_command_buffer)(self.cmd) != 0 || !recorded {
+                return Completion::NotSubmitted;
+            }
+            match Completion::submitted((t.host.submit_and_wait)(self.cmd, self.fence)) {
+                Completion::Complete => {}
+                other => return other,
+            }
         }
         for (z, y) in (0..p.slices).flat_map(|z| (0..p.rows).map(move |y| (z, y))) {
             // SAFETY: the buffer holds the region's rows one after another, `out` has room for them.
@@ -401,7 +414,7 @@ impl Reader {
                 from.copy_to_nonoverlapping(out.to.add(z * out.slice + y * out.row), p.row);
             }
         }
-        true
+        Completion::Complete
     }
 }
 
@@ -454,6 +467,10 @@ pub unsafe extern "C" fn pn_vkb_tex_read(
         // SAFETY: the callback writes what it is given room for.
         let held = unsafe { (t.host.hold_image)(r.serial, r.level, &mut im) };
         if !held.is_null() {
+            let held = HeldImage {
+                image: held,
+                release: t.host.drop_image,
+            };
             if im.gpu_written {
                 told = "storage (the GPU-written image could not be copied back)";
                 let first = if p.is_3d {
@@ -463,16 +480,20 @@ pub unsafe extern "C" fn pn_vkb_tex_read(
                 };
                 let fits =
                     p.slices <= MAX_SLICES && (p.is_3d || first + p.slices <= im.layers as usize);
-                if im.same_bytes
-                    && fits
-                    && p.image.is_some()
-                    && lock(&READER).copy(t, held, &im, r, &p, out)
-                {
-                    from = Some("image (GPU-written)");
+                if im.same_bytes && fits && p.image.is_some() {
+                    let mut reader = lock(&READER);
+                    let size = (p.row * p.rows * p.slices) as u64;
+                    // SAFETY: the host waits for this device's queue.
+                    let idle = || unsafe { (t.host.queue_idle)() != 0 };
+                    if let Some(buffer) = reader.begin_copy(|b| b.ready(t) && b.room(t, size), idle)
+                    {
+                        let status = buffer.copy(t, held.image, &im, r, &p, out);
+                        if reader.finish(status, held).is_some() {
+                            from = Some("image (GPU-written)");
+                        }
+                    }
                 }
             }
-            // SAFETY: held above.
-            unsafe { (t.host.drop_image)(held) };
         }
     }
     // SAFETY: as documented.
