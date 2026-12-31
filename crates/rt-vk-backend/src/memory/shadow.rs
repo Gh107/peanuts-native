@@ -12,6 +12,9 @@
 //! meanwhile. A chunk with such a buffer keeps what the guest's memory and the slab last had in common ([`Chunk::common`]), and
 //! only what differs from it in the slab is copied back.
 //!
+//! The CPU may write into a page the GPU still works on, and the next submission reads that. So the page is copied then too, but
+//! for the bytes that are the GPU's ([`Slab::beside`]).
+//!
 //! The memory is coherent, or cached and not coherent (`DM_VK_SHADOW_CACHED`): then the host's writes are flushed, and its reads
 //! invalidated first.
 
@@ -138,6 +141,8 @@ struct Pool {
     slabs: Vec<Slab>,
     /// What the submission being recorded writes, and what those under way do, with their fences.
     recorded: Vec<Range<u64>>,
+    /// How many of `recorded` a part of the submission took to the GPU already ([`mark`]).
+    marked: usize,
     under_way: Vec<(u64, Range<u64>)>,
     /// Counts the submissions.
     epoch: u64,
@@ -148,6 +153,7 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     host: None,
     slabs: Vec::new(),
     recorded: Vec::new(),
+    marked: 0,
     under_way: Vec::new(),
     epoch: 1,
     stats: Stats {
@@ -341,6 +347,55 @@ fn protect(at: usize, len: usize) -> Option<u64> {
 }
 
 impl Slab {
+    /// The CPU's new bytes of a page the GPU is still at work on. Nothing else in it is touched: what the GPU wrote there is not
+    /// in the guest's memory yet. `gpu`: what it writes, of all of memory. Only for coherent memory: writing back a cache line
+    /// would take the GPU's bytes in it along.
+    fn beside(
+        &mut self,
+        host: &PnVkbShadowHost,
+        page: usize,
+        gpu: impl Iterator<Item = Range<u64>>,
+    ) {
+        let start = page * PAGE;
+        let end = (start + PAGE).min(self.hi - self.lo);
+        let at = self.lo + start;
+        // SAFETY: inside the slab, as every range below is.
+        let to = unsafe { self.mapped.add(start) };
+        let common = &mut self.chunks[page / CHUNK_PAGES].common;
+        if common.is_empty() {
+            let mut theirs: Vec<_> = gpu
+                .map(|w| (w.start.max(at as u64), w.end.min((self.lo + end) as u64)))
+                .filter(|(from, to)| from < to)
+                .map(|(from, to)| (from as usize - at, to as usize - at))
+                .collect();
+            theirs.sort_unstable();
+            theirs.push((end - start, end - start));
+            let mut free = 0;
+            for (from, until) in theirs {
+                if from > free {
+                    // SAFETY: as above.
+                    host.read_guest(unsafe { to.add(free) }, at + free, from - free);
+                }
+                free = free.max(until);
+            }
+            return;
+        }
+        let known = &mut common[start % CHUNK..][..end - start];
+        let mut now = [0u8; PAGE];
+        let now = &mut now[..end - start];
+        host.read_guest(now.as_mut_ptr(), at, now.len());
+        for (i, (new, old)) in now.chunks(4).zip(known.chunks(4)).enumerate() {
+            if new == old {
+                continue;
+            }
+            for b in (0..new.len()).filter(|&b| new[b] != old[b]) {
+                // SAFETY: as above.
+                unsafe { to.add(4 * i + b).write_volatile(new[b]) };
+            }
+        }
+        known.copy_from_slice(now);
+    }
+
     /// Vulkan wants whole atoms, or all up to the memory's end.
     fn range(&self, bytes: Range<usize>, atom: u64) -> MappedRange {
         let atom = atom.max(1);
@@ -428,6 +483,9 @@ struct Sync<'a> {
     epoch: u64,
     /// The newest fence the GPU is done with.
     done: u64,
+    /// What the GPU writes that is not back yet: of submissions under way, and of this one's parts.
+    under_way: &'a [(u64, Range<u64>)],
+    parts: &'a [Range<u64>],
     stats: &'a mut Stats,
     flushes: &'a mut Vec<MappedRange>,
 }
@@ -524,14 +582,31 @@ impl Sync<'_> {
         self.copy(s, c, active & dirty | missing);
     }
 
-    /// Copies the pages of `mask` for the GPU, but for those it still writes: their bytes come back with its fence.
+    /// Copies the pages of `mask` for the GPU. Of those it still writes only what is the CPU's: their other bytes come back with
+    /// its fence.
     fn copy(&mut self, s: &mut Slab, c: usize, mut mask: u64) {
         let base = c * CHUNK_PAGES;
         if s.chunks[c].written > self.done {
-            for (page, written) in s.written[base..].iter().take(CHUNK_PAGES).enumerate() {
-                if *written > self.done {
-                    mask &= !(1 << page);
+            let mut left = mask;
+            while left != 0 {
+                let page = left.trailing_zeros() as usize;
+                left &= left - 1;
+                if s.written[base + page] <= self.done {
+                    continue;
                 }
+                if s.coherent {
+                    // Also of a fence that is done: they are not back before [`Pool::done`].
+                    let under_way = self.under_way.iter().map(|(_, w)| w);
+                    let gpu = under_way.chain(self.parts).cloned();
+                    s.beside(self.host, base + page, gpu);
+                    s.chunks[c].synced |= 1 << page;
+                    self.stats.pages += 1;
+                } else {
+                    // shortcut: it waits for the fence, so a submission before that reads the old bytes; copy whole atoms the GPU
+                    // does not write if a phone with cached memory shows it.
+                    s.chunks[c].synced &= !(1 << page);
+                }
+                mask &= !(1 << page);
             }
         }
         s.chunks[c].synced |= mask;
@@ -587,6 +662,8 @@ impl Pool {
             host,
             epoch: self.epoch,
             done,
+            under_way: &self.under_way,
+            parts: &self.recorded[..self.marked],
             stats: &mut self.stats,
             flushes: &mut flushes,
         };
@@ -606,7 +683,7 @@ impl Pool {
 
     /// The submission being recorded writes there.
     fn record(&mut self, at: u64, end: u64) {
-        match self.recorded.last_mut() {
+        match self.recorded[self.marked..].last_mut() {
             Some(last) if at <= last.end && end >= last.start => {
                 *last = at.min(last.start)..end.max(last.end);
             }
@@ -627,6 +704,7 @@ impl Pool {
                 }
             }
         }
+        self.marked = self.recorded.len();
     }
 
     fn done(&mut self, fence: u64) {
@@ -901,12 +979,15 @@ pub fn commit(fence: u64) -> bool {
     let any = !pool.recorded.is_empty();
     pool.under_way
         .extend(pool.recorded.drain(..).map(|w| (fence, w)));
+    pool.marked = 0;
     any
 }
 
 /// The submission was not made.
 pub fn discard() {
-    pool().recorded.clear();
+    let mut pool = pool();
+    pool.recorded.clear();
+    pool.marked = 0;
 }
 
 /// The GPU is done with `fence`: the guest gets what was written.

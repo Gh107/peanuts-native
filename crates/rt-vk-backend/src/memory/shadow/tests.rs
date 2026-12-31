@@ -369,10 +369,9 @@ fn what_the_gpu_wrote_comes_back_with_its_fence() {
     assert!(!super::commit(11), "nothing more");
     m.gpu_writes(PAGE, 0x7a, 16);
     super::read(m.at(7 * page()), 1);
-    assert_eq!([next(), next()], [(0, 0); 2], "a page still to be copied");
+    assert_eq!([next(), next()], [(1, 0), (0, 1)], "beside the GPU's");
     m.write(0, 0x66);
-    let left_out = u64::from(page() > PAGE);
-    assert_eq!(next().0, pages_of() - left_out, "but the GPU's own page");
+    assert_eq!(next().0, pages_of());
     assert_eq!(m.slab(PAGE), 0x7a);
     super::done(9);
     assert_ne!(m.guest(PAGE), 0x7a);
@@ -532,4 +531,89 @@ fn a_write_through_a_virtual_pool_comes_back_to_its_physical_memory() {
     );
     // SAFETY: as above.
     unsafe { pn_mem_vp_release(&mut sparse) };
+}
+
+#[test]
+fn the_gpu_gets_what_the_cpu_writes_beside_a_store_under_way() {
+    for cached in [false, true] {
+        let m = Memory::new(cached);
+        m.track();
+        let p = page();
+        super::begin();
+        super::store(m.at(p), 64);
+        super::read(m.at(p), p as u64);
+        super::sync(0);
+        assert!(super::commit(1));
+        // The shader changes one word, or none, and the CPU writes for the next submission.
+        m.gpu_writes(p + 8, 0x21, 4);
+        // SAFETY: this memory's.
+        unsafe { m.guest.add(p + 100).write_bytes(0x33, 8) };
+        super::begin();
+        super::sync(0);
+        if !cached {
+            assert_eq!([100, 107, 108].map(|i| m.slab(p + i)), [0x33, 0x33, 0x11]);
+        }
+        assert_eq!(m.slab(p + 8), 0x21, "the GPU's own");
+        m.gpu_writes(p + 8, 0x11, 4);
+        super::done(1);
+        assert_eq!(m.guest(p + 8), 0x11);
+        super::begin();
+        super::sync(1);
+        assert_eq!([100, 107, 108].map(|i| m.slab(p + i)), [0x33, 0x33, 0x11]);
+    }
+}
+
+#[test]
+fn the_gpu_gets_what_the_cpu_writes_beside_a_copy_under_way() {
+    for cached in [false, true] {
+        let m = Memory::new(cached);
+        m.track();
+        let p = page();
+        super::read(m.at(p), p as u64);
+        super::begin();
+        super::write(m.at(p + 32), 16);
+        super::sync(0);
+        super::mark(1);
+        super::write(m.at(p + 48), 16);
+        super::sync(0);
+        assert!(super::commit(1));
+        m.gpu_writes(p + 32, 0x51, 32);
+        // SAFETY: this memory's.
+        unsafe { m.guest.add(p).write_bytes(0x33, 32) };
+        unsafe { m.guest.add(p + 64).write_bytes(0x34, 32) };
+        super::begin();
+        super::sync(0);
+        let slab = || [0, 31, 32, 63, 64, 95, 96].map(|i| m.slab(p + i));
+        let wanted = [0x33, 0x33, 0x51, 0x51, 0x34, 0x34, 0x11];
+        if !cached {
+            assert_eq!(slab(), wanted);
+        }
+        super::done(1);
+        super::begin();
+        super::sync(1);
+        assert_eq!(slab(), wanted);
+        assert_eq!([32, 63].map(|i| m.guest(p + i)), [0x51; 2]);
+    }
+}
+
+#[test]
+fn what_a_fence_that_is_done_wrote_is_not_lost_before_it_comes_back() {
+    let m = Memory::new(false);
+    m.track();
+    let p = page();
+    super::read(m.at(p), p as u64);
+    for (fence, at) in [(1, 32), (2, 48)] {
+        super::begin();
+        super::write(m.at(p + at), 16);
+        super::sync(0);
+        assert!(super::commit(fence));
+        m.gpu_writes(p + at, 0x51, 16);
+    }
+    // SAFETY: this memory's.
+    unsafe { m.guest.add(p + 100).write_volatile(0x33) };
+    super::begin();
+    super::sync(1);
+    assert_eq!([32, 48, 100].map(|i| m.slab(p + i)), [0x51, 0x51, 0x33]);
+    super::done(2);
+    assert_eq!([32, 48].map(|i| m.guest(p + i)), [0x51; 2]);
 }
