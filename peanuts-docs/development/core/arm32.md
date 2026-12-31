@@ -752,6 +752,27 @@ dispatch:
 
 Codegen may inline the first probe at hot indirect sites, provided it keeps the same contract.
 
+### 5.4 Code replaced at run time
+
+Translated code is valid only for the module bytes it was made from, at the address it was made for, because it holds
+absolute guest keys. The runtime (a later slice) loads each module at its `MODULES` record's `guest_base` or rejects
+the artifact; `verify_modules` compares only the digests (§6.2). When a module is unloaded, or another one is loaded
+where it was, the runtime keeps this order:
+
+- **Threads stop first.** It sets `halt_req` on every guest thread and waits until each one is stopped at a halt
+  (§3.5). The hash table and the rings change only then, because a lookup reads a slot's key and its host address
+  with two loads, and a ring hit reads `guest[]` and `host[]` the same way.
+- **Hash table.** It clears the module's keys (`key = u64::MAX`, `host = 0`). That leaves every other key intact,
+  because a lookup always reads all 8 slots of its probe sequence and never stops at an empty one (§5.3). New keys
+  come from `format::build_hash_table` over the new entry set, which may make N larger.
+- **Return rings.** It refills every thread's `guest[]` with `u64::MAX` (§5.2), so no `host[]` entry of the old code
+  can be reached. A return into the old module then goes to the hash table, misses and halts `IndirectMiss`.
+- **Code.** It unmaps the old code only after that, and resumes the threads last.
+
+A module the artifact does not cover has no keys in the table, so its code runs in the interpreter (§4.8) until a
+later Prepare covers it. Code a game writes or changes in memory itself is outside this design: the translator assumes
+that a module's `.text` does not change while it is mapped. Not checked yet: whether a 32-bit game does either.
+
 ## 6. AOT artifact format (`ARTIFACT_FORMAT = 1`)
 
 One file per title build, covering all modules. Every integer is little-endian. `format::ArtifactView::parse` checks
