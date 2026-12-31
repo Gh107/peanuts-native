@@ -188,7 +188,9 @@ class CoreRtStructuralTests(unittest.TestCase):
             'VRED_ONCE("mid-submission sync wait failed: %d", r);',
             "g_sync_fence = VK_NULL_HANDLE;",
             # after a failed wait the caller goes on in another command buffer, or in none
-            "if (vk.vkAllocateCommandBuffers(V.dev, &ai, &g_cb)) {\n            g_cb = VK_NULL_HANDLE;\n            vka_draw_cb_switch(VK_NULL_HANDLE);",
+            "if (vk.vkAllocateCommandBuffers(V.dev, &ai, &g_cb))\n            g_cb = VK_NULL_HANDLE;",
+            "VkResult begin = g_cb ? vk.vkBeginCommandBuffer(g_cb, &g_once) : VK_SUCCESS;",
+            "if (!g_cb || begin) {\n        g_cb = VK_NULL_HANDLE;\n        vka_draw_cb_switch(VK_NULL_HANDLE);",
             "vka_enc_start(g_cb);",
             "vka_gbar_cb(g_cb);",
             "vka_draw_cb_switch(g_cb);",

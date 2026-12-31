@@ -321,6 +321,25 @@ pub unsafe extern "C" fn pn_vkb_slot_create(
     true
 }
 
+/// Start recording before acquiring a new image. No new acquire or queue submission is allowed on failure.
+///
+/// # Safety
+///
+/// Both handles belong to the replay device. The slot has finished its last submission.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_slot_begin(command: *mut c_void, fence: u64) -> i32 {
+    let Some(t) = tex() else {
+        return -3; // VK_ERROR_INITIALIZATION_FAILED
+    };
+    let recorder = slot::Recording {
+        reset: t.vk.reset_command_buffer,
+        begin: t.vk.begin_command_buffer,
+        reset_fences: t.vk.reset_fences,
+    };
+    // SAFETY: the caller has exclusive use of this completed slot.
+    unsafe { recorder.start(t.dev.device, command, fence) }
+}
+
 /// Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function
 /// is missing.
 ///

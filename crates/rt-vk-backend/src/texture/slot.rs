@@ -173,3 +173,86 @@ mod tests {
         }
     }
 }
+
+/// Presentation and frame generation both reset the submission fence last.
+pub(super) struct Recording {
+    pub reset_fences: unsafe extern "C" fn(Handle, u32, *const u64) -> i32,
+    pub reset: unsafe extern "C" fn(Handle, u32) -> i32,
+    pub begin: unsafe extern "C" fn(Handle, *const vk::BeginInfo) -> i32,
+}
+
+impl Recording {
+    /// # Safety
+    /// The handles belong to this device, and no previous submission is pending.
+    pub unsafe fn start(&self, device: Handle, cmd: Handle, fence: u64) -> i32 {
+        let info = vk::BeginInfo {
+            flags: vk::ONE_TIME_SUBMIT,
+            ..Default::default()
+        };
+        // SAFETY: the previous submission has completed.
+        unsafe {
+            let r = (self.reset)(cmd, 0);
+            if r != 0 {
+                return r;
+            }
+            let r = (self.begin)(cmd, &info);
+            if r != 0 {
+                return r;
+            }
+            (self.reset_fences)(device, 1, &fence)
+        }
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        calls: Vec<&'static str>,
+        fail: &'static str,
+    }
+    fn call(d: Handle, op: &'static str) -> i32 {
+        // SAFETY: the stub device and command buffer are both the same live test fixture.
+        let f = unsafe { &mut *d.cast::<Fake>() };
+        f.calls.push(op);
+        if f.fail == op { -1 } else { 0 }
+    }
+    unsafe extern "C" fn reset(d: Handle, _: u32) -> i32 {
+        call(d, "reset")
+    }
+    unsafe extern "C" fn begin(d: Handle, _: *const vk::BeginInfo) -> i32 {
+        call(d, "begin")
+    }
+    unsafe extern "C" fn fences(d: Handle, count: u32, fence: *const u64) -> i32 {
+        assert_eq!(count, 1);
+        // SAFETY: start passes the address of the slot's submission fence.
+        assert_eq!(unsafe { *fence }, 1);
+        call(d, "fences")
+    }
+    const DRIVER: Recording = Recording {
+        reset,
+        begin,
+        reset_fences: fences,
+    };
+    #[test]
+    fn recording_stops_at_each_failure_and_can_restart() {
+        let order = ["reset", "begin", "fences"];
+        for (at, fail) in order.iter().enumerate() {
+            let mut f = Fake {
+                fail,
+                ..Default::default()
+            };
+            let d = (&raw mut f).cast();
+            // SAFETY: the fake driver receives only the local fixture and fake handles.
+            assert_eq!(unsafe { DRIVER.start(d, d, 1) }, -1);
+            assert_eq!(f.calls, &order[..=at]);
+            f.calls.clear();
+            f.fail = "";
+            // SAFETY: same local fixture.
+            assert_eq!(unsafe { DRIVER.start(d, d, 1) }, 0);
+            assert_eq!(f.calls, order);
+        }
+    }
+}

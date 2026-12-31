@@ -198,12 +198,17 @@ impl PaneRing {
     }
 
     /// Promotes any slot recorded on `frame_slot` to `Ready`, dropping stale unread `Ready` slots.
-    /// Returns the number of slots promoted out of `Recorded`.
-    pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32) -> u32 {
+    /// Unsubmitted captures are freed without publication. Returns the number retired.
+    pub(crate) fn retire_frame_slot(&mut self, frame_slot: u32, submitted: bool) -> u32 {
         let mut promoted = 0u32;
         for i in 0..PANE_SLOTS {
             if self.slots[i].state == PaneState::Recorded && self.slots[i].frame_slot == frame_slot
             {
+                if !submitted {
+                    self.slots[i].state = PaneState::Free;
+                    promoted += 1;
+                    continue;
+                }
                 for s in &mut self.slots {
                     if s.state == PaneState::Ready {
                         s.state = PaneState::Free;
@@ -651,14 +656,14 @@ fn ensure_gpu_resources(gpu: &Gpu, fmt: i32) -> bool {
     true
 }
 
-/// Promotes any pane capture recorded on frame slot `slot` to `Ready` after its fence signalled.
+/// Publish completed pane captures and discard those whose submission failed.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_vkb_pane_slot(slot: u32) {
+pub extern "C" fn pn_vkb_pane_slot(slot: u32, submitted: bool) {
     if UNTIL.load(Ordering::Relaxed) == 0 && IN_FLIGHT.load(Ordering::Acquire) == 0 {
         return;
     }
     let mut g = pane_lock();
-    let retired = g.ring.retire_frame_slot(slot);
+    let retired = g.ring.retire_frame_slot(slot, submitted);
     if retired != 0 {
         IN_FLIGHT.fetch_sub(retired, Ordering::Release);
     }
@@ -1068,7 +1073,7 @@ mod tests {
 
         // Retiring each frame slot must still drain IN_FLIGHT even while UNTIL == 0.
         for frame_slot in 0..PANE_SLOTS as u32 {
-            pn_vkb_pane_slot(frame_slot);
+            pn_vkb_pane_slot(frame_slot, true);
         }
         assert_eq!(IN_FLIGHT.load(Ordering::Acquire), 0);
         let mut g = pane_lock();
@@ -1113,6 +1118,17 @@ mod tests {
     }
 
     #[test]
+    fn unsubmitted_capture_does_not_displace_ready_pixels() {
+        let mut r = PaneRing::new();
+        r.mark_recorded(0, 2, 160, 90, false, 1);
+        r.retire_frame_slot(2, true);
+        r.mark_recorded(1, 3, 160, 90, false, 2);
+        assert_eq!(r.retire_frame_slot(3, false), 1);
+        assert_eq!(r.slots[1].state, PaneState::Free);
+        assert_eq!(r.take_ready().unwrap().0, 0);
+    }
+
+    #[test]
     fn ring_state_transitions_and_stale_drop() {
         let mut r = PaneRing::new();
         r.ask.period_ns = 10_000_000;
@@ -1131,9 +1147,9 @@ mod tests {
         assert_eq!(r.mark_recorded(i1, 3, 160, 90, true, 125_000_000), 2);
 
         // Retiring frame slot 2 makes slot 0 Ready; retiring slot 3 drops unread slot 0 and promotes slot 1.
-        r.retire_frame_slot(2);
+        r.retire_frame_slot(2, true);
         assert_eq!(r.slots[0].state, PaneState::Ready);
-        r.retire_frame_slot(3);
+        r.retire_frame_slot(3, true);
         assert_eq!(r.slots[0].state, PaneState::Free);
         assert_eq!(r.slots[1].state, PaneState::Ready);
         assert!(!r.has_recorded());
@@ -1153,7 +1169,7 @@ mod tests {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         assert_eq!(UNTIL.load(Ordering::Relaxed), 0);
-        pn_vkb_pane_slot(0);
+        pn_vkb_pane_slot(0, true);
         // SAFETY: null pointers are explicitly safe on the idle fast path.
         unsafe {
             pn_vkb_pane_record(null_mut(), null_mut(), 0, null(), 0, 0, 0, 0, false, false);

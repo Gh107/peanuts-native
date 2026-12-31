@@ -50,7 +50,7 @@ int main(void) {
     def test_post_submit_deadline_and_error_paths(self):
         source = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
         submit_at = source.index('void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();')
-        end = source.index('    g_fr[k].held = im;', submit_at)
+        end = source.index('\ncomplete:', submit_at)
         tail = source[submit_at:end]
         preamble = r'''
 #include <assert.h>
@@ -167,7 +167,20 @@ int main(void) {
             ran = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(ran.returncode, 0, ran.stderr)
 
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
+
+CC = ["cc"] if shutil.which("cc") else ["zig", "cc"]
+
+
+@unittest.skipUnless(shutil.which(CC[0]), "C compiler required")
+class SlotRecovery(unittest.TestCase):
+    def run_slot(self, code):
+        with tempfile.TemporaryDirectory() as td:
+            src, exe = Path(td) / "slot.c", Path(td) / "slot.exe"
+            src.write_text(code, encoding="utf-8")
+            subprocess.run(CC + ["-std=c11", "-Wall", "-Werror", "-I", str(ROOT / "third_party/vulkan-headers/include"),
+                                 str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True, timeout=30)
+
     def test_wait_and_acquire_errors_before_submit(self):
         src = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
         wait = src.index('    int rb = atomic_load_explicit(&vka_rb_on', src.index('static int present_one('))
@@ -189,13 +202,13 @@ static VkResult polled;
 #define vka_device_lost(what) (lost++)
 #define vka_tex_drop(im) (drops++)
 #define pn_vkb_swapchain_suboptimal(presenter, chain, window) ((void)0)   // crates/rt-vk-backend has its tests
-#define pn_vkb_pane_slot(k) ((void)(k))
+#define pn_vkb_pane_slot(k,submitted) ((void)(k))
 static void vka_rb_poll(VkFence fence, VkResult r) { (void)fence; polled = r; polls++; }
 static int present(VkResult rb_fw, VkResult r) {
     int k = 0;
 ''' + src[wait:src.index('    if (g_fr[k].held)', wait)] + r'''
     acquires++;
-''' + src[acquire:src.index('    vk.vkResetFences', acquire)] + r'''
+''' + src[acquire:src.index('    // DM_RES_SCALE', acquire)] + r'''
     return 1;
 }
 int main(void) {
@@ -210,21 +223,23 @@ int main(void) {
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as td:
-            exe = Path(td) / 'present'
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-I', str(ROOT), '-I', str(ROOT / 'third_party/vulkan-headers/include'),
-                            '-x', 'c', '-', '-o', str(exe)], input=code, encoding='utf-8', check=True)
-            subprocess.run([str(exe)], check=True)
+        self.run_slot(code)
 
-
-    @unittest.skipUnless(shutil.which('cc'), 'C compiler required')
     def test_failed_submission_frees_its_slot(self):
-        # A failed submission leaves frame k's fence reset: the next wait for slot k must not spin on it, and the acquired image and semaphore are rebuilt
         src = (ROOT / 'engine/gfx/vk_android/vka_present.c').read_text(encoding='utf-8')
         one = src.index('static int present_one(')
+        slot = next(line for line in src.splitlines() if '} g_fr[NFRAME];' in line)
+        policy = src.index('static VkFence acq_fence(')
+        policy = src[policy:src.index('\n}', policy) + 2]
         wait = src.index('    VkResult rb_fw = VK_SUCCESS;', one)
-        wait = src[wait:src.index('    if (vka_hung())', wait)]
-        tail = src.index('    g_fr[k].held = im;', one)
+        wait = src[wait:src.index('    if (g_fr[k].held)', wait)]
+        begin = src.index('    g_fr[k].submitted = 0;', one)
+        begin = src[begin:src.index('    uint64_t acq_dt', begin)]
+        cpu = src.index('    if (af) {', one)
+        cpu = src[cpu:src.index('\n    }', cpu) + 6]
+        end = src.index('    r = vk.vkEndCommandBuffer(cb);', one)
+        end = src[end:src.index('    VkSemaphore ws[2]', end)]
+        tail = src.index('complete:', one)
         tail = src[tail:src.index('    if (pr == VK_ERROR_OUT_OF_DATE_KHR ', tail)]
         code = r'''
 #include <assert.h>
@@ -232,19 +247,72 @@ int main(void) {
 #include <stdbool.h>
 #include <stdint.h>
 #include <vulkan/vulkan_core.h>
-static struct { VkFence fence; VkSemaphore acq; void *held; int submitted; } g_fr[1];
-static struct { VkDevice dev; } V;
-static int signalled = 1, waits, swaps = 1, lost, sems = 1, made = 1;
+typedef void vka_img;
+enum { PN_ACQ_FENCE_NONE, PN_ACQ_FENCE_TAKE, PN_ACQ_FENCE_RESET, NFRAME = 1 };
+''' + slot + r'''
+static struct { VkDevice dev; VkQueue q; int qmu; } V;
+static struct { uint64_t handle; } g_sc;
+static int signalled = 1, waits, swaps = 1, lost, submits, acquires, fail_end, fail_begin;
+static int cpu_wait_on, statuses, resets, cpu_waits, replaced, outstanding, locked, published, logs;
+static VkResult create_error, wait_error, fence_status = VK_NOT_READY, reset_error;
+static VkFence acquired_with;
+static _Atomic int vka_rb_on;
+static uint64_t g_fg_acq_ns;
+static uint64_t now_ns(void) { return 1; }
 static int vka_hung(void) { return lost; }
 static void swap_destroy(bool surface_too) { (void)surface_too; swaps = 0; }
 static VkResult wait_fences(VkDevice d, uint32_t n, const VkFence *f, VkBool32 all, uint64_t t) {
-    (void)d; (void)n; (void)f; (void)all; (void)t; assert(++waits < 100); return signalled ? VK_SUCCESS : VK_TIMEOUT;
+    (void)d; (void)n; (void)all; (void)t; assert(!locked);
+    if (*f == g_fr[0].acqf) { assert(*f && *f == acquired_with); cpu_waits++; return VK_SUCCESS; }
+    assert(*f == g_fr[0].fence && ++waits < 100 && signalled);
+    if (!wait_error) outstanding = 0;
+    return wait_error;
 }
-static void destroy_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) { (void)d; (void)a; assert(s == g_fr[0].acq); sems--; }
-static VkResult create_sem(VkDevice d, const VkSemaphoreCreateInfo *ci, const VkAllocationCallbacks *a, VkSemaphore *s) {
-    (void)d; (void)ci; (void)a; sems++; *s = (VkSemaphore)(uintptr_t)++made; return VK_SUCCESS;
+static void destroy(VkDevice d, VkSemaphore sem, const VkAllocationCallbacks *a) {
+    assert(!swaps && sem && sem == g_fr[0].acq);
+    outstanding = 0;
+    replaced++;
 }
-static struct { PFN_vkWaitForFences vkWaitForFences; PFN_vkDestroySemaphore vkDestroySemaphore; PFN_vkCreateSemaphore vkCreateSemaphore; } vk = {wait_fences, destroy_sem, create_sem};
+static VkResult create(VkDevice d, const VkSemaphoreCreateInfo *si, const VkAllocationCallbacks *a, VkSemaphore *sem) {
+    assert(!outstanding && !g_fr[0].acq && si->sType == VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+    *sem = (VkSemaphore)(uintptr_t)(10 + replaced);
+    return create_error;
+}
+static VkResult acquire(VkDevice d, VkSwapchainKHR sc, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *idx) {
+    (void)d; (void)sc; (void)t; assert(!outstanding && !signalled && sem == g_fr[0].acq);
+    *idx = 0; acquired_with = f; acquires++; outstanding = 1; return VK_SUCCESS;
+}
+static VkResult status(VkDevice d, VkFence f) { (void)d; assert(f == g_fr[0].acqf); statuses++; return fence_status; }
+static VkResult reset(VkDevice d, uint32_t n, const VkFence *f) {
+    (void)d; assert(n == 1 && *f == g_fr[0].acqf && fence_status == VK_SUCCESS); resets++; return reset_error;
+}
+static VkResult finish(VkCommandBuffer cb) { (void)cb; return fail_end ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_SUCCESS; }
+static struct {
+    PFN_vkWaitForFences vkWaitForFences; PFN_vkEndCommandBuffer vkEndCommandBuffer;
+    PFN_vkDestroySemaphore vkDestroySemaphore; PFN_vkCreateSemaphore vkCreateSemaphore;
+    PFN_vkAcquireNextImageKHR vkAcquireNextImageKHR;
+    PFN_vkGetFenceStatus vkGetFenceStatus; PFN_vkResetFences vkResetFences;
+} vk = {wait_fences, finish, destroy, create, acquire, status, reset};
+static VkResult pn_vkb_slot_begin(VkCommandBuffer cb, uint64_t fence) {
+    (void)cb; (void)fence; assert(!outstanding);
+    if (fail_begin) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    signalled = 0;
+    return VK_SUCCESS;
+}
+#define PRES_LIVE_BOOL(field, def) cpu_wait_on
+static int pn_sched_acq_fence_use(bool enabled, bool taken, VkResult r) {
+    return !enabled ? PN_ACQ_FENCE_NONE : !taken ? PN_ACQ_FENCE_TAKE : r ? PN_ACQ_FENCE_NONE : PN_ACQ_FENCE_RESET;
+}
+#define pn_sched_acq_took(r) ((r) == VK_SUCCESS)
+#define pn_sched_acq_wait_step(r,aw,hung) ((r) == VK_TIMEOUT ? 1 : 0)
+#define pn_sched_acq_wait_note(aw,err) ((void)0)
+#define pn_vkb_pane_slot(k,submitted) (published = (submitted))
+#define vka_rb_poll(f,r) ((void)0)
+#define pthread_mutex_lock(m) (locked = 1)
+#define VRED_ONCE(...) do { static int seen; if (!seen++) logs++; } while (0)
+''' + policy + r'''
+#define vka_tex_drop(im) ((void)(im))
+#define pthread_mutex_unlock(m) (locked = 0)
 #define VRED(...) ((void)0)
 #define PN_SCHED(call, without) (without)   // DM_VK_LATENCY has its own tests
 #define vka_wd_presented() ((void)0)
@@ -252,33 +320,115 @@ static struct { PFN_vkWaitForFences vkWaitForFences; PFN_vkDestroySemaphore vkDe
 #define vka_rb_submitted(f, ok) ((void)0)
 #define vka_device_lost(what) (lost = 1)
 static int present(VkResult submit) {
-    unsigned k = 0; int rb = 0; void *im = 0; const struct { uint64_t ticket; } item = {1}, *it = &item;
+    unsigned k = 0; void *im = 0; const struct { uint64_t ticket; } item = {1}, *it = &item;
 ''' + wait + r'''
     (void)rb_fw;
-    signalled = 0;   // vkResetFences
-    VkResult r = submit, pr = r;
-    if (!r) signalled = 1;   // the GPU finishes the submission
+    int rs_lock = 0;
+    VkResult pr = VK_SUCCESS;
+''' + begin + r'''
+    (void)t0;
+''' + cpu + r'''
+''' + end + r'''
+    submits++;
+    r = submit;
+    if (!r) signalled = 1;
+    else outstanding = 0;   // Mesa consumed the payload even on failure
 ''' + tail + r'''
     return 1;
 }
 int main(void) {
     g_fr[0].acq = (VkSemaphore)(uintptr_t)1;
-    assert(present(VK_SUCCESS) && swaps && sems == 1);
-    assert(!present(VK_ERROR_OUT_OF_DEVICE_MEMORY));
-    int swapped = !swaps; VkSemaphore acq = g_fr[0].acq; waits = 0; swaps = 1;
-    assert(present(VK_SUCCESS) && !waits);   // the unsignalled fence is not waited for (before the fix: wait_fences' assert, the endless wait)
-    assert(swapped && sems == 1 && acq == (VkSemaphore)(uintptr_t)2);   // the failed present gave its image back and replaced the semaphore
-    assert(!present(VK_ERROR_DEVICE_LOST) && lost && swaps);       // a lost device keeps the swapchain: nothing more is presented
+    g_fr[0].fence = (VkFence)(uintptr_t)2;
+    g_fr[0].acqf = (VkFence)(uintptr_t)3;
+    assert(present(VK_SUCCESS) && !acquired_with && !statuses && !cpu_waits && !replaced);
+    assert(!present(VK_ERROR_OUT_OF_DEVICE_MEMORY) && !swaps && published);
+    assert(!g_fr[0].submitted && !g_fr[0].acq && replaced == 1);
+    waits = 0; swaps = 1; create_error = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(!present(VK_SUCCESS) && !waits && !g_fr[0].acq && acquires == 2);
+    create_error = VK_SUCCESS; fail_begin = 1;
+    assert(!present(VK_SUCCESS) && !published && !outstanding && g_fr[0].acq);
+    assert(!present(VK_SUCCESS) && !waits && acquires == 2 && submits == 2);
+    fail_begin = 0; cpu_wait_on = 1;
+    assert(present(VK_SUCCESS) && acquired_with && cpu_waits == 1 && !statuses);
+    // A pending fence belongs to the older acquire, even after a new unfenced frame fails.
+    fail_end = 1;
+    assert(!present(VK_SUCCESS) && !swaps && submits == 3 && !acquired_with && cpu_waits == 1);
+    assert(statuses == 1 && !resets && g_fr[0].acqf_taken && !g_fr[0].acq && replaced == 2);
+    fail_end = 0; swaps = 1; cpu_wait_on = 0;
+    assert(present(VK_SUCCESS) && replaced == 2 && !acquired_with && statuses == 1 && !published);
+    cpu_wait_on = 1;
+    assert(present(VK_SUCCESS) && !acquired_with && cpu_waits == 1 && statuses == 2 && !resets);
+    fence_status = VK_SUCCESS; reset_error = VK_ERROR_OUT_OF_HOST_MEMORY;
+    assert(present(VK_SUCCESS) && !acquired_with && resets == 1 && g_fr[0].acqf_taken);
+    reset_error = VK_SUCCESS;
+    assert(present(VK_SUCCESS) && acquired_with && resets == 2 && cpu_waits == 2 && replaced == 2);
+    assert(!present(VK_ERROR_OUT_OF_HOST_MEMORY) && acquired_with && !swaps && replaced == 3);
+    swaps = 1; fence_status = VK_NOT_READY;
+    assert(present(VK_SUCCESS) && !acquired_with && replaced == 3 && !published);
+    assert(!present(VK_ERROR_DEVICE_LOST) && lost && swaps && replaced == 3);
     return 0;
 }
 '''
-        with tempfile.TemporaryDirectory() as td:
-            exe = Path(td) / 'present'
-            compiled = subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-I', str(ROOT / 'third_party/vulkan-headers/include'),
-                                       '-x', 'c', '-', '-o', str(exe)], input=code, capture_output=True, text=True)
-            self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
-            self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.run_slot(code)
+
+    def test_replay_and_frame_generation_do_not_publish_invalid_recordings(self):
+        replay = (ROOT / 'engine/gfx/vk_android/vka_exec.c').read_text(encoding='utf-8')
+        start = replay.index('    VkResult begin = vk.vkBeginCommandBuffer(g_slot[k].cb')
+        resume_at = replay.index('    VkResult begin = g_cb ?', start)
+        resume = replay[resume_at:replay.index('    vka_enc_start(g_cb);', resume_at)]
+        replay = replay[start:replay.index('    vka_gbar_cb(g_cb);', start)]
+        frame = (ROOT / 'engine/gfx/vk_android/vka_framegen.c').read_text(encoding='utf-8')
+        start = frame.index('    VkCommandBuffer cb = F.fr[k].cb;')
+        begin = frame[start:frame.index('    vka_barrier(cb);', start)]
+        stop = frame.index('    r = vk.vkEndCommandBuffer(cb);', start)
+        end = frame[stop:frame.index('    VkPipelineStageFlags st', stop)]
+        self.run_slot(r"""#include <vulkan/vulkan_core.h>
+#include <assert.h>
+static struct { VkCommandBuffer cb; } g_slot[1];
+static VkCommandBuffer g_cb;
+static int g_rc_rec, lost, submits, logs;
+#define VRED_ONCE(...) do { static int seen; if (!seen++) logs++; } while (0)
+static VkResult fail_begin, fail_end;
+#define vka_device_lost(x) (lost++)
+#define pn_vkb_slot_begin(...) fail_begin
+#define vkBeginCommandBuffer(cb,info) begin_fn()
+#define vkEndCommandBuffer(cb) end_fn(cb)
+static VkResult start(void) { return fail_begin; }
+static VkResult stop(VkCommandBuffer cb) { (void)cb; return fail_end; }
+static struct { VkResult (*begin_fn)(void); VkResult (*end_fn)(VkCommandBuffer); } vk = {start, stop};
+static struct { struct { VkCommandBuffer cb; } fr[1]; } F;
+static void replay(void) {
+    int k = 0;
+""" + replay + r"""
+}
+#define vka_draw_cb_switch(cb) ((void)(cb))
+static int resume(void) {
+""" + resume + r"""
+    return 1;
+}
+static int generate(void) {
+    int k = 0;
+""" + begin + end + r"""
+    submits++;
+complete:
+    return !r;
+}
+int main(void) {
+    g_slot[0].cb = (VkCommandBuffer)(uintptr_t)1;
+    g_rc_rec = 1; fail_begin = VK_ERROR_DEVICE_LOST;
+    replay(); assert(!g_cb && !g_rc_rec && lost && logs == 1);
+    fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
+    replay(); assert(!g_cb && logs == 1);
+    g_cb = g_slot[0].cb;
+    assert(!resume() && !g_cb && logs == 2);
+    assert(!generate() && !submits);
+    fail_begin = VK_SUCCESS; fail_end = VK_ERROR_OUT_OF_HOST_MEMORY;
+    replay(); assert(g_cb == g_slot[0].cb);
+    assert(!generate() && !submits);
+    fail_end = VK_SUCCESS;
+    assert(generate() && submits == 1);
+}
+""")
 
 
 if __name__ == '__main__':

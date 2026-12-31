@@ -1,15 +1,12 @@
 // Replay NVN command lists from guest memory into Vulkan submissions (gpb_sub_begin through gpb_sub_commit).
 #if defined(__ANDROID__)
 #include "vka.h"
-#include "../../include/pn_rendergraph.h"   // PN_RG_END_*: the cause each pass end names (vka_rp_end_why)
 #include "../nvn/nvn_gpu.h"
-#include "../../include/pn_scheduler.h"   // GPU timestamps
 #include "vka_qsched.h"
 #include "vka_hal.h"
 void vka_vwin_flush_dirty(VkCommandBuffer cb);
 void pn_mem_vw_invalidate_gathered(void);
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
 #define EXEC_DBG(mask) (__builtin_expect((vka_rt_debug_flags() & (uint64_t)(mask)) != 0, 0))
 #define EXEC_CFG(field, def) \
     ({ const struct PnEngineConfig *c_ = vka_rt_cfg(); c_ ? (int)c_->field : (int)(def); })
@@ -26,9 +23,6 @@ static struct PnLiveControls *g_sub_live;
 #define SUB_LIVE(field, def) (def)
 #endif
 #include "vka_rcgpu.h"
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
 typedef struct { uint64_t serial, used; p_set_rt rt; int has_rt; p_scissor sc; int has_sc; int64_t copy_stride, copy_img_stride; PnVkbCondition rc; vka_dstate d; } qstate;   // what a queue keeps between submissions (d: the draw state, vka_draw.c)
 enum { NQS = 8 };
 static qstate g_qs[NQS];
@@ -341,8 +335,11 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     for (unsigned i = 0; i < NSLOT; i++) if (g_slot[i].fence <= done) pn_vkb_times_done(i);
     vka_enc_sync();   // the pools: the reset of this slot's command buffers (vka_enc_reset_ahead) is done; where there was none, the begin resets
     aux_sub_reset(k);
+    VkResult begin = vk.vkBeginCommandBuffer(g_slot[k].cb, &g_once);
+    if (begin) VRED_ONCE("begin replay recording failed: %d", begin);
+    if (begin == VK_ERROR_DEVICE_LOST) vka_device_lost("begin replay");
+    if (begin) { g_rc_rec = 0; return; }
     g_cb = g_slot[k].cb;
-    vk.vkBeginCommandBuffer(g_cb, &g_once);
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     int gpu_time_job = 1;
     { char gb[16]; int nxhost_env_str(const char *key, char *out, size_t n); if (nxhost_env_str("DM_VK_GPU_TIME_JOB", gb, sizeof gb)) gpu_time_job = atoi(gb) != 0; }
@@ -379,7 +376,8 @@ static void part_submit(const void *a) {   // the part ends and goes to the queu
 }
 static void part_begin(const void *a) {
     part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;   // (reset ahead, or by its begin)
-    vk.vkBeginCommandBuffer(cb, &g_once);
+    VkResult begin = vk.vkBeginCommandBuffer(cb, &g_once);
+    if (begin) { VRED_ONCE("begin replay part failed: %d", begin); return; }
     pn_vkb_times_stamp(cb, pa.q, true);
 }
 static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
@@ -415,8 +413,7 @@ static void chunk(void) {
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
     if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(g_cb, atomic_load_explicit(&g_cur_fence, memory_order_acquire)); g_cut_due = 0; }
     if (vka_gp_active) vka_gp_mark(g_cb, "part end", 0);   // (the last pass's time would count as the wait for the next part)
-    // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
-    if (vka_enc_part(next, part_submit, &pe, part_begin, &pb, sizeof pe)) {}   // (handed over)
+    if (vka_enc_part(next, part_submit, &pe, part_begin, &pb, sizeof pe)) {}   // The encoder ends, submits and begins the next part in order while replay continues.
     else { part_submit(&pe); part_begin(&pb); }
     vka_qtrace(QT_PART, S.serial, atomic_load_explicit(&g_cur_fence, memory_order_acquire), 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
@@ -450,19 +447,21 @@ int vka_rp_flush_wait(void) {
     if (!r)
         r = vka_submit_fence(g_cb, 0, g_sync_fence, gate_take());
     r = pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck);
-    if (!r) vk.vkResetFences(V.dev, 1, &g_sync_fence);
+    if (!r) r = vk.vkResetFences(V.dev, 1, &g_sync_fence);
     if (r) {
         VRED_ONCE("mid-submission sync wait failed: %d", r);
-        g_sync_fence = VK_NULL_HANDLE;
-        // The caller is in the middle of a draw or a copy: that goes on in another command buffer, as after a hang another thread finds. A hung GPU is not given it (vka_dev.c submit_x)
+        g_sync_fence = VK_NULL_HANDLE;   // Continue the draw or copy in a fresh command buffer after the failed wait.
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-        if (vk.vkAllocateCommandBuffers(V.dev, &ai, &g_cb)) {
+        if (vk.vkAllocateCommandBuffers(V.dev, &ai, &g_cb))
             g_cb = VK_NULL_HANDLE;
-            vka_draw_cb_switch(VK_NULL_HANDLE);
-            return 0;
-        }
     }
-    vk.vkBeginCommandBuffer(g_cb, &g_once);
+    VkResult begin = g_cb ? vk.vkBeginCommandBuffer(g_cb, &g_once) : VK_SUCCESS;
+    if (begin) VRED_ONCE("resume replay recording failed: %d", begin);
+    if (!g_cb || begin) {
+        g_cb = VK_NULL_HANDLE;
+        vka_draw_cb_switch(VK_NULL_HANDLE);
+        return 0;
+    }
     vka_enc_start(g_cb);
     vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb);

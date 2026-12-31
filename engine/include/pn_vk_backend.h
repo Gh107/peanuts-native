@@ -8945,9 +8945,9 @@ bool pn_vkb_present_overlay_set(int slot,
 int pn_vkb_present_overlay_state(void);
 
 /**
- * Promotes any pane capture recorded on frame slot `slot` to `Ready` after its fence signalled.
+ * Publish completed pane captures and discard those whose submission failed.
  */
-void pn_vkb_pane_slot(uint32_t slot);
+void pn_vkb_pane_slot(uint32_t slot, bool submitted);
 
 /**
  * Records one scaled live-crop capture into `cmd` if a consumer is actively polling.
@@ -9300,6 +9300,16 @@ bool pn_vkb_slot_create(void *pool,
                         PnVkbFn destroy_fence,
                         PnVkbFn create_semaphore,
                         PnVkbFn destroy_semaphore);
+
+/**
+ * Start recording before acquiring a new image. No new acquire or queue submission is allowed on failure.
+ *
+ * # Safety
+ *
+ * Both handles belong to the replay device. The slot has finished its last submission.
+ */
+int32_t pn_vkb_slot_begin(void *command,
+                          uint64_t fence);
 
 /**
  * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function

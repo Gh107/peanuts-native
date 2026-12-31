@@ -244,8 +244,7 @@ static VkFormat present_fmt(const pq_item *it, const vka_img *im) {
                                       (unsigned long long)it->t.serial, it->t.d.format, wf.vk, im->f.vk);
     return w;
 }
-// DM_VK_ACQ_CPU_WAIT (live, default 0): the fence slot k's acquire signals next to its semaphore, for the CPU wait before the copy goes to the queue (present_one).
-// None while the switch is off, and none while the slot's last acquire still has it pending: a fence is reset only once it has signalled (pn_sched_acq_fence_use)
+// DM_VK_ACQ_CPU_WAIT is optional. A pending fence stays with its earlier acquire.
 static VkFence acq_fence(unsigned k) {
     bool on = PRES_LIVE_BOOL(acq_cpu_wait, 0), taken = g_fr[k].acqf_taken;
     int use = pn_sched_acq_fence_use(on, taken, on && taken ? vk.vkGetFenceStatus(V.dev, g_fr[k].acqf) : VK_NOT_READY);
@@ -283,21 +282,32 @@ static int present_one(const pq_item *it) {
         vka_tex_drop(im);
         return 0;
     }
-    // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
-    VkResult rb_fw = VK_SUCCESS;   // the wait's result is kept for the texture readback below (it was a variable of the loop)
+    VkResult rb_fw = VK_SUCCESS;
     for (; g_fr[k].submitted && !vka_hung() && (rb_fw = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
     // texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this present hands over the copies that rode on frame k's fence, records the queued ones below and notes their fence. After a wait that failed the copy may be in flight still: the slot stays as it is for the next one, unless the device is lost
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
-    if (rb_fw == VK_ERROR_DEVICE_LOST) vka_device_lost("vkWaitForFences on a present");
+    if (rb_fw == VK_ERROR_DEVICE_LOST) vka_device_lost("retiring a present slot");
     if (rb && (rb_fw == VK_SUCCESS || rb_fw == VK_ERROR_DEVICE_LOST)) vka_rb_poll(g_fr[k].fence, rb_fw);
     if (rb_fw != VK_SUCCESS) { vka_tex_drop(im); return 0; }
-    pn_vkb_pane_slot(k);
+    pn_vkb_pane_slot(k, g_fr[k].submitted);
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (!pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE())) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
+    g_fr[k].submitted = 0;
+    if (!g_fr[k].acq) {
+        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkSemaphore fresh;
+        if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &fresh)) { vka_tex_drop(im); return 0; }
+        g_fr[k].acq = fresh;
+    }
+    VkCommandBuffer cb = g_fr[k].cb;
+    VkResult r = pn_vkb_slot_begin(cb, (uint64_t)g_fr[k].fence);
+    if (r) VRED_ONCE("begin present recording failed: %d", r);
+    if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("preparing a present slot");
+    if (r) { vka_tex_drop(im); return 0; }
     VkFence af = acq_fence(k);
     uint32_t idx; uint64_t t0 = now_ns();
-    VkResult r = vk.vkAcquireNextImageKHR(V.dev, (VkSwapchainKHR)g_sc.handle, 1000000000ull, g_fr[k].acq, af, &idx);
+    r = vk.vkAcquireNextImageKHR(V.dev, (VkSwapchainKHR)g_sc.handle, 1000000000ull, g_fr[k].acq, af, &idx);
     if (af) g_fr[k].acqf_taken = pn_sched_acq_took(r);
     uint64_t acq_dt = now_ns() - t0;
     g_drawable_ns += acq_dt;
@@ -310,10 +320,6 @@ static int present_one(const pq_item *it) {
     }
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("vkAcquireNextImageKHR");
     if (r && r != VK_SUBOPTIMAL_KHR) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkAcquireNextImageKHR %d", r); vka_tex_drop(im); return 0; }
-    vk.vkResetFences(V.dev, 1, &g_fr[k].fence);
-    VkCommandBuffer cb = g_fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vk.vkBeginCommandBuffer(cb, &bi);
     // DM_RES_SCALE (vka_tex.c vka_resscale.inc): from here to the command buffer's end the window texture's size, scale and handle are read under vka_rs_mu,
     // which a change of its scale on the recording thread only tries to take (the present holds the texture across frames, so its holds cannot stand for "in use now")
     int rs_lock = vka_rs_on(); if (rs_lock) pthread_mutex_lock(&vka_rs_mu);
@@ -401,8 +407,9 @@ static int present_one(const pq_item *it) {
     if (!it->src) vka_ctl_shot_record(cb, im, g_pfmt, cx, cy, cw, ch);   // the game's own frames only
     if (!it->src) pn_vkb_pane_record(g_vkp, cb, k, im, cx, cy, cw, ch, vka_present_origin_ll(), vka_swap_rb());
     if (rb) vka_rb_record(cb);   // texture readback: a companion's queued copies ride in this command buffer (above)
-    vk.vkEndCommandBuffer(cb);
+    r = vk.vkEndCommandBuffer(cb);
     if (rs_lock) pthread_mutex_unlock(&vka_rs_mu);   // (above)
+    if (r) goto complete;
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 2, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = wv};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .pNext = &ti, .waitSemaphoreCount = it->fence ? 2 : 1, .pWaitSemaphores = ws, .pWaitDstStageMask = st,
@@ -437,9 +444,7 @@ static int present_one(const pq_item *it) {
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, it->fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
         g_fg_gpu_ns += now_ns() - gt0;   // game's GPU wait (excludes present's copy fence)
     }
-    // The acquired image free before the queue lock is taken (DM_VK_ACQ_CPU_WAIT): with FIFO an acquire returns while the display still shows the image, and a copy submitted
-    // then holds the one queue, with everything the replay submits after it, until the image comes back. The copy cannot start before that anyway, so only this thread
-    // waits. The submission keeps the acquire's semaphore: after a wait that ran out it holds the queue as it does without the switch
+    // Wait outside the queue lock only when this acquire used a fence. The GPU still waits on the semaphore after a CPU timeout.
     if (af) {
         VkResult ar = VK_TIMEOUT;
         uint64_t at0 = now_ns(), aw = 0, step;
@@ -517,26 +522,27 @@ static int present_one(const pq_item *it) {
     vka_qhold_add(own ? 3 : 1, now_ns() - th1);
     if (!own)
         pthread_mutex_unlock(&V.qmu);
+complete:
     g_fr[k].held = im;
-    g_fr[k].submitted = !r;   // a failed submission leaves the fence reset: nothing would ever signal it, and the wait for slot k would not end
+    g_fr[k].submitted = !r;
     if (!r && it->ticket && PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_queued(it->ticket, th1, now_ns()), (void)0);
     vka_ctl_shot_done(r ? VK_NULL_HANDLE : g_fr[k].fence);
     if (rb) vka_rb_submitted(g_fr[k].fence, !r);   // texture readback: the copies recorded above are done when this fence signals
-    if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
+    if ((r ? r : pr) == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");
     if (r) {
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("present submission %d", r);
         if (r == VK_ERROR_DEVICE_LOST) return 0;
-        // The acquired image was not presented and nothing waited on the acquire semaphore: a new swapchain at the next present gives the image back, a new semaphore
-        // replaces the signalled one
-        swap_destroy(false);
-        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        vk.vkDestroySemaphore(V.dev, g_fr[k].acq, NULL); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
+        swap_destroy(false);   // A failed submit may already have consumed the acquire payload on Mesa.
+        vk.vkDestroySemaphore(V.dev, g_fr[k].acq, NULL);
+        g_fr[k].acq = VK_NULL_HANDLE;   // replace before this slot acquires again
         return 0;
     }
     if (!pr || pr == VK_SUBOPTIMAL_KHR) vka_wd_presented();   // (the watchdog's "no present" clock)
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) g_sc.renew = true;
     else if (pr == VK_SUBOPTIMAL_KHR) pn_vkb_swapchain_suboptimal(g_vkp, &g_sc, g_win);
-    else if (pr) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
+    else if (pr) {
+        g_sc.renew = true;   // no guarantee the presentation engine consumed its semaphore
+        static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vkQueuePresentKHR %d", pr); }
     timing_poll();
     return 1;
 }
