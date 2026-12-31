@@ -125,7 +125,7 @@
       "exception": "upstream/dev intake cd676cc6d6; drop eager NVN_TEXTURE_FLAGS_IMAGE on upscale while preserving storage use on downscale (+1)"
     },
     "engine/gfx/vk_android/vka_rg_facts.c": 176,
-    "engine/gfx/vk_android/vka_rt_config.c": 67,
+    "engine/gfx/vk_android/vka_rt_config.c": 18,
     "engine/gfx/vk_android/vka_selftest_spv.h": 197,
     "engine/gfx/vk_android/vka_shader.c": 364,
     "engine/gfx/vk_android/vka_shlib.h": 38,
