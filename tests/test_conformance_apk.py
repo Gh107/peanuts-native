@@ -184,6 +184,15 @@ public class Activity extends Context {
     public void startActivity(Intent i) {}
     public String getPackageName() { return "dev.peanuts.android.conformance"; }
     public Display getDisplay() { return new Display(); }
+    public android.view.Window getWindow() { return new android.view.Window(); }
+}
+""",
+                "android/view/Window.java": """package android.view;
+public class Window {}
+""",
+                "dev/peanuts/app/PadFocus.java": """package dev.peanuts.app;
+public class PadFocus {
+    public static void watch(android.view.Window window) {}
 }
 """,
                 "android/app/ActivityManager.java": """package android.app;

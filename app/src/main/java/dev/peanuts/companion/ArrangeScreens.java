@@ -89,6 +89,7 @@ public final class ArrangeScreens extends Dialog {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Context c = getContext();
+        dev.peanuts.app.JoyConWindow.watch(getWindow());
         getWindow().setBackgroundDrawable(new ColorDrawable(0));
         getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;   // as the game's window
         getWindow().setDecorFitsSystemWindows(false);

@@ -54,6 +54,7 @@ public final class SelftestActivity extends Activity implements SurfaceHolder.Ca
         // The game's on-screen controls over the test picture, to try their layout, size and opacity without a game (their presses go nowhere)
         root.addView(new TouchControls(this, Native.hasInput()), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        PadFocus.watch(getWindow());
         File log = new File(LogProvider.dir(this), (conformanceMode ? "conformance-" : "selftest-") + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date()) + ".log");
         if (Native.openLog(log.getPath()) != 0) { status.setText("FAIL: cannot open the log " + log); return; }
         Native.note("graphics selftest: nxnative " + BuildConfig.VERSION_NAME + " (" + BuildConfig.NX_COMMIT + "); device " + Build.MANUFACTURER + " " + Build.MODEL

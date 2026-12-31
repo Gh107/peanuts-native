@@ -125,17 +125,30 @@ public class KeyEvent {
 public class MotionEvent {
     public static final int AXIS_X = 0, AXIS_Y = 1, AXIS_RX = 12, AXIS_RY = 13;
     public static class PointerProperties {}
-    public static class PointerCoords { public void setAxisValue(int axis, float v) {} }
-    public int getDeviceId() { return 0; }
-    public int getSource() { return 0; }
+    public static class PointerCoords {
+        private final float[] v = new float[16];
+        public void setAxisValue(int axis, float to) { v[axis] = to; }
+    }
+    private final int device;
+    private final PointerCoords at;
+    private MotionEvent(int device, PointerCoords at) { this.device = device; this.at = at; }
+    /** A Joy-Con's own: the right one has its stick on RX and RY */
+    public MotionEvent(int device, float x, float y) {
+        this(device, new PointerCoords());
+        boolean right = InputDevice.getDevice(device).side == dev.peanuts.controllers.JoyCon.RIGHT;
+        at.v[right ? AXIS_RX : AXIS_X] = x;
+        at.v[right ? AXIS_RY : AXIS_Y] = y;
+    }
+    public int getDeviceId() { return device; }
+    public int getSource() { return InputDevice.SOURCE_JOYSTICK; }
     public int getAction() { return 0; }
     public int getFlags() { return 0; }
     public long getDownTime() { return 0; }
     public long getEventTime() { return 0; }
-    public float getAxisValue(int axis) { return 0; }
+    public float getAxisValue(int axis) { return at.v[axis]; }
     public void getPointerProperties(int i, PointerProperties p) {}
     public static MotionEvent obtain(long down, long at, int action, int n, PointerProperties[] p, PointerCoords[] c, int meta, int buttons, float px, float py,
-        int device, int edge, int source, int flags) { return null; }
+        int device, int edge, int source, int flags) { return new MotionEvent(device, c[0]); }
 }""",
     'PadPrefs': """package dev.peanuts.controllers;
 public class PadPrefs { public static JoyCon joyCon(android.view.InputDevice d) { return d == null ? null : d.side; } }""",
@@ -148,7 +161,20 @@ class Prefs {
     static java.util.List<String> padOrder(android.content.Context c) { return java.util.List.of(); }
     static String padFirst(android.content.Context c) { return first; }
 }""",
-    'Context': 'package android.content;\npublic class Context {}',
+    'Context': """package android.content;
+public class Context { public <T> T getSystemService(Class<T> c) { return c.cast(new android.view.inputmethod.InputMethodManager()); } }""",
+    'View': """package android.view;
+public class View {
+    public static final java.util.List<KeyEvent> sent = new java.util.ArrayList<>();
+    public Runnable later;
+    public android.content.Context getContext() { return new android.content.Context(); }
+    public boolean postDelayed(Runnable r, long ms) { later = r; return true; }
+    public boolean removeCallbacks(Runnable r) { later = null; return true; }
+}""",
+    'InputMethodManager': """package android.view.inputmethod;
+public class InputMethodManager { public void dispatchKeyEventFromInputMethod(android.view.View v, android.view.KeyEvent e) { android.view.View.sent.add(e); } }""",
+    'SystemClock': """package android.os;
+public class SystemClock { public static long uptimeMillis() { return 0; } }""",
     'Native': STUBS['Native'],
 }
 JVMTEST = APP / 'jvmtest/java/dev/peanuts'
@@ -171,5 +197,5 @@ class ControllersTest(unittest.TestCase):
         self.run_java([SRC / 'app/PadMotion.java', SRC / 'controllers/PadSensors.java', SRC / 'controllers/JoyCon.java', SRC / 'controllers/PadKind.java'], STUBS, 'app.PadMotionJvmTest')
 
     def test_joycons(self):
-        self.run_java([SRC / 'app/JoyCons.java', SRC / 'app/JoyConPairs.java', SRC / 'app/PadOrder.java', SRC / 'controllers/JoyCon.java', SRC / 'controllers/PadKind.java'], JOYCON_STUBS,
-                      'controllers.JoyConJvmTest', 'app.JoyConPairsJvmTest', 'app.JoyConsJvmTest')
+        self.run_java([SRC / 'app/JoyCons.java', SRC / 'app/JoyConKeys.java', SRC / 'app/JoyConPairs.java', SRC / 'app/PadOrder.java', SRC / 'app/PadPanel.java', SRC / 'app/PadMap.java', SRC / 'controllers/JoyCon.java', SRC / 'controllers/PadKind.java'], JOYCON_STUBS,
+                      'controllers.JoyConJvmTest', 'app.JoyConPairsJvmTest', 'app.JoyConsJvmTest', 'app.JoyConKeysJvmTest')

@@ -72,6 +72,7 @@ public final class Pop {
         d.setContentView(content);
         window(a, d, null);
         Window w = d.getWindow();
+        dev.peanuts.app.JoyConWindow.watch(w);
         w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
         w.setDimAmount(0.84f);
         d.show();

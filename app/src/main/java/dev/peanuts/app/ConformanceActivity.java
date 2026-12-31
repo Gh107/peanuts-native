@@ -501,6 +501,7 @@ public final class ConformanceActivity extends Activity {
         frame.addView(new PeanutBackgroundView(this), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
+        PadFocus.watch(getWindow());
         content = PUi.page(this, frame, 760);
         ((View) content.getParent()).setFocusable(false);
         render();

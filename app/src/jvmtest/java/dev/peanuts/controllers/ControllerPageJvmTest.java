@@ -22,6 +22,7 @@ public final class ControllerPageJvmTest {
         eq(pad.get("BUTTON_A"), "south", "Android's positions"); eq(pad.get("BUTTON_X"), "west", "X on the left");
         eq(PadSetup.parts("pro", "BUTTON_A=east,BUTTON_B=south").get("BUTTON_A"), "east", "what the set-up found wins");
         eq(PadSetup.parts("pro", 0x057e, 0x2009, "").get("BUTTON_A"), "east", "a Switch Pro sends by letter (Android's key layout for it)");
+        for (int joyCon : new int[] {0x2006, 0x2007}) eq(PadSetup.parts("joycon", 0x057e, joyCon, "").get("BUTTON_A"), "east", "a Joy-Con too (JoyCon)");
         eq(PadSetup.parts("pro", 0x2dc8, 0x6006, "").get("BUTTON_A"), "south", "another Nintendo-style pad: Android's positions until set up");
 
         // AYN's mapping service re-sends the Thor's first external pad under AYN's IDs, with the pad's own name: by the name then, not the Thor's controls

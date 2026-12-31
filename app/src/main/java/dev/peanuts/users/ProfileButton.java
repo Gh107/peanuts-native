@@ -63,7 +63,7 @@ public final class ProfileButton {
         card.setPadding(p, p, p, p);
         card.setElevation(PUi.dp(a, 8));
         int width = PUi.dp(a, 280);
-        PopupWindow pop = new PopupWindow(card, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        PopupWindow pop = new PopupWindow(dev.peanuts.app.JoyConWindow.popup(card), width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
         pop.setBackgroundDrawable(new ColorDrawable(0));
         pop.setOutsideTouchable(true);
 
@@ -141,6 +141,7 @@ public final class ProfileButton {
         card.addView(hs, hp);
         d.setContentView(card);
         if (d.getWindow() != null) {
+            dev.peanuts.app.JoyConWindow.watch(d.getWindow());
             d.getWindow().setBackgroundDrawable(new ColorDrawable(0));
             d.getWindow().setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }

@@ -103,6 +103,7 @@ public final class LayoutChoice {
         box.addView(later, bp);
         d.setContentView(box);
         if (d.getWindow() != null) {
+            dev.peanuts.app.JoyConWindow.watch(d.getWindow());
             d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
             int sw = a.getResources().getDisplayMetrics().widthPixels;
             int w = wide ? Math.min(Math.round(sw * 0.92f), Math.round((count == 3 ? 900 : 640) * dp)) : Math.round(sw * 0.92f);

@@ -32,15 +32,19 @@ final class TimeOfDay {
         String cur = Prefs.timeOverride(a);
         java.text.SimpleDateFormat in = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT);
         if (!cur.isEmpty()) { try { cal.setTime(in.parse(cur.length() == 16 ? cur + ":00" : cur)); } catch (java.text.ParseException ignored) { } }
-        new android.app.DatePickerDialog(a, (dp, y, m, d) -> {
+        show(new android.app.DatePickerDialog(a, (dp, y, m, d) -> {
             cal.set(y, m, d);
-            new android.app.TimePickerDialog(a, (tv, h, min) -> {
+            show(new android.app.TimePickerDialog(a, (tv, h, min) -> {
                 cal.set(java.util.Calendar.HOUR_OF_DAY, h); cal.set(java.util.Calendar.MINUTE, min); cal.set(java.util.Calendar.SECOND, 0);
                 String v = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm", java.util.Locale.ROOT).format(cal.getTime());
                 if (!valid(v)) { dev.peanuts.ui.Toasts.makeText(a, "Not a valid date and time: " + v, Toast.LENGTH_LONG).show(); return; }
                 Prefs.timeOverride(a, v); done.run();
-            }, cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), true).show();
-        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show();
+            }, cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), true));
+        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)));
+    }
+    private static void show(android.app.Dialog d) {
+        if (d.getWindow() != null) JoyConWindow.watch(d.getWindow());
+        d.show();
     }
 
     /** The host's DM_TIME: YYYY-MM-DDTHH:MM[:SS], and a date that exists (2026-02-30 is refused) */

@@ -96,6 +96,7 @@ public final class PlayersTab extends LinearLayout {
 
     private final Consumer<View> style;
     private final Card card;
+    private final Consumer<Window> watch;
     private final IntFunction<int[]> keys;   // a controller's keys in the panel by device id (its own A and B over the game's, InGamePanel.keys), for the room code's dialog
     private final Runnable tick = this::tick;
     private RoomState room = RoomState.NONE;
@@ -111,16 +112,17 @@ public final class PlayersTab extends LinearLayout {
 
     /**
      * The tab into the panel's box; style: the panel's look over views added after the build (ModsPanel.style); keys: a controller's confirm and back keys by device id;
-     * card: the card above Local's part (null: none)
+     * card: the card above Local's part (null: none). watch installs controller input on the room code dialog.
      */
-    public static void fill(Context c, LinearLayout box, Consumer<View> style, IntFunction<int[]> keys, Card card) {
-        box.addView(new PlayersTab(c, style, keys, card), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    public static void fill(Context c, LinearLayout box, Consumer<View> style, IntFunction<int[]> keys, Card card, Consumer<Window> watch) {
+        box.addView(new PlayersTab(c, style, keys, card, watch), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private PlayersTab(Context c, Consumer<View> style, IntFunction<int[]> keys, Card card) {
+    private PlayersTab(Context c, Consumer<View> style, IntFunction<int[]> keys, Card card, Consumer<Window> watch) {
         super(c);
         this.style = style;
         this.card = card;
+        this.watch = watch;
         this.keys = keys;
         setOrientation(VERTICAL);
         read();
@@ -391,6 +393,7 @@ public final class PlayersTab extends LinearLayout {
             return true;
         });
         Window w = d.getWindow();
+        if (w != null) watch.accept(w);
         if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         d.setOnShowListener(x -> {   // one field: the keyboard comes with it, the dialog stays above it
             in.requestFocus();
