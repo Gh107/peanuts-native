@@ -31,26 +31,24 @@ pub struct MemFault {
 }
 
 /// Guest memory as the interpreter sees it. Accesses are little-endian; addresses wrap at 2^32.
+///
+/// In a memory that other threads share, every access of 1, 2, 4 or 8 bytes at an address aligned to its size is
+/// single-copy atomic, as on the guest and in translated code (arm32.md §4.5). The ordered methods have no default:
+/// each memory says how it keeps their ordering, and one that no other thread can see uses [`compare_exchange_unshared`].
 pub trait GuestMemory {
     fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault>;
     fn write(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault>;
 
-    /// Acquire read (`LDA*`, `LDAEX*`). Default runs `read` followed by an acquire fence.
-    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
-        self.read(addr, buf)?;
-        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
-        Ok(())
-    }
+    /// Acquire read (`LDA*`, `LDAEX*`), as strong as `ldar`: no later access passes it, and it does not pass an
+    /// earlier [`write_release`](GuestMemory::write_release). An acquire fence after a plain read is not enough.
+    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault>;
 
-    /// Release write (`STL*`). Default runs a release fence followed by `write`.
-    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
-        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        self.write(addr, data)
-    }
+    /// Release write (`STL*`), as strong as `stlr`: it does not pass an earlier access, and a later
+    /// [`read_acquire`](GuestMemory::read_acquire) does not pass it.
+    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault>;
 
     /// Stores the low `size` bytes of `new` at `addr` if the `size` bytes there equal `expected`, as one atomic step;
-    /// says whether it stored. `release` requests release ordering when storing (`STLEX*`). The default is not
-    /// atomic: a memory shared with other threads overrides it.
+    /// says whether it stored. `release` requests release ordering when storing (`STLEX*`).
     fn compare_exchange(
         &mut self,
         addr: u32,
@@ -58,24 +56,31 @@ pub trait GuestMemory {
         expected: u64,
         new: u64,
         release: bool,
-    ) -> Result<bool, MemFault> {
-        let mut buf = [0u8; 8];
-        let n = size as usize;
-        self.read(addr, &mut buf[..n])?;
-        if u64::from_le_bytes(buf) != expected {
-            return Ok(false);
-        }
-        if release {
-            core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        }
-        self.write(addr, &new.to_le_bytes()[..n])?;
-        Ok(true)
-    }
+    ) -> Result<bool, MemFault>;
 
     /// The host counter that `ReadCounter` scales (arm32.md §4.7). 0 where there is none.
     fn host_ticks(&mut self) -> u64 {
         0
     }
+}
+
+/// [`GuestMemory::compare_exchange`] for a memory that no other thread can see: a plain read, then a plain write if
+/// the bytes there equal `expected`. It is not atomic, so a memory that other threads share must not use it.
+pub fn compare_exchange_unshared<M: GuestMemory + ?Sized>(
+    mem: &mut M,
+    addr: u32,
+    size: u32,
+    expected: u64,
+    new: u64,
+) -> Result<bool, MemFault> {
+    let mut buf = [0u8; 8];
+    let n = size as usize;
+    mem.read(addr, &mut buf[..n])?;
+    if u64::from_le_bytes(buf) != expected {
+        return Ok(false);
+    }
+    mem.write(addr, &new.to_le_bytes()[..n])?;
+    Ok(true)
 }
 
 /// Where the interpreter reads instructions, and which keys translated code has.
@@ -159,6 +164,26 @@ impl GuestMemory for FlatMemory {
             self.bytes[k] = b;
         }
         Ok(())
+    }
+
+    // No other thread sees a `FlatMemory`, so plain accesses keep every order.
+    fn read_acquire(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), MemFault> {
+        self.read(addr, buf)
+    }
+
+    fn write_release(&mut self, addr: u32, data: &[u8]) -> Result<(), MemFault> {
+        self.write(addr, data)
+    }
+
+    fn compare_exchange(
+        &mut self,
+        addr: u32,
+        size: u32,
+        expected: u64,
+        new: u64,
+        _release: bool,
+    ) -> Result<bool, MemFault> {
+        compare_exchange_unshared(self, addr, size, expected, new)
     }
 
     fn host_ticks(&mut self) -> u64 {
