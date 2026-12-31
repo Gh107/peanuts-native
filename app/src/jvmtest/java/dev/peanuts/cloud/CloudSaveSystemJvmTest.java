@@ -78,10 +78,10 @@ public final class CloudSaveSystemJvmTest {
             check(loaded.size() == 1 && H1.equals(loaded.get(TID).lastSyncedHash), "ledger persisted");
             CloudSaveLedger.removeEntry(lf, TID);
             check(CloudSaveLedger.load(lf).isEmpty(), "ledger removed");
+            String other = "0000000000000001";
             java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
                 for (int i = 0; i < 12; i++) {
-                    String other = "0000000000000001";
                     java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
                     boolean remove = i % 2 == 1;
                     java.util.concurrent.Future<Void> a = workers.submit(() -> {
@@ -104,13 +104,27 @@ public final class CloudSaveSystemJvmTest {
             } finally {
                 workers.shutdownNow();
             }
-            Files.write(lf.toPath(), new byte[]{42});
-            try {
-                CloudSaveLedger.recordSync(lf, TID, loaded.get(TID));
-                throw new AssertionError("cannot replace an unreadable baseline");
-            } catch (IOException expected) {
-                check(Arrays.equals(Files.readAllBytes(lf.toPath()), new byte[]{42}), "preserved invalid ledger");
-            }
+
+            byte[] invalid = {42};
+            File backup = new File(lf.getPath() + ".bad");
+            Files.write(lf.toPath(), invalid);
+            check(CloudSaveLedger.load(lf).isEmpty() && lf.isFile(), "comparison leaves invalid ledger in place");
+            CloudSaveLedger.recordSync(lf, TID, loaded.get(TID));
+            check(Arrays.equals(Files.readAllBytes(backup.toPath()), invalid), "preserved invalid ledger");
+            CloudSaveLedger.recordSync(lf, other, loaded.get(TID));
+            Map<String, CloudSaveState.LedgerEntry> recovered = CloudSaveLedger.load(lf);
+            check(recovered.size() == 2 && H1.equals(recovered.get(TID).lastSyncedHash)
+                    && recovered.containsKey(other), "next sync retains recovered baseline");
+
+            byte[] valid = Files.readAllBytes(lf.toPath());
+            byte[] oversized = Arrays.copyOf(valid, (2 << 20) + 1);
+            Arrays.fill(oversized, valid.length, oversized.length, (byte) ' ');
+            Files.write(lf.toPath(), oversized);
+            CloudSaveLedger.recordSync(lf, TID, loaded.get(TID));
+            check(Arrays.equals(Files.readAllBytes(backup.toPath()), invalid), "kept earlier backup");
+            check(Arrays.equals(Files.readAllBytes(new File(lf.getPath() + ".bad.1").toPath()), oversized),
+                    "preserved oversized ledger");
+            check(CloudSaveLedger.load(lf).size() == 1, "started fresh after oversized ledger");
         } finally {
             deleteTree(tmp);
         }

@@ -69,6 +69,21 @@ public final class CloudSaveLedger {
         }
     }
 
+    // Only a writer holding the ledger lock may set aside an unreadable baseline.
+    private static Map<String, CloudSaveState.LedgerEntry> readForChange(File file) throws IOException {
+        try {
+            return read(file);
+        } catch (IOException e) {
+            if (!file.isFile()) throw e;
+            String path = file.getPath() + ".bad";
+            File backup = new File(path);
+            for (int i = 1; backup.exists(); i++) backup = new File(path + "." + i);
+            // If the move fails, leave the original alone and abort the update.
+            Files.move(file.toPath(), backup.toPath());
+            return new LinkedHashMap<>();
+        }
+    }
+
     // The monitor serializes threads in this VM. A separate lock file remains
     // stable across atomic replacements of the ledger by another process.
     private static synchronized void change(File file, String id, CloudSaveState.LedgerEntry entry) throws IOException {
@@ -78,7 +93,7 @@ public final class CloudSaveLedger {
         try (FileOutputStream out = new FileOutputStream(file.getPath() + ".lock", true);
              FileLock lock = out.getChannel().lock()) {
             if (!lock.isValid()) throw new IOException("Ledger lock unavailable");
-            Map<String, CloudSaveState.LedgerEntry> map = read(file);
+            Map<String, CloudSaveState.LedgerEntry> map = readForChange(file);
             if (entry != null) map.put(id, entry);
             else if (map.remove(id) == null) return;
             save(file, map);
