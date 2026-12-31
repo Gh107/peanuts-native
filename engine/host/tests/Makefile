@@ -385,12 +385,12 @@ coverage:
 run: $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 $(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,horizon scheduler)
-# The Android Vulkan replay's shader library reader and binding walker (rt-pso, vka_bind.c) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
+# The Android Vulkan replay's shader library reader and binding walker (rt-pso) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
 	$(CLANG) -O2 -w -c -o $@ $<
-$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h ../../include/pn_memory.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.c $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso memory)
+$(B)/t_android_shlib: t_android_shlib.c $(RT_LIB) ../../include/pn_pso.h ../../include/pn_vk_backend.h $(VKA)/vka_shlib.h $(VKA)/vka_bind.h $(VKA)/vka_abi_compat.h ../../gfx/nvn/dmsh_abi_vk.h ../../gfx/nvn/dmsh_abi.h ../../gfx/nvn/dmsh_chain_vk.h $(B)/zstddeclib.o | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_shlib.c $(B)/zstddeclib.o $(call RT_LINK,pso memory vk_backend)
 # The image memory blocks' extent allocator (rt-memory/src/extents.rs, imgmem_plan/allocator.rs)
 $(B)/t_android_imgmem: t_android_imgmem.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_imgmem.c $(call RT_LINK,memory)
@@ -437,7 +437,7 @@ run: $(B)/t_android_wbfollow
 $(B)/t_android_acqwait: t_android_acqwait.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c $(call RT_LINK,scheduler)
 run: $(B)/t_android_acqwait
-# The fence an image or view retired during recording waits for: the recording submission's, not the one before (rt-rendergraph; vka_ndsr.c, vka_fsr3.c, vka_dlss.c, rt-vk-backend texture/buffers.rs)
+# The fence an image or view retired during recording waits for: the recording submission's, not the one before (rt-rendergraph; vka_ndsr.c, rt-vk-backend diag/host/fsr3.rs, vka_dlss.c, rt-vk-backend texture/buffers.rs)
 $(B)/t_android_retire: t_android_retire.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_retire.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_retire
@@ -584,8 +584,8 @@ $(B)/t_android_compwake: t_android_compwake.c $(VKA)/vka_compwake.h $(RT_LIB) | 
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_compwake.c $(call RT_LINK,vk_backend)
 
 # NVN2 task and mesh draws through compute (rt-pso/src/memu): the fixtures in memu/ converted and validated by spirv-val when it is on the PATH; DM_VK_MEMU_LIB=<dmsh_vk.lib> adds every task and mesh module of a real library
-$(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h $(VKA)/vka_bind.c memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memu.c $(VKA)/vka_bind.c $(B)/zstddeclib.o $(call RT_LINK,pso)
+$(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.h $(VKA)/vka_memu_abi.h $(VKA)/vka_memu_order.h $(VKA)/vka_shlib.h $(VKA)/vka_abi_compat.h memu/memu_fixtures.h $(B)/zstddeclib.o $(RT_LIB) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memu.c $(B)/zstddeclib.o $(call RT_LINK,pso)
 # Whether the replay looks ahead for mesh draws (rt-rendergraph)
 $(B)/t_android_memuahead: t_android_memuahead.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_memuahead.c $(call RT_LINK,rendergraph)

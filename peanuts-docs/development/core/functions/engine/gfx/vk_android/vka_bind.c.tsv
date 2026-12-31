@@ -1,5 +1,5 @@
 kind	name	function	commit	fate	where	test	why
-function	c0_sample_rows		28c1a0e3c7	moved	crates/rt-vk-backend/src/sample_table.rs::pn_vkb_sample_rows	crates/rt-vk-backend/src/sample_table.rs::nvn2_shaders_read_the_same_positions	NVN2 measures sample positions from the pixel centre.
+function	c0_sample_rows		28c1a0e3c7	moved	crates/rt-vk-backend/src/sample_table.rs::rows	crates/rt-vk-backend/src/sample_table.rs::nvn2_shaders_read_the_same_positions	NVN2 measures sample positions from the pixel centre.
 function	c0_ssbo_base			moved	crates/rt-pso/src/bind_walk.rs::c0_ssbo_base	crates/rt-pso/src/bind_walk.rs::drv_fill_banks_and_support_buffer	Map NVN stage to c0 storage buffer table offset in Rust.
 function	refuse			moved	crates/rt-pso/src/bind_walk.rs::refuse	crates/rt-pso/src/bind_walk.rs::walk_refusals_and_ssbo_alignment	Format binding-walk refusal reasons into caller buffer in Rust.
 function	samp_host			moved	crates/rt-pso/src/bind_walk.rs::samp_host	crates/rt-pso/src/bind_walk.rs::small_pool_reserved_ids_are_dropped	Resolve pool-local sampler ID against samp_first and samp_base in Rust.
@@ -8,3 +8,11 @@ function	ubo_elem			moved	crates/rt-pso/src/bind_walk.rs::ubo_elem	tests/test_vk
 function	ubo_samp_id			moved	crates/rt-pso/src/bind_walk.rs::ubo_samp_id	crates/rt-pso/src/bind_walk.rs::small_pool_reserved_ids_are_dropped	Extract pool-local sampler ID from a packed 32-bit handle in Rust.
 function	ubo_tex_id			moved	crates/rt-pso/src/bind_walk.rs::ubo_tex_id	crates/rt-pso/src/bind_walk.rs::small_pool_reserved_ids_are_dropped	Extract pool-local texture ID from a packed 32-bit handle in Rust.
 function	ubo_word			moved	crates/rt-pso/src/bind_walk.rs::ubo_word	crates/rt-pso/src/bind_walk.rs::walk_all_kinds_and_reversed_or	Read guest uniform buffer or NVN2 push-constant word in Rust.
+function	vka_c2_handle			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_c2_handle	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_drv_fill			moved	crates/rt-vk-backend/src/sample_table.rs::pn_vkb_drv_fill	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_drv_size			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_drv_size	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_support_fill			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_support_fill	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_tabpool_ids			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_tabpool_ids	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_tabpool_record			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_tabpool_record	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_tex_slot			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_tex_slot	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	
+function	vka_walk			moved	crates/rt-pso/src/bind_walk.rs::pn_pso_vka_walk	tests/test_vka_bind_old_c.py::test_same_results_as_the_old_c	

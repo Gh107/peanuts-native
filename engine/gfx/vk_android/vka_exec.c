@@ -721,7 +721,7 @@ static void cpy_complete(vka_img *im, int lv, void *cb) { vka_tex_soft_copy(im, 
 static int cpy_mirror(void *cb, const vka_img *im, const PnNvnTexture *t, uint32_t lv, uint32_t layer, const int32_t (*r)[6], uint64_t b, uint64_t o, size_t row, size_t n) {
     return vka_tex_b2t_mirror(cb, im, (const tex_t *)t, lv, layer, (const NVNcopyRegion *)r, (VkBuffer)(uintptr_t)b, o, row, n);
 }
-static int cpy_decode(int nf, uint32_t w, uint32_t h, const uint8_t *src, size_t srow, uint8_t *dst, size_t drow) { return vka_bcn_fallback_decode(nf, w, h, 1, src, srow, dst, drow); }
+static int cpy_decode(int nf, uint32_t w, uint32_t h, const uint8_t *src, size_t srow, uint8_t *dst, size_t drow) { return pn_bcn_decode_pitched(nf, w, h, 1, src, srow, dst, drow); }
 static const PnVkbCopyHost copy_host = {
     .gpu_run = cpy_run, .scratch = cpy_scratch, .gpu_copies = vka_tex_gw_copy, .gpu_fills = vka_tex_gw_fill, .gpu_updates = vka_tex_gw_update, .gpu_writes = vka_tex_gw_opaque,
     .read_as_gpu = vka_tex_gw_read, .read_now = vka_cpu_read_gpu, .shadow_reads = vka_shadow_note_read, .shadow_writes = vka_shadow_note_write, .image = cpy_image, .make_plain = cpy_plain,
@@ -780,7 +780,7 @@ static int draw_texture(const p_draw_tex *c) {
     cleared(did);
     return (did & PN_VKB_TEXTURE_DRAWN) != 0;
 }
-// NVN2's DLSS (OP_DLSS) is crates/rt-vk-backend/src/exec/upscale.rs, over the upscalers of vka_dlss.c and vka_fsr3.c
+// NVN2's DLSS (OP_DLSS) is crates/rt-vk-backend/src/exec/upscale.rs, over the upscalers of vka_dlss.c and rt-vk-backend diag/host/fsr3.rs
 static int ups_fsr3(void *cb, const void *c, vka_img *s, int sfmt, vka_img *d, int enc, vka_img *z, vka_img *m, const PnRgRectPair *r) {   // its inputs as a copy record's rectangles
     const p_dlss *o = c;
     p_dlss_t2t f = {.c = {.src = o->tex[DLSS_COLOR], .dst = o->tex[DLSS_OUTPUT], .sr = {r->sx, r->sy, 0, r->iw, r->ih, 1}, .dr = {r->dx, r->dy, 0, r->ow, r->oh, 1}},

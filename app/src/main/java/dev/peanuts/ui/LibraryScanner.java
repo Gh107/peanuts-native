@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
  * <p>
  * Status: NO_PROFILE when the APK has no profile for the title (BuildConfig.NX_PROFILES, and a build kit's added games: Upstream.profiles); READY when the game is a dump or .nup and upstream's list has it ready
  * (Game.ready) or a pack.tsv lies in &lt;home&gt;/&lt;title ID&gt;-work/&lt;any&gt;/ (home: the dump folder or the .nup's folder, or that folder's parent); else BUILD.
- * Names: the probe's NACP name, else the catalog's catalog.json name, else the profile's, else the title ID.
+ * Names: the probe's NACP name, else the catalog's catalog.json name, else the profile's, else the title inside its .nup, else the title ID.
  * <p>
  * P1 (version truth): a BUILD title also gets a {@link Title#versionState}, read through upstream's {@code Profile} (reflection, same pattern
  * as {@link Upstream}) rather than a new game.tsv parser. One gap: game.tsv's own "package" line (the version the shipped shader tables were built for) is not
@@ -183,6 +183,8 @@ final class LibraryScanner {
             if (t.name == null) for (Source u : t.updates) if (!u.name.isEmpty()) { t.name = u.name; break; }
             if (t.name == null) t.name = catalogNames.get(t.titleId);
             if (t.name == null) t.name = profiles.get(t.titleId);
+            // before the list: a game added without a profile has its title ID as its name there
+            if (t.name == null && t.base != null && t.base.isNup()) t.name = NupIcon.title(t.base.file);
             if (t.name == null) for (Upstream.Entry e : list) if (e.titleId.equals(t.titleId) && !e.name.isEmpty()) { t.name = e.name; break; }
             if (t.name == null || t.name.isEmpty()) t.name = t.titleId;
             // the status

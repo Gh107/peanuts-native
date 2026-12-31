@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! Vulkan as the replay calls it: its table's functions, with what it put around the driver's (the watchdog, the counted
-//! allocations). Each is looked up at its call, as what is around one can change; nothing here is on the draw path.
+//! allocations). Each is looked up at its call, as what is around one can change; nothing here is on the draw
+//! path (FSR 3.1 records a few dozen a frame).
 #![allow(non_snake_case, clippy::too_many_arguments)] // Vulkan's names and signatures
 
 use crate::memory::vk::SubmitInfo;
@@ -56,6 +57,15 @@ macro_rules! functions {
 }
 
 functions! {
+    vkGetPhysicalDeviceProperties2(physical: Handle, properties: *mut c_void);
+    vkCreateSampler(device: Handle, info: *const SamplerInfo, a: Alloc, out: *mut u64) -> i32;
+    vkDestroySampler(device: Handle, sampler: u64, a: Alloc);
+    vkDestroyPipeline(device: Handle, pipeline: u64, a: Alloc);
+    vkDestroyPipelineLayout(device: Handle, layout: u64, a: Alloc);
+    vkDestroyDescriptorSetLayout(device: Handle, layout: u64, a: Alloc);
+    vkCmdClearColorImage(cmd: Handle, image: u64, layout: i32, color: *const [f32; 4], n: u32, range: *const Range);
+    vkCmdBlitImage(cmd: Handle, src: u64, from: i32, dst: u64, to: i32, n: u32, regions: *const ImageBlit, filter: i32);
+    vkCmdCopyImage(cmd: Handle, src: u64, from: i32, dst: u64, to: i32, n: u32, regions: *const ImageCopy);
     vkCreateCommandPool(device: Handle, info: *const CommandPoolInfo, a: Alloc, out: *mut u64) -> i32;
     vkAllocateCommandBuffers(device: Handle, info: *const CommandBufferInfo, out: *mut Handle) -> i32;
     vkResetCommandBuffer(cmd: Handle, flags: u32) -> i32;

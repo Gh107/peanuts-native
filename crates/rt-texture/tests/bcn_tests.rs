@@ -3,8 +3,8 @@
 //! The software BCn decoder: every family's block, whole surfaces with padded and short rows, and the C ABI.
 
 use rt_texture::bcn::{
-    PnBcnFormatInfo, PnBcnTargetFormat, bcn_format_info, decode_surface, is_bcn_nvn_format,
-    pn_bcn_decode_surface, pn_bcn_format_info, pn_bcn_is_nvn_format,
+    PnBcnTargetFormat, bcn_format_info, decode_surface, is_bcn_nvn_format, pn_bcn_decode_surface,
+    pn_bcn_is_nvn_format,
 };
 
 #[test]
@@ -14,13 +14,7 @@ fn bcn_decode_covers_bc1_to_bc7_and_ffi() {
     assert!(is_bcn_nvn_format(0x50));
     assert!(!pn_bcn_is_nvn_format(0x51));
 
-    let mut finfo = PnBcnFormatInfo {
-        target_format: PnBcnTargetFormat::Rgba8Unorm,
-        bytes_per_pixel: 0,
-        block_bytes: 0,
-        is_srgb: false,
-    };
-    assert!(unsafe { pn_bcn_format_info(0x45, &mut finfo) });
+    let finfo = bcn_format_info(0x45).unwrap();
     assert_eq!(finfo.target_format, PnBcnTargetFormat::Rgba8Srgb);
     assert_eq!(finfo.block_bytes, 8);
     assert!(finfo.is_srgb);

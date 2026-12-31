@@ -98,7 +98,7 @@ static inline int tex_sparse_plain_all_on(void) {
 }
 static VkImageAspectFlags aspect_of(int kind) { return kind == 3 ? VK_IMAGE_ASPECT_DEPTH_BIT : kind == 4 ? VK_IMAGE_ASPECT_STENCIL_BIT : kind == 5 ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT; }
 static int compressed(const vka_fmt *f) { return f->bw > 1 || f->bh > 1; }
-static int is_comp_nvn(const nvn_texdesc *d, const vka_fmt *f) { return compressed(f) || vka_bcn_is_nvn(d->format); }
+static int is_comp_nvn(const nvn_texdesc *d, const vka_fmt *f) { return compressed(f) || pn_bcn_is_nvn_format(d->format); }
 
 uint64_t vka_n_bar;    // full barriers recorded (vka_exec.c replay statistics)
 uint64_t vka_n_sbar;   // PEANUTS: stage-scoped barriers recorded (vka_exec.c replay statistics)
@@ -1516,7 +1516,7 @@ void gpb_tex_release(tex_t *t) {
 // The GPU writes an image, and the way back into the texture's storage: rt-vk-backend src/texture/write_back.rs, rt-texture src/writeback.rs
 static void rb_written_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 static inline int img_wb_kind(const vka_img *im) {
-    return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, IM_GAME_SAMPLES(im), im->f.kind, im->f.bw, vka_bcn_is_nvn(im->d.format) != 0);
+    return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, IM_GAME_SAMPLES(im), im->f.kind, im->f.bw, pn_bcn_is_nvn_format(im->d.format));
 }
 int vka_tex_b2t_mirror(VkCommandBuffer cb, const vka_img *im, const tex_t *t, unsigned level, unsigned layer, const NVNcopyRegion *r, VkBuffer sbuf, VkDeviceSize soff, size_t row, size_t span) {
     const PnVkbBufferCopy w = {t, level, layer, {r->xoffset, r->yoffset, r->zoffset}, {r->width, r->height, r->depth}, (uint64_t)(uintptr_t)sbuf, soff, row, span};
@@ -1688,11 +1688,11 @@ static void *up_next_batch(void) {
 }
 static int up_decodes_threaded(void) { return vka_hal_get()->upload_mt_bcn; }
 static void up_helper(const char *name) { vka_fp_host(name); }
-#ifdef TESTLAB_INJECT_BCN
-void testlab_inject_bcn_corrupt(uint8_t *dst, uint32_t w, uint32_t h, uint32_t d, size_t dst_row_bytes, size_t bpp);
-#endif
 _Static_assert(PN_VKB_STAGE_BINDINGS == DMSH_VK_STAGE_BINDINGS && PN_VKB_POOL_READS_SET == VKA_POOL_FB_SET && PN_VKB_POOL_READS_BINDING == VKA_POOL_FB_BINDING, "the sets of a pipeline layout");
 void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan function is in the table
+#ifdef TESTLAB_INJECT_BCN
+    pn_bcn_testlab_spoil();
+#endif
     const char *fb = pn_env_get("DM_VK_IMG_FB_AVAIL");   // (1, the default: the file-backed copies of memory pools are not the images' to take)
     const PnVkbTexHost host = {
         .log = tex_log, .red = tex_red, .red_repeat = tex_red_repeat, .frame = vka_frame, .after = vka_after, .retire_fence = vka_retire_fence, .barrier = (void (*)(void *, const char *, int))vka_barrier_at,
@@ -1713,9 +1713,6 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
         .upload = {
             .scratch = up_scratch, .go_on = (void *(*)(void *))vka_up_point, .is_batch = (int (*)(void *))vka_up_is_open, .batches = up_batches, .next_batch = up_next_batch,
             .tile = vks_tile, .tile_bound = vks_tile_bound, .nan_scan = vka_nan_on, .decodes_threaded = up_decodes_threaded, .helper = up_helper,
-#ifdef TESTLAB_INJECT_BCN
-            .decoded = testlab_inject_bcn_corrupt,
-#endif
         },
         .writes = {.unmapped = dm_guest_unmapped},
         .write_back = {

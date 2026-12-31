@@ -6,7 +6,7 @@
 //! An entry's records of kind TEX_UBO with a count (a combined image sampler array whose element k is the handle at byte
 //! off + 8 k of uniform slot reg, all elements with one sampler: skind SAMP, SAMP_TEX or SAMP_ID) are planned once: every
 //! module of the entry is rewritten on trial, and when all take it the entry's modules are rewritten whenever their words
-//! are read and its shaders get a copy of the records where each such array is its sampler alone (`vka_tabpool_record`:
+//! are read and its shaders get a copy of the records where each such array is its sampler alone (`pn_pso_vka_tabpool_record`:
 //! the binding walker then counts the shader a pool reader, so set 1 is bound and the pool reads' feedback makes the
 //! textures). Not when the device has no pool set or no pool read feedback (a texture read only through the pool would
 //! never be made), nor with `DM_VK_TABLE_POOL=0` (restart).

@@ -51,6 +51,9 @@ class OldCode(unittest.TestCase):
         ahead = java('build/KitsAhead.java')
         self.assertIn('kit = PnkStore.installedMeta(c, titleId) != null', ahead)
         self.assertIn('variant || kit || !own ? null : Upstream.packCode(c, p, game)', ahead)
+        # code that lacks a rule of this version's rewriter asks whatever its key and kit say
+        self.assertIn('!variant && own && Upstream.packLacks(c, p) ? OldCode.OLD', ahead)
+        self.assertIn('if (lacksRule(c, p)) return false;', java('app/PackCheck.java'))
         # the marked cover's tap asks, and the build it starts looks at the same key (Prepare)
         self.assertRegex(library, r'if \(oldCode\(r\)\) \{\s+PUi\.sheet\([^;]*OldCode\.ask\(r\.name\(\)\)[^;]*resumeBuild\(r\.title\)')
         prepare = java('build/Prepare.java')

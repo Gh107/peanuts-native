@@ -290,6 +290,10 @@ impl State {
             fail!("short texture chunk");
         }
         let mut h: ContentsHead = c.head();
+        let table = size_of::<ContentsHead>();
+        if (c.size - table) / size_of::<PnVkbCapSub>() < h.subs as usize {
+            fail!("texture chunk shorter than its table");
+        }
         self.texture(&mut h.texture);
         let serial = h.texture.serial;
         let Some(commands) = Commands::begin() else {
@@ -348,7 +352,6 @@ impl State {
                 fail!("no staging buffer for texture ser={serial}");
             };
             let bytes = c.bytes();
-            let table = size_of::<ContentsHead>();
             let mut from = table + subs.len() * size_of::<PnVkbCapSub>();
             let mut to = 0;
             for (i, sub) in subs.iter().enumerate() {

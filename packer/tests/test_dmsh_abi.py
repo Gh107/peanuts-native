@@ -19,7 +19,7 @@ import dmsh_abi as abi   # noqa: E402
 # a single texture bind record's flag bit in nvn_obj.h (BIND_TEX1_NOBASE) and its p_draw.prim of an NVN2 mesh-task draw (NVN_PRIM_MESH).
 # A count may only go down; when it does, lower it here.
 # Binding kinds only the Android build writes: the Metal build never answers the translator's shared_max (dmsh_abi.h), so its
-# shaders never have them. Checked against vk_android_build.py and vka_bind.c instead of dmsh_build.py.
+# shaders never have them. Checked against vk_android_build.py and bind_walk.rs instead of dmsh_build.py.
 # img_ubo (an image handle in the game's uniform buffer, Unreal Engine 5 on the Switch 2) is bound by the Vulkan replay only: this tree's Metal path does not take it
 # (upstream nxnative's has it as NVN_RB_IMGU).
 ANDROID_ONLY_KINDS = ('KIND_SHARED_SPILL', 'KIND_IMG_UBO')
@@ -99,9 +99,9 @@ class Host(unittest.TestCase):
     def test_host_includes_the_header(self):
         self.assertRegex((REPO / 'engine/gfx/nvn/nvn_obj.h').read_text(), r'(?m)^#define NVN_SEPTEX_SLOT0 DMSH_SEPTEX_SLOT0$')
 
-    def test_android_reads_android_only_kinds(self):   # the Vulkan replay binds them (vka_bind.c), under their dmsh_abi_vk.h numbers
-        src = (REPO / 'engine/gfx/vk_android/vka_bind.c').read_text()
-        self.assertEqual([k for k in ANDROID_ONLY_KINDS if f'DMSH_VK_{k}' not in src], [], 'Android-only kinds vka_bind.c does not bind')
+    def test_android_reads_android_only_kinds(self):   # the Vulkan replay binds them (rt-pso bind_walk.rs), under their dmsh_abi_vk.h numbers
+        src = (REPO / 'crates/rt-pso/src/bind_walk.rs').read_text()
+        self.assertEqual([k for k in ANDROID_ONLY_KINDS if f'PN_PSO_VKA_{k} =>' not in src], [], 'Android-only kinds bind_walk.rs does not bind')
 
     def test_translator_agrees(self):   # Program.cs keeps its own copy of the c2 layout (a C# file cannot include the header)
         m = re.search(r'const int TexBase = (\w+), ImgBase = (\w+), ImgSlots = (\w+), SepTexBase = (\w+), SepTexSlot0 = (\w+), SampBase = (\w+);',

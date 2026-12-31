@@ -46,7 +46,7 @@ const FSR1: i32 = 2;
 const GSR2: i32 = 3;
 const FSR3: i32 = 4;
 
-/// The upscalers of `vka_dlss.c` and `vka_fsr3.c`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
+/// The upscalers of `vka_dlss.c` and `diag/host/fsr3.rs`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
 /// not done. `format`: the view that reads the input as the game's texture does, 0 = the image's own. `encoded`: the output is
 /// sRGB. `record`: the evaluation (`p_dlss`).
 #[repr(C)]
@@ -1657,8 +1657,8 @@ pub unsafe extern "C" fn pn_vkb_upscale_run(
 // FSR 3.1 temporal upscaler orchestration (resource sizing, pyramid/mip counts,
 // history/frame/jitter/exposure/reset state, recreate triggers, UBO packing,
 // Lanczos-2 LUT, wave/quad selection, and dispatch workgroup planning) moved
-// from `engine/gfx/vk_android/vka_fsr3.c`. Shader SPIR-V blobs and Vulkan
-// pipeline/descriptor/image execution stay in C.
+// from C. The replay records the Vulkan work in diag/host/fsr3.rs.
+// The SDK shader headers are converted to Rust arrays at build time.
 // ---------------------------------------------------------------------------
 
 /// `VK_IMAGE_USAGE_TRANSFER_DST_BIT`.
@@ -1668,7 +1668,7 @@ const USAGE_STORAGE: u32 = 0x0000_0008;
 /// `VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT`.
 const FEAT_STORAGE_IMAGE_ATOMIC: u32 = 0x0000_0004;
 
-/// FSR 3.1 compute pass indices (matching `g_kinds` / `g_code` in `vka_fsr3.c`).
+/// FSR 3.1 compute pass indices (matching `KINDS` and `shaders` in `diag/fsr3_shaders.rs`).
 pub const PN_VKB_FSR3_PASS_PREP: usize = 0;
 pub const PN_VKB_FSR3_PASS_LUMA: usize = 1;
 pub const PN_VKB_FSR3_PASS_SCP: usize = 2;
@@ -1829,7 +1829,7 @@ pub struct PnVkbFsr3Target {
     pub spd_levels: u32,
 }
 
-/// Full per-evaluation FSR 3.1 execution plan returned to `vka_fsr3.c`.
+/// Full per-evaluation FSR 3.1 execution plan returned to `diag/host/fsr3.rs`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PnVkbFsr3Plan {
@@ -1995,8 +1995,11 @@ fn fsr3_resolve_target(
     let (rw, rh, ow, oh) = (inp.rw, inp.rh, inp.ow, inp.oh);
     let dst_end_x = (inp.dst_x as i64) + i64::from(ow);
     let dst_end_y = (inp.dst_y as i64) + i64::from(oh);
+    // The half-resolution SPD image needs six distinct mip views, even for a tiny input.
+    let min_side = 1 << PN_VKB_FSR3_SPD_STORED_MIPS;
     if rw == 0
         || rh == 0
+        || rw.max(rh) < min_side
         || inp.src_x != 0
         || inp.src_y != 0
         || rw != inp.src_w
@@ -3362,6 +3365,30 @@ mod tests {
         assert!(fsr3_format_supported(R16_SNORM, FEAT_SAMPLED_IMAGE));
         assert!(!fsr3_format_supported(R16_SNORM, FEAT_STORAGE_IMAGE));
         assert!(!fsr3_format_supported(9999, u32::MAX));
+    }
+
+    #[test]
+    fn fsr3_rejects_a_pyramid_too_small_for_six_mips() {
+        let ctl = Fsr3Controls::default();
+        for (w, h) in [(63, 63), (64, 32), (32, 64)] {
+            let input = PnVkbFsr3EvalInput {
+                rw: w,
+                src_w: w,
+                depth_w: w,
+                motion_w: w,
+                rh: h,
+                src_h: h,
+                depth_h: h,
+                motion_h: h,
+                ..base_fsr3_input()
+            };
+            let result = fsr3_resolve_target(&input, &ctl);
+            if w.max(h) < 64 {
+                assert_eq!(result, Err(PN_VKB_FSR3_TARGET_BAD_GEOMETRY));
+            } else {
+                assert_eq!(result.unwrap().spd_levels, 6);
+            }
+        }
     }
 
     #[test]

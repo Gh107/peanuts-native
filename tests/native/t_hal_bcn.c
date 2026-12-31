@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Host ABI checks for the Vulkan HAL and software BCn bridge.
+// Host ABI checks for the Vulkan HAL and the software BCn decoder.
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "vka_hal.h"
+#include "pn_texture.h"
 
 static uint16_t f32_to_f16_ref(float f) {
     uint32_t u;
@@ -119,24 +120,24 @@ int main(void) {
     /* 2. BC1 solid white exactness (conformance tex.rgba_bcn pattern) */
     uint8_t bc1_white[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
     uint8_t rgba[4 * 4 * 4];
-    assert(vka_bcn_fallback_decode(0x42, 4, 4, 1, bc1_white, 8, rgba, 16) == 1);
+    assert(pn_bcn_decode_pitched(0x42, 4, 4, 1, bc1_white, 8, rgba, 16) == 1);
     for (int i = 0; i < 64; i++) assert(rgba[i] == 255);
 
     /* 3. BC1 punchthrough alpha */
     uint8_t bc1_alpha[8] = {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    assert(vka_bcn_fallback_decode(0x42, 4, 4, 1, bc1_alpha, 8, rgba, 16) == 1);
+    assert(pn_bcn_decode_pitched(0x42, 4, 4, 1, bc1_alpha, 8, rgba, 16) == 1);
     assert(rgba[3] == 0);
 
     /* 4. BC4 UNORM endpoints */
     uint8_t bc4[8] = {200, 60, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00}; /* texel0=0 -> 200, texel1=1 -> 60 */
     uint8_t r8[16];
-    assert(vka_bcn_fallback_decode(0x49, 4, 4, 1, bc4, 8, r8, 4) == 1);
+    assert(pn_bcn_decode_pitched(0x49, 4, 4, 1, bc4, 8, r8, 4) == 1);
     assert(r8[0] == 200 && r8[1] == 60);
 
     /* 5. BC5 UNORM R+G endpoints */
     uint8_t bc5[16] = {180, 180, 0,0,0,0,0,0, 90, 90, 0,0,0,0,0,0};
     uint8_t rg8[16 * 2];
-    assert(vka_bcn_fallback_decode(0x4B, 4, 4, 1, bc5, 16, rg8, 8) == 1);
+    assert(pn_bcn_decode_pitched(0x4B, 4, 4, 1, bc5, 16, rg8, 8) == 1);
     assert(rg8[0] == 180 && rg8[1] == 90);
 
     /* 6. BC7 mode 6 solid white */
@@ -144,13 +145,13 @@ int main(void) {
     /* mode 6 bit pattern: bits0..5=0, bit6=1 -> 0x40, fill 7-bit endpoints high -> alpha=255 */
     bc7_solid[0] = 0x40;
     for (int i = 1; i < 10; i++) bc7_solid[i] = 0xFF;
-    assert(vka_bcn_fallback_decode(0x4D, 4, 4, 1, bc7_solid, 16, rgba, 16) == 1);
+    assert(pn_bcn_decode_pitched(0x4D, 4, 4, 1, bc7_solid, 16, rgba, 16) == 1);
     assert(rgba[0] >= 254 && rgba[3] >= 254);
 
     /* 7. BC6H valid output */
     uint8_t bc6[16] = {0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     uint16_t rgba16[16 * 4];
-    assert(vka_bcn_fallback_decode(0x50, 4, 4, 1, bc6, 16, (uint8_t *)rgba16, 32) == 1);
+    assert(pn_bcn_decode_pitched(0x50, 4, 4, 1, bc6, 16, (uint8_t *)rgba16, 32) == 1);
     assert(rgba16[3] == f32_to_f16_ref(1.0f));
     return 0;
 }

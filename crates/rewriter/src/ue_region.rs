@@ -225,17 +225,22 @@ fn startup_size_store(img: &[u8], call: usize, helper: usize) -> bool {
     }
 }
 
-/// `find(img, text_end, ro_off, data_off)`: (gate site, size register, the instruction to make mov x1, xS), or None.
-pub fn find(img: &[u8], text_end: usize, ro_off: usize, data_off: usize) -> Option<(usize, u32, Option<usize>)> {
-    let ro = img.get(ro_off..data_off.min(img.len()))?;
-    if !ro.windows(OPTION.len()).any(|w| w == OPTION) {
-        return None;
+/// The gate site, the size register, and the instruction to make mov x1, xS.
+pub type Site = (usize, u32, Option<usize>);
+
+/// `find(img, text_end, ro_off, data_off)`: the site, or None, and why; the reason starts `[RED] ` when the option is there but the
+/// reservation is not found.
+pub fn find(img: &[u8], text_end: usize, ro_off: usize, data_off: usize) -> (Option<Site>, String) {
+    if !img.get(ro_off..data_off.min(img.len())).is_some_and(|ro| ro.windows(OPTION.len()).any(|w| w == OPTION)) {
+        return (None, "no engine region option".into());
     }
     let syms = defined(img);
-    let sym = *syms.get("nninitStartup")?;
+    let Some(&sym) = syms.get("nninitStartup") else {
+        return (None, "[RED] Unreal's engine region option but no nninitStartup symbol".into());
+    };
     let stubs = plt_stubs(img, text_end, ALLOCATE);
     if stubs.is_empty() {
-        return None;
+        return (None, "[RED] Unreal's engine region option but no nn::os::AllocateAddressRegion import".into());
     }
     let w = |a: usize| word(img, a);
     let target = |a: usize| (a as i64 + ((((w(a) & 0x3FFFFFF) ^ 0x2000000) as i64) - 0x2000000) * 4) as usize;
@@ -268,7 +273,9 @@ pub fn find(img: &[u8], text_end: usize, ro_off: usize, data_off: usize) -> Opti
         }
         v
     };
-    let mut found: Vec<(usize, u32, Option<usize>)> = Vec::new();
+    // (the call, the function it is in, the site)
+    let mut found: Vec<(usize, usize, Site)> = Vec::new();
+    let mut why = String::new();
     for &start in &fns {
         let mut p = start;
         while p < end(start) {
@@ -276,17 +283,22 @@ pub fn find(img: &[u8], text_end: usize, ro_off: usize, data_off: usize) -> Opti
                 let callee = target(p);
                 if !stubs.contains(&callee) {
                     if p - start >= 36 && callee + 36 <= text_end && w(callee + 32) >> 26 == 0x25 && stubs.contains(&target(callee + 32)) && startup_size_store(img, p, callee) {
-                        found.push((p - 4, 8, None));
+                        found.push((callee + 32, start, (p - 4, 8, None)));
                     }
-                } else if let Ok(got) = size_store(img, p, start) {
-                    found.push(got);
+                } else {
+                    match size_store(img, p, start) {
+                        Ok(got) => found.push((p, start, got)),
+                        Err(no) => why.push_str(&format!("; {p:#x}: {no}")),
+                    }
                 }
             }
             p += 4;
         }
     }
-    if found.len() != 1 {
-        return None;
-    }
-    Some(found[0])
+    let [(call, start, site @ (off, s, x1_mov))] = found[..] else {
+        let list = fns.iter().map(|f| format!("{f:#x}")).collect::<Vec<_>>().join(", ");
+        return (None, format!("[RED] Unreal's engine region: {} reservations in nninitStartup ({list}){why}", found.len()));
+    };
+    let x1 = x1_mov.map_or(String::new(), |a| format!(", x1 set from it at {a:#x}"));
+    (Some(site), format!("Unreal's engine region: reserved at {call:#x} from nninitStartup's {start:#x}, its size stored from x{s} at {off:#x}{x1}"))
 }

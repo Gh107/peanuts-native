@@ -8,12 +8,7 @@
 #include <string.h>
 #include "old_vka_bind.h"
 #include "pn_pso.h"
-
-_Static_assert(sizeof(vka_range) == sizeof(PnVkaRange), "vka_range size");
-_Static_assert(sizeof(vka_bstate) == sizeof(PnVkaBstate), "vka_bstate size");
-_Static_assert(sizeof(vka_res) == sizeof(PnVkaRes), "vka_res size");
-_Static_assert(sizeof(dmsh_vk_entry) == sizeof(PnVkaEntry), "dmsh_vk_entry size");
-_Static_assert(sizeof(dmsh_vk_bind) == sizeof(PnVkaBind), "dmsh_vk_bind size");
+#include "pn_vk_backend.h"
 
 static uint64_t rng_state = 0x243f6a8885a308d3ull;
 static uint64_t rnd(void) {
@@ -127,13 +122,13 @@ static void test_tex_slot_and_c2(void) {
     for (int st = 0; st < VKA_NSTAGE; st++) {
         for (unsigned reg = 0; reg < VKA_NTEX + 8; reg++) {
             uint64_t a = old_vbind_tex_slot(&s, st, reg);
-            uint64_t b = pn_pso_vka_tex_slot((const PnVkaBstate *)&s, st, reg);
+            uint64_t b = pn_pso_vka_tex_slot(&s, st, reg);
             CHECK(a == b, "tex_slot st=%d reg=%u: %#llx != %#llx", st, reg,
                   (unsigned long long)a, (unsigned long long)b);
         }
         for (unsigned off = 0; off < DMSH_DRV_SIZE + 32; off += 4) {
             uint64_t a = old_vbind_c2_handle(&s, st, off);
-            uint64_t b = pn_pso_vka_c2_handle((const PnVkaBstate *)&s, st, off);
+            uint64_t b = pn_pso_vka_c2_handle(&s, st, off);
             CHECK(a == b, "c2_handle st=%d off=%#x: %#llx != %#llx", st, off,
                   (unsigned long long)a, (unsigned long long)b);
         }
@@ -154,7 +149,7 @@ static void compare_walk_case(const vka_bstate *s, int st, const dmsh_vk_entry *
 
     int ra = old_vbind_walk(s, st, e, bs, ssbo_align, dev_align, texu_elem, rd, ctx,
                             oa, max, use_pool_ptr ? &pa : NULL, whyn ? wa : NULL, whyn);
-    int rb = pn_pso_vka_walk((const PnVkaBstate *)s, st, (const PnVkaEntry *)e, (const PnVkaBind *)bs,
+    int rb = pn_pso_vka_walk(s, st, (const PnVkaEntry *)e, (const PnVkaBind *)bs,
                              ssbo_align, dev_align, texu_elem, rd, ctx,
                              ob, max, use_pool_ptr ? &pb : NULL, whyn ? wb : NULL, whyn);
     CHECK(ra == rb, "walk ret mismatch: %d != %d (st=%d max=%d)", ra, rb, st, max);
@@ -362,7 +357,7 @@ static void test_tabpool(void) {
             memset(ib, 0x22, sizeof ib);
             uint8_t da = 0x77, db = 0x77;
             int na = old_vbind_tabpool_ids(&s, 1, &e, bs, rd_mem, &mc, ia, max, &da);
-            int nb = pn_pso_vka_tabpool_ids((const PnVkaBstate *)&s, 1, (const PnVkaEntry *)&e,
+            int nb = pn_pso_vka_tabpool_ids(&s, 1, (const PnVkaEntry *)&e,
                                             (const PnVkaBind *)bs, rd_mem, &mc, ib, max, &db);
             CHECK(na == nb && da == db, "tabpool_ids mode=%d max=%d: n %d/%d dim %u/%u", mode, max, na, nb, da, db);
             if (na == nb && na > 0) {
@@ -389,10 +384,7 @@ static void test_drv_and_support(void) {
                     memset(da, 0xAA, sizeof da);
                     memset(db, 0x55, sizeof db);
                     old_vbind_drv_fill(&s, st, bank, pool, da);
-                    pn_pso_vka_drv_fill((const PnVkaBstate *)&s, st, bank, pool, db);
-                    if (bank == 0 && st == 1) {
-                        pn_vkb_sample_rows(db + DMSH_C0_SAMPLE_TABLE, s.samples, s.nvn2 != 0);
-                    }
+                    pn_vkb_drv_fill(&s, st, bank, pool, db);
                     CHECK(!memcmp(da, db, sz), "drv_fill trial=%d st=%d bank=%d pool=%d nvn2=%u samples=%u",
                           trial, st, bank, pool, s.nvn2, s.samples);
                 }
@@ -409,11 +401,11 @@ static void test_drv_and_support(void) {
             memset(da, 0xAA, sizeof da);
             memset(db, 0x55, sizeof db);
             old_vbind_drv_fill(&s, 1, 0, 0, da);
-            pn_pso_vka_drv_fill((const PnVkaBstate *)&s, 1, 0, 0, db);
+            pn_pso_vka_drv_fill(&s, 1, 0, 0, db);
             uint8_t zeros[32] = {0};
             CHECK(!memcmp(db + DMSH_C0_SAMPLE_TABLE, zeros, sizeof zeros),
                   "pn_pso_vka_drv_fill left non-zero sample block (samples=%u nvn2=%u)", s.samples, nvn2);
-            pn_vkb_sample_rows(db + DMSH_C0_SAMPLE_TABLE, s.samples, s.nvn2 != 0);
+            pn_vkb_drv_fill(&s, 1, 0, 0, db);
             CHECK(!memcmp(da, db, DMSH_DRV_SIZE),
                   "drv_fill sample rows mismatch (samples=%u nvn2=%u)", s.samples, nvn2);
             memcpy(nvn2 ? d1 : d0, db, DMSH_DRV_SIZE);

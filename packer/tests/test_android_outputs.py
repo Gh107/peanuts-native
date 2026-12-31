@@ -45,6 +45,9 @@ class OutputsThatWent(unittest.TestCase):
         work = s[s.index('private void work()'):s.index('private void finished(')]   # finished(Thread w) since #150 (0.1.8)
         self.assertLess(work.index('dropMissing(j, "before it goes on")'), work.index('while ((i = nextStep(j)) >= 0)'), 'checked before the steps run')   # nextStep (the rewrite beside, #120)
         self.assertIn('j.codeModules(Outputs.codeModules(j.pack()))', work, 'the rewrite records the modules it wrote')
+        # code that lacks a rule of the rewriter loses its key before any rewriter runs, the one beside the split too
+        rewrite = s[s.index('case "rewrite":'):s.index('case "split": {')]
+        self.assertIn('Outputs.dropKeys(pack, x -> PackCheck.lacksRule(this, pack, x))', rewrite)
         pack = s[s.index('case "pack": {'):s.index('default:\n                return "unknown step "')]
         self.assertLess(pack.index('dropMissing(j, "before the pack step")'), pack.index('"--keep-code"'), 'the pack step goes back instead of stopping')
         self.assertIn('return "interrupted"', pack)

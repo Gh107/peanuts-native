@@ -113,8 +113,10 @@ def window_sets():
     commits += [git('rev-parse', f'{t}^{{commit}}').strip() for t in newest]
     commits = list(dict.fromkeys(commits))
     names = pack_android.REWRITER
-    asked = ''.join(f'{c}:dm/tools/{f}\n' for c in commits for f in names)
-    got = (git('cat-file', '--batch-check=%(objectname)', inp=asked) or '').splitlines()
+    def blobs_in(folder):
+        asked = ''.join(f'{c}:{folder}/{f}\n' for c in commits for f in names)
+        return (git('cat-file', '--batch-check=%(objectname)', inp=asked) or '').splitlines()
+    got = [new if old.endswith('missing') else old for old, new in zip(blobs_in('dm/tools'), blobs_in('packer'))]   # the folder moved on 2026-12-16
     cur = {f: git('rev-parse', f'HEAD:packer/{f}').strip() for f in names}
     kept, sets = copies(), {}
     for i, c in enumerate(commits):

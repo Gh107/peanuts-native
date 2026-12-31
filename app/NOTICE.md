@@ -182,7 +182,7 @@ The Vulkan replay's stand-in for NVN2's DLSS (`engine/gfx/vk_android/vka_dlss.c`
 (GSR2) 3-pass shaders, adapted to compute passes in [`engine/gfx/vk_android/gsr2`](../engine/gfx/vk_android/gsr2/LICENSE) and compiled into the host (`gsr2/vka_gsr2_spv.h`):
 Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved, under the BSD-3-Clause license, whose full text, conditions and disclaimer are in
 [`engine/gfx/vk_android/gsr2/LICENSE`](../engine/gfx/vk_android/gsr2/LICENSE) and apply to the shaders in source and binary form. Its FSR 1 mode uses AMD's FidelityFX FSR 1
-headers (MIT, [third_party/fidelityfx-fsr1](../third_party/fidelityfx-fsr1/LICENSE.txt)), as the present's FSR 1 does. Its FSR 3.1 mode (`vka_fsr3.c`) runs AMD FidelityFX
+headers (MIT, [third_party/fidelityfx-fsr1](../third_party/fidelityfx-fsr1/LICENSE.txt)), as the present's FSR 1 does. Its FSR 3.1 mode (`crates/rt-vk-backend/src/diag/host/fsr3.rs`) runs AMD FidelityFX
 Super Resolution 3.1's upscaler passes from the FidelityFX SDK 1.1.4, compiled to SPIR-V (`engine/gfx/vk_android/fsr3/*.h`): Copyright (c) Advanced Micro Devices, Inc., under the MIT
 license in [third_party/fidelityfx-fsr3](../third_party/fidelityfx-fsr3/LICENSE.txt).
 

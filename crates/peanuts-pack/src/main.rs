@@ -243,7 +243,7 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         (None, None) => "android",
         (Some(_), Some(_)) => return Err(PnkError::new("usage", "target passed twice")),
     };
-    let sha = rewrite_nso_file_with_variant(
+    let (sha, log) = rewrite_nso_file_with_variant(
         Path::new(positionals[0]),
         Path::new(positionals[1]),
         module_name,
@@ -258,9 +258,11 @@ fn run_rewrite_nso(args: &[String]) -> Result<(String, String), PnkError> {
         "module": module_name,
         "target": target,
         "patched_sha256": sha,
+        "log": log,
     })
     .to_string();
-    let human = format!("rewrite-nso ok (module={module_name}, target={target}, patched_sha256={sha})");
+    let lines: String = log.iter().map(|l| format!("{l}\n")).collect();
+    let human = format!("{lines}rewrite-nso ok (module={module_name}, target={target}, patched_sha256={sha})");
     Ok((json, human))
 }
 
@@ -314,8 +316,16 @@ fn run_rewrite_pack(args: &[String]) -> Result<(String, String), PnkError> {
         variant_opt,
     )?;
     let v: Value = serde_json::from_str(&json).map_err(|e| PnkError::new("json", e.to_string()))?;
+    let lines: String = ["modules", "variants"]
+        .iter()
+        .filter_map(|k| v[*k].as_array())
+        .flatten()
+        .filter_map(|m| m["log"].as_array())
+        .flatten()
+        .filter_map(|l| Some(format!("{}\n", l.as_str()?)))
+        .collect();
     let human = format!(
-        "rewrite-pack ok (modules={}, elapsed={}ms)",
+        "{lines}rewrite-pack ok (modules={}, elapsed={}ms)",
         v["modules_count"].as_u64().unwrap_or(0),
         v["total_elapsed_ms"].as_u64().unwrap_or(0),
     );

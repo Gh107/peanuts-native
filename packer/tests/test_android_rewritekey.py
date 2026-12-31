@@ -240,6 +240,10 @@ class Formula(Tree):
             self.assertEqual((self.pack / 'main.fixups.tsv').read_text(), 'layout\n')
             self.assertEqual((self.pack / 'main.android.key').read_text().strip(), pack_android.rewrite_key(self.mod, g))
             (self.pack / 'main.patched.bin').write_bytes(b'kept')
+        # a key that went (Outputs.dropKeys: code that lacks a rule, under the current key) rewrites the module too
+        (self.pack / 'main.android.key').unlink()
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(pack_android, 'pn_reuse', lambda: no_reuse): pack_android.rewrite(str(py), {'main': self.mod}, self.pack, 1, g)
+        self.assertEqual((self.pack / 'main.patched.bin').read_bytes(), b'again')
 
     def test_upgrade_leaves_other_keys(self):
         (self.pack / 'main.android.key').write_text('other target=android\n')

@@ -227,7 +227,34 @@ pub fn scan_ue3_reader<R: Read + Seek + ?Sized>(
     let head_len = total_len.min(16) as usize;
     let head = read_bounded_vec(reader, "UE3", 0, head_len as u64, 16)?;
     let body = if head.starts_with(&UE3_TAG) {
-        decode_ue3_body_reader(reader, total_len, max_blob_bytes, None)?
+        let mut oodle_dec = None;
+        let mut oodle_checked = false;
+        let mut cb = |blk: &[u8], uncomp_len: usize| -> Result<Vec<u8>, archives::ArchiveError> {
+            if !oodle_checked {
+                oodle_dec = super::oodle::new_block_decoder();
+                oodle_checked = true;
+            }
+            let Some(dec) = oodle_dec.as_mut() else {
+                return Err(archives::ArchiveError::UnsupportedCompression {
+                    format: "UE3",
+                    method: "Oodle".to_string(),
+                });
+            };
+            let mut dst = vec![0u8; uncomp_len];
+            let got = dec(blk, &mut dst).map_err(|e| archives::ArchiveError::CorruptData {
+                format: "UE3",
+                detail: format!("Oodle block decode failed: {e}"),
+            })?;
+            if got != uncomp_len {
+                return Err(archives::ArchiveError::UnexpectedEof {
+                    format: "UE3",
+                    expected: uncomp_len as u64,
+                    decoded: got as u64,
+                });
+            }
+            Ok(dst)
+        };
+        decode_ue3_body_reader(reader, total_len, max_blob_bytes, Some(&mut cb))?
     } else {
         read_bounded_vec(reader, "UE3", 0, total_len, max_blob_bytes)?
     };

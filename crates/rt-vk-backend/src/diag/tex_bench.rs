@@ -487,7 +487,6 @@ fn set_up_textures(device: Handle, physical: Handle, fns: PnVkbTexFns, astc: boo
     host.upload.scratch = scratch;
     (host.upload.go_on, host.upload.is_batch) = (go_on, is_batch);
     host.upload.decodes_threaded = yes;
-    host.upload.decoded = None;
     // SAFETY: numbers, flags and null pointers.
     let mut dev: PnVkbTexDevice = unsafe { zeroed() };
     (dev.device, dev.physical, dev.live, dev.fns) = (device, physical, &raw const *LIVE, fns);

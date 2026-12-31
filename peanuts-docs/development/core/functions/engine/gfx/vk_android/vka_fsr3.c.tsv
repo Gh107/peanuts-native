@@ -3,3 +3,14 @@ function	dc			gone			replaced by u32::div_ceil in crates/rt-vk-backend/src/exec/
 function	f16			moved	crates/rt-vk-backend/src/exec/upscale.rs::f32_to_f16_bits	crates/rt-vk-backend/src/exec/upscale.rs::fsr3_f16_and_lanczos_lut	
 function	fbits			gone			replaced by f32::to_bits in crates/rt-vk-backend/src/exec/upscale.rs::plan_eval
 function	fsr3_bits_f32			gone			replaced by f32::from_bits in crates/rt-vk-backend/src/exec/upscale.rs::read_fsr3_controls
+function	clear			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::clear	tests/native/t_fsr3.c::main	Clear the full mip range
+function	f3_missing			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::device_support	crates/rt-vk-backend/src/exec/upscale.rs::fsr3_format_support_matrix	Check Vulkan formats and features
+function	f3_ready			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::engine	tests/native/t_fsr3.c::main	Initialize once per replay device. tests/test_fsr3.py runs t_fsr3.c
+function	f3_teardown			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::Engine.drop	tests/native/t_fsr3.c::main	Release partial setup on failure
+function	mkview			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::Texture.new	tests/native/t_fsr3.c::main	Create the full and single-level views
+function	pass			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::dispatch	tests/native/t_fsr3.c::main	Invalidate game descriptors after each dispatch.
+function	res_free			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::retire	tests/native/t_fsr3.c::main	Retire the previous image set at its fence
+function	res_make			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::Images.new	tests/native/t_fsr3.c::main	Replace history when the target changes
+function	tex_free			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::Texture.drop	tests/native/t_fsr3.c::main	Release views before their image and memory
+function	tex_make			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::Texture.new	tests/native/t_fsr3.c::main	Allocate device-local storage
+function	vka_dlss_fsr3			moved	crates/rt-vk-backend/src/diag/host/fsr3.rs::vka_dlss_fsr3	tests/native/t_fsr3.c::main	Keep the replay entry point and fallback result

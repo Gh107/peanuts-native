@@ -51,6 +51,17 @@ public final class OutputsJvmTest {
         for (String m : modules) { write(new File(pack, m + Outputs.CODE), "code"); write(new File(pack, m + Outputs.CODE_LAYOUT), "layout"); write(new File(pack, m + Outputs.CODE_KEY), "key\n"); }
     }
 
+    /** Code that lacks a rule of this app's rewriter loses its key as the rewrite starts, a variant's too, so no rewriter keeps it; other modules keep theirs */
+    private static void codeThatLacksARule(File root) throws IOException {
+        File pack = new File(root, "lacks"), four3 = new File(pack, "four3");
+        rewrite(pack, "main", "sdk"); rewrite(four3, "main");
+        check(Outputs.dropKeys(pack, m -> false).isEmpty() && Outputs.codeModules(pack).size() == 2, "code that lacks nothing keeps its keys");
+        check(Outputs.dropKeys(pack, m -> m.equals("main")).equals(java.util.Collections.singletonList("main")), "main lacks a rule");
+        check(!new File(pack, "main" + Outputs.CODE_KEY).exists() && !new File(four3, "main" + Outputs.CODE_KEY).exists(), "main's key and its variant's went");
+        check(new File(pack, "main" + Outputs.CODE).isFile() && Outputs.codeModules(pack).equals(java.util.Collections.singletonList("sdk")), "sdk is kept");
+        check(Outputs.dropKeys(new File(root, "none"), m -> true).isEmpty(), "a pack that is not there");
+    }
+
     /**
      * BananaNative issue #3: job.json (beside the dump, on shared storage) recorded the rewrite done; the pack folder (the app's own storage) went with an
      * uninstall, so the pack step stopped at "no complete main". A step recorded done whose outputs are gone runs again; finished shaders stay.
@@ -145,6 +156,7 @@ public final class OutputsJvmTest {
         check(!split.exists(), "deleteTree removes a complete folder");
 
         stepsRecordedDone(root);
+        codeThatLacksARule(root);
         // The shaders step's results: in the app's own storage, one folder a game, never beside the job on shared storage (FUSE: a file a shader, each written,
         // synced and renamed there); a job an earlier app began with results beside it finishes there
         File job = new File(root, "dump/0400D4201C6EA000-work/ondevice"), own = new File(root, "no_backup");
