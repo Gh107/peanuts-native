@@ -402,7 +402,7 @@ pub fn build_of(path: &str) -> u64 {
 /// generation: `vk_pipelines-<driver>-fp0.bin`), so the system's. A path the player gave stays.
 pub fn shared_base(base: &str) -> String {
     const NAME: &str = "vk_pipelines";
-    let (folder, name) = base.split_at(base.rfind('/').map_or(0, |i| i + 1));
+    let (folder, name) = base.split_at(base.rfind(std::path::is_separator).map_or(0, |i| i + 1));
     match name.rfind("-fp").filter(|_| name.starts_with(NAME)) {
         Some(generation) => format!("{folder}{NAME}{}", &name[generation..]),
         None => base.to_owned(),

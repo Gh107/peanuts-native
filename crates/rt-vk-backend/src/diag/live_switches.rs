@@ -519,6 +519,18 @@ mod tests {
     use rt_config::env_store::pn_rt_env_set_override;
     use std::sync::atomic::Ordering::Acquire;
 
+    #[test]
+    fn control_numbers_keep_the_c_runtime_prefix_and_default_rules() {
+        assert_eq!(Value(c"").count(7), 7);
+        assert_eq!(Value(c" -3").count(7), 0);
+        assert_eq!(Value(c"  +42fps").count(7), 42);
+        assert_eq!(Value(c"bad").count(7), 0);
+        assert_eq!(Value(c"1.25e-1x").float(1.0), 0.125f32.to_bits());
+        assert_eq!(Value(c"16:9 trailing").pair(c"%d:%d"), (16 << 16) | 9);
+        assert_eq!(Value(c"16:").pair(c"%d:%d"), 0);
+        assert_eq!(Value(c"-2,3").pair(c"%d,%d"), 0);
+    }
+
     fn c(s: &str) -> CString {
         CString::new(s).unwrap()
     }
