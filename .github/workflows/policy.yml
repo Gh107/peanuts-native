@@ -51,6 +51,8 @@ jobs:
           args=()
           # started by hand with a base: against the branch point, so that the ledgers and the C density see what the branch changed
           [ -n "$FROM" ] && BASE=$(git merge-base -- "$FROM" HEAD)
+          # a pull request is checked out as merged into its base: against that very state of the base, not the older one the event names (what landed in between is not the author's)
+          [ "$EVENT" = "pull_request" ] && BASE=$(git rev-parse HEAD^1)
           [ -n "$BASE" ] && args+=(--base "$BASE")
           if [ "$EVENT" = "pull_request" ]; then
             args+=(--pr-author "$PR_AUTHOR" --labels "$PR_LABELS" --check-publish "$BASE")
