@@ -19,6 +19,7 @@ pub mod mtarc;
 mod linkdata;
 mod oodle;
 mod parallel;
+pub mod phyre;
 mod raw;
 pub mod rgg;
 pub mod saber;
@@ -2321,6 +2322,12 @@ fn scan_payload(
     {
         return arh::scan_monolith_shaders(data, label, out, max_blob_bytes);
     }
+    if phyre::is_phyre(data) {
+        let programs = phyre::extract_phyre(data, label);
+        if !programs.is_empty() {
+            return out.extend(programs);
+        }
+    }
     if label.to_ascii_lowercase().ends_with(".zxnb") {
         return monogame::scan_zxnb(data, label, out, max_blob_bytes);
     }
@@ -2536,6 +2543,9 @@ fn stream_kind<R: Read + Seek>(
     if head.starts_with(&archives::ue3::BMSG_MAGIC) || archives::ue3::is_ue3_package_head(head) {
         return Ok(StreamKind::Ue3);
     }
+    if head.starts_with(&archives::phyre_kit::KIT_MAGIC) {   // one with parts never comes here: its walk reads it (phyre::KitArchives)
+        return Err(bad(rel, "kit! index has no parts beside it"));
+    }
     let ext = rel.rsplit_once('.').map_or("", |(_, ext)| ext);
     if ext.eq_ignore_ascii_case("ushaderbytecode")
         || (size >= 28 && head.starts_with(&2u32.to_le_bytes())
@@ -2558,6 +2568,13 @@ fn check_blob_limit(rel: &str, size: u64, limit: usize) -> Result<(), SplitError
         return Err(bad(rel, format!("file size {size} exceeds bounded scan limit {limit}")));
     }
     Ok(())
+}
+
+/// The first four bytes of a file, `None` when it has fewer.
+fn read_head4(r: &mut (impl Read + ?Sized)) -> Result<Option<[u8; 4]>, SplitError> {
+    let mut head = Vec::with_capacity(4);
+    r.take(4).read_to_end(&mut head)?;
+    Ok(head.try_into().ok())
 }
 
 fn scan_stream<R: Read + Seek>(
@@ -2892,6 +2909,9 @@ fn scan_directory_file_list(
         paired_arh.insert(arh_rel_idx);
         paired_ard.insert(ard_idx);
     }
+    let kits = phyre::KitArchives::find(files.iter().map(|(_, rel)| rel.as_str()), |i| {
+        read_head4(&mut File::open(&files[i].0)?)
+    })?;
     for (idx, (abs, rel)) in files.iter().enumerate() {
         if paired_pkh.contains(&idx)
             || paired_arh.contains(&idx)
@@ -2899,8 +2919,19 @@ fn scan_directory_file_list(
             || paired_bdt.contains(&idx)
             || paired_trinity.contains(&idx)
             || kpka_files.contains(&idx)
+            || kits.is_part(idx)
             || is_known_non_shader_media_ext(rel)
         {
+            continue;
+        }
+        if let Some(parts) = kits.parts(idx) {
+            check_blob_limit(rel, std::fs::metadata(abs)?.len(), max_blob_bytes)?;
+            let mut kit = phyre::KitScan::new(&std::fs::read(abs)?, &format!("/{rel}"))?;
+            for (part, i) in kit.parts(parts)? {
+                let f = File::open(&files[i].0)?;
+                let len = f.metadata()?.len();
+                kit.scan_part(part, &mut BufReader::new(f), len, out, max_blob_bytes)?;
+            }
             continue;
         }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
@@ -3107,6 +3138,9 @@ pub fn scan_switch_romfs<R: Read + Seek>(
         paired_ard.insert(ard_idx);
     }
 
+    let kits = phyre::KitArchives::find(entries.iter().map(|(rel, _)| rel.as_str()), |i| {
+        read_head4(&mut romfs.open_entry(&entries[i].1)?)
+    })?;
     for (idx, (rel, entry)) in entries.iter().enumerate() {
         if paired_pkh.contains(&idx)
             || paired_arh.contains(&idx)
@@ -3114,11 +3148,23 @@ pub fn scan_switch_romfs<R: Read + Seek>(
             || paired_bdt.contains(&idx)
             || paired_trinity.contains(&idx)
             || kpka_files.contains(&idx)
+            || kits.is_part(idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
         }
         let label = format!("/{rel}");
+        if let Some(parts) = kits.parts(idx) {
+            check_blob_limit(rel, entry.size, max_blob_bytes)?;
+            let mut index = vec![0u8; entry.size as usize];
+            romfs.open_entry(entry)?.read_exact(&mut index)?;
+            let mut kit = phyre::KitScan::new(&index, &label)?;
+            for (part, i) in kit.parts(parts)? {
+                let e = &entries[i].1;
+                kit.scan_part(part, &mut BufReader::new(romfs.open_entry(e)?), e.size, out, max_blob_bytes)?;
+            }
+            continue;
+        }
         if let Some(pkh_key) = saber::pkh_sibling_key(rel) {
             if let Some(&pkh_idx) = pkh_index.get(&pkh_key) {
                 let pkh_entry = &entries[pkh_idx].1;
@@ -3302,6 +3348,17 @@ fn scan_nup_files<R: Read + Seek>(
     } else {
         HashSet::new()
     };
+    let kits = if subtree == NupSubtree::Romfs {
+        phyre::KitArchives::find(files.iter().map(|(rel, _)| rel.as_str()), |i| {
+            let (rel, f) = &files[i];
+            match f.codec {
+                NupCodec::Raw => read_head4(&mut nup.open_file_node(f)?),
+                NupCodec::Zstd => read_head4(&mut read_nup_file_bytes(nup, rel, f, max_blob_bytes)?.as_slice()),
+            }
+        })?
+    } else {
+        phyre::KitArchives::default()
+    };
     // A late unsupported file used to discard minutes of earlier work. Probe
     // only oversized entries before decoding the first archive. Keep indexed
     // streams on their paired readers, which bound each member separately.
@@ -3314,6 +3371,9 @@ fn scan_nup_files<R: Read + Seek>(
         }
         if f.codec == NupCodec::Zstd {
             check_blob_limit(rel, f.size, max_blob_bytes)?;
+        }
+        if kits.is_part(idx) {
+            continue;
         }
         if subtree == NupSubtree::Romfs && linkdata::index_name(rel).is_some_and(|name| {
             files.binary_search_by(|(path, _)| path.cmp(&name))
@@ -3586,6 +3646,7 @@ fn scan_nup_files<R: Read + Seek>(
             || paired_bdt.contains(&idx)
             || paired_trinity.contains(&idx)
             || kpka_files.contains(&idx)
+            || kits.is_part(idx)
             || is_known_non_shader_media_ext(rel)
         {
             continue;
@@ -3629,6 +3690,23 @@ fn scan_nup_files<R: Read + Seek>(
                 continue;
             }
             batch.flush(out, max_blob_bytes)?;
+        }
+        if let Some(parts) = kits.parts(idx) {
+            let mut kit = phyre::KitScan::new(&read_nup_file_bytes(nup, rel, f, max_blob_bytes)?, &label)?;
+            for (part, i) in kit.parts(parts)? {
+                let (part_rel, node) = &files[i];
+                match node.codec {
+                    NupCodec::Raw => {
+                        let mut r = BufReader::new(nup.open_file_node(node)?);
+                        kit.scan_part(part, &mut r, node.size, out, max_blob_bytes)?;
+                    }
+                    NupCodec::Zstd => {
+                        let data = read_nup_file_bytes(nup, part_rel, node, max_blob_bytes)?;
+                        kit.scan_part(part, &mut Cursor::new(data), node.size, out, max_blob_bytes)?;
+                    }
+                }
+            }
+            continue;
         }
         if subtree == NupSubtree::Romfs {
             if let Some(index) = linkdata::index_name(rel) {

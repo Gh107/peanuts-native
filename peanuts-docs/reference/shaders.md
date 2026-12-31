@@ -37,6 +37,14 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Found on:** [FINAL FANTASY X/X-2 HD Remaster](../../games/0100BC300CB48000/README.md); base and both supplied DLC packs yield 5,752 unique shaders.
 - **Check:** `test_vbf.py` covers raw and zlib blocks, shared/missing members, truncation, unaligned effects, loose shader keys and inconsistent lengths. All 5,752 programs translate on the Mac.
 
+### PhyreEngine `kit!` archives
+
+- **Symptom:** the shader split finds no shaders in a PhyreEngine game whose RomFS holds one `Data.kit` and large parts beside it (`Data.kit.0`, `.1`, ...).
+- **Cause:** `Data.kit` (`kit!`) is only the index: name hashes, and each file's part, offset and lengths. The files are chains of LZ4 blocks in which a block refers to the bytes before it, so no part shows a `RYHP` effect or a control section to a scan of its bytes. The effects also hold compute programs, whose code has no header, which `phyre_shaders` leaves out.
+- **Fix:** `crates/archives/src/phyre_kit.rs` with `crates/shader-split/src/extract/phyre.rs`, and `packer/formats/ssr_kit.py` in the Python split, read the parts through the index and decode a file whole only when its first block is a Phyre file that names `PVertexShaderProgramBindingNVN`. A compute program is known by the stage in its control section (`+0x714` is 5; 0 is vertex, 1 pixel). Loose `RYHP` effects are read the same way. Only a `.vbf` archive still sends a game to the Python split.
+- **Found on:** Unravel Two (`0100E5D00CC0C000`) 1.0.1: 2,456 effects among 22,268 files, 2,629 shaders (438 vertex, 1,793 pixel, 398 compute).
+- **Check:** `crates/golden/tests/phyre_split_parity.rs`: both splits write the same tables and packages; `crates/shader-split/tests/phyre.rs`: a folder, a RomFS and a `.nup` give the same programs; `packer/tests/test_split_kit.py`: linked blocks, stored files, a vertex and a headerless compute program, files that are no effect left alone, damaged input refused.
+
 ### Telltale `.ttarch2` archives
 
 - **Cause:** Telltale Tool's `.ttarch2` containers (`NCTT` / `4ATT` header followed by a `ZCTT` table of chunked Deflate streams) pack `.t3fxpack` shader blobs where each NVN control section sits beside its code area, and 24 compute shaders omit the `CS_MAGIC` header.

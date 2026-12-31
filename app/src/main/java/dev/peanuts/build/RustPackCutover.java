@@ -370,7 +370,7 @@ public final class RustPackCutover {
             ".ycd",
             ".big",
             "#snowdrop",
-            "#phyre",
+            ".vbf",
             "#rfm"
     };
 

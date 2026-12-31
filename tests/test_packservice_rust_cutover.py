@@ -275,6 +275,7 @@ public final class RustPackCutoverJvmTest {
             "/CPKs/data.cpk@0x10",
             "/data/game.ttarch2@0x10",
             "/Content/a.xnb",
+            "/FFX_Data.vbf/a.fx.phyre#PHYRE@0x10",
             "runtime"
         };
         for (int idx = 0; idx < badSources.length; idx++) {
@@ -285,6 +286,11 @@ public final class RustPackCutoverJvmTest {
             check(RustPackCutover.unsupportedProfileSplitReason(synth.toFile()) != null,
                     "must reject unsupported source: " + badSources[idx]);
         }
+        Path kitMap = tmp.resolve("synth_kit.tsv");
+        Files.writeString(kitMap, RustPackCutover.EXPECTED_MAP_HEADER
+                + "\npkg.bin\t0\tvertex\t0123456789abcdef\t/a/Data.kit#KIT@00000001#PHYRE@0x10\n", StandardCharsets.UTF_8);
+        check(RustPackCutover.unsupportedProfileSplitReason(kitMap.toFile()) == null,
+                "Phyre effects of a kit! archive are the Rust split's");
         Path emptyMap = tmp.resolve("synth_empty.tsv");
         Files.writeString(emptyMap, "# runtime only\n" + RustPackCutover.EXPECTED_MAP_HEADER + "\n", StandardCharsets.UTF_8);
         check(RustPackCutover.unsupportedProfileSplitReason(emptyMap.toFile()) != null,

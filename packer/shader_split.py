@@ -2810,20 +2810,38 @@ def sumo_shaders(d, label):
         out.append(sumo_program(d, h, size, co, ko, cn, kn, f'{label}#NVNSH@{h:#x}', STAGES[stage]))
     return out
 
-def phyre_shaders(d, label):
-    """Phyre's NVN code immediately precedes its control section, unaligned in RYHP effects; loose blobs also prefix their two lengths (FFX/X-2)."""
-    out = []
+def _phyre_programs(d, label, compute):
+    """Accept programs in file order across both stages. Never copy a range that overlaps an earlier program."""
+    out, end = [], 0
+    data = memoryview(d)
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
-        if c + 0x708 > len(d): continue
-        cn = struct.unpack_from('<I', d, c + 0x20)[0]
-        kn = struct.unpack_from('<I', d, c + 0x704)[0]
+        if c + 0x760 > len(d): continue
+        cn, kn = (struct.unpack_from('<I', d, c + o)[0] for o in (0x20, 0x704))
         k = c - kn
-        if k < 0 or kn < 0x80 or cn < 0x760 or c + cn > len(d) or d[k:k + 4] != GFX_MAGIC: continue
-        ctl, code = d[c:c + cn], d[k:c]
-        st = sph_stage(code)
-        if st and not check(label, st, ctl, code): out.append((f'{label}#PHYRE@{k:#x}', st, ctl, code))
+        if k < end or not kn or cn < 0x760 or c + cn > len(d): continue
+        ctl, code = data[c:c + cn], data[k:c]
+        if kn >= 0x80 and code[:4] == GFX_MAGIC:
+            st = sph_stage(code)
+        elif struct.unpack_from('<I', ctl, 0x714)[0] == 5 and all(struct.unpack_from('<3I', ctl, 0x748)):
+            st = 'cs'
+        else:
+            continue
+        if not st or check(label, st, ctl, code): continue
+        end = c + cn
+        if (st == 'cs') == compute:
+            out.append((f'{label}#PHYRE@{k:#x}', st, bytes(ctl), bytes(code)))
     return out
+
+
+def phyre_shaders(d, label):
+    """Phyre graphics code immediately precedes its control section, unaligned in RYHP effects."""
+    return _phyre_programs(d, label, False)
+
+
+def phyre_compute(d, label):
+    """Compute programs have no code header. Their control section names stage 5 at +0x714."""
+    return _phyre_programs(d, label, True)
 
 
 def raw_shaders(d, label, known=()):
@@ -4884,8 +4902,8 @@ def scan_whole(path, rel, head, found, trees):   # scan_file_in for a file no ar
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if kind == 'phyre':
-        found += phyre_shaders(d, '/' + rel)
-        return rel, uniq_keys(found), var_pairs(found), trees
+        found += phyre_shaders(d, '/' + rel) + phyre_compute(d, '/' + rel)
+        if found: return rel, uniq_keys(found), var_pairs(found), trees   # none: an effect whose programs are GLSLC outputs, for the probes below
     if d[:3] == b'XNB' and d[4] == 5 and d[5] & 0xC0 and len(d) > 14:   # a compressed XNB (Stardew Valley: 3,535 LZ4 files, 8 LZX): only effects (EffectReader) carry MGFX shaders, and for LZX the reader names sit in the first block, so it decides whether the rest is worth decoding
         if d[5] & 0x80:
             head_d = xnb_decompress(d, first_block=True)
