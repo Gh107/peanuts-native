@@ -4,11 +4,11 @@
 //                              SPDX-License-Identifier: BSD-3-Clause
 //============================================================================================================
 // Snapdragon GSR2 3-pass (snapdragon-gsr d926f074, sgsr/v2/include/glsl_3_pass_cs/sgsr2_upscale.comp; BSD-3-Clause, notice above and LICENSE) for NVN2's DLSS
-// stand-in (rt-vk-backend exec/upscale.rs). Changes from upstream: texel fetches of the RGBA16F YCoCg in place
+// stand-in (vka_dlss.c). Changes from upstream: texel fetches of the RGBA16F YCoCg in place
 // of R32UI gathers; the scene colour is written tonemapped (dlss_rcas.comp undoes it after RCAS); levers for the history floor (hmin), motion -> current weight (motw),
 // motion -> box shrink (boxmotw), box tolerance, history weight scale (hscale); a motion ramp (mlo, mrcp) driving hsmov / afmot / bsmov, and a Catmull-Rom
 // history fetch (hcr: 1 everywhere, 2 along the ramp); the motion from the render texel the output pixel lies in (mvnear) and the host's cap of the still-pixel box size
-// (scaleRatio.y = min(area ratio^3, sfcap)). The tunes are exec/upscale.rs's G_TUNES. Algorithm otherwise unchanged.
+// (scaleRatio.y = min(area ratio^3, sfcap)). The tunes are vka_dlss.c's G_TUNES. Algorithm otherwise unchanged.
 precision highp float;
 precision highp int;
 layout(local_size_x = 8, local_size_y = 8) in;
