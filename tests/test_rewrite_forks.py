@@ -111,7 +111,7 @@ class Forks(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, 'sched_getaffinity') and len(os.sched_getaffinity(0)) > 1, 'one CPU, or no affinity here')
     def test_the_children_follow_the_workers_cpus(self):
-        # nxpack_worker's game-yield watch (pack_worker.c yield_watch) moves the worker's own threads to the slow cores when a game starts; the forks are
+        # nxpack_worker's game-yield watch (pack_worker.rs yield_watch) moves the worker's own threads to the slow cores when a game starts; the forks are
         # processes of their own, and stayed on every core beside the game
         ns, _ = borrowed({'in_forks'}, 2)
         mine = os.sched_getaffinity(0)
