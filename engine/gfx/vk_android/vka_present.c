@@ -1,5 +1,6 @@
 // The present: ANativeWindow -> VkSurfaceKHR -> FIFO swapchain and present thread (rt-vk-backend swapchain.rs / passes.rs / overlay.rs).
 #include "vka.h"
+#include "vka_slot.h"
 #include "vka_hal.h"
 #include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle, DM_VK_LATENCY
 #include "../../include/pn_vk_backend.h"
@@ -282,13 +283,10 @@ static int present_one(const pq_item *it) {
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != pn_tex_raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
     unsigned k = g_fi++ % NFRAME;
-    if (!g_fr[k].cb) {
-        if (!g_ppool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &g_ppool); }
-        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_ppool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        vk.vkAllocateCommandBuffers(V.dev, &ai, &g_fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].fence); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
-        fi.flags = 0;   // unsignalled: the first acquire takes it as it is
-        vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].acqf);
+    if (!g_fr[k].cb && !vka_slot_create(&g_ppool, &g_fr[k].cb, &g_fr[k].fence, &g_fr[k].acq, &g_fr[k].acqf)) {
+        VRED_ONCE("present slot allocation failed");
+        vka_tex_drop(im);
+        return 0;
     }
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     VkResult rb_fw = VK_SUCCESS;   // the wait's result is kept for the texture readback below (it was a variable of the loop)

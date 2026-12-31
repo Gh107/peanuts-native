@@ -2,6 +2,7 @@
 // One submission waits for the game frame and writes the intermediate images. Later presents read them
 // in queue order, so a backend switch or resize must drain that queue before releasing any of them.
 #include "vka.h"
+#include "vka_slot.h"
 #include "../../include/pn_rt_env.h"
 #include "vk_android.h"
 #include "vka_hal.h"
@@ -449,11 +450,11 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
       was_thr = po.throttled; }
 
     unsigned k = F.fi++ % (unsigned)F.be->slots;
-    if (!F.fr[k].cb) {
-        if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }
-        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = F.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
-        vk.vkAllocateCommandBuffers(V.dev, &ai, &F.fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &F.fr[k].fence);
+    if (!F.fr[k].cb && !vka_slot_create(&F.pool, &F.fr[k].cb, &F.fr[k].fence, NULL, NULL)) {
+        VRED_ONCE("framegen slot allocation failed");
+        vka_tex_drop(im);
+        F.pacer.frame_count = count; F.pacer.warm_streak = 0; F.pacer.issued = 0; F.pacer.prev_ng = 0;
+        return 0;
     }
     if (F.fr[k].submitted) {
         VkResult wait = (VkResult)pn_fg_wait_bounded(fence_step, vka_hung, &F.fr[k].fence, VK_TIMEOUT);   // 100 ms steps until a GPU hang (rt-framegen)

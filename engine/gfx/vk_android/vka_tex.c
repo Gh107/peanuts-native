@@ -386,6 +386,14 @@ int vka_tex_gml_take(VkDescriptorBufferInfo *bi) {   // 0 = no log free (the cal
     VRED_ONCE("more than %d raw global memory write logs in flight: stores of later draws are not followed into textures", GML_N);
     return 0;
 }
+static int grow_live_index(vka_img ***by, int *cap, int need) {
+    int next = need <= INT32_MAX - 256 ? need + 256 : need;
+    vka_img **grown = realloc(*by, (size_t)next * sizeof *grown);
+    if (!grown) return 0;
+    *by = grown;
+    *cap = next;
+    return 1;
+}
 static int img_by_mem(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(vka_img *const *)a)->mem, y = (uintptr_t)(*(vka_img *const *)b)->mem; return x < y ? -1 : x > y; }
 typedef struct { uint64_t fence, lo[DMSH_GMEM_MAP_ENTRIES], hi[DMSH_GMEM_MAP_ENTRIES], bda[DMSH_GMEM_MAP_ENTRIES]; int nchunks; } gml_ctx;
 static void gml_entry(void *arg, int k) {   // the bitmap: table entry k (1 + the chunk's index, as gmem_map numbers them) was written through
@@ -1331,6 +1339,11 @@ void vka_tex_drop_pool(const void *pool) {
 }
 
 // PEANUTS: report the format actually bound after format-list fallback; neither the registration nor the shader's requested class is sufficient to choose a sampler.
+static view_ent *view_record(VkImageView view) {
+    view_ent *v = malloc(sizeof *v);
+    if (!v) vk.vkDestroyImageView(V.dev, view, NULL);
+    return v;
+}
 static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags asp, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz, int strict, VkFormat *actual) {
     VkComponentMapping id = {0}; if (!swz) swz = &id;
     pthread_mutex_lock(&g_tmu);
@@ -1361,7 +1374,10 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = vu.usage != im->usage ? &vu : NULL, .image = im->img, .viewType = type, .format = fmt, .components = *swz, .subresourceRange = {asp, level, nlevels, layer, nlayers}};
     VkImageView view = VK_NULL_HANDLE; VkResult r = vk.vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
-    else { view_ent *v = malloc(sizeof *v); *v = (view_ent){im->views, view, fmt, type, asp, level, nlevels, layer, nlayers, {swz->r, swz->g, swz->b, swz->a}}; im->views = v; MEM_SH(pn_mem_sh_view((uint64_t)(uintptr_t)view, (uint64_t)(uintptr_t)im)); }
+    else {
+        view_ent *v = view_record(view);
+        if (!v) { pthread_mutex_unlock(&g_tmu); return VK_NULL_HANDLE; }
+        *v = (view_ent){im->views, view, fmt, type, asp, level, nlevels, layer, nlayers, {swz->r, swz->g, swz->b, swz->a}}; im->views = v; MEM_SH(pn_mem_sh_view((uint64_t)(uintptr_t)view, (uint64_t)(uintptr_t)im)); }
     pthread_mutex_unlock(&g_tmu);
     return view;
 }
@@ -2998,8 +3014,10 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         if (nd) {
             int keep = TEX_LIVE_BOOL(gw_sort_keep, 1);
             #define GW_TAKES(im) ((im)->from_mem && !(im)->gpu_owned && (im)->mem && !(im)->vpool && !pn_vkb_tex_pool_gone(im))
-            if (bycap < g_nlive) { bycap = g_nlive + 256; by = realloc(by, (size_t)bycap * sizeof *by); by_gen = ~0ull; }
-            if (keep) {
+            if (bycap < g_nlive && grow_live_index(&by, &bycap, g_nlive)) by_gen = ~0ull;
+            int linear = bycap < g_nlive;
+            if (linear) nby = g_nlive;   // the writes have already drained; visit the unsorted live list
+            else if (keep) {
                 if (by_gen != g_tc.live_gen) { nall = 0; for (int j = 0; j < g_nlive; j++) if (g_live[j]->mem) by[nall++] = g_live[j]; qsort(by, (size_t)nall, sizeof *by, img_by_mem); by_gen = g_tc.live_gen; }
                 nby = nall; for (int j = 0; j < nby; j++) if (GW_TAKES(by[j]) && by[j]->L.size > maxsz) maxsz = by[j]->L.size;
             } else {
@@ -3009,10 +3027,11 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             }
             for (size_t i = 0; i < nd; i++) {
                 const PnGwEntryView *w = &dr[i];
-                int lo = 0, hi = nby;   // the first image starting at or after the write's end
+                int lo = linear ? nby : 0, hi = nby;   // the first image starting at or after the write's end
                 while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
-                for (int j = lo - 1; j >= 0 && (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo; j--) {
-                    vka_img *im = by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                for (int j = lo - 1; j >= 0 && (linear || (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo); j--) {
+                    vka_img *im = linear ? g_live[j] : by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+                    if (linear && (a >= w->hi || !GW_TAKES(im))) continue;
                     if (w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
                     if (keep && !GW_TAKES(im)) continue;
                     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
