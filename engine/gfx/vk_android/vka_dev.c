@@ -342,7 +342,7 @@ static int init_once(void) {
 #endif
     int x_fault = has_ext(de, nde, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) && want_fault;
     if (x_fault) dext[ndext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
-    // PEANUTS: VK_EXT_transform_feedback for NVN transform feedback (vka_tf.c). DM_VK_XFB=0 (restart) leaves it off: such draws are then skipped or drawn without capture, as before
+    // PEANUTS: VK_EXT_transform_feedback for NVN transform feedback (rt-vk-backend diag/host/tf.rs). DM_VK_XFB=0 (restart) leaves it off: such draws are then skipped or drawn without capture, as before
     int x_xfb = has_ext(de, nde, VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME) && want_xfb;
     if (x_xfb) dext[ndext++] = VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME;
     // VK_EXT_attachment_feedback_loop_layout + _dynamic_state: a draw that samples a level its own pass draws into (Breath of the Wild's decals read the G-buffer
@@ -403,7 +403,7 @@ static int init_once(void) {
 #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
     LINK(x_vin, fvin) LINK(x_rob, frob) LINK(x_i8, fi8) LINK(x_div, fdiv) LINK(x_gpl, fgpl) LINK(x_mesh, fmesh) LINK(x_fault, ffault)
     LINK(core_m5 || x_m5, fm5)   // PEANUTS: bounded draw ranges
-    LINK(x_xfb, fxfb)   // PEANUTS: transform feedback (vka_tf.c)
+    LINK(x_xfb, fxfb)   // PEANUTS: transform feedback (rt-vk-backend diag/host/tf.rs)
     chain = pn_vkb_dev_extensions(de, nde, dext, &ndext, chain);   // NVN restarts triangle lists too, and the queue perf hint (rt-vk-backend dev_ext.rs)
     free(de);
     LINK(x_fbl, ffbl) LINK(x_fbl, ffbd)   // PEANUTS: feedback loops (vka_draw.c)
@@ -514,7 +514,7 @@ static int init_once(void) {
     }
     VLOG("astc 4x4: %s (block-texel storage view: %s)",
          V.astc_4x4 ? "yes" : "no", V.astc_block_texel ? "yes" : "no");
-    fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (vka_tf.c): captures of stream 0 only
+    fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // PEANUTS: transform feedback (rt-vk-backend diag/host/tf.rs): captures of stream 0 only
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // PEANUTS: feedback loops (vka_draw.c)
     V.comp_ctl = x_icc && ficc.imageCompressionControl;   // PEANUTS: raw views without UBWC (vka_tex.c)
     fcr.inheritedConditionalRendering = VK_FALSE; V.cond_render = x_cr && fcr.conditionalRendering;   // PEANUTS: DM_VK_RC_GPU (vka_exec.c; no secondary command buffers)
@@ -555,7 +555,7 @@ static int init_once(void) {
     if (!fm5.maintenance5) vk.vkCmdBindIndexBuffer2KHR = NULL;   // PEANUTS: bounded draw ranges
     else if (core_m5) vk.vkCmdBindIndexBuffer2KHR = (PFN_vkCmdBindIndexBuffer2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkCmdBindIndexBuffer2");
     VLOG("bounded index buffer bindings: %s", vk.vkCmdBindIndexBuffer2KHR ? (core_m5 ? "core 1.4" : "KHR_maintenance5") : "unavailable");
-    if (V.xfb && !(vk.vkCmdBindTransformFeedbackBuffersEXT && vk.vkCmdBeginTransformFeedbackEXT && vk.vkCmdEndTransformFeedbackEXT)) V.xfb = 0;   // transform feedback (vka_tf.c)
+    if (V.xfb && !(vk.vkCmdBindTransformFeedbackBuffersEXT && vk.vkCmdBeginTransformFeedbackEXT && vk.vkCmdEndTransformFeedbackEXT)) V.xfb = 0;   // transform feedback (rt-vk-backend diag/host/tf.rs)
     if (V.fb_loop && !vk.vkCmdSetAttachmentFeedbackLoopEnableEXT) V.fb_loop = 0;   // feedback loops
     VLOG("attachment feedback loops (VK_EXT_attachment_feedback_loop_layout + _dynamic_state): %s", V.fb_loop ? "on: a draw sampling its own attachment says so (DM_VK_FB_LOOP=0: off)" :
          x_fbl ? "extensions without the features" : !want_fbl ? "off (DM_VK_FB_LOOP=0 or DM_VK_NO_FB_LOOP=1)" : "not on this device");

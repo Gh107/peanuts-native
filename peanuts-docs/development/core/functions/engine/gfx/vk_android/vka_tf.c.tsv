@@ -1,2 +1,26 @@
 kind	name	function	commit	fate	where	test	why
 function	vka_tf_prep			gone			replaced by vka_tf_words, which hands the words back instead of changing them in place
+function	begin_run			moved	crates/rt-vk-backend/src/diag/host/tf.rs::begin	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	caps			gone			replaced by limits, which reads them once itself
+function	caps_read			moved	crates/rt-vk-backend/src/diag/host/tf.rs::limits	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	control			moved	crates/rt-vk-backend/src/diag/host/tf.rs::control	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	end_run			moved	crates/rt-vk-backend/src/diag/host/tf.rs::end	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	keep_pass			moved	crates/rt-vk-backend/src/diag/host/tf.rs::keeps_pass	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	learned_holds			moved	crates/rt-vk-backend/src/diag/host/tf.rs::variant	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	make_variant			moved	crates/rt-vk-backend/src/diag/host/tf.rs::make	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	nvn_tf_ctl_note			moved	crates/rt-vk-backend/src/diag/host/tf.rs::nvn_tf_ctl_note	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	stage_fits			moved	crates/rt-vk-backend/src/diag/host/tf.rs::Replay.room	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	stage_get			moved	crates/rt-vk-backend/src/diag/host/tf.rs::Replay.stage	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	tf_copy_barrier			moved	crates/rt-vk-backend/src/diag/host/tf.rs::copied	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	variant			moved	crates/rt-vk-backend/src/diag/host/tf.rs::variant	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_begin			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_begin	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_blocked			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_blocked	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_capture			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_capture	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_end			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_end	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_flush			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_flush	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_is_variant			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_is_variant	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_layout_of			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_layout_of	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_learned			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_learned	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_noted			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_noted	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_state			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_state	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	
+function	vka_tf_words			moved	crates/rt-vk-backend/src/diag/host/tf.rs::vka_tf_words	tests/test_tf_host_old_c.py::TestTfHostOldC.test_same_calls_as_the_old_c	

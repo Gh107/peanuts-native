@@ -4229,7 +4229,7 @@ typedef struct PnVkbShaderHost {
 } PnVkbShaderHost;
 
 /**
- * `vka_shader` (`vka.h`): the shader as the replay reads it. What a derived shader (`vka_memu.c`, `vka_tf.c`, a remapped
+ * `vka_shader` (`vka.h`): the shader as the replay reads it. What a derived shader (a mesh draw's form, a capture variant, a remapped
  * one) differs in, its maker sets in a copy.
  */
 typedef struct PnVkbReplayShader {
@@ -5455,41 +5455,6 @@ typedef struct PnVkbBufferCopy {
     size_t row;
     size_t span;
 } PnVkbBufferCopy;
-
-/**
- * What an End or Pause left, by control buffer, for a Resume.
- */
-typedef struct PnVkbTfSaved {
-    uint64_t control;
-    uint64_t written[4];
-    uint32_t vertices;
-} PnVkbTfSaved;
-
-/**
- * The replay's transform feedback. All zero is the start.
- */
-typedef struct PnVkbTf {
-    /**
-     * Bytes written into each buffer and vertices captured since Begin.
-     */
-    uint64_t written[4];
-    uint32_t vertices;
-    /**
-     * Something was captured since the last End or Pause.
-     */
-    bool since;
-    struct PnVkbTfSaved saved[16];
-    uint32_t nsaved;
-    /**
-     * The capture at hand: its vertices, where each buffer's part goes in guest memory (`len` 0: no such buffer) and in the
-     * staging memory from the capture's start, and the staging memory it takes.
-     */
-    uint32_t count;
-    uint64_t dst[4];
-    uint64_t len[4];
-    uint64_t at[4];
-    uint64_t total;
-} PnVkbTf;
 
 /**
  * One queued host-signalled timeline submission awaiting its fence.
@@ -10694,66 +10659,6 @@ bool pn_vkb_tex_write_back_due(void);
 void pn_vkb_tex_write_back(void *cmd);
 
 /**
- * Lays out the capture of a draw of `count` vertices or indices, `per` of them a primitive; `count` is at least `per`.
- * `strides`: the capture layout's; `max`: the most the device captures into one buffer. False: it cannot capture, logged.
- *
- * # Safety
- * `t` is valid and no other call uses it meanwhile, `strides` has 4 values, `state` is valid.
- */
-bool pn_vkb_tf_plan(struct PnVkbTf *t,
-                    const uint16_t *strides,
-                    const struct PnVkbState *state,
-                    int32_t count,
-                    int32_t instances,
-                    int32_t per,
-                    uint64_t max,
-                    uint64_t shader);
-
-/**
- * The draw laid out last was made.
- *
- * # Safety
- * As [`pn_vkb_tf_plan`].
- */
-void pn_vkb_tf_captured(struct PnVkbTf *t);
-
-/**
- * Begin, Pause, Resume or End (`p_tf_state`): true when it ends captures, which are read next.
- *
- * # Safety
- * As [`pn_vkb_tf_plan`].
- */
-bool pn_vkb_tf_state(struct PnVkbTf *t, int32_t what, uint64_t control);
-
-/**
- * Writes the 32 bytes of the control buffer.
- *
- * # Safety
- * `t` is valid, `out` holds 32 bytes.
- */
-void pn_vkb_tf_control(const struct PnVkbTf *t, uint8_t *out);
-
-/**
- * Whether the pass has to end before the capture laid out last, because it reads or writes a range whose copy still waits,
- * or may. `res`: the vertex shader's bindings, `nres` negative: they could not be walked. `pool`: it reads the texture
- * pool. `storage_max`: what a storage buffer without a size may read. `index_size` 0: no indices. `written`: a shader of the
- * pass wrote memory, or this capture writes memory or reads a target of the pass.
- *
- * # Safety
- * `q` and `t` are valid and no other call uses them meanwhile, `state` is valid, `res` has `nres` bindings.
- */
-bool pn_vkb_tf_blocked(PnRgTfQueue *q,
-                       const struct PnVkbTf *t,
-                       const struct PnVkbState *state,
-                       const struct PnVkbRes *res,
-                       int nres,
-                       bool pool,
-                       uint64_t storage_max,
-                       uint64_t index,
-                       uint64_t index_size,
-                       bool written);
-
-/**
  * `DM_VK_TF_PASS=2`: a draw binds this range. One whose copy still waits is a red line: the order is broken.
  *
  * # Safety
@@ -10775,14 +10680,6 @@ void pn_vkb_tf_check_storage(PnRgTfQueue *q,
                              uint64_t addr,
                              uint64_t declared,
                              uint64_t bound);
-
-/**
- * Logs the statistics' line when one is due.
- *
- * # Safety
- * As [`pn_vkb_tf_check`].
- */
-void pn_vkb_tf_line(PnRgTfQueue *q, uint64_t frame);
 
 /**
  * Returns `1` if `r` holds [`PN_VKB_TLSIG_N`] or more entries, else `0`.

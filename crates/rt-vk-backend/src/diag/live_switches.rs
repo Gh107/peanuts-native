@@ -169,7 +169,7 @@ const RESTART: &[&str] = &[
     "DM_VK_TL_HOST",
     "DM_VK_TABLE_POOL", // handle tables through the pool (rt-pso module/tables.rs)
     "DM_VK_CS_IMG_UBO", // compute UBO_PTR storage images (rt-pso module/images.rs)
-    "DM_VK_XFB",        // transform feedback (vka_tf.c)
+    "DM_VK_XFB",        // transform feedback (diag/host/tf.rs)
     "DM_VK_UBWC_RAWVIEW", // the device extension (vka_dev.c)
     "DM_VK_RC_GPU",     // the device extension (vka_dev.c, vka_exec.c)
     "DM_VK_DEPTH_ONLY_BLEND", // read at pipeline creation (vka_pso.c pstate_fill)

@@ -1,7 +1,7 @@
 """Smoother next start (the quick menu's Peanuts tab, dev.peanuts.shaders.ShaderWatch): its backend dev.peanuts.shaders.HostWatch, the host's numbers
 (crates/rt-vk-backend/src/pipeline/shaderwatch.rs) and learning on (crates/rt-pso/src/prewarm, whose tests and
 crates/rt-vk-backend/tests/c_pipeline check what is kept, in which files and in which order): what the runs of a game used, made first and before the game starts at the
-next start; the transform feedback capture pipelines too (engine/gfx/vk_android/vka_tf.c vka_tf_learned). The JVM part is skipped without a JDK."""
+next start; the transform feedback capture pipelines too (crates/rt-vk-backend/src/diag/host/tf.rs vka_tf_learned). The JVM part is skipped without a JDK."""
 import shutil
 import subprocess
 import tempfile
@@ -21,7 +21,7 @@ JNI = REPO / 'crates/rt-vk-backend/src/pipeline/shaderwatch.rs'
 PREWARM = REPO / 'crates/rt-pso/src/prewarm'
 THREADS = REPO / 'crates/rt-vk-backend/src/pipeline/prewarm.rs'
 GUARD = REPO / 'crates/rt-gpu-hal/src/guard.rs'
-TF = REPO / 'engine/gfx/vk_android/vka_tf.c'
+TF = REPO / 'crates/rt-vk-backend/src/diag/host/tf.rs'
 CMAKE = REPO / 'app/host/CMakeLists.txt'
 
 
@@ -165,13 +165,14 @@ class OffMeansOff(unittest.TestCase):
 
     def test_a_capture_made_ahead_is_checked_at_its_first_draw(self):
         t = read(TF)
-        self.assertIn('if (g_var[i].learned && !g_var[i].checked && !learned_holds(i)) continue;', body(t, 'static vka_shader *variant('))
-        self.assertIn('int ok = st == 1 && !memcmp(&lay, &g_var[i].L, sizeof lay);', body(t, 'static int learned_holds(int i)'))
-        self.assertIn('if (ok) g_var[i].checked = 1; else g_var[i].dead = 1;', body(t, 'static int learned_holds(int i)'))
-        learned = body(t, 'vka_shader *vka_tf_learned(vka_shader *s, const vka_tf_layout *lay)')
-        self.assertIn('if (!V.xfb || !s || !s->e) return NULL;', learned.splitlines()[1])
-        self.assertEqual(t.count('.learned = 1;'), 1)   # only vka_tf_learned makes one
-        self.assertIn('!g_var[i].dead', body(t, 'uint32_t *vka_tf_words('))
+        first = body(t, 'fn variant(')
+        self.assertIn('let first = take(&mut v.unchecked);', first)
+        self.assertIn('v.dead = first && noted != Some(Some(v.layout));', first)
+        learned = body(t, 'fn vka_tf_learned(')
+        self.assertIn('vka_xfb() == 0 {\n        return null_mut();', learned)
+        self.assertIn('unchecked: true,', learned)
+        self.assertEqual(t.count('unchecked: true,'), 1)   # only vka_tf_learned makes one
+        self.assertIn('.filter(|v| !v.dead)', body(t, 'fn vka_tf_words('))
 
 
 class Voice(unittest.TestCase):
