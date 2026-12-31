@@ -272,6 +272,7 @@ def generate(name: str, lib: str | None) -> str:
                 log = re.sub(rb'(?m)^\[dm\] \[nvn\] virtual pool \S+ \(.*own address range.*\n', b'', log)
             log = log.replace(b'the host processes geometry in submission order', b'no effect on Metal')
             log = log.replace(b'(rt-vk-backend exec/upscale.rs)', b'(vka_exec.c dlss_eval)')
+            log = log.replace(b'the host writes, rt-horizon host_os/fps_lock.rs)', b'the host writes, hle_fpslock.c)')
             log = re.sub(rb'(?<=cb=)0x[1-9a-f][0-9a-f]*', b'the callback', log)
             if code:
                 raise SystemExit(f'{name} {args}: exit {code}\n{(made[-300:] + log[-3000:]).decode("utf-8", "replace")}')
