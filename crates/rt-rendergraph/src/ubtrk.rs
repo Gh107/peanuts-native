@@ -76,10 +76,14 @@ impl PnRgUbTracker {
             return;
         }
         let hi = addr.saturating_add(size);
+        // A range beyond either end cannot join any tracked range.
+        // Keep equality in the search: adjacent accesses share a slot.
+        let outside = addr > self.hi || hi < self.lo;
         self.lo = self.lo.min(addr);
         self.hi = self.hi.max(hi);
         let n = self.ranges().len();
-        if let Some(i) = self.e[..n].iter().position(|r| r.lo <= hi && addr <= r.hi) {
+        let candidates = if outside { &[] } else { &self.e[..n] };
+        if let Some(i) = candidates.iter().position(|r| r.lo <= hi && addr <= r.hi) {
             let mut merged = self.e[i];
             if addr >= merged.lo && hi <= merged.hi {
                 return;
@@ -367,6 +371,22 @@ mod tests {
             cap: n,
             data: std::ptr::null_mut(),
         }
+    }
+
+    #[test]
+    fn touching_either_outer_edge_still_merges_at_capacity() {
+        let mut t = tracker(2);
+        for i in (0..TRACKED as u64).rev() {
+            t.add(i * 16 + 4, 8);
+        }
+        let end = TRACKED as u64 * 16;
+        t.add(0, 4);
+        t.add(end - 4, 4);
+        assert!(!t.overflow);
+        assert_eq!((t.lo, t.hi, t.n), (0, end, TRACKED as i32));
+        assert!(t.overlaps(&[ent(0, 1)], 0, 1));
+        assert!(t.overlaps(&[ent(end - 1, 1)], end - 1, end));
+        assert!(!t.overlaps(&[ent(12, 8)], 12, 20));
     }
 
     #[test]
