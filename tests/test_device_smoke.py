@@ -41,6 +41,18 @@ def run(**kw):
 
 
 class Routes(unittest.TestCase):
+    def test_mac_run_routes_have_android_save_sources(self):
+        for title, save in [('010047000E9AA000', 'new'), ('0100F2C0115B6000', 'opening-cave')]:
+            with self.subTest(title=title):
+                text = (REPO / 'games' / title / 'smoke.tsv').read_text(encoding='utf-8')
+                self.assertIn('save\trun', text.splitlines())
+                route = ds.read_route(text)
+                self.assertEqual(route['save'], save)
+                self.assertIsNotNone(route['reach'])
+                if save != 'new':
+                    self.assertTrue(route['keys'])
+                    self.assertIsNotNone(route['window'])
+
     def test_shared_rows(self):
         r = ds.read_route(ROUTE)
         self.assertEqual((r['save'], r['keys'], r['secs'], r['reach'], r['window'], r['shots'], r['hang']),

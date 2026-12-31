@@ -1,4 +1,6 @@
 # kit notes	format 1
+version	1.1.7	2026-12-31	0.2.3
+changed	The Android smoke test uses a copy of an opening cave save. Nothing changes in play.	Gh107
 version	1.1.6	2026-12-24	0.2.3	c20bfc9839774076ede24a194696cea35e853cd53440d29b289e447ed9fb9c67
 changed	Its settings come in the app's newer format. Nothing changes in play.
 version	1.1.5	2026-12-11	0.2.1	47d5bab5c3dbadcd67c074d678a9d529c0bf61824715d41f8bb95e2755835c7c
