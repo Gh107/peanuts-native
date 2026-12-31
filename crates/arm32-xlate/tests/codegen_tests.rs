@@ -18,9 +18,8 @@ use arm32_core::ir::{Block, FlagMask, Inst, Op, Stmt, Terminator, Value, verify}
 use arm32_core::lower::fallback;
 use arm32_core::{HaltReason, ItState, Reg};
 use arm32_xlate::artifact::{ArtifactInput, write_artifact};
-use arm32_xlate::codegen::{CodegenError, translate_blocks};
+use arm32_xlate::codegen::{CodegenError, TranslateOptions, translate, translate_blocks};
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
-use arm32_xlate::opt::optimize_built;
 
 const BASE: u32 = 0x1000;
 
@@ -89,7 +88,7 @@ fn co01_exclusives_emit_acquire_release() {
         &[entry(BASE)],
         &DiscoverOptions::default(),
     );
-    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+    let compiled = translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default()).unwrap();
     let ws = a64_words(&compiled.code);
 
     // Must contain acquire/release exclusive encodings (LDAXR*/STLXR*/LDAXP/STLXP) and CLREX.
@@ -120,8 +119,8 @@ fn co10_calls_have_return_entries() {
         &[entry(BASE)],
         &DiscoverOptions::default(),
     );
-    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
-    for built in d.blocks.values() {
+    let compiled = translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default()).unwrap();
+    for built in d.build_all(&[image(BASE, &b)]).values() {
         let mut t = &built.block.term;
         if let Terminator::If { then, .. } = t {
             t = then;
@@ -148,7 +147,13 @@ fn co12_and_co14_artifact_round_trip_and_determinism() {
         &[entry(0x2000), entry(0x1001)],
         &DiscoverOptions::default(),
     );
-    let compiled = translate_blocks(&d.blocks, &[(0x3000, 99)]).unwrap();
+    let compiled = translate(
+        &[image(0x2000, &a32), image(0x1000, &t32)],
+        &d,
+        &[(0x3000, 99)],
+        &TranslateOptions::default(),
+    )
+    .unwrap();
     let mods = [
         ModuleRecord {
             file_sha256: sha256(&a32),
@@ -251,17 +256,18 @@ fn revmap_tracks_the_instruction_that_emits_the_load() {
             true,
         ),
     ] {
-        let mut d = discover(
+        let d = discover(
             &[image(BASE, &code)],
             &[entry(start)],
             &DiscoverOptions::default(),
         );
+        let mut blocks = d.build_all(&[image(BASE, &code)]);
         if optimize {
-            let built = d.blocks.get_mut(&start).unwrap();
+            let built = blocks.get_mut(&start).unwrap();
             optimize_built(built);
             assert_eq!(built.starts[..2], [0, 0]);
         }
-        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let compiled = translate_blocks(&blocks, &[]).unwrap();
         if optimize {
             assert_eq!(compiled.revmap[1].key, BASE + 4);
         }
@@ -294,12 +300,9 @@ fn unused_results_do_not_exhaust_slots() {
         &[entry(BASE)],
         &DiscoverOptions::default(),
     );
-    translate_blocks(&d.blocks, &[]).expect("unoptimized");
-    let mut blocks = d.blocks.clone();
-    for built in blocks.values_mut() {
-        optimize_built(built);
-    }
-    translate_blocks(&blocks, &[]).expect("optimized");
+    let modules = [image(BASE, &b)];
+    translate(&modules, &d, &[], &TranslateOptions::default()).expect("unoptimized");
+    translate(&modules, &d, &[], &TranslateOptions { optimize: true }).expect("optimized");
 }
 
 /// A verified partial flag mask whose bits are not one run (N and C) translates.
@@ -354,7 +357,8 @@ fn call_at_the_end_of_text_translates() {
             &DiscoverOptions::default(),
         );
         assert!(!d.blocks.contains_key(&ret), "{ret:#x} has a block");
-        let compiled = translate_blocks(&d.blocks, &[]).expect("translates");
+        let compiled = translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default())
+            .expect("translates");
         assert!(compiled.untranslated.is_empty());
         assert!(compiled.entries.iter().all(|e| e.key != ret));
     }
@@ -453,7 +457,13 @@ fn hle_bindings_take_precedence_and_are_normalized() {
         &DiscoverOptions::default(),
     );
     assert!(d.blocks.contains_key(&BASE));
-    let bound = translate_blocks(&d.blocks, &[(BASE, 77)]).unwrap();
+    let bound = translate(
+        &[image(BASE, &b)],
+        &d,
+        &[(BASE, 77)],
+        &TranslateOptions::default(),
+    )
+    .unwrap();
     let stub_only = translate_blocks(&BTreeMap::new(), &[(BASE, 77)]).unwrap();
     assert_eq!(
         bound.code, stub_only.code,
@@ -493,7 +503,7 @@ fn forward_conditional_over_large_neon_blocks() {
     let seeds = [BASE, BASE + 4, BASE + 0x404, BASE + 0x6d4, BASE + 0xad4].map(entry);
     let d = discover(&[image(BASE, &b)], &seeds, &DiscoverOptions::default());
     assert_eq!(d.blocks.len(), 5);
-    let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+    let compiled = translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default()).unwrap();
     assert!(compiled.code.len() > 1 << 20);
 }
 
@@ -502,7 +512,8 @@ fn far_conditional_branch_translates_and_validates() {
     let (b, seeds) = far_branch_program();
     let d = discover(&[image(BASE, &b)], &seeds, &DiscoverOptions::default());
     assert_eq!(d.blocks.len(), 0x10002);
-    let compiled = translate_blocks(&d.blocks, &[]).expect("relaxed");
+    let compiled =
+        translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default()).expect("relaxed");
     assert!(compiled.code.len() > 1 << 20);
     let off = |key: u32| {
         compiled
@@ -577,7 +588,13 @@ fn co14_golden_artifact_hash_pinned() {
         &[entry(0x2000), entry(0x1001)],
         &DiscoverOptions::default(),
     );
-    let compiled = translate_blocks(&d.blocks, &[(0x3000, 99)]).unwrap();
+    let compiled = translate(
+        &[image(0x2000, &a32), image(0x1000, &t32)],
+        &d,
+        &[(0x3000, 99)],
+        &TranslateOptions::default(),
+    )
+    .unwrap();
     let mods = [
         ModuleRecord {
             file_sha256: sha256(&a32),
@@ -947,17 +964,20 @@ mod hw {
         hles: &[(u32, u32)],
         optimized: bool,
     ) -> Runs {
-        let mut d = discover(
+        let d = discover(
             &[image(BASE, code_bytes)],
             seeds,
             &DiscoverOptions::default(),
         );
-        if optimized {
-            for built in d.blocks.values_mut() {
-                optimize_built(built);
-            }
-        }
-        let compiled = translate_blocks(&d.blocks, hles).unwrap();
+        let compiled = translate(
+            &[image(BASE, code_bytes)],
+            &d,
+            hles,
+            &TranslateOptions {
+                optimize: optimized,
+            },
+        )
+        .unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
             build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
@@ -1344,7 +1364,8 @@ mod hw {
             &[entry(BASE)],
             &DiscoverOptions::default(),
         );
-        let mut compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let mut compiled =
+            translate(&[image(BASE, &code)], &d, &[], &TranslateOptions::default()).unwrap();
         let target = compiled
             .entries
             .iter()
@@ -1409,7 +1430,8 @@ mod hw {
             &[entry(BASE)],
             &DiscoverOptions::default(),
         );
-        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let compiled =
+            translate(&[image(BASE, &code)], &d, &[], &TranslateOptions::default()).unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
             build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
@@ -1439,7 +1461,8 @@ mod hw {
             &[entry(BASE)],
             &DiscoverOptions::default(),
         );
-        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let compiled =
+            translate(&[image(BASE, &code)], &d, &[], &TranslateOptions::default()).unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
             build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
@@ -1495,7 +1518,13 @@ mod hw {
             &[entry(BASE)],
             &DiscoverOptions::default(),
         );
-        let compiled = translate_blocks(&d.blocks, &[(0x5000, 77)]).unwrap();
+        let compiled = translate(
+            &[image(BASE, &code)],
+            &d,
+            &[(0x5000, 77)],
+            &TranslateOptions::default(),
+        )
+        .unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
             build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
@@ -2497,7 +2526,8 @@ mod hw {
                 &[entry(BASE)],
                 &DiscoverOptions::default(),
             );
-            let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+            let compiled =
+                translate(&[image(BASE, &b)], &d, &[], &TranslateOptions::default()).unwrap();
             let exec = ExecBuf::new(&compiled.code);
             let (table, shift) =
                 build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");
@@ -2546,7 +2576,8 @@ mod hw {
             &[entry(BASE)],
             &DiscoverOptions::default(),
         );
-        let compiled = translate_blocks(&d.blocks, &[]).unwrap();
+        let compiled =
+            translate(&[image(BASE, &code)], &d, &[], &TranslateOptions::default()).unwrap();
         let exec = ExecBuf::new(&compiled.code);
         let (table, shift) =
             build_hash_table(&compiled.entries, exec.ptr as u64).expect("hash table");

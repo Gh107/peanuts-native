@@ -20,9 +20,8 @@ use arm32_core::interp::{
     self, CodeSource, FlatMemory, GuestMemory, MemFault, compare_exchange_unshared,
 };
 use arm32_core::{GuestState, HaltReason};
-use arm32_xlate::codegen::translate_blocks;
+use arm32_xlate::codegen::{self, TranslateOptions};
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
-use arm32_xlate::opt::optimize_built;
 
 use super::elf32_builder::layout;
 
@@ -330,16 +329,20 @@ pub fn translate(code: &[u8], seeds: &[u32], optimized: bool) -> Result<Translat
             reason: Reason::Entry,
         })
         .collect();
-    let mut d = discover(&[image], &seeds, &DiscoverOptions::default());
+    let modules = [image];
+    let d = discover(&modules, &seeds, &DiscoverOptions::default());
     if !d.diagnostics.is_empty() {
         return Err(format!("discovery diagnostics: {:?}", d.diagnostics));
     }
-    if optimized {
-        for built in d.blocks.values_mut() {
-            optimize_built(built);
-        }
-    }
-    let compiled = translate_blocks(&d.blocks, &[]).map_err(|e| format!("codegen: {e:?}"))?;
+    let compiled = codegen::translate(
+        &modules,
+        &d,
+        &[],
+        &TranslateOptions {
+            optimize: optimized,
+        },
+    )
+    .map_err(|e| format!("codegen: {e:?}"))?;
     // a block handed to the interpreter would hide a code generation gap from the comparison
     if !compiled.untranslated.is_empty() {
         return Err(format!("untranslated blocks: {:?}", compiled.untranslated));

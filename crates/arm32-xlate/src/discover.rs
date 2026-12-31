@@ -12,6 +12,9 @@
 //!   `MOVW`/`MOVT` pairs it reaches whose value falls in `.text`. There is no linear sweep.
 //! - **Blocks stop at entries.** A block that a later entry falls inside is built again, so every block ends at the
 //!   next known entry. Overlapping blocks stay allowed: an entry inside an IT block does not split it.
+//! - **Only spans are kept.** Discovery drops each block's IR once it has its successors and values, and keeps its
+//!   [`Span`]. Code generation builds each block again from the final entries ([`Discovery::build`]), which gives the
+//!   block discovery built last, so only one block's IR is in memory at a time.
 //! - **HLE-bound keys** are entries with a stub instead of a translation (arm32.md §6.6): they are not built or
 //!   followed.
 //! - **Determinism** (arm32.md §6.7): the work list and every table are ordered by key.
@@ -23,7 +26,7 @@ use arm32_core::block::{BlockError, BuiltBlock, DEFAULT_MAX_INSNS, build_block};
 use arm32_core::decode::{MemOffset, MemSize, Op as D};
 use arm32_core::interp::CodeSource;
 use arm32_core::ir::{Key, Op, Stmt, Terminator};
-use arm32_core::{Cond, DecodedInsn, HaltReason, ItState, Reg};
+use arm32_core::{Cond, HaltReason, ItState, Reg};
 
 /// One module's memory image, at guest address `base`.
 #[derive(Clone, Debug)]
@@ -109,16 +112,50 @@ impl Default for DiscoverOptions {
     }
 }
 
+/// What discovery keeps of a block once its successors and values are taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    /// The address after the block's last instruction.
+    pub end: u32,
+    /// The key and reason code of the block's `Halt Fallback`, if it ends in one (arm32.md §6.5).
+    pub fallback: Option<(Key, u32)>,
+}
+
+impl Span {
+    fn of(b: &BuiltBlock) -> Span {
+        let mut t = &b.block.term;
+        if let Terminator::If { then, .. } = t {
+            t = then;
+        }
+        let fallback = match *t {
+            Terminator::Halt {
+                reason: HaltReason::Fallback,
+                info,
+                resume,
+                ..
+            } => Some((resume, info)),
+            _ => None,
+        };
+        Span {
+            end: b.insns.last().map_or(b.block.key & !1, |i| i.next_addr()),
+            fallback,
+        }
+    }
+}
+
 /// What discovery found.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Discovery {
     /// Every entry and why, by key; HLE-bound keys included.
     pub entries: BTreeMap<Key, Reason>,
-    /// The built block of every entry that is not HLE-bound, by key.
-    pub blocks: BTreeMap<Key, BuiltBlock>,
+    /// The span of every entry that is not HLE-bound and whose block builds, by key. [`Discovery::build`] gives the
+    /// block itself.
+    pub blocks: BTreeMap<Key, Span>,
     pub diagnostics: Vec<Diagnostic>,
     /// Value seeds outside every `.text`, which are not entries (data pointers, mostly).
     pub ignored_values: u64,
+    /// The block length limit the blocks were built with.
+    pub max_block_insns: u32,
 }
 
 impl Discovery {
@@ -126,22 +163,37 @@ impl Discovery {
     /// code, sorted by key.
     pub fn fallbacks(&self) -> Vec<(Key, u32)> {
         let mut out = BTreeMap::new();
-        for b in self.blocks.values() {
-            let mut t = &b.block.term;
-            if let Terminator::If { then, .. } = t {
-                t = then;
-            }
-            if let Terminator::Halt {
-                reason: HaltReason::Fallback,
-                info,
-                resume,
-                ..
-            } = *t
-            {
-                out.entry(resume).or_insert(info);
-            }
+        for (resume, info) in self.blocks.values().filter_map(|s| s.fallback) {
+            out.entry(resume).or_insert(info);
         }
         out.into_iter().collect()
+    }
+
+    /// Builds the block at `key` again from the same `modules`: the block discovery built last for it, as every block
+    /// stops at the final entries.
+    pub fn build(&self, modules: &[Image<'_>], key: Key) -> Result<BuiltBlock, BlockError> {
+        build_block(
+            &Text(modules),
+            key,
+            ItState::NONE,
+            self.max_block_insns,
+            &|k| self.entries.contains_key(&k),
+        )
+    }
+
+    /// Every block, built again from the same `modules`, by key. This holds all of them in memory at once, as
+    /// discovery did before it kept spans; tests use it to change blocks by hand.
+    pub fn build_all(&self, modules: &[Image<'_>]) -> BTreeMap<Key, BuiltBlock> {
+        self.blocks
+            .keys()
+            .map(|&k| {
+                (
+                    k,
+                    self.build(modules, k)
+                        .expect("a discovered block builds again"),
+                )
+            })
+            .collect()
     }
 }
 
@@ -194,16 +246,20 @@ impl CodeSource for Text<'_> {
 pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -> Discovery {
     type MovwMap = BTreeMap<Reg, BTreeSet<(u16, u8)>>;
     let text = Text(modules);
-    let mut d = Discovery::default();
+    let mut d = Discovery {
+        entries: BTreeMap::new(),
+        blocks: BTreeMap::new(),
+        diagnostics: Vec::new(),
+        ignored_values: 0,
+        max_block_insns: opts.max_block_insns,
+    };
     let mut work: BTreeSet<Key> = BTreeSet::new();
-    // instruction key → the blocks that cover it after their first instruction
-    let mut covered: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
     // block entry key → surviving MOVW (imm16, cond) candidates propagated across straight-line splits
     let mut movw_in: BTreeMap<Key, MovwMap> = BTreeMap::new();
 
     for s in seeds {
         if text.valid(s.key) {
-            add_entry(&mut d, &mut work, &covered, s.key, s.reason);
+            add_entry(&text, &mut d, &mut work, s.key, s.reason);
         } else if s.reason.is_value() {
             d.ignored_values += 1;
         } else {
@@ -233,10 +289,13 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
             Ok(b) => b,
             Err(BlockError::Fetch { .. }) => {
                 d.entries.remove(&key);
+                d.blocks.remove(&key);
                 d.diagnostics.push(Diagnostic::Unfetchable { key });
                 continue;
             }
             Err(BlockError::Verify(e)) => {
+                // no span: code generation builds only blocks that build
+                d.blocks.remove(&key);
                 d.diagnostics.push(Diagnostic::Invalid {
                     key,
                     message: e.to_string(),
@@ -244,24 +303,15 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
                 continue;
             }
         };
-        if let Some(old) = d.blocks.remove(&key) {
-            for i in old.insns.iter().skip(1) {
-                if let Some(set) = covered.get_mut(&insn_key(i)) {
-                    set.remove(&key);
-                }
-            }
-        }
-        for i in built.insns.iter().skip(1) {
-            covered.entry(insn_key(i)).or_default().insert(key);
-        }
-
+        // the span first, so a target inside this block builds it again
+        d.blocks.insert(key, Span::of(&built));
         let mut found = Vec::new();
         successors(&built.block.term, &mut found);
         let incoming = movw_in.get(&key).cloned().unwrap_or_default();
         let outgoing = values(&text, &built, incoming, &mut found);
         for (target, reason) in found {
             if text.valid(target) {
-                add_entry(&mut d, &mut work, &covered, target, reason);
+                add_entry(&text, &mut d, &mut work, target, reason);
             } else if reason.is_value() {
                 d.ignored_values += 1;
             } else {
@@ -290,7 +340,6 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
                 }
             }
         }
-        d.blocks.insert(key, built);
     }
     d.diagnostics.sort_by_key(|x| match x {
         Diagnostic::BadTarget { from, target } => (*from, *target),
@@ -302,9 +351,9 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
 
 /// Records a new entry; blocks that run through it are built again, to stop there.
 fn add_entry(
+    text: &Text<'_>,
     d: &mut Discovery,
     work: &mut BTreeSet<Key>,
-    covered: &BTreeMap<Key, BTreeSet<Key>>,
     key: Key,
     reason: Reason,
 ) {
@@ -315,13 +364,35 @@ fn add_entry(
     if reason != Reason::Hle {
         work.insert(key);
     }
-    if let Some(owners) = covered.get(&key) {
-        work.extend(owners.iter().copied());
-    }
+    // A block covers `key` when it starts in the same instruction set at most `max_block_insns` four-byte
+    // instructions before it, ends after it, and has an instruction boundary there. Blocks can overlap, so each one
+    // is checked.
+    let addr = key & !1;
+    let lowest = addr.saturating_sub(d.max_block_insns.saturating_mul(4));
+    let owners = d.blocks.range(lowest..key).filter(|&(&start, span)| {
+        start & 1 == key & 1 && span.end > addr && boundary(text, start, addr)
+    });
+    work.extend(owners.map(|(&start, _)| start));
 }
 
-fn insn_key(i: &DecodedInsn) -> Key {
-    arm32_core::lower::key(i.addr, i.state)
+/// Whether a block of the same instruction set as `start` has an instruction that begins at `addr`, after its first.
+/// A32 instructions are all 4 bytes; T32 lengths come from each first halfword.
+fn boundary(text: &Text<'_>, start: Key, addr: u32) -> bool {
+    let mut at = start & !1;
+    if start & 1 == 0 {
+        return (addr - at) % 4 == 0;
+    }
+    while at < addr {
+        let Some(hw) = text.fetch16(at) else {
+            return false;
+        };
+        at += if arm32_core::decode::t32::is_32bit(hw) {
+            4
+        } else {
+            2
+        };
+    }
+    at == addr
 }
 
 /// The keys a terminator can continue at directly.

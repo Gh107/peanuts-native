@@ -17,9 +17,8 @@ mod qemu_runner;
 mod three_way;
 
 use arm32_core::format::{XLATE_REVISION, sha256};
-use arm32_xlate::codegen::translate_blocks;
+use arm32_xlate::codegen::{TranslateOptions, translate};
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
-use arm32_xlate::opt::optimize_built;
 use elf32_builder::{Code, StateIn, code_bytes, layout};
 
 const N: u32 = 1 << 31;
@@ -241,14 +240,11 @@ fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
             key: layout::CODE | u32::from(*thumb),
             reason: Reason::Entry,
         };
-        let mut d = discover(&[image], &[seed], &DiscoverOptions::default());
-        for optimized in [false, true] {
-            if optimized {
-                for built in d.blocks.values_mut() {
-                    optimize_built(built);
-                }
-            }
-            let c = translate_blocks(&d.blocks, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let modules = [image];
+        let d = discover(&modules, &[seed], &DiscoverOptions::default());
+        for optimize in [false, true] {
+            let c = translate(&modules, &d, &[], &TranslateOptions { optimize })
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(c.untranslated.is_empty(), "{name}: {:?}", c.untranslated);
             all.extend_from_slice(&(c.code.len() as u64).to_le_bytes());
             all.extend_from_slice(&c.code);

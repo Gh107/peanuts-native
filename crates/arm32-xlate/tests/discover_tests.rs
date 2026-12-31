@@ -53,10 +53,13 @@ fn traversal_follows_direct_flow() {
         (0x1014, Reason::Fallthrough),
         (0x1018, Reason::Call),
     ];
-    assert_eq!(d.entries.into_iter().collect::<Vec<_>>(), want);
+    assert_eq!(
+        d.entries.iter().map(|(&k, &r)| (k, r)).collect::<Vec<_>>(),
+        want
+    );
     assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
     // mov r1, #1 stops before the entry at 0x1010
-    let b0c = &d.blocks[&0x100C];
+    let b0c = &d.build(&[image(&b)], 0x100C).unwrap();
     assert_eq!(
         (b0c.insns.len(), &b0c.block.term),
         (1, &Terminator::Jump(0x1010))
@@ -77,9 +80,11 @@ fn later_entries_split_earlier_blocks() {
         d.entries.keys().copied().collect::<Vec<_>>(),
         [0x1000, 0x1004]
     );
-    assert_eq!(d.blocks[&0x1000].insns.len(), 1);
-    assert_eq!(d.blocks[&0x1000].block.term, Terminator::Jump(0x1004));
-    assert_eq!(d.blocks[&0x1004].insns.len(), 3);
+    let blocks = d.build_all(&[image(&b)]);
+    assert_eq!(blocks[&0x1000].insns.len(), 1);
+    assert_eq!(blocks[&0x1000].block.term, Terminator::Jump(0x1004));
+    assert_eq!(blocks[&0x1004].insns.len(), 3);
+    assert_eq!(d.blocks[&0x1000].end, 0x1004);
 }
 
 fn literal_program() -> Vec<u8> {
@@ -103,7 +108,7 @@ fn literals_and_movw_movt_are_seeds() {
     assert_eq!(d.entries.get(&0x1018), Some(&Reason::Literal));
     assert_eq!(d.entries.get(&0x1021), Some(&Reason::MovwMovt));
     assert!(matches!(
-        d.blocks[&0x1021].block.term,
+        d.build(&[image(&b)], 0x1021).unwrap().block.term,
         Terminator::Halt { info: 1, .. }
     ));
 }
@@ -297,7 +302,7 @@ fn invariants_on_random_code() {
             );
         }
         checked += d.blocks.len();
-        for (&k, built) in &d.blocks {
+        for (&k, built) in &d.build_all(std::slice::from_ref(&img)) {
             let mut found = Vec::new();
             direct(&built.block.term, &mut found);
             for t in found {
@@ -392,5 +397,65 @@ fn movw_movt_pairs_with_mixed_predicates() {
     assert!(
         seeded([MOVWEQ, CMP, MOVTNE, BX_R0]),
         "inverse predicates across a flag write"
+    );
+}
+
+/// A branch back to the last instruction of a full block splits it: the block that covers the new entry is found
+/// from its start, as far back as `max_block_insns` instructions of the widest kind (four bytes, in both sets).
+#[test]
+fn a_late_entry_splits_a_full_block() {
+    // A32: 255 NOPs, then b 0x3F8 (offset 0x3F8 - 0x404 = -0xC, imm24 = -3)
+    let mut ws = vec![NOP; 255];
+    ws.push(0xEAFF_FFFD);
+    let a32 = bytes(&ws);
+    // T32: 255 mov.w r0, #1, then b 0x3F8 (offset 0x3F8 - 0x400 = -8, imm11 = -4)
+    let mut hs = Vec::new();
+    for _ in 0..255 {
+        hs.extend_from_slice(&[0xF04Fu16, 0x0001]);
+    }
+    hs.push(0xE7FC);
+    let t32: Vec<u8> = hs.iter().flat_map(|h| h.to_le_bytes()).collect();
+    for (code, thumb) in [(a32, 0), (t32, 1)] {
+        let d = discover(
+            &[image(&code)],
+            &[entry(BASE | thumb)],
+            &DiscoverOptions::default(),
+        );
+        let last = (BASE + 254 * 4) | thumb;
+        assert_eq!(
+            d.entries.keys().copied().collect::<Vec<_>>(),
+            [BASE | thumb, last]
+        );
+        assert_eq!(d.blocks[&(BASE | thumb)].end, BASE + 254 * 4);
+        let first = d.build(&[image(&code)], BASE | thumb).unwrap();
+        assert_eq!(
+            (first.insns.len(), first.block.term),
+            (254, Terminator::Jump(last))
+        );
+        assert_eq!(d.build(&[image(&code)], last).unwrap().insns.len(), 2);
+    }
+}
+
+/// A T32 key in the middle of a 32-bit instruction does not split the block that runs through it; the two blocks
+/// overlap from the next instruction on, and each is built again the same way.
+#[test]
+fn overlapping_blocks_share_instructions() {
+    // 0x00: mov.w r0, #1 (its second halfword 0x0001 reads as movs r1, r0 from 0x02); 0x04: movs r2, r2; 0x06: bx lr
+    let hs: [u16; 4] = [0xF04F, 0x0001, 0x0012, 0x4770];
+    let code: Vec<u8> = hs.iter().flat_map(|h| h.to_le_bytes()).collect();
+    let modules = [image(&code)];
+    let d = discover(
+        &modules,
+        &[entry(BASE | 1), entry((BASE + 2) | 1)],
+        &DiscoverOptions::default(),
+    );
+    assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+    let blocks = d.build_all(&modules);
+    let addrs = |k: u32| blocks[&k].insns.iter().map(|i| i.addr).collect::<Vec<_>>();
+    assert_eq!(addrs(BASE | 1), [BASE, BASE + 4, BASE + 6]);
+    assert_eq!(addrs((BASE + 2) | 1), [BASE + 2, BASE + 4, BASE + 6]);
+    assert_eq!(
+        (d.blocks[&(BASE | 1)].end, d.blocks[&((BASE + 2) | 1)].end),
+        (BASE + 8, BASE + 8)
     );
 }

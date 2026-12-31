@@ -84,16 +84,23 @@ pub mod trampoline { pub unsafe fn enter(ctx: &mut GuestState) -> HaltReason;
                      pub fn dispatcher_addr() -> u64; pub fn exit_stub_addr() -> u64; pub fn restore_stub_addr() -> u64; }
 
 // arm32-xlate
-pub mod discover { pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -> Discovery; }
+pub mod discover { pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -> Discovery;
+                   impl Discovery { pub fn build(&self, modules: &[Image<'_>], key: Key)
+                                        -> Result<BuiltBlock, BlockError>; } }
 pub mod opt { pub fn optimize_built(b: &mut BuiltBlock) -> OptStats; }
-pub mod codegen { pub fn translate_blocks(blocks: &BTreeMap<Key, BuiltBlock>, hles: &[(Key, u32)])
+pub mod codegen { pub fn translate(modules: &[Image<'_>], discovery: &Discovery, hles: &[(Key, u32)],
+                                   opts: &TranslateOptions) -> Result<CompiledCode, CodegenError>;
+                  pub fn translate_blocks(blocks: &BTreeMap<Key, BuiltBlock>, hles: &[(Key, u32)])
                       -> Result<CompiledCode, CodegenError>; }
 pub mod artifact { pub fn write_artifact(input: &ArtifactInput<'_>) -> Vec<u8>; }
 ```
 
 A translation runs those four steps in order: discovery from the caller's seeds, dead-flag elimination per block, code
-generation for every block and HLE stub, then the artifact. Reading the seeds and HLE symbols from the modules (§4.8,
-§6.6), NSO decompression and the guest layout (§6.4) belong to the caller, which comes in a later slice.
+generation for every block and HLE stub, then the artifact. Discovery keeps only the entries and each block's span;
+`translate` builds each block again from the final entries, optimises and translates it, and drops it, so one block's IR
+is in memory at a time. `translate_blocks` takes blocks built beforehand, for tests that change them by hand. Reading
+the seeds and HLE symbols from the modules (§4.8, §6.6), NSO decompression and the guest layout (§6.4) belong to the
+caller, which comes in a later slice.
 
 ## 2. Guest state
 
@@ -632,6 +639,11 @@ correct.
 **Overlapping blocks are allowed.** A key discovered inside an existing block gets its own block, with code
 duplicated from that point. An entry inside an IT block does not split it, since entry keys carry no ITSTATE.
 
+**Two passes.** Discovery drops each block's IR once it has the block's successors and values, and keeps its span:
+where it ends and its `FALLBACK` record. A new entry finds the blocks that run through it by their start, which lies
+in the same instruction set at most `max_block_insns` four-byte instructions before it, and builds them again. Code
+generation builds every block again from the final entries, which gives the same block discovery built last.
+
 ### 4.9 The shared interpreter
 
 `interp::run` executes IR, which it lowers from `DecodedInsn` through the same `lower.rs` path, so translated code and
@@ -884,7 +896,7 @@ to translated output fails CI until `xlate_revision` is bumped and both are pinn
 entry and every HLE stub.
 
 **A block code generation cannot translate** does not stop the translation. Its key gets a `Halt Fallback` exit
-(reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. `translate_blocks` lists the
+(reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. Code generation lists the
 key with the error, for `FALLBACK`. The output is the same as if that block had been the exit from the start.
 
 **`REVMAP`** is a list of `{ code_off: u32, key: u32, it_state: u8, kind: u8, _: u16 }`.

@@ -17,6 +17,7 @@
 //!   last use, leaving `v27..=v31` as dedicated per-op vector scratches.
 
 use core::fmt;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use arm32_core::block::BuiltBlock;
@@ -34,6 +35,7 @@ use arm32_core::lower::fallback;
 use arm32_core::state::{FPSCR_CUMULATIVE, FPSCR_MASK};
 use arm32_core::{Cond, HaltReason, ItState, ShiftKind};
 
+use crate::discover::{Discovery, Image};
 use crate::dispatch;
 use crate::emit_a64::{
     Cond as A64Cond, EmitError, Emitter, Label, Reg, Shift, SysReg, VReg, W15, W16, W17, W21, W25,
@@ -121,6 +123,11 @@ pub enum CodegenError {
     BadKey {
         key: Key,
     },
+    /// A discovered block that did not build again; the block gets a fallback exit.
+    Build {
+        key: Key,
+        message: String,
+    },
 }
 
 impl fmt::Display for CodegenError {
@@ -137,6 +144,9 @@ impl fmt::Display for CodegenError {
                 write!(f, "key {key:#010x}: conflicting HLE bindings")
             }
             CodegenError::BadKey { key } => write!(f, "invalid entry key {key:#010x}"),
+            CodegenError::Build { key, message } => {
+                write!(f, "block {key:#010x}: does not build again: {message}")
+            }
         }
     }
 }
@@ -298,9 +308,55 @@ pub fn translate_blocks(
     blocks: &BTreeMap<Key, BuiltBlock>,
     hles: &[(Key, u32)],
 ) -> Result<CompiledCode, CodegenError> {
+    translate_all(
+        blocks.keys().copied(),
+        &mut |key| Ok(Cow::Borrowed(&blocks[&key])),
+        hles,
+    )
+}
+
+/// [`translate`]'s options.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TranslateOptions {
+    /// Run dead-flag elimination ([`crate::opt::optimize_built`]) on each block before it is translated.
+    pub optimize: bool,
+}
+
+/// Translates every block of `discovery` and the HLE bindings, as [`translate_blocks`] does, but builds each block
+/// again from `modules` (the ones discovery ran on) as it gets to it, and drops it once translated. Only one block's
+/// IR is in memory at a time; the output is the same as building all of them first.
+pub fn translate(
+    modules: &[Image<'_>],
+    discovery: &Discovery,
+    hles: &[(Key, u32)],
+    opts: &TranslateOptions,
+) -> Result<CompiledCode, CodegenError> {
+    let mut build = |key: Key| {
+        let mut built = discovery
+            .build(modules, key)
+            .map_err(|e| CodegenError::Build {
+                key,
+                message: e.to_string(),
+            })?;
+        if opts.optimize {
+            crate::opt::optimize_built(&mut built);
+        }
+        Ok(Cow::Owned(built))
+    };
+    translate_all(discovery.blocks.keys().copied(), &mut build, hles)
+}
+
+/// Gives the block at a key, built or borrowed, or why there is none.
+type GetBlock<'a, 'b> = dyn FnMut(Key) -> Result<Cow<'b, BuiltBlock>, CodegenError> + 'a;
+
+fn translate_all<'b>(
+    keys: impl Iterator<Item = Key> + Clone,
+    get: &mut GetBlock<'_, 'b>,
+    hles: &[(Key, u32)],
+) -> Result<CompiledCode, CodegenError> {
     let mut untranslated = BTreeMap::new();
     loop {
-        match translate_pass(blocks, hles, &untranslated) {
+        match translate_pass(keys.clone(), get, hles, &untranslated) {
             Ok(mut compiled) => {
                 compiled.untranslated = untranslated.into_iter().collect();
                 return Ok(compiled);
@@ -313,8 +369,9 @@ pub fn translate_blocks(
     }
 }
 
-fn translate_pass(
-    blocks: &BTreeMap<Key, BuiltBlock>,
+fn translate_pass<'b>(
+    keys: impl Iterator<Item = Key> + Clone,
+    get: &mut GetBlock<'_, 'b>,
     hles: &[(Key, u32)],
     untranslated: &BTreeMap<Key, CodegenError>,
 ) -> Result<CompiledCode, PassError> {
@@ -333,7 +390,7 @@ fn translate_pass(
 
     // Allocate labels for all compiled blocks and HLE stubs.
     let mut block_labels: BTreeMap<Key, Label> = BTreeMap::new();
-    for &key in blocks.keys() {
+    for key in keys.clone() {
         block_labels.insert(key, e.new_label());
     }
     // One binding per key: identical repeats collapse, conflicting IDs are refused. A binding takes precedence over
@@ -344,10 +401,10 @@ fn translate_pass(
     if let Some(w) = hle_sorted.windows(2).find(|w| w[0].0 == w[1].0) {
         return Err(PassError::Whole(CodegenError::HleConflict { key: w[0].0 }));
     }
-    if let Some(&key) = blocks
-        .keys()
-        .chain(hle_sorted.iter().map(|(k, _)| k))
-        .find(|&&k| k & 3 == 2)
+    if let Some(key) = keys
+        .clone()
+        .chain(hle_sorted.iter().map(|&(k, _)| k))
+        .find(|&k| k & 3 == 2)
     {
         return Err(PassError::Whole(CodegenError::BadKey { key }));
     }
@@ -371,10 +428,11 @@ fn translate_pass(
         }
     };
 
-    for (&key, built) in blocks {
+    for key in keys {
         if hle_bound(key) {
             continue;
         }
+        let built = get(key);
         place_island(&mut e, &mut revmap, key);
         let label = block_labels[&key];
         e.bind(label);
@@ -383,19 +441,24 @@ fn translate_pass(
             key,
             code_off: entry_off,
         });
-        if untranslated.contains_key(&key) {
-            let it = built.block.entry_it;
-            push_revmap(&mut revmap, entry_off, key, it, RevmapKind::Stub);
-            dispatch::emit_halt(
-                &mut e,
-                exit_common,
-                HaltReason::Fallback,
-                fallback::NO_CODEGEN,
-                key,
-                it,
-            );
-            continue;
-        }
+        let built = match (built, untranslated.contains_key(&key)) {
+            (Ok(b), false) => b,
+            (Err(err), false) => return Err(PassError::Block(key, err)),
+            (built, true) => {
+                let it = built.as_ref().map_or(ItState::NONE, |b| b.block.entry_it);
+                push_revmap(&mut revmap, entry_off, key, it, RevmapKind::Stub);
+                dispatch::emit_halt(
+                    &mut e,
+                    exit_common,
+                    HaltReason::Fallback,
+                    fallback::NO_CODEGEN,
+                    key,
+                    it,
+                );
+                continue;
+            }
+        };
+        let built: &BuiltBlock = &built;
 
         let mut cx = BlockCx {
             e: &mut e,
