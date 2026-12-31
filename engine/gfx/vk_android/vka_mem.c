@@ -310,14 +310,8 @@ static PnVkbSegDevice seg_dev(void) {
     d.placed_range = V.placed_range != 0; d.unmap_reserve = V.unmap_reserve != 0;
     return d;
 }
-// What the shadow pool lives on (rt-vk-backend memory/shadow/host.rs)
-PnVkbShadowHost vka_shadow_host(void) {
-    return (PnVkbShadowHost){
-        .device = seg_dev(),
-        .flush = (PnVkbFn)vk.vkFlushMappedMemoryRanges, .invalidate = (PnVkbFn)vk.vkInvalidateMappedMemoryRanges, .atom = V.props.limits.nonCoherentAtomSize,
-        .guest_unmapped = dm_guest_unmapped, .guest_read = dm_guest_read_mapped, .guest_write = dm_guest_write_prepare,
-    };
-}
+PnVkbShadowHost vka_shadow_host(void) { return (PnVkbShadowHost){.device = vka_seg_device(&vk, V.pd, V.dev, &V.memp, V.guest_type, V.bda, 0), .flush = (PnVkbFn)vk.vkFlushMappedMemoryRanges, .invalidate = (PnVkbFn)vk.vkInvalidateMappedMemoryRanges,
+    .atom = V.props.limits.nonCoherentAtomSize, .guest_unmapped = dm_guest_unmapped, .guest_read = dm_guest_read_mapped, .guest_write = dm_guest_write_prepare}; }   // what the shadow pool lives on (rt-vk-backend memory/shadow/host.rs)
 static void unmap_placed(VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_unplace(&d, U64(m)); }
 static void seg_destroy(VkBuffer b, VkDeviceMemory m) { const PnVkbSegDevice d = seg_dev(); pn_vkb_seg_free(&d, U64(b), U64(m)); }
 // Diagnostic for the maps outside the guest block (issue #265: on Qualcomm's driver its /dev/kgsl maps there grew to 16,700, about what placed memory holds in bytes, several times its segments in count):
@@ -1311,8 +1305,7 @@ int vka_mem_tex_pool_deferred(uint64_t size) {
     struct PnPoolPlan pp = pn_mem_pool_decide_init(PnPoolKind_TextureOnly, size, &pc);
     return pp.stay_staging ? 1 : 0;
 }
-// Tier-1 leaf-locked buffer bounds table wrappers (crates/rt-memory bounds.rs).
-// Never call while holding g_pl, g_rw, or g_pmu.
+// Tier-1 leaf-locked buffer bounds table wrappers (crates/rt-memory bounds.rs). Never call while holding g_pl, g_rw, or g_pmu.
 int vka_mem_bounds_insert(uint64_t handle, uint64_t addr, uint64_t len, uint64_t pool_base) {
     uint64_t gen = atomic_load_explicit(&g_lzgen, memory_order_relaxed);
     return pn_mem_bounds_insert(handle, addr, len, pool_base, gen) ? 1 : 0;
@@ -2180,8 +2173,7 @@ static pthread_mutex_t g_fbmu = PTHREAD_MUTEX_INITIALIZER;   // the table and th
 static _Atomic int g_fb_n;   // the count of the pieces still mapped from the file (rt-memory file_pieces.rs), read without the lock
 static int g_fb_fd = -2, g_fb_pm = -2, g_fb_err; static uint64_t g_fb_next;
 static struct { uint64_t pools, moved, back, cut, fails, back_fails, gone; int64_t wb0; } g_fbs;
-// Queue an unmapped file range for aged hole-punching, falling back to an immediate punch when full.
-// Never call while holding g_fbmu.
+// Queue an unmapped file range for aged hole-punching, falling back to an immediate punch when full. Never call while holding g_fbmu.
 static void fb_punch_or_defer(int fd, uint64_t off, uint64_t len) {
     if (fd < 0 || !len) return;
     if (!pn_mem_bss_record_unmap(off, len, mono_ns() / 1000000ull)) {

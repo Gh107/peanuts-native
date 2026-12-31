@@ -178,5 +178,4 @@ jobs:
             -Wno-unused-function -fsyntax-only \
             -I engine/include -I engine/gfx/vk_android -I engine/gfx/nvn/include \
             -I third_party/vulkan-headers/include -I engine/host -I engine/host/tests/memory_profile \
-            engine/gfx/vk_android/vka_hal.c engine/gfx/vk_android/vka_rt_config.c \
-            engine/gfx/vk_android/vka_shadow.c
+            engine/gfx/vk_android/vka_hal.c engine/gfx/vk_android/vka_rt_config.c

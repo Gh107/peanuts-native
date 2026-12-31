@@ -133,7 +133,6 @@
     "engine/gfx/vk_android/vka_rt_config.c": 67,
     "engine/gfx/vk_android/vka_selftest_spv.h": 197,
     "engine/gfx/vk_android/vka_shader.c": 364,
-    "engine/gfx/vk_android/vka_shadow.c": 83,
     "engine/gfx/vk_android/vka_shlib.h": 38,
     "engine/gfx/vk_android/vka_sparse.c": 319,
     "engine/gfx/vk_android/vka_sparse_plain.h": 13,
