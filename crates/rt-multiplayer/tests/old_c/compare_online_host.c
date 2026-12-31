@@ -303,6 +303,7 @@ static void make_certificates(const char *dir) {   // once for both runs
 }
 typedef struct { int s; const char *dir, *cert, *key; const char **alpn; int version, max, turns; size_t big; } tls_server;
 static uint8_t g_big[200000]; static _Atomic int g_go;   // the server answers once the client has seen that nothing is there yet
+static _Atomic int g_met = 1;   // the same for the handshake: a server as quick as the client left it nothing to wait for
 static int whole(mbedtls_ssl_context *ssl, uint8_t *b, size_t n, int out) { for (size_t i = 0; i < n;) { int r = out ? mbedtls_ssl_write(ssl, b + i, n - i) : mbedtls_ssl_read(ssl, b + i, n - i); if (r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue; if (r <= 0) return r; i += (size_t)r; } return (int)n; }
 static void *serve(void *p) {   // one connection: a request, an answer in two records, then `big` bytes each way, and a closure
     tls_server *t = p; char f[512]; mbedtls_ssl_context ssl; mbedtls_ssl_config conf; mbedtls_x509_crt crt; mbedtls_pk_context key; mbedtls_ssl_init(&ssl); mbedtls_ssl_config_init(&conf); mbedtls_x509_crt_init(&crt); mbedtls_pk_init(&key);
@@ -311,6 +312,7 @@ static void *serve(void *p) {   // one connection: a request, an answer in two r
     if (t->max) mbedtls_ssl_conf_max_tls_version(&conf, t->max);
     if (t->alpn) MUST(!mbedtls_ssl_conf_alpn_protocols(&conf, t->alpn));
     MUST(!mbedtls_ssl_setup(&ssl, &conf)); mbedtls_net_context net = {accept(t->s, NULL, NULL)}; MUST(net.fd >= 0); mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, mbedtls_net_recv, NULL);
+    while (!atomic_load(&g_met)) nap(1);
     char b[256]; int r = mbedtls_ssl_handshake(&ssl); if (r) goto end;
     if ((r = mbedtls_ssl_read(&ssl, (unsigned char *)b, sizeof b)) <= 0) goto end;
     while (!atomic_load(&g_go)) nap(1);
@@ -328,11 +330,13 @@ static void ends(const void *c) { uint32_t last = 9, verify = 9; int n = -5; SSL
 static const char request[] = "GET /v1/users/1234567890/friends/abcdefghijklmnop0?token=secret HTTP/1.1\r\n\r\n";
 
 static void session(const char *dir, int max, const char **server_alpn, const char *client_alpn, int blocking, size_t big) {   // a whole session with the redirected server
-    pthread_t th; uint16_t port; tls_server t = {.dir = dir, .cert = "server.pem", .key = "server.key", .alpn = server_alpn, .max = max, .big = big}; t.s = listener("127.0.0.1", &port); atomic_store(&g_go, 0); pthread_create(&th, NULL, serve, &t);
+    pthread_t th; uint16_t port; tls_server t = {.dir = dir, .cert = "server.pem", .key = "server.key", .alpn = server_alpn, .max = max, .big = big}; t.s = listener("127.0.0.1", &port); atomic_store(&g_go, 0); atomic_store(&g_met, blocking); pthread_create(&th, NULL, serve, &t);
     const void *c = &conn[0]; int g = connected("127.0.0.1", port); SSL(cn_create(c, &ctx)); SSL(cn_option(c, 0, 1)); SSL(cn_option(c, 1, 1)); SSL(cn_option(c, 2, 0)); SSL(cn_host(c, "api.nintendo.net", 100)); SSL(cn_set_alpn(c, (const uint8_t *)client_alpn, client_alpn ? (unsigned)strlen(client_alpn) : 0));
     static char der[4096]; SSL(cn_certbuf(c, der, sizeof der)); uint32_t detail[4] = {9, 9, 9, 9}, st = 9, ln = 9, got = 9, in = EV_WRITE; uint8_t name[16] = {0}; SSL(cn_certdetail(c, detail, NULL, 0)); SSL(cn_get_alpn(c, &st, name, &ln, sizeof name)); SAY("ALPN before: %u %u", st, ln);
     SSL(cn_poll(c, &got, &in, 10)); SAY("events %u", got); SSL(cn_iomode(c, 1)); SSL(cn_handshake(c, NULL, NULL)); SSL(cn_socket(c, 77)); SSL(cn_socket(c, g)); if (!blocking) SSL(cn_iomode(c, 2));
-    uint32_t size = 9, count = 9, r; int tries = 0; while ((r = cn_handshake(c, &size, &count)) == R_WOULD_BLOCK) { in = EV_READ; cn_poll(c, &got, &in, 1000); if (tries++ > 100) break; } SAY("handshake %#x, tries %s, %u certificates", r, blocking == !tries ? "right" : "WRONG", count);
+    uint32_t size = 9, count = 9, r; int tries = 0; while ((r = cn_handshake(c, &size, &count)) == R_WOULD_BLOCK) { atomic_store(&g_met, 1); in = EV_READ; cn_poll(c, &got, &in, 1000); if (tries++ > 100) break; }
+    atomic_store(&g_met, 1);   // also when it failed at once
+    SAY("handshake %#x, tries %s, %u certificates", r, blocking == !tries ? "right" : "WRONG", count);
     mbedtls_x509_crt own; char f[512]; mbedtls_x509_crt_init(&own); snprintf(f, sizeof f, "%s/server.pem", dir); MUST(!mbedtls_x509_crt_parse_file(&own, f)); SAY("the server's certificate: %s", size == own.raw.len && !memcmp(der, own.raw.p, size) ? "right" : "WRONG");
     SSL(cn_certdetail(c, detail, NULL, 0)); SAY("detail %s", detail[0] == own.raw.len && *(char **)(detail + 2) == der ? "right" : "WRONG"); SSL(cn_certdetail(c, detail, f, 0)); SAY("detail %d", *(char **)(detail + 2) == f); SSL(cn_certdetail(c, detail, NULL, 1)); SSL(cn_certdetail(c, NULL, NULL, 0)); mbedtls_x509_crt_free(&own);
     SSL(cn_get_alpn(c, &st, name, &ln, sizeof name)); SAY("ALPN: %u %.*s", st, (int)ln, name); SSL(cn_get_alpn(c, &st, name, &ln, 2)); SAY("ALPN cut: %u", ln); SSL(cn_get_alpn(c, NULL, NULL, NULL, 0)); state(); ends(c);

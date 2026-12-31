@@ -221,9 +221,10 @@ static void scan(const char *command) {   // one after the other: both write the
     put("peanuts/scan.txt", line, strlen(line));
     for (int k = 0; k < 2; k++) {
         put("peanuts/scan-out.txt", zero, 0);
+        int over = 0;   // one snapshot more once it is over: the scan says so before it lets go of its lines, and a snapshot in between has none
         for (int i = 0; i < 300; i++) {
             two_ticks(sides[k]); ms(20); shoot(k, sides[k]);
-            if (i > 2 && !strstr(g_shot[k], ": running")) break;
+            if (i > 2 && !strstr(g_shot[k], ": running") && over++) break;
         }
         // the frames differ, as one side waited longer
         slurp("peanuts/scan-out.txt", g_out[k], sizeof g_out[k]);
