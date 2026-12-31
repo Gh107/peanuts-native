@@ -154,6 +154,7 @@ fn note_scale(host: &PnVkbShaderHost, sh: &mut PnVkbReplayShader, stage: u8, use
 
 impl PnVkbReplayShader {
     /// A copy a derived shader is made from. Another thread may set its atomics meanwhile.
+    #[cfg(any(target_os = "android", feature = "c-host"))]
     pub(crate) fn copied(&self) -> Self {
         Self {
             drawn: PnVkbPipelineShader {
