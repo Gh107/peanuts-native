@@ -13,7 +13,7 @@ use crate::dedup::ShaderCollector;
 use crate::error::SplitError;
 use crate::types::{CTL_MAGIC, GFX_MAGIC, ShaderStage, check_shader, sph_stage, u32_le};
 
-use super::{ExtractedShader, bad, find_all};
+use super::{ExtractedShader, NEST_DEPTH_LIMIT, bad, find_all};
 
 /// Magic of a PhyreEngine file.
 pub const PHYRE_MAGIC: [u8; 4] = *b"RYHP";
@@ -30,6 +30,7 @@ pub fn is_phyre(d: &[u8]) -> bool {
 pub fn extract_phyre(d: &[u8], label: &str) -> Vec<ExtractedShader> {
     let mut out = Vec::new();
     let mut compute = Vec::new();
+    let mut end = 0;
     for c in find_all(d, &CTL_MAGIC) {
         let word = |o: usize| u32_le(d, c + o).map(|v| v as usize);
         let (Some(cn), Some(kn)) = (word(0x20), word(0x704)) else {
@@ -41,19 +42,20 @@ pub fn extract_phyre(d: &[u8], label: &str) -> Vec<ExtractedShader> {
         ) else {
             continue;
         };
-        if cn < 0x760 || kn == 0 {
+        if cn < 0x760 || kn == 0 || k < end {
             continue;
         }
         let code = &d[k..c];
-        let take = |stage| {
-            check_shader(stage, ctl, code)
-                .is_none()
-                .then(|| ExtractedShader {
+        let mut take = |stage| {
+            check_shader(stage, ctl, code).is_none().then(|| {
+                end = c + cn;
+                ExtractedShader {
                     source: format!("{label}#PHYRE@{k:#x}"),
                     stage,
                     ctl: ctl.to_vec(),
                     code: code.to_vec(),
-                })
+                }
+            })
         };
         if kn >= 0x80 && code.starts_with(&GFX_MAGIC) {
             out.extend(sph_stage(code).and_then(take));
@@ -122,6 +124,8 @@ impl KitArchives {
 pub struct KitScan {
     label: String,
     files: Vec<KitEntry>,
+    part_bytes: u64,
+    decoded_bytes: u64,
 }
 
 impl KitScan {
@@ -129,6 +133,8 @@ impl KitScan {
         Ok(Self {
             label: label.to_string(),
             files: parse_kit_index(index)?,
+            part_bytes: 0,
+            decoded_bytes: 0,
         })
     }
 
@@ -149,18 +155,48 @@ impl KitScan {
 
     /// Reads the effects of one part. Every other file costs its first 64 KB only.
     pub fn scan_part<R: Read + Seek + ?Sized>(
-        &self,
+        &mut self,
         part: u32,
         reader: &mut R,
         len: u64,
         out: &mut ShaderCollector,
         max_blob_bytes: usize,
     ) -> Result<(), SplitError> {
+        // Bound repeated reads per part. As in the ZIP scanner, allow at least one
+        // full-size effect, but share that allowance across the entire archive.
+        let mut stored = len.saturating_mul(NEST_DEPTH_LIMIT as u64);
+        self.part_bytes = self.part_bytes.saturating_add(len);
+        let limit = self
+            .part_bytes
+            .saturating_mul(NEST_DEPTH_LIMIT as u64)
+            .max(max_blob_bytes as u64);
         for e in self.files.iter().filter(|e| e.part == part) {
+            let over = || {
+                bad(
+                    &self.label,
+                    format!("kit! part {part} exceeds its scan budget"),
+                )
+            };
+            stored = stored.checked_sub(e.stored).ok_or_else(over)?;
+            let mut prefix = 0;
             let effect = |d: &[u8]| {
+                prefix = d.len();
                 d.starts_with(&PHYRE_MAGIC) && memchr::memmem::find(d, EFFECT_CLASS).is_some()
             };
-            if let Some(d) = read_kit_entry(reader, len, e, max_blob_bytes, effect)? {
+            let remaining = limit.saturating_sub(self.decoded_bytes);
+            let data = read_kit_entry(
+                reader,
+                len,
+                e,
+                remaining.min(max_blob_bytes as u64) as usize,
+                effect,
+            )?;
+            let cost = data.as_ref().map_or(prefix, Vec::len) as u64;
+            if cost > remaining {
+                return Err(over());
+            }
+            self.decoded_bytes += cost;
+            if let Some(d) = data {
                 out.extend(extract_phyre(
                     &d,
                     &format!("{}#KIT@{:08x}", self.label, e.name),

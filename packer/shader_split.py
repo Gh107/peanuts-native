@@ -2810,34 +2810,38 @@ def sumo_shaders(d, label):
         out.append(sumo_program(d, h, size, co, ko, cn, kn, f'{label}#NVNSH@{h:#x}', STAGES[stage]))
     return out
 
-def phyre_shaders(d, label):
-    """Phyre's NVN code immediately precedes its control section, unaligned in RYHP effects; loose blobs also prefix their two lengths (FFX/X-2)."""
-    out = []
-    for m in re.finditer(re.escape(CTL_MAGIC), d):
-        c = m.start()
-        if c + 0x708 > len(d): continue
-        cn = struct.unpack_from('<I', d, c + 0x20)[0]
-        kn = struct.unpack_from('<I', d, c + 0x704)[0]
-        k = c - kn
-        if k < 0 or kn < 0x80 or cn < 0x760 or c + cn > len(d) or d[k:k + 4] != GFX_MAGIC: continue
-        ctl, code = d[c:c + cn], d[k:c]
-        st = sph_stage(code)
-        if st and not check(label, st, ctl, code): out.append((f'{label}#PHYRE@{k:#x}', st, ctl, code))
-    return out
-
-
-def phyre_compute(d, label):
-    """The compute programs of a RYHP effect, which phyre_shaders leaves out: code right before its control section as there, but without a code header (Unravel Two:
-    398). The control section names the stage at +0x714 (0 vertex, 1 pixel, 5 compute)."""
-    out = []
+def _phyre_programs(d, label, compute):
+    """Accept programs in file order across both stages. Never copy a range that overlaps an earlier program."""
+    out, end = [], 0
+    data = memoryview(d)
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
         if c + 0x760 > len(d): continue
-        cn, kn, stage = (struct.unpack_from('<I', d, c + o)[0] for o in (0x20, 0x704, 0x714))
-        if stage != 5 or cn < 0x760 or c + cn > len(d) or not 0 < kn <= c or not all(struct.unpack_from('<3I', d, c + 0x748)): continue
-        ctl, code = d[c:c + cn], d[c - kn:c]
-        if not check(label, 'cs', ctl, code): out.append((f'{label}#PHYRE@{c - kn:#x}', 'cs', ctl, code))
+        cn, kn = (struct.unpack_from('<I', d, c + o)[0] for o in (0x20, 0x704))
+        k = c - kn
+        if k < end or not kn or cn < 0x760 or c + cn > len(d): continue
+        ctl, code = data[c:c + cn], data[k:c]
+        if kn >= 0x80 and code[:4] == GFX_MAGIC:
+            st = sph_stage(code)
+        elif struct.unpack_from('<I', ctl, 0x714)[0] == 5 and all(struct.unpack_from('<3I', ctl, 0x748)):
+            st = 'cs'
+        else:
+            continue
+        if not st or check(label, st, ctl, code): continue
+        end = c + cn
+        if (st == 'cs') == compute:
+            out.append((f'{label}#PHYRE@{k:#x}', st, bytes(ctl), bytes(code)))
     return out
+
+
+def phyre_shaders(d, label):
+    """Phyre graphics code immediately precedes its control section, unaligned in RYHP effects."""
+    return _phyre_programs(d, label, False)
+
+
+def phyre_compute(d, label):
+    """Compute programs have no code header. Their control section names stage 5 at +0x714."""
+    return _phyre_programs(d, label, True)
 
 
 def raw_shaders(d, label, known=()):

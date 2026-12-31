@@ -219,3 +219,58 @@ fn damaged_programs_are_left_out() {
         assert!(found(&out).is_empty(), "{name}");
     }
 }
+
+#[test]
+fn overlapping_program_is_skipped_without_losing_the_next() {
+    use shader_split::extract::phyre::extract_phyre;
+    let mut d = program(ShaderStage::Cs, 1);
+    let mut overlap = program(ShaderStage::Cs, 2);
+    // The second program claims the last byte of the first control section.
+    overlap[256 + 0x704..256 + 0x708].copy_from_slice(&257u32.to_le_bytes());
+    d.extend(overlap);
+    d.extend(program(ShaderStage::Cs, 3));
+    let shaders = extract_phyre(&d, "effect");
+    assert_eq!(shaders.len(), 2);
+    assert_eq!(shaders[0].code[0], 1);
+    assert_eq!(shaders[1].code[0], 3);
+}
+
+#[test]
+fn repeated_kit_offsets_exhaust_the_part_budget_even_for_non_effects() {
+    use shader_split::NEST_DEPTH_LIMIT;
+    use shader_split::extract::phyre::KitScan;
+    let files = vec![(1, b"texture".as_slice(), false); NEST_DEPTH_LIMIT + 1];
+    let (mut index, _) = build_kit(&[&files]);
+    let end = index.len() - 4;
+    for record in index[..end].rchunks_exact_mut(0x38).take(files.len()) {
+        record[10..14].fill(0);
+    }
+    let mut kit = KitScan::new(&index, "archive").unwrap();
+    let mut part = Cursor::new(b"texture");
+    let err = kit
+        .scan_part(0, &mut part, 7, &mut collector(), DEFAULT_MAX_BLOB_BYTES)
+        .unwrap_err();
+    assert!(err.to_string().contains("scan budget"));
+}
+
+#[test]
+fn compressed_effects_share_the_decoded_budget() {
+    use shader_split::extract::phyre::KitScan;
+    let mut effect = b"RYHP".to_vec();
+    effect.extend(CLASS);
+    effect.resize(128 * 1024, 0);
+    let (index, parts) = build_kit(&[&[(1, &effect, true)], &[(2, &effect, true)]]);
+    for limit in [effect.len(), 2 * effect.len()] {
+        let mut kit = KitScan::new(&index, "archive").unwrap();
+        for (i, part) in parts.iter().enumerate() {
+            let result = kit.scan_part(
+                i as u32,
+                &mut Cursor::new(part),
+                part.len() as u64,
+                &mut collector(),
+                limit,
+            );
+            assert_eq!(result.is_ok(), i == 0 || limit == 2 * effect.len());
+        }
+    }
+}

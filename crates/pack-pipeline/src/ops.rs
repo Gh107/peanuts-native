@@ -104,12 +104,12 @@ pub fn pack_version() -> &'static str {
 pub const FEATURES: &[&str] = &[
     "kit.options",
     "kit.recommend",
+    "shader.phyre-compute",
+    "shader.phyre-kit",
     "nvn2.mesh",
     "nvn2.dlss",
     "kit.code_word",
     "kit.guest_vulkan",
-    "shader.phyre-compute",
-    "shader.phyre-kit",
 ];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].

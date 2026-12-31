@@ -240,7 +240,7 @@ fn scan_kit<R: Read + Seek>(
     collector: &mut ShaderCollector,
 ) -> Result<(), SplitError> {
     let index = read_bounded_vec(&mut open(i), "kit!", 0, files[i].2, DEFAULT_MAX_BLOB_BYTES)?;
-    let kit = KitScan::new(&index, label)?;
+    let mut kit = KitScan::new(&index, label)?;
     for (part, f) in kit.parts(parts)? {
         kit.scan_part(
             part,

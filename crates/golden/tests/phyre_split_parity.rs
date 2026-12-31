@@ -48,6 +48,12 @@ fn effect(seed: u32) -> Vec<u8> {
         .enumerate()
     {
         d.extend(program(s, seed + i as u32));
+        if i == 0 {
+            // A damaged compute program reaches back into the vertex program's control.
+            let mut overlap = program(ShaderStage::Cs, 99);
+            overlap[256 + 0x704..256 + 0x708].copy_from_slice(&257u32.to_le_bytes());
+            d.extend(overlap);
+        }
         d.push(0);
     }
     d

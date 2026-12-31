@@ -2926,7 +2926,7 @@ fn scan_directory_file_list(
         }
         if let Some(parts) = kits.parts(idx) {
             check_blob_limit(rel, std::fs::metadata(abs)?.len(), max_blob_bytes)?;
-            let kit = phyre::KitScan::new(&std::fs::read(abs)?, &format!("/{rel}"))?;
+            let mut kit = phyre::KitScan::new(&std::fs::read(abs)?, &format!("/{rel}"))?;
             for (part, i) in kit.parts(parts)? {
                 let f = File::open(&files[i].0)?;
                 let len = f.metadata()?.len();
@@ -3158,7 +3158,7 @@ pub fn scan_switch_romfs<R: Read + Seek>(
             check_blob_limit(rel, entry.size, max_blob_bytes)?;
             let mut index = vec![0u8; entry.size as usize];
             romfs.open_entry(entry)?.read_exact(&mut index)?;
-            let kit = phyre::KitScan::new(&index, &label)?;
+            let mut kit = phyre::KitScan::new(&index, &label)?;
             for (part, i) in kit.parts(parts)? {
                 let e = &entries[i].1;
                 kit.scan_part(part, &mut BufReader::new(romfs.open_entry(e)?), e.size, out, max_blob_bytes)?;
@@ -3692,7 +3692,7 @@ fn scan_nup_files<R: Read + Seek>(
             batch.flush(out, max_blob_bytes)?;
         }
         if let Some(parts) = kits.parts(idx) {
-            let kit = phyre::KitScan::new(&read_nup_file_bytes(nup, rel, f, max_blob_bytes)?, &label)?;
+            let mut kit = phyre::KitScan::new(&read_nup_file_bytes(nup, rel, f, max_blob_bytes)?, &label)?;
             for (part, i) in kit.parts(parts)? {
                 let (part_rel, node) = &files[i];
                 match node.codec {
