@@ -255,19 +255,20 @@ impl Prewarm {
             count: l.count,
         };
         drop(l);
-        let fitting = list::all(&loaded.bytes).filter(|(_, r, key)| f.plans(r, key));
-        let fitting = fitting.count() as u32;
-        self.fitting.store(fitting, Relaxed);
+        let left = list::all(&loaded.bytes).filter(|(_, r, key)| !f.plans(r, key));
+        let (mut mesh, mut other) = (0, 0);
+        for (_, r, _) in left {
+            *(if r.kind == PN_PREWARM_MESH {
+                &mut mesh
+            } else {
+                &mut other
+            }) += 1;
+        }
+        self.fitting.store(loaded.count - mesh - other, Relaxed);
         log(format!(
             "prewarm list {path}: {} pipeline keys ({own} of earlier runs on this device, {seeded} more from the profile's seed list{said}){}",
             loaded.count,
-            match loaded.count - fitting {
-                0 => String::new(),
-                other => format!(
-                    ", {other} of them only for drivers {} vertex input dynamic state: not for this one",
-                    if f.static_input { "with" } else { "without" }
-                ),
-            }
+            left_out(other, mesh, f.static_input)
         ));
         _ = self.loaded.set(loaded);
     }
@@ -960,6 +961,23 @@ pub fn depth_zero(d: &[u8]) -> i32 {
     }
 }
 
+/// The log's words for the records a start leaves out because they are for other drivers, by reason.
+fn left_out(other: u32, mesh: u32, static_input: bool) -> String {
+    let mut said = String::new();
+    if other != 0 {
+        let with = if static_input { "with" } else { "without" };
+        said += &format!(
+            ", {other} of them only for drivers {with} vertex input dynamic state: not for this one"
+        );
+    }
+    if mesh != 0 {
+        said += &format!(
+            ", {mesh} of them mesh pipelines: not for this driver, where mesh draws go through compute"
+        );
+    }
+    said
+}
+
 impl Files {
     /// Whether a start plans with the record: not with one that is in the list for other drivers.
     fn plans(&self, r: &Record, key: &[u8]) -> bool {
@@ -1027,6 +1045,15 @@ mod selection_tests {
             assert!(r.usable(key));
             assert_eq!(key.len(), if static_input { KEY } else { DYNAMIC_KEY });
         }
+    }
+
+    #[test]
+    fn the_log_says_why_records_are_left_out() {
+        assert_eq!(left_out(0, 0, true), "");
+        assert!(left_out(3, 0, true).starts_with(", 3 of them only for drivers with vertex"));
+        let mesh = left_out(0, 2, true);
+        assert!(mesh.starts_with(", 2 of them mesh pipelines") && !mesh.contains("vertex input"));
+        assert!(left_out(3, 2, false).contains("without vertex input"));
     }
 
     #[test]

@@ -28,7 +28,7 @@ use super::startup::{self, BUILDS};
 use super::table::{dispatch_ahead, draw_ahead};
 use super::threads::{start, stay_back};
 use super::workers::{Dispatch, Draw, Pass, WAITED_NS, one, waiting_draws};
-use crate::texture::key_ahead;
+use crate::texture::{key_ahead, vertex_format};
 use rt_gpu_hal::adaptive::{PnBackoffSample, latest_backoff_sample};
 use rt_gpu_hal::guard::{self, PN_GUARD_PREWARM};
 use rt_pso::heavy::pn_heavy_has;
@@ -91,9 +91,17 @@ pub struct PnVkbAheadHost {
     pub captures: bool,
     pub mesh_compute: bool,
     pub static_input: bool,
+    /// It steps an instanced stream every so many instances (`vertexAttributeInstanceRateDivisor`).
+    pub divisor: bool,
 }
 
 impl PnVkbAheadHost {
+    /// Whether this device can have the vertex input of a listed key, which another device may have written: one the driver
+    /// does not know must not reach it. `format`: the device reads attributes of it.
+    fn reads(&self, input: &PnVkbKeyVertex, format: impl Fn(u32) -> bool) -> bool {
+        input_fits(input, self.divisor, format)
+    }
+
     fn now(&self) -> PnVkbAheadNow {
         let mut now = PnVkbAheadNow::default();
         if let Some(f) = self.look {
@@ -686,7 +694,9 @@ impl Run {
         }
         let mut key = Key::of(r.key);
         key.state = key_ahead(key.state);
-        if key.vertex.vin_static == u32::from(ahead.static_input) {
+        if key.vertex.vin_static == u32::from(ahead.static_input)
+            && ahead.reads(&key.vertex, vertex_format)
+        {
             if cache_only {
                 let can_gpl = r.kind == PN_PREWARM_GRAPHICS
                     && host.links()
@@ -733,7 +743,8 @@ impl Run {
             }
             self.done(made);
         } else {
-            add(&self.dropped); // for this driver: the other vertex input form's stays in the list
+            // for this driver: one of the other vertex input form, or with an input this device has not, stays in the list
+            add(&self.dropped);
         }
         true
     }
@@ -808,6 +819,12 @@ impl Run {
 }
 
 /// The shaders of a vertex pipeline's record.
+fn input_fits(input: &PnVkbKeyVertex, divisor: bool, format: impl Fn(u32) -> bool) -> bool {
+    let mut slots = input.vb.iter().filter(|b| b.used != 0);
+    let mut attributes = input.va.iter().filter(|a| a.used != 0);
+    slots.all(|b| divisor || b.divisor <= 1) && attributes.all(|a| format(a.fmt))
+}
+
 fn vertex_stages(ahead: &PnVkbAheadHost, keys: &[u64; 5]) -> Option<Shaders<'static>> {
     let mut all = [None; 8];
     for (to, key) in all.iter_mut().zip(keys).filter(|(_, k)| **k != 0) {
@@ -1193,6 +1210,23 @@ pub unsafe extern "C" fn pn_vkb_ahead_watch(out: *mut c_int) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listed_input_this_device_has_not_is_left_out() {
+        let mut input = PnVkbKeyVertex {
+            vin_static: 1,
+            ..Default::default()
+        };
+        (input.va[2].fmt, input.va[2].used) = (109, 1);
+        input.va[3].fmt = 51; // (unused: its format does not matter)
+        (input.vb[1].used, input.vb[1].divisor) = (1, 1);
+        let knows = |f| f == 109;
+        assert!(input_fits(&input, false, knows));
+        assert!(!input_fits(&input, false, |_| false), "the format");
+        input.vb[1].divisor = 4;
+        assert!(!input_fits(&input, false, knows), "the divisor");
+        assert!(input_fits(&input, true, knows));
+    }
 
     #[test]
     fn loading_counts_toward_the_whole_list_budget() {

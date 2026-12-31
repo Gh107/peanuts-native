@@ -4096,6 +4096,10 @@ typedef struct PnVkbAheadHost {
     bool captures;
     bool mesh_compute;
     bool static_input;
+    /**
+     * It steps an instanced stream every so many instances (`vertexAttributeInstanceRateDivisor`).
+     */
+    bool divisor;
 } PnVkbAheadHost;
 
 /**

@@ -298,7 +298,7 @@ static void pipelines_open(void) {
         .thread = cache_thread, .left = dispatch_left, .capture = capture_layout,
         .classic_pass = classic_pass, .pool_layouts = pool_layouts,
         .ahead = {.look = ahead_look, .shader = ahead_shader, .variant = ahead_variant, .layout = ahead_layout, .mesh_form = ahead_mesh_form, .feeds = ahead_feeds,
-                  .compute_shaders = ahead_compute_shaders, .captures = V.xfb != 0, .mesh_compute = V.memu != 0, .static_input = !V.vin_dyn},
+                  .compute_shaders = ahead_compute_shaders, .captures = V.xfb != 0, .mesh_compute = V.memu != 0, .static_input = !V.vin_dyn, .divisor = V.divisor != 0},
     };
 #undef ENTRY
     pn_vkb_pipelines_open(&h);

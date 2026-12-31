@@ -18,6 +18,7 @@ static uint64_t of_stage(int stage) { return nstage[stage] ? by_stage[stage][bel
 
 static void pipeline_device(uint32_t at) {
     V.push_desc = !one_in(4); V.max_push = one_in(3) ? 8 : 32; V.vin_dyn = !one_in(3); V.fb_loop = below(2); V.depth_clamp = below(2); V.cache_ctl = below(2);
+    V.divisor = 1;   // (the old C made listed pipelines whatever divisors they have)
     V.props.vendorID = 0x5143; V.props.deviceID = 0x43051401; V.props.driverVersion = 512 << 22 | 744 << 12;
     memset(V.props.pipelineCacheUUID, 0x5a, 16);
     vk.vkCreateDescriptorSetLayout = make_set_layout; vk.vkCreatePipelineLayout = make_layout; vk.vkDestroyPipelineLayout = drop_layout;
