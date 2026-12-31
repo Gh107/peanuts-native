@@ -7,23 +7,27 @@ use rt_config::vulkan::{PN_DBG_LIVE_MASK, pn_rt_config_auto_key_is_set};
 use rt_config::{PnEngineConfig, PnGpuFloorPolicy, PnLiveControls};
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char};
+use std::mem::MaybeUninit;
 use std::ptr::{from_ref, null, null_mut};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-struct Published {
-    config: UnsafeCell<PnEngineConfig>,
-    live: PnLiveControls,
-}
+#[repr(transparent)]
+struct Config(UnsafeCell<MaybeUninit<PnEngineConfig>>);
 
-// SAFETY: live controls are atomics; only the compatibility pass writes the configuration, before replay workers read it.
-unsafe impl Sync for Published {}
+// SAFETY: written before `LIVE` publishes it and by the compatibility pass, before replay workers read it.
+unsafe impl Sync for Config {}
 
-static PUBLISHED: OnceLock<Published> = OnceLock::new();
+/// The configuration, zero before publication; vka_rt_config.c adds what the game's profile says.
+#[allow(non_upper_case_globals)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+static g_pn_cfg: Config = Config(UnsafeCell::new(MaybeUninit::zeroed()));
+/// Set once [`g_pn_cfg`] is made.
+static LIVE: OnceLock<PnLiveControls> = OnceLock::new();
 /// One compatibility pass at a time.
 static COMPAT: Mutex<()> = Mutex::new(());
 
-fn from_env(baseline: u32, holds: u64) -> Published {
+fn from_env(baseline: u32, holds: u64) -> (PnEngineConfig, PnLiveControls) {
     let config = rt_config::pn_engine_config_from_env(baseline, holds);
     let mut live = PnLiveControls::new();
     // SAFETY: a local.
@@ -38,31 +42,32 @@ fn from_env(baseline: u32, holds: u64) -> Published {
         config.gpu.chunk_pass_draws,
         config.debug.flags,
     ));
-    Published {
-        config: UnsafeCell::new(config),
-        live,
-    }
+    (config, live)
+}
+
+fn publish((config, live): (PnEngineConfig, PnLiveControls)) -> PnLiveControls {
+    // SAFETY: inside LIVE's one initialization; nothing reads the configuration before it.
+    unsafe { (*g_pn_cfg.0.get()).write(config) };
+    live
 }
 
 /// The first call reads the environment and publishes; later calls change nothing.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 extern "C" fn vka_rt_config_init(baseline: u32, holds: u64) {
     rt_config::pn_rt_env_init();
-    PUBLISHED.get_or_init(|| from_env(baseline, holds));
+    LIVE.get_or_init(|| publish(from_env(baseline, holds)));
 }
 
 /// Null before publication.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 extern "C" fn vka_rt_cfg() -> *const PnEngineConfig {
-    PUBLISHED.get().map_or(null(), |p| p.config.get())
+    LIVE.get().map_or(null(), |_| g_pn_cfg.0.get().cast())
 }
 
 /// Null before publication.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 extern "C" fn vka_rt_live() -> *mut PnLiveControls {
-    PUBLISHED
-        .get()
-        .map_or(null_mut(), |p| from_ref(&p.live).cast_mut())
+    LIVE.get().map_or(null_mut(), |l| from_ref(l).cast_mut())
 }
 
 /// A switch a fix row sets: in the env store, and in the live controls when it is one of them (only then their generation moves).
@@ -74,37 +79,24 @@ unsafe extern "C" fn compat_set(key: *const c_char, val: *const c_char) {
     }
 }
 
-/// The device is known: the fix table's rows for it apply (rt-gpu-hal compat.rs). A switch row sets its switch only where the player
-/// did not, then the configuration is read again. `title` and `tail_release` are the game profile's (vka_rt_config.c), loaded by now;
-/// `DM_NVN_TAIL_RELEASE`, the player's or a row's, wins over the latter (diag `tail_release`).
-///
-/// # Safety
-/// After [`vka_rt_config_init`] and before the replay's workers start. `tag` is null or NUL-terminated.
+/// The device is known (vka_rt_config.c gave the fix table its facts): the table's rows for it apply (rt-gpu-hal compat.rs). A switch
+/// row sets its switch only where the player did not, then the configuration is read again. The profile's `tail_release` follows in C.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-unsafe extern "C" fn vka_rt_config_apply_compat(
-    vendor: u32,
-    device: u32,
-    driver_id: u32,
-    driver_version: u32,
-    tag: *const c_char,
-    title: u64,
-    tail_release: bool,
-) {
-    let Some(published) = PUBLISHED.get() else {
+extern "C" fn vka_rt_config_apply_compat() {
+    if LIVE.get().is_none() {
         return;
-    };
+    }
     // SAFETY: the strings are the config store's or null; no other thread reads the configuration yet.
     unsafe {
         rt_gpu_hal::pn_compat_overrides(vka_rt_str(PnConfigStrId::SpvOverride as u32));
         // the signed kits' tables the launcher names (PnkStore.compat), the game's kit first
         rt_gpu_hal::pn_compat_load_kits(rt_config::pn_rt_env_get(c"DM_COMPAT_KITS".as_ptr()));
         let _one = COMPAT.lock().unwrap_or_else(PoisonError::into_inner);
-        let config = published.config.get();
+        let config = g_pn_cfg.0.get().cast::<PnEngineConfig>();
         rt_gpu_hal::pn_compat_enable(
             (*config).dev.compat,
             vka_rt_str(PnConfigStrId::CompatSkip as u32),
         );
-        rt_gpu_hal::pn_compat_facts(vendor, device, driver_id, driver_version, tag, title);
         if rt_gpu_hal::pn_compat_apply_switches(Some(rt_config::pn_rt_env_get), Some(compat_set))
             != 0
         {
@@ -113,7 +105,6 @@ unsafe extern "C" fn vka_rt_config_apply_compat(
                 (*config).epoch_holds_mask,
             );
         }
-        (*config).draw.tail_release |= tail_release;
     }
     let mut line = [0; 512];
     // SAFETY: the buffer's own size; a line is NUL-terminated in it.
@@ -305,8 +296,7 @@ mod tests {
         l.generation.store(2, Relaxed);
         assert_eq!(lsfg(Some(&l)), lsfg(None));
         l.generation.store(3, Relaxed);
-        let config = UnsafeCell::new(c);
-        assert!(PUBLISHED.set(Published { config, live: l }).is_ok());
+        LIVE.get_or_init(|| publish((c, l)));
         vka_rt_config_init(3, 0);
         assert_eq!(config_now(), c, "a second start changes nothing");
         assert_eq!(vka_rt_config_gpu_floor_beat_default(), 1);
@@ -331,10 +321,9 @@ mod tests {
         let fallback = c"fallback".as_ptr();
         assert_eq!(vka_rt_str_or(u32::MAX, fallback), fallback);
 
-        // no row for this device: only the profile's part changes
+        // no row for this device: nothing changes
         let generation = || live().unwrap().generation.load(Relaxed);
-        compat(2, true);
-        c.draw.tail_release = true;
+        compat(2);
         assert_eq!(config_now(), c);
         assert_eq!(generation(), 3);
 
@@ -342,30 +331,29 @@ mod tests {
         let table = c"id\tmatch\teffect\tvalue\tevidence\tadded\treview\twhy\nchunk\ttitle=0000000000000001\tswitch\tDM_VK_CHUNK_PASS=77\t20261217-152744-2126636-x\t2026-12-17\t2099-12-31\tA test row.\n";
         // SAFETY: NUL-terminated strings.
         unsafe { rt_gpu_hal::pn_compat_load(table.as_ptr(), c"test".as_ptr(), null()) };
-        compat(1, false);
+        compat(1);
         // SAFETY: a NUL-terminated name.
         let set = unsafe { CStr::from_ptr(rt_config::pn_rt_env_get(c"DM_VK_CHUNK_PASS".as_ptr())) };
         assert_eq!(set, c"77");
         assert_eq!(live().unwrap().chunk_pass_draws.load(Relaxed), 77);
         assert_eq!(generation(), 4);
         assert_eq!(vka_rt_red_repeat(), 1);
-        assert!(!config_now().draw.tail_release);
     }
 
     fn config_now() -> PnEngineConfig {
         config(|c| *c).unwrap()
     }
 
-    fn compat(title: u64, tail_release: bool) {
-        // SAFETY: published by the one test that calls this; no driver tag.
-        unsafe { vka_rt_config_apply_compat(1, 2, 3, 4, null(), title, tail_release) };
+    fn compat(title: u64) {
+        // SAFETY: no driver tag.
+        unsafe { rt_gpu_hal::pn_compat_facts(1, 2, 3, 4, null(), title) };
+        vka_rt_config_apply_compat();
     }
 
     #[test]
     fn a_start_reads_the_environment_once() {
-        let mut p = from_env(3, 5);
-        let c = p.config.get_mut();
+        let (c, live) = from_env(3, 5);
         assert_eq!((c.baseline_epoch, c.epoch_holds_mask), (3, 5));
-        assert_eq!(p.live.generation.load(Relaxed), 2);
+        assert_eq!(live.generation.load(Relaxed), 2);
     }
 }
