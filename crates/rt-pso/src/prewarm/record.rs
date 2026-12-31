@@ -119,6 +119,15 @@ impl Key {
         unsafe { std::mem::transmute(all) }
     }
 
+    /// The same state for a driver without vertex input dynamic state, which has the input in the pipeline.
+    pub fn with_input(state: PnVkbKey, vertex: PnVkbKeyVertex) -> Self {
+        let vertex = PnVkbKeyVertex {
+            vin_static: 1,
+            ..vertex
+        };
+        Self { state, vertex }
+    }
+
     pub fn bytes(&self) -> &[u8; KEY] {
         // SAFETY: plain integers without padding.
         unsafe { &*std::ptr::from_ref(self).cast() }

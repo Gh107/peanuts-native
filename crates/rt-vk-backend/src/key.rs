@@ -12,6 +12,7 @@ use crate::state::{Blend, Color, PnVkbState, Polygon};
 use crate::vertex::{PnVkbKeyVertex, PnVkbVertex};
 pub use rt_pso::prewarm::record::{PnVkbKey, PnVkbKeyBlend};
 use rt_rendergraph::draw_texture::pn_rg_topology_class;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// The pixel shader's module in [`PnVkbKey::fs_variant`]: the library's base module (`DMSH_VK_MOD_BASE`).
@@ -384,6 +385,19 @@ fn fill(k: &mut PnVkbKey, f: &PnVkbFacts, pass: &PnVkbPass, state: &PnVkbState) 
     }
 }
 
+thread_local! {
+    /// The input [`pn_vkb_key`] described last on this thread as dynamic state, null after another draw: the replay's, which
+    /// lives as long as the process.
+    static DESCRIBED: Cell<*const PnVkbVertex> = const { Cell::new(std::ptr::null()) };
+}
+
+/// The vertex input of the draw whose key this thread made last, as a driver without vertex input dynamic state has it in
+/// the key: `None` when it is in there already, or was described for another shader than `vertex`.
+pub(crate) fn dynamic_input(vertex: *const PnVkbShader) -> Option<PnVkbKeyVertex> {
+    // SAFETY: null, or the replay's input, which only this thread changes.
+    unsafe { DESCRIBED.get().as_ref() }?.as_key(vertex)
+}
+
 /// Fills a draw's key, zeroed but for `tex_u` and `tex_s`, and describes its vertex input in `v`, unless it is a mesh draw.
 ///
 /// Without [`PN_VKB_DRAW_VERTEX_DYNAMIC`] the vertex input is part of the key: `k` is then the first part of a whole
@@ -400,11 +414,14 @@ pub unsafe extern "C" fn pn_vkb_key(k: *mut PnVkbKey, v: *mut PnVkbVertex, f: *c
         let f = &*f;
         fill(&mut *k, f, &*f.pass, &*f.state);
         if f.flags & PN_VKB_DRAW_MESH != 0 {
+            DESCRIBED.set(std::ptr::null());
             return;
         }
+        let dynamic = f.flags & PN_VKB_DRAW_VERTEX_DYNAMIC != 0;
+        DESCRIBED.set(if dynamic { v } else { std::ptr::null_mut() });
         let v = &mut *v;
         [(*k).vin_u, (*k).vin_s] = v.describe(f, &*f.state, &*f.vertex_host);
-        if f.flags & PN_VKB_DRAW_VERTEX_DYNAMIC == 0 {
+        if !dynamic {
             *k.add(1).cast::<PnVkbKeyVertex>() = v.key;
         }
     }
@@ -421,6 +438,39 @@ mod tests {
         // SAFETY: valid pointers, and no vertex input in the key.
         unsafe { pn_vkb_key(&mut k, &mut PnVkbVertex::default(), &d.facts()) };
         k
+    }
+
+    /// The key a driver without vertex input dynamic state makes of a draw is the one a driver with it keeps for the list.
+    #[test]
+    fn the_input_of_a_dynamic_draw_is_that_of_the_other_drivers_key() {
+        use rt_pso::prewarm::record::Key;
+        let mut d = Draw::new();
+        d.facts.flags |= PN_VKB_DRAW_DIVISOR;
+        d.vs_entry.vin_mask = 1 | 1 << 1 | 1 << 7; // the last one is fed by no attribute
+        d.state.nattr = 2;
+        d.state.attr[..2].copy_from_slice(&[0x2e, 0x2e | 16 << 8 | 3 << 27]);
+        d.state.stream[0] = [32, 0];
+        d.state.stream[3] = [64, 5];
+        let made = |d: &mut Draw, v: &mut PnVkbVertex| {
+            let mut k = Key::of(&[]);
+            // SAFETY: valid pointers, and a whole key.
+            unsafe { pn_vkb_key(std::ptr::from_mut(&mut k).cast(), v, &d.facts()) };
+            k
+        };
+        let mut v = PnVkbVertex::default();
+        let fixed = made(&mut d, &mut v);
+        assert_eq!(fixed.vertex.vin_static, 1);
+        assert!(dynamic_input(&d.vs).is_none(), "it is in the key");
+        d.facts.flags |= PN_VKB_DRAW_VERTEX_DYNAMIC;
+        let mut v = PnVkbVertex::default();
+        let dynamic = made(&mut d, &mut v);
+        assert_eq!(dynamic.vertex, PnVkbKeyVertex::default());
+        assert_eq!(dynamic.state, fixed.state);
+        assert_eq!(dynamic_input(&d.vs), Some(fixed.vertex));
+        assert!(dynamic_input(&d.fs).is_none(), "another shader's");
+        d.facts.flags |= PN_VKB_DRAW_MESH;
+        made(&mut d, &mut v);
+        assert!(dynamic_input(&d.vs).is_none(), "a mesh draw has none");
     }
 
     #[test]

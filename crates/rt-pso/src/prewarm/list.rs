@@ -64,12 +64,21 @@ impl List {
         self.known.has(hash.max(1))
     }
 
-    /// The record at `at` names a shader that is gone: the next save drops it.
+    /// The record at `at` names a shader that is gone: the next save drops it, and those of the same shaders, which a driver
+    /// with the other form of vertex input would make.
     pub fn drop_at(&mut self, at: usize) {
-        if let Some(bad) = self.bytes.get_mut(at + offset_of!(Record, bad)) {
-            *bad = 1;
-            self.dirty = true;
+        let Some((gone, ..)) = self.bytes.get(at..).and_then(Record::read) else {
+            return;
+        };
+        let same = |r: &Record| (r.kind, r.shaders) == (gone.kind, gone.shaders);
+        let places: Vec<usize> = all(&self.bytes)
+            .filter(|(i, r, _)| *i == at || gone.kind == PN_PREWARM_GRAPHICS && same(r))
+            .map(|a| a.0)
+            .collect();
+        for i in places {
+            self.bytes[i + offset_of!(Record, bad)] = 1;
         }
+        self.dirty = true;
     }
 
     /// The file's bytes with the newest `keep` records (0: all), and how many they are.
@@ -110,8 +119,12 @@ pub struct Loaded {
 }
 
 /// Mesh pipelines first (one thread makes them), then compute, then graphics, each kind in the order it was first used: at
-/// most `most` places, and how many of them are mesh pipelines.
-pub fn in_order(loaded: &Loaded, most: usize) -> (Vec<usize>, u32) {
+/// most `most` places, and how many of them are mesh pipelines. `fits`: the records this driver can use.
+pub fn in_order(
+    loaded: &Loaded,
+    most: usize,
+    fits: impl Fn(&Record, &[u8]) -> bool,
+) -> (Vec<usize>, u32) {
     let mut places = Vec::new();
     let mut mesh = 0;
     for kind in [PN_PREWARM_MESH, PN_PREWARM_COMPUTE, PN_PREWARM_GRAPHICS] {
@@ -120,7 +133,7 @@ pub fn in_order(loaded: &Loaded, most: usize) -> (Vec<usize>, u32) {
         let left = most - places.len();
         places.extend(
             all(&loaded.bytes)
-                .filter(|(_, r, _)| of(r))
+                .filter(|(_, r, key)| of(r) && fits(r, key))
                 .take(left)
                 .map(|a| a.0),
         );
@@ -190,6 +203,23 @@ mod tests {
             shaders: [shader, 0, 0, 0, 0],
             ..Record::default()
         }
+    }
+
+    #[test]
+    fn a_record_whose_shaders_are_gone_takes_the_other_forms_along() {
+        let of = |shader, len| Record {
+            len,
+            shaders: [shader, 2, 0, 0, 0],
+            ..Record::default()
+        };
+        let mut l = List::default();
+        let key = [0; KEY];
+        for (shader, len) in [(1, DYNAMIC_KEY), (1, KEY), (3, KEY)] {
+            assert!(l.add(of(shader, len as u32), &key[..len]));
+        }
+        l.drop_at(0);
+        let bad: Vec<u8> = all(l.bytes()).map(|(_, r, _)| r.bad).collect();
+        assert_eq!(bad, [1, 1, 0]);
     }
 
     #[test]

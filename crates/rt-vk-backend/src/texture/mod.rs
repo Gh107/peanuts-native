@@ -68,7 +68,7 @@ pub use read::*;
 pub use registry::*;
 pub use samplers::*;
 pub(crate) use scale_marks::stalled as scale_changes_stalled;
-pub(crate) use scratch::key_ahead;
+pub(crate) use scratch::{key_ahead, vertex_format};
 pub use tiled_wb::*;
 pub use upload::*;
 pub use view_formats::*;

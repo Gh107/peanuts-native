@@ -57,7 +57,7 @@ pub struct PnPrewarmHost {
     pub repeat: u32,
 }
 
-/// What there is to make ahead: the list's records, those the runs before used, and their capture pipelines.
+/// What there is to make ahead: the list's records for this driver, those the runs before used, and their capture pipelines.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Known {
     pub records: u32,
@@ -110,6 +110,8 @@ struct Prewarm {
     files: OnceLock<Files>,
     list: Mutex<List>,
     loaded: OnceLock<Loaded>,
+    /// How many of its records this driver can use.
+    fitting: AtomicU32,
     /// Where the records to make start in `loaded`, in their order.
     places: OnceLock<Vec<usize>>,
     used: Mutex<Used>,
@@ -132,6 +134,15 @@ struct Prewarm {
 static STATE: LazyLock<Prewarm> = LazyLock::new(Prewarm::default);
 /// The switch, -1: not read yet.
 static LEARNING: AtomicI32 = AtomicI32::new(-1);
+
+/// Whether the list has the records of drivers with the other form of vertex input too, and a start leaves them out.
+static BOTH_FORMS: AtomicBool = AtomicBool::new(true);
+
+/// Off, the list is as the C wrote and read it (used by the comparison with it).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prewarm_both_forms_set(on: bool) {
+    BOTH_FORMS.store(on, Relaxed);
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -244,9 +255,20 @@ impl Prewarm {
             count: l.count,
         };
         drop(l);
+        let left = list::all(&loaded.bytes).filter(|(_, r, key)| !f.plans(r, key));
+        let (mut mesh, mut other) = (0, 0);
+        for (_, r, _) in left {
+            *(if r.kind == PN_PREWARM_MESH {
+                &mut mesh
+            } else {
+                &mut other
+            }) += 1;
+        }
+        self.fitting.store(loaded.count - mesh - other, Relaxed);
         log(format!(
-            "prewarm list {path}: {} pipeline keys ({own} of earlier runs on this device, {seeded} more from the profile's seed list{said})",
-            loaded.count
+            "prewarm list {path}: {} pipeline keys ({own} of earlier runs on this device, {seeded} more from the profile's seed list{said}){}",
+            loaded.count,
+            left_out(other, mesh, f.static_input)
         ));
         _ = self.loaded.set(loaded);
     }
@@ -400,6 +422,16 @@ impl Prewarm {
         }
     }
 
+    /// A record of a pipeline this run drew with, as a driver with the other form of vertex input makes it: only for the
+    /// list, which other devices read too.
+    fn made_elsewhere(&self, r: Record, key: &[u8]) {
+        if self.list_path().is_none() {
+            return;
+        }
+        let mut l = lock(&self.list);
+        l.dirty |= l.add(r, key);
+    }
+
     fn made_capture(&self, r: Record, key: &[u8], layout: PnTfLayout) {
         static SAID: Few = Few::new();
         if self.list_path().is_none() || !learning() {
@@ -497,10 +529,13 @@ impl Prewarm {
         if !on || !ready {
             return;
         }
+        let Some(files) = self.files.get() else {
+            return;
+        };
         let from = self.loaded.get().map_or(0, |l| l.bytes.len());
         let l = lock(&self.list);
         for (_, r, key) in list::all(&l.bytes()[from..]) {
-            if r.bad == 0 {
+            if r.bad == 0 && files.plans(&r, key) {
                 self.use_one(r.hash(key), true);
             }
         }
@@ -574,7 +609,9 @@ impl Prewarm {
             } else {
                 loaded.count.min(most)
             };
-            list::in_order(loaded, n as usize)
+            list::in_order(loaded, n as usize, |r, key| {
+                self.files.get().is_none_or(|f| f.plans(r, key))
+            })
         };
         let hash =
             |at: &usize| Record::read(&loaded.bytes[*at..]).map_or(0, |(r, key, _)| r.hash(key));
@@ -736,7 +773,7 @@ pub fn is_ready() -> bool {
 
 pub fn known() -> Known {
     Known {
-        records: STATE.loaded.get().map_or(0, |l| l.count),
+        records: STATE.fitting.load(Relaxed),
         used: lock(&STATE.used).before.len() as u32,
         captures: STATE.captures().len() as u32,
     }
@@ -798,6 +835,24 @@ pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout
         Some(layout) => STATE.made_capture(r, key, *layout),
         None => STATE.made(r, key, ns),
     }
+}
+
+/// The game drew with a vertex pipeline of these shaders whose vertex input is dynamic state here: into the list as a driver
+/// without that state makes it, `vertex` in its key. The list, and a profile's made from it, then serves both kinds of
+/// driver: with keys of the one kind only, Super Mario Odyssey's first start on a Mali-G615 made 12 of 1,525 pipelines
+/// ahead and drew its first scene black.
+pub fn made_with_input(shaders: [u64; 5], state: &PnVkbKey, vertex: PnVkbKeyVertex) {
+    if !BOTH_FORMS.load(Relaxed) {
+        return;
+    }
+    let key = Key::with_input(*state, vertex);
+    let r = Record {
+        kind: PN_PREWARM_GRAPHICS,
+        len: KEY as u32,
+        shaders,
+        ..Record::default()
+    };
+    STATE.made_elsewhere(r, key.bytes());
 }
 
 /// A pipeline was made ahead from the record of `hash` in `ns`. The game has not asked for it yet ([`used`]).
@@ -906,7 +961,29 @@ pub fn depth_zero(d: &[u8]) -> i32 {
     }
 }
 
+/// The log's words for the records a start leaves out because they are for other drivers, by reason.
+fn left_out(other: u32, mesh: u32, static_input: bool) -> String {
+    let mut said = String::new();
+    if other != 0 {
+        let with = if static_input { "with" } else { "without" };
+        said += &format!(
+            ", {other} of them only for drivers {with} vertex input dynamic state: not for this one"
+        );
+    }
+    if mesh != 0 {
+        said += &format!(
+            ", {mesh} of them mesh pipelines: not for this driver, where mesh draws go through compute"
+        );
+    }
+    said
+}
+
 impl Files {
+    /// Whether a start plans with the record: not with one that is in the list for other drivers.
+    fn plans(&self, r: &Record, key: &[u8]) -> bool {
+        !BOTH_FORMS.load(Relaxed) || self.fits(r, key)
+    }
+
     fn fits(&self, r: &Record, key: &[u8]) -> bool {
         match r.kind {
             PN_PREWARM_MESH => !self.mesh_compute,
@@ -919,6 +996,65 @@ impl Files {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+
+    /// A list with a pipeline in both forms of vertex input, as a run with the dynamic state writes it.
+    #[test]
+    fn a_driver_makes_the_records_of_its_own_form_of_vertex_input() {
+        let r = |len: usize| Record {
+            len: len as u32,
+            shaders: [1, 2, 0, 0, 0],
+            ..Record::default()
+        };
+        let mut state = PnVkbKey::default();
+        (state.ncolor, state.samples, state.topo) = (1, 1, 3);
+        let input = Key::with_input(state, PnVkbKeyVertex::default());
+        let dynamic = Key::of(&input.bytes()[..size_of::<PnVkbKey>()]);
+        let dynamic = &dynamic.bytes()[..DYNAMIC_KEY];
+        for static_input in [false, true] {
+            let s = Prewarm::default();
+            _ = s.files.set(Files {
+                list: "/nonexistent/prewarm-test".into(),
+                static_input,
+                ..Files::default()
+            });
+            s.made(r(DYNAMIC_KEY), dynamic, 1);
+            s.made_elsewhere(r(KEY), input.bytes());
+            s.made_elsewhere(r(KEY), input.bytes());
+            assert_eq!(
+                s.new.load(Relaxed),
+                1,
+                "the other form is none of this run's"
+            );
+            let file = lock(&s.list).file(0).unwrap().0;
+            let s = Prewarm {
+                files: s.files,
+                ..Prewarm::default()
+            };
+            s.read_list(s.files.get().unwrap(), &file, true);
+            assert_eq!(s.loaded.get().unwrap().count, 2);
+            assert_eq!(s.fitting.load(Relaxed), 1);
+            // (one place: a record of the other form must not take it)
+            let order = s.plan(&Plan {
+                most: 1,
+                only: false,
+                pick_percent: 12,
+                pick_ms: 50,
+            });
+            assert_eq!(order.count, 1);
+            let (_, r, key) = s.record(0).unwrap();
+            assert!(r.usable(key));
+            assert_eq!(key.len(), if static_input { KEY } else { DYNAMIC_KEY });
+        }
+    }
+
+    #[test]
+    fn the_log_says_why_records_are_left_out() {
+        assert_eq!(left_out(0, 0, true), "");
+        assert!(left_out(3, 0, true).starts_with(", 3 of them only for drivers with vertex"));
+        let mesh = left_out(0, 2, true);
+        assert!(mesh.starts_with(", 2 of them mesh pipelines") && !mesh.contains("vertex input"));
+        assert!(left_out(3, 2, false).contains("without vertex input"));
+    }
 
     #[test]
     fn a_one_record_budget_follows_cost_only_when_enabled() {

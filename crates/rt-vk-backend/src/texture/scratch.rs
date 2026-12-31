@@ -239,6 +239,12 @@ pub(crate) fn key_ahead(key: PnVkbKey) -> PnVkbKey {
     }
 }
 
+/// Whether this device can read vertex attributes of the format. Without a device to ask, yes.
+pub(crate) fn vertex_format(format: u32) -> bool {
+    const VERTEX_BUFFER: u32 = 0x40;
+    tex().is_none_or(|t| t.buffer_features(format as i32) & VERTEX_BUFFER != 0)
+}
+
 fn with_depth_of(mut key: PnVkbKey, mut features: impl FnMut(i32) -> u32) -> PnVkbKey {
     for format in [&mut key.dfmt, &mut key.sfmt] {
         *format = depth_twin(*format as i32, &mut features) as u32;
