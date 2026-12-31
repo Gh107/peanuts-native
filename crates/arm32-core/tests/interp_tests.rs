@@ -1330,6 +1330,16 @@ fn split_thumb_fetch_reports_missing_halfword() {
     assert_eq!((s.halt_info, s.r[15], s.it_state), (0x2000, 0x1FFE, 0x08));
 }
 
+/// A stop request is a poll point at every instruction: `run` halts `Poll` before running anything.
+#[test]
+fn a_stop_request_halts_before_the_next_instruction() {
+    let r = a32(&[0xE3A0_0001], |s, _| s.halt_req = 1); // mov r0, #1
+    assert_eq!(r.halt, HaltReason::Poll);
+    assert_eq!((r.s.r[0], r.s.r[15], r.s.halt_info), (0, CODE, 0));
+    let r = a32(&[0xE3A0_0001], |_, _| {});
+    assert_eq!((r.halt, r.s.r[0]), (HaltReason::Svc, 1));
+}
+
 /// Ordered loads/stores/exclusives invoke the acquire/release `GuestMemory` methods.
 #[test]
 fn ordered_memory_methods_are_invoked() {

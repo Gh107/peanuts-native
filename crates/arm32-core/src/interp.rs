@@ -288,8 +288,8 @@ fn term(state: &GuestState, vals: &[u128], t: &Terminator) -> Flow {
 }
 
 /// Runs from `state.r[15]` (arm32.md §4.9) and returns why it stopped: a halt (as `state.halt_reason`), `Poll` when
-/// `budget` instructions have run, or `None` when it reached an entry of `code` outside an IT block after at least
-/// one instruction, where translated code takes over.
+/// `budget` instructions have run or `halt_req` is set, or `None` when it reached an entry of `code` outside an IT
+/// block after at least one instruction, where translated code takes over.
 pub fn run(
     state: &mut GuestState,
     mem: &mut dyn GuestMemory,
@@ -307,7 +307,8 @@ pub fn run(
             state.halt_info = 0;
             return HaltReason::None;
         }
-        if done >= budget {
+        // a poll point at every instruction (arm32.md §3.5)
+        if done >= budget || state.halt_req != 0 {
             return halt(state, HaltReason::Poll, 0, here, it);
         }
         if !thumb && pc & 3 != 0 {
@@ -362,12 +363,68 @@ pub fn run(
             } => return halt(state, reason, info, resume, resume_it),
             Flow::Fault(f) => {
                 // the state before the faulting instruction (arm32.md §3.6)
-                *state = before;
+                restore_arch(state, &before);
                 return halt(state, HaltReason::Fault, f.addr, here, it);
             }
         }
         done += 1;
     }
+}
+
+/// Puts back the architectural part of `state` (up to 0x180, arm32.md §2) from `before`. The runtime part stays as it
+/// is, so a stop request that another thread stored into `halt_req` during the instruction is kept.
+fn restore_arch(state: &mut GuestState, before: &GuestState) {
+    // Every field is named, so a new one does not compile until it is placed on one side.
+    let GuestState {
+        r,
+        nzcv,
+        qge,
+        fpscr,
+        fpexc,
+        tpidrurw,
+        tpidruro,
+        thumb,
+        it_state,
+        excl_valid,
+        excl_size,
+        excl_addr,
+        excl_val,
+        halt_reason,
+        halt_info,
+        _arch_rsvd,
+        v,
+        guest_base: _,
+        hash_table: _,
+        ring: _,
+        dispatcher: _,
+        exit_stub: _,
+        hash_shift: _,
+        ring_index: _,
+        halt_req: _,
+        _rt_pad: _,
+        cnt_scale: _,
+        cnt_offset: _,
+        host_sp: _,
+        host_fpcr: _,
+        _rt_rsvd: _,
+    } = *before;
+    state.r = r;
+    state.nzcv = nzcv;
+    state.qge = qge;
+    state.fpscr = fpscr;
+    state.fpexc = fpexc;
+    state.tpidrurw = tpidrurw;
+    state.tpidruro = tpidruro;
+    state.thumb = thumb;
+    state.it_state = it_state;
+    state.excl_valid = excl_valid;
+    state.excl_size = excl_size;
+    state.excl_addr = excl_addr;
+    state.excl_val = excl_val;
+    state.halt_reason = halt_reason;
+    state.halt_info = halt_info;
+    state._arch_rsvd = _arch_rsvd;
+    state.v = v;
 }
 
 fn set_pc(state: &mut GuestState, key: Key, it: ItState) {
@@ -1188,4 +1245,34 @@ fn crc32(acc: u32, value: u32, n: u32, castagnoli: bool) -> u32 {
         }
     }
     crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fault puts back the architectural part and keeps the runtime part, `halt_req` included.
+    #[test]
+    fn a_fault_restores_only_the_architectural_part() {
+        let mut before = GuestState::new();
+        before.r[3] = 0x33;
+        before.v[15][1] = 0x55;
+        before.excl_valid = 1;
+        let mut state = before.clone();
+        state.r[3] = 0x44;
+        state.v[15][1] = 0x66;
+        state.excl_valid = 0;
+        state.halt_req = 1;
+        state.ring_index = 0x18;
+        state.host_fpcr = 0x7;
+        restore_arch(&mut state, &before);
+        assert_eq!(
+            (state.r[3], state.v[15][1], state.excl_valid),
+            (0x33, 0x55, 1)
+        );
+        assert_eq!(
+            (state.halt_req, state.ring_index, state.host_fpcr),
+            (1, 0x18, 0x7)
+        );
+    }
 }

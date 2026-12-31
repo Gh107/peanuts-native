@@ -637,11 +637,13 @@ the interpreter have one semantic definition.
 
 - **Decoding.** `CodeSource` supplies instruction bytes.
 - **Running.** It runs until it reaches a key present in the runtime's entry table with `it_state == 0`, or until a
-  halt or `budget` instructions.
+  halt or `budget` instructions. Every instruction boundary is a poll point (§3.5): with `halt_req` set, it halts
+  `Poll` before the next instruction.
 - **At every block boundary,** it reads and writes `GuestState` exactly as §2 defines it.
-- **Faults.** `run` lowers one instruction per block and restores `GuestState` (all registers, PC, ITSTATE and flags)
-  to before the faulting instruction. Single-access instructions leave memory untouched; multi-access stores (`STM`,
-  `PUSH`, `VSTM`, `VSTn`) may leave earlier stores visible (§3.6).
+- **Faults.** `run` lowers one instruction per block and restores the architectural part of `GuestState` (up to
+  0x180: all registers, PC, ITSTATE, flags and the monitor) to before the faulting instruction. The runtime part
+  stays, so a stop request stored into `halt_req` during the access is kept. Single-access instructions leave memory
+  untouched; multi-access stores (`STM`, `PUSH`, `VSTM`, `VSTn`) may leave earlier stores visible (§3.6).
 
 **Resuming after a fault in translated code**
 
