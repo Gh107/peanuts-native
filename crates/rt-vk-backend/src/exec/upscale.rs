@@ -452,7 +452,6 @@ pub(crate) const PN_VKB_DLSS_W_MDC: u32 = 4;
 pub(crate) const PN_VKB_DLSS_W_MDA0: u32 = 5;
 pub(crate) const PN_VKB_DLSS_W_LUMA0: u32 = 7;
 pub(crate) const PN_VKB_DLSS_W_H0: u32 = 9;
-pub(crate) const PN_VKB_DLSS_W_COUNT: u32 = 11;
 
 /// Snapdragon GSR2 3-pass tuning parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1539,6 +1538,7 @@ pub unsafe fn pn_vkb_upscale_ready(h: &PnVkbDlssHost) -> c_int {
 /// # Safety
 ///
 /// `h` has valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, and `d` is a live destination image.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn pn_vkb_upscale_scale(
     h: &PnVkbDlssHost,
     cmd: *mut c_void,
@@ -1587,6 +1587,7 @@ pub unsafe fn pn_vkb_upscale_scale(
 /// # Safety
 ///
 /// `h` has valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, `o` is a live `PDlss`, and `s`/`d` are live images.
+#[allow(clippy::too_many_arguments)]
 pub unsafe fn pn_vkb_upscale_run(
     h: &PnVkbDlssHost,
     cmd: *mut c_void,
@@ -2398,7 +2399,6 @@ pub unsafe extern "C" fn pn_vkb_fsr3_plan_eval(
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use std::ptr::null;
 
     #[derive(Clone, Debug, PartialEq)]
     struct RecordedPass {
@@ -2429,7 +2429,7 @@ mod tests {
         features_rgba16f: u32,
         features_other: u32,
         fail_wimg_slot: Option<u32>,
-        wimg_sizes: [(u32, u32); PN_VKB_DLSS_W_COUNT as usize],
+        wimg_sizes: [(u32, u32); 11],
         wimg_calls: Vec<(u32, u32, u32)>,
         barriers: usize,
         passes: Vec<RecordedPass>,

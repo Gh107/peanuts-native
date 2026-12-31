@@ -18,6 +18,8 @@ const FILE: &CStr = c"dlss.rs";
 const INPUTS: usize = 4;
 const BINDINGS: usize = INPUTS + 2;
 const PUSH: u32 = 128;
+/// The work images (`PN_VKB_DLSS_W_*` of exec/upscale.rs).
+const PN_VKB_DLSS_W_COUNT: usize = 11;
 const USAGE_SAMPLED: u32 = 4;
 
 fn kind(binding: usize) -> i32 {
@@ -31,14 +33,14 @@ struct Engine {
     /// Nearest, then linear.
     samplers: [u64; 2],
     /// Each work image with the size asked for.
-    images: [Option<([u32; 2], Texture)>; PN_VKB_DLSS_W_COUNT as usize],
+    images: [Option<([u32; 2], Texture)>; PN_VKB_DLSS_W_COUNT],
 }
 
 static ENGINE: Mutex<Engine> = Mutex::new(Engine {
     layout: 0,
     pipes: [0; PN_VKB_DLSS_NPIPE],
     samplers: [0; 2],
-    images: [const { None }; PN_VKB_DLSS_W_COUNT as usize],
+    images: [const { None }; PN_VKB_DLSS_W_COUNT],
 });
 
 impl Engine {
