@@ -159,6 +159,14 @@ public final class SaveCloudBridge {
         }
     }
 
+    public static void keepPrevious(Context c, String uid, String title, String provider,
+                                    File archive, String expectedHash) throws IOException {
+        Game game = findGame(c, title);
+        if (game == null) throw new IOException("Game is not in the library.");
+        SaveCloudArchive.keepPrevious(archive, SaveUi.appBackups(c, game), SaveUi.stamp(), provider,
+                uid, expectedHash, SaveBack.kept(c, game.titleId));
+    }
+
     public static List<String> cloudConfiguredHint() { return Collections.emptyList(); }
 
     private static void deleteTree(File f) {

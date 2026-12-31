@@ -43,6 +43,11 @@ public final class CloudSaveSystemJvmTest {
         CloudSaveState.LocalSnapshot l2 = new CloudSaveState.LocalSnapshot(H2, 120, 4, 2000);
         CloudSaveEntry r1 = new CloudSaveEntry(TID, 100, 1000, H1, "Thor", 3, "");
         CloudSaveEntry r2 = new CloudSaveEntry(TID, 120, 2000, H2, "RG406V", 4, "");
+        check(CloudSaveState.sameRemote(null, null), "still absent");
+        check(!CloudSaveState.sameRemote(null, r1), "a cloud save appeared");
+        check(!CloudSaveState.sameRemote(r1, null), "a cloud save disappeared");
+        check(!CloudSaveState.sameRemote(r1, r2), "cloud version changed");
+        check(CloudSaveState.sameRemote(r1, new CloudSaveEntry(TID, 100, 1000, H1, "Thor", 3, "")), "same version");
         CloudSaveEntry r3 = new CloudSaveEntry(TID, 150, 3000, H3, "PC", 5, "");
         CloudSaveState.LedgerEntry base = new CloudSaveState.LedgerEntry(H1, 1000, 100, H1, 1000_000L, "Thor");
 

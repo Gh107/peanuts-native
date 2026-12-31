@@ -438,7 +438,7 @@ public final class CloudSavesHubPage {
                 if (st != CloudSaveState.Status.LOCAL_ONLY && st != CloudSaveState.Status.LOCAL_NEWER) continue;
                 try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, g.titleId, backend.maxSaveBytes(), local)) {
                     CloudSaveEntry meta = new CloudSaveEntry(g.titleId, zip.file.length(), local.modifiedEpochSec, local.sha256, Build.MODEL, local.fileCount, "");
-                    CloudSaveBackend.Result<Void> result = backend.upload(app, uid, g.titleId, zip.file, meta);
+                    CloudSaveBackend.Result<Void> result = CloudUpload.publish(app, backend, uid, remotes.get(g.titleId), zip.file, meta);
                     if (!result.ok) {
                         failed++;
                     } else if (result.unverifiedUpload) {

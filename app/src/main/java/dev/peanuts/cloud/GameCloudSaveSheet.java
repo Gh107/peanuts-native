@@ -133,32 +133,28 @@ public final class GameCloudSaveSheet {
                 pickBackend(a, choices, titleId, gameName, uid, changed);
             })), 4, PUi.fill());
         }
-        if (status == CloudSaveState.Status.CONFLICT) {
-            if (backend.has(CloudSaveCapability.UPLOAD) && local.exists && !local.running) {
-                PUi.add(actions, PUi.button(a, CloudSaveText.KEEP_LOCAL, PUi.Kind.PRIMARY, Feel.button(v -> {
-                    if (holder[0] != null) holder[0].dismiss();
-                    doUpload(a, backend, titleId, gameName, uid, local, changed);
-                })), 6, PUi.fill());
-            }
-            if (backend.has(CloudSaveCapability.DOWNLOAD) && remote != null && !local.running) {
-                PUi.add(actions, PUi.button(a, CloudSaveText.USE_CLOUD, PUi.Kind.TONAL, Feel.button(v -> {
-                    if (holder[0] != null) holder[0].dismiss();
-                    doDownload(a, backend, titleId, gameName, uid, remote, changed);
-                })), 6, PUi.fill());
-            }
-        } else {
-            if (backend.has(CloudSaveCapability.UPLOAD) && local.exists && !local.running) {
-                PUi.add(actions, PUi.button(a, CloudSaveText.UPLOAD_SAVE, PUi.Kind.PRIMARY, Feel.button(v -> {
-                    if (holder[0] != null) holder[0].dismiss();
-                    doUpload(a, backend, titleId, gameName, uid, local, changed);
-                })), 6, PUi.fill());
-            }
-            if (backend.has(CloudSaveCapability.DOWNLOAD) && remote != null && !local.running) {
-                PUi.add(actions, PUi.button(a, CloudSaveText.DOWNLOAD_SAVE, PUi.Kind.TONAL, Feel.button(v -> {
-                    if (holder[0] != null) holder[0].dismiss();
-                    doDownload(a, backend, titleId, gameName, uid, remote, changed);
-                })), 6, PUi.fill());
-            }
+        boolean conflict = status == CloudSaveState.Status.CONFLICT;
+        boolean preferCloud = status == CloudSaveState.Status.CLOUD_NEWER || status == CloudSaveState.Status.CLOUD_ONLY;
+        boolean available = !local.running && !local.busy;
+        if (available && remote != null && backend.has(CloudSaveCapability.DOWNLOAD)) {
+            PUi.add(actions, PUi.button(a, conflict ? CloudSaveText.USE_CLOUD : CloudSaveText.DOWNLOAD_SAVE,
+                    preferCloud ? PUi.Kind.PRIMARY : PUi.Kind.TONAL, Feel.button(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                doDownload(a, backend, titleId, gameName, uid, remote, changed);
+            })), 6, PUi.fill());
+        }
+        if (available && !local.sha256.isEmpty() && backend.has(CloudSaveCapability.UPLOAD)) {
+            boolean ask = conflict || status == CloudSaveState.Status.CLOUD_NEWER;
+            PUi.add(actions, PUi.button(a, conflict ? CloudSaveText.KEEP_LOCAL : CloudSaveText.UPLOAD_SAVE,
+                    ask ? PUi.Kind.TONAL : PUi.Kind.PRIMARY, Feel.button(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                Runnable upload = () -> doUpload(a, backend, titleId, gameName, uid, local, remote, changed);
+                if (ask) {
+                    PUi.confirmDanger(a, CloudSaveText.REPLACE_TITLE,
+                            (conflict ? CloudSaveText.DIFFERENT_SAVES : CloudSaveText.NEWER_CLOUD)
+                                    + ". " + CloudSaveText.REPLACE_BODY, CloudSaveText.REPLACE, upload);
+                } else upload.run();
+            })), 6, PUi.fill());
         }
         if (backend.has(CloudSaveCapability.DELETE) && remote != null) {
             PUi.add(actions, PUi.button(a, CloudSaveText.DELETE_CLOUD, PUi.Kind.DANGER, Feel.button(v -> {
@@ -189,7 +185,7 @@ public final class GameCloudSaveSheet {
     }
 
     private static void doUpload(Activity a, CloudSaveBackend backend, String titleId, String gameName, String uid,
-                                 SaveCloudBridge.LocalInfo local, Runnable changed) {
+                                 SaveCloudBridge.LocalInfo local, CloudSaveEntry remote, Runnable changed) {
         AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.UPLOADING).setCancelable(false).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
@@ -197,7 +193,7 @@ public final class GameCloudSaveSheet {
             try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, titleId, backend.maxSaveBytes(), local)) {
                 CloudSaveEntry meta = new CloudSaveEntry(titleId, zip.file.length(), local.modifiedEpochSec, local.sha256,
                         Build.MODEL, local.fileCount, "");
-                CloudSaveBackend.Result<Void> r = backend.upload(app, uid, titleId, zip.file, meta);
+                CloudSaveBackend.Result<Void> r = CloudUpload.publish(app, backend, uid, remote, zip.file, meta);
                 if (!r.ok || r.unverifiedUpload) {
                     msg = r.message;
                 } else {

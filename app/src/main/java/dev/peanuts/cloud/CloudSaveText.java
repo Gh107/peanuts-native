@@ -33,6 +33,11 @@ public final class CloudSaveText {
     public static final String DOWNLOAD_SAVE = "Download save";
     public static final String KEEP_LOCAL = "Keep local (upload)";
     public static final String USE_CLOUD = "Use cloud (download)";
+    public static final String REPLACE_TITLE = "Replace cloud save?";
+    public static final String DIFFERENT_SAVES = "The local and cloud saves differ";
+    public static final String NEWER_CLOUD = "The cloud save is newer";
+    public static final String REPLACE_BODY = "Upload this device's save instead? You can recover the previous cloud copy on this device under Restore saves.";
+    public static final String REPLACE = "Replace cloud save";
     public static final String DELETE_CLOUD = "Delete from cloud";
     public static final String DELETE_CLOUD_TITLE = "Delete cloud save?";
     public static final String DELETE_CLOUD_BODY = "Removes only the cloud copy. Your local save on this device stays untouched.";

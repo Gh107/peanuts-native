@@ -71,7 +71,7 @@ class Wiring(unittest.TestCase):
         listing = bulk.index('CloudSaveState.listed(lr.ok, lr.value)')
         guard = bulk.index('if (remotes == null)', listing)
         stop = bulk.index('return;', guard)
-        for action in ('CloudSaveLedger.load(', 'SaveCloudBridge.exportZip(', 'backend.upload('):
+        for action in ('CloudSaveLedger.load(', 'SaveCloudBridge.exportZip(', 'CloudUpload.publish('):
             self.assertLess(stop, bulk.index(action))
 
     def test_secondary_saves_use_the_game_lock(self):
@@ -95,6 +95,19 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('CloudSaveStore.activeBackendId', open_fn, 'opening hub or provider view must not overwrite global default backend')
         sheet = (CLOUD / 'GameCloudSaveSheet.java').read_text(encoding='utf-8')
         self.assertIn('public static void openForBackend(', sheet)
+
+    def test_all_uploads_protect_the_previous_version(self):
+        for name in ('GameCloudSaveSheet', 'CloudSavesHubPage', 'CloudSaveAutoSync'):
+            src = (CLOUD / (name + '.java')).read_text(encoding='utf-8')
+            self.assertIn('CloudUpload.publish(', src)
+            self.assertNotIn('backend.upload(', src)
+        publish = (CLOUD / 'CloudUpload.java').read_text(encoding='utf-8')
+        for check in ('if (!read.ok) return read;', 'SaveCloudBridge.keepPrevious(', 'CloudSaveState.sameRemote('):
+            self.assertLess(publish.index(check), publish.index('backend.upload('))
+        sheet = (CLOUD / 'GameCloudSaveSheet.java').read_text(encoding='utf-8')
+        self.assertIn('boolean ask = conflict || status == CloudSaveState.Status.CLOUD_NEWER', sheet)
+        self.assertIn('PUi.confirmDanger(a, CloudSaveText.REPLACE_TITLE', sheet)
+        self.assertIn('preferCloud ? PUi.Kind.PRIMARY : PUi.Kind.TONAL', sheet)
 
 
 if __name__ == '__main__':

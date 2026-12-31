@@ -129,6 +129,69 @@ public final class SaveCloudArchive implements AutoCloseable {
         }
     }
 
+    /** Publish a verified Peanuts backup in Restore saves without touching the live save. */
+    static void keepPrevious(File zip, File backups, String stamp, String provider, String uid,
+                             String expectedHash, java.util.Set<String> kept) throws IOException {
+        if (uid == null || !uid.matches("[0-9a-f]{32}") || !provider.matches("[a-z0-9_-]+"))
+            throw new IOException("Invalid cloud save owner.");
+        Files.createDirectories(backups.toPath());
+        File stage = Files.createTempDirectory(backups.toPath(), ".cloud-").toFile();
+        try {
+            try (InputStream in = new FileInputStream(zip)) {
+                SaveZip.unpack(in, stage);
+            }
+            File root = SaveZip.importRoot(stage);
+            File incoming = new File(stage, root.getName() + SaveStore.MANIFEST);
+            if (!incoming.isFile() || !stage.equals(root.getParentFile()))
+                throw new IOException("The previous cloud save has no backup manifest.");
+            SaveStore.Manifest manifest = SaveStore.scan(root);
+            SaveStore.Manifest declared = SaveStore.readManifest(incoming);
+            if (declared.layout != 2 || declared.diff(manifest) != null)
+                throw new IOException("The cloud backup does not match its manifest.");
+            Map<String, File> parts = new TreeMap<>();
+            for (String path : manifest.entries.keySet()) {
+                if (path.indexOf('/') >= 0) continue;
+                File child = new File(root, path);
+                if (!child.isDirectory() || !(SaveStore.MAIN.equals(path) || SaveStore.DEVICE.equals(path)))
+                    throw new IOException("Unexpected cloud backup layout.");
+                parts.put(path, child);
+            }
+            Info actual = inspect(parts);
+            if (actual.sha256.isEmpty() || (!expectedHash.isEmpty() && !expectedHash.equals(actual.sha256)))
+                throw new IOException("Could not verify the previous cloud save. Upload stopped.");
+
+            // The cloud manifest's paths and account name came from another device.
+            manifest.user = uid;
+            manifest.who = SaveStore.userName(uid);
+            String suffix = "-cloud-" + provider;
+            String version = "-" + actual.sha256 + suffix;
+            java.util.List<SaveStore.Backup> previous = SaveStore.list(backups);
+            for (SaveStore.Backup b : previous) {
+                if (b.name.endsWith(version) && uid.equals(b.user)
+                        && manifest.diff(SaveStore.source(b.dir).manifest) == null) return;
+            }
+            String name = stamp + "-" + java.util.UUID.randomUUID() + version;
+            File to = new File(backups, name);
+            File mf = new File(backups, name + SaveStore.MANIFEST);
+            SaveStore.writeManifest(manifest, mf);
+            if (!root.renameTo(to)) {
+                mf.delete();
+                throw new IOException("Could not keep the previous cloud save.");
+            }
+            // Keep the new copy and two earlier ones per service and player, plus pinned copies.
+            int earlier = 0;
+            for (SaveStore.Backup b : previous) {
+                if (!uid.equals(b.user) || kept.contains(b.name)) continue;
+                if (!b.name.matches("[0-9]{8}-[0-9]{6}-[0-9a-f-]{36}-[0-9a-f]{64}" + suffix)) continue;
+                if (++earlier <= 2) continue;
+                SaveStore.deleteTree(b.dir);
+                new File(backups, b.name + SaveStore.MANIFEST).delete();
+            }
+        } finally {
+            SaveStore.deleteTree(stage);
+        }
+    }
+
     private static String hex(byte[] b) {
         char[] h = "0123456789abcdef".toCharArray();
         char[] out = new char[b.length * 2];

@@ -47,6 +47,9 @@ For [unquoted WebDAV listing tags](../reference/services.md#unquoted-webdav-list
 Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, you can choose
 **Keep local (upload)** or **Use cloud (download)**.
 
+When **Cloud is newer**, **Download save** is the main action. Uploading over a newer or conflicting cloud
+save asks you to confirm **Replace cloud save?** first.
+
 ## Automatic sync and batch actions
 
 - **Upload saves after playing** is off by default. When enabled, it uploads only when the local save is newer and has no
@@ -61,6 +64,9 @@ Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, 
 
 - While **Downloading save** is on screen, tap **Cancel** or go back to leave the local save unchanged.
   Once **Restoring save** appears, let the restore finish.
+- Before replacing a cloud save, Peanuts downloads and verifies the previous copy. If this fails, the upload stops.
+  Find the last three copies per game, player and service under **Restore saves** on the uploading device.
+  They are marked **previous cloud save** and use app storage. Uninstalling the app removes them.
 - **Automatic local backup before download**: Restoring a cloud save runs through `SaveStore.restore`, which backs up your
   current local save first (`-before-restore`) and rejects zip-slip archives.
 - **Game lock check**: Uploads and downloads are refused while a game runs and holds its save lock (**Stop the game before

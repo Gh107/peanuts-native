@@ -18,6 +18,13 @@ public final class CloudSaveState {
         return index;
     }
 
+    static boolean sameRemote(CloudSaveEntry expected, CloudSaveEntry current) {
+        if (expected == null || current == null) return expected == current;
+        return expected.titleId.equals(current.titleId) && expected.sizeBytes == current.sizeBytes
+                && expected.modifiedEpochSec == current.modifiedEpochSec && expected.sha256.equals(current.sha256)
+                && expected.unverifiedArchive == current.unverifiedArchive && expected.rawInfo.equals(current.rawInfo);
+    }
+
     public enum Status {
         EMPTY,
         LOCAL_ONLY,

@@ -88,7 +88,7 @@ public final class CloudSaveAutoSync {
             try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, titleId, backend.maxSaveBytes(), local)) {
                 CloudSaveEntry meta = new CloudSaveEntry(titleId, zip.file.length(), local.modifiedEpochSec, local.sha256,
                         Build.MODEL, local.fileCount, "");
-                CloudSaveBackend.Result<Void> up = backend.upload(app, uid, titleId, zip.file, meta);
+                CloudSaveBackend.Result<Void> up = CloudUpload.publish(app, backend, uid, remote, zip.file, meta);
                 if (!up.ok) {
                     Log.w(TAG, "auto-sync upload failed (" + backend.id() + "): " + up.errorCode);
                     return;
