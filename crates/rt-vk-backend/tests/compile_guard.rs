@@ -700,7 +700,10 @@ fn shared_compiler_list_uses_the_native_path_separator() {
     let dir = Path::new("cache").join("game");
     let custom = dir.join("vk_pipelines-installed-fp0.bin");
     let system = dir.join("vk_pipelines-fp0.bin");
-    assert_eq!(shared_base(custom.to_str().unwrap()), system.to_str().unwrap());
+    assert_eq!(
+        shared_base(custom.to_str().unwrap()),
+        system.to_str().unwrap()
+    );
 }
 
 #[test]
