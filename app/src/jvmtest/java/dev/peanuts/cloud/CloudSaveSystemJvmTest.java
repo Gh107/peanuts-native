@@ -239,6 +239,9 @@ public final class CloudSaveSystemJvmTest {
                     int id = generation.incrementAndGet();
                     if (validator.get() != 2) ex.getResponseHeaders().set("ETag",
                             (validator.get() == 1 ? "W/" : "") + "\"v" + id + "\"");
+                } else {
+                    // A strong tag on the metadata PUT says nothing about the ZIP.
+                    ex.getResponseHeaders().set("ETag", "\"metadata\"");
                 }
                 ex.sendResponseHeaders(201, -1);
                 ex.close();
@@ -316,7 +319,7 @@ public final class CloudSaveSystemJvmTest {
             archive.deleteOnExit();
             Files.write(archive.toPath(), zip);
             CloudSaveEntry meta = new CloudSaveEntry(TID, zip.length, 1700003333L, H3, "Thor", 4, "");
-            client.upload(UID, TID, archive, meta);
+            check(client.upload(UID, TID, archive, meta), "strong ZIP tag needs no upload warning");
             check(mkcolCount.get() >= 2, "mkcol created prefix and user dir");
 
             List<CloudSaveEntry> listed = client.list(UID);
@@ -337,7 +340,7 @@ public final class CloudSaveSystemJvmTest {
             expectUnverified(client.list(UID).get(0), H3, zip.length);
             for (int mode : new int[]{1, 2}) {
                 validator.set(mode);
-                client.upload(UID, TID, archive, meta);
+                check(!client.upload(UID, TID, archive, meta), "warn on weak or missing ZIP tag");
                 expectUnverified(client.list(UID).get(0), H3, zip.length);
             }
             check(zipDownloads.get() == beforeList, "listing never downloads a ZIP");

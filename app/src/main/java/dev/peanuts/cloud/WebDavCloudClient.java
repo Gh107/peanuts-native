@@ -514,7 +514,8 @@ public final class WebDavCloudClient {
         }
     }
 
-    public void upload(String uid, String titleId, java.io.File archive, CloudSaveEntry meta) throws IOException {
+    /** Returns whether the successful ZIP upload supplied a strong ETag. Upload failures throw. */
+    public boolean upload(String uid, String titleId, java.io.File archive, CloudSaveEntry meta) throws IOException {
         if (!CloudSaveEntry.validTitleId(titleId)) throw new IllegalArgumentException("invalid title id");
         if (archive == null || archive.length() == 0) throw new IOException("empty save archive");
         if (archive.length() > MAX_SAVE_BYTES) throw new IOException("save archive exceeds limit");
@@ -527,6 +528,7 @@ public final class WebDavCloudClient {
             byte[] metaBytes = CloudJson.write(meta.toMetaJson(version)).getBytes(StandardCharsets.UTF_8);
             put(dirUrl(u) + "/" + upper + ".meta.json", "application/json", null, metaBytes);
         }
+        return !version.isEmpty();
     }
 
     private String put(String url, String contentType, java.io.File archive, byte[] data) throws IOException {

@@ -38,9 +38,11 @@ Every check compares the local save hash, the remote copy, and the last synced b
 | **Synced** | Local save and cloud copy match the last synced baseline |
 | **Local is newer** | Only the local save changed since the last sync |
 | **Cloud is newer** | Only the cloud copy changed since the last sync |
-| **Conflict** | Both local and cloud saves changed since the last sync |
+| **Conflict** | Both saves changed or Peanuts cannot verify the cloud copy |
 
-When both sides changed, Peanuts never overwrites either save silently. It opens **Both saves changed** and lets you choose
+If your WebDAV server returns a weak ETag or none at all, **Conflict** can persist after a successful upload.
+
+Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, you can choose
 **Keep local (upload)** or **Use cloud (download)**.
 
 ## Automatic sync and batch actions

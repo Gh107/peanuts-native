@@ -29,6 +29,9 @@ public interface CloudSaveBackend {
 
         public static <T> Result<T> ok(T value) { return new Result<>(true, value, "", 200, ""); }
         public static <T> Result<T> ok(T value, int httpCode) { return new Result<>(true, value, "", httpCode, ""); }
+        public static <T> Result<T> okWithMessage(T value, String message) {
+            return new Result<>(true, value, "", 200, message);
+        }
         public static <T> Result<T> fail(String errorCode, int httpCode, String message) {
             return new Result<>(false, null, errorCode, httpCode, message);
         }

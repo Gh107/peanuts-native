@@ -105,6 +105,10 @@ public final class GameCloudSaveSheet {
         Sheet.Body body = new Sheet.Body(a);
         body.text(gameName + " (" + backend.displayName() + ")");
         body.note("Status: " + CloudSaveText.statusLabel(status));
+        if (status == CloudSaveState.Status.CONFLICT && backend.kind() == CloudSaveBackend.Kind.WEBDAV
+                && remote != null && remote.unverifiedArchive) {
+            body.note(CloudSaveText.WEBDAV_CONFLICT_NOTE);
+        }
         if (local.running) body.note(CloudSaveText.GAME_RUNNING);
 
         body.text(CloudSaveText.LOCAL_LABEL + ": " + (local.exists
@@ -198,7 +202,7 @@ public final class GameCloudSaveSheet {
                     CloudSaveLedger.recordSync(CloudSaveStore.ledgerFile(app, backend.id(), uid), titleId,
                             new CloudSaveState.LedgerEntry(local.sha256, local.modifiedEpochSec, zip.file.length(),
                                     local.sha256, System.currentTimeMillis(), Build.MODEL));
-                    msg = "Uploaded " + gameName + " to " + backend.displayName() + ".";
+                    msg = r.message.isEmpty() ? "Uploaded " + gameName + " to " + backend.displayName() + "." : r.message;
                 }
             } catch (IOException | RuntimeException e) {
                 msg = e.getMessage() == null ? "Upload failed." : e.getMessage();
