@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * The pure part of the Upscaler row for games with game.tsv dlss_standin (Prefs.dlssGame; GameUpscaler keeps it per game, StepSlider draws the sliders,
- * engine/gfx/vk_android/vka_dlss.c and vka_present.c read the lines live). Such a game's DLSS runs on vka's stand-in, so its Upscaler row picks the stand-in (DM_VK_DLSS:
+ * rt-vk-backend exec/upscale.rs and engine/gfx/vk_android/vka_present.c read the lines live). Such a game's DLSS runs on vka's stand-in, so its Upscaler row picks the stand-in (DM_VK_DLSS:
  * GSR 2, FSR 1 or bilinear, per game as dlss_mode); under GSR 2, Motion clarity (DM_VK_GSR2_CLARITY c0..c4: steadier on the left, less ghosting on the right) and Temporal
  * sharpness (DM_VK_DLSS_SHARP, 0..30 in steps of 5, default 15; under FSR 1 the same lever as "FSR sharpness", under FSR 3.1 as "Sharpness": DM_VK_FSR3_SHARP = step / 30,
  * so the default 15 is RCAS strength 0.5; still characters' outlines shimmer less than at 0.8, see rt-vk-backend diag/host/fsr3.rs).

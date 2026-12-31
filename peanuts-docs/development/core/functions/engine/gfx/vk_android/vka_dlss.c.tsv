@@ -1,9 +1,21 @@
 kind	name	function	commit	fate	where	test	why
 function	blit_dst_ok			moved	crates/rt-vk-backend/src/exec/upscale.rs::blit_dst_ok	crates/rt-vk-backend/src/exec/upscale.rs::dlss_scale_enc_and_error_paths	
 function	dl_ready			moved	crates/rt-vk-backend/src/exec/upscale.rs::ready	crates/rt-vk-backend/src/exec/upscale.rs::dlss_ready_checks_push_desc_init_and_rgba16f	
+function	dlss_barrier			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::record_barrier	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
 function	dlss_bits_f32			gone			replaced by f32::from_bits in crates/rt-vk-backend/src/exec/upscale.rs::read_controls
-function	dpass			gone			replaced by dpass thin Vulkan primitive in engine/gfx/vk_android/vka_dlss.c driven by crates/rt-vk-backend/src/exec/upscale.rs::run
+function	dlss_blit			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::blit	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_format_features			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::features	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_init			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::init	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_push_desc			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::push_desc	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_src_view			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::src_view	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_tex_image			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::tex_image	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dlss_wimg_get			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::work_image	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	dpass			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::pass	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
 function	fbits			gone			replaced by f32::to_bits in crates/rt-vk-backend/src/exec/upscale.rs::build_fsr1_easu_pc
 function	ovr			moved	crates/rt-vk-backend/src/exec/upscale.rs::ovr	crates/rt-vk-backend/src/exec/upscale.rs::dlss_tunes_clamp_and_override_matrix	
-function	src_view			gone			replaced by dlss_src_view thin Vulkan primitive in engine/gfx/vk_android/vka_dlss.c driven by crates/rt-vk-backend/src/exec/upscale.rs::run
+function	src_view			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::src_view	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	vka_dlss_ready			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::vka_dlss_ready	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	vka_dlss_run			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::vka_dlss_run	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	vka_dlss_scale			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::vka_dlss_scale	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
+function	wimg_free			moved	crates/rt-vk-backend/src/diag/host/dlss.rs::retire	tests/test_dlss_old_c.py::TestDlssOldC.test_same_calls_as_the_old_c	
 function	wimg_get			moved	crates/rt-vk-backend/src/exec/upscale.rs::wimg_get	crates/rt-vk-backend/src/exec/upscale.rs::dlss_gsr2_sequence_ping_pong_reset_and_fallback	

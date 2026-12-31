@@ -79,11 +79,7 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, PnVkbScratch *out) {
     return 1;
 }
 uint32_t vka_mem_type(uint32_t bits, int need, int avoid) { return memtype(bits, need); }
-int vka_dlss_ready(void) { return 0; }
-int vka_dlss_scale(VkCommandBuffer cb, VkImageView v, int x, int y, int w, int h, uint32_t tw, uint32_t th, vka_img *d,
-                   uint32_t dl, int dx, int dy, int ow, int oh, int enc) {
-    abort();
-}
+vka_img *vka_tex_get(const void *t, VkCommandBuffer cb) { abort(); }   // only the DLSS stand-ins' evaluation asks
 static int marks, retired;
 void vka_dyn_invalidate(void) { marks++; }
 uint64_t vka_retire_fence(void) { return 1; }

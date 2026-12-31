@@ -40,7 +40,7 @@ IMPACT_RULES = [
     (re.compile(r'(host_os/cheats|cheat_vm|cheat_file)'), 'games with cheats', lambda k, t: 'cheats' in k),
     (re.compile(r'aspect_plan'), 'games with aspect_plan', lambda k, t: 'aspect_plan' in k),
     (re.compile(r'rt-texture/src/soft'), 'games with soft textures', lambda k, t: 'tex_soft' in k),
-    (re.compile(r'vka_dlss'), 'games with DLSS stand-in', lambda k, t: 'dlss_standin' in k),
+    (re.compile(r'diag/host/dlss|exec/(dlss_shaders|upscale)'), 'games with DLSS stand-in', lambda k, t: 'dlss_standin' in k),
     (re.compile(r'crates/(archives/src/(nx|import)|nx-romfs)'), 'every game import (base + update)', lambda k, t: t.count('\nbuild\t') >= 2),
     (re.compile(r'(shader_split|dmsh_|vk_android_|third_party/)'), 'every NVN game shader split/translation',
      lambda k, t: 'no nvn' not in t),

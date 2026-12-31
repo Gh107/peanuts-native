@@ -2,6 +2,7 @@
 // Copyright (C) 2026 davdxpx
 //! Vulkan recording for FSR 3.1. The replay thread owns the temporal history.
 //! The SDK shaders (FidelityFX 1.1.4, MIT) use reversed depth and render-size motion.
+use super::dlss::{vka_dlss_ready, vka_dlss_scale};
 use super::readiness::answers::{Answer, PROPERTIES, PUSH, SUBGROUP};
 use super::replay::*;
 use super::vk::*;
@@ -40,29 +41,11 @@ const FILE: &CStr = c"fsr3.rs";
 
 unsafe extern "C" {
     fn vka_hal_defaults() -> *const rt_gpu_hal::PnBackendDefaults;
-    fn vka_retire_fence() -> u64;
-    fn vka_img_barrier(cmd: Handle, image: u64, aspect: u32, from: i32, to: i32);
-    fn vka_dlss_ready() -> i32;
-    fn vka_dlss_scale(
-        cmd: Handle,
-        input: u64,
-        sx: i32,
-        sy: i32,
-        iw: i32,
-        ih: i32,
-        tw: u32,
-        th: u32,
-        dst: Handle,
-        layer: u32,
-        dx: i32,
-        dy: i32,
-        ow: i32,
-        oh: i32,
-        enc: i32,
-    ) -> i32;
+    pub(super) fn vka_retire_fence() -> u64;
+    pub(super) fn vka_img_barrier(cmd: Handle, image: u64, aspect: u32, from: i32, to: i32);
 }
 
-fn format_features(format: i32) -> u32 {
+pub(super) fn format_features(format: i32) -> u32 {
     let mut fp = FormatProperties::default();
     // SAFETY: the replay's physical device is live.
     unsafe { vkGetPhysicalDeviceFormatProperties(vka_replay_device().physical, format, &mut fp) };
@@ -127,7 +110,7 @@ fn device_support() -> Result<bool, String> {
     ))
 }
 
-fn check(result: i32) -> Result<(), i32> {
+pub(super) fn check(result: i32) -> Result<(), i32> {
     if result == 0 { Ok(()) } else { Err(result) }
 }
 
@@ -307,10 +290,10 @@ impl Engine {
 }
 
 #[derive(Default)]
-struct Texture {
-    image: u64,
+pub(super) struct Texture {
+    pub image: u64,
     memory: u64,
-    view: u64,
+    pub view: u64,
     mips: Vec<u64>,
 }
 impl Drop for Texture {
@@ -328,7 +311,7 @@ impl Drop for Texture {
     }
 }
 impl Texture {
-    fn new(format: i32, [w, h]: [u32; 2], levels: u32, extra: u32) -> Result<Self, i32> {
+    pub fn new(format: i32, [w, h]: [u32; 2], levels: u32, extra: u32) -> Result<Self, i32> {
         let d = vka_replay_device().device;
         let info = ImageInfo {
             image_type: 1,
@@ -476,7 +459,7 @@ unsafe extern "C" fn retire(images: Handle) {
     // SAFETY: one callback for the Box handed to vka_after.
     drop(unsafe { Box::from_raw(images.cast::<Images>()) });
 }
-fn clear(cmd: Handle, image: u64, color: [f32; 4]) {
+pub(super) fn clear(cmd: Handle, image: u64, color: [f32; 4]) {
     let range = Range {
         levels: u32::MAX,
         ..Range::FIRST
@@ -883,7 +866,7 @@ unsafe extern "C" fn vka_dlss_fsr3(
                 h,
                 t.uw,
                 t.uh,
-                dst.cast(),
+                dst,
                 0,
                 x,
                 y,

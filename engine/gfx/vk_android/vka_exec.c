@@ -780,7 +780,7 @@ static int draw_texture(const p_draw_tex *c) {
     cleared(did);
     return (did & PN_VKB_TEXTURE_DRAWN) != 0;
 }
-// NVN2's DLSS (OP_DLSS) is crates/rt-vk-backend/src/exec/upscale.rs, over the upscalers of vka_dlss.c and rt-vk-backend diag/host/fsr3.rs
+// NVN2's DLSS (OP_DLSS) is crates/rt-vk-backend/src/exec/upscale.rs, over the upscalers of rt-vk-backend diag/host/dlss.rs and fsr3.rs
 static int ups_fsr3(void *cb, const void *c, vka_img *s, int sfmt, vka_img *d, int enc, vka_img *z, vka_img *m, const PnRgRectPair *r) {   // its inputs as a copy record's rectangles
     const p_dlss *o = c;
     p_dlss_t2t f = {.c = {.src = o->tex[DLSS_COLOR], .dst = o->tex[DLSS_OUTPUT], .sr = {r->sx, r->sy, 0, r->iw, r->ih, 1}, .dr = {r->dx, r->dy, 0, r->ow, r->oh, 1}},

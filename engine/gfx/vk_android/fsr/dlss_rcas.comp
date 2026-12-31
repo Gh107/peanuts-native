@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// NVN2's DLSS stand-in (vka_dlss.c): AMD's RCAS on the output-size work image (FSR 1's EASU or GSR2's scene colour, both tonemapped), then, with pc.itm, the tonemap
+// NVN2's DLSS stand-in (rt-vk-backend exec/upscale.rs): AMD's RCAS on the output-size work image (FSR 1's EASU or GSR2's scene colour, both tonemapped), then, with pc.itm, the tonemap
 // undone (c / (1 - max(c))) back to the linear colour the game's post chain expects, and with pc.enc the sRGB encoding of an sRGB output texture (the replay stores
 // sRGB textures as their UNORM twin, and the blit that follows moves the values as they are). con0.x is RCAS's sharpness as a linear factor (DM_VK_DLSS_SHARP / 100)
 //

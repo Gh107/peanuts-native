@@ -46,7 +46,7 @@ const FSR1: i32 = 2;
 const GSR2: i32 = 3;
 const FSR3: i32 = 4;
 
-/// The upscalers of `vka_dlss.c` and `diag/host/fsr3.rs`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
+/// The upscalers of `diag/host/dlss.rs` and `diag/host/fsr3.rs`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
 /// not done. `format`: the view that reads the input as the game's texture does, 0 = the image's own. `encoded`: the output is
 /// sRGB. `record`: the evaluation (`p_dlss`).
 #[repr(C)]
@@ -412,46 +412,47 @@ pub unsafe extern "C" fn pn_vkb_upscale(c: *const c_void, scaled: bool) -> u32 {
 
 // ---------------------------------------------------------------------------
 // DLSS stand-in upscaler orchestration (FSR 1 + Snapdragon GSR2 3-pass + copy)
-// moved from `engine/gfx/vk_android/vka_dlss.c`. Only GSR2 still comes from the host.
+// moved from C. The replay records the Vulkan work in diag/host/dlss.rs.
 // ---------------------------------------------------------------------------
 
 /// Compute pipeline indices for the DLSS stand-in passes.
-pub const PN_VKB_DLSS_PIPE_PREP: usize = 0;
-pub const PN_VKB_DLSS_PIPE_EASU: usize = 1;
-pub const PN_VKB_DLSS_PIPE_RCAS: usize = 2;
-pub const PN_VKB_DLSS_PIPE_GCONV: usize = 3;
-pub const PN_VKB_DLSS_PIPE_GACT: usize = 4;
-pub const PN_VKB_DLSS_PIPE_GUP: usize = 5;
-pub const PN_VKB_DLSS_PIPE_COPY: usize = 6;
-pub const PN_VKB_DLSS_NPIPE: usize = 7;
+pub(crate) const PN_VKB_DLSS_PIPE_PREP: usize = 0;
+pub(crate) const PN_VKB_DLSS_PIPE_EASU: usize = 1;
+pub(crate) const PN_VKB_DLSS_PIPE_RCAS: usize = 2;
+pub(crate) const PN_VKB_DLSS_PIPE_GCONV: usize = 3;
+pub(crate) const PN_VKB_DLSS_PIPE_GACT: usize = 4;
+pub(crate) const PN_VKB_DLSS_PIPE_GUP: usize = 5;
+pub(crate) const PN_VKB_DLSS_PIPE_COPY: usize = 6;
+pub(crate) const PN_VKB_DLSS_NPIPE: usize = 7;
 
-fn dlss_shaders(gsr2: [PnVkbSpirv; 3]) -> [PnVkbSpirv; PN_VKB_DLSS_NPIPE] {
+/// Snapdragon GSR2 convert, activate and upscale (gsr2/vka_gsr2_spv.h, BSD-3-Clause, made Rust arrays by build.rs).
+static GSR2_CONVERT: &[u32] = include!(concat!(env!("OUT_DIR"), "/gsr2_convert.rs"));
+static GSR2_ACTIVATE: &[u32] = include!(concat!(env!("OUT_DIR"), "/gsr2_activate.rs"));
+static GSR2_UPSCALE: &[u32] = include!(concat!(env!("OUT_DIR"), "/gsr2_upscale.rs"));
+
+fn dlss_shaders() -> [PnVkbSpirv; PN_VKB_DLSS_NPIPE] {
     use super::dlss_shaders::{COPY, EASU, PREP, RCAS};
-    let [convert, activate, upscale] = gsr2;
     [
         PnVkbSpirv::from_words(&PREP),
         PnVkbSpirv::from_words(&EASU),
         PnVkbSpirv::from_words(&RCAS),
-        convert,
-        activate,
-        upscale,
+        PnVkbSpirv::from_words(GSR2_CONVERT),
+        PnVkbSpirv::from_words(GSR2_ACTIVATE),
+        PnVkbSpirv::from_words(GSR2_UPSCALE),
         PnVkbSpirv::from_words(&COPY),
     ]
 }
 
-/// Work-image slot indices owned by C's `vka_dlss.c`.
-pub const PN_VKB_DLSS_W_T: u32 = 0;
-pub const PN_VKB_DLSS_W_E: u32 = 1;
-pub const PN_VKB_DLSS_W_R: u32 = 2;
-pub const PN_VKB_DLSS_W_YCC: u32 = 3;
-pub const PN_VKB_DLSS_W_MDC: u32 = 4;
-pub const PN_VKB_DLSS_W_MDA0: u32 = 5;
-pub const PN_VKB_DLSS_W_MDA1: u32 = 6;
-pub const PN_VKB_DLSS_W_LUMA0: u32 = 7;
-pub const PN_VKB_DLSS_W_LUMA1: u32 = 8;
-pub const PN_VKB_DLSS_W_H0: u32 = 9;
-pub const PN_VKB_DLSS_W_H1: u32 = 10;
-pub const PN_VKB_DLSS_W_COUNT: u32 = 11;
+/// Work-image slot indices of `diag/host/dlss.rs`; `MDA0`, `LUMA0` and `H0` each have a second image after them.
+pub(crate) const PN_VKB_DLSS_W_T: u32 = 0;
+pub(crate) const PN_VKB_DLSS_W_E: u32 = 1;
+pub(crate) const PN_VKB_DLSS_W_R: u32 = 2;
+pub(crate) const PN_VKB_DLSS_W_YCC: u32 = 3;
+pub(crate) const PN_VKB_DLSS_W_MDC: u32 = 4;
+pub(crate) const PN_VKB_DLSS_W_MDA0: u32 = 5;
+pub(crate) const PN_VKB_DLSS_W_LUMA0: u32 = 7;
+pub(crate) const PN_VKB_DLSS_W_H0: u32 = 9;
+pub(crate) const PN_VKB_DLSS_W_COUNT: u32 = 11;
 
 /// Snapdragon GSR2 3-pass tuning parameters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -928,12 +929,9 @@ fn build_rcas_pc(sharp: f32, ow: i32, oh: i32, enc: i32) -> [u32; 32] {
 
 const _: () = assert!(size_of::<[u32; 32]>() == 128);
 
-/// Thin Vulkan resource primitives and shared SPIR-V slice table supplied by `vka_dlss.c`.
-#[repr(C)]
+/// Thin Vulkan resource primitives supplied by `diag/host/dlss.rs`.
 #[derive(Clone, Copy)]
 pub struct PnVkbDlssHost {
-    /// Snapdragon GSR2 convert, activate and upscale (gsr2/vka_gsr2_spv.h).
-    pub gsr2: [PnVkbSpirv; 3],
     /// Whether `VK_KHR_push_descriptor` is enabled on the device.
     pub push_desc: extern "C" fn() -> bool,
     /// Creates descriptor set layout, pipeline layout, nearest/linear samplers, and the `count` compute pipelines; returns `VkResult`.
@@ -1046,7 +1044,7 @@ impl DlssState {
             log.red("DLSS stand-in: no push descriptors: the bilinear blit instead");
             return false;
         }
-        let shaders = dlss_shaders(host.gsr2);
+        let shaders = dlss_shaders();
         // SAFETY: init consumes the table synchronously and all shader words are static.
         let r = unsafe { (host.init)(shaders.as_ptr(), shaders.len()) };
         if r != 0 {
@@ -1530,13 +1528,8 @@ static DLSS: Mutex<DlssState> = Mutex::new(DlssState::new());
 ///
 /// # Safety
 ///
-/// `h` points to valid Vulkan primitives and static SPIR-V descriptors for the duration of the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_upscale_ready(h: *const PnVkbDlssHost) -> c_int {
-    // SAFETY: as documented.
-    let Some(h) = (unsafe { h.as_ref() }) else {
-        return 0;
-    };
+/// `h`'s functions work on a device that is made.
+pub unsafe fn pn_vkb_upscale_ready(h: &PnVkbDlssHost) -> c_int {
     let mut state = DLSS.lock().unwrap_or_else(PoisonError::into_inner);
     c_int::from(state.ready(h, &ExecDlssLog))
 }
@@ -1545,10 +1538,9 @@ pub unsafe extern "C" fn pn_vkb_upscale_ready(h: *const PnVkbDlssHost) -> c_int 
 ///
 /// # Safety
 ///
-/// `h` points to valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, and `d` is a live destination image.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_upscale_scale(
-    h: *const PnVkbDlssHost,
+/// `h` has valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, and `d` is a live destination image.
+pub unsafe fn pn_vkb_upscale_scale(
+    h: &PnVkbDlssHost,
     cmd: *mut c_void,
     input: u64,
     sx: c_int,
@@ -1565,10 +1557,6 @@ pub unsafe extern "C" fn pn_vkb_upscale_scale(
     oh: c_int,
     enc: c_int,
 ) -> c_int {
-    // SAFETY: as documented.
-    let Some(h) = (unsafe { h.as_ref() }) else {
-        return 0;
-    };
     if d.is_null() {
         return 0;
     }
@@ -1598,10 +1586,9 @@ pub unsafe extern "C" fn pn_vkb_upscale_scale(
 ///
 /// # Safety
 ///
-/// `h` points to valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, `o` is a live `PDlss`, and `s`/`d` are live images.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_upscale_run(
-    h: *const PnVkbDlssHost,
+/// `h` has valid Vulkan primitives, `cmd` is the active command buffer outside a render pass, `o` is a live `PDlss`, and `s`/`d` are live images.
+pub unsafe fn pn_vkb_upscale_run(
+    h: &PnVkbDlssHost,
     cmd: *mut c_void,
     o: *const c_void,
     mode: c_int,
@@ -1621,7 +1608,7 @@ pub unsafe extern "C" fn pn_vkb_upscale_run(
     oh: c_int,
 ) -> c_int {
     // SAFETY: as documented.
-    let (Some(h), Some(o)) = (unsafe { h.as_ref() }, unsafe { o.cast::<PDlss>().as_ref() }) else {
+    let Some(o) = (unsafe { o.cast::<PDlss>().as_ref() }) else {
         return 0;
     };
     if s.is_null() || d.is_null() {
@@ -2609,41 +2596,24 @@ mod tests {
     #[test]
     fn dlss_pipeline_slots_and_byte_counts() {
         use super::super::dlss_shaders::{COPY, EASU, PREP, RCAS};
-        let gsr2 = [
-            PnVkbSpirv::from_words(&[1]),
-            PnVkbSpirv::from_words(&[2]),
-            PnVkbSpirv::from_words(&[3]),
-        ];
-        let table = dlss_shaders(gsr2);
+        let table = dlss_shaders();
         for (i, words) in [
             (PN_VKB_DLSS_PIPE_PREP, &PREP[..]),
             (PN_VKB_DLSS_PIPE_EASU, &EASU[..]),
             (PN_VKB_DLSS_PIPE_RCAS, &RCAS[..]),
+            (PN_VKB_DLSS_PIPE_GCONV, GSR2_CONVERT),
+            (PN_VKB_DLSS_PIPE_GACT, GSR2_ACTIVATE),
+            (PN_VKB_DLSS_PIPE_GUP, GSR2_UPSCALE),
             (PN_VKB_DLSS_PIPE_COPY, &COPY[..]),
         ] {
             assert_eq!(table[i].words, words.as_ptr());
             assert_eq!(table[i].bytes, size_of_val(words));
             assert_eq!(words[0], 0x07230203);
         }
-        for (i, code) in [
-            PN_VKB_DLSS_PIPE_GCONV,
-            PN_VKB_DLSS_PIPE_GACT,
-            PN_VKB_DLSS_PIPE_GUP,
-        ]
-        .into_iter()
-        .zip(gsr2)
-        {
-            assert_eq!(table[i].words, code.words);
-        }
     }
 
     fn fake_host() -> PnVkbDlssHost {
-        let empty = PnVkbSpirv {
-            words: null(),
-            bytes: 0,
-        };
         PnVkbDlssHost {
-            gsr2: [empty; 3],
             push_desc: fake_push_desc,
             init: fake_init,
             format_features: fake_format_features,
@@ -2946,9 +2916,9 @@ mod tests {
             assert_eq!(f.passes[3].linear, [0, 0, 0, 0]);
             assert_eq!(f.passes[3].pc[7], 1); // enc=1
             // m=1 -> mda1, luma1 written; hc=1 -> h1 written
-            assert_eq!(f.passes[0].o1, 0x1000 + u64::from(PN_VKB_DLSS_W_MDA1));
-            assert_eq!(f.passes[1].o1, 0x1000 + u64::from(PN_VKB_DLSS_W_LUMA1));
-            assert_eq!(f.passes[2].o0, 0x1000 + u64::from(PN_VKB_DLSS_W_H1));
+            assert_eq!(f.passes[0].o1, 0x1000 + u64::from(PN_VKB_DLSS_W_MDA0 + 1));
+            assert_eq!(f.passes[1].o1, 0x1000 + u64::from(PN_VKB_DLSS_W_LUMA0 + 1));
+            assert_eq!(f.passes[2].o0, 0x1000 + u64::from(PN_VKB_DLSS_W_H0 + 1));
             assert_eq!(f.blits.len(), 1);
             assert_eq!(f.blits[0].src_img, 0x2000 + u64::from(PN_VKB_DLSS_W_R));
         });

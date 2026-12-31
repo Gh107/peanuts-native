@@ -4,7 +4,7 @@
 //                              SPDX-License-Identifier: BSD-3-Clause
 //============================================================================================================
 // Snapdragon GSR2 3-pass (snapdragon-gsr d926f074, sgsr/v2/include/glsl_3_pass_cs/sgsr2_convert.comp; BSD-3-Clause, notice above and LICENSE) for NVN2's DLSS
-// stand-in (vka_dlss.c, DM_VK_DLSS=3). Changes from upstream: YCoCg kept
+// stand-in (rt-vk-backend exec/upscale.rs, DM_VK_DLSS=3). Changes from upstream: YCoCg kept
 // in RGBA16F (no 11/11/10 packing); reversed depth read natively (nearest = max); the game's motion vectors (render-size UV, scaled by mvs); no opaque colour.
 precision highp float;
 precision highp int;
