@@ -131,6 +131,11 @@ class Wiring(unittest.TestCase):
         free = (UI / 'LibrarySettings.java').read_text(encoding='utf-8')
         self.assertLess(free.index('LibraryScanner.icon(a, t);'), free.index('boolean ok = f.isFile() && t.base.file.isFile()'), 'Free up space keeps the icon before the original goes')
 
+    def test_library_name(self):
+        scanner = (UI / 'LibraryScanner.java').read_text(encoding='utf-8')
+        order = [scanner.index(s) for s in ('t.name = profiles.get(t.titleId);', 't.name = NupIcon.title(t.base.file);', '{ t.name = e.name; break; }', 't.name = t.titleId;')]
+        self.assertEqual(order, sorted(order), 'the profile, then the title inside the .nup, then the list (which may hold the title ID), then the title ID')
+
     def test_no_android_in_nupicon(self):
         self.assertNotIn('import android.', (UI / 'NupIcon.java').read_text(encoding='utf-8'))
 
