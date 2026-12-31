@@ -62,7 +62,8 @@ public final class ControllersJvmTest {
         s = JoinState.parse("open\t1\t1\t1\t1\t0\n1\t-2\tOn-screen controls\t-\t\n");
         eq(s.wants("Pikmin 4"), "Pikmin 4 wants 1 player", "one");
         eq(s.slots.get(0).onScreen(), true, "on-screen controls");
-        eq(s.how(), "Press L and R together on the controller you want to play with.", "how, one");
+        eq(s.how(false), "Press L and R together on the controller you want to play with.", "how, one");
+        eq(s.how(true), "Press L and R together on the controller you want to play with. On a single Joy-Con: SL and SR.", "how, a Joy-Con alone");
         eq(JoinState.parse("open\t0\t4\t0\t0\t0\n").wants("Wonder"), "Wonder wants up to 4 players", "up to");
         eq(JoinState.parse("open\t0\t4\t0\t0\t0\n").missing(), "1 more player needed", "at least one");
 

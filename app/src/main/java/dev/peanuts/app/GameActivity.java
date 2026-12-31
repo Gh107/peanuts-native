@@ -1595,9 +1595,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         inputManager.registerInputDeviceListener(this, ui);
         padMotion = new PadMotion();
         order = new PadOrder(new PadOrder.Host() {
-            @Override public int add(PadOrder.Pad p) { padSetup(p.id); int pl = Native.deviceAdded(p.id, p.name, false); if (pl >= 0) padConnected(p.id); return pl; }
+            @Override public int add(PadOrder.Pad p) { ControllersBridge.padSetup(GameActivity.this, p.id); int pl = Native.deviceAdded(p.id, joyCons.place(p), joyCons.is(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
             @Override public int first(PadOrder.Pad p) {
-                int pl = Native.deviceFirst(p.id, p.name);
+                if (joyCons.is(p.id)) Native.deviceAdded(p.id, joyCons.place(p), true);   // one the game let go comes back by its letters
+                int pl = Native.deviceFirst(p.id, joyCons.place(p));
                 if (pl == 0 && rumble != null) rumble.reroute(pads);   // two players traded devices: each gets its device's vibrator
                 return pl;
             }
@@ -1607,7 +1608,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rotationWatch.displaysChanged = () -> { if (order != null) order.tv(onTv()); };   // docking, a TV or monitor connected or gone
         ui.postDelayed(padPlayers, 1000);
         java.util.List<PadOrder.Pad> now = new java.util.ArrayList<>();
-        for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d)) now.add(pad(d)); }
+        joyCons.start();
+        for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d) && joyCons.id(id) == id) now.add(pad(d)); }
         ControllersBridge.swapped(this, order.start(now));   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
         usbPads = new UsbPad(this, ui, new UsbPad.Host() {   // after the order: a USB controller connected now joins as one plugged in during the game
             @Override public void connected(PadOrder.Pad p) { if (order != null) order.connected(p); }
@@ -1932,7 +1934,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (usbPads != null) usbPads.focus(hasWindowFocus() || dev.peanuts.ingame.Pop.showing());
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
-        for (int id : pads) padSetup(id);   // the Controllers page may have changed a controller's setup while this screen was away
+        for (int id : pads) ControllersBridge.padSetup(this, id);   // the Controllers page may have changed a controller's setup while this screen was away
         ControllersBridge.swapped(this, order);
         if (rumble != null) rumble.reroute(pads);
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
@@ -1948,13 +1950,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         java.util.Arrays.fill(by, -1);
         for (int id : pads) { int p = Native.devicePlayer(id); if (p >= 0 && p < by.length) by[p] = id; }
         return by;
-    }
-    /** A controller's own setup (the Controllers page, per model) to the host: its button map and sticks, at once on its player */
-    private void padSetup(int id) {
-        InputDevice d = InputDevice.getDevice(id);
-        if (d == null) return;
-        dev.peanuts.controllers.PadSetup s = dev.peanuts.controllers.PadPrefs.get(this, d);
-        Native.deviceSetup(id, s.map, s.dzLeft, s.dzRight, s.rangeLeft, s.rangeRight, s.invert());
     }
     @Override protected void onPause() {
         runningDisplayMode.clear(this);   // a background activity keeps no display request
@@ -2010,11 +2005,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return d != null && !d.isVirtual() && (d.supportsSource(InputDevice.SOURCE_GAMEPAD) || d.supportsSource(InputDevice.SOURCE_JOYSTICK));
     }
     /** What PadOrder ranks a device by: external, gamepad buttons with a stick, a vendor ID; never its name */
-    private static PadOrder.Pad pad(InputDevice d) {
+    private PadOrder.Pad pad(InputDevice d) {
         boolean[] keys = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
         boolean full = keys[0] && keys[1] && d.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_JOYSTICK) != null
                 && d.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_JOYSTICK) != null;
-        return new PadOrder.Pad(d.getId(), d.getDescriptor(), d.getName(), d.isExternal(), full, d.getVendorId());
+        return new PadOrder.Pad(d.getId(), joyCons.key(d), joyCons.name(d), d.isExternal(), full || joyCons.is(d.getId()), d.getVendorId());
     }
     /** A pad key that gives a device without a player one (the keys the host takes: gamepad buttons and the D-pad) */
     private static boolean padKey(int code) {
@@ -2037,10 +2032,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onInputDeviceAdded(int id) {
         InputDevice d = InputDevice.getDevice(id);
-        if (order != null && gamepadLike(d)) order.connected(pad(d));
+        if (order != null && gamepadLike(d)) joyCons.added(d);
         deviceAxes.remove(id);
     }
-    @Override public void onInputDeviceRemoved(int id) {
+    final JoyCons joyCons = new JoyCons(this, this::padGone, d -> { if (order != null) order.connected(pad(d)); }, () -> { if (order != null) order.ownLast(); });
+    @Override public void onInputDeviceRemoved(int id) { joyCons.removed(id); }
+    private void padGone(int id) {
         Native.deviceRemoved(id); deviceAxes.remove(id); gameKeys.remove(id);   // its held keys let go later would bring a player back for it
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
@@ -2054,17 +2051,19 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (!pads.add(id)) return;   // the on-screen controls hide at its first input (Auto), not here
         dev.peanuts.companion.CompanionBeside.gamepad(this, true);   // a controller: the companion may share the screen
         if (rumble != null) rumble.route(id);
-        if (padMotion != null) padMotion.attach(id);
+        if (padMotion != null) padMotion.attach(id, joyCons.half(id));
     }
     @Override public void onInputDeviceChanged(int id) {
         deviceAxes.remove(id);
-        if (pads.contains(id) && padMotion != null) padMotion.changed(id);
+        id = joyCons.id(id);
+        if (pads.contains(id) && padMotion != null) padMotion.changed(id, joyCons.half(id));
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        e = joyCons.key(e);
         if (dev.peanuts.build.ShaderCapture.active(this) && gamepad(e.getSource())) return true;   // no gameplay input during preparation
-        if (prewarmCover != null && gamepad(e.getSource())) return super.dispatchKeyEvent(e);   // Preparing shaders: the pad moves over its buttons; nothing goes to the game or the panel under it
-        if (dev.peanuts.ui.StartCover.takesPad() && gamepad(e.getSource())) return super.dispatchKeyEvent(e);   // the start screen's failure card: the pad moves over Share log and Close
+        if (prewarmCover != null && gamepad(e.getSource())) return super.dispatchKeyEvent(joyCons.screenKey(e));   // Preparing shaders: the pad moves over its buttons; nothing goes to the game or the panel under it
+        if (dev.peanuts.ui.StartCover.takesPad() && gamepad(e.getSource())) return super.dispatchKeyEvent(joyCons.screenKey(e));   // the start screen's failure card: the pad moves over Share log and Close
         if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown
         e = InGamePanel.minusKey(this, e, prewarmCover != null || paused || !input || dev.peanuts.ui.StartCover.takesPad());   // a controller without a Select button has its − on Back (#2983)
         // A controller opens and closes the in-game panel (PadPanel.Combo: Home, or − and + held; Settings › Controller: in-game panel); while it is open the pad moves
@@ -2123,7 +2122,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (have != null) return have;
         int n = 0;
         int[] tmp = new int[AXES.length];
-        for (int a : AXES) if (d.getMotionRange(a, source) != null) tmp[n++] = a;
+        for (int a : AXES) if (d.getMotionRange(a, source) != null || joyCons.has(d, a)) tmp[n++] = a;
         have = Arrays.copyOf(tmp, n);
         deviceAxes.put(d.getId(), have);
         return have;
@@ -2131,6 +2130,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
         if (dev.peanuts.build.ShaderCapture.active(this)) return true;   // no gameplay input during preparation
+        e = joyCons.motion(e);
         if (InGamePanel.menuMotion(this, e)) return true;   // the stick moves the game menu's selection
         if (panel != null && panel.isOpen() && (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return panel.padMotion(e);   // the panel's, never the game's
         PadOrder.Pad usb = usbPads == null ? null : usbPads.pad(e.getDeviceId());   // a controller Peanuts reads over USB (UsbPad): no Android device, its axes are its reports'

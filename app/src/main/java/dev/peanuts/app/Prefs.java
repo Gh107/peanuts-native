@@ -75,6 +75,9 @@ public final class Prefs {
         if (e != null) e.commit();
     }
 
+    /** The in-game panel's Joy-Cons (JoyConPairs): a left and a right one are one player's pair (the default), or each a player's own; for every game */
+    static boolean joyConsTogether(Context c) { return of(c).getBoolean("joycons_together", true); }
+    static void joyConsTogether(Context c, boolean on) { of(c).edit().putBoolean("joycons_together", on).commit(); }
     /** The in-game panel's Player 1 (PadOrder): the chosen gamepad's InputDevice descriptor, for every game; "" = automatic */
     static String padFirst(Context c) { return of(c).getString("pad_first", ""); }
     static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).remove("pad_order").commit(); }

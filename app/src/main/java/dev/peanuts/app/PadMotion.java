@@ -8,6 +8,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.InputDevice;
 
+import dev.peanuts.controllers.JoyCon;
+import dev.peanuts.controllers.PadPrefs;
 import dev.peanuts.controllers.PadSensors;
 
 import java.util.HashMap;
@@ -38,13 +40,16 @@ final class PadMotion {
     private final class Pad implements SensorEventListener {
         final int id; final String name; final SensorManager sm; final Sensor acc, gyro;
         final float s;   // -1 turns X and Y half a turn about Z (halfTurn), else 1
+        final JoyCon joy;   // a single Joy-Con, held sideways: a quarter turn more; null for any other
         private final float[] a = new float[3]; private boolean haveA;   // handler thread
         private volatile boolean registered, dead;
-        Pad(int id, String name, SensorManager sm, Sensor acc, Sensor gyro, boolean halfTurn) { this.id = id; this.name = name; this.sm = sm; this.acc = acc; this.gyro = gyro; this.s = halfTurn ? -1f : 1f; }
+        Pad(int id, String name, SensorManager sm, Sensor acc, Sensor gyro, boolean halfTurn, JoyCon joy) { this.id = id; this.name = name; this.sm = sm; this.acc = acc; this.gyro = gyro; this.s = halfTurn ? -1f : 1f; this.joy = joy; }
+        private float x(SensorEvent e) { return s * (joy == null ? e.values[0] : joy.sensorX(e.values[0], e.values[1])); }
+        private float y(SensorEvent e) { return s * (joy == null ? e.values[1] : joy.sensorY(e.values[0], e.values[1])); }
         @Override public void onSensorChanged(SensorEvent e) {
             if (dead) return;
-            if (e.sensor.getType() == acc.getType()) { a[0] = s * e.values[0]; a[1] = s * e.values[1]; a[2] = e.values[2]; haveA = true; }   // s
-            else if (e.sensor.getType() == gyro.getType() && haveA && !Native.padMotion(id, a[0], a[1], a[2], s * e.values[0], s * e.values[1], e.values[2])) {   // s
+            if (e.sensor.getType() == acc.getType()) { a[0] = x(e); a[1] = y(e); a[2] = e.values[2]; haveA = true; }
+            else if (e.sensor.getType() == gyro.getType() && haveA && !Native.padMotion(id, a[0], a[1], a[2], x(e), y(e), e.values[2])) {
                 dead = true;   // the host takes no controller motion: stop asking
                 if (handler != null) handler.post(() -> unregister(this));
             }
@@ -52,10 +57,10 @@ final class PadMotion {
         @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
     }
 
-    /** A gamepad with a player (GameActivity.padConnected) */
-    void attach(int deviceId) {
+    /** A gamepad with a player (GameActivity.padConnected). half: the right half of a pair of Joy-Cons, whose sensors are the pair's, -1 for any other */
+    void attach(int deviceId, int half) {
         if (pads.containsKey(deviceId)) return;
-        InputDevice d = InputDevice.getDevice(deviceId);
+        InputDevice d = InputDevice.getDevice(half < 0 ? deviceId : half);
         if (d == null) return;
         SensorManager sm = d.getSensorManager();
         Sensor acc = PadSensors.acceleration(sm), gyro = PadSensors.rotation(sm);
@@ -66,19 +71,20 @@ final class PadMotion {
             return;
         }
         boolean turn = halfTurn(d.getVendorId());
-        Pad p = new Pad(deviceId, d.getName(), sm, acc, gyro, turn);
+        JoyCon joy = half < 0 ? PadPrefs.joyCon(d) : null;
+        Pad p = new Pad(deviceId, d.getName(), sm, acc, gyro, turn, joy);
         pads.put(deviceId, p);
         Native.note("padmotion: " + p.name + ": gyroscope " + gyro.getName() + ", accelerometer " + acc.getName()
-                + (turn ? "; Nintendo controller: X and Y turned half a turn about Z (hid-nintendo's frame)" : ""));
+                + (turn ? "; Nintendo controller: X and Y turned half a turn about Z (hid-nintendo's frame)" : "") + (joy != null ? ", and a quarter turn: held sideways" : ""));
         if (on) register(p);
     }
 
     // The input device can gain sensor capabilities after its first button event.
-    void changed(int deviceId) {
+    void changed(int deviceId, int half) {
         Pad pad = pads.get(deviceId);
         if (pad != null && (pad.registered || pad.dead)) return;
         pads.remove(deviceId);
-        attach(deviceId);
+        attach(deviceId, half);
     }
 
     /** A gamepad is gone (GameActivity.onInputDeviceRemoved) */

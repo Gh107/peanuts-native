@@ -127,7 +127,7 @@ final class PadOrder {
         order = keys;
         if (!now || keys.isEmpty()) return;
         chosen = keys.get(0);
-        arrange();
+        arrange(wanted());
     }
 
     /** The items the order names trade their places in the list to follow it; the others stay where they are */
@@ -148,10 +148,18 @@ final class PadOrder {
 
     private List<Pad> wanted() { List<Pad> l = players(); arranged(l, p -> p.key, order); return l; }
 
-    /** The devices the order names trade players among themselves, so no player opens up or closes. The host only trades with player 1 (Host.first), so the trades go over it */
-    private void arrange() {
+    /** A pair of Joy-Cons became two players: the handheld's own controls, unless they are player 1, go behind the controllers, so the second one is not a player too far */
+    void ownLast() {
+        List<Pad> want = players();
+        if (want.isEmpty()) return;
+        List<Pad> rest = want.subList(1, want.size());
+        rest.sort(Comparator.comparing(PadOrder::own));   // the others keep their order
+        arrange(want);
+    }
+
+    /** The devices that have a player trade them among themselves to be in the wanted order, so no player opens up or closes. The host only trades with player 1 (Host.first), so the trades go over it */
+    private void arrange(List<Pad> want) {
         if (holder(0) == null) return;   // player 1 is not a gamepad's (the on-screen controls): nothing to trade over
-        List<Pad> want = wanted();
         int[] at = players().stream().mapToInt(p -> host.player(p.id)).toArray();
         for (int i = at.length - 1; i > 0; i--) {
             if (holder(at[i]) == want.get(i)) continue;
@@ -183,7 +191,7 @@ final class PadOrder {
         pads.put(p.id, p);
         boolean kept = players().equals(wanted());   // else the game's own controller screen moved them since: they stay
         if (!join(p, true)) return false;
-        if (kept && order.contains(p.key)) arrange();   // a built-in pad gets its player only now
+        if (kept && order.contains(p.key)) arrange(wanted());   // a built-in pad gets its player only now
         return true;
     }
 

@@ -232,6 +232,18 @@ public final class PadOrderJvmTest {
         h.owner[1] = 22; h.owner[2] = 35;   // the game's own controller screen moved players 2 and 3
         o.active(BUILT_IN);
         check(h.player(30) == 0 && h.player(22) == 1 && h.player(35) == 2 && h.player(5) == 3, "a built-in pad's first press after that: the game's players stay");
+
+        // a pair of Joy-Cons that was player 1, split: the second one is player 2, the handheld's own controls go behind; a friend's controller stays before them
+        h = new Slots(); o = new PadOrder(h, "", false);
+        o.start(Arrays.asList(GAMESIR, ODIN, XBOX));
+        h.owner[0] = 22; h.owner[1] = 41; h.owner[2] = 30;
+        o.ownLast();
+        check(h.player(22) == 0 && h.player(30) == 1 && h.player(41) == 2, "the handheld's own controls last");
+        o.ownLast();
+        check(h.player(22) == 0 && h.player(30) == 1 && h.player(41) == 2, "and again: nothing changes");
+        h.owner[0] = 41; h.owner[1] = 22; h.owner[2] = 30;
+        o.ownLast();
+        check(h.player(41) == 0 && h.player(22) == 1 && h.player(30) == 2, "as player 1 they stay");
         System.out.println("ok");
     }
 }
