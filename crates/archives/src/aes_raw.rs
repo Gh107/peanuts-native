@@ -57,8 +57,19 @@ fn detect() -> u8 {
     }
 }
 
+// Unit tests run concurrently. A forced backend must not change how another
+// thread uses a key schedule it has already initialized.
+#[cfg(test)]
+std::thread_local! {
+    static FORCE_PORTABLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 #[inline]
 fn hardware() -> bool {
+    #[cfg(test)]
+    if FORCE_PORTABLE.get() {
+        return false;
+    }
     let mut b = BACKEND.load(Relaxed);
     if b == UNKNOWN {
         b = detect();
@@ -76,6 +87,9 @@ pub(crate) fn backend_name() -> &'static CStr {
 /// Tests: the portable cipher in place of the CPU's, or the detected one again. A key must be set up again after a switch
 #[allow(dead_code)] // the C interface's
 pub(crate) fn use_portable(on: bool) {
+    #[cfg(test)]
+    FORCE_PORTABLE.set(on);
+    #[cfg(not(test))]
     BACKEND.store(if on { PORTABLE } else { detect() }, Relaxed);
 }
 
@@ -537,4 +551,25 @@ fn portable_cipher_fips197_c1() {
     let a = Aes::new(&key);
     assert_eq!(encrypt_portable(&a, &plain), want);
     assert_eq!(decrypt_portable(&a, &want), plain);
+}
+
+/// A carry can land anywhere in a batch, including its last block.
+#[test]
+fn ctr_resumes_after_low_half_wrap() {
+    let a = Aes::new(&[0x35; 16]);
+    for end in [u64::MAX as u128, u128::MAX] {
+        for distance in 0..=16 {
+            let start = end - distance;
+            let mut next = start.to_be_bytes();
+            let mut data = [0u8; 25 * 16];
+            let p = data.as_mut_ptr();
+            // SAFETY: one in-place buffer of exactly the supplied length.
+            unsafe { a.ctr(&mut next, p, p, data.len()) };
+            for (i, block) in data.chunks_exact(16).enumerate() {
+                let counter = start.wrapping_add(i as u128).to_be_bytes();
+                assert_eq!(block, encrypt_portable(&a, &counter));
+            }
+            assert_eq!(next, start.wrapping_add(25).to_be_bytes());
+        }
+    }
 }
