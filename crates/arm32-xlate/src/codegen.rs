@@ -29,6 +29,7 @@ use arm32_core::ir::{
     BinOp, Block, FBinOp, FUnOp, FlagMask, Inst, JumpKind, Key, Op, Stmt, Terminator, Type, UnOp,
     Value,
 };
+use arm32_core::lower::fallback;
 use arm32_core::state::{FPSCR_CUMULATIVE, FPSCR_MASK};
 use arm32_core::{Cond, HaltReason, ItState, ShiftKind};
 
@@ -87,6 +88,17 @@ pub struct CompiledCode {
     pub entries: Vec<EntryRecord>,
     /// Strictly ascending `REVMAP` records starting at `code_off == 0`.
     pub revmap: Vec<RevmapRecord>,
+    /// The blocks code generation could not translate, sorted by key, with the reason. Each key exits with
+    /// `Halt Fallback` ([`fallback::NO_CODEGEN`]) instead, and the interpreter runs the block.
+    pub untranslated: Vec<(Key, CodegenError)>,
+}
+
+/// Why one pass of [`translate_blocks`] stopped.
+enum PassError {
+    /// One block could not be translated; the next pass gives it a fallback exit.
+    Block(Key, CodegenError),
+    /// Nothing can be translated.
+    Whole(CodegenError),
 }
 
 /// Errors returned by [`translate_blocks`].
@@ -277,10 +289,34 @@ enum BlockStub {
 }
 
 /// Translates a map of built blocks and HLE bindings into one deterministic AArch64 `CODE` section.
+///
+/// A block that cannot be translated does not stop the others: it gets a `Halt Fallback` exit at its key and is listed
+/// in [`CompiledCode::untranslated`]. The translation then starts again, so the output is the same as if that block
+/// had been a fallback exit from the start. Only conflicting HLE bindings, a bad key or a branch out of reach fail it.
 pub fn translate_blocks(
     blocks: &BTreeMap<Key, BuiltBlock>,
     hles: &[(Key, u32)],
 ) -> Result<CompiledCode, CodegenError> {
+    let mut untranslated = BTreeMap::new();
+    loop {
+        match translate_pass(blocks, hles, &untranslated) {
+            Ok(mut compiled) => {
+                compiled.untranslated = untranslated.into_iter().collect();
+                return Ok(compiled);
+            }
+            Err(PassError::Block(key, e)) => {
+                untranslated.insert(key, e);
+            }
+            Err(PassError::Whole(e)) => return Err(e),
+        }
+    }
+}
+
+fn translate_pass(
+    blocks: &BTreeMap<Key, BuiltBlock>,
+    hles: &[(Key, u32)],
+    untranslated: &BTreeMap<Key, CodegenError>,
+) -> Result<CompiledCode, PassError> {
     let mut e = Emitter::new();
     let mut revmap: Vec<RevmapRecord> = Vec::new();
     let mut entries: Vec<EntryRecord> = Vec::new();
@@ -305,14 +341,14 @@ pub fn translate_blocks(
     hle_sorted.sort_unstable();
     hle_sorted.dedup();
     if let Some(w) = hle_sorted.windows(2).find(|w| w[0].0 == w[1].0) {
-        return Err(CodegenError::HleConflict { key: w[0].0 });
+        return Err(PassError::Whole(CodegenError::HleConflict { key: w[0].0 }));
     }
     if let Some(&key) = blocks
         .keys()
         .chain(hle_sorted.iter().map(|(k, _)| k))
         .find(|&&k| k & 3 == 2)
     {
-        return Err(CodegenError::BadKey { key });
+        return Err(PassError::Whole(CodegenError::BadKey { key }));
     }
     for &(key, _) in &hle_sorted {
         block_labels.entry(key).or_insert_with(|| e.new_label());
@@ -346,6 +382,19 @@ pub fn translate_blocks(
             key,
             code_off: entry_off,
         });
+        if untranslated.contains_key(&key) {
+            let it = built.block.entry_it;
+            push_revmap(&mut revmap, entry_off, key, it, RevmapKind::Stub);
+            dispatch::emit_halt(
+                &mut e,
+                exit_common,
+                HaltReason::Fallback,
+                fallback::NO_CODEGEN,
+                key,
+                it,
+            );
+            continue;
+        }
 
         let mut cx = BlockCx {
             e: &mut e,
@@ -395,14 +444,16 @@ pub fn translate_blocks(
             }
             match stmt {
                 Stmt::Inst(inst) => {
-                    cx.emit_inst(inst, (si, 0))?;
+                    cx.emit_inst(inst, (si, 0))
+                        .map_err(|e| PassError::Block(key, e))?;
                 }
                 Stmt::Guarded { cond, body } => {
                     let skip = cx.e.new_label();
                     cx.e.b_cond(A64Cond::from_arm(*cond).invert(), skip);
                     let entry_mode = cx.fp_mode;
                     for (ii, inst) in body.iter().enumerate() {
-                        cx.emit_inst(inst, (si, ii))?;
+                        cx.emit_inst(inst, (si, ii))
+                            .map_err(|e| PassError::Block(key, e))?;
                     }
                     cx.ensure_fp_mode(entry_mode);
                     cx.e.bind(skip);
@@ -424,7 +475,7 @@ pub fn translate_blocks(
         // Block terminators always execute in VFP mode (arm32.md §4.6).
         cx.ensure_fp_mode(FpMode::Vfp);
         let term = built.block.term.clone();
-        cx.emit_term(&term)?;
+        cx.emit_term(&term).map_err(|e| PassError::Block(key, e))?;
 
         // Out-of-line stubs for this block.
         let stubs = core::mem::take(&mut cx.stubs);
@@ -500,11 +551,14 @@ pub fn translate_blocks(
 
     entries.sort_by_key(|x| x.key);
     revmap.sort_by_key(|x| x.code_off);
-    let code = e.finish()?;
+    let code = e
+        .finish()
+        .map_err(|e| PassError::Whole(CodegenError::Emit(e)))?;
     Ok(CompiledCode {
         code,
         entries,
         revmap,
+        untranslated: Vec::new(),
     })
 }
 
@@ -637,6 +691,15 @@ impl BlockCx<'_> {
         } else {
             self.e.fmov_from_v(true, X15, vn);
             self.store_u64(s, X15);
+        }
+    }
+
+    /// Sets `lr` and checks the poll point for a call, and pushes the return-address ring when the return address has
+    /// a block. A call at the end of `.text` has none, and its return goes through the dispatcher (arm32.md §4.8).
+    fn emit_call_prefix(&mut self, ret: Key, poll: Label) {
+        match self.labels.get(&ret) {
+            Some(&ret_label) => dispatch::emit_call_push_ring(self.e, ret, ret_label, poll),
+            None => dispatch::emit_call_set_lr(self.e, ret, poll),
         }
     }
 
@@ -2170,16 +2233,8 @@ impl BlockCx<'_> {
                 self.emit_direct_jump(fallthrough);
             }
             Terminator::Call { target, ret } => {
-                let ret_label =
-                    self.labels
-                        .get(&ret)
-                        .copied()
-                        .ok_or_else(|| CodegenError::UnsupportedOp {
-                            key: self.key,
-                            op: format!("missing return entry {ret:#010x}"),
-                        })?;
                 let poll = self.e.new_label();
-                dispatch::emit_call_push_ring(self.e, ret, ret_label, poll);
+                self.emit_call_prefix(ret, poll);
                 self.stubs.push(BlockStub::PollHalt {
                     label: poll,
                     target,
@@ -2187,18 +2242,10 @@ impl BlockCx<'_> {
                 self.emit_direct_jump(target);
             }
             Terminator::CallIndirect { key, ret } => {
-                let ret_label =
-                    self.labels
-                        .get(&ret)
-                        .copied()
-                        .ok_or_else(|| CodegenError::UnsupportedOp {
-                            key: self.key,
-                            op: format!("missing return entry {ret:#010x}"),
-                        })?;
                 self.load_u32(W16, key);
                 self.alloc.free_term_dead(key, self.block.body.len());
                 let poll = self.e.new_label();
-                dispatch::emit_call_push_ring(self.e, ret, ret_label, poll);
+                self.emit_call_prefix(ret, poll);
                 self.stubs.push(BlockStub::PollHaltW16 { label: poll });
                 dispatch::emit_indirect_dispatch(self.e);
             }

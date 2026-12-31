@@ -12,9 +12,11 @@ use arm32_core::format::{
 };
 use std::collections::BTreeMap;
 
-use arm32_core::ItState;
 use arm32_core::block::BuiltBlock;
+use arm32_core::decode::MemSize;
 use arm32_core::ir::{Block, FlagMask, Inst, Op, Stmt, Terminator, Value, verify};
+use arm32_core::lower::fallback;
+use arm32_core::{HaltReason, ItState, Reg};
 use arm32_xlate::artifact::{ArtifactInput, write_artifact};
 use arm32_xlate::codegen::{CodegenError, translate_blocks};
 use arm32_xlate::discover::{DiscoverOptions, Image, Reason, Seed, discover};
@@ -335,6 +337,109 @@ fn split_flag_masks_translate() {
         );
         translate_blocks(&blocks, &[]).unwrap_or_else(|e| panic!("mask {mask:#06b}: {e}"));
     }
+}
+
+/// A call whose return address has no block, as at the end of `.text`, translates: it sets `lr` and jumps without
+/// pushing the ring. `nop; bl BASE` (`E1A00000 EBFFFFFD`) and a lone `blx r3` (`E12FFF33`).
+#[test]
+fn call_at_the_end_of_text_translates() {
+    for (ws, ret) in [
+        (&[0xE1A0_0000u32, 0xEBFF_FFFD][..], BASE + 8),
+        (&[0xE12F_FF33][..], BASE + 4),
+    ] {
+        let b = words(ws);
+        let d = discover(
+            &[image(BASE, &b)],
+            &[entry(BASE)],
+            &DiscoverOptions::default(),
+        );
+        assert!(!d.blocks.contains_key(&ret), "{ret:#x} has a block");
+        let compiled = translate_blocks(&d.blocks, &[]).expect("translates");
+        assert!(compiled.untranslated.is_empty());
+        assert!(compiled.entries.iter().all(|e| e.key != ret));
+    }
+}
+
+/// A block that code generation cannot translate (here an `Op::Crc32`, which only the interpreter runs) does not stop
+/// the others: its key exits with `Halt Fallback`, reason `NO_CODEGEN`, resuming at itself, and it is listed.
+#[test]
+fn an_untranslatable_block_exits_to_the_interpreter() {
+    let get = |v: u32, r: u32| {
+        Stmt::Inst(Inst {
+            results: vec![Value(v)],
+            op: Op::GetReg(Reg::from_bits(r)),
+        })
+    };
+    let crc = Block {
+        key: BASE,
+        entry_it: ItState::NONE,
+        body: vec![
+            get(0, 0),
+            get(1, 1),
+            Stmt::Inst(Inst {
+                results: vec![Value(2)],
+                op: Op::Crc32 {
+                    size: MemSize::B32,
+                    castagnoli: false,
+                    acc: Value(0),
+                    value: Value(1),
+                },
+            }),
+            Stmt::Inst(Inst {
+                results: vec![],
+                op: Op::SetReg(Reg::from_bits(0), Value(2)),
+            }),
+        ],
+        term: Terminator::Jump(BASE + 0x10),
+        values: 3,
+    };
+    let plain = Block {
+        key: BASE + 0x10,
+        entry_it: ItState::NONE,
+        body: vec![get(0, 1)],
+        term: Terminator::Jump(BASE),
+        values: 1,
+    };
+    let mut blocks = BTreeMap::new();
+    for block in [crc, plain] {
+        verify(&block).expect("verified");
+        blocks.insert(
+            block.key,
+            BuiltBlock {
+                block,
+                insns: vec![],
+                starts: vec![],
+            },
+        );
+    }
+    let compiled = translate_blocks(&blocks, &[]).expect("translates");
+    let keys: Vec<u32> = compiled.untranslated.iter().map(|(k, _)| *k).collect();
+    assert_eq!(keys, [BASE]);
+    assert!(matches!(
+        compiled.untranslated[0].1,
+        CodegenError::UnsupportedOp { key: BASE, .. }
+    ));
+    assert_eq!(compiled.entries.len(), 2);
+    let off = compiled
+        .entries
+        .iter()
+        .find(|e| e.key == BASE)
+        .unwrap()
+        .code_off as usize
+        / 4;
+    let ws = a64_words(&compiled.code);
+    // movz w16, #BASE; movz w17, #Fallback; movz w25, #NO_CODEGEN
+    let movz = |rd: u32, imm: u32| 0x5280_0000 | (imm << 5) | rd;
+    assert_eq!(
+        ws[off..off + 3],
+        [
+            movz(16, BASE),
+            movz(17, HaltReason::Fallback as u32),
+            movz(25, fallback::NO_CODEGEN)
+        ]
+    );
+    let again = translate_blocks(&blocks, &[]).expect("translates");
+    assert_eq!(again.code, compiled.code, "deterministic");
 }
 
 /// A binding takes precedence over a block at its key (arm32.md §6.6), repeated identical
@@ -907,6 +1012,26 @@ mod hw {
         }
         assert_eq!(jit_data, int_data, "memory mismatch");
         (s_jit, jit_data)
+    }
+
+    /// A call at the end of `.text` runs: `bl` and `blx r3` set `lr` to the address after `.text` and reach the callee,
+    /// which adds 1 to r1 and stops at an SVC (`E2811001 EF000000`, then the call at BASE + 8).
+    #[test]
+    fn call_at_the_end_of_text_runs() {
+        for (call, r3) in [(0xEBFF_FFFCu32, 0), (0xE12F_FF33, BASE)] {
+            let code = words(&[0xE281_1001, 0xEF00_0000, call]);
+            let (s, _) = compare_with_interp_seeded(
+                &code,
+                BASE + 8,
+                &[entry(BASE + 8), entry(BASE)],
+                |s| s.r[3] = r3,
+                &[],
+                &[],
+            );
+            assert_eq!(s.r[14], BASE + 12);
+            assert_eq!(s.r[1], 1);
+            assert_eq!(s.halt_reason, HaltReason::Svc as u32);
+        }
     }
 
     /// Run natively: the relaxed B.cond goes to 0x41004 when Z is clear and falls through to

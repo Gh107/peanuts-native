@@ -77,11 +77,18 @@ pub fn emit_poll_check(e: &mut Emitter, poll_stub: Label) {
     e.cbnz(false, W17, poll_stub);
 }
 
+/// Emits the call prefix that sets `lr = ret_key` and checks the poll point, for a call whose return address has no
+/// block (a call at the end of `.text`): nothing is pushed, so the return misses the ring and goes through the
+/// dispatcher. Preserves `w16` (for `CallIndirect`) and `NZCV`.
+pub fn emit_call_set_lr(e: &mut Emitter, ret_key: u32, poll_stub: Label) {
+    e.mov_imm32(W14, ret_key);
+    emit_poll_check(e, poll_stub);
+}
+
 /// Emits the call prefix that sets `lr = ret_key`, checks the poll point, and pushes `(ret_key, ret_label)` onto the
 /// return-address ring (arm32.md §5.2). Preserves `w16` (for `CallIndirect`) and `NZCV`.
 pub fn emit_call_push_ring(e: &mut Emitter, ret_key: u32, ret_label: Label, poll_stub: Label) {
-    e.mov_imm32(W14, ret_key);
-    emit_poll_check(e, poll_stub);
+    emit_call_set_lr(e, ret_key, poll_stub);
     e.add_imm(false, W23, W23, 8);
     e.and_imm(false, W23, W23, 0x1F8).expect("valid mask");
     e.str_uxtw(true, X14, X22, W23);
