@@ -504,6 +504,25 @@ pub fn fixture_benchmark_4mb() -> Vec<u8> {
     build_uncompressed_nso(&text, &ro, &data, 0x4000, [0x33u8; 32])
 }
 
+/// What `patch_nso.py` says about a module, as two more outputs to compare: `<name>.log`, its lines about what it found (without its
+/// progress, its lists of spin waits and jump tables, and sead's rate, which only the Python looks for), and `<name>.stats`.
+pub fn python_notes(name: &str, stdout: &[u8]) -> [(String, Vec<u8>); 2] {
+    let text = String::from_utf8_lossy(stdout);
+    let about = [format!("{name}: "), "[RED] ".to_string(), "function patch ".to_string()];
+    let log: Vec<&str> = text.lines().filter(|l| about.iter().any(|a| l.starts_with(a)) && !l.contains(": sead rate site found")).collect();
+    let stats = text.lines().find_map(|l| l.strip_prefix(&format!("{name} {{"))?.split_once('}')).map_or("", |(s, _)| s);
+    let mut stats: Vec<String> = stats.split(", ").map(|s| s.replace('\'', "")).collect();
+    stats.sort();
+    [(format!("{name}.log"), log.join("\n").into_bytes()), (format!("{name}.stats"), stats.join("\n").into_bytes())]
+}
+
+/// The same two of the Rust rewriter.
+pub fn rust_notes(name: &str, out: &RewriteOutput) -> [(String, Vec<u8>); 2] {
+    let mut stats: Vec<String> = out.stats.iter().map(|(k, n)| format!("{k}: {n}")).collect();
+    stats.sort();
+    [(format!("{name}.log"), out.log.join("\n").into_bytes()), (format!("{name}.stats"), stats.join("\n").into_bytes())]
+}
+
 /// Runs legacy `packer/patch_nso.py` on `nso_bytes` and returns `(outputs_map, elapsed)`.
 pub fn run_python_patch_nso(
     repo_root: &Path,
@@ -529,7 +548,7 @@ pub fn run_python_patch_nso(
         .arg(target.as_str())
         .env("PYTHONUTF8", "1")
         .env("DM_GAME", "")
-        .env("DM_REWRITE_J", "1")
+        .env("DM_REWRITE_J", std::env::var("DM_REWRITE_J").unwrap_or_else(|_| "1".into())) // the output is the same with any number
         .env("DM_REWRITE_NATIVE", "0")
         .output()
         .expect("failed to execute python patch_nso.py");
@@ -548,6 +567,7 @@ pub fn run_python_patch_nso(
         let bytes = std::fs::read(out_dir.join(&fname)).unwrap_or_else(|e| panic!("missing {fname}: {e}"));
         map.insert(fname, bytes);
     }
+    map.extend(python_notes(name, &out.stdout));
     (map, elapsed)
 }
 
@@ -572,6 +592,7 @@ pub fn run_rust_rewriter(
     map.insert(format!("{name}.obs.tsv"), res.obs_tsv.as_bytes().to_vec());
     map.insert(format!("{name}.changed.tsv"), res.changed_tsv.as_bytes().to_vec());
     map.insert(format!("{name}.orig.bin"), res.orig_bin.clone());
+    map.extend(rust_notes(name, &res));
     (map, elapsed, res)
 }
 

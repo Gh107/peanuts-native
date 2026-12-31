@@ -302,6 +302,7 @@ import java.io.File;
 public class PackCheck {
     public static String blocking(Context c, Pack p, File dump) { throw new AssertionError(); }
     public static boolean code(Context c, Pack p, File dump) { throw new AssertionError(); }
+    public static boolean lacksRule(Context c, Pack p) { throw new AssertionError(); }
     public static String shaders(File dir, String id) { throw new AssertionError(); }
 }''',
     'dev/peanuts/build/BuildPipeline': '''final class BuildPipeline { static void told() {} static void heatPaused(String t) {} static void prepareStage(int si, long d, long t) {}

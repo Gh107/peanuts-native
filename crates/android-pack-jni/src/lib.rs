@@ -279,6 +279,25 @@ pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeRewritePack(
     })
 }
 
+/// What a finished pack's module lacks that this version's rewriter does: a rule's name, "" for nothing, null when it cannot be told.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativePackLacks(
+    env: *mut JNIEnv,
+    _cls: jclass,
+    pack_dir: jstring,
+    module_name: jstring,
+) -> jstring {
+    let lacks = catch_unwind(AssertUnwindSafe(|| {
+        let pack = jstring_to_rust(env, pack_dir)?;
+        let name = jstring_to_rust(env, module_name)?;
+        pack_pipeline::pack_lacks(Path::new(&pack), &name)
+    }));
+    match lacks {
+        Ok(Ok(rule)) => make_jstring(env, rule.unwrap_or("")),
+        _ => std::ptr::null_mut(),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_peanuts_build_PnkNative_nativeSplitShaders(
     env: *mut JNIEnv,

@@ -854,6 +854,18 @@ impl BuildOrchestrator {
                                 code: "json".into(),
                                 message: e.to_string(),
                             })?;
+                        for line in ["modules", "variants"]
+                            .iter()
+                            .filter_map(|k| v[*k].as_array())
+                            .flatten()
+                            .filter_map(|m| m["log"].as_array())
+                            .flatten()
+                            .filter_map(|l| l.as_str())
+                        {
+                            sink.emit(
+                                &BuildEvent::new("rewrite", "log", elapsed()).with_message(line),
+                            );
+                        }
                         let mods = v["modules"]
                             .as_array()
                             .map(|arr| {

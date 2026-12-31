@@ -123,6 +123,13 @@ class Rewrite(unittest.TestCase):
         self.assertFalse(self.keeps('main', main, self.profile([('v1', '1.0.0', MAIN_A, SDK)], fps='sead')))
         self.assertTrue(self.keeps('main', main, self.profile([('v1', '1.0.0', MAIN_A, SDK)])))
 
+    def test_a_module_without_its_key(self):   # its code lacks a rule of the rewriter (Outputs.dropKeys): neither kept nor given back from the copy
+        sdk, g = self.src('sdk', module(SDK)), self.profile([('v1', '1.0.0', MAIN_A, SDK)])
+        self.built('sdk', sdk, g)
+        (self.out / 'sdk.android.key').unlink()
+        self.assertFalse(self.keeps('sdk', sdk, g))
+        self.assertFalse(rr.restore('sdk', sdk, self.out, g, 'key-2', REWRITER))
+
     def test_a_module_without_its_layout(self):   # GitHub issue #2080: kept for its code and key alone, it never came back
         sdk, g = self.src('sdk', module(SDK)), self.profile([('v1', '1.0.0', MAIN_A, SDK)])
         self.built('sdk', sdk, g)

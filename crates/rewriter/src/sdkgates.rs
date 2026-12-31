@@ -87,17 +87,17 @@ fn out_store(img: &[u8], start: usize, size: usize) -> Result<(usize, u32), Stri
 }
 
 /// `region_gates() + stdalloc_gates()`: the gates to add after the registered ones. `taken(off)` says whether off is a rewrite site
-/// or inside a window. The second value is the reason no region gates were made, when there was one.
-pub fn sdk_gates(img: &[u8], text_end: usize, taken: &dyn Fn(usize) -> bool) -> (Vec<ObsEntry>, Option<String>) {
+/// or inside a window. The second value says which gates were not made and why.
+pub fn sdk_gates(img: &[u8], text_end: usize, taken: &dyn Fn(usize) -> bool) -> (Vec<ObsEntry>, Vec<String>) {
     let sym = defined(img);
     let word = |off: usize| format!("{:08x}", u32_at(img, off).unwrap_or(0));
     let mut out = Vec::new();
-    let mut why_not = None;
+    let mut why_not = Vec::new();
     let ask = sym.get("_ZN2nn2os6detail11VammManager21AllocateAddressRegionEPmm");
     let free = sym.get("_ZN2nn2os6detail11VammManager17FreeAddressRegionEm");
     if let (Some(&(ask_off, ask_size)), Some(&(free_off, _))) = (ask, free) {
         match out_store(img, ask_off as usize, ask_size as usize) {
-            Err(e) => why_not = Some(e),
+            Err(e) => why_not.push(format!("no address region gates: {e}")),
             Ok((got, reg)) => {
                 let sites = [
                     (ask_off as usize, OBS_REGION_ASK, "VammManager::AllocateAddressRegion entry: the size in x2".to_string()),
@@ -105,7 +105,7 @@ pub fn sdk_gates(img: &[u8], text_end: usize, taken: &dyn Fn(usize) -> bool) -> 
                     (free_off as usize, OBS_REGION_FREE, "VammManager::FreeAddressRegion entry: the address in x1".to_string()),
                 ];
                 if let Some(&(off, _, _)) = sites.iter().find(|&&(off, _, _)| off >= text_end || taken(off)) {
-                    why_not = Some(format!("no observation gate possible at {off:#x}"));
+                    why_not.push(format!("no address region gates: no observation gate possible at {off:#x}"));
                 } else {
                     for (off, oid, reason) in sites {
                         out.push(ObsEntry { offset: off, oid, orig_word_hex: word(off), reason });
@@ -118,6 +118,7 @@ pub fn sdk_gates(img: &[u8], text_end: usize, taken: &dyn Fn(usize) -> bool) -> 
         let Some(&(off, _)) = sym.get(name) else { continue };
         let off = off as usize;
         if off >= text_end || taken(off) {
+            why_not.push(format!("no StandardAllocator gate at {off:#x}: a rewrite site"));
             continue;
         }
         out.push(ObsEntry {

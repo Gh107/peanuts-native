@@ -173,6 +173,11 @@ final class Upstream {
         return dev.peanuts.app.PackCheck.code(c, (dev.peanuts.app.Pack) pack, dump);
     }
 
+    /** PackCheck.lacksRule(c, pack): whether the pack's code lacks a rule of this APK's rewriter, whatever kit or key it was made with */
+    static boolean packLacks(Context c, Object pack) throws ReflectiveOperationException {
+        return dev.peanuts.app.PackCheck.lacksRule(c, (dev.peanuts.app.Pack) pack);
+    }
+
     /** PackCheck.shaders(packDir, titleId): the shader library's problem, null when current */
     static String packShaders(File packDir, String titleId) throws ReflectiveOperationException {
         return dev.peanuts.app.PackCheck.shaders(packDir, titleId);

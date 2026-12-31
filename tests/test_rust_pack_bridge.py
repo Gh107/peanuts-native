@@ -330,6 +330,9 @@ public final class RustPackBridgeJvmTest {
         check("main".equals(rpr.modules.get(0).name), "expected first module main");
         check("sdk".equals(rpr.modules.get(1).name), "expected second module sdk");
         check(rpr.modules.get(0).buildId.length() == 32, "bad buildId");
+        RustPackBridge.RewritePackResult red = RustPackBridge.parseRewritePackJson(
+                "{\"ok\":true,\"modules_count\":1,\"modules\":[{\"name\":\"main\",\"build_id\":\"\",\"input_sha256\":\"\",\"patched_sha256\":\"\",\"log\":[\"[RED] main: x\"]}]}");
+        check(red.modules.get(0).log.equals(java.util.Arrays.asList("[RED] main: x")), "the rewriter's lines");
         check(rpr.modules.get(0).inputSha256.length() == 64, "bad inputSha256");
         check(rpr.modules.get(0).patchedSha256.length() == 64, "bad patchedSha256");
 
