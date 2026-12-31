@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The Android replay's configuration (vka.h): made once, both objects published
 //! together. Device compatibility runs at startup, before replay workers start.
-use rt_config::log::log;
+use rt_config::log::{Hex, log};
 use rt_config::strings::{self, PnConfigStrId};
 use rt_config::vulkan::{PN_DBG_LIVE_MASK, pn_rt_config_auto_key_is_set};
 use rt_config::{PnEngineConfig, PnGpuFloorPolicy, PnLiveControls};
@@ -33,14 +33,14 @@ fn from_env(baseline: u32, holds: u64) -> (PnEngineConfig, PnLiveControls) {
     // SAFETY: a local.
     unsafe { rt_config::pn_live_controls_sync_env(&mut live) };
     log(format_args!(
-        "[vk] rt-config: baseline={} epoch={} gpu_floor={} zero_idle={} chunk={}/{} dbg={:#x}",
+        "[vk] rt-config: baseline={} epoch={} gpu_floor={} zero_idle={} chunk={}/{} dbg={}",
         config.baseline_epoch,
         rt_config::pn_epoch_current(),
         config.power.gpu_floor as u32,
         i32::from(config.is_zero_idle_cost()),
         config.gpu.chunk_draws,
         config.gpu.chunk_pass_draws,
-        config.debug.flags,
+        Hex(config.debug.flags),
     ));
     (config, live)
 }
