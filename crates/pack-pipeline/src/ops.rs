@@ -773,7 +773,12 @@ pub fn rewrite_pack_modules(
     let builds = rewriter::parse_game_tsv_builds(&game_tsv_text);
     let game_modules = parse_game_tsv_modules(&game_tsv_text);
     let game_variants = parse_game_tsv_variants(&game_tsv_text);
-    let sead = game_tsv_text.lines().any(|l| l.split('\t').map(str::trim).take(2).eq(["fps_decouple", "sead"]));
+    let sead = game_tsv_text.lines().any(|l| {
+        l.split('\t')
+            .map(str::trim)
+            .take(2)
+            .eq(["fps_decouple", "sead"])
+    });
 
     let explicit_variant = variant.map(str::trim).filter(|s| !s.is_empty());
     if let Some(v) = explicit_variant
