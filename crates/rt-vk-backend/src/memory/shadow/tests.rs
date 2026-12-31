@@ -617,3 +617,28 @@ fn what_a_fence_that_is_done_wrote_is_not_lost_before_it_comes_back() {
     super::done(2);
     assert_eq!([32, 48].map(|i| m.guest(p + i)), [0x51; 2]);
 }
+
+#[test]
+fn a_store_keeps_what_an_earlier_part_of_its_submission_wrote() {
+    let m = Memory::new(false);
+    let p = page();
+    super::read(m.at(p), p as u64);
+    super::begin();
+    super::write(m.at(p + 32), 16);
+    super::sync(0);
+    super::mark(1);
+    m.gpu_writes(p + 32, 0x51, 16);
+    super::store(m.at(p + 256), 64);
+    super::begin();
+    super::sync(0);
+    assert_eq!(
+        [31, 32, 47, 48].map(|i| m.slab(p + i)),
+        [0x11, 0x51, 0x51, 0x11]
+    );
+    assert!(super::commit(1));
+    super::done(1);
+    assert_eq!(
+        [31, 32, 47, 48].map(|i| m.guest(p + i)),
+        [0x11, 0x51, 0x51, 0x11]
+    );
+}

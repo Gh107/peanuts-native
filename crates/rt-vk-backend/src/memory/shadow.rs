@@ -348,50 +348,43 @@ fn protect(at: usize, len: usize) -> Option<u64> {
 
 impl Slab {
     /// The CPU's new bytes of a page the GPU is still at work on. Nothing else in it is touched: what the GPU wrote there is not
-    /// in the guest's memory yet. `gpu`: what it writes, of all of memory. Only for coherent memory: writing back a cache line
-    /// would take the GPU's bytes in it along.
-    fn beside(
-        &mut self,
-        host: &PnVkbShadowHost,
-        page: usize,
-        gpu: impl Iterator<Item = Range<u64>>,
-    ) {
+    /// in the guest's memory yet. `gpu`: what it writes in the chunk, by its start. Only for coherent memory: writing back a cache
+    /// line would take the GPU's bytes in it along.
+    fn beside(&mut self, host: &PnVkbShadowHost, page: usize, gpu: &[Range<u64>]) {
         let start = page * PAGE;
-        let end = (start + PAGE).min(self.hi - self.lo);
+        let len = PAGE.min(self.hi - self.lo - start);
         let at = self.lo + start;
         // SAFETY: inside the slab, as every range below is.
         let to = unsafe { self.mapped.add(start) };
         let common = &mut self.chunks[page / CHUNK_PAGES].common;
         if common.is_empty() {
-            let mut theirs: Vec<_> = gpu
-                .map(|w| (w.start.max(at as u64), w.end.min((self.lo + end) as u64)))
-                .filter(|(from, to)| from < to)
-                .map(|(from, to)| (from as usize - at, to as usize - at))
-                .collect();
-            theirs.sort_unstable();
-            theirs.push((end - start, end - start));
             let mut free = 0;
-            for (from, until) in theirs {
+            for w in gpu {
+                let from = (w.start.max(at as u64) as usize - at).min(len);
                 if from > free {
                     // SAFETY: as above.
                     host.read_guest(unsafe { to.add(free) }, at + free, from - free);
                 }
-                free = free.max(until);
+                free = free.max((w.end.max(at as u64) as usize - at).min(len));
+            }
+            if free < len {
+                // SAFETY: as above.
+                host.read_guest(unsafe { to.add(free) }, at + free, len - free);
             }
             return;
         }
-        let known = &mut common[start % CHUNK..][..end - start];
+        let known = &mut common[start % CHUNK..][..len];
         let mut now = [0u8; PAGE];
-        let now = &mut now[..end - start];
-        host.read_guest(now.as_mut_ptr(), at, now.len());
-        for (i, (new, old)) in now.chunks(4).zip(known.chunks(4)).enumerate() {
-            if new == old {
-                continue;
-            }
-            for b in (0..new.len()).filter(|&b| new[b] != old[b]) {
+        let now = &mut now[..len];
+        host.read_guest(now.as_mut_ptr(), at, len);
+        let mut from = 0;
+        while from < len {
+            let new = (from..len).take_while(|&i| now[i] != known[i]).count();
+            if new > 0 {
                 // SAFETY: as above.
-                unsafe { to.add(4 * i + b).write_volatile(new[b]) };
+                unsafe { copy_nonoverlapping(now.as_ptr().add(from), to.add(from), new) };
             }
+            from += new + 1;
         }
         known.copy_from_slice(now);
     }
@@ -414,12 +407,12 @@ impl Slab {
     }
 
     /// A shader may write anything in these bytes: their chunks keep what is there now.
-    /// `under_way`: what submissions write that are not done; the guest does not have it yet, so it is not in common.
-    fn store(
+    /// `gpu`: what submissions and parts write that are not done; the guest does not have it yet, so it is not in common.
+    fn store<'a>(
         &mut self,
         host: &PnVkbShadowHost,
         bytes: &Range<usize>,
-        under_way: &[(u64, Range<u64>)],
+        gpu: impl Iterator<Item = &'a Range<u64>> + Clone,
     ) {
         for c in bytes.start / CHUNK..=(bytes.end - 1) / CHUNK {
             if !self.chunks[c].common.is_empty() {
@@ -436,7 +429,7 @@ impl Slab {
             }
             let at = self.lo + all.start;
             let end = (at + all.len()) as u64;
-            for (_, write) in under_way {
+            for write in gpu.clone() {
                 let (from, to) = (write.start.max(at as u64), write.end.min(end));
                 if from < to {
                     let part = &mut common[from as usize - at..to as usize - at];
@@ -582,12 +575,25 @@ impl Sync<'_> {
         self.copy(s, c, active & dirty | missing);
     }
 
+    /// What the GPU writes in the chunk at `at` and is not back yet, by its start; also of a fence that is done, until [`Pool::done`].
+    fn gpu_writes(&self, at: usize) -> Vec<Range<u64>> {
+        let (from, to) = (at as u64, (at + CHUNK) as u64);
+        let all = self.under_way.iter().map(|(_, w)| w).chain(self.parts);
+        let mut here: Vec<_> = all
+            .filter(|w| w.start < to && w.end > from)
+            .cloned()
+            .collect();
+        here.sort_unstable_by_key(|w| w.start);
+        here
+    }
+
     /// Copies the pages of `mask` for the GPU. Of those it still writes only what is the CPU's: their other bytes come back with
     /// its fence.
     fn copy(&mut self, s: &mut Slab, c: usize, mut mask: u64) {
         let base = c * CHUNK_PAGES;
         if s.chunks[c].written > self.done {
             let mut left = mask;
+            let mut gpu = None;
             while left != 0 {
                 let page = left.trailing_zeros() as usize;
                 left &= left - 1;
@@ -595,9 +601,7 @@ impl Sync<'_> {
                     continue;
                 }
                 if s.coherent {
-                    // Also of a fence that is done: they are not back before [`Pool::done`].
-                    let under_way = self.under_way.iter().map(|(_, w)| w);
-                    let gpu = under_way.chain(self.parts).cloned();
+                    let gpu = gpu.get_or_insert_with(|| self.gpu_writes(s.lo + base * PAGE));
                     s.beside(self.host, base + page, gpu);
                     s.chunks[c].synced |= 1 << page;
                     self.stats.pages += 1;
@@ -952,7 +956,12 @@ pub fn store(at: u64, len: u64) {
         let pool = &mut *pool;
         let Some(host) = &pool.host else { return };
         for (s, bytes) in within(&mut pool.slabs, at, end) {
-            s.store(host, &bytes, &pool.under_way);
+            let parts = &pool.recorded[..pool.marked];
+            s.store(
+                host,
+                &bytes,
+                pool.under_way.iter().map(|(_, w)| w).chain(parts),
+            );
         }
         pool.record(at, end);
     });
@@ -995,7 +1004,7 @@ pub fn done(fence: u64) {
     pool().done(fence);
 }
 
-/// Slabs the GPU reads whose writes nobody tracks: every page of them is copied for each submission.
+/// Slabs the GPU reads whose writes nobody tracks: every page it reads of them is copied for each submission.
 pub fn untracked() -> u64 {
     let pool = pool();
     let loose = pool.slabs.iter().filter(|s| s.active && s.span.is_null());
