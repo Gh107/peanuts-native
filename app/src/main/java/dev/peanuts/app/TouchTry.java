@@ -3,14 +3,14 @@ package dev.peanuts.app;
 import java.nio.ByteBuffer;
 
 /**
- * The host's touch code without a host (libpntouch.so, app/src/main/cpp/touch_try.c over engine/host/android/input_map.c): what Settings' preview and the
+ * The host's touch code without a host (libpeanuts_pack.so, crates/android-pack-jni/src/touch_try.rs over crates/rt-horizon/src/touch_controls.rs): what Settings' preview and the
  * layout editor's Try press the controls with, so a hold, a slide, a stick past its edge and two buttons at once feel as in a game. One state per view, in a
  * direct buffer. Where the library is missing (an APK for another processor) the controls are drawn and stay unpressed
  */
 final class TouchTry {
     private static final boolean LOADED = load();
     private static boolean load() {
-        try { System.loadLibrary("pntouch"); return true; }
+        try { System.loadLibrary("peanuts_pack"); return true; }
         catch (UnsatisfiedLinkError e) { android.util.Log.w("peanuts", "on-screen controls: no Try here: " + e.getMessage()); return false; }
     }
 

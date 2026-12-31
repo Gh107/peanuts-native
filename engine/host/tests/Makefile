@@ -48,7 +48,7 @@ $(B)/t_rt_link: t_rt_link.c $(RT_LIB) | $(B)
 run: $(B)/t_android_compwake   # (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_touch_hist   # host_os/touch.rs touch_history (a prerequisite of run; its line in the recipe below runs it)
 run: $(B)/t_guest_layout   # rt-memory guest_layout.rs, the alias region's size (a prerequisite of run; its line in the recipe below runs it)
-run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
+run: $(B)/t_motion $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_vorbis_divides $(B)/t_haptics
 	$(B)/t_touch
 	$(B)/t_touch_hist
 	$(B)/t_gesture
@@ -61,13 +61,11 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 	$(B)/t_vorbis_divides
 	$(B)/t_motion
 	$(B)/t_pad_motion
-	TMPDIR="$(abspath $(B))" $(B)/t_hid
 	$(B)/t_haptics
 	$(B)/t_guest_layout
 	$(B)/t_pack_modules
 	$(B)/t_uecvar
 	$(B)/t_game_args
-	$(B)/t_android_input
 	$(B)/t_android_shlib
 	$(B)/t_android_imgmem
 	$(B)/t_android_zshare
@@ -122,7 +120,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_vorbis $(B)/t_v
 # Android (PN_ASIF) with the real platform layer beside them (PLAT_LIB) and runs them in `run`, each even when one before it failed; any other computer leaves them out
 # and says so. A test's own definitions are taken before PLAT_LIB's (muldefs). CI's arm64 runner is where they run (rust-core.yml "C host tests").
 ARM64 = $(filter aarch64,$(shell uname -m))
-ARM64_T = t_bigstack t_condvar t_condvar_old t_diag_dedup t_fpslock t_heap_size t_language t_net_bigstack t_nfc t_notify_sched t_nro t_oe t_pollwait t_preempt t_resolution t_shared_font t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
+ARM64_T = t_bigstack t_condvar t_condvar_old t_heap_size t_net_bigstack t_notify_sched t_nro t_pollwait t_preempt t_resolution t_svc_memory t_svc_memory_16k t_svc_memory_dirty t_svc_memory_switchpool t_svc_memory_unlimited t_symbols t_system_event t_thread_leak t_ue_heap_alignment
 # Built, but not run: t_pollwait counts a back-off too early on Linux (the test or the host, not known yet), t_preempt was not done after a minute, t_svc_memory_dirty wants
 # a computer with 16 KiB pages
 ARM64_OPEN = t_pollwait t_preempt t_svc_memory_dirty
@@ -159,8 +157,8 @@ $(B)/t_symbols: t_symbols.c ../hle.c ../loader.c ../hle.h ../dm.h ../../include/
 .PHONY: symbols
 symbols: $(B)/t_symbols
 	$(B)/t_symbols
-$(B)/t_system_event: t_system_event.c ../hle_thread.c ../hle_sdk16.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_system_event.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)
+$(B)/t_system_event: t_system_event.c ../hle_thread.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -Wl,--wrap=pthread_create -Wl,--wrap=pthread_detach -Wl,--wrap=nanosleep -o $@ t_system_event.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: system-event
 system-event: $(B)/t_system_event
 	$(B)/t_system_event
@@ -192,8 +190,6 @@ $(B)/t_gesture: t_gesture.c $(SVC_LIB) | $(B)
 $(B)/t_thread_leak: t_thread_leak.c $(RT_LIB) | $(B)
 	$(CLANG) -O1 -o $@ $< -Wl,--wrap=calloc,--wrap=free $(call RT_LINK,scheduler)
 run: $(B)/t_fps_pace   # t_fps_pace (#887)
-$(B)/t_fpslock: t_fpslock.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wno-unused-function $(GINC) -o $@ t_fpslock.c $(call RT_LINK,horizon memory) $(PLAT_LIB)
 $(B)/t_fps_pace: t_fps_pace.c ../../include/pn_scheduler.h $(RT_LIB) | $(B)   # t_fps_pace (#887)
 	$(CLANG) -O1 -Wall -o $@ t_fps_pace.c $(call RT_LINK,scheduler)
 run: $(B)/t_uecvar
@@ -232,35 +228,14 @@ $(B)/t_pctl: t_pctl.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../
 pctl: $(B)/t_pctl
 	TMPDIR="$(abspath $(B))" $(B)/t_pctl
 run: pctl
-$(B)/t_shared_font: t_shared_font.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_shared_font.c $(call RT_LINK,horizon) $(PLAT_LIB)
-# nn::nfc answered without nfc:user (NFC disabled), beside the nfp no-tag answers
-$(B)/t_nfc: t_nfc.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_nfc.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_diag_dedup: t_diag_dedup.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -I.. $(GINC) -o $@ t_diag_dedup.c $(call RT_LINK,horizon) $(PLAT_LIB)
-.PHONY: nfc
-nfc: $(B)/t_nfc
-	$(B)/t_nfc
-$(B)/t_language: t_language.c ../hle_sdk16.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -Wno-frame-address -fsanitize=address,undefined -I.. $(GINC) -o $@ t_language.c $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_motion: t_motion.c ../motion_fusion.h ../../include/pn_horizon.h $(RT_LIB) | $(B)
+$(B)/t_motion: t_motion.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_motion.c $(call RT_LINK,horizon)
 run: $(B)/t_pad_motion
 $(B)/t_pad_motion: t_pad_motion.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -o $@ t_pad_motion.c $(call RT_LINK,horizon)
 # nxnative 84e63860, account::GetUserId takes any handle
-# On Linux built as if for Android, with t_hid_stubs.c for what hle_hid.c names in files it does not link (-Wno-format: hle_hid.c prints uint64_t with %llx)
-HID_LINUX = $(if $(filter Linux,$(shell uname -s)),$(ASIF) -Wno-format)
-HID_LINUX_SRC = $(if $(filter Linux,$(shell uname -s)),t_hid_stubs.c -lpthread -lm)
-$(B)/t_hid: t_hid.c t_hid_stubs.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function $(HID_LINUX) -I.. $(GINC) -o $@ t_hid.c $(HID_LINUX_SRC) $(call RT_LINK,horizon) $(PLAT_LIB)
-$(B)/t_hid_tsan: t_hid.c ../hle_hid.c ../../include/pn_horizon.h ../hle_haptics.h ../dm_input.h ../hle.h ../dm.h $(GAME_H) $(RT_LIB) | $(B)
-	$(CLANG) -O1 -g -fsanitize=thread -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_hid.c $(call RT_LINK,horizon)
-$(B)/t_haptics: t_haptics.c ../hle_haptics.h ../dm_input.h $(RT_LIB) | $(B)
+$(B)/t_haptics: t_haptics.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -I.. -o $@ t_haptics.c $(call RT_LINK,horizon)
-$(B)/t_oe: t_oe.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wno-unused-function -I.. $(GINC) -o $@ t_oe.c $(call RT_LINK,horizon) $(PLAT_LIB)
 $(B)/t_condvar: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
 	$(CLANG) -O1 -Wno-unused-function -DDM_TEST_HOOKS -I.. $(GINC) -o $@ t_condvar.c t_condvar_stub.c ../hle_thread.c $(call RT_LINK,scheduler) $(PLAT_LIB)
 $(B)/t_condvar_old: t_condvar.c t_condvar_stub.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
@@ -288,23 +263,21 @@ $(B)/t_movie_vui: t_movie_vui.c ../../include/pn_horizon.h $(RT_LIB) | $(B)
 FORCE:
 $(B):
 	mkdir -p $@
-.PHONY: run tsan
+.PHONY: run
 # rt-memory/src/guest_layout.rs (hle_svc.c mem_init_once): the alias region's size and the block's for the profile's sizes, address_space, the platform and DM_ALIAS_SIZE; no game profile, no platform
 $(B)/t_guest_layout: t_guest_layout.c ../../include/pn_memory.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=undefined -o $@ t_guest_layout.c $(call RT_LINK,memory)
 .PHONY: guest-layout
 guest-layout: $(B)/t_guest_layout
 	$(B)/t_guest_layout
-$(B)/t_resolution: t_resolution.c ../hle_fpslock.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call RT_LINK,horizon) $(PLAT_LIB)
+$(B)/t_resolution: t_resolution.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -Wall -Werror -Wno-unused-function -fsanitize=undefined -I.. $(GINC) -o $@ t_resolution.c $(call SVC_LINK,horizon) $(PLAT_LIB)
 .PHONY: resolution
 resolution: $(B)/t_resolution
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps native || exit 1; done; done
 	$(B)/t_resolution 1 60 old
 	$(B)/t_resolution 1 30 wrong
 	@for fps in 0 30 60; do for mode in 0 1 unset invalid; do $(B)/t_resolution $$mode $$fps asia || exit 1; done; done
-tsan: $(B)/t_hid_tsan
-	TMPDIR="$(abspath $(B))" $(B)/t_hid_tsan
 
 MEM_FLAGS = -O1 -Wall -Werror -Wno-unused-function -Imemory_profile -I..
 MEM_DEPS = t_svc_memory.c memory_profile/game_profile.h ../hle_svc.c ../hle.h ../dm.h ../../include/pn_memory.h ../../include/pn_horizon.h $(RT_LIB)
@@ -339,27 +312,26 @@ memory-profile: $(B)/t_svc_memory
 	DM_TEST_BUILD=$(B) $(PYTHON) test_memory_profile.py
 
 # A native blocking notification wait must release the thread's guest core.
-$(B)/t_notify_sched: t_notify_sched.c t_condvar_stub.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_notify_sched.c t_condvar_stub.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)
+$(B)/t_notify_sched: t_notify_sched.c t_condvar_stub.c ../hle_thread.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -DDM_TEST_THREAD_ENTER -I.. $(GINC) -Wl,--wrap=pthread_cond_wait -o $@ t_notify_sched.c t_condvar_stub.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)
 .PHONY: notify-scheduler
 notify-scheduler: $(B)/t_notify_sched
 	$(B)/t_notify_sched
 	$(B)/t_notify_sched --all-peers
 
 # Sanitizer builds (../../sanitizers/sanitizers.mk): make asan runs every test of run under ASan and UBSan; make tsan-threads runs the tests that start threads under TSan
-# (t_hid and t_svc_memory have their own TSan targets above: tsan, memory-tsan)
+# (t_svc_memory has its own TSan target above: memory-tsan)
 include ../../sanitizers/sanitizers.mk
 .PHONY: asan tsan-threads tsan-threads-run
 asan:
 	@$(call san_fresh,$(B)/asan,$(ASAN_FLAGS))
 	$(ASAN_ENV) $(MAKE) B=$(B)/asan SAN="$(ASAN_FLAGS)" run
-TSAN_T = t_thread_leak t_oe t_condvar t_condvar_old t_preempt t_system_event t_notify_sched t_altstack
+TSAN_T = t_thread_leak t_condvar t_condvar_old t_preempt t_system_event t_notify_sched t_altstack
 tsan-threads:
 	@$(call san_fresh,$(B)/tsan,$(TSAN_FLAGS))
 	$(TSAN_ENV) $(MAKE) B=$(B)/tsan SAN="$(TSAN_FLAGS)" tsan-threads-run
 tsan-threads-run: $(addprefix $(B)/,$(TSAN_T))
 	$(B)/t_thread_leak
-	$(B)/t_oe
 	$(B)/t_condvar
 	$(B)/t_condvar_old
 	$(B)/t_preempt
@@ -381,10 +353,8 @@ coverage:
 	LLVM_PROFILE_FILE="$(call cov_profile,$(B)/cov)" $(MAKE) -i B=$(B)/cov SAN="$(COV_FLAGS)" run
 	@$(call cov_export,$(B)/cov)
 # t_android_texcontent joins the list below
-# The Android host's pure parts (engine/host/android): gamepad / touch / sensor mapping
-run: $(B)/t_android_input $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
-$(B)/t_android_input: t_android_input.c ../android/input_map.c ../android/input_map.h ../../include/pn_horizon.h ../../include/pn_scheduler.h $(RT_LIB) ../motion_fusion.h ../dm_input.h | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_input.c $(call RT_LINK,horizon scheduler)
+# The Android host's pure parts
+run: $(B)/t_android_shlib $(B)/t_android_imgmem $(B)/t_android_zshare $(B)/t_android_mapbudget $(B)/t_android_wbfollow $(B)/t_android_pace $(B)/t_android_skipwarn $(B)/t_android_gmem $(B)/t_android_fpenv $(B)/t_android_qsched $(B)/t_android_texown $(B)/t_android_texcontent $(B)/t_android_memu $(B)/t_android_auto $(B)/t_android_dgate $(B)/t_android_presentpin $(B)/t_android_glattr   # PEANUTS: t_android_glattr $(B)/t_android_compwake
 # The Android Vulkan replay's shader library reader and binding walker (rt-pso) with the vendored zstd decoder, the older ABIs it plays (vka_abi_compat.h) and the write log's formats (rt-memory); DM_VK_SHLIB=<dmsh_vk.lib> adds the real library
 VKA = ../../gfx/vk_android
 $(B)/zstddeclib.o: ../../../third_party/zstd/zstddeclib.c | $(B)
@@ -657,19 +627,16 @@ peanuts-local: $(B)/t_peanuts_local
 
 # the host side of the companion runtime, on a Linux PC: make GAME=<id> peanuts-host (in `run` on a Linux host). The host's files are compiled as they
 # are, as if for Android (their declarations; what differs on a PC is replaced in each test). t_peanuts_stopworld: every game thread stopped (hle_thread.c
-# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads. t_peanuts_padgate: the pad before the gate and the gate over what the game reads
-# (hle_hid.c dm_pad_raw / dm_pad_gate), over t_hid.c's stand-ins. The rest is rt-companion's (tests/test_companion_host_old_c.py)
+# dm_guest_stop_all / dm_guest_resume_all / dm_guest_stopped_in) with real threads. The rest is rt-companion's (tests/test_companion_host_old_c.py) and rt-horizon's
+# (tests/test_services_old_c.py test_hid)
 PN_ASIF = -D__ANDROID__=1 -D__aarch64__=1 -D_ASM_X86_SIGCONTEXT_H -include stdbool.h
 .PHONY: peanuts-host
-peanuts-host: $(B)/t_peanuts_stopworld $(B)/t_peanuts_padgate
+peanuts-host: $(B)/t_peanuts_stopworld
 # Twice at most: on a busy computer its stops miss their 200 ms now and then (4 of 60 runs on a CI runner); whether a phone's can is not known
 	$(B)/t_peanuts_stopworld || $(B)/t_peanuts_stopworld
-	TMPDIR="$(abspath $(B))" $(B)/t_peanuts_padgate
 ifeq ($(shell uname -s),Linux)
 run: peanuts-host
 endif
-$(B)/t_peanuts_padgate: t_peanuts_padgate.c t_hid.c t_hid_stubs.c t_peanuts_hid_stubs.c ../hle_hid.c ../dm_input.h ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -I.. $(GINC) -o $@ t_peanuts_padgate.c t_hid_stubs.c t_peanuts_hid_stubs.c $(call RT_LINK,horizon) $(PLAT_LIB)
 # Keep guest_spin and helper_spin inside their guest sections. The pause
 # handler ignores PCs inside libgcc's out-of-line ARM64 atomic helpers.
 $(B)/t_peanuts_stopworld: t_peanuts_stopworld.c ../hle_thread.c ../dm.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
@@ -750,5 +717,5 @@ $(B)/t_peanuts_audren_svc: t_peanuts_audren_svc.c ../../../tests/native/host_hoo
 pause-native-wait: $(B)/t_pause_native_wait
 	$(B)/t_pause_native_wait
 peanuts-host: pause-native-wait
-$(B)/t_pause_native_wait: t_pause_native_wait.c ../hle_thread.c ../hle_oe.c ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(RT_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
-	$(CLANG) -O1 -g -Wall -Werror -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_pause_native_wait.c $(call RT_LINK,scheduler horizon) $(PLAT_LIB)
+$(B)/t_pause_native_wait: t_pause_native_wait.c ../hle_thread.c ../../../tests/native/host_hooks.h ../hle.h ../dm.h ../../include/pn_horizon.h $(GAME_H) $(SVC_LIB) $(filter %.a,$(PLAT_LIB)) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-format -Wno-unused-function -Wno-unused-variable $(PN_ASIF) -DDM_TEST_THREAD_ENTER -I.. $(GINC) -o $@ t_pause_native_wait.c $(call SVC_LINK,scheduler horizon) $(PLAT_LIB)

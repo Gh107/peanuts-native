@@ -1,4 +1,4 @@
-"""The on-screen controls' feel across the launcher and the host (the rules themselves: engine/host/tests/t_android_input.c, t_feel): TouchControls sends each touch's
+"""The on-screen controls' feel across the launcher and the host (the rules themselves: crates/rt-horizon/src/touch_controls.rs): TouchControls sends each touch's
 contact size and the feel from the touch_controls store; nxlaunch.c binds both weakly, so an older host takes the touch without a size and keeps its own feel."""
 import re
 import unittest
@@ -33,10 +33,10 @@ class Wiring(unittest.TestCase):
         self.assertIn('if (nxhost_touch_invert) nxhost_touch_invert(bits);', c)
 
     def test_host_exports_them(self):
-        h = (REPO / 'engine/host/android/input_android.h').read_text(encoding='utf-8')
-        self.assertIn('NXHOST_API void nxhost_input_touch2(int action, int id, float x, float y, float size);', h)
-        self.assertIn('NXHOST_API void nxhost_touch_tune(int pair, int diagonal, bool dpad_slide, int method, int contact);', h)
-        self.assertIn('NXHOST_API void nxhost_touch_invert(int invert_right);', h)
+        h = re.sub(r'\s+', ' ', (REPO / 'engine/include/pn_horizon.h').read_text(encoding='utf-8'))
+        self.assertIn('void nxhost_input_touch2(int action, int id, float x, float y, float size);', h)
+        self.assertIn('void nxhost_touch_tune(int pair, int diagonal, bool dpad_slide, int method, int contact);', h)
+        self.assertIn('void nxhost_touch_invert(int invert);', h)
 
 
 if __name__ == '__main__':

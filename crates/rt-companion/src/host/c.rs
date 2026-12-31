@@ -27,20 +27,20 @@ unsafe extern "C" {
     pub safe fn dm_guest_as_contains(at: usize) -> c_int;
     pub safe fn dm_guest_unmapped(at: usize, len: usize) -> u64;
     pub fn dm_guest_heap_range(base: *mut u64, open: *mut usize);
-    // hle_sdk16.c
+    // rt-horizon host_os/pl.rs
     pub safe fn dm_shared_font_contains(at: usize, len: usize) -> c_int;
     // hle_thread.c
     pub safe fn dm_guest_code_range(from: u64, to: u64);
     pub safe fn dm_guest_stop_all(timeout_ns: u64) -> c_int;
     pub safe fn dm_guest_resume_all();
     pub safe fn dm_guest_stopped_in(from: u64, to: u64) -> c_int;
-    // hle_oe.c
+    // rt-horizon host_os/oe.rs
     pub safe fn dm_lang_index() -> c_int;
-    // hle_hid.c
+    // rt-horizon host_os/hid/pad.rs
     pub safe fn dm_companion_pad_set(buttons: u64, lx: i32, ly: i32, rx: i32, ry: i32);
     pub fn dm_pad_raw(npad: *mut u32, buttons: *mut u64, axes: *mut i32);
     pub static dm_pad_gate: AtomicPtr<c_void>;
-    // hle_fpslock.c
+    // rt-horizon host_os/fps_lock.rs
     pub fn dm_fps_plan_step_take(ns: *mut u64) -> c_int;
     pub safe fn dm_fps_lock_unreal() -> c_int;
     pub safe fn nxhost_fps_limit_get() -> c_int;

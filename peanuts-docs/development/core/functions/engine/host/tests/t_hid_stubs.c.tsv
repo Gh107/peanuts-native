@@ -1,0 +1,5 @@
+kind	name	function	commit	fate	where	test	why
+function	dm_gfx_ctl			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases
+function	dm_gfx_ctl_env			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases
+function	plat_sort_stable			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases
+function	touch_history			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases

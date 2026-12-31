@@ -1,7 +1,7 @@
 package dev.peanuts.app;
 
 /**
- * Sticks: Floating and Hidden, the pure rule (TouchControls): which stick a new touch takes. It runs the host's own hit test first (input_map.c hit(): the control
+ * Sticks: Floating and Hidden, the pure rule (TouchControls): which stick a new touch takes. It runs the host's own hit test first (rt-horizon touch_controls.rs hit(): the control
  * nearest in its radii within its grab, 1.5 for a button, 1.3 for the D-pad, 1.4 for a stick), so the launcher never floats a touch the host gives a button or the D-pad.
  * Otherwise the touch floats the nearest free stick whose zone holds it: Floating, ZONE radii around the stick; Hidden and Swipe, the stick's half of the view.
  * Each stick has its own mode (the layout's stick "mode": fixed, floating, hidden, swipe; swipe for the right stick only). In these modes
@@ -13,7 +13,7 @@ package dev.peanuts.app;
  * Plain Java, no Android: packer/tests/test_android_sticks.py runs StickFloatJvmTest on it.
  */
 final class StickFloat {
-    static final int STICK = 1, DPAD = 2;   // input_map.h NXT_*
+    static final int STICK = 1, DPAD = 2;   // rt-horizon touch_controls.rs PN_TOUCH_*
     /** A button and the ring around it (1.5 radii, the touch feel of #2303: the middle between two buttons pressed together, else the game's touch screen)
      *  never float a stick, so a stick and the buttons next to it feel the same */
     static final float BUTTON_GRAB = 1.5f;
@@ -35,7 +35,7 @@ final class StickFloat {
     static final long SWIPE_REST_MS = 60;
     private StickFloat() {}
 
-    /** The host's own hit test (input_map.c hit()): the control nearest in its radii within its grab (BUTTON_GRAB for a button, 1.3 for the D-pad, 1.4 for a stick), or -1, the
+    /** The host's own hit test (rt-horizon touch_controls.rs hit()): the control nearest in its radii within its grab (BUTTON_GRAB for a button, 1.3 for the D-pad, 1.4 for a stick), or -1, the
      *  game's touchscreen */
     static int hit(int n, int[] kind, float[] cx, float[] cy, float[] r, float x, float y) {
         int host = -1; float hd = 0;

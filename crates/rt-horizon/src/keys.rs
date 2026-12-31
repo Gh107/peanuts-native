@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_hid.c.
-//! Parser and sorter for `DM_KEYS` and `DM_CTL` scripted controller input (`engine/host/hle_hid.c`).
+//! Parser and sorter for `DM_KEYS` and `DM_CTL` scripted controller input (`crates/rt-horizon/src/host_os/hid/control.rs`).
 //!
 //! Each step has a start time in seconds or presented frames (`f<n>`), a `+`-separated combo of buttons, full or
 //! fractional sticks, touch coordinates and shake, an optional hold (`~<seconds>` or `~f<frames>`, default `0.15` s),
@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
-/// Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
+/// Maximum number of expanded scripted steps (`crates/rt-horizon/src/host_os/hid.rs` `KEY_STEPS`).
 pub const PN_KEY_STEPS: usize = 1 << 20;
 
 /// Full stick deflection (`engine/host/dm_input.h` `DM_STICK_MAX`).
@@ -48,9 +48,9 @@ const RIGHT_STICKS: [(&[u8], i32, i32); 4] = [
     (b"RDown", 0, -STICK_MAX),
 ];
 
-/// One scripted input step (`engine/host/hle_hid.c` `key_step`).
+/// One scripted input step.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PnKeyStep {
     /// Start time in seconds, or presented frame number when `frame != 0`.
     pub at: f64,

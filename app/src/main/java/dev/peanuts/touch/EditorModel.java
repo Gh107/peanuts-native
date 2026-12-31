@@ -209,7 +209,7 @@ public final class EditorModel {
     private static float clamp01(float v) { return Math.max(0, Math.min(1, v)); }
 
     /**
-     * Which drawn control a touch at (x, y) is on: within its radius plus pad pixels, the nearest relative to its size, as the host picks (input_map.c
+     * Which drawn control a touch at (x, y) is on: within its radius plus pad pixels, the nearest relative to its size, as the host picks (rt-horizon touch_controls.rs
      * hit); -1 for none. Looks at the first n; r = 0 is not drawn
      */
     public static int hit(float[] cx, float[] cy, float[] r, int n, float x, float y, float pad) {

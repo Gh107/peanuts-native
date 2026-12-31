@@ -5,12 +5,14 @@
 
 //! Thin JNI bridge (`libpeanuts_pack.so`) delegating all pack, rewrite, shader-split,
 //! archive, SPIR-V, and `.pnk` kit operations to `pack-pipeline`, plus the importer
-//! behind `dev.peanuts.importer.Native` (`importer.rs`).
+//! behind `dev.peanuts.importer.Native` (`importer.rs`) and the on-screen controls of
+//! the layout editor's Try (`touch_try.rs`).
 
 mod importer;
 mod iostore;
 mod jvm;
 mod shader_save;
+mod touch_try;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;

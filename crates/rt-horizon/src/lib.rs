@@ -14,19 +14,20 @@
 //! - [`cheat_file`]: the cheat files and their meta files, read into the list of cheats (`host_os/cheats.rs`).
 //! - [`cheat_vm`]: Atmosphère's cheat codes, decoded and run (`host_os/cheats.rs`).
 //! - [`clock`]: elapsed time and user clock changes between snapshots (`host_os/time.rs`).
-//! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`hle_hid.c`).
+//! - [`console_six_axis`]: the handle of the console's own six-axis sensor on SDK 4 (`host_os/hid/absent.rs`).
 //! - [`decoder_search`]: where a game's own Oodle decoder is in its main (`hle_oodle.c`).
 //! - `decoder_run`: the game's own Oodle or LZ5 decoder, run for the offline shader tools (`DM_OODLE_JOB`, `DM_OODLE_SERVE`).
-//! - [`diag`]: repeat counts for consecutive guest log lines (`hle_sdk16.c`).
+//! - [`diag`]: repeat counts for consecutive guest log lines (`host_os/game_log.rs`).
 //! - [`eos`]: what Epic Online Services answer on a console with no network (`hle_eos.c`, `eos_standin.h`).
 //! - [`eventfd`]: the eventfds a game makes, and what Poll and Select say about them (`host_os/net.rs`).
-//! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`hle_sdk16.c`).
-//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`hle_fpslock.c`).
-//! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`hle_fpslock.c`).
-//! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`hle_fpslock.c`).
+//! - [`font_file`]: whether a font file can stand in for a shared font, and the header it gets (`host_os/pl.rs`).
+//! - [`fps_lock`]: what an engine's own frame rate limit holds at a cap, and which caps it can hold (`host_os/fps_lock.rs`).
+//! - [`fps_memory`]: what the memory rows of a game's profile write at a frame rate (`host_os/fps_lock/memory.rs`).
+//! - [`fps_pair`]: the step a game's clock advances by, and the rows that give it to the game.
+//! - [`fps_rows`]: where a game's profile says a main keeps its frame rate limits (`host_os/fps_lock.rs`).
 //! - [`fs_paths`]: how a guest path is read, the size of a RomFS's file table, and a folder deleted with all
 //!   in it (`host_os/fs.rs`).
-//! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks (`input_map.c`).
+//! - [`gamepad`]: an Android gamepad's keys and axes as a Switch controller's buttons and sticks.
 //! - [`haptics`]: controller motor state and the phone rumble mix.
 //! - [`hipc`]: the requests of a game's own service clients, and the answers they read (`host_os/sf.rs`).
 //! - `host_os`: the clocks, the suspended application, the entropy, the environment, the guest object table, the
@@ -36,10 +37,10 @@
 //!   (`hle_hooks.c`).
 //! - [`inline_keyboard`]: what the calls of an inline keyboard leave for its `Calc`, and what that does (`host_os/swkbd.rs`).
 //! - [`hle_count`]: how many times the guest calls each host function, for `DM_HLECOUNT` (`hle_count.c`).
-//! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`hle_hid.c`).
-//! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`hle_oe.c`, `hle_sdk16.c`).
+//! - [`keys`]: the `DM_KEYS` and `DM_CTL` scripted input parser and step order (`host_os/hid/control.rs`).
+//! - [`language`]: the console's languages, the one `DM_LANG` asks for and its region (`host_os/oe.rs`, `host_os/system.rs`).
 //! - [`mii`]: the Miis a game sees, and the stand-in for the data their heads are built from.
-//! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (`motion_fusion.h`).
+//! - [`motion`]: a controller's or the phone's motion as the six-axis sensor reports it (the phone's in `motion/phone.rs`).
 //! - [`movie_aac`]: a movie's AAC sound on the phone's own decoder (`aac_android.c`).
 //! - [`movie_colour`]: the colour space an H.264 stream declares (`movie_avc`).
 //! - [`movie_picture`]: how a decoded picture lies in a MediaCodec buffer, and its crop (`av1_decoder.rs`,
@@ -49,21 +50,22 @@
 //! - [`nro`]: a module the game loads at run time, as `loader.c` tells `host_os` of it.
 //! - [`nsp_toc`]: a plaintext NSP read as a NUP file (`nup_image.h`).
 //! - `nup_image`: a package of a `.nup` file or a plaintext NSP as a RomFS image, and its compressed files' cache (`nup_image.h`).
-//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`hle_oe.c`).
+//! - [`oe`]: operating environment coalescing notification queue, focus nesting, graphics scale transitions, and `DM_OE_SCRIPT` parser (`host_os/oe.rs`).
 //! - [`pack_modules`]: the modules an Android pack was made with (`main.c`).
-//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`android/input_android.c`).
-//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`input_android.c`, `hle_hid.c`).
-//! - [`pad_slots`]: which physical controller holds which player (`input_android.c`).
-//! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`hle_hid.c`).
+//! - [`pad_gyro`]: the rest offset of a controller's own gyroscope (`host_os/launcher/devices.rs`).
+//! - [`pad_join`]: the join screen of the controller applet, and which controllers become players there (`host_os/launcher/join.rs`, `host_os/hid/applet.rs`).
+//! - [`pad_slots`]: which physical controller holds which player (`host_os/launcher/devices.rs`).
+//! - [`pads`]: which player sits on which npad, and what a controller read adds up to (`host_os/hid.rs`).
 //! - [`pnk_tune`]: generic, build-ID-guarded runtime tuning gates loaded from a pack's `pnk_tune.tsv`.
 //! - `romfs_image`: a RomFS image file's index, read and checked (`host_os/fs/image.rs`).
 //! - [`save_notice`]: the player told that the game could not save (`host_os/fs.rs`).
 //! - [`sf`]: one request to a service the host answers itself (`hle.h`, `host_os/sf.rs`).
-//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`hle_hid.c`).
+//! - [`single_joy`]: a controller read as a single Joy-Con, for a game that supports nothing else (`host_os/hid.rs`).
 //! - [`swkbd`]: what the software keyboard reads of a game and writes back (`host_os/swkbd.rs`).
 //! - [`ue_cvar`]: Unreal Engine's texture streaming pool, raised to what a profile or `DM_UE_TEXTURE_POOL` asks for
 //!   (`hle_uecvar.c`).
 //! - [`ue_malloc`]: where Unreal Engine's allocator is in a main, the vtable the host puts there, and the heap behind it.
+//! - [`touch_controls`]: which on-screen control each touch drives.
 //! - [`touch`]: the touch screen's points, its last reads and the gestures made from them (`host_os/touch.rs`).
 //! - [`udp_local`]: the game's own UDP sockets inside the process while the host is offline (`host_os/net.rs`, `host_os/offline.rs`).
 //!
@@ -99,6 +101,8 @@ pub mod eventfd;
 pub mod font_file;
 pub mod fps_lock;
 pub mod fps_memory;
+/// cbindgen:ignore
+pub mod fps_pair;
 pub mod fps_rows;
 pub mod friends;
 /// cbindgen:ignore
@@ -212,6 +216,7 @@ pub mod single_joy;
 pub mod ssl_refs;
 pub mod swkbd;
 pub mod touch;
+pub mod touch_controls;
 pub mod udp_local;
 pub mod ue_cvar;
 pub mod ue_malloc;

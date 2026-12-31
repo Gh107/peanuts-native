@@ -102,7 +102,7 @@ public class FrameRateCapsTest {
         check(FrameRateCaps.targetCap(45, FrameRateCaps.targetCaps(sword, FrameRateCaps.startRates(sword, null))) == 45 && FrameRateCaps.targetCap(30, new int[] {0, 60}) == 60 && FrameRateCaps.targetCap(30, new int[] {0}) == 30);
         check(FrameRateCaps.targetCap(30, FrameRateCaps.targetCaps(plain, -1)) == 30);   // a cap saved before a first run is kept, the host applies what it can
 
-        // startRates, before a first run: what the host will read at the start (hle_fpslock.c lock_find). No pack: the profile alone, every main with a rate row (fps_rates)
+        // startRates, before a first run: what the host will read at the start (host_os/fps_lock.rs find). No pack: the profile alone, every main with a rate row (fps_rates)
         check(FrameRateCaps.startRates(sword, null) == 63 && FrameRateCaps.startRates(plain, null) == -1 && FrameRateCaps.startRates(null, null) == -1);
         String b1 = "0123456789abcdef0123456789abcdef", b2 = "fedcba9876543210fedcba9876543210";
         Profile ticks = profile("54=" + b1 + ",ticks_u32,@0x1f0,1,19200000,frame ticks"), fps = profile("54=" + b1 + ",fps_f32,0x50/0x8,2,0,frame rate");

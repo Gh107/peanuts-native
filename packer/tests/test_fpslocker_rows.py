@@ -14,9 +14,11 @@ class WarehouseRows(unittest.TestCase):
     def test_runtime_writes(self):
         source = r'''
 #include <assert.h>
-#include "fpslocker_rows.h"
+#include <math.h>
+#include <string.h>
+#include "../include/pn_horizon.h"
 static unsigned char mem[4096] __attribute__((aligned(8)));
-static unsigned writes32, writes64;
+static unsigned writes32;
 static int read_guest(uint64_t a, void *out, size_t n) {
     uintptr_t lo = (uintptr_t)mem;
     if (a < lo || a > lo + sizeof mem || n > lo + sizeof mem - a) return 0;
@@ -24,15 +26,11 @@ static int read_guest(uint64_t a, void *out, size_t n) {
 }
 static void write_guest(uint64_t a, uint32_t v) { writes32++; uint32_t old; assert(read_guest(a, &old, 4)); memcpy((void *)(uintptr_t)a, &v, 4); }
 static void write_guest16(uint64_t a, uint16_t v) { uint16_t old; assert(read_guest(a, &old, 2)); memcpy((void *)(uintptr_t)a, &v, 2); }
-static void write_guest64(uint64_t a, uint64_t v) { uint64_t old; assert(!(a & 7) && read_guest(a, &old, 8)); writes64++; __atomic_store_n((uint64_t *)(uintptr_t)a, v, __ATOMIC_RELEASE); }
 static unsigned writes8; static void write_guest8(uint64_t a, uint8_t v) { uint8_t old; assert(read_guest(a, &old, 1)); writes8++; *(uint8_t *)(uintptr_t)a = v; }
 static void bind(unsigned slot, unsigned data) { uintptr_t p = (uintptr_t)(mem + data); memcpy(mem + slot, &p, 8); }
 static float val(unsigned offset) { float f; memcpy(&f, mem + offset, 4); return f; }
 static const PnFpwMemory guest = {read_guest, write_guest8, write_guest16, write_guest};
-static unsigned apply_pair(const PnFpwRows *r, uint64_t base, uint64_t aux, int fps, double elapsed, double pair) {
-    return fpw_apply_frame(r, base, aux, fps, elapsed, pair, &guest, write_guest64);
-}
-static unsigned apply_timed(const PnFpwRows *r, uint64_t base, uint64_t aux, int fps, double elapsed) { return apply_pair(r, base, aux, fps, elapsed, elapsed); }
+static unsigned apply_timed(const PnFpwRows *r, uint64_t base, uint64_t aux, int fps, double elapsed) { return pn_hz_fpw_apply(r, base, aux, fps, elapsed, &guest); }
 static unsigned apply(const PnFpwRows *r, uint64_t base, int fps) { return apply_timed(r, base, 0, fps, 0); }
 int main(void) {
     const char *bid = "9fe60a212cff9b9a3656ab63d4f882e5";
@@ -196,117 +194,15 @@ int main(void) {
     assert(apply(&r,base,60)==0);   // already 0: no write
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_u8,@0xa17,1,1:1",bid,&r)==-1);   // no factors
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,zero_i32,@0xa17,1,0",bid,&r)==-1);   // the word kinds keep their alignment
-    // One atomic pair publishes coherent ratio/seconds without touching its
-    // neighbors. A fast elapsed sample must not be floored to the chosen cap.
+    // A pair of ratio and seconds is given to the game by fps_pair.rs, whose tests have its steps; the other rows of the frame are not held up by it.
     const char *pair = "9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,60:0.066666667";
-    assert(pn_hz_fpw_rows(pair,bid,&r)==1 && r.row[0].kind==PnFpwKind_TimeStepPair);
-    memset(mem+0x900,0xa5,24);unsigned old32=writes32,old64=writes64;
-    assert(apply_pair(&r,base,base+0x908,20,1./20,1./120)==1);
-    assert(fabsf(val(0x908)-.5f)<1e-6 && fabsf(val(0x90c)-1.f/120)<1e-8);
-    assert(mem[0x907]==0xa5 && mem[0x910]==0xa5 && writes32==old32 && writes64==old64+1);
-    assert(apply_pair(&r,base,base+0x908,20,1./20,1./120)==0);
-    // Invalid time holds the previous complete pair, including no-time startup.
-    const double invalid[] = {0,-1,NAN,INFINITY};
-    for (unsigned i=0;i<sizeof invalid/sizeof *invalid;i++)
-        assert(!apply_pair(&r,base,base+0x908,120,.02,invalid[i]));
-    assert(writes64==old64+1 && fabsf(val(0x908)-.5f)<1e-6);
-    apply_pair(&r,base,base+0x908,120,1,1);
-    assert(fabsf(val(0x908)-4.f)<1e-6 && fabsf(val(0x90c)-1.f/15)<1e-8);
-    for (int rate=15;rate<=120;rate++) {
-        for (int frames=1;frames<=2;frames++) {
-            double step=frames*(1.0/rate);
-            apply_pair(&r,base,base+0x908,rate,step,step);
-            assert(val(0x908)==(float)fmin(60.0*frames/rate,4.0));
-            assert(val(0x90c)==(float)fmin((double)frames/rate,1.0/15));
-        }
-    }
-    struct fpw_step_filter whole={0};
-    double step;
-    const double near60[]={.0161,.0173,.0165,.0168};
-    for (unsigned i=0;i<600;i++) {
-        double dt=near60[i%4];
-        assert(fpw_step_filter_push(&whole,dt,&step));
-        fpw_step_whole(&whole,60,&step);
-        apply_pair(&r,base,base+0x908,60,dt,step);
-        assert(val(0x908)==1.f && val(0x90c)==(float)(1./60));
-    }
-    for (int rate=30;rate<=60;rate+=30) {
-        whole=(struct fpw_step_filter){0};
-        double dt=rate==60 ? .018 : .0345, seconds_sum=0;
-        float nominal_ratio=60.f/rate;
-        unsigned doubles=0;
-        for (unsigned i=0;i<600;i++) {
-            assert(fpw_step_filter_push(&whole,dt,&step));
-            fpw_step_whole(&whole,rate,&step);
-            apply_pair(&r,base,base+0x908,rate,dt,step);
-            float ratio=val(0x908);
-            assert(ratio==nominal_ratio || ratio==2*nominal_ratio);
-            doubles+=ratio==2*nominal_ratio;
-            assert((float)fpw_pair_seconds(&r,rate,step)==val(0x90c));   // what the sound counts is what the game gets
-            seconds_sum+=val(0x90c);
-        }
-        assert(doubles>0 && doubles<300);
-        assert(fabs(seconds_sum-600*dt)<=1.0/rate);
-    }
-    assert(fpw_pair_seconds(&r,60,5)==r.row[0].b && !fpw_pair_seconds(&r,60,0) && !fpw_pair_seconds(&r,0,.02));
-    const double outside[]={.014,.020};
-    for (unsigned i=0;i<2;i++) {
-        whole=(struct fpw_step_filter){0};
-        assert(fpw_step_filter_push(&whole,.018,&step));
-        fpw_step_whole(&whole,60,&step);
-        assert(whole.carry!=0);
-        // Fill the history with the out-of-window interval before processing it.
-        for (unsigned j=0;j<5;j++)
-            assert(fpw_step_filter_push(&whole,outside[i],&step));
-        double measured=step;
-        fpw_step_whole(&whole,60,&step);
-        assert(step==measured && whole.carry==0);
-        apply_pair(&r,base,base+0x908,60,outside[i],step);
-        assert(val(0x90c)==(float)outside[i] && val(0x908)==(float)(outside[i]*60));
-    }
-    whole=(struct fpw_step_filter){0};
-    assert(fpw_step_filter_push(&whole,.018,&step));
-    fpw_step_whole(&whole,60,&step);
-    assert(whole.carry!=0);
-    assert(!fpw_step_filter_push(&whole,.251,&step) && !whole.count && !whole.next && whole.carry==0);
-    // A complete aligned pair at the read boundary is valid; misaligned and
-    // truncated pairs cannot reach any writer.
-    assert(apply_pair(&r,base,base+4088,60,.02,.02)==1);
-    old64=writes64;
-    assert(!apply_pair(&r,base,base+4092,60,.03,.03));
-    assert(!apply_pair(&r,base,base+4096,60,.03,.03));
-    assert(!apply_pair(&r,base,UINT64_MAX-7,60,.03,.03));
-    assert(writes64==old64);
+    assert(pn_hz_fpw_rows(pair,bid,&r)==1 && r.row[0].kind==PnFpwKind_TimeStepPair && !apply_timed(&r,base,base+0x908,60,.02));
     assert(pn_hz_fpw_rows(pair,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&r)==0);
-    assert(!apply_pair(&r,base,base+0x908,60,.03,.03));
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,2,60:0.07",bid,&r)==-1);
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x4,1,60:0.07",bid,&r)==-1);
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,0:0.07",bid,&r)==-1);
-    struct fpw_step_filter filter={0};double filtered=99;
-    assert(!fpw_step_filter_push(&filter,0,&filtered) && filtered==99);
-    const double jitter[]={.004,.008,.012,.016,.020};
-    for (unsigned i=0;i<5;i++) {
-        assert(fpw_step_filter_push(&filter,jitter[i],&filtered));
-        assert(fabs(filtered-.004*(i+2)/2)<1e-12);
-    }
-    double real_sum=0,step_sum=0;
-    for (unsigned i=0;i<500;i++) {
-        double dt=jitter[i%5];assert(fpw_step_filter_push(&filter,dt,&filtered));
-        real_sum+=dt;step_sum+=filtered;
-    }
-    assert(fabs(step_sum-real_sum)<1e-10); // five-sample averaging keeps wall time
-    assert(!fpw_step_filter_push(&filter,.251,&filtered) && !filter.count && !filter.next);
-    assert(fpw_step_filter_push(&filter,.020,&filtered) && fabs(filtered-.020)<1e-12);
-    assert(!fpw_step_filter_push(&filter,.0009,&filtered) && !filter.count);
-    assert(!fpw_step_filter_push(&filter,NAN,&filtered) && !filter.count);
-    assert(fpw_step_filter_push(&filter,.2,&filtered) && filtered==.2);
-    assert(pn_hz_fpw_rows(pair,bid,&r)==1);
-    apply_pair(&r,base,base+0x908,120,.2,filtered);
-    assert(fabsf(val(0x908)-4.f)<1e-6); // valid slow sample capped after averaging
-    // Filtering/holding the pair does not replace another row's raw elapsed.
     assert(pn_hz_fpw_rows("9fe60a212cff9b9a3656ab63d4f882e5,time_step_pair_f32,%0x0,1,60:0.066666667;9fe60a212cff9b9a3656ab63d4f882e5,time_ratio_f32,%0x8,1,30:2",bid,&r)==2);
-    apply_pair(&r,base,base+0x908,120,.02,0);
-    assert(fabsf(val(0x908)-4.f)<1e-6 && fabsf(val(0x910)-.6f)<1e-6);
+    assert(apply_timed(&r,base,base+0x908,120,.02)==1 && fabsf(val(0x910)-.6f)<1e-6);
     const char *unity = "9fe60a212cff9b9a3656ab63d4f882e5,vsync_u32,0x100/0x30/0x68,1,0;"
                         "9fe60a212cff9b9a3656ab63d4f882e5,vsync_u32,@0x120,1,0;"
                         "9fe60a212cff9b9a3656ab63d4f882e5,inverse_f32,0x108/0xb8/0x0/0x20,1,30:0.14";

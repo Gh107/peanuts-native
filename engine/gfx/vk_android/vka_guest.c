@@ -546,7 +546,7 @@ static VkResult copy_submit(GSwap *s, VkQueue q, uint32_t i, uint32_t j, const V
 }
 
 static VkResult guest_vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *info) {
-    // Hades: the host's frame limit (game.tsv fps_limit, DM_FPS_LIMIT, the in-game panel; hle_fpslock.c fps_limit_wait) waits here on the game's
+    // Hades: the host's frame limit (game.tsv fps_limit, DM_FPS_LIMIT, the in-game panel; rt-horizon host_os/fps_lock/limit.rs) waits here on the game's
     // thread before the present, as nvnQueuePresentTexture does, and before the window is held (a wait must not hold off surfaceDestroyed)
     dm_fps_lock_tick();
     pthread_mutex_lock(&present_mu);

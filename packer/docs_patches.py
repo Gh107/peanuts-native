@@ -105,7 +105,7 @@ HOST_BINDING = [
      'why': "the studio's engine, which its other games ship", 'blocked': 'one game on that engine here'}),
     ('fps_lock', 'FIFA', '', {'what': "Frostbite's frame regulator at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': "engine code other Frostbite games ship (the simulation's own rate is already set by name)", 'blocked': 'one Frostbite game here'}),
-    # the fork's fps_lock rows (formerly hle_fpslock.c k_locks)
+    # the fork's fps_lock rows (formerly host_os/fps_lock.rs k_locks)
     ('fps_lock', 'Grezzo frame controller', '', {'what': "Grezzo's frame controller least and most extra vsyncs behind a fixed global (Link's Awakening)", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
      'checked': "main 909e904af78ac1b8 (1.1.0), where the row was found; another project describes the same bytes for 1.0.1",
      'why': "the game's own frame controller: its clamp to the two bytes and the game manager's pointer are plain code a function fingerprint could find",
@@ -131,7 +131,7 @@ HOST_BINDING = [
      'why': "Visual Concepts engine display object present-interval field set by VCScreen_SetFrameLock",
      'blocked': 'one Visual Concepts title and build on hand'}),
 ]
-# NieR:Automata 1.0.3's frame interval (fps_lock interval rows) and dynamic-resolution floor (drs_floor rows), formerly hle_fpslock.c k_nier_dr: one entry, as before
+# NieR:Automata 1.0.3's frame interval (fps_lock interval rows) and dynamic-resolution floor (drs_floor rows), formerly host_os/fps_lock/resolution.rs k_nier_dr: one entry, as before
 NIER = {'what': "NieR's frame interval and dynamic-resolution floor at fixed addresses", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
         'checked': "both releases' mains, where these rows were found",
         'why': "the game's own display object; the Asian release's function is the global one's 0x13c0 further on, so the rewriter's function match could give the host both releases' addresses"}
@@ -477,7 +477,7 @@ def host_rows(builds):   # {build ID: [(file, line, what)]}: rows and checks of 
                 e = classify(HOST_BINDING, table or '', label, m.group(1))
                 if e is None: raise SystemExit(f'{rel(p)}:{n}: a build-keyed host row docs_patches.py HOST_BINDING does not classify')
                 out.setdefault(m.group(1), []).append((p, n, what if m.group(1) in builds else f'{what} (a build no profile registers)', e))
-    for p in sorted((REPO / 'games').glob('*/game.tsv')):   # the profiles' engine frame-limit and dynamic-resolution floor rows: build-keyed data the host applies (hle_fpslock.c)
+    for p in sorted((REPO / 'games').glob('*/game.tsv')):   # the profiles' engine frame-limit and dynamic-resolution floor rows: build-keyed data the host applies (host_os/fps_lock/resolution.rs)
         for n, line in enumerate(p.read_text(encoding='utf-8', errors='replace').split('\n'), 1):
             c = line.split('\t')
             key = c[0]

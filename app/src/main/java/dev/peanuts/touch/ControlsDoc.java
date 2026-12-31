@@ -28,7 +28,7 @@ import dev.peanuts.ctl.Json;
 public final class ControlsDoc {
     public static final String FORMAT = "peanuts-controls";
     public static final int VERSION = 1;
-    /** The most controls one screen sends to the host (input_map.h NXT_MAX) */
+    /** The most controls one screen sends to the host (rt-horizon touch_controls.rs PN_TOUCH_CONTROLS) */
     public static final int HOST_MAX = 24;
     public static final float SIZE_MIN = 0.5f, SIZE_MAX = 4f;
     /** A control's own opacity */

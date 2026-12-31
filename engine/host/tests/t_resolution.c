@@ -1,15 +1,15 @@
-// Exercise production memory policy with native/old/wrong-build images, at
-// every FPS choice, with the profiles' rows. No game assets or executable guest code are needed.
-#include "../hle_fpslock.c"
+// Exercise production memory policy with native/old/wrong-build images, at every FPS choice, with the profiles' rows. No game assets or executable guest code are needed.
+#include "../hle.h"
+void dm_fps_lock_tick(void);   // rt-horizon host_os/fps_lock.rs
 static module_t modules[1];
 module_t *g_mod = modules; int g_nmod = 1;
 static int writes;
 void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; writes++; }
-void gate_obs_set(int id, void (*fn)(uint64_t *, int)) { (void)id; (void)fn; }
 int gate_obs_present(int id) { (void)id; return 0; }
+int dm_thermal_capped(void) { return 0; }
+int dm_fpslocker_plan_active(void) { return 0; }
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; fprintf(stderr, "failed line %d: %s\n", __LINE__, #c); } } while (0)
-
 // The two NieR:Automata 1.0.3 profiles' rows (games/010056B015FE8000 and 0100B8E016F76000 game.tsv fps_lock and drs_floor), as the launcher passes them
 #define LOCK_ROWS "3c10ec35c5ef4c3686b4053afb0e58e7,interval_mode_u32,@0x192c304,1,0,NieR frame-interval mode;" \
                   "3c10ec35c5ef4c3686b4053afb0e58e7,interval_i32,0x192be00/0x9c160,1,0,NieR frame interval;" \

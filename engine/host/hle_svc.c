@@ -1020,7 +1020,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         regs[0] = 0; regs[1] = v; return 0;
     }
     case 0x07: {   // ExitProcess. Program N (1-15) of a multi-program application goes back to program 0, as leaving it on the console does (SONIC X SHADOW
-        // GENERATIONS: Sonic Generations' "Return to Game Select" exits its process); the front end starts program 0 (hle_oe.c dm_program_return). Program 0, or
+        // GENERATIONS: Sonic Generations' "Return to Game Select" exits its process); the front end starts program 0 (host_os/oe/program.rs dm_program_return). Program 0, or
         // a front end that cannot start another program: as before (the SVC returns and the SDK aborts)
         const char *e = pn_env_get("DM_PROGRAM_ID"); uint64_t pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID;
         int dm_program_return(int index); int idx = (int)(pid & 0xF);

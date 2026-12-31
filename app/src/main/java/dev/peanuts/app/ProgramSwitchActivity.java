@@ -28,7 +28,7 @@ public final class ProgramSwitchActivity extends Activity {
     private void runSwitch(Intent req) {
         int oldPid = req.getIntExtra("old_pid", 0), to = req.getIntExtra("to_program", 0);
         String cardId = req.getStringExtra("card_id"), gameDir = req.getStringExtra("game");
-        // the old process: it exits by itself once the switch is taken (hle_oe.c, 1.5 s at most); killed after 1 s, given up after 3.5 s. After a lost GPU it may
+        // the old process: it exits by itself once the switch is taken (rt-horizon host_os/oe/program.rs, 1.5 s at most); killed after 1 s, given up after 3.5 s. After a lost GPU it may
         // take 3 s to end a save it writes (vka_dev.c hang_save_wait): killed after 5 s, and the system may need longer to take the GPU's work from it: given up after 15 s
         boolean lost = req.getBooleanExtra("gpu_lost", false);
         long t0 = System.currentTimeMillis();

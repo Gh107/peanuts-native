@@ -21,6 +21,31 @@ SERVICE(pn_hle_ro_force, void, h_ro_UnloadModule, "_ZN2nn2ro12UnloadModuleEPNS0_
 SERVICE(pn_hle_ro_force, Result, h_ro_RegisterModuleInfo, "_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", (void *info, const void *nrr), (info, nrr))
 #endif
 
+#ifdef HOOKS_HID
+extern const hle_force_ent pn_hle_hid_force[41], pn_hle_hid_motion_force[15], pn_hle_hid_vibration_force[11];
+SERVICE(pn_hle_hid_force, void, h_hid_SetIds, "_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", (const uint32_t *ids, uint64_t n), (ids, n))
+SERVICE(pn_hle_hid_force, void, h_hid_SetStyles, "_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", (uint32_t styles), (styles))
+SERVICE(pn_hle_hid_force, uint32_t, h_hid_GetStyle, "_ZN2nn3hid15GetNpadStyleSetERKj", (const uint32_t *id), (id))
+SERVICE(pn_hle_hid_force, void, h_hid_StateFullKey, "_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj", (PnNpadState *s, const uint32_t *id), (s, id))
+SERVICE(pn_hle_hid_force, void, h_hid_StateHandheld, "_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj", (PnNpadState *s, const uint32_t *id), (s, id))
+SERVICE(pn_hle_hid_force, void, h_hid_StateJoyRight, "_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj", (PnNpadState *s, const uint32_t *id), (s, id))
+SERVICE(pn_hle_hid_force, void, h_hid_HoldType, "_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE", (int hold), (hold))
+SERVICE(pn_hle_hid_force, void, h_hid_Disconnect, "_ZN2nn3hid14DisconnectNpadERKj", (const uint32_t *id), (id))
+SERVICE(pn_hle_hid_force, void, h_hid_BindStyleEv, "_ZN2nn3hid27BindNpadStyleSetUpdateEventERKjPNS_2os15SystemEventTypeENS3_14EventClearModeE", (const uint32_t *id, void *ev, int clear), (id, ev, clear))
+SERVICE(pn_hle_hid_motion_force, int, h_hid_SixStates, "_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", (PnSixAxisState *out, int n, const uint32_t *h), (out, n, h))
+SERVICE(pn_hle_hid_vibration_force, int, h_hid_VibHandles, "_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", (uint32_t *h, int n, const uint32_t *id, uint32_t style), (h, n, id, style))
+SERVICE(pn_hle_hid_vibration_force, void, h_hid_VibInfo, "_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE", (uint32_t *info, const uint32_t *h), (info, h))
+SERVICE(pn_hle_hid_vibration_force, unsigned, h_hid_VibMounted, "_ZN2nn3hid24IsVibrationDeviceMountedERKNS0_21VibrationDeviceHandleE", (const uint32_t *h), (h))
+SERVICE(pn_hle_hid_vibration_force, void, h_hid_SendVib, "_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", (const uint32_t *h, const PnVibration *v), (h, v))
+SERVICE(pn_hle_hid_vibration_force, void, h_hid_VibActual, "_ZN2nn3hid23GetActualVibrationValueEPNS0_14VibrationValueERKNS0_21VibrationDeviceHandleE", (PnVibration *v, const uint32_t *h), (v, h))
+#endif
+
+#ifdef HOOKS_OE
+extern const hle_force_ent pn_hle_oe_force[62];
+SERVICE(pn_hle_oe_force, unsigned, h_oe_TryPopMsg, "_ZN2nn2oe25TryPopNotificationMessageEPj", (uint32_t *msg), (msg))
+SERVICE(pn_hle_oe_force, uint32_t, h_oe_PopMsg, "_ZN2nn2oe22PopNotificationMessageEv", (void), ())
+#endif
+
 #ifdef HOOKS_SF
 extern const hle_force_ent pn_hle_sf_force[13];
 int sf_session_slot(uint32_t h);

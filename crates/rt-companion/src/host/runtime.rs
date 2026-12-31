@@ -70,7 +70,7 @@ fn settle(state: State) {
 
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 
-/// `input_android.c`: after the game was told to stop, and before it runs again. The runtime's mailbox epoch moves on at both, as
+/// rt-horizon `host_os/launcher/lifecycle.rs`: after the game was told to stop, and before it runs again. The runtime's mailbox epoch moves on at both, as
 /// on Eden, and the tick thread makes no tick between.
 #[unsafe(no_mangle)]
 pub extern "C" fn peanuts_lifecycle(suspended: c_int) {
@@ -118,7 +118,7 @@ unsafe extern "C" fn read_pad(_: User, npad: *mut u32, buttons: *mut u64, axes: 
     unsafe { c::dm_pad_raw(npad, buttons, axes) }
 }
 
-/// Over every state the game reads (`hle_hid.c`): while a package's controller focus is on, the game gets a neutral pad and the
+/// Over every state the game reads (rt-horizon `host_os/hid/pad.rs`): while a package's controller focus is on, the game gets a neutral pad and the
 /// companion moves its focus with the buttons. On the game's reading threads: atomics only.
 unsafe extern "C" fn gate_pad(slot: c_int, buttons: *mut u64, axes: *mut i32) {
     // SAFETY: the HID service's variables.

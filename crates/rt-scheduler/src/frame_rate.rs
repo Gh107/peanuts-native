@@ -383,7 +383,7 @@ impl Rate {
         if cap != wanted {
             if (host.engine_floor)() != 0 {
                 log(format_args!(
-                    "[nvn] present cap {wanted} fps: the game's frame-rate controller holds it (a floor or a step count the host writes, hle_fpslock.c), so presentation follows the interval the game sets"
+                    "[nvn] present cap {wanted} fps: the game's frame-rate controller holds it (a floor or a step count the host writes, rt-horizon host_os/fps_lock.rs), so presentation follows the interval the game sets"
                 ));
             } else {
                 log(format_args!(

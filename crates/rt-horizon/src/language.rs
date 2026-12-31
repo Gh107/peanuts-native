@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_oe.c and hle_sdk16.c.
-//! The console's languages (`hle_oe.c`, `hle_sdk16.c`): the list of `nn::settings::Language` with its codes, which of them a
-//! language tag in `DM_LANG` asks for, the region that goes with one, and how the SDK compares a language with a code. The SDK's
-//! entry points, the switch and the log stay in C.
+//! The console's languages (`host_os/oe.rs`, `host_os/system.rs`): the list of `nn::settings::Language` with its codes, which of them a
+//! language tag in `DM_LANG` asks for, the region that goes with one, and how the SDK compares a language with a code.
 //!
 //! "A language tag such as fr-FR in DM_LANG gives the game's first language" and "Chinese language aliases in settings
 //! comparisons" in `peanuts-docs/reference/services.md` have the story.
@@ -188,24 +187,68 @@ mod tests {
         }
     }
 
+    /// The launcher's own mapping is held to these too (packer/tests/test_android_gamelanguage.py).
     #[test]
     fn a_phones_tag_is_the_nearest_language() {
         for (tag, want) in [
+            ("ja", "ja"),
+            ("en-US", "en-US"),
+            ("en-GB", "en-GB"),
+            ("fr", "fr"),
+            ("fr-CA", "fr-CA"),
+            ("de", "de"),
+            ("it", "it"),
+            ("es", "es"),
+            ("es-419", "es-419"),
+            ("nl", "nl"),
+            ("pt", "pt"),
+            ("pt-BR", "pt-BR"),
+            ("ru", "ru"),
+            ("ko", "ko"),
+            ("zh-Hans", "zh-Hans"),
+            ("zh-Hant", "zh-Hant"),
+            ("pl", "pl"),
+            ("pl-PL", "pl"),
+            ("PL_pl", "pl"),
+            ("th", "th"),
+            ("th-TH", "th"),
             ("fr-FR", "fr"),
+            ("FR-fr", "fr"),
             ("fr_BE", "fr"),
-            ("de_DE", "de"),
+            ("fr-ca", "fr-CA"),
+            ("de-DE", "de"),
+            ("de-AT", "de"),
+            ("it-IT", "it"),
+            ("ja-JP", "ja"),
+            ("ko-KR", "ko"),
             ("es-ES", "es"),
             ("es-MX", "es-419"),
+            ("es-US", "es-419"),
             ("pt-PT", "pt"),
+            ("pt-br", "pt-BR"),
+            ("nl-BE", "nl"),
+            ("ru-RU", "ru"),
             ("en", "en-US"),
+            ("en-us", "en-US"),
             ("en-AU", "en-GB"),
+            ("en-IE", "en-GB"),
             ("en-CA", "en-US"),
             ("zh", "zh-Hans"),
+            ("zh-CN", "zh-Hans"),
+            ("zh-TW", "zh-Hant"),
             ("zh-HK", "zh-Hant"),
             ("zh-Hant-HK", "zh-Hant"),
+            ("zh-Hans-SG", "zh-Hans"),
+        ] {
+            assert_eq!(asked(tag), Some(want), "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_tag_with_more_or_less_in_it_is_read_as_far_as_it_goes() {
+        for (tag, want) in [
+            ("de_DE", "de"),
             ("zh-Hans-TW", "zh-Hans"),
-            ("PL_pl", "pl"),
-            ("th-TH", "th"),
             ("de-1996-CH", "de"),
             ("en--GB", "en-GB"),
             ("ja-", "ja"),

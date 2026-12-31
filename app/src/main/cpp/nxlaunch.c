@@ -1,6 +1,6 @@
 // The launcher's JNI shim (dev.peanuts.app.Native): starts the host's nxhost_main on a thread of its own and carries the host's output to a log file and to logcat.
 // It also hands the game screen's Surface, the input events and the Activity lifecycle on to the host, and runs the Vulkan selftest, through the C entry points libnxhost.so
-// exports (engine/host/android/input_android.h, engine/gfx/vk_android/vk_android.h). They are weak, so a host without one still loads, and the call does nothing (app/README.md).
+// exports (engine/include/pn_horizon.h, engine/gfx/vk_android/vk_android.h). They are weak, so a host without one still loads, and the call does nothing (app/README.md).
 #define _GNU_SOURCE   // cpu_set_t and sched_setaffinity (thread placement)
 #include <android/log.h>
 #include <dirent.h>
@@ -27,7 +27,7 @@
 int nxhost_main(int argc, char **argv);
 
 // ---- The host's launcher interface: the headers are the host's own, so a signature change there fails here at compile time; every entry point is weak ----
-#include "input_android.h"
+#include "pn_horizon.h"   // crates/rt-horizon/src/host_os/launcher.rs
 #include "../../../../engine/peanuts/peanuts_local.h"   // pn_local_ipv4_at (log_env)
 #include "vk_android.h"
 #pragma weak nxhost_env_changed
@@ -95,11 +95,11 @@ int32_t nxhost_auto_status(char *out, int32_t n);   // crates/rt-scheduler rate_
 #pragma weak nxhost_rumble_callback
 #pragma weak nxhost_rumble_route
 #pragma weak nxhost_fps_limit_set
-void nxhost_fps_limit_set(int fps);   // hle_fpslock.c: the frame limiter, live from the in-game panel
+void nxhost_fps_limit_set(int fps);   // rt-horizon host_os/fps_lock/limit.rs: the frame limiter, live from the in-game panel
 #pragma weak nxhost_fps_decouple_set
 void nxhost_fps_decouple_set(int on);
 #pragma weak nxhost_fps_hold60_set
-void nxhost_fps_hold60_set(int on);   // hle_fpslock.c: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // hle_fpslock.c: sead's controller at the measured rate, live from the in-game panel
+void nxhost_fps_hold60_set(int on);   // rt-horizon host_os/fps_lock/limit.rs: a steps framework held at one step a frame at the cap of 60, live from the in-game panel   // rt-horizon host_os/fps_lock/limit.rs: sead's controller at the measured rate, live from the in-game panel
 #pragma weak nxhost_text_input_callback
 #pragma weak nxhost_user_select_callback
 #pragma weak nxhost_ctrl_callback
@@ -323,7 +323,7 @@ static void ctrl_changed(void *ctx, int open) {
     if (e) { fprintf(stderr, "[RED] [nxlaunch] controller applet: cannot start its thread: %s: cancel\n", strerror(e)); if (open && nxhost_ctrl_button) nxhost_ctrl_button(0); return; }
     pthread_join(t, NULL);
 }
-// ---- oe::ExecuteProgram (hle_oe.c nxhost_exec_program_callback): another program of the application in a new process ----
+// ---- oe::ExecuteProgram (rt-horizon host_os/oe/program.rs nxhost_exec_program_callback): another program of the application in a new process ----
 // Called on a plain host thread after the host stopped audio and graphics: ProgramRelay.executeProgram(index, parameter) starts the relay that waits for this
 // process to end and then starts the program. Accepted, the run's exit record says "stopped" (no unexpected-exit notice) and the log is flushed before the host
 // exits; refused or failed, 0, and the game carries on
@@ -564,7 +564,7 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touch2(JNIEnv *env, jclass cl
     if (nxhost_input_touch2) nxhost_input_touch2(action, pointer, x, y, size);
     else if (nxhost_input_touch) nxhost_input_touch(action, pointer, x, y);
 }
-// How the on-screen controls feel (input_android.h); an older host keeps its own
+// How the on-screen controls feel (pn_horizon.h); an older host keeps its own
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchTune(JNIEnv *env, jclass cls, jint pair, jint diagonal, jboolean dpadSlide, jint method, jint contact) {
     (void)env; (void)cls; if (nxhost_touch_tune) nxhost_touch_tune(pair, diagonal, dpadSlide, method, contact);
 }
@@ -580,25 +580,25 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_picturePlace(JNIEnv *env, jcl
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchControlsEnable(JNIEnv *env, jclass cls, jboolean on) {
     (void)env; (void)cls; if (nxhost_touch_controls_enable) nxhost_touch_controls_enable(on);
 }
-// The launcher's layout (TouchControlsView): six floats per control, kind, buttons, stick, x, y, r (input_android.h). The number the host kept; -1 = this host draws none
+// The launcher's layout (TouchControlsView): six floats per control, kind, buttons, stick, x, y, r (pn_horizon.h). The number the host kept; -1 = this host draws none
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_touchControlsSet(JNIEnv *env, jclass cls, jfloatArray a) {
     (void)cls; if (!nxhost_touch_controls_set || !nxhost_touch_controls_state) return -1;
-    int n = a ? (*env)->GetArrayLength(env, a) / 6 : 0; if (n > NXT_MAX) n = NXT_MAX;
-    jfloat f[NXT_MAX * 6]; nxhost_touch_control t[NXT_MAX]; memset(t, 0, sizeof t);
+    int n = a ? (*env)->GetArrayLength(env, a) / 6 : 0; if (n > PN_TOUCH_CONTROLS) n = PN_TOUCH_CONTROLS;
+    jfloat f[PN_TOUCH_CONTROLS * 6]; PnTouchControl t[PN_TOUCH_CONTROLS]; memset(t, 0, sizeof t);
     if (n > 0) (*env)->GetFloatArrayRegion(env, a, 0, n * 6, f);
     for (int i = 0; i < n; i++) { const jfloat *o = f + 6 * i; t[i].kind = (int)o[0]; t[i].buttons = (uint64_t)o[1]; t[i].stick = (int)o[2]; t[i].x = o[3]; t[i].y = o[4]; t[i].r = o[5]; }
     return nxhost_touch_controls_set(n > 0 ? t : NULL, n);
 }
-// A cross D-pad's shape (input_android.h); false when the host has no such entry point or control i is not a D-pad: it stays round
+// A cross D-pad's shape (pn_horizon.h); false when the host has no such entry point or control i is not a D-pad: it stays round
 JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_touchDpadShape(JNIEnv *env, jclass cls, jint i, jfloat wide, jfloat tall, jboolean centre) {
     (void)env; (void)cls; return nxhost_touch_dpad_shape && nxhost_touch_dpad_shape(i, wide, tall, centre) ? JNI_TRUE : JNI_FALSE;
 }
 // What each control holds now (pressed[i]) and the sticks' deflection (lx, ly, rx, ry; -1..1, y up), for drawing and the haptic tick
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_touchControlsState(JNIEnv *env, jclass cls, jlongArray pressed, jfloatArray stick) {
     (void)cls; if (!nxhost_touch_controls_state) return;
-    uint64_t p[NXT_MAX] = {0}; float s[4] = {0};
-    nxhost_touch_controls_state(p, NXT_MAX, s);
-    if (pressed) { int n = (*env)->GetArrayLength(env, pressed); if (n > NXT_MAX) n = NXT_MAX; (*env)->SetLongArrayRegion(env, pressed, 0, n, (const jlong *)p); }
+    uint64_t p[PN_TOUCH_CONTROLS] = {0}; float s[4] = {0};
+    nxhost_touch_controls_state(p, PN_TOUCH_CONTROLS, s);
+    if (pressed) { int n = (*env)->GetArrayLength(env, pressed); if (n > PN_TOUCH_CONTROLS) n = PN_TOUCH_CONTROLS; (*env)->SetLongArrayRegion(env, pressed, 0, n, (const jlong *)p); }
     if (stick && (*env)->GetArrayLength(env, stick) >= 4) (*env)->SetFloatArrayRegion(env, stick, 0, 4, s);
 }
 // A gamepad's own accelerometer (m/s²) and gyroscope (rad/s), PadMotion.java. False: the host takes no controller motion (switched off, or an older host): the launcher stops reading
@@ -687,7 +687,7 @@ JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_presentationDeadlineSet(JNIEn
     if (nxhost_presentation_deadline_set) nxhost_presentation_deadline_set(ns > 0 ? (uint64_t)ns : 0);
 }
 
-// The frame rate cap (nxhost_fps_cap_set / _status): "<cap> <rates> <game fps> <limit held>" (input_android.h), "-1 0 0" when this host has no cap
+// The frame rate cap (nxhost_fps_cap_set / _status): "<cap> <rates> <game fps> <limit held>" (pn_horizon.h), "-1 0 0" when this host has no cap
 JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_fpsCapSet(JNIEnv *env, jclass cls, jint fps) { (void)env; (void)cls; if (nxhost_fps_cap_set) nxhost_fps_cap_set(fps); }
 JNIEXPORT jstring JNICALL Java_dev_peanuts_app_Native_fpsCapStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[64] = "-1 0 0";
@@ -948,7 +948,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_cheatsReload(JNIEnv *env, jcl
 // Game resolution of a game that sizes its scenes by the graphics scale, live from the in-game panel (Native.graphicsModeSet): the host changes the scale and operation mode
 // and posts the console's notifications (300, 30 / 31), which the game answers by querying them again
 #pragma weak nxhost_graphics_mode_set
-void nxhost_graphics_mode_set(int scale, int opmode);   // hle_oe.c: -1 = the game's own
+void nxhost_graphics_mode_set(int scale, int opmode);   // rt-horizon host_os/oe.rs: -1 = the game's own
 JNIEXPORT jboolean JNICALL Java_dev_peanuts_app_Native_graphicsModeSet(JNIEnv *env, jclass cls, jint scale, jint opmode) {
     (void)env; (void)cls; if (!nxhost_graphics_mode_set) return JNI_FALSE;
     nxhost_graphics_mode_set(scale, opmode); return JNI_TRUE;

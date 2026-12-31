@@ -16,11 +16,6 @@ class FloorPeriod(unittest.TestCase):
         end = dev_src.index('void vka_floor_span(', start)
         dev_block = dev_src[start:end]
 
-        fps_src = (ROOT / 'engine/host/hle_fpslock.c').read_text()
-        fstart = fps_src.index('int dm_fps_cap_get(void) {')
-        fend = fps_src.index('\n// Whether the game\'s speed', fstart)
-        fps_block = fps_src[fstart:fend]
-
         harness = r'''
 #include <assert.h>
 #include <stdatomic.h>
@@ -30,22 +25,16 @@ class FloorPeriod(unittest.TestCase):
 static double g_env_period;
 static double VKA_ENVF(const char *k, double d) { (void)k; return g_env_period > 0 ? g_env_period : d; }
 
-static int g_lim, g_elapsed, g_tgt, g_lock_eng, g_lock_floor;
-static uint8_t g_state_buf[64];
-uint8_t *dm_fps_state = NULL;
-int nxhost_fps_limit_get(void) __attribute__((weak));
+static int g_cap;   // the effective frame cap (rt-horizon host_os/fps_lock/limit.rs dm_fps_cap_get; compare_fps_lock_service.c has its rule)
 int dm_fps_cap_get(void) __attribute__((weak));
-int nxhost_fps_limit_get(void) { return g_lim; }
-static int dm_fps_elapsed_step(void) { return g_elapsed; }
-int dm_fps_target(void) { return g_tgt; }
-int dm_fps_lock_engine(void) { return g_lock_eng; }
-int dm_fps_lock_floor(void) { return g_lock_floor; }
+int nxhost_fps_limit_get(void) __attribute__((weak));
+int dm_fps_cap_get(void) { return g_cap; }
 
-''' + dev_block + '\n' + fps_block + r'''
+''' + dev_block + r'''
 
 int main(void) {
-    // 1. Uncapped (lim=0, tgt=0): stays 16.7 ms even if vka_period_min_ns is 33.3 ms.
-    g_env_period = 0; g_lim = 0; g_elapsed = 0; g_tgt = 0; g_lock_eng = 0; g_lock_floor = 0; dm_fps_state = NULL;
+    // 1. Uncapped: stays 16.7 ms even if vka_period_min_ns is 33.3 ms.
+    g_env_period = 0; g_cap = 0;
     atomic_store(&vka_period_min_ns, 0);
     assert(vka_floor_period_ns() == 16666667);
     atomic_store(&vka_period_min_ns, 33333333);
@@ -55,39 +44,17 @@ int main(void) {
     atomic_store(&vka_period_min_ns, 8333333);
     assert(vka_floor_period_ns() == 8333333);
 
-    // 3. Elapsed-step game (TotK): DM_FPS_LIMIT=30 overrides fps_target=60.
+    // 3. A cap below the display's rate is the period, one at or above it is not.
     atomic_store(&vka_period_min_ns, 16666667);
-    g_elapsed = 1; dm_fps_state = g_state_buf; g_tgt = 60; g_lim = 30;
-    assert(vka_floor_period_ns() == 1000000000ll / 30);
-
-    // 4. Elapsed-step game at 40 / 45 / 60 / 120 fps.
-    g_lim = 40; assert(vka_floor_period_ns() == 1000000000ll / 40);
-    g_lim = 45; assert(vka_floor_period_ns() == 1000000000ll / 45);
-    g_lim = 60; assert(vka_floor_period_ns() == 16666667);
-    g_lim = 120; atomic_store(&vka_period_min_ns, 8333333);
+    g_cap = 30; assert(vka_floor_period_ns() == 1000000000ll / 30);
+    g_cap = 40; assert(vka_floor_period_ns() == 1000000000ll / 40);
+    g_cap = 45; assert(vka_floor_period_ns() == 1000000000ll / 45);
+    g_cap = 60; assert(vka_floor_period_ns() == 16666667);
+    g_cap = 120; atomic_store(&vka_period_min_ns, 8333333);
     assert(vka_floor_period_ns() == 8333333);
 
-    // 5. Elapsed-step game with no limit (lim=0) falls back to fps_target=30.
-    atomic_store(&vka_period_min_ns, 16666667);
-    g_lim = 0; g_tgt = 30;
-    assert(vka_floor_period_ns() == 1000000000ll / 30);
-
-    // 6. Non-elapsed frame-step or engine-locked game: lower of lim and tgt wins.
-    g_elapsed = 0; g_lim = 60; g_tgt = 30;
-    assert(vka_floor_period_ns() == 1000000000ll / 30);
-    g_tgt = 45; // ignored by whole-vsync dm_fps_state when lock_eng=0 and lock_floor=0
-    assert(vka_floor_period_ns() == 16666667);
-    dm_fps_state = NULL; g_lock_eng = 1; g_lim = 0; g_tgt = 45;
-    assert(vka_floor_period_ns() == 1000000000ll / 45);
-    g_lock_eng = 0; g_lock_floor = 1; g_tgt = 30;
-    assert(vka_floor_period_ns() == 1000000000ll / 30);
-
-    // 7. Unapplied fps_target (no frame step, no engine limiter, no floor) is ignored.
-    g_lock_floor = 0; g_tgt = 30; g_lim = 0;
-    assert(vka_floor_period_ns() == 16666667);
-
-    // 8. Explicit DM_VK_GPU_FLOOR_PERIOD overrides everything.
-    g_env_period = 20.0; g_lim = 30; g_lock_eng = 1;
+    // 4. Explicit DM_VK_GPU_FLOOR_PERIOD overrides everything.
+    g_env_period = 20.0; g_cap = 30;
     assert(vka_floor_period_ns() == 20000000);
     return 0;
 }

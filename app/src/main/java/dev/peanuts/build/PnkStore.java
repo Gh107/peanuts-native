@@ -1856,7 +1856,7 @@ public final class PnkStore {
 
     /**
      * Matches app/build.gradle fpsRatesOf: "40,45" when every Android build's main has at least one
-     * non-vsync rate-kind fps_lock row (hle_fpslock.c rate_ok), empty otherwise.
+     * non-vsync rate-kind fps_lock row (rt-horizon host_os/fps_lock.rs pn_hz_fps_lock_holds), empty otherwise.
      */
     private static String formatFpsRates(
             List<String[]> buildRows,

@@ -2,9 +2,9 @@
 // Copyright (C) 2026 davdxpx
 // Ports engine/peanuts/peanuts_amiibo.c.
 //! amiibo for games (igawa6/peanuts-native#582), only for a game the player turned it on for: the nfc and nfp SDK families as
-//! `hle_sdk16.c` takes them over, with a virtual tag the player places from the app.
+//! `nfp.rs` takes them over, with a virtual tag the player places from the app.
 //!
-//! `hle_sdk16.c`'s own block stays in the host. These take-overs are a table of their own, which the loader asks first
+//! `nfp.rs`'s own answers stay apart. These take-overs are a table of their own, which the loader asks first
 //! ([`peanuts_amiibo_force`], `loader.c` `force_lookup`), so the two can hold the same names. It answers only when the app
 //! started the game with `PN_AMIIBO=1` (`dev.peanuts.amiibo.AmiiboSwitch`); any other game gets the other block, as a host
 //! without this file.
@@ -22,6 +22,7 @@
 //! registered), the eraser and the restorer as done with nothing to change.
 
 use super::applet::Applet;
+use super::hid::hle_hid_connected_npad;
 use super::{ForceEntry, on_big_stack, takeover};
 use crate::amiibo::*;
 use rt_config::env_store;
@@ -41,8 +42,6 @@ unsafe extern "C" {
     fn hle_bind_system_event(event: Ptr, autoclear: c_int);
     fn hle_system_event_binding(event: Ptr) -> u64;
     safe fn hle_signal_system_event_binding(binding: u64) -> c_int;
-    // hle_hid.c
-    safe fn hle_hid_connected_npad() -> u32;
 }
 
 // ---- the switch: the table the loader asks first ----
@@ -68,7 +67,7 @@ pub unsafe extern "C" fn peanuts_amiibo_force(name: *const c_char) -> *const c_v
         let what = if on {
             "on, Peanuts' stand takes nfc and nfp"
         } else {
-            "off, hle_sdk16.c's nfc and nfp"
+            "off, the host's own nfc and nfp"
         };
         log(format_args!("amiibo: {what} for this game (PN_AMIIBO)"));
         on

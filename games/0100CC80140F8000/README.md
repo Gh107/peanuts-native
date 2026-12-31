@@ -10,7 +10,7 @@ Status: brought up on the Mac on 2026-11-02: the update notice, the title and it
 | Setting | Where | Why |
 |---|---|---|
 | `depth_mode zero` | [`game.tsv`](game.tsv) | the game sets near = 0 at startup (log: `depth mode near=0`), so the pipeline bases made before it runs take the `main0_z` vertex entries |
-| `fps_target 60` | `game.tsv`, `hle_fpslock.c` | the host writes 1 into `rhi.SyncInterval`, which the game sets to 2; see [Frame rate](#frame-rate) |
+| `fps_target 60` | `game.tsv`, `host_os/fps_lock.rs` | the host writes 1 into `rhi.SyncInterval`, which the game sets to 2; see [Frame rate](#frame-rate) |
 | FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`packer/ue_malloc.py`), no build ID | the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
 | Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size, `main+0xd18fd0`, and `main+0xd18fdc` made `mov x1, x8` | the rewriter's engine-wide rule (`packer/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default; see [Memory](#memory) |
 | Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `packer/sdk_patches.py`, the SDK-wide rules on `sdk` build `5bcf525f…` | the same `sdk` as OCTOPATH TRAVELER II |

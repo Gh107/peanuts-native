@@ -8,7 +8,7 @@ Update 1.3.0 (v393216) over the base game. Unity 2019.4.27f1 IL2CPP, SDK 11.4.3,
 The same keys as Brilliant Diamond's profile, for the same reasons ([Brilliant Diamond, What it needs](../0100000011D90000/README.md#what-it-needs)). The SDK node area cut comes with the `sdk` build (`2d369d99…`, `packer/sdk_patches.py`).
 
 - `romfs_marker`: the ending movies are under `Movie/pea`, not `Movie/dia`.
-- `fps_target 60`: Unity's `Application.targetFrameRate` is at the same place as in Brilliant Diamond's `main` (the setter at `main+0x5fa630` stores at `main+0x4afc868`, read from this build's code), so `engine/host/hle_fpslock.c` has a row for this build with the same offset.
+- `fps_target 60`: Unity's `Application.targetFrameRate` is at the same place as in Brilliant Diamond's `main` (the setter at `main+0x5fa630` stores at `main+0x4afc868`, read from this build's code), so `crates/rt-horizon/src/host_os/fps_lock.rs` has a row for this build with the same offset.
 
 No `patches.py`.
 
@@ -44,6 +44,6 @@ Source: [Fl4sh9174 Switch emulator mods](https://github.com/Fl4sh9174/Switch-Emu
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock 38f59cbda2eb9c44b72f94c4d25935a2 fps_i32 @0x4afc868` (1.3.0; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Unity's `Application.targetFrameRate`, as in
+`fps_lock 38f59cbda2eb9c44b72f94c4d25935a2 fps_i32 @0x4afc868` (1.3.0; until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Unity's `Application.targetFrameRate`, as in
 Brilliant Diamond: the engine code is at the same place in this main (the setter at `main+0x5fa630` stores w0 at `main+0x4afc868`, the getter at `+0x5fa620` reads it; read from the build's
 own code, 2026-11-15). As there, the reviewed `fps_memory` row goes first when the launcher passes it.

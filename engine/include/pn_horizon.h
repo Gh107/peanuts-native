@@ -222,7 +222,7 @@
 #define PN_IKB_MAX 4
 
 /**
- * Maximum number of expanded scripted steps (`engine/host/hle_hid.c` `KEY_STEPS`).
+ * Maximum number of expanded scripted steps (`crates/rt-horizon/src/host_os/hid.rs` `KEY_STEPS`).
  */
 #define PN_KEY_STEPS (1 << 20)
 
@@ -349,6 +349,20 @@
  * The bytes of the applet's text buffers (GetRequiredStringBufferSize).
  */
 #define PN_SWKBD_TEXT 2004
+
+/**
+ * The most controls.
+ */
+#define PN_TOUCH_CONTROLS 24
+
+/**
+ * What a control is.
+ */
+#define PN_TOUCH_BUTTON 0
+
+#define PN_TOUCH_STICK 1
+
+#define PN_TOUCH_DPAD 2
 
 /**
  * How many there are. Their descriptors follow the eventfds', below Select's 1024.
@@ -551,7 +565,7 @@ typedef enum PnEfd {
 } PnEfd;
 
 /**
- * What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+ * What an engine limit's field holds, as the old C numbered it.
  */
 enum PnFpsKind
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -620,7 +634,7 @@ enum PnFpwKind
     PnFpwKind_TargetI32,
     PnFpwKind_ZeroU16,
     /**
-     * A ratio and seconds in one doubleword, written by `fpslocker_rows.h`.
+     * A ratio and seconds in one doubleword, written by `fps_pair.rs`.
      */
     PnFpwKind_TimeStepPair,
     PnFpwKind_ConstantI32,
@@ -1371,7 +1385,7 @@ typedef struct PnOodle {
 } PnOodle;
 
 /**
- * Zero-initialized by the host and accessed under its diagnostic mutex.
+ * Accessed under the host's diagnostic mutex.
  */
 typedef struct PnDiagRun {
     uint8_t last[512];
@@ -1769,6 +1783,150 @@ typedef struct PnHipcAnswer {
 } PnHipcAnswer;
 
 /**
+ * Shows the input box and gives 1 with the confirmed text in `out` (UTF-8, at most `room` bytes with its 0), or 0 for a cancel. The texts are UTF-8, any of them may be empty;
+ * `most` 0 is no limit (the host cuts the text in UTF-16 units either way), `least` 0 accepts an empty one.
+ */
+typedef int (*PnTextInput)(void *context,
+                           const char *title,
+                           const char *sub,
+                           const char *guide,
+                           const char *initial,
+                           int most,
+                           int least,
+                           char *out,
+                           int room);
+
+/**
+ * Shows the `n` users' names, those `offered` to pick, `preselected` marked, and gives the one picked or -1 for a cancel.
+ */
+typedef int (*PnUserSelect)(void *context,
+                            const char *const *names,
+                            const int *offered,
+                            int n,
+                            int preselected);
+
+/**
+ * Starts another program of the application (oe::ExecuteProgram, `oe/program.rs`). Called on a plain host thread after the host stopped audio and graphics: `index` is the program's (0 to
+ * 15), the parameter null and 0 for none. Nonzero: the launcher took the switch, and the process ends (`_exit(0)`); the next program reads the parameter from `DM_LAUNCH_PARAM`. 0: the
+ * game goes on.
+ */
+typedef int (*PnLaunchProgram)(void *context, int index, const void *parameter, size_t n);
+
+/**
+ * Called from the game's thread with 1 when the screen opens and 0 when it ends, a short call each: the launcher shows or hides its own on its thread.
+ */
+typedef void (*PnControllerScreen)(void *context, int open);
+
+/**
+ * The game's request.
+ */
+typedef struct PnJoinArg {
+    int32_t min;
+    int32_t max;
+    bool take_over;
+    bool left_justify;
+    bool permit_dual;
+    bool single;
+    bool color_on;
+    bool text_on;
+    /**
+     * R, G, B, A of each player; zero without `color_on`.
+     */
+    uint8_t color[PN_PAD_PLAYERS][4];
+    /**
+     * Each player's text, NUL-terminated; empty without `text_on`.
+     */
+    char text[PN_PAD_PLAYERS][PN_JOIN_TEXT];
+} PnJoinArg;
+
+/**
+ * Called whenever a player's vibration changes: intensity 0 stops it, otherwise up to 1; sharpness 0 to 1, low to high frequency.
+ */
+typedef void (*PnRumble)(void *context, int player, float intensity, float sharpness);
+
+/**
+ * One of them, as the launcher sets it.
+ */
+typedef struct PnTouchControl {
+    int32_t kind;
+    /**
+     * NpadButton bits.
+     */
+    uint64_t buttons;
+    /**
+     * Of a stick: 0 left, 1 right.
+     */
+    int32_t stick;
+    float x;
+    float y;
+    float r;
+    char label[8];
+} PnTouchControl;
+
+/**
+ * `dm_pf_fps_steps_t` of `profile_rt.h`: a framework that runs a whole number of steps a frame (`fps_lock.rs`).
+ */
+typedef struct PnFpsStepsRow {
+    char build[48];
+    /**
+     * The global pointer in main.
+     */
+    uint64_t ptr_off;
+    /**
+     * The places of its two fields.
+     */
+    uint32_t mode;
+    uint32_t count;
+    uint32_t nderef;
+    uint64_t deref[3];
+} PnFpsStepsRow;
+
+/**
+ * `dm_pf_display_version_t` of `profile_rt.h`: the version a build of main is, both as C strings.
+ */
+typedef struct PnDisplayVersion {
+    char build[48];
+    char version[16];
+} PnDisplayVersion;
+
+typedef struct PnAppProfile {
+    /**
+     * The operation mode at the start: 0 handheld, 1 docked.
+     */
+    int32_t opmode;
+    /**
+     * `perf_mode boost`: the performance mode is Boost in every operation mode.
+     */
+    bool perf_boost;
+    /**
+     * `fps_target`: the cap of the game's own engine limit, 0 for the game's own.
+     */
+    int32_t fps_target;
+    /**
+     * `fps_limit`: the host's frame limiter, 0 none, 1 Auto.
+     */
+    int32_t fps_limit;
+    /**
+     * `present_interval display`: one frame a tick of the host's, whatever interval the game asks for.
+     */
+    bool present_display;
+    /**
+     * The Unreal variable of the frame limit; NULL for none.
+     */
+    const char *ue_fps_cvar;
+    /**
+     * `nfps_steps` of them, NULL for none.
+     */
+    const struct PnFpsStepsRow *fps_steps;
+    uint32_t nfps_steps;
+    /**
+     * `ndisplay_versions` of them, NULL for none.
+     */
+    const struct PnDisplayVersion *display_versions;
+    uint32_t ndisplay_versions;
+} PnAppProfile;
+
+/**
  * A callback of the game's without an argument, one with a text, and one with a text in UTF-8.
  */
 typedef void (*PnIkbCall)(void);
@@ -1876,7 +2034,7 @@ typedef struct PnIkbCalc {
 } PnIkbCalc;
 
 /**
- * One scripted input step (`engine/host/hle_hid.c` `key_step`).
+ * One scripted input step.
  */
 typedef struct PnKeyStep {
     /**
@@ -2200,7 +2358,7 @@ typedef struct PnOeResolution {
 } PnOeResolution;
 
 /**
- * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
+ * Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by the lock of `host_os/oe.rs`).
  */
 typedef struct PnOeQueue {
     uint32_t buf[PN_OE_MQ_CAP];
@@ -2278,28 +2436,6 @@ typedef struct PnPadGyro {
      */
     uint64_t last;
 } PnPadGyro;
-
-/**
- * The game's request.
- */
-typedef struct PnJoinArg {
-    int32_t min;
-    int32_t max;
-    bool take_over;
-    bool left_justify;
-    bool permit_dual;
-    bool single;
-    bool color_on;
-    bool text_on;
-    /**
-     * R, G, B, A of each player; zero without `color_on`.
-     */
-    uint8_t color[PN_PAD_PLAYERS][4];
-    /**
-     * Each player's text, NUL-terminated; empty without `text_on`.
-     */
-    char text[PN_PAD_PLAYERS][PN_JOIN_TEXT];
-} PnJoinArg;
 
 /**
  * Whether one controller holds L and R.
@@ -3856,6 +3992,288 @@ void pn_hz_host_os_init(const char *profile_env,
                         const char *romfs_subst);
 
 extern void hle_bind_system_event(void *event, int32_t autoclear);
+
+/**
+ * Native.start has set the game's environment: the input reads its switches from here on.
+ */
+void nxhost_input_env_changed(void);
+
+/**
+ * `fps`: 0 for the game's own frame rate, else 15, 20, 30, 40, 45 or 60, applied while the game runs; `DM_FPS_TARGET` sets it at the start.
+ */
+void nxhost_fps_cap_set(int fps);
+
+/**
+ * "<cap> <rates> <the game's frame rate now> <limit> <hot>": the cap in effect, which is returned too; the caps this game's limiters hold (a bit each for 15, 20, 30, 40, 45 and
+ * 60; 0 for none); the rate the game presents at; the rate the frame limit holds (a frame-step game holds 60, 30 or 20 only, so that 45 and 40 run at 30; 0 for none); 1
+ * while the thermal cap holds rates above 30 at 30.
+ *
+ * The limiters are looked for once, and the cap is read once and kept, so only after main is loaded: a status asked before the host starts took the target before `DM_FPS_TARGET`
+ * and the profile were there and kept 0.
+ *
+ * # Safety
+ * Room for `n` bytes, or null.
+ */
+int nxhost_fps_cap_status(char *to,
+                          int n);
+
+/**
+ * ComponentCallbacks2's levels.
+ */
+void nxhost_trim_memory(int level);
+
+/**
+ * Without one the keyboard applet is cancelled.
+ */
+void nxhost_text_input_callback(PnTextInput show, void *context);
+
+/**
+ * 1 for a text, 0 for a cancel, -1 without a launcher's box.
+ *
+ * # Safety
+ * C strings or null, and room for `room` bytes.
+ */
+int android_text_input(const char *title,
+                       const char *sub,
+                       const char *guide,
+                       const char *initial,
+                       int most,
+                       int least,
+                       char *out,
+                       int room);
+
+/**
+ * Without one the host takes the preselected user.
+ */
+void nxhost_user_select_callback(PnUserSelect show, void *context);
+
+/**
+ * The user picked, -1 for a cancel, -2 without a launcher's picker.
+ *
+ * # Safety
+ * `n` names and marks.
+ */
+int android_user_select(const char *const *names, const int *offered, int n, int preselected);
+
+void nxhost_exec_program_callback(PnLaunchProgram launch, void *context);
+
+/**
+ * Names a device, for its player when it comes back, and says whether its face buttons carry Nintendo's labels in Android's names; its first event connects it too. The player, or -1
+ * with every player taken.
+ *
+ * # Safety
+ * `name` is a C string or null.
+ */
+int nxhost_input_device_added(int device,
+                              const char *name,
+                              int labelled);
+
+void nxhost_input_device_removed(int device);
+
+/**
+ * The device becomes player 1 (connected first if it was not): player 1's holder moves to the device's old player. Both players' buttons and sticks are let go. 0, or -1 with every
+ * player taken.
+ *
+ * # Safety
+ * `name` is a C string or null.
+ */
+int nxhost_input_device_first(int device,
+                              const char *name);
+
+/**
+ * -1 when the device has no player.
+ */
+int nxhost_input_device_player(int device);
+
+/**
+ * A KeyEvent: true when it is a pad button, which the launcher then does not pass on.
+ */
+bool nxhost_input_key(int device, int keycode, bool down);
+
+/**
+ * A MotionEvent of a joystick or gamepad, every axis of one event at once.
+ *
+ * # Safety
+ * `n` axes and values.
+ */
+bool nxhost_input_axes(int device, const int *axes, const float *values, int n);
+
+/**
+ * One controller's own setup, before or after it connects, at once while it plays: its button map (as `DM_PAD_MAP`; null or empty for that), each stick's dead zone (0 to 0.9, below 0
+ * the default) and range (0.5 to 1.5, 0 for 1), and the right stick's inverted axes (1 x, 2 y).
+ *
+ * # Safety
+ * `map` is a C string or null.
+ */
+void nxhost_input_device_setup(int device,
+                               const char *map,
+                               float dead_left,
+                               float dead_right,
+                               float range_left,
+                               float range_right,
+                               int invert_right);
+
+/**
+ * One sample of a gamepad's own motion sensors (the launcher reads them, PadMotion.java): its accelerometer (m/s², Android's specific force) and gyroscope (rad/s) in the controller's
+ * frame, as its player's six-axis sensor, the offset at rest taken off the gyroscope. False when controllers' motion is off: the launcher then stops reading. A device without a
+ * player yet is dropped; the phone's own sensors stay the fallback for player 1 while no controller's motion arrives.
+ *
+ * # Safety
+ * Three floats each.
+ */
+bool nxhost_input_motion(int device,
+                         const float *acc,
+                         const float *gyro);
+
+/**
+ * Without one the applet answers at once.
+ */
+void nxhost_ctrl_callback(PnControllerScreen show, void *context);
+
+/**
+ * For `front_android.rs` of rt-host: 1 for OK with the players' count, 0 for a cancel, -2 without a launcher's screen. The calling thread waits until it ends.
+ *
+ * # Safety
+ * `wanted` is the game's argument or null, and there is room for the count, or null.
+ */
+int android_controller_support(const struct PnJoinArg *wanted,
+                               int *count);
+
+/**
+ * The screen's state as text, one line each, the fields by tabs: "open\t<min>\t<max>\t<single>\t<can end>\t<touch can join>\t<asked again>", then for each player up to the maximum
+ * "<player>\t<device, -1 open, -2 the on-screen controls>\t<name>\t<colour RRGGBBAA or ->\t<the game's text>". Closed, how the last one ended: "closed\t<1 OK, -1 canceled, 0 none
+ * yet>\t<players, with OK>\t<1: the on-screen controls are player 1>". The length, cut to `n` - 1.
+ *
+ * # Safety
+ * Room for `n` bytes, or null.
+ */
+int nxhost_ctrl_state(char *to,
+                      int n);
+
+/**
+ * The screen's own buttons: 0 cancels, as Back and a closed screen do; 1 ends it; 2 joins the on-screen controls as player 1.
+ */
+void nxhost_ctrl_button(int button);
+
+/**
+ * 0 onPause, 1 onStop, 2 onStart after onStop, 3 onResume, 4 pause, 5 continue. The app is suspended while it is stopped (1 until 2) or paused (4 until 5). Each change logs a line with the
+ * threads' CPU time since the last one.
+ */
+void nxhost_lifecycle(int event);
+
+/**
+ * Whether the game is paused (4 until 5), whatever the screen: a game screen made again while the game runs (the activity recreated) shows the pause it finds.
+ */
+int nxhost_paused(void);
+
+/**
+ * AUDIOFOCUS_LOSS and LOSS_TRANSIENT are an interruption, which ends when the focus comes back.
+ */
+void nxhost_audio_interrupt(bool on);
+
+/**
+ * AudioDeviceCallback, headphones in or out: the streams are opened again on the new route. The host also notices a disconnected stream by itself.
+ */
+void nxhost_audio_route_changed(void);
+
+/**
+ * Set before `nxhost_main`.
+ */
+void nxhost_rumble_callback(PnRumble rumble, void *context);
+
+/**
+ * Whether a player has a vibrator: the phone for player 1, a controller's VibratorManager for the others.
+ */
+void nxhost_rumble_route(int player,
+                         bool available);
+
+/**
+ * The phone's sensors: from onResume until onPause.
+ */
+bool nxhost_motion_start(void);
+
+void nxhost_motion_stop(void);
+
+/**
+ * The in-game panel's Motion sensitivity, live; 1 is the real turn.
+ */
+void nxhost_motion_sens(float factor);
+
+/**
+ * Display.getRotation(), on every change of the configuration.
+ */
+void nxhost_motion_rotation(int rotation);
+
+/**
+ * One pointer of a MotionEvent: its masked action, pointer id, its place divided by the view's width and height, and the contact's size (getTouchMajor divided by the view's height, 0 when
+ * the device reports none). ACTION_MOVE carries every pointer: one call each. Touches on a control drive it; the rest inside the game's picture are fingers on the touch screen.
+ */
+void nxhost_input_touch2(int action,
+                         int id,
+                         float x,
+                         float y,
+                         float size);
+
+void nxhost_input_touch(int action, int id, float x, float y);
+
+/**
+ * How the buttons and the D-pad feel ([`Feel`]): two buttons at once 0 to 100 %, the D-pad's diagonals 0 to 100 %, its slide, the finger's point 0, its contact's area 1 or both 2, and the
+ * contact's size 50 to 300 %.
+ */
+void nxhost_touch_tune(int pair,
+                       int diagonal,
+                       bool dpad_slide,
+                       int method,
+                       int contact);
+
+/**
+ * The on-screen right stick's inverted axes (1 x, 2 y), at once.
+ */
+void nxhost_touch_invert(int invert);
+
+/**
+ * The view's size in pixels and where the game's picture lies in it, normalized.
+ */
+void nxhost_touch_layout(float w, float h, float x, float y, float wide, float tall);
+
+/**
+ * On by default; off sends every touch to the game (a gamepad is in use, say).
+ */
+void nxhost_touch_controls_enable(bool on);
+
+/**
+ * The launcher's own layout, at most [`PN_TOUCH_CONTROLS`]; none or null brings the default one back. Touches held on the old one are let go. The number of controls now.
+ *
+ * # Safety
+ * `n` controls, or null.
+ */
+int nxhost_touch_controls_set(const struct PnTouchControl *controls,
+                              int n);
+
+/**
+ * A cross D-pad's shape, after [`nxhost_touch_controls_set`]: it reaches `wide` radii across and `tall` up and down (0.5 to 1.5), and with `centre` its middle presses the direction a touch
+ * lies in. False when control `i` is not a D-pad.
+ */
+bool nxhost_touch_dpad_shape(int i,
+                             float wide,
+                             float tall,
+                             bool centre);
+
+/**
+ * What each control holds now, at most `max`, and the sticks' tilt (left x and y, right x and y; -1 to 1, y up), to draw them.
+ *
+ * # Safety
+ * Room for `max` controls and four floats, or null.
+ */
+void nxhost_touch_controls_state(uint64_t *pressed,
+                                 int max,
+                                 float *stick);
+
+/**
+ * # Safety
+ * The lists have the lengths given, and stay.
+ */
+void pn_hz_app_profile(const struct PnAppProfile *profile);
 
 /**
  * What the game's profile says of its inline keyboards, before the game runs: `ikb_appear_delay`, the `Calc`s from `Appear` to the

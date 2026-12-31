@@ -1,0 +1,87 @@
+kind	name	function	commit	fate	where	test	why
+function	android_controller_support			moved	crates/rt-horizon/src/host_os/launcher/join.rs::android_controller_support	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	android_text_input			moved	crates/rt-horizon/src/host_os/launcher/applets.rs::android_text_input	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	android_user_select			moved	crates/rt-horizon/src/host_os/launcher/applets.rs::android_user_select	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	anti_deadzone			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::anti_dead_zone	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	audio_apply			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::sound	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	cpu_line			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	deadzone			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::publish	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	device_of			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::device_of	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	env_off			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_motion	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	fill			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::fill	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	input_hold			moved	crates/rt-horizon/src/host_os/launcher.rs::hold	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	input_release			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::let_go	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	inverted			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::inverted	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	join_apply			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::join	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	known_of			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::known	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	known_set			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::remember	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	log_hold			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::tell_held	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	log_said			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	map_for			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::map_for	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	motion_thread			moved	crates/rt-horizon/src/host_os/launcher/sensors.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	move_state			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::move_state	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	name_of			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::name_of	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_audio_interrupt			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::nxhost_audio_interrupt	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_audio_route_changed			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::nxhost_audio_route_changed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_codecs_log			gone			dead: neither the launcher nor the host called it
+function	nxhost_ctrl_button			moved	crates/rt-horizon/src/host_os/launcher/join.rs::nxhost_ctrl_button	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_ctrl_callback			moved	crates/rt-horizon/src/host_os/launcher/join.rs::nxhost_ctrl_callback	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_ctrl_state			moved	crates/rt-horizon/src/host_os/launcher/join.rs::nxhost_ctrl_state	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_fps_cap_set			moved	crates/rt-horizon/src/host_os/launcher.rs::nxhost_fps_cap_set	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_fps_cap_status			moved	crates/rt-horizon/src/host_os/launcher.rs::nxhost_fps_cap_status	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_axes			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_axes	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_axis			gone			dead: neither the launcher nor the host called it
+function	nxhost_input_deadzone			gone			dead: neither the launcher nor the host called it
+function	nxhost_input_device_added			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_device_added	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_device_first			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_device_first	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_device_player			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_device_player	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_device_removed			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_device_removed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_device_setup			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_device_setup	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_env_changed			moved	crates/rt-horizon/src/host_os/launcher.rs::nxhost_input_env_changed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_key			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_key	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_motion			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_motion	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_touch			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_input_touch	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_input_touch2			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_input_touch2	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_lifecycle			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::nxhost_lifecycle	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_motion_rotation			moved	crates/rt-horizon/src/host_os/launcher/sensors.rs::nxhost_motion_rotation	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_motion_sens			moved	crates/rt-horizon/src/host_os/launcher/sensors.rs::nxhost_motion_sens	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_motion_start			moved	crates/rt-horizon/src/host_os/launcher/sensors.rs::nxhost_motion_start	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_motion_stop			moved	crates/rt-horizon/src/host_os/launcher/sensors.rs::nxhost_motion_stop	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_paused			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::nxhost_paused	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_rumble_callback			moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::nxhost_rumble_callback	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_rumble_route			moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::nxhost_rumble_route	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_text_input_callback			moved	crates/rt-horizon/src/host_os/launcher/applets.rs::nxhost_text_input_callback	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_controls			gone			dead: neither the launcher nor the host called it
+function	nxhost_touch_controls_enable			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_controls_enable	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_controls_set			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_controls_set	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_controls_state			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_controls_state	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_dpad_shape			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_dpad_shape	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_invert			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_invert	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_layout			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_layout	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_touch_tune			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::nxhost_touch_tune	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_trim_memory			moved	crates/rt-horizon/src/host_os/launcher.rs::nxhost_trim_memory	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	nxhost_user_select_callback			moved	crates/rt-horizon/src/host_os/launcher/applets.rs::nxhost_user_select_callback	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	on_assign			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::assign	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	on_usable			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::usable_changed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	owner			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::owner	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	pad_map			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::common_map	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	pad_motion_off			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_motion	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	publish_fingers			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::publish	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	publish_pad			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::publish	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	publish_touch_pad			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::publish	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	rumble_sink			moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::changed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	rumble_start			moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::nxhost_rumble_callback	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	rumble_thread			moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::run	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	setup_of			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::setup	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	setup_of_owner			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::setup	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	suspend_apply			moved	crates/rt-horizon/src/host_os/launcher/lifecycle.rs::apply	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	swap_state			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::swap_state	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	tabless			moved	crates/rt-horizon/src/host_os/launcher/join.rs::field	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	take			moved	crates/rt-horizon/src/host_os/launcher/devices.rs::take	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	touch_log			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::tell	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	touch_once			moved	crates/rt-horizon/src/host_os/launcher.rs::input	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+function	touch_release_all			moved	crates/rt-horizon/src/host_os/launcher/touch.rs::release	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+branch	if (b == DM_BTN_L || b == DM_BTN_R || b == DM_BTN_A || b == DM_BTN_B)	nxhost_input_key		moved	crates/rt-horizon/src/host_os/launcher/devices.rs::nxhost_input_key	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+branch	else if (op == DM_PAD_DISCONNECT && a >= 0 && a < DM_PLAYERS && g_slots.owner[a])	on_assign		moved	crates/rt-horizon/src/host_os/launcher/devices.rs::assign	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+branch	if (op == DM_PAD_SWAP && a >= 0 && b >= 0 && a < DM_PLAYERS && b < DM_PLAYERS && a != b)	on_assign		moved	crates/rt-horizon/src/host_os/launcher/devices.rs::assign	tests/test_services_old_c.py::TestServicesOldC.test_launcher	
+branch	if (s.player < 0 || s.player >= DM_PLAYERS)	rumble_sink		moved	crates/rt-horizon/src/host_os/launcher/rumble.rs::changed	tests/test_services_old_c.py::TestServicesOldC.test_launcher	

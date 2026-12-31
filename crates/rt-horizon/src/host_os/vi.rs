@@ -20,7 +20,7 @@ unsafe extern "C" {
     safe fn gpb_presented_time(ticket: u64) -> f64;
     // rt-nvn host/frame.rs
     safe fn dm_nvn_frame_count() -> u64;
-    // guest_clock.rs, hle_time.c, loader.c, hle_oe.c
+    // guest_clock.rs, hle_time.c, loader.c, host_os/oe.rs
     safe fn guest_ns() -> u64;
     safe fn now_ns() -> u64;
     safe fn dm_sdk_ounce() -> c_int;

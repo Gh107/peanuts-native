@@ -2,7 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_hid.c.
 // Reader changes follow seedds, nxnative 790c51d64a (MIT).
-//! Which player's controller the game finds on which npad, and what a controller read adds up to (engine/host/hle_hid.c).
+//! Which player's controller the game finds on which npad, and what a controller read adds up to (crates/rt-horizon/src/host_os/hid.rs).
 //!
 //! Player 1 is always connected: on the Handheld npad in handheld mode, on No1 otherwise. Player n is on No n in handheld
 //! mode too, where No1 stays empty: games take Handheld and No1 both for player 1, so a second controller on No1 would act

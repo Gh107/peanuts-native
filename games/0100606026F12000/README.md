@@ -9,7 +9,7 @@ Status: brought up on the Mac: the first-boot brightness screen, the title, a ne
 
 | Setting | Where | Why |
 |---|---|---|
-| `fps_target 60` | [`game.tsv`](game.tsv), `hle_fpslock.c` | the host writes 1 into `rhi.SyncInterval`; see [Frame rate](#frame-rate) |
+| `fps_target 60` | [`game.tsv`](game.tsv), `host_os/fps_lock.rs` | the host writes 1 into `rhi.SyncInterval`; see [Frame rate](#frame-rate) |
 | FMallocBinned3 constructor call cut, `main+0x137f0` `bl 0xae770` → `nop`, with gate `OBS_UE_MALLOC` on it | the rewriter's engine-wide rule (`packer/ue_malloc.py`), no build ID | the constructor reserves 38 GB of address space for its pools; the host runs Unreal's heap (`hle_uemalloc.c`, the UE 5.6 layout); see [Memory](#memory). This build's own cut until 2026-10-30 |
 | Engine region given what the alias region has room for, 4.06 GB: gate `OBS_UE_REGION` on the store of its size, `main+0x137cc` | the rewriter's engine-wide rule (`packer/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default. Until 2026-10-31 `game_args -SwitchVirtualAddressSpaceSize=4064`. The engine's page allocator never gives address space back: a 2 GB region aborted in the first battle |
 | Node area cut 1 GB → 62 MB (`sdk+0x145cbc` / `+0x145d28`) | `packer/sdk_patches.py` SDK-wide rules, `sdk` build `0023a1b0…` | as on the other Unreal games' SDKs; this build aligns regions of 2 MB and more to 2 MB only, so it needs no alignment cut |
@@ -20,7 +20,7 @@ Status: brought up on the Mac: the first-boot brightness screen, the title, a ne
 
 ## Frame rate
 
-- **Current:** 60 fps (30 on the Switch). The engine's Switch device profile sets `rhi.syncinterval=2` (`BaseSwitchDeviceProfiles.ini`), so the game asks for present interval 2; the game sets no `t.MaxFPS`. The host writes `rhi.SyncInterval` 1 into its console variable (`hle_fpslock.c`) whenever the game sets it back (at level loads), so the game asks for present interval 1 itself.
+- **Current:** 60 fps (30 on the Switch). The engine's Switch device profile sets `rhi.syncinterval=2` (`BaseSwitchDeviceProfiles.ini`), so the game asks for present interval 2; the game sets no `t.MaxFPS`. The host writes `rhi.SyncInterval` 1 into its console variable (`host_os/fps_lock.rs`) whenever the game sets it back (at level loads), so the game asks for present interval 1 itself.
 - Unreal steps the game by the time that really passed: `DM_NVN_REGLUM` traces of the same keys from the same save at 30 and 60 fps (59.8 fps, frame time p99 18 ms on the Mac) match from the load through a 3 s walk (thumbnail difference ≤ 0.006).
 - `DM_FPS_TARGET=30` (`Documents/env.txt` on the iPhone) keeps the game's 30 and saves power.
 

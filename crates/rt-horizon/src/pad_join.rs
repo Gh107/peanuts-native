@@ -2,7 +2,7 @@
 // The rules are based on igawa6's C implementation in engine/host/pad_join.h.
 //! The controller applet's join screen (nn::hid::ShowControllerSupport): the game's ControllerSupportArg and the rules by which
 //! controllers become its players. The front end draws the screen, feeds it the controllers' L, R, A and B and holds the lock
-//! (`engine/host/android/input_android.c`).
+//! (`crates/rt-horizon/src/host_os/launcher/join.rs`).
 //!
 //! ControllerSupportArg, 0x430 bytes, as the SDK's ShowControllerSupportCore pushes it to the applet (Orbitals' SDK 21.4.2
 //! sdk+0x73ec00; SetDefault sdk+0x73f250 and SetExplainText sdk+0x73f040 give the fields): +0 player count min (s8, default 0), +1 max

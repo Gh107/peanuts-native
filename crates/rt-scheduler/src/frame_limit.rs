@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rule is based on igawa6's C implementation in engine/host/fps_pace.h.
-//! The host frame limiter's schedule (`hle_fpslock.c` `fps_limit_wait`): when a frame that came at `now` goes on, and the
+//! The host frame limiter's schedule (`rt-horizon host_os/fps_lock/limit.rs` `wait`): when a frame that came at `now` goes on, and the
 //! deadline of the one after it. The rate, the panel's tick, the clock and the wait stay in C.
 //!
 //! A deadline more than a period ahead is the lead a longer period left: the cap raised from 30 to 45 or 60, or a 30 fps

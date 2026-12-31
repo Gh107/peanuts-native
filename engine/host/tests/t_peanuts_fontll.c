@@ -55,7 +55,7 @@ void *plat_qos_override_start(pthread_t t, plat_qos_t q) { (void)t; (void)q; ret
 void plat_qos_override_end(void *o) { (void)o; }
 size_t plat_page_size(void) { return 4096; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
-void *(*dm_fontll_enter)(void *engine, const char *what);   // hle_sdk16.c's (its Initialize and LoadFont take-overs are not part of this test)
+void *(*dm_fontll_enter)(void *engine, const char *what);   // host_os/pl.rs's (its Initialize and LoadFont take-overs are not part of this test)
 void (*dm_fontll_leave)(void *slot);
 
 // ---- the fake engine ----

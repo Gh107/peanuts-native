@@ -42,8 +42,8 @@ public final class Profile {
     String fpsModes = "";   // explicit supported numeric rates; Game owned is always available
     String fpsPlan120 = "";   // static timing plan, selected at launch only
     String fpsLocker = "";   // reviewed build-gated FPSLocker memory writes, serialized by build.gradle
-    String drsFloors = "";   // game.tsv drs_floor rows (build.gradle drsFloorOf): a native dynamic resolution's verified floor, passed as DM_DRS_FLOOR_ROWS at every start (hle_fpslock.c)
-    String fpsLocks = "";   // game.tsv fps_lock rows (build.gradle fpsLockOf): the engine frame-limit rows the host sets to the frame rate cap, passed as DM_FPS_LOCK_ROWS at every start (hle_fpslock.c)
+    String drsFloors = "";   // game.tsv drs_floor rows (build.gradle drsFloorOf): a native dynamic resolution's verified floor, passed as DM_DRS_FLOOR_ROWS at every start (rt-horizon host_os/fps_lock/resolution.rs)
+    String fpsLocks = "";   // game.tsv fps_lock rows (build.gradle fpsLockOf): the engine frame-limit rows the host sets to the frame rate cap, passed as DM_FPS_LOCK_ROWS at every start (rt-horizon host_os/fps_lock.rs)
     boolean displayPaced;   // game.tsv present_interval display (build.gradle displayPacedOf; FrameRateCaps.autoRates)
     boolean ramSaver;   // game.tsv ram_saver on (build.gradle ramSaverOf, column 58): auto-on default on <= 16 GiB devices unless user chose otherwise
     int fpsLimitMin = 20;   // checked lower bound for timing correction plans

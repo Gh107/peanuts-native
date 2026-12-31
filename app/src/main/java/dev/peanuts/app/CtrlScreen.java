@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * The controller applet's join screen (nn::hid::ShowControllerSupport; the host's nxhost_ctrl_callback, through nxlaunch.c), drawn as the Players window
  * (dev.peanuts.controllers.JoinScreen): one card per player the game asks for, filled as controllers press L and R together; A on a joined controller ends it
- * once enough have joined, B cancels, as on the console. The host takes the pad keys while it shows (input_android.c), so this is an overlay that never takes the
+ * once enough have joined, B cancels, as on the console. The host takes the pad keys while it shows (rt-horizon host_os/launcher.rs), so this is an overlay that never takes the
  * keys' focus: the cards follow the host's state (Native.ctrlState), read every 100 ms. Its own buttons are for touch: Cancel, Continue, and, on a device without
  * controls of its own, Play with touch (the on-screen controls as player 1, kept shown beside the controllers after it: GameActivity.touchPlays). Back cancels it,
  * and so does the game's screen closing for good. The game waits until it ends. A game in handheld mode that asks again right after two or more joined gets the

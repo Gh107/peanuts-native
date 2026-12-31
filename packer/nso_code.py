@@ -156,7 +156,7 @@ def out_store(img, start, size, md):
 # sead's dynamic present interval controller in main, found by its own code, without a build ID: for a game whose profile opts in (fps_decouple sead) patch_nso.py puts
 # observation gate OBS_SEAD_RATE on the one instruction where
 # the controller turns the interval it picked into the frame rate it hands the framework (60 / interval, an sdiv), and the host makes that the measured frame rate there
-# (dm/host/hle_fpslock.c "sead_rate"): the game steps its world by that rate, so with it the game keeps its speed at any frame rate (docs/reference/frame-rate.md, "A game whose
+# (dm/host/host_os/fps_lock/sead.rs "gate"): the game steps its world by that rate, so with it the game keeps its speed at any frame rate (docs/reference/frame-rate.md, "A game whose
 # speed follows its present interval runs slow when frames come late").
 #
 # The controller (Donkey Kong Bananza v458752 main+0x204a18, called once a frame from the framework's main+0x203674 with the controller in x0 and the framework in x1): each frame it takes the last frame's time in vsyncs (ticks / frequency * 60.0f,

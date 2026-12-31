@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/fpslocker_rows.h.
-//! The rows of a game's profile that say where a main keeps its frame rate limits, by main build (`hle_fpslock.c`, which writes
+//! The rows of a game's profile that say where a main keeps its frame rate limits, by main build (`host_os/fps_lock.rs`, which writes
 //! the places; `fps_memory` has what the memory rows write).
 //!
 //! - Memory rows (`game.tsv` `fpslocker` and `fps_memory`, passed as `DM_FPSLOCKER`), reviewed operations of FPSLocker's
@@ -54,7 +54,7 @@ pub enum PnFpwKind {
     FlagCapU8,
     TargetI32,
     ZeroU16,
-    /// A ratio and seconds in one doubleword, written by `fpslocker_rows.h`.
+    /// A ratio and seconds in one doubleword, written by `fps_pair.rs`.
     TimeStepPair,
     ConstantI32,
     /// The first factor over the seconds of the frame before, within the same limits.
@@ -99,7 +99,7 @@ pub struct PnFpwRows {
     pub n: u32,
 }
 
-/// What an engine limit's field holds, as `hle_fpslock.c` numbers it.
+/// What an engine limit's field holds, as the old C numbered it.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PnFpsKind {

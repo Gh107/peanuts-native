@@ -16,7 +16,7 @@ public final class RunningDisplayPolicy {
     private static final int[] RATES = {15, 20, 30, 40, 45, 60};
 
     /**
-     * The held cap, by the host's rule (hle_fpslock.c dm_fps_cap_get: the lower of the frame limit and a cap an engine limiter holds): the fourth native status field
+     * The held cap, by the host's rule (rt-horizon host_os/fps_lock/limit.rs dm_fps_cap_get: the lower of the frame limit and a cap an engine limiter holds): the fourth native status field
      * (the frame limit, 0: none) and the first (the cap) when an engine limiter of the game holds it (its bit in the second field), whichever is lower. Status
      * 40 8 60 45 (a 45 limit, an engine holding 40) gives 40. Both the 30 fps rule (mode) and the even rule (evenMode) take it. A zero game rate (third field) means
      * no state yet.

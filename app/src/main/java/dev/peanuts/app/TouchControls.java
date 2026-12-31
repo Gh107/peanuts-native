@@ -65,7 +65,7 @@ import dev.peanuts.touch.TimedButtons;
 final class TouchControls extends View implements dev.peanuts.companion.ArrangeScreens.Picture {
     // DM_BTN_* of the D-pad (engine/host/dm_input.h, nn::hid::NpadButton order; ControlsDoc.PRESS has them all)
     private static final long LEFT = 1 << 12, UP = 1 << 13, RIGHT = 1 << 14, DOWN = 1 << 15;
-    private static final int BUTTON = 0, STICK = 1, DPAD = 2, MAX = 24;   // input_map.h NXT_*, NXT_MAX
+    private static final int BUTTON = 0, STICK = 1, DPAD = 2, MAX = 24;   // rt-horizon touch_controls.rs PN_TOUCH_*, PN_TOUCH_CONTROLS
     private static final int HOME = 3, CAPTURE = 4, ALL = MAX + 2;   // Home and Capture (and the timed buttons): the launcher's own, after the host's controls, never sent to it
     private static final int SHAPE_ROUND = 0, SHAPE_SHOULDER = 1;
 
@@ -432,7 +432,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
     }
 
     /**
-     * A touch the controls take, as the host reaches them (input_map.c): a button within its radius, the D-pad 1.3, a stick 1.4, and the middle between two
+     * A touch the controls take, as the host reaches them (rt-horizon touch_controls.rs): a button within its radius, the D-pad 1.3, a stick 1.4, and the middle between two
      * of A, B, X and Y within 1.5 radii of both (pressed together); Touch beside the buttons decides the rest
      */
     private boolean onControls(float x, float y) {
@@ -533,7 +533,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         }
         Arrays.fill(held, false); ownPtr.clear();
         tr = 10 * u; tx = w / 2f; ty = m + tr;   // small and faint (onDraw); its touch area is larger (onToggle)
-        // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (input_map.c)
+        // The host's units: centres normalized to the view, radii in units of its height; a stick's grab ring is its own (rt-horizon touch_controls.rs)
         while (nHost + Long.bitCount(timedBits) > MAX) timedBits &= ~Long.highestOneBit(timedBits);   // a file can ask for more than the editor lets a screen have
         float[] f = new float[(nHost + Long.bitCount(timedBits)) * 6];
         for (int i = 0; i < nHost; i++) {
@@ -1349,7 +1349,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 give(MotionEvent.ACTION_POINTER_DOWN, id, (waitX[s] + floatDx[s]) / w, (waitY[s] + floatDy[s]) / h, major / h);   // it moved: the stick, from its centre
                 swX[s] = waitX[s]; swY[s] = waitY[s];
             }
-            if (smode[s] == StickFloat.SWIPE) {   // the finger's speed tilts it, not its place; full tilt at 0.8 radii (input_map.c STICK_FULL)
+            if (smode[s] == StickFloat.SWIPE) {   // the finger's speed tilts it, not its place; full tilt at 0.8 radii (rt-horizon touch_controls.rs STICK_FULL)
                 if (!up && x == swX[s] && y == swY[s]) return;   // another finger's event (a MOVE holds every finger): the stick stays as it is, or rests
                 float[] v = up ? new float[2] : StickFloat.swipe(x - swX[s], y - swY[s], t - swT[s], floatR[s], swipeSens);
                 swX[s] = x; swY[s] = y; swT[s] = t;
@@ -1359,7 +1359,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             } else { x += floatDx[s]; y += floatDy[s]; }
             if (up) { floatId[s] = -1; invalidate(); }   // drawn back home
         }
-        give(action, id, x / w, y / h, major / h);   // with the contact size (input_map.c: Contact area)
+        give(action, id, x / w, y / h, major / h);   // with the contact size (rt-horizon touch_controls.rs: Contact area)
     }
 
     /** A pointer's event to the host, or without one to the host's touch code in this process */

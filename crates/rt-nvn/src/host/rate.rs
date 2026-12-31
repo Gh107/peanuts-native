@@ -24,7 +24,7 @@ pub(super) struct Timebase {
 unsafe extern "C" {
     // loader.c: the frame step's state page, null for a game without one
     static dm_fps_state: *mut u8;
-    // hle_fpslock.c
+    // rt-horizon host_os/fps_lock.rs
     safe fn dm_fps_lock_engine() -> c_int;
     safe fn dm_fps_lock_floor() -> c_int;
     safe fn dm_fps_limit_step() -> c_int;
@@ -114,7 +114,7 @@ fn page() -> *mut u8 {
     unsafe { dm_fps_state }
 }
 
-/// Whether heat holds rates above 30 at 30: a frame limit (`hle_fpslock.c`), and what the panel says of it (`input_android.c`).
+/// Whether heat holds rates above 30 at 30: a frame limit (`rt-horizon host_os/fps_lock/limit.rs`), and what the panel says of it (`rt-horizon host_os/launcher.rs`).
 #[unsafe(no_mangle)]
 extern "C" fn dm_thermal_capped() -> c_int {
     // SAFETY: the host.

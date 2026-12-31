@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/hle_oe.c.
-//! Operating environment (`nn::oe`) state rules (`engine/host/hle_oe.c`): the coalescing
+//! Operating environment (`nn::oe`) state rules (`host_os/oe.rs`): the coalescing
 //! notification ring queue (`AppletMessage` 15, 30, 31, 300), focus-handling mode and
 //! library-applet focus nesting, `DM_GRAPHICS_SCALE` parsing and mode/scale state transitions,
-//! and the `DM_OE_SCRIPT` entry parser. The `HLE_FORCE` hooks, locks, condvars, `SystemEvent`
-//! bindings, simple state atomics, `ExecuteProgram`, `TryPopLaunchParameter` file I/O, and
-//! `oe_script` thread stay in C.
+//! and the `DM_OE_SCRIPT` entry parser.
 
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -22,7 +20,7 @@ pub const PN_OE_GFX_SCALE_KEEP: i32 = -2;
 /// Cap `DM_OE_SCRIPT` delays at 1 year in ns so `t0 + at_ns` cannot overflow `u64`.
 const MAX_SCRIPT_DELAY_NS: u64 = 365 * 24 * 3600 * 1_000_000_000;
 
-/// Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by `g_mq_lock` in C).
+/// Coalescing FIFO ring queue for `nn::oe` system notifications (guarded by the lock of `host_os/oe.rs`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct PnOeQueue {

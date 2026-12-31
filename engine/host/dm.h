@@ -59,7 +59,7 @@ typedef struct {
     uint64_t ue_malloc_self, ue_malloc_self_ptr;   // GMalloc, and the GOT slot of the variable that holds its address, which the cut constructor would have set (ue_malloc.py self_stores); 0 = none
     uint64_t ue_tls_alloc, ue_tls_free;   // the thread-local allocator pair over the cut FMallocBinned3 object (ue_malloc.py tls_pair; rt-horizon ue_malloc/heap.rs); 0 = none
     uint64_t ue3_gmalloc_obj, ue3_gmalloc_vt, ue3_gmalloc_cut;   // Unreal Engine 3's GMalloc setup cut by the rewriter (patch_nso.py ue3_gmalloc_sites): its object, vtable and cut; 0 = none
-    uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
+    uint64_t fps_target_ptr;   // a target frame rate the game steps by, an int32 at [main + fps_target_ptr] + fps_target_field (patch_nso.py, fps_target.py; host_os/fps_lock.rs); 0 = none
     uint32_t fps_target_field;
     PnUeCvar ue_cvar[8];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
     int n_ue_cvar;
@@ -132,7 +132,7 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
        OBS_REGION_ASK = 22, OBS_REGION_GOT = 23, OBS_REGION_FREE = 24,   // the SDK's address regions, gates the rewriter places by symbol in every sdk (patch_nso.py "Address regions", hle_svc.c)
        OBS_STDALLOC_INIT = 25,                                         // StandardAllocator::Initialize's entry, the same way: its callback writes the size (hle_svc.c)
        OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (packer/ue_region.py, hle_svc.c)
-       OBS_SEAD_RATE = 27,                                             // sead's frame-rate controller's sdiv of 60 by its interval: dividend, divisor and controller registers in its upper bits (packer/nso_code.py sead_find, hle_fpslock.c)
+       OBS_SEAD_RATE = 27,                                             // sead's frame-rate controller's sdiv of 60 by its interval: dividend, divisor and controller registers in its upper bits (packer/nso_code.py sead_find, host_os/fps_lock/sead.rs)
        // 28-34 were retired Switch 2 gates (numbers reserved, no callback).
        // 35, 36 and 37 are mod libraries' (engine/mods/ctgp, engine/mods/dbfz; release/obs-gates.tsv): each registers its callbacks by name and number when the host opens it (mods.rs, dm_mod.h)
        OBS_GUEST_LOCK = 38,                                            // a lock the game's own code lacks, around a function two of its threads run at once (hle_thread.c guest_lock): bit 8 = leave (0 = enter), bits 9-12 the lock
@@ -186,7 +186,7 @@ void dm_guest_write_prep_register(void (*fn)(void *addr, size_t len));
 void dm_res_report_register(void (*fn)(uint32_t tick, const char *why));   // Resource count callback (registered by the graphics layer): called every 250 ticks, when the loading screen has been dismissed, and on exit when the record is full
 void (*dm_res_report_cb(void))(uint32_t tick, const char *why);   // Get the registered resource count callback (null if not registered)
 void dm_guest_write_prepare(void *addr, size_t len);
-int dm_lang_index(void);   // hle_oe.c: the language the game is given, as 1 + its index in Horizon's language list (1 ja, 2 en-US ... 20 th; the companion runtime's PnRtConfig.language)
+int dm_lang_index(void);   // host_os/oe.rs: the language the game is given, as 1 + its index in Horizon's language list (1 ja, 2 en-US ... 20 th; the companion runtime's PnRtConfig.language)
 void dm_guest_heap_range(uint64_t *base, size_t *open_len);   // hle_svc.c: the guest heap's base and opened length (guest addresses), 0 / 0 when none
 void dm_guest_alias_range(uint64_t *base, size_t *cap);   // hle_svc.c: the alias region as this run has it (guest address and size: the run's, not the profile's mem_alias), 0 / 0 before the block is reserved
 int dm_guest_heap_read(uint64_t addr, void *out, size_t len);    // hle_svc.c: hole-free guest heap read for the cheat VM (under the memory lock); 0 = ok, 1 = a byte outside the opened span
@@ -199,5 +199,5 @@ void dm_cheats_init(uint64_t program);   // Called once in host_preload after lo
 void dm_gfx_suspend(int on);
 void dm_gfx_shot_at(long k, const char *path);
 void dm_shot_written(const char *path, int ok);   // The graphics side finished writing a screenshot to disk (diag.c: DM_TICK_HOLD=E:SHOT unfreezes on this)
-void diag_flush_repeats(int try_only);   // #976, prints the game log's pending "(last message repeated N times)" (hle_sdk16.c; crash.c holds a weak no-op for builds without it); try_only: skip if its lock is held
+void diag_flush_repeats(int try_only);   // #976, prints the game log's pending "(last message repeated N times)" (host_os/game_log.rs; crash.c holds a weak no-op for builds without it); try_only: skip if its lock is held
 void dm_host_shutdown(const char *why);   // Graceful exit (host_os/lifecycle.rs): stop background threads and audio, drain graphics, then _exit(0); used by SIGTERM and the iOS App termination callback   // graphics side: screenshot of the k-th frame after the current presented frame (nvn_mtl.m)

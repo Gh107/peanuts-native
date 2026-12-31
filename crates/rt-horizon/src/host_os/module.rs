@@ -19,12 +19,13 @@ pub struct Module {
     ue_malloc_vt: u64,
     ue_malloc_slot: c_uint,
     ue: [u64; 7],
-    fps_target_ptr: u64,
-    fps_target_field: u32,
-    ue_cvar: [PnUeCvar; 8],
-    n_ue_cvar: c_int,
+    pub fps_target_ptr: u64,
+    pub fps_target_field: u32,
+    pub ue_cvar: [PnUeCvar; 8],
+    pub n_ue_cvar: c_int,
     fps_state_off: u64,
     fps_limit_state_off: u64,
+    /// FPSLocker's code and data pages.
     fpslocker: [u64; 2],
     fpslocker_active: [AtomicU32; 2],
     fpslocker_plan: *mut c_void,
@@ -73,6 +74,21 @@ impl Module {
     pub fn build_id(&self) -> &CStr {
         // SAFETY: as above.
         unsafe { CStr::from_ptr(self.build_id.as_ptr()) }
+    }
+
+    /// Where the read-only data starts and where the rewriter's part behind the game's own ends; `None` for an image without them.
+    pub fn read_only(&self) -> Option<(usize, usize)> {
+        let len = match self.back[0] as usize {
+            0 => self.size,
+            back => back,
+        };
+        let known = self.text_end != 0 && self.ro_off != 0 && (self.ro_off as usize) < self.size;
+        known.then_some((self.ro_off as usize, len))
+    }
+
+    /// The data page of FPSLocker's plan, 0 for none.
+    pub fn fpslocker_data(&self) -> u64 {
+        self.fpslocker[1]
     }
 
     pub fn is_nro(&self) -> bool {

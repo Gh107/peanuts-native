@@ -10,7 +10,7 @@ use jni_sys::{JNIEnv, jboolean, jclass, jobject, jstring};
 use std::ffi::{CStr, c_char, c_int};
 
 unsafe extern "C" {
-    // hle_oe.c
+    // rt-horizon host_os/oe.rs
     safe fn dm_opmode() -> c_int;
     // rt-multiplayer online/host/ssl.rs and online/friends.rs
     fn pn_online_state(out: *mut c_char, cap: usize) -> usize;

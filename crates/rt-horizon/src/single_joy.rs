@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A controller read as one single Joy-Con, for a game that supports nothing else (engine/host/hle_hid.c).
+//! A controller read as one single Joy-Con, for a game that supports nothing else (crates/rt-horizon/src/host_os/hid.rs).
 //!
 //! Super Mario Party supports only the left and the right Joy-Con (styles 0x18). It was told of a full controller all the
 //! same, a style it had not asked for, and SL and SR came from nowhere.

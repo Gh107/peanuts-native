@@ -1,12 +1,12 @@
 // SetThreadActivity (SVC 0x32) and GetThreadContext3 (SVC 0x33) against a guest thread blocked in a native HLE wait
-// (h_oe_PopMsg / dm_thread_native_wait / dm_host_lock). Reproduces the startup stall where IL2CPP's GC suspends a worker waiting on an empty
+// (h_oe_PopMsg of rt-horizon host_os/oe.rs / dm_thread_native_wait / dm_host_lock). Reproduces the startup stall where IL2CPP's GC suspends a worker waiting on an empty
 // system-notification queue: without the fix, SetThreadActivity loops forever waiting for SIGUSR2 to catch the thread in guest code.
 // Only a wait entered on the host big stack counts as paused (its guest registers were saved at the guest call, dm_bigstack_guest_ctx); the
 // test stands in for dm_bigstack_guest_ctx with a per-thread fake (the real one is checked on arm64 by t_bigstack.c).
 // Checked with real pthreads:
 //   1. Pausing a big-stack thread already blocked in h_oe_PopMsg returns promptly, GetThreadContext3 returns exactly the saved guest sp/fp/lr/x18/x19..x28,
 //      and no notification is invented.
-//   2. A notification arriving while the thread is paused does not deadlock dm_focus_set (g_mq_lock is not held during the pause wait), does not consume the
+//   2. A notification arriving while the thread is paused does not deadlock dm_focus_set (the queue's lock is not held during the pause wait), does not consume the
 //      notification, and does not let the thread return to guest code until SetThreadActivity(0) resumes it; after resume the real notification is returned.
 //   3. A pause requested while the thread is in host code just before entering h_oe_PopMsg completes as soon as it enters the native wait.
 //   4. Pausing a thread blocked in dm_host_lock does not deadlock the mutex when the holder unlocks it before resuming the paused waiter.
@@ -39,7 +39,8 @@ static __thread void *t_slot18;
 #define dm_slot_get(s) ((s) == 18 ? t_slot18 : (void *)0)
 
 #include "../hle_thread.c"
-#include "../hle_oe.c"
+#define HOOKS_OE
+#include "../../../tests/native/host_hooks.h"
 
 // Fake big stack: a worker that sets t_fake_bs "waits on the big stack" with the guest sp, fp, lr and x19..x28 in t_fake_ctx
 static __thread int t_fake_bs;
@@ -122,13 +123,9 @@ static void on_alarm(int sig) {
     _exit(99);
 }
 
-static void oe_reset(void) {
-    pthread_mutex_lock(&g_mq_lock);
-    g_mqh = g_mqn = 0;
-    pthread_mutex_unlock(&g_mq_lock);
-    g_focus = 1; g_seen = 1; g_applets = 0; g_opmode = 1;
-    g_ntf_opmode = g_ntf_perfmode = g_ntf_gfxscale = 0;
-    g_gfx_scale = 3; g_focus_mode = -1;
+static void oe_reset(void) {   // in focus, nothing queued
+    dm_focus_set(1);
+    while (h_oe_TryPopMsg(&(uint32_t){0})) {}
 }
 
 // Worker 1 & 2: blocks in h_oe_PopMsg, records returned message and guest-side progress
@@ -244,13 +241,13 @@ int main(void) {
     check(!h_oe_TryPopMsg(&probe_msg) && probe_msg == 0xdeadbeefu && !atomic_load(&w1.popped),
           "1c: pausing invents no notification and worker has not popped");
 
-    // Test 2: Queue notification while worker is paused; worker must wake from condvar, release g_mq_lock, and wait for resume
+    // Test 2: Queue notification while worker is paused; worker must wake from condvar, release the queue's lock, and wait for resume
     dm_focus_set(2);
     usleep(30000);
-    // If worker held g_mq_lock across the pause wait, this second dm_focus_set would deadlock
+    // If worker held the queue's lock across the pause wait, this second dm_focus_set would deadlock
     dm_focus_set(1);
     check(!atomic_load(&w1.popped) && !atomic_load(&w1.guest_ran),
-          "2a: notification while paused does not deadlock g_mq_lock or let worker return to guest code");
+          "2a: notification while paused does not deadlock the queue's lock or let worker return to guest code");
 
     // GetThreadContext3 must still succeed while worker is parked at native-wait exit
     memset(&ctx, 0, sizeof ctx);

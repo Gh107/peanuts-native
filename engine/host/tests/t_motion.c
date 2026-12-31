@@ -1,5 +1,4 @@
-// Controller motion fusion (pn_hz_motion_*, crates/rt-horizon/src/motion.rs): axis maps, units, orientation from the gyro, tilt correction toward gravity, and the SixAxisSensorState fields. No host, no controller
-#include "../motion_fusion.h"
+// Controller motion fusion (pn_hz_motion_*, crates/rt-horizon/src/motion.rs): axis maps, units, orientation from the gyro, tilt correction toward gravity, and the SixAxisSensorState fields. No host, no controller; the phone's frame is in motion/phone.rs
 #include "pn_horizon.h"
 #include <math.h>
 #include <stdio.h>
@@ -100,14 +99,6 @@ int main(void) {
     for (int i = 0; i < 25000; i++) { float a[3] = {0, 0, -1}, w[3] = {0.7f * sinf(i * 0.01f), 1.3f, -0.4f}; pn_hz_motion_update(&s, &id, a, w, 1 / 250.f, 0.5f); }
     float d01 = s.to_world[0][0] * s.to_world[0][1] + s.to_world[1][0] * s.to_world[1][1] + s.to_world[2][0] * s.to_world[2][1], n0 = s.to_world[0][0] * s.to_world[0][0] + s.to_world[1][0] * s.to_world[1][0] + s.to_world[2][0] * s.to_world[2][0];
     CHECK(near(d01, 0, 1e-4f) && near(n0, 1, 1e-4f), "orientation stays orthonormal");
-
-    // the phone's own sensors: held upright in landscape, screen toward the player, gravity is toward the bottom of the picture (Switch -y) whichever way it is turned
-    float up3[3] = {-1, 0, 0}, up4[3] = {1, 0, 0}, flat[3] = {0, 0, -1}, o[3];
-    motion_phone_to_switch(3, up3, o); CHECK(near(o[0], 0, 1e-6f) && near(o[1], -1, 1e-6f) && near(o[2], 0, 1e-6f), "landscape right upright: gravity to the picture's bottom");
-    motion_phone_to_switch(4, up4, o); CHECK(near(o[0], 0, 1e-6f) && near(o[1], -1, 1e-6f), "landscape left upright: gravity to the picture's bottom");
-    motion_phone_to_switch(3, flat, o); CHECK(near(o[2], -1, 1e-6f), "flat face up stays face up");
-    // turning the phone (landscape right) about its own long side, which is the picture's x axis: rotation about phone -y becomes rotation about Switch +x
-    float rl[3] = {0, -1, 0}; motion_phone_to_switch(3, rl, o); CHECK(near(o[0], 1, 1e-6f) && near(o[1], 0, 1e-6f), "rotation axes follow the picture");
 
     printf("t_motion: %d checks, %d failed\n", checks, fails);
     return fails != 0;

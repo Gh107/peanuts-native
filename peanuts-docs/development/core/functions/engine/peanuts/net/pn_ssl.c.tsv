@@ -75,7 +75,7 @@ function	id_like			moved	crates/rt-multiplayer/src/online/net.rs::names_someone	
 function	io_wait			moved	crates/rt-multiplayer/src/online/host/ssl.rs::io_wait	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
 function	nonblocking			gone			replaced by the field nonblocking of State in crates/rt-multiplayer/src/online/host/ssl.rs
 function	pending			moved	crates/rt-multiplayer/src/online/host/ssl.rs::pending	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
-function	pn_online_display_version			gone			replaced by dm_main_display_version in engine/host/hle_sdk16.c, which GetDisplayVersion shares
+function	pn_online_display_version			gone			replaced by dm_main_display_version in crates/rt-horizon/src/host_os/system.rs, which GetDisplayVersion shares
 function	pn_online_state			moved	crates/rt-multiplayer/src/online/host/ssl.rs::pn_online_state	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
 function	pn_random			moved	crates/rt-multiplayer/src/online/host/mbed.rs::random	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_the_signing_key	
 function	pn_rsa_ensure_key			moved	crates/rt-multiplayer/src/online/host/mbed.rs::make_signing_key	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_the_signing_key	
@@ -92,4 +92,5 @@ function	tls_setup			moved	crates/rt-multiplayer/src/online/host/ssl.rs::setup	t
 function	tls_write			moved	crates/rt-multiplayer/src/online/host/ssl.rs::write_bytes	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
 function	trace_on			moved	crates/rt-config/src/env_store.rs::net_trace	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
 function	where			moved	crates/rt-multiplayer/src/online/host.rs::place	tests/test_online_host_old_c.py::TestOnlineHostOldC.test_tls_sessions	
-branch	#elif defined(DM_GAME_DISPLAY_VERSIONS)	pn_online_display_version		gone			replaced by dm_main_display_version in engine/host/hle_sdk16.c, which GetDisplayVersion shares
+branch	#ifdef DM_RUNTIME_PROFILE	pn_online_display_version		gone			replaced by dm_main_display_version in crates/rt-horizon/src/host_os/system.rs, which GetDisplayVersion shares
+branch	#elif defined(DM_GAME_DISPLAY_VERSIONS)	pn_online_display_version		gone			replaced by dm_main_display_version in crates/rt-horizon/src/host_os/system.rs, which GetDisplayVersion shares

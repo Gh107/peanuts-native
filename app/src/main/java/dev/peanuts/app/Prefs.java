@@ -219,13 +219,13 @@ public final class Prefs {
     static void hostRates(Context c, String titleId, int mask) { if (of(c).getInt(gameKey("host_rates", titleId), -1) != mask) of(c).edit().putInt(gameKey("host_rates", titleId), mask).commit(); }
 
     static boolean paced(String titleId) { Profile p = Profile.of(titleId); return p != null && p.decoupled; }
-    /** Games the host's frame limiter caps (hle_fpslock.c fps_limit_wait, DM_FPS_LIMIT): the paced ones, and those whose profile sets a default limit (game.tsv fps_limit, a game
+    /** Games the host's frame limiter caps (rt-horizon host_os/fps_lock/limit.rs wait, DM_FPS_LIMIT): the paced ones, and those whose profile sets a default limit (game.tsv fps_limit, a game
      *  with no limiter of its own the host can write). Both get a frame limit (PACE_CAPS) in place of 60 / 30 / 20 locking */
-    /** Full game speed at low frame rates (per game, default on), for paced games: sead's controller hands the game the measured frame rate (hle_fpslock.c sead_rate).
+    /** Full game speed at low frame rates (per game, default on), for paced games: sead's controller hands the game the measured frame rate (rt-horizon host_os/fps_lock/sead.rs gate).
      *  Off: the game's own 60 / interval, as on the console (DM_FPS_DECOUPLE=0 at start, Native.decoupleSet while it runs). Game settings and the in-game panel share it */
     static boolean decouple(Context c, String titleId) { return of(c).getBoolean(gameKey("decouple", titleId), true); }
     static void decouple(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("decouple", titleId), on).commit(); }
-    /** Games whose framework runs whole fixed steps a frame that the host holds (game.tsv fps_steps: hle_fpslock.c steps_tick), as Mario Kart World's */
+    /** Games whose framework runs whole fixed steps a frame that the host holds (game.tsv fps_steps: rt-horizon host_os/fps_lock/limit.rs steps), as Mario Kart World's */
     // PEANUTS: Elapsed-time hooks do not use whole-vsync steps.
     public static boolean steps(String titleId) { return FrameRateCaps.steps(Profile.of(titleId)); }
     /** Hold 60 fps (per game, default off), for steps games at the cap of 60: one step a frame always, where the game's own mode runs two (30 fps) after a frame its work

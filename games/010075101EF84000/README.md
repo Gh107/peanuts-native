@@ -7,7 +7,7 @@ Base game (`v0`, 1.0.0), SDK 17.5.6. BlueTwelve Studio's **Unreal Engine 4** gam
 
 ## Frame rate
 
-- **Current:** 60 fps (30 on the Switch). The game caps itself at 30 twice: `DefaultEngine.ini` sets `bUseFixedFrameRate=True` and `FixedFrameRate=30.0`, and `BaseSwitchDeviceProfiles.ini` sets `rhi.syncinterval=2`. [`patches.tsv`](patches.tsv) renames the `bUseFixedFrameRate` INI lookup key in `main` so `bUseFixedFrameRate` stays at its `false` default, and `fps_target 60` (`hle_fpslock.c`) writes `60` into `t.MaxFPS` and `1` into `rhi.SyncInterval`.
+- **Current:** 60 fps (30 on the Switch). The game caps itself at 30 twice: `DefaultEngine.ini` sets `bUseFixedFrameRate=True` and `FixedFrameRate=30.0`, and `BaseSwitchDeviceProfiles.ini` sets `rhi.syncinterval=2`. [`patches.tsv`](patches.tsv) renames the `bUseFixedFrameRate` INI lookup key in `main` so `bUseFixedFrameRate` stays at its `false` default, and `fps_target 60` (`host_os/fps_lock.rs`) writes `60` into `t.MaxFPS` and `1` into `rhi.SyncInterval`.
 
 ## Android bring-up (`2026-11-22`)
 

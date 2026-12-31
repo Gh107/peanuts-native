@@ -44,7 +44,7 @@ SKIP_EXACT = frozenset(
         "app/NOTICE.md",
         "packer/runtime_shaders.py",
         "scripts/amiibo-db.py",
-        "engine/host/fpslocker_rows.h",
+        "crates/rt-horizon/src/fps_pair.rs",
         "engine/host/tests/t_android_fileback.c",
         "engine/gfx/nvn/include/nvn.h",
         "crates/rt-texture/src/layout.rs",

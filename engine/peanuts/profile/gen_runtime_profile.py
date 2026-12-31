@@ -390,7 +390,7 @@ def build_profile_bytes(g, modules_override=None):
     nfst = as_int(val('NFPS_STEPS')); fst = parse_fps_steps(val('FPS_STEPS'), nfst)
     p.u32(nfst)
     zfst = row_fps_steps('', 0, 0, 0, [])
-    b, a = pack_rows([row_fps_steps(*r) for r in fst], CAPS['fps_steps'], zfst); p.sub(b, a)   # dm_pf_fps_steps_t matches hle_fpslock.c's own steps_row_t field order
+    b, a = pack_rows([row_fps_steps(*r) for r in fst], CAPS['fps_steps'], zfst); p.sub(b, a)   # dm_pf_fps_steps_t: the PnFpsStepsRow of rt-horizon host_os/profile.rs
 
     ndrs = as_int(val('NDRS_CTL')); drs = parse_drs_ctl(val('DRS_CTL'), ndrs)
     p.u32(ndrs)

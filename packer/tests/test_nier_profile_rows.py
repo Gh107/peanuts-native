@@ -73,7 +73,7 @@ class Parsers:
     def __init__(self, tmp):
         self.exe = Path(tmp) / 'rows'
         (Path(tmp) / 'rows.c').write_text(DUMP)
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/include'), str(Path(tmp) / 'rows.c'), str(host_hal_lib()), '-lpthread', '-ldl', '-lm',
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-I', str(REPO / 'engine/include'), str(Path(tmp) / 'rows.c'), str(host_hal_lib('c-services')), '-lpthread', '-ldl', '-lm',
                         '-o', str(self.exe)], check=True)
 
     def run(self, which, spec, build):
@@ -141,7 +141,7 @@ class NierRows(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == 'Linux' and shutil.which('clang'), 'the Linux stand-in build')
     def test_t_resolution_with_the_rows(self):
-        """engine/host/tests/t_resolution.c (the Mac Makefile's resolution target), built here against hle_fpslock.c with stand-ins for the platform calls"""
+        """engine/host/tests/t_resolution.c (the Mac Makefile's resolution target), built here against rt-horizon's fps_lock.rs with stand-ins for the platform calls"""
         game = REMOVED[0][0]
         with tempfile.TemporaryDirectory() as d:
             gen = Path(d) / 'gen'
@@ -151,7 +151,7 @@ class NierRows(unittest.TestCase):
             (Path(d) / 'shim.c').write_text(SHIM)
             exe = Path(d) / 't_resolution'
             b = subprocess.run(['clang', '-O1', '-Wall', '-Werror', '-Wno-unused-function', '-D__ANDROID__=1', '-D__aarch64__=1', '-D_ASM_X86_SIGCONTEXT_H', '-I', str(REPO / 'engine/host'),
-                                '-I', str(gen), '-I', str(REPO / 'games' / game), '-o', str(exe), str(REPO / 'engine/host/tests/t_resolution.c'), str(Path(d) / 'shim.c'), str(host_hal_lib()), '-lpthread', '-ldl', '-lm'],
+                                '-I', str(gen), '-I', str(REPO / 'games' / game), '-o', str(exe), str(REPO / 'engine/host/tests/t_resolution.c'), str(Path(d) / 'shim.c'), str(host_hal_lib('c-services')), '-lpthread', '-ldl', '-lm'],
                                capture_output=True, text=True)
             self.assertEqual(b.returncode, 0, b.stderr[-3000:])
             runs = [(m, f, 'native') for f in ('0', '30', '60') for m in ('0', '1', 'unset', 'invalid')] + [('1', '60', 'old'), ('1', '30', 'wrong'), ('1', '30', 'asia'), ('0', '60', 'asia')]

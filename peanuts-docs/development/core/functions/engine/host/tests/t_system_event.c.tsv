@@ -1,2 +1,8 @@
 kind	name	function	commit	fate	where	test	why
 function	dm_aoc_usable			gone			replaced by nothing: the add-on list is Rust, and the test does not ask for it
+function	dm_applet_enter			gone			replaced by the real applet or none, as the shop is not in this test any more
+function	dm_applet_leave			gone			replaced by the real applet or none, as the shop is not in this test any more
+function	test_create			gone			replaced by __wrap_pthread_create, as the thread is made in Rust
+function	test_detach			gone			replaced by __wrap_pthread_detach
+function	test_sleep			gone			replaced by __wrap_nanosleep
+function	hle_hid_connected_npad			moved	crates/rt-horizon/src/host_os/hid.rs::hle_hid_connected_npad	tests/test_services_old_c.py::TestServicesOldC.test_hid	

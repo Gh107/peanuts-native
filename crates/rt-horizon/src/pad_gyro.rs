@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A controller's own motion sensors (Android's `InputDevice.getSensorManager`: a DualSense's gyroscope and accelerometer) on
-//! their way to the six-axis sensor (`engine/host/android/input_android.c`, [`crate::motion`]).
+//! their way to the six-axis sensor (`crates/rt-horizon/src/host_os/launcher/devices.rs`, [`crate::motion`]).
 //!
 //! In: the acceleration in m/s² as the specific force (+9.81 on the axis that points up at rest, Android's convention) and the
 //! rotation rate in rad/s, in the controller's own frame. Out: the acceleration in G as gravity's direction ((0, 0, -1) for a

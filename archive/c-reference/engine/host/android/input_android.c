@@ -2,7 +2,7 @@
 // (the touch gamepad's path, as on iOS), touchscreen fingers → dm_touch_set, the phone's sensors → dm_motion_set_switch, game vibration → the launcher's rumble callback
 #include "../hle.h"
 #include "../front.h"
-#include "../hle_haptics.h"
+enum { DM_HAPTICS_INACTIVE = 1, DM_HAPTICS_INTERRUPTED = 2 };   // dm_haptics_suspend's reasons
 #include "../../include/pn_horizon.h"   // pn_hz_slot_* (pad_slots.rs), pn_hz_join_* (pad_join.rs), pn_hz_pad_gyro_sample (pad_gyro.rs), pn_hz_gamepad_* (gamepad.rs)
 #include "input_android.h"
 #include "../../include/pn_rt_env.h"
@@ -650,26 +650,26 @@ void nxhost_motion_stop(void) {
     }
     pthread_mutex_unlock(&g_mo_mu);
 }
-// ---- Rumble: the host's snapshots (hle_haptics.h) go to a thread of their own, which calls the launcher ----
+// ---- Rumble: the host's snapshots (rt-horizon haptics.rs) go to a thread of their own, which calls the launcher ----
 static pthread_mutex_t g_rb_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_rb_cv = PTHREAD_COND_INITIALIZER;
 static nxhost_rumble_fn g_rb_fn; static void *g_rb_ctx;
-static dm_haptic_state g_rb_state[DM_PLAYERS]; static uint32_t g_rb_dirty; static float g_rb_gain = 1;
-static void rumble_sink(dm_haptic_state s) {   // under the haptics lock: copy and wake only
+static PnHapticState g_rb_state[DM_PLAYERS]; static uint32_t g_rb_dirty; static float g_rb_gain = 1;
+static void rumble_sink(PnHapticState s) {   // under the haptics lock: copy and wake only
     if (s.player < 0 || s.player >= DM_PLAYERS) return;
     pthread_mutex_lock(&g_rb_mu); g_rb_state[s.player] = s; g_rb_dirty |= 1u << s.player; pthread_cond_signal(&g_rb_cv); pthread_mutex_unlock(&g_rb_mu);
 }
 static void *rumble_thread(void *arg) {
     (void)arg; plat_thread_set_name("dm rumble");
-    dm_haptic_level sent[DM_PLAYERS] = {0};
+    PnHapticLevel sent[DM_PLAYERS] = {0};
     for (;;) {
         pthread_mutex_lock(&g_rb_mu);
         while (!g_rb_dirty) pthread_cond_wait(&g_rb_cv, &g_rb_mu);
-        uint32_t d = g_rb_dirty; g_rb_dirty = 0; dm_haptic_state st[DM_PLAYERS]; memcpy(st, g_rb_state, sizeof st);
+        uint32_t d = g_rb_dirty; g_rb_dirty = 0; PnHapticState st[DM_PLAYERS]; memcpy(st, g_rb_state, sizeof st);
         nxhost_rumble_fn fn = g_rb_fn; void *ctx = g_rb_ctx;
         pthread_mutex_unlock(&g_rb_mu);
         for (int p = 0; p < DM_PLAYERS; p++) {
             if (!(d & 1u << p)) continue;
-            dm_haptic_level l = dm_haptics_level(st[p].motor, 2, g_rb_gain);
+            PnHapticLevel l = dm_haptics_level(st[p].motor, 2, g_rb_gain);
             l.intensity = roundf(l.intensity * 255) / 255; l.sharpness = roundf(l.sharpness * 32) / 32;   // the vibrator's amplitude steps: no call for a change it cannot show
             if (l.intensity == sent[p].intensity && (l.intensity == 0 || l.sharpness == sent[p].sharpness)) continue;
             sent[p] = l;

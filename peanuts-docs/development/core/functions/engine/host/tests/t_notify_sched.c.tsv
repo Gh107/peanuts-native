@@ -1,0 +1,2 @@
+kind	name	function	commit	fate	where	test	why
+function	observed_wait			gone			replaced by __wrap_pthread_cond_wait, as the wait is made in Rust

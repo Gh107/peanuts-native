@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 // The rules are based on igawa6's C implementation in engine/host/motion_fusion.h.
-//! A controller's or the phone's motion as the console's six-axis sensor reports it (engine/host/hle_hid.c).
+//! A controller's or the phone's motion as the console's six-axis sensor reports it (crates/rt-horizon/src/host_os/hid/motion.rs).
 //!
 //! In: acceleration in G as the direction of gravity ((0, 0, -1) lying face up) and rotation rate in rad/s, in the
 //! source's own frame. Out: the fields of nn::hid's SixAxisSensorState: acceleration in G, angular velocity in
@@ -17,6 +17,8 @@
 //! [live] keeps the sources and their histories. The C side reads the switches and clocks.
 
 pub mod live;
+/// cbindgen:ignore
+pub mod phone;
 
 use std::f32::consts::PI;
 use std::ffi::{CStr, c_char};

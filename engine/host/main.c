@@ -13,8 +13,7 @@
 void probe_install(void); void hid_keys_init(void); void stubs_report(void); void crash_install(void); void guest_thread_init(void); void guest_gate_stack(int own_stack); uint32_t svc_thread_main_init(void);
 typedef void (*fn0)(void); typedef void (*fn2)(uint64_t, uint64_t); typedef void (*fnp)(void *);
 static void *req(const char *n){ void *p=guest_sym(n); if(!p) die("missing symbol %s", n); return p; }
-// Game arguments: argv[0] is fixed to "game", and whatever follows "--" is appended as is (else the profile's game_args), then DM_GAME_ARGS_ADD's words (on a real device nn::init takes them from the process argument area and hands them to the SDK through SetHostArgc/Argv)
-static char *g_argv[64] = {"game"}; static int g_argc = 1;
+static char *g_argv[64] = {"game"}; static int g_argc = 1;   // Game arguments: argv[0] is fixed to "game", and whatever follows "--" is appended as is (else the profile's game_args), then DM_GAME_ARGS_ADD's words (on a real device nn::init takes them from the process argument area and hands them to the SDK through SetHostArgc/Argv)
 static void guest_main(void) {
     guest_thread_init();
     guest_gate_stack(0);   // the guest code runs on this thread's own stack: its SVCs get a stack of their own
@@ -46,8 +45,7 @@ static void flags_init(void) {
     g_flag.dbg = !!pn_env_get("DM_DBG"); g_flag.imports = !!pn_env_get("DM_IMPORTS");
     g_flag.bootprof = !!pn_env_get("DM_BOOTPROF");
 }
-// Zero point of the boot timeline = process creation time (p_starttime from sysctl KERN_PROC_PID, wall clock) converted to the now_ns monotonic time base; same definition on Mac / iOS
-static uint64_t proc_start_mono_ns(void) {
+static uint64_t proc_start_mono_ns(void) {   // Zero point of the boot timeline = process creation time (p_starttime from sysctl KERN_PROC_PID, wall clock) converted to the now_ns monotonic time base; same definition on Mac / iOS
     uint64_t mono = now_ns(); int64_t age = plat_process_age_ns();
     return age > 0 ? mono - (uint64_t)age : mono;
 }
@@ -59,8 +57,7 @@ static void *keyrace_thread(void *unused) {
     for (unsigned i = 0; i < g_race_want; i++) if (pthread_key_create(&g_race_keys[g_race_n++], NULL)) break;
     return NULL;
 }
-// DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces: scripted input and markers that take a run to its test scene as fast as the game allows) that the environment (or env.txt) does not set already
-static void fastboot_apply(void) {
+static void fastboot_apply(void) {   // DM_FASTBOOT=1 (test runs): sets the profile's fastboot_env switches (KEY=VALUE, separated by spaces: scripted input and markers that take a run to its test scene as fast as the game allows) that the environment (or env.txt) does not set already
     const char *e = pn_env_get("DM_FASTBOOT"); if (!e || !strcmp(e, "0")) return;
     if (!*DM_GAME_FASTBOOT_ENV) { LOG("[RED] DM_FASTBOOT: the game profile has no fastboot_env"); return; }
     char *s = strdup(DM_GAME_FASTBOOT_ENV), *save = NULL; if (!s) return;
@@ -84,6 +81,11 @@ static void host_preload(int argc, char **argv) {
       const char *sw = profile_rt_load_seed(pn_env_get("DM_PROFILE_SEED"));
       if (sw) LOG("[RED] %s", sw);
     }
+    const void *steps = g_profile.fps_steps, *versions = g_profile.display_versions; uint32_t nversions = g_profile.ndisplay_versions;
+#else   // a host of one game has the lists in its header
+    static const PnFpsStepsRow steps[] = DM_GAME_FPS_STEPS;
+    static const PnDisplayVersion versions[] = {DM_GAME_DISPLAY_VERSIONS};
+    const uint32_t nversions = sizeof versions / sizeof *versions;
 #endif
     g_t0_ns = proc_start_mono_ns();
     fastboot_apply();
@@ -91,14 +93,13 @@ static void host_preload(int argc, char **argv) {
     pn_hz_ikb_profile(DM_GAME_IKB_APPEAR_DELAY, DM_GAME_IKB_WORD_GUARD);   // the inline keyboard (rt-horizon/src/host_os/swkbd.rs)
     pn_hz_movie_profile(DM_GAME_AVC_LOW_LATENCY, DM_GAME_MOVIE_NV12_COLORSPACE);   // the movies (rt-horizon/src/host_os/movie.rs)
     pn_nvn_profile(&(PnNvnProfile){.app_pool = DM_GAME_APP_POOL, .key_skip_offset = DM_GAME_SHADER_KEY_SKIP_OFF, .key_skip_length = DM_GAME_SHADER_KEY_SKIP_LEN, .flushed_textures = DM_GAME_TEX_FLUSH_UPLOAD, .render_condition = DM_GAME_RENDER_COND, .hold_frames = DM_GAME_FPS_HOLD, .every_tick = DM_GAME_PRESENT_DISPLAY});
+    pn_hz_app_profile(&(PnAppProfile){.opmode = (int)DM_GAME_OPMODE, .perf_boost = DM_GAME_PERF_BOOST != 0, .fps_target = (int)DM_GAME_FPS_TARGET, .fps_limit = (int)DM_GAME_FPS_LIMIT, .present_display = DM_GAME_PRESENT_DISPLAY != 0, .ue_fps_cvar = DM_GAME_UE_FPS_CVAR, .fps_steps = steps, .nfps_steps = DM_GAME_NFPS_STEPS, .display_versions = versions, .ndisplay_versions = nversions});   // what the services take of it (rt-horizon/src/host_os/profile.rs)
     { void pn_companion_profile(uint64_t, int32_t); pn_companion_profile(DM_GAME_PROGRAM_ID, DM_GAME_AUDIO_CLOCK_OWN); }   // the companion and the sound's pace (rt-companion/src/profile.rs)
     pn_mem_sa_init(DM_GAME_ALLOC_BIG_ALIGN);   // StandardAllocator::Allocate (rt-memory/src/sa_align/hook.rs)
     flags_init();
     if (argc < 2) die("usage: dmhost <dir> [mod...] [-- game arguments...]");
-    // Time zone: nn::time::ToCalendarTime and the guest libc's localtime_r / mktime (rt-horizon/src/host_os/time.rs) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
-    if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);
-    // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
-    struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {
+    if (pn_env_get("DM_FIXED_TIME")) setenv("TZ", "UTC", 1);   // Time zone: nn::time::ToCalendarTime and the guest libc's localtime_r / mktime (rt-horizon/src/host_os/time.rs) both end in the host libc, so the game shows this machine's time. DM_FIXED_TIME pins it to UTC, for a replay
+    struct rlimit rl; if (!getrlimit(RLIMIT_NOFILE, &rl) && rl.rlim_cur < 4096) {   // Open file limit: the soft limit starts at 256 on iOS (and in a default macOS shell), while the game's file handles, the RomFS archives, save transactions and Metal caches share it. Raise it to 4096 (as far as the hard limit allows)
         rlim_t was = rl.rlim_cur; rl.rlim_cur = rl.rlim_max < 4096 ? rl.rlim_max : 4096;
         if (setrlimit(RLIMIT_NOFILE, &rl)) LOG("open file limit %llu could not be raised", (unsigned long long)was);
     }
@@ -159,8 +160,7 @@ static void host_preload(int argc, char **argv) {
 }
 static struct { int argc; char **argv; pthread_t th; _Atomic int started; } g_pre;
 static void *preload_thread(void *a) { (void)a; host_preload(g_pre.argc, g_pre.argv); return NULL; }
-// Start host loading early, once, as one of the first things in the process: its environment variables (DM_ROMFS, DM_SAVE, DM_TEMP ...) and the cwd must be set, and the arguments must be those of the later main. Without this call main loads
-void dm_host_preload_start(int argc, char **argv) {
+void dm_host_preload_start(int argc, char **argv) {   // Start host loading early, once, as one of the first things in the process: its environment variables (DM_ROMFS, DM_SAVE, DM_TEMP ...) and the cwd must be set, and the arguments must be those of the later main. Without this call main loads
     if (atomic_exchange(&g_pre.started, 1)) return;
     g_pre.argc = argc; g_pre.argv = calloc((size_t)argc + 1, sizeof(char *));
     for (int i = 0; i < argc; i++) g_pre.argv[i] = strdup(argv[i]);

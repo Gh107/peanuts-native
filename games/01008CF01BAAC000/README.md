@@ -16,7 +16,7 @@ Playable on the Mac: title movie and logo, file selection, the opening autosave 
 | `sys_resource 0` | `game.tsv` | NPDM META +0x14 is zero: virtual address memory is disabled |
 | `pad_layout full` | `game.tsv` | the right stick rotates the camera |
 | `depth_mode zero` | `game.tsv` | the game selects near-zero depth; offline pipeline bases must use the same vertex entry |
-| `fps_target 60` | `game.tsv` | the game's frame governor (static manager `main+0x34bd4b0`, enable byte `+0x3e4`) drops to 30 fps after one frame over 1/60 s and, measuring wall time at interval 2, never returns; the host turns it off at 60 or holds it at 30 (`hle_fpslock.c`, the "Grezzo frame governor enable" row) |
+| `fps_target 60` | `game.tsv` | the game's frame governor (static manager `main+0x34bd4b0`, enable byte `+0x3e4`) drops to 30 fps after one frame over 1/60 s and, measuring wall time at interval 2, never returns; the host turns it off at 60 or holds it at 30 (`host_os/fps_lock.rs`, the "Grezzo frame governor enable" row) |
 
 No game-specific rewriter cuts, SDK cuts or host branches are needed for the tested route. Only update 1.1.0 is registered; the base build has not been brought up.
 
@@ -74,7 +74,7 @@ The development build is `01008CF01BAAC000_build/` beside the NSPs, with runs an
 
 ## Engine frame-limit row (`fps_lock`)
 
-`fps_lock 9f221e1afa65ba5443e955158ab97da8 extra_vsyncs_u8 @0x34bd894` (1.1.0, v196608; until 2026-12 a row of `hle_fpslock.c`'s `k_locks`): Grezzo's frame governor, rewritten
+`fps_lock 9f221e1afa65ba5443e955158ab97da8 extra_vsyncs_u8 @0x34bd894` (1.1.0, v196608; until 2026-12 a row of `host_os/fps_lock.rs`'s `k_locks`): Grezzo's frame governor, rewritten
 since Link's Awakening (no least / most bytes: the clamp pattern is not in this main). The game manager is a static object at `main+0x34bd4b0` (bss; made at `main+0x33b1e4`, handed to its
 per-frame task object {vtable `main+0x3085020`, manager} at `main+0x3432d4`); its frame task `main+0x345da0` (vtable +0x78; the governor from `+0x346b8c`) takes this frame's cost as the
 larger of the CPU time since the last frame less the acquire wait (manager `+0x3a8`, `main+0x3472d0`) and the GPU time (`[gfx+0xbd88]` ns, gfx = `[[main+0x34cadd0]+8]`), and runs a

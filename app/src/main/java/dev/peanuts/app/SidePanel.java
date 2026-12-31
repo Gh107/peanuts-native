@@ -527,7 +527,7 @@ final class SidePanel extends FrameLayout {
             boolean startedOwned = act instanceof GameActivity && ((GameActivity) act).gameOwnedAtStart();
             boolean restart = act instanceof GameActivity ? ((GameActivity) act).fpsRestartRequired(chosen) : (chosen == FrameRateCaps.GAME_OWNED) != startedOwned;
             int runs = f.length > 3 ? Integer.parseInt(f[3]) : 0;
-            // a game whose frame step moves in whole vsyncs (hle_fpslock.c dm_fps_limit_step) runs 45 and 40 at 30, at full speed
+            // a game whose frame step moves in whole vsyncs (rt-horizon host_os/fps_lock/limit.rs dm_fps_limit_step) runs 45 and 40 at 30, at full speed
             boolean other = now > 0 && chosen > 0 && runs > 0 && 60 % chosen != 0 && runs < chosen;
             if (restart && held(chosen) == null) line = "Restart the game to apply this.";
             else if (other) line = chosen + " fps runs at " + runs + " here, at full game speed.";
@@ -554,7 +554,7 @@ final class SidePanel extends FrameLayout {
         if (scale != null) k.note("Resolution scale, Automatic: " + scale);
         // Console mode (Docked / Handheld) while the game runs, for a game whose Resolution does not set the mode (ScreenMode): the host changes the
         // operation mode and posts the console's change notifications, as when a Switch is taken out of its dock (Native.graphicsModeSet with the scale following the
-        // mode, hle_oe.c nxhost_graphics_mode_set); the choice is kept for the game
+        // mode, rt-horizon host_os/oe.rs nxhost_graphics_mode_set); the choice is kept for the game
         if (console) k.choice(ID_CONSOLE, "docked", "Console mode", "As when a Switch leaves its dock. Some games change at their next scene.", ScreenMode.SHORT, ScreenMode.mode(act, g), m -> {
             ScreenMode.set(act, g, m);
             if (act instanceof GameActivity && !Native.graphicsModeSet(-1, 1 - m)) Native.note("Console mode: this host cannot change it while the game runs; it applies at the next start");
@@ -573,7 +573,7 @@ final class SidePanel extends FrameLayout {
     /**
      * Resolution: this game's Game resolution (the same choices and the same setting as Game settings › Game resolution), only for a game whose profile has a lever
      * (Profile.hasResolution). A game with graphics_scale rows changes now: the host takes the choice's graphics scale and operation mode and posts the console's change
-     * notifications, which the game answers by querying them again and resizing its scenes (Native.graphicsModeSet, hle_oe.c nxhost_graphics_mode_set). A window_fn
+     * notifications, which the game answers by querying them again and resizing its scenes (Native.graphicsModeSet, rt-horizon host_os/oe.rs nxhost_graphics_mode_set). A window_fn
      * game takes it at the next start. A game with one docked and one handheld row gets those two as a choice instead (Profile.modes).
      * A game with Resolution presets (ResPresets) gets them instead: the preset's window changes now, its 3D scene at the next start (the RomFS overlay is read at boot);
      * under Advanced the window row follows as before.

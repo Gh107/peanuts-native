@@ -2,8 +2,6 @@
 // misspelled takeover fails; no guest module, IPC session or system applet exists in this test
 #define HOOKS_MISC
 #include "../../../tests/native/host_hooks.h"
-void dm_applet_enter(const char *name) { (void)name; }   // hle_oe.c: the shop and error stand-ins hold the game out of focus
-void dm_applet_leave(void) {}
 #include <sys/stat.h>
 #include <unistd.h>
 

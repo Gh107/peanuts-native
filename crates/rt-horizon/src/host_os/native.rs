@@ -16,6 +16,8 @@ unsafe extern "C" {
     safe fn dm_host_work_add(n: c_int);
     safe fn dm_host_helper_qos(class: c_int);
     // plat.h
+    fn plat_thread_set_name(name: *const c_char);
+    // plat.h
     safe fn plat_sem_create(value: c_long) -> *mut c_void;
     fn plat_sem_signal(semaphore: *mut c_void);
     fn plat_sem_wait_ns(semaphore: *mut c_void, ns: i64) -> c_int;
@@ -232,6 +234,12 @@ impl Drop for Semaphore {
         // SAFETY: nobody uses it any more.
         unsafe { plat_sem_destroy(self.0) };
     }
+}
+
+/// Names the calling thread.
+pub(super) fn name_thread(name: &CStr) {
+    // SAFETY: a C string.
+    unsafe { plat_thread_set_name(name.as_ptr()) };
 }
 
 /// A host thread that runs one of the services' loops.

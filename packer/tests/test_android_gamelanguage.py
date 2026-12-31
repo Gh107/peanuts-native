@@ -1,6 +1,6 @@
 """Game settings › Game language (app GameLanguage.java) on the JVM: the phone's language (the default) mapped to the console's language code as the host maps
-DM_LANG (crates/rt-horizon/src/language.rs, tested by engine/host/tests/t_oe.c), a picked code passed as it is, and nothing set for a phone language the console does not have.
-The tag pairs of t_oe.c are read from it and must map alike here. Skipped without a JDK."""
+DM_LANG (crates/rt-horizon/src/language.rs), a picked code passed as it is, and nothing set for a phone language the console does not have.
+The tag pairs of its own test are read from it and must map alike here. Skipped without a JDK."""
 import re
 import shutil
 import subprocess
@@ -12,8 +12,7 @@ REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / 'app/src/main/java/dev/peanuts/app/GameLanguage.java'
 NACP = REPO / 'app/src/main/java/dev/peanuts/app/Nacp.java'   # #639
 TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/app/GameLanguageJvmTest.java'
-T_OE = REPO / 'engine/host/tests/t_oe.c'
-HOST = REPO / 'engine/host/hle_oe.c'
+HOST = REPO / 'crates/rt-horizon/src/language.rs'
 
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
@@ -49,8 +48,8 @@ class GameLanguage(unittest.TestCase):
         self.assertEqual([g[0] for g in self.run_on('- pl-PL 3fff', '- th-TH 3fff', 'pl x 7ffe', '- pl-PL 0', '- pl-PL 1ffff', 'th x 3ffff', '- pl-PL 30000')],
                          ['DM_LANG=en-US', 'DM_LANG=en-US', 'DM_LANG=en-GB', 'DM_LANG=pl', 'DM_LANG=pl', 'DM_LANG=th', 'DM_LANG=pl'])
 
-    def test_same_mapping_as_host(self):   # every tag t_oe.c checks maps to the same console code here
-        pairs = re.findall(r'\{"([^"]+)", "([^"]+)"\}', T_OE.read_text(encoding='utf-8').split('static const char *const lang_in')[1].split('};')[0])
+    def test_same_mapping_as_host(self):   # every tag the host's test has maps to the same console code here
+        pairs = re.findall(r'\("([^"]+)", "([^"]+)"\)', HOST.read_text(encoding='utf-8').split('fn a_phones_tag_is_the_nearest_language')[1].split('] {')[0])
         self.assertGreater(len(pairs), 30)
         got = self.run_on(*[f'- {t}' for t, _ in pairs])
         self.assertEqual([g[0] for g in got], [f'DM_LANG={c}' for _, c in pairs])
@@ -60,7 +59,7 @@ class GameLanguage(unittest.TestCase):
         match = re.search(r'CODES = \{([^}]*)\}', src)
         assert match is not None   # require the source pattern before reading it.
         codes = re.findall(r'"([^"]+)"', match.group(1))
-        match = re.search(r'static CODES: [^=]*= \[([^\]]*)\];', (REPO / 'crates/rt-horizon/src/language.rs').read_text(encoding='utf-8'))
+        match = re.search(r'static CODES: [^=]*= \[([^\]]*)\];', HOST.read_text(encoding='utf-8'))
         assert match is not None   # require the source pattern before reading it.
         table = re.findall(r'"([^"]+)"', match.group(1))
         self.assertEqual(sorted(set(codes) - set(table)), [])

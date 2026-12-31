@@ -208,7 +208,7 @@ def windowOf = { String game -> tsvRows(game, 'android_window').with { rs -> rs.
 def decoupleOf = { String game -> tsvRows(game, 'fps_decouple').isEmpty() ? '' : '1' }
 // Whether the host can steer the game's dynamic resolution (game.tsv drs_ctl rows): "1", or empty. The launcher then offers its Dynamic resolution setting (Prefs.drsGame)
 def drsOf = { String game -> tsvRows(game, 'drs_ctl').isEmpty() ? '' : '1' }
-// The profile's default frame limit (game.tsv fps_limit: frames a second, the host's limiter, hle_fpslock.c), or empty without one (0 = none). The launcher then offers a frame limit
+// The profile's default frame limit (game.tsv fps_limit: frames a second, the host's limiter, rt-horizon host_os/fps_lock/limit.rs), or empty without one (0 = none). The launcher then offers a frame limit
 // as for a paced game, the profile's limit its default (Prefs.limited)
 def fpsLimitOf = { String game -> tsvRows(game, 'fps_limit').with { rs -> rs.isEmpty() || rs[0].size() < 2 || rs[0][1].trim() == '0' ? '' : rs[0][1].trim() } }
 def fpsLimitMaxOf = { String game ->
@@ -255,7 +255,7 @@ def fpsLockerOf = { String game ->
         c[1..5].join(',')
     }.join(';')
 }
-// the profile's engine frame-limit rows (game.tsv fps_lock: build, kind, place, copies, scale, name), for DM_FPS_LOCK_ROWS: the host's lock rows (hle_fpslock.c,
+// the profile's engine frame-limit rows (game.tsv fps_lock: build, kind, place, copies, scale, name), for DM_FPS_LOCK_ROWS: the host's lock rows (rt-horizon host_os/fps_lock.rs,
 // read by crates/rt-horizon/src/fps_rows.rs), which follow the frame rate cap. Kinds and places as the host takes them; a malformed row fails the build
 def fpsLockOf = { String game ->
     def kinds = ['fps_f32', 'vsyncs_i32', 'ms_f32', 'fps_i32', 'ticks_u32', 'secs_f32', 'mode_u32', 'fps_f64', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'interval_i32', 'interval_mode_u32']
@@ -266,7 +266,7 @@ def fpsLockOf = { String game ->
         c[1..6].join(',')
     }.join(';')
 }
-// The profile's dynamic-resolution floor rows (game.tsv drs_floor: build, place, floor as f32 bits, checks, name), for DM_DRS_FLOOR_ROWS (hle_fpslock.c
+// The profile's dynamic-resolution floor rows (game.tsv drs_floor: build, place, floor as f32 bits, checks, name), for DM_DRS_FLOOR_ROWS (rt-horizon host_os/fps_lock/resolution.rs
 // dynamic_resolution_tick, read by crates/rt-horizon/src/fps_rows.rs): one per main build; a malformed row fails the build
 def drsFloorOf = { String game ->
     def rs = tsvRows(game, 'drs_floor')
@@ -322,9 +322,9 @@ def stepsOf = { String game -> def pp = new File(repo, "games/$game/patches.py")
 // the profile's fps_target (empty without one or at 0): a game without a frame limit starts at it until the player picks a cap (Prefs.fpsCap; fps cap audit B3)
 def fpsTargetOf = { String game -> tsvRows(game, 'fps_target').with { rs -> rs.isEmpty() || rs[0].size() < 2 || !(rs[0][1].trim() ==~ /[1-9][0-9]*/) ? '' : rs[0][1].trim() } }
 // The rates beyond 60, 30, 20 and 15 the host's engine rows hold for the game: "40,45" when every main the app builds has an fps_lock row of a rate kind in the profile
-// (hle_fpslock.c rate_ok: not the vsync kinds, which hold only divisors of 60; a mode switch does not set a rate). The fps_target list then offers 40 and 45 (FrameRateCaps.targetCaps)
+// (rt-horizon host_os/fps_lock.rs pn_hz_fps_lock_holds: not the vsync kinds, which hold only divisors of 60; a mode switch does not set a rate). The fps_target list then offers 40 and 45 (FrameRateCaps.targetCaps)
 def lockKinds = { String game -> def m = [:].withDefault { [] }; tsvRows(game, 'fps_lock').each { c -> if (c.size() > 2) m[c[1].trim()] << c[2].trim() }; m }
-def vsyncKinds = ['vsyncs_i32', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'mode_u32', 'ticks_u32', 'interval_i32', 'interval_mode_u32']   // ticks_u32 presents in whole vsyncs (hle_fpslock.c rate_ok)
+def vsyncKinds = ['vsyncs_i32', 'min_vsyncs_i32', 'extra_vsyncs_u8', 'mode_u32', 'ticks_u32', 'interval_i32', 'interval_mode_u32']   // ticks_u32 presents in whole vsyncs (rt-horizon host_os/fps_lock.rs pn_hz_fps_lock_holds)
 def fpsRatesOf = { String game ->
     def only = androidBuildsOf(game)
     def kinds = lockKinds(game)
@@ -553,11 +553,11 @@ android {
                 def cmakeRustArgs = ["-DPN_RT_HOST_LIB=$nxRustHostLib".toString()]
                 if (nxGenericHost) {
                     arguments(*(['-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
-                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['pntouch'] : [])))
+                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs))
                 } else {
                     arguments(*(["-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"] + cmakeRustArgs))
                     // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
-                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['pntouch'] : [])))
+                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs))
                 }
             }
         }
@@ -723,7 +723,7 @@ android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxfon
 tasks.named('preBuild') { dependsOn nxFontAssets }
 
 // The Nintendo extension shared font's stand-in (button icons in game text, e.g. "Press L + R"): packer/make_ext_font.py makes assets/fonts/nintendo_ext.ttf at
-// every build where its inputs changed (no font file in the sources); GameFonts places it beside standard.ttf in DM_FONT_DIR (hle_sdk16.c, shared-font type 5).
+// every build where its inputs changed (no font file in the sources); GameFonts places it beside standard.ttf in DM_FONT_DIR (rt-horizon host_os/pl.rs, shared-font type 5).
 // Its letters come from the bundled Noto Sans above (SIL OFL, so the APK ships no system font's glyphs); -PnxLetterFont=<a .ttf> names another. It needs a python3
 // with fontTools (packer/environment.yml). Without fontTools the APK is built without it, and the games draw '?' for the icons (said here, and by the host's [YELLOW] line)
 def nxFontOut = layout.buildDirectory.dir('generated/nxextfont/assets/fonts')

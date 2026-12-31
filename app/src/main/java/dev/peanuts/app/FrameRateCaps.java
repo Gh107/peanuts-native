@@ -123,7 +123,7 @@ final class FrameRateCaps {
 
     /** The fps_target list in menu order (Game settings, the in-game panel, the stats page): 0 is Game owned there */
     static int[] targetMenu() { return new int[] {0, 120, 90, 60, 45, 40, 30, 20, 15}; }
-    /** The host's rates mask (nxhost_fps_cap_status, hle_fpslock.c dm_fps_lock_rates): bit 0 15, 1 20, 2 30, 3 40, 4 45, 5 60 */
+    /** The host's rates mask (nxhost_fps_cap_status, rt-horizon host_os/fps_lock.rs dm_fps_lock_rates): bit 0 15, 1 20, 2 30, 3 40, 4 45, 5 60 */
     static int rateBit(int fps) { return fps == 15 ? 0 : fps == 20 ? 1 : fps == 30 ? 2 : fps == 40 ? 3 : fps == 45 ? 4 : fps == 60 ? 5 : -1; }
     /**
      * The fps_target list's caps a game offers (0 = Game owned, always). hostRates: the rates the host holds (the mask above: its answer while the game runs, else the last
@@ -150,11 +150,11 @@ final class FrameRateCaps {
         return out;
     }
     static final int VSYNC_RATES = 1 | 2 | 4 | 32, ALL_RATES = 63;   // 60, 30, 20 and 15 (divisors of 60); all six
-    /** The fps_lock kinds that hold only divisors of 60 (hle_fpslock.c rate_ok: the vsync kinds and ticks_u32); every other kind holds any rate */
+    /** The fps_lock kinds that hold only divisors of 60 (rt-horizon host_os/fps_lock.rs pn_hz_fps_lock_holds: the vsync kinds and ticks_u32); every other kind holds any rate */
     private static final java.util.Set<String> VSYNC_KINDS = new java.util.HashSet<>(java.util.Arrays.asList(
             "vsyncs_i32", "min_vsyncs_i32", "extra_vsyncs_u8", "interval_i32", "interval_mode_u32", "ticks_u32"));
     /**
-     * Before a game's first run (no answer from the host yet): the rates the host will hold (the mask above), from what it reads at the start (hle_fpslock.c lock_find,
+     * Before a game's first run (no answer from the host yet): the rates the host will hold (the mask above), from what it reads at the start (rt-horizon host_os/fps_lock.rs find,
      * dm_fps_lock_rates). fixups: the header of the pack's main.fixups.tsv (dev.peanuts.mods.MncfMain.header, names upper case), null without a pack. With it: the profile's
      * fps_lock rows of that main's build (BUILD_ID), a target frame rate the rewriter found (FPS_TARGET_PTR: any rate) and Unreal's frame limit or present interval
      * (UE_CVAR: 60, 30, 20 and 15). Without one: all six when every main the app builds has an fps_lock row of a rate kind (fps_rates). -1: not known before a run (none of

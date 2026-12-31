@@ -372,7 +372,7 @@ enum Access {
 ///   pointer only on pages the host's bookkeeping says are mapped now: the read cache is up to 2 s old, a heap the game shrank
 ///   or alias pages it unmapped are closed at once, and a module's loads through a pointer are its own, which no hook takes;
 /// - a loaded module's image, or the package's helper block;
-/// - for a read only: the host's shared font mappings (`hle_sdk16.c`), which Echoes of Wisdom's font reader looks at;
+/// - for a read only: the host's shared font mappings (rt-horizon `host_os/pl.rs`), which Echoes of Wisdom's font reader looks at;
 /// - for a read or a write only: anything outside the guest block when the host runs the game's Unreal heap (`rt-horizon`
 ///   `ue_malloc/heap.rs`): Octopath Traveler 0's and Dragon Quest III's companions read and write their objects there, and that
 ///   heap is not told apart from the host's other memory.

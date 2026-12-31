@@ -1,25 +1,26 @@
-// A high-priority same-core notification thread must yield its guest core while
-// its HLE blocks on the host condition variable, then resume notification delivery.
+// A high-priority same-core notification thread must yield its guest core while its HLE blocks on the host condition variable, then resume notification delivery.
 #include "../dm.h"
 #include <assert.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <unistd.h>
 #include "../hle_thread.c"
-static int observed_wait(pthread_cond_t *, pthread_mutex_t *);
-#define pthread_cond_wait observed_wait
-#ifndef HLE_OE_SOURCE
-#define HLE_OE_SOURCE "../hle_oe.c"
-#endif
-#include HLE_OE_SOURCE
-#undef pthread_cond_wait
+#define HOOKS_OE
+#include "../../../tests/native/host_hooks.h"
+int __real_pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
 static _Atomic int waiting, resumed, finish;
 static uint32_t message;
 static thr_t *notifier;
-static int observed_wait(pthread_cond_t *cv, pthread_mutex_t *mu) {
-    if (cv == &g_mq_cond) atomic_fetch_add(&waiting, 1);
-    return pthread_cond_wait(cv, mu);
+// The queue's condition and lock (rt-horizon host_os/oe.rs): the first the notifier waits on in PopNotificationMessage
+static __thread int popping;
+static pthread_cond_t *queue_cond;
+static pthread_mutex_t *queue_lock;
+int __wrap_pthread_cond_wait(pthread_cond_t *cv, pthread_mutex_t *mu) {
+    if (popping && !queue_cond) { queue_cond = cv; queue_lock = mu; }
+    if (popping && cv == queue_cond) atomic_fetch_add(&waiting, 1);
+    return __real_pthread_cond_wait(cv, mu);
 }
+void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // hle_thread.c guest_lock_attach registers one
 void dm_audio_suspend(int on) { (void)on; }
 void guest_clock_freeze_for(int reason, int on) { (void)reason; (void)on; }
 void dm_gfx_suspend(int on) { (void)on; }
@@ -32,12 +33,12 @@ static void notify(uint64_t unused) {
     assert(cur()->host_work == &dm_host_work && cur()->mport == plat_thread_of(pthread_self()));
     assert(!atomic_load(&cur()->qos_pending));
     pthread_mutex_unlock(&G);
+    popping = 1;
     message=h_oe_PopMsg();
     atomic_store(&resumed, 1);
     while (!atomic_load(&finish)) sched_yield();
 }
-// The real thread_main registers the pthread and waits for StartThread. Only
-// the assembly transition to a guest stack is replaced by this C entry point.
+// The real thread_main registers the pthread and waits for StartThread. Only the assembly transition to a guest stack is replaced by this C entry point.
 void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) {
     (void)sp;
     ((void (*)(uint64_t))entry)(arg);
@@ -46,9 +47,9 @@ void dm_thread_enter(uint64_t entry, uint64_t arg, uint64_t sp) {
 }
 static void until_waiting(int count) {
     while (atomic_load(&waiting) < count) sched_yield();
-    // observed_wait publishes while holding the queue mutex: acquiring it
+    // __wrap_pthread_cond_wait publishes while holding the queue mutex: acquiring it
     // here guarantees the notifier has entered pthread_cond_wait.
-    pthread_mutex_lock(&g_mq_lock); pthread_mutex_unlock(&g_mq_lock);
+    pthread_mutex_lock(queue_lock); pthread_mutex_unlock(queue_lock);
     pthread_mutex_lock(&G);
     assert(!thr_runnable(notifier));
     assert(notifier->nhand == 0);
@@ -70,17 +71,15 @@ int main(int argc, char **argv) {
     r[1] = handle;
     assert(svc_thread(0x0C, r) && r[0] == 0 && r[1] == 26);
     r[0] = handle;
-    // Unpatched PopNotificationMessage strands this StartThread handoff: the
-    // notifier sleeps in the HLE while still counted as runnable on core 0.
+    // Unpatched PopNotificationMessage strands this StartThread handoff: the notifier sleeps in the HLE while still counted as runnable on core 0.
     assert(svc_thread(0x09, r) && r[0] == 0);
     until_waiting(1);
     dm_yield_to_core_peers(0);
     dm_yield_to_core_peers(1);
-    // A wake without a message must wait again without leaking native-wait
-    // depth or restoring the handoff that ended at the first blocking boundary.
-    pthread_mutex_lock(&g_mq_lock);
-    pthread_cond_broadcast(&g_mq_cond);
-    pthread_mutex_unlock(&g_mq_lock);
+    // A wake without a message must wait again without leaking native-wait depth or restoring the handoff that ended at the first blocking boundary.
+    pthread_mutex_lock(queue_lock);
+    pthread_cond_broadcast(queue_cond);
+    pthread_mutex_unlock(queue_lock);
     until_waiting(2);
     dm_yield_to_core_peers(0);
     dm_yield_to_core_peers(1);

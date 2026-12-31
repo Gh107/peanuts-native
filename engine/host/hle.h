@@ -27,7 +27,7 @@ extern void (*dm_core_excl_release)(void);    // gives back what the calling thr
 uint64_t dm_thread_id_self(void);             // the calling guest thread's ID (never reused); 0 for a host thread
 int dm_thread_core_excl_wait(uint64_t owner); // whether the caller leaves such a resource to guest thread `owner` between two uses, as its core would
 void dm_thread_describe(uint64_t id, char *buf, size_t n);   // "'name' (priority, core, mask)" of guest thread id, for a log line
-extern void *(*dm_fontll_enter)(void *engine, const char *what);   // hle_sdk16.c's take-overs of ScalableFontEngine::Initialize and LoadFont: set by hle_fontll.c
+extern void *(*dm_fontll_enter)(void *engine, const char *what);   // host_os/pl.rs's take-overs of ScalableFontEngine::Initialize and LoadFont: set by hle_fontll.c
 extern void (*dm_fontll_leave)(void *slot);
 void dm_thread_service_connect(void);   // an HLE call that stands for connecting to a service on Horizon: threads started so far get to run (hle_thread.c)
 void dm_thread_service_request(void);   // an HLE call that is a blocking service request on Horizon: the caller gives up its core (hle_thread.c)
@@ -65,13 +65,12 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
 // The game's call site inside a HLE_FORCE_BIG implementation: pass __builtin_return_address(0), which after a stack switch is the entry's own (rt-scheduler big_stack.rs)
 void *dm_bigstack_caller(void *ra);
 
-// Operation mode (0 handheld / 1 docked): owned by hle_oe.c, and the hid controller style follows it; the front end can switch it at runtime
+// Operation mode (0 handheld / 1 docked): owned by host_os/oe.rs, and the hid controller style follows it; the front end can switch it at runtime
 int dm_opmode(void);
-void dm_set_opmode(int m);          // On change, push notification 30 / 31 (and 300 when the graphics scale follows the mode) according to the switches the game has turned on
 // Focus (1 foreground / 2 focus lost / 3 background): called by the front end on lifecycle changes; a change pushes notification 15
 void dm_focus_set(int st);
 // Library applet stand-ins (controller, keyboard, error, Mii, account, shop): on Horizon the applet takes the application's focus until it closes, and the Show call returns after
-// that. DM_APPLET("name"); first in the stand-in's body holds the game out of focus until the body returns, notifying 15 on the way in and out (hle_oe.c). Not for stand-ins that
+// that. DM_APPLET("name"); first in the stand-in's body holds the game out of focus until the body returns, notifying 15 on the way in and out (host_os/oe.rs). Not for stand-ins that
 // report the applet could not start (RES_FAIL cuts): those never had an applet open
 void dm_applet_enter(const char *name);
 void dm_applet_leave(void);

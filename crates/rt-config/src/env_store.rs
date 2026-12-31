@@ -952,6 +952,231 @@ pub fn movie_skip() -> u8 {
     }
 }
 
+/// `DM_SHARED_FONT`, `DM_SHARED_FONT_EXT`, `DM_FONT_DIR`: the player's fonts for the console's shared ones (`rt-horizon`
+/// `host_os/shared_font.rs`), `None` where one is not set or empty.
+pub struct FontEnv {
+    pub standard: Option<&'static CStr>,
+    pub extension: Option<&'static CStr>,
+    pub folder: Option<&'static CStr>,
+}
+
+pub fn fonts() -> FontEnv {
+    let path = |v: Option<&'static CStr>| v.filter(|v| !v.is_empty());
+    FontEnv {
+        standard: path(pn_env_get("DM_SHARED_FONT")),
+        extension: path(pn_env_get("DM_SHARED_FONT_EXT")),
+        folder: path(pn_env_get("DM_FONT_DIR")),
+    }
+}
+
+/// `DM_VSYNC_HZ`: the rate of the display's vsync event (`rt-horizon` `host_os/vsync.rs`); 60 for one that is not above 0.
+pub fn vsync_hz() -> Option<f64> {
+    let hz = pn_env_get("DM_VSYNC_HZ").map(atof)?;
+    Some(if hz > 0.0 { hz } else { 60.0 })
+}
+
+/// A number as C's `atof` reads it: 0 for text that begins with none.
+fn atof(value: &CStr) -> f64 {
+    unsafe extern "C" {
+        fn atof(text: *const c_char) -> f64;
+    }
+    // SAFETY: a C string.
+    unsafe { atof(value.as_ptr()) }
+}
+
+/// A switch's whole number in the environment the game was started with, `None` when it is not set.
+fn whole(key: &str) -> Option<i32> {
+    pn_env_get(key).map(|v| atoi(&v.to_string_lossy()))
+}
+
+/// `DM_OPMODE`: the operation mode at the start, 0 handheld and 1 docked, over the profile's (`rt-horizon` `host_os/oe.rs`, as the switches down
+/// to `language_tag`).
+pub fn operation_mode() -> Option<i32> {
+    whole("DM_OPMODE")
+}
+
+/// `DM_GRAPHICS_SCALE`: 0, 1 or 2 for a Switch 2 game's graphics scale in every operation mode.
+pub fn graphics_scale() -> Option<&'static CStr> {
+    pn_env_get("DM_GRAPHICS_SCALE")
+}
+
+/// `DM_LAUNCH_PARAM`: the file with what the program before this one handed over, `None` for none.
+pub fn launch_parameter() -> Option<&'static CStr> {
+    pn_env_get("DM_LAUNCH_PARAM").filter(|v| !matches!(v.to_bytes(), b"" | b"none"))
+}
+
+/// `DM_PREV_PROGRAM`: the index of the program that started this one.
+pub fn previous_program() -> Option<i32> {
+    pn_env_get("DM_PREV_PROGRAM")
+        .filter(|v| !v.is_empty())
+        .map(|v| atoi(&v.to_string_lossy()))
+}
+
+/// `DM_OE_SCRIPT`: changes of the console's state at given times.
+pub fn oe_script() -> Option<&'static CStr> {
+    pn_env_get("DM_OE_SCRIPT")
+}
+
+/// `DM_LANG`: the language the game is given.
+pub fn language_tag() -> Option<&'static CStr> {
+    pn_env_get("DM_LANG").filter(|v| !v.is_empty())
+}
+
+/// `DM_FPS_TARGET`, and its text for the log (`rt-horizon` `host_os/fps_lock.rs`, as the switches down to `frostbite_settings`).
+pub fn fps_target() -> Option<(i32, &'static CStr)> {
+    let text = pn_env_get("DM_FPS_TARGET")?;
+    Some((atoi(&text.to_string_lossy()), text))
+}
+
+/// `DM_FPS_LIMIT`: the host's frame limiter; 0 none, 1 Auto.
+pub fn fps_limit() -> Option<i32> {
+    whole("DM_FPS_LIMIT")
+}
+
+/// `DM_FPS_DECOUPLE`: the game's speed follows its measured frame rate; off for 0.
+pub fn fps_decoupled() -> bool {
+    whole("DM_FPS_DECOUPLE") != Some(0)
+}
+
+/// `DM_FPS_HOLD60`: one step of a framework a frame, also after a long one.
+pub fn fps_hold_60() -> bool {
+    whole("DM_FPS_HOLD60").is_some_and(|v| v > 0)
+}
+
+/// `DM_FPS_LOCK_ROWS`: where the profile says a main keeps its frame rate limits.
+pub fn fps_lock_rows() -> Option<&'static CStr> {
+    pn_env_get("DM_FPS_LOCK_ROWS")
+}
+
+/// `DM_FPSLOCKER`: the reviewed memory rows.
+pub fn fps_memory_rows() -> Option<&'static CStr> {
+    pn_env_get("DM_FPSLOCKER").filter(|v| !v.is_empty())
+}
+
+/// `DM_DRS_FLOOR_ROWS`: the profile's floor of a game's dynamic resolution.
+pub fn drs_floor_rows() -> Option<&'static CStr> {
+    pn_env_get("DM_DRS_FLOOR_ROWS")
+}
+
+/// `DM_DYNAMIC_RESOLUTION`: 1 keeps the game's own dynamic resolution, 0 full resolution.
+pub fn dynamic_resolution() -> Option<&'static CStr> {
+    pn_env_get("DM_DYNAMIC_RESOLUTION")
+}
+
+/// Whether `DM_FB_SET` has settings of Frostbite's (rt-memory `fb_set.rs` reads them).
+pub fn frostbite_settings() -> bool {
+    pn_env_get("DM_FB_SET").is_some_and(|v| !v.is_empty())
+}
+
+/// `DM_KEYS`: scripted input, or `@<file>` with it (`rt-horizon` `host_os/hid/keys.rs`).
+pub fn input_script() -> Option<&'static CStr> {
+    pn_env_get("DM_KEYS").filter(|v| !v.is_empty())
+}
+
+/// `DM_REC`: the file player 1's input is recorded to (`host_os/hid/record.rs`).
+pub fn input_record() -> Option<&'static CStr> {
+    pn_env_get("DM_REC").filter(|v| !v.is_empty())
+}
+
+/// `DM_CTL`: the file whose new lines drive the game (`host_os/hid/control.rs`).
+pub fn control_file() -> Option<&'static CStr> {
+    pn_env_get("DM_CTL").filter(|v| !v.is_empty())
+}
+
+/// `DM_RUMBLE_LOG`, asked at each use: what a game sends to the motors, in the log.
+pub fn rumble_log() -> bool {
+    pn_env_get("DM_RUMBLE_LOG").is_some()
+}
+
+/// The switches of the motion sensors (`host_os/hid/motion.rs`).
+pub struct Motion {
+    /// `DM_MOTION`: off for 0.
+    pub off: bool,
+    /// `DM_MOTION_AXES`: a controller's axes in the Switch's frame, "x,-z,y".
+    pub axes: Option<&'static CStr>,
+    /// `DM_MOTION_ACC_SIGN` below 0: its acceleration points the other way.
+    pub acceleration_turned: bool,
+    /// `DM_MOTION_SENS`: what the phone's rotation rates are multiplied by at the start.
+    pub sensitivity: Option<f32>,
+    /// `DM_MOTION_LOG`.
+    pub log: bool,
+    /// `DM_PHONE_MOTION`: the phone's own sensors never (0), always (1) or when no controller has any (-1, `auto`).
+    pub phone: i32,
+}
+
+pub fn motion() -> Motion {
+    let number = |key| pn_env_get(key).map(atof);
+    Motion {
+        off: whole("DM_MOTION") == Some(0),
+        axes: pn_env_get("DM_MOTION_AXES"),
+        acceleration_turned: number("DM_MOTION_ACC_SIGN").is_some_and(|sign| sign < 0.0),
+        sensitivity: number("DM_MOTION_SENS")
+            .filter(|v| *v > 0.0)
+            .map(|v| v as f32),
+        log: whole("DM_MOTION_LOG").is_some_and(|on| on != 0),
+        phone: match pn_env_get("DM_PHONE_MOTION") {
+            Some(v) if v != c"auto" => i32::from(whole("DM_PHONE_MOTION") != Some(0)),
+            _ => -1,
+        },
+    }
+}
+
+/// `DM_PAD_MAP`: the launcher's button mapping (`rt-horizon` `host_os/launcher/`, as the switches down to `rumble`).
+pub fn pad_map() -> Option<&'static CStr> {
+    pn_env_get("DM_PAD_MAP").filter(|v| !v.is_empty())
+}
+
+/// `DM_PAD_DEADZONE`: a gamepad's radial dead zone, 0 to 0.9.
+pub fn pad_dead_zone() -> f32 {
+    pn_env_get("DM_PAD_DEADZONE").map_or(0.1, |v| atof(v) as f32)
+}
+
+/// `DM_PAD_ANTI_DEADZONE`: "<left>,<right>", or one number for both sticks.
+pub fn pad_anti_dead_zone() -> Option<&'static CStr> {
+    pn_env_get("DM_PAD_ANTI_DEADZONE").filter(|v| !v.is_empty())
+}
+
+/// `DM_PAD_LABELLED`: 1 all four face buttons by label, 2 A and B by label.
+pub fn pad_labelled() -> Option<i32> {
+    whole("DM_PAD_LABELLED")
+}
+
+/// Whether the controllers' own motion sensors are off: `DM_MOTION=0` or `DM_PAD_MOTION=0`.
+pub fn pad_motion_off() -> bool {
+    ["DM_MOTION", "DM_PAD_MOTION"]
+        .iter()
+        .any(|key| pn_env_get(key) == Some(c"0"))
+}
+
+/// Whether the phone's gyroscope is off: `DM_MOTION=0` or `DM_PHONE_MOTION=0`.
+pub fn phone_motion_off() -> bool {
+    ["DM_MOTION", "DM_PHONE_MOTION"]
+        .iter()
+        .any(|key| pn_env_get(key) == Some(c"0"))
+}
+
+/// `DM_SHAKE_G`: how hard the phone is shaken for a shake, in G.
+pub fn shake_threshold() -> f32 {
+    pn_env_get("DM_SHAKE_G")
+        .map(atof)
+        .filter(|v| *v > 0.0)
+        .map_or(1.5, |v| v as f32)
+}
+
+/// `DM_TOUCH_LOG` as it is now: the launcher may change it with the game's environment.
+pub fn touch_controls_log() -> bool {
+    pn_env_get("DM_TOUCH_LOG").is_some()
+}
+
+/// `DM_RUMBLE_GAIN`, 0 to 3, and whether rumble is on (`DM_RUMBLE`; off for 0).
+pub fn rumble() -> (f32, bool) {
+    let gain = pn_env_get("DM_RUMBLE_GAIN").map(|v| atof(v) as f32);
+    let gain = gain
+        .filter(|v| v.is_finite())
+        .map_or(1.0, |v| v.clamp(0.0, 3.0));
+    (gain, whole("DM_RUMBLE") != Some(0))
+}
+
 /// `DM_FPS_AUTO_RATES`, read once: the rates below 60 at which the game runs right, as the profile has them ("30,40" or
 /// "30-60"), each from and to. Empty: none is known, and the frame rate "Auto" leaves 60 alone.
 pub fn auto_rates() -> &'static [(u32, u32)] {

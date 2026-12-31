@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-// Stand-in for the NDK's header, for input_android.c on Linux (t_two_pads.c): no decoder
+// Stand-in for the NDK's header, for input_android.c of archive/c-reference on Linux (compare_launcher_service.c): no decoder
 #pragma once
 #include <stddef.h>
 typedef struct AMediaCodec AMediaCodec; typedef int media_status_t;

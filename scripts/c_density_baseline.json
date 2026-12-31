@@ -41,30 +41,6 @@
    "code": "ec7c38fe23b12e8e",
    "commit": "d1191b6b3c",
    "why": "3 more statement(s) or condition(s) than the line it was (4 -> 7); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/host/tests/t_hid.c",
-   "code": "14a970c821db0a3b",
-   "commit": "7f8181362b",
-   "why": "3 more statement(s) or condition(s) than the line it was (2 -> 5); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/host/tests/t_hid.c",
-   "code": "7ba3324b1c2ae0db",
-   "commit": "7f8181362b",
-   "why": "1 more statement(s) or condition(s) than the line it was (2 -> 3); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/host/tests/t_oe.c",
-   "code": "20dfbe0b3fa3559b",
-   "commit": "0763cf623f",
-   "why": "1 more statement(s) or condition(s) than the line it was (4 -> 5); upstream's own line, intake cd676cc6d6"
-  },
-  {
-   "path": "engine/host/tests/t_oe.c",
-   "code": "c55c11bf352d3240",
-   "commit": "0763cf623f",
-   "why": "1 more statement(s) or condition(s) than the line it was (3 -> 4); upstream's own line, intake cd676cc6d6"
   }
  ]
 }

@@ -3,7 +3,7 @@ package dev.peanuts.app;
 import android.view.Surface;
 
 /**
- * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (engine/host/android/input_android.h, engine/gfx/vk_android/vk_android.h).
+ * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (crates/rt-horizon/src/host_os/launcher.rs, engine/gfx/vk_android/vk_android.h).
  * Loaded only in the game and selftest processes, and only one game's pair per process: {@link #load} before any other call (each game has its own host,
  * libnxhost_&lt;title ID&gt;.so, with its profile compiled in, and its own shim libnxlaunch_&lt;title ID&gt;.so; the JNI names are the same in each).
  * Each call does nothing (false, -1) in a host without that entry point.
@@ -126,7 +126,7 @@ public final class Native {
     /** Display.getRotation(). */
     static native void motionRotation(int rotation);
 
-    /** 0 onPause, 1 onStop, 2 onStart, 3 onResume, 4 pause (the game suspended while its screen shows), 5 continue (input_android.h). */
+    /** 0 onPause, 1 onStop, 2 onStart, 3 onResume, 4 pause (the game suspended while its screen shows), 5 continue (rt-horizon host_os/launcher/lifecycle.rs). */
     static native void lifecycle(int event);
 
     /** Whether the host is paused (4 until 5; nxhost_paused): 1 or 0, -1 when this host has no such entry point. */
@@ -228,9 +228,9 @@ public final class Native {
     static native int unpinThreads();
     /** The frame limit while the game runs (games whose speed follows the measured rate: Prefs.paced); 0 = none */
     static native void fpsLimitSet(int fps);
-    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; hle_fpslock.c nxhost_fps_decouple_set) */
+    /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple sead: Prefs.paced; rt-horizon host_os/fps_lock/sead.rs nxhost_fps_decouple_set) */
     static native void decoupleSet(boolean on);
-    /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; hle_fpslock.c nxhost_fps_hold60_set) */
+    /** Hold 60 fps while the game runs (games whose profile has fps_steps: Prefs.steps; rt-horizon host_os/fps_lock/limit.rs nxhost_fps_hold60_set) */
     static native void hold60Set(boolean on);
     /** A cheat on or off while the game runs, by its key (Cheats.Entry.key: the name, "Name #2" for a duplicate's second entry), for a game started with its Cheats switch on
      *  (host_os/cheats.rs nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */
@@ -246,7 +246,7 @@ public final class Native {
     static native int cheatsReload();
 
     /** Game resolution while the game runs, for a game with graphics_scale rows (Profile.resolutionLive): the graphics scale (0-2, -1 following the operation mode) and the operation mode
-     *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (hle_oe.c nxhost_graphics_mode_set). False when this host has no such call */
+     *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (rt-horizon host_os/oe.rs nxhost_graphics_mode_set). False when this host has no such call */
     static native boolean graphicsModeSet(int scale, int opmode);
     /** Donkey Kong Bananza's dynamic resolution range while it runs, % of the window (probe.c nxhost_drs_set); 100, 100 = off (the native size) */
     static native void drsSet(int minPct, int maxPct);

@@ -175,7 +175,7 @@ after the game started, the card offers **Restart online**. Progress since the l
 - Each `(uid, providerId)` sign-in is stored separately and encrypted under an Android Keystore key that never leaves the
   device.
 - Neutral launch environment keys (`PN_ONLINE`, `PN_ONLINE_*`) and legacy `PN_NEXTENDO_*` keys are launcher-only:
-  `GameActivity.guard`, `nxlaunch.c`, `hle_hid.c`, and `main.c` reject or drop them from user files and control inputs.
+  `GameActivity.guard`, `nxlaunch.c`, `host_os/hid.rs`, and `main.c` reject or drop them from user files and control inputs.
 - Logs and **Report online test** payloads never include account IDs, tokens, passwords, or country codes.
 - TLS certificate verification is always required: connections to redirected hosts verify against the provider's CA
   (`PN_ONLINE_CA_FILE`) or pinned SHA-256 SPKI keys (hex or base64 via `PN_ONLINE_PIN`), OpenPak checks its Ed25519 signed

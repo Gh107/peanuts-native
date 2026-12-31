@@ -5,6 +5,7 @@
 
 use super::Text;
 use super::cheats::dm_cheats_exit;
+use super::game_log::diag_flush_repeats;
 use rt_config::log::log;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
@@ -17,10 +18,6 @@ unsafe extern "C" {
     /// `plat.h`: the callback on a host thread, after `ns` or when the signal arrives.
     safe fn plat_after_ns(ns: u64, callback: Callback, context: *mut c_void);
     safe fn plat_on_signal(signal: c_int, callback: Callback, context: *mut c_void);
-    /// `hle_sdk16.c`: the game log's pending "last message repeated" (#976); only if its lock is free when asked to try.
-    safe fn diag_flush_repeats(try_only: c_int);
-    /// `hle_hid.c`: `DM_REC`'s held state and buffered steps.
-    safe fn dm_rec_finish();
     safe fn dm_audio_suspend(on: c_int);
     safe fn dm_gfx_suspend(on: c_int);
 }
@@ -49,12 +46,12 @@ pub unsafe extern "C" fn dm_host_shutdown(why: *const c_char) {
         return;
     }
     let start = now_ns();
-    diag_flush_repeats(1);
+    diag_flush_repeats(1); // the game log's pending "last message repeated" (#976)
     log(format_args!("received {}: graceful exit", Text(why)));
     plat_after_ns(1_500_000_000, too_late, null_mut());
     // _exit runs no atexit: the counts of DM_HLECOUNT are written here, and the cheats get no safe mode at the next launch
     crate::hle_count::pn_hz_count_flush();
-    dm_rec_finish();
+    super::hid::finish_recording();
     dm_cheats_exit();
     dm_audio_suspend(1);
     dm_gfx_suspend(1);

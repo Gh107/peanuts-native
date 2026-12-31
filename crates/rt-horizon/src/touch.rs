@@ -10,7 +10,7 @@
 //! A game looks at the newest state only, so a finger pressed and lifted between two reads would be lost. Here every finger
 //! is reported once as Start, and goes only after it was reported once more as End.
 //!
-//! The SDK's entry points are `hle_hid.c`'s, the recording's observer and the log (`DM_TOUCH_LOG`) `host_os/touch.rs`'s.
+//! The SDK's entry points are `host_os/hid.rs`'s, the recording's observer and the log (`DM_TOUCH_LOG`) `host_os/touch.rs`'s.
 
 use std::f32::consts::PI;
 use std::ffi::c_void;

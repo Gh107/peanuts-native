@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	gate			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases
+function	main			gone			replaced by compare_hid_service.c (tests/test_services_old_c.py test_hid), which has its cases

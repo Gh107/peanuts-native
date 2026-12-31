@@ -1886,7 +1886,7 @@ void hle_signal_system_event(void *ev) {   // An unbound one is bound on the spo
         hle_bind_system_event(ev, 0);   // guest code (SVCs take G): outside the lock
     }
 }
-// Signal only a bound one, from any thread; 0 when it is not bound (never bound, or the game destroyed it). For state changes the front end reports (hle_hid.c: a controller
+// Signal only a bound one, from any thread; 0 when it is not bound (never bound, or the game destroyed it). For state changes the front end reports (host_os/hid.rs: a controller
 // connected or removed), where binding on the spot is impossible off a guest thread and a destroyed event must not be bound again
 int hle_signal_bound_system_event(void *ev) {
     pthread_mutex_lock(&G);

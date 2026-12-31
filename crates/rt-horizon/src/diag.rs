@@ -1,14 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Based on igawa6's game log handling in engine/host/hle_sdk16.c.
-//! Only guest lines participate in a run. Host messages between them do not break it.
+//! Repeated lines of the game's log (`host_os/game_log.rs`). Only guest lines participate in a run. Host messages between them do not break it.
 
-/// Zero-initialized by the host and accessed under its diagnostic mutex.
+/// Accessed under the host's diagnostic mutex.
 #[repr(C)]
 pub struct PnDiagRun {
     last: [u8; 512],
     len: usize,
     repeats: u64,
     since: u64,
+}
+
+impl PnDiagRun {
+    pub const fn new() -> Self {
+        Self {
+            last: [0; 512],
+            len: 0,
+            repeats: 0,
+            since: 0,
+        }
+    }
+}
+
+impl Default for PnDiagRun {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Emit the summary before printing the next line. The first repeat also

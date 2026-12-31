@@ -2,11 +2,10 @@
 harness links them with stand-ins for the host's event binding; the C they were ported from passed the same checks. Without PN_AMIIBO=1 the loader's lookup gets nothing from it and the app's calls are
 refused. With it, the lookup finds every take-over, and the harness runs the game's calls as a game makes them (search, placed while searching, read, an
 area created and written, unmount and the tag lifted a second later, placed in advance and found by the next search) and checks the structures, the
-results and the files written. Made-up IDs only. Also the wiring: hle_sdk16.c's own nfc and nfp block stays whole, the loader asks peanuts_amiibo_force
+results and the files written. Made-up IDs only. Also the wiring: the host's own nfc and nfp (host_os/nfp.rs) take over the same calls, the loader asks peanuts_amiibo_force
 first under PN_AMIIBO, the Android host defines it, the game's start adds PN_AMIIBO=1 only through AmiiboSwitch, Bridge declares
 the calls."""
 from pathlib import Path
-import hashlib
 import os
 import re
 import shutil
@@ -17,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'crates/rt-horizon/src/host_os/amiibo.rs'
-SDK16 = ROOT / 'engine/host/hle_sdk16.c'
+NFP = ROOT / 'crates/rt-horizon/src/host_os/nfp.rs'
 LOADER = ROOT / 'engine/host/loader.c'
 
 HARNESS = r'''
@@ -82,9 +81,8 @@ static void *bound[8]; static int nbound; static int signals[8];
 void hle_bind_system_event(void *ev, int autoclear) { (void)autoclear; for (int i = 0; i < nbound; i++) if (bound[i] == ev) return; bound[nbound++] = ev; }
 uint64_t hle_system_event_binding(void *ev) { for (int i = 0; i < nbound; i++) if (bound[i] == ev) return (uint64_t)(i + 1); return 0; }
 int hle_signal_system_event_binding(uint64_t b) { if (b) __atomic_add_fetch(&signals[b - 1], 1, __ATOMIC_SEQ_CST); return b != 0; }
-uint32_t hle_hid_connected_npad(void) { return 0x20; }
 void *guest_sym(const char *name) { (void)name; return NULL; }   // for another service
-static int applets, applet_open;
+static int applets, applet_open;   // (these two in place of the library's own: --allow-multiple-definition)
 void dm_applet_enter(const char *name) { applets += !strcmp(name, "amiibo"); applet_open++; }
 void dm_applet_leave(void) { applet_open--; }
 static int sig(int i) { return __atomic_load_n(&signals[i], __ATOMIC_SEQ_CST); }
@@ -106,7 +104,7 @@ static void describe(const char *extra) {
              "today=2026-11-24\nwrites=5\ndir=%s\ntitle=0100000000aa0000\n%s", mii_hex, dir, extra);
 }
 
-// Without PN_AMIIBO=1: the loader finds nothing here (and gives the game hle_sdk16.c's block), the app's calls are refused
+// Without PN_AMIIBO=1: the loader finds nothing here (and gives the game host_os/nfp.rs's answers), the app's calls are refused
 static int off(void) {
     char st[512];
     CHECK(peanuts_amiibo_force("_ZN2nn3nfp10InitializeEv") == NULL, "off: no take-over for the loader");
@@ -262,18 +260,14 @@ def own_entries():
 
 
 class Wiring(unittest.TestCase):
-    def test_upstream_block_stays_whole(self):
-        """hle_sdk16.c is not touched: every game amiibo is off for gets its nfc and nfp block as upstream wrote it"""
-        s = SDK16.read_text(encoding='utf-8')
+    def test_the_hosts_own_answers_stay_apart(self):
+        """host_os/nfp.rs knows nothing of the stand: every game amiibo is off for gets its nfc and nfp answers (test_services_old_c.py compares them with upstream's)"""
+        s = NFP.read_text(encoding='utf-8')
         self.assertNotIn('PN_AMIIBO', s)
-        block = s[s.index('// ---------- nfc: the NFC library beside nfp ----------'):s.index('// ---------- vi: vsync event ----------')]
-        code = ' '.join(re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', block, flags=re.S)).split())   # comments and spacing left out
-        self.assertEqual(hashlib.sha256(code.encode()).hexdigest()[:16], '1bce2e44ac96a9eb',
-                         'the nfc/nfp block of hle_sdk16.c changed: amiibo goes through the stand (host_os/amiibo.rs). If the edit is meant, put the new digest here')
         own = own_entries()
-        theirs = set(re.findall(r'HLE_FORCE\("(_ZN2nn3nf[cp][^"]+)"', s))
+        theirs = re.findall(r'c"(_ZN2nn3nf[cp][^"]+)" =>', s)
         self.assertEqual(len(own), len(set(own)), 'no name twice in the stand\'s table')
-        self.assertEqual(set(own), theirs, 'host_os/amiibo.rs takes over exactly the symbols the upstream block does')
+        self.assertEqual(sorted(own), sorted(theirs), 'host_os/amiibo.rs takes over exactly the symbols host_os/nfp.rs does')
         self.assertNotIn('takeovers!', SRC.read_text(encoding='utf-8'), 'none of them in hle.h\'s table, where the loader would die on the duplicate')
 
     def test_loader_asks_the_stand_first(self):
@@ -332,7 +326,7 @@ class Host(unittest.TestCase):
             exe = t / 'amiibo'
             entries = ', '.join(f'"{name}"' for name in own_entries())
             cc = subprocess.run(['cc', '-O1', '-g', '-Wall', '-Werror', '-Wno-unused-function', '-pthread', '-fsanitize=address,undefined',
-                                 f'-DENTRIES={entries}', '-o', str(exe), str(t / 'harness.c'), str(lib), '-Wl,--gc-sections', '-lpthread', '-ldl', '-lm'],   # the other services' calls into the host go
+                                 f'-DENTRIES={entries}', '-o', str(exe), str(t / 'harness.c'), str(lib), '-Wl,--gc-sections', '-Wl,--allow-multiple-definition', '-lpthread', '-ldl', '-lm'],   # the other services' calls into the host go
                                 capture_output=True, text=True)
             self.assertEqual(cc.returncode, 0, cc.stderr[-4000:])
             env = {k: v for k, v in os.environ.items() if k != 'PN_AMIIBO'}

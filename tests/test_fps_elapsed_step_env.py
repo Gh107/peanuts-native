@@ -22,9 +22,10 @@ class ElapsedStepEnv(unittest.TestCase):
         self.assertIsNone(re.search(r'"[0-9a-f]{32}"', fn), 'no build ID in the frame step settings')
 
     def test_the_frame_limit_asks_whether_the_main_has_the_clock(self):
-        lock = (REPO / 'engine/host/hle_fpslock.c').read_text(encoding='utf-8')
-        limit = lock[lock.index('static int limit_raw(void) {'):]
-        self.assertIn('pn_sched_rate_limit(l, DM_GAME_FPS_LIMIT, hot, DM_GAME_PRESENT_DISPLAY, dm_fps_state || g_fpw_main)', limit[:limit.index('\n}')])
+        lock = (REPO / 'crates/rt-horizon/src/host_os/fps_lock/limit.rs').read_text(encoding='utf-8')
+        limit = lock[lock.index('pub fn limit_now() -> c_int {'):]
+        call = limit[limit.index('pn_sched_rate_limit('):]
+        self.assertIn('!step_page().is_null() || memory::active()', call[:call.index(');')])
 
     def test_the_launcher_says_that_the_game_counts_frames(self):
         activity = ACTIVITY.read_text(encoding='utf-8')

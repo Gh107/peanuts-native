@@ -95,7 +95,7 @@ on_big_stack! {
     shop_product_big "pn_misc_shop_product_bs" shop::product;
 }
 
-// CheckStereoVisionPermission says no: the host has no VR display (pl::BeginVrMode refuses, hle_sdk16.c). The Legend of Zelda: Breath of the
+// CheckStereoVisionPermission says no: the host has no VR display (pl::BeginVrMode refuses, host_os/pl.rs). The Legend of Zelda: Breath of the
 // Wild asks before it turns on the Labo VR mode, clears its flag and stays 2D (as MacNativeGames found on 1.6.0 and 1.9.0).
 takeovers! { pn_hle_misc_force:
     c"_ZN2nn3aoc17CountAddOnContentEv" => add_on_count_big, c"add-on content count: length of the owned index list (DM_AOC_DIR)";

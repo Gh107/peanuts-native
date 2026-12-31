@@ -7,7 +7,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 
 /**
- * The shared-font stand-ins (third_party/fonts, the APK's assets/fonts/): the host serves games the shared fonts from $DM_FONT_DIR (engine/host/hle_sdk16.c), so that text does not depend on
+ * The shared-font stand-ins (third_party/fonts, the APK's assets/fonts/): the host serves games the shared fonts from $DM_FONT_DIR (crates/rt-horizon/src/host_os/pl.rs), so that text does not depend on
  * the phone's own fonts. The standard font, Noto Sans Regular (SIL OFL 1.1), is copied to <files>/fonts/standard.ttf when that file is not the same bytes (an update of the APK replaces it);
  * the button icons' stand-in (build.gradle nxExtFont: packer/make_ext_font.py, its letters from the same Noto Sans) likewise to nintendo_ext.ttf when the APK has it (a build without
  * fontTools has none). Other files in the folder (cjk_sc.ttf, cjk_tc.ttf, cjk_kr.ttf: fonts the player or a later download put there) are left alone. A DM_FONT_DIR line of the player's comes later and wins.

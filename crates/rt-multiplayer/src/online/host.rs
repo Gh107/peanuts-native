@@ -38,7 +38,7 @@ unsafe extern "C" {
     fn module_of(at: *const c_void) -> *const Module;
     /// `hle_thread.c`: the calling thread goes into a wait of the host's (1) or comes back (0).
     safe fn dm_thread_native_wait(entering: c_int);
-    /// `hle_sdk16.c`: the profile's version for main's build, null for a build it does not know.
+    /// `rt-horizon` `host_os/system.rs`: the profile's version for main's build, null for a build it does not know.
     #[cfg(target_os = "android")]
     safe fn dm_main_display_version() -> *const c_char;
 }

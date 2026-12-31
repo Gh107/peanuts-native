@@ -803,7 +803,7 @@ typedef struct PnMemDirtySetup {
 } PnMemDirtySetup;
 
 /**
- * Relocated `main` module geometry passed from `engine/host/hle_fpslock.c`.
+ * Relocated `main` module geometry passed from `crates/rt-horizon/src/host_os/fps_lock.rs`.
  */
 typedef struct PnFbMainImage {
     size_t base;
@@ -814,7 +814,7 @@ typedef struct PnFbMainImage {
 } PnFbMainImage;
 
 /**
- * Frostbite `SimulationTimeSettings` reflection match returned to `engine/host/hle_fpslock.c`.
+ * Frostbite `SimulationTimeSettings` reflection match returned to `crates/rt-horizon/src/host_os/fps_lock/frostbite.rs`.
  */
 typedef struct PnFbSimTimeFound {
     uint64_t rec_off;
@@ -1843,7 +1843,7 @@ int32_t pn_mem_ext_release(struct PnMemExtents *l, uint32_t a, uint32_t n);
 int32_t pn_mem_fb_find_sim_time(const struct PnFbMainImage *main_img, struct PnFbSimTimeFound *out);
 
 /**
- * Per-frame `DM_FB_SET` tick called from `engine/host/hle_fpslock.c`.
+ * Per-frame `DM_FB_SET` tick called from `crates/rt-horizon/src/host_os/fps_lock/frostbite.rs`.
  *
  * Re-reads `DM_FB_SET` via `env_get` every 32 frames, scans `main_img` on a background thread
  * for any newly requested `<Class>.<Field>` entries, applies matching values to live instances,

@@ -269,7 +269,7 @@ Start from a fresh copy of the seed save ([Saves](#saves)). Measured on the PNM-
 
 ## Live control
 
-While the game runs, an agent can change the replay's switches, take screenshots and read frame statistics without restarting it: the launcher sets `DM_CTL=<app files>/ctl.txt` (`/sdcard/Android/data/dev.nxnative.android/files/ctl.txt`), the host reads each line appended to it within 100 ms (`engine/host/hle_hid.c`, the Mac's `DM_CTL`; on Android it starts at the file's end, so an old run's lines are not replayed), and `tools/nxctl.sh` appends a line with adb and prints the log lines that answer it (`[vk] ctl: …`):
+While the game runs, an agent can change the replay's switches, take screenshots and read frame statistics without restarting it: the launcher sets `DM_CTL=<app files>/ctl.txt` (`/sdcard/Android/data/dev.nxnative.android/files/ctl.txt`), the host reads each line appended to it within 100 ms (`crates/rt-horizon/src/host_os/hid/control.rs`, the Mac's `DM_CTL`; on Android it starts at the file's end, so an old run's lines are not replayed), and `tools/nxctl.sh` appends a line with adb and prints the log lines that answer it (`[vk] ctl: …`):
 
 ```sh
 tools/nxctl.sh env DM_VK_DRAW=0          # draws off from the next frame; env DM_VK_DRAW= clears it again

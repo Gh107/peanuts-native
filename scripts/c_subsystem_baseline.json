@@ -152,45 +152,31 @@
       "ceiling": 45,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/android/input_android.c": 802,
-    "engine/host/android/input_android.h": {
-      "ceiling": 128,
-      "exception": "upstream/dev intake 98faea8224"
-    },
-    "engine/host/android/input_map.c": 239,
-    "engine/host/android/input_map.h": 75,
     "engine/host/crash.c": {
       "ceiling": 339,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/dm.h": 203,
-    "engine/host/dm_input.h": 63,
+    "engine/host/dm_input.h": 45,
     "engine/host/dm_mod.h": {
       "ceiling": 59,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/fpslocker_rows.h": 122,
     "engine/host/front.h": 40,
     "engine/host/game_args.h": 11,
     "engine/host/hle.c": 153,
-    "engine/host/hle.h": 92,
+    "engine/host/hle.h": 91,
     "engine/host/hle_codec.c": {
       "ceiling": 351,
       "exception": "upstream/dev intake cd676cc6d6"
     },
     "engine/host/hle_coop.h": 46,
-    "engine/host/hle_fpslock.c": 860,
     "engine/host/hle_friends.c": 103,
-    "engine/host/hle_haptics.h": 13,
-    "engine/host/hle_hid.c": 1085,
     "engine/host/hle_mod.c": 10,
-    "engine/host/hle_oe.c": 472,
-    "engine/host/hle_sdk16.c": 523,
     "engine/host/hle_svc.c": 1038,
     "engine/host/hle_thread.c": 1908,
     "engine/host/loader.c": 1129,
     "engine/host/main.c": 182,
-    "engine/host/motion_fusion.h": 15,
     "engine/host/nup_image.h": 80,
     "engine/host/plat/plat.h": {
       "ceiling": 180,
@@ -239,7 +225,6 @@
       "exception": "upstream/dev intake ba5eb6f58a"
     },
     "engine/host/tests/t_android_imgmem.c": 51,
-    "engine/host/tests/t_android_input.c": 492,
     "engine/host/tests/t_android_linger.c": 20,
     "engine/host/tests/t_android_mapbudget.c": 97,
     "engine/host/tests/t_android_memu.c": 187,
@@ -278,49 +263,32 @@
     "engine/host/tests/t_bigstack.c": 147,
     "engine/host/tests/t_condvar.c": 68,
     "engine/host/tests/t_condvar_stub.c": 20,
-    "engine/host/tests/t_diag_dedup.c": 96,
     "engine/host/tests/t_fps_pace.c": 51,
-    "engine/host/tests/t_fpslock.c": 365,
     "engine/host/tests/t_game_args.c": 19,
     "engine/host/tests/t_gesture.c": 87,
     "engine/host/tests/t_guest_layout.c": 62,
     "engine/host/tests/t_haptics.c": 54,
     "engine/host/tests/t_heap_size.c": 145,
-    "engine/host/tests/t_hid.c": {
-      "ceiling": 813,
-      "exception": "upstream/dev intake ba5eb6f58a; upstream/dev intake cd676cc6d6"
-    },
-    "engine/host/tests/t_hid_stubs.c": {
-      "ceiling": 7,
-      "exception": "upstream/dev intake ba5eb6f58a"
-    },
-    "engine/host/tests/t_language.c": 69,
     "engine/host/tests/t_lockspin.c": 285,
     "engine/host/tests/t_mod.c": {
       "ceiling": 124,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/host/tests/t_motion.c": 114,
+    "engine/host/tests/t_motion.c": 105,
     "engine/host/tests/t_movie_vui.c": 51,
     "engine/host/tests/t_net_coop.c": 131,
     "engine/host/tests/t_net_eventfd.c": 97,
-    "engine/host/tests/t_nfc.c": 86,
-    "engine/host/tests/t_notify_sched.c": 100,
+    "engine/host/tests/t_notify_sched.c": 99,
     "engine/host/tests/t_nro.c": 131,
     "engine/host/tests/t_nvn_progsnap.c": 162,
-    "engine/host/tests/t_oe.c": {
-      "ceiling": 289,
-      "exception": "upstream/dev intake cd676cc6d6"
-    },
     "engine/host/tests/t_opus_hw.c": 143,
     "engine/host/tests/t_pack_modules.c": 37,
     "engine/host/tests/t_pad_motion.c": 73,
-    "engine/host/tests/t_pause_native_wait.c": 359,
-    "engine/host/tests/t_pctl.c": 63,
+    "engine/host/tests/t_pause_native_wait.c": 355,
+    "engine/host/tests/t_pctl.c": 61,
     "engine/host/tests/t_peanuts_audren_svc.c": 55,
     "engine/host/tests/t_peanuts_eoswire.c": 143,
     "engine/host/tests/t_peanuts_fontll.c": 249,
-    "engine/host/tests/t_peanuts_hid_stubs.c": 5,
     "engine/host/tests/t_peanuts_kernel.c": {
       "ceiling": 216,
       "exception": "lock words whose owner is no thread, and those whose owner is one; Switch 2 (Ounce) 6-core CreateThread/SetThreadCoreMask tests"
@@ -328,7 +296,6 @@
     "engine/host/tests/t_peanuts_local.c": 217,
     "engine/host/tests/t_peanuts_lockspin_host.c": 50,
     "engine/host/tests/t_peanuts_nroarena.c": 169,
-    "engine/host/tests/t_peanuts_padgate.c": 83,
     "engine/host/tests/t_peanuts_stopworld.c": 311,
     "engine/host/tests/t_peanuts_syncstress.c": 612,
     "engine/host/tests/t_peanuts_yieldpace.c": 134,
@@ -344,13 +311,9 @@
       "exception": "host test infrastructure: the Rust core libraries linked into a C host test (Makefile RT_LINK), no engine logic"
     },
     "engine/host/tests/t_sa_align.c": 35,
-    "engine/host/tests/t_shared_font.c": {
-      "ceiling": 207,
-      "exception": "upstream/dev intake 15348bac7b (#3923)"
-    },
     "engine/host/tests/t_svc_memory.c": 695,
     "engine/host/tests/t_symbols.c": 108,
-    "engine/host/tests/t_system_event.c": 192,
+    "engine/host/tests/t_system_event.c": 187,
     "engine/host/tests/t_thread_leak.c": 35,
     "engine/host/tests/t_touch.c": 60,
     "engine/host/tests/t_touch_hist.c": 45,
@@ -388,7 +351,7 @@
       "ceiling": 96,
       "exception": "upstream/dev intake ba5eb6f58a"
     },
-    "engine/peanuts/profile/profile_rt.h": 141,
+    "engine/peanuts/profile/profile_rt.h": 140,
     "engine/peanuts/profile/test/dump_const.c": {
       "ceiling": 97,
       "exception": "upstream/dev intake ba5eb6f58a"

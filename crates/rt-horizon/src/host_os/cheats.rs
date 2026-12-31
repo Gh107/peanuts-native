@@ -46,8 +46,6 @@ use std::time::Duration;
 
 unsafe extern "C" {
     safe fn now_ns() -> u64;
-    /// `hle_hid.c`: the buttons held, as the key conditionals read them.
-    safe fn dm_cheats_keys() -> u64;
 }
 
 /// A file with a cheat in it is loaded: the hook of a present leaves before it takes a lock.
@@ -341,7 +339,7 @@ impl Engine {
     /// previous-keys value of C4, which the end of a pass that ran a cheat sets to this pass's keys.
     fn pass(&mut self) {
         let (mut fired, mut ran) = (false, false);
-        pn_hz_cheat_pass_begin(&mut self.vm, dm_cheats_keys());
+        pn_hz_cheat_pass_begin(&mut self.vm, super::hid::cheats_keys());
         self.code.begin(&self.cheats);
         for half in 0..2 {
             for i in 0..self.cheats.len() {

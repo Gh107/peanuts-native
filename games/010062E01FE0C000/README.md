@@ -53,7 +53,7 @@ The `fpslocker` rows apply FPSLocker Warehouse's config for this build (v4, `135
 | `fpslocker_plan` `p21:0x0`, `b5020091` | `main+0x9d6868`, `+0x9d687c` | `adrp x21` / `ldr x21, [x21, #0x1f0]` (the dynamic resolution's table: two modes of three floats, read at `table[mode * 12]`) become `adrp x21` / `add x21, x21, #0` to the plan's data page |
 | `target_offset_f32 2:1`, `frame_offset_ms_f32 5:1`, `5:0.78` | data page `+0x0`, `+0x4`, `+0x8` | mode 0: fps + 2, 1000 / (fps + 5) and 0.78 of it; mode 1 keeps the config's 56, 16.949152, 13 (`d0xc` to `d0x14`) |
 
-The two rate-offset kinds are new in `fpslocker_rows.h` for this config. On the Thor at limit 60: 59.7 to 62 fps, p95 16.8 ms.
+The two rate-offset kinds are new in `host_os/fps_lock/memory.rs` for this config. On the Thor at limit 60: 59.7 to 62 fps, p95 16.8 ms.
 
 ## Found on this game
 

@@ -12,7 +12,7 @@
 
 module_t *g_mod;
 int g_nmod;
-int dm_mods_ready;   // set once every module is mapped and relocated (hle_fpslock.c lock_found)
+int dm_mods_ready;   // set once every module is mapped and relocated (host_os/fps_lock.rs limiters)
 // Stable module addresses live in g_mod; lookup order follows activation, including unload/reload.
 static module_t **g_loaded; static int g_nloaded, g_mod_capacity;
 static pthread_rwlock_t g_modules_mu = PTHREAD_RWLOCK_INITIALIZER;
@@ -220,7 +220,7 @@ static void force_init(void) {
         }
 }
 static void *force_lookup(const char *name) {
-#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets crates/rt-horizon/src/host_os/amiibo.rs's nfc and nfp in place of hle_sdk16.c's; NULL for any other
+#ifdef PN_AMIIBO   // a game the player turned amiibo on for (PN_AMIIBO=1) gets crates/rt-horizon/src/host_os/amiibo.rs's nfc and nfp in place of host_os/nfp.rs's; NULL for any other
     { void *peanuts_amiibo_force(const char *), *pn_hz_count_wrap(const char *, const char *, void *); void *p = peanuts_amiibo_force(name); if (p) return pn_hz_count_wrap("FORCE", name, p); }
 #endif
 #if PLAT_ANDROID   // the online hooks (engine/peanuts/net, Android's host only) win while PN_ONLINE=1
@@ -315,7 +315,7 @@ static void install_fps_state(module_t *m) {
 
 // The settings in the state page, written when the game starts (main.c, after host loading): on iOS the loading runs at app launch, before the launcher has set DM_FPS_TARGET and
 // DM_RENDER_SCALE (Launcher.swift), and nothing reads the page before the game runs
-__attribute__((weak)) void dm_fps_step_fold(void) {}   // hle_fpslock.c; tests that link the loader alone have no limiter
+__attribute__((weak)) void dm_fps_step_fold(void) {}   // host_os/fps_lock/limit.rs; tests that link the loader alone have no limiter
 static int fpslocker_clock_selected(void);   // defined below for every platform (the Mac host had a second definition here)
 void dm_fps_state_apply(void) {
     if (!dm_fps_state) {
@@ -340,7 +340,7 @@ void dm_fps_state_apply(void) {
     // Report the active clock mode in the launch log.
     const char *mode = t == 0 ? "as the game sets it" : dm_fps_elapsed_step() ? "from elapsed time" : "in whole vsyncs decided by the host";
     LOG("%s: frame step %s%s (%s)", g_fps_mod, mode, t && !dm_fps_elapsed_step() ? cap : "", e ? "DM_FPS_TARGET" : "game profile fps_target");
-    // The frame limit (DM_FPS_LIMIT, on Android the profile's fps_limit) caps the step too (hle_fpslock.c dm_fps_step_fold)
+    // The frame limit (DM_FPS_LIMIT, on Android the profile's fps_limit) caps the step too (host_os/fps_lock/limit.rs dm_fps_step_fold)
     if (fpslocker_clock_selected()) { memset(dm_fps_state,0,4); dm_fps_state=NULL; LOG("FPSLocker fractional clock selected; legacy whole-vsync frame step disabled"); return; }
     dm_fps_step_fold();
 }
@@ -1093,7 +1093,7 @@ void load_modules(const char *dir, const char **names, int n) {
     force_init();
     t = now_ns(); for (int i = 0; i < g_nmod; i++) relocate(&g_mod[i]); tr = now_ns() - t;
     xmod_apply_all(mdir, 1);   // and the addresses of another module it keeps as data, over what relocate() wrote there
-    __atomic_store_n(&dm_mods_ready, 1, __ATOMIC_RELEASE);   // hle_fpslock.c: its by-name scans read relocated data
+    __atomic_store_n(&dm_mods_ready, 1, __ATOMIC_RELEASE);   // host_os/fps_lock.rs: its by-name scans read relocated data
     force_check();
     preload_nros(dir, nros);   // mapped now, relocated when the game loads them (host_os/ro.rs)
     { void pn_hz_count_seal(uint64_t); pn_hz_count_seal(now_ns() - g_t0_ns); }   // DM_HLECOUNT: relocation done, seal the counting stub pages as read-only executable

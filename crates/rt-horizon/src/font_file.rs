@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules are based on igawa6's C implementation in engine/host/hle_sdk16.c.
-//! What the host reads of a font file before it serves it as one of the console's shared fonts (`nn::pl`,
-//! `engine/host/hle_sdk16.c`): whether the SDK's font engine can be handed the file, whether it is a variable font, and
-//! the header a shared font has on the console. Which files are tried, the mappings and the log stay in C.
+//! What the host reads of a font file before it serves it as one of the console's shared fonts (`nn::pl`, `host_os/pl.rs`): whether the
+//! SDK's font engine can be handed the file, whether it is a variable font, and the header a shared font has on the console.
 
 use std::ffi::{CStr, c_char};
 use std::ptr;
