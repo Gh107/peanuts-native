@@ -9452,6 +9452,25 @@ uint64_t pn_vkb_tail_pool_reader(void);
 void pn_vkb_tail_settled(uint64_t ns);
 
 /**
+ * Create a presentation slot, or a frame generation slot when both acquire outputs are null.
+ * The replay owns all handles, including any existing pool passed in.
+ *
+ * # Safety
+ *
+ * The Vulkan functions belong to the replay device. Output addresses point to
+ * distinct writable Vulkan handle fields, and the pool is initialized.
+ */
+bool pn_vkb_slot_create(void *pool,
+                        void *command,
+                        void *fence,
+                        void *semaphore,
+                        void *acquire,
+                        PnVkbFn destroy_pool,
+                        PnVkbFn destroy_fence,
+                        PnVkbFn create_semaphore,
+                        PnVkbFn destroy_semaphore);
+
+/**
  * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function
  * is missing.
  *

@@ -2,13 +2,9 @@
 // One submission waits for the game frame and writes the intermediate images. Later presents read them
 // in queue order, so a backend switch or resize must drain that queue before releasing any of them.
 #include "vka.h"
-#include "vka_slot.h"
-#include "../../include/pn_rt_env.h"
 #include "vk_android.h"
 #include "vka_hal.h"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <math.h>
 #ifdef NX_LSFG
@@ -16,17 +12,13 @@
 #endif
 
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
 #define FG_LIVE_BOOL(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? (atomic_load_explicit(&l_->field, memory_order_relaxed) ? 1 : 0) : (def); })
-#define FG_LIVE_I32(field, def) \
-    ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
-#define FG_LIVE_U32(field, def) \
+#define FG_LIVE_INT(field, def) \
     ({ struct PnLiveControls *l_ = vka_rt_live(); l_ ? atomic_load_explicit(&l_->field, memory_order_relaxed) : (def); })
 #else
 #define FG_LIVE_BOOL(field, def) (def)
-#define FG_LIVE_I32(field, def) (def)
-#define FG_LIVE_U32(field, def) (def)
+#define FG_LIVE_INT(field, def) (def)
 #endif
 
 static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 0, g_state, g_force_no_null_desc = -1;   // g_state: 0 off, 1 generating, 2 on and not generating, 3 getting ready, -1 unavailable; g_flow: 0 = auto (HAL recommended)
@@ -431,7 +423,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         if (!rebuilt) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     F.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();   // the game's speed follows its measured rate (host_os/fps_lock/sead.rs gate), not only held by the limiter
-    F.pacer.min_base = (float)FG_LIVE_U32(lsfg_min_fps, 30u);   // its floor (live)
+    F.pacer.min_base = (float)FG_LIVE_INT(lsfg_min_fps, 30u);   // its floor (live)
     // DM_VK_FG_REFRESH_CAP=0: no cap (a driver whose display timing reports a refresh the panel does not run at)
     uint64_t rns = FG_LIVE_BOOL(fg_refresh_cap, 1) ? vka_refresh_ns() : 0;
     uint64_t count = F.pacer.frame_count;
@@ -450,7 +442,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
       was_thr = po.throttled; }
 
     unsigned k = F.fi++ % (unsigned)F.be->slots;
-    if (!F.fr[k].cb && !vka_slot_create(&F.pool, &F.fr[k].cb, &F.fr[k].fence, NULL, NULL)) {
+    if (!F.fr[k].cb && !pn_vkb_slot_create(&F.pool, &F.fr[k].cb, &F.fr[k].fence, NULL, NULL,
+            (PnVkbFn)vk.vkDestroyCommandPool, (PnVkbFn)vk.vkDestroyFence,
+            (PnVkbFn)vk.vkCreateSemaphore, (PnVkbFn)vk.vkDestroySemaphore)) {
         VRED_ONCE("framegen slot allocation failed");
         vka_tex_drop(im);
         F.pacer.frame_count = count; F.pacer.warm_streak = 0; F.pacer.issued = 0; F.pacer.prev_ng = 0;
@@ -491,7 +485,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     // The game frame done on the GPU before the queue lock is taken, as the present's own pre-wait (vka_present.c present_one): on Turnip/KGSL a submission that waits for
     // a timeline value still pending can block inside vkQueueSubmit with the lock held. The time is the game's GPU wait for the pacer (*wait_ns, present_main).
     // DM_VK_PRESENT_PREWAIT=0 turns this off too
-    if (fence && !vka_hung() && FG_LIVE_I32(present_prewait, -1) != 0 && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
+    if (fence && !vka_hung() && FG_LIVE_INT(present_prewait, -1) != 0 && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE)) {
         uint64_t t0 = now_ns(); VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, fence, vka_hang_ns()); *wait_ns = now_ns() - t0;
     }
     // A hang declared during that wait: no submit that waits for a value never signalled while holding the lock. The frame is dropped as a failed submit is
@@ -508,7 +502,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         return 0;
     }
     F.refused = 0;
-    { static int last, left; int d = FG_LIVE_I32(lsfg_dump, 0);   // (see fg_dump)
+    { static int last, left; int d = FG_LIVE_INT(lsfg_dump, 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
       if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }
     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];

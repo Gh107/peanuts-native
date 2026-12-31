@@ -1,9 +1,7 @@
 // The present: ANativeWindow -> VkSurfaceKHR -> FIFO swapchain and present thread (rt-vk-backend swapchain.rs / passes.rs / overlay.rs).
 #include "vka.h"
-#include "vka_slot.h"
 #include "vka_hal.h"
 #include "../../include/pn_scheduler.h"   // the panel's refresh grid, the acquire and wait policy, the picture's rectangle, DM_VK_LATENCY
-#include "../../include/pn_vk_backend.h"
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_gpu.h"
@@ -11,7 +9,6 @@
 #include "game_profile.h"
 #endif
 #if defined(PN_HAS_RT_CONFIG) && PN_HAS_RT_CONFIG
-#include "../../include/pn_engine_config.h"
 static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
     uint32_t bits = atomic_load_explicit(bits_field, memory_order_acquire);
     float f = def;
@@ -25,11 +22,8 @@ static inline float pres_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #define PRES_LIVE() NULL
 #define PRES_LIVE_BOOL(field, def) (def)
 #endif
-#include <android/native_window.h>
 #include <dlfcn.h>
 #include <math.h>
-#include <stdlib.h>
-#include <string.h>
 #include <time.h>
 __attribute__((weak)) void dm_guest_frame_tick(void) {}   // rt-nvn host/frame.rs's present calls it; the host's is in hle_os.c
 __attribute__((weak)) void peanuts_tick(void);   // absent in a build without engine/peanuts
@@ -283,7 +277,9 @@ static int present_one(const pq_item *it) {
     if (!im && !it->src && it->pin) im = vka_tex_ref(it->pin);   // it->pin (DM_VK_PRESENT_BY_STORAGE) only when the serial has no image here either
     g_pfmt = present_fmt(it, im); int ownfmt = im && g_pfmt != pn_tex_raw_unorm_twin(im->f.vk);   // a view in the window texture's format: sampled, never blitted (a blit reads the image's format)
     unsigned k = g_fi++ % NFRAME;
-    if (!g_fr[k].cb && !vka_slot_create(&g_ppool, &g_fr[k].cb, &g_fr[k].fence, &g_fr[k].acq, &g_fr[k].acqf)) {
+    if (!g_fr[k].cb && !pn_vkb_slot_create(&g_ppool, &g_fr[k].cb, &g_fr[k].fence, &g_fr[k].acq, &g_fr[k].acqf,
+            (PnVkbFn)vk.vkDestroyCommandPool, (PnVkbFn)vk.vkDestroyFence,
+            (PnVkbFn)vk.vkCreateSemaphore, (PnVkbFn)vk.vkDestroySemaphore)) {
         VRED_ONCE("present slot allocation failed");
         vka_tex_drop(im);
         return 0;

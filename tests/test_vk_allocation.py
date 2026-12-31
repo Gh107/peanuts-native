@@ -1,4 +1,5 @@
 """Exercise the Vulkan glue with a host compiler and injected failures."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,53 +17,53 @@ def source(name, signature):
 
 
 class TestVulkan(unittest.TestCase):
+    def test_slot_allocation_stays_inside_the_existing_c_budget(self):
+        # The repository check diagnoses new headers before checking line growth.
+        # Check both constraints together for these three translation units.
+        baseline = VK.parents[2] / "scripts/c_subsystem_baseline.json"
+        limits = json.loads(baseline.read_text(encoding="utf-8"))["files"]
+        for name in ("vka_present.c", "vka_framegen.c", "vka_tex.c"):
+            with self.subTest(name=name):
+                source_file = VK / name
+                limit = limits[source_file.relative_to(VK.parents[2]).as_posix()]
+                ceiling = limit["ceiling"] if isinstance(limit, dict) else limit
+                self.assertLessEqual(len(source_file.read_bytes().splitlines()), ceiling)
+                self.assertNotIn(b'"vka_slot.h"', source_file.read_bytes())
+
+    @unittest.skipUnless(shutil.which("rustc"), "requires rustc")
+    def test_present_slot_failures(self):
+        # Run the backend's own test without requiring a linkable Vulkan host.
+        src = VK.parents[2] / "crates/rt-vk-backend/src/texture"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slot_test.rs"
+            path.write_text("".join(f'#[path="{(src / (name + ".rs")).as_posix()}"] mod {name};\n'
+                                    for name in ("vk", "slot")), encoding="utf-8")
+            exe = Path(tmp) / "test.exe"
+            subprocess.run(["rustc", "--edition=2024", "--test", "-Adead_code", str(path), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+        for name in ("vka_framegen.c", "vka_present.c"):
+            self.assertIn("!pn_vkb_slot_create(", (VK / name).read_text(encoding="utf-8"))
+
     def test_allocation(self):
         program = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
-typedef int VkCommandPool, VkCommandBuffer, VkFence, VkSemaphore, VkImageView, vka_img, view_ent;
-typedef struct {int type,flags,queueFamilyIndex,commandPool,level,commandBufferCount;} Info;
-typedef Info VkCommandPoolCreateInfo,VkCommandBufferAllocateInfo,VkFenceCreateInfo,VkSemaphoreCreateInfo;
-enum { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-       VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-       VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,VK_FENCE_CREATE_SIGNALED_BIT,VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-static int calls,fail,live;
-static int make(int d,const Info *i,void *p,int *out) {
-    *out=++calls;
-    if (calls==fail) { *out=-1; return -1; }
-    live++; return 0;
-}
-static int alloc_cb(int d,const Info *i,int *out) {return make(d,i,NULL,out);}
+typedef int VkImageView, vka_img, view_ent;
+static int live;
 static void drop(int d,int h,void *p) {assert(h>0); live--;}
-static struct {int dev,qf;} V;
-typedef int (*Create)(int,const Info *,void *,int *);
-typedef void (*Destroy)(int,int,void *);
-static struct {
-    Create vkCreateCommandPool,vkCreateFence,vkCreateSemaphore;
-    Destroy vkDestroyCommandPool,vkDestroyFence,vkDestroySemaphore,vkDestroyImageView;
-    int (*vkAllocateCommandBuffers)(int,const Info *,int *);
-} vk={make,make,make,drop,drop,drop,drop,alloc_cb};
+static struct {int dev;} V;
+static struct { void (*vkDestroyImageView)(int,int,void *); } vk={drop};
 #define realloc(p,n) NULL
 #define malloc(n) NULL
 PRODUCTION
 int main(void) {
-    for(int present=0;present<=1;present++) for(int shared=0;shared<=1;shared++)
-        for(fail=1;fail<=3+2*present-shared;fail++) {
-            int pool=shared?99:0, cb=0, fence=0, sem=0, acq=0;
-            calls=live=0;
-            assert(!vka_slot_create(&pool,&cb,&fence,present?&sem:NULL,present?&acq:NULL));
-            assert(!live && !cb && !fence && !sem && !acq && pool==(shared?99:0));
-            assert(vka_slot_create(&pool,&cb,&fence,present?&sem:NULL,present?&acq:NULL));
-            assert(pool && cb && fence && (!present || (sem && acq)));
-        }
     live=1; assert(!view_record(1) && !live);
     int cap=1; vka_img *old[1]={0}, **p=old;
     assert(!grow_live_index(&p,&cap,5) && p==old && cap==1);
 }
 """
-        program = program.replace("PRODUCTION", source("vka_slot.h", "static inline int vka_slot_create")
-                                  + source("vka_tex.c", "static int grow_live_index(")
+        program = program.replace("PRODUCTION", source("vka_tex.c", "static int grow_live_index(")
                                   + source("vka_tex.c", "static view_ent *view_record("))
         code = (VK / "vka_tex.c").read_text(encoding="utf-8")
         self.assertIn("linear ? g_live[j] : by[j]", code)
