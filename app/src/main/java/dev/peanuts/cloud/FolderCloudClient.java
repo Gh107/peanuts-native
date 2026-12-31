@@ -53,9 +53,10 @@ public final class FolderCloudClient {
 
     public List<CloudSaveEntry> list(String uid) throws IOException {
         File dir = userDir(uid);
-        if (!dir.isDirectory()) return Collections.emptyList();
+        if (!root.isDirectory()) throw new IOException("Synced folder unavailable");
+        if (Files.notExists(dir.toPath())) return Collections.emptyList();
         File[] files = dir.listFiles();
-        if (files == null) return Collections.emptyList();
+        if (files == null) throw new IOException("Could not list the synced folder");
         List<CloudSaveEntry> out = new ArrayList<>();
         for (File f : files) {
             if (!f.isFile()) continue;

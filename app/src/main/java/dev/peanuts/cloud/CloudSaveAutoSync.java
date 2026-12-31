@@ -64,14 +64,12 @@ public final class CloudSaveAutoSync {
             if (!local.exists || local.running || local.busy || local.sha256.isEmpty()) return;
 
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
-            if (!lr.ok) {
+            Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
+            if (remotes == null) {
                 Log.w(TAG, "auto-sync list skipped (" + backend.id() + "): " + lr.errorCode);
                 return;
             }
-            CloudSaveEntry remote = null;
-            for (CloudSaveEntry e : lr.value) {
-                if (e.titleId.equalsIgnoreCase(titleId)) { remote = e; break; }
-            }
+            CloudSaveEntry remote = remotes.get(titleId.toUpperCase(java.util.Locale.ROOT));
             File ledgerFile = CloudSaveStore.ledgerFile(app, backend.id(), uid);
             Map<String, CloudSaveState.LedgerEntry> ledger = CloudSaveLedger.load(ledgerFile);
             CloudSaveState.LocalSnapshot snap = new CloudSaveState.LocalSnapshot(

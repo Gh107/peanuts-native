@@ -33,6 +33,15 @@ class CloudSavesJvm(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_bulk_upload_exits_before_ledger_or_put_on_unknown_listing(self):
+        hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
+        bulk = hub[hub.index('    private static void uploadAllNewer('):]
+        listing = bulk.index('CloudSaveState.listed(lr.ok, lr.value)')
+        guard = bulk.index('if (remotes == null)', listing)
+        stop = bulk.index('return;', guard)
+        for action in ('CloudSaveLedger.load(', 'SaveCloudBridge.exportZip(', 'backend.upload('):
+            self.assertLess(stop, bulk.index(action))
+
     def test_provider_scoped_view_does_not_change_global_default(self):
         acc = (ROOT / 'app/src/main/java/dev/peanuts/online/AccountPage.java').read_text(encoding='utf-8')
         self.assertIn('CloudSavesHubPage.openProvider(a, provider.id(), uid, u.name)', acc)

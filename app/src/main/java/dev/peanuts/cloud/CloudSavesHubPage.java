@@ -349,11 +349,22 @@ public final class CloudSavesHubPage {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
+            Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
+            if (remotes == null) {
+                UI.post(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    listBox.removeAllViews();
+                    if (!lr.ok && "MISSING_PERMISSION".equals(lr.errorCode) && !backend.permissionAction().isEmpty()) {
+                        listBox.addView(permissionCard(a, backend, uid, redraw), PUi.fill());
+                        return;
+                    }
+                    listBox.addView(PUi.small(a, lr.message.isEmpty() ? CloudSaveText.LIST_FAILED : lr.message));
+                });
+                return;
+            }
             List<SaveCloudBridge.GameInfo> lib = SaveCloudBridge.libraryGames(app);
             Map<String, String> names = new LinkedHashMap<>();
             for (SaveCloudBridge.GameInfo g : lib) names.put(g.titleId, g.name);
-            Map<String, CloudSaveEntry> remotes = new LinkedHashMap<>();
-            if (lr.ok) for (CloudSaveEntry e : lr.value) remotes.put(e.titleId.toUpperCase(Locale.ROOT), e);
             Map<String, CloudSaveState.LedgerEntry> ledger = CloudSaveLedger.load(CloudSaveStore.ledgerFile(app, backend.id(), uid));
 
             Map<String, String[]> rows = new LinkedHashMap<>(); // tid -> [name, subtitle]
@@ -375,11 +386,6 @@ public final class CloudSavesHubPage {
             UI.post(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 listBox.removeAllViews();
-                if (!lr.ok && "MISSING_PERMISSION".equals(lr.errorCode) && !backend.permissionAction().isEmpty()) {
-                    listBox.addView(permissionCard(a, backend, uid, redraw), PUi.fill());
-                    return;
-                }
-                if (!lr.ok) PUi.add(listBox, PUi.small(a, lr.message), 4);
                 if (rows.isEmpty()) {
                     listBox.addView(PUi.small(a, CloudSaveText.NO_SAVES_FOUND));
                     return;
@@ -408,8 +414,14 @@ public final class CloudSavesHubPage {
         new Thread(() -> {
             int uploaded = 0, conflicts = 0, failed = 0;
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
-            Map<String, CloudSaveEntry> remotes = new LinkedHashMap<>();
-            if (lr.ok) for (CloudSaveEntry e : lr.value) remotes.put(e.titleId.toUpperCase(Locale.ROOT), e);
+            Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
+            if (remotes == null) {
+                UI.post(() -> {
+                    try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
+                    Toasts.makeText(app, lr.message.isEmpty() ? CloudSaveText.LIST_FAILED : lr.message, Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
             File ledgerFile = CloudSaveStore.ledgerFile(app, backend.id(), uid);
             Map<String, CloudSaveState.LedgerEntry> ledger = CloudSaveLedger.load(ledgerFile);
             for (SaveCloudBridge.GameInfo g : SaveCloudBridge.libraryGames(app)) {

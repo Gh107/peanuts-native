@@ -7,6 +7,17 @@ import java.util.Map;
 public final class CloudSaveState {
     private CloudSaveState() {}
 
+    /** Only a complete listing can establish that a title is missing. */
+    static Map<String, CloudSaveEntry> listed(boolean ok, java.util.List<CloudSaveEntry> entries) {
+        if (!ok || entries == null) return null;
+        Map<String, CloudSaveEntry> index = new LinkedHashMap<>();
+        for (CloudSaveEntry entry : entries) {
+            if (entry == null || !CloudSaveEntry.validTitleId(entry.titleId)
+                    || index.put(entry.titleId, entry) != null) return null;
+        }
+        return index;
+    }
+
     public enum Status {
         EMPTY,
         LOCAL_ONLY,

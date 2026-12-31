@@ -20,6 +20,7 @@ public final class CloudSaveText {
     public static final String AUTO_UPLOAD_LINE = "Uploads only when the local save is newer and has no conflict. Off by default.";
     public static final String WIFI_ONLY = "Wi-Fi only";
     public static final String WIFI_ONLY_LINE = "Skip automatic uploads on mobile data.";
+    public static final String LIST_FAILED = "Could not check cloud saves. Try again.";
     public static final String CHECK_ALL = "Check all";
     public static final String UPLOAD_ALL_NEWER = "Upload newer";
     public static final String CONFIGURE = "Configure";

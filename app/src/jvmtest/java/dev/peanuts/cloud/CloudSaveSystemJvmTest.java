@@ -35,6 +35,9 @@ public final class CloudSaveSystemJvmTest {
     private static final String UID = "0123456789abcdef0123456789abcdef";
 
     private static void testThreeWaySync() {
+        check(CloudSaveState.listed(false, Collections.emptyList()) == null, "failed listing is unknown");
+        check(CloudSaveState.listed(true, null) == null, "missing response is unknown");
+        check(CloudSaveState.listed(true, Collections.emptyList()).isEmpty(), "confirmed empty");
         CloudSaveState.LocalSnapshot l1 = new CloudSaveState.LocalSnapshot(H1, 100, 3, 1000);
         CloudSaveState.LocalSnapshot l2 = new CloudSaveState.LocalSnapshot(H2, 120, 4, 2000);
         CloudSaveEntry r1 = new CloudSaveEntry(TID, 100, 1000, H1, "Thor", 3, "");
@@ -135,6 +138,15 @@ public final class CloudSaveSystemJvmTest {
         try {
             FolderCloudClient fc = new FolderCloudClient(tmp);
             check(fc.usable(), "folder usable");
+            check(fc.list(UID).isEmpty(), "new user");
+            File blocked = new File(tmp, UID);
+            Files.write(blocked.toPath(), new byte[0]);
+            try {
+                fc.list(UID);
+                throw new AssertionError("unreadable listing must not authorize upload");
+            } catch (IOException expected) {
+                Files.delete(blocked.toPath());
+            }
             byte[] zip = "PK-folder-test-archive".getBytes(StandardCharsets.UTF_8);
             File archive = Files.createTempFile("upload-", ".zip").toFile();
             archive.deleteOnExit();
