@@ -127,7 +127,7 @@ impl GwFilt {
         }
     }
 
-    fn add(&self, lo: u64, hi: u64) {
+    fn add(&self, refs: &mut [u32], lo: u64, hi: u64) {
         if hi <= lo {
             return;
         }
@@ -136,6 +136,10 @@ impl GwFilt {
             let c1 = (hi - 1) >> 16;
             for c in c0..=c1 {
                 let b = (c as usize) & (GW_BM_BITS - 1);
+                refs[b] += 1;
+                if refs[b] != 1 {
+                    continue;
+                }
                 let word = &self.bm[b >> 6];
                 let old = word.load(Ordering::Relaxed);
                 word.store(old | (1u64 << (b & 63)), Ordering::Release);
@@ -155,6 +159,33 @@ impl GwFilt {
                 self.nwide.store((nw + 1) as i32, Ordering::Release);
             } else {
                 self.ovf.store(1, Ordering::Release);
+            }
+        }
+    }
+
+    /// The writer holds the ledger lock. Aliases and overlapping ranges keep
+    /// their bit until the last reference leaves. Wide ranges can subsume
+    /// other table entries, so removing one requires rebuilding this filter.
+    fn drain<'a>(
+        &self,
+        refs: &mut [u32],
+        removed: impl Iterator<Item = &'a PnGwEntryView>,
+        refill: impl FnOnce(&Self, &mut [u32]),
+    ) {
+        for w in removed {
+            if w.hi - w.lo > GW_WIDE_BYTES {
+                refs.fill(0);
+                self.rebuild(|f| refill(f, refs));
+                return;
+            }
+            for c in (w.lo >> 16)..=((w.hi - 1) >> 16) {
+                let b = (c as usize) & (GW_BM_BITS - 1);
+                refs[b] -= 1;
+                if refs[b] == 0 {
+                    let word = &self.bm[b >> 6];
+                    let old = word.load(Ordering::Relaxed);
+                    word.store(old & !(1u64 << (b & 63)), Ordering::Release);
+                }
             }
         }
     }
@@ -355,24 +386,46 @@ impl SpanIndex {
         }
     }
 
-    fn drop_pos(v: &mut Vec<u32>, x: u32) {
-        for k in (0..v.len()).rev() {
-            if v[k] == x {
-                v.swap_remove(k);
-                return;
+    /// Positions are appended in order. Coalescing removes a suffix in reverse
+    /// order before reinserting it. The first visit to a shared cell can therefore
+    /// drop the entire prefix, even when the rolling origin wraps.
+    fn remove_prefix(&mut self, prefix: u32, lo: u64, hi: u64) -> usize {
+        let origin = self.origin;
+        let trim = |v: &mut Vec<u32>| {
+            if v.first().is_some_and(|p| p.wrapping_sub(origin) < prefix) {
+                let n = v.partition_point(|p| p.wrapping_sub(origin) < prefix);
+                v.drain(..n);
+                1
+            } else {
+                0
+            }
+        };
+        let Some((c0, c1)) = self.cells(lo, hi) else {
+            return trim(&mut self.wide);
+        };
+        let mut changed = 0;
+        for c in c0..=c1 {
+            if let Some(idx) = self.find(c) {
+                changed += trim(&mut self.table[idx].pos);
             }
         }
+        changed
     }
 
     fn remove(&mut self, i: u32, lo: u64, hi: u64) {
         let i = i.wrapping_add(self.origin);
+        let pop = |v: &mut Vec<u32>| {
+            if v.last() == Some(&i) {
+                v.pop();
+            }
+        };
         let Some((c0, c1)) = self.cells(lo, hi) else {
-            Self::drop_pos(&mut self.wide, i);
+            pop(&mut self.wide);
             return;
         };
         for c in c0..=c1 {
             if let Some(idx) = self.find(c) {
-                Self::drop_pos(&mut self.table[idx].pos, i);
+                pop(&mut self.table[idx].pos);
             }
         }
     }
@@ -545,7 +598,9 @@ struct GwInner {
     entries: Vec<GwEntry>,
     retired: Vec<GwEntry>,
     retired_max_fence: u64,
-    stale_filters: usize,
+    // Writer-only ownership of the two lock-free chunk bitmaps.
+    chunk_refs: Vec<u32>,
+    tbuf_refs: Vec<u32>,
     compact_done: u64,
     next_compact_len: usize,
     next_seq: u64,
@@ -562,7 +617,8 @@ impl GwInner {
             entries: Vec::new(),
             retired: Vec::new(),
             retired_max_fence: 0,
-            stale_filters: 0,
+            chunk_refs: vec![0; GW_BM_BITS],
+            tbuf_refs: vec![0; GW_BM_BITS],
             compact_done: 0,
             next_compact_len: GW_MID_DRAIN_LEN + 1,
             next_seq: 1,
@@ -610,7 +666,7 @@ impl GwInner {
     }
 
     fn unindex_from(&mut self, from: usize) {
-        for j in from..self.entries.len() {
+        for j in (from..self.entries.len()).rev() {
             let e = &self.entries[j];
             self.gwix_all.remove(j as u32, e.lo, e.hi);
             if e.is_tbuf() {
@@ -829,7 +885,7 @@ impl PnTexGw {
                     inner.next_seq = inner.next_seq.saturating_add(1);
                     self.seq.store(inner.next_seq, Ordering::Release);
                     if value != 0 && w.value == 0 {
-                        self.gwtbf.add(dst, end);
+                        self.gwtbf.add(&mut inner.tbuf_refs, dst, end);
                         self.tb_count.fetch_add(1, Ordering::Release);
                     }
                     w.value |= value;
@@ -911,10 +967,10 @@ impl PnTexGw {
             queued: false,
         });
         let new_len = inner.entries.len();
-        self.gwf.add(dst, end);
+        self.gwf.add(&mut inner.chunk_refs, dst, end);
         inner.index_from(new_len - 1);
         if is_tb {
-            self.gwtbf.add(dst, end);
+            self.gwtbf.add(&mut inner.tbuf_refs, dst, end);
             self.tb_count.fetch_add(1, Ordering::Release);
         }
         self.seq.store(inner.next_seq, Ordering::Release);
@@ -964,7 +1020,7 @@ impl PnTexGw {
             queued: false,
         });
         let new_len = inner.entries.len();
-        self.gwf.add(dst, end);
+        self.gwf.add(&mut inner.chunk_refs, dst, end);
         inner.index_from(new_len - 1);
         self.seq.store(inner.next_seq, Ordering::Release);
         self.len.store(new_len as i32, Ordering::Release);
@@ -1433,10 +1489,10 @@ impl PnTexGw {
                 && prefix < inner.entries.len() / 2
                 && !inner.entries[prefix..].iter().any(complete)
             {
-                for (i, e) in inner.entries.drain(..prefix).enumerate() {
-                    inner.gwix_all.remove(i as u32, e.lo, e.hi);
+                for e in inner.entries.drain(..prefix) {
+                    inner.gwix_all.remove_prefix(prefix as u32, e.lo, e.hi);
                     if e.is_tbuf() {
-                        inner.gwix_tb.remove(i as u32, e.lo, e.hi);
+                        inner.gwix_tb.remove_prefix(prefix as u32, e.lo, e.hi);
                         tb_dropped += 1;
                     }
                     drained.push(e.to_view());
@@ -1472,24 +1528,22 @@ impl PnTexGw {
             .len()
             .saturating_add(GW_MID_DRAIN_LEN / 2)
             .max(GW_MID_DRAIN_LEN + 1);
-        // The filters only rule out misses. Extra bits are safe until enough removals
-        // justify a rebuild. Never skip publication of the exact lengths or the span indexes.
-        inner.stale_filters = inner.stale_filters.saturating_add(drained.len());
-        if inner.stale_filters >= (inner.entries.len() + inner.retired.len()) / 4 {
-            inner.stale_filters = 0;
-            self.gwf.rebuild(|f| {
+        self.gwf
+            .drain(&mut inner.chunk_refs, drained.iter(), |f, refs| {
                 for e in inner.retired.iter().chain(inner.entries.iter()) {
-                    f.add(e.lo, e.hi);
+                    f.add(refs, e.lo, e.hi);
                 }
             });
-            self.gwtbf.rebuild(|f| {
-                for e in inner.retired.iter().chain(inner.entries.iter()) {
-                    if e.is_tbuf() {
-                        f.add(e.lo, e.hi);
-                    }
+        let tbufs = drained
+            .iter()
+            .filter(|e| e.kind == GwKind::Opaque as u32 && e.value != 0);
+        self.gwtbf.drain(&mut inner.tbuf_refs, tbufs, |f, refs| {
+            for e in inner.retired.iter().chain(inner.entries.iter()) {
+                if e.is_tbuf() {
+                    f.add(refs, e.lo, e.hi);
                 }
-            });
-        }
+            }
+        });
         self.len
             .store(inner.entries.len() as i32, Ordering::Release);
         drained
@@ -1625,6 +1679,50 @@ mod tests {
             )
         };
         assert_eq!(buf.as_deref(), Some(&second[..]));
+    }
+
+    #[test]
+    fn overlapping_prefix_compacts_each_position_list_only_once() {
+        for (size, cells) in [(65536, 16), (1 << 24, 1)] {
+            let mut ix = SpanIndex::new(GWIX_SHIFT, GWIX_MAX_CELLS);
+            ix.origin = u32::MAX - 100;
+            for i in 0..4096 {
+                ix.insert(i, 0, size);
+            }
+            let changed: usize = (0..2047).map(|_| ix.remove_prefix(2047, 0, size)).sum();
+            assert_eq!(changed, cells);
+            ix.origin = ix.origin.wrapping_add(2047);
+            for list in ix.table.iter().map(|s| &s.pos).chain([&ix.wide]) {
+                if !list.is_empty() {
+                    assert_eq!(list.len(), 4096 - 2047);
+                    assert_eq!(list[0], ix.origin);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_drains_clear_both_filters_only_after_the_last_alias() {
+        let gw = PnTexGw::new();
+        let alias = (GW_BM_BITS as u64) << 16;
+        // SAFETY: no other thread uses the ledger.
+        unsafe {
+            for addr in [0x10000, 0x10000 + alias] {
+                gw.add_locked(GwKind::Opaque, addr, 65537, 0, 1, None);
+                gw.commit_locked(if addr < alias { 1 } else { 2 });
+            }
+            for i in 3..256 {
+                gw.add_locked(GwKind::Opaque, i << 16, 32, 0, 1, None);
+            }
+            for done in 1..=2 {
+                assert_eq!(gw.drain_done_locked(done).len(), 1);
+                for addr in [0x10000, 0x20000] {
+                    assert_eq!(gw.may_hit(addr, 1), done == 1);
+                    assert_eq!(gw.tbuf_may_hit(addr, 1), done == 1);
+                }
+                assert!(gw.tbuf_may_hit(0x30000, 1));
+            }
+        }
     }
 
     #[test]
