@@ -650,6 +650,7 @@ DM_VK_RG_SHADOW	developer	Diagnostics			text			both
 DM_VK_ROBUST_BUFFER	developer	Performance			text		1 with Mali's system driver, 0 with others	both						
 DM_VK_ROWS	developer	Graphics			text			both						
 DM_VK_RP_AREA	developer	Graphics			text			both						
+DM_VK_RS_PAIR_RECHECK	friendly	Graphics	Resolution scale consistency	a dark grid appears or flashes after closing inventory below 1x scale. May increase CPU usage	toggle	Off=0;On=1	Off	game				01007EF00011E000		
 DM_VK_RT_LOG	developer	Diagnostics			text			both						
 DM_VK_RT_LOG_LINES	developer	Diagnostics			text			both						
 DM_VK_SAMP_LOG	developer	Diagnostics			text			both						

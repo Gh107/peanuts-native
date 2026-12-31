@@ -2503,6 +2503,10 @@ typedef struct PnDrawConfig {
      */
     int32_t range_watch_len;
     /**
+     * `DM_VK_RS_PAIR_RECHECK`: recheck denied color and depth pairs when downscaling.
+     */
+    bool rs_pair_recheck;
+    /**
      * `DM_VK_CLASSIC_RP`: `-1` = policy default (`gpu.render_pass == ClassicRp`), `0` = dynamic, `1` = classic.
      */
     int32_t classic_rp;

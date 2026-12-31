@@ -162,6 +162,22 @@ impl PnTexRsDeny {
     }
 }
 
+/// Recheck an already reduced colour/depth pair against later uses at 1x.
+/// Normally both shapes must be denied. A float depth pass can also write
+/// depth as R32 colour. Its D32 denial alone must bring both back to 1x
+/// or the two representations sample different grids after a pass change.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_tex_rs_pair_denied(
+    t: &PnTexRsDeny,
+    color: PnTexRsShape,
+    depth: PnTexRsShape,
+) -> bool {
+    const R32_SFLOAT: u32 = 100;
+    const D32_SFLOAT: u32 = 126;
+    let denied = |s: PnTexRsShape| t.has(s.w, s.h, s.fmt, s.flags);
+    denied(depth) && ((color.fmt == R32_SFLOAT && depth.fmt == D32_SFLOAT) || denied(color))
+}
+
 /// Whether the shape is kept at 1x.
 ///
 /// # Safety
@@ -359,6 +375,36 @@ mod tests {
                 assert!(hi - lo <= 1, "{w} at {q}: {lo} to {hi}");
             }
         }
+    }
+
+    #[test]
+    fn late_pair_denial_requires_exact_shapes_except_for_float_depth_color() {
+        let mut t = PnTexRsDeny {
+            n: 0,
+            e: [PnTexRsShape::default(); PN_TEX_RS_DENY_MAX],
+        };
+        let color = PnTexRsShape {
+            w: 800,
+            h: 450,
+            fmt: 37,
+            flags: 8,
+            why: 0,
+        };
+        let depth = PnTexRsShape { fmt: 126, ..color };
+        let float = PnTexRsShape { fmt: 100, ..color };
+        assert!(!pn_tex_rs_pair_denied(&t, float, depth));
+        t.e[0] = depth;
+        t.n = 1;
+        assert!(pn_tex_rs_pair_denied(&t, float, depth));
+        assert!(!pn_tex_rs_pair_denied(&t, color, depth));
+        t.e[1] = color;
+        t.n = 2;
+        assert!(pn_tex_rs_pair_denied(&t, color, depth));
+        let other = PnTexRsShape { flags: 0, ..depth };
+        assert!(!pn_tex_rs_pair_denied(&t, color, other));
+        assert!(!pn_tex_rs_pair_denied(&t, float, other));
+        t.e[0].fmt = 124;
+        assert!(!pn_tex_rs_pair_denied(&t, float, t.e[0]));
     }
 
     #[test]

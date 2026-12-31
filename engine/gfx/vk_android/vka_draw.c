@@ -836,6 +836,10 @@ static int rp_area_fits(const p_scissor *sc, int has_sc, const vka_dstate *d, co
     int64_t x0_, y0_, x1, y1; rs_sc(sc, R.rsc, &x0_, &y0_, &x1, &y1);   // PEANUTS: in the pass's pixels (DM_RES_SCALE; the game's own at 1x, as before)
     return pn_vkb_area_fits(x1, y1, (const uint32_t[]){R.area.extent.width, R.area.extent.height}, (const uint32_t[]){R.full_w, R.full_h}, has_rt ? rt : NULL, g_rg_rules);
 }
+extern int vka_tex_rs_pair_denied(PnTexRsShape color, PnTexRsShape depth);
+static PnTexRsShape rs_shape(const vka_img *im) {
+    return (PnTexRsShape){im->d.width, im->d.height, im->f.vk, im->d.flags, 0};
+}
 // PEANUTS begin: resolution scale (vka_tex.c vka_resscale.inc). The targets of a pass are all scaled or all at 1x: all scaled when each is scaled already or can be
 // (then those that are not yet are scaled here, their first use as a target), else every scaled one goes back to 1x for good (RS_WHY_PASS_MIX; a pass whose targets
 // differ in size would draw into a corner of the larger). Asked before a pass opens and before a clear of the bound targets measures its rectangle; an open pass
@@ -845,14 +849,19 @@ int vka_rp_rs(const p_set_rt *rt, int has_rt) {
     g_rs_forced = 0;
     if (!vka_rs_on() || !has_rt || !rt || !g_cb) return 0;
     if (R.on) return R.rsc;   // (the callers end a pass over other targets first)
+    vka_img *depth = NULL;
     vka_img *im[9]; int n = 0, all = 1, any = 0, could = 0, nc = rt->n < 8 ? rt->n : 8;
     for (int i = 0; i <= nc; i++) {
         const tex_t *t = i < nc ? rt->color[i] : rt->depth; vka_img *x = t ? vka_tex_get(t, g_cb) : NULL;
         if (!x) continue;
+        if (i == nc) depth = x;
         im[n++] = x;
         if (x->rsc) any = 1; else if (vka_tex_rs_can(x)) could = 1; else all = 0;
     }
     if (!n || (!any && !could)) return 0;      // nothing here is or can be scaled
+    // A later use can deny a shape after these images were scaled. Recheck before the fast path.
+    if (all && !could && n == 2 && depth && vka_rs_q < PN_TEX_RS_ONE &&
+        DRAW_CFG_GET(rs_pair_recheck, 0) && vka_tex_rs_pair_denied(rs_shape(im[0]), rs_shape(depth))) all = 0;
     if (all && !could) return 1;               // all scaled already
     if (!all && !any) { g_rs_forced = 1; return 0; }
     if (PC.n) pc_flush();                      // clears waiting for these targets measured their rectangles at the scale the targets had

@@ -28,6 +28,10 @@ Rows you set are written into the log of the next run (`[adv]` lines), so a shar
 - **When to toggle:** raise it when the picture is too soft, lower it when the game is too slow.
 - **Default:** Auto, which is 50 %.
 
+### Resolution scale consistency
+
+For Breath of the Wild only. If a dark grid appears on the ground or flashes when closing the inventory below 1x resolution scale, select **On** and restart the game. Some effects will render at 1x, which may reduce performance. Auto leaves the correction off.
+
 ### Mesh prepass workaround
 - **What it does:** draws some depth-only model passes another way, a workaround for spikes and flicker on models with Qualcomm's driver.
 - **When to toggle:** when the picture shows spikes or flicker on models.

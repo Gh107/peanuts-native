@@ -41,7 +41,6 @@ static const char *const g_rs_why[RS_WHY_N] = {"its pass has a target that canno
                                                "a copy with an unscaled image that a blit cannot convert", "a multisample resolve into it", "a shader fetches from it by pixel beside unscaled textures",
                                                "an upscaler stand-in reads or writes it", "its storage is uploaded into it"};
 static const char *const g_rs_short[RS_WHY_N] = {"pass mix", "B2T", "T2B", "storage", "copy kind", "resolve", "fetch mix", "stand-in", "upload"};
-
 static int rs_blit_ok(VkFormat f) { VkFormatFeatureFlags ff = feats(f); return (ff & VK_FORMAT_FEATURE_BLIT_SRC_BIT) && (ff & VK_FORMAT_FEATURE_BLIT_DST_BIT); }
 // The device's start (vka_tex_init): the factor, and which depth formats can be blitted, said in every run so the first log of a device
 // tells whether a depth target keeps its content when it changes scale
@@ -124,6 +123,7 @@ int rs_set_locked(vka_img *im, VkCommandBuffer cb, int up, int why, int self) {
     rs_event(im, up, why, ow, oh, content);
     return 1;
 }
+int vka_tex_rs_pair_denied(PnTexRsShape color, PnTexRsShape depth) { pthread_mutex_lock(&g_tmu); int denied = pn_tex_rs_pair_denied(&g_rs_deny, color, depth) && rs_blit_ok(color.fmt) && rs_blit_ok(depth.fmt); pthread_mutex_unlock(&g_tmu); return denied; }
 int vka_tex_rs_can(vka_img *im) { if (!im || im->rs_no) return 0;   // (rs_no is set on the recording thread only, which is the one asking, as rsc in vka_tex_rs_up: a target that cannot be scaled costs a pass no lock)
     pthread_mutex_lock(&g_tmu); int r = rs_can_locked(im); pthread_mutex_unlock(&g_tmu); return r; }
 int vka_tex_rs_up(vka_img *im, VkCommandBuffer cb) {

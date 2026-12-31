@@ -2486,6 +2486,16 @@ uint64_t pn_tex_rs_bytes(uint64_t bytes,
                          uint32_t q);
 
 /**
+ * Recheck an already reduced colour/depth pair against later uses at 1x.
+ * Normally both shapes must be denied. A float depth pass can also write
+ * depth as R32 colour. Its D32 denial alone must bring both back to 1x
+ * or the two representations sample different grids after a pass change.
+ */
+bool pn_tex_rs_pair_denied(const struct PnTexRsDeny *t,
+                           struct PnTexRsShape color,
+                           struct PnTexRsShape depth);
+
+/**
  * Whether the shape is kept at 1x.
  *
  * # Safety

@@ -18,6 +18,15 @@ public final class AdvancedTableJvmTest {
         for (AdvancedTable.Row r : rows) check(meanings.containsKey(r.name), r.name + " has a meaning");
         check("Keeps it.".equals(AdvancedTable.meanings("DM_VK_X\tswitch\tKeeps it.\t3\t1\t2027-01-04\n").get("DM_VK_X")), "a default gate's row: the meaning without its gate columns");
 
+        String pair = "DM_VK_RS_PAIR_RECHECK";
+        AdvancedTable.Row row = AdvancedTable.find(rows, pair);
+        check(row != null && "01007EF00011E000".equals(row.games), "BotW only");
+        AdvancedTable.Row scale = AdvancedTable.find(AdvancedTable.visible(rows, row.games, false, "grid"), pair);
+        check(scale != null && scale.editable() && scale.accepts("0") && scale.accepts("1")
+                && "Off".equals(scale.deflt), "BotW resolution scale defaults off");
+        check(AdvancedTable.find(AdvancedTable.visible(rows, null, true, pair), pair) == null, "no global scale workaround");
+        check(AdvancedTable.find(AdvancedTable.visible(rows, "other", true, pair), pair) == null, "hidden for other games");
+
         // a game-only friendly row, for one Switch 1 title ID, stands in for a friendly row of this form
         String head = "name\ttier\tarea\tlabel\ttry_if\ttype\tchoices\tdefault\tscope\twarn\towner\tprofile_key\tgames\tfixes\treason\n";
         AdvancedTable.Row q = AdvancedTable.find(AdvancedTable.parse(head + "DM_GFX_QUALITY\tfriendly\tGraphics\tGraphics quality\tthe game looks too plain\tchoice\t"
