@@ -5,12 +5,16 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "nsp_fixture.h"
+
+extern char **environ;
 
 static int ops, fail_at, fail_for, steps, kill_at, no_stage, folders_stay, hide_main, blind, no_way_back, stuck;
 // `fail_for` renames and new folders fail from call `fail_at` on
@@ -67,16 +71,20 @@ static uint64_t sum(const char *path) {
     return h;
 }
 static char out[600], tid[17];
+static const char *self, *dir;
 static int extract(const char **in, int n) {
     ops = steps = 0;
     return nximport_extract_exefs(out, in, n, tid, NULL, NULL);
 }
-// In a process of its own, killed at step `at`. 0: it came to its end before
+// In a process of its own, killed at step `at`. 0: it came to its end before. A new process of this program (main's "kill"), not a fork that goes on: on
+// macOS the Rust's threads wait on libdispatch semaphores, and the semaphore this process's main thread made is a Mach port a fork's child does not have
+// (libdispatch aborts there, "mach semaphore API failure", or a wait on the name never ends; t_import_resume.c)
 static int killed(const char **in, int n, int at) {
-    pid_t child = fork();
-    if (!child) { kill_at = at; extract(in, n); _exit(0); }
-    int st = 0;
-    waitpid(child, &st, 0);
+    char a[16], f[16], s[16]; const char *args[12] = { self, dir, "kill", a, f, s };
+    snprintf(a, sizeof a, "%d", at); snprintf(f, sizeof f, "%d", folders_stay); snprintf(s, sizeof s, "%d", no_stage);
+    for (int i = 0; i < n && i < 5; i++) args[6 + i] = in[i];
+    pid_t child; int st = 0; fflush(stdout);
+    if (posix_spawn(&child, self, NULL, NULL, (char *const *)args, environ) || waitpid(child, &st, 0) != child) return 0;
     return st != 0;
 }
 // What is there after the next run, which itself fails before it changes anything
@@ -88,18 +96,26 @@ static uint64_t next_run(const char **in, int n) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    const char *dir = argv[1];
+    if (argc < 2 || (argc > 2 && argc < 7)) return 2;
+    self = argv[0], dir = argv[1];
     char p[700];
     FxKeys k;
     FxGame g;
     snprintf(p, sizeof p, "%s/prod.keys", dir);
-    fx_keys_make(&k, p);
-    if (nximport_keys(p)) return 2;
-    nx_test_disk_hook(disk);
     const uint64_t id = 0x0100AAAA0000B000ull;
     snprintf(tid, sizeof tid, "%016llx", (unsigned long long)id);
     snprintf(out, sizeof out, "%s/out", dir);
+    // killed(): FOLDER kill <step> <folders_stay> <no_stage> <dumps>, with the keys and the fixture's dumps there already
+    if (argc > 2) {
+        if (strcmp(argv[2], "kill") || nximport_keys(p)) return 2;
+        nx_test_disk_hook(disk);
+        kill_at = atoi(argv[3]), folders_stay = atoi(argv[4]), no_stage = atoi(argv[5]);
+        extract((const char **)argv + 6, argc - 6);
+        return 0;
+    }
+    fx_keys_make(&k, p);
+    if (nximport_keys(p)) return 2;
+    nx_test_disk_hook(disk);
     fx_game(&k, dir, "plain", id, 0, 0, &g);
     const char *base[] = {g.base}, *both[] = {g.base, g.upd};
     struct { const char **in; int n; uint64_t sum; } v[2] = {{base, 1, 0}, {both, 2, 0}};
