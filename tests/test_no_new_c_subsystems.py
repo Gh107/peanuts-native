@@ -129,6 +129,15 @@ class CLineRatchetTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("engine/gfx/a.c: 101 lines, ceiling 100 (+1)", res.stderr)
 
+    def test_new_header_does_not_hide_growth_in_existing_files(self):
+        self.src.with_suffix(".h").write_text("#pragma once\n", encoding="utf-8")
+        self.src.write_text("int a;\n" * 101, encoding="utf-8")
+        res = self.check()
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("engine/gfx/a.h", res.stderr)
+        self.assertIn("engine/gfx/a.c: 101 lines, ceiling 100 (+1)", res.stderr)
+        self.assertNotIn("0 new", res.stdout)
+
     def test_new_file_fails(self):
         (self.repo / "app/host").mkdir(parents=True)
         (self.repo / "app/host/b.cpp").write_text("int b;\n", encoding="utf-8")

@@ -392,9 +392,10 @@ def main() -> int:
         )
         for path in unexpected:
             print(f"  + {path}", file=sys.stderr)
-        return 1
 
     if not isinstance(files, dict):
+        if unexpected:
+            return 1
         print(f"check_no_new_c_subsystems: ok ({total} baseline C/C++ source(s) checked, 0 new)")
         return 0
 
@@ -422,6 +423,8 @@ def main() -> int:
         '{"ceiling": N, "exception": "<reason>"} for the file in scripts/c_subsystem_baseline.json.',
         args.strict,
     )
+    if unexpected:
+        return 1
     if rc == 0:
         print(f"check_no_new_c_subsystems: ok ({total} C/C++ file(s) checked, 0 new, 0 over ceiling)")
     return rc
