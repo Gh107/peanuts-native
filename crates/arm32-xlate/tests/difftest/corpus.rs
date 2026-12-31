@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use arm32_core::state::FPSCR_MASK;
 
-use super::elf32_builder::{Code, StateIn, layout};
+use super::elf32_builder::{Code, StateIn, code_bytes, layout};
 use super::qemu_runner;
 use super::three_way::{self, Arch, Case, NativeStats};
 
@@ -113,7 +113,7 @@ const CO01_A32: &[u32] = &[
     0xE180_FC93, // stl r3, [r0]
     0xE190_1F9F, // ldrex r1, [r0]
     0xF57F_F01F, // clrex
-    0xE180_2F93, // strex r2, r3, [r0]
+    0xE180_CF93, // strex r12, r3, [r0]
 ];
 
 const CO01_T32: &[u16] = &[
@@ -131,11 +131,43 @@ const CO01_T32: &[u16] = &[
     0xE8C0, 0x3FAF, // stl r3, [r0]
     0xE850, 0x1F00, // ldrex r1, [r0]
     0xF3BF, 0x8F2F, // clrex
-    0xE840, 0x3200, // strex r2, r3, [r0]
+    0xE840, 0x3C00, // strex r12, r3, [r0]
 ];
 
 fn page_pattern() -> Vec<u8> {
     (0..256u32).map(|i| (i * 7 + 3) as u8).collect()
+}
+
+/// How many times CO-01 runs before a disagreement counts as a bug.
+const EXCLUSIVE_TRIES: u32 = 5;
+
+/// CO-01 under the oracle, the interpreter and translated code. A native exclusive store may fail for no reason, so
+/// one failure is not a bug: a run that disagrees is run again, a few times at most, and the case passes as soon as
+/// one run agrees everywhere. The interpreter's stores never fail by chance, so its results are checked first and
+/// never retried, and a run where the STREX after CLREX (status in r12) does not fail fails at once. The program and
+/// the pinned translation stay the same.
+fn run_exclusives(test: &str, case: &Case<'_>) -> Arch {
+    let (int, _) = three_way::run_interp(&case.state, &code_bytes(case.code), case.page);
+    assert_eq!(
+        (int.r[2], int.r[5], int.r[7], int.r[10], int.r[12]),
+        (0, 0, 0, 0, 1),
+        "the interpreter's STREX results"
+    );
+    let oracle = qemu(test);
+    let mut last = String::new();
+    for _ in 0..EXCLUSIVE_TRIES {
+        match three_way::check(case, oracle.as_deref()) {
+            Ok((a, _)) => return a,
+            Err(f) => {
+                assert!(
+                    !f.text.contains("\n  r12: "),
+                    "the STREX after CLREX succeeded somewhere:\n{f}"
+                );
+                last = f.text;
+            }
+        }
+    }
+    panic!("no run of {EXCLUSIVE_TRIES} agreed everywhere; the last:\n{last}");
 }
 
 #[test]
@@ -148,12 +180,20 @@ fn co01_exclusives_a32_t32() {
             Code::A32(CO01_A32)
         };
         let s = state(thumb, &[(0, layout::PAGE + 0x10), (3, 0x1122_3344)]);
-        let a = run("co01_exclusives_a32_t32", s, code, &page);
+        let case = Case {
+            name: "co01_exclusives_a32_t32",
+            state: s,
+            code,
+            page: &page,
+            expected_miss: None,
+            seeds: &[],
+        };
+        let a = run_exclusives("co01_exclusives_a32_t32", &case);
         assert_eq!(a.end, "Undefined");
         // Each STREX* right after its LDREX* succeeds; the last one, after CLREX, fails.
         assert_eq!(
-            (a.r[5], a.r[7], a.r[10], a.r[2]),
-            (0, 0, 0, 1),
+            (a.r[2], a.r[5], a.r[7], a.r[10], a.r[12]),
+            (0, 0, 0, 0, 1),
             "thumb={thumb}"
         );
         assert_eq!(a.r[11], 0x1122_3344, "LDA reads what the stores left");
@@ -188,7 +228,6 @@ const CO01_SPINLOCK: &[u32] = &[
 #[test]
 fn co01_two_thread_spinlock_native() {
     use super::a64_runner::{Translated, Window, enter_plain, translate};
-    use super::elf32_builder::code_bytes;
     use super::three_way::guest_state;
     const N: u32 = 200_000;
     let code = code_bytes(Code::A32(CO01_SPINLOCK));
@@ -277,7 +316,6 @@ const CO02_LOOP: &[u32] = &[
 #[test]
 fn co02_single_lane_load_races_a_store_native() {
     use super::a64_runner::{Window, enter_plain, translate};
-    use super::elf32_builder::code_bytes;
     use super::three_way::guest_state;
     use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
     let code = code_bytes(Code::A32(CO02_LOOP));
