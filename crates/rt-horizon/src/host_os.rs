@@ -129,7 +129,7 @@ mod swkbd;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod system;
 /// cbindgen:ignore
-#[cfg(all(test, feature = "c-media"))]
+#[cfg(all(test, any(target_os = "android", feature = "c-media")))]
 pub(crate) mod test_host;
 /// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-services"))]

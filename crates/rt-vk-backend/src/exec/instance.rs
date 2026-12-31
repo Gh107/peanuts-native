@@ -1933,7 +1933,7 @@ mod tests {
                 &mut adv,
             )
         };
-        let mut line = [0i8; 256];
+        let mut line = [0 as c_char; 256];
         unsafe { pn_vkb_instance_stats(line.as_mut_ptr(), line.len(), 1.0) };
         let text = unsafe { CStr::from_ptr(line.as_ptr()) }.to_str().unwrap();
         assert!(text.starts_with("instance coalesce:"), "got: {text}");
