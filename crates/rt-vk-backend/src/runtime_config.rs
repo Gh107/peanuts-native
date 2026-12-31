@@ -1,22 +1,123 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Android replay configuration reads (vka.h). The host publishes both objects
+//! The Android replay's configuration (vka.h): made once, both objects published
 //! together. Device compatibility runs at startup, before replay workers start.
+use rt_config::log::{Hex, log};
 use rt_config::strings::{self, PnConfigStrId};
 use rt_config::vulkan::{PN_DBG_LIVE_MASK, pn_rt_config_auto_key_is_set};
 use rt_config::{PnEngineConfig, PnGpuFloorPolicy, PnLiveControls};
-use std::ffi::c_char;
+use std::cell::UnsafeCell;
+use std::ffi::{CStr, c_char};
+use std::mem::MaybeUninit;
+use std::ptr::{from_ref, null, null_mut};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    fn vka_rt_cfg() -> *const PnEngineConfig;
-    fn vka_rt_live() -> *mut PnLiveControls;
+#[repr(transparent)]
+struct Config(UnsafeCell<MaybeUninit<PnEngineConfig>>);
+
+// SAFETY: written before `LIVE` publishes it and by the compatibility pass, before replay workers read it.
+unsafe impl Sync for Config {}
+
+/// The configuration, zero before publication; vka_rt_config.c adds what the game's profile says.
+#[allow(non_upper_case_globals)]
+#[cfg_attr(not(test), unsafe(no_mangle))]
+static g_pn_cfg: Config = Config(UnsafeCell::new(MaybeUninit::zeroed()));
+/// Set once [`g_pn_cfg`] is made.
+static LIVE: OnceLock<PnLiveControls> = OnceLock::new();
+/// One compatibility pass at a time.
+static COMPAT: Mutex<()> = Mutex::new(());
+
+fn from_env(baseline: u32, holds: u64) -> (PnEngineConfig, PnLiveControls) {
+    let config = rt_config::pn_engine_config_from_env(baseline, holds);
+    let mut live = PnLiveControls::new();
+    // SAFETY: a local.
+    unsafe { rt_config::pn_live_controls_sync_env(&mut live) };
+    log(format_args!(
+        "[vk] rt-config: baseline={} epoch={} gpu_floor={} zero_idle={} chunk={}/{} dbg={}",
+        config.baseline_epoch,
+        rt_config::pn_epoch_current(),
+        config.power.gpu_floor as u32,
+        i32::from(config.is_zero_idle_cost()),
+        config.gpu.chunk_draws,
+        config.gpu.chunk_pass_draws,
+        Hex(config.debug.flags),
+    ));
+    (config, live)
+}
+
+fn publish((config, live): (PnEngineConfig, PnLiveControls)) -> PnLiveControls {
+    // SAFETY: inside LIVE's one initialization; nothing reads the configuration before it.
+    unsafe { (*g_pn_cfg.0.get()).write(config) };
+    live
+}
+
+/// The first call reads the environment and publishes; later calls change nothing.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn vka_rt_config_init(baseline: u32, holds: u64) {
+    rt_config::pn_rt_env_init();
+    LIVE.get_or_init(|| publish(from_env(baseline, holds)));
+}
+
+/// Null before publication.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn vka_rt_cfg() -> *const PnEngineConfig {
+    LIVE.get().map_or(null(), |_| g_pn_cfg.0.get().cast())
+}
+
+/// Null before publication.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn vka_rt_live() -> *mut PnLiveControls {
+    LIVE.get().map_or(null_mut(), |l| from_ref(l).cast_mut())
+}
+
+/// A switch a fix row sets: in the env store, and in the live controls when it is one of them (only then their generation moves).
+unsafe extern "C" fn compat_set(key: *const c_char, val: *const c_char) {
+    // SAFETY: the fix table passes NUL-terminated strings; the controls are null or published.
+    unsafe {
+        rt_config::pn_rt_env_set_override(key, val);
+        rt_config::pn_live_controls_apply_kv(vka_rt_live(), key, val);
+    }
+}
+
+/// The device is known (vka_rt_config.c gave the fix table its facts): the table's rows for it apply (rt-gpu-hal compat.rs). A switch
+/// row sets its switch only where the player did not, then the configuration is read again. The profile's `tail_release` follows in C.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn vka_rt_config_apply_compat() {
+    if LIVE.get().is_none() {
+        return;
+    }
+    // SAFETY: the strings are the config store's or null; no other thread reads the configuration yet.
+    unsafe {
+        rt_gpu_hal::pn_compat_overrides(vka_rt_str(PnConfigStrId::SpvOverride as u32));
+        // the signed kits' tables the launcher names (PnkStore.compat), the game's kit first
+        rt_gpu_hal::pn_compat_load_kits(rt_config::pn_rt_env_get(c"DM_COMPAT_KITS".as_ptr()));
+        let _one = COMPAT.lock().unwrap_or_else(PoisonError::into_inner);
+        let config = g_pn_cfg.0.get().cast::<PnEngineConfig>();
+        rt_gpu_hal::pn_compat_enable(
+            (*config).dev.compat,
+            vka_rt_str(PnConfigStrId::CompatSkip as u32),
+        );
+        if rt_gpu_hal::pn_compat_apply_switches(Some(rt_config::pn_rt_env_get), Some(compat_set))
+            != 0
+        {
+            *config = rt_config::pn_engine_config_from_env(
+                (*config).baseline_epoch,
+                (*config).epoch_holds_mask,
+            );
+        }
+    }
+    let mut line = [0; 512];
+    // SAFETY: the buffer's own size; a line is NUL-terminated in it.
+    while unsafe { rt_gpu_hal::pn_compat_line(line.as_mut_ptr(), line.len()) } != 0 {
+        let text = unsafe { CStr::from_ptr(line.as_ptr()) };
+        log(format_args!("[vk] {}", text.to_string_lossy()));
+    }
 }
 
 // Never cache the configuration across the device compatibility pass.
 fn config<T>(read: impl FnOnce(&PnEngineConfig) -> T) -> Option<T> {
-    // SAFETY: vka_rt_config.c returns null before publication and owns the
-    // storage throughout this read. The closure cannot return a borrow.
+    // SAFETY: null before publication, then static storage. The closure cannot
+    // return a borrow.
     unsafe { vka_rt_cfg().as_ref() }.map(read)
 }
 
@@ -47,7 +148,7 @@ extern "C" fn vka_rt_epoch_active(gate: u32) -> i32 {
 
 #[unsafe(no_mangle)]
 extern "C" fn vka_rt_str(id: u32) -> *const c_char {
-    PnConfigStrId::from_u32(id).map_or(std::ptr::null(), |id| strings::pn_rt_config_str(id))
+    PnConfigStrId::from_u32(id).map_or(null(), |id| strings::pn_rt_config_str(id))
 }
 
 #[unsafe(no_mangle)]
@@ -167,26 +268,12 @@ extern "C" fn vka_rt_thermal_cap() -> i32 {
 }
 
 #[cfg(test)]
-use tests::{vka_rt_cfg, vka_rt_live};
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use std::ptr::{null, null_mut};
-    use std::sync::OnceLock;
-
-    static STATE: OnceLock<(PnEngineConfig, PnLiveControls)> = OnceLock::new();
-    pub(super) unsafe fn vka_rt_cfg() -> *const PnEngineConfig {
-        STATE.get().map_or(null(), |s| &s.0)
-    }
-    pub(super) unsafe fn vka_rt_live() -> *mut PnLiveControls {
-        STATE
-            .get()
-            .map_or(null_mut(), |s| std::ptr::from_ref(&s.1).cast_mut())
-    }
 
     #[test]
     fn before_and_after_publication() {
+        assert!(vka_rt_cfg().is_null() && vka_rt_live().is_null());
         assert_eq!(vka_rt_debug_flags(), 0);
         assert_eq!(vka_rt_epoch_active(0), 0);
         assert_eq!(vka_rt_config_gpu_floor_beat_default(), 0);
@@ -209,7 +296,9 @@ mod tests {
         l.generation.store(2, Relaxed);
         assert_eq!(lsfg(Some(&l)), lsfg(None));
         l.generation.store(3, Relaxed);
-        assert!(STATE.set((c, l)).is_ok());
+        LIVE.get_or_init(|| publish((c, l)));
+        vka_rt_config_init(3, 0);
+        assert_eq!(config_now(), c, "a second start changes nothing");
         assert_eq!(vka_rt_config_gpu_floor_beat_default(), 1);
         assert_eq!(vka_rt_debug_flags(), !PN_DBG_LIVE_MASK);
         assert_eq!(vka_rt_force_no_null_desc(), 1);
@@ -231,5 +320,40 @@ mod tests {
         assert_eq!(lsfg(live()), [1, 3, 90, 60]);
         let fallback = c"fallback".as_ptr();
         assert_eq!(vka_rt_str_or(u32::MAX, fallback), fallback);
+
+        // no row for this device: nothing changes
+        let generation = || live().unwrap().generation.load(Relaxed);
+        compat(2);
+        assert_eq!(config_now(), c);
+        assert_eq!(generation(), 3);
+
+        // a row sets its switch, then the environment is read again
+        let table = c"id\tmatch\teffect\tvalue\tevidence\tadded\treview\twhy\nchunk\ttitle=0000000000000001\tswitch\tDM_VK_CHUNK_PASS=77\t20261217-152744-2126636-x\t2026-12-17\t2099-12-31\tA test row.\n";
+        // SAFETY: NUL-terminated strings.
+        unsafe { rt_gpu_hal::pn_compat_load(table.as_ptr(), c"test".as_ptr(), null()) };
+        compat(1);
+        // SAFETY: a NUL-terminated name.
+        let set = unsafe { CStr::from_ptr(rt_config::pn_rt_env_get(c"DM_VK_CHUNK_PASS".as_ptr())) };
+        assert_eq!(set, c"77");
+        assert_eq!(live().unwrap().chunk_pass_draws.load(Relaxed), 77);
+        assert_eq!(generation(), 4);
+        assert_eq!(vka_rt_red_repeat(), 1);
+    }
+
+    fn config_now() -> PnEngineConfig {
+        config(|c| *c).unwrap()
+    }
+
+    fn compat(title: u64) {
+        // SAFETY: no driver tag.
+        unsafe { rt_gpu_hal::pn_compat_facts(1, 2, 3, 4, null(), title) };
+        vka_rt_config_apply_compat();
+    }
+
+    #[test]
+    fn a_start_reads_the_environment_once() {
+        let (c, live) = from_env(3, 5);
+        assert_eq!((c.baseline_epoch, c.epoch_holds_mask), (3, 5));
+        assert_eq!(live.generation.load(Relaxed), 2);
     }
 }

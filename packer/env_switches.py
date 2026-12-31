@@ -31,7 +31,7 @@ CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
 CODE = ('.c', '.m', '.h', '.inc', '.swift', '.py', '.sh', '.S', '.cpp', '.rs')   # PEANUTS: .cpp, the companion runtime's sources (engine/peanuts/rt: DM_RT_VALUES); .rs: rt-config (RT_CONFIG)
 NAME = r'(?:DM|DMSH_VK)_[A-Z0-9_]*[A-Z0-9]'   # the host's and tools' DM_* switches, and the Android shader build's DMSH_VK_* (vk_android_build.py)
 RT_CONFIG = 'crates/rt-config/src'   # the Rust runtime config, the one crate that reads switches (its key tables and match arms name them)
-DIAG = ['crates/rt-vk-backend/src/diag/host', 'crates/rt-vk-backend/src/diag/live_switches.rs', 'crates/rt-vk-backend/src/custom_driver/loader.rs']   # live control's switches, the tools that read one by its name, and the custom driver's loader
+DIAG = ['crates/rt-vk-backend/src/diag/host', 'crates/rt-vk-backend/src/diag/live_switches.rs', 'crates/rt-vk-backend/src/custom_driver/loader.rs', 'crates/rt-vk-backend/src/runtime_config.rs']   # live control's switches, the tools that read one by its name, the custom driver's loader, and the replay's configuration (DM_COMPAT_KITS)
 IMPORT_RS = ['crates/archives/src/aes_raw.rs', 'crates/archives/src/sha256_raw.rs', 'crates/archives/src/import/mod.rs']   # the importer's Rust that reads its own switches (NX_AES_PORTABLE, NX_DEBUG)
 READ = r'(?:getenv\(|pn_env_get\(|environ(?:\.get\(|\[))\s*["\'](' + NAME + r')["\']'   # a literal name in getenv(…), pn_env_get(…) (the host's start-up reader), os.environ.get(…) or os.environ[…]
 

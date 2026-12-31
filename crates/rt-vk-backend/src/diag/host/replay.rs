@@ -16,7 +16,7 @@ use std::ptr::null_mut;
 
 #[allow(improper_ctypes)] // (of an image's handle, which stays behind its pointer)
 unsafe extern "C" {
-    // vka_rt_config.c
+    // runtime_config.rs
     pub fn vka_rt_cfg() -> *const PnEngineConfig;
     pub fn vka_rt_live() -> *mut PnLiveControls;
     pub fn vka_rt_str(id: u32) -> *const c_char;

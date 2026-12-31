@@ -1,6 +1,6 @@
 # Runtime Configuration, Live Controls, and Universal Epoch Gates
 
-Peanuts Native consolidates startup configuration parsing, typed subsystem policies, lock-free live UI controls, pre-cached string lookups, and cross-subsystem compatibility gates inside `crates/rt-config`, published to C/C++ through [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h) and bridged into the Vulkan replay layer by `engine/gfx/vk_android/vka_rt_config.c`.
+Peanuts Native consolidates startup configuration parsing, typed subsystem policies, lock-free live UI controls, pre-cached string lookups, and cross-subsystem compatibility gates inside `crates/rt-config`, published to C/C++ through [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h) and held for the Vulkan replay by `crates/rt-vk-backend/src/runtime_config.rs`. `engine/gfx/vk_android/vka_rt_config.c` only hands it the game profile's values, which are C macros.
 
 ```text
   Process Env / .pnk profile/runtime.toml (profile.bin) / PnLaunchSession
@@ -64,15 +64,15 @@ Under `engine/gfx/` and `engine/host/` no env read is left outside the four allo
 
 `crates/rt-config` generates [engine/include/pn_engine_config.h](../../../engine/include/pn_engine_config.h) via `cbindgen` (`crates/rt-config/cbindgen.toml`), ensuring deterministic C99/C++ layouts with zero manual struct mirroring.
 
-### Startup resolution (`vka_rt_config.c`) and TOML validation (`parse.rs`)
+### Startup resolution (`runtime_config.rs`) and TOML validation (`parse.rs`)
 
-At initialization, `vka_rt_config_init(uint32_t baseline, uint64_t holds_mask)` executes once under `g_rt_mu`:
+At initialization, `vka_rt_config_init(uint32_t baseline, uint64_t holds_mask)` reads the environment once:
 
 1. Calls `pn_engine_config_from_env(baseline, holds_mask)`, which populates the startup string table (`refresh_strings_from_env()`; `pn_rt_env_refresh`, at the launcher's environment handoff `nxhost_env_changed`, reads it again when something read it before, `DM_TEMP`'s writable folder included), resolves Epoch Gate defaults for `(baseline, holds_mask)`, and parses startup environment overrides (`PnEngineConfig::from_env`).
-2. Initializes `g_pn_live` via `pn_live_controls_init(&g_pn_live)` and synchronizes initial live values via `pn_live_controls_sync_env(&g_pn_live)`.
-3. Publishes `g_rt_init = 1` with `__ATOMIC_RELEASE` so hot readers access `vka_rt_cfg()`, `vka_rt_live()`, `vka_rt_epoch_active(gate_id)`, `vka_rt_str(id)`, `vka_rt_str_or(id, fallback)`, `vka_rt_live_str(id, out, cap)`, `vka_rt_auto_key_set(key)`, and `vka_rt_debug_flags()` lock-free using `__ATOMIC_ACQUIRE`.
+2. Makes the live controls and synchronizes their initial values via `pn_live_controls_sync_env`.
+3. Publishes both together (`OnceLock`) so hot readers access `vka_rt_cfg()`, `vka_rt_live()`, `vka_rt_epoch_active(gate_id)`, `vka_rt_str(id)`, `vka_rt_str_or(id, fallback)`, `vka_rt_live_str(id, out, cap)`, `vka_rt_auto_key_set(key)`, and `vka_rt_debug_flags()` lock-free.
 
-For `.pnk` profile ingestion, `PnEngineConfig::apply_runtime_toml` delegates parsing to `pnk_profile::parse_runtime_toml` (`format = "pnk-runtime/1"`) and validates every `PnEngineFamily`, policy enum discriminant, and integer range (`tex_soft_mips` `0..=3`, `alloc_big_align` fallback, and strict rejection of legacy `"console"` `op_mode` values) with structured `PnConfigParseError` diagnostics. When compiled with `PN_HAS_RT_CONFIG=0` (minimal host harnesses), `vka_rt_config.c` provides zero-env safe stub fallbacks matching baseline defaults (`vka_rt_cfg() == NULL`, `vka_rt_red_repeat() == 1`, `vka_rt_fd_alias_enabled() == 1`, `vka_rt_thermal_cap() == 0`).
+For `.pnk` profile ingestion, `PnEngineConfig::apply_runtime_toml` delegates parsing to `pnk_profile::parse_runtime_toml` (`format = "pnk-runtime/1"`) and validates every `PnEngineFamily`, policy enum discriminant, and integer range (`tex_soft_mips` `0..=3`, `alloc_big_align` fallback, and strict rejection of legacy `"console"` `op_mode` values) with structured `PnConfigParseError` diagnostics.
 
 ### Exact C `strtod`/`strtoul` parsing parity (`parse.rs`)
 
