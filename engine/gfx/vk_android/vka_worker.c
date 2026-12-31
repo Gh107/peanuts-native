@@ -20,7 +20,6 @@
 #include "vka.h"
 #include "vka_hal.h"
 #include "vka_qsched.h"
-#include "vka_cmdhandle.h"
 #include "../nvn/nvn_gpu.h"
 #include <stdlib.h>
 #include <string.h>
@@ -192,11 +191,12 @@ static void qs_note_cb(void *c, int32_t what, const PnQueueSub *s) {
     else VLOG("GPU wait: queue %llu submission %llu goes on after %.2f ms (%s) after queue %llu submission %llu", (unsigned long long)s->serial, (unsigned long long)s->fence,
               (wns() - s->t_park) / 1e6, w, (unsigned long long)g_last_serial, (unsigned long long)g_last_fence);
 }
+static int wrk_no_record(const void *p) { return pn_vkb_cmd_bad(p, dm_guest_unmapped); }
 static bool qs_run_cb(void *c, PnQueueSub *p) {
     qs_sub *s = (qs_sub *)p;
     uint64_t t_work = pn_vkb_work_begins();
     if (!s->resumed && !s->hi)   // DM_NVN_RECORD_TWIN: copies of the command records, which the handles then name (crates/rt-nvn record_twin.rs)
-        s->twins = pn_nvn_twin_begin(vka_cmd_bad, WRK_LIVE(nvn_record_twin, -1), V.memp.memoryTypes, V.guest_type, vka_shadow_on(), s->sub.frame, s->h, s->nh);
+        s->twins = pn_nvn_twin_begin(wrk_no_record, WRK_LIVE(nvn_record_twin, -1), V.memp.memoryTypes, V.guest_type, vka_shadow_on(), s->sub.frame, s->h, s->nh);
     if (s->twins && !s->resumed && !s->hi) pn_vkb_work_ends(PN_VKB_WORK_COPIES, t_work);
     vka_rp_queue_activate(s->sub.serial); vka_rp_set_queue_origin(s->origin_ll);
     vka_gp_sub_frame(s->sub.frame); vka_exec_sub_frame(s->sub.frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin(s->sub.fence);   // PEANUTS: the texture prepare's GPU work belongs to this fence
@@ -402,9 +402,9 @@ static void fence_syncs(const uint8_t *p, uint64_t fence, int depth, job_t *j, i
         op_hdr h; memcpy(&h, p, sizeof h);
         const void *a = p + 8;
         if (h.op == OP_END) return;
-        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (vka_cmd_bad(p)) { VRED_ONCE("submit: a JUMP to %p, which names no record: the list ends there", (const void *)p); return; } continue; }
+        if (h.op == OP_JUMP) { memcpy(&p, a, 8); if (pn_vkb_cmd_bad(p, dm_guest_unmapped)) { VRED_ONCE("submit: a JUMP to %p, which names no record: the list ends there", (const void *)p); return; } continue; }
         if (h.op == OP_CALL) { uint64_t t; memcpy(&t, a, 8);
-            if (vka_cmd_bad((const void *)(uintptr_t)t)) VRED_ONCE("submit: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
+            if (pn_vkb_cmd_bad((const void *)(uintptr_t)t, dm_guest_unmapped)) VRED_ONCE("submit: a CALL to %p, which names no record: not followed", (const void *)(uintptr_t)t);
             else if (depth < 16) fence_syncs((const uint8_t *)(uintptr_t)t, fence, depth + 1, j, cap); }
         if (h.op == OP_FENCE_SYNC) { sync_t *s; memcpy(&s, a, 8); pn_nvn_sync_submitted(s, fence); }
         if (h.op == OP_WAIT_SYNC && j) {
@@ -441,7 +441,7 @@ uint64_t gpb_sub_commit(void) {
     g_in_sub = 0;
     job_t j = {J_SUB}; j.serial = g_pend_serial; j.origin_ll = g_pend_origin; j.nh = g_cur.nh;
     j.h = malloc((size_t)(j.nh ? j.nh : 1) * sizeof *j.h); if (j.nh) memcpy(j.h, g_cur.h, (size_t)j.nh * sizeof *j.h);
-    { int bad, bi; const uint8_t *bv; int n = j.nh; j.nh = vka_cmd_keep(j.h, n, &bad, &bi, &bv);   // a handle that names no record would fault in the walk below (vka_cmdhandle.h)
+    { int bad, bi; const uint8_t *bv; int n = j.nh; j.nh = pn_vkb_cmd_keep(j.h, n, dm_guest_unmapped, &bad, &bi, &bv);   // a handle that names no record would fault in the walk below (exec/cmdhandle.rs)
       if (bad) VRED_ONCE("submit: command handle %d of %d is %p, which names no record: left out (%d of this submission)", bi, n, (const void *)bv, bad); }
     j.fence = vka_fence_next(); j.frame = vka_frame();
     if (pn_nvn_rec_waits()) {

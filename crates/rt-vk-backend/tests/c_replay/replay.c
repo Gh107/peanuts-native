@@ -26,7 +26,11 @@
 #include "pn_gpu_hal.h"
 #include "pn_rendergraph.h"
 #include "vka_rcgpu.h"
+#ifndef NEW
 #include "vka_cmdhandle.h"
+#else
+#define vka_cmd_bad(p) pn_vkb_cmd_bad(p, dm_guest_unmapped)
+#endif
 #ifdef NEW
 #define pn_bcn_decode_pitched vka_bcn_fallback_decode   // the stand-in below, by the name BASE calls
 #endif

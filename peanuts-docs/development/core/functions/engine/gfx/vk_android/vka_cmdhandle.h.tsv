@@ -1,0 +1,3 @@
+kind	name	function	commit	fate	where	test	why
+function	vka_cmd_bad			moved	crates/rt-vk-backend/src/exec/cmdhandle.rs::pn_vkb_cmd_bad	engine/host/tests/t_android_cmdhandle.c::main	Reject invalid command addresses before replay.
+function	vka_cmd_keep			moved	crates/rt-vk-backend/src/exec/cmdhandle.rs::pn_vkb_cmd_keep	engine/host/tests/t_android_cmdhandle.c::main	Reject invalid command addresses before replay.

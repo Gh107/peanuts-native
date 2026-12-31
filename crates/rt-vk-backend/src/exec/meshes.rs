@@ -138,7 +138,7 @@ static COPIES_SUBMISSION: AtomicU64 = AtomicU64::new(u64::MAX);
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PnVkbMeshHost {
-    /// Whether a jump's or a call's target cannot be a record (`vka_cmdhandle.h`).
+    /// Whether a jump's or a call's target cannot be a record (`pn_vkb_cmd_bad`).
     pub no_record: unsafe extern "C" fn(target: *const u8) -> c_int,
     /// Guest bytes as the CPU sees them; 0 = they cannot be read.
     pub read: unsafe extern "C" fn(addr: u64, out: *mut c_void, bytes: usize) -> c_int,
