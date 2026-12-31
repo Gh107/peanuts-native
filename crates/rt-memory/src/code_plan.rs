@@ -450,11 +450,44 @@ fn sealed(text_end: u64, data_off: u64, page: u64) -> u64 {
     text_end.next_multiple_of(page)
 }
 
+#[cfg(unix)]
+fn host_page() -> u64 {
+    // SAFETY: a plain query.
+    unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(0x1000) as u64
+}
+
+#[cfg(windows)]
+fn host_page() -> u64 {
+    // SYSTEM_INFO from sysinfoapi.h. Allocation granularity is distinct from page size.
+    #[repr(C)]
+    struct SystemInfo {
+        processor: u32,
+        page: u32,
+        min: usize,
+        max: usize,
+        mask: usize,
+        count: u32,
+        kind: u32,
+        granularity: u32,
+        level: u16,
+        revision: u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemInfo(info: *mut SystemInfo);
+    }
+    let mut info = std::mem::MaybeUninit::uninit();
+    // SAFETY: GetSystemInfo fills the caller's SYSTEM_INFO and has no failure result.
+    unsafe {
+        GetSystemInfo(info.as_mut_ptr());
+        u64::from(info.assume_init().page)
+    }
+}
+
 /// [`sealed`] on this device, for the loader.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_mem_text_seal(text_end: u64, data_off: u64) -> u64 {
-    // SAFETY: a plain query.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(0x1000) as u64;
+    let page = host_page();
     let end = sealed(text_end, data_off, page);
     if (text_end..end).contains(&data_off) {
         log(format_args!(
@@ -468,6 +501,17 @@ pub extern "C" fn pn_mem_text_seal(text_end: u64, data_off: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_seal_uses_pages_not_allocation_granularity() {
+        let page = host_page();
+        assert!(page.is_power_of_two());
+        assert_eq!(
+            pn_mem_text_seal(0x1000, 0x2000),
+            0x1000_u64.next_multiple_of(page)
+        );
+        assert_eq!(pn_mem_text_seal(0x1000, 0x8000), 0x4000);
+    }
 
     #[test]
     fn data_on_the_codes_last_page_stays_writable() {
