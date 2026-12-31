@@ -173,11 +173,9 @@ uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropert
 VkResult vka_submit(VkCommandBuffer cb, uint64_t signal, uint32_t nwait, const VkSemaphore *wait, const uint64_t *wait_vals, const VkPipelineStageFlags *stages, VkSemaphore bin_signal);
 VkResult vka_submit_part(VkCommandBuffer cb, uint64_t gate, uint64_t cut);   // (vka_exec.c: a part of a submission; cut: the value it signals on the cuts' timeline, 0 = none)
 VkResult vka_submit_fence(VkCommandBuffer cb, uint64_t signal, VkFence fence, uint64_t gate);   // (vka_exec.c: an unsignalled commit's own fence; gate: the gate value it waits for, 0 = none)
-// Gates (vka_dev.c, vka_qsched.h): event wait gate for fence; returns semaphore value (0: park instead).
-// vka_gate_poll opens ready gates; vka_gate_cpu_wait opens gates before fence; vka_gate_banned marks timed-out words.
-// *ev (optional host event) is signalled on open and destroyed once fence completes.
+// Gates (vka_qsched.h) open on poll or when a CPU wait needs a later fence. A timed-out word is banned.
 VkSemaphore vka_gate_sem(void);
-uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint64_t fence, uint64_t park_ns, VkEvent *ev);
+uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint64_t fence, uint64_t park_ns, VkEvent *ev);   // 0: park. Optional event signalled on open, destroyed after fence.
 void vka_gate_poll(void);
 void vka_gate_cpu_wait(uint64_t fence);
 int vka_gate_banned(const volatile uint32_t *w);
@@ -207,8 +205,14 @@ struct vka_img;   // for vka_present_fill's pin (defined below)
 void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], struct vka_img *pin);   // the window texture held from the game's present to its copy (a game that finalizes it right after presenting: AO Tennis 2)
 uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]);
 uint64_t vka_hang_ns(void);                         // how long a fence may make no progress before it is a hang (DM_VK_HANG_S, default 6 s)
-int vka_hung(void);
-int vka_queue_idle(void);                           // vkQueueWaitIdle bounded by the hang time (0 = not idle: hung or timed out)                                 // 1 = a GPU hang was declared (vka_dev.c): nothing more is submitted, waits return at once
+int vka_hung(void);   // once a hang is declared, stop submitting and return from waits
+// Pending command buffers and dump resources stay owned until completion or teardown.
+static inline int vka_wait_private(VkFence fence, const char *what) {
+    VkResult r = vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, vka_hang_ns());
+    if (r != VK_SUCCESS) vka_gpu_stuck(r, what);
+    return r == VK_SUCCESS && !vka_hung();
+}
+int vka_queue_idle(void);   // bounded by the hang time, 0 on failure
 void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n), uint64_t cut);   // effects run by the completion thread when fence completes; cut: its cut's value, 0 = none
 uint64_t vka_done(void);
 void vka_fence_cpu(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n));   // no GPU behind it (no device, a failed submit): the effects run now, after those of the fences on the queue, and fence is done
@@ -332,7 +336,6 @@ uint64_t vka_imem_zbytes(void); uint64_t vka_imem_zbytes_nolock(void);   // byte
 void vka_imem_zowned(void);   // a zero-shared image got memory of its own (vka_tex.c img_own): counted for the stats line
 void vka_imem_free(vka_imem *m);   // after vkDestroyImage, once the GPU is done with the image
 void vka_imem_trim(int drop_all_empty);   // free parked empty 64 MiB blocks (imgmem_plan/allocator.rs)
-void vka_imem_stats(char *b, size_t n);
 uint64_t vka_imem_allocations(void);   // VkDeviceMemory objects the images hold (blocks + dedicated)
 // A texture's image, vka_img: crates/rt-texture src/image.rs has it and what each field is
 // resolution scale (DM_RES_SCALE, restart only): rt-texture/src/res_scale.rs the arithmetic, vka_resscale.inc (in vka_tex.c) the images and what the rest is for
@@ -403,8 +406,6 @@ void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *fil
 void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void vka_tex_bc_sync_queue_full(vka_img *im);
 #define vka_img_written(im) vka_img_written_at(im, -1, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
-#define vka_img_written_rect(im, lv, l0, nl, x, y, w, h) vka_img_written_rect_at(im, -1, lv, l0, nl, x, y, w, h, __FILE_NAME__, __LINE__)
-#define vka_img_color_written(im, lv) vka_img_written_at(im, (int)(lv), __FILE_NAME__, __LINE__)
 #define vka_img_color_written_nobc(im, lv) vka_img_color_written_nobc_at(im, (int)(lv), __FILE_NAME__, __LINE__)
 // Before a write is recorded into im (an attachment, a clear, a copy destination, a storage image): a zero-shared image gets memory of its own, cleared (vka_tex.c img_own).
 // Call it before taking a view of im for the write. Any thread that records (takes the table lock); no render pass may be open in cb unless upload batches are on
@@ -796,6 +797,5 @@ int vka_rt_force_no_null_desc(void);
 void vka_rt_lsfg_env(int *enabled, int *mult, int *target, int *flow);
 void vka_rt_hal_force_flags(int *force_shadow, int *force_bcn_fallback);
 int vka_rt_fd_alias_enabled(void);
-int vka_rt_thermal_cap(void);
 #endif
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
