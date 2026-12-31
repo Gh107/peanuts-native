@@ -711,7 +711,7 @@ extern int g_vattr_clear;
 #define PN_VKB_DLSS_W_COUNT 11
 
 /**
- * FSR 3.1 compute pass indices (matching `g_kinds` / `g_code` in `vka_fsr3.c`).
+ * FSR 3.1 compute pass indices (matching `KINDS` and `shaders` in `diag/fsr3_shaders.rs`).
  */
 #define PN_VKB_FSR3_PASS_PREP 0
 
@@ -3379,7 +3379,7 @@ typedef struct PnVkbSampledHost {
 } PnVkbSampledHost;
 
 /**
- * The upscalers of `vka_dlss.c` and `vka_fsr3.c`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
+ * The upscalers of `vka_dlss.c` and `diag/host/fsr3.rs`. Each writes the output's rectangle of `at` from the input's, outside a pass; 0 =
  * not done. `format`: the view that reads the input as the game's texture does, 0 = the image's own. `encoded`: the output is
  * sRGB. `record`: the evaluation (`p_dlss`).
  */
@@ -3606,7 +3606,7 @@ typedef struct PnVkbFsr3Spd {
 } PnVkbFsr3Spd;
 
 /**
- * Full per-evaluation FSR 3.1 execution plan returned to `vka_fsr3.c`.
+ * Full per-evaluation FSR 3.1 execution plan returned to `diag/host/fsr3.rs`.
  */
 typedef struct PnVkbFsr3Plan {
     bool first;

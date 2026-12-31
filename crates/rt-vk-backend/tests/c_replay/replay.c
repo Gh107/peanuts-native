@@ -220,6 +220,9 @@ static int g_sub_inst_coal;
 static void hash_texture(const tex_t *t) { hash(t ? t - textures : -1); }
 static void hash_image(const vka_img *im) { hash(im ? im->serial : 0); }
 static int upscaler_does(void) { return next.upscaler && !--next.upscaler; }   // the first that is asked, or a later one, or none
+// diag/host/fsr3.rs Evaluation has the same
+_Static_assert(sizeof(p_dlss_t2t) == 144 && offsetof(p_dlss_t2t, depth) == 104 && offsetof(p_dlss_t2t, motion) == 112 && offsetof(p_dlss_t2t, jitter) == 120, "p_dlss_t2t");
+_Static_assert(offsetof(p_dlss_t2t, mv) == 128 && offsetof(p_dlss_t2t, reset) == 136, "p_dlss_t2t");
 int vka_dlss_fsr3(VkCommandBuffer cb, vka_img *s, VkFormat f, vka_img *d, int enc, vka_img *z, vka_img *m, const p_dlss_t2t *o) {
     EVENT(80, "FSR 3"); hash((uintptr_t)cb); hash_image(s); hash(f); hash_image(d); hash(enc); hash_image(z); hash_image(m); hash_texture(o->c.src); hash_texture(o->c.dst); hash_texture(o->depth); hash_texture(o->motion);
     hash_words(&o->c.sv, sizeof o->c.sv); hash_words(&o->c.dv, sizeof o->c.dv); hash(o->c.has_sv); hash(o->c.has_dv); hash_words(&o->c.sr, sizeof o->c.sr); hash_words(&o->c.dr, sizeof o->c.dr); hash(o->c.flags);
