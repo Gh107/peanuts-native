@@ -42,8 +42,8 @@ Handled so far:
 - **System-level forms, by the ARMv8-A rules for EL0:** `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
   `MRS`/`MSR` and the user-bank `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB`, `SMC`, `HVC` and `HLT` are UNDEFINED.
 
-Not yet, in both: `MSR` to the CPSR `x` field (it holds the E bit), the coprocessor instructions other than CP15
-transfers and VFP, and `FLDMX`/`FSTMX`.
+Not yet, in both: `MSR` to the CPSR `x` field (it holds the E bit), `CDP`, `LDC` and `STC` to CP15, and
+`FLDMX`/`FSTMX`. Every CP14 access is UNDEFINED at PL0.
 
 ## Tests
 
