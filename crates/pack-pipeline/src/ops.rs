@@ -108,6 +108,8 @@ pub const FEATURES: &[&str] = &[
     "nvn2.dlss",
     "kit.code_word",
     "kit.guest_vulkan",
+    "shader.phyre-compute",
+    "shader.phyre-kit",
 ];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].

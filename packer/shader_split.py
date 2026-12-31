@@ -2826,6 +2826,20 @@ def phyre_shaders(d, label):
     return out
 
 
+def phyre_compute(d, label):
+    """The compute programs of a RYHP effect, which phyre_shaders leaves out: code right before its control section as there, but without a code header (Unravel Two:
+    398). The control section names the stage at +0x714 (0 vertex, 1 pixel, 5 compute)."""
+    out = []
+    for m in re.finditer(re.escape(CTL_MAGIC), d):
+        c = m.start()
+        if c + 0x760 > len(d): continue
+        cn, kn, stage = (struct.unpack_from('<I', d, c + o)[0] for o in (0x20, 0x704, 0x714))
+        if stage != 5 or cn < 0x760 or c + cn > len(d) or not 0 < kn <= c or not all(struct.unpack_from('<3I', d, c + 0x748)): continue
+        ctl, code = d[c:c + cn], d[c - kn:c]
+        if not check(label, 'cs', ctl, code): out.append((f'{label}#PHYRE@{c - kn:#x}', 'cs', ctl, code))
+    return out
+
+
 def raw_shaders(d, label, known=()):
     """Control sections in main that are in no GLSLC output and no BNSH file: a shader compiled offline whose control section and code area the code hands to nvnShaderData itself (Advance Wars 1+2:
     Re-Boot Camp, Unity 2020.2 with Bink 2: the movie player's 32: 2 vertex, 22 pixel and 8 compute shaders; without them its movies drew white). Most are 0x20-byte records in data {code area
@@ -4884,8 +4898,8 @@ def scan_whole(path, rel, head, found, trees):   # scan_file_in for a file no ar
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if kind == 'phyre':
-        found += phyre_shaders(d, '/' + rel)
-        return rel, uniq_keys(found), var_pairs(found), trees
+        found += phyre_shaders(d, '/' + rel) + phyre_compute(d, '/' + rel)
+        if found: return rel, uniq_keys(found), var_pairs(found), trees   # none: an effect whose programs are GLSLC outputs, for the probes below
     if d[:3] == b'XNB' and d[4] == 5 and d[5] & 0xC0 and len(d) > 14:   # a compressed XNB (Stardew Valley: 3,535 LZ4 files, 8 LZX): only effects (EffectReader) carry MGFX shaders, and for LZX the reader names sit in the first block, so it decides whether the rest is worth decoding
         if d[5] & 0x80:
             head_d = xnb_decompress(d, first_block=True)

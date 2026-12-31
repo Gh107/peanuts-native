@@ -25,6 +25,7 @@ pub mod nso;
 pub mod nup;
 pub mod nx;
 pub mod pfs0;
+pub mod phyre_kit;
 pub mod romfs;
 pub mod sarc;
 pub mod scanner;
@@ -96,6 +97,7 @@ pub use nup::{
     NupReader, NupSubtree, NupSuperblock, build_nup,
 };
 pub use pfs0::{Pfs0Entry, Pfs0Reader, build_pfs0};
+pub use phyre_kit::{KIT_MAGIC, KitEntry, build_kit, parse_kit_index, read_kit_entry};
 pub use romfs::{
     RomFsDirEntry, RomFsDirListing, RomFsFileEntry, RomFsHeader, RomFsReader, build_romfs,
     calc_path_hash,

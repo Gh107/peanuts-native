@@ -7,15 +7,18 @@
 // `engine/peanuts/nsp_romfs.py` uses too). The sources are named as a
 // `.nup` of the same game names them: `main`, `main/<file>`, `/<RomFS path>`, `/aoc/<index>/<path>`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use archives::nx::direct::DirectRomfs;
 use archives::nx::keys::Keys;
+use archives::scanner::read_bounded_vec;
 use pnk_format::PnkError;
+use shader_split::extract::phyre::{KitArchives, KitScan};
 use shader_split::{
-    DEFAULT_MAX_BLOB_BYTES, ShaderCollector, scan_file_path_with_label, scan_reader,
+    DEFAULT_MAX_BLOB_BYTES, ShaderCollector, SplitError, scan_file_path_with_label, scan_reader,
 };
 
 pub const MANIFEST: &str = "nsp-direct.tsv";
@@ -227,6 +230,29 @@ impl Seek for NxFile<'_> {
     }
 }
 
+/// A `kit!` archive: the index `files[i]`, then its parts where they are
+fn scan_kit<R: Read + Seek>(
+    open: &impl Fn(usize) -> R,
+    files: &[(String, usize, u64)],
+    i: usize,
+    parts: &BTreeMap<u32, usize>,
+    label: &str,
+    collector: &mut ShaderCollector,
+) -> Result<(), SplitError> {
+    let index = read_bounded_vec(&mut open(i), "kit!", 0, files[i].2, DEFAULT_MAX_BLOB_BYTES)?;
+    let kit = KitScan::new(&index, label)?;
+    for (part, f) in kit.parts(parts)? {
+        kit.scan_part(
+            part,
+            &mut open(f),
+            files[f].2,
+            collector,
+            DEFAULT_MAX_BLOB_BYTES,
+        )?;
+    }
+    Ok(())
+}
+
 fn scan_romfs(
     keys: &Keys,
     spec: &str,
@@ -235,19 +261,51 @@ fn scan_romfs(
 ) -> Result<(), PnkError> {
     let r = DirectRomfs::open(spec, keys)
         .map_err(|e| PnkError::new("nsp_direct", format!("{spec}: {e}")))?;
-    for (rel, k, size) in files(&r) {
-        let label = format!("{label_prefix}/{rel}");
-        let f = BufReader::with_capacity(
+    let split_err = |e: SplitError| PnkError::new("split", e.to_string());
+    let files = files(&r);
+    let open = |i: usize| {
+        let (_, k, len) = files[i];
+        BufReader::with_capacity(
             1 << 20,
             NxFile {
                 r: &r,
                 k,
-                len: size,
+                len,
                 pos: 0,
             },
-        );
-        scan_reader(f, size, &rel, &label, collector, DEFAULT_MAX_BLOB_BYTES)
-            .map_err(|e| PnkError::new("split", e.to_string()))?;
+        )
+    };
+    let kits = KitArchives::find(files.iter().map(|f| f.0.as_str()), |i| {
+        let mut head = Vec::with_capacity(4);
+        NxFile {
+            r: &r,
+            k: files[i].1,
+            len: files[i].2,
+            pos: 0,
+        }
+        .take(4)
+        .read_to_end(&mut head)?;
+        Ok::<_, SplitError>(head.try_into().ok())
+    })
+    .map_err(split_err)?;
+    for (i, (rel, _, size)) in files.iter().enumerate() {
+        if kits.is_part(i) {
+            continue;
+        }
+        let label = format!("{label_prefix}/{rel}");
+        if let Some(parts) = kits.parts(i) {
+            scan_kit(&open, &files, i, parts, &label, collector).map_err(split_err)?;
+            continue;
+        }
+        scan_reader(
+            open(i),
+            *size,
+            rel,
+            &label,
+            collector,
+            DEFAULT_MAX_BLOB_BYTES,
+        )
+        .map_err(split_err)?;
     }
     Ok(())
 }

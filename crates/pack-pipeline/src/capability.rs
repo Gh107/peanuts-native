@@ -76,7 +76,7 @@ const UNSUPPORTED_PROFILE_MARKERS: &[&str] = &[
     ".ycd",
     ".big",
     "#snowdrop",
-    "#phyre",
+    ".vbf",
     "#rfm",
 ];
 
@@ -626,6 +626,34 @@ mod tests {
                 "case={tag}"
             );
             assert_eq!(report.needs_oodle, want_oodle, "case={tag}");
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn phyre_effects_are_native_except_in_a_vbf() {
+        for (source, mode) in [
+            (
+                "/Kits/Data.kit#KIT@00000002#PHYRE@0x10",
+                CapabilityMode::Native,
+            ),
+            ("/loose/a.fx.phyre#PHYRE@0x10", CapabilityMode::Native),
+            (
+                "/Data.vbf/a.fx.phyre#PHYRE@0x10",
+                CapabilityMode::HybridPythonSplit,
+            ),
+        ] {
+            let d = temp_dir("phyre");
+            fs::write(
+                d.join("shader_map.tsv"),
+                format!("package\tindex\tstage\tdm_ctl_sha16\tsource\nbase\t0\tfrag\t0123456789abcdef\t{source}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                can_build(&d, Some(&d), &BTreeMap::new()).mode,
+                mode,
+                "{source}"
+            );
             let _ = fs::remove_dir_all(d);
         }
     }

@@ -76,6 +76,8 @@ Current app features advertised in `FEATURES`:
 | `kit.code_word` | Host applies profile `code_word` rows at startup (`crates/rt-memory/src/code_plan.rs`, `GenericProfile.appWords`). |
 | `nvn2.mesh` | NVN2 mesh task recording and replay (direct, 3D, indirect, and multi-draw indirect; compute emulation fallback on devices without `VK_EXT_mesh_shader` or Qualcomm stock drivers). See [core/nvn2.md](core/nvn2.md). |
 | `nvn2.dlss` | NVN2 DLSS network builder, parameters, and stand-in upscaler replay (`DM_VK_DLSS`: off, bilinear, FSR 1, GSR2, FSR 3.1). See [core/nvn2.md](core/nvn2.md). |
+| `shader.phyre-compute` | The shader split reads the compute programs of PhyreEngine effects, whose code has no header (`crates/shader-split/src/extract/phyre.rs`, `packer/shader_split.py`). |
+| `shader.phyre-kit` | The shader split reads PhyreEngine effects in `kit!` archives (`crates/archives/src/phyre_kit.rs`, `packer/formats/ssr_kit.py`). See [reference/shaders.md](../reference/shaders.md#phyreengine-kit-archives). |
 
 The feed (`PnkFeedClient`) lists the newest version of each kit and, under `older`, the newest version for apps that cannot use that one. So an
 app gets the newest kit it can use, and its versions say which one waits for a newer app. A kit picked by hand that needs more than the app
