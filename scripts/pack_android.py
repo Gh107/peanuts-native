@@ -1083,15 +1083,11 @@ def package_stamp(lib_dir):
 
 
 def package_current(lib_dir, pkg):
-    """True when the library in lib_dir was built from the package in pkg, as far as can be told. No package folder: there is nothing to compare, the library is
-    what there is. A library from before its package was stamped: current when no file of the package is newer than the library (then stamped with the package)"""
-    if not pkg.is_dir(): return True
-    st, digest = package_stamp(lib_dir), package_digest(pkg)
-    if st.is_file(): return st.read_text(encoding='utf-8').strip() == digest
-    try: built = (lib_dir / VK_LIB).stat().st_mtime_ns
-    except OSError: return False
-    if any(p.is_file() and p.stat().st_mtime_ns > built for p in pkg.rglob('*')): return False
-    write_lf(st, digest + '\n'); return True
+    """Only a completed build can attest to the package. Copies can preserve or round modification times."""
+    st = package_stamp(lib_dir)
+    if not pkg.is_dir():   # library-only pack, unless a replacement was interrupted
+        return not st.is_file() or st.read_text(encoding='utf-8').strip() != 'building'
+    return st.is_file() and st.read_text(encoding='utf-8').strip() == package_digest(pkg)
 
 
 def map_keys(path):
@@ -1289,9 +1285,16 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
         if keys is not None:
             if not keys: raise Error('the profile\'s shader_seen.tsv names none of the shaders of its shader_map.tsv')   # no substitutions.
             print(f'shaders: the profile selects {len(keys):,} shaders (shader_seen.tsv) and the pixel shaders paired with them, as the phone builds', flush=True)
-        absent = absent_optional(g, pkg, getattr(a, 'pack_ver', None))
         # pass the validated keys to each child, so pair expansion cannot restore them.
         with tempfile.TemporaryDirectory(prefix='selection-', dir=swork) as selection_dir:
+            # The split can be updated while the translator is reading it. Give
+            # every worker the same private input, including optional selections.
+            snapshot = Path(selection_dir) / 'package'
+            if snapshot.is_relative_to(pkg):
+                raise Error('The shader work folder must be outside the package.')
+            shutil.copytree(pkg, snapshot)
+            digest = package_digest(snapshot)
+            absent = absent_optional(g, snapshot, getattr(a, 'pack_ver', None))
             env.pop('DMSH_VK_ABSENT_FILE', None)
             if absent:
                 excluded = Path(selection_dir) / 'absent.tsv'
@@ -1303,10 +1306,18 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
                 if WINDOWS:
                     kf = Path(selection_dir) / 'keys.txt'; write_lf(kf, ''.join(k + '\n' for k in keys)); args = ['@' + str(kf)]   # private to this child; removed after it exits
                 else: args = keys
-            r = subprocess.run([py, str(VK_BUILD_WIN if WINDOWS or sys.platform.startswith('linux') else VK_BUILD), '--target', 'vulkan', str(pkg), str(cache), *args], env=env)   # on Linux too, for the translator's start (the repository's apphost is the Mac's; vk_android_win.py starts the dlls with dotnet)
+            cache.mkdir(parents=True, exist_ok=True)
+            stamp = package_stamp(lib)
+            write_lf(stamp, 'building\n')   # invalidate before the child can replace the library
+            r = subprocess.run([py, str(VK_BUILD_WIN if WINDOWS or sys.platform.startswith('linux') else VK_BUILD), '--target', 'vulkan', str(snapshot), str(cache), *args], env=env)   # on Linux too, for the translator's start (the repository's apphost is the Mac's; vk_android_win.py starts the dlls with dotnet)
         if r.returncode: raise Error(f'vk_android_build.py exit code {r.returncode} (a package that lacks the profile\'s shaders stops it: delete {pkg} and the split runs again)')
         if not library_current(lib, g): raise Error(f'vk_android_build.py finished but {lib} is not a full library of {g.id} with the current inputs')
-        if pkg.is_dir(): write_lf(package_stamp(lib), package_digest(pkg) + '\n')   # the package it was built from (#670)
+        if not pkg.is_dir() or package_digest(pkg) != digest:
+            raise Error('The shader package changed during translation. Build again with the updated package.')
+        with tempfile.TemporaryDirectory(prefix='stamp-', dir=cache) as tmpdir:
+            tmp = Path(tmpdir) / 'package'
+            write_lf(tmp, digest + '\n')
+            tmp.replace(stamp)
     else: print(f'shaders: {lib} is current (game {g.id}, inputs {dmsh_chain.inputs(g)})')
     dst.mkdir(parents=True, exist_ok=True)
     if not (lib / dmsh_chain.STAMP).is_file():   # a library copied without its stamp: written from its header (library_current took it from there)
