@@ -16,6 +16,7 @@ mod perf;
 mod png;
 mod readiness;
 mod replay;
+mod rg_facts;
 mod scene;
 mod screenshot;
 mod selftest;

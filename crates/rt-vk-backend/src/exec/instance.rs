@@ -58,7 +58,7 @@ const INST_GEOM_SHADER: u32 = 1 << 9;
 /// Private internal block flag: a bound shader references `DMSH_VK_KIND_GMEM_LOG` (never part of the C ABI).
 const INST_GMEM_LOG: u32 = 1 << 10;
 /// `VKA_BAD_MISSING` (`vka.h`: `1u << VKA_NSTAGE`, where `VKA_NSTAGE == 8`).
-const VKA_BAD_MISSING: u32 = 1 << 8;
+pub(crate) const VKA_BAD_MISSING: u32 = 1 << 8;
 
 /// Any flag that blocks instancing coalescing.
 const BLOCK_MASK: u32 = PN_VKB_INST_SHADER_RW

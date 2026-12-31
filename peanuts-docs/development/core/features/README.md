@@ -34,7 +34,7 @@ With `PN_RG_RULE_L2_CLEAR` enabled (`DM_VK_RG_RULES` bit 1), a clear covering th
 | Stage | Source | Decision |
 |---|---|---|
 | Plan | [plan.rs](../../../../crates/rt-rendergraph/src/plan.rs) | `PlannedPass.clear_fold` records one bit per queued clear, in queue order. |
-| Match | [vka_rg_fold](../../../../engine/gfx/vk_android/vka_rg_facts.c) and [pn_rg_plan_fold](../../../../crates/rt-rendergraph/src/abi.rs) | Match the submission, first record and queue length. A missing match returns `-1` so replay decides. |
+| Match | [vka_rg_fold](../../../../crates/rt-vk-backend/src/diag/host/rg_facts.rs) and [pn_rg_plan_fold](../../../../crates/rt-rendergraph/src/abi.rs) | Match the submission, first record and queue length. A missing match returns `-1` so replay decides. |
 | Validate | [fold_mask](../../../../crates/rt-rendergraph/src/abi.rs) | Require an exact render area at offset zero. If any clear stays late, all clears of that image stay late. A zero mask requests no folds. |
 | Apply | [vka_draw.c](../../../../engine/gfx/vk_android/vka_draw.c) | Check attachment and layer compatibility before applying the load operation. |
 
@@ -48,7 +48,7 @@ The [replay tests](../../../../crates/rt-rendergraph/tests/l2_l8_rules.rs) cover
 |---|---|---|
 | Candidate | [plan.rs](../../../../crates/rt-rendergraph/src/plan.rs) | `L6Mark` identifies first-draw colour slots and the pass and draw signatures. |
 | Proof | [overwrite.rs](../../../../crates/rt-rendergraph/src/overwrite.rs) | Eight consecutive exact measurements qualify a signature. A mismatch rules it out for the session. The table tracks up to 4096 signatures. |
-| Replay | [pn_rg_pass_ops](../../../../crates/rt-rendergraph/src/abi.rs) and [vka_rg_pass_ops](../../../../engine/gfx/vk_android/vka_rg_facts.c) | Only proved slots with a load operation can switch to `DONT_CARE`. The 64th frame after proof uses a load for rechecking. |
+| Replay | [pn_rg_pass_ops](../../../../crates/rt-rendergraph/src/abi.rs) and [vka_rg_pass_ops](../../../../crates/rt-vk-backend/src/diag/host/rg_facts.rs) | Only proved slots with a load operation can switch to `DONT_CARE`. The 64th frame after proof uses a load for rechecking. |
 | Completion | [L6State](../../../../crates/rt-rendergraph/src/overwrite.rs) | Match the query slot and generation. An unavailable result breaks a learning streak. Multiple outstanding queries for one signature count its first refusal once. |
 
 ## Conventions for feature docs

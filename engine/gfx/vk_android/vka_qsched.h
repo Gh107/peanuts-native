@@ -49,7 +49,7 @@ typedef struct qs_sub {
     const uint8_t **h; int nh; struct PnNvnTwins *twins;  // the command handles (owned: freed with the submission), the copies they name (DM_NVN_RECORD_TWIN)
     qs_wsnap *ws; int nws, wsi;                           // its WAIT_SYNC snapshots in replay order (owned), the next one
     int hi, resumed; qs_cont cont;                        // replay goes on at handle hi (at cont when resumed)
-    uint32_t rg_seq; int rg_on, tf_mode;                  // PEANUTS: DM_VK_RG_SHADOW: compared with the render graph's plan, its records replayed so far (vka_rg_facts.c)
+    uint32_t rg_seq; int rg_on, tf_mode;                  // PEANUTS: DM_VK_RG_SHADOW: compared with the render graph's plan, its records replayed so far (rt-vk-backend diag/host/rg_facts.rs)
 } qs_sub;
 typedef PnQueueSched qs;
 

@@ -566,7 +566,7 @@ void vka_rp_end_why(uint32_t why) {
         __atomic_fetch_add(&g_end_n[c < 32 ? c : PN_RG_END_UNKNOWN], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_CLASSIC_MISS) __atomic_fetch_add(&g_end_fb[0], 1, __ATOMIC_RELAXED);
         if (fb & PN_RG_FB_AREA_CROP) __atomic_fetch_add(&g_end_fb[1], 1, __ATOMIC_RELAXED);
-        if (vka_rg_n) vka_rg_end(c | fb);   // PEANUTS: DM_VK_RG_SHADOW: this submission is compared (vka_rg_facts.c); the bits are PnRgPassEnd.fallback_bits
+        if (vka_rg_n) vka_rg_end(c | fb);   // PEANUTS: DM_VK_RG_SHADOW: this submission is compared (rt-vk-backend diag/host/rg_facts.rs); the bits are PnRgPassEnd.fallback_bits
     } else if (PC.n && pn_rg_clear_keep(why, vka_vwin_any_dirty(), g_rg_rules)) { pn_vkb_rc_close(); PC.bar = 1; return; }   // the clears go on waiting for their pass, the caller records the barrier before them
     if ((g_diag & PN_VKB_DIAG_TAIL) && pn_vkb_tail_keeps_updates(why)) g_ub_draw_end = 2;
     rp_end();

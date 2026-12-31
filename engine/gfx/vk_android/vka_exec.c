@@ -472,7 +472,7 @@ int vka_rp_flush_wait(void) {
 }
 // DM_VK_CHUNK_PASS overrides the HAL default, including on drivers that avoid mid-pass splits.
 static int chunk_pass_eff(int set) { return set >= 0 ? set : g_chunks.pass_default; }
-// PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (vka_rg_facts.c)
+// PEANUTS: DM_VK_RG_SHADOW: the part and pass switches this submission is replayed with, for the render graph to plan with (rt-vk-backend diag/host/rg_facts.rs)
 int vka_rg_switches(struct PnRgShadowSwitches *s) {
     *s = (struct PnRgShadowSwitches){.chunk_draws = g_chunks.draws, .chunk_first_draws = g_chunks.first, .chunk_pass_draws = (uint32_t)chunk_pass_eff(SUB_LIVE(chunk_pass_draws, -1)), .max_parts = NCHUNK,
                                      .pass_keep = vka_pass_keep(), .bar_keep = EXEC_LIVE(bar_keep, 1), .pass_clears = EXEC_LIVE(pass_clears, 1), .mdi_kinds = (uint32_t)(vka_mdi_gpu(0, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 16) | vka_mdi_gpu(1, NVN_DRAW_PRIMITIVE_TRIANGLES, 1, 20) << 1), .mdi_max_draws = V.props.limits.maxDrawIndirectCount, .tf_pass = vka_tf_q.mode > 0};
@@ -903,7 +903,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
             if (n && vka_rg_n) vka_rg_at = (*vka_rg_n += n) - 1;
         }
         op_hdr h; memcpy(&h, p, sizeof h);
-        vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (vka_rg_facts.c)
+        vka_rg_rec(h.op);   // PEANUTS: DM_VK_RG_SHADOW: the record's index in its submission (rt-vk-backend diag/host/rg_facts.rs)
         const void *a = p + 8;
         if ((h.op == OP_DRAW || h.op == OP_DRAW_IDX) && h.size >= 8 && mdi_rest(h.op, a, h.size)) { p += h.size; continue; }
         uint64_t t_work = h.op < 64 && PN_VKB_WORK_OPS >> h.op & 1 && !(++g_work_tick & 15) ? pn_vkb_work_begins_raw() : 0;   // work is timed, state is not

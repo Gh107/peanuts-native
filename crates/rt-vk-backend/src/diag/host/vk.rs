@@ -122,6 +122,27 @@ pub(super) unsafe fn to_host(cmd: Handle, from: u32, written: u32) {
     unsafe { vkCmdPipelineBarrier(cmd, from, STAGE_HOST, 0, 1, &b, 0, null(), 0, null()) }
 }
 
+pub(super) const LOAD_OP_LOAD: i32 = 0;
+pub(super) const LOAD_OP_DONT_CARE: i32 = 2;
+pub(super) const STORE_OP_STORE: i32 = 0;
+pub(super) const STORE_OP_DONT_CARE: i32 = 1;
+pub(super) const STORE_OP_NONE: i32 = 1_000_301_000;
+
+/// `VkRenderingAttachmentInfo`
+#[repr(C)]
+pub(super) struct RenderingAttachment {
+    pub stype: i32,
+    pub next: *const c_void,
+    pub view: u64,
+    pub layout: i32,
+    pub resolve_mode: u32,
+    pub resolve_view: u64,
+    pub resolve_layout: i32,
+    pub load_op: i32,
+    pub store_op: i32,
+    pub clear: [u32; 4],
+}
+
 /// `VkPhysicalDeviceFeatures2`
 #[repr(C)]
 pub(super) struct Features {

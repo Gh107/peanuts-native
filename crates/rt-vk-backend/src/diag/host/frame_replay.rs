@@ -43,6 +43,7 @@ use super::capture::{
     picture, pn_nvn_cap_layout, pn_nvn_cap_record, staging_bytes, subresources, tag,
 };
 use super::replay::*;
+use super::rg_facts::vka_rg_log_summary;
 use super::{library_chains, png, say, scene, text};
 use args::*;
 use file::*;

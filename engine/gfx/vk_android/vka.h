@@ -643,7 +643,7 @@ void vka_rp_end_stats(char *b, size_t n, uint64_t *ends);   // the pass ends sin
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
 void vka_dyn_invalidate(void);                       // the draws' dynamic state is set again in full at the next draw (another pipeline was bound)
-// PEANUTS begin: DM_VK_RG_SHADOW (vka_rg_facts.c): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared
+// PEANUTS begin: DM_VK_RG_SHADOW (rt-vk-backend diag/host/rg_facts.rs): the render graph plans each submission's passes next to the replay, and the passes the replay ends are compared
 extern uint32_t *vka_rg_n;   // the record count of the submission being replayed (its qs_sub.rg_seq) when it is compared; NULL: it is not
 extern uint32_t vka_rg_at;   // the index of the record being replayed (exec), the count after the submission's last at its final commit
 static inline void vka_rg_rec(uint32_t op) { if (vka_rg_n && op != OP_JUMP && op != OP_CALL && op != OP_END) vka_rg_at = (*vka_rg_n)++; }   // (the render graph counts no JUMP, CALL or END)
@@ -651,7 +651,6 @@ int vka_rg_begin(uint64_t queue, uint64_t sub, const uint64_t *h, uint32_t n, vo
 void vka_rg_enter(uint64_t sub, uint32_t *count);   // each run of a compared submission (the first and each resume): its record count
 void vka_rg_commit(int parked);                    // before its commit
 void vka_rg_leave(int parked);                     // after its commit: the final one compares
-void vka_rg_log_summary(void);                     // the comparison line now (nothing without DM_VK_RG_SHADOW)
 void vka_rg_end(uint32_t bits); void vka_rg_flush_wait(VkCommandBuffer cb); void vka_rg_cond(uint32_t outcome);   // a pass ended (vka_draw.c): its PN_RG_END_* cause and flags; flush-wait barrier; a render condition decided from memory: bit 0 draws run, bit 1 clears run, bit 2 the GPU decides
 struct PnRgShadowSwitches; int vka_rg_switches(struct PnRgShadowSwitches *s);   // vka_exec.c: the part and pass switches this submission is replayed with; 0 = no command buffer
 uint32_t vka_fmt_chan_mask(VkFormat v);           // vka_exec.c: the channels a colour format has (bit 0 red .. 3 alpha)
@@ -676,10 +675,10 @@ void vka_rp_dfeed_stats(char *b, size_t n, double frames);   // depth feedback s
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of these targets: a pass or pending clears of other targets end
 // A clear of a bound target: everything the clear outside a pass needs (vka_clear_outside, vka_exec.c), and the value for the attachment inside one
 typedef struct { int ci; vka_img *im; VkFormat fmt; VkImageAspectFlags asp; uint32_t lv, l0, nl; VkRect2D rc; int whole; VkClearValue out, in; } vka_pclear;
-int vka_rg_quiet(void);   // vka_rg_facts.c: rule B3, a pass begun at the record replayed may overlap the passes before it
-int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h);   // vka_rg_facts.c: DM_VK_RG_RULES L2, the queued clears the plan folds into the begin at this record, -1: none planned
+int vka_rg_quiet(void);   // rt-vk-backend diag/host/rg_facts.rs: rule B3, a pass begun at the record replayed may overlap the passes before it
+int vka_rg_fold(const vka_pclear *c, int n, uint32_t w, uint32_t h);   // rt-vk-backend diag/host/rg_facts.rs: DM_VK_RG_RULES L2, the queued clears the plan folds into the begin at this record, -1: none planned
 void vka_rg_pass_ops(VkRenderingAttachmentInfo *ca, int n, VkRenderingAttachmentInfo *d,
-    VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6);   // vka_rg_facts.c: DM_VK_RG_RULES L6/L7/L8
+    VkRenderingAttachmentInfo *s, uint32_t kept, uint32_t w, uint32_t h, uint32_t smp, uint32_t elig, int *l6);   // rt-vk-backend diag/host/rg_facts.rs: DM_VK_RG_RULES L6/L7/L8
 void vka_clear_outside(const vka_pclear *c);         // the clear on the image, outside any pass, then a barrier
 // A clear of bound target c->ci (< 0: depth / stencil) into the render pass over those targets: an open one takes it as vkCmdClearAttachments; with none open it waits for
 // the next draw's pass (loadOp CLEAR), or is done outside when anything else comes first (vka_rp_end). 0 = not taken: the caller ends the pass and clears outside

@@ -17,7 +17,7 @@ mod conversion;
 mod cpu_writes;
 mod first_use;
 mod follow;
-mod formats;
+pub(crate) mod formats;
 mod image_index;
 mod images;
 pub mod imgmem_plan;

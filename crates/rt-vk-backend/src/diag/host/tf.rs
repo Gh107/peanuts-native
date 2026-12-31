@@ -346,7 +346,7 @@ unsafe extern "C" fn nvn_tf_ctl_note(key: *const u8, control: *const c_void) {
 /// submission's programs before the replay draws them, so a variant that is not made yet counts as capturing. What
 /// [`vka_tf_capture`] checks per draw is not here.
 #[unsafe(no_mangle)]
-extern "C" fn vka_tf_noted(s: *const Shader) -> c_int {
+pub(super) extern "C" fn vka_tf_noted(s: *const Shader) -> c_int {
     // SAFETY: null or a shader, which lives as long as the process.
     let Some(shader) = (unsafe { s.as_ref() }) else {
         return 0;

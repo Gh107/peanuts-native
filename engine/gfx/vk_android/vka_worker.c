@@ -201,7 +201,7 @@ static bool qs_run_cb(void *c, PnQueueSub *p) {
     vka_rp_queue_activate(s->sub.serial); vka_rp_set_queue_origin(s->origin_ll);
     vka_gp_sub_frame(s->sub.frame); vka_exec_sub_frame(s->sub.frame); vka_rp_sub_cont(s->resumed || s->hi > 0); vka_rp_sub_begin(s->sub.fence);   // PEANUTS: the texture prepare's GPU work belongs to this fence
     pn_rg_tf_continue(&vka_tf_q, &s->tf_mode, s->resumed || s->hi > 0);   // DM_VK_TF_PASS as the submission was planned with
-    if (s->nh && !(s->resumed || s->hi > 0)) s->rg_on = vka_rg_begin(s->sub.serial, s->sub.fence, (const uint64_t *)s->h, (uint32_t)s->nh, s->twins);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
+    if (s->nh && !(s->resumed || s->hi > 0)) s->rg_on = vka_rg_begin(s->sub.serial, s->sub.fence, (const uint64_t *)s->h, (uint32_t)s->nh, s->twins);   // PEANUTS: DM_VK_RG_SHADOW (rt-vk-backend diag/host/rg_facts.rs)
     if (s->rg_on) vka_rg_enter(s->sub.fence, &s->rg_seq);
     int parked = 0;
     while (s->hi < s->nh) {
@@ -340,7 +340,7 @@ static void *worker_main(void *arg) {
         } else if (j.kind == J_SUB) {
             vka_rp_queue_activate(j.serial); vka_rp_set_queue_origin(j.origin_ll);
             vka_gp_sub_frame(j.frame); vka_exec_sub_frame(j.frame); vka_rp_sub_begin(j.fence);   // PEANUTS: pass the reserved fence before any commands are recorded
-            uint32_t rg_seq = 0; int rg_on = j.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.h, (uint32_t)j.nh, NULL);   // PEANUTS: DM_VK_RG_SHADOW (vka_rg_facts.c)
+            uint32_t rg_seq = 0; int rg_on = j.nh && vka_rg_begin(j.serial, j.fence, (const uint64_t *)j.h, (uint32_t)j.nh, NULL);   // PEANUTS: DM_VK_RG_SHADOW (rt-vk-backend diag/host/rg_facts.rs)
             if (rg_on) vka_rg_enter(j.fence, &rg_seq);
             for (int i = 0; i < j.nh; i++) vka_rp_exec(j.h[i], j.fence);
             if (rg_on) vka_rg_commit(0);

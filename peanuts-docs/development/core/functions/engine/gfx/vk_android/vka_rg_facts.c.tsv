@@ -4,3 +4,21 @@ function	sh_writes		9545852ce3	moved	crates/rt-rendergraph/src/abi.rs::pn_rg_sha
 function	vka_rg_dead_store			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs
 function	vka_rg_ds			gone			replaced by unified vka_rg_pass_ops calling pn_rg_pass_ops in crates/rt-rendergraph/src/abi.rs
 branch	if (g_rg && RG_LIVE_ON() && pn_rg_shadow_summary(g_rg, b, sizeof b))	vka_rg_log_summary		gone			replaced by the same condition on g_rep.graph (crates/rt-rendergraph/src/replay_graph.rs) in vka_rg_log_summary
+function	att			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::attachment	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	bind_cb			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::bind	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	prog_cb			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::program	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	seg_cb			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::segment	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	targets_cb			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::targets	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	tf_cb			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::captures	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_begin			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_begin	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_commit			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_commit	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_cond			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_cond	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_end			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_end	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_enter			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_enter	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_flush_wait			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_flush_wait	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_fold			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_fold	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_leave			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_leave	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_log_summary			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_log_summary	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_pass_ops			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_pass_ops	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+function	vka_rg_quiet			moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_quiet	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	
+branch	if (g_rep.graph && RG_LIVE_ON() && pn_rg_shadow_summary(g_rep.graph, b, sizeof b))	vka_rg_log_summary		moved	crates/rt-vk-backend/src/diag/host/rg_facts.rs::vka_rg_log_summary	tests/test_rg_facts_old_c.py::TestRgFactsOldC.test_same_calls_as_the_old_c	

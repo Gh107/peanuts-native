@@ -101,7 +101,7 @@ pub const PN_RG_RULE_QUEUES_UNSEEN: u32 = 1 << 20;
 /// B1, B2, B3, L7 (`STORE_OP_NONE`), B3-early, B3-buffers, RT_SERIAL_KEEP, L8 dead store,
 /// and B3-targets.
 pub const PN_RG_RULES_DEFAULT: u32 = 0x36f80;
-/// The rules the replay has apply paths for (`vka_rg_facts.c`); opt-in rules such as L6 stay off
+/// The rules the replay has apply paths for (rt-vk-backend `rg_facts.rs`); opt-in rules such as L6 stay off
 /// in `PN_RG_RULES_DEFAULT` until explicitly requested via `DM_VK_RG_RULES`.
 pub const PN_RG_RULES_APPLIED: u32 = PN_RG_RULE_L2_CLEAR
     | PN_RG_RULE_L6_OVERWRITE
