@@ -70,7 +70,7 @@ fn rules(d: &PnBackendDefaults, f: &PnHalAutoFacts, mut out: impl FnMut(&'static
     add(d.present_gate_wait_ms > 0, c"DM_VK_PRESENT_GATE_WAIT", gate_wait, "Turnip", None); // vka_present.c
     add(d.present_queue, c"DM_VK_PRESENT_QUEUE", 1, "Turnip", None); // vka_dev.c, vka_present.c
     add(d.zshare_big_color, c"DM_VK_ZSHARE_MAX_MB", 0, "Turnip", None); // vka_tex.c
-    add(d.fsr3_wave, c"DM_VK_FSR3_WAVE", 1, "Turnip", None); // vka_fsr3.c
+    add(d.fsr3_wave, c"DM_VK_FSR3_WAVE", 1, "Turnip", None); // rt-vk-backend diag/host/fsr3.rs
     add(!d.subgroup_gs, c"DM_VK_SUBGROUP_GS", 0, "Turnip", None); // rt-pso module/subgroups.rs
     add(d.shuffle_lds, c"DM_VK_SHUFFLE_LDS", 1, "Turnip", None); // rt-pso module/subgroups.rs
     add(d.quad_shfl, c"DM_VK_QUAD_SHFL", 1, "Turnip", None); // rt-pso module/chain.rs quad shuffles

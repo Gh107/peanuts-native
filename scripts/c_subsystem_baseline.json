@@ -90,7 +90,6 @@
     },
     "engine/gfx/vk_android/vka_fpenv.h": 52,
     "engine/gfx/vk_android/vka_framegen.c": 529,
-    "engine/gfx/vk_android/vka_fsr3.c": 379,
     "engine/gfx/vk_android/vka_gkey.h": 20,
     "engine/gfx/vk_android/vka_gl.c": 608,
     "engine/gfx/vk_android/vka_guest.c": {
