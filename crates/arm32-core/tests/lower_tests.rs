@@ -332,8 +332,8 @@ fn halts() {
     ));
     // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8), and otherwise goes on to the
     // next instruction (CO-05); all non-crypto Advanced SIMD forms are lowered now
-    // ldc p15, c5, [r0] (eq), the last IT slot: built by hand from the LDC fields, as LLVM has no CP15 LDC for ARMv8
-    let unk = t32(0xED90, 0x5F00, 0x2000, ItState(0x08));
+    // ldc2 p15, c5, [r0] (eq), the last IT slot: checked with llvm-objdump --triple=thumbv7a
+    let unk = t32(0xFD90, 0x5F00, 0x2000, ItState(0x08));
     let Terminator::If {
         cond: Cond::Eq,
         then,

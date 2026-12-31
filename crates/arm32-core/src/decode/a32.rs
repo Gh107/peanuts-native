@@ -3,8 +3,8 @@
 
 //! The A32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A5, with the
 //! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`] and Advanced SIMD to
-//! [`super::neon`], which T32 shares. What is not handled yet decodes as [`Op::Unknown`]: `CDP`, `LDC` and `STC` to
-//! CP15. CP14 accesses are UNDEFINED at PL0.
+//! [`super::neon`], which T32 shares. Every A32 encoding is handled, so none decodes as [`Op::Unknown`]. `CDP`, `LDC`
+//! and `STC` to CP15 and every CP14 access are UNDEFINED at PL0.
 //!
 //! The system-level forms follow the ARMv8-A rules for EL0: `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
 //! `MRS`/`MSR` and the user-bank and exception-return `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB` (gone in ARMv8)
@@ -931,7 +931,8 @@ fn coprocessor_and_svc(w: u32) -> Op {
 
 /// The coprocessor space (bits 27:25 = 110 or bits 27:24 = 1110). T32 uses it too (`t32`): there, `hw0 << 16 | hw1`
 /// of an instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL. Every CP14
-/// access (the debug and trace registers) is UNDEFINED at PL0, as arm32.md §4.7 says.
+/// access (the debug and trace registers), and `CDP`, `LDC` and `STC` to CP15, are UNDEFINED at PL0, as arm32.md §4.7
+/// says.
 pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
     let coproc = bits(w, 11, 8);
     match coproc {
@@ -962,7 +963,7 @@ pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
             rt: reg(w, 12),
         };
     }
-    Op::Unknown // CDP, LDC, STC to CP15
+    Op::Undefined // CDP, LDC, STC to CP15
 }
 
 fn unconditional(w: u32, addr: u32) -> Op {

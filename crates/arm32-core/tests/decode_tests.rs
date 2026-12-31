@@ -517,6 +517,27 @@ fn cp14_accesses_are_undefined() {
     assert_eq!((ne.op, ne.cond), (Op::Undefined, Cond::Ne));
 }
 
+#[test]
+fn cp15_cdp_ldc_and_stc_are_undefined() {
+    // checked with llvm-objdump --triple=armv7a and thumbv7a; ARMv8 has no CP15 LDC, STC or CDP
+    let words: [(u32, &str); 4] = [
+        (0xED90_5F00, "ldc p15, c5, [r0]"),
+        (0xED80_5F00, "stc p15, c5, [r0]"),
+        (0xEE00_0F00, "cdp p15, #0, c0, c0, c0, #0"),
+        (0xEE30_0F60, "cdp p15, #3, c0, c0, c0, #3"),
+    ];
+    for (w, text) in words {
+        assert_eq!(a32(0, w), Op::Undefined, "A32 {text}");
+        let (op, _, width) = t32(0, (w >> 16) as u16, w as u16, ItState::NONE);
+        assert_eq!((op, width), (Op::Undefined, 4), "T32 {text}");
+    }
+    let ne = decode_a32(0x1D90_5F00, 0); // ldcne p15, c5, [r0]
+    assert_eq!((ne.op, ne.cond), (Op::Undefined, Cond::Ne));
+    // ldc2 p15, c5, [r0]: UNDEFINED in A32, not handled yet in T32
+    assert_eq!(a32(0, 0xFD90_5F00), Op::Undefined);
+    assert_eq!(t32(0, 0xFD90, 0x5F00, ItState::NONE).0, Op::Unknown);
+}
+
 fn t32(addr: u32, hw0: u16, hw1: u16, it: ItState) -> (Op, Cond, u32) {
     let insn = decode_t32(hw0, hw1, addr, it);
     assert_eq!(insn.state, ExecState::T32);
