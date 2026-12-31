@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::ptr::null;
 
 vk::info!(SemaphoreInfo = 9 { flags: u32, });
-type Destroy = unsafe extern "C" fn(Handle, u64, *const c_void);
+pub(super) type Destroy = unsafe extern "C" fn(Handle, u64, *const c_void);
 pub(super) struct Driver {
     pub create_pool: Create<CommandPoolInfo>,
     pub create_fence: Create<FenceInfo>,

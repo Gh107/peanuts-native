@@ -290,10 +290,13 @@ pub unsafe extern "C" fn pn_vkb_slot_create(
             create_pool: t.vk.create_command_pool,
             create_fence: t.vk.create_fence,
             allocate: t.vk.allocate_command_buffers,
-            destroy_pool: std::mem::transmute(dp),
-            destroy_fence: std::mem::transmute(df),
-            create_semaphore: std::mem::transmute(cs),
-            destroy_semaphore: std::mem::transmute(ds),
+            destroy_pool: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(dp),
+            destroy_fence: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(df),
+            create_semaphore: std::mem::transmute::<
+                unsafe extern "C" fn(),
+                vk::Create<slot::SemaphoreInfo>,
+            >(cs),
+            destroy_semaphore: std::mem::transmute::<unsafe extern "C" fn(), slot::Destroy>(ds),
         }
     };
     // SAFETY: the caller's handles are written only after complete success.

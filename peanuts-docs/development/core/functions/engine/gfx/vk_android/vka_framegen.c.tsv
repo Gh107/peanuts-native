@@ -7,3 +7,4 @@ function	half_f			moved	crates/rt-vk-backend/src/diag/fg_dump.rs::motion	crates/
 function	device_has			moved	crates/rt-vk-backend/src/framegen/lsfg31.rs::readiness	tests/test_zerofg.py::ZeroFG.test_backend
 function	device_miss			moved	crates/rt-vk-backend/src/framegen/lsfg31.rs::pn_vkb_lsfg31_check	tests/test_zerofg.py::ZeroFG.test_backend
 function	lsfg_device			moved	crates/rt-vk-backend/src/framegen/mod.rs::pn_vkb_fg_device	tests/test_zerofg.py::ZeroFG.test_backend
+branch	if (fence && !vka_hung() && FG_LIVE_I32(present_prewait, -1) != 0 && fence <= __atomic_load_n(&V.tl_queued, __ATOMIC_ACQUIRE))	vka_fg_frame	3185f1443f	gone			replaced by FG_LIVE_INT(present_prewait, -1) in the same timeline wait condition
