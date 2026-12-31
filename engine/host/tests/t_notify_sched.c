@@ -12,12 +12,12 @@ static _Atomic int waiting, resumed, finish;
 static uint32_t message;
 static thr_t *notifier;
 // The queue's condition and lock (rt-horizon host_os/oe.rs): the first the notifier waits on in PopNotificationMessage
-static __thread int popping;
+static __thread struct { void *app_slot; int idle; } own = {NULL, 1};   // idle: not popping. Its first word lies at tpidr_el0 + 0x10 on Linux, where plat.h looks for Bionic's slot (NULL: none); as it has a start value, it comes before the Rust library's own
 static pthread_cond_t *queue_cond;
 static pthread_mutex_t *queue_lock;
 int __wrap_pthread_cond_wait(pthread_cond_t *cv, pthread_mutex_t *mu) {
-    if (popping && !queue_cond) { queue_cond = cv; queue_lock = mu; }
-    if (popping && cv == queue_cond) atomic_fetch_add(&waiting, 1);
+    if (!own.idle && !queue_cond) { queue_cond = cv; queue_lock = mu; }
+    if (!own.idle && cv == queue_cond) atomic_fetch_add(&waiting, 1);
     return __real_pthread_cond_wait(cv, mu);
 }
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param)) { (void)id; (void)fn; }   // hle_thread.c guest_lock_attach registers one
@@ -33,7 +33,7 @@ static void notify(uint64_t unused) {
     assert(cur()->host_work == &dm_host_work && cur()->mport == plat_thread_of(pthread_self()));
     assert(!atomic_load(&cur()->qos_pending));
     pthread_mutex_unlock(&G);
-    popping = 1;
+    own.idle = 0;
     message=h_oe_PopMsg();
     atomic_store(&resumed, 1);
     while (!atomic_load(&finish)) sched_yield();
