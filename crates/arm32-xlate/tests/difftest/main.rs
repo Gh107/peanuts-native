@@ -201,14 +201,15 @@ fn fuzz_t32() {
 
 /// The code every corpus program and the first `PIN_FUZZ_CASES` fuzz cases of each instruction set translate to,
 /// unoptimized and optimized, pinned with the revision it was taken at (arm32.md §6.2). A change to the code
-/// generation changes the hash: bump `XLATE_REVISION`, then pin both again. Runs everywhere, as it only translates.
+/// generation changes the hash: bump `XLATE_REVISION`, then pin both again. A change to the corpus or to the fuzzer's
+/// generators changes the programs instead, and needs only a new hash. Runs everywhere, as it only translates.
 #[test]
 fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
     const PIN_FUZZ_CASES: u64 = 1_000;
     const PIN_SEED: u64 = 0x5EED_A32A_7332;
     const PINNED: (u32, &str) = (
         10,
-        "3a193bc969316ee57c243e3f0158e331b5e401ba11ee149f6382e23feccc7802",
+        "1d354e8da31f7e37f6e720e89cc5e408937f0027644f2354377453bd0e7ed873",
     );
     let mut programs: Vec<(String, Vec<u8>, bool)> = corpus::programs()
         .into_iter()

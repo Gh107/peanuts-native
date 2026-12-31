@@ -7,8 +7,10 @@
 // crypto and CRC32, loads and stores), kept only when the decoder places them in that subset: nothing UNDEFINED or
 // UNPREDICTABLE, nothing that reads or writes the PC, no system registers whose value depends on the CPU (MRS,
 // CP15, VMRS of an ID register, VMSR), no exclusives, CRC32 or MSR with the x field (the corpus has them). Every
-// load and store goes through r12, set to the middle of the test page by a MOVW/MOVT pair just before it, with a
-// small immediate offset and no writeback, so it stays in the page.
+// load and store goes through r12, set to the middle of the test page by a MOVW/MOVT pair just before it. A
+// pre-indexed access has a small immediate offset, and a post-indexed one uses r12 itself, so both stay in the page;
+// either may write the address back to r12. An `STM` with writeback that stores r12 after a lower register is left
+// out, as the word it stores for r12 is UNKNOWN (the corpus has it).
 //
 // `ARM32_FUZZ_SEED` sets the seed (it is printed), `ARM32_FUZZ_CASES` the cases per instruction set (default 5,000)
 // and `ARM32_FUZZ_CASE` runs one case. A failure prints the seed, the case number and a shrunk reproducer.
@@ -18,7 +20,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use arm32_core::decode::{MemOffset, VKind, VOp, VPost};
+use arm32_core::decode::{Addressing, MemOffset, VKind, VOp, VPost};
 use arm32_core::{DecodedInsn, ItState, Op, decode::next_it_state, decode_a32, decode_t32};
 
 use super::elf32_builder::{Code, StateIn, a32, code_bytes, layout};
@@ -125,6 +127,17 @@ fn small_imm(offset: MemOffset) -> bool {
     matches!(offset, MemOffset::Imm(x) if x <= MEM_OFFSET_MAX)
 }
 
+/// Whether an access through r12 stays in the page: post-indexed (the address is r12) or a small immediate offset.
+fn in_page(addr: Addressing) -> bool {
+    !addr.index || small_imm(addr.offset)
+}
+
+/// Whether an A32 word is in the extra load and store space (halfword, signed byte, dual): bits 27:25 and 7, 4 as
+/// `000` and `1`, `1`, with bits 6:5 not `00` (that is multiply and swap).
+fn a32_extra_load_store(w: u32) -> bool {
+    w & 0x0E00_0090 == 0x0000_0090 && w & 0x60 != 0
+}
+
 /// Select encoding fields before execution. The oracle never decides which attempts count.
 /// The decoder deliberately tolerates some noncanonical (0)/(1) fields (Arm DDI 0597).
 fn canonical(insn: &DecodedInsn) -> bool {
@@ -157,6 +170,10 @@ fn canonical(insn: &DecodedInsn) -> bool {
         Msr { .. } => w & 0xf000 == 0xf000 && (w & (1 << 25) != 0 || w & 0xf00 == 0),
         LoadAcq { .. } => w & 0xc0f == 0xc0f,
         StoreRel { .. } => w & 0xfc00 == 0xfc00,
+        // by register (bit 22 clear), bits 11:8 are (0)
+        Mem { .. } | MemDual { .. } if a32_extra_load_store(w) && w & (1 << 22) == 0 => {
+            w & 0xf00 == 0
+        }
         _ => true,
     }
 }
@@ -170,15 +187,20 @@ fn keep(insn: &DecodedInsn, mem: bool) -> bool {
     }
     let base_ok = |rn: arm32_core::Reg| mem && rn.index() == 12;
     match *op {
-        Op::Mem { addr, .. } | Op::MemDual { addr, .. } => {
-            base_ok(addr.rn) && addr.index && !addr.wback && small_imm(addr.offset)
-        }
-        Op::FpMem { addr, .. } => base_ok(addr.rn) && addr.index && !addr.wback,
+        Op::Mem { addr, .. } | Op::MemDual { addr, .. } => base_ok(addr.rn) && in_page(addr),
+        Op::FpMem { addr, .. } => base_ok(addr.rn),
         Op::MemMulti {
-            rn, regs, wback, ..
-        } => base_ok(rn) && !wback && regs & 0x8000 == 0,
-        Op::FpMemMulti { rn, wback, .. } => base_ok(rn) && !wback,
-        Op::VLdSt { rn, post, .. } => base_ok(rn) && post == VPost::None,
+            load,
+            rn,
+            regs,
+            wback,
+            ..
+        } => {
+            let unknown_base =
+                wback && !load && regs & (1 << 12) != 0 && regs.trailing_zeros() != 12;
+            base_ok(rn) && regs & 0x8000 == 0 && !unknown_base
+        }
+        Op::FpMemMulti { rn, .. } | Op::VLdSt { rn, .. } => base_ok(rn),
         Op::LoadAcq { rn, .. } | Op::StoreRel { rn, .. } => base_ok(rn),
         Op::LoadExcl { .. } | Op::StoreExcl { .. } | Op::ClearExcl => false,
         Op::Vmrs { reg, .. } => reg == 1,
@@ -244,21 +266,21 @@ fn a32_unit(rng: &mut Rng, addr: u32) -> Vec<u32> {
             30..=39 => ((cond << 28) | 0x0600_0010 | (r & 0x01FF_FFEF), false), // media
             40..=59 => ((cond << 28) | 0x0E00_0A00 | (r & 0x00FF_F1FF), false), // VFP
             60..=84 => (0xF200_0000 | (r & 0x01FF_FFFF), false), // Advanced SIMD data processing
-            85..=89 => (0xF400_000F | (12 << 16) | (r & 0x00E0_FFF0), true), // Advanced SIMD loads, stores
+            85..=89 => (0xF400_0000 | (12 << 16) | (r & 0x00E0_FFFF), true), // Advanced SIMD loads, stores
             90..=93 => (
-                (cond << 28) | 0x0500_0000 | (12 << 16) | (r & 0x01F0_F3FF),
+                (cond << 28) | 0x0400_0000 | (12 << 16) | (r & 0x03F0_F3FF),
                 true,
-            ), // LDR/STR imm
+            ), // LDR/STR
             94..=96 => (
-                (cond << 28) | 0x0040_0090 | (12 << 16) | (r & 0x01B0_FF6F),
+                (cond << 28) | 0x0000_0090 | (12 << 16) | (r & 0x01F0_FF6F),
                 true,
-            ), // extra loads
+            ), // extra loads and stores, by immediate or (post-indexed) by register
             97 => (
-                (cond << 28) | 0x0800_0000 | (12 << 16) | (r & 0x0190_7FFF),
+                (cond << 28) | 0x0800_0000 | (12 << 16) | (r & 0x01B0_7FFF),
                 true,
             ), // LDM/STM
             _ => (
-                (cond << 28) | 0x0D00_0A00 | (12 << 16) | (r & 0x00F0_F1FF),
+                (cond << 28) | 0x0C00_0A00 | (12 << 16) | (r & 0x01F0_F1FF),
                 true,
             ), // VLDR/VSTR, VLDM/VSTM
         };
@@ -326,12 +348,8 @@ fn t32_insn(rng: &mut Rng, addr: u32, it: ItState, allow_mem: bool) -> (Vec<u16>
                 false,
             ), // ASIMD
             85..=89 if allow_mem => (0xF800 | (r as u16 & 0x01F0) | 12, (r >> 16) as u16, true),
-            90..=93 if allow_mem => (
-                0xF900 | (r as u16 & 0x00F0) | 12,
-                (r >> 16) as u16 | 0xF,
-                true,
-            ),
-            94..=96 if allow_mem => (0xE840 | (r as u16 & 0x01B0) | 12, (r >> 16) as u16, true),
+            90..=93 if allow_mem => (0xF900 | (r as u16 & 0x00F0) | 12, (r >> 16) as u16, true),
+            94..=96 if allow_mem => (0xE800 | (r as u16 & 0x01F0) | 12, (r >> 16) as u16, true),
             97..=99 if allow_mem => (0xEC00 | (r as u16 & 0x03F0) | 12, (r >> 16) as u16, true),
             _ => continue,
         };
@@ -474,13 +492,21 @@ fn kind(op: &Op) -> String {
 
 /// Every instruction of a sequence: its address, its encoding (`hw0 | hw1 << 16` in T32) and its kind.
 fn insns(code: Code<'_>) -> Vec<(u32, u32, String)> {
+    decoded(code)
+        .into_iter()
+        .map(|(at, word, op)| (at, word, kind(&op)))
+        .collect()
+}
+
+/// Every instruction of a sequence, decoded.
+fn decoded(code: Code<'_>) -> Vec<(u32, u32, Op)> {
     match code {
         Code::A32(w) => w
             .iter()
             .enumerate()
             .map(|(i, &x)| {
                 let at = layout::CODE + 4 * i as u32;
-                (at, x, kind(&decode_a32(x, at).op))
+                (at, x, decode_a32(x, at).op)
             })
             .collect(),
         Code::T32(h) => {
@@ -496,7 +522,7 @@ fn insns(code: Code<'_>) -> Vec<(u32, u32, String)> {
                 let at = layout::CODE + 2 * i as u32;
                 let insn = decode_t32(h[i], hw1, at, it);
                 it = next_it_state(&insn, it);
-                out.push((at, u32::from(h[i]) | u32::from(hw1) << 16, kind(&insn.op)));
+                out.push((at, u32::from(h[i]) | u32::from(hw1) << 16, insn.op));
                 i += if wide { 2 } else { 1 };
             }
             out
@@ -700,6 +726,68 @@ fn generators_are_deterministic() {
             let b = format!("{:?}", gen_case(thumb, 7, i));
             assert_eq!(a, b);
         }
+    }
+}
+
+/// Both generators emit every form that writes an address back, each with r12 as its base.
+#[test]
+fn generators_emit_writeback() {
+    for thumb in [false, true] {
+        let mut seen = BTreeSet::new();
+        for i in 0..2_000 {
+            let mut rng = case_rng(7, u64::from(thumb), i);
+            let ops = if thumb {
+                decoded(Code::T32(&t32_case(&mut rng).1.concat()))
+            } else {
+                decoded(Code::A32(&a32_case(&mut rng).1.concat()))
+            };
+            for (_, w, op) in ops {
+                seen.insert(match op {
+                    Op::Mem { addr, .. } | Op::MemDual { addr, .. }
+                        if !thumb
+                            && a32_extra_load_store(w)
+                            && matches!(addr.offset, MemOffset::Reg { .. }) =>
+                    {
+                        "extra load or store by register"
+                    }
+                    Op::Mem { addr, .. } if !addr.index => match addr.offset {
+                        MemOffset::Imm(_) => "post-indexed",
+                        _ => "post-indexed by register",
+                    },
+                    Op::Mem { addr, .. } if addr.wback => "pre-indexed with writeback",
+                    Op::MemDual { addr, .. } if addr.wback => "dual with writeback",
+                    Op::MemMulti { wback: true, .. } => "multiple with writeback",
+                    Op::FpMemMulti { wback: true, .. } => "VLDM/VSTM with writeback",
+                    Op::VLdSt {
+                        post: VPost::Size, ..
+                    } => "VLD/VST by size",
+                    Op::VLdSt {
+                        post: VPost::Reg(_),
+                        ..
+                    } => "VLD/VST by register",
+                    _ => continue,
+                });
+            }
+        }
+        let mut want = vec![
+            "post-indexed",
+            "pre-indexed with writeback",
+            "dual with writeback",
+            "multiple with writeback",
+            "VLDM/VSTM with writeback",
+            "VLD/VST by size",
+            "VLD/VST by register",
+        ];
+        // T32 has no register offset with writeback
+        if !thumb {
+            want.push("post-indexed by register");
+            want.push("extra load or store by register");
+        }
+        let missing: Vec<_> = want.iter().filter(|f| !seen.contains(*f)).collect();
+        assert!(
+            missing.is_empty(),
+            "thumb {thumb}: never generated {missing:?}"
+        );
     }
 }
 
