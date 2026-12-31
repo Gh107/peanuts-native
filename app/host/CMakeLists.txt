@@ -121,7 +121,7 @@ set_source_files_properties(${PN_MBEDTLS_C} PROPERTIES INCLUDE_DIRECTORIES "${RO
 # The sizes, offsets and numbers of Mbed TLS that the Rust writes down (online/mbed_layout.rs, online/trust/tls.rs): one of the library's files is compiled with
 # pn_multiplayer.h behind Mbed TLS's headers, which asserts each of them at its end
 set_source_files_properties(${ROOT}/third_party/mbedtls/library/version.c PROPERTIES COMPILE_OPTIONS
-  "-O2;-w;-include;mbedtls/ssl.h;-include;mbedtls/entropy.h;-include;mbedtls/ctr_drbg.h;-include;mbedtls/net_sockets.h;-include;${ROOT}/engine/include/pn_multiplayer.h")
+  "-O2;-w;-DPN_MBED_CHECK;-include;mbedtls/ssl.h;-include;mbedtls/entropy.h;-include;mbedtls/ctr_drbg.h;-include;mbedtls/net_sockets.h;-include;${ROOT}/engine/include/pn_multiplayer.h")
 list(APPEND HOST_C ${PN_MBEDTLS_C})
 add_subdirectory(${ROOT}/engine/peanuts/rt ${CMAKE_CURRENT_BINARY_DIR}/peanuts_rt)   # the companion runtime (C++), linked into every host below
 # Mod libraries: each folder engine/mods/<name> is libpn_mod_<name>.so of its own (its .c files; its tests/ stay out), beside the host in the APK. The host links

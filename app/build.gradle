@@ -657,30 +657,11 @@ tasks.named('preBuild') { dependsOn nxCheckDmshChain }
 
 def cratesDir = new File(repo, 'crates')
 def nxRustAndroid = tasks.register('nxRustAndroid') {
-    inputs.dir(new File(cratesDir, 'archives/src'))
-    inputs.dir(new File(cratesDir, 'shader-split/src'))
-    inputs.file(new File(cratesDir, 'android-pack-jni/Cargo.toml'))
-    inputs.dir(new File(cratesDir, 'spv-passes/src'))
-    inputs.files(new File(cratesDir, 'spv-passes/Cargo.toml'), new File(cratesDir, 'spv-passes/build.rs'))   // build.rs embeds the passes' source hash (RUST_SOURCE)
-    inputs.dir(new File(cratesDir, 'rewriter/src'))
-    inputs.dir(new File(cratesDir, 'rt-config/src'))
-    inputs.dir(new File(cratesDir, 'rt-gpu-hal/src'))
-    inputs.dir(new File(cratesDir, 'rt-framegen/src'))
-    inputs.dir(new File(cratesDir, 'rt-companion/src'))
-    inputs.dir(new File(cratesDir, 'rt-rendergraph/src'))
-    inputs.dir(new File(cratesDir, 'rt-ir/src'))
-    inputs.dir(new File(cratesDir, 'rt-memory/src'))
-    inputs.dir(new File(cratesDir, 'rt-scheduler/src'))
-    inputs.dir(new File(cratesDir, 'rt-pso/src'))
-    inputs.dir(new File(cratesDir, 'rt-texture/src'))
-    inputs.dir(new File(cratesDir, 'rt-vk-backend/src'))
-    inputs.file(new File(cratesDir, 'rt-vk-backend/build.rs'))
+    // Every crate, not a list of them: one that is missing here would go into the app as the build before left it
+    inputs.files(fileTree(cratesDir) { include '*/src/**', '*/Cargo.toml', '*/build.rs', '*/*.txt' })
+    inputs.files(new File(repo, 'engine/gfx/nvn/names.txt'), new File(repo, 'engine/gfx/nvn/dmsh_chain.h'), new File(repo, 'engine/gfx/nvn/dmsh_chain_vk.h'),
+            new File(repo, 'engine/gfx/vk_android/vka_memu_abi.h'), file('src/main/assets/pnk-trust/root_keys.toml'))   // read by include_str! and include_bytes!
     inputs.dir(new File(repo, 'engine/gfx/vk_android/fsr3'))
-    inputs.dir(new File(cratesDir, 'rt-nvn/src'))
-    inputs.dir(new File(cratesDir, 'rt-horizon/src'))
-    inputs.dir(new File(cratesDir, 'rt-host/src'))
-    inputs.dir(new File(cratesDir, 'android-pack-jni/src'))
-    inputs.dir(new File(cratesDir, 'nx-romfs/src'))
     inputs.files(new File(cratesDir, 'Cargo.toml'), new File(cratesDir, 'Cargo.lock'), new File(cratesDir, 'archives/build.rs'), new File(repo, 'third_party/zstd/zstd.c'), new File(repo, 'third_party/stb/stb_image.h'), new File(repo, 'third_party/stb/stb_image_write.h'))
     outputs.dir(nxRustDir)
     doLast {

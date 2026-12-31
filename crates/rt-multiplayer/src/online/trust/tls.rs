@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use super::{PnTrustPins, is_legacy_provider, trust_how_cstr, verify_redirected};
 
 /// The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the fields read here and in `online/host/ssl.rs`. The compiler checks them
-/// (`online/host/mbed.rs`).
+/// (the end of `pn_multiplayer.h`, `cbindgen.toml`).
 pub const PN_TRUST_CRT_SIZE: usize = 744;
 pub const PN_TRUST_CRT_RAW_LEN: usize = 16;
 pub const PN_TRUST_CRT_RAW: usize = 24;

@@ -170,7 +170,7 @@
 
 /**
  * The vendored Mbed TLS's `mbedtls_x509_crt`: its size and the fields read here and in `online/host/ssl.rs`. The compiler checks them
- * (`online/host/mbed.rs`).
+ * (the end of `pn_multiplayer.h`, `cbindgen.toml`).
  */
 #define PN_TRUST_CRT_SIZE 744
 
@@ -1047,4 +1047,6 @@ PN_MBED_IS(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED == PN_MBED_CERT_VERIFY_FAILED);
 PN_MBED_IS(MBEDTLS_ERR_SSL_WANT_READ == PN_MBED_WANT_READ && MBEDTLS_ERR_SSL_WANT_WRITE == PN_MBED_WANT_WRITE);
 PN_MBED_IS(MBEDTLS_ERR_SSL_CONN_EOF == PN_MBED_CONN_EOF && MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY == PN_MBED_PEER_CLOSE_NOTIFY);
 PN_MBED_IS(MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET == PN_MBED_NEW_SESSION_TICKET);
+#elif defined(PN_MBED_CHECK)
+#error "nothing here is checked: an include guard of Mbed TLS has another name now, or its headers are not included"
 #endif
