@@ -80,6 +80,8 @@ pub struct PnTexCache {
     /// Copies due into block-compressed aliases; how many is read without the lock.
     pub copies: [PnTexAliasCopy; PN_TEX_ALIAS_COPIES],
     pub n_copies: AtomicI32,
+    /// A GPU-owned linear image needs another check of its copy-back fence.
+    pub wbf_wait: i32,
     /// The queues of the write-backs and of the region writes, null = none yet.
     pub write_backs: *mut PnTexWbQueue,
     pub region_writes: *mut PnTexRwQueue,

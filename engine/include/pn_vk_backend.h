@@ -10484,6 +10484,12 @@ uint32_t pn_vkb_tiled_wb_by_cpu(void *cmd,
                                 uint32_t levels);
 
 /**
+ * The replay could not prepare storage or an image for the transfer.
+ * Called with exclusive access to the image under the cache lock.
+ */
+bool pn_vkb_tex_upload_starved(vka_img *im);
+
+/**
  * The upload batch that was open is about to be sent: waits until what it copies is encoded, then `vkEndCommandBuffer`; its
  * `VkResult`.
  *
@@ -10544,7 +10550,7 @@ uint64_t pn_vkb_tex_upload_rows(const vka_img *im,
  *
  * `from` has `len` bytes, `bytes` is writable; else as for [`super::pn_vkb_tex_upload`].
  */
-bool pn_vkb_tex_upload_elements(const vka_img *im,
+bool pn_vkb_tex_upload_elements(vka_img *im,
                                 void *cmd,
                                 const uint8_t *from,
                                 size_t len,
@@ -10567,13 +10573,24 @@ bool pn_vkb_tex_takes_bands(const vka_img *im,
  *
  * As for [`super::pn_vkb_tex_upload`]; `bytes` is writable.
  */
-bool pn_vkb_tex_upload_bands(const vka_img *im,
+bool pn_vkb_tex_upload_bands(vka_img *im,
                              const PnNvnTexture *t,
                              void *cmd,
                              uint64_t lo,
                              uint64_t hi,
                              uint64_t stamp,
                              uint64_t *bytes);
+
+/**
+ * Record the two shared edges after an upload, or skip a re-upload when only
+ * neighboring bytes changed. Protect before hashing so a concurrent write is
+ * visible on the next scan, including writes to the full blocks in between.
+ *
+ * # Safety
+ * The caller holds the cache lock. The storage is mapped and readable and
+ * the dirty tracker span belongs to it.
+ */
+bool pn_vkb_tex_edges(vka_img *im, bool check);
 
 /**
  * All of the texture `t` into its image: the bytes copied, 0 as well when it was cut short.
@@ -10586,6 +10603,22 @@ bool pn_vkb_tex_upload_bands(const vka_img *im,
 uint64_t pn_vkb_tex_upload(const vka_img *im,
                            const PnNvnTexture *t,
                            void *cmd);
+
+/**
+ * Record all of a texture (end zero), or its block rows [first, end).
+ * Returns true only on completion. Bytes recorded before an interruption
+ * still count towards upload statistics.
+ *
+ * # Safety
+ * The requirements of pn_vkb_tex_upload apply. The row range is valid
+ * for the image and bytes points to a writable counter.
+ */
+bool pn_vkb_tex_upload_checked(vka_img *im,
+                               const PnNvnTexture *t,
+                               void *cmd,
+                               uint32_t first,
+                               uint32_t end,
+                               uint64_t *bytes);
 
 /**
  * Images of `format` and this size made from now on are to take views in `view` (0 x 0: of every size, with image intent;

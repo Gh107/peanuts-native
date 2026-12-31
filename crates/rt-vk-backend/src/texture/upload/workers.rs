@@ -11,12 +11,13 @@
 use super::super::lock;
 use super::kept::encode_or_find;
 use super::whole::copy_rows;
+use super::{Completion, UploadError};
 use rt_texture::upload::{Rows, decode_rows, part_texel_rows};
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{
-    AtomicBool, AtomicUsize, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed,
+    AtomicU8, AtomicUsize, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed,
 };
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
@@ -53,15 +54,18 @@ pub(super) enum Work {
 }
 
 impl Part {
-    /// false: it could not be taken out, or not be decoded or encoded.
-    fn run(&self) -> bool {
+    fn run(&self) -> Completion {
         let (y0, y1) = (self.rows.y0, self.rows.y1);
         // SAFETY: `Batch::new`'s contract; no other part has these rows.
         unsafe {
             let (format, [w, h]) = match self.work {
                 Work::Kept => {
                     let to = self.to.add(y0 as usize * self.rows.pitch);
-                    return self.rows.take(self.from, to);
+                    return self
+                        .rows
+                        .take(self.from, to)
+                        .then_some(())
+                        .ok_or(UploadError::Invalid);
                 }
                 Work::Encoded {
                     format,
@@ -71,14 +75,15 @@ impl Part {
                 Work::Decoded(format, size) => (format, size),
             };
             let Some((t0, t1)) = part_texel_rows(h, y0, y1) else {
-                return false;
+                return Err(UploadError::Invalid);
             };
             let size = (y1 - y0) as usize * self.rows.pitch;
             let mut blocks: Vec<u8> = Vec::new();
-            if blocks.try_reserve_exact(size).is_err()
-                || !self.rows.take(self.from, blocks.as_mut_ptr())
-            {
-                return false;
+            blocks
+                .try_reserve_exact(size)
+                .map_err(|_| UploadError::NoMemory)?;
+            if !self.rows.take(self.from, blocks.as_mut_ptr()) {
+                return Err(UploadError::Invalid);
             }
             blocks.set_len(size);
             let texels = std::slice::from_raw_parts_mut(
@@ -96,19 +101,21 @@ impl Part {
                 texels,
                 self.pitch,
             )
+            .then_some(())
+            .ok_or(UploadError::Invalid)
         }
     }
 
     /// # Safety
     /// As for [`Batch::new`].
-    unsafe fn encode(&self, format: i32, [w, h]: [u32; 2], linear: Option<usize>) -> bool {
+    unsafe fn encode(&self, format: i32, [w, h]: [u32; 2], linear: Option<usize>) -> Completion {
         let n = (self.rows.y1 - self.rows.y0) as usize;
         let h = h.saturating_sub(4 * self.rows.y0).min(4 * n as u32);
         let size = n * self.rows.pitch;
         let mut blocks: Vec<u8> = Vec::new();
-        if blocks.try_reserve_exact(size).is_err() {
-            return false;
-        }
+        blocks
+            .try_reserve_exact(size)
+            .map_err(|_| UploadError::NoMemory)?;
         // SAFETY: the caller's contract; the room just made, all of which is written before its length is set.
         unsafe {
             let to = blocks.as_mut_ptr();
@@ -120,7 +127,7 @@ impl Part {
                     self.rows.pitch,
                     self.rows.y0..self.rows.y1,
                 ),
-                None if !self.rows.take(self.from, to) => return false,
+                None if !self.rows.take(self.from, to) => return Err(UploadError::Invalid),
                 None => {}
             }
             blocks.set_len(size);
@@ -128,14 +135,20 @@ impl Part {
             let to = std::slice::from_raw_parts_mut(to, n * self.pitch);
             let size = [w as usize, h as usize];
             encode_or_find(format, size, &blocks, self.rows.pitch, to)
+                .then_some(())
+                .ok_or(UploadError::Invalid)
         }
     }
 }
 
+// A permanent failure wins if two helpers fail on different rows of a piece.
+const NO_MEMORY: u8 = 1;
+const INVALID: u8 = 2;
+
 pub(super) struct Batch {
     parts: Vec<Part>,
     /// By piece: a part of it failed.
-    bad: Vec<AtomicBool>,
+    bad: Vec<AtomicU8>,
     next: AtomicUsize,
     done: AtomicUsize,
     /// What the parts read, when it is nobody else's: it lives as long as they do.
@@ -175,7 +188,7 @@ impl Batch {
     pub(super) unsafe fn new(parts: Vec<Part>, pieces: usize, own: Vec<Vec<u8>>) -> Self {
         Batch {
             parts,
-            bad: (0..pieces).map(|_| AtomicBool::new(false)).collect(),
+            bad: (0..pieces).map(|_| AtomicU8::new(0)).collect(),
             next: AtomicUsize::new(0),
             done: AtomicUsize::new(0),
             _own: own,
@@ -183,7 +196,7 @@ impl Batch {
     }
 
     /// Runs all parts, on `want` threads beside this one. By piece: whether it failed.
-    pub(super) fn run(self, want: i32, enter: Enter) -> Vec<bool> {
+    pub(super) fn run(self, want: i32, enter: Enter) -> Vec<Completion> {
         let batch = Arc::new(self);
         if batch.parts.len() > 1 && helpers(want, enter) {
             // before what can wait
@@ -194,22 +207,36 @@ impl Batch {
     }
 
     /// Every part done, by the helpers that have it and this thread. By piece: whether it failed.
-    fn finish(self: &Arc<Self>) -> Vec<bool> {
+    fn finish(self: &Arc<Self>) -> Vec<Completion> {
         self.work();
         let mut waiting = lock(&WAITING);
         while self.done.load(Acquire) < self.parts.len() {
             waiting = DONE.wait(waiting).unwrap_or_else(PoisonError::into_inner);
         }
         drop(waiting);
-        self.bad.iter().map(|b| b.load(Relaxed)).collect()
+        self.bad
+            .iter()
+            .map(|b| match b.load(Relaxed) {
+                0 => Ok(()),
+                NO_MEMORY => Err(UploadError::NoMemory),
+                _ => Err(UploadError::Invalid),
+            })
+            .collect()
     }
 
     /// Takes parts until none is left, and offers the batch to nobody else then.
     fn work(self: &Arc<Self>) {
         while let Some(part) = self.parts.get(self.next.fetch_add(1, Relaxed)) {
             // a part that panics must not keep the upload waiting
-            if !catch_unwind(AssertUnwindSafe(|| part.run())).unwrap_or(false) {
-                self.bad[part.piece].store(true, Relaxed);
+            let result =
+                catch_unwind(AssertUnwindSafe(|| part.run())).unwrap_or(Err(UploadError::Invalid));
+            if let Err(error) = result {
+                let code = if error == UploadError::NoMemory {
+                    NO_MEMORY
+                } else {
+                    INVALID
+                };
+                self.bad[part.piece].fetch_max(code, Relaxed);
             }
             if self.done.fetch_add(1, AcqRel) + 1 == self.parts.len() {
                 let _waiting = lock(&WAITING);
@@ -268,7 +295,8 @@ impl Later {
             batch.work();
         }
         let bad = self.batches.drain(..).map(|b| b.finish());
-        bad.map(|b| b.into_iter().filter(|&bad| bad).count()).sum()
+        bad.map(|b| b.into_iter().filter(Result::is_err).count())
+            .sum()
     }
 }
 
@@ -382,7 +410,7 @@ mod tests {
             });
             // SAFETY: the parts take different rows, and both buffers outlive the run.
             let batch = unsafe { Batch::new(parts.collect(), 1, Vec::new()) };
-            assert_eq!(batch.run(3, enter), [false]);
+            assert_eq!(batch.run(3, enter), [Ok(())]);
             assert!(piece.iter().all(|&b| b == round as u8 | 1), "{round}");
         }
     }
@@ -444,7 +472,7 @@ mod tests {
             });
             // SAFETY: the parts take different rows of the band, and both buffers outlive the run.
             let batch = unsafe { Batch::new(parts.collect(), 1, Vec::new()) };
-            assert_eq!(batch.run(3, enter), [false]);
+            assert_eq!(batch.run(3, enter), [Ok(())]);
             assert!(
                 band[16..bytes.len() + 16] == whole[bytes],
                 "{first} to {end}"
@@ -473,6 +501,9 @@ mod tests {
         };
         // SAFETY: nothing is read or written.
         let batch = unsafe { Batch::new([0, 2, 2].map(part).into(), 3, Vec::new()) };
-        assert_eq!(batch.run(0, enter), [true, false, true]);
+        assert_eq!(
+            batch.run(0, enter),
+            [Err(UploadError::Invalid), Ok(()), Err(UploadError::Invalid)]
+        );
     }
 }

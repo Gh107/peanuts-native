@@ -12,7 +12,7 @@ use super::super::bands3d::{Bands3d, deswizzle_box};
 use super::super::vk::*;
 use super::super::{Tex, tex};
 use super::tracked::{pn_mem_vp_any, pn_mem_vp_copy, pn_mem_vp_since};
-use super::{Room, rows_region};
+use super::{Completion, Room, UploadError, rows_region};
 use crate::diag::cfmt::Hex;
 use rt_texture::image::PnTexImg;
 use rt_texture::layout::{target, tiled_level};
@@ -139,11 +139,11 @@ impl Tex {
         cmd: Handle,
         since: Option<(u64, u64)>,
         bind_only: bool,
-    ) {
+    ) -> Completion {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let mut tally = Tally::default();
         // cut short or not, what was done is said
-        let _ = self.upload_levels(im, cmd, since, bind_only, &mut tally);
+        let done = self.upload_levels(im, cmd, since, bind_only, &mut tally);
         if tally.parts != 0 && SAID.fetch_add(1, Relaxed) < 64 {
             self.log(format!(
                 "sparse texture serial {} {}x{} layers {} levels {}+{} of {} format {}: {} levels x layers uploaded ({} with nothing mapped), {:.1} MiB through staging, {:.1} MiB of zero texels, {:.1} MiB of pages mapped behind them{}",
@@ -163,6 +163,7 @@ impl Tex {
                 if since.is_none() { "" } else { " (changed since the last upload)" }
             ));
         }
+        done
     }
 
     fn upload_levels(
@@ -172,7 +173,7 @@ impl Tex {
         since: Option<(u64, u64)>,
         bind_only: bool,
         tally: &mut Tally,
-    ) -> Option<()> {
+    ) -> Completion {
         let mut rooms = Rooms::default();
         for level in 0..im.levels {
             let of = level + im.base;
@@ -221,10 +222,10 @@ impl Tex {
                 }
             }
         }
-        Some(())
+        Ok(())
     }
 
-    /// The bands of a level of a layer; the command buffer to go on in, None: it was cut short.
+    /// The bands of a level of a layer; the command buffer to go on in, an error if cut short.
     fn upload_part(
         &self,
         part: &Part,
@@ -232,7 +233,7 @@ impl Tex {
         states: &[u8],
         rooms: &mut Rooms,
         tally: &mut Tally,
-    ) -> Option<Handle> {
+    ) -> Result<Handle, UploadError> {
         let mut alive = true;
         let mut next = 0;
         let nb = part.band_count();
@@ -251,10 +252,10 @@ impl Tex {
             tally.parts += 1;
             tally.empty += u32::from(!part.has_pages(0, part.len));
         }
-        alive.then_some(cmd)
+        alive.then_some(cmd).ok_or(UploadError::Interrupted)
     }
 
-    /// Bands `[k, end)`, all in one state. The command buffer to go on in, or none when the GPU hangs; None: no memory.
+    /// Bands `[k, end)`, all in one state. The command buffer to go on in, or none when the GPU hangs.
     fn upload_run(
         &self,
         part: &Part,
@@ -263,7 +264,7 @@ impl Tex {
         state: u8,
         rooms: &mut Rooms,
         tally: &mut Tally,
-    ) -> Option<Option<Handle>> {
+    ) -> Result<Option<Handle>, UploadError> {
         let (im, shape) = (part.im, &part.shape);
         let astc = is_astc(im.f.vk);
         let (y0, y1, z0, z1) = part.band_box(k, end);
@@ -278,14 +279,14 @@ impl Tex {
         let use_zero_buf = im.d.target != target::D3 || part.bands3d.is_some();
         if state == ZERO && use_zero_buf && self.copy_zeros(part, cmd, rows, [z0, z1]) {
             tally.zeroed += size;
-            return Some(Some(cmd));
+            return Ok(Some(cmd));
         }
         let Some(s) = self.scratch(size, 16) else {
             self.say_red(&format!(
                 "sparse texture serial {}: no scratch memory for level {} layer {} ({size} bytes)",
                 im.serial, part.of, part.layer
             ));
-            return None;
+            return Err(UploadError::NoMemory);
         };
         if state == ZERO {
             // SAFETY: scratch of `size` bytes.
@@ -313,10 +314,10 @@ impl Tex {
             };
             self.copy_in(cmd, s.buffer, im, &[region]);
         }
-        Some(self.go_on(cmd))
+        Ok(self.go_on(cmd))
     }
 
-    /// The texels of bands `[k, end)` to `to`, from their mapped pages. None: no memory, or not a block-linear level.
+    /// The texels of bands `[k, end)` to `to`, from their mapped pages.
     fn gather(
         &self,
         part: &Part,
@@ -324,7 +325,7 @@ impl Tex {
         to: *mut u8,
         rooms: &mut Rooms,
         tally: &mut Tally,
-    ) -> Option<()> {
+    ) -> Completion {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let (im, shape) = (part.im, &part.shape);
         let decoded = is_decoded(&im.d, &im.f);
@@ -336,7 +337,7 @@ impl Tex {
                 "sparse texture serial {}: copy of {bytes} bytes not allocated",
                 im.serial
             ));
-            return None;
+            return Err(UploadError::NoMemory);
         };
         // SAFETY: room for these bytes, all of which are written.
         let missing =
@@ -362,7 +363,7 @@ impl Tex {
                     "sparse texture serial {}: BCn scratch {size} bytes not allocated",
                     im.serial
                 ));
-                return None;
+                return Err(UploadError::NoMemory);
             };
             blocks
         } else {
@@ -385,7 +386,7 @@ impl Tex {
                     im.d.target
                 )
             });
-            return None;
+            return Err(UploadError::Invalid);
         }
         if decoded {
             let h = (y1 * 4).min(shape.h) - y0 * 4;
@@ -394,7 +395,7 @@ impl Tex {
             // SAFETY: the blocks just taken out, and room for their texels.
             unsafe { self.decode(im.d.format, size, blocks, pitch, to, shape.image.pitch) };
         }
-        Some(())
+        Ok(())
     }
 
     /// Rows `[y0, y1)` across slices `[z0, z1)` of the image's blocks as zero texels, without staging.
@@ -635,6 +636,6 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_mapped(
     let since = (!all).then_some((generation, stamp));
     if let Some(x) = tex() {
         // SAFETY: as documented.
-        x.upload_mapped(unsafe { &*im }, cmd, since, bind_only);
+        let _ = x.upload_mapped(unsafe { &*im }, cmd, since, bind_only);
     }
 }

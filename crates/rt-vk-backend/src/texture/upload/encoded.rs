@@ -8,10 +8,10 @@
 use super::super::astc::{PnVkbAstcDispatch, pn_vkb_astc_dispatch};
 use super::super::vk::*;
 use super::super::{PnVkbKeptMemory, Tex, lock, tex};
-use super::Room;
 use super::tracked::pn_mem_vp_copy;
 use super::whole::copy_rows;
 use super::workers::{Batch, Later, Part, Work};
+use super::{Completion, Room};
 use rt_ir::objects::PnNvnTexture;
 use rt_texture::astc_blocks::encodes;
 use rt_texture::format::{nvn_block, vk};
@@ -329,7 +329,7 @@ impl Tex {
         let taken = std::mem::take(&mut e.taken);
         if taken.is_empty() || room < AT_ONCE {
             // SAFETY: the storage, its copy or what was taken out of it stays while this runs, and the scratch is this upload's.
-            return unsafe { self.encode_parts(parts, pieces, room) }.then_some(());
+            return unsafe { self.encode_parts(parts, pieces, room) }.ok();
         }
         let bytes = taken.iter().map(Vec::len).sum::<usize>();
         // SAFETY: the parts read `taken`; the scratch is this upload's until its batch is sent, before which it is settled.
@@ -342,7 +342,7 @@ impl Tex {
             Ok(()) => Some(()),
             Err(batch) => {
                 let bad = batch.run(0, self.host.upload.helper);
-                (!bad.contains(&true)).then_some(())
+                bad.into_iter().collect::<Completion>().ok()
             }
         }
     }
@@ -361,12 +361,16 @@ impl Tex {
         }
     }
 
-    /// `pieces` pieces, of `room` bytes of ASTC blocks in all, encoded by the helpers and this thread. false: some of it cannot
-    /// be.
+    /// `pieces` pieces, of `room` bytes of ASTC blocks in all, encoded by the helpers and this thread.
     ///
     /// # Safety
     /// As for [`Batch::new`], while this runs.
-    pub(super) unsafe fn encode_parts(&self, parts: Vec<Part>, pieces: usize, room: usize) -> bool {
+    pub(super) unsafe fn encode_parts(
+        &self,
+        parts: Vec<Part>,
+        pieces: usize,
+        room: usize,
+    ) -> Completion {
         let least = self
             .live()
             .map_or(256 << 10, |l| l.upload_mt_min.load(Relaxed));
@@ -376,7 +380,10 @@ impl Tex {
         let helpers = if room < least { 0 } else { self.threads() };
         // SAFETY: the caller's contract.
         let batch = unsafe { Batch::new(parts, pieces, Vec::new()) };
-        !batch.run(helpers, self.host.upload.helper).contains(&true)
+        batch
+            .run(helpers, self.host.upload.helper)
+            .into_iter()
+            .collect()
     }
 
     /// One level of a layer; `last`: what comes next reads the results.
@@ -530,10 +537,9 @@ pub unsafe extern "C" fn pn_vkb_tex_encode(
         let done = tex().and_then(|x| x.encode(&*im, &*t, &mut *cmd));
         if let Some(n) = done {
             *bytes = n;
-        } else if let Some(x) = tex() {
-            // the caller goes on with an uncompressed image: four times the memory, which may not be there either
-            x.starved((*t).serial);
         }
+        // The caller may still complete the transfer into a demoted image.
+        // Only the final outcome determines whether to queue the texture.
         done.is_some()
     }
 }

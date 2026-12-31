@@ -110,6 +110,8 @@ pub struct PnTexImg {
     pub is_video: i32,
     /// The image of a GL texture's `AHardwareBuffer`, imported: GL draws its content.
     pub gl_ahb: u8,
+    /// Storage uploads are paused until the starved list releases this image, or refused for an invalid layout.
+    pub upload_blocked: u8,
     pub last_frame: u64,
     /// The newest frame of a GPU write (0 = none) and its run of close written frames: whether the game draws it again.
     pub wr_last: u64,

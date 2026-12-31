@@ -8,7 +8,7 @@ use rt_ir::objects::PnNvnTexture;
 use rt_texture::alias_copies::PnTexAliasRect;
 use rt_texture::image::PnTexImg;
 use rt_texture::live_images::pn_tex_live_add;
-use rt_texture::serial_map::pn_tex_map_put;
+use rt_texture::serial_map::{pn_tex_map_del, pn_tex_map_put};
 use rt_vk_backend::texture::*;
 use std::ffi::{c_int, c_void};
 use std::mem::{MaybeUninit, size_of};
@@ -117,6 +117,21 @@ unsafe extern "C" fn after(fence: u64, _: *const c_void, im: *const PnTexImg) {
     note(Goes(fence, unsafe { (*im).img.addr() }));
 }
 
+static FRAME: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" fn frame() -> u64 {
+    FRAME.load(Relaxed)
+}
+
+unsafe extern "C" fn memory(_: bool) -> rt_gpu_hal::live::PnMemorySample {
+    rt_gpu_hal::live::PnMemorySample {
+        total: 8 << 30,
+        available: 4 << 30,
+        some: -1.0,
+        full: -1.0,
+    }
+}
+
 static NO_ROOM: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" fn scratch(bytes: u64, align: u64, out: *mut PnVkbKeptMemory) -> c_int {
@@ -211,6 +226,8 @@ fn set_up() {
     host.segments = SEGMENTS.as_ptr().cast();
     (host.compile, host.descriptor_set, host.barrier) = (compile, set_of, barrier);
     host.upload.scratch = scratch;
+    host.frame = frame;
+    host.limit.memory = memory;
     (host.retire_fence, host.flush_wait, host.lifetime.done) = (recording, flush_wait, done);
     host.queue_idle = queue_idle;
     // SAFETY: called with its own type.
@@ -261,6 +278,7 @@ fn an_image_has_its_content_before_it_is_read() {
     blocks_the_gpu_wrote_are_encoded_into_their_alias();
     what_reads_the_pool_ends_before_a_slot_changes();
     a_slot_keeps_the_old_image_until_the_new_one_is_filled();
+    only_interrupted_uploads_are_retried();
 }
 
 /// The submission being recorded, and the last one that is done.
@@ -468,4 +486,80 @@ fn blocks_the_gpu_wrote_are_encoded_into_their_alias() {
         (alias.astc_transcode, alias.inited, alias.gpu_owned),
         (1, 1, 0)
     );
+}
+
+fn only_interrupted_uploads_are_retried() {
+    let cpu = image(101, 0x71, [4, 4], [1, 1]);
+    let gpu = image(102, 0x72, [4, 4], [1, 1]);
+    let invalid = image(103, 0x73, [4, 4], [1, 1]);
+    gpu.gpu_owned = 1;
+    let data = [0u8; 16];
+    let cmd = std::ptr::without_provenance_mut(8);
+    let fail = |im: &mut PnTexImg, stride| {
+        // SAFETY: one level with room for all rows. No scratch is available.
+        let mut t: PnNvnTexture = unsafe { std::mem::zeroed() };
+        t.serial = im.serial;
+        t.mem = data.as_ptr().cast_mut();
+        t.L.size = data.len() as u64;
+        if stride == 0 {
+            t.d.target = rt_texture::layout::target::BUFFER;
+        } else {
+            t.d.flags = rt_texture::layout::flag::LINEAR;
+            t.d.stride = stride;
+        }
+        im.d = t.d;
+        im.sb_ok = 1;
+        im.edged = 1;
+        let mut bytes = 0;
+        // SAFETY: the test is the sole recording thread.
+        assert!(!unsafe { pn_vkb_tex_upload_checked(im, &t, cmd, 0, 0, &mut bytes) });
+        assert_eq!((bytes, im.edged, im.sb_ok), (0, 0, 0));
+        assert_ne!(im.upload_blocked, 0);
+    };
+    let prepare = |frame| {
+        FRAME.store(frame, Relaxed);
+        // SAFETY: the only thread using the cache.
+        unsafe { pn_vkb_tex_prune(false) };
+    };
+    NO_ROOM.store(true, Relaxed);
+    FRAME.store(10, Relaxed);
+    fail(cpu, 0);
+    fail(gpu, 4);
+    fail(invalid, 3);
+    for frame in [10, 11, 69, 69] {
+        prepare(frame);
+        assert_eq!(
+            (cpu.cpu_dirty, gpu.wbf_waiting, invalid.cpu_dirty),
+            (0, 0, 0)
+        );
+        assert_ne!(cpu.upload_blocked, 0);
+    }
+    prepare(70);
+    assert_eq!((cpu.cpu_dirty, cpu.upload_blocked), (1, 0));
+    assert_eq!(
+        (gpu.cpu_dirty, gpu.wbf_waiting, gpu.upload_blocked),
+        (0, 1, 0)
+    );
+    assert_eq!(invalid.cpu_dirty, 0);
+    // SAFETY: consume the one redo entry as the replay does.
+    unsafe {
+        let ptr = &raw mut pn_vkb_tex_cache;
+        let cache = &mut *ptr;
+        assert_eq!((cache.n_redo, cache.wbf_wait), (1, 1));
+        cache.n_redo = 0;
+    }
+    cpu.cpu_dirty = 0;
+    fail(cpu, 0);
+    // SAFETY: the shared image stays live under another serial.
+    unsafe {
+        pn_tex_map_put(&raw mut pn_vkb_tex_cache.images, 104, cpu);
+        pn_tex_map_del(&raw mut pn_vkb_tex_cache.images, 101);
+    }
+    prepare(129);
+    assert_eq!(cpu.cpu_dirty, 0);
+    prepare(130);
+    assert_eq!(cpu.cpu_dirty, 1);
+    assert_eq!(invalid.cpu_dirty, 0);
+    assert_ne!(invalid.upload_blocked, 0);
+    NO_ROOM.store(false, Relaxed);
 }

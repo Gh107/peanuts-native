@@ -20,6 +20,7 @@ pub use encoded::*;
 pub(super) use kept::forget_encoded;
 pub use mapped::*;
 pub use parts::*;
+pub use tracked::pn_vkb_tex_edges;
 pub use whole::*;
 
 use super::vk::*;
@@ -33,6 +34,36 @@ use rt_texture::upload::LevelShape;
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+
+/// A short copy is never a successful upload, even if the last piece was recorded.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum UploadError {
+    NoMemory,
+    Interrupted,
+    Invalid,
+}
+
+type Completion = Result<(), UploadError>;
+
+impl Tex {
+    fn finish_upload(&self, im: &mut PnTexImg, result: Completion) -> bool {
+        if let Err(error) = result {
+            self.upload_failed(im, error);
+            return false;
+        }
+        true
+    }
+}
+
+/// The replay could not prepare storage or an image for the transfer.
+/// Called with exclusive access to the image under the cache lock.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_tex_upload_starved(im: &mut PnTexImg) -> bool {
+    if let Some(x) = super::tex() {
+        x.upload_failed(im, UploadError::NoMemory);
+    }
+    false
+}
 
 /// What an upload asks of the replay's C.
 #[repr(C)]

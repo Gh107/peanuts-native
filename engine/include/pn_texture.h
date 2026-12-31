@@ -722,6 +722,10 @@ typedef struct vka_img {
      * The image of a GL texture's `AHardwareBuffer`, imported: GL draws its content.
      */
     uint8_t gl_ahb;
+    /**
+     * Storage uploads are paused until the starved list releases this image, or refused for an invalid layout.
+     */
+    uint8_t upload_blocked;
     uint64_t last_frame;
     /**
      * The newest frame of a GPU write (0 = none) and its run of close written frames: whether the game draws it again.
@@ -1521,6 +1525,10 @@ typedef struct PnTexCache {
      */
     struct PnTexAliasCopy copies[PN_TEX_ALIAS_COPIES];
     PN_ATOMIC(int32_t) n_copies;
+    /**
+     * A GPU-owned linear image needs another check of its copy-back fence.
+     */
+    int32_t wbf_wait;
     /**
      * The queues of the write-backs and of the region writes, null = none yet.
      */
