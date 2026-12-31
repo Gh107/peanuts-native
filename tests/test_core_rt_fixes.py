@@ -85,7 +85,6 @@ class CoreRtStructuralTests(unittest.TestCase):
 
     def test_vka_rt_config_expansion_and_no_env(self) -> None:
         vka_h = (ROOT / "engine/gfx/vk_android/vka.h").read_text(encoding="utf-8")
-        rt_c = (ROOT / "engine/gfx/vk_android/vka_rt_config.c").read_text(encoding="utf-8")
 
         self.assertIn("struct PnEngineConfig;", vka_h)
         self.assertIn("struct PnLiveControls;", vka_h)
@@ -99,17 +98,15 @@ class CoreRtStructuralTests(unittest.TestCase):
         ):
             self.assertIn(decl, vka_h)
 
-        for needle in (
-            "static struct PnEngineConfig g_pn_cfg;",
-            "static struct PnLiveControls g_pn_live;",
-            "pn_live_controls_init(&g_pn_live);",
-            "const struct PnEngineConfig *vka_rt_cfg(void)",
-            "struct PnLiveControls *vka_rt_live(void)",
-        ):
-            self.assertIn(needle, rt_c)
-
         reads = (ROOT / "crates/rt-vk-backend/src/runtime_config.rs").read_text(encoding="utf-8")
-        for needle in ("fn vka_rt_epoch_active(", "pn_epoch_active(", "fn vka_rt_config_gpu_floor_beat_default("):
+        for needle in (
+            "fn vka_rt_config_init(baseline: u32, holds: u64)",
+            "fn vka_rt_cfg() -> *const PnEngineConfig",
+            "fn vka_rt_live() -> *mut PnLiveControls",
+            "fn vka_rt_epoch_active(",
+            "pn_epoch_active(",
+            "fn vka_rt_config_gpu_floor_beat_default(",
+        ):
             self.assertIn(needle, reads)
 
         lint_res = subprocess.run(

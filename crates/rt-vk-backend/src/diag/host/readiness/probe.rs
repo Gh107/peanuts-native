@@ -17,7 +17,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::{from_ref, null, null_mut};
 
 unsafe extern "C" {
-    // vka_rt_config.c, vka_hal.c
+    // runtime_config.rs, vka_hal.c
     safe fn vka_rt_fd_alias_enabled() -> c_int;
     safe fn vka_hal_default_ahb_alias(driver: c_int, vendor: u32) -> c_int;
 }

@@ -28,7 +28,7 @@ unsafe extern "C" {
     // vka_exec.c, vka_dev.c
     fn vka_done() -> u64;
     safe fn vka_hung() -> c_int;
-    /// `vka_rt_config.c`: null, or for the process.
+    /// `runtime_config.rs`: null, or for the process.
     fn vka_rt_live() -> *mut PnLiveControls;
     // vka_mem.c
     safe fn vka_shadow_host() -> PnVkbShadowHost;
