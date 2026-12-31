@@ -3,6 +3,7 @@
 format's parts (raw blocks, raw / repeated / Huffman literals, FSE and one-symbol code tables), the archive from them."""
 import io, random, struct, sys, unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TOOLS), str(TOOLS / 'formats')]
@@ -164,6 +165,36 @@ class Vfs3V1(unittest.TestCase):
         self.assertEqual(v1.name_id('a'), ((5381 * 33 + ord('/')) * 33 + ord('a')) | 0x40000000)
         self.assertEqual([v1.name_id(p) for p in v1.KNOWN[:2]], [0x43905de5, 0x7c4b1309])   # as in the game's table
         self.assertEqual(v1.name_id('data/Shader/A.pac'), v1.name_id('data/shader/a.pac'))
+
+    @staticmethod
+    def repeated(rows):
+        """FILES with the row of its last member written `rows` times, all naming the same bytes"""
+        b = archive(Vfs3V1.FILES); at = 16 + 20 * 2; row = b[at + 48:at + 72]; d = bytearray(b[:at])
+        for k in range(2): struct.pack_into('<I', d, 16 + 20 * k + 16, 2 + rows)
+        return bytes(d) + b[at:at + 48] + row * rows + b[at + 72:]
+
+    def test_repeated_rows_share_one_budget(self):   # each row is small, what they give together is not
+        cost = sum(struct.unpack_from('<I', archive(self.FILES), 16 + 40 + 24 * k + 20)[0] + 8 for k in (1, 2)); again = cost // 2
+        with mock.patch.object(v1, 'TOTAL_MAX', cost + 9 * again):
+            self.assertEqual([d for _, d in v1.members(Split, io.BytesIO(self.repeated(10)), 'data.vfs')], [b'PACK one'] + [b'PACK two'] * 10)
+            got = []
+            with self.assertRaisesRegex(SystemExit, 'together'):
+                for _, d in v1.members(Split, io.BytesIO(self.repeated(100_000)), 'data.vfs'): got.append(d)
+            self.assertEqual(len(got), 11)   # stopped at the budget, not at the end of the table
+
+    def test_the_file_table_is_read_in_parts(self):
+        class File(io.BytesIO):
+            most = 0
+            def read(self, n=-1): self.most = max(self.most, n if n >= 0 else 1 << 62); return super().read(n)
+        f = File(self.repeated(3 * v1.ROWS + 5))
+        self.assertEqual(sum(1 for _ in v1.members(Split, f, 'data.vfs')), 3 * v1.ROWS + 6)   # a member is read between two parts of the table
+        self.assertEqual(f.most, 24 * v1.ROWS)
+        b = bytearray(archive(self.FILES)); struct.pack_into('<I', b, 16 + 20 + 16, v1.FILES_MAX + 1)
+        with self.assertRaisesRegex(SystemExit, 'files'): list(v1.members(Split, io.BytesIO(bytes(b)), 'data.vfs'))
+
+    def test_a_known_name_in_many_directories_stops(self):
+        with self.assertRaisesRegex(SystemExit, 'several directories'):
+            list(v1.members(Split, io.BytesIO(archive([(v1.KNOWN[0], k, b'PACK') for k in range(9)], 9)), 'data.vfs'))
 
     def test_damage_stops(self):
         b = archive(self.FILES)

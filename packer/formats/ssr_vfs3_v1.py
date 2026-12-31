@@ -13,7 +13,10 @@ import zstd04
 MAGICS = ((0, b'VFS3\x01\0\0\0'),)
 JOB = None
 KNOWN = ('data/shader/mgfx_pack2.0.38g.pac', 'data/shader/mgfx_pack1.0.37m.pac', 'data/shader/mgfx_pack2.pac', 'data/shader/mgfx_pack1.pac')
-RAW_MAX = 256 << 20
+RAW_MAX = 256 << 20     # one member, unpacked
+TOTAL_MAX = 512 << 20   # all members together, stored and unpacked: many rows may name one member (the game reads two, 77 MB unpacked)
+FILES_MAX = 1 << 20     # the game has 60,160
+ROWS = 4096             # of the file table, read at a time: the table is never held whole
 
 
 def name_id(path):
@@ -31,20 +34,27 @@ def members(ss, f, rel, known=KNOWN):
         return b
     nd, = struct.unpack_from('<I', take(16, 'header'), 8)
     if not 0 < nd <= 1 << 20: ss.red(f'{rel}: VFS3 version 1 with {nd} directories')
-    dirs = take(20 * nd, 'directories')
-    nf, = struct.unpack_from('<I', dirs, 20 * (nd - 1) + 16)   # the last directory's file end
-    if not 0 < nf <= 1 << 24: ss.red(f'{rel}: VFS3 version 1 with {nf} files')
-    table = list(struct.iter_unpack('<6I', take(24 * nf, 'file table')))
-    base = f.tell() + 4
-    ids = {name_id(p) for p in known}
-    folders = {r[3] for r in table if r[0] in ids}
-    for _, fid, codec, parent, off, stored in table:
+    f.seek(12 + 20 * nd); nf, = struct.unpack('<I', take(4, 'directories'))   # the last directory's file end
+    if not 0 < nf <= FILES_MAX: ss.red(f'{rel}: VFS3 version 1 with {nf} files')
+    table = f.tell(); base = table + 24 * nf + 4
+    def rows():
+        for k in range(0, nf, ROWS):
+            f.seek(table + 24 * k)
+            yield from struct.iter_unpack('<6I', take(24 * min(ROWS, nf - k), 'file table'))
+    ids = {name_id(p) for p in known}; folders = set()
+    for r in rows():
+        if r[0] in ids: folders.add(r[3])
+        if len(folders) > len(ids): ss.red(f'{rel}: a VFS3 file name in several directories')
+    if not folders: return
+    left = TOTAL_MAX
+    for _, fid, codec, parent, off, stored in rows():
         if parent not in folders or not stored: continue
         if codec != 3 or stored < 12 or base + off + stored > size: ss.red(f'{rel}: invalid VFS3 member {fid}')
-        f.seek(base + off); d = take(stored, f'member {fid}')
-        n, = struct.unpack_from('<I', d)
+        f.seek(base + off); n, = struct.unpack('<I', take(4, f'member {fid}'))
         if n > RAW_MAX: ss.red(f'{rel}: oversized VFS3 member {fid}')
-        try: data = zstd04.decompress(d[4:], n)
+        left -= stored + n
+        if left < 0: ss.red(f'{rel}: VFS3 members of over {TOTAL_MAX >> 20} MiB together, at member {fid}')
+        try: data = zstd04.decompress(take(stored - 4, f'member {fid}'), n)
         except zstd04.Error as e: ss.red(f'{rel}: VFS3 member {fid}: {e}')
         if len(data) != n: ss.red(f'{rel}: VFS3 member {fid} gives {len(data)} of {n} bytes')
         yield fid, data
