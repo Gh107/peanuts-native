@@ -2905,6 +2905,7 @@ public final class PnkStore {
             if (rule.setOption != null) {
                 for (String tok : rule.setOption.trim().split("\\s+")) {
                     if (tok.isEmpty()) continue;
+                    if (tok.startsWith("option.")) tok = tok.substring(7);   // pnk-profile strips the first of several options only
                     int eq = tok.indexOf('=');
                     if (eq > 0) {
                         applyDriverOptionAction(tok.substring(0, eq), tok.substring(eq + 1), blocked, out);

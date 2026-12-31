@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 use crate::runtime::{
-    DriverAction, DriverPredicate, DriverRule, GameOption, MeshPrepassCut, MeshVegetationCut, ResPresetFromSpec,
-    ResPresetSpec, RomfsSubstituteSpec, RuntimeProfile, SceneOutputSpec, SceneScalePaletteSpec, SceneScaleSpec,
+    ARCHES, DriverAction, DriverPredicate, DriverRule, GameOption, MeshPrepassCut, MeshVegetationCut,
+    ResPresetFromSpec, ResPresetSpec, RomfsSubstituteSpec, RuntimeProfile, SceneOutputSpec, SceneScalePaletteSpec,
+    SceneScaleSpec,
 };
 
 /// Error during `game.tsv` parsing or conversion.
@@ -64,6 +65,8 @@ pub struct ShaderMigrationData {
     pub shader_key_skip: Option<String>,
     pub guest_spirv: Vec<String>,
     pub guest_vulkan: Option<String>,
+    /// The second value of `guest_vulkan`: how the host presents the game's frames, such as `hagi`.
+    pub guest_vulkan_mode: Option<String>,
     pub depth_mode: Option<String>,
     pub subgroup_one_lane: Vec<String>,
     pub mesh_prepass_cut: Vec<String>,
@@ -87,6 +90,8 @@ pub struct ShaderMigrationData {
 #[non_exhaustive]
 pub struct CodeDisplayMigrationData {
     pub fpslocker_plan: Vec<String>,
+    /// Code-plan rows for a start at 120 fps, in the form of `fpslocker_plan`.
+    pub fps_plan_120: Vec<String>,
     pub fpslocker: Vec<String>,
     pub fps_lock: Vec<String>,
     pub fps_memory: Vec<String>,
@@ -99,6 +104,8 @@ pub struct CodeDisplayMigrationData {
     /// `name, label, description` rows titling the options of one `group=<name>`.
     pub option_group: Vec<String>,
     pub option_patch: Vec<String>,
+    /// `<32-hex build> <aligned 0xoffset> <8-hex expect> <8-hex replace>` startup code-word rows (`kit.code_word`).
+    pub code_word: Vec<String>,
     pub ue_malloc: Vec<String>,
     pub ue_fps_cvar: Option<String>,
     pub ue_texture_pool: Option<u32>,
@@ -138,14 +145,33 @@ fn parse_u64_hex_or_dec(s: &str, game_id: &str, line: usize) -> Result<u64, Conv
     }
 }
 
+fn parse_arch(s: &str, game_id: &str, line: usize) -> Result<u8, ConvertError> {
+    ARCHES
+        .iter()
+        .copied()
+        .find(|a| a.to_string() == s)
+        .ok_or_else(|| ConvertError::Parse {
+            game_id: game_id.into(),
+            line,
+            message: format!("arch must be 32 or 64, got {s:?}"),
+        })
+}
+
 fn is_action_key(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
 }
 
+/// Whether `recommend`, `set_option` or `set_policy` holds the whole action column: one setting, or only options.
+fn is_plain_action(action: &str) -> bool {
+    action.split_whitespace().count() == 1 || action.split_whitespace().all(|t| t.starts_with("option."))
+}
+
 fn parse_recommend_rule(cols: &[String]) -> DriverRule {
     let pred_raw = cols.first().map(String::as_str).unwrap_or("");
+    let action = cols.get(1).map(String::as_str).unwrap_or("");
+    let note = cols.get(2..).unwrap_or_default().join(" ").trim().to_string();
     let mut pred = DriverPredicate::default();
 
     if pred_raw == "any" {
@@ -180,60 +206,77 @@ fn parse_recommend_rule(cols: &[String]) -> DriverRule {
         when: pred,
         ..Default::default()
     };
+    if is_plain_action(action) {
+        // the bytes 1.0.0 wrote: a changed runtime.toml makes every player build the kit again
+        if let Some(drv) = action.strip_prefix("driver=") {
+            rule.recommend = Some(if drv == "18" {
+                "turnip".into()
+            } else {
+                format!("driver_{drv}")
+            });
+        } else if let Some(opt) = action.strip_prefix("option.") {
+            rule.set_option = Some(opt.to_string());
+        } else if !action.is_empty() {
+            rule.set_policy = Some(action.to_string());
+        }
+        rule.note = (!note.is_empty()).then_some(note);
+        return rule;
+    }
     let mut note_parts = Vec::new();
     let mut opt_legacy_parts = Vec::new();
 
-    for col in cols.iter().skip(1) {
-        for tok in col.split_whitespace() {
-            if let Some((k, v)) = tok.split_once('=')
-                && is_action_key(k)
-                && !v.is_empty()
-            {
-                if k == "driver" {
-                    let mapped = match v {
-                        "18" => "turnip".to_string(),
-                        "system" => "system".to_string(),
-                        other if other.bytes().all(|b| b.is_ascii_digit()) => format!("driver_{other}"),
-                        other => other.to_string(),
-                    };
-                    if rule.recommend.is_none() {
-                        rule.recommend = Some(mapped.clone());
-                    }
-                    rule.actions.push(DriverAction::Driver { value: mapped });
-                } else if let Some(opt_name) = k.strip_prefix("option.")
-                    && !opt_name.is_empty()
-                {
-                    let rendered = format!("{opt_name}={v}");
-                    opt_legacy_parts.push(rendered);
-                    rule.actions.push(DriverAction::Option {
-                        name: opt_name.to_string(),
-                        value: v.to_string(),
-                    });
-                } else {
-                    if rule.set_policy.is_none() {
-                        rule.set_policy = Some(format!("{k}={v}"));
-                    }
-                    rule.actions.push(DriverAction::Setting {
-                        key: k.to_string(),
-                        value: v.to_string(),
-                    });
+    for tok in action.split_whitespace() {
+        if let Some((k, v)) = tok.split_once('=')
+            && is_action_key(k)
+            && !v.is_empty()
+        {
+            if k == "driver" {
+                let mapped = match v {
+                    "18" => "turnip".to_string(),
+                    "system" => "system".to_string(),
+                    other if other.bytes().all(|b| b.is_ascii_digit()) => format!("driver_{other}"),
+                    other => other.to_string(),
+                };
+                if rule.recommend.is_none() {
+                    rule.recommend = Some(mapped.clone());
                 }
-            } else if let Some(opt_name) = tok.strip_prefix("option.")
+                rule.actions.push(DriverAction::Driver { value: mapped });
+            } else if let Some(opt_name) = k.strip_prefix("option.")
                 && !opt_name.is_empty()
             {
-                opt_legacy_parts.push(opt_name.to_string());
+                let rendered = format!("{opt_name}={v}");
+                opt_legacy_parts.push(rendered);
                 rule.actions.push(DriverAction::Option {
                     name: opt_name.to_string(),
-                    value: "on".to_string(),
+                    value: v.to_string(),
                 });
             } else {
-                note_parts.push(tok.to_string());
+                if rule.set_policy.is_none() {
+                    rule.set_policy = Some(format!("{k}={v}"));
+                }
+                rule.actions.push(DriverAction::Setting {
+                    key: k.to_string(),
+                    value: v.to_string(),
+                });
             }
+        } else if let Some(opt_name) = tok.strip_prefix("option.")
+            && !opt_name.is_empty()
+        {
+            opt_legacy_parts.push(opt_name.to_string());
+            rule.actions.push(DriverAction::Option {
+                name: opt_name.to_string(),
+                value: "on".to_string(),
+            });
+        } else {
+            note_parts.push(tok.to_string());
         }
     }
 
     if !opt_legacy_parts.is_empty() {
         rule.set_option = Some(opt_legacy_parts.join(" "));
+    }
+    if !note.is_empty() {
+        note_parts.push(note);
     }
     if !note_parts.is_empty() {
         rule.note = Some(note_parts.join(" "));
@@ -425,8 +468,30 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 })?;
                 bump(KeyBucket::RuntimePlay);
             }
+            "arch" => {
+                runtime.metadata.arch = parse_arch(first, game_id, *line)?;
+                bump(KeyBucket::RuntimePlay);
+            }
             "build" => {
+                for arch in vals.iter().filter_map(|v| v.strip_prefix("arch=")) {
+                    parse_arch(arch, game_id, *line)?;
+                }
                 runtime.metadata.builds.push(joined);
+                bump(KeyBucket::RuntimePlay);
+            }
+            "nro_build" => {
+                let named = |v: &String| {
+                    v.split_once('=')
+                        .is_some_and(|(nro, id)| !nro.is_empty() && !id.is_empty())
+                };
+                if first.is_empty() || vals.len() < 2 || !vals[1..].iter().all(named) {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: "nro_build requires <version> <NRO name>=<build ID>...".into(),
+                    });
+                }
+                runtime.metadata.nro_builds.push(joined);
                 bump(KeyBucket::RuntimePlay);
             }
             "android_thread_tuning" => {
@@ -498,6 +563,17 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             }
             "online_play" => {
                 runtime.metadata.online_play = Some(joined);
+                bump(KeyBucket::RuntimePlay);
+            }
+            "link_play" => {
+                if !matches!(first, "0" | "1") {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: format!("link_play must be 0 or 1, got {first:?}"),
+                    });
+                }
+                runtime.metadata.link_play = first == "1";
                 bump(KeyBucket::RuntimePlay);
             }
             "capture_keys" => {
@@ -756,6 +832,29 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 runtime.display_defaults.avc_low_latency = first != "off" && first != "0";
                 bump(KeyBucket::RuntimePlay);
             }
+            "dlss_standin" => {
+                // the app takes any row as on, so a row that says anything else is a mistake
+                if first != "1" {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: format!("dlss_standin must be 1 (leave the row out for off), got {first:?}"),
+                    });
+                }
+                runtime.display_defaults.dlss_standin = true;
+                bump(KeyBucket::RuntimePlay);
+            }
+            "ram_saver" => {
+                if !matches!(first, "on" | "off") {
+                    return Err(ConvertError::Parse {
+                        game_id: game_id.into(),
+                        line: *line,
+                        message: format!("{key} must be on or off, got {first:?}"),
+                    });
+                }
+                runtime.display_defaults.ram_saver = first == "on";
+                bump(KeyBucket::RuntimePlay);
+            }
 
             // --- Policies (runtime.toml `play`) ---
             "tex_flush_upload" => {
@@ -912,6 +1011,7 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             }
             "guest_vulkan" => {
                 shaders.guest_vulkan = Some(first.to_string());
+                shaders.guest_vulkan_mode = vals.get(1).filter(|v| !v.is_empty()).cloned();
                 bump(KeyBucket::Shaders);
             }
             "depth_mode" => {
@@ -1031,6 +1131,10 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
                 code_disp.fpslocker_plan.push(joined);
                 bump(KeyBucket::PatchesOrDisplay);
             }
+            "fps_plan_120" => {
+                code_disp.fps_plan_120.push(joined);
+                bump(KeyBucket::PatchesOrDisplay);
+            }
             "fpslocker" => {
                 code_disp.fpslocker.push(joined);
                 bump(KeyBucket::PatchesOrDisplay);
@@ -1080,6 +1184,54 @@ pub fn convert_game_tsv(game_id: &str, tsv_bytes: &[u8]) -> Result<ConvertedProf
             }
             "option_patch" => {
                 code_disp.option_patch.push(joined);
+                bump(KeyBucket::PatchesOrDisplay);
+            }
+            "code_word" => {
+                let is_lower_hex = |s: &str| s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'));
+                let bad = |message: String| ConvertError::Parse {
+                    game_id: game_id.into(),
+                    line: *line,
+                    message,
+                };
+                if vals.len() != 4 {
+                    return Err(bad(
+                        "code_word takes <32-hex build> <aligned 0xoffset> <8-hex expect> <8-hex replace>".into(),
+                    ));
+                }
+                let build_id = vals[0].trim();
+                let off_raw = vals[1].trim();
+                let expect = vals[2].trim();
+                let replace = vals[3].trim();
+                if build_id.len() != 32 || !is_lower_hex(build_id) {
+                    return Err(bad(format!(
+                        "code_word build id must be 32 lowercase hex digits, got {build_id:?}"
+                    )));
+                }
+                let Some(off_hex) = off_raw.strip_prefix("0x") else {
+                    return Err(bad(format!("code_word offset must start with 0x, got {off_raw:?}")));
+                };
+                if off_hex.is_empty() || !is_lower_hex(off_hex) {
+                    return Err(bad(format!("code_word offset must be lowercase hex, got {off_raw:?}")));
+                }
+                let off = u64::from_str_radix(off_hex, 16)
+                    .map_err(|e| bad(format!("code_word offset invalid {off_raw:?}: {e}")))?;
+                if off % 4 != 0 {
+                    return Err(bad(format!("code_word offset must be 4-byte aligned, got {off_raw:?}")));
+                }
+                if expect.len() != 8 || !is_lower_hex(expect) {
+                    return Err(bad(format!(
+                        "code_word expect must be 8 lowercase hex digits, got {expect:?}"
+                    )));
+                }
+                if replace.len() != 8 || !is_lower_hex(replace) {
+                    return Err(bad(format!(
+                        "code_word replace must be 8 lowercase hex digits, got {replace:?}"
+                    )));
+                }
+                if expect == replace {
+                    return Err(bad(format!("code_word replace must differ from expect ({expect})")));
+                }
+                code_disp.code_word.push(joined);
                 bump(KeyBucket::PatchesOrDisplay);
             }
             "ue_malloc" => {

@@ -145,6 +145,14 @@ public final class PnkPerfPresetsJvmTest {
         check(prettyLines.contains("DM_FPS_LIMIT=30"), "pretty set_policy DM_FPS_LIMIT=30: " + prettyLines);
         check(prettyLines.contains("DM_VK_PRESENT_SGSR=1"), "pretty setting upscaler=sgsr1: " + prettyLines);
 
+        // A row of several options, as pnk-profile writes it: the prefix is gone from the first one only.
+        String tomlOptions = ""
+                + "[[driver_rules]]\n"
+                + "when = { any = true }\n"
+                + "set_option = \"DM_VK_PUSH_DELTA=on option.DM_VK_OCCLUSION=on\"\n";
+        List<String> optionLines = PnkStore.parseRuntimeEnvLines(tomlOptions, Collections.emptySet());
+        check(optionLines.contains("DM_VK_PUSH_DELTA=1") && optionLines.contains("DM_VK_OCCLUSION=1"), "both options of one row: " + optionLines);
+
         // Verify [[driver_rules]] after [legacy_env] does not leak into [legacy_env].
         String tomlOrder = ""
                 + "[legacy_env]\n"

@@ -12,8 +12,8 @@
 [package]
 edition = "2024"
 rust-version = "1.85"
-name = "pnk-patchops"
-version = "1.0.0"
+name = "pnk"
+version = "1.1.0"
 authors = ["davdxpx"]
 build = false
 autolib = false
@@ -21,17 +21,54 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Typed patch operations (patch-ops/1), gated raw code cuts, and named anchors (pnk-anchors/1) for .pnk kits"
+description = "Unified top-level loader, verifier, diff engine, and runtime profile facade for .pnk v1 kits"
 readme = false
 license = "GPL-3.0-only"
 repository = "https://github.com/davdxpx/pnk-crates"
 
 [lib]
-name = "pnk_patchops"
+name = "pnk"
 path = "src/lib.rs"
+
+[[bin]]
+name = "pnk-check"
+path = "src/bin/pnk-check.rs"
+
+[[test]]
+name = "later_kits"
+path = "tests/later_kits.rs"
+
+[[test]]
+name = "pnk_integration"
+path = "tests/pnk_integration.rs"
+
+[[test]]
+name = "pnk_ops"
+path = "tests/pnk_ops.rs"
+
+[dependencies.ed25519-dalek]
+version = "2"
+features = [
+    "std",
+    "fast",
+]
+default-features = false
+
+[dependencies.hex]
+version = "0.4"
 
 [dependencies.pnk-format]
 path = "../pnk-format"
 
-[dependencies.toml]
-version = "0.8"
+[dependencies.pnk-patchops]
+path = "../pnk-patchops"
+
+[dependencies.pnk-profile]
+path = "../pnk-profile"
+
+[dependencies.serde]
+version = "1.0"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "1.0"

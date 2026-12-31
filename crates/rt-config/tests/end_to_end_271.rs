@@ -37,7 +37,7 @@ fn extract_tsv_env_pairs(tsv: &str) -> HashMap<String, String> {
 
 /// Profiles whose `game.tsv` uses a key the pinned `pnk-profile` converter does not know yet (game id, key).
 /// Each entry must still be refused; once the converter learns the key, the entry has to go.
-const KNOWN_CONVERT_GAPS: &[(&str, &str)] = &[("0100000000010000", "code_word")];
+const KNOWN_CONVERT_GAPS: &[(&str, &str)] = &[];
 
 #[test]
 fn all_271_game_tsvs_convert_serialize_and_load_into_rt_config() {
@@ -205,7 +205,7 @@ fn switch2_profile_fields_round_trip_and_load_without_error() {
         "mesh_occlusion\t0011223344556677\n",
         "mesh_prepass_cut\t1111222233334444\t5555666677778888\t5:6\n",
         "mesh_vegetation_cut\t9999aaaabbbbcccc\tddddeeeeffff0000\n",
-        "recommend\tgpu.vendor=0x5143,driver.id=18,feature.synthetic=1\tfps_cap=30\toption.DM_VK_PUSH_DELTA=on\toption.DM_VK_TS_GAIN=on\n",
+        "recommend\tgpu.vendor=0x5143,driver.id=18,feature.synthetic=1\tfps_cap=30 option.DM_VK_PUSH_DELTA=on option.DM_VK_TS_GAIN=on\n",
         "option\tDM_VK_TS_GAIN\tGain\tScales timestamps\tlive\tvalue=53\tdefault=off\n",
     );
     let conv = convert_game_tsv(tid, tsv.as_bytes()).expect("switch2 game.tsv converts");
