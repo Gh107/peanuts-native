@@ -87,6 +87,7 @@ impl Commands {
 
     /// Submits it and waits for it, no longer than the replay waits before it calls the GPU hung (`DM_VK_HANG_S`): whether it is
     /// done. When it is not, the GPU may still get to it: the buffers it uses must be given up ([`HostBuffer::give_up`]).
+    /// The image is not held: a run that goes on after a hang (`DM_VK_HANG_EXIT=0`) can still drop it.
     pub fn run(mut self) -> bool {
         let d = vka_replay_device();
         let mut done = false;
