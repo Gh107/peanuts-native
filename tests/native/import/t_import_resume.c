@@ -4,12 +4,16 @@
 // on as far as they hold. No game data: the importer's fixture dumps (made-up keys), plain, in blocks and solid.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include "ncz_fixture.h"
+
+extern char **environ;
 
 static int steps, kill_at;
 static int disk(int what, const char *path) {
@@ -19,10 +23,12 @@ static int disk(int what, const char *path) {
 }
 // the writer's slot is 16 KiB, not 4 MiB, so that the fixture's files go through several, and the log follows every slot or every few, not each 128 MiB
 #define SLOT (16u << 10)
-static void log_every(int slots) { nx_test_tune(1, (uint64_t)slots * SLOT - SLOT + 1); }
+static int every;
+static void log_every(int slots) { every = slots; nx_test_tune(1, (uint64_t)slots * SLOT - SLOT + 1); }
 
 static int fails, checks;
-static char dir[500], out[600], done[620];
+static char dir[500], out[600], done[620], keys[600];
+static const char *self;
 static void check(int ok, const char *what, int k) { checks++; if (!ok) { fails++; printf("FAIL %s (%d): %s\n", what, k, nximport_last_error()); } }
 static int same(const char *a, const char *b) {
     FILE *x = fopen(a, "rb"), *y = fopen(b, "rb"); int c = 0, d = 0;
@@ -37,11 +43,15 @@ static int import(const char *to, const char **in, int n) {
     resumed = nx_test_kept(0); parts += nx_test_kept(1) != 0;
     return rc;
 }
-// the import in a process that ends at write or sync k; -> it did
+// the import in a process that ends at write or sync k; -> it did. A new process of this program (main's "kill"), not a fork that goes on: on macOS the
+// Rust's threads wait on libdispatch semaphores, and the semaphore this process's main thread made is a Mach port a fork's child does not have (libdispatch
+// aborts there, "mach semaphore API failure", or a wait on the name never ends)
 static int killed(const char **in, int n, int k) {
-    pid_t p = fork(); int st;
-    if (!p) { kill_at = k; _exit(import(out, in, n) ? 1 : 0); }
-    if (p < 0 || waitpid(p, &st, 0) != p) return 0;
+    char at[16], logs[16]; const char *args[16] = { self, dir, "kill", at, logs };
+    snprintf(at, sizeof at, "%d", k); snprintf(logs, sizeof logs, "%d", every);
+    for (int i = 0; i < n && i < 10; i++) args[5 + i] = in[i];
+    pid_t p; int st; fflush(stdout);
+    if (posix_spawn(&p, self, NULL, NULL, (char *const *)args, environ) || waitpid(p, &st, 0) != p) return 0;
     return WIFEXITED(st) && WEXITSTATUS(st) == 9;
 }
 static void goes_on(const char *what, const char *ref, const char **in, int n) {
@@ -61,10 +71,16 @@ static void goes_on(const char *what, const char *ref, const char **in, int n) {
 }
 
 int main(int argc, char **argv) {
-    char keys[600], ref[600], ref2[600], nsz[600], solid[600]; FxKeys k; FxGame g; FxAddon a, twin, more;
+    char ref[600], ref2[600], nsz[600], solid[600]; FxKeys k; FxGame g; FxAddon a, twin, more;
     if (argc < 2) return 2;
-    snprintf(dir, sizeof dir, "%s", argv[1]); snprintf(keys, sizeof keys, "%s/prod.keys", dir);
+    self = argv[0]; snprintf(dir, sizeof dir, "%s", argv[1]); snprintf(keys, sizeof keys, "%s/prod.keys", dir);
     snprintf(out, sizeof out, "%s/game.nup.part", dir); snprintf(done, sizeof done, "%s.done", out);
+    // killed(): <dir> kill <k> <log every> <inputs>, with the keys and the fixture's files there already
+    if (argc > 5 && !strcmp(argv[2], "kill")) {
+        if (nximport_keys(keys)) return 2;
+        nx_test_disk_hook(disk); nx_test_tune(0, SLOT); log_every(atoi(argv[4])); nximport_set_keep_base(1); kill_at = atoi(argv[3]);
+        return import(out, (const char **)argv + 5, argc - 5) ? 1 : 0;
+    }
     snprintf(ref, sizeof ref, "%s/ref.nup", dir); snprintf(ref2, sizeof ref2, "%s/ref2.nup", dir);
     snprintf(nsz, sizeof nsz, "%s/base-b14.nsz", dir); snprintf(solid, sizeof solid, "%s/base-solid.nsz", dir);
     fx_keys_make(&k, keys);
