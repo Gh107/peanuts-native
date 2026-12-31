@@ -323,7 +323,13 @@ static void f_scissor(VkCommandBuffer cb, uint32_t o, uint32_t n, const VkRect2D
 static void f_mask(VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v) { EVENT(32, "write mask"); hash((uintptr_t)cb); hash(f); hash(v); }
 static void f_reference(VkCommandBuffer cb, VkStencilFaceFlags f, uint32_t v) { EVENT(33, "reference"); hash((uintptr_t)cb); hash(f); hash(v); }
 static void f_draw(VkCommandBuffer cb, uint32_t v, uint32_t i, uint32_t fv, uint32_t fi) { EVENT(34, "draw"); hash((uintptr_t)cb); hash(v); hash(i); hash(fv); hash(fi); }
-static void f_copy(VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *c) { EVENT(35, "copy buffer"); hash((uintptr_t)cb); hash(n); hash_buffer((uintptr_t)s, c->srcOffset, c->size); hash((uintptr_t)d); hash(c->dstOffset); }
+// Compare every region in order with the old replay's one command per row.
+static void f_copy(VkCommandBuffer cb, VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy *c) {
+    if (!n || n > 64) abort();
+    for (uint32_t i = 0; i < n; i++) {
+        EVENT(35, "copy buffer"); hash((uintptr_t)cb); hash(1); hash_buffer((uintptr_t)s, c[i].srcOffset, c[i].size); hash((uintptr_t)d); hash(c[i].dstOffset);
+    }
+}
 static void f_fill(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkDeviceSize n, uint32_t v) { EVENT(36, "fill buffer"); hash((uintptr_t)cb); hash((uintptr_t)b); hash(o); hash(n); hash(v); }
 static void hash_regions(const VkBufferImageCopy *r, uint32_t n) { for (uint32_t i = 0; i < n; i++) { hash(r[i].bufferOffset); hash_words(&r[i].bufferRowLength, sizeof *r - 8); } }
 static void f_into_image(VkCommandBuffer cb, VkBuffer b, VkImage i, VkImageLayout l, uint32_t n, const VkBufferImageCopy *r) {

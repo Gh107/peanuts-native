@@ -149,7 +149,7 @@ const D16: i32 = 124;
 const D32F: i32 = 126;
 const S8: i32 = 127;
 const TARGET_3D: i32 = 2;
-/// `VkBufferImageCopy`s in one command. Larger arrays use consecutive batches.
+/// Buffer or buffer-image regions in one command. Larger arrays use consecutive batches.
 const REGIONS: usize = 64;
 /// Bytes a copy takes through the CPU at most, and texels decoded from them.
 const CPU_BYTES: u64 = 64 << 20;
@@ -193,6 +193,57 @@ pub(super) fn game_samples(im: &PnTexImg) -> u32 {
 
 /// A buffer and an offset in it.
 type Place = (u64, u64);
+
+/// Pack or unpack the rows of a bounced copy. Scratch is separate from guest RAM.
+/// Keep each layer independent (its stride can be short), and leave overlapping
+/// rows or two slices of the same buffer as separate commands.
+fn copy_rows(
+    guest: Place,
+    tight: Place,
+    [bytes, rows, layers]: [u64; 3],
+    (row, layer): (u64, u64),
+    into: bool,
+    mut emit: impl FnMut(u64, u64, &[BufferCopy]),
+) {
+    let (src, dst) = if into {
+        (guest.0, tight.0)
+    } else {
+        (tight.0, guest.0)
+    };
+    let span = row.checked_mul(rows - 1).and_then(|n| n.checked_add(bytes));
+    let mut regions = [const {
+        BufferCopy {
+            from: 0,
+            to: 0,
+            size: 0,
+        }
+    }; REGIONS];
+    for z in 0..layers {
+        let base = guest.1.wrapping_add(z.wrapping_mul(layer));
+        let limit =
+            if src != dst && row >= bytes && span.is_some_and(|n| base.checked_add(n).is_some()) {
+                REGIONS
+            } else {
+                1
+            };
+        let mut n = 0;
+        for y in 0..rows {
+            let at = base.wrapping_add(y.wrapping_mul(row));
+            let packed = tight.1 + (z * rows + y) * bytes;
+            let (from, to) = if into { (at, packed) } else { (packed, at) };
+            regions[n] = BufferCopy {
+                from,
+                to,
+                size: bytes,
+            };
+            n += 1;
+            if n == limit || y + 1 == rows {
+                emit(src, dst, &regions[..n]);
+                n = 0;
+            }
+        }
+    }
+}
 
 /// The first, and then every 2^k-th.
 pub(super) fn some(n: u64) -> bool {
@@ -607,21 +658,29 @@ impl Copying<'_> {
         // Vulkan wants block-aligned offsets, and layers a whole number of rows apart
         let bounce = guest.1 % align != 0 || layer_bytes % row != 0;
         let mut place = guest;
-        // the guest's rows, one by one, against tight ones
-        let guest_rows =
-            |rows_apart: u64, layers_apart: u64, tight: Place, each: &dyn Fn(Place, Place)| {
-                for z in 0..layers {
-                    for y in 0..rows {
-                        let at = z
-                            .wrapping_mul(layers_apart)
-                            .wrapping_add(y.wrapping_mul(rows_apart));
-                        each(
-                            (guest.0, guest.1.wrapping_add(at)),
-                            (tight.0, tight.1 + (z * rows + y) * row_bytes),
-                        );
+        let f = &self.d.fns;
+        let strides = (row, layer_bytes);
+        let guest_rows = |tight| {
+            copy_rows(
+                guest,
+                tight,
+                [row_bytes, rows, layers],
+                strides,
+                into,
+                |src, dst, batch| {
+                    // SAFETY: the whole guest span and scratch are live, outside a pass.
+                    unsafe {
+                        call!(f.copy_buffer(
+                            self.cmd(),
+                            src,
+                            dst,
+                            batch.len() as u32,
+                            batch.as_ptr()
+                        ))
                     }
-                }
-            };
+                },
+            );
+        };
         if bounce {
             let bytes = (row_bytes * rows).wrapping_mul(layers);
             let Some(s) = self.scratch(bytes, align * 16) else {
@@ -629,15 +688,12 @@ impl Copying<'_> {
             };
             place = (s.buffer, s.offset);
             if into {
-                guest_rows(row, layer_bytes, place, &|guest, tight| {
-                    self.copy(guest, tight, row_bytes);
-                });
+                guest_rows(place);
                 self.barrier((HERE, line!()));
             }
             (row, layer_bytes) = (row_bytes, row_bytes * rows);
         }
         let mut regions = [BufferImageCopy::default(); REGIONS];
-        let f = &self.d.fns;
         if into {
             if !staged {
                 self.diag_read(c.src, span);
@@ -697,19 +753,7 @@ impl Copying<'_> {
             self.mirror(&r, place, layer_bytes, row, row.wrapping_mul(rows));
         } else if bounce {
             self.barrier((HERE, line!()));
-            let rows_apart = if row_stride != 0 {
-                row_stride
-            } else {
-                row_bytes
-            };
-            let layers_apart = if image_stride != 0 {
-                image_stride
-            } else {
-                rows_apart.wrapping_mul(rows)
-            };
-            guest_rows(rows_apart, layers_apart, place, &|guest, tight| {
-                self.copy(tight, guest, row_bytes);
-            });
+            guest_rows(place);
         }
         self.operation();
         self.barrier((HERE, line!()));
@@ -1106,7 +1150,62 @@ pub unsafe extern "C" fn pn_vkb_texture_copy(c: *const c_void, scaled: bool, sca
 
 #[cfg(test)]
 mod tests {
-    use super::blocks_span;
+    use super::{REGIONS, blocks_span, copy_rows};
+
+    #[test]
+    fn bounced_rows_keep_offsets_and_padding_in_both_directions() {
+        let bytes = 1280 * 4;
+        let row = bytes + 128;
+        let rows = 720;
+        let layer = row * rows + 16;
+        for into in [true, false] {
+            let mut commands = 0;
+            let mut i = 0;
+            copy_rows(
+                (1, 3),
+                (2, 256),
+                [bytes, rows, 2],
+                (row, layer),
+                into,
+                |src, dst, batch| {
+                    assert_eq!((src, dst), if into { (1, 2) } else { (2, 1) });
+                    assert!((1..=REGIONS).contains(&batch.len()));
+                    commands += 1;
+                    for r in batch {
+                        let at = 3 + (i / rows) * layer + (i % rows) * row;
+                        let packed = 256 + i * bytes;
+                        assert_eq!(
+                            (r.from, r.to),
+                            if into { (at, packed) } else { (packed, at) }
+                        );
+                        assert_eq!(r.size, bytes);
+                        i += 1;
+                    }
+                },
+            );
+            assert_eq!(i, 2 * rows);
+            assert_eq!(commands, 24);
+        }
+    }
+
+    #[test]
+    fn bounced_rows_never_batch_across_short_layers_or_overlapping_ranges() {
+        for (buffer, row, expected) in [(1, 16, 1), (2, 8, 1), (2, 16, 4), (2, 1 << 63, 1)] {
+            let mut copied = 0;
+            copy_rows(
+                (1, 0),
+                (buffer, 512),
+                [16, 4, 2],
+                (row, 16),
+                false,
+                |_, _, batch| {
+                    assert_eq!(batch.len(), expected);
+                    copied += batch.len();
+                },
+            );
+            assert_eq!(copied, 8);
+        }
+    }
 
     #[test]
     fn a_copy_of_blocks_reads_what_its_strides_say() {
