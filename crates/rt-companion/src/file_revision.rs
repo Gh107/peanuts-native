@@ -6,46 +6,72 @@ use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Revision {
+#[derive(PartialEq, Eq)]
+struct Stamp {
     modified: SystemTime,
     length: u64,
     #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
+    identity: (u64, u64),
 }
 
-fn revision(path: &Path) -> io::Result<Revision> {
+fn stamp(meta: &fs::Metadata) -> io::Result<Stamp> {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    let meta = fs::metadata(path)?;
-    Ok(Revision {
+    Ok(Stamp {
         modified: meta.modified()?,
         length: meta.len(),
         #[cfg(unix)]
-        identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        identity: (meta.dev(), meta.ino()),
     })
 }
 
-/// The caller commits the returned revision only after accepting the contents.
+pub(crate) struct Revision {
+    stamp: Stamp,
+    // A chmod can restore access, but must never replay a command we already ran.
+    failed_permissions: Option<fs::Permissions>,
+}
+
+fn metadata(path: &Path, previous: &mut Option<Revision>) -> io::Result<fs::Metadata> {
+    fs::metadata(path).inspect_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            *previous = None;
+        }
+    })
+}
+
+/// The caller commits a successful read only after accepting the contents.
 pub(crate) fn changed(
     path: &Path,
     previous: &mut Option<Revision>,
 ) -> io::Result<Option<(Revision, Vec<u8>)>> {
-    let before = match revision(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            *previous = None;
-            return Err(e);
-        }
-        other => other?,
+    let meta = metadata(path, previous)?;
+    let mut current = Revision {
+        stamp: stamp(&meta)?,
+        failed_permissions: None,
     };
-    if Some(before) == *previous {
+    if let Some(seen) = previous {
+        let access_changed = seen
+            .failed_permissions
+            .as_ref()
+            .is_some_and(|p| *p != meta.permissions());
+        if seen.stamp == current.stamp && !access_changed {
+            return Ok(None);
+        }
+    }
+
+    let data = fs::read(path);
+    if stamp(&metadata(path, previous)?)? != current.stamp {
         return Ok(None);
     }
-    let data = fs::read(path)?;
-    if data.len() as u64 != before.length || revision(path)? != before {
-        return Ok(None);
+    match data {
+        Ok(bytes) if bytes.len() as u64 == current.stamp.length => Ok(Some((current, bytes))),
+        Ok(_) => Ok(None),
+        Err(e) => {
+            current.failed_permissions = Some(meta.permissions());
+            *previous = Some(current);
+            Err(e)
+        }
     }
-    Ok(Some((before, data)))
 }
 
 #[cfg(test)]
@@ -83,6 +109,35 @@ mod tests {
         assert!(seen.is_none());
         save(b"inc  ", 800);
         assert!(changed(&path, &mut seen).unwrap().is_some());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn unreadable_file_is_skipped_until_it_changes() {
+        let path = std::env::temp_dir().join(format!("pn-chains-{}", std::process::id()));
+        // A directory has metadata but cannot be read as a file, even as root.
+        fs::create_dir(&path).unwrap();
+        let mut seen = None;
+        assert!(changed(&path, &mut seen).is_err());
+        assert!(changed(&path, &mut seen).unwrap().is_none());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"restored").unwrap();
+        assert_eq!(changed(&path, &mut seen).unwrap().unwrap().1, b"restored");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn chmod_does_not_replay_an_accepted_command() {
+        let path = std::env::temp_dir().join(format!("pn-chmod-{}", std::process::id()));
+        fs::write(&path, b"inc").unwrap();
+        let mut seen = None;
+        seen = Some(changed(&path, &mut seen).unwrap().unwrap().0);
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
+        assert!(changed(&path, &mut seen).unwrap().is_none());
+        fs::set_permissions(&path, original).unwrap();
         fs::remove_file(path).unwrap();
     }
 }
