@@ -1083,15 +1083,10 @@ def package_stamp(lib_dir):
 
 
 def package_current(lib_dir, pkg):
-    """True when the library in lib_dir was built from the package in pkg, as far as can be told. No package folder: there is nothing to compare, the library is
-    what there is. A library from before its package was stamped: current when no file of the package is newer than the library (then stamped with the package)"""
-    if not pkg.is_dir(): return True
-    st, digest = package_stamp(lib_dir), package_digest(pkg)
-    if st.is_file(): return st.read_text(encoding='utf-8').strip() == digest
-    try: built = (lib_dir / VK_LIB).stat().st_mtime_ns
-    except OSError: return False
-    if any(p.is_file() and p.stat().st_mtime_ns > built for p in pkg.rglob('*')): return False
-    write_lf(st, digest + '\n'); return True
+    """Only a completed build can attest to the package. Copies can preserve or round modification times."""
+    if not pkg.is_dir(): return True   # library-only pack
+    st = package_stamp(lib_dir)
+    return st.is_file() and st.read_text(encoding='utf-8').strip() == package_digest(pkg)
 
 
 def map_keys(path):

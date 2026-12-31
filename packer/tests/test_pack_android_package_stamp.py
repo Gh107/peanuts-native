@@ -55,16 +55,16 @@ class PackageStamp(unittest.TestCase):
         moved = self.pkg.with_name('pkg2'); self.pkg.rename(moved)
         self.assertTrue(pack_android.package_current(self.lib, moved))
 
-    def test_an_unstamped_library_older_than_its_package_is_current_and_stamped(self):
-        self.assertTrue(pack_android.package_current(self.lib, self.pkg))
-        self.assertEqual(pack_android.package_stamp(self.lib).read_text(encoding='utf-8').strip(), pack_android.package_digest(self.pkg))
-        write(self.pkg / 'pkg' / 'b.bin', b'shader b')
-        self.assertFalse(pack_android.package_current(self.lib, self.pkg))
-
-    def test_an_unstamped_library_with_a_newer_package_file_is_not(self):
-        write(self.pkg / 'pkg' / 'b.bin', b'shader b')   # written now, after the library
-        self.assertFalse(pack_android.package_current(self.lib, self.pkg))
-        self.assertFalse(pack_android.package_stamp(self.lib).exists())
+    def test_unstamped_library_never_adopts_an_unverified_package(self):
+        built = (self.lib / pack_android.VK_LIB).stat().st_mtime_ns
+        added = self.pkg / 'pkg' / 'b.bin'
+        write(added, b'shader b')
+        for delta in (-10**9, 0, 10**9):
+            with self.subTest(delta=delta):
+                os.utime(added, ns=(built + delta, built + delta))
+                self.assertFalse(pack_android.package_current(self.lib, self.pkg))
+                self.assertFalse(pack_android.package_stamp(self.lib).exists())
+        self.assertTrue(self.pack(built=True))
 
     def pack(self, built):
         """pack_shaders with a library whose profile inputs are current; → whether it started the library build"""
