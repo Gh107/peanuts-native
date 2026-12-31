@@ -12,9 +12,9 @@
 
 use super::c;
 use super::text::{Text, general, is_space, lines, unsigned, until_nul};
+use crate::file_revision::{Revision, changed};
 use rt_config::log::Hex;
 use std::fmt::Write;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 const MOST_CHAINS: usize = 64;
@@ -151,8 +151,7 @@ pub struct Chains {
     n: usize,
     /// The file's state, for the snapshot.
     pub state: Text<64>,
-    /// The file's time when it was read last, in seconds.
-    time: i64,
+    revision: Option<Revision>,
 }
 
 impl Chains {
@@ -161,24 +160,24 @@ impl Chains {
             list: [Chain::EMPTY; MOST_CHAINS],
             n: 0,
             state: Text::literal(b"none"),
-            time: 0,
+            revision: None,
         }
     }
 
     /// Reads the file again when it changed.
     pub fn load(&mut self, path: &Path) {
-        let Ok(file) = std::fs::metadata(path) else {
-            self.n = 0;
-            self.state = Text::from_bytes(b"missing");
-            return;
-        };
-        if file.mtime() == self.time {
-            return;
-        }
-        self.time = file.mtime();
-        let Ok(file) = std::fs::read(path) else {
-            self.state = Text::from_bytes(b"unreadable");
-            return;
+        let (revision, file) = match changed(path, &mut self.revision) {
+            Ok(Some(update)) => update,
+            Ok(None) => return,
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    self.n = 0;
+                    self.state = Text::from_bytes(b"missing");
+                } else {
+                    self.state = Text::from_bytes(b"unreadable");
+                }
+                return;
+            }
         };
         self.n = 0;
         let mut bad = 0;
@@ -197,6 +196,7 @@ impl Chains {
                 None => bad += 1,
             }
         }
+        self.revision = Some(revision);
         self.state = Text::of(format_args!("{} chains", self.n));
         if bad != 0 {
             self.state.add(format_args!(", {bad} bad lines"));

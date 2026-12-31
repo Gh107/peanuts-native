@@ -17,10 +17,10 @@
 use super::c;
 use super::memory::{GUEST, Mapping, Range, describe, each_mapping};
 use super::text::{Text, find, float, general, is_space, lines, signed, unsigned};
+use crate::file_revision::{Revision, changed};
 use rt_config::log::Hex;
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
@@ -289,7 +289,7 @@ fn word<'a>(rest: &mut &'a [u8], most: usize) -> &'a [u8] {
 
 /// The command file as the presenting thread last saw it.
 pub struct Command {
-    time: i64,
+    revision: Option<Revision>,
     /// What the snapshot says while the command runs and its lock is taken.
     running: Text<96>,
 }
@@ -297,21 +297,17 @@ pub struct Command {
 impl Command {
     pub const fn new() -> Self {
         Self {
-            time: 0,
+            revision: None,
             running: Text::new(),
         }
     }
 
     /// Starts the command of a changed file, one at a time.
     pub fn poll(&mut self, path: &Path, out: &'static Path) {
-        let Ok(file) = std::fs::metadata(path) else {
-            return;
-        };
-        if file.mtime() == self.time || BUSY.load(SeqCst) {
+        if BUSY.load(SeqCst) {
             return;
         }
-        self.time = file.mtime();
-        let Ok(file) = std::fs::read(path) else {
+        let Ok(Some((revision, file))) = changed(path, &mut self.revision) else {
             return;
         };
         let line = lines(&file, 128).next().unwrap_or_default();
@@ -334,6 +330,8 @@ impl Command {
         if std::thread::Builder::new().spawn(run).is_err() {
             BUSY.store(false, SeqCst);
             scan().state = Text::from_bytes(b"thread failed");
+        } else {
+            self.revision = Some(revision);
         }
     }
 
