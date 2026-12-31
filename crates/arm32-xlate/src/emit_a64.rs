@@ -7,6 +7,7 @@
 //! and Advanced SIMD encodings required by `codegen.rs` and `dispatch.rs`.
 
 use core::fmt;
+use std::collections::VecDeque;
 
 /// General-purpose register number (`0..=31`). Register 31 is `XZR`/`WZR` or `SP` depending on instruction context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -253,6 +254,15 @@ const REACH_B19: i64 = 1 << 20;
 const REACH_ADR: i64 = 1 << 20;
 
 impl FixupKind {
+    /// The queue of [`Emitter::open`] that holds this kind: one per reach.
+    const fn queue(self) -> usize {
+        match self {
+            FixupKind::B26 => 0,
+            FixupKind::B19 | FixupKind::Adr21 => 1,
+            FixupKind::Tbz14 => 2,
+        }
+    }
+
     const fn reach(self) -> i64 {
         match self {
             FixupKind::B26 => REACH_B26,
@@ -376,8 +386,14 @@ pub struct Emitter {
     words: Vec<u32>,
     labels: Vec<Option<usize>>,
     fixups: Vec<Fixup>,
-    /// Indices into `fixups` whose label was unbound when the last island looked (or when emitted since).
-    pending: Vec<usize>,
+    /// Indices into `fixups` of forward fixups, one queue per reach, in the order they were emitted. Within a queue
+    /// the oldest runs out of reach first, so an island only looks at the front. A fixup whose label has since been
+    /// bound leaves its queue when it reaches the front.
+    open: [VecDeque<usize>; 3],
+    /// How many fixups in `open` still aim at an unbound label.
+    open_count: usize,
+    /// Per label, how many fixups in `open` aim at it while it is unbound.
+    open_at: Vec<u32>,
 }
 
 impl Emitter {
@@ -412,12 +428,15 @@ impl Emitter {
     pub fn new_label(&mut self) -> Label {
         let id = self.labels.len();
         self.labels.push(None);
+        self.open_at.push(0);
         Label(id)
     }
 
     fn push_fixup(&mut self, fx: Fixup) {
         if self.labels[fx.label.0].is_none() {
-            self.pending.push(self.fixups.len());
+            self.open[fx.kind.queue()].push_back(self.fixups.len());
+            self.open_count += 1;
+            self.open_at[fx.label.0] += 1;
         }
         self.fixups.push(fx);
     }
@@ -441,25 +460,35 @@ impl Emitter {
     pub fn island(&mut self, reserve_bytes: usize) -> Vec<Veneer> {
         let here = self.words.len() as i64;
         let reserve = reserve_bytes as i64;
-        let (fixups, labels) = (&self.fixups, &self.labels);
-        self.pending
-            .retain(|&i| labels[fixups[i].label.0].is_none());
-        let mut targets: Vec<Label> = Vec::new();
+        // Worst case: the island holds one veneer per open fixup, plus the branch over it.
+        let island_max = 4 * (self.open_count as i64 + 1);
         let mut at_risk: Vec<usize> = Vec::new();
-        // Worst case: the island holds one veneer per pending fixup, plus the branch over it.
-        let island_max = 4 * (self.pending.len() as i64 + 1);
-        for &i in &self.pending {
-            let fx = &self.fixups[i];
-            let worst = (here - fx.word_idx as i64) * 4 + island_max + reserve;
-            if worst >= fx.kind.reach() {
-                at_risk.push(i);
-                if !targets.contains(&fx.label) {
-                    targets.push(fx.label);
+        for queue in &mut self.open {
+            while let Some(&i) = queue.front() {
+                let fx = &self.fixups[i];
+                if self.labels[fx.label.0].is_some() {
+                    queue.pop_front();
+                    continue;
                 }
+                let worst = (here - fx.word_idx as i64) * 4 + island_max + reserve;
+                if worst < fx.kind.reach() {
+                    break;
+                }
+                at_risk.push(i);
+                queue.pop_front();
             }
         }
         if at_risk.is_empty() {
             return Vec::new();
+        }
+        // The veneers go in the order the fixups were emitted, whatever their queue.
+        at_risk.sort_unstable();
+        let mut targets: Vec<Label> = Vec::new();
+        for &i in &at_risk {
+            let label = self.fixups[i].label;
+            if !targets.contains(&label) {
+                targets.push(label);
+            }
         }
         let over = self.new_label();
         self.b(over);
@@ -477,6 +506,8 @@ impl Emitter {
         }
         for i in at_risk {
             let fx = &mut self.fixups[i];
+            self.open_at[fx.label.0] -= 1;
+            self.open_count -= 1;
             fx.label = relay.iter().find(|(t, _)| *t == fx.label).expect("relay").1;
         }
         self.bind(over);
@@ -487,6 +518,8 @@ impl Emitter {
     pub fn bind(&mut self, label: Label) {
         debug_assert!(self.labels[label.0].is_none(), "label bound twice");
         self.labels[label.0] = Some(self.words.len());
+        self.open_count -= self.open_at[label.0] as usize;
+        self.open_at[label.0] = 0;
     }
 
     /// Aligns the buffer to `align_bytes` (power of two, multiple of 4) using NOPs.
