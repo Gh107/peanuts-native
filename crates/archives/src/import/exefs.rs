@@ -382,7 +382,11 @@ pub fn extract_exefs(
     let mut addons: Vec<(u64, &Container, &Title)> = Vec::new();
     for (c, t) in all().filter(|(_, t)| t.kind == TitleKind::AddOn && t.app_id == app) {
         let index = t.title_id & 0xFFF;
-        if index == 0 || index > 2000 || addons.iter().any(|a| a.0 == index) {
+        if index == 0
+            || index > 2000
+            || addons.iter().any(|a| a.0 == index)
+            || all().any(|(_, candidate)| super::newer_addon(candidate, t))
+        {
             continue;
         }
         let mut n = open_nca(c, &keys, &t.data, "add-on data")?;

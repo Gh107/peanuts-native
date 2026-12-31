@@ -163,6 +163,17 @@ pub struct Info {
     pub unpack: u64,
     /// A base's or an update's program indices, bit n for program n: 1 for a game, more for a multi-program application
     pub programs: u32,
+    /// The content metadata lists a data record for this title.
+    pub has_data: bool,
+}
+
+fn newer_addon(candidate: &Title, held: &Title) -> bool {
+    use crate::nx::selection_raw::addon_rank;
+    candidate.kind == TitleKind::AddOn
+        && candidate.app_id == held.app_id
+        && candidate.title_id == held.title_id
+        && addon_rank(candidate.data.as_bytes(), candidate.version)
+            > addon_rank(held.data.as_bytes(), held.version)
 }
 
 /// A dump that is read from its start to its end
@@ -204,6 +215,7 @@ pub fn probe(path: &Path, program: u8) -> Result<Vec<Info>> {
             size: t.program_is.size + t.data_is.size,
             unpack: solid(&t.program) + solid(&t.data),
             programs: t.programs,
+            has_data: !t.data.is_empty(),
         }
     };
     Ok(titles.into_iter().map(info).collect())

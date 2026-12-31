@@ -95,7 +95,7 @@ public final class Importer {
                 org.json.JSONArray a = new org.json.JSONArray(probe(f));
                 for (int i = 0; i < a.length(); i++) {
                     org.json.JSONObject o = a.getJSONObject(i);
-                    if (appId.equalsIgnoreCase(o.optString("app_id"))) out.add(new Reimport.Part(o.optInt("kind"), o.optString("title_id"), o.optLong("version"), f));
+                    if (appId.equalsIgnoreCase(o.optString("app_id"))) out.add(new Reimport.Part(o.optInt("kind"), o.optString("title_id"), o.optLong("version"), f, o.optBoolean("has_data", true)));
                 }
             }
         } catch (Exception | LinkageError t) { return new java.util.ArrayList<>(); }

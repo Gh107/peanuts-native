@@ -41,6 +41,11 @@ class Wiring(unittest.TestCase):
         self.assertIn('String[] inputs, String baseTitleId, long update, String[] without, Progress cb)', read(PN / 'importer/Native.java'))
         self.assertIn('"take_test"', read(REPO / 'tests/test_importer_old_c.py'))
 
+    def test_dlc_data_record_reaches_file_choice(self):
+        self.assertIn('has_data: !t.data.is_empty()', read(IMPORT / 'mod.rs'))
+        self.assertIn('"has_data": t.has_data', read(REPO / 'crates/android-pack-jni/src/importer.rs'))
+        self.assertIn('o.optBoolean("has_data", true)', read(BUILD / 'Importer.java'))
+
     def test_the_build(self):
         svc = read(BUILD / 'BuildService.java')
         self.assertIn('Importer.writeNup(tmp, inputs, importId(r), r.take, (step, done, total)', svc)
