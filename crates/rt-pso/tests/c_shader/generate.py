@@ -91,11 +91,16 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     (tmp / 'other.lib').write_bytes(changed(handles, game=b'OTHER'))
     (tmp / 'aligned.lib').write_bytes(changed(handles, align=b'\x10'))
     source, exe = tmp / 'shader.c', tmp / 'shader'
+    feedback = tree / VKA / 'vka_tf.c'
+    if new:   # its Rust (rt-vk-backend diag/host/tf.rs) needs the whole replay: the capture variants of the old C, without the recording below them
+        c = (tree / 'archive/c-reference' / VKA / 'vka_tf.c').read_text(encoding='utf-8')
+        feedback = tmp / 'vka_tf.c'
+        feedback.write_text(c[:c.index('static PnVkbTf T;')], encoding='utf-8')
     source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), *([] if new else [str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c')]),
-                    str(tree / VKA / 'vka_tf.c'), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+                    str(feedback), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 
     def some(first: int, last: int) -> str:
         return subprocess.run([str(exe), '0.lib', '1.lib', '2.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')
