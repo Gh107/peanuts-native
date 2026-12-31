@@ -61,12 +61,13 @@ public final class PadSetup {
     /**
      * Where a controller's face buttons sit before any set-up (keycode name to part, as the set-up records them): Android's positions (BUTTON_A at the bottom),
      * except controllers that send by letter: the AYN Thor's own controls (its A on the right is BUTTON_A, its X on top BUTTON_X), the Switch Pro
-     * Controller, whose key layout in Android (Vendor_057e_Product_2009.kl) makes its right button BUTTON_A, and a Nintendo-style pad that AYN's mapping
+     * Controller, whose key layout in Android (Vendor_057e_Product_2009.kl) makes its right button BUTTON_A, a Joy-Con (JoyCon), and a Nintendo-style pad that AYN's mapping
      * service re-sends under AYN's IDs (it sends by letter: a Switch Pro's A as BTN_SOUTH, BUTTON_A on the Thor). "" for Android's positions.
      */
     public static String defaultParts(String drawing, int vendor, int product) {
         boolean resentNintendo = vendor == 0x2020 && ("pro".equals(drawing) || "joycon".equals(drawing));
-        return "thor".equals(drawing) || vendor == 0x057e && product == 0x2009 || resentNintendo ? "BUTTON_A=east,BUTTON_B=south,BUTTON_X=north,BUTTON_Y=west" : "";
+        boolean nintendo = vendor == 0x057e && (product == 0x2009 || product == 0x2006 || product == 0x2007);
+        return "thor".equals(drawing) || nintendo || resentNintendo ? "BUTTON_A=east,BUTTON_B=south,BUTTON_X=north,BUTTON_Y=west" : "";
     }
 
     // ---- The Buttons list: which button of the controller presses which Switch button ----

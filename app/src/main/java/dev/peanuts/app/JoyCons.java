@@ -31,6 +31,8 @@ final class JoyCons {
     private final Map<Long, int[]> held = new HashMap<>();   // device and scan code to the key and device its press went on as
 
     JoyCons(Context c, IntConsumer gone, Consumer<InputDevice> plays, Runnable split) { this.c = c; this.gone = gone; this.plays = plays; this.split = split; }
+    /** For a window outside the game, where a Joy-Con has no player */
+    JoyCons(Context c) { this(c, id -> {}, d -> {}, () -> {}); }
 
     /** Null for -1 too, which is Android's own virtual keyboard */
     private static InputDevice device(int id) { return id < 0 ? null : InputDevice.getDevice(id); }

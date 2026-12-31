@@ -44,8 +44,9 @@ public final class PadFocus {
     /** The step of a tab switch for a shoulder button: -1 (L1), +1 (R1), else 0 */
     static int tabStep(int keyCode) { return keyCode == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : keyCode == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : 0; }
 
-    /** Puts the frame on whatever has the focus in this window, and takes it off the one that lost it */
+    /** Puts the frame on whatever has the focus in this window, and takes it off the one that lost it. Joy-Cons work there as any controller (JoyConWindow) */
     public static void watch(Window w) {
+        JoyConWindow.watch(w);
         final View[] lit = new View[1];
         final Drawable[] old = new Drawable[1];
         dev.peanuts.ui.FocusFrame.watch(w.getDecorView(), (was, now) -> {   // one watcher per window: a relaunch that keeps the window (a chosen theme) left two, which put each other's frames back (dev.peanuts.ui.FocusFrame)

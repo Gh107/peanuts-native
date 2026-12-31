@@ -20,7 +20,7 @@ class Wiring(unittest.TestCase):
     def test_tab_and_card(self):
         m = src('dev/peanuts/app/ModsPanel.java')
         self.assertIn('|| dev.peanuts.play.PlayMode.online().offered()) names.add(PLAYERS);', m)
-        self.assertIn('dev.peanuts.ingame.PlayersTab.fill(a, box, v -> style(a, v), device -> InGamePanel.keys(a, device), dev.peanuts.ingame.OnlineCard.CARD);', m)
+        self.assertIn('dev.peanuts.ingame.PlayersTab.fill(a, box, v -> style(a, v), device -> InGamePanel.keys(a, device), dev.peanuts.ingame.OnlineCard.CARD, JoyConWindow::watch);', m)
         t = src('dev/peanuts/ingame/PlayersTab.java')
         self.assertNotRegex(t, r'OnlineCard\.\w+\(',"the card comes in from ModsPanel: the tab compiles without Nextendo's classes (test_local_players.Compiles)")
         self.assertIn('String top = card == null ? null : card.key();', t)
