@@ -208,6 +208,12 @@ void vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int cr
 uint64_t vka_present_inline(const tex_t *t, double period_s, const int crop[4]);
 uint64_t vka_hang_ns(void);                         // how long a fence may make no progress before it is a hang (DM_VK_HANG_S, default 6 s)
 int vka_hung(void);
+// Pending command buffers and dump resources stay owned until completion or teardown.
+static inline int vka_wait_private(VkFence fence, const char *what) {
+    VkResult r = vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, vka_hang_ns());
+    if (r != VK_SUCCESS) vka_gpu_stuck(r, what);
+    return r == VK_SUCCESS && !vka_hung();
+}
 int vka_queue_idle(void);                           // vkQueueWaitIdle bounded by the hang time (0 = not idle: hung or timed out)                                 // 1 = a GPU hang was declared (vka_dev.c): nothing more is submitted, waits return at once
 void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *ops, int n), uint64_t cut);   // effects run by the completion thread when fence completes; cut: its cut's value, 0 = none
 uint64_t vka_done(void);

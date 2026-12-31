@@ -2792,8 +2792,8 @@ void vka_tex_dump_record(VkCommandBuffer cb, const char *spec) {
 void vka_tex_dump_done(VkFence fence, const char *dir) {   // after the present's submission
     if (!g_idump.n) return;
     int n = g_idump.n; g_idump.n = 0;
-    if (vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, 2000000000ull)) VLOG("ctl: img dump: the copy did not finish in 2 s");
-    else for (int i = 0; i < n; i++) {
+    if (!vka_wait_private(fence, "texture dump")) return;
+    for (int i = 0; i < n; i++) {
         char p[1200]; snprintf(p, sizeof p, "%s/imgdump-%llu-%ux%u-vk%d.bin", dir, (unsigned long long)g_idump.e[i].serial, g_idump.e[i].w, g_idump.e[i].h, g_idump.e[i].vkf);
         FILE *f = fopen(p, "wb");
         if (f && fwrite(g_idump.map + g_idump.e[i].off, 1, g_idump.e[i].len, f) == g_idump.e[i].len) VLOG("ctl: img dump: image serial %llu %ux%u VkFormat %d, %llu bytes → %s", (unsigned long long)g_idump.e[i].serial, g_idump.e[i].w, g_idump.e[i].h, g_idump.e[i].vkf, (unsigned long long)g_idump.e[i].len, p);

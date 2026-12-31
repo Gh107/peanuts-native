@@ -302,6 +302,21 @@ static void replay_nice(void) {   // (the rules: crates/rt-scheduler/src/thread_
 }
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 static void aux_sub_reset(unsigned k);
+static int slot_ready(unsigned k) {
+    if (!g_slot[k].vf_on)
+        return (!g_slot[k].fence || vka_wait_done(g_slot[k].fence, UINT64_MAX)) && !vka_hung();
+    if (!vka_wait_private(g_slot[k].vf, "private replay fence")) return 0;
+    VkResult r = vk.vkResetFences(V.dev, 1, &g_slot[k].vf);
+    if (r != VK_SUCCESS) {
+        if (r == VK_ERROR_DEVICE_LOST) vka_gpu_stuck(r, "reset of private replay fence");
+        VRED_ONCE("reset of private replay fence failed (%d)", r);
+        return 0;
+    }
+    g_slot[k].vf_on = 0;
+    pn_vkb_times_done(k);
+    return 1;
+}
+
 void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture prepare, not only when replaying the first handle
     int cont = g_sub_cont; g_sub_cont = 0;
     if (!cont) vka_shadow_discard();
@@ -329,14 +344,11 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
         if (vk.vkCreateCommandPool(V.dev, &pi, NULL, &g_pool2) || vk.vkCreateCommandPool(V.dev, &pi, NULL, &g_pool) || ((ai.commandPool = g_pool), vk.vkAllocateCommandBuffers(V.dev, &ai, cbs))) { VRED("submission command buffers not made"); g_pool = VK_NULL_HANDLE; return; }
         for (int i = 0; i < NSLOT; i++) g_slot[i].cb = cbs[i];
     }
-    unsigned k = g_slot_i++ % NSLOT;
+    unsigned k = g_slot_i % NSLOT;
     // A slot whose last commit went without a timeline signal (handed over while a lower fence was parked at a GPU wait, vka_qsched.h) waits for its own fence: its timeline value comes only with a later commit, which this thread makes (waiting for it would wait forever), and is reached only once all work up to that later commit is done (waiting for that tied the recording to the GPU: on the Honor Ocarina of Time's submission start took 20 ms a frame instead of 1.5, 2026-11-09)
     uint64_t ts0 = now_ns();
-    if (g_slot[k].vf_on) {
-        if (vk.vkWaitForFences(V.dev, 1, &g_slot[k].vf, VK_TRUE, vka_hang_ns())) VRED_ONCE("a command buffer slot's fence was not reached in the hang time: reused anyway");
-        vk.vkResetFences(V.dev, 1, &g_slot[k].vf); g_slot[k].vf_on = 0;
-        pn_vkb_times_done(k);   // its GPU times are there (its timeline fence may come later)
-    } else if (g_slot[k].fence) vka_wait_done(g_slot[k].fence, UINT64_MAX);
+    if (!slot_ready(k)) { g_rc_rec = 0; return; }
+    g_slot_i++;
     g_t_slot += now_ns() - ts0;
     pn_vkb_times_keep(k);   // the slot's segment timestamps, kept for reports whose effects run later (carried to a signal), before this use resets them
     uint64_t done = vka_done();
