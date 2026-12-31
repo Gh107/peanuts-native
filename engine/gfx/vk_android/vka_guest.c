@@ -128,7 +128,7 @@ static void open_loader(void) {
     if (!pn_vkb_guest_load_commands(loader, dlsym, report_reset))
         die("[RED] guest Vulkan: selected loader lacks the command pool functions");
     load_proxy();
-    VLOG("guest Vulkan: Android loader (%s), mapping VI surfaces to the game window", vka_driver_tag() ? vka_driver_tag() : "system");
+    VLOG("guest Vulkan: Android loader, mapping VI surfaces to the game window");
 }
 
 static VkResult enumerate(const char *layer, uint32_t *count, VkExtensionProperties *props) {

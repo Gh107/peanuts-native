@@ -15,6 +15,7 @@ use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::{
     OnceLock,
     atomic::{AtomicBool, Ordering::Relaxed},
@@ -24,6 +25,65 @@ struct Driver {
     handle: usize,
     tag: [c_char; 96],
     note: [c_char; 200],
+    /// The library's path, with no links and no `..` in it.
+    library: PathBuf,
+    /// Why the system driver is used instead.
+    failed: Option<String>,
+}
+
+impl Driver {
+    /// Whether the library is in the process. libadrenotools gives a handle also for one that does not load, and its hook takes the
+    /// system driver then. True only once Vulkan has made an instance, which is what loads the driver.
+    fn runs(&self) -> bool {
+        static SEEN: AtomicBool = AtomicBool::new(false);
+        if self.handle == 0 {
+            return false;
+        }
+        if !SEEN.load(Relaxed) {
+            if !loaded(&self.library) {
+                return false;
+            }
+            SEEN.store(true, Relaxed);
+        }
+        true
+    }
+}
+
+/// Whether the system's linker has this library in the process. Asked of the linker and not of `/proc/self/maps`: on a phone with 16 KiB
+/// pages a library built for 4 KiB can lie in memory without a name.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn loaded(library: &Path) -> bool {
+    unsafe extern "C" fn look(
+        info: *mut libc::dl_phdr_info,
+        _size: usize,
+        wanted: *mut c_void,
+    ) -> c_int {
+        // SAFETY: the linker's, for this call; the path below, which outlives it.
+        let (name, wanted) = unsafe { ((*info).dlpi_name, &*wanted.cast::<&Path>()) };
+        if name.is_null() {
+            return 0;
+        }
+        // SAFETY: a C string of the linker's.
+        let name = Path::new(OsStr::from_bytes(
+            unsafe { CStr::from_ptr(name) }.to_bytes(),
+        ));
+        let same = name.file_name() == wanted.file_name()
+            && (name == *wanted || name.canonicalize().is_ok_and(|n| n == *wanted));
+        same.into()
+    }
+    let mut wanted = library;
+    // SAFETY: `look` takes a `&Path`, as given here.
+    unsafe { libc::dl_iterate_phdr(Some(look), (&raw mut wanted).cast()) != 0 }
+}
+/// Not known here (the desktop replay on macOS): as before.
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn loaded(_library: &Path) -> bool {
+    true
+}
+
+/// The driver asked for was opened, but the system's runs in its place.
+pub(super) fn fell_back() -> bool {
+    DRIVER.get().is_some_and(|d| d.handle != 0 && !d.runs())
 }
 
 static DRIVER: OnceLock<Driver> = OnceLock::new();
@@ -36,6 +96,8 @@ pub extern "C" fn vka_driver_open() -> *mut c_void {
                 handle: 0,
                 tag: [0; 96],
                 note: [0; 200],
+                library: PathBuf::new(),
+                failed: None,
             };
             let mut added = Vec::new();
             if let Err(why) = driver.open(&mut added) {
@@ -52,6 +114,8 @@ pub extern "C" fn vka_driver_open() -> *mut c_void {
                     std::io::stderr(),
                     "[dm] [RED] vk: DM_VK_DRIVER{why}: the system driver is used"
                 );
+                driver.note = [0; 200]; // of settings that are gone again
+                driver.failed = Some(why);
             }
             driver
         })
@@ -62,22 +126,31 @@ pub extern "C" fn vka_driver_open() -> *mut c_void {
 pub extern "C" fn vka_driver_tag() -> *const c_char {
     DRIVER
         .get()
-        .filter(|d| d.tag[0] != 0)
+        .filter(|d| d.tag[0] != 0 && d.runs())
         .map_or(null(), |d| d.tag.as_ptr())
 }
 
-// The game log may not exist when the driver opens.
+// The game log may not exist when the driver opens. Called when the device is made.
 #[unsafe(no_mangle)]
 pub extern "C" fn vka_driver_notes() {
     static LOGGED: AtomicBool = AtomicBool::new(false);
-    if let Some(d) = DRIVER.get() {
-        if d.note[0] != 0 && !LOGGED.swap(true, Relaxed) {
-            let _ = writeln!(
-                std::io::stderr(),
-                "[dm] [vk] {}",
-                String::from_utf8_lossy(text(&d.note))
-            );
-        }
+    let Some(d) = DRIVER.get().filter(|_| !LOGGED.swap(true, Relaxed)) else {
+        return;
+    };
+    let mut log = std::io::stderr();
+    if let Some(why) = &d.failed {
+        let _ = writeln!(
+            log,
+            "[dm] [RED] vk: DM_VK_DRIVER{why}: the system driver is used"
+        );
+    } else if fell_back() {
+        let _ = writeln!(
+            log,
+            "[dm] [RED] vk: DM_VK_DRIVER: {} does not load (logcat tag hook_impl says why): the system driver is used",
+            d.library.display()
+        );
+    } else if d.note[0] != 0 {
+        let _ = writeln!(log, "[dm] [vk] {}", String::from_utf8_lossy(text(&d.note)));
     }
 }
 
@@ -313,6 +386,9 @@ impl Driver {
             super::QUERY_WAIT_SKIP.store(d.supports_query_wait_skip, Relaxed);
             super::HOST_PTR_IMPORT.store(d.supports_host_ptr_import, Relaxed);
             self.handle = handle as usize;
+            let library =
+                Path::new(OsStr::from_bytes(text(&d.dir))).join(OsStr::from_bytes(text(&d.name)));
+            self.library = library.canonicalize().unwrap_or(library);
             pn_vkb_driver_tag(&d, self.tag.as_mut_ptr(), self.tag.len());
         }
         let tag = String::from_utf8_lossy(text(&self.tag));

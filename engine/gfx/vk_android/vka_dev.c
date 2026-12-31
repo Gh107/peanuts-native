@@ -206,7 +206,7 @@ static void push_storage_install(void) {
     pn_hal_push_storage_install((void **)&vk.vkCreateCommandPool, (void **)&vk.vkDestroyCommandPool, DEV_CFG(dev.push_storage, -1), vka_hal_defaults()->qcom_old);
 }
 static int init_once(void) {
-    void *lib = vka_driver_open();   // DM_VK_DRIVER: a custom driver through libadrenotools (vka_driver.c); NULL = the system's
+    void *lib = vka_driver_open();   // DM_VK_DRIVER: a custom driver through libadrenotools (rt-vk-backend custom_driver/loader.rs); NULL = the system's
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib || !(vk.vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr"))) { VRED("no libvulkan.so: %s", dlerror()); return 0; }
 #define G(f) vk.f = (PFN_##f)vk.vkGetInstanceProcAddr(NULL, #f);

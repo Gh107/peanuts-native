@@ -297,7 +297,7 @@ endif()
 
 # Custom GPU drivers (DM_VK_DRIVER, app/README.md "Custom GPU drivers"): libadrenotools and liblinkernsbypass (BSD-2-Clause, third_party/libadrenotools), as Eden loads Turnip.
 # libnxadreno.so is the loader; libhook_impl.so and libmain_hook.so are the hooks it loads into a linker namespace of its own (they must keep these names). The host opens
-# libnxadreno.so only when DM_VK_DRIVER names a driver (vka_driver.c): linkernsbypass's constructor patches dlopen's page, so the system driver path loads none of this
+# libnxadreno.so only when DM_VK_DRIVER names a driver (rt-vk-backend custom_driver/loader.rs): linkernsbypass's constructor patches dlopen's page, so the system driver path loads none of this
 enable_language(CXX)
 set(ADT ${TP}/libadrenotools)
 add_library(nx_linkernsbypass STATIC ${ADT}/lib/linkernsbypass/android_linker_ns.cpp ${ADT}/lib/linkernsbypass/elf_soname_patcher.cpp)

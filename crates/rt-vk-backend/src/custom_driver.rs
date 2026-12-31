@@ -13,14 +13,23 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 static QUERY_WAIT_SKIP: AtomicBool = AtomicBool::new(false);
 static HOST_PTR_IMPORT: AtomicBool = AtomicBool::new(false);
 
+/// A custom driver was asked for and opened, but the system's runs in its place, as the library does not load. What was set for the custom one
+/// (its abilities, `TU_OQ_WFI`) does not hold then. Known once there is a Vulkan instance.
+pub fn fell_back() -> bool {
+    #[cfg(all(unix, any(target_os = "android", feature = "c-driver")))]
+    return loader::fell_back();
+    #[cfg(not(all(unix, any(target_os = "android", feature = "c-driver"))))]
+    false
+}
+
 /// Whether the loaded custom driver's `meta.json` advertised `"supportsQueryWaitSkip": true`.
 pub fn query_wait_skip() -> bool {
-    QUERY_WAIT_SKIP.load(Relaxed)
+    QUERY_WAIT_SKIP.load(Relaxed) && !fell_back()
 }
 
 /// Whether the loaded custom driver's `meta.json` advertised `"supportsHostPtrImport": true`.
 pub fn host_ptr_import() -> bool {
-    HOST_PTR_IMPORT.load(Relaxed)
+    HOST_PTR_IMPORT.load(Relaxed) && !fell_back()
 }
 
 /// What `DM_VK_DRIVER` names.

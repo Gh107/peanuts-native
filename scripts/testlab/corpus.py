@@ -48,7 +48,7 @@ from .errors import EnvironmentProblem, InputError
 
 COLUMNS = ("id", "title_id", "build", "scene", "capture_path", "frame", "device_class", "tags")
 REMOTE = "/data/local/tmp/testlab-corpus"
-HOOK_LIBS = ("libhook_impl.so", "libmain_hook.so")   # vka_driver.c: a named driver needs libnxadreno.so by name (LD_LIBRARY_PATH) and these from libnxhost.so's folder
+HOOK_LIBS = ("libhook_impl.so", "libmain_hook.so")   # rt-vk-backend custom_driver/loader.rs: a named driver needs libnxadreno.so by name (LD_LIBRARY_PATH) and these from libnxhost.so's folder
 TITLE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 PROFILE_MAGIC = b"RPNP"   # DM_PROFILE_MAGIC (engine/peanuts/profile/profile_rt.h) as stored, little endian

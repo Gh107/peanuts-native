@@ -74,7 +74,6 @@
       "platform_lines": 12,
       "platform_exception": "x86_64 desktop replay (testlab level 2): cntvct() and tick_us() without the ARM64 counter"
     },
-    "engine/gfx/vk_android/vka_driver.c": 96,
     "engine/gfx/vk_android/vka_enc.c": {
       "ceiling": 577,
       "exception": "upstream/dev intake ba5eb6f58a",
