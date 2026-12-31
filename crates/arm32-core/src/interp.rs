@@ -12,6 +12,8 @@
 //!
 //! The ops follow the ARM pseudocode of the ARM ARM; the comments name the function where the name helps.
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use crate::decode::t32::thumb_expand_imm;
 use crate::decode::{FpRounding, FpSize, ParKind, ParOp, QOp, a32::arm_expand_imm, next_it_state};
 use crate::fp::{Format, Fp, Rounding};
@@ -308,7 +310,7 @@ pub fn run(
             return HaltReason::None;
         }
         // a poll point at every instruction (arm32.md §3.5)
-        if done >= budget || state.halt_req != 0 {
+        if done >= budget || stop_requested(state) {
             return halt(state, HaltReason::Poll, 0, here, it);
         }
         if !thumb && pc & 3 != 0 {
@@ -369,6 +371,14 @@ pub fn run(
         }
         done += 1;
     }
+}
+
+/// Reads `halt_req`, which another thread may store into while `run` runs (with an atomic store, arm32.md §3.5), with
+/// an atomic load, so that the compiler reads it again at every poll point.
+fn stop_requested(state: &mut GuestState) -> bool {
+    // SAFETY: the field is a valid, aligned `u32` (the size and alignment of `AtomicU32`) for the borrow of `state`,
+    // and the atomic view lives only for this load.
+    unsafe { AtomicU32::from_ptr(&raw mut state.halt_req) }.load(Ordering::Relaxed) != 0
 }
 
 /// Puts back the architectural part of `state` (up to 0x180, arm32.md §2) from `before`. The runtime part stays as it
