@@ -7045,7 +7045,7 @@ int pn_vkb_cmd_bad(const void *handle, PnVkbUnmapped unmapped);
  * Compact a submission in order and report the first rejection for the log.
  *
  * # Safety
- * For a positive count, handles names that many writable pointers. The
+ * For a positive count, the array contains that many writable pointers. The
  * three outputs are writable and distinct from the array and each other.
  */
 int pn_vkb_cmd_keep(const uint8_t **handles,

@@ -21,39 +21,41 @@ pub extern "C" fn pn_vkb_cmd_bad(handle: *const c_void, unmapped: PnVkbUnmapped)
 /// Compact a submission in order and report the first rejection for the log.
 ///
 /// # Safety
-/// For a positive count, handles names that many writable pointers. The
+/// For a positive count, the array contains that many writable pointers. The
 /// three outputs are writable and distinct from the array and each other.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_cmd_keep(
     handles: *mut *const u8,
     count: c_int,
     unmapped: PnVkbUnmapped,
-    bad: &mut c_int,
-    first: &mut c_int,
-    value: &mut *const u8,
+    bad: *mut c_int,
+    first: *mut c_int,
+    value: *mut *const u8,
 ) -> c_int {
-    *bad = 0;
-    *first = -1;
-    *value = std::ptr::null();
-    if count <= 0 {
-        return 0;
-    }
-    // SAFETY: the caller owns this array until submission. The handles
-    // themselves are copied as pointer values and never dereferenced.
-    let entries = unsafe { std::slice::from_raw_parts_mut(handles, count as usize) };
     let mut kept = 0;
-    for i in 0..entries.len() {
-        let handle = entries[i];
+    let mut rejected = 0;
+    let mut index = -1;
+    let mut invalid = std::ptr::null();
+    for i in 0..count {
+        // SAFETY: i is in the supplied array. Read only the pointer value.
+        let handle = unsafe { handles.add(i as usize).read() };
         if pn_vkb_cmd_bad(handle.cast(), unmapped) == 0 {
-            entries[kept] = handle;
+            // SAFETY: kept never exceeds i, so no unread entry is overwritten.
+            unsafe { handles.add(kept as usize).write(handle) };
             kept += 1;
         } else {
-            if *bad == 0 {
-                *first = i as c_int;
-                *value = handle;
+            if rejected == 0 {
+                index = i;
+                invalid = handle;
             }
-            *bad += 1;
+            rejected += 1;
         }
     }
-    kept as c_int
+    // SAFETY: the caller provides writable, possibly uninitialized outputs.
+    unsafe {
+        bad.write(rejected);
+        first.write(index);
+        value.write(invalid);
+    }
+    kept
 }
