@@ -215,16 +215,20 @@ static void same(const char *what) {   // the snapshots of both now
     if (strcmp(g_shot[0], g_shot[1])) { printf("FAIL %s: another snapshot\n--- the old C\n%s--- the Rust\n%s", what, g_shot[0], g_shot[1]); g_fail++; }
 }
 static void chains(const char *text, size_t len, const char *what) { put("peanuts/chains.tsv", text, len); both(two_ticks); same(what); }
+// Whether a snapshot has all of a scan that is over: it says how many it found before it lets go of their lines, and a snapshot made in between lacks them
+static int scan_told(const char *shot) {
+    const char *state = strstr(shot, "scan=");
+    return state && !strstr(state, ": running") && (!strstr(state, " candidates") || strstr(state, ": 0 candidates") || strstr(state, "\ncand0="));
+}
 static void scan(const char *command) {   // one after the other: both write the same file
     static char zero[1]; const side_t *sides[2] = {&OLD, &NEW};
     char line[200]; snprintf(line, sizeof line, "%s\n", command);
     put("peanuts/scan.txt", line, strlen(line));
     for (int k = 0; k < 2; k++) {
         put("peanuts/scan-out.txt", zero, 0);
-        int over = 0;   // one snapshot more once it is over: the scan says so before it lets go of its lines, and a snapshot in between has none
         for (int i = 0; i < 300; i++) {
             two_ticks(sides[k]); ms(20); shoot(k, sides[k]);
-            if (i > 2 && !strstr(g_shot[k], ": running") && over++) break;
+            if (i > 2 && scan_told(g_shot[k])) break;
         }
         // the frames differ, as one side waited longer
         slurp("peanuts/scan-out.txt", g_out[k], sizeof g_out[k]);
