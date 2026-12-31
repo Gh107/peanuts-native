@@ -47,8 +47,8 @@ Handled so far:
 `MSR` to the CPSR `x` field writes only the E bit at PL0: E = 1 halts `Undefined`, as `SETEND` does, and E = 0
 changes nothing. `FLDMX`/`FSTMX` run as `VLDM`/`VSTM` with the base moved by the extra word.
 
-`CDP`, `LDC` and `STC` to CP15 and every CP14 access are UNDEFINED at PL0. Not yet, in T32 only: `LDC2`, `STC2`,
-`CDP2`, `MCR2`, `MRC2`, `MCRR2` and `MRRC2`, which A32 decodes as UNDEFINED.
+`CDP`, `LDC` and `STC` to CP15, every CP14 access, and `LDC2`, `STC2`, `CDP2`, `MCR2`, `MRC2`, `MCRR2` and `MRRC2`
+are UNDEFINED at PL0. No encoding decodes as `Op::Unknown` any more; it stays for one a later decoder leaves out.
 
 ## Tests
 

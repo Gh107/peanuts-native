@@ -2,9 +2,9 @@
 // Copyright (C) 2026 davdxpx
 
 //! The T32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A6). It lowers
-//! into the same [`Op`] as A32. What is not handled yet decodes as [`Op::Unknown`]: the coprocessor forms with a first
-//! halfword of 0xFC to 0xFE that are not VFP (`LDC2`, `STC2`, `CDP2`, `MCR2`, `MRC2`, `MCRR2`, `MRRC2`), which A32
-//! decodes as UNDEFINED. `CDP`, `LDC` and `STC` to CP15 and every CP14 access are UNDEFINED at PL0, as in A32. The
+//! into the same [`Op`] as A32, and like A32 it handles every encoding, so none decodes as [`Op::Unknown`]. `CDP`,
+//! `LDC` and `STC` to CP15, every CP14 access and the coprocessor forms with a first halfword of 0xFC to 0xFE that are
+//! not VFP (`LDC2`, `STC2`, `CDP2`, `MCR2`, `MRC2`, `MCRR2`, `MRRC2`) are UNDEFINED at PL0, as in A32. The
 //! system-level forms follow the A32 rules for EL0 (see [`super::a32`]); `SMC` and `HVC` are UNDEFINED there.
 //!
 //! Two T32 forms read the PC word-aligned ([`DecodedInsn::literal_base`]): a [`Op::Mem`], [`Op::MemDual`] or
@@ -551,7 +551,8 @@ fn decode_32(hw0: u32, hw1: u32, addr: u32, it: ItState) -> (Op, Option<Cond>) {
                 vfp::decode_unconditional((hw0 << 16) | hw1)
             }
         }
-        _ => Op::Unknown,
+        // The rest of 0xFC to 0xFE: LDC2, STC2, MCRR2, MRRC2, CDP2, MCR2 and MRC2, UNDEFINED at PL0 as in A32
+        _ => Op::Undefined,
     };
     (op, None)
 }

@@ -4,8 +4,8 @@
 // to a block that `ir::verify` accepts. Then the shapes arm32.md §4 fixes: flag masks, guards, PC reads and writes,
 // block ends and halts. What the lowered ops compute is checked against the interpreter in `interp_tests.rs`.
 
-use arm32_core::decode::MemSize;
 use arm32_core::decode::t32::is_32bit;
+use arm32_core::decode::{MemSize, Op as DecodeOp};
 use arm32_core::ir::{Block, Builder, FlagMask, JumpKind, Op, Stmt, Terminator};
 use arm32_core::lower::{Step, fallback, key, lower_insn};
 use arm32_core::{Cond, DecodedInsn, ExecState, HaltReason, ItState, Reg, decode_a32, decode_t32};
@@ -331,9 +331,13 @@ fn halts() {
         }
     ));
     // a conditional Op::Unknown falls back only when its condition holds (arm32.md §4.8), and otherwise goes on to the
-    // next instruction (CO-05); all non-crypto Advanced SIMD forms are lowered now
-    // ldc2 p15, c5, [r0] (eq), the last IT slot: checked with llvm-objdump --triple=thumbv7a
-    let unk = t32(0xFD90, 0x5F00, 0x2000, ItState(0x08));
+    // next instruction (CO-05). No word decodes as Op::Unknown any more, so the test puts it in place of the op of
+    // ldc2 p15, c5, [r0] (eq) in the last IT slot (llvm-objdump --triple=thumbv7a).
+    let it = ItState(0x08);
+    let mut insn = decode_t32(0xFD90, 0x5F00, 0x2000, it);
+    assert_eq!((insn.op, insn.cond), (DecodeOp::Undefined, Cond::Eq));
+    insn.op = DecodeOp::Unknown;
+    let unk = lower(&insn, it);
     let Terminator::If {
         cond: Cond::Eq,
         then,

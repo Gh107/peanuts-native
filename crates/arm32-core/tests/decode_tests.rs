@@ -518,7 +518,7 @@ fn cp14_accesses_are_undefined() {
 }
 
 #[test]
-fn cp15_cdp_ldc_and_stc_are_undefined() {
+fn cp15_cdp_ldc_stc_and_the_2_forms_are_undefined() {
     // checked with llvm-objdump --triple=armv7a and thumbv7a; ARMv8 has no CP15 LDC, STC or CDP
     let words: [(u32, &str); 4] = [
         (0xED90_5F00, "ldc p15, c5, [r0]"),
@@ -533,9 +533,19 @@ fn cp15_cdp_ldc_and_stc_are_undefined() {
     }
     let ne = decode_a32(0x1D90_5F00, 0); // ldcne p15, c5, [r0]
     assert_eq!((ne.op, ne.cond), (Op::Undefined, Cond::Ne));
-    // ldc2 p15, c5, [r0]: UNDEFINED in A32, not handled yet in T32
-    assert_eq!(a32(0, 0xFD90_5F00), Op::Undefined);
-    assert_eq!(t32(0, 0xFD90, 0x5F00, ItState::NONE).0, Op::Unknown);
+    // the coprocessor forms with condition 1111 in A32 and a first halfword of 0xFC to 0xFE in T32
+    let two: [(u32, &str); 5] = [
+        (0xFD90_5F00, "ldc2 p15, c5, [r0]"),
+        (0xFD80_5F00, "stc2 p15, c5, [r0]"),
+        (0xFE00_0F00, "cdp2 p15, #0, c0, c0, c0, #0"),
+        (0xFE10_0F10, "mrc2 p15, #0, r0, c0, c0, #0"),
+        (0xFC41_0F00, "mcrr2 p15, #0, r0, r1, c0"),
+    ];
+    for (w, text) in two {
+        assert_eq!(a32(0, w), Op::Undefined, "A32 {text}");
+        let (op, _, width) = t32(0, (w >> 16) as u16, w as u16, ItState::NONE);
+        assert_eq!((op, width), (Op::Undefined, 4), "T32 {text}");
+    }
 }
 
 fn t32(addr: u32, hw0: u16, hw1: u16, it: ItState) -> (Op, Cond, u32) {
