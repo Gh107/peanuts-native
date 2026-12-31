@@ -6,6 +6,7 @@
 //! The differential test runner, and the runtime crate `rt-arm32` later, share this single copy.
 //! Zero C or assembly files live under `engine/`.
 
+#[cfg(target_arch = "aarch64")]
 use crate::state::{GuestState, HaltReason};
 
 /// Entry into translated AArch32 code from Rust. Requires `ctx.it_state == 0` (arm32.md §3.2).
