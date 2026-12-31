@@ -103,6 +103,8 @@ public final class CloudSaveAutoSync {
             }
             CloudSaveStore.lastAutoNote(app, "Uploaded " + titleId + " to " + backend.displayName());
             Log.i(TAG, "auto-sync uploaded " + titleId + " to " + backend.id());
+        } catch (dev.peanuts.app.SaveCloudArchive.UnreadableBackup e) {
+            CloudSaveStore.lastAutoNote(app, titleId + " - " + e.getMessage());
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "auto-sync skipped: " + e.getClass().getSimpleName());
         }

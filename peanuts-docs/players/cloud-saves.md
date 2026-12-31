@@ -66,7 +66,10 @@ save asks you to confirm **Replace cloud save?** first.
   Once **Restoring save** appears, let the restore finish.
 - Before replacing a cloud save, Peanuts downloads and verifies the previous copy. If this fails, the upload stops.
   Find the last three copies per game, player and service under **Restore saves** on the uploading device.
-  They are marked **previous cloud save** and use app storage. Uninstalling the app removes them.
+  Select a **previous cloud save** and choose **Pin** to keep it beyond those three copies. Choose **Unpin**
+  to let it expire again. These copies use app storage. Uninstalling the app removes them.
+  If the cloud ZIP is damaged or lacks a Peanuts manifest, keep a safe copy before using **Delete from cloud**.
+  You can then upload your local save again.
 - **Automatic local backup before download**: Restoring a cloud save runs through `SaveStore.restore`, which backs up your
   current local save first (`-before-restore`) and rejects zip-slip archives.
 - **Game lock check**: Uploads and downloads are refused while a game runs and holds its save lock (**Stop the game before

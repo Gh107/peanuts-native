@@ -250,11 +250,12 @@ public final class SaveUi {
             if (!SaveStore.same(own, shared)) l.addAll(SaveStore.list(own));
         }
         l.sort(UserSaves.order(a, g));   // the picked user's backups first, each part newest first (upstream: newest first)
+        java.util.Set<String> pinned = SaveBack.kept(a, g.titleId);
         String[] labels = new String[l.size() + 1];
         for (int i = 0; i < l.size(); i++) {
             SaveStore.Backup b = l.get(i);
             String from = b.source.isEmpty() ? "" : "\nfrom " + new File(b.source).getParentFile().getName() + "/" + new File(b.source).getName();
-            labels[i] = UserSaves.label(a, g, b) + SaveStore.when(b.name) + "\n" + b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? " (with the device save)" : "") + from
+            labels[i] = UserSaves.label(a, g, b) + SaveStore.when(b.name) + (pinned.contains(b.name) ? " (Pinned)" : "") + "\n" + b.files + " files, " + SaveStore.size(b.bytes) + (b.device ? " (with the device save)" : "") + from
                     + (!id.equals(g.titleId) && new File(b.source).getName().startsWith(g.titleId) ? "\nNot this game's save: an earlier app version looked in a folder the game does not use" : "");   // whose save it is (UserSaves.label)
         }
         labels[l.size()] = "Import save… (a .zip or a folder)";
@@ -262,6 +263,18 @@ public final class SaveUi {
                 .setItems(labels, (d, w) -> {
                     if (w == l.size()) importPick(a, g);
                     else if (l.get(w).files == 0) a.error("This backup is empty: there was no save when it was made. Nothing was changed.");
+                    else if (l.get(w).name.contains("-cloud-") && SaveStore.same(l.get(w).dir.getParentFile(), appBackups(a, g))) {
+                        SaveStore.Backup copy = l.get(w);
+                        boolean kept = pinned.contains(copy.name);
+                        new dev.peanuts.ui.Sheet(a).setTitle(SaveStore.when(copy.name))
+                                .setItems(new String[]{"Restore…", kept ? "Unpin" : "Pin"}, (dialog, action) -> {
+                                    if (action == 0) confirm(a, g, copy.dir, SaveStore.when(copy.name), null);
+                                    else {
+                                        SaveBack.keep(a, g.titleId, copy.name, !kept);
+                                        restoreList(a, g);
+                                    }
+                                }).setNegativeButton("Cancel", null).show();
+                    }
                     else confirm(a, g, l.get(w).dir, SaveStore.when(l.get(w).name), null);
                 })
                 .setNegativeButton("Cancel", null).show();

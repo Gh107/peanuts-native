@@ -129,6 +129,15 @@ public final class SaveCloudArchive implements AutoCloseable {
         }
     }
 
+    public static final class UnreadableBackup extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        UnreadableBackup(IOException cause) {
+            super("Upload stopped. Could not verify the cloud backup. If it is damaged or has no Peanuts manifest, "
+                    + "keep a safe copy first, then use Delete from cloud before uploading again.", cause);
+        }
+    }
+
     /** Publish a verified Peanuts backup in Restore saves without touching the live save. */
     static void keepPrevious(File zip, File backups, String stamp, String provider, String uid,
                              String expectedHash, java.util.Set<String> kept) throws IOException {
@@ -137,24 +146,30 @@ public final class SaveCloudArchive implements AutoCloseable {
         Files.createDirectories(backups.toPath());
         File stage = Files.createTempDirectory(backups.toPath(), ".cloud-").toFile();
         try {
-            try (InputStream in = new FileInputStream(zip)) {
-                SaveZip.unpack(in, stage);
-            }
-            File root = SaveZip.importRoot(stage);
-            File incoming = new File(stage, root.getName() + SaveStore.MANIFEST);
-            if (!incoming.isFile() || !stage.equals(root.getParentFile()))
-                throw new IOException("The previous cloud save has no backup manifest.");
-            SaveStore.Manifest manifest = SaveStore.scan(root);
-            SaveStore.Manifest declared = SaveStore.readManifest(incoming);
-            if (declared.layout != 2 || declared.diff(manifest) != null)
-                throw new IOException("The cloud backup does not match its manifest.");
+            File root;
+            SaveStore.Manifest manifest;
             Map<String, File> parts = new TreeMap<>();
-            for (String path : manifest.entries.keySet()) {
-                if (path.indexOf('/') >= 0) continue;
-                File child = new File(root, path);
-                if (!child.isDirectory() || !(SaveStore.MAIN.equals(path) || SaveStore.DEVICE.equals(path)))
-                    throw new IOException("Unexpected cloud backup layout.");
-                parts.put(path, child);
+            try {
+                try (InputStream in = new FileInputStream(zip)) {
+                    SaveZip.unpack(in, stage);
+                }
+                root = SaveZip.importRoot(stage);
+                File incoming = new File(stage, root.getName() + SaveStore.MANIFEST);
+                if (!incoming.isFile() || !stage.equals(root.getParentFile()))
+                    throw new IOException("The previous cloud save has no backup manifest.");
+                manifest = SaveStore.scan(root);
+                SaveStore.Manifest declared = SaveStore.readManifest(incoming);
+                if (declared.layout != 2 || declared.diff(manifest) != null)
+                    throw new IOException("The cloud backup does not match its manifest.");
+                for (String path : manifest.entries.keySet()) {
+                    if (path.indexOf('/') >= 0) continue;
+                    File child = new File(root, path);
+                    if (!child.isDirectory() || !(SaveStore.MAIN.equals(path) || SaveStore.DEVICE.equals(path)))
+                        throw new IOException("Unexpected cloud backup layout.");
+                    parts.put(path, child);
+                }
+            } catch (IOException e) {
+                throw new UnreadableBackup(e);
             }
             Info actual = inspect(parts);
             if (actual.sha256.isEmpty() || (!expectedHash.isEmpty() && !expectedHash.equals(actual.sha256)))

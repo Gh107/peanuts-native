@@ -65,6 +65,14 @@ class Wiring(unittest.TestCase):
         self.assertLess(card, load.index('CloudSaveText.LIST_FAILED', guard))
         self.assertLess(card, load.index('CloudSaveLedger.load('))
 
+    def test_restore_sheet_pins_the_copy_used_by_retention(self):
+        ui = (CLOUD.parent / 'app/SaveUi.java').read_text(encoding='utf-8')
+        bridge = (CLOUD.parent / 'app/SaveCloudBridge.java').read_text(encoding='utf-8')
+        self.assertIn('kept ? "Unpin" : "Pin"', ui)
+        self.assertIn('SaveBack.keep(a, g.titleId, copy.name, !kept)', ui)
+        self.assertIn('SaveBack.kept(c, game.titleId)', bridge)
+
+
     def test_bulk_upload_exits_before_ledger_or_put_on_unknown_listing(self):
         hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
         bulk = hub[hub.index('    private static void uploadAllNewer('):]

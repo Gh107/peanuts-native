@@ -428,6 +428,7 @@ public final class CloudSavesHubPage {
             }
             File ledgerFile = CloudSaveStore.ledgerFile(app, backend.id(), uid);
             Map<String, CloudSaveState.LedgerEntry> ledger = CloudSaveLedger.load(ledgerFile);
+            String unreadable = "";
             for (SaveCloudBridge.GameInfo g : SaveCloudBridge.libraryGames(app)) {
                 SaveCloudBridge.LocalInfo local = SaveCloudBridge.inspect(app, uid, g.titleId);
                 if (!local.exists || local.running || local.busy || local.sha256.isEmpty()) continue;
@@ -449,11 +450,14 @@ public final class CloudSavesHubPage {
                                 local.sha256, local.modifiedEpochSec, zip.file.length(), local.sha256, System.currentTimeMillis(), Build.MODEL));
                         uploaded++;
                     }
+                } catch (dev.peanuts.app.SaveCloudArchive.UnreadableBackup e) {
+                    unreadable = " " + g.titleId + " - " + e.getMessage();
+                    failed++;
                 } catch (IOException | RuntimeException e) {
                     failed++;
                 }
             }
-            String summary = CloudSaveText.uploadSummary(uploaded, unverified, conflicts, failed);
+            String summary = CloudSaveText.uploadSummary(uploaded, unverified, conflicts, failed) + unreadable;
             UI.post(() -> {
                 try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
                 Toasts.makeText(app, summary, Toast.LENGTH_LONG).show();

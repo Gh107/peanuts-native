@@ -168,7 +168,17 @@ public final class SaveZipJvmTest {
         try {
             SaveCloudArchive.keepPrevious(broken, backups, "20261231-010000", "folder", user, "", pinned);
             throw new AssertionError("missing manifest accepted");
-        } catch (IOException expected) { check(backups.list().length == 12, "failed copy leaves backups alone"); }
+        } catch (SaveCloudArchive.UnreadableBackup expected) {
+            check(expected.getMessage().contains("Delete from cloud"), "missing manifest recovery");
+        }
+        Files.write(broken.toPath(), new byte[]{1, 2, 3});
+        try {
+            SaveCloudArchive.keepPrevious(broken, backups, "20261231-010001", "folder", user, "", pinned);
+            throw new AssertionError("broken archive accepted");
+        } catch (SaveCloudArchive.UnreadableBackup expected) {
+            check(expected.getMessage().contains("Delete from cloud"), "broken archive recovery");
+        }
+        check(backups.list().length == 12, "failed copies leave backups alone");
     }
 
     static void where(File t) {
