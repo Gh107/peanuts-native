@@ -6,7 +6,7 @@
 use super::super::vk::*;
 use super::super::{Tex, tex};
 use super::workers::{Batch, Part, Work};
-use super::{Room, rows_region};
+use super::{Completion, Room, UploadError, rows_region};
 use crate::diag::cfmt::{Hex, Ptr};
 use rt_config::{PnConfigStrId, pn_rt_config_str};
 use rt_ir::objects::PnNvnTexture;
@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 const DUMPS_NAN: u64 = 1 << 32;
 
 impl Tex {
-    /// The bytes copied.
-    fn upload(&self, im: &PnTexImg, t: &PnNvnTexture, cmd: Handle) -> u64 {
+    /// Byte counts alone cannot distinguish partial recording from a complete upload.
+    fn upload(&self, im: &PnTexImg, t: &PnNvnTexture, cmd: Handle) -> (u64, Completion) {
         static DEPTH: AtomicI32 = AtomicI32::new(0);
         static LEVELS: AtomicI32 = AtomicI32::new(0);
         let d = &t.d;
@@ -46,7 +46,8 @@ impl Tex {
                     Hex(u64::from(d.format as u32))
                 )
             });
-            return 0;
+            // Unsupported format. No staging failure to retry.
+            return (0, Err(UploadError::Invalid));
         }
         let by_rows = im.is_video != 0 || is_linear(d);
         if by_rows && (im.levels > 1 || im.layers > 1 || d.target == target::D3) {
@@ -61,22 +62,29 @@ impl Tex {
         }
         if !im.vpool.is_null() {
             // a GPU-written one's content is the GPU's
-            if im.vbind == 0 {
-                self.upload_mapped(im, cmd, None, false);
-            }
-            return 0;
+            return (
+                0,
+                if im.vbind != 0 {
+                    Ok(())
+                } else {
+                    self.upload_mapped(im, cmd, None, false)
+                },
+            );
         }
-        self.upload_pieces(im, t, cmd, by_rows).unwrap_or(0)
+        let mut bytes = 0;
+        let result = self.upload_pieces(im, t, cmd, by_rows, &mut bytes);
+        (bytes, result)
     }
 
-    /// Piece by piece on this thread; None: it stopped before its end, nothing is counted.
+    /// Piece by piece on this thread. Only a batch interruption reports a partial byte count.
     fn upload_pieces(
         &self,
         im: &PnTexImg,
         t: &PnNvnTexture,
         mut cmd: Handle,
         by_rows: bool,
-    ) -> Option<u64> {
+        recorded: &mut u64,
+    ) -> Completion {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let d = &t.d;
         let decoded = is_decoded(d, &im.f);
@@ -90,15 +98,16 @@ impl Tex {
         for level in 0..levels {
             let shape = LevelShape::new(im, d, level);
             let (image, stored) = (shape.image, shape.stored);
-            let row = self.linear_row(im, t, by_rows, stored.pitch)?;
+            let row = self
+                .linear_row(im, t, by_rows, stored.pitch)
+                .ok_or(UploadError::Invalid)?;
             let size = image.pitch * image.down as usize * shape.z as usize;
             for layer in 0..layers {
-                let Some(s) = self.scratch(size, 16) else {
-                    self.starved(t.serial);
-                    return None;
-                };
+                let s = self.scratch(size, 16).ok_or(UploadError::NoMemory)?;
                 let to = if decoded {
-                    blocks.of(stored.pitch * stored.down as usize * shape.z as usize)?
+                    blocks
+                        .of(stored.pitch * stored.down as usize * shape.z as usize)
+                        .ok_or(UploadError::NoMemory)?
                 } else {
                     s.ptr
                 };
@@ -124,7 +133,7 @@ impl Tex {
                     // SAFETY: the storage has the level; `to` has room for all its rows.
                     if !unsafe { all.take(t.mem, to) } {
                         self.not_taken_out(t);
-                        return None;
+                        return Err(UploadError::Invalid);
                     }
                 }
                 if decoded {
@@ -144,7 +153,10 @@ impl Tex {
                 bytes += size as u64;
                 cmd = match self.go_on(cmd) {
                     Some(cmd) => cmd,
-                    None => return Some(bytes),
+                    None => {
+                        *recorded = bytes;
+                        return Err(UploadError::Interrupted);
+                    }
                 };
             }
         }
@@ -157,7 +169,8 @@ impl Tex {
                 Hex(u64::from(d.format as u32))
             ));
         }
-        Some(bytes)
+        *recorded = bytes;
+        Ok(())
     }
 
     /// The bytes from one row of a linear storage to the next; None when a row does not fit.
@@ -226,7 +239,12 @@ impl Tex {
 
     /// A large block-linear texture, its pieces taken out (and decoded) by the helpers and this thread, then copied in the
     /// same order as piece by piece. None: it goes that way.
-    fn upload_threaded(&self, im: &PnTexImg, t: &PnNvnTexture, cmd: Handle) -> Option<u64> {
+    fn upload_threaded(
+        &self,
+        im: &PnTexImg,
+        t: &PnNvnTexture,
+        cmd: Handle,
+    ) -> Option<(u64, Completion)> {
         static SAID: AtomicI32 = AtomicI32::new(0);
         let d = &t.d;
         let threads = self.live().map_or(3, |l| l.upload_mt.load(Relaxed));
@@ -237,9 +255,6 @@ impl Tex {
             .iter()
             .map_while(|p| self.scratch(p.bytes as usize, 16))
             .collect();
-        if spans.len() < plan.pieces.len() {
-            self.starved(t.serial);
-        }
         let parts = plan
             .backed_parts(spans.len())
             .iter()
@@ -266,8 +281,9 @@ impl Tex {
             .collect();
         // SAFETY: the storage stays while this runs, and the scratch spans are this upload's.
         let batch = unsafe { Batch::new(parts, spans.len(), Vec::new()) };
-        let bad = batch.run(threads, self.host.upload.helper);
-        if bad.contains(&true) {
+        let results = batch.run(threads, self.host.upload.helper);
+        let invalid = results.contains(&Err(UploadError::Invalid));
+        if invalid {
             self.red_once(&SAID, || {
                 format!(
                     "texture serial {} format {} target {}: no CPU deswizzle (or BCn decode)",
@@ -279,8 +295,8 @@ impl Tex {
         }
         let mut bytes = 0;
         // as piece by piece, a piece that failed ends the upload there
-        let good = plan.pieces.iter().zip(&spans).zip(&bad);
-        for ((piece, s), _) in good.take_while(|(_, bad)| !**bad) {
+        let good = plan.pieces.iter().zip(&spans).zip(&results);
+        for ((piece, s), _) in good.take_while(|(_, result)| result.is_ok()) {
             let shape = LevelShape::new(im, d, piece.level);
             let at = [piece.level, piece.layer];
             // SAFETY: the piece the helpers filled; they are done.
@@ -289,7 +305,14 @@ impl Tex {
             self.copy_in(cmd, s.buffer, im, &[region]);
             bytes += piece.bytes;
         }
-        Some(bytes)
+        let result = if invalid {
+            Err(UploadError::Invalid)
+        } else if spans.len() < plan.pieces.len() || results.iter().any(Result::is_err) {
+            Err(UploadError::NoMemory)
+        } else {
+            Ok(())
+        };
+        Some((bytes, result))
     }
 
     /// `DM_VK_NANSCAN`: the all-zero blocks of an ASTC texture, which are error blocks; and level 0 of the textures
@@ -379,5 +402,33 @@ pub unsafe extern "C" fn pn_vkb_tex_upload(
 ) -> u64 {
     // SAFETY: as documented.
     let (im, t) = unsafe { (&*im, &*t) };
-    tex().map_or(0, |x| x.upload(im, t, cmd))
+    tex().map_or(0, |x| x.upload(im, t, cmd).0)
+}
+
+/// Record all of a texture (end zero), or its block rows [first, end).
+/// Returns true only on completion. Bytes recorded before an interruption
+/// still count towards upload statistics.
+///
+/// # Safety
+/// The requirements of pn_vkb_tex_upload apply. The row range is valid
+/// for the image and bytes points to a writable counter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_tex_upload_checked(
+    im: *mut PnTexImg,
+    t: *const PnNvnTexture,
+    cmd: *mut c_void,
+    first: u32,
+    end: u32,
+    bytes: *mut u64,
+) -> bool {
+    // SAFETY: as documented.
+    let (im, t, bytes) = unsafe { (&mut *im, &*t, &mut *bytes) };
+    let Some(x) = tex() else { return false };
+    let (n, complete) = if end == 0 {
+        x.upload(im, t, cmd)
+    } else {
+        x.upload_rows(im, t, cmd, [first, end])
+    };
+    *bytes += n;
+    x.finish_upload(im, complete)
 }

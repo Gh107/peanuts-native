@@ -657,10 +657,13 @@ static void upload(void) {
         if (hi > t.L.size) hi = t.L.size;
         cpu_writes(t.mem + lo, hi - lo);
         int rows = upload_rows_tracked(&im, &t, cb, lo, hi, below(2));
-        put((uint32_t)rows);
+        // The reference reports whether rows were attempted and whether bands finished.
+        // Preserve those answers for trace parity, including injected scratch failures.
+        put(rows != 0);
         if (!rows) {
             if (below(2)) im.L.size = t.L.size < 1 << 20 ? 1 << 20 : t.L.size;   // (large ones only: these count as such)
             int bands = upload_bands_tracked(&im, &t, cb, lo, hi, seen);
+            bands = bands > 0;
             put((uint32_t)bands);
             upload_kinds[1 + bands]++;
         } else upload_kinds[3]++;

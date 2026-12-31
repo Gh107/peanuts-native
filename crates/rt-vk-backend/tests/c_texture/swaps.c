@@ -27,6 +27,14 @@ static void redo_add_locked(vka_img *im) { notes += 10000; }
 static int img_pool_dead(vka_img *im) { return im->serial % 11 == 3; }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(109); put64((uintptr_t)im->img); put(t->d.flags); }
 static void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) { put(110); put64((uintptr_t)im->img); put(t->d.flags); }
+#ifdef NEW
+// Keep the trace of the upload path that soft_harden selected before the two paths were unified.
+static int upload_all(vka_img *im, const tex_t *t, VkCommandBuffer cb) {
+    if (im->track) upload_tracked(im, t, cb);
+    else upload_fill(im, t, cb);
+    return 1;
+}
+#endif
 static uint64_t g_soft_whole, g_rebase, g_zown;
 #ifdef NEW
 static PnTexWhole g_soft_hard;

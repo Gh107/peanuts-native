@@ -27,6 +27,7 @@ static uint64_t g_tf_n[PN_TF_N];
 #endif
 static uint8_t storage[4 * 4096] __attribute__((aligned(4096)));
 static uint64_t dm_guest_unmapped(uintptr_t a, uint64_t n) {
+    if (a < (uintptr_t)storage || a >= (uintptr_t)storage + sizeof storage) return 0;   // only first-use fixtures have holes
     uint64_t k = 0;
     for (uintptr_t p = a & ~(uintptr_t)4095; p < a + n; p += 4096) k += asked.unmapped >> ((p - (uintptr_t)storage) / 4096) & 1;
     return k;

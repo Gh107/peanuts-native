@@ -5,10 +5,10 @@
 use super::super::vk::*;
 use super::super::{Tex, tex};
 use super::encoded::in_parts;
-use super::rows_region;
 use super::tracked::pn_mem_dirty_since_span;
 use super::whole::copy_rows;
 use super::workers::{Part, Work};
+use super::{Completion, UploadError, rows_region};
 use rt_ir::objects::PnNvnTexDesc;
 use rt_ir::objects::PnNvnTexture;
 use rt_texture::format::nvn_block;
@@ -24,29 +24,33 @@ const BUFFER_PIECE: usize = 4 << 20;
 const ENCODED_MIN: u64 = 64 << 10;
 
 impl Tex {
-    /// Block rows `[y0, y1)` of level 0; the bytes copied, 0: none was.
+    /// Block rows of level 0. Count padded bytes separately from completion.
     pub(super) fn upload_rows(
         &self,
         im: &PnTexImg,
         t: &PnNvnTexture,
         cmd: Handle,
         [y0, y1]: [u32; 2],
-    ) -> u64 {
+    ) -> (u64, Completion) {
         let pitch = LevelShape::new(im, &t.d, 0).image.pitch;
         if t.d.target == target::BUFFER {
             let size = t.L.size as usize;
             let at = (y0 as usize * pitch).min(size);
             let mut bytes = 0;
             // SAFETY: the storage from the first row on.
-            unsafe { self.buffer_rows(im, cmd, t.mem.add(at), size - at, [y0, y1], &mut bytes) };
-            return bytes;
+            let complete = unsafe {
+                self.buffer_rows(im, cmd, t.mem.add(at), size - at, [y0, y1], &mut bytes)
+            };
+            return (bytes, complete);
         }
         let size = pitch * (y1 - y0) as usize;
-        let Some(s) = self.scratch(size, 16) else {
-            self.starved(t.serial);
-            return 0;
-        };
         let row = row_bytes(im, &t.d, &t.L, pitch);
+        if row < pitch {
+            return (0, Err(UploadError::Invalid));
+        }
+        let Some(s) = self.scratch(size, 16) else {
+            return (0, Err(UploadError::NoMemory));
+        };
         // SAFETY: the storage has the rows, the scratch room for them.
         unsafe {
             copy_rows(t.mem, row, s.ptr, pitch, y0..y1);
@@ -59,12 +63,11 @@ impl Tex {
             im,
             &[rows_region(im, &s, &shape, [0, 0], [y0, y1])],
         );
-        size as u64
+        (size as u64, Ok(()))
     }
 
     /// Rows `[y0, y1)` of a buffer texture from `from`, which has `len` bytes from row `y0` on: the last row's part past
-    /// them is zeros (the storage holds exactly the elements). false: they are not all copied, for want of scratch or since
-    /// the GPU hangs. `bytes`: what is copied is added.
+    /// them is zeros (the storage holds exactly the elements). Count every recorded piece in `bytes`.
     ///
     /// # Safety
     /// `from` has `len` bytes.
@@ -76,7 +79,7 @@ impl Tex {
         len: usize,
         [y0, y1]: [u32; 2],
         bytes: &mut u64,
-    ) -> bool {
+    ) -> Completion {
         let pitch = im.w as usize * usize::from(im.f.bpb);
         let step = BUFFER_PIECE.checked_div(pitch).unwrap_or(1).max(1) as u32;
         let end = y1.min(im.h);
@@ -84,10 +87,7 @@ impl Tex {
         while at < end {
             let next = end.min(at + step);
             let size = pitch * (next - at) as usize;
-            let Some(s) = self.scratch(size, 16) else {
-                self.starved(im.serial);
-                return false;
-            };
+            let s = self.scratch(size, 16).ok_or(UploadError::NoMemory)?;
             let start = (at - y0) as usize * pitch;
             let there = len.saturating_sub(start).min(size);
             // SAFETY: what is left of the storage, and scratch for the whole rows.
@@ -109,13 +109,10 @@ impl Tex {
             };
             self.copy_in(cmd, s.buffer, im, &[region]);
             *bytes += size as u64;
-            cmd = match self.go_on(cmd) {
-                Some(cmd) => cmd,
-                None => return false,
-            };
+            cmd = self.go_on(cmd).ok_or(UploadError::Interrupted)?;
             at = next;
         }
-        true
+        Ok(())
     }
 
     /// Rows of a level to `to`, as the image has them: taken out of the storage, or encoded as ASTC as well.
@@ -129,10 +126,12 @@ impl Tex {
         shape: &LevelShape,
         rows: Rows,
         to: *mut u8,
-    ) -> bool {
+    ) -> Completion {
         if im.astc_transcode == 0 {
             // SAFETY: the caller's contract.
-            return unsafe { rows.take(t.mem, to) };
+            return unsafe { rows.take(t.mem, to) }
+                .then_some(())
+                .ok_or(UploadError::Invalid);
         }
         let (block, ..) = nvn_block(t.d.format);
         let pitch = shape.image.pitch;
@@ -156,7 +155,7 @@ impl Tex {
         unsafe { self.encode_parts(in_parts(all).collect(), 1, room) }
     }
 
-    /// The bands with a page written after `stamp` among bytes `[lo, hi)` of the storage, in runs. None: it was cut short.
+    /// The bands with a page written after `stamp` among bytes `[lo, hi)` of the storage, in runs.
     fn upload_bands(
         &self,
         im: &PnTexImg,
@@ -164,7 +163,7 @@ impl Tex {
         mut cmd: Handle,
         [lo, hi]: [u64; 2],
         stamp: u64,
-    ) -> Option<u64> {
+    ) -> Result<u64, UploadError> {
         let (d, l) = (&t.d, &im.L);
         let mut bytes = 0;
         for level in 0..im.levels {
@@ -186,7 +185,7 @@ impl Tex {
                 for (k, end) in runs {
                     let (y0, y1) = bands.block_rows(k, end);
                     let size = (y1 - y0) as usize * shape.image.pitch;
-                    let s = self.scratch(size, 16)?;
+                    let s = self.scratch(size, 16).ok_or(UploadError::NoMemory)?;
                     let rows = Rows {
                         level: tiled_level(d, &t.L, of, layer),
                         y0,
@@ -194,20 +193,22 @@ impl Tex {
                         pitch: shape.image.pitch,
                     };
                     // SAFETY: the storage, and scratch for these rows.
-                    if !unsafe { self.band(im, t, &shape, rows, s.ptr) } {
-                        self.not_taken_out(t);
-                        return None;
+                    if let Err(error) = unsafe { self.band(im, t, &shape, rows, s.ptr) } {
+                        if error == UploadError::Invalid {
+                            self.not_taken_out(t);
+                        }
+                        return Err(error);
                     }
                     // SAFETY: the rows just taken out.
                     unsafe { self.keep_finite(t, s.ptr, size) };
                     let region = rows_region(im, &s, &shape, [level, layer], [y0, y1]);
                     self.copy_in(cmd, s.buffer, im, &[region]);
                     bytes += size as u64;
-                    cmd = self.go_on(cmd)?;
+                    cmd = self.go_on(cmd).ok_or(UploadError::Interrupted)?;
                 }
             }
         }
-        Some(bytes)
+        Ok(bytes)
     }
 }
 
@@ -227,7 +228,7 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_rows(
 ) -> u64 {
     // SAFETY: as documented.
     let (im, t) = unsafe { (&*im, &*t) };
-    tex().map_or(0, |x| x.upload_rows(im, t, cmd, [y0, y1]))
+    tex().map_or(0, |x| x.upload_rows(im, t, cmd, [y0, y1]).0)
 }
 
 /// Rows `[y0, y1)` of a buffer texture's image from `from`, `len` bytes that start with row `y0`. false: they are not all
@@ -238,7 +239,7 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_rows(
 /// `from` has `len` bytes, `bytes` is writable; else as for [`super::pn_vkb_tex_upload`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_tex_upload_elements(
-    im: *const PnTexImg,
+    im: *mut PnTexImg,
     cmd: *mut c_void,
     from: *const u8,
     len: usize,
@@ -247,7 +248,11 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_elements(
     bytes: *mut u64,
 ) -> bool {
     // SAFETY: as documented.
-    unsafe { tex().is_some_and(|x| x.buffer_rows(&*im, cmd, from, len, [y0, y1], &mut *bytes)) }
+    let im = unsafe { &mut *im };
+    let Some(x) = tex() else { return false };
+    // SAFETY: as documented.
+    let result = unsafe { x.buffer_rows(im, cmd, from, len, [y0, y1], &mut *bytes) };
+    x.finish_upload(im, result)
 }
 
 /// Whether an image whose storage the CPU wrote in part takes the written bands alone: as `pn_tex_takes_bands` has it, or one
@@ -266,7 +271,7 @@ pub extern "C" fn pn_vkb_tex_takes_bands(im: &PnTexImg, d: &PnNvnTexDesc) -> boo
 /// As for [`super::pn_vkb_tex_upload`]; `bytes` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_tex_upload_bands(
-    im: *const PnTexImg,
+    im: *mut PnTexImg,
     t: *const PnNvnTexture,
     cmd: *mut c_void,
     lo: u64,
@@ -275,9 +280,10 @@ pub unsafe extern "C" fn pn_vkb_tex_upload_bands(
     bytes: *mut u64,
 ) -> bool {
     // SAFETY: as documented.
-    let (im, t) = unsafe { (&*im, &*t) };
-    let done = tex().and_then(|x| x.upload_bands(im, t, cmd, [lo, hi], stamp));
+    let (im, t) = unsafe { (&mut *im, &*t) };
+    let Some(x) = tex() else { return false };
+    let result = x.upload_bands(im, t, cmd, [lo, hi], stamp);
     // SAFETY: as documented.
-    unsafe { *bytes = done.unwrap_or(0) };
-    done.is_some()
+    unsafe { *bytes = result.as_ref().copied().unwrap_or(0) };
+    x.finish_upload(im, result.map(|_| ()))
 }

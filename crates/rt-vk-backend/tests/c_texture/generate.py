@@ -78,7 +78,7 @@ def program(new: bool) -> str:
             between(header, 'static inline VkDescriptorSet vka_bindless_set(', 'void vka_barrier_at('),
             ''.join(line for line in header.splitlines(True) if line.startswith(('static inline void vka_tex_bindless_ready(', 'static inline void vka_tex_slot_counts('))),
             between(tex, '// ---------- Samplers and buffer textures', '// ---------- Descriptor tables'),
-            between(tex, 'static int upload_rows_tracked(', 'static int astc_demote_locked('), between(tex, 'static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {', '// The object each serial'),
+            between(tex, 'static int upload_rows_tracked(', 'static int astc_demote_locked('), between(tex, 'static int upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {', '// The object each serial'),
             *swaps(read('vka_resscale.inc')),
             between(tex, '// ---------- Texture pool reads (DM_VK_POOL_FB) ----------', 'static void treg('),
             between(tex, '_Static_assert(sizeof(PnTexSampler)', 'void gpb_set_tex_pool_n('),
