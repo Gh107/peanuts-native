@@ -459,3 +459,133 @@ fn overlapping_blocks_share_instructions() {
         (BASE + 8, BASE + 8)
     );
 }
+
+/// The table entries discovery found, by key.
+fn table_entries(d: &arm32_xlate::discover::Discovery) -> Vec<u32> {
+    d.entries
+        .iter()
+        .filter(|&(_, &r)| r == Reason::Table)
+        .map(|(&k, _)| k)
+        .collect()
+}
+
+/// The NDK clang A32 form: `add r2, pc, #4`, `ldr r0, [r2, r0, lsl #2]`, `add pc, r2, r0`, a table of offsets from
+/// itself. Its size comes from the `cmp`/`bhi` that ends the block before, or without them from the stop rules.
+#[test]
+fn a32_offset_tables_are_followed() {
+    let program = |cmp: u32, bhi: u32| {
+        bytes(&[
+            cmp,         // 0x00: cmp r0, #n
+            bhi,         // 0x04: bhi 0x30
+            0xE28F_2004, // 0x08: add r2, pc, #4 (r2 = 0x14)
+            0xE792_0100, // 0x0C: ldr r0, [r2, r0, lsl #2]
+            0xE082_F000, // 0x10: add pc, r2, r0
+            0x0C,        // 0x14: .word 0x20 - 0x14
+            0x10,        // 0x18
+            0x14,        // 0x1C
+            BX_LR,       // 0x20: case 0
+            BX_LR,       // 0x24: case 1
+            BX_LR,       // 0x28: case 2
+            NOP,         // 0x2C
+            BX_LR,       // 0x30: default
+        ])
+    };
+    for (cmp, bhi, want) in [
+        (0xE350_0002, 0x8A00_0009, &[0x1020, 0x1024, 0x1028][..]),
+        // a smaller bound than the table: only the cases below it
+        (0xE350_0001, 0x8A00_0009, &[0x1020, 0x1024][..]),
+        // no bound: up to the first case
+        (NOP, NOP, &[0x1020, 0x1024, 0x1028][..]),
+        // a cmp of another register is no bound
+        (0xE351_0001, 0x8A00_0009, &[0x1020, 0x1024, 0x1028][..]),
+    ] {
+        let b = program(cmp, bhi);
+        let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+        assert_eq!(table_entries(&d), want, "cmp {cmp:#x}");
+    }
+}
+
+/// T32 `TBB` and `TBH` with the table after the instruction; the `cmp`/`bhi` before them gives the size.
+#[test]
+fn t32_table_branches_are_followed() {
+    let hw = |hs: &[u16]| hs.iter().flat_map(|h| h.to_le_bytes()).collect::<Vec<u8>>();
+    // 0x00: cmp r0, #2; 0x02: bhi 0x12; 0x04: tbb [pc, r0]; 0x08: .byte 2, 3, 4, 0; cases at 0x0C, 0x0E, 0x10
+    let tbb = [
+        0x2802, 0xD806, 0xE8DF, 0xF000, 0x0302, 0x0004, 0x4770, 0x4770, 0x4770, 0x4770,
+    ];
+    // 0x04: tbh [pc, r0, lsl #1]; 0x08: .hword 3, 4, 5; cases at 0x0E, 0x10, 0x12; default at 0x14
+    let tbh = [
+        0x2802, 0xD807, 0xE8DF, 0xF010, 0x0003, 0x0004, 0x0005, 0x4770, 0x4770, 0x4770, 0x4770,
+    ];
+    for (code, want) in [
+        (&tbb[..], [0x100D, 0x100F, 0x1011]),
+        (&tbh[..], [0x100F, 0x1011, 0x1013]),
+    ] {
+        for bounded in [true, false] {
+            let mut code = code.to_vec();
+            if !bounded {
+                code[0] = 0xBF00;
+                code[1] = 0xBF00;
+            }
+            let b = hw(&code);
+            let d = discover(
+                &[image(&b)],
+                &[entry(BASE | 1)],
+                &DiscoverOptions::default(),
+            );
+            assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+            assert_eq!(table_entries(&d), want, "{code:04x?}");
+        }
+    }
+}
+
+/// A32 `addls pc, pc, r0, lsl #2` with a row of branches: a `cmp` of the index in the same block gives the number of
+/// slots; without one, the row ends at the first slot that is not a `B` into `.text`.
+#[test]
+fn a32_rows_of_branches_are_followed() {
+    let program = |cmp: u32| {
+        bytes(&[
+            cmp,         // 0x00: cmp rN, #2
+            0x908F_F100, // 0x04: addls pc, pc, r0, lsl #2
+            0xEA00_0005, // 0x08: b 0x24
+            0xEA00_0001, // 0x0C: b 0x18 (slot 0)
+            0xEA00_0001, // 0x10: b 0x1C (slot 1)
+            NOP,         // 0x14: slot 2
+            BX_LR,       // 0x18
+            BX_LR,       // 0x1C
+            BX_LR,       // 0x20
+            BX_LR,       // 0x24
+        ])
+    };
+    for (cmp, want) in [
+        (0xE350_0002, &[0x100C, 0x1010, 0x1014][..]),
+        (0xE351_0002, &[0x100C, 0x1010][..]),
+    ] {
+        let b = program(cmp);
+        let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+        assert_eq!(table_entries(&d), want, "cmp {cmp:#x}");
+        assert_eq!(d.entries.get(&0x1018), Some(&Reason::Branch));
+    }
+}
+
+/// A key the runtime recorded is a value seed: an entry when it is code, counted and dropped otherwise.
+#[test]
+fn missed_keys_are_seeds() {
+    let b = bytes(&[NOP, BX_LR, NOP, BX_LR]);
+    let seeds = [
+        Seed {
+            key: BASE + 8,
+            reason: Reason::Missed,
+        },
+        Seed {
+            key: 0x9000,
+            reason: Reason::Missed,
+        },
+    ];
+    let d = discover(&[image(&b)], &seeds, &DiscoverOptions::default());
+    assert_eq!(d.entries.get(&(BASE + 8)), Some(&Reason::Missed));
+    assert_eq!((d.entries.len(), d.ignored_values), (1, 1));
+    assert!(d.diagnostics.is_empty());
+}

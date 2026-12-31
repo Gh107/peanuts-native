@@ -9,7 +9,8 @@
 //!   outside every module's `.text` is not an entry.
 //! - **Traversal** adds the targets of direct branches and calls (with `BLX`'s mode switch), conditional
 //!   fallthroughs, call-return addresses (CO-10) and the instruction after an `SVC`, and the literal-pool words and
-//!   `MOVW`/`MOVT` pairs it reaches whose value falls in `.text`. There is no linear sweep.
+//!   `MOVW`/`MOVT` pairs it reaches whose value falls in `.text`, and the cases of the `switch` tables it reaches
+//!   ([`Reason::Table`]). There is no linear sweep.
 //! - **Blocks stop at entries.** A block that a later entry falls inside is built again, so every block ends at the
 //!   next known entry. Overlapping blocks stay allowed: an entry inside an IT block does not split it.
 //! - **Only spans are kept.** Discovery drops each block's IR once it has its successors and values, and keeps its
@@ -23,10 +24,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use arm32_core::block::{BlockError, BuiltBlock, DEFAULT_MAX_INSNS, build_block};
-use arm32_core::decode::{MemOffset, MemSize, Op as D};
+use arm32_core::decode::a32::arm_expand_imm;
+use arm32_core::decode::t32::thumb_expand_imm;
+use arm32_core::decode::{Addressing, DpOp, MemOffset, MemSize, Op as D, Operand2, decode_a32};
 use arm32_core::interp::CodeSource;
 use arm32_core::ir::{Key, Op, Stmt, Terminator};
-use arm32_core::{Cond, HaltReason, ItState, Reg};
+use arm32_core::lower::key;
+use arm32_core::{Cond, DecodedInsn, ExecState, HaltReason, ItState, Reg, ShiftKind};
 
 /// One module's memory image, at guest address `base`.
 #[derive(Clone, Debug)]
@@ -63,6 +67,10 @@ pub enum Reason {
     Literal,
     /// A `MOVW`/`MOVT` pair.
     MovwMovt,
+    /// A case of a `switch` table: a slot of an A32 row of branches, or a target an offset table names.
+    Table,
+    /// A key the runtime recorded from an `IndirectMiss` halt in an earlier run.
+    Missed,
 }
 
 impl Reason {
@@ -75,6 +83,8 @@ impl Reason {
                 | Reason::InitFini
                 | Reason::Literal
                 | Reason::MovwMovt
+                | Reason::Table
+                | Reason::Missed
         )
     }
 }
@@ -214,10 +224,15 @@ impl Text<'_> {
 
     /// A word anywhere in an image (for literal pools).
     fn word(&self, addr: u32) -> Option<u32> {
+        self.read(addr, 4)
+    }
+
+    /// A little-endian value of `len` bytes (1, 2 or 4) anywhere in an image.
+    fn read(&self, addr: u32, len: usize) -> Option<u32> {
         self.0.iter().find_map(|m| {
             let off = addr.wrapping_sub(m.base) as usize;
-            let b = m.bytes.get(off..off.checked_add(4)?)?;
-            Some(u32::from_le_bytes(b.try_into().ok()?))
+            let b = m.bytes.get(off..off.checked_add(len)?)?;
+            Some(b.iter().rev().fold(0u32, |v, &x| (v << 8) | u32::from(x)))
         })
     }
 
@@ -256,6 +271,8 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
     let mut work: BTreeSet<Key> = BTreeSet::new();
     // block entry key → surviving MOVW (imm16, cond) candidates propagated across straight-line splits
     let mut movw_in: BTreeMap<Key, MovwMap> = BTreeMap::new();
+    // block entry key → registers known to be below a bound there, from a `cmp` and a branch before it
+    let mut bounds_in: BTreeMap<Key, Bounds> = BTreeMap::new();
 
     for s in seeds {
         if text.valid(s.key) {
@@ -309,6 +326,8 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
         successors(&built.block.term, &mut found);
         let incoming = movw_in.get(&key).cloned().unwrap_or_default();
         let outgoing = values(&text, &built, incoming, &mut found);
+        let bounds = bounds_in.get(&key).cloned().unwrap_or_default();
+        let handoff = tables(&text, &built, bounds, &mut found);
         for (target, reason) in found {
             if text.valid(target) {
                 add_entry(&text, &mut d, &mut work, target, reason);
@@ -337,6 +356,16 @@ pub fn discover(modules: &[Image<'_>], seeds: &[Seed], opts: &DiscoverOptions) -
                     if changed {
                         work.insert(fallthrough);
                     }
+                }
+            }
+        }
+        // a bound reaches the block on one side of the branch it ends with
+        if let Some((target, reg, n)) = handoff {
+            if d.entries.contains_key(&target) && d.entries.get(&target) != Some(&Reason::Hle) {
+                let b = bounds_in.entry(target).or_default().entry(reg).or_insert(0);
+                if n > *b {
+                    *b = n;
+                    work.insert(target);
                 }
             }
         }
@@ -536,4 +565,336 @@ fn values(
         }
     }
     low
+}
+
+/// Registers known to be below a bound (a count) on entry to a block.
+type Bounds = BTreeMap<Reg, u32>;
+
+/// At most this many slots of a table with no bound are read.
+const UNBOUNDED_SLOTS: u32 = 1024;
+/// At most this many slots of a table with a bound are read.
+const BOUNDED_SLOTS: u32 = 1 << 16;
+
+/// What a table jump reads its target from.
+enum TableForm {
+    /// A32 `add pc, pc, rI, lsl #2`: a row of instructions at `base`.
+    Row { base: u32 },
+    /// A32 `add pc, rA, rB`, `rB` loaded from the word table at `base`: target = `base` + word.
+    Offsets { base: u32 },
+    /// T32 `TBB`/`TBH` at `base`: target = `pc` + 2 * entry, in T32.
+    Branch { base: u32, half: bool, pc: u32 },
+}
+
+/// The `switch` tables of a block (arm32.md §4.8), as seeds: the NDK clang A32 offset table, T32 `TBB`/`TBH` and the
+/// A32 `addls pc, pc, rI, lsl #2` row of branches. A `cmp rI, #imm` before the jump gives the number of slots, also
+/// from the block before through `bounds`; without one, reading stops at the first slot that does not lead into
+/// `.text` or at the lowest case found so far. Guessing is safe: an entry that is not code is never jumped to. Returns
+/// the bound the block hands to one side of its final conditional branch.
+fn tables(
+    text: &Text<'_>,
+    b: &BuiltBlock,
+    mut bound: Bounds,
+    out: &mut Vec<(Key, Reason)>,
+) -> Option<(Key, Reg, u32)> {
+    // register → a table address it holds
+    let mut addr: BTreeMap<Reg, u32> = BTreeMap::new();
+    // register → (the table it was loaded from, the index's bound then)
+    let mut loaded: BTreeMap<Reg, (u32, Option<u32>)> = BTreeMap::new();
+    // the last flag write was `cmp reg, #imm`, and `reg` is unchanged since
+    let mut cmp: Option<(Reg, u32)> = None;
+    let last = b.insns.len().saturating_sub(1);
+    for (i, insn) in b.insns.iter().enumerate() {
+        if i == last {
+            if let Some((form, index)) = table_form(insn, &addr, &loaded) {
+                let n = match (index, insn.cond, cmp) {
+                    (Index::Reg(r), Cond::Ls, Some((c, imm))) if c == r => {
+                        Some(imm.saturating_add(1))
+                    }
+                    (Index::Reg(r), Cond::Cc, Some((c, imm))) if c == r => Some(imm),
+                    (Index::Reg(r), _, _) => bound.get(&r).copied(),
+                    (Index::Known(n), _, _) => n,
+                };
+                read_table(text, &form, n, out);
+            }
+        }
+        let fact = produced(insn, &addr, &bound);
+        // the registers and flags this instruction writes, from its IR
+        let end = b.starts.get(i + 1).copied().unwrap_or(b.block.body.len());
+        let mut flags = false;
+        for stmt in &b.block.body[b.starts[i]..end] {
+            let insts: Vec<&Op> = match stmt {
+                Stmt::Inst(x) => vec![&x.op],
+                Stmt::Guarded { body, .. } => body.iter().map(|x| &x.op).collect(),
+            };
+            for op in insts {
+                match op {
+                    Op::SetReg(r, _) => {
+                        addr.remove(r);
+                        loaded.remove(r);
+                        bound.remove(r);
+                        if cmp.is_some_and(|(c, _)| c == *r) {
+                            cmp = None;
+                        }
+                    }
+                    Op::SetNzcv { .. } => flags = true,
+                    _ => {}
+                }
+            }
+        }
+        if flags {
+            cmp = None;
+        }
+        match fact {
+            Fact::Addr(r, a) => {
+                addr.insert(r, a);
+            }
+            Fact::Loaded(r, t, n) => {
+                loaded.insert(r, (t, n));
+            }
+            Fact::Cmp(r, imm) => cmp = Some((r, imm)),
+            Fact::None => {}
+        }
+    }
+    let (reg, imm) = cmp?;
+    match b.block.term {
+        Terminator::CondJump {
+            cond: Cond::Hi,
+            fallthrough,
+            ..
+        } => Some((fallthrough, reg, imm.saturating_add(1))),
+        Terminator::CondJump {
+            cond: Cond::Cs,
+            fallthrough,
+            ..
+        } => Some((fallthrough, reg, imm)),
+        Terminator::CondJump {
+            cond: Cond::Ls,
+            taken,
+            ..
+        } => Some((taken, reg, imm.saturating_add(1))),
+        Terminator::CondJump {
+            cond: Cond::Cc,
+            taken,
+            ..
+        } => Some((taken, reg, imm)),
+        _ => None,
+    }
+}
+
+/// Where a table jump's index comes from.
+enum Index {
+    /// A register, read at the jump.
+    Reg(Reg),
+    /// Read at the load before the jump, with the bound it had then.
+    Known(Option<u32>),
+}
+
+/// A fact one unconditional instruction makes known.
+enum Fact {
+    None,
+    /// A register holds a table address.
+    Addr(Reg, u32),
+    /// A register was loaded from a word table, with its index's bound.
+    Loaded(Reg, u32, Option<u32>),
+    /// `cmp reg, #imm`.
+    Cmp(Reg, u32),
+}
+
+/// The value of an immediate second operand.
+fn imm_value(op2: Operand2) -> Option<u32> {
+    match op2 {
+        Operand2::ImmA32 { imm12 } => Some(arm_expand_imm(u32::from(imm12))),
+        Operand2::ImmT32 { imm12 } => Some(thumb_expand_imm(u32::from(imm12))),
+        Operand2::Imm(v) => Some(v),
+        _ => None,
+    }
+}
+
+fn produced(insn: &DecodedInsn, addr: &BTreeMap<Reg, u32>, bound: &Bounds) -> Fact {
+    if insn.cond != Cond::Al {
+        return Fact::None;
+    }
+    match insn.op {
+        // ADR: `Align(PC, 4)` for the T32 plain immediate, the PC read otherwise (arm32.md §4.3)
+        D::DataProc {
+            op: op @ (DpOp::Add | DpOp::Sub),
+            s: false,
+            rd,
+            rn,
+            op2,
+        } if rn.is_pc() && !rd.is_pc() => {
+            let Some(imm) = imm_value(op2) else {
+                return Fact::None;
+            };
+            let pc = if matches!(op2, Operand2::Imm(_)) {
+                insn.literal_base()
+            } else {
+                insn.pc_read()
+            };
+            let a = if op == DpOp::Add {
+                pc.wrapping_add(imm)
+            } else {
+                pc.wrapping_sub(imm)
+            };
+            Fact::Addr(rd, a)
+        }
+        D::DataProc {
+            op: DpOp::Cmp,
+            rn,
+            op2,
+            ..
+        } => imm_value(op2).map_or(Fact::None, |imm| Fact::Cmp(rn, imm)),
+        D::Mem {
+            load: true,
+            size: MemSize::B32,
+            rt,
+            addr:
+                Addressing {
+                    rn,
+                    offset:
+                        MemOffset::Reg {
+                            rm,
+                            kind: ShiftKind::Lsl,
+                            imm5: 2,
+                        },
+                    add: true,
+                    index: true,
+                    wback: false,
+                },
+            ..
+        } if !rt.is_pc() => match addr.get(&rn) {
+            Some(&t) => Fact::Loaded(rt, t, bound.get(&rm).copied()),
+            None => Fact::None,
+        },
+        _ => Fact::None,
+    }
+}
+
+/// The table a block's final instruction jumps through, if it is one of the three forms.
+fn table_form(
+    insn: &DecodedInsn,
+    addr: &BTreeMap<Reg, u32>,
+    loaded: &BTreeMap<Reg, (u32, Option<u32>)>,
+) -> Option<(TableForm, Index)> {
+    match (insn.state, insn.op) {
+        (
+            ExecState::A32,
+            D::DataProc {
+                op: DpOp::Add,
+                s: false,
+                rd,
+                rn,
+                op2:
+                    Operand2::ShiftImm {
+                        rm,
+                        kind: ShiftKind::Lsl,
+                        imm5,
+                    },
+            },
+        ) if rd.is_pc() => {
+            if rn.is_pc() && imm5 == 2 && !rm.is_pc() {
+                return Some((
+                    TableForm::Row {
+                        base: insn.pc_read(),
+                    },
+                    Index::Reg(rm),
+                ));
+            }
+            if imm5 != 0 {
+                return None;
+            }
+            let pick = |a: Reg, l: Reg| match (addr.get(&a), loaded.get(&l)) {
+                (Some(&t), Some(&(u, n))) if t == u => {
+                    Some((TableForm::Offsets { base: t }, Index::Known(n)))
+                }
+                _ => None,
+            };
+            pick(rn, rm).or_else(|| pick(rm, rn))
+        }
+        (ExecState::T32, D::TableBranch { rn, rm, half }) => {
+            let base = if rn.is_pc() {
+                insn.pc_read()
+            } else {
+                *addr.get(&rn)?
+            };
+            Some((
+                TableForm::Branch {
+                    base,
+                    half,
+                    pc: insn.pc_read(),
+                },
+                Index::Reg(rm),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// The address of a table's first slot.
+fn table_start(form: &TableForm) -> u32 {
+    match *form {
+        TableForm::Row { base } | TableForm::Offsets { base } | TableForm::Branch { base, .. } => {
+            base
+        }
+    }
+}
+
+/// Reads the slots of a table: `n` of them with a bound, else until a slot does not lead into `.text` or reaches the
+/// lowest case found so far.
+fn read_table(text: &Text<'_>, form: &TableForm, n: Option<u32>, out: &mut Vec<(Key, Reason)>) {
+    let limit = n.map_or(UNBOUNDED_SLOTS, |n| n.min(BOUNDED_SLOTS));
+    let mut lowest = u32::MAX;
+    for i in 0..limit {
+        let (slot, target) = match *form {
+            TableForm::Row { base } => {
+                let slot = base.wrapping_add(4 * i);
+                if n.is_none() {
+                    // without a bound, a slot must be an unconditional B into .text
+                    let Some(w) = text.word(slot) else {
+                        break;
+                    };
+                    let insn = decode_a32(w, slot);
+                    let ok = insn.cond == Cond::Al
+                        && matches!(insn.op, D::Branch { link: false, target, to } if text.valid(key(target, to)));
+                    if !ok {
+                        break;
+                    }
+                }
+                (slot, slot)
+            }
+            TableForm::Offsets { base } => {
+                let slot = base.wrapping_add(4 * i);
+                let Some(w) = text.word(slot) else {
+                    break;
+                };
+                (slot, base.wrapping_add(w))
+            }
+            TableForm::Branch { base, half, pc } => {
+                let (slot, len) = if half {
+                    (base.wrapping_add(2 * i), 2)
+                } else {
+                    (base.wrapping_add(i), 1)
+                };
+                let Some(e) = text.read(slot, len) else {
+                    break;
+                };
+                (slot, pc.wrapping_add(2 * e) | 1)
+            }
+        };
+        if n.is_none() {
+            // a case does not start inside the table read so far
+            let inside = !matches!(form, TableForm::Row { .. })
+                && target & !1 <= slot
+                && target & !1 >= table_start(form);
+            if slot >= lowest || inside || !text.valid(target) {
+                break;
+            }
+            if let TableForm::Offsets { base } | TableForm::Branch { base, .. } = *form {
+                if target & !1 >= base {
+                    lowest = lowest.min(target & !1);
+                }
+            }
+        }
+        out.push((target, Reason::Table));
+    }
 }

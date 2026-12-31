@@ -1424,6 +1424,48 @@ const TBH_T32: &[u16] = &[
     0x3201, // adds r2, #0x1
 ];
 
+/// The NDK clang form, with no `cmp` before it: the table ends where the first case begins.
+const OFFSETS_A32: &[u32] = &[
+    0xE28F_2004, // add r2, pc, #4 (r2 = the table)
+    0xE792_0100, // ldr r0, [r2, r0, lsl #2]
+    0xE082_F000, // add pc, r2, r0
+    0x0000_000C, // .word 0x0C (case 0)
+    0x0000_0010, // .word 0x10 (case 1)
+    0x0000_0014, // .word 0x14 (case 2)
+    0xE281_1001, // add r1, r1, #1
+    0xE281_1002, // add r1, r1, #2
+    0xE281_1004, // add r1, r1, #4
+    0xE283_3001, // add r3, r3, #1
+];
+
+/// A row of branches, three slots by the `cmp` before it.
+const ROW_A32: &[u32] = &[
+    0xE350_0002, // cmp r0, #2
+    0x908F_F100, // addls pc, pc, r0, lsl #2
+    0xEA00_0005, // b 0x24
+    0xEA00_0001, // b 0x18
+    0xEA00_0001, // b 0x1C
+    0xEA00_0001, // b 0x20
+    0xE281_1001, // add r1, r1, #1
+    0xE281_1002, // add r1, r1, #2
+    0xE281_1004, // add r1, r1, #4
+    0xE283_3001, // add r3, r3, #1
+];
+
+/// Discovery finds every case of these tables, so the translated runs need no seed for them and never miss.
+#[test]
+fn a32_switch_tables() {
+    let test = "a32_switch_tables";
+    for i in 0..3u32 {
+        let a = run(test, state(false, &[(0, i)]), Code::A32(OFFSETS_A32), &[]);
+        assert_eq!(a.r[1], (7 << i) & 7, "offsets {i}");
+    }
+    for i in 0..4u32 {
+        let a = run(test, state(false, &[(0, i)]), Code::A32(ROW_A32), &[]);
+        assert_eq!(a.r[1], (7 << i) & 7, "row {i}");
+    }
+}
+
 const CBZ_T32: &[u16] = &[
     0xB100, // cbz r0, 1f
     0x3101, // adds r1, #0x1
@@ -1445,21 +1487,11 @@ const BX_T32: &[u16] = &[
 fn t32_table_branches_cbz_and_bx() {
     let test = "t32_table_branches_cbz_and_bx";
     for i in 0..4u32 {
-        let a = run_seeded(
-            test,
-            state(true, &[(0, i)]),
-            Code::T32(TBB_T32),
-            layout::CODE + 9 + 2 * i,
-        );
+        let a = run(test, state(true, &[(0, i)]), Code::T32(TBB_T32), &[]);
         assert_eq!(a.r[1], (0xF << i) & 0xF, "tbb {i}");
     }
     for i in 0..3u32 {
-        let a = run_seeded(
-            test,
-            state(true, &[(0, i)]),
-            Code::T32(TBH_T32),
-            layout::CODE + 11 + 2 * i,
-        );
+        let a = run(test, state(true, &[(0, i)]), Code::T32(TBH_T32), &[]);
         assert_eq!(a.r[1], (7 << i) & 7, "tbh {i}");
     }
     for (r0, r3) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
@@ -1594,6 +1626,8 @@ pub fn programs() -> Vec<(&'static str, Code<'static>)> {
         ("IT_T32", Code::T32(IT_T32)),
         ("TBB_T32", Code::T32(TBB_T32)),
         ("TBH_T32", Code::T32(TBH_T32)),
+        ("OFFSETS_A32", Code::A32(OFFSETS_A32)),
+        ("ROW_A32", Code::A32(ROW_A32)),
         ("CBZ_T32", Code::T32(CBZ_T32)),
         ("BX_T32", Code::T32(BX_T32)),
         ("VCVT_FROM_FIXED_A32", Code::A32(VCVT_FROM_FIXED_A32)),

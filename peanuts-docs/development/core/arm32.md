@@ -612,6 +612,8 @@ but lowered through the fallback in this version (§6.5 reason 3).
   a module's `.text`; bit 0 selects T32
 - every entry of `.init_array` and `.fini_array`
 - HLE-bound symbols (§6.6)
+- keys the runtime recorded from `IndirectMiss` halts in an earlier run (`Reason::Missed`); bit 0 selects T32. The
+  runtime that records them comes in a later slice
 
 **Traversal**
 
@@ -619,6 +621,13 @@ but lowered through the fallback in this version (§6.5 reason 3).
   call-return addresses and the instruction after an `SVC`.
 - Every `MOVW`/`MOVT` pair (when both predicates can pass) and literal-pool word that traversal reaches, whose value
   falls in `.text`, is a seed too; bit 0 selects T32.
+- The cases of a `switch` table that traversal reaches are seeds too (`Reason::Table`): the A32 offset table that the
+  NDK's clang emits (`add rA, pc, #imm`, `ldr rB, [rA, rI, lsl #2]`, `add pc, rA, rB`, target = table + word, bit 0
+  selects T32), T32 `TBB` and `TBH` (target = PC read + 2 * entry), and A32 `add pc, pc, rI, lsl #2` with a row of
+  instructions after it. A `cmp rI, #imm` before the jump, in its block or through an `HI`, `CS`, `LS` or `CC` branch
+  that ends the block before, gives the number of slots (at most 65,536). Without one, reading stops at the first
+  target outside `.text` or inside the table, at the lowest case found so far, or after 1,024 slots; a row slot must
+  then be an unconditional `B` into `.text`. Guessing is safe: an entry that is not code is never jumped to.
 - There is no linear sweep.
 - A word decoded as `Undefined` ends its block with `Halt Undefined`.
 

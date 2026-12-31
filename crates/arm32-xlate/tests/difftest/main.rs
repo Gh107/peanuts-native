@@ -207,8 +207,8 @@ fn translation_of_the_corpus_and_the_fuzzer_is_pinned() {
     const PIN_FUZZ_CASES: u64 = 1_000;
     const PIN_SEED: u64 = 0x5EED_A32A_7332;
     const PINNED: (u32, &str) = (
-        9,
-        "317184ca097ee1b79c8d67df7b3185fe1aaf907bbb5882788ffada6759eee1c4",
+        10,
+        "3a193bc969316ee57c243e3f0158e331b5e401ba11ee149f6382e23feccc7802",
     );
     let mut programs: Vec<(String, Vec<u8>, bool)> = corpus::programs()
         .into_iter()
