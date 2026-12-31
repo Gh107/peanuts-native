@@ -135,6 +135,15 @@ static STATE: LazyLock<Prewarm> = LazyLock::new(Prewarm::default);
 /// The switch, -1: not read yet.
 static LEARNING: AtomicI32 = AtomicI32::new(-1);
 
+/// Whether the list has the records of drivers with the other form of vertex input too, and a start leaves them out.
+static BOTH_FORMS: AtomicBool = AtomicBool::new(true);
+
+/// Off, the list is as the C wrote and read it (used by the comparison with it).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_prewarm_both_forms_set(on: bool) {
+    BOTH_FORMS.store(on, Relaxed);
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -246,7 +255,7 @@ impl Prewarm {
             count: l.count,
         };
         drop(l);
-        let fitting = list::all(&loaded.bytes).filter(|(_, r, key)| f.fits(r, key));
+        let fitting = list::all(&loaded.bytes).filter(|(_, r, key)| f.plans(r, key));
         let fitting = fitting.count() as u32;
         self.fitting.store(fitting, Relaxed);
         log(format!(
@@ -525,7 +534,7 @@ impl Prewarm {
         let from = self.loaded.get().map_or(0, |l| l.bytes.len());
         let l = lock(&self.list);
         for (_, r, key) in list::all(&l.bytes()[from..]) {
-            if r.bad == 0 && files.fits(&r, key) {
+            if r.bad == 0 && files.plans(&r, key) {
                 self.use_one(r.hash(key), true);
             }
         }
@@ -600,7 +609,7 @@ impl Prewarm {
                 loaded.count.min(most)
             };
             list::in_order(loaded, n as usize, |r, key| {
-                self.files.get().is_none_or(|f| f.fits(r, key))
+                self.files.get().is_none_or(|f| f.plans(r, key))
             })
         };
         let hash =
@@ -832,6 +841,9 @@ pub fn made(kind: u8, shaders: [u64; 5], key: &[u8], capture: Option<&PnTfLayout
 /// driver: with keys of the one kind only, Super Mario Odyssey's first start on a Mali-G615 made 12 of 1,525 pipelines
 /// ahead and drew its first scene black.
 pub fn made_with_input(shaders: [u64; 5], state: &PnVkbKey, vertex: PnVkbKeyVertex) {
+    if !BOTH_FORMS.load(Relaxed) {
+        return;
+    }
     let key = Key::with_input(*state, vertex);
     let r = Record {
         kind: PN_PREWARM_GRAPHICS,
@@ -949,6 +961,11 @@ pub fn depth_zero(d: &[u8]) -> i32 {
 }
 
 impl Files {
+    /// Whether a start plans with the record: not with one that is in the list for other drivers.
+    fn plans(&self, r: &Record, key: &[u8]) -> bool {
+        !BOTH_FORMS.load(Relaxed) || self.fits(r, key)
+    }
+
     fn fits(&self, r: &Record, key: &[u8]) -> bool {
         match r.kind {
             PN_PREWARM_MESH => !self.mesh_compute,

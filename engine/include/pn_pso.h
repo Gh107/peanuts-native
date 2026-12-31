@@ -1518,6 +1518,11 @@ void pn_played_advise_drop(void);
 uint32_t pn_played_handles(bool proven);
 
 /**
+ * Off, the list is as the C wrote and read it (used by the comparison with it).
+ */
+void pn_prewarm_both_forms_set(bool on);
+
+/**
  * Whether Smoother next start learns; `on` is the switch's value at the first call (`PN_SHADERWATCH`).
  */
 bool pn_prewarm_learning(bool on);
