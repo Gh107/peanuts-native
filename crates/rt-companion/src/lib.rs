@@ -9,6 +9,12 @@
 //! - `.pnk` `profile/anchors.toml` strict parser & validator
 
 pub mod anchors;
+#[cfg(any(
+    test,
+    target_os = "android",
+    all(target_os = "linux", feature = "c-host")
+))]
+mod file_revision;
 mod frametime;
 mod graph;
 /// cbindgen:ignore

@@ -17,10 +17,10 @@
 use super::c;
 use super::memory::{GUEST, Mapping, Range, describe, each_mapping};
 use super::text::{Text, find, float, general, is_space, lines, signed, unsigned};
+use crate::file_revision::{Revision, changed};
 use rt_config::log::Hex;
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
@@ -288,7 +288,7 @@ fn word<'a>(rest: &mut &'a [u8], most: usize) -> &'a [u8] {
 
 /// The command file as the presenting thread last saw it.
 pub struct Command {
-    time: i64,
+    revision: Option<Revision>,
     /// What the snapshot says while the command runs and its lock is taken.
     running: Text<96>,
 }
@@ -296,29 +296,31 @@ pub struct Command {
 impl Command {
     pub const fn new() -> Self {
         Self {
-            time: 0,
+            revision: None,
             running: Text::new(),
         }
     }
 
-    /// Starts the command of a changed file, one at a time.
-    pub fn poll(&mut self, path: &Path, out: &'static Path) {
-        let Ok(file) = std::fs::metadata(path) else {
-            return;
-        };
-        if file.mtime() == self.time || BUSY.load(SeqCst) {
-            return;
-        }
-        self.time = file.mtime();
-        let Ok(file) = std::fs::read(path) else {
-            return;
-        };
+    fn pending(&mut self, path: &Path) -> Option<(Revision, Text<128>)> {
+        let (revision, file) = changed(path, &mut self.revision).ok()??;
         let line = lines(&file, 128).next().unwrap_or_default();
         let line = line.split(|b| matches!(b, b'\r' | b'\n')).next();
         let command = Text::<128>::from_bytes(line.unwrap_or_default());
         if command.bytes().is_empty() {
+            self.revision = Some(revision);
+            return None;
+        }
+        Some((revision, command))
+    }
+
+    /// Starts the command of a changed file, one at a time.
+    pub fn poll(&mut self, path: &Path, out: &'static Path) {
+        if BUSY.load(SeqCst) {
             return;
         }
+        let Some((revision, command)) = self.pending(path) else {
+            return;
+        };
         BUSY.store(true, SeqCst);
         self.running = after(&command);
         self.running.push(b": running");
@@ -333,6 +335,8 @@ impl Command {
         if std::thread::Builder::new().spawn(run).is_err() {
             BUSY.store(false, SeqCst);
             scan().state = Text::from_bytes(b"thread failed");
+        } else {
+            self.revision = Some(revision);
         }
     }
 
@@ -353,4 +357,19 @@ impl Command {
             out.push(b"\n");
         }
     }
+}
+
+#[test]
+fn empty_commands_are_consumed_without_starting_a_scan() {
+    let path = std::env::temp_dir().join(format!("pn-empty-scan-{}", std::process::id()));
+    let mut command = Command::new();
+    for contents in [b"".as_slice(), b"\r\ninc", b"\0dec"] {
+        std::fs::write(&path, contents).unwrap();
+        assert!(command.pending(&path).is_none());
+        assert!(changed(&path, &mut command.revision).unwrap().is_none());
+    }
+    std::fs::write(&path, b"inc").unwrap();
+    assert_eq!(command.pending(&path).unwrap().1.bytes(), b"inc");
+    assert!(command.pending(&path).is_some()); // worker did not start
+    std::fs::remove_file(path).unwrap();
 }
