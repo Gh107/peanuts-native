@@ -527,7 +527,11 @@ mod tests {
 
         for (tag, map_src, want_fmt) in [
             ("smash_arc", "data.arc#SHDR#0123456789", "arc"),
-            ("trpfs", "arc/data.trpfs#pack.trpak#0123456789abcdef", "trpfs"),
+            (
+                "trpfs",
+                "arc/data.trpfs#pack.trpak#0123456789abcdef",
+                "trpfs",
+            ),
             ("trpfd", "arc/data.trpfd", "trpfd"),
         ] {
             let d = temp_dir(tag);
