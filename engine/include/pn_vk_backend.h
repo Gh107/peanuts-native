@@ -4100,6 +4100,10 @@ typedef struct PnVkbAheadHost {
      * It steps an instanced stream every so many instances (`vertexAttributeInstanceRateDivisor`).
      */
     bool divisor;
+    /**
+     * How many vertex bindings a pipeline can have (`maxVertexInputBindings`).
+     */
+    uint32_t bindings;
 } PnVkbAheadHost;
 
 /**
