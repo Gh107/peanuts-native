@@ -591,6 +591,22 @@ impl GwInner {
         self.index_from(0);
     }
 
+    /// An older completion snapshot can still depend on retired writes. Put
+    /// them back in the indexed sequence so copies also see source dependencies
+    /// across the active/retired boundary. Monotonic queries skip this work.
+    fn restore_for_snapshot(&mut self, done: u64) {
+        if self.retired_max_fence <= done {
+            return;
+        }
+        self.entries.append(&mut self.retired);
+        self.entries.sort_unstable_by_key(|e| e.seq);
+        self.retired_max_fence = 0;
+        self.compact_done = 0;
+        self.gwix_all.clear();
+        self.gwix_tb.clear();
+        self.index_from(0);
+    }
+
     fn unindex_from(&mut self, from: usize) {
         for j in from..self.entries.len() {
             let e = &self.entries[j];
@@ -900,7 +916,8 @@ impl PnTexGw {
             self.tb_count.fetch_add(1, Ordering::Release);
         }
         self.seq.store(inner.next_seq, Ordering::Release);
-        self.len.store(new_len as i32, Ordering::Release);
+        self.len
+            .store((new_len + inner.retired.len()) as i32, Ordering::Release);
     }
 
     /// Append a fenced opaque write (used for raw global memory write log entries/pages).
@@ -949,7 +966,8 @@ impl PnTexGw {
         self.gwf.add(dst, end);
         inner.index_from(new_len - 1);
         self.seq.store(inner.next_seq, Ordering::Release);
-        self.len.store(new_len as i32, Ordering::Release);
+        self.len
+            .store((new_len + inner.retired.len()) as i32, Ordering::Release);
         true
     }
 
@@ -1141,22 +1159,14 @@ impl PnTexGw {
             return (true, 0);
         }
         let inner = unsafe { &mut *self.inner.get() };
+        inner.restore_for_snapshot(done);
         inner.maybe_compact_completed(done);
         let len = inner.entries.len();
         let Some(b) = addr.checked_add(n) else {
             return (false, len);
         };
-        if len == 0 && inner.retired_max_fence <= done {
+        if len == 0 {
             return (true, 0);
-        }
-        if inner.retired_max_fence > done
-            && inner
-                .retired
-                .iter()
-                .any(|w| (w.fence == 0 || w.fence > done) && w.lo < b && w.hi > addr)
-        {
-            // Non-monotonic `done`: a mid-submission retired entry is still live for this query.
-            return (false, len + inner.retired.len());
         }
         inner.gwix_all.query(addr, b, len, &mut inner.bits[0]);
         inner.cover.clear();
@@ -1243,51 +1253,12 @@ impl PnTexGw {
         let Some(b) = addr.checked_add(n) else {
             return (None, 0);
         };
+        inner.restore_for_snapshot(done);
         let len = inner.entries.len();
-        if len == 0 && inner.retired.is_empty() {
+        if len == 0 {
             return (None, cap);
         }
         let mut c: Option<Vec<u8>> = None;
-        for w in &inner.retired {
-            if (w.fence != 0 && w.fence <= done) || w.hi <= addr || w.lo >= b {
-                continue;
-            }
-            if w.kind == GwKind::Opaque {
-                let prev = w.seq.saturating_sub(1);
-                if prev < cap {
-                    cap = prev;
-                }
-                continue;
-            }
-            if c.is_none() {
-                let Ok(sz) = usize::try_from(n) else {
-                    cap = 0;
-                    return (None, cap);
-                };
-                let mut buf = Vec::new();
-                if buf.try_reserve_exact(sz).is_err() {
-                    cap = 0;
-                    return (None, cap);
-                }
-                buf.resize(sz, 0);
-                if !base_read(addr, n, &mut buf) {
-                    cap = 0;
-                    return (None, cap);
-                }
-                c = Some(buf);
-            }
-            let lo = w.lo.max(addr);
-            let hi = w.hi.min(b);
-            if let Some(buf) = c.as_deref_mut()
-                && (w.kind == GwKind::Copy
-                    || !GwInner::put_piece(w, buf, addr, lo, hi, &mut copy_read))
-            {
-                let prev = w.seq.saturating_sub(1);
-                if prev < cap {
-                    cap = prev;
-                }
-            }
-        }
         inner.gwix_all.query(addr, b, len, &mut inner.bits[0]);
         let mut cur = 0usize;
         while let Some(i) = bits_next(&inner.bits[0], len, cur) {
@@ -1425,8 +1396,10 @@ impl PnTexGw {
             inner.gwix_tb.clear();
             inner.index_from(0);
         }
-        if has_retired && has_active {
-            drained.sort_by_key(|v| v.seq);
+        // Each compaction appends a batch in completion order, which may differ
+        // from sequence order even when every drained entry was retired.
+        if has_retired && !drained.is_sorted_by_key(|v| v.seq) {
+            drained.sort_unstable_by_key(|v| v.seq);
         }
         if tb_dropped > 0 {
             self.tb_count.fetch_sub(tb_dropped, Ordering::Relaxed);
@@ -1449,8 +1422,10 @@ impl PnTexGw {
                 }
             }
         });
-        self.len
-            .store(inner.entries.len() as i32, Ordering::Release);
+        self.len.store(
+            (inner.entries.len() + inner.retired.len()) as i32,
+            Ordering::Release,
+        );
         drained
     }
 
@@ -1610,6 +1585,59 @@ mod tests {
         // Small (<= 8 byte) lookup in an empty cell returns zero hits even when hot cell is dense.
         ix.query(0x3000_0000, 0x3000_0008, n, &mut bits);
         assert_eq!(bits_next(&bits, n, 0), None);
+    }
+
+    #[test]
+    fn retired_only_tail_remains_visible_to_fast_queries() {
+        let gw = PnTexGw::new();
+        // SAFETY: no other thread uses the ledger.
+        unsafe {
+            for i in 0..300 {
+                gw.add_locked(GwKind::Opaque, 0x100000 + (i << 16), 64, 0, 1, None);
+                gw.commit_locked(if i == 0 { 1 } else { 2 });
+            }
+            gw.overlay_locked(0x100000, 64, 2, None, |_, _, _| true);
+            assert_eq!(gw.len_locked(), 0);
+            assert_eq!(gw.drain_done_locked(1).len(), 1);
+            assert!(gw.has_any());
+            assert!(gw.may_hit(0x110000, 1));
+            assert!(gw.since_may_hit(0x110000, 1, 1));
+            assert!(gw.since_locked(0x110000, 1, 1));
+            assert!(gw.tbuf_may_hit(0x110000, 1));
+            assert!(gw.tbuf_pending_locked(0x110000, 1));
+            assert_eq!(gw.drain_done_locked(2).len(), 299);
+            assert!(!gw.has_any());
+            assert!(!gw.tbuf_has());
+        }
+    }
+
+    #[test]
+    fn out_of_order_compactions_preserve_sequence_in_drains_and_snapshots() {
+        for fences in [[2, 1], [3, 1]] {
+            for reconstruct in [false, true] {
+                let gw = PnTexGw::new();
+                // SAFETY: no other thread uses the ledger.
+                unsafe {
+                    for (i, fence) in fences.into_iter().enumerate() {
+                        gw.add_locked(GwKind::Fill, 0x100000, 4, 0, i as u32 + 1, None);
+                        gw.commit_locked(fence);
+                    }
+                    for i in 0..300 {
+                        gw.add_opaque_fenced_locked(0x200000 + (i << 12), 64, 4, 0);
+                    }
+                    for done in [1, 2] {
+                        gw.overlay_locked(0x100000, 4, done, None, |_, _, _| true);
+                    }
+                    if reconstruct {
+                        let (bytes, _) =
+                            gw.content_locked(0x100000, 4, 0, |_, _, _| true, |_, _, _| false);
+                        assert_eq!(bytes.unwrap(), 2u32.to_ne_bytes());
+                    }
+                    let views = gw.drain_done_locked(3);
+                    assert_eq!(views.iter().map(|v| v.seq).collect::<Vec<_>>(), [1, 2]);
+                }
+            }
+        }
     }
 
     #[test]
