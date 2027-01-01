@@ -392,7 +392,12 @@ impl Gestures {
                 1.0
             };
         }
-        let turn = ((g.angle - last.angle) / (1.0 + g.angle * last.angle)).atan();
+        let mut turn = g.angle - last.angle;
+        if turn > PI {
+            turn -= 2.0 * PI;
+        } else if turn < -PI {
+            turn += 2.0 * PI;
+        }
         if turn.abs() > ROTATE_ANGLE {
             s.kind = ROTATE;
             s.scale = 0.0;
@@ -844,6 +849,19 @@ mod tests {
             assert_eq!(s.sample, polls + 1);
             assert!(!s.sample_gestures(2 * S));
         }
+    }
+
+    #[test]
+    fn gesture_turn() {
+        let mut g = Gestures::NEW;
+        g.sample(Shape::of([[0, 50], [100, 50]].into_iter()), S);
+        g.sample(Shape::of([[50, 0], [50, 100]].into_iter()), S + MS);
+        let turn = g.entry(0).unwrap();
+        assert_eq!(turn.kind, ROTATE);
+        assert!((turn.rotation - 90.0).abs() < 0.001);
+        g.sample(Shape::of([[100, 49], [0, 51]].into_iter()), S + 2 * MS);
+        g.sample(Shape::of([[100, 51], [0, 49]].into_iter()), S + 3 * MS);
+        assert!((2.0..2.5).contains(&g.entry(0).unwrap().rotation));
     }
 
     #[test]
