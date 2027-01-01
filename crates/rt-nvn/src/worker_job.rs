@@ -121,11 +121,28 @@ pub struct PnNvnJobWait {
     fence: u64,
 }
 
-// Jobs own their storage through replay. Remember sizes on the submitting
-// thread so a repeated large submission starts with one allocation per array.
+// Keep the two most recent nonempty sizes per array. Alternating large and
+// tiny jobs stay warm, but a burst stops inflating allocations after two uses.
+#[derive(Clone, Copy)]
+struct RecentSizes(i32, i32);
+
+impl RecentSizes {
+    fn hint(self) -> i32 {
+        self.0.max(self.1)
+    }
+
+    fn record(self, count: i32) -> Self {
+        if count == 0 {
+            self
+        } else {
+            Self(count, self.0)
+        }
+    }
+}
+
 thread_local! {
-    static LAST_HANDLES: Cell<i32> = const { Cell::new(0) };
-    static LAST_SYNCS: Cell<i32> = const { Cell::new(0) };
+    static LAST_HANDLES: Cell<RecentSizes> = const { Cell::new(RecentSizes(0, 0)) };
+    static LAST_SYNCS: Cell<RecentSizes> = const { Cell::new(RecentSizes(0, 0)) };
 }
 
 static HANDLES: Spare<*const u8, 8192> = Spare::new();
@@ -157,7 +174,7 @@ pub unsafe extern "C" fn pn_nvn_job_handle(j: &mut PnNvnJob, handle: *const u8) 
     // SAFETY: grow only sees a full buffer. Write only to a reserved slot.
     unsafe {
         if j.failed
-            || (j.nh == j.h_cap && !HANDLES.grow(&mut j.h, &mut j.h_cap, LAST_HANDLES.get()))
+            || (j.nh == j.h_cap && !HANDLES.grow(&mut j.h, &mut j.h_cap, LAST_HANDLES.get().hint()))
         {
             j.failed = true;
             return;
@@ -176,7 +193,7 @@ unsafe fn stage_sync(j: &mut PnNvnJob, rec: *const u8, write: bool) {
     // SAFETY: as for handles. The fence field temporarily marks writes.
     unsafe {
         if j.failed
-            || (j.nws == j.ws_cap && !WAITS.grow(&mut j.ws, &mut j.ws_cap, LAST_SYNCS.get()))
+            || (j.nws == j.ws_cap && !WAITS.grow(&mut j.ws, &mut j.ws_cap, LAST_SYNCS.get().hint()))
         {
             j.failed = true;
             return;
@@ -278,8 +295,8 @@ pub unsafe extern "C" fn pn_nvn_job_publish(j: &mut PnNvnJob, fence: u64) {
     if j.failed {
         return;
     }
-    LAST_HANDLES.set(j.nh);
-    LAST_SYNCS.set(j.nws);
+    LAST_HANDLES.set(LAST_HANDLES.get().record(j.nh));
+    LAST_SYNCS.set(LAST_SYNCS.get().record(j.nws));
     let mut kept = 0;
     for i in 0..j.nws as usize {
         // SAFETY: write cursor never passes the reader.
@@ -424,6 +441,33 @@ mod tests {
             pn_nvn_job_handle(&mut job, words.as_ptr().cast());
             assert!(job.h_cap >= 1000);
             pn_nvn_job_release(&mut job);
+        }
+    }
+
+    #[test]
+    fn empty_and_tiny_jobs_preserve_both_hints_until_demand_drops() {
+        let mut sync = PnNvnSync {
+            magic: PnNvnSync::MAGIC,
+            fenced: PnNvnSync::SUBMISSION,
+            fence: 3,
+        };
+        let words = [
+            head(OP_WAIT_SYNC, 16),
+            (&raw mut sync) as u64,
+            head(OP_END, 8),
+        ];
+        let mut j = PnNvnJob::default();
+        // SAFETY: the command and sync outlive every job.
+        unsafe {
+            for (count, expected) in [(64, 64), (0, 0), (1, 64), (1, 64), (1, 8)] {
+                for _ in 0..count {
+                    pn_nvn_job_handle(&mut j, words.as_ptr().cast());
+                }
+                assert!(pn_nvn_job_prepare(&mut j, valid, true));
+                assert_eq!((j.h_cap, j.ws_cap), (expected, expected));
+                pn_nvn_job_publish(&mut j, 4);
+                pn_nvn_job_release(&mut j);
+            }
         }
     }
 
