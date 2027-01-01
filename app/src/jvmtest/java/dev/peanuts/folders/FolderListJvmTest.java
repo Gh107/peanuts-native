@@ -16,6 +16,8 @@ public final class FolderListJvmTest {
     }
 
     public static void main(String[] a) {
+        eq(true, FolderList.same("/library//games/", "/library/games"));
+        eq("/library/games", FolderList.holding(Arrays.asList("/other", "/library/games"), "/library//games/Example.nsp"));
         // what an older version kept: one game folder, an update folder and a DLC folder, each a key of its own; nothing added since
         eq("[/storage/emulated/0/Games]", FolderList.read(Collections.singletonList("/storage/emulated/0/Games"), Collections.emptyList()));
         eq("[/storage/1A2B-3C4D/Updates, /storage/1A2B-3C4D/DLC]", FolderList.read(Arrays.asList("/storage/1A2B-3C4D/Updates", "/storage/1A2B-3C4D/DLC"), null));
