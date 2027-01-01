@@ -420,6 +420,43 @@ typedef struct PnNvnWindow {
     int64_t acquire_timeout;
 } PnNvnWindow;
 
+/**
+ * A `WAIT_SYNC` record of a submission and the fence its sync held when it was submitted; 0: not fenced, the wait passes.
+ */
+typedef struct PnNvnJobWait {
+    const uint8_t *rec;
+    uint64_t fence;
+} PnNvnJobWait;
+
+/**
+ * A submission's command handles on their way to the replay worker (`rt-nvn` `worker_job`).
+ * Zero-initialized by the submitting thread. Moved, never shared or cloned.
+ */
+typedef struct PnNvnJob {
+    const uint8_t **h;
+    int32_t nh;
+    int32_t h_cap;
+    /**
+     * Its waits for syncs, in replay order.
+     */
+    struct PnNvnJobWait *ws;
+    int32_t nws;
+    int32_t ws_cap;
+    /**
+     * There was no memory for all of it.
+     */
+    bool failed;
+    bool first_seen;
+    /**
+     * Its first wait when no event signal comes before it: 1 for an event, 2 for a sync (`rt-scheduler` `PnQueueSub`).
+     */
+    int32_t w0kind;
+    size_t w0word;
+    uint32_t w0mode;
+    uint32_t w0value;
+    uint64_t w0fence;
+} PnNvnJob;
+
 #endif  /* PN_NVN_OBJECTS_H */
 
 #ifndef __cplusplus

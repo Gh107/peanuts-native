@@ -108,6 +108,8 @@ cargo test --manifest-path crates/Cargo.toml -p rt-vk-backend --locked
 
 `tests/old_c/compare_capture.c` runs 100 made-up games with `diag/host/capture.rs` as it was and as it is: the same capture files, pictures and log, byte for byte (`python3 -m unittest tests/test_capture_old_c.py`).
 
+`tests/old_c/compare_worker.c` runs 96 made-up games, each of 250 steps, through the replay worker as it was and as it is (`diag/host/replay_worker.rs`): submissions that park at waits and go on, CPU signals, CPU waits, presents, a full queue, no memory and no thread. Each thread has to make the same calls in the same order and write the same lines (`python3 -m unittest tests/test_worker_old_c.py`, Linux).
+
 `tests/old_c/compare_gpu_profile.c` runs 3,000 made-up frames through the GPU profile's report as it was and as it is: the same lines (`python3 -m unittest tests/test_gpu_profile_old_c.py`).
 
 `tests/old_c/compare_gpu_marks.c` does the same for that profile's queries: random submissions under 64 sets of switches and drivers, some without timestamps, with the same Vulkan calls, questions to the replay and log lines (`python3 -m unittest tests/test_gpu_marks_old_c.py`).

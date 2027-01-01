@@ -110,7 +110,7 @@ static inline const p_draw_idx *draw_idx_rec(const void *a, uint32_t size, p_dra
 // FSR 3.1's inputs for one DLSS evaluation (rt-vk-backend exec/upscale.rs, mode 4 -> diag/host/fsr3.rs): the colour and output rectangles as a copy's, then depth, motion vectors, jitter, their scale, the reset
 typedef struct { p_copy_t2t c; const tex_t *depth, *motion; float jitter[2], mv[2]; uint32_t reset; } p_dlss_t2t;
 
-// Entry point of the replay layer (vka_worker.c): replays a set of command handles into the current submission
+// Entry point of the replay layer (replay_worker.rs): replays a set of command handles into the current submission
 void gpb_exec(const uint8_t *handle);
 void gpb_exec_rest(const uint64_t *handles, int n);   // Tells which handles in this submission still follow the current handle (used by the pass lookahead across handles)
 // Present: draw the game's window texture to the Android window's swapchain (vka_present.c; only counts when there is no window)

@@ -15,7 +15,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 unsafe extern "C" {
-    // vka_worker.c
+    // rt-vk-backend diag/host/replay_worker.rs
     pub(super) safe fn gpb_last_fence() -> u64;
     /// May answer at the frame's tail (`DM_NVN_TAIL_RELEASE`); the two after it never do.
     safe fn gpb_wait(fence: u64, timeout: u64) -> c_int;

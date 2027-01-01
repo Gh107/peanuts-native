@@ -32,5 +32,5 @@ _Static_assert(sizeof(PnNvnWindow) == 208 && sizeof(PnNvnWindow) <= 384 && offse
 #endif"""
 
 [export]
-include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnTextureView", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnDescriptorPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnSync", "PnNvnEventBuilder", "PnNvnQueueBuilder", "PnNvnTextureBuilder", "PnNvnWindowBuilder", "PnNvnWindow"]
+include = ["PnNvnTexDesc", "PnNvnTexLayout", "PnNvnTexture", "PnNvnTextureView", "PnNvnCommandBuffer", "PnNvnMemoryPool", "PnNvnDescriptorPool", "PnNvnMappingRequest", "PnNvnShaderData", "PnNvnProgram", "PnNvnProgramCopy", "PnNvnEvent", "PnNvnSync", "PnNvnEventBuilder", "PnNvnQueueBuilder", "PnNvnTextureBuilder", "PnNvnWindowBuilder", "PnNvnWindow", "PnNvnJobWait", "PnNvnJob"]
 item_types = ["structs"]

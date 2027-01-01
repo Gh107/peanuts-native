@@ -16,7 +16,7 @@ unsafe extern "C" {
     safe fn dm_host_work_add(n: c_int);
     // plat_android.c
     safe fn plat_clock_ns(clock: c_int) -> u64;
-    // vka_exec.c, vka_worker.c, vka_pso.c
+    // vka_exec.c, vka_pso.c, rt-vk-backend diag/host/replay_worker.rs
     safe fn gpb_prepare();
     safe fn gpb_drain();
     safe fn gpb_queue_activate(queue: u64);

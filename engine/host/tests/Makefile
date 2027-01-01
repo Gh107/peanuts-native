@@ -401,7 +401,7 @@ run: $(B)/t_android_t2tpath
 $(B)/t_android_depth_resolve: t_android_depth_resolve.c ../../include/pn_rendergraph.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_depth_resolve.c $(call RT_LINK,rendergraph)
 run: $(B)/t_android_depth_resolve
-# A submitted command handle, or a JUMP / CALL target, that names no record is left out, not read (exec/cmdhandle.rs; vka_worker.c gpb_sub_commit, vka_exec.c exec)
+# A submitted command handle, or a JUMP / CALL target, that names no record is left out, not read (exec/cmdhandle.rs; replay_worker.rs gpb_sub_commit, vka_exec.c exec)
 $(B)/t_android_cmdhandle: t_android_cmdhandle.c ../../include/pn_vk_backend.h $(RT_LIB) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_cmdhandle.c $(call RT_LINK,vk_backend)
 run: $(B)/t_android_cmdhandle

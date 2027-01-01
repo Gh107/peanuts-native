@@ -22,7 +22,7 @@ unsafe extern "C" {
     safe fn vka_cap_period_clamp(ns: i64) -> i64;
     // vka_hal.c
     safe fn vka_hal_backend() -> c_int;
-    // vka_worker.c
+    // replay_worker.rs
     fn vka_worker_waits(room_ns: *mut u64, sub_ns: *mut u64);
     safe fn vka_worker_sub_cpu() -> u64;
 }

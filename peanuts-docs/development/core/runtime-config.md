@@ -146,7 +146,7 @@ typedef struct PnEngineConfig {
 
 Startup-immutable Vulkan replay switches live in eight C99 sub-structs inside `PnEngineConfig`. Fields defaulting to `-1` represent driver-probed `auto_defaults.rs` sentinels, while `auto_env_set_mask` records which of the **22 `AUTO_ENV_KEYS`** were explicitly set in the startup environment (`pn_rt_config_auto_key_is_set` / `vka_rt_auto_key_set`):
 
-1. **`PnVulkanDevConfig` (`vka_dev.c`, `rt-vk-backend diag/host/perf`, `vka_worker.c`)**:
+1. **`PnVulkanDevConfig` (`vka_dev.c`, `rt-vk-backend diag/host/perf`, `rt-vk-backend diag/host/replay_worker.rs`)**:
    - Driver-probed sentinels (`-1` auto, `0` off, `1` on): `desc_lock`, `push_storage` (also `2`, check mode), `fill_split`, `mesh`, `mesh_emu`, `vin_dyn`, `vin_scaled_cvt`, `tl_host`.
    - Counters, ring capacities, and masks: `event_wait` (`1`), `memlog_mb` (`512`), `auto_env_set_mask` (`u32`), `red_repeat` (`1`), `longframe_threads_ms` (`250`), `worker_frames` (`1`), `qs_trace` (`512`, max `65536`), `event_log` (`0`).
    - Feature and simulation flags: `validate` (`false`), `guest_fpcr` (`false`), `compile_trace` (`false`), `device_fault` (`true`), `device_fault_env_set`, `xfb` (`true`), `fb_loop` (`true`), `ubwc_rawview` (`true`), `rc_gpu` (`false`), `tu_flushall` (`false`), `gpl` (`true`), `gate_event` (`true`), `gpu_floor_kgsl` (`true`), `force_shadow` (`false`), `force_bcn_fallback` (`false`), `force_no_null_desc` (`false`), `adpf_enabled` (`true`), `adpf_pipeline` (`true`), `worker_enabled` (`true`), `compat` (`DM_COMPAT`, `true`: the fix table of the signed kits applies once the device is known, `vka_rt_config_compat`).

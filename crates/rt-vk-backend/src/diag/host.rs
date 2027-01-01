@@ -18,6 +18,7 @@ mod readiness;
 mod replay;
 mod replay_pipelines;
 mod replay_shaders;
+mod replay_worker;
 mod rg_facts;
 mod scene;
 mod screenshot;

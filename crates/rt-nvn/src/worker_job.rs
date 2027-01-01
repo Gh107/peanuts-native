@@ -4,7 +4,7 @@
 //! No sync may be published until all handles and snapshots have a home.
 
 use crate::syncs::{pn_nvn_sync_known, pn_nvn_sync_submitted};
-use rt_ir::objects::PnNvnSync;
+use rt_ir::objects::{PnNvnJob, PnNvnJobWait, PnNvnSync};
 use rt_ir::{
     OP_CALL, OP_END, OP_FENCE_SYNC, OP_JUMP, OP_SIGNAL_EVENT, OP_WAIT_EVENT, OP_WAIT_SYNC,
     PWaitEvent,
@@ -114,13 +114,6 @@ fn inject_failure() -> bool {
     false
 }
 
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct PnNvnJobWait {
-    rec: *const u8,
-    fence: u64,
-}
-
 // Keep the two most recent nonempty sizes per array. Alternating large and
 // tiny jobs stay warm, but a burst stops inflating allocations after two uses.
 #[derive(Clone, Copy)]
@@ -147,25 +140,6 @@ thread_local! {
 
 static HANDLES: Spare<*const u8, 8192> = Spare::new();
 static WAITS: Spare<PnNvnJobWait, 4096> = Spare::new();
-
-/// Zero-initialized by the submitting thread. Moved, never shared or cloned.
-#[repr(C)]
-#[derive(Default)]
-pub struct PnNvnJob {
-    h: *mut *const u8,
-    nh: i32,
-    h_cap: i32,
-    ws: *mut PnNvnJobWait,
-    nws: i32,
-    ws_cap: i32,
-    failed: bool,
-    first_seen: bool,
-    w0kind: i32,
-    w0word: usize,
-    w0mode: u32,
-    w0value: u32,
-    w0fence: u64,
-}
 
 /// # Safety
 /// Exclusive producer access to a live job. The command outlives replay.

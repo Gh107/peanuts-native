@@ -98,7 +98,7 @@ On non-UMA drivers lacking `VK_EXT_map_memory_placed` and `ExportedAlias`, full-
 
 ### 4. Tight CPU busy-wait spinning and ADPF work-duration pacing (`rt-vk-backend diag/host/perf`)
 
-Guest spin loops (`dm_spin_wait`) and tight polling in `hle_thread.c` / `vka_worker.c` kept prime/gold CPU cores executing tight ALU loops at peak voltage while making zero rendering progress. Peanuts Native replaces blind spinning with two coordinated host mechanisms:
+Guest spin loops (`dm_spin_wait`) and tight polling in `hle_thread.c` / `rt-vk-backend diag/host/replay_worker.rs` kept prime/gold CPU cores executing tight ALU loops at peak voltage while making zero rendering progress. Peanuts Native replaces blind spinning with two coordinated host mechanisms:
 
 - **Tiered spin-to-futex wait budget (`HostPowerAwareSpinFutex`, `PackerRewriterSpinWait`)**: `PnHostPolicyConfig::thread_pacing = PnThreadPacingPolicy::PowerSave` and `spin_budget_us = 25` bound brief lock contention to low-power ARM64 `wfe` / `yield` pauses before parking cleanly in `FUTEX_WAIT`, letting CPU cores drop into deep idle C-states.
 - **ADPF hint context and work-duration telemetry (`rt-vk-backend diag/host/perf`)**:

@@ -17,7 +17,7 @@ VKA = ROOT / "engine" / "gfx" / "vk_android"
 TOUCHED = (
     "engine/gfx/vk_android/vka_dev.c",
     "engine/gfx/vk_android/vka.h",
-    "engine/gfx/vk_android/vka_worker.c",
+    "crates/rt-vk-backend/src/diag/host/replay_worker.rs",
     "engine/gfx/vk_android/vka_present.c",
     "engine/gfx/vk_android/vka_draw.c",
     "scripts/testlab/paths.py",
@@ -61,8 +61,8 @@ class TestWatchdog(unittest.TestCase):
         wait = _func(self.dev, "static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) {")   # of vka_wait_done and vka_wait_released
         self.assertLess(wait.index("vka_wd_enter(VKA_WD_GUEST_WAIT)"), wait.index("pthread_cond_timedwait"))
         self.assertGreater(wait.index("vka_wd_leave(wd)"), wait.index("pthread_cond_timedwait"))
-        worker = (VKA / "vka_worker.c").read_text(encoding="utf-8")
-        self.assertIn("vka_wd_enter(VKA_WD_WORKER_ROOM)", _func(worker, "static void push(const job_t *j) {"))
+        worker = (ROOT / "crates/rt-vk-backend/src/diag/host/replay_worker.rs").read_text(encoding="utf-8")
+        self.assertIn("vka_wd_enter(WORKER_ROOM)", _func(worker, "fn push(job: Job) {"))
         present = (VKA / "vka_present.c").read_text(encoding="utf-8")
         self.assertIn("vka_wd_enter(VKA_WD_WORKER_ROOM)", _func(present, "uint64_t vka_present_reserve(void) {"))
         self.assertIn("vka_wd_presented();", present)

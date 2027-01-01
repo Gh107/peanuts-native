@@ -6,7 +6,7 @@
 //! before it is recorded.
 //!
 //! shortcut: the recording time the rest is taken from does not have a parked submission that goes on without a new one
-//! coming in (`vka_worker.c` `worker_main`), so in a game that parks the rest is too small; count it in `qs_run_cb` then.
+//! coming in (`diag/host/replay_worker.rs` `work`), so in a game that parks the rest is too small; count it in its `run` then.
 
 use rt_config::log::log;
 use rt_ir::*;

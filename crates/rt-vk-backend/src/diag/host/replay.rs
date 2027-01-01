@@ -43,7 +43,7 @@ unsafe extern "C" {
     pub safe fn vka_set_nvn2(on: c_int);
     pub safe fn gpb_set_origin_lower_left(on: c_int);
     pub safe fn gpb_set_depth_zero(on: c_int);
-    // vka_worker.c
+    // replay_worker.rs
     pub safe fn gpb_queue_activate(queue: u64);
     pub safe fn gpb_queue_forget(queue: u64);
     pub safe fn gpb_sub_begin();

@@ -1,4 +1,4 @@
-// NVN queue dependencies on the one Vulkan queue: the replay worker (vka_worker.c) replays the game's submissions in the order it made them, which is one valid order only
+// NVN queue dependencies on the one Vulkan queue: the replay worker (replay_worker.rs) replays the game's submissions in the order it made them, which is one valid order only
 // while no queue waits for another. nvnCommandBufferWaitEvent / WaitSync and nvnQueueWaitSync make a queue's later work wait for a producer on another queue, which the game may
 // submit later: Ocarina of Time submits its ambient-cache pass on queue 5 (it waits for an event) before the SH lighting pass on queue 1 that signals it, every frame. Replayed
 // in submission order, the consumer read last frame's lighting (a pale outline around Link, scene-wide lighting flashes: upstream ea0c98df on the Mac).
@@ -76,7 +76,7 @@ static inline void qs_event_replayed(qs *sc, volatile uint32_t *w, uint32_t mode
 // ---------- Waits (asked by the replay at a WAIT record of sc->cur) ----------
 // A CPU thread that waits for a fence a park holds back does not pass the wait here: its producer may already be on its way (Ocarina of Time's queues 1 and 5 hand
 // each other events within one frame while the game already waits for queue 1's fence), and passing it ran the consumer before its producer (issue #98: whole frames
-// dark while walking, 2026-11-10). The worker releases the parks only when it cannot go on otherwise (vka_worker.c qs_step)
+// dark while walking, 2026-11-10). The worker releases the parks only when it cannot go on otherwise (replay_worker.rs step)
 static inline int qs_wait_event(qs *sc, volatile uint32_t *w, uint32_t mode, uint32_t value) { return pn_sched_queue_wait_event(sc, (size_t)w, mode, value); }
 static inline int qs_wait_sync(qs *sc, const uint8_t *rec) {
     qs_sub *s = (qs_sub *)sc->cur; if (!s) return 1;

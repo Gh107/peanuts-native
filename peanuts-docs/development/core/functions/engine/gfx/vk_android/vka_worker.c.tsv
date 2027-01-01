@@ -9,4 +9,49 @@ function	mtl_queue_wait_fence		ba5eb6f58a	gone			replaced by gpb_queue_wait_fenc
 function	mtl_set_queue_origin_lower_left		ba5eb6f58a	gone			replaced by gpb_set_queue_origin_lower_left in upstream #3446
 function	mtl_sub_begin		ba5eb6f58a	gone			replaced by gpb_sub_begin in upstream #3446
 function	mtl_sub_commit		ba5eb6f58a	gone			replaced by gpb_sub_commit in upstream #3446
-function	fence_syncs		8064f97258	moved	crates/rt-nvn/src/worker_job.rs::pn_nvn_job_publish	crates/rt-nvn/src/worker_job.rs::allocation_failures_preserve_commands_and_sync_order
+function	fence_syncs		8064f97258	moved	crates/rt-nvn/src/worker_job.rs::pn_nvn_job_publish	crates/rt-nvn/src/worker_job.rs::allocation_failures_preserve_commands_and_sync_order	
+function	aff_check			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::follow	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	aff_set			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::pin	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_event_cpu_signal			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_event_cpu_signal	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_exec			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_exec	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_present			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_present	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_prog_forget			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_prog_forget	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_queue_activate			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_queue_activate	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_queue_forget			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_queue_forget	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_queue_wait_fence			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_queue_wait_fence	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_set_queue_origin_lower_left			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_set_queue_origin_lower_left	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_sub_begin			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_sub_begin	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	gpb_sub_commit			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gpb_sub_commit	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	push			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::push	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_admit			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::has_store	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_done_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::done	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_gate_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::gate	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_note_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::told	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_now_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::now_for	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_on			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::open	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_publish			gone			dead: it kept the lowest fence a park holds back in g_park_min, which nothing read
+function	qs_run_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::run	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_stats			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::lines	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_step			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::step	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qs_timeout_cb			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::timed_out	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qt_init			moved	crates/rt-vk-backend/src/diag/host/replay_worker/trace.rs::ring	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qt_op			moved	crates/rt-vk-backend/src/diag/host/replay_worker/trace.rs::sign	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	qt_wait			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::seen	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	release_job			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::release	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	take_job			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::node	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	thread_cpu_ns			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::clock	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	up			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::up	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_event_replayed			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_event_replayed	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_qtrace			moved	crates/rt-vk-backend/src/diag/host/replay_worker/trace.rs::vka_qtrace	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_qtrace_dump			moved	crates/rt-vk-backend/src/diag/host/replay_worker/trace.rs::vka_qtrace_dump	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_qtrace_on			moved	crates/rt-vk-backend/src/diag/host/replay_worker/trace.rs::on	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_wait_pass			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_wait_pass	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_cpu_blocked			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_cpu_blocked	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_cpu_wait			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_cpu_wait	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_cpu_wait_end			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_cpu_wait_end	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_on			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_on	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_sub_cpu			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_sub_cpu	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	vka_worker_waits			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::vka_worker_waits	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	wns			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::now	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	worker_main			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::work	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	
+function	wrk_no_record			moved	crates/rt-vk-backend/src/diag/host/replay_worker.rs::no_record	tests/test_worker_old_c.py::TestWorkerOldC.test_same_calls_and_lines_as_the_old_c	

@@ -119,6 +119,37 @@ pub struct PnNvnTexture {
     pub serial: u64,
 }
 
+/// A `WAIT_SYNC` record of a submission and the fence its sync held when it was submitted; 0: not fenced, the wait passes.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PnNvnJobWait {
+    pub rec: *const u8,
+    pub fence: u64,
+}
+
+/// A submission's command handles on their way to the replay worker (`rt-nvn` `worker_job`).
+/// Zero-initialized by the submitting thread. Moved, never shared or cloned.
+#[repr(C)]
+#[derive(Debug, Default)]
+pub struct PnNvnJob {
+    pub h: *mut *const u8,
+    pub nh: i32,
+    pub h_cap: i32,
+    /// Its waits for syncs, in replay order.
+    pub ws: *mut PnNvnJobWait,
+    pub nws: i32,
+    pub ws_cap: i32,
+    /// There was no memory for all of it.
+    pub failed: bool,
+    pub first_seen: bool,
+    /// Its first wait when no event signal comes before it: 1 for an event, 2 for a sync (`rt-scheduler` `PnQueueSub`).
+    pub w0kind: i32,
+    pub w0word: usize,
+    pub w0mode: u32,
+    pub w0value: u32,
+    pub w0fence: u64,
+}
+
 /// `NVNcommandBuffer`: where its commands are written. They go into the command memory the game gives
 /// (`nvnCommandBufferAddCommandMemory`); when that runs out, the game is asked for more.
 #[repr(C)]

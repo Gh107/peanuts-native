@@ -190,9 +190,9 @@ VkResult vka_host_signal(VkSemaphore s, uint64_t v);   // the host's own signal 
 uint64_t vka_fence_next(void);                      // reserve the next fence value (submit thread)
 uint64_t vka_fence_last(void);                      // the last fence reserved (its submission may still be recording on another thread)
 uint64_t vka_fence_queued(void);                    // the last fence handed to the queue: the most a submission (the present's) may wait for without a wait-before-signal on its own queue
-// The replay (vka_exec.c), entered by the replay worker (vka_worker.c) or inline by the gpb_* calls of the submitting thread
+// The replay (vka_exec.c), entered by the replay worker (replay_worker.rs) or inline by the gpb_* calls of the submitting thread
 void vka_rp_sub_begin(uint64_t reserved);   // the worker's fence, or zero for an inline submission that reserves at commit
-void vka_rp_sub_cont(int on);   // the next vka_rp_sub_begin goes on with a submission cut at a GPU wait (vka_worker.c): its texture work was done at its first part
+void vka_rp_sub_cont(int on);   // the next vka_rp_sub_begin goes on with a submission cut at a GPU wait (replay_worker.rs): its texture work was done at its first part
 void vka_rp_exec(const uint8_t *handle, uint64_t fence);   // fence: the submission's, reserved before it (0 = taken at its commit)
 uint64_t vka_rp_sub_commit(uint64_t reserved);
 void vka_rp_queue_activate(uint64_t serial);
@@ -220,10 +220,10 @@ int vka_wait_done(uint64_t fence, uint64_t timeout_ns);
 int vka_wait_released(uint64_t fence, uint64_t timeout_ns);   // for the game's own waits: also done at the frame's tail (DM_NVN_TAIL_RELEASE)
 uint64_t vka_released(void);                // the fence they are done up to; not before vka_done()
 void vka_tail_settle(pthread_mutex_t *held);   // waits for the end of a released submission, and lets go of held (NULL: none) meanwhile
-int vka_worker_cpu_wait(uint64_t fence);    // vka_worker.c: a CPU thread is about to block on fence (parked queues and gates that hold it back go on once the worker is stuck)
+int vka_worker_cpu_wait(uint64_t fence);    // replay_worker.rs: a CPU thread is about to block on fence (parked queues and gates that hold it back go on once the worker is stuck)
 void vka_worker_cpu_wait_end(int was);      // ... and is no longer blocked (was: what vka_worker_cpu_wait returned)
 uint64_t vka_worker_cpu_blocked(void);       // the highest fence CPU threads block on now (0: none)
-// The GPU-wait trace (vka_worker.c, DM_VK_QS_TRACE): the last events of the queue scheduler and the submissions, printed when a GPU hang is declared
+// The GPU-wait trace (replay_worker.rs, DM_VK_QS_TRACE): the last events of the queue scheduler and the submissions, printed when a GPU hang is declared
 enum { QT_SUB = 1, QT_PARK, QT_PASS, QT_RELEASE, QT_GATE, QT_FORCE, QT_SIGNAL, QT_COMMIT, QT_PART, QT_LAND, QT_PRESENT, QT_CPU_WAIT, QT_SUBMIT_ERR, QT_SLOT };
 static inline void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pn_vkb_pool_slot_counts(writes, changes); }   // rt-vk-backend texture/pool.rs: pool table slot writes, and of them changes of a slot's view
 void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, uint32_t b, uint32_t c, uint32_t d, const volatile void *w);

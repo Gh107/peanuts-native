@@ -37,7 +37,6 @@ TRACK_B_C_FILES = (
     "vka_mem.c",
     "vka_sparse.c",
     "vka_shader.c",
-    "vka_worker.c",
     "vka_guest.c",
 )
 
@@ -130,7 +129,6 @@ class HalRtMigrationTests(unittest.TestCase):
             "engine/gfx/vk_android/vka_shader.c",
             "engine/gfx/vk_android/vka_hal.c",
             "engine/gfx/vk_android/vka_framegen.c",
-            "engine/gfx/vk_android/vka_worker.c",
         ):
             self.assertIn(required, migrated)
         self.assertGreaterEqual(len(migrated), 39)

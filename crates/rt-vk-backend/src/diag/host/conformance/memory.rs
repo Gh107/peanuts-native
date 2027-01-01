@@ -7,11 +7,11 @@ use super::super::super::conf_fill::*;
 use super::super::super::conf_memory::pn_vkb_conf_rss_breakdown;
 use super::super::super::conf_submit::*;
 use super::super::replay::*;
+use super::super::replay_worker::scheduler;
 use super::super::scene::{LINEAR, RGBA8, map, plain, texture};
 use super::super::written;
 use super::scene::*;
 use super::*;
-use rt_scheduler::queue_sched::PnQueueSched;
 use std::ptr::null_mut;
 use std::time::Duration;
 
@@ -19,8 +19,7 @@ unsafe extern "C" {
     // vka_mem.c
     fn vka_mem_placed_bytes(peak: *mut u64) -> u64;
     fn vka_mem_unmap_stats(all: *mut u64, kept: *mut u64);
-    // vka_worker.c, vka_dev.c
-    static g_qs: PnQueueSched;
+    // vka_dev.c, replay_worker.rs
     fn vka_fence_queued() -> u64;
     fn vka_done() -> u64;
     fn gpb_event_cpu_signal();
@@ -51,7 +50,7 @@ impl Host {
             queued: vka_fence_queued,
             done: vka_done,
             signalled: gpb_event_cpu_signal,
-            sched: (&raw const g_qs).cast(),
+            sched: scheduler().cast_const().cast(),
             queues: [(); 3].map(|()| nvn_new_serial()),
         })
     }

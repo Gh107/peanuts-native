@@ -1,5 +1,5 @@
 // A submitted command handle that names no record is left out of the submission, in order, and a JUMP / CALL target that names none is not followed
-// (rt-vk-backend exec/cmdhandle.rs; vka_worker.c gpb_sub_commit and fence_syncs, vka_exec.c exec). Assassin's Creed Revelations once submitted a handle of value 1, and the
+// (rt-vk-backend exec/cmdhandle.rs; replay_worker.rs gpb_sub_commit, vka_exec.c exec). Assassin's Creed Revelations once submitted a handle of value 1, and the
 // host stopped with SIGSEGV at 0x1 in fence_syncs
 #include <stdio.h>
 #include <stdint.h>

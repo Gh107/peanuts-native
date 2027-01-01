@@ -170,30 +170,6 @@ typedef struct PnNvnSlot {
     const void *call;
 } PnNvnSlot;
 
-typedef struct PnNvnJobWait {
-    const uint8_t *rec;
-    uint64_t fence;
-} PnNvnJobWait;
-
-/**
- * Zero-initialized by the submitting thread. Moved, never shared or cloned.
- */
-typedef struct PnNvnJob {
-    const uint8_t **h;
-    int32_t nh;
-    int32_t h_cap;
-    struct PnNvnJobWait *ws;
-    int32_t nws;
-    int32_t ws_cap;
-    bool failed;
-    bool first_seen;
-    int32_t w0kind;
-    size_t w0word;
-    uint32_t w0mode;
-    uint32_t w0value;
-    uint64_t w0fence;
-} PnNvnJob;
-
 typedef int (*PnNvnJobBad)(const void *record);
 
 /**
@@ -554,7 +530,7 @@ int nvn_host_signal_sync(void *s);
  * # Safety
  * Exclusive producer access to a live job. The command outlives replay.
  */
-void pn_nvn_job_handle(struct PnNvnJob *j, const uint8_t *handle);
+void pn_nvn_job_handle(PnNvnJob *j, const uint8_t *handle);
 
 /**
  * # Safety
@@ -562,20 +538,20 @@ void pn_nvn_job_handle(struct PnNvnJob *j, const uint8_t *handle);
  * replay. The caller has filtered invalid handles and provides the same
  * validation for jump and call targets.
  */
-bool pn_nvn_job_prepare(struct PnNvnJob *j, PnNvnJobBad bad, bool waits);
+bool pn_nvn_job_prepare(PnNvnJob *j, PnNvnJobBad bad, bool waits);
 
 /**
  * # Safety
  * Called once after successful staging. Each record contains its sync pointer
  * after the 8-byte command header. The syncs belong to the submitting game.
  */
-void pn_nvn_job_publish(struct PnNvnJob *j, uint64_t fence);
+void pn_nvn_job_publish(PnNvnJob *j, uint64_t fence);
 
 /**
  * # Safety
  * The unique owner has finished with both arrays, including parked work.
  */
-void pn_nvn_job_release(struct PnNvnJob *j);
+void pn_nvn_job_release(PnNvnJob *j);
 
 #ifdef __cplusplus
 }  // extern "C"

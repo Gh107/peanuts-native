@@ -336,7 +336,7 @@ pub unsafe extern "C" fn pn_nvn_sync_fence(own: *const u64, s: *mut PnNvnSync, c
     }
 }
 
-/// `nvnQueueWaitSync`: the queue's later work comes after the sync's fence (`vka_worker.c`). A sync not fenced yet passes at once, as
+/// `nvnQueueWaitSync`: the queue's later work comes after the sync's fence (`replay_worker.rs`). A sync not fenced yet passes at once, as
 /// a snapshot of nothing to wait for: DRAGON BALL Sparking! ZERO waits on its own queue before that queue's first fence of
 /// the sync.
 ///

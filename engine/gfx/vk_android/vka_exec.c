@@ -266,7 +266,7 @@ void vka_exec_hang_report(uint64_t fence) {
         VRED("%s", line); }
     unsigned k = (g_slot_i - 1) % NSLOT;
     pn_vkb_times_hang(k);
-    vka_qtrace_dump();   // the scheduler's and the submissions' last events (vka_worker.c, DM_VK_QS_TRACE)
+    vka_qtrace_dump();   // the scheduler's and the submissions' last events (replay_worker.rs, DM_VK_QS_TRACE)
 }
 void vka_exec_stall_parts(void) { pn_vkb_times_stall(); }   // a fence that has not been reached for 2 s (vka_dev.c, before the device is declared lost: its queries can still be read)
 // Time recording outside draws separately. In particular, keep waiting on a slot fence and the memory join's queue-idle wait out of the CPU cost of scanning and preparing textures.
@@ -382,7 +382,7 @@ static void part_begin(const void *a) {
     vk.vkBeginCommandBuffer(cb, &g_once);
     pn_vkb_times_stamp(cb, pa.q, true);
 }
-static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
+static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (replay_worker.rs); 0 = reserved at its commit
 static void host_barrier(VkCommandBuffer cb) {   // what the GPU wrote so far is the CPU's to read, and the CPU may write
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -872,7 +872,7 @@ int vka_mdx_args(uint64_t ind, VkBuffer *b, VkDeviceSize *o) {
 typedef struct { VkCommandBuffer cb; uint32_t q; bool top; } seg_arg;
 static void seg_write(const void *a) { seg_arg w; memcpy(&w, a, sizeof w); pn_vkb_times_report_stamp(w.cb, w.q, w.top); }
 // NVN queue waits (vka_qsched.h): the replay worker answers whether a wait holds (vka_wait_pass); one that does not ends the replay of this submission here, and its continuation (the record after the wait and the return points of the lists that called it) is written to g_pk for vka_rp_resume. Replays outside the worker pass every wait
-int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec);   // vka_worker.c
+int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec);   // replay_worker.rs
 void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v);
 static qs_cont *g_pk;
 // Later records of an indirect-count multi-draw made whole by its first (vka_draw.c vka_mdi_gpu).
@@ -1049,7 +1049,7 @@ static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk ho
         p += h.size;
     }
 }
-// A gate at a wait of the submission being replayed (vka_worker.c): what it recorded so far goes to the queue as a part of its own (when a part is left), so only the commands after the wait wait for the gate; at a submission's first wait nothing is recorded yet and its first submission waits. ev: the gate's host event (vka_dev.c "Gates"): the commands after the wait wait for it too, with the host's writes before it in scope (the CPU's writes before its signal, made after this went to the queue)
+// A gate at a wait of the submission being replayed (replay_worker.rs): what it recorded so far goes to the queue as a part of its own (when a part is left), so only the commands after the wait wait for the gate; at a submission's first wait nothing is recorded yet and its first submission waits. ev: the gate's host event (vka_dev.c "Gates"): the commands after the wait wait for it too, with the host's writes before it in scope (the CPU's writes before its signal, made after this went to the queue)
 typedef struct { VkCommandBuffer cb; VkEvent ev; } gate_ev_arg;
 static void gate_ev_wait(const void *a) {   // (on the encoder thread when it is on: in order with the calls before)
     gate_ev_arg ga; memcpy(&ga, a, sizeof ga);
