@@ -314,7 +314,11 @@ impl Gestures {
             0 => 0.0,
             t => now_ns.wrapping_sub(t) as f32 / 1e9,
         };
-        if g.count != 0 && g.count == self.last.count && !self.left_slop {
+        if g.count != 0
+            && g.count == self.last.count
+            && !self.left_slop
+            && !matches!(e.kind, TAP | SWIPE)
+        {
             if g.left(&self.down) {
                 self.left_slop = true;
             } else {
@@ -332,7 +336,7 @@ impl Gestures {
             ..PnGestureState::NONE
         };
         if g.count != 0 {
-            if self.last.count == 0 {
+            if self.last.count == 0 || matches!(e.kind, TAP | SWIPE) {
                 self.context += 1;
                 s.kind = TOUCH;
                 self.down = g;
@@ -847,6 +851,19 @@ mod tests {
         assert_eq!(points(&mut s, 16, 3 * S), [(1, END, 640, 360)]);
         assert_eq!(newest(&mut s, 3 * S).kind, CANCEL);
         assert_eq!(newest(&mut s, 4 * S).kind, IDLE);
+    }
+
+    #[test]
+    fn rapid_retap() {
+        let mut s = Screen::NEW;
+        s.set(&[finger(0, 0.5, 0.5)]);
+        assert_eq!(newest(&mut s, S).kind, TOUCH);
+        s.set(&[]);
+        assert_eq!(newest(&mut s, S + MS).kind, TAP);
+        s.set(&[finger(0, 0.5, 0.5)]);
+        assert_eq!(newest(&mut s, S + 2 * MS).kind, TOUCH);
+        s.set(&[]);
+        assert_eq!(newest(&mut s, S + 3 * MS).attributes, DOUBLE_TAP);
     }
 
     #[test]
