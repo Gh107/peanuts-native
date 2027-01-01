@@ -587,5 +587,16 @@ mod tests {
             rt_memory::gident::window_from_range(0x10_1000_0000, 0x11_8000_0000),
             Some((0x10, 2))
         );
+        // Exercise the C hook directly (also satisfies dead_code under lib test builds).
+        let (h, a) = (0x11_0000_0000usize, 0x10_1000_0000usize);
+        dm_gfx_guest_region(h as *mut c_void, 0x8000_0000, c"heap".as_ptr());
+        dm_gfx_guest_region(a as *mut c_void, 0xe000_0000, c"alias".as_ptr());
+        assert_eq!(
+            *GUEST_REGION_BOUNDS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            Some((0x10_1000_0000, 0x11_8000_0000))
+        );
+        assert_eq!(*ARENA_WINDOW.read().unwrap(), Some((0x10, 2)));
     }
 }
