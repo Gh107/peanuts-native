@@ -73,9 +73,10 @@ public final class PressFeel {
         if (s == null) return out;
         for (String part : s.split(",")) {
             if (out.size() == MAX_STEPS) break;
-            String[] f = part.trim().split(":");
+            String[] f = part.trim().split(":", -1);
+            if (f.length != 3) continue;
             int kind = java.util.Arrays.asList(KINDS).indexOf(f[0]);
-            if (kind < 0 || f.length != 3) continue;
+            if (kind < 0) continue;
             try { out.add(new Step(kind, Integer.parseInt(f[1]), out.isEmpty() ? 0 : Integer.parseInt(f[2]))); }
             catch (NumberFormatException e) { /* left out */ }
         }
