@@ -2,6 +2,7 @@ package dev.peanuts.online;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -68,23 +69,52 @@ public final class OnlineLiveCounts {
         return new OnlineLiveCounts(total, map);
     }
 
-    /** Wraps a simple {@code titleId -> playerCount} map (such as OpenPak's {@code /api/v1/status}). */
-    public static OnlineLiveCounts fromTitleMap(Map<String, Integer> raw) {
-        if (raw == null || raw.isEmpty()) return EMPTY;
+    /** Parses Rustendo's public {@code GET /api/games} JSON array using each game's {@code online} field. */
+    public static OnlineLiveCounts parseRustendoGames(List<Object> games) {
+        if (games == null || games.isEmpty()) return EMPTY;
         Map<String, TitleCount> map = new LinkedHashMap<>();
         int sum = 0;
-        for (Map.Entry<String, Integer> e : raw.entrySet()) {
+        for (Object item : games) {
             if (map.size() >= MAX_TITLES) break;
-            String key = e.getKey();
-            Integer val = e.getValue();
-            if (key == null || val == null || !key.matches("[0-9A-Fa-f]{16}")) continue;
-            String tid = key.toUpperCase(Locale.ROOT);
-            int players = Math.max(0, val);
-            map.put(tid, new TitleCount(tid, null, players, 0, 0));
+            Map<String, Object> g = NextendoJson.asObj(item);
+            if (g == null) continue;
+            String rawId = NextendoJson.str(g, "title_id", 16);
+            if (rawId == null || !rawId.matches("[0-9A-Fa-f]{16}")) continue;
+            String tid = rawId.toUpperCase(Locale.ROOT);
+            String name = NextendoJson.text(g, "name", 80);
+            int players = clampInt(NextendoJson.num(g, "online", 0));
+            map.put(tid, new TitleCount(tid, name, players, 0, 0));
             if (sum <= Integer.MAX_VALUE - players) sum += players;
             else sum = Integer.MAX_VALUE;
         }
         return new OnlineLiveCounts(sum, map);
+    }
+
+    /** Wraps a simple {@code titleId -> playerCount} map (such as OpenPak's {@code /api/v1/status}). */
+    public static OnlineLiveCounts fromTitleMap(Map<String, Integer> raw) {
+        return fromTotalAndTitleMap(0, raw);
+    }
+
+    /** Wraps an optional network-wide total alongside a {@code titleId -> playerCount} map. */
+    public static OnlineLiveCounts fromTotalAndTitleMap(int totalOnline, Map<String, Integer> raw) {
+        Map<String, TitleCount> map = new LinkedHashMap<>();
+        int sum = 0;
+        if (raw != null && !raw.isEmpty()) {
+            for (Map.Entry<String, Integer> e : raw.entrySet()) {
+                if (map.size() >= MAX_TITLES) break;
+                String key = e.getKey();
+                Integer val = e.getValue();
+                if (key == null || val == null || !key.matches("[0-9A-Fa-f]{16}")) continue;
+                String tid = key.toUpperCase(Locale.ROOT);
+                int players = Math.max(0, val);
+                map.put(tid, new TitleCount(tid, null, players, 0, 0));
+                if (sum <= Integer.MAX_VALUE - players) sum += players;
+                else sum = Integer.MAX_VALUE;
+            }
+        }
+        int total = Math.max(Math.max(0, totalOnline), sum);
+        if (total == 0 && map.isEmpty()) return EMPTY;
+        return new OnlineLiveCounts(total, map);
     }
 
     private static int clampInt(long v) {

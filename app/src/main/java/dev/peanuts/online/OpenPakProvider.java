@@ -403,7 +403,7 @@ final class OpenPakProvider implements OnlineProvider, CredentialsSignInSheet.Ba
         if (!enabled()) return OnlineLiveCounts.EMPTY;
         long now = System.currentTimeMillis();
         if (liveCachedAt != 0 && now - liveCachedAt < LIVE_COUNTS_TTL_MS) return liveCached;
-        OnlineLiveCounts got = OnlineLiveCounts.fromTitleMap(core(c).fetchLiveCounts());
+        OnlineLiveCounts got = core(c).fetchLiveCountsSnapshot();
         liveCached = got;
         liveCachedAt = now;
         return got;

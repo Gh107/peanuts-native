@@ -9,6 +9,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
@@ -29,12 +30,21 @@ final class NextendoApi {
         Waiting() { super("Nextendo asked to wait"); }
     }
 
-    /** An answer: the HTTP status and the body when it is a JSON object (null otherwise) */
+    /** An answer: the HTTP status, the body when it is a JSON object or array (null otherwise), and optional WWW-Authenticate */
     static final class Reply {
         final int code;
         final Map<String, Object> json;
-        Reply(int code, Map<String, Object> json) { this.code = code; this.json = json; }
+        final List<Object> array;
+        final String wwwAuth;
+        Reply(int code, Map<String, Object> json) { this(code, json, null, null); }
+        Reply(int code, Map<String, Object> json, List<Object> array, String wwwAuth) {
+            this.code = code;
+            this.json = json;
+            this.array = array;
+            this.wwwAuth = wwwAuth;
+        }
         boolean ok() { return code == 200 && json != null; }
+        boolean okArray() { return code == 200 && array != null; }
         /** OAuth's error word ("invalid_grant"), "" none */
         String error() { String e = NextendoJson.str(json, "error", 64); return e == null ? "" : e; }
         /** The refusal's code ("app_suspended", "app_blocked"), else its error word */
@@ -114,9 +124,13 @@ final class NextendoApi {
                 wait.until(now() + s * 1000);
                 log.line(true, route(path) + ": Nextendo's rate limit, nothing is asked for " + s + " s");
             }
+            String wwwAuth = boundHeader(h.getHeaderField("WWW-Authenticate"), 512);
             InputStream in;
             try { in = code < 400 ? h.getInputStream() : h.getErrorStream(); } catch (IOException e) { in = null; }
-            return new Reply(code, NextendoJson.object(read(in)));
+            String raw = read(in);
+            Map<String, Object> obj = NextendoJson.object(raw);
+            List<Object> arr = obj == null ? NextendoJson.array(raw) : null;
+            return new Reply(code, obj, arr, wwwAuth);
         } finally {
             h.disconnect();
         }
@@ -155,10 +169,17 @@ final class NextendoApi {
         final int code;
         final byte[] body;
         final String infoHeader;
+        final Map<String, Object> errorJson;
+        final String wwwAuth;
         BinaryReply(int code, byte[] body, String infoHeader) {
+            this(code, body, infoHeader, null, null);
+        }
+        BinaryReply(int code, byte[] body, String infoHeader, Map<String, Object> errorJson, String wwwAuth) {
             this.code = code;
             this.body = body;
             this.infoHeader = infoHeader;
+            this.errorJson = errorJson;
+            this.wwwAuth = wwwAuth;
         }
         boolean ok() { return code >= 200 && code < 300; }
     }
@@ -197,6 +218,11 @@ final class NextendoApi {
                 return new BinaryReply(code, null, null);
             }
             String info = h.getHeaderField("x-save-info");
+            if (code == 403) {
+                String wwwAuth = boundHeader(h.getHeaderField("WWW-Authenticate"), 512);
+                Map<String, Object> errJson = NextendoJson.object(read(h.getErrorStream()));
+                return new BinaryReply(code, null, info, errJson, wwwAuth);
+            }
             if (code < 200 || code >= 300 || "PUT".equals(method) || "DELETE".equals(method)) {
                 return new BinaryReply(code, null, info);
             }
@@ -238,6 +264,11 @@ final class NextendoApi {
 
     /** A path for the log: without its query (a PID or a search is no business of the log) */
     static String route(String path) { int q = path.indexOf('?'); return q < 0 ? path : path.substring(0, q); }
+
+    private static String boundHeader(String v, int max) {
+        if (v == null || v.isEmpty()) return null;
+        return v.length() > max ? v.substring(0, max) : v;
+    }
 
     /** The body as text, or null when there is none or it is past the limit (then it is no answer at all) */
     private static String read(InputStream in) throws IOException {

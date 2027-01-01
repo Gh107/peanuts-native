@@ -426,6 +426,37 @@ final class OpenPakAccount {
         return parseLiveCounts(r.json);
     }
 
+    OnlineLiveCounts fetchLiveCountsSnapshot() {
+        NextendoApi.Reply r;
+        try { r = api.call("GET", STATUS_PATH, null, null, null); }
+        catch (IOException e) { return OnlineLiveCounts.EMPTY; }
+        if (!r.ok() || r.json == null) return OnlineLiveCounts.EMPTY;
+        return parseLiveCountsSnapshot(r.json);
+    }
+
+    static OnlineLiveCounts parseLiveCountsSnapshot(Map<String, Object> json) {
+        if (json == null) return OnlineLiveCounts.EMPTY;
+        Map<String, Integer> titles = parseLiveCounts(json);
+        int switchTotal = 0;
+        boolean foundSwitch = false;
+        for (Object item : NextendoJson.list(json, "networks")) {
+            Map<String, Object> net = NextendoJson.asObj(item);
+            if (net == null) continue;
+            String ns = NextendoJson.str(net, "namespace", 16);
+            if ("switch".equalsIgnoreCase(ns)) {
+                foundSwitch = true;
+                long p = NextendoJson.num(net, "players", 0);
+                if (p > 0) switchTotal = (int) Math.min(Integer.MAX_VALUE, p);
+                break;
+            }
+        }
+        if (!foundSwitch) {
+            long p = NextendoJson.num(json, "players_online", 0);
+            if (p > 0) switchTotal = (int) Math.min(Integer.MAX_VALUE, p);
+        }
+        return OnlineLiveCounts.fromTotalAndTitleMap(switchTotal, titles);
+    }
+
     static Map<String, Integer> parseLiveCounts(Map<String, Object> json) {
         if (json == null) return Collections.emptyMap();
         Object titles = json.get("titles");

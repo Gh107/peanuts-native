@@ -198,7 +198,7 @@ public final class OpenPakAccountJvmTest {
                 blockedCalled.incrementAndGet();
                 sendJson(ex, 200, "{\"ok\":true}");
             } else if ("/api/v1/status".equals(path)) {
-                sendJson(ex, 200, "{\"players_online\":147,\"titles\":[{\"namespace\":\"switch\",\"title_id\":\"0100152000022000\",\"players\":7}]}");
+                sendJson(ex, 200, "{\"networks\":[{\"namespace\":\"switch\",\"players\":89}],\"players_online\":147,\"titles\":[{\"namespace\":\"switch\",\"title_id\":\"0100152000022000\",\"players\":7}]}");
             } else if ("/api/v1/network/ceiling".equals(path)) {
                 sendJson(ex, 200, ceilingJson);
             } else if ("/api/v1/network/profile".equals(path)) {
@@ -254,9 +254,13 @@ public final class OpenPakAccountJvmTest {
             check(acct.friendAct(uid, NextendoFriends.REMOVE, 88, new Confirmed(NextendoFriends.REMOVE, 88, null)).ok() && removedCalled.get() == 1, "remove ok");
             check(acct.friendAct(uid, NextendoFriends.BLOCK, 88, new Confirmed(NextendoFriends.BLOCK, 88, null)).ok() && blockedCalled.get() == 1, "block ok");
 
-            // Live counts
+            // Live counts (per-title map + network-wide Switch total)
             Map<String, Integer> counts = acct.fetchLiveCounts();
             check(Integer.valueOf(7).equals(counts.get("0100152000022000")), "live counts parsed");
+            OnlineLiveCounts snap = acct.fetchLiveCountsSnapshot();
+            check(snap.totalOnline == 89 && snap.forTitle("0100152000022000").players == 7, "switch network total parsed: " + snap.totalOnline);
+            OnlineLiveCounts fallbackTotal = OpenPakAccount.parseLiveCountsSnapshot(NextendoJson.object("{\"players_online\":42,\"titles\":[]}"));
+            check(fallbackTotal.totalOnline == 42, "players_online fallback parsed: " + fallbackTotal.totalOnline);
 
             // Network profile with ceiling filtering & CA SHA-256 verification
             OpenPakAccount.NetProfile np = acct.fetchNetProfile(1);

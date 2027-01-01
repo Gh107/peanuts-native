@@ -30,6 +30,20 @@ final class NextendoJson {
         }
     }
 
+    /** The text as a JSON array; null when it is no JSON array, or past the limits */
+    @SuppressWarnings("unchecked")
+    static List<Object> array(String text) {
+        if (text == null || text.length() > MAX_CHARS) return null;
+        try {
+            int[] at = {0};
+            Object v = value(text, at, 0);
+            skip(text, at);
+            return at[0] == text.length() && v instanceof List ? (List<Object>) v : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     // ---- Typed reads: a missing field, another type or a longer value is none ----
 
     static String str(Map<String, Object> m, String k, int max) { Object v = m == null ? null : m.get(k); return v instanceof String && ((String) v).length() <= max ? (String) v : null; }
