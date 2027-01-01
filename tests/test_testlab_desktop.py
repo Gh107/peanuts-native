@@ -266,6 +266,14 @@ class DesktopLevelTests(unittest.TestCase):
             f"counts: NEW-FAIL={failed} KNOWN=0 FIXED=0 PASS={passed}",
         )
 
+    def test_manifest_errors(self):
+        from testlab import desktop
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "broken.json"
+            path.write_text("{", encoding="utf-8")
+            with self.assertRaisesRegex(desktop.InputError, "broken.json"):
+                desktop.non_portability_manifest(path, Path(tmp) / "out")
+
     def test_skip_fails_even_with_zero_exit(self):
         report = desktop_report()
         report["results"][0]["status"] = "SKIP"

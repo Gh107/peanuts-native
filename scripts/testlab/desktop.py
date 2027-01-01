@@ -46,7 +46,10 @@ def non_portability_manifest(icd_path: Path, out_dir: Path) -> Path:
     """A copy of a portability driver's manifest (MoltenVK's) that the loader lists without
     VK_KHR_portability_enumeration, which the replay's instance does not enable: the same
     library by its absolute path, with is_portability_driver false. Other manifests pass through."""
-    data = json.loads(Path(icd_path).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(icd_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot read Vulkan ICD {icd_path}: {exc}") from exc
     icd = data.get("ICD") if isinstance(data, dict) else None
     if not isinstance(icd, dict) or not icd.get("is_portability_driver"):
         return Path(icd_path)
