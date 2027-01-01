@@ -481,6 +481,9 @@ public final class SaveStore {
             if (!src.parts.containsKey(DEVICE) && hasFiles(device(save)) && !fromUser(from, src.manifest))   // fromUser
                 throw new IOException(from + " has no device save, but " + device(save) + " has one: restoring only the main save would pair it with another device save, so it is not "
                         + "restored. A backup made by this app holds both");
+            boolean hasContent = false;
+            for (String part : src.parts.keySet()) if (src.manifest.sub(part).files != 0) hasContent = true;
+            if (!hasContent) throw new IOException("the save to restore has no files");
             Restored r = new Restored();
             boolean any = false;
             for (File p : parts(save).values()) {
