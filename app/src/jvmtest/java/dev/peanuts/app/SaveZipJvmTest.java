@@ -58,6 +58,7 @@ public final class SaveZipJvmTest {
         where(t);
         roundTrip(t);
         unpacking(t);
+        changingParts(new File(t, "changingParts"));
         gone();
         System.out.println("ok " + n);
     }
@@ -74,6 +75,25 @@ public final class SaveZipJvmTest {
         if (new File("/").canWrite()) System.err.println("not checked as this user (it may write to /): a folder under / that does not exist is not writable");
         else check(!SaveZip.writable(new File("/nonexistent-root-xyz/a")), "not writable: the nearest existing folder decides");
         check(SaveZip.zipName("040074A01BF12000", "20261108-101010").equals("save-040074A01BF12000-20261108-101010.zip"), "zip name");
+    }
+
+    private static void changingParts(File t) throws IOException {
+        File bk = new File(t, "backups");
+        // Introduce a new save part between the first scan and verification, without a timing race.
+        File changing = new File(t, "changing") {
+            private static final long serialVersionUID = 1L;
+            int scans;
+            @Override public String[] list() {
+                if (++scans == 2) {
+                    try { write(new File(SaveStore.device(this), "new"), "created during copy"); }
+                    catch (IOException e) { throw new AssertionError(e); }
+                }
+                return super.list();
+            }
+        };
+        write(new File(changing, "slot"), "one");
+        try { SaveStore.backupRunning(changing, bk, "running"); check(false, "a new device save invalidates the snapshot"); }
+        catch (IOException expected) { n++; }
     }
 
     static void roundTrip(File t) throws IOException {
