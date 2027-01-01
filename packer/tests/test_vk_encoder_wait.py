@@ -97,7 +97,9 @@ static void submission(unsigned parts, unsigned most) {
         calls(handle(p.part), p.calls / 2, p.calls - p.calls / 2);
         if (p.part + 1 == parts) break;
         part_arg n = {p.part + 1, 0};
-        assert(vka_enc_part(handle(n.part), submit, &p, begin, &n, sizeof p)); p = n;
+        assert(vka_enc_part(handle(n.part), submit, &p, begin, &n, sizeof p));
+        assert(of(handle(n.part))->begun);   // replay can check the result before publishing this buffer
+        p = n;
     }
     vka_enc_stop(); assert(!vka_enc_on()); submit(&p);   // the last part: the replay thread's, once every call is made
     assert(atomic_load(&g_submitted) == parts);

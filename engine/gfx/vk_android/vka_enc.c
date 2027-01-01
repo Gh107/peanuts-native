@@ -559,7 +559,8 @@ int vka_enc_part(VkCommandBuffer next, void (*submit)(const void *), const void 
     BEGIN(r_call, E_SUBMIT, A8(n)); r->fn = submit; r->turn = g_parts++; cpy(&at, a, n); END();
     if (g_two) { flush_pub(); L = L == g_lane ? g_lane + 1 : g_lane; }
     vka_enc_call(begin, b, n);
-    atomic_store(&g_ecb, next); flush_pub();   // (the part's submit handed over at once)
+    wait_tail(L, L->ph);   // begin's result belongs to the caller. With two lanes the previous submit can still run.
+    atomic_store(&g_ecb, next);
     return 1;
 }
 // Nothing is being recorded, and the GPU is done with a submission whose parts were recorded into cb and more: each is reset now, by the thread that has its pool.

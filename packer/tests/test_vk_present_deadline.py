@@ -106,7 +106,7 @@ static struct { VkResult (*vkQueueSubmit)(int, int, const void *, int);
 typedef struct { double period, hold; uint64_t ticket; } item;
 static void exercise(void) {
     item value = {1. / 120, hold, ticket}; const item *it = &value;
-    uint32_t idx = 0; unsigned k = 0; int si = 0; VkResult r;
+    uint32_t idx = 0; unsigned k = 0; int si = 0; VkResult r, pr = 0;
 '''
         body = '\n    test_now += wait_delay;\n' + tail + '\n    (void)pr;\n}\n'
         cases = r'''
@@ -324,7 +324,6 @@ static int present(VkResult submit) {
 ''' + wait + r'''
     (void)rb_fw;
     int rs_lock = 0;
-    VkResult pr = VK_SUCCESS;
 ''' + begin + r'''
     (void)t0;
 ''' + cpu + r'''
@@ -376,6 +375,12 @@ int main(void) {
         start = replay.index('    VkResult begin = vk.vkBeginCommandBuffer(g_slot[k].cb')
         resume_at = replay.index('    VkResult begin = g_cb ?', start)
         resume = replay[resume_at:replay.index('    vka_enc_start(g_cb);', resume_at)]
+        arg = replay.index('typedef struct { VkCommandBuffer cb; uint32_t q;')
+        part = replay.index('static void part_begin(')
+        part_begin = replay[arg:replay.index('\n', arg)] + '\n' + replay[part:replay.index('\n}', part) + 2]
+        args = replay.index('    VkResult begin;', replay.index('static void chunk(void)'))
+        switch = replay.index('    if (!vka_enc_part(', args)
+        chunk = replay[args:replay.index('    uint32_t part =', args)] + replay[switch:replay.index('    g_chunk_d0 =', switch)]
         replay = replay[start:replay.index('    vka_gbar_cb(g_cb);', start)]
         frame = (ROOT / 'engine/gfx/vk_android/vka_framegen.c').read_text(encoding='utf-8')
         start = frame.index('    VkCommandBuffer cb = F.fr[k].cb;')
@@ -384,8 +389,10 @@ int main(void) {
         end = frame[stop:frame.index('    VkPipelineStageFlags st', stop)]
         self.run_slot(r"""#include <vulkan/vulkan_core.h>
 #include <assert.h>
-static struct { VkCommandBuffer cb; } g_slot[1];
-static VkCommandBuffer g_cb;
+#include <stdbool.h>
+#include <string.h>
+static struct { VkCommandBuffer cb; int wait; } g_slot[1];
+static VkCommandBuffer g_cb, draw_cb;
 static int g_rc_rec, lost, submits, logs;
 #define VRED_ONCE(...) do { static int seen; if (!seen++) logs++; } while (0)
 static VkResult fail_begin, fail_end;
@@ -401,7 +408,24 @@ static void replay(void) {
     int k = 0;
 """ + replay + r"""
 }
-#define vka_draw_cb_switch(cb) ((void)(cb))
+#define vka_draw_cb_switch(cb) (draw_cb = (cb))
+static int stamps, stops, parts;
+#define pn_vkb_times_stamp(cb, q, top) ((void)(cb), stamps++)
+""" + part_begin + r"""
+#define gate_take() 0
+#define vka_enc_part(...) 0
+#define part_submit(pa) ((void)(pa))
+#define vka_enc_stop() (stops++)
+#define vka_queue_idle() 1
+#define SLOT_IDLE 2
+#define pn_vkb_work_ends(...) ((void)0)
+#define vka_qtrace(...) ((void)0)
+#define vka_gbar_cb(cb) ((void)(cb))
+#define vka_gp_part(cb) (parts++)
+static void chunk(VkCommandBuffer next) {
+    unsigned k = 0;
+""" + chunk + r"""
+}
 static int resume(void) {
 """ + resume + r"""
     return 1;
@@ -415,6 +439,7 @@ complete:
 }
 int main(void) {
     g_slot[0].cb = (VkCommandBuffer)(uintptr_t)1;
+    g_cb = g_slot[0].cb;
     g_rc_rec = 1; fail_begin = VK_ERROR_DEVICE_LOST;
     replay(); assert(!g_cb && !g_rc_rec && lost && logs == 1);
     fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -427,6 +452,16 @@ int main(void) {
     assert(!generate() && !submits);
     fail_end = VK_SUCCESS;
     assert(generate() && submits == 1);
+    VkCommandBuffer next = (VkCommandBuffer)(uintptr_t)2;
+    draw_cb = g_cb;
+    fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
+    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 1 && lost == 1);
+    draw_cb = g_cb = g_slot[0].cb;
+    fail_begin = VK_ERROR_DEVICE_LOST;
+    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 2 && lost == 2);
+    draw_cb = g_cb = g_slot[0].cb;
+    fail_begin = VK_SUCCESS;
+    chunk(next); assert(g_cb == next && draw_cb == next && stamps == 1 && parts == 1 && stops == 2);
 }
 """)
 

@@ -409,6 +409,7 @@ static int present_one(const pq_item *it) {
     if (rb) vka_rb_record(cb);   // texture readback: a companion's queued copies ride in this command buffer (above)
     r = vk.vkEndCommandBuffer(cb);
     if (rs_lock) pthread_mutex_unlock(&vka_rs_mu);   // (above)
+    VkResult pr = VK_SUCCESS;
     if (r) goto complete;
     VkSemaphore ws[2] = {g_fr[k].acq, V.tl}; uint64_t wv[2] = {0, it->fence}; VkPipelineStageFlags st[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};   // the image's first barrier is ALL_COMMANDS
     VkTimelineSemaphoreSubmitInfo ti = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, .waitSemaphoreValueCount = 2, .pWaitSemaphoreValues = wv, .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = wv};
@@ -493,7 +494,6 @@ static int present_one(const pq_item *it) {
     uint64_t th1 = now_ns();
     int own = g_sc.own_queue && PRES_LIVE_BOOL(present_queue, 1);   // DM_VK_PRESENT_QUEUE: keep V.qmu free while vkQueuePresentKHR waits in Android
     if (own) pthread_mutex_unlock(&V.qmu);
-    VkResult pr = r;
     if (!r) {
         // The desired time (rt-scheduler present_time.rs), chosen after the GPU, gate and queue waits and the submission
         int nxhost_fps_limit_get(void) __attribute__((weak));

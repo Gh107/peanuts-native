@@ -338,7 +338,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     VkResult begin = vk.vkBeginCommandBuffer(g_slot[k].cb, &g_once);
     if (begin) VRED_ONCE("begin replay recording failed: %d", begin);
     if (begin == VK_ERROR_DEVICE_LOST) vka_device_lost("begin replay");
-    if (begin) { g_rc_rec = 0; return; }
+    if (begin) { g_rc_rec = 0; g_cb = VK_NULL_HANDLE; return; }
     g_cb = g_slot[k].cb;
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     int gpu_time_job = 1;
@@ -363,7 +363,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     g_chunk_next = pn_vkb_chunk_next(g_profile_split > 0 || (g_diag & PN_VKB_DIAG_TAIL), g_cb != VK_NULL_HANDLE, g_nx >= NCHUNK, g_chunks.draws, g_chunks.limit, g_sub_cp, g_chunk_d0);
     g_t_begin += now_ns() - tb0;
 }
-typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate, cut; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next; cut: see g_cut_due
+typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate, cut; VkResult *result; } part_arg;   // q: the part's bottom (part_submit) or top (part_begin) timestamp query, UINT32_MAX = none; gate: see g_gate_next; cut: see g_cut_due
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
 static int g_cut_due;   // DM_NVN_TAIL_RELEASE: the part that ends is the last in front of the frame's tail, and the GPU signals that it is done (rt-vk-backend tail.rs)
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
@@ -377,7 +377,12 @@ static void part_submit(const void *a) {   // the part ends and goes to the queu
 static void part_begin(const void *a) {
     part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;   // (reset ahead, or by its begin)
     VkResult begin = vk.vkBeginCommandBuffer(cb, &g_once);
-    if (begin) { VRED_ONCE("begin replay part failed: %d", begin); return; }
+    *pa.result = begin;
+    if (begin) {
+        VRED_ONCE("begin replay part failed: %d", begin);
+        if (begin == VK_ERROR_DEVICE_LOST) vka_device_lost("begin replay part");
+        return;
+    }
     pn_vkb_times_stamp(cb, pa.q, true);
 }
 static _Atomic uint64_t g_cur_fence;   // the fence of the submission being replayed, reserved before it (vka_worker.c); 0 = reserved at its commit
@@ -398,7 +403,8 @@ static void chunk(void) {
     uint64_t t_work = pn_vkb_work_begins();
     VkCommandBuffer next = g_slot[k].x[g_nx++];
     // The part's bottom and the next part's top timestamps (the slot's queries were reset at the submission's start, in its first part)
-    part_arg pe = {g_cb, 0, gate_take(), 0}, pb = {next, 0, 0, 0};
+    VkResult begin;
+    part_arg pe = {.cb = g_cb, .gate = gate_take()}, pb = {.cb = next, .result = &begin};
     uint32_t part = pn_vkb_times_next_part(k, &pe.q, &pb.q);
     if (PN_SCHED(pn_sched_latency_on(), 0)) PN_SCHED(pn_sched_latency_draw(g_stat_draws, now_ns()), (void)0);
     if (EXEC_DBG(PN_DBG_PARTLOG) && EXEC_LIVE(partlog, 0)) { char zb[400]; vka_rp_zstats(zb, sizeof zb);
@@ -413,8 +419,16 @@ static void chunk(void) {
     vka_shadow_mark_pending(atomic_load_explicit(&g_cur_fence, memory_order_acquire));
     if (g_cut_due) { host_barrier(g_cb); pe.cut = pn_vkb_tail_cut(g_cb, atomic_load_explicit(&g_cur_fence, memory_order_acquire)); g_cut_due = 0; }
     if (vka_gp_active) vka_gp_mark(g_cb, "part end", 0);   // (the last pass's time would count as the wait for the next part)
-    if (vka_enc_part(next, part_submit, &pe, part_begin, &pb, sizeof pe)) {}   // The encoder ends, submits and begins the next part in order while replay continues.
-    else { part_submit(&pe); part_begin(&pb); }
+    if (!vka_enc_part(next, part_submit, &pe, part_begin, &pb, sizeof pe)) { part_submit(&pe); part_begin(&pb); }
+    if (begin) {
+        vka_enc_stop();
+        g_cb = VK_NULL_HANDLE;
+        vka_draw_cb_switch(VK_NULL_HANDLE);
+        // The earlier parts have no final submit to fence them before the CPU runs the effects.
+        if (!vka_queue_idle()) g_slot[k].wait = SLOT_IDLE;
+        pn_vkb_work_ends(PN_VKB_WORK_PARTS, t_work);
+        return;
+    }
     vka_qtrace(QT_PART, S.serial, atomic_load_explicit(&g_cur_fence, memory_order_acquire), 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
