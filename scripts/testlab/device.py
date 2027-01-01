@@ -295,7 +295,9 @@ def build_device_cli(
     )
     if proc.returncode != 0:
         return False, None, None, "rust static lib build failed"
-    release = repo / "crates" / "target" / "aarch64-linux-android" / "release-host"
+    from .desktop import target_dir
+
+    release = target_dir(repo, cargo_env) / "aarch64-linux-android" / "release-host"
     libs = {"rt_host": release / "librt_host.a"}   # the Rust core in one static library (app/host/CMakeLists.txt PN_RT_HOST_LIB)
     missing = [name for name, path in libs.items() if not path.is_file()]
     if missing:

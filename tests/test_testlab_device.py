@@ -1083,6 +1083,22 @@ class DeviceRunCliTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("--filter and --save-baseline", stderr.getvalue())
 
+    def test_cargo_output(self):
+        from testlab import device
+        from unittest.mock import patch, Mock
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            archive = repo / "cache/aarch64-linux-android/release-host/librt_host.a"
+            archive.parent.mkdir(parents=True)
+            archive.touch()
+            with (patch.object(device, "find_android_sdk", return_value=(repo, repo)),
+                  patch.object(device, "_find_executable", return_value="tool"),
+                  patch.object(device, "_ndk_tool", return_value=archive),
+                  patch.object(device, "_run_logged", side_effect=[Mock(returncode=0), Mock(returncode=1)]) as run):
+                device.build_device_cli(repo, repo / "log", {"CARGO_TARGET_DIR": "cache"})
+            self.assertIn(f"-DPN_RT_HOST_LIB={archive.as_posix()}", run.call_args.args[0])
+
     def test_missing_adb_exits_2_before_build(self):
         stderr = io.StringIO()
         with (
