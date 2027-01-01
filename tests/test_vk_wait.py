@@ -70,7 +70,7 @@ int main(void) {
 """
         replay = (VK / "vka_exec.c").read_text(encoding="utf-8").split("void vka_rp_sub_begin(")[1]
         self.assertLess(replay.index("if (!slot_ready(k))"), replay.index("g_slot_i++;"))
-        self.assertLess(replay.index("g_slot_i++;"), replay.index("vk.vkBeginCommandBuffer"))
+        self.assertLess(replay.index("g_slot_i++;"), replay.index("pn_vkb_replay_begin(g_slot[k].cb"))
         for file, fence in [("vka_framegen.c", "fe"), ("vka_tex.c", "fence")]:
             code = (VK / file).read_text(encoding="utf-8")
             self.assertRegex(code, rf"!vka_wait_private\({fence}, .*?\)\) return;")

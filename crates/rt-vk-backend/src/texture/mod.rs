@@ -67,6 +67,7 @@ pub use pool::*;
 pub use read::*;
 pub use registry::*;
 pub use samplers::*;
+pub use slot::{pn_vkb_part_begin, pn_vkb_replay_begin, pn_vkb_replay_resume};
 pub(crate) use scale_marks::stalled as scale_changes_stalled;
 pub(crate) use scratch::{key_ahead, vertex_format};
 pub use tiled_wb::*;

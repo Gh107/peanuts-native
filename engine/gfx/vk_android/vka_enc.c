@@ -552,14 +552,13 @@ int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
     BEGIN(r_call, E_CALL, A8(n)); r->fn = fn; cpy(&at, arg, n); END();
     return 1;
 }
-// The part in progress ends (vka_exec.c chunk): submit(a) hands it to the queue, and the replay thread goes on in next, which begin(b) makes ready. With two encoder
-// threads next is the other's, from the other command pool. 0 = the encoder is off: the caller does both itself
+// With two lanes the next part begins in the other pool while the previous submit can still run.
 int vka_enc_part(VkCommandBuffer next, void (*submit)(const void *), const void *a, void (*begin)(const void *), const void *b, size_t n) {
     VkCommandBuffer cb = atomic_load_explicit(&g_ecb, memory_order_relaxed); if (!cb) return 0;
     BEGIN(r_call, E_SUBMIT, A8(n)); r->fn = submit; r->turn = g_parts++; cpy(&at, a, n); END();
     if (g_two) { flush_pub(); L = L == g_lane ? g_lane + 1 : g_lane; }
     vka_enc_call(begin, b, n);
-    wait_tail(L, L->ph);   // begin's result belongs to the caller. With two lanes the previous submit can still run.
+    wait_tail(L, L->ph);   // The caller needs the result of begin(b) before it can record into next.
     atomic_store(&g_ecb, next);
     return 1;
 }

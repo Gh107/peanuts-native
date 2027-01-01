@@ -10465,6 +10465,32 @@ const void *pn_vkb_scratch_depth(void *cmd,
                                  bool keep);
 
 /**
+ * Begin a replay submission. Only a successfully recording buffer may be published.
+ *
+ * # Safety
+ * The command buffer is idle and exclusively owned. The callback is valid on this thread.
+ */
+void *pn_vkb_replay_begin(void *command, void (*lost)(const char*));
+
+/**
+ * Start the next part on its pool's thread. A failed begin has no top timestamp.
+ *
+ * # Safety
+ * As for pn_vkb_replay_begin, with a reserved timestamp query or UINT32_MAX.
+ */
+void *pn_vkb_part_begin(void *command, uint32_t query, void (*lost)(const char*));
+
+/**
+ * Resume after a mid-submission wait. A nonzero pool replaces the previous buffer without touching it.
+ *
+ * # Safety
+ * The caller owns the idle command buffer or the replacement pool and may call lost on this thread.
+ */
+void *pn_vkb_replay_resume(void *command,
+                           uint64_t pool,
+                           void (*lost)(const char*));
+
+/**
  * Rendered levels whose storage another thread is giving back, so that the GPU has no address for it: read back and written by the
  * CPU, before the submission that rendered them ends. The levels written, by bit.
  *

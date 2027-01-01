@@ -4,8 +4,9 @@
 //! Allocate the command buffer last. Failure then never frees from an existing pool.
 
 use super::vk::{self, CommandBufferInfo, CommandPoolInfo, Create, FenceInfo, Handle, Vk};
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null;
+use std::sync::atomic::AtomicI32;
 
 vk::info!(SemaphoreInfo = 9 { flags: u32, });
 pub(super) type Destroy = unsafe extern "C" fn(Handle, u64, *const c_void);
@@ -174,6 +175,123 @@ mod tests {
     }
 }
 
+/// Replay pools allow implicit reset on begin. A failed wait needs a fresh buffer instead.
+struct Replay {
+    device: Handle,
+    allocate: unsafe extern "C" fn(Handle, *const CommandBufferInfo, *mut Handle) -> i32,
+    begin: unsafe extern "C" fn(Handle, *const vk::BeginInfo) -> i32,
+}
+
+impl Replay {
+    fn driver() -> Option<Self> {
+        let t = super::tex()?;
+        Some(Self {
+            device: t.dev.device,
+            allocate: t.vk.allocate_command_buffers,
+            begin: t.vk.begin_command_buffer,
+        })
+    }
+
+    /// # Safety
+    /// The caller owns the command buffer or replacement pool and may call lost on this thread.
+    unsafe fn record(
+        &self,
+        mut command: Handle,
+        pool: u64,
+        what: &CStr,
+        said: &AtomicI32,
+        lost: unsafe extern "C" fn(*const c_char),
+    ) -> Handle {
+        const DEVICE_LOST: i32 = -4;
+        let mut result = 0;
+        if pool != 0 {
+            let info = CommandBufferInfo {
+                pool,
+                count: 1,
+                ..Default::default()
+            };
+            // SAFETY: one primary buffer from the caller's pool.
+            result = unsafe { (self.allocate)(self.device, &info, &mut command) };
+        }
+        if result == 0 {
+            let info = vk::BeginInfo {
+                flags: vk::ONE_TIME_SUBMIT,
+                ..Default::default()
+            };
+            // SAFETY: the caller's completed buffer or the new one, never a failed allocation's output.
+            result = unsafe { (self.begin)(command, &info) };
+        }
+        if result == 0 {
+            return command;
+        }
+        crate::diag::red_once(said, || {
+            format!("{} failed: {result}", what.to_string_lossy())
+        });
+        if result == DEVICE_LOST {
+            // SAFETY: the description lives through this call, even when the diagnostic was suppressed.
+            unsafe { lost(what.as_ptr()) };
+        }
+        std::ptr::null_mut()
+    }
+}
+
+/// Begin a replay submission. Only a successfully recording buffer may be published.
+///
+/// # Safety
+/// The command buffer is idle and exclusively owned. The callback is valid on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_replay_begin(
+    command: *mut c_void,
+    lost: unsafe extern "C" fn(*const c_char),
+) -> *mut c_void {
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    let Some(driver) = Replay::driver() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the caller's idle buffer and callback.
+    unsafe { driver.record(command, 0, c"begin replay recording", &SAID, lost) }
+}
+
+/// Start the next part on its pool's thread. A failed begin has no top timestamp.
+///
+/// # Safety
+/// As for pn_vkb_replay_begin, with a reserved timestamp query or UINT32_MAX.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_part_begin(
+    command: *mut c_void,
+    query: u32,
+    lost: unsafe extern "C" fn(*const c_char),
+) -> *mut c_void {
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    let Some(driver) = Replay::driver() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the caller's idle buffer and callback.
+    let cmd = unsafe { driver.record(command, 0, c"begin replay part", &SAID, lost) };
+    if !cmd.is_null() {
+        crate::exec::times::pn_vkb_times_stamp(cmd, query, true);
+    }
+    cmd
+}
+
+/// Resume after a mid-submission wait. A nonzero pool replaces the previous buffer without touching it.
+///
+/// # Safety
+/// The caller owns the idle command buffer or the replacement pool and may call lost on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_replay_resume(
+    command: *mut c_void,
+    pool: u64,
+    lost: unsafe extern "C" fn(*const c_char),
+) -> *mut c_void {
+    static SAID: AtomicI32 = AtomicI32::new(0);
+    let Some(driver) = Replay::driver() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: the caller's buffer or pool and callback.
+    unsafe { driver.record(command, pool, c"resume replay recording", &SAID, lost) }
+}
+
 /// Presentation and frame generation both reset the submission fence last.
 pub(super) struct Recording {
     pub reset_fences: unsafe extern "C" fn(Handle, u32, *const u64) -> i32,
@@ -236,6 +354,68 @@ mod recording_tests {
         begin,
         reset_fences: fences,
     };
+    #[test]
+    fn replay_reports_device_loss_even_after_a_previous_failure() {
+        use std::sync::atomic::Ordering::Relaxed;
+        static LOST: AtomicI32 = AtomicI32::new(0);
+        unsafe extern "C" fn lost(what: *const c_char) {
+            // SAFETY: record passes the static description below.
+            assert_eq!(unsafe { CStr::from_ptr(what) }, c"resume replay recording");
+            LOST.fetch_add(1, Relaxed);
+        }
+        unsafe extern "C" fn allocate(
+            d: Handle,
+            info: *const CommandBufferInfo,
+            out: *mut Handle,
+        ) -> i32 {
+            // SAFETY: record supplies one allocation request and output slot.
+            unsafe {
+                assert_eq!(((*info).pool, (*info).count), (7, 1));
+                *out = d;
+            }
+            call(d, "allocate")
+        }
+        unsafe extern "C" fn start(cmd: Handle, info: *const vk::BeginInfo) -> i32 {
+            // SAFETY: record passes a live begin structure.
+            assert_eq!(unsafe { (*info).flags }, vk::ONE_TIME_SUBMIT);
+            if call(cmd, "begin") == 0 { 0 } else { -4 }
+        }
+        let mut f = Fake::default();
+        let device = (&raw mut f).cast();
+        let driver = Replay {
+            device,
+            allocate,
+            begin: start,
+        };
+        let said = AtomicI32::new(0);
+        // SAFETY: the old buffer is unused for replacement. All other handles point to the fixture.
+        let resume = |pool| unsafe {
+            let old = if pool == 0 {
+                device
+            } else {
+                std::ptr::null_mut()
+            };
+            driver.record(old, pool, c"resume replay recording", &said, lost)
+        };
+        f.fail = "allocate";
+        assert!(resume(7).is_null());
+        assert_eq!(f.calls, ["allocate"]);
+        assert_eq!(LOST.load(Relaxed), 0);
+        f.fail = "begin";
+        assert!(resume(0).is_null());
+        assert!(resume(7).is_null());
+        assert_eq!(LOST.load(Relaxed), 2);
+        f.fail = "";
+        assert_eq!(resume(7), device);
+        assert_eq!(resume(0), device);
+        assert_eq!(
+            f.calls,
+            [
+                "allocate", "begin", "allocate", "begin", "allocate", "begin", "begin"
+            ]
+        );
+    }
+
     #[test]
     fn recording_stops_at_each_failure_and_can_restart() {
         let order = ["reset", "begin", "fences"];

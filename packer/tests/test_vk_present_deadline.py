@@ -372,13 +372,13 @@ int main(void) {
 
     def test_replay_and_frame_generation_do_not_publish_invalid_recordings(self):
         replay = (ROOT / 'engine/gfx/vk_android/vka_exec.c').read_text(encoding='utf-8')
-        start = replay.index('    VkResult begin = vk.vkBeginCommandBuffer(g_slot[k].cb')
-        resume_at = replay.index('    VkResult begin = g_cb ?', start)
+        start = replay.index('    g_cb = pn_vkb_replay_begin(g_slot[k].cb')
+        resume_at = replay.index('    g_cb = pn_vkb_replay_resume(', start)
         resume = replay[resume_at:replay.index('    vka_enc_start(g_cb);', resume_at)]
         arg = replay.index('typedef struct { VkCommandBuffer cb; uint32_t q;')
         part = replay.index('static void part_begin(')
         part_begin = replay[arg:replay.index('\n', arg)] + '\n' + replay[part:replay.index('\n}', part) + 2]
-        args = replay.index('    VkResult begin;', replay.index('static void chunk(void)'))
+        args = replay.index('    part_arg pe =', replay.index('static void chunk(void)'))
         switch = replay.index('    if (!vka_enc_part(', args)
         chunk = replay[args:replay.index('    uint32_t part =', args)] + replay[switch:replay.index('    g_chunk_d0 =', switch)]
         replay = replay[start:replay.index('    vka_gbar_cb(g_cb);', start)]
@@ -393,24 +393,34 @@ int main(void) {
 #include <string.h>
 static struct { VkCommandBuffer cb; int wait; } g_slot[1];
 static VkCommandBuffer g_cb, draw_cb;
-static int g_rc_rec, lost, submits, logs;
-#define VRED_ONCE(...) do { static int seen; if (!seen++) logs++; } while (0)
+static int g_rc_rec, lost, submits, stamps, stops, parts;
 static VkResult fail_begin, fail_end;
-#define vka_device_lost(x) (lost++)
+static uint64_t g_pool = 7, requested_pool;
+static void vka_device_lost(const char *what) { (void)what; lost++; }
 #define pn_vkb_slot_begin(...) fail_begin
-#define vkBeginCommandBuffer(cb,info) begin_fn()
 #define vkEndCommandBuffer(cb) end_fn(cb)
-static VkResult start(void) { return fail_begin; }
 static VkResult stop(VkCommandBuffer cb) { (void)cb; return fail_end; }
-static struct { VkResult (*begin_fn)(void); VkResult (*end_fn)(VkCommandBuffer); } vk = {start, stop};
+static struct { VkResult (*end_fn)(VkCommandBuffer); } vk = {stop};
+static VkCommandBuffer pn_vkb_replay_begin(VkCommandBuffer cb, void (*lost_fn)(const char *)) {
+    if (fail_begin == VK_ERROR_DEVICE_LOST) lost_fn("begin");
+    return fail_begin ? VK_NULL_HANDLE : cb;
+}
+static VkCommandBuffer pn_vkb_part_begin(VkCommandBuffer cb, uint32_t q, void (*lost_fn)(const char *)) {
+    (void)q;
+    cb = pn_vkb_replay_begin(cb, lost_fn);
+    if (cb) stamps++;
+    return cb;
+}
+static VkCommandBuffer pn_vkb_replay_resume(VkCommandBuffer cb, uint64_t pool, void (*lost_fn)(const char *)) {
+    requested_pool = pool;
+    return pn_vkb_replay_begin(cb, lost_fn);
+}
 static struct { struct { VkCommandBuffer cb; } fr[1]; } F;
 static void replay(void) {
     int k = 0;
 """ + replay + r"""
 }
 #define vka_draw_cb_switch(cb) (draw_cb = (cb))
-static int stamps, stops, parts;
-#define pn_vkb_times_stamp(cb, q, top) ((void)(cb), stamps++)
 """ + part_begin + r"""
 #define gate_take() 0
 #define vka_enc_part(...) 0
@@ -426,7 +436,7 @@ static void chunk(VkCommandBuffer next) {
     unsigned k = 0;
 """ + chunk + r"""
 }
-static int resume(void) {
+static int resume(VkResult r) {
 """ + resume + r"""
     return 1;
 }
@@ -440,25 +450,30 @@ complete:
 int main(void) {
     g_slot[0].cb = (VkCommandBuffer)(uintptr_t)1;
     g_cb = g_slot[0].cb;
-    g_rc_rec = 1; fail_begin = VK_ERROR_DEVICE_LOST;
-    replay(); assert(!g_cb && !g_rc_rec && lost && logs == 1);
+    fail_begin = VK_ERROR_DEVICE_LOST;
+    replay(); assert(!g_cb && !g_rc_rec && lost == 1);
     fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
-    replay(); assert(!g_cb && logs == 1);
-    g_cb = g_slot[0].cb;
-    assert(!resume() && !g_cb && logs == 2);
+    replay(); assert(!g_cb && !g_rc_rec && lost == 1);
+    draw_cb = g_cb = g_slot[0].cb;
+    assert(!resume(VK_TIMEOUT) && requested_pool == g_pool && !g_cb && !draw_cb && lost == 1);
+    draw_cb = g_cb = g_slot[0].cb;
+    fail_begin = VK_ERROR_DEVICE_LOST;
+    assert(!resume(VK_SUCCESS) && !requested_pool && !g_cb && !draw_cb && lost == 2);
+    fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
     assert(!generate() && !submits);
     fail_begin = VK_SUCCESS; fail_end = VK_ERROR_OUT_OF_HOST_MEMORY;
-    replay(); assert(g_cb == g_slot[0].cb);
+    replay(); assert(g_cb == g_slot[0].cb && g_rc_rec);
+    assert(resume(VK_SUCCESS) && g_cb == g_slot[0].cb && lost == 2);
     assert(!generate() && !submits);
     fail_end = VK_SUCCESS;
     assert(generate() && submits == 1);
     VkCommandBuffer next = (VkCommandBuffer)(uintptr_t)2;
     draw_cb = g_cb;
     fail_begin = VK_ERROR_OUT_OF_HOST_MEMORY;
-    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 1 && lost == 1);
+    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 1 && lost == 2);
     draw_cb = g_cb = g_slot[0].cb;
     fail_begin = VK_ERROR_DEVICE_LOST;
-    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 2 && lost == 2);
+    chunk(next); assert(!g_cb && !draw_cb && !stamps && !parts && stops == 2 && lost == 3);
     draw_cb = g_cb = g_slot[0].cb;
     fail_begin = VK_SUCCESS;
     chunk(next); assert(g_cb == next && draw_cb == next && stamps == 1 && parts == 1 && stops == 2);
