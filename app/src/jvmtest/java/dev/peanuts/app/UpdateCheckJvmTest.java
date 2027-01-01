@@ -49,6 +49,8 @@ public final class UpdateCheckJvmTest {
         eq("", md("  \r\n "), "blank body");
         eq("HEADING1 HEADING2 HEADING3 PARAGRAPH0", kinds("# One\n## Two ##\n### Three\nText"), "headings, closing hashes");
         eq("Two", md("## Two ##"), "closing hashes go");
+        eq("C#", md("## C#"), "literal trailing hash");
+        eq("C#", md("## C# ##"), "optional closing hashes");
         eq("a b\nc", md("a\nb\n\nc"), "lines joined, blank lines split paragraphs");
         eq("a\nb", md("a\r\n\r\nb"), "CRLF");
         eq("• one\n• two\n  • nested\n• three", md("- one\n* two\n  - nested\n+ three"), "bullets and nesting");
