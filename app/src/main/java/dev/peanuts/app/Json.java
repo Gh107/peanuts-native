@@ -117,6 +117,7 @@ final class Json {
             else break;
         }
         String n = s.substring(st, i);
+        if (!n.matches("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")) throw err("bad number " + n);
         try { return real ? (Object) Double.parseDouble(n) : (Object) Long.parseLong(n); }
         catch (NumberFormatException x) { throw err("bad number " + n); }
     }

@@ -184,6 +184,11 @@ public final class UpdateCheckJvmTest {
     }
 
     public static void main(String[] args) throws java.io.IOException {
+        for (String bad : new String[] {"01", "1.", "-.5"}) {
+            try { Json.parse(bad); throw new AssertionError("accepted " + bad); }
+            catch (IllegalArgumentException expected) { /* malformed JSON */ }
+        }
+        eq(-125.0, Json.parse("-1.25e+2"), "signed exponent");
         if (args.length == 2 && args[0].equals("sources")) {   // sources <Forgejo fixture>
             sources(args[1]);
             System.out.println("ok " + n);
