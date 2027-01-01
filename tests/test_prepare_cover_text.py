@@ -1,5 +1,5 @@
 """The line under the count of the Preparing shaders screen (dev.peanuts.ui.PrepareCover). One screen stands over both things a start can wait for
-(engine/gfx/vk_android/vka_pso.c vka_pso_prepare_launch): the shader parts of the game's programs, once per driver and minutes for a large game (pp_prepare),
+(crates/rt-vk-backend/src/diag/host/replay_pipelines.rs vka_pso_prepare_launch): the shader parts of the game's programs, once per driver and minutes for a large game (pp_prepare),
 and the pipelines the runs before used, at every start from the second on while Learn shaders while playing is on, its default (sw_wait_hot). So the line
 must not promise that it happens once (#3840), and the players' pages quote the line as the app shows it."""
 import re

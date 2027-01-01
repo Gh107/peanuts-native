@@ -16,7 +16,7 @@ CONTRACT = JAVA / 'dev/peanuts/shaders/ShaderWatch.java'
 BRIDGE = JAVA / 'dev/peanuts/Bridge.java'
 GAME = JAVA / 'dev/peanuts/app/GameActivity.java'
 JVM_TEST = REPO / 'app/src/jvmtest/java/dev/peanuts/shaders/HostCountsJvmTest.java'
-PSO = REPO / 'engine/gfx/vk_android/vka_pso.c'
+PSO = REPO / 'crates/rt-vk-backend/src/diag/host/replay_pipelines.rs'
 JNI = REPO / 'crates/rt-vk-backend/src/pipeline/shaderwatch.rs'
 PREWARM = REPO / 'crates/rt-pso/src/prewarm'
 THREADS = REPO / 'crates/rt-vk-backend/src/pipeline/prewarm.rs'
@@ -90,8 +90,8 @@ class OffMeansOff(unittest.TestCase):
 
     def test_the_switch_is_the_environment(self):
         # PN_SHADERWATCH reaches the replay through rt-config (crates/rt-config parse.rs -> PnPsoConfig.shaderwatch), read once
-        on = body(self.s, 'static int sw_on(void)')
-        self.assertIn('PSO_CFG_GET(shaderwatch, false)', on)
+        on = body(self.s, 'fn learning() -> bool')
+        self.assertIn('pn_prewarm_learning(cfg().is_some_and(|c| c.pso.shaderwatch))', on)
         parse = read(REPO / 'crates/rt-config/src/parse.rs')
         self.assertIn('get_nonempty("PN_SHADERWATCH")', parse)
         self.assertIn('self.pso.shaderwatch = parse_c_bool', parse)
@@ -110,17 +110,17 @@ class OffMeansOff(unittest.TestCase):
         self.assertIn('let learned = learning && known.used > 0', begin)   # a driver that does not prewarm makes nothing without it
         self.assertIn('list_plan(host, now.set, learned)', begin)
         self.assertIn('if full <= 0 && !explicit && learned {', body(read(GUARD), 'pub fn prewarm_plan('))
-        launch = body(self.s, 'void vka_pso_prepare_launch(void)')
-        self.assertIn('int sw = sw_on();', launch)
-        self.assertIn('(seed || sw)', launch)
-        self.assertIn('(vka_hal_defaults()->prewarm_startup || prewarm_set || sw)', launch)   # the HAL's prewarm_startup: off on Qualcomm's driver before 512.800
+        launch = body(self.s, 'fn vka_pso_prepare_launch()')
+        self.assertIn('let learns = learning();', launch)
+        self.assertIn('(seeded || learns)', launch)
+        self.assertIn('(defaults().prewarm_startup || set || learns)', launch)   # the HAL's prewarm_startup: off on Qualcomm's driver before 512.800
 
     def test_an_explicit_prewarm_off_wins(self):
-        self.assertIn('list_plan(host, now.set, learned)', body(self.threads, 'fn begin('))   # now.set: DM_VK_PREWARM set explicitly (pso_prewarm_raw)
+        self.assertIn('list_plan(host, now.set, learned)', body(self.threads, 'fn begin('))   # now.set: DM_VK_PREWARM set explicitly (prewarm_set)
         self.assertIn('pn_guard_prewarm_plan(asked, set, own, learned)', body(self.threads, 'fn list_plan('))
         self.assertIn('if full <= 0 && !explicit && learned {', body(read(GUARD), 'pub fn prewarm_plan('))   # crates/rt-gpu-hal guard_tests.rs tests the answers
-        self.assertIn('pso_prewarm_raw(&set);', body(self.s, 'static void ahead_look('))
-        self.assertIn('(!prewarm_set || prewarm_raw > 0)', body(self.s, 'void vka_pso_prepare_launch(void)'))
+        self.assertIn('set: prewarm_set(),', body(self.s, 'fn ahead_look('))
+        self.assertIn('(!set || asked > 0)', body(self.s, 'fn vka_pso_prepare_launch()'))
 
     def test_old_pipelines_leave_the_game_its_memory(self):
         self.assertIn('if self.only && self.order.spares(i, available, least) {', body(self.threads, 'fn step('))   # crates/rt-pso pso_cache.rs tests when
@@ -135,7 +135,7 @@ class OffMeansOff(unittest.TestCase):
         self.assertNotIn('Record', table)
 
     def test_the_switch_has_its_row(self):
-        # peanuts-docs/reference/env_switches.tsv: the fork's switch, kept while vka_pso.c reads it (env_switches.py fork_rows); env-only until the Peanuts tab is open
+        # peanuts-docs/reference/env_switches.tsv: the fork's switch, kept while replay_pipelines.rs reads it (env_switches.py fork_rows); env-only until the Peanuts tab is open
         rows = [l.split('\t') for l in read(REPO / 'peanuts-docs/reference/env_switches.tsv').split('\n')]
         row = [r for r in rows if r[0] == 'PN_SHADERWATCH']
         self.assertEqual(len(row), 1)

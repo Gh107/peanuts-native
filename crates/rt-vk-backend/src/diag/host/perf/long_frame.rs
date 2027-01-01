@@ -17,7 +17,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 unsafe extern "C" {
-    // vka_enc.c, vka_pso.c, vka_mem.c, vka_tex.c
+    // vka_enc.c, replay_pipelines.rs, vka_mem.c, vka_tex.c
     safe fn vka_enc_waits() -> u64;
     fn vka_pso_waits(save_ns: *mut u64, prewarm_ns: *mut u64);
     fn vka_pso_frame_waits(kept_ns: *mut u64, skipped_draws: *mut u64, fill_ns: *mut u64);

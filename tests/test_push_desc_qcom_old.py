@@ -1,5 +1,5 @@
 """The profile key push_desc_qcom_old (games/README.md): on Qualcomm's own driver before 512.800 (the HAL's qcom_old), `off` makes the Android replay create draw and
-compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c vka_layout_of, crates/rt-vk-backend/src/pipeline/layouts.rs). Untitled Goose Game, Sea of
+compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c vka_pso_layout_device, crates/rt-vk-backend/src/pipeline/layouts.rs). Untitled Goose Game, Sea of
 Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153) until the replay's rule for those drivers replaced it (descriptor
 writes one thread at a time, DM_VK_DESC_LOCK in vka_dev.c): no profile sets it now, and the key stays readable as a fallback that forces descriptor sets
 there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.

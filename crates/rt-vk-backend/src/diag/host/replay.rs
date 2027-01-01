@@ -63,7 +63,7 @@ unsafe extern "C" {
         dispatches: *mut u64,
         pipes: *mut u64,
     );
-    // vka_pso.c
+    // replay_pipelines.rs
     pub fn gpb_pso_line(to: *mut c_char, n: usize);
     pub safe fn vka_pso_save(force: c_int);
     // replay_shaders.rs, custom_driver/loader.rs

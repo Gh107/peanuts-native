@@ -57,6 +57,15 @@ int open64(const char *path, int flags, ...) {
     return strcmp(path, "/proc/self/status") ? (int)syscall(SYS_openat, AT_FDCWD, path, flags | O_LARGEFILE, mode) : status_file();
 }
 uint64_t stub_total_mb(void) { return total_mb; }
+#ifdef NEW   // what the Rust calls itself (diag/host/replay_pipelines.rs)
+uint64_t pn_mem_total_mb_cached(void) { return total_mb; }
+void vka_pso_prepare_launch(void);
+void gpb_pso_line(char *out, size_t n);
+void gpb_create_stats(uint64_t *lib, uint64_t *pso);
+void gpb_create_ns(uint64_t *lib_ns, uint64_t *pso_ns);
+void gpb_hybrid_stats(uint64_t *draws, uint64_t *made, uint64_t *none);
+void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns);
+#endif
 int vka_hal_bcn_astc(void) { return 0; }
 int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
 int vka_memu_vs_feeds(vka_shader *vs, vka_shader *fs) { return !fs || (vs->key ^ fs->key) % 3 != 0; }

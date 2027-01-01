@@ -42,7 +42,7 @@ unsafe extern "C" {
     safe fn vka_shader_lib_open() -> c_int;
     // memu.rs
     safe fn vka_memu_by_key(key: u64) -> *mut PnVkbReplayShader;
-    // vka_pso.c
+    // replay_pipelines.rs
     fn vka_layout_of(
         shaders: *const [*mut PnVkbReplayShader; 8],
         compute: c_int,

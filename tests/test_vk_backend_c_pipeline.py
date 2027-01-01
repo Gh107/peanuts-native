@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 davdxpx
-"""Today's vka_pso.c, vka_shader.c and replay_shaders.rs, linked with the Rust they call, ask the driver for the layouts and pipelines the C asked for before its parts
+"""Today's vka_pso.c, vka_shader.c, replay_pipelines.rs and replay_shaders.rs, linked with the Rust they call, ask the driver for the layouts and pipelines the C asked for before its parts
 moved to Rust (crates/rt-vk-backend/tests/c_pipeline): all they are made from, every answer, log line and file, in order."""
 import os
 import subprocess
