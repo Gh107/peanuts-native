@@ -95,9 +95,13 @@ final class SaveZip {
         TreeMap<String, String> got = new TreeMap<>();
         String prefix = dir.getName() + "/";
         boolean manifest = false;
+        String extra = null;
+        java.util.Set<String> seen = new java.util.HashSet<>();
         ZipInputStream z = new ZipInputStream(zip);
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+            if (!seen.add(e.getName())) return e.getName() + " is repeated";
+            if (!e.getName().startsWith(prefix) && !e.getName().equals(dir.getName() + SaveStore.MANIFEST)) extra = e.getName();
             String n = e.getName();
             if (n.equals(dir.getName() + SaveStore.MANIFEST)) { manifest = true; continue; }
             if (!n.startsWith(prefix) || n.length() == prefix.length()) continue;
@@ -109,6 +113,7 @@ final class SaveZip {
             got.put(rel, "f " + hex(h.digest()) + " " + size);
         }
         if (!manifest) return "the manifest is missing";
+        if (extra != null) return extra + " is extra";
         for (Map.Entry<String, String> e : want.entries.entrySet()) {
             String v = got.get(e.getKey());
             if (v == null) return e.getKey() + " is missing";

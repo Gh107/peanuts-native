@@ -32,6 +32,15 @@ public final class SaveZipJvmTest {
 
     static String read(File f) throws IOException { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); }
 
+    private static void archiveSibling(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "bk");
+        write(new File(s, "slot"), "one");
+        File dir = SaveStore.backup(s, bk, "b").dir;
+        String mf = "b" + SaveStore.MANIFEST;
+        String[][] entries = {{mf, read(new File(bk, mf))}, {"b/"}, {"b/main/"}, {"b/main/slot", "one"}, {"other/file", "two"}};
+        check(SaveZip.check(new ByteArrayInputStream(zip(entries)), dir) != null, "verify the whole zip including unexpected siblings");
+    }
+
     static byte[] zip(String[][] entries) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         try (ZipOutputStream z = new ZipOutputStream(b)) {
@@ -96,6 +105,7 @@ public final class SaveZipJvmTest {
         byte[] bad = zip(new String[][] {{"20261108-101010.manifest.tsv", read(new File(backups, "20261108-101010.manifest.tsv"))}, {"20261108-101010/main/user/slot0.bin", "slot zerO"}});
         String d = SaveZip.check(new ByteArrayInputStream(bad), b.dir);
         check(d != null, "a changed zip is caught: " + d);
+        archiveSibling(new File(t, "archiveSibling"));
         check(SaveZip.check(new ByteArrayInputStream(zip(new String[][] {{"x/y", "z"}})), b.dir).contains("manifest"), "a zip without the manifest is caught");
         // import it into another save: unpacked, its manifest checked by SaveStore.source, restored
         File stage = new File(t, "rt/stage");
