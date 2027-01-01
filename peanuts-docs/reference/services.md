@@ -109,6 +109,13 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ## File system and save data
 
+### A damaged save backup looks current
+
+- **Symptom:** the launcher skips a backup even though a file in the last copy has changed.
+- **Cause:** the in-game and pre-update checks compared the live save with the manifest without checking the stored files.
+- **Fix:** before skipping a backup, compare the stored tree with the same manifest in `SaveStore.matchesBackup`.
+- **Found on:** synthetic saves in `SaveZipJvmTest` on the JVM and a vivo iPA2693 running Android 17.
+
 ### Directory handle allocation failure
 
 - **Symptom:** the host crashes in `h_fs_OpenDirectory` when its folder-backed directory handle allocation fails.

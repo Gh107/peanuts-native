@@ -413,10 +413,20 @@ public final class SaveStore {
                 if (!b.user.equals(user)) continue;
                 Map<String, File> parts = parts(save);
                 if (!save.isDirectory()) parts.remove(MAIN);
-                return readManifest(new File(backups, b.name + MANIFEST)).diff(scanParts(parts)) == null && !pending(save);
+                return matchesBackup(b, scanParts(parts)) && !pending(save);
             }
         } catch (IOException | RuntimeException e) { /* a backup is made, and says what is wrong */ }
         return false;
+    }
+
+    /** Only a copy that still matches its manifest can stand in for a new backup. */
+    private static boolean matchesBackup(Backup backup, Manifest now) {
+        try {
+            Manifest m = readManifest(new File(backup.dir.getParentFile(), backup.name + MANIFEST));
+            return m.layout == 2 && m.diff(now) == null && m.diff(scan(backup.dir)) == null;
+        } catch (IOException e) {
+            return false;   // an unreadable backup offers no protection
+        }
     }
 
     /** A source's parts and their manifest: a backup's own (its files checked against it: a damaged backup is refused), else a folder to import (with a <folder>_device beside it, if any) */
@@ -852,8 +862,7 @@ public final class SaveStore {
     private static boolean sameAsNewest(File save, File backups) throws IOException {
         for (Backup b : list(backups)) {
             if (!b.source.equals(save.getAbsolutePath())) continue;
-            Manifest m = readManifest(new File(backups, b.name + MANIFEST));
-            return m.layout >= 2 && scanParts(parts(save)).diff(m) == null;
+            return matchesBackup(b, scanParts(parts(save)));
         }
         return false;
     }
