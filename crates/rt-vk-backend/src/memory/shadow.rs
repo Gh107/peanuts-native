@@ -119,6 +119,8 @@ struct Slab {
     /// The memory's own size.
     size: u64,
     coherent: bool,
+    /// True when the backing memory type has `MEMORY_HOST_CACHED` (safe for CPU comparison reads of `mapped`).
+    cached: bool,
     chunks: Vec<Chunk>,
     /// Per page the fence of the last submission that writes it on the GPU.
     written: Vec<u64>,
@@ -282,6 +284,23 @@ impl PnVkbShadowHost {
                 }
             }
             known.copy_from_slice(&now[..len]);
+        }
+    }
+
+    /// Whether mapped guest memory at `[at, at + expected.len())` equals `expected`. Returns `false` if any page in the range
+    /// is unmapped.
+    fn guest_equals_page(&self, at: usize, expected: &[u8]) -> bool {
+        let len = expected.len();
+        if len == 0 {
+            return true;
+        }
+        // SAFETY: `at` is inside a live slab; mappedness is checked before reading guest bytes.
+        unsafe {
+            if (self.guest_unmapped)(at, len) != 0 {
+                return false;
+            }
+            let guest = std::slice::from_raw_parts(with_exposed_provenance::<u8>(at), len);
+            guest == expected
         }
     }
 
@@ -556,23 +575,56 @@ impl Sync<'_> {
             }
             return self.copy(s, c, missing);
         }
+        // Re-protect BEFORE reading the dirty mask or comparing guest bytes:
+        // - Every write prior to mprotect(RO) is visible in `mask_since_span(..., stamp)` (protect waits for BUSY releases).
+        // - Every write after mprotect(RO) faults and bumps the clock past `next_stamp` for the next sync.
+        let next_stamp = protect(at, len);
+        // SAFETY: `s.span` was requested in this submission.
+        let dirty = unsafe { dirty::mask_since_span(s.span, from, len, stamp) };
+        let base = c * CHUNK_PAGES;
+        let mut candidates = active & dirty & !missing;
+        if next_stamp.is_some() {
+            let mut check = candidates;
+            while check != 0 {
+                let p = check.trailing_zeros() as usize;
+                check &= check - 1;
+                if s.written[base + p] > self.done {
+                    continue;
+                }
+                let start = (base + p) * PAGE;
+                let plen = PAGE.min(s.hi - s.lo - start);
+                let equal = if !s.chunks[c].common.is_empty() {
+                    let expected = &s.chunks[c].common[start % CHUNK..][..plen];
+                    self.host.guest_equals_page(s.lo + start, expected)
+                } else if s.coherent && s.cached {
+                    // SAFETY: `start..start + plen` lies inside the mapped, coherent, host-cached slab.
+                    let expected = unsafe { std::slice::from_raw_parts(s.mapped.add(start), plen) };
+                    self.host.guest_equals_page(s.lo + start, expected)
+                } else {
+                    false
+                };
+                if equal {
+                    candidates &= !(1 << p);
+                }
+            }
+        }
+        let chunk = &mut s.chunks[c];
+        if candidates == 0 {
+            chunk.stamp = next_stamp;
+            if new {
+                chunk.streak = 0;
+            }
+            return self.copy(s, c, missing);
+        }
         chunk.streak += u32::from(new);
         if chunk.streak >= HOT_AFTER {
             (chunk.hot, chunk.streak, chunk.stamp) = (true, 0, None);
+            // Release the pages that were just re-protected for comparison so the hot chunk does not take an extra fault.
+            dirty::pn_mem_dirty_before_write(from.cast_mut(), len);
         } else {
-            chunk.stamp = protect(at, len);
+            chunk.stamp = next_stamp;
         }
-        let (mut lo, mut hi) = (0, 0);
-        // SAFETY: as above; both are writable.
-        let any =
-            unsafe { dirty::pn_mem_dirty_bounds_since(s.span, from, len, stamp, &mut lo, &mut hi) };
-        let dirty = if any != 0 && hi > lo {
-            let (first, last) = pages(&(lo..hi));
-            bits(first, last)
-        } else {
-            0
-        };
-        self.copy(s, c, active & dirty | missing);
+        self.copy(s, c, candidates | missing);
     }
 
     /// What the GPU writes in the chunk at `at` and is not back yet, by its start; also of a fence that is done, until [`Pool::done`].
@@ -847,6 +899,7 @@ pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
     };
     let flags = device.type_flags(kind);
     let coherent = flags & MEMORY_HOST_COHERENT != 0;
+    let cached = flags & MEMORY_HOST_CACHED != 0;
     if LOGGED.swap(kind, Relaxed) != kind {
         let how = if coherent {
             "coherent"
@@ -865,6 +918,7 @@ pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
         memory: seg.memory,
         size,
         coherent,
+        cached,
         chunks: vec![Chunk::default(); len.div_ceil(CHUNK)],
         written: vec![0; len.div_ceil(PAGE)],
         active: false,

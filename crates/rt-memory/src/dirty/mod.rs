@@ -792,6 +792,86 @@ pub unsafe extern "C" fn pn_mem_dirty_bounds_since(
     1
 }
 
+/// Exact 64-bit mask of 4 KiB pages in `[at, at + len)` (relative to `at`) that were written after `stamp`.
+///
+/// Conservative on untracked spans, ranges registered after `stamp`, overflow, or spans longer than 64 pages (256 KiB): sets all
+/// valid page bits (or `!0` when longer than 64 pages).
+///
+/// # Safety
+/// `span` must be null or from [`pn_mem_dirty_span`].
+pub unsafe fn mask_since_span(
+    span: *const c_void,
+    at: *const c_void,
+    len: usize,
+    stamp: u64,
+) -> u64 {
+    const SHADOW_PAGE: usize = 4096;
+    const MAX_PAGES: usize = 64;
+    if len == 0 {
+        return 0;
+    }
+    let at = at.addr();
+    let Some(end) = at.checked_add(len) else {
+        return !0;
+    };
+    let count = len.div_ceil(SHADOW_PAGE);
+    if count > MAX_PAGES {
+        return !0;
+    }
+    let valid = if count == MAX_PAGES {
+        !0
+    } else {
+        (1u64 << count) - 1
+    };
+    // SAFETY: the caller's contract.
+    let Some(range) = (unsafe { kept(span, at, len) }) else {
+        return valid;
+    };
+    if stamp < range.born.load(Relaxed) || PAGE_SHIFT.load(Relaxed) == 0 {
+        return valid;
+    }
+    let skip_chunks = SKIP_CHUNKS.get().is_some_and(|skip| skip() != 0);
+    if skip_chunks && range.latest.load(SeqCst) <= stamp {
+        return 0;
+    }
+    let pages = range.pages();
+    let (first, last) = (range.page_of(at), range.page_of(end - 1));
+    let mut mask = 0u64;
+    let mut hp = first;
+    while hp <= last {
+        if skip_chunks && hp & (CHUNK - 1) == 0 {
+            let chunk_ok = pages
+                .latest
+                .get(hp >> CHUNK_SHIFT)
+                .is_some_and(|l| l.load(SeqCst) <= stamp);
+            if chunk_ok {
+                hp = (hp + CHUNK).min(last + 1);
+                continue;
+            }
+        }
+        let Some(w) = pages.written.get(hp) else {
+            return valid;
+        };
+        if w.load(SeqCst) > stamp {
+            let hp_lo = range.address(hp).max(at) - at;
+            let hp_hi = range.address(hp + 1).min(end) - at;
+            if hp_hi > hp_lo {
+                let bit_lo = hp_lo / SHADOW_PAGE;
+                let bit_hi = (hp_hi - 1) / SHADOW_PAGE;
+                let bits = bit_hi - bit_lo + 1;
+                let run = if bits >= MAX_PAGES {
+                    !0
+                } else {
+                    ((1u64 << bits) - 1) << bit_lo
+                };
+                mask |= run;
+            }
+        }
+        hp += 1;
+    }
+    mask & valid
+}
+
 /// The pages released by the game's write faults, and before the host's writes.
 ///
 /// # Safety

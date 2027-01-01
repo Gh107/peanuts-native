@@ -14,16 +14,17 @@ const LEN: usize = CHUNK + 8 * 16384;
 
 static ONE: Mutex<()> = Mutex::new(());
 static CACHED: AtomicBool = AtomicBool::new(false);
+static COHERENT_CACHED: AtomicBool = AtomicBool::new(false);
 /// Offset and size of every range flushed and invalidated, and the calls.
 static FLUSHED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 static INVALIDATED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
 static FLUSHES: AtomicU32 = AtomicU32::new(0);
-/// Memory type 0 is coherent, 1 cached and not coherent, as on Mali.
+/// Memory type 0 is coherent, 1 cached and not coherent, 2 coherent and cached.
 static TYPES: MemoryTypes = MemoryTypes {
-    count: 2,
+    count: 3,
     types: {
         let mut types = [[0; 2]; 32];
-        (types[0], types[1]) = ([7, 0], [0xb, 0]);
+        (types[0], types[1], types[2]) = ([7, 0], [0xb, 0], [0xf, 0]);
         types
     },
 };
@@ -59,11 +60,12 @@ unsafe extern "C" fn create_buffer(
     0
 }
 unsafe extern "C" fn requirements(_: Handle, buffer: u64, out: *mut Requirements) {
+    let types = if COHERENT_CACHED.load(Relaxed) { 7 } else { 3 };
     unsafe {
         *out = Requirements {
             size: buffer,
             alignment: 4096,
-            types: 3,
+            types,
         }
     }
 }
@@ -73,8 +75,13 @@ unsafe extern "C" fn allocate(
     _: *const c_void,
     out: *mut u64,
 ) -> i32 {
+    let expected = if COHERENT_CACHED.load(Relaxed) {
+        2
+    } else {
+        u32::from(CACHED.load(Relaxed))
+    };
     unsafe {
-        assert_eq!((*info).memory_type, u32::from(CACHED.load(Relaxed)));
+        assert_eq!((*info).memory_type, expected);
         *out = memory().expose_provenance() as u64;
     }
     0
@@ -213,9 +220,18 @@ struct Memory {
 
 impl Memory {
     fn new(cached: bool) -> Self {
+        Self::new_with(cached, false)
+    }
+
+    fn new_coherent_cached() -> Self {
+        Self::new_with(true, true)
+    }
+
+    fn new_with(cached: bool, coherent_cached: bool) -> Self {
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         start();
         CACHED.store(cached, Relaxed);
+        COHERENT_CACHED.store(coherent_cached, Relaxed);
         told(&FLUSHED);
         told(&INVALIDATED);
         let guest = memory();
@@ -266,6 +282,7 @@ impl Memory {
 impl Drop for Memory {
     fn drop(&mut self) {
         let (lo, seg) = (self.guest.addr(), self.seg);
+        COHERENT_CACHED.store(false, Relaxed);
         dirty::pn_mem_dirty_remove(self.guest.cast(), LEN);
         // SAFETY: this memory's, which nothing uses any more.
         unsafe {
@@ -641,4 +658,232 @@ fn a_store_keeps_what_an_earlier_part_of_its_submission_wrote() {
         [31, 32, 47, 48].map(|i| m.guest(p + i)),
         [0x11, 0x51, 0x51, 0x11]
     );
+}
+
+#[test]
+fn writeback_does_not_ping_pong_or_heat_chunk() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+    for fence in 1..=10u64 {
+        let tex_stamp = dirty::pn_mem_dirty_now();
+        super::begin();
+        super::write(m.at(p), 8);
+        assert!(super::commit(fence));
+        m.gpu_writes(p, fence as u8, 8);
+        super::done(fence);
+        assert_eq!(
+            m.guest(p),
+            fence as u8,
+            "gpu writeback reached guest memory"
+        );
+        assert_ne!(
+            dirty::pn_mem_dirty_since(m.guest.wrapping_add(p).cast(), 8, tex_stamp),
+            0,
+            "submission {fence}: texture cache must still observe GPU writeback"
+        );
+        let before = stats();
+        super::sync(fence);
+        let copied = stats().pages - before.pages;
+        assert_eq!(
+            copied, 0,
+            "submission {fence}: writeback must not ping-pong"
+        );
+        assert_eq!(
+            stats().hot_chunks,
+            0,
+            "submission {fence}: writeback must not heat chunk"
+        );
+    }
+    for fence in 11..=16u64 {
+        let tex_stamp = dirty::pn_mem_dirty_now();
+        super::begin();
+        super::store(m.at(p), 8);
+        assert!(super::commit(fence));
+        m.gpu_writes(p, fence as u8, 8);
+        super::done(fence);
+        assert_eq!(m.guest(p), fence as u8);
+        assert_ne!(
+            dirty::pn_mem_dirty_since(m.guest.wrapping_add(p).cast(), 8, tex_stamp),
+            0,
+            "submission {fence}: texture cache must still observe store writeback"
+        );
+        let before = stats();
+        super::sync(fence);
+        let copied = stats().pages - before.pages;
+        assert_eq!(
+            copied, 0,
+            "submission {fence}: store writeback must not ping-pong"
+        );
+        assert_eq!(stats().hot_chunks, 0);
+    }
+    assert_eq!(m.slab(p), 16);
+    assert_eq!(m.guest(p), 16);
+}
+
+#[test]
+fn cpu_write_after_gpu_writeback_is_synced() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+
+    super::begin();
+    super::write(m.at(p), 8);
+    assert!(super::commit(1));
+    m.gpu_writes(p, 0x7a, 8);
+    super::done(1);
+    assert_eq!(m.guest(p), 0x7a);
+
+    // First sync (after fence 1 is done) clears the clean GPU writeback and re-protects the chunk.
+    let before = stats();
+    super::begin();
+    super::sync(1);
+    assert_eq!(stats().pages - before.pages, 0);
+    // CPU writes a byte in the same word (offset 3) and a different byte (offset 64).
+    // SAFETY: this memory's.
+    unsafe {
+        m.guest.add(p + 3).write_volatile(0xc3);
+        m.guest.add(p + 64).write_volatile(0xd4);
+    }
+    let before = stats();
+    super::begin();
+    super::sync(1);
+    assert_eq!(
+        stats().pages - before.pages,
+        pages_of(),
+        "cpu write after writeback is synced"
+    );
+    assert_eq!(
+        [0, 2, 3, 7, 8, 64].map(|i| m.slab(p + i)),
+        [0x7a, 0x7a, 0xc3, 0x7a, 0x11, 0xd4]
+    );
+}
+
+#[test]
+fn partial_cpu_dirty_survives_gpu_writeback() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+
+    super::begin();
+    super::write(m.at(p), 8);
+    assert!(super::commit(1));
+    m.gpu_writes(p, 0x55, 8);
+
+    // CPU dirties page 1 (offset 128) BEFORE done() runs.
+    // SAFETY: this memory's.
+    unsafe { m.guest.add(p + 128).write_volatile(0x99) };
+
+    super::done(1);
+    assert_eq!(m.guest(p), 0x55);
+    assert_eq!(m.guest(p + 128), 0x99);
+
+    // Next sync after fence 1 completes must still see page 1 as dirty and copy CPU's bytes without losing GPU's.
+    let before = stats();
+    super::begin();
+    super::sync(1);
+    assert_eq!(
+        stats().pages - before.pages,
+        pages_of(),
+        "cpu dirty survived gpu writeback"
+    );
+    assert_eq!(
+        [0, 7, 8, 128].map(|i| m.slab(p + i)),
+        [0x55, 0x55, 0x11, 0x99]
+    );
+}
+
+#[test]
+fn concurrent_cpu_write_during_writeback_is_not_lost() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+
+    let addr = m.guest.addr() + p + 256;
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop_t = stop.clone();
+    let writer = std::thread::spawn(move || {
+        let mut v = 1u8;
+        while !stop_t.load(Relaxed) {
+            // SAFETY: guest memory stays mapped for the duration of the test and is joined before drop.
+            unsafe {
+                std::ptr::with_exposed_provenance_mut::<u8>(addr).write_volatile(v);
+            }
+            v = v.wrapping_add(1);
+        }
+        v.wrapping_sub(1)
+    });
+
+    for fence in 1..=200u64 {
+        super::begin();
+        super::write(m.at(p), 8);
+        assert!(super::commit(fence));
+        m.gpu_writes(p, fence as u8, 8);
+        super::done(fence);
+        super::sync(fence);
+    }
+
+    stop.store(true, Relaxed);
+    let last_cpu = writer.join().unwrap();
+    // Final sync after the writer finishes must bring the last CPU byte and last GPU byte into the slab.
+    super::begin();
+    super::sync(200);
+    assert_eq!(m.guest(p + 256), last_cpu);
+    assert_eq!(m.slab(p + 256), last_cpu, "last CPU write must not be lost");
+    assert_eq!(m.guest(p), 200);
+    assert_eq!(m.slab(p), 200, "last GPU write must remain intact");
+}
+
+#[test]
+fn uncached_slab_skips_slab_read_comparison() {
+    // Memory type 0 is coherent=true, cached=false. Without chunk.common, sync must not read s.mapped to skip copying.
+    let m = Memory::new(false);
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+
+    super::begin();
+    super::write(m.at(p), 8);
+    assert!(super::commit(1));
+    m.gpu_writes(p, 0x42, 8);
+    super::done(1);
+    assert_eq!(m.guest(p), 0x42);
+
+    // Since s.cached is false and common is empty, the dirty page is copied instead of comparing via uncached slab reads.
+    let before = stats();
+    super::begin();
+    super::sync(1);
+    assert_eq!(stats().pages - before.pages, pages_of());
+    assert_eq!(m.slab(p), 0x42);
+}
+
+#[test]
+fn dirty_mask_skips_clean_hole_between_dirty_pages() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 4 * p as u64);
+    assert_eq!(next().0, 4 * pages_of(), "initial sync");
+
+    // Dirty page 0 and page 3, leaving pages 1 and 2 clean.
+    m.write(0, 0xaa);
+    m.write(3, 0xbb);
+    assert_eq!(
+        next().0,
+        2 * pages_of(),
+        "only the two dirty pages are copied, not the clean hole in between"
+    );
+    assert_eq!(m.slab(0), 0xaa);
+    assert_eq!(m.slab(p), 0x11);
+    assert_eq!(m.slab(2 * p), 0x11);
+    assert_eq!(m.slab(3 * p), 0xbb);
 }

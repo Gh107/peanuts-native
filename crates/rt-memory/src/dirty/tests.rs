@@ -849,3 +849,47 @@ fn a_hole_of_one_page_leaves_a_span_written() {
     assert!(m.since(0, 5, stamp));
     assert!(m.writable(0), "nothing was protected in vain");
 }
+
+#[test]
+fn mask_since_span_reports_exact_dirty_pages_and_conservative_fallbacks() {
+    const SHADOW_PAGE: usize = 4096;
+    let per_host = page() / SHADOW_PAGE;
+    let m = Memory::pool(6);
+    let span = pn_mem_dirty_span(m.page(0), 6 * page());
+    let mask = |at: *const c_void, len: usize, stamp: u64, kept: *const c_void| {
+        // SAFETY: `kept` is null or `span` from `pn_mem_dirty_span`.
+        unsafe { mask_since_span(kept, at, len, stamp) }
+    };
+    let stamp = m.protect(0, 6);
+    assert_eq!(mask(m.page(0), 0, stamp, span), 0, "empty span");
+    assert_eq!(mask(m.page(0), 4 * page(), stamp, span), 0, "clean span");
+
+    // Dirty host pages 0 and 3, leaving host pages 1 and 2 clean.
+    m.write(0);
+    m.write(3);
+    let host_bits = (1u64 << per_host) - 1;
+    let expected = host_bits | (host_bits << (3 * per_host));
+    assert_eq!(mask(m.page(0), 4 * page(), stamp, span), expected);
+
+    // Unaligned query starting 128 bytes into host page 0 covering 2 * SHADOW_PAGE bytes:
+    // on 4 KiB host pages only bit 0 lies on dirty host page 0; on larger host pages both bits do.
+    let unaligned = m.page(0).wrapping_byte_add(128);
+    let unaligned_expected = if per_host > 1 { 0b11 } else { 0b01 };
+    assert_eq!(
+        mask(unaligned, 2 * SHADOW_PAGE, stamp, span),
+        unaligned_expected
+    );
+
+    // Conservative fallbacks: untracked span, stamp older than pool birth, and >256 KiB span.
+    assert_eq!(
+        mask(
+            ptr::without_provenance(0x1000),
+            2 * SHADOW_PAGE,
+            stamp,
+            ptr::null()
+        ),
+        0b11
+    );
+    assert_eq!(mask(m.page(0), 2 * SHADOW_PAGE, 0, span), 0b11);
+    assert_eq!(mask(m.page(0), 65 * SHADOW_PAGE, stamp, span), !0);
+}
