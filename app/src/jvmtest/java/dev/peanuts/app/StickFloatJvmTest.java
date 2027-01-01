@@ -27,6 +27,9 @@ public final class StickFloatJvmTest {
     }
 
     public static void main(String[] a) {
+        int picked = StickFloat.pick(2, new int[]{1, 1}, new int[]{0, 1}, new float[]{100, 210}, new float[]{200, 200},
+                new float[]{60, 60}, new int[]{-1, -1}, 100, 200, new int[]{StickFloat.FIXED, StickFloat.FLOATING}, 160);
+        if (picked != -1) throw new AssertionError("floating stick stole the fixed stick centre");
         int[] free = {-1, -1}, leftHeld = {7, -1};
         // Floating (mid 0): ZONE radii around each stick
         check(pick(free, 100, 300, 0) == 0, "on the left stick's centre");

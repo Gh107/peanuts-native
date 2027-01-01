@@ -57,7 +57,7 @@ final class StickFloat {
      *  side of mid (the view's middle), Fixed none (the host's own grab) */
     static int pick(int n, int[] kind, int[] stick, float[] cx, float[] cy, float[] r, int[] taken, float x, float y, int[] modes, float mid) {
         int host = hit(n, kind, cx, cy, r, x, y), best = -1; float bd = 0;
-        if (host >= 0 && kind[host] != STICK) return -1;
+        if (host >= 0 && (kind[host] != STICK || modes[stick[host]] == FIXED)) return -1;
         for (int i = 0; i < n; i++) {
             if (kind[i] != STICK) continue;
             float d = (float) Math.hypot(x - cx[i], y - cy[i]) / r[i];
