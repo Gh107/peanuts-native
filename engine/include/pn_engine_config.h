@@ -2508,6 +2508,10 @@ typedef struct PnDrawConfig {
      */
     bool rs_pair_recheck;
     /**
+     * `DM_VK_COLOR_FEEDBACK_COPY`: snapshot sampled color attachments before writes.
+     */
+    bool color_feedback_copy;
+    /**
      * `DM_VK_CLASSIC_RP`: `-1` = policy default (`gpu.render_pass == ClassicRp`), `0` = dynamic, `1` = classic.
      */
     int32_t classic_rp;

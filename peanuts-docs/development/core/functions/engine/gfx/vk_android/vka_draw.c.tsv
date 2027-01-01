@@ -89,3 +89,4 @@ branch	if (draw && !V.mesh && !V.memu && pn_rg_rule_on(DRAW_LIVE_I32(rg_rules, -
 branch	if (n && DRAW_LIVE_BOOL(rd_gw, 1) && vka_tex_gw_has() && vka_cpu_read_gpu(addr, n, out))	rd_cb	b677c40b29	gone			replaced by single vka_cpu_read_gpu call before checking rd_gw and vka_tex_gw_overlay so misses avoid a second read
 function	prepass_listed			moved	crates/rt-rendergraph/src/prepass.rs::observe	crates/rt-rendergraph/src/prepass.rs::prepass_reports_only_new_unlisted_pairs
 function	ndsr_iface			moved	crates/rt-pso/src/bind_walk/ndsr.rs::pn_pso_vka_ndsr	crates/rt-pso/src/bind_walk/ndsr.rs::only_compute_matrix_networks_qualify
+function	walk_has_rw_img			gone			replaced by direct g_wk.has_rw_img access in rp_begin

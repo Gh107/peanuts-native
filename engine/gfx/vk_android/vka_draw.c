@@ -297,6 +297,7 @@ static struct {
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      // each attachment's layers and level size (clears in the pass must cover what they would outside it)
     int swrite, sread;                                   // a draw of the pass wrote memory (storage buffers or images, raw global stores, a geometry shader's claim), or read textures / images / gmem
     int first_square;                                    // first-frame draw into a power-of-two square offscreen colour atlas (pn_pso_is_first_square_draw)
+    PnVkbFeedback feedback;
     int bar_pending;                                     // a game barrier came inside the pass and was taken there (vka_rp_game_barrier): the draws after it are checked (bar_hazard)
     int rt_cont, dread, dloop;                           // SET_RT continued the pass; a draw of the pass sampled its depth attachment; a draw of the pass entered a depth feedback loop (V.fb_loop)   // PEANUTS: dloop
     int clr_bar;                                         // begun with clears a game barrier came after (PC.bar): a later draw that reads a target ends the pass first (att_read)
@@ -840,6 +841,12 @@ extern int vka_tex_rs_pair_denied(PnTexRsShape color, PnTexRsShape depth);
 static PnTexRsShape rs_shape(const vka_img *im) {
     return (PnTexRsShape){im->d.width, im->d.height, im->f.vk, im->d.flags, 0};
 }
+// ---------- Set 0 from the walk ----------
+// PEANUTS: the most descriptors one draw or dispatch writes (512 before): a shader with arrays of texture handles read by record has 256 an array (the vendored
+// BindlessToArray's RecordArrayLength; Tomodachi Life: Living the Dream's ground draws have eight)
+enum { VKA_DESC_MAX = 4096 };
+// Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
+static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img
 // PEANUTS begin: resolution scale (vka_tex.c vka_resscale.inc). The targets of a pass are all scaled or all at 1x: all scaled when each is scaled already or can be
 // (then those that are not yet are scaled here, their first use as a target), else every scaled one goes back to 1x for good (RS_WHY_PASS_MIX; a pass whose targets
 // differ in size would draw into a corner of the larger). Asked before a pass opens and before a clear of the bound targets measures its rectangle; an open pass
@@ -883,24 +890,30 @@ static uint8_t draw_rast_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dsta
     return m;
 }
 static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, vka_img *const catt[8], int n);   // (below, after g_wk)
-static int walk_has_rw_img(void);   // (below, after g_wk)
 // PEANUTS(upstream-candidate) end
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d);
 static vka_shader *g_fs_sub;   // set while prepass_draw draws: the pixel shader in place of the bound one, and no mesh_cut
+vka_img *vka_rp_sampled(vka_img *im) { return R.on ? pn_vkb_feedback_read(&R.feedback, im) : im; }
+static int color_feedback(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cmd) {
+    if (!DRAW_CFG_GET(color_feedback_copy, 0)) return 0;
+    uint8_t writes = draw_rast_colors(sh, d) & (cmd ? R.c_load : 0xff);
+    return pn_vkb_feedback(&R.feedback, R.catt, writes, (const PnVkbStageRes *)g_wk.r[1], g_wk.n[1], cmd, vka_tex_id_in_pass_rec);
+}
 static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int same_targets, int *l6_out) {   // PEANUTS(upstream-candidate): share the draw's target comparison
     if (!g_cb) return 0;
-    uint8_t rmask = 0; int rw_img = walk_has_rw_img();   // PEANUTS(upstream-candidate)
+    uint8_t rmask = 0; int rw_img = g_wk.has_rw_img;   // PEANUTS(upstream-candidate)
     if (R.on) {
-        if (!g_pass_keep) return 1;
-        int fits = same_targets && rp_area_fits(sc, has_sc, d, rt, has_rt);
-        if (fits) {
-            if (!R.c_dc && !rw_img && !R.emptied) return 1;
+        // SET_RT ends the pass with retention off, but feedback can begin between target changes.
+        int fits = !g_pass_keep || (same_targets && rp_area_fits(sc, has_sc, d, rt, has_rt));
+        int feedback = fits && color_feedback(sh, d, NULL);
+        if (fits && !feedback) {
+            if (!g_pass_keep || (!R.c_dc && !rw_img && !R.emptied)) return 1;
             rmask = draw_rast_colors(sh, d);
             if (!(R.emptied & rmask) && pn_rg_keeps_color_store(R.c_load, R.c_dc, rmask, rw_img ? draw_img_alias_colors(sh, d, R.catt, (int)R.ncolor) : 0)) return 1;
         }
         g_ub_draw_end = !d->tf_on;   // (with transform feedback on, its captures are copied at the pass end: the older updates go first)
-        vka_rp_end_why(!same_targets ? PN_RG_END_TARGETS : !fits ? PN_RG_END_AREA : PN_RG_END_COLOR_STORE);
+        vka_rp_end_why(feedback ? PN_RG_END_COLOR_FEEDBACK : !same_targets ? PN_RG_END_TARGETS : !fits ? PN_RG_END_AREA : PN_RG_END_COLOR_STORE);
         if (!g_cb) return 0;
     }   // PEANUTS(upstream-candidate): different targets or image-only store-op boundary ends the pass at its draw
     if (PC.n && !rt_same(rt, has_rt, &PC.rt, 1)) pc_flush();                             // clears of other targets: done before
@@ -1036,6 +1049,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     for (int k = 0; k < nlate; k++) R.dwrote |= (int)(late[k]->asp & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
     vka_tex_feedback(fb_im, fb_lv, nfb);
     pn_vkb_bind_reuse_set_fb_imgs((const void *const *)fb_im, (uint32_t)nfb);
+    color_feedback(sh, d, g_cb);
     fbl_pass_begin();   // PEANUTS: the feedback loop state set again at the pass's first draw: Turnip takes a pass out of tile memory when the state is set inside it
     const void *depth = pn_vkb_scratch_depth(g_cb, (PnVkbPass *)&R.area, dp, sp || vka_classic_rp());   // DM_VK_SCRATCH_DEPTH: dp, or one of ours
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
@@ -1590,10 +1604,6 @@ static inline uint64_t cntvct(void) {
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 #endif
-// ---------- Set 0 from the walk ----------
-// PEANUTS: the most descriptors one draw or dispatch writes (512 before): a shader with arrays of texture handles read by record has 256 an array (the vendored
-// BindlessToArray's RecordArrayLength; Tomodachi Life: Living the Dream's ground draws have eight)
-enum { VKA_DESC_MAX = 4096 };
 typedef struct { VkWriteDescriptorSet w[VKA_DESC_MAX]; VkDescriptorBufferInfo bi[VKA_DESC_MAX]; VkDescriptorImageInfo ii[VKA_DESC_MAX]; VkBufferView bv[VKA_DESC_MAX]; uint8_t dim[VKA_DESC_MAX]; uint32_t n; } writes_t;   // PEANUTS: VKA_DESC_MAX   // dim: the shape the shader declares (set_no_nulls)
 static writes_t g_w;
 // A texture or image read by a shader that declares it in another numeric class (float / uint / sint) than the view the game binds: logged once per shader, stage and binding
@@ -2057,8 +2067,6 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     }
     return 1;
 }
-// Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // PEANUTS: VKA_DESC_MAX; PEANUTS(upstream-candidate): has_rw_img
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     g_texu_elem = DRAW_LIVE_BOOL(texu_elem, 1);   // see vka_bind.h (live, A/B)
@@ -2076,7 +2084,6 @@ static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     }
     if (g_prof) g_ps[0] += cntvct() - t0_;
 }
-static int walk_has_rw_img(void) { return g_wk.has_rw_img; }   // PEANUTS(upstream-candidate)
 static int vwin_prep_all(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, VkCommandBuffer cb, int *has_gm) {
     int need = 0; if (has_gm) *has_gm = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -2420,17 +2427,9 @@ static void bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const
 // PEANUTS(upstream-candidate) begin: colour attachments written by shader imageStore (used with DONT_CARE store on TBDRs)
 static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, vka_img *const catt[8], int n) {
     uint8_t m = 0;
-    if (n <= 0) return 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard) || g_wk.n[st] <= 0) continue;
-        const vka_res *r = g_wk.r[st];
-        for (int j = 0; j < g_wk.n[st]; j++) {
-            if (r[j].what != VKA_R_IMG || !(r[j].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[j].tid <= 0) continue;
-            vka_img *wi = vka_tex_id_img(r[j].tid, g_cb);
-            if (!wi) continue;
-            for (int i = 0; i < n && i < 8; i++) if (catt[i] == wi) m |= (uint8_t)(1u << i);
-        }
-    }
+    for (int st = 0; st < VKA_NSTAGE; st++)
+        if (sh[st] && !(st == 1 && d->rast_discard) && g_wk.n[st] > 0)
+            m |= pn_vkb_image_store_colors((const PnVkbStageRes *)g_wk.r[st], g_wk.n[st], catt, n, g_cb);
     return m;
 }
 // PEANUTS(upstream-candidate) end

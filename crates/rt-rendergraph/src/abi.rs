@@ -171,6 +171,7 @@ pub const PN_RG_END_SUBMISSION: u32 = 8;
 /// Rule C1: the written slot of a duplicate colour group changed inside the pass.
 pub const PN_RG_END_DUP_SLOT: u32 = 9;
 /// Decided per draw from state the op stream does not show.
+pub const PN_RG_END_COLOR_FEEDBACK: u32 = 15;
 pub const PN_RG_END_BAR_HAZARD: u32 = 16;
 pub const PN_RG_END_UB_HAZARD: u32 = 17;
 pub const PN_RG_END_DEPTH: u32 = 18;

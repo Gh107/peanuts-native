@@ -598,6 +598,11 @@ fn random_submissions_are_answered_as_before_the_crate_gathered_less() {
                 pn_rg_shadow_done(applied, sub);
                 pn_rg_shadow_stats(compared, &mut stats);
             }
+            // The historical generator emits raw cause 15. Its reference predates
+            // feedback splits and counted that reserved code as a missed end.
+            let feedback = crate::abi::PN_RG_END_COLOR_FEEDBACK as usize;
+            assert_eq!(stats.missed[feedback], 0);
+            stats.missed[feedback] = std::mem::take(&mut stats.runtime[feedback]);
             let sum = add(format!("{stats:?}"));
             if sub % 100 == 0 {
                 sums += &format!("{rules:x} {sub} {sum:016x}\n");

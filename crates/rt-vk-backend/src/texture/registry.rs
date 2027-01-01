@@ -183,7 +183,7 @@ impl Tex {
 ///
 /// # Safety
 /// The caller holds the cache's lock.
-unsafe fn image_of(serial: u64) -> (bool, *mut PnTexImg) {
+pub(super) unsafe fn image_of(serial: u64) -> (bool, *mut PnTexImg) {
     // SAFETY: the cache's own table.
     match unsafe { pn_tex_map_get(&raw mut (*cache()).images, serial).as_ref() } {
         Some(e) => (true, e.im),

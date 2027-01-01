@@ -37,7 +37,7 @@ use crate::program_memo::ProgramMemo;
 /// Cause codes are below this (`PN_RG_END_*`); larger ones count as `other`.
 pub const PN_RG_CAUSES: usize = 32;
 /// Causes at or above this are decided per draw at replay time; the planner does not predict them.
-pub const PN_RG_END_RUNTIME_FIRST: u32 = 16;
+pub const PN_RG_END_RUNTIME_FIRST: u32 = 15;
 /// Ends recorded per submission beyond this are dropped and make the submission uncertain.
 pub(crate) const MAX_OBSERVED: usize = 1 << 20;
 /// Queues tracked at once; a new queue beyond this starts over with no tracked queues.
@@ -1374,6 +1374,7 @@ fn cause_name(i: usize) -> &'static str {
         7 => "split_in_pass",
         8 => "submission",
         9 => "dup_slot",
+        15 => "color_feedback",
         16 => "bar_hazard",
         17 => "ub_hazard",
         18 => "depth",
@@ -2522,6 +2523,22 @@ mod tests {
         );
         assert_eq!(unsafe { pn_rg_shadow_summary(rg, buf.as_mut_ptr(), 0) }, 0);
 
+        unsafe { pn_rg_destroy(rg) };
+    }
+
+    #[test]
+    fn color_feedback_is_a_runtime_split() {
+        let rg = create();
+        let w = world(&[set_rt(1), draw(), draw()]);
+        assert_eq!(submit(rg, 7, &w), 0);
+        let cause = crate::abi::PN_RG_END_COLOR_FEEDBACK;
+        end(rg, 2, cause);
+        end(rg, 3, SUB);
+        done(rg);
+        let s = stats(rg);
+        assert_eq!(s.runtime[cause as usize], 1);
+        assert_eq!(cause_name(cause as usize), "color_feedback");
+        assert_eq!(s.matched[SUB as usize], 1);
         unsafe { pn_rg_destroy(rg) };
     }
 

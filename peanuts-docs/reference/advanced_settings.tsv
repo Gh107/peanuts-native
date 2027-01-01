@@ -366,6 +366,7 @@ DM_VK_CHUNK_FIRST	developer	Graphics			text			both
 DM_VK_CHUNK_PASS	developer	Graphics			text		150 on Turnip and Qualcomm's driver (0 there on the Adreno 810); 0 on Mali, PanVK and PowerVR; 600 on other drivers	both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
+DM_VK_COLOR_FEEDBACK_COPY	friendly	Graphics	Color feedback workaround	you see flashing rainbow squares or lights, or large dark squares. May reduce performance	toggle	Off=0;On=1	Off	game						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
 DM_VK_CRT	developer	Graphics			text			both						
 DM_VK_CRT_LINES	developer	Graphics			text			both						

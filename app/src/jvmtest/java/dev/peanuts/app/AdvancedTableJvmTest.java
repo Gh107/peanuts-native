@@ -14,6 +14,12 @@ public final class AdvancedTableJvmTest {
     public static void main(String[] a) throws IOException {
         List<AdvancedTable.Row> rows = AdvancedTable.parse(new String(Files.readAllBytes(Paths.get(a[0])), StandardCharsets.UTF_8));
         java.util.Map<String, String> meanings = AdvancedTable.meanings(new String(Files.readAllBytes(Paths.get(a[1])), StandardCharsets.UTF_8));
+        String copy = "DM_VK_COLOR_FEEDBACK_COPY";
+        AdvancedTable.Row feedback = AdvancedTable.find(rows, copy);
+        check(feedback != null && feedback.editable() && feedback.accepts("0") && feedback.accepts("1"), "color feedback toggle");
+        check(feedback.games.isEmpty() && "Off".equals(feedback.deflt), "feedback defaults off for every game");
+        check(AdvancedTable.find(AdvancedTable.visible(rows, "example", false, "rainbow"), copy) != null, "feedback symptom search");
+        check(AdvancedTable.find(AdvancedTable.visible(rows, null, true, copy), copy) == null, "no global feedback switch");
         check(rows.size() == meanings.size(), "one row for each env_switches row: " + rows.size() + " / " + meanings.size());
         for (AdvancedTable.Row r : rows) check(meanings.containsKey(r.name), r.name + " has a meaning");
         check("Keeps it.".equals(AdvancedTable.meanings("DM_VK_X\tswitch\tKeeps it.\t3\t1\t2027-01-04\n").get("DM_VK_X")), "a default gate's row: the meaning without its gate columns");

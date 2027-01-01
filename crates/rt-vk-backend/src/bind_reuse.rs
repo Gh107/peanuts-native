@@ -101,14 +101,19 @@ pub struct PnVkbVkWrite {
 
 /// Returns `true` when `r` is a non-storage image/texture binding whose view `view_of` (`vka_tex.c`)
 /// checks against the open pass's feedback attachment list (`g_fb_im`).
-#[cfg(test)]
+#[cfg(any(target_os = "android", test, feature = "c-host"))]
 #[inline]
-fn is_sampled_tex_res(r: &PnVkbStageRes) -> bool {
+pub(crate) fn is_sampled_tex_res(r: &PnVkbStageRes) -> bool {
     matches!(
         r.desc,
         VK_DESC_COMBINED_IMAGE_SAMPLER | VK_DESC_SAMPLED_IMAGE
     ) && matches!(r.what, VKA_R_TEX | VKA_R_IMG)
         && r.tid > 0
+}
+
+#[inline]
+pub(crate) fn writes_image(r: &PnVkbStageRes) -> bool {
+    r.what == VKA_R_IMG && (r.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0
 }
 
 /// Returns `true` when every walked resource in a stage is safe to cache across draws.
@@ -134,7 +139,7 @@ pub fn is_stage_cacheable(res: &[PnVkbStageRes], is_buffer_tex: impl Fn(i32) -> 
         {
             return false;
         }
-        if r.what == VKA_R_IMG && (r.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
+        if writes_image(r) {
             return false;
         }
         if matches!(r.what, VKA_R_TEX | VKA_R_IMG) && r.tid > 0 && is_buffer_tex(r.tid) {
@@ -396,7 +401,7 @@ fn stage_scan(res: &[PnVkbStageRes]) -> Option<u8> {
         {
             return None;
         }
-        if r.what == VKA_R_IMG && (r.flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) != 0 {
+        if writes_image(r) {
             return None;
         }
         if matches!(r.what, VKA_R_TEX | VKA_R_IMG) && r.desc != VK_DESC_SAMPLER {

@@ -517,6 +517,8 @@ pub struct PnDrawConfig {
     pub range_watch_len: i32,
     /// `DM_VK_RS_PAIR_RECHECK`: recheck denied color and depth pairs when downscaling.
     pub rs_pair_recheck: bool,
+    /// `DM_VK_COLOR_FEEDBACK_COPY`: snapshot sampled color attachments before writes.
+    pub color_feedback_copy: bool,
     /// `DM_VK_CLASSIC_RP`: `-1` = policy default (`gpu.render_pass == ClassicRp`), `0` = dynamic, `1` = classic.
     pub classic_rp: i32,
     /// `DM_VK_ZLOG` `min=` option: minimum depth pass side length in px (default `4096`).
@@ -581,6 +583,7 @@ impl Default for PnDrawConfig {
             range_watch_addr: 0,
             range_watch_len: 0,
             rs_pair_recheck: false,
+            color_feedback_copy: false,
             classic_rp: -1,
             zlog_min_px: 4096,
             gmem_reach_mb: 0,

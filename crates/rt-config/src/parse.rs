@@ -1009,6 +1009,9 @@ impl PnEngineConfig {
         if let Some(v) = get_nonempty("DM_VK_RS_PAIR_RECHECK") {
             self.draw.rs_pair_recheck = v == "1";
         }
+        if let Some(v) = get_nonempty("DM_VK_COLOR_FEEDBACK_COPY") {
+            self.draw.color_feedback_copy = v == "1";
+        }
         if let Some(v) = get_nonempty("DM_VK_MESH_LOG") {
             self.draw.mesh_log = parse_c_bool(&v).unwrap_or(false);
         }

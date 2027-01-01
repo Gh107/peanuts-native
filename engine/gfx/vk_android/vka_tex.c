@@ -1788,6 +1788,7 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // levels below (nvn_mtl.m fb_prepare, "Mip-chain pass sampling the level it renders" in peanuts-docs/reference/rendering.md). DKB fills its environment cube's mip chain level by level,
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
+static int in_fb(const vka_img *im);
 static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
 // PEANUTS(upstream-candidate) begin: a mip-chain pass whose sampler pins one level samples that level alone (nxnative's fb_pinned_level, nvn_mtl.m; "Upsample pass reading
@@ -1797,9 +1798,8 @@ void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nf
 // The sampler a sampled view is read through (vka_tex_id_view_samp_rec; 0 = not known), on the recording thread
 static _Thread_local int t_view_sid;
 // PEANUTS(upstream-candidate) end
-// PEANUTS: a sampled view that still holds an attached level of the open pass after the cuts below (a single-level view of that level, a view starting at it) is a real
-// feedback loop, which the draw announces (vka_draw.c, VK_EXT_attachment_feedback_loop_dynamic_state) so that a tiling driver renders the pass in system memory.
-// The aspects of such views since the last vka_tex_fb_loop_take, on the recording thread (views of a pass's own target are never memoized: view_of runs at each draw)
+// Track sampled attachment aspects until vka_tex_fb_loop_take so draws can signal feedback and tiling drivers can use system memory.
+// Even when a snapshot supplies the read, track the original attachment so both reuse caches recheck its view on every draw.
 static _Thread_local uint32_t t_fb_loop;
 uint32_t vka_tex_fb_loop_take(void) { uint32_t m = t_fb_loop; t_fb_loop = 0; return m; }
 // PEANUTS(upstream-candidate) begin: a cube view's layer range as Vulkan counts it, faces (rt-texture pn_tex_cube_range: NVN counts a cube view's layers in cubes). v: the registration's view; tgt: its NVN target; shader_cube: the shader declares a cube or cube array. Returns 0 (unchanged), 1 (counted in cubes) or 2 (sampled as a cube) DM_VK_CUBE_VIEW_FIX=0 (diagnostic): the counts are taken as faces, as before (a cube view of one layer then has no cube view: it reads as unbound)
@@ -1895,6 +1895,7 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
     else if (vt == VK_IMAGE_VIEW_TYPE_3D) { a0 = 0; na = 1; }
     VkImageAspectFlags asp = im->aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : e->t.modes & PN_NVN_TEX_STENCIL || (v && v->set_dsmode && v->dsmode) ? VK_IMAGE_ASPECT_STENCIL_BIT : im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT;
     if (source) source->range = (VkImageSubresourceRange){asp, l0, nl, a0, na};
+    if (actual && !storage && vt == VK_IMAGE_VIEW_TYPE_2D && TEX_CFG_BOOL(draw.color_feedback_copy, 0) && g_nfb && in_fb(im)) im = vka_rp_sampled(im);
     return image_view(im, ovr ? ovr : e->img || storage ? f.vk : f.view, vt, asp, l0, nl, a0, na, storage ? NULL : &m, strict, actual);   // PEANUTS
 }
 
@@ -1991,7 +1992,6 @@ static VkFormat img_view_learn(const treg_ent *e, vka_img *im) { return img_view
 // Remake an image missing a learned sampled view format from its list outside a render pass (pending ones end the pass in vka_tex_id_pending).
 // DM_VK_VIEW_RELIST=0 disables it (live). Under g_tmu.
 static int relist_on(void) { return TEX_LIVE_BOOL(view_relist, 1) && TEX_LIVE_BOOL(view_learn, 1) && TEX_LIVE_BOOL(ubwc, 1); }
-static int in_fb(const vka_img *im);
 // Eligible for in-place format-list remake (not child/parent, scaled, sparse, zero-shared, video, GL, family, or open-pass target).
 static int relist_able(const vka_img *im) {
     return im->img && !im->m.fam && !in_fb(im) && !im->par && !im->nkids && !im->rsc && !im->rs && !im->vpool && !im->vbind && !im->m.z && !im->is_video && !im->gl_ahb && im->f.kind <= 2 && !compressed(&im->f);

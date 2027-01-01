@@ -19,6 +19,7 @@ usize_is_size_t = true
 [export]
 include = ["PnVkbReplayDevice", "PnVkbShadowHost"]   # vka_dev.c gives the first to diag/host, vka_mem.c the second to memory/shadow
 exclude = [
+    "nvn_new_serial", "vka_tex_get", "vka_tex_own", "vka_tex_id_img",   # existing replay ABI
     "vka_driver_open", "vka_driver_tag", "vka_driver_notes",   # existing replay ABI
     "getpriority", "setpriority",   # system declarations from sys/resource.h
     "ZEROFG", "vka_fg_lsfg4",   # declared by vka_framegen.c as the vka_fg_backend it is

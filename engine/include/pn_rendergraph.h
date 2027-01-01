@@ -238,6 +238,8 @@
 /**
  * Decided per draw from state the op stream does not show.
  */
+#define PN_RG_END_COLOR_FEEDBACK 15
+
 #define PN_RG_END_BAR_HAZARD 16
 
 #define PN_RG_END_UB_HAZARD 17
@@ -362,7 +364,7 @@
 /**
  * Causes at or above this are decided per draw at replay time; the planner does not predict them.
  */
-#define PN_RG_END_RUNTIME_FIRST 16
+#define PN_RG_END_RUNTIME_FIRST 15
 
 /**
  * `vkCmdCopyImage`: same size, no mirror, same block size and sample count.

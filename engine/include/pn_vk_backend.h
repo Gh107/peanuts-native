@@ -5282,6 +5282,11 @@ typedef struct PnVkbMipCopy {
     PnTexGw *gpu_writes;
 } PnVkbMipCopy;
 
+typedef struct PnVkbFeedback {
+    vka_img *source[8];
+    vka_img *copy[8];
+} PnVkbFeedback;
+
 /**
  * What the rules ask about a texture's storage: each with the `storage` given beside it, and at most once.
  */
@@ -9615,6 +9620,44 @@ struct PnVkbRegionCopies pn_vkb_tex_region_writes(void *cmd,
 bool pn_vkb_tex_mirror_mip(const struct PnVkbMipCopy *m,
                            vka_img *from,
                            vka_img *to);
+
+/**
+ * Color targets written by storage bindings in one active stage.
+ *
+ * # Safety
+ * The recording thread provides count resources, at least min(n, 8) attachments
+ * and the current command buffer. Lookup may materialize the image.
+ */
+uint8_t pn_vkb_image_store_colors(const struct PnVkbStageRes *res,
+                                  int32_t count,
+                                  vka_img *const *colors,
+                                  int32_t n,
+                                  void *cmd);
+
+/**
+ * Return the replacement only for the exact attachment of this pass.
+ *
+ * # Safety
+ * The pass is initialized, on the recording thread.
+ */
+vka_img *pn_vkb_feedback_read(const struct PnVkbFeedback *state, vka_img *im);
+
+/**
+ * With no command buffer, test whether the current pass needs a split.
+ * Otherwise take the needed snapshots before opening the pass.
+ *
+ * # Safety
+ * The recording thread supplies eight attachment pointers and a zeroed state
+ * on pass start. Resources have count entries when positive. A non-null
+ * command buffer is recording outside rendering.
+ */
+bool pn_vkb_feedback(struct PnVkbFeedback *state,
+                     vka_img *const *colors,
+                     uint8_t writes,
+                     const struct PnVkbStageRes *res,
+                     int32_t count,
+                     void *cmd,
+                     int32_t (*in_pass)(int32_t, uint8_t));
 
 /**
  * What the image of `u` holds at first. `counts`: texture follow's counters (`PN_TF_N` of them).

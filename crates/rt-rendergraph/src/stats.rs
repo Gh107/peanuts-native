@@ -26,7 +26,7 @@ const END_CAUSE_NAMES: [Option<&str>; 32] = [
     None,
     None,
     None,
-    None,
+    Some("color_feedback"),
     Some("bar_hazard"),
     Some("ub_hazard"),
     Some("depth"),

@@ -486,7 +486,7 @@ void vka_rb_submitted(VkFence fence, int ok);          // present thread: after 
 int vka_png_rgb(const char *path, const uint8_t *rgb, int w, int h);   // rt-vk-backend diag/host/screenshot.rs: an RGB8 picture to a PNG on the caller's thread
 const char *vka_ctl_dir(void);                                         // rt-vk-backend diag/host/screenshot.rs: the folder of DM_CTL's file
 int vka_swap_rb(void);
-
+vka_img *vka_rp_sampled(vka_img *im);
 VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkImageLayout *layout);   // texture ID id as a view of shape dim (DMSH_VK_DIM_*); VK_NULL_HANDLE = none fits
 typedef struct { VkImage image; VkImageSubresourceRange range; VkSampler sampler; VkExtent2D extent; } vka_draw_source;
 VkImageView vka_tex_draw_source(int id, int sid, VkCommandBuffer cb, vka_draw_source *source);

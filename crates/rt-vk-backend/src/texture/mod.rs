@@ -15,6 +15,9 @@ pub(crate) mod compute;
 mod contents;
 mod conversion;
 mod cpu_writes;
+// Snapshot acquisition calls the C replay's texture cache. Host-only archives lack it.
+#[cfg(any(target_os = "android", test, feature = "c-host"))]
+mod feedback;
 mod first_use;
 mod follow;
 pub(crate) mod formats;

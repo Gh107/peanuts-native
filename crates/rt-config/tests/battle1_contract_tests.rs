@@ -2094,3 +2094,12 @@ fn rs_pair_recheck_requires_explicit_opt_in() {
         assert_eq!(cfg.draw.rs_pair_recheck, value == Some("1"));
     }
 }
+
+#[test]
+fn color_feedback_requires_explicit_opt_in() {
+    for value in [None, Some("0"), Some("1"), Some("invalid")] {
+        let mut cfg = PnEngineConfig::cool_baseline();
+        cfg.apply_env_with(|k| if k == "DM_VK_COLOR_FEEDBACK_COPY" { value.map(str::to_owned) } else { None });
+        assert_eq!(cfg.draw.color_feedback_copy, value == Some("1"));
+    }
+}
