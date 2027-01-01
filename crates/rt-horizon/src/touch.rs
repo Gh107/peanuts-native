@@ -210,6 +210,7 @@ impl Pointer {
 /// The fingers of a gesture at one time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shape {
+    slots: u32,
     count: usize,
     points: [[i32; 2]; 4],
     mid: [i32; 2],
@@ -225,6 +226,7 @@ fn pixel(v: f32, last: i32) -> i32 {
 
 impl Shape {
     const NONE: Self = Self {
+        slots: 0,
         count: 0,
         points: [[0; 2]; 4],
         mid: [0; 2],
@@ -568,8 +570,21 @@ impl Screen {
 
     /// Samples the gestures; whether that wrote an entry.
     fn sample_gestures(&mut self, now_ns: u64) -> bool {
-        let held = self.pointers.iter().filter(|p| p.down || p.pending);
-        let g = Shape::of(held.map(|p| [pixel(p.at[0], LAST_X), pixel(p.at[1], LAST_Y)]));
+        let held = self
+            .pointers
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.down || p.pending);
+        let mut slots = 0;
+        let mut g = Shape::of(held.map(|(id, p)| {
+            slots |= 1 << id;
+            [pixel(p.at[0], LAST_X), pixel(p.at[1], LAST_Y)]
+        }));
+        g.slots = slots;
+        let last = self.gestures.last;
+        if slots != 0 && last.slots != 0 && slots & last.slots == 0 && g.count == last.count {
+            self.gestures.last = Shape::NONE;
+        }
         for p in &mut self.pointers {
             p.pending = false;
         }
@@ -908,6 +923,16 @@ mod tests {
         assert_eq!(points(&mut s, 1, S), [(1, END, 640, 540)]);
         assert_eq!(points(&mut s, 1, S), [(5, START, 320, 360)]);
         assert_eq!(points(&mut s, 1, S), [(5, END, 320, 360)]);
+    }
+
+    #[test]
+    fn gesture_replacement() {
+        let mut s = Screen::NEW;
+        s.set(&[finger(0, 0.1, 0.2)]);
+        assert_eq!(newest(&mut s, S).kind, TOUCH);
+        s.set(&[finger(1, 0.9, 0.5)]);
+        let next = newest(&mut s, S + MS);
+        assert_eq!((next.kind, next.attributes), (TOUCH, NEW_TOUCH));
     }
 
     #[test]
