@@ -402,6 +402,8 @@ def cmd_corpus(args: argparse.Namespace) -> int:
     if args.against:
         if BASE in {v.name for v in variants}:
             raise InputError(f'"{BASE}" names the stored baseline: another name for the variant')
+        if len({v.env.get("DM_VK_DRIVER", "") for v in variants}) > 1:
+            raise InputError("--against requires the same driver for every variant")
         args.baseline = BASE
     elif not args.save_baseline and len(variants) < 2:
         raise InputError("expected a baseline and at least one candidate")
