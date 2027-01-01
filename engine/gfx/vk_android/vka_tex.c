@@ -1415,9 +1415,13 @@ static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char 
     if (!im->gpu_owned && im->mem && !pn_vkb_tex_pool_gone(im)) {
         tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
         nvn_tex_layout(&t.d, t.L.is_switch2, &t.L);
-        if (upload_all(im, &t, cb)) im->cap_gen++;
-    } else pn_vkb_tex_keep_demoted(im, (uint64_t)(uintptr_t)oi, ovk, ou, oin != 0 && !(cb == vka_rp_cb() && vka_rp_is_open()), cb, why);
-    im->inited = 1;
+        im->inited = upload_all(im, &t, cb);
+        if (im->inited)
+            im->cap_gen++;
+    } else {
+        pn_vkb_tex_keep_demoted(im, (uint64_t)(uintptr_t)oi, ovk, ou, oin != 0 && !(cb == vka_rp_cb() && vka_rp_is_open()), cb, why);
+        im->inited = 1;
+    }
     vka_barrier(cb);
 }
 int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb, const char *why) {
@@ -2954,6 +2958,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             im->rec_fence = atomic_load_explicit(&g_tc.recorded, memory_order_acquire);   // partial copies reference the image
             if (!upload_all(im, &t, cb))
                 continue;
+            im->inited = 1;   // a demoted ASTC image may get its first content here
         }
         im->cap_gen++;
         g_reup++; n_up++;

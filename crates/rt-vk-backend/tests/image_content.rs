@@ -561,5 +561,33 @@ fn only_interrupted_uploads_are_retried() {
     assert_eq!(cpu.cpu_dirty, 1);
     assert_eq!(invalid.cpu_dirty, 0);
     assert_ne!(invalid.upload_blocked, 0);
+
+    // Fill the serial list with images that are gone by the next prune.
+    // SAFETY: zero is valid for the image's integers and pointers.
+    let mut gone: PnTexImg = unsafe { std::mem::zeroed() };
+    for serial in 1000..1000 + 1024 {
+        gone.serial = serial;
+        assert!(!pn_vkb_tex_upload_starved(&mut gone));
+        assert_ne!(gone.upload_blocked, 0);
+    }
+    // If even the live list failed to grow, never leave an unreachable image blocked.
+    gone.serial += 1;
+    assert!(!pn_vkb_tex_upload_starved(&mut gone));
+    assert_eq!(gone.upload_blocked, 0);
+    let extra = image(105, 0x75, [4, 4], [1, 1]);
+    gpu.wbf_waiting = 0;
+    fail(extra, 0);
+    fail(gpu, 4);
+    prepare(189);
+    assert_eq!((extra.cpu_dirty, gpu.wbf_waiting), (0, 0));
+    assert_ne!(extra.upload_blocked, 0);
+    assert_ne!(gpu.upload_blocked, 0);
+    prepare(190);
+    assert_eq!((extra.cpu_dirty, extra.upload_blocked), (1, 0));
+    assert_eq!(
+        (gpu.cpu_dirty, gpu.wbf_waiting, gpu.upload_blocked),
+        (0, 1, 0)
+    );
+    assert_ne!(invalid.upload_blocked, 0);
     NO_ROOM.store(false, Relaxed);
 }

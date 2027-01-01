@@ -26,12 +26,13 @@ class TestVulkan(unittest.TestCase):
 #include <stdatomic.h>
 #include <string.h>
 typedef int VkCommandBuffer;
+typedef int VkImage, VkFormat, VkImageUsageFlags;
 typedef struct {uint64_t size; int is_switch2;} Layout;
 typedef struct {int target;} Desc;
 typedef struct {uint8_t *mem; Layout L; Desc d; int serial;} tex_t;
 typedef struct {
     int upload_blocked,cpu_dirty,sb_ok,edged,gpu_owned,h,w,tf_up,cap_gen,track,vpool,span,serial,wt,tf,vtrack;
-    int wbf_waiting,hash,head,up_fence,rsc,astc_transcode; struct {int z;} m; struct {int bpb;} f;
+    int wbf_waiting,hash,head,up_fence,rsc,astc_transcode,inited; struct {int z;} m; struct {int bpb;} f;
     uint64_t stamp,gw_seen,rec_fence; uint8_t *mem,*snap; Layout L; Desc d;
 } vka_img;
 typedef struct {uint64_t seq,lo,hi;} PnGwEntryView;
@@ -75,6 +76,8 @@ static uint8_t dst[4],src[4]={1,2,3,4};
 #define rs_set_locked(...) 1
 #define pn_vkb_tex_encode(...) 0
 #define astc_demote_locked(...) 0
+#define pn_vkb_tex_keep_demoted(...) ((void)0)
+#define vka_barrier(cb) ((void)0)
 static uint8_t *gw_content(const uint8_t *p,uint64_t n,uint64_t *seen,size_t *len) { *seen=9; return NULL; }
 static int pn_vkb_tex_upload_starved(vka_img *im) {
     im->edged=im->sb_ok=0;
@@ -97,6 +100,7 @@ static int transfer(vka_img *im,const uint8_t *p,uint64_t *bytes) {
 #define pn_vkb_tex_upload_bands(im,t,cb,lo,hi,old,bytes) (*(bytes)=0,transfer(im,(t)->mem,bytes))
 BACKEND
 TRACKING
+DEMOTE
 HOT
 static int redo(int cb) {
 REDO
@@ -115,9 +119,9 @@ static void gpu(vka_img *im,tex_t t,int cb) {
 GPU
     } while(0);
 }
-enum route { CPU_ROWS, CPU_BANDS, HOT_ROWS, GPU_ROWS, GPU_WHOLE, CPU_REDO, FIRST_USE };
+enum route { CPU_ROWS, CPU_BANDS, HOT_ROWS, GPU_ROWS, GPU_WHOLE, CPU_REDO, FIRST_USE, ASTC_DEMOTE };
 int main(void) {
-    for(int route=CPU_ROWS;route<=FIRST_USE;route++) for(int piece=0;piece<=2;piece+=2) {
+    for(int route=CPU_ROWS;route<=ASTC_DEMOTE;route++) for(int piece=0;piece<=2;piece+=2) {
         vka_img im={.h=4,.w=1,.f={1},.sb_ok=1,.edged=1,.mem=src,.L={4},.d={10},.stamp=42,.track=1};
         tex_t t={src,{4},{10}};
         fail=piece; noted=protections=0; enabled=route==GPU_ROWS; bands=route==CPU_BANDS;
@@ -130,23 +134,33 @@ int main(void) {
         else if(route==CPU_REDO) {
             im.cpu_dirty=1; g_tc.n_redo=1; g_tc.redo[0]=&im; assert(!redo(1));
         } else if(route==FIRST_USE) assert(!upload_all(&im,&t,1));
+        else if(route==ASTC_DEMOTE) {
+            im.inited=1;  // the old image had content
+            astc_demote_fill_locked(&im,1,"test",0,0,0,1);
+            assert(!im.inited);
+        }
         else cpu(&im,t,1);
         assert(!im.gw_seen && !im.edged && !im.sb_ok && !im.cpu_dirty && im.upload_blocked);
         assert(!noted && im.stamp==42 && !im.cap_gen && dst[0]==(piece?1:0));
         assert(!redo(1) && im.upload_blocked);
         due(&im);
         assert(!redo(1) && !im.cap_gen && im.upload_blocked && !im.gw_seen && im.stamp==42 && im.rec_fence==55);
+        if(route==ASTC_DEMOTE) assert(!im.inited);
         assert(!redo(1));
         due(&im);
         src[0]=5;
         fail=-1;
         assert(redo(1)==1 && !redo(1));
+        if(route==ASTC_DEMOTE) assert(im.inited);
         assert(!memcmp(src,dst,4) && im.cap_gen==1 && im.stamp==99 && im.edged && protections);
         assert(!im.cpu_dirty && !im.upload_blocked && im.gw_seen==9);
         src[0]=1;
     }
     vka_img im={.mem=src,.L={4},.d={10},.track=1};
     tex_t t={src,{4},{10}};
+    astc_demote_fill_locked(&im,1,"test",0,0,0,1);
+    assert(im.inited && im.cap_gen==1 && !im.upload_blocked);
+    im.inited=im.cap_gen=0;
     unmapped=1;
     assert(!upload_all(&im,&t,1) && im.upload_blocked);
     gone=1;
@@ -159,6 +173,8 @@ int main(void) {
                        + between(code, "static int upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {",
                                  "// The object each serial"),
             "TRACKING": between(code, "static int upload_all(vka_img *im", "static int astc_demote_locked("),
+            "DEMOTE": between(code, "static void astc_demote_fill_locked(vka_img *im, VkCommandBuffer cb, const char *why, VkImage oi, VkFormat ovk, VkImageUsageFlags ou, int oin) {",
+                             "int vka_tex_demote_astc("),
             "HOT": between(code, "typedef struct { vka_img *im; VkCommandBuffer cb; } hot_cb_t;", "static _Atomic int g_cap_freeze_tex;"),
             "REDO": between(code, "    int n_up = 0;\n    for (int i = 0; i < g_tc.n_redo;", "    PnVkbRegionCopies regions"),
             "CPU": between(code, "            int rp = !pn_tex_hot_try_promote", "        }\n    }\n    reup_print()"),
