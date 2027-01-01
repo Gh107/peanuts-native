@@ -78,10 +78,10 @@ extern "C" fn gate_obs_max() -> c_int {
 }
 
 /// The game's x18 at a gate, for a mod library (`dm_mod.h`): the first of the thread's slots (`plat.h` `plat_slots_peek`), 0 on a
-/// thread without them.
+/// thread without them. Only Bionic keeps a place for the slots in the thread's block, so off Android it is 0.
 #[unsafe(no_mangle)]
 extern "C" fn dm_guest_x18() -> u64 {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_os = "android", target_arch = "aarch64"))]
     {
         let thread: *const *const u64;
         // SAFETY: Bionic's thread block, whose word 2 (TLS_SLOT_APP) is null or this thread's slots.
@@ -90,7 +90,7 @@ extern "C" fn dm_guest_x18() -> u64 {
             (*thread.add(2)).as_ref().copied().unwrap_or(0)
         }
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
     0
 }
 

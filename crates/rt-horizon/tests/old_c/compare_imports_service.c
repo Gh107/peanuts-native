@@ -119,18 +119,16 @@ static void counted(int rust, const void *arg) {   // DM_HLECOUNT: a stub that c
     CHECK(lines > 1500, "only %d counts", lines);
 }
 
-// The game's x18: of a thread with slots and of one without. No Bionic here, so its place for them (word 2 of the thread's block) is lent for the calls
+// The game's x18 on a thread without slots, which every thread off Android is. The old C looks for them in Bionic's place (word 2 of the thread's block), so that is emptied for the call
 static void x18(int rust) {
-    uint64_t (*volatile read)(void) = SIDE(dm_guest_x18); uint64_t with = 0, without;
+    uint64_t (*volatile read)(void) = SIDE(dm_guest_x18); uint64_t got;
 #if defined(__aarch64__)
-    static uint64_t slots[4]; for (int i = 0; i < 4; i++) slots[i] = rnd();
-    void *volatile *block; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(block));
-    void *was = block[2]; block[2] = slots; with = read(); block[2] = NULL; without = read(); block[2] = was;
-    CHECK(with == slots[0], "x18 %llx, not %llx", (unsigned long long)with, (unsigned long long)slots[0]);
+    void *volatile *block; __asm__ volatile("mrs %0, tpidr_el0" : "=r"(block)); void *was = block[2];
+    block[2] = NULL; got = read(); block[2] = was;
 #else
-    without = read();
+    got = read();
 #endif
-    TRACE("x18 %llx %llx\n", (unsigned long long)with, (unsigned long long)without);
+    TRACE("x18 %llx\n", (unsigned long long)got);
 }
 
 static uint64_t home(uint64_t ret) { return ((ret >> 2) * 0x9E3779B97F4A7C15ull) >> (64 - GATE_BITS); }

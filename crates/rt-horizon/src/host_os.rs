@@ -49,11 +49,11 @@ mod game_env;
 #[cfg(any(target_os = "android", feature = "c-services"))]
 mod game_log;
 /// cbindgen:ignore
-#[cfg(target_os = "android")]
-mod glslc;
-/// cbindgen:ignore
 #[cfg(any(target_os = "android", feature = "c-imports"))]
 mod gates;
+/// cbindgen:ignore
+#[cfg(target_os = "android")]
+mod glslc;
 #[cfg(any(target_os = "android", feature = "c-host"))]
 mod guest_clock;
 /// cbindgen:ignore
