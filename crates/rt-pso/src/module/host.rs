@@ -83,6 +83,10 @@ pub struct Host {
     pub fadd_reduce: bool,
     /// `DM_VK_RAWLOAD` (pure Rust, zero ABI churn on `PnModuleHost` / `PnEngineConfig`).
     pub rawload: u32,
+    /// `DM_VK_RAWLOAD_ONE` (strips redundant pool-table body from two-body VS under mode 2).
+    pub rawload_one: bool,
+    /// `DM_VK_RAWLOAD_RUNS` (direct windowed rewrite for `cache_raw_loads` run helpers under mode 2).
+    pub rawload_runs: bool,
 }
 
 // SAFETY: the pointers of `c` are read in `new` and never again; its functions may be called from any thread.
@@ -112,12 +116,24 @@ impl Host {
             centroid: list(c.centroid, c.centroid_count),
             fadd_reduce: rt_config::pn_rt_config_fadd_reduce_env(),
             rawload: rt_config::pn_rt_config_rawload_env(),
+            rawload_one: rt_config::rawload_one_env(),
+            rawload_runs: rt_config::rawload_runs_env(),
         }
     }
 
     /// Whether identity guest memory (`DM_VK_GIDENT`) is currently active.
     pub fn gident_active(&self) -> bool {
         rt_config::pn_rt_config_gident_active()
+    }
+
+    /// Whether the 1-page identity probe passed and no `PlacedMap` fallback poisoned it.
+    pub fn gident_all_identity(&self) -> bool {
+        rt_config::gident_all_identity()
+    }
+
+    /// Verified guest VA window and zero page for `DM_VK_RAWLOAD=2`.
+    pub fn rawload_window(&self) -> Option<rt_config::RawloadWindow> {
+        rt_config::rawload_window()
     }
 
     pub fn log(&self, line: &str) {

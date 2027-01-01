@@ -1740,28 +1740,87 @@ pub fn pn_rt_config_fadd_reduce_env() -> bool {
     parse_fadd_reduce(env_nonempty("DM_VK_FADD_REDUCE").as_deref())
 }
 
+/// Verified guest virtual-address window and zero-page address for `DM_VK_RAWLOAD=2`.
+///
+/// Addresses whose upper 32-bit word lies in `[hi0, hi0 + nhi)` load directly from the guest
+/// virtual address; out-of-window addresses select `zero_addr`, a 16-byte-aligned zero-filled
+/// imported page so the shader performs no `gmem_map` lookup and no branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawloadWindow {
+    pub hi0: u32,
+    pub nhi: u32,
+    pub zero_addr: u64,
+}
+
+impl RawloadWindow {
+    /// Constructs a window matching the 4 GiB zero-page block form `(zhi << 32)`.
+    pub const fn from_zhi(hi0: u32, nhi: u32, zhi: u32) -> Self {
+        Self {
+            hi0,
+            nhi,
+            zero_addr: (zhi as u64) << 32,
+        }
+    }
+
+    /// Returns `true` when the window covers at least one 4 GiB block and `zero_addr` is non-null
+    /// and 16-byte aligned.
+    pub const fn is_valid(self) -> bool {
+        self.nhi > 0
+            && self.hi0.checked_add(self.nhi).is_some()
+            && self.zero_addr != 0
+            && (self.zero_addr & 0xf) == 0
+    }
+
+    /// Returns `true` when `addr` falls inside `[hi0 << 32, (hi0 + nhi) << 32)`.
+    pub const fn contains(self, addr: u64) -> bool {
+        let hi = (addr >> 32) as u32;
+        hi.wrapping_sub(self.hi0) < self.nhi
+    }
+}
+
 /// Reads `DM_VK_RAWLOAD` (default `0`, opt-in):
 /// - `0`: disabled
 /// - `1`: caches the last matched `gmem_map` pool-table entry in six `Private` words around wide
 ///   16-byte raw global load helpers in `rt-pso`
-/// - `2`: runs as `1` (see [`parse_rawload`])
+/// - `2`: direct physical loads within a verified identity VA window (`gident_all_identity` +
+///   `rawload_window`), falling back to `1` whenever the probe has not passed or was poisoned
 pub fn pn_rt_config_rawload_env() -> u32 {
     parse_rawload(env_nonempty("DM_VK_RAWLOAD").as_deref())
 }
 
-/// shortcut: `2` (loads straight from the guest address) runs as `1`, until a probe import at start
-/// confirms that the GPU has guest memory at the same address. `DM_VK_GIDENT` being active does not
-/// say that: a refused import falls back to a placed map per segment, and the Ocarina of Time remake
-/// then read its lights from the wrong address (far too bright, Link almost black).
 fn parse_rawload(raw: Option<&str>) -> u32 {
     match raw.and_then(parse_c_u32) {
-        Some(1 | 2) => 1,
+        Some(1) => 1,
+        Some(2) => 2,
         _ => 0,
     }
 }
 
+/// Reads `DM_VK_RAWLOAD_ONE` (default `true` when `DM_VK_RAWLOAD=2` and verified identity is
+/// active): strips the redundant pool-table body from two-body vertex shaders.
+pub fn rawload_one_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_RAWLOAD_ONE").as_deref())
+}
+
+/// Reads `DM_VK_RAWLOAD_RUNS` (default `true` when `DM_VK_RAWLOAD=2` and verified identity is
+/// active): rewrites cached raw-load run helpers without a wide helper to direct windowed loads.
+pub fn rawload_runs_env() -> bool {
+    parse_default_on_bool(env_nonempty("DM_VK_RAWLOAD_RUNS").as_deref())
+}
+
 /// Process-global latch indicating whether identity guest memory (`DM_VK_GIDENT`) is active.
 static GIDENT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sticky tri-state latch for all-identity guest memory verification:
+/// `0` = unprobed, `1` = verified (all imports identity, probe passed), `2` = poisoned permanently
+/// (a probe failed or a `PlacedMap` fallback occurred).
+static GIDENT_ALL_IDENTITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+static RAWLOAD_WINDOW: std::sync::RwLock<Option<RawloadWindow>> = std::sync::RwLock::new(None);
+
+const GIDENT_UNPROBED: u8 = 0;
+const GIDENT_VERIFIED: u8 = 1;
+const GIDENT_POISONED: u8 = 2;
 
 /// Reads `DM_VK_GIDENT` (`-1` auto/default, `0` off, `1` force on when extension is present).
 pub fn pn_rt_config_gident_env() -> i32 {
@@ -1780,6 +1839,55 @@ pub fn pn_rt_config_gident_active() -> bool {
 /// Sets the process-global identity guest memory latch and returns its previous value.
 pub fn pn_rt_config_set_gident_active(active: bool) -> bool {
     GIDENT_ACTIVE.swap(active, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// Returns `true` only when the 1-page identity probe passed and no `PlacedMap` fallback poisoned
+/// the latch.
+pub fn gident_all_identity() -> bool {
+    GIDENT_ALL_IDENTITY.load(std::sync::atomic::Ordering::Acquire) == GIDENT_VERIFIED
+}
+
+/// Attempts to transition the sticky identity latch from unprobed (`0`) to verified (`1`).
+/// Returns `false` if the latch was already poisoned (`2`).
+pub fn latch_gident_all_identity() -> bool {
+    use std::sync::atomic::Ordering;
+    match GIDENT_ALL_IDENTITY.compare_exchange(
+        GIDENT_UNPROBED,
+        GIDENT_VERIFIED,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => true,
+        Err(prev) => prev == GIDENT_VERIFIED,
+    }
+}
+
+/// Permanently clears/poisons the sticky all-identity latch and discards any installed window so
+/// subsequent shaders fall back to cached table lookups (`DM_VK_RAWLOAD=1`).
+pub fn poison_gident_all_identity() {
+    GIDENT_ALL_IDENTITY.store(GIDENT_POISONED, std::sync::atomic::Ordering::Release);
+    if let Ok(mut slot) = RAWLOAD_WINDOW.write() {
+        *slot = None;
+    }
+}
+
+/// Installs or clears the verified raw-load guest VA window (ignored once poisoned).
+pub fn set_rawload_window(win: Option<RawloadWindow>) {
+    if GIDENT_ALL_IDENTITY.load(std::sync::atomic::Ordering::Acquire) == GIDENT_POISONED {
+        return;
+    }
+    let clean = win.filter(|w| w.is_valid());
+    if let Ok(mut slot) = RAWLOAD_WINDOW.write() {
+        *slot = clean;
+    }
+}
+
+/// Returns the verified raw-load window if and only if `gident_all_identity()` is true.
+pub fn rawload_window() -> Option<RawloadWindow> {
+    if !gident_all_identity() {
+        return None;
+    }
+    RAWLOAD_WINDOW.read().ok().and_then(|g| *g)
 }
 
 /// Returns whether `TU_OQ_WFI=2` is set in the process environment.
@@ -1842,12 +1950,62 @@ mod texture_switch_tests {
     }
 
     #[test]
-    fn rawload_never_reads_guest_addresses_directly() {
+    fn rawload_parses_modes_0_1_2_and_rejects_others() {
         assert_eq!(parse_rawload(None), 0);
         assert_eq!(parse_rawload(Some("0")), 0);
         assert_eq!(parse_rawload(Some("1")), 1);
-        assert_eq!(parse_rawload(Some("2")), 1);
+        assert_eq!(parse_rawload(Some("2")), 2);
         assert_eq!(parse_rawload(Some("3")), 0);
+    }
+
+    #[test]
+    fn rawload_window_validation_and_bounds() {
+        let win = RawloadWindow::from_zhi(0x10, 8, 0x20);
+        assert!(win.is_valid());
+        assert!(win.contains(0x10_0000_0000));
+        assert!(win.contains(0x17_ffff_fff0));
+        assert!(!win.contains(0x0f_ffff_fff0));
+        assert!(!win.contains(0x18_0000_0000));
+        assert!(!RawloadWindow::from_zhi(0x10, 0, 0x20).is_valid());
+        assert!(!RawloadWindow::from_zhi(0xffff_fffe, 4, 0x20).is_valid());
+        assert!(
+            !RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: 0x1008
+            }
+            .is_valid()
+        );
+        assert!(
+            !RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: 0
+            }
+            .is_valid()
+        );
+    }
+
+    #[test]
+    fn gident_all_identity_latch_is_sticky_on_poison() {
+        GIDENT_ALL_IDENTITY.store(GIDENT_UNPROBED, std::sync::atomic::Ordering::Release);
+        *RAWLOAD_WINDOW.write().unwrap() = None;
+        let win = RawloadWindow::from_zhi(0x10, 4, 0x20);
+        set_rawload_window(Some(win));
+        assert!(!gident_all_identity());
+        assert_eq!(rawload_window(), None);
+        assert!(latch_gident_all_identity());
+        assert!(gident_all_identity());
+        assert_eq!(rawload_window(), Some(win));
+        poison_gident_all_identity();
+        assert!(!gident_all_identity());
+        assert_eq!(rawload_window(), None);
+        assert!(!latch_gident_all_identity());
+        set_rawload_window(Some(win));
+        assert_eq!(rawload_window(), None);
+        // Leave latch clean in unprobed state for other tests in the same binary.
+        GIDENT_ALL_IDENTITY.store(GIDENT_UNPROBED, std::sync::atomic::Ordering::Release);
+        *RAWLOAD_WINDOW.write().unwrap() = None;
     }
 
     #[test]

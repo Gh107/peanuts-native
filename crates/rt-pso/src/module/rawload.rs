@@ -17,6 +17,7 @@
 
 use crate::operands::Ids;
 use crate::spv::*;
+use rt_config::RawloadWindow;
 
 const OP_U_GREATER_THAN: u32 = 172;
 const OP_U_GREATER_THAN_EQUAL: u32 = 174;
@@ -1068,14 +1069,127 @@ fn emit_direct_wrapper(out: &mut Vec<u32>, nb: &mut u32, h: &WideHelper, ids: Di
 }
 
 /// Rewrites wide 16-byte raw global load helper calls in `words` to direct physical storage loads
+/// using a branch-free window check `[win.hi0, win.hi0 + win.nhi)` that redirects out-of-window
+/// addresses to `win.zero_addr` (16-byte-aligned zero page).
+///
+/// On two-body vertex shaders where no other reference to the original helper remains, the dead
+/// helper body is dropped from the output module.
+///
+/// Returns `Some((rewritten_words, redirected_call_count, dropped_helper))` on match.
+pub(crate) fn direct_raw_loads_windowed(
+    words: &[u32],
+    win: RawloadWindow,
+) -> Option<(Vec<u32>, usize, bool)> {
+    if !win.is_valid() {
+        return None;
+    }
+    direct_raw_loads_inner(words, Some(win))
+}
+
+/// Rewrites wide 16-byte raw global load helper calls in `words` to direct physical storage loads
 /// with zero `gmem_map` table lookups when identity guest memory (`DM_VK_GIDENT`) is active
 /// (`DM_VK_RAWLOAD=2`). On two-body vertex shaders where no other reference to the original helper
 /// remains, the dead helper body is dropped from the output module.
 ///
 /// Returns `Some((rewritten_words, redirected_call_count, dropped_helper))` on match.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)> {
+    direct_raw_loads_inner(words, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_direct_wrapper_windowed(
+    out: &mut Vec<u32>,
+    nb: &mut u32,
+    h: &WideHelper,
+    t_bool: u32,
+    t_u32: u32,
+    t_v2: u32,
+    t_u64: u32,
+    c_zero: u32,
+    c_hi0: u32,
+    c_nhi: u32,
+    c_zlo: u32,
+    c_zhi: u32,
+    d_id: u32,
+) {
+    let plo = *nb;
+    let phi = *nb + 1;
+    let l_entry = *nb + 2;
+    *nb += 3;
+    out.extend_from_slice(&[
+        hdr(5, OP_FUNCTION), h.ret_ty, d_id, 0, h.fn_ty,
+        hdr(3, OP_FUNCTION_PARAMETER), h.param_ty[0], plo,
+        hdr(3, OP_FUNCTION_PARAMETER), h.param_ty[1], phi,
+        hdr(2, OP_LABEL), l_entry,
+    ]);
+    let lo = if h.param_ty[0] == t_u32 {
+        plo
+    } else {
+        let r = *nb;
+        *nb += 1;
+        out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, r, plo]);
+        r
+    };
+    let hi = if h.param_ty[1] == t_u32 {
+        phi
+    } else {
+        let r = *nb;
+        *nb += 1;
+        out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, r, phi]);
+        r
+    };
+    let d = *nb;
+    let in_win = *nb + 1;
+    let al = *nb + 2;
+    let ah = *nb + 3;
+    let cc = *nb + 4;
+    let a64 = *nb + 5;
+    let ptr = *nb + 6;
+    let vec = *nb + 7;
+    *nb += 8;
+    out.extend_from_slice(&[
+        hdr(5, OP_I_SUB), t_u32, d, hi, c_hi0,
+        hdr(5, OP_U_LESS_THAN), t_bool, in_win, d, c_nhi,
+        hdr(6, OP_SELECT), t_u32, al, in_win, lo, c_zlo,
+        hdr(6, OP_SELECT), t_u32, ah, in_win, hi, c_zhi,
+        hdr(5, OP_COMPOSITE_CONSTRUCT), t_v2, cc, al, ah,
+        hdr(4, OP_BITCAST), t_u64, a64, cc,
+        hdr(4, OP_CONVERT_U_TO_PTR), h.phys_ptr_ty, ptr, a64,
+        hdr(4 + h.n_mem_ops, OP_LOAD), h.vec_ty, vec, ptr,
+    ]);
+    out.extend_from_slice(&h.mem_ops[..h.n_mem_ops]);
+    for s in &h.stores[..h.n_stores] {
+        let ex_id = *nb;
+        let p_id = *nb + 1;
+        *nb += 2;
+        out.extend_from_slice(&[
+            hdr(5, OP_COMPOSITE_EXTRACT), t_u32, ex_id, vec, s.comp,
+            hdr(5, OP_ACCESS_CHAIN), s.ptr_ty, p_id, h.priv_arr, s.idx_const,
+            hdr(3, OP_STORE), p_id, ex_id,
+        ]);
+    }
+    let rx = *nb;
+    *nb += 1;
+    out.extend_from_slice(&[hdr(5, OP_COMPOSITE_EXTRACT), t_u32, rx, vec, h.ret_comp]);
+    let ret = if h.ret_ty == t_u32 {
+        rx
+    } else {
+        let cast = *nb;
+        *nb += 1;
+        out.extend_from_slice(&[hdr(4, OP_BITCAST), h.ret_ty, cast, rx]);
+        cast
+    };
+    let _ = c_zero;
+    out.extend_from_slice(&[hdr(2, OP_RETURN_VALUE), ret, hdr(1, OP_FUNCTION_END)]);
+}
+
+fn direct_raw_loads_inner(
+    words: &[u32],
+    window: Option<RawloadWindow>,
+) -> Option<(Vec<u32>, usize, bool)> {
     let a = analyse_module(words)?;
-    if !matches!(a.entry_model, MODEL_VERTEX | MODEL_FRAGMENT | MODEL_GL_COMPUTE)
+    if !matches!(a.entry_model, MODEL_VERTEX | MODEL_FRAGMENT | MODEL_COMPUTE)
         || !a.all_calls_exact
         || a.helper_other_refs
     {
@@ -1114,6 +1228,24 @@ pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)>
     nb += 1;
     let c_hi_lim = nb;
     nb += 1;
+    let (c_hi0, c_nhi, c_zlo, c_zhi) = if let Some(w) = window {
+        let hi0 = nb;
+        nb += 1;
+        let nhi = nb;
+        nb += 1;
+        let zlo = if w.zero_addr as u32 == 0 {
+            c_zero
+        } else {
+            let id = nb;
+            nb += 1;
+            id
+        };
+        let zhi = nb;
+        nb += 1;
+        (hi0, nhi, zlo, zhi)
+    } else {
+        (0, 0, 0, 0)
+    };
     let d_id = nb;
     nb += 1;
 
@@ -1134,10 +1266,23 @@ pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)>
             if mk_u64 != 0 {
                 out.extend_from_slice(&[hdr(4, OP_TYPE_INT), mk_u64, 64, 0]);
             }
-            out.extend_from_slice(&[
-                hdr(4, OP_CONSTANT), a.t_u32, c_zero, 0,
-                hdr(4, OP_CONSTANT), a.t_u32, c_hi_lim, DIRECT_HI_LIMIT,
-            ]);
+            out.extend_from_slice(&[hdr(4, OP_CONSTANT), a.t_u32, c_zero, 0]);
+            if let Some(w) = window {
+                out.extend_from_slice(&[
+                    hdr(4, OP_CONSTANT), a.t_u32, c_hi0, w.hi0,
+                    hdr(4, OP_CONSTANT), a.t_u32, c_nhi, w.nhi,
+                ]);
+                if c_zlo != c_zero {
+                    out.extend_from_slice(&[
+                        hdr(4, OP_CONSTANT), a.t_u32, c_zlo, w.zero_addr as u32,
+                    ]);
+                }
+                out.extend_from_slice(&[
+                    hdr(4, OP_CONSTANT), a.t_u32, c_zhi, (w.zero_addr >> 32) as u32,
+                ]);
+            } else {
+                out.extend_from_slice(&[hdr(4, OP_CONSTANT), a.t_u32, c_hi_lim, DIRECT_HI_LIMIT]);
+            }
         }
         if drop_helper && i >= a.helper_span.0 && i < helper_end_after {
             i += ins.len();
@@ -1157,14 +1302,722 @@ pub(crate) fn direct_raw_loads(words: &[u32]) -> Option<(Vec<u32>, usize, bool)>
         }
         i += ins.len();
     }
-    emit_direct_wrapper(
-        &mut out,
-        &mut nb,
-        &h,
-        DirectIds { t_bool, t_u32: a.t_u32, t_v2, t_u64, c_zero, c_hi_lim, d_id },
-    );
+    if window.is_some() {
+        emit_direct_wrapper_windowed(
+            &mut out, &mut nb, &h, t_bool, a.t_u32, t_v2, t_u64, c_zero, c_hi0, c_nhi, c_zlo,
+            c_zhi, d_id,
+        );
+    } else {
+        emit_direct_wrapper(
+            &mut out,
+            &mut nb,
+            &h,
+            DirectIds { t_bool, t_u32: a.t_u32, t_v2, t_u64, c_zero, c_hi_lim, d_id },
+        );
+    }
     out[3] = nb;
     Some((out, redirected, drop_helper))
+}
+
+fn rl_dest(words: &[u32], at: &[usize], first_fn: usize, mut ptr: u32) -> Option<(u32, u64)> {
+    let mut key = 0u64;
+    for _ in 0..8 {
+        let pos = *at.get(ptr as usize)?;
+        if pos == 0 {
+            return None;
+        }
+        let len = (words[pos] >> 16) as usize;
+        let op = words[pos] & 0xffff;
+        if op == OP_VARIABLE {
+            return Some((ptr, key));
+        }
+        if !matches!(op, OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN) || len < 4 {
+            return None;
+        }
+        for j in (4..len).rev() {
+            let c = words[pos + j];
+            let cp = *at.get(c as usize)?;
+            if cp == 0 || cp >= first_fn || (words[cp] & 0xffff) != OP_CONSTANT {
+                return None;
+            }
+            key = key
+                .wrapping_mul(1_000_003)
+                .wrapping_add(u64::from(words[cp + 3]))
+                .wrapping_add(1);
+        }
+        ptr = words[pos + 3];
+    }
+    None
+}
+
+fn rl_keep(
+    words: &[u32],
+    def: &[usize],
+    at: &[usize],
+    gone: &mut [bool],
+    kept: &mut [bool],
+    ids: &mut Ids,
+    pos: usize,
+    depth: usize,
+) -> bool {
+    if depth > 24 {
+        return false;
+    }
+    let len = (words[pos] >> 16) as usize;
+    let ins = &words[pos..pos + len];
+    let op = ins[0] & 0xffff;
+    if matches!(
+        op,
+        OP_PHI | OP_FUNCTION_CALL | OP_CONVERT_U_TO_PTR | OP_LABEL
+    ) {
+        return false;
+    }
+    if op == OP_LOAD {
+        let Some(mut p) = ins.get(3).copied() else {
+            return false;
+        };
+        for _ in 0..8 {
+            let dp = def.get(p as usize).copied().unwrap_or(0);
+            if dp == 0 {
+                break;
+            }
+            let dop = words[dp] & 0xffff;
+            if !matches!(dop, OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN) {
+                break;
+            }
+            p = words[dp + 3];
+        }
+        let ap = at.get(p as usize).copied().unwrap_or(0);
+        if ap == 0 || (words[ap] & 0xffff) != OP_VARIABLE {
+            return false;
+        }
+        let sc = words[ap + 3];
+        if matches!(sc, SC_OUTPUT | SC_PRIVATE | SC_FUNCTION) {
+            return false;
+        }
+    }
+    if has_result(op) && len >= 3 {
+        let res = ins[2] as usize;
+        if res < gone.len() {
+            gone[res] = false;
+            kept[res] = true;
+        }
+    }
+    ids.read(ins);
+    let ops: Vec<u32> = ids
+        .positions
+        .iter()
+        .map(|&p| ins[p as usize])
+        .collect();
+    for x in ops {
+        let dp = def.get(x as usize).copied().unwrap_or(0);
+        if dp != 0
+            && !kept.get(x as usize).copied().unwrap_or(true)
+            && !rl_keep(words, def, at, gone, kept, ids, dp, depth + 1)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Strips the redundant pool-table body from a two-body vertex shader after
+/// [`direct_raw_loads_windowed`] rewrites the slow-body helper calls to direct loads.
+///
+/// Returns `Ok(Some(words))` when the exact two-body shape matched and was stripped,
+/// `Ok(None)` when the module is valid but not a two-body shader, or `Err(why)` with a
+/// diagnostic refusal code matching the shape verifier.
+pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i32> {
+    if words.len() < 5 || words[0] != SPV_MAGIC {
+        return Err(1);
+    }
+    let bound = words[3] as usize;
+    if bound == 0 || bound > 0x0040_0000 {
+        return Err(1);
+    }
+    let mut entry = 0u32;
+    let mut in_entry = false;
+    let mut first = 0usize;
+    let mut sm = 0usize;
+    let mut end = 0usize;
+    let mut i = 5usize;
+    while i < words.len() && end == 0 {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if len == 0 || i + len > words.len() {
+            return Err(2);
+        }
+        if op == OP_ENTRY_POINT && len >= 3 {
+            if entry != 0 {
+                return Err(3);
+            }
+            entry = words[i + 2];
+        } else if op == OP_FUNCTION && len >= 5 {
+            in_entry = words[i + 2] == entry;
+        } else if in_entry && op == OP_LABEL && first == 0 {
+            first = i;
+        } else if in_entry && op == OP_SELECTION_MERGE && len == 3 {
+            sm = i;
+        } else if in_entry && op == OP_FUNCTION_END {
+            end = i;
+        }
+        i += len;
+    }
+    if end == 0 || first == 0 || sm == 0 {
+        return Ok(None);
+    }
+    let bc = sm + 3;
+    let sl = bc + 4;
+    if sl + 2 >= end
+        || words[bc] != hdr(4, OP_BRANCH_CONDITIONAL)
+        || words[bc + 2] != words[sm + 1]
+        || words[sl] != hdr(2, OP_LABEL)
+        || words[sl + 1] != words[bc + 3]
+    {
+        return Err(5);
+    }
+    let body = sl + 2;
+    let mut be = 0usize;
+    let mut phys = false;
+    let mut calls = false;
+    let mut gone = vec![false; bound];
+    let mut kept = vec![false; bound];
+    let mut keep_store = vec![false; words.len()];
+    let mut at = vec![0usize; bound];
+    let mut def = vec![0usize; bound];
+    let mut ids = Ids::default();
+
+    i = first + 2;
+    while i < body {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if op == OP_VARIABLE {
+            i += len;
+            continue;
+        }
+        if op == OP_FUNCTION_CALL {
+            return Err(7);
+        }
+        phys |= op == OP_CONVERT_U_TO_PTR;
+        if op == OP_LABEL {
+            let r = words[i + 1] as usize;
+            if r < bound {
+                gone[r] = true;
+            }
+        } else if has_result(op) && len >= 3 {
+            let r = words[i + 2] as usize;
+            if r < bound {
+                gone[r] = true;
+                def[r] = i;
+            }
+        }
+        i += len;
+    }
+
+    i = body;
+    while i < end {
+        let len = (words[i] >> 16) as usize;
+        let ins = &words[i..i + len];
+        let op = ins[0] & 0xffff;
+        if op == OP_BRANCH {
+            be = i;
+            break;
+        }
+        if matches!(
+            op,
+            OP_LABEL
+                | OP_SELECTION_MERGE
+                | OP_LOOP_MERGE
+                | OP_BRANCH_CONDITIONAL
+                | OP_SWITCH
+                | OP_RETURN
+                | OP_KILL
+                | OP_UNREACHABLE
+                | OP_PHI
+                | OP_VARIABLE
+        ) {
+            return Err(8);
+        }
+        calls |= op == OP_FUNCTION_CALL;
+        ids.read(ins);
+        if ids
+            .positions
+            .iter()
+            .any(|&p| (ins[p as usize] as usize) < bound && gone[ins[p as usize] as usize])
+        {
+            return Err(9);
+        }
+        i += len;
+    }
+    if be == 0
+        || !phys
+        || !calls
+        || be + 4 > end
+        || words[be + 1] != words[sm + 1]
+        || words[be + 2] != hdr(2, OP_LABEL)
+        || words[be + 3] != words[sm + 1]
+    {
+        return Err(1000 + i32::from(be == 0) + 2 * i32::from(!phys) + 4 * i32::from(!calls));
+    }
+
+    i = be + 4;
+    while i < end {
+        let len = (words[i] >> 16) as usize;
+        let ins = &words[i..i + len];
+        let op = ins[0] & 0xffff;
+        if op == OP_RETURN {
+            if i + 1 != end {
+                return Err(16);
+            }
+            break;
+        }
+        if is_term(op)
+            || matches!(
+                op,
+                OP_LABEL | OP_SELECTION_MERGE | OP_LOOP_MERGE | OP_PHI | OP_VARIABLE
+            )
+        {
+            return Err(17);
+        }
+        ids.read(ins);
+        if ids
+            .positions
+            .iter()
+            .any(|&p| (ins[p as usize] as usize) < bound && gone[ins[p as usize] as usize])
+        {
+            return Err(18);
+        }
+        i += len;
+    }
+
+    i = 5;
+    while i < end {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if matches!(
+            op,
+            OP_VARIABLE | OP_CONSTANT | OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN
+        ) && len >= 3
+        {
+            let r = words[i + 2] as usize;
+            if r > 0 && r < bound {
+                at[r] = i;
+            }
+        }
+        i += len;
+    }
+
+    i = first + 2;
+    while i < body {
+        let len = (words[i] >> 16) as usize;
+        if (words[i] & 0xffff) == OP_STORE {
+            let Some((ra, ka)) = rl_dest(words, &at, first, words[i + 1]) else {
+                return Err(19);
+            };
+            let mut same = false;
+            let mut j = body;
+            while j < be && !same {
+                let jl = (words[j] >> 16) as usize;
+                if (words[j] & 0xffff) == OP_STORE
+                    && let Some((rb, kb)) = rl_dest(words, &at, first, words[j + 1])
+                {
+                    same = ra == rb && (ka == kb || kb == 0);
+                }
+                j += jl;
+            }
+            if !same {
+                if !rl_keep(words, &def, &at, &mut gone, &mut kept, &mut ids, i, 0) {
+                    return Err(20);
+                }
+                keep_store[i] = true;
+            }
+        }
+        i += len;
+    }
+    let merge_id = words[sm + 1] as usize;
+    if merge_id < bound {
+        gone[merge_id] = true;
+    }
+
+    let mut out = Vec::with_capacity(words.len());
+    out.extend_from_slice(&words[..5]);
+    i = 5;
+    while i < first {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if matches!(op, OP_NAME | OP_DECORATE | OP_DECORATE_ID)
+            && len >= 2
+            && (words[i + 1] as usize) < bound
+            && gone[words[i + 1] as usize]
+        {
+            i += len;
+            continue;
+        }
+        out.extend_from_slice(&words[i..i + len]);
+        i += len;
+    }
+    out.extend_from_slice(&words[first..first + 2]);
+    i = first + 2;
+    while i < body {
+        let len = (words[i] >> 16) as usize;
+        if (words[i] & 0xffff) == OP_VARIABLE {
+            out.extend_from_slice(&words[i..i + len]);
+        }
+        i += len;
+    }
+    i = first + 2;
+    while i < body {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        let keep = if op == OP_STORE {
+            keep_store[i]
+        } else {
+            op != OP_VARIABLE
+                && has_result(op)
+                && len >= 3
+                && (words[i + 2] as usize) < bound
+                && kept[words[i + 2] as usize]
+        };
+        if keep {
+            out.extend_from_slice(&words[i..i + len]);
+        }
+        i += len;
+    }
+    out.extend_from_slice(&words[body..be]);
+    out.extend_from_slice(&words[be + 4..]);
+    Ok(Some(out))
+}
+
+/// Rewrites `cache_raw_loads` run helper functions `uvec4 F(int lo, int hi)` in modules without
+/// a wide helper to one branch-free window test and direct physical loads (`DM_VK_RAWLOAD=2`,
+/// `DM_VK_RAWLOAD_RUNS`).
+///
+/// Returns `Some((rewritten_words, rewritten_fn_count))` when at least one run helper matched.
+pub(crate) fn direct_raw_load_runs(
+    words: &[u32],
+    win: RawloadWindow,
+) -> Option<(Vec<u32>, usize)> {
+    if !win.is_valid() || words.len() < 5 || words[0] != SPV_MAGIC {
+        return None;
+    }
+    let mut has_phys = false;
+    let mut i = 5usize;
+    while i < words.len() {
+        let len = (words[i] >> 16) as usize;
+        if len == 0 || i + len > words.len() {
+            return None;
+        }
+        has_phys |= (words[i] & 0xffff) == OP_CONVERT_U_TO_PTR;
+        i += len;
+    }
+    if !has_phys {
+        return None;
+    }
+    let bound = words[3];
+    if bound == 0 || bound > 0x0040_0000 {
+        return None;
+    }
+    let mut m = ModView {
+        w: words,
+        first_fn: words.len(),
+        def_at: crate::words::table::<usize>(bound as usize)?,
+    };
+    let mut t_bool = 0u32;
+    let mut t_u32 = 0u32;
+    let mut t_u64 = 0u32;
+    let mut t_v2 = 0u32;
+    let mut t_v4 = 0u32;
+    let mut pv4 = 0u32;
+    i = 5;
+    while i < words.len() {
+        let ins = m.insn(i);
+        let op = ins[0] & 0xffff;
+        if op == OP_FUNCTION && m.first_fn == words.len() {
+            m.first_fn = i;
+        }
+        let mut r = 0u32;
+        if i < m.first_fn {
+            if (OP_TYPE_VOID..=OP_TYPE_FORWARD_POINTER).contains(&op) && ins.len() >= 2 {
+                r = ins[1];
+            } else if matches!(op, OP_CONSTANT | OP_VARIABLE) && ins.len() >= 4 {
+                r = ins[2];
+            }
+            if op == OP_TYPE_BOOL && ins.len() >= 2 {
+                t_bool = ins[1];
+            } else if op == OP_TYPE_INT && ins.len() >= 4 && ins[3] == 0 && ins[2] == 32 {
+                t_u32 = ins[1];
+            } else if op == OP_TYPE_INT && ins.len() >= 4 && ins[3] == 0 && ins[2] == 64 {
+                t_u64 = ins[1];
+            } else if op == OP_TYPE_VECTOR && ins.len() >= 4 && t_u32 != 0 && ins[2] == t_u32 {
+                if ins[3] == 2 {
+                    t_v2 = ins[1];
+                } else if ins[3] == 4 {
+                    t_v4 = ins[1];
+                }
+            } else if op == OP_TYPE_POINTER
+                && ins.len() >= 4
+                && ins[2] == SC_PHYSICAL_STORAGE_BUFFER
+                && t_v4 != 0
+                && ins[3] == t_v4
+            {
+                pv4 = ins[1];
+            }
+        } else if op == OP_LABEL && ins.len() >= 2 {
+            r = ins[1];
+        } else if has_result(op) && ins.len() >= 3 {
+            r = ins[2];
+        }
+        if r != 0 && (r as usize) < m.def_at.len() {
+            m.def_at[r as usize] = i;
+        }
+        i += ins.len();
+    }
+    if t_bool == 0 || t_u32 == 0 || t_u64 == 0 || t_v2 == 0 || t_v4 == 0 {
+        return None;
+    }
+
+    let mut nb = bound;
+    let c0 = nb;
+    let c1 = nb + 1;
+    let c4 = nb + 2;
+    let c8 = nb + 3;
+    let c12 = nb + 4;
+    let chi = nb + 5;
+    let cn = nb + 6;
+    let czhi = nb + 7;
+    nb += 8;
+    let zlo_val = win.zero_addr as u32;
+    let czlo = if zlo_val == 0 {
+        c0
+    } else {
+        let id = nb;
+        nb += 1;
+        id
+    };
+    let mk_pv4 = if pv4 == 0 {
+        let id = nb;
+        nb += 1;
+        pv4 = id;
+        id
+    } else {
+        0
+    };
+
+    let mut out = Vec::with_capacity(words.len() + 64);
+    out.extend_from_slice(&words[..5]);
+    let mut nfn = 0usize;
+    i = 5;
+    while i < words.len() {
+        let ins = m.insn(i);
+        let op = ins[0] & 0xffff;
+        if i == m.first_fn {
+            if mk_pv4 != 0 {
+                out.extend_from_slice(&[
+                    hdr(4, OP_TYPE_POINTER), pv4, SC_PHYSICAL_STORAGE_BUFFER, t_v4,
+                ]);
+            }
+            out.extend_from_slice(&[
+                hdr(4, OP_CONSTANT), t_u32, c0, 0,
+                hdr(4, OP_CONSTANT), t_u32, c1, 1,
+                hdr(4, OP_CONSTANT), t_u32, c4, 4,
+                hdr(4, OP_CONSTANT), t_u32, c8, 8,
+                hdr(4, OP_CONSTANT), t_u32, c12, 12,
+                hdr(4, OP_CONSTANT), t_u32, chi, win.hi0,
+                hdr(4, OP_CONSTANT), t_u32, cn, win.nhi,
+                hdr(4, OP_CONSTANT), t_u32, czhi, (win.zero_addr >> 32) as u32,
+            ]);
+            if czlo != c0 {
+                out.extend_from_slice(&[hdr(4, OP_CONSTANT), t_u32, czlo, zlo_val]);
+            }
+        }
+        if op != OP_FUNCTION || ins.len() < 5 || ins[1] != t_v4 {
+            out.extend_from_slice(ins);
+            i += ins.len();
+            continue;
+        }
+        let mut e = i;
+        while e < words.len() && (words[e] & 0xffff) != OP_FUNCTION_END {
+            e += (words[e] >> 16) as usize;
+        }
+        let (np, pt, body) = fn_params(&m, i, e);
+        if e >= words.len()
+            || np != 2
+            || !m.is_i32(pt[0])
+            || !m.is_i32(pt[1])
+            || (words[body] & 0xffff) != OP_LABEL
+        {
+            out.extend_from_slice(ins);
+            i += ins.len();
+            continue;
+        }
+        let mut np_conv = 0u32;
+        let mut loops = 0u32;
+        let mut pty = 0u32;
+        let mut ch = 0u32;
+        let mut ci = 0u32;
+        let mut wty = 0u32;
+        let mut mem = [0u32; MAX_MEM_WORDS];
+        let mut n_mem = 0usize;
+        let mut ok = true;
+        let mut k = body;
+        while k < e && ok {
+            let kins = m.insn(k);
+            let q = kins[0] & 0xffff;
+            if q == OP_CONVERT_U_TO_PTR && kins.len() >= 4 {
+                np_conv += 1;
+                if pty != 0 && pty != kins[1] {
+                    ok = false;
+                }
+                pty = kins[1];
+            } else if q == OP_LOOP_MERGE {
+                loops += 1;
+            } else if matches!(
+                q,
+                OP_FUNCTION_CALL
+                    | OP_COPY_MEMORY
+                    | OP_COPY_MEMORY_SIZED
+                    | OP_IMAGE_WRITE
+                    | OP_KILL
+                    | OP_CONTROL_BARRIER
+                    | OP_MEMORY_BARRIER
+            ) || (OP_ATOMIC_LOAD..=OP_ATOMIC_XOR).contains(&q)
+            {
+                ok = false;
+            } else if q == OP_STORE {
+                ok = kins.len() >= 3 && m.global_var_sc(kins[1]) == Some(SC_PRIVATE);
+            } else if q == OP_LOAD && wty == 0 && kins.len() >= 4 {
+                let a = kins[3];
+                let x = if m.op(a) == OP_ACCESS_CHAIN && (m.word(a, 0) >> 16) == 5 {
+                    m.word(a, 3)
+                } else {
+                    a
+                };
+                if m.op(x) == OP_CONVERT_U_TO_PTR {
+                    if x != a {
+                        ch = m.word(a, 1);
+                        ci = m.word(a, 4);
+                    }
+                    wty = kins[1];
+                    let ml = kins.len() - 4;
+                    if ml > MAX_MEM_WORDS {
+                        ok = false;
+                    } else {
+                        n_mem = ml;
+                        mem[..ml].copy_from_slice(&kins[4..]);
+                    }
+                }
+            }
+            k += kins.len();
+        }
+        if !ok || !(2..=5).contains(&np_conv) || loops == 0 || !m.is_i32(wty) {
+            out.extend_from_slice(ins);
+            i += ins.len();
+            continue;
+        }
+        let n = np_conv - 1;
+        let offs = [c0, c4, c8, c12];
+        let mut vals = [c0; 4];
+        out.extend_from_slice(&words[i..body + 2]);
+        let mut lo = words[i + ins.len() + 2];
+        let mut hi = words[i + ins.len() + 5];
+        if pt[0] != t_u32 {
+            let r = nb;
+            nb += 1;
+            out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, r, lo]);
+            lo = r;
+        }
+        if pt[1] != t_u32 {
+            let r = nb;
+            nb += 1;
+            out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, r, hi]);
+            hi = r;
+        }
+        let d = nb;
+        let in_win = nb + 1;
+        let al = nb + 2;
+        let ah = nb + 3;
+        nb += 4;
+        out.extend_from_slice(&[
+            hdr(5, OP_I_SUB), t_u32, d, hi, chi,
+            hdr(5, OP_U_LESS_THAN), t_bool, in_win, d, cn,
+            hdr(6, OP_SELECT), t_u32, al, in_win, lo, czlo,
+            hdr(6, OP_SELECT), t_u32, ah, in_win, hi, czhi,
+        ]);
+        let ret = if n == 4 {
+            let cc = nb;
+            let a64 = nb + 1;
+            let ptr = nb + 2;
+            let r = nb + 3;
+            nb += 4;
+            out.extend_from_slice(&[
+                hdr(5, OP_COMPOSITE_CONSTRUCT), t_v2, cc, al, ah,
+                hdr(4, OP_BITCAST), t_u64, a64, cc,
+                hdr(4, OP_CONVERT_U_TO_PTR), pv4, ptr, a64,
+                hdr(4 + n_mem, OP_LOAD), t_v4, r, ptr,
+            ]);
+            out.extend_from_slice(&mem[..n_mem]);
+            r
+        } else {
+            for idx in 0..n as usize {
+                let (mut xl, mut xh) = (al, ah);
+                if idx > 0 {
+                    let next_l = nb;
+                    let c = nb + 1;
+                    let cy = nb + 2;
+                    let next_h = nb + 3;
+                    nb += 4;
+                    out.extend_from_slice(&[
+                        hdr(5, OP_IADD), t_u32, next_l, al, offs[idx],
+                        hdr(5, OP_U_LESS_THAN), t_bool, c, next_l, al,
+                        hdr(6, OP_SELECT), t_u32, cy, c, c1, c0,
+                        hdr(5, OP_IADD), t_u32, next_h, ah, cy,
+                    ]);
+                    xl = next_l;
+                    xh = next_h;
+                }
+                let cc = nb;
+                let a64 = nb + 1;
+                let mut ptr = nb + 2;
+                nb += 3;
+                out.extend_from_slice(&[
+                    hdr(5, OP_COMPOSITE_CONSTRUCT), t_v2, cc, xl, xh,
+                    hdr(4, OP_BITCAST), t_u64, a64, cc,
+                    hdr(4, OP_CONVERT_U_TO_PTR), pty, ptr, a64,
+                ]);
+                if ch != 0 {
+                    let q = nb;
+                    nb += 1;
+                    out.extend_from_slice(&[hdr(5, OP_ACCESS_CHAIN), ch, q, ptr, ci]);
+                    ptr = q;
+                }
+                let mut x = nb;
+                nb += 1;
+                out.extend_from_slice(&[hdr(4 + n_mem, OP_LOAD), wty, x, ptr]);
+                out.extend_from_slice(&mem[..n_mem]);
+                if wty != t_u32 {
+                    let q = nb;
+                    nb += 1;
+                    out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, q, x]);
+                    x = q;
+                }
+                vals[idx] = x;
+            }
+            let r = nb;
+            nb += 1;
+            out.extend_from_slice(&[
+                hdr(7, OP_COMPOSITE_CONSTRUCT), t_v4, r, vals[0], vals[1], vals[2], vals[3],
+            ]);
+            r
+        };
+        out.extend_from_slice(&[hdr(2, OP_RETURN_VALUE), ret, hdr(1, OP_FUNCTION_END)]);
+        nfn += 1;
+        i = e + 1;
+    }
+    if nfn == 0 {
+        return None;
+    }
+    out[3] = nb;
+    Some((out, nfn))
 }
 
 #[cfg(test)]
@@ -1398,5 +2251,261 @@ mod tests {
         verify_functions_and_calls(&out);
         assert_eq!(calls, 1);
         assert!(dropped);
+    }
+
+    fn run_spirv_val(words: &[u32], label: &str) {
+        let Ok(status) = std::process::Command::new("spirv-val").arg("--version").output() else {
+            return;
+        };
+        if !status.status.success() {
+            return;
+        }
+        let path = std::env::temp_dir().join(format!(
+            "peanuts_rawload_{label}_{}.spv",
+            std::process::id()
+        ));
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for &w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).expect("write temp spv");
+        let out = std::process::Command::new("spirv-val")
+            .args(["--target-env", "vulkan1.3"])
+            .arg(&path)
+            .output()
+            .expect("invoke spirv-val");
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            out.status.success(),
+            "spirv-val failed for {label}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn build_two_body_vs(extra_kept_store: bool, drop_slow_store: bool, leak_value: bool) -> Vec<u32> {
+        let mut w = vec![SPV_MAGIC, SPIRV_VERSION_1_3, 0, 80, 0];
+        w.extend_from_slice(&[
+            hdr(2, OP_CAPABILITY), 1, // Shader
+            hdr(2, OP_CAPABILITY), 11, // Int64
+            hdr(2, OP_CAPABILITY), 5347, // PhysicalStorageBufferAddresses
+            hdr(9, OP_EXTENSION),
+            0x5f56_5053, 0x5f52_484b, 0x7379_6870, 0x6c61_6369,
+            0x6f74_735f, 0x6567_6172, 0x6675_625f, 0x0072_6566, // "SPV_KHR_physical_storage_buffer\0"
+            hdr(3, OP_MEMORY_MODEL), 5348, 1, // PhysicalStorageBuffer64 GLSL450
+            hdr(6, OP_ENTRY_POINT), MODEL_VERTEX, 1, 0x6e69_616d, 0, 20, // main, %out0
+            hdr(3, OP_DECORATE), 20, DEC_LOCATION, 0,
+            hdr(3, OP_DECORATE), 21, DEC_LOCATION, 1,
+        ]);
+        // Fix OpDecorate word lengths (4 words) and OpEntryPoint interface (%out1 = 21).
+        let ep = w.iter().position(|&x| (x & 0xffff) == OP_ENTRY_POINT).unwrap();
+        w[ep] = hdr(7, OP_ENTRY_POINT);
+        w.splice(ep + 6..ep + 6, [21]);
+        let d0 = w.iter().position(|&x| (x & 0xffff) == OP_DECORATE).unwrap();
+        w[d0] = hdr(4, OP_DECORATE);
+        w[d0 + 4] = hdr(4, OP_DECORATE);
+        if extra_kept_store {
+            // Add interface %out1 cleanly already done above; %in0 = 22 is read by kept store.
+            w[ep] = hdr(8, OP_ENTRY_POINT);
+            w.splice(ep + 7..ep + 7, [22]);
+            let d_in = d0 + 8;
+            w.splice(d_in..d_in, [hdr(4, OP_DECORATE), 22, DEC_LOCATION, 0]);
+        }
+        w.extend_from_slice(&[
+            hdr(2, OP_TYPE_VOID), 2,
+            hdr(2, OP_TYPE_BOOL), 3,
+            hdr(4, OP_TYPE_INT), 4, 32, 0, // u32
+            hdr(4, OP_TYPE_INT), 5, 64, 0, // u64
+            hdr(3, OP_TYPE_FUNCTION), 6, 2, // void ()
+            hdr(3, OP_TYPE_FUNCTION), 7, 4, // u32 ()
+            hdr(4, OP_TYPE_POINTER), 8, SC_OUTPUT, 4,
+            hdr(4, OP_TYPE_POINTER), 9, SC_INPUT, 4,
+            hdr(4, OP_TYPE_POINTER), 10, SC_PHYSICAL_STORAGE_BUFFER, 4,
+            hdr(4, OP_CONSTANT), 4, 11, 0,
+            hdr(5, OP_CONSTANT), 5, 12, 0x1000, 0x10,
+            hdr(2, OP_CONSTANT_TRUE), 13,
+            hdr(4, OP_VARIABLE), 8, 20, SC_OUTPUT,
+            hdr(4, OP_VARIABLE), 8, 21, SC_OUTPUT,
+        ]);
+        if extra_kept_store {
+            w.extend_from_slice(&[hdr(4, OP_VARIABLE), 9, 22, SC_INPUT]);
+        }
+        // main (%1): fast copy reads via OpConvertUToPtr, stores %out0 (and optionally %out1),
+        // then SelectionMerge %40; BranchConditional %true %40 %41; slow label %41 calls helper %50.
+        w.extend_from_slice(&[
+            hdr(5, OP_FUNCTION), 2, 1, 0, 6,
+            hdr(2, OP_LABEL), 30,
+            hdr(4, OP_CONVERT_U_TO_PTR), 10, 31, 12,
+            hdr(6, OP_LOAD), 4, 32, 31, 2, 4,
+            hdr(3, OP_STORE), 20, 32,
+        ]);
+        if extra_kept_store {
+            w.extend_from_slice(&[
+                hdr(4, OP_LOAD), 4, 33, 22,
+                hdr(3, OP_STORE), 21, 33,
+            ]);
+        } else {
+            w.extend_from_slice(&[hdr(3, OP_STORE), 21, 11]);
+        }
+        w.extend_from_slice(&[
+            hdr(3, OP_SELECTION_MERGE), 40, 0,
+            hdr(4, OP_BRANCH_CONDITIONAL), 13, 40, 41,
+            hdr(2, OP_LABEL), 41,
+            hdr(4, OP_FUNCTION_CALL), 4, 42, 50,
+            hdr(3, OP_STORE), 20, if leak_value { 32 } else { 42 },
+        ]);
+        if !drop_slow_store && !extra_kept_store {
+            w.extend_from_slice(&[hdr(3, OP_STORE), 21, 42]);
+        }
+        w.extend_from_slice(&[
+            hdr(2, OP_BRANCH), 40,
+            hdr(2, OP_LABEL), 40,
+            hdr(1, OP_RETURN),
+            hdr(1, OP_FUNCTION_END),
+            // Helper %50 returning u32
+            hdr(5, OP_FUNCTION), 4, 50, 0, 7,
+            hdr(2, OP_LABEL), 51,
+            hdr(2, OP_RETURN_VALUE), 11,
+            hdr(1, OP_FUNCTION_END),
+        ]);
+        w
+    }
+
+    #[test]
+    fn direct_windowed_rewrites_branch_free_and_validates() {
+        let src = build_synthetic_module(SPIRV_VERSION_1_4);
+        let win = RawloadWindow::from_zhi(0x10, 8, 0x20);
+        let (out, calls, dropped) =
+            direct_raw_loads_windowed(&src, win).expect("windowed rewrite");
+        verify_functions_and_calls(&out);
+        assert_eq!(calls, 1);
+        assert!(dropped);
+        // Must emit no branch conditional in the direct wrapper.
+        assert!(
+            !out.iter().any(|&w| (w & 0xffff) == OP_BRANCH_CONDITIONAL && (w >> 16) == 4),
+            "windowed wrapper must be branch-free"
+        );
+        assert!(out.contains(&0x10) && out.contains(&8) && out.contains(&0x20));
+
+        // Non-4-GiB-aligned zero page works too.
+        let unaligned_zhi = RawloadWindow {
+            hi0: 0x10,
+            nhi: 4,
+            zero_addr: 0x20_0000_1000,
+        };
+        let (out2, _, _) =
+            direct_raw_loads_windowed(&src, unaligned_zhi).expect("non-4GiB zero page");
+        verify_functions_and_calls(&out2);
+        assert!(out2.contains(&0x1000));
+        assert!(direct_raw_loads_windowed(&src, RawloadWindow::from_zhi(0x10, 0, 0x20)).is_none());
+    }
+
+    #[test]
+    fn strip_two_body_vertex_cuts_or_keeps_extra_store_and_rejects_bad_shapes() {
+        let vs = build_two_body_vs(false, false, false);
+        let stripped = strip_two_body_vertex(&vs)
+            .expect("ok")
+            .expect("should strip");
+        verify_functions_and_calls(&stripped);
+        assert!(!stripped.iter().any(|&w| w == hdr(3, OP_SELECTION_MERGE)));
+        assert!(!stripped.iter().any(|&w| (w & 0xffff) == OP_CONVERT_U_TO_PTR));
+        run_spirv_val(&stripped, "strip_plain");
+
+        // Extra store depending on an Input load stays in stripped main.
+        let vs_keep = build_two_body_vs(true, false, false);
+        let kept = strip_two_body_vertex(&vs_keep)
+            .expect("ok")
+            .expect("should keep extra store");
+        verify_functions_and_calls(&kept);
+        assert!(kept.windows(3).any(|t| t == [hdr(3, OP_STORE), 21, 33]));
+        run_spirv_val(&kept, "strip_keep_store");
+
+        // Single-body shader returns Ok(None).
+        let one_body = build_synthetic_module(SPIRV_VERSION_1_3);
+        assert_eq!(strip_two_body_vertex(&one_body), Ok(None));
+
+        // Slow body referencing a copy value is rejected (Err(9)).
+        let leak = build_two_body_vs(false, false, true);
+        assert_eq!(strip_two_body_vertex(&leak), Err(9));
+    }
+
+    fn build_run_helper_module(n_words: u32) -> Vec<u32> {
+        assert!((1..=4).contains(&n_words));
+        let mut w = vec![SPV_MAGIC, SPIRV_VERSION_1_3, 0, 80, 0];
+        w.extend_from_slice(&[
+            hdr(2, OP_CAPABILITY), 1, // Shader
+            hdr(2, OP_CAPABILITY), 11, // Int64
+            hdr(2, OP_CAPABILITY), 5347, // PhysicalStorageBufferAddresses
+            hdr(9, OP_EXTENSION),
+            0x5f56_5053, 0x5f52_484b, 0x7379_6870, 0x6c61_6369,
+            0x6f74_735f, 0x6567_6172, 0x6675_625f, 0x0072_6566,
+            hdr(3, OP_MEMORY_MODEL), 5348, 1,
+            hdr(5, OP_ENTRY_POINT), MODEL_COMPUTE, 1, 0x6e69_616d, 0,
+            hdr(6, OP_EXECUTION_MODE), 1, EM_LOCAL_SIZE, 1, 1, 1,
+            hdr(2, OP_TYPE_VOID), 2,
+            hdr(2, OP_TYPE_BOOL), 3,
+            hdr(4, OP_TYPE_INT), 4, 32, 0, // u32
+            hdr(4, OP_TYPE_INT), 5, 32, 1, // i32
+            hdr(4, OP_TYPE_INT), 6, 64, 0, // u64
+            hdr(4, OP_TYPE_VECTOR), 7, 4, 2, // uvec2
+            hdr(4, OP_TYPE_VECTOR), 8, 4, 4, // uvec4
+            hdr(3, OP_TYPE_FUNCTION), 9, 2, // void ()
+            hdr(5, OP_TYPE_FUNCTION), 10, 8, 5, 5, // uvec4 (i32, i32)
+            hdr(4, OP_TYPE_POINTER), 11, SC_PHYSICAL_STORAGE_BUFFER, 4,
+            hdr(4, OP_TYPE_POINTER), 12, SC_PRIVATE, 4,
+            hdr(4, OP_CONSTANT), 4, 13, 0,
+            hdr(4, OP_CONSTANT), 5, 14, 0,
+            hdr(5, OP_CONSTANT), 6, 15, 0x1000, 0x10,
+            hdr(3, OP_CONSTANT_NULL), 8, 16,
+            hdr(4, OP_VARIABLE), 12, 17, SC_PRIVATE,
+            // main (%1)
+            hdr(5, OP_FUNCTION), 2, 1, 0, 9,
+            hdr(2, OP_LABEL), 20,
+            hdr(6, OP_FUNCTION_CALL), 8, 21, 30, 14, 14,
+            hdr(1, OP_RETURN),
+            hdr(1, OP_FUNCTION_END),
+            // Run helper (%30): n_words loads + 1 loop load = n_words + 1 OpConvertUToPtr,
+            // plus one LoopMerge and one Private store.
+            hdr(5, OP_FUNCTION), 8, 30, 0, 10,
+            hdr(3, OP_FUNCTION_PARAMETER), 5, 31,
+            hdr(3, OP_FUNCTION_PARAMETER), 5, 32,
+            hdr(2, OP_LABEL), 33,
+            hdr(3, OP_STORE), 17, 13,
+            hdr(2, OP_BRANCH), 34,
+            hdr(2, OP_LABEL), 34,
+            hdr(4, OP_LOOP_MERGE), 36, 35, 0,
+            hdr(2, OP_BRANCH), 35,
+            hdr(2, OP_LABEL), 35,
+        ]);
+        let mut next = 40u32;
+        for _ in 0..=n_words {
+            let p = next;
+            let v = next + 1;
+            next += 2;
+            w.extend_from_slice(&[
+                hdr(4, OP_CONVERT_U_TO_PTR), 11, p, 15,
+                hdr(6, OP_LOAD), 4, v, p, 2, 4,
+            ]);
+        }
+        w.extend_from_slice(&[
+            hdr(2, OP_BRANCH), 36,
+            hdr(2, OP_LABEL), 36,
+            hdr(2, OP_RETURN_VALUE), 16,
+            hdr(1, OP_FUNCTION_END),
+        ]);
+        w
+    }
+
+    #[test]
+    fn direct_raw_load_runs_rewrites_vec4_and_partial_runs() {
+        let win = RawloadWindow::from_zhi(0x10, 8, 0x20);
+        for n in [1u32, 2, 4] {
+            let src = build_run_helper_module(n);
+            let (out, nfn) = direct_raw_load_runs(&src, win).expect("rewrite run helper");
+            verify_functions_and_calls(&out);
+            assert_eq!(nfn, 1);
+            assert!(!out.iter().any(|&x| (x & 0xffff) == OP_LOOP_MERGE));
+            run_spirv_val(&out, &format!("runs_{n}"));
+        }
     }
 }

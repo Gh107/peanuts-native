@@ -10,7 +10,9 @@ use super::centroid::centroid_input;
 use super::fadd::fadd_reduce;
 use super::host::{Few, s};
 use super::library::*;
-use super::rawload::{cache_wide_raw_loads, direct_raw_loads};
+use super::rawload::{
+    cache_wide_raw_loads, direct_raw_load_runs, direct_raw_loads_windowed, strip_two_body_vertex,
+};
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
 use super::{Maker, PnModuleRecipe, hex, step};
 use crate::msaa_to_1x::meaning;
@@ -375,14 +377,37 @@ impl Maker {
                 ));
             }
         }
-        if h.rawload == 2 && h.gident_active() {
-            if let Ok(Some((o, calls, dropped))) = step(|| Ok(direct_raw_loads(&w))) {
+        if h.rawload == 2
+            && h.gident_active()
+            && h.gident_all_identity()
+            && let Some(win) = h.rawload_window()
+        {
+            if let Ok(Some((mut o, calls, dropped))) = step(|| Ok(direct_raw_loads_windowed(&w, win))) {
+                let mut stripped = false;
+                if stage == VS
+                    && h.rawload_one
+                    && let Ok(Ok(Some(o1))) = step(|| Ok(Some(strip_two_body_vertex(&o))))
+                {
+                    o = o1;
+                    stripped = true;
+                }
                 w = o;
                 if self.said.rawload.within(8) {
                     h.log(&format!(
-                        "shader {:016x}: direct raw global load across {calls} call(s){} (DM_VK_RAWLOAD=2, DM_VK_GIDENT active)",
+                        "shader {:016x}: direct windowed raw global load across {calls} call(s){}{} (DM_VK_RAWLOAD=2, verified identity)",
                         sh.key,
-                        if dropped { ", helper dropped" } else { "" }
+                        if dropped { ", helper dropped" } else { "" },
+                        if stripped { ", two-body VS stripped" } else { "" }
+                    ));
+                }
+            } else if h.rawload_runs
+                && let Ok(Some((o, nfn))) = step(|| Ok(direct_raw_load_runs(&w, win)))
+            {
+                w = o;
+                if self.said.rawload.within(8) {
+                    h.log(&format!(
+                        "shader {:016x}: direct windowed raw load runs across {nfn} helper(s) (DM_VK_RAWLOAD_RUNS)",
+                        sh.key
                     ));
                 }
             } else if let Ok(Some((o, calls))) = step(|| Ok(cache_wide_raw_loads(&w))) {
