@@ -57,9 +57,19 @@ public final class SaveZipJvmTest {
         File t = new File(args[0]);
         where(t);
         roundTrip(t);
+        deviceOnly(new File(t, "deviceOnly"));
         unpacking(t);
         gone();
         System.out.println("ok " + n);
+    }
+
+    private static void deviceOnly(File t) throws IOException {
+        File bk = new File(t, "backups");
+        File only = new File(t, "only");
+        write(new File(SaveStore.device(only), "settings"), "device");
+        SaveStore.backup(only, bk, "only");
+        check(SaveStore.beforeNewBuild(only, List.of(), bk, "next", new File(t, "only-stamp"), "v3").isEmpty(),
+                "a device-only backup has no synthetic main folder");
     }
 
     static void where(File t) {
