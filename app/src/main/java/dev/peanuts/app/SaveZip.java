@@ -91,7 +91,8 @@ final class SaveZip {
 
     /** A written zip read back: null when it holds the backup dir's manifest and every file it lists (SHA-256, size), else the first difference */
     static String check(InputStream zip, File dir) throws IOException {
-        SaveStore.Manifest want = SaveStore.readManifest(new File(dir.getParentFile(), dir.getName() + SaveStore.MANIFEST));
+        File mf = new File(dir.getParentFile(), dir.getName() + SaveStore.MANIFEST);
+        SaveStore.Manifest want = SaveStore.readManifest(mf);
         TreeMap<String, String> got = new TreeMap<>();
         String prefix = dir.getName() + "/";
         boolean manifest = false;
@@ -99,14 +100,16 @@ final class SaveZip {
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
             String n = e.getName();
-            if (n.equals(dir.getName() + SaveStore.MANIFEST)) { manifest = true; continue; }
+            if (n.equals(mf.getName())) {
+                if (manifest) return "the manifest is repeated";
+                if (!digest(z, buf).equals("f " + SaveStore.sha256(mf) + " " + mf.length())) return "the manifest differs";
+                manifest = true;
+                continue;
+            }
             if (!n.startsWith(prefix) || n.length() == prefix.length()) continue;
             String rel = n.substring(prefix.length());
             if (e.isDirectory()) { got.put(rel.substring(0, rel.length() - 1), "d"); continue; }
-            MessageDigest h = Nup.sha256();
-            long size = 0;
-            for (int k; (k = z.read(buf)) > 0; ) { h.update(buf, 0, k); size += k; }
-            got.put(rel, "f " + hex(h.digest()) + " " + size);
+            got.put(rel, digest(z, buf));
         }
         if (!manifest) return "the manifest is missing";
         for (Map.Entry<String, String> e : want.entries.entrySet()) {
@@ -116,6 +119,13 @@ final class SaveZip {
         }
         for (String k : got.keySet()) if (!want.entries.containsKey(k)) return k + " is extra";
         return null;
+    }
+
+    private static String digest(InputStream in, byte[] buf) throws IOException {
+        MessageDigest h = Nup.sha256();
+        long size = 0;
+        for (int k; (k = in.read(buf)) > 0; ) { h.update(buf, 0, k); size += k; }
+        return "f " + hex(h.digest()) + " " + size;
     }
 
     static String hex(byte[] b) {

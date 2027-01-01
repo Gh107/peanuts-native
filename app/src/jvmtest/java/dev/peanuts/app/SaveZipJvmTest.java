@@ -44,6 +44,15 @@ public final class SaveZipJvmTest {
         return b.toByteArray();
     }
 
+    private static void archiveManifest(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "bk");
+        write(new File(s, "slot"), "one");
+        File dir = SaveStore.backup(s, bk, "b").dir;
+        String mf = "b" + SaveStore.MANIFEST;
+        String[][] entries = {{mf, "broken"}, {"b/"}, {"b/main/"}, {"b/main/slot", "one"}};
+        check(SaveZip.check(new ByteArrayInputStream(zip(entries)), dir) != null, "verify the manifest bytes in the exported zip");
+    }
+
     static String refused(byte[] zip, File stage) {
         try {
             SaveZip.unpack(new ByteArrayInputStream(zip), stage);
@@ -138,6 +147,7 @@ public final class SaveZipJvmTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         SaveZip.write(b.dir, out);
         byte[] zip = out.toByteArray();
+        archiveManifest(new File(t, "archiveManifest"));
         check(SaveZip.check(new ByteArrayInputStream(zip), b.dir) == null, "the zip reads back as the backup: " + SaveZip.check(new ByteArrayInputStream(zip), b.dir));
         File duplicate = new File(t, "duplicate.tsv");
         write(duplicate, read(new File(backups, b.name + SaveStore.MANIFEST)) + "d\tmain\n");
