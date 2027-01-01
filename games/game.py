@@ -61,10 +61,10 @@ class Game:
     def pairs(self, key, default=None):   # "a=b c=d" → [(a, b), (c, d)]; default: as get's (a missing key raises without one)
         return [tuple(w.split('=', 1)) for w in self.words(key, default)]
 
-    def cheats(self):
+    def cheats(self, *, require_files=True):
         """The profile's cheat files (cheats rows, a path relative to the profile folder each): [Path]. Each is an Atmosphère-format file named as dmnt and the host's
         engine (engine/host/hle_cheats.c) pick it, the first 16 hex digits of a main build ID in upper case + .txt, and that build must be one of the profile's build rows:
-        the name is the file's build gate (a file of another build never loads). Raises ValueError naming the row otherwise"""
+        the name is the file's build gate (a file of another build never loads). Raises ValueError naming the row on bad entries, and on missing files when require_files is True"""
         mains = {b['main'][:16].upper() for b in self.builds().values() if len(b.get('main', '')) >= 16}
         out = []
         for row in self.values('cheats'):
@@ -73,7 +73,10 @@ class Game:
             if not rel or self.dir not in p.parents: raise ValueError(f'{self.id}: cheats {rel!r}: a file in the profile folder')
             if not re.fullmatch(r'[0-9A-F]{16}\.txt', p.name): raise ValueError(f'{self.id}: cheats {rel}: the name must be the main build ID\'s first 16 hex digits, upper case, + .txt')
             if p.stem not in mains: raise ValueError(f'{self.id}: cheats {rel}: build {p.stem} is none of the profile\'s main builds ({", ".join(sorted(mains)) or "none"})')
-            if not p.is_file(): raise ValueError(f'{self.id}: cheats {rel}: no such file')
+            if not p.is_file():
+                if require_files: raise ValueError(f'{self.id}: cheats {rel}: no such file')
+                print(f'{self.id}: cheats {rel}: no such file (skipping)', file=sys.stderr)
+                continue
             out.append(p)
         return out
 
@@ -242,7 +245,7 @@ def header(g):
         seen_ue.add(row[0])
     fh = g.get('fps_hold', 'on')   # whether the frame step may hold a frame longer than the cap's vsyncs when frames come late (crates/rt-scheduler/src/frame_rate.rs): on / off
     if fh not in ('on', 'off'): sys.exit(f'{g.id}: fps_hold must be on or off: {fh}')
-    try: g.cheats()   # the cheat files' names (their build gate): the host does not compile them in, but a wrong name would never load
+    try: g.cheats(require_files=False)   # the cheat files' names (their build gate): the host does not compile them in, but a wrong name would never load
     except ValueError as e: sys.exit(str(e))
     utp = g.get('ue_texture_pool', '0')   # Unreal's r.Streaming.PoolSize in MB, raised to this on the Mac (hle_uecvar.c; DM_UE_TEXTURE_POOL overrides, and turns it on for iOS): 0 = the game's own pool
     if not utp.isdigit(): sys.exit(f"{g.id}: ue_texture_pool must be megabytes (0 = the game's own pool): {utp}")

@@ -84,6 +84,41 @@ class Files(unittest.TestCase):
         g.rows[-1] = ('cheats', ['../game.tsv'])
         with self.assertRaisesRegex(ValueError, 'profile folder|build ID'): g.cheats()
 
+    def test_missing_file_optional_in_header_and_place_cheats(self):
+        import contextlib, io, os, subprocess, tempfile
+        sys.path.insert(0, str(REPO / 'scripts'))
+        import pack_android
+        tid = '0100000000F0F001'
+        bid = 'e77331aa7883b5880000000000000000'
+        cheat_rel = 'cheats/E77331AA7883B588.txt'
+        tsv = (f'title_id\t{tid}\nname\tTest\nprogram_id\t{tid}\nmodules\tmain\nromfs_marker\tromfs.img\n'
+               f'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n'
+               f'build\tv0\t1.0.0\tmain={bid}\ncheats\t{cheat_rel}\n')
+        with tempfile.TemporaryDirectory() as d:
+            pdir = Path(d) / tid; pdir.mkdir()
+            (pdir / 'game.tsv').write_text(tsv, encoding='utf-8')
+            g = game.Game(pdir)
+            with self.assertRaisesRegex(ValueError, 'no such file'): g.cheats()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(g.cheats(require_files=False), [])
+            self.assertIn(f'{tid}: cheats {cheat_rel}: no such file (skipping)', err.getvalue())
+            # Bad names/builds stay refused even when require_files=False.
+            g_bad = game.Game(pdir); g_bad.rows.append(('cheats', ['cheats/1111111111111111.txt']))
+            with self.assertRaisesRegex(ValueError, 'none of the profile'): g_bad.cheats(require_files=False)
+            # game.py header succeeds with warning instead of aborting.
+            r = subprocess.run([sys.executable, str(REPO / 'games/game.py'), 'header', tid, str(pdir / 'game.h')],
+                               env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('no such file (skipping)', r.stderr)
+            # place_cheats skips missing file and clears any stale copy.
+            out = Path(d) / 'pack'; (out / 'cheats').mkdir(parents=True)
+            (out / 'cheats' / 'OLD0000000000000.txt').write_text('[old]\n', encoding='utf-8')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err): pack_android.place_cheats(g, out)
+            self.assertFalse((out / 'cheats').exists())
+            self.assertIn('no such file (skipping)', err.getvalue())
+
 
 class Ocarina(unittest.TestCase):
     MGR, ARRAY, STRIDE, VALUE = 0x4E842A8, 0xD8, 0x28, 0x1C

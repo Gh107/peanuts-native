@@ -1452,7 +1452,7 @@ def place_cheats(g, out):
     """The profile's cheat files (game.tsv cheats rows, game.Game.cheats: Atmosphère-format, named <build>.txt) into <out>/cheats/, from where the launcher copies them into
     its own cheats folder for the game when Game settings › Cheats is on (Cheats.java). Not in the rewrite key: they change no code, only what the host writes while the game
     runs, so a new or changed cheat file needs a Prepare (this copy) but never makes a pack's code stale. A file of a row the profile no longer has is removed"""
-    try: files = g.cheats()
+    try: files = g.cheats(require_files=False)
     except ValueError as e: raise Error(str(e)) from None
     d = out / 'cheats'
     if files: d.mkdir(exist_ok=True)
