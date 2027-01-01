@@ -47,13 +47,98 @@ pub struct OverlaySpecEntry {
     pub byte_size: Option<u64>,
 }
 
+/// Declarative BYML float-scaling hook (`[[byml_scale]]` in `content/byml_scale.toml` or JSON
+/// `byml_scale` in `content/overlay.json`), dispatched to `packer/byml_scale.py`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BymlScaleSpec {
+    pub archive: String,
+    pub key_globs: Vec<String>,
+    pub pct: f64,
+    #[serde(default)]
+    pub min_val: Option<f64>,
+    #[serde(default)]
+    pub max_val: Option<f64>,
+    #[serde(default)]
+    pub zsdic: Option<String>,
+    #[serde(default)]
+    pub dict_index: Option<u32>,
+    #[serde(default)]
+    pub dict_name: Option<String>,
+    #[serde(default)]
+    pub level: Option<u32>,
+}
+
+/// Validated `[[byml_scale]]` plan entry included in [`StreamingOverlayPlan`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedBymlScale {
+    pub archive: String,
+    pub base_present: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zsdic: Option<String>,
+    pub zsdic_present: bool,
+    pub key_globs: Vec<String>,
+    pub pct: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_val: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_val: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dict_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dict_name: Option<String>,
+    pub level: u32,
+    pub source: String,
+}
+
+/// Builds deterministic CLI arguments for `packer/byml_scale.py` from a validated spec.
+pub fn byml_scale_cli_args(
+    spec: &BymlScaleSpec,
+    archive_path: &str,
+    out_path: &str,
+    zsdic_path: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec!["--archive".to_string(), archive_path.to_string()];
+    if let Some(zd) = zsdic_path {
+        args.push("--zsdic".to_string());
+        args.push(zd.to_string());
+        if let Some(idx) = spec.dict_index {
+            args.push("--dict-index".to_string());
+            args.push(idx.to_string());
+        } else if let Some(name) = spec.dict_name.as_deref() {
+            args.push("--dict-name".to_string());
+            args.push(name.to_string());
+        }
+    }
+    for glob in &spec.key_globs {
+        args.push("--key-glob".to_string());
+        args.push(glob.clone());
+    }
+    args.push("--pct".to_string());
+    args.push(spec.pct.to_string());
+    if let Some(lo) = spec.min_val {
+        args.push("--min-val".to_string());
+        args.push(lo.to_string());
+    }
+    if let Some(hi) = spec.max_val {
+        args.push("--max-val".to_string());
+        args.push(hi.to_string());
+    }
+    args.push("--level".to_string());
+    args.push(spec.level.unwrap_or(19).to_string());
+    args.push("--out".to_string());
+    args.push(out_path.to_string());
+    args
+}
+
 /// Top-level overlay specification JSON accepted by [`plan_streaming_overlay`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OverlaySpec {
     #[serde(default)]
     pub max_entry_bytes: Option<u64>,
     #[serde(default)]
     pub entries: Vec<OverlaySpecEntry>,
+    #[serde(default)]
+    pub byml_scale: Vec<BymlScaleSpec>,
 }
 
 /// A validated, non-conflicting planned overlay file operation.
@@ -86,12 +171,14 @@ pub struct RejectedOverlayEntry {
 }
 
 /// Deterministic streaming overlay plan returned by [`plan_streaming_overlay`] and serialized to JSON.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamingOverlayPlan {
     pub ok: bool,
     pub container_kind: String,
     pub base_entries_scanned: usize,
     pub planned_files: Vec<PlannedOverlayFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub byml_scale_plans: Vec<PlannedBymlScale>,
     pub conflicts: Vec<OverlayConflict>,
     pub rejected: Vec<RejectedOverlayEntry>,
     pub total_bytes: u64,
@@ -161,11 +248,288 @@ fn parse_overlay_spec_json(spec_json: &str) -> Result<OverlaySpec, String> {
         Ok(OverlaySpec {
             max_entry_bytes: None,
             entries,
+            byml_scale: Vec::new(),
         })
     } else {
         serde_json::from_str::<OverlaySpec>(trimmed)
             .map_err(|e| format!("invalid overlay spec JSON: {e}"))
     }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quote => escaped = true,
+            '"' => in_quote = !in_quote,
+            '#' if !in_quote => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_toml_string(raw: &str) -> Result<String, String> {
+    let t = raw.trim();
+    if t.len() < 2 || !t.starts_with('"') || !t.ends_with('"') {
+        return Err(format!("expected quoted TOML string, got {t:?}"));
+    }
+    let mut out = String::with_capacity(t.len() - 2);
+    let mut chars = t[1..t.len() - 1].chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                other => return Err(format!("unsupported TOML escape {other:?}")),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+fn parse_toml_string_array(raw: &str) -> Result<Vec<String>, String> {
+    let t = raw.trim();
+    if !t.starts_with('[') || !t.ends_with(']') {
+        return Err(format!("expected TOML string array, got {t:?}"));
+    }
+    let inner = t[1..t.len() - 1].trim();
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quote => {
+                cur.push(ch);
+                escaped = true;
+            }
+            '"' => {
+                cur.push(ch);
+                in_quote = !in_quote;
+            }
+            ',' if !in_quote => {
+                let part = cur.trim();
+                if !part.is_empty() {
+                    items.push(parse_toml_string(part)?);
+                }
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    let tail = cur.trim();
+    if !tail.is_empty() {
+        items.push(parse_toml_string(tail)?);
+    }
+    Ok(items)
+}
+
+/// Parses declarative `[[byml_scale]]` tables from `content/byml_scale.toml`.
+pub fn parse_byml_scale_toml(src: &str) -> Result<Vec<BymlScaleSpec>, String> {
+    #[derive(Default)]
+    struct Partial {
+        archive: Option<String>,
+        key_globs: Option<Vec<String>>,
+        pct: Option<f64>,
+        min_val: Option<f64>,
+        max_val: Option<f64>,
+        zsdic: Option<String>,
+        dict_index: Option<u32>,
+        dict_name: Option<String>,
+        level: Option<u32>,
+    }
+
+    fn finish(p: Partial) -> Result<BymlScaleSpec, String> {
+        let archive = p
+            .archive
+            .ok_or_else(|| "[[byml_scale]] missing required 'archive'".to_string())?;
+        let key_globs = p
+            .key_globs
+            .ok_or_else(|| "[[byml_scale]] missing required 'key_globs'".to_string())?;
+        let pct = p
+            .pct
+            .ok_or_else(|| "[[byml_scale]] missing required 'pct'".to_string())?;
+        Ok(BymlScaleSpec {
+            archive,
+            key_globs,
+            pct,
+            min_val: p.min_val,
+            max_val: p.max_val,
+            zsdic: p.zsdic,
+            dict_index: p.dict_index,
+            dict_name: p.dict_name,
+            level: p.level,
+        })
+    }
+
+    let mut out = Vec::new();
+    let mut cur: Option<Partial> = None;
+    for (idx, raw_line) in src.lines().enumerate() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "[[byml_scale]]" {
+            if let Some(p) = cur.take() {
+                out.push(finish(p)?);
+            }
+            cur = Some(Partial::default());
+            continue;
+        }
+        if line.starts_with('[') {
+            return Err(format!(
+                "byml_scale.toml line {}: unexpected table header {line:?}",
+                idx + 1
+            ));
+        }
+        let Some(p) = cur.as_mut() else {
+            return Err(format!(
+                "byml_scale.toml line {}: key before [[byml_scale]]",
+                idx + 1
+            ));
+        };
+        let (key, val) = line
+            .split_once('=')
+            .ok_or_else(|| format!("byml_scale.toml line {}: expected key = value", idx + 1))?;
+        match key.trim() {
+            "archive" => p.archive = Some(parse_toml_string(val)?),
+            "key_globs" => p.key_globs = Some(parse_toml_string_array(val)?),
+            "pct" => {
+                p.pct = Some(
+                    val.trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("byml_scale.toml line {}: invalid pct", idx + 1))?,
+                );
+            }
+            "min_val" => {
+                p.min_val = Some(val.trim().parse::<f64>().map_err(|_| {
+                    format!("byml_scale.toml line {}: invalid min_val", idx + 1)
+                })?);
+            }
+            "max_val" => {
+                p.max_val = Some(val.trim().parse::<f64>().map_err(|_| {
+                    format!("byml_scale.toml line {}: invalid max_val", idx + 1)
+                })?);
+            }
+            "zsdic" => p.zsdic = Some(parse_toml_string(val)?),
+            "dict_index" => {
+                p.dict_index = Some(val.trim().parse::<u32>().map_err(|_| {
+                    format!("byml_scale.toml line {}: invalid dict_index", idx + 1)
+                })?);
+            }
+            "dict_name" => p.dict_name = Some(parse_toml_string(val)?),
+            "level" => {
+                p.level = Some(
+                    val.trim()
+                        .parse::<u32>()
+                        .map_err(|_| format!("byml_scale.toml line {}: invalid level", idx + 1))?,
+                );
+            }
+            other => {
+                return Err(format!(
+                    "byml_scale.toml line {}: unknown key {other:?}",
+                    idx + 1
+                ));
+            }
+        }
+    }
+    if let Some(p) = cur.take() {
+        out.push(finish(p)?);
+    }
+    Ok(out)
+}
+
+fn validate_byml_scale_spec(
+    spec: BymlScaleSpec,
+    source: &'static str,
+) -> Result<(BymlScaleSpec, &'static str), RejectedOverlayEntry> {
+    let rej = |reason: String| RejectedOverlayEntry {
+        raw_path: spec.archive.clone(),
+        reason,
+    };
+    let archive = normalize_rel_path(&spec.archive).map_err(&rej)?;
+    let zsdic = match spec.zsdic.as_deref() {
+        Some(raw) if !raw.is_empty() => Some(normalize_rel_path(raw).map_err(&rej)?),
+        Some(_) => return Err(rej("byml_scale zsdic path is empty".to_string())),
+        None => None,
+    };
+    if spec.dict_index.is_some() && spec.dict_name.is_some() {
+        return Err(rej(
+            "byml_scale dict_index and dict_name are mutually exclusive".to_string(),
+        ));
+    }
+    if (spec.dict_index.is_some() || spec.dict_name.is_some()) && zsdic.is_none() {
+        return Err(rej(
+            "byml_scale dict_index/dict_name require zsdic".to_string(),
+        ));
+    }
+    if spec.key_globs.is_empty() || spec.key_globs.len() > 64 {
+        return Err(rej(
+            "byml_scale key_globs must contain 1..=64 patterns".to_string(),
+        ));
+    }
+    for g in &spec.key_globs {
+        if g.is_empty() || g.contains('\0') || g.bytes().any(|b| b < 0x20 || b == 0x7F) {
+            return Err(rej(format!("invalid byml_scale key_glob {g:?}")));
+        }
+    }
+    if !spec.pct.is_finite() || spec.pct <= 0.0 || spec.pct > 1000.0 {
+        return Err(rej(format!(
+            "byml_scale pct {} must be finite in (0, 1000]",
+            spec.pct
+        )));
+    }
+    if let Some(lo) = spec.min_val
+        && !lo.is_finite()
+    {
+        return Err(rej("byml_scale min_val must be finite".to_string()));
+    }
+    if let Some(hi) = spec.max_val
+        && !hi.is_finite()
+    {
+        return Err(rej("byml_scale max_val must be finite".to_string()));
+    }
+    if let (Some(lo), Some(hi)) = (spec.min_val, spec.max_val)
+        && lo > hi
+    {
+        return Err(rej(format!(
+            "byml_scale min_val ({lo}) exceeds max_val ({hi})"
+        )));
+    }
+    let level = spec.level.unwrap_or(19);
+    if !(1..=22).contains(&level) {
+        return Err(rej(format!(
+            "byml_scale level {level} must be in 1..=22"
+        )));
+    }
+    Ok((
+        BymlScaleSpec {
+            archive,
+            zsdic,
+            level: Some(level),
+            ..spec
+        },
+        source,
+    ))
 }
 
 struct CandidateEntry {
@@ -176,7 +540,9 @@ struct CandidateEntry {
     source: &'static str,
 }
 
-fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<CandidateEntry>), String> {
+fn load_pnk_overlay_entries(
+    pnk_path: &Path,
+) -> Result<(Option<u64>, Vec<CandidateEntry>, Vec<BymlScaleSpec>), String> {
     let meta =
         fs::metadata(pnk_path).map_err(|e| format!("stat .pnk {}: {e}", pnk_path.display()))?;
     if !meta.is_file() {
@@ -216,12 +582,14 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
 
     let mut max_override: Option<u64> = None;
     let mut out: Vec<CandidateEntry> = Vec::new();
+    let mut byml_scales: Vec<BymlScaleSpec> = Vec::new();
     let mut spec_index_by_norm: HashMap<String, usize> = HashMap::new();
     if let Some(spec_bytes) = kit.container.get("content/overlay.json") {
         let spec_str = std::str::from_utf8(spec_bytes)
             .map_err(|e| format!("content/overlay.json is not UTF-8: {e}"))?;
         let parsed = parse_overlay_spec_json(spec_str)?;
         max_override = parsed.max_entry_bytes;
+        byml_scales.extend(parsed.byml_scale);
         for e in parsed.entries {
             let idx = out.len();
             if let Ok(norm) = normalize_rel_path(&e.target_rel_path) {
@@ -236,10 +604,15 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
             });
         }
     }
+    if let Some(toml_bytes) = kit.container.get("content/byml_scale.toml") {
+        let toml_str = std::str::from_utf8(toml_bytes)
+            .map_err(|e| format!("content/byml_scale.toml is not UTF-8: {e}"))?;
+        byml_scales.extend(parse_byml_scale_toml(toml_str)?);
+    }
 
     for (entry_path, payload) in &kit.container.entries {
         if let Some(rel) = entry_path.strip_prefix("content/") {
-            if rel == "overlay.json" || rel.is_empty() {
+            if rel == "overlay.json" || rel == "byml_scale.toml" || rel.is_empty() {
                 continue;
             }
             if let Ok(norm) = normalize_rel_path(rel)
@@ -260,7 +633,7 @@ fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<(Option<u64>, Vec<Candida
         }
     }
 
-    Ok((max_override, out))
+    Ok((max_override, out, byml_scales))
 }
 
 fn read_prefix(path: &Path, max_len: usize) -> Result<Vec<u8>, String> {
@@ -572,6 +945,7 @@ pub fn plan_streaming_overlay(
         container_kind: container_kind.to_string(),
         base_entries_scanned: 0,
         planned_files: Vec::new(),
+        byml_scale_plans: Vec::new(),
         conflicts: Vec::new(),
         rejected: Vec::new(),
         total_bytes: 0,
@@ -579,14 +953,16 @@ pub fn plan_streaming_overlay(
     };
 
     let mut candidates = Vec::new();
+    let mut raw_byml_scales: Vec<(BymlScaleSpec, &'static str)> = Vec::new();
     let mut pnk_max_limit: Option<u64> = None;
 
     let pnk_trimmed = pnk_path.trim();
     if !pnk_trimmed.is_empty() {
         match load_pnk_overlay_entries(Path::new(pnk_trimmed)) {
-            Ok((max_opt, entries)) => {
+            Ok((max_opt, entries, scales)) => {
                 pnk_max_limit = max_opt;
                 candidates.extend(entries);
+                raw_byml_scales.extend(scales.into_iter().map(|s| (s, "pnk")));
             }
             Err(err) => return fail("unknown", err),
         }
@@ -610,6 +986,7 @@ pub fn plan_streaming_overlay(
             source: "spec",
         });
     }
+    raw_byml_scales.extend(spec.byml_scale.into_iter().map(|s| (s, "spec")));
 
     // First validate paths so we only match normalized target paths during streaming container walk.
     struct ValidatedCandidate {
@@ -643,6 +1020,20 @@ pub fn plan_streaming_overlay(
                     reason,
                 });
             }
+        }
+    }
+
+    let mut validated_byml_scales = Vec::with_capacity(raw_byml_scales.len());
+    for (spec_item, source) in raw_byml_scales {
+        match validate_byml_scale_spec(spec_item, source) {
+            Ok((clean, src)) => {
+                target_set.insert(clean.archive.clone());
+                if let Some(zd) = clean.zsdic.as_ref() {
+                    target_set.insert(zd.clone());
+                }
+                validated_byml_scales.push((clean, src));
+            }
+            Err(entry) => rejected.push(entry),
         }
     }
 
@@ -734,6 +1125,47 @@ pub fn plan_streaming_overlay(
         }
     }
 
+    let mut byml_grouped: BTreeMap<String, Vec<(PlannedBymlScale, &'static str)>> = BTreeMap::new();
+    for (bs, source) in validated_byml_scales {
+        let base_present = scanned.matched_sizes.contains_key(&bs.archive);
+        let zsdic_present = bs
+            .zsdic
+            .as_ref()
+            .is_some_and(|zd| scanned.matched_sizes.contains_key(zd));
+        let key = bs.archive.clone();
+        let plan = PlannedBymlScale {
+            archive: bs.archive,
+            base_present,
+            zsdic: bs.zsdic,
+            zsdic_present,
+            key_globs: bs.key_globs,
+            pct: bs.pct,
+            min_val: bs.min_val,
+            max_val: bs.max_val,
+            dict_index: bs.dict_index,
+            dict_name: bs.dict_name,
+            level: bs.level.unwrap_or(19),
+            source: source.to_string(),
+        };
+        byml_grouped.entry(key).or_default().push((plan, source));
+    }
+    let mut byml_scale_plans = Vec::new();
+    for (path, items) in byml_grouped {
+        if items.len() > 1 {
+            conflicts.push(OverlayConflict {
+                target_rel_path: path.clone(),
+                count: items.len(),
+                ops: vec![OverlayOp::Replace; items.len()],
+                reason: format!(
+                    "duplicate byml_scale archive {path:?} ({} entries)",
+                    items.len()
+                ),
+            });
+        } else if let Some((item, _)) = items.into_iter().next() {
+            byml_scale_plans.push(item);
+        }
+    }
+
     rejected.sort_by(|a, b| a.raw_path.cmp(&b.raw_path).then(a.reason.cmp(&b.reason)));
 
     StreamingOverlayPlan {
@@ -741,6 +1173,7 @@ pub fn plan_streaming_overlay(
         container_kind: scanned.container_kind,
         base_entries_scanned: scanned.base_entries_scanned,
         planned_files,
+        byml_scale_plans,
         conflicts,
         rejected,
         total_bytes,
@@ -1070,6 +1503,100 @@ mod tests {
                 .unwrap()
                 .contains("requires known byte_size")
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn byml_scale_toml_json_validation_and_cli_args() {
+        let toml_src = r#"
+# declarative archive scaling
+[[byml_scale]]
+archive = "Pack/Actor.pack.zs"
+zsdic = "Pack/ZsDic.pack.zs"
+dict_name = "pack.zsdic"
+key_globs = ["*LodDist*", "*CullRange"]
+pct = 75.5
+min_val = 10.0
+max_val = 500.0
+level = 15
+"#;
+        let parsed = parse_byml_scale_toml(toml_src).expect("valid byml_scale.toml");
+        assert_eq!(parsed.len(), 1);
+        let args = byml_scale_cli_args(
+            &parsed[0],
+            "/in/Actor.pack.zs",
+            "/out/Actor.pack.zs",
+            Some("/in/ZsDic.pack.zs"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "--archive", "/in/Actor.pack.zs",
+                "--zsdic", "/in/ZsDic.pack.zs",
+                "--dict-name", "pack.zsdic",
+                "--key-glob", "*LodDist*",
+                "--key-glob", "*CullRange",
+                "--pct", "75.5",
+                "--min-val", "10",
+                "--max-val", "500",
+                "--level", "15",
+                "--out", "/out/Actor.pack.zs",
+            ]
+        );
+
+        let tmp = make_temp_dir("byml_scale");
+        let dir_base = tmp.join("base");
+        fs::create_dir_all(dir_base.join("Pack")).unwrap();
+        fs::write(dir_base.join("Pack/Actor.pack.zs"), b"ACTOR").unwrap();
+        fs::write(dir_base.join("Pack/ZsDic.pack.zs"), b"DICT").unwrap();
+
+        let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+        let prof_sha = canonical_module_digest(&[("profile/runtime.toml", rt)]);
+        let content_sha = canonical_module_digest(&[("content/byml_scale.toml", toml_src.as_bytes())]);
+        let kit_toml = format!(
+            "format = \"pnk/1\"\nid = \"peanuts/0100000000010000\"\ntitle_id = \"0100000000010000\"\n\
+             name = \"BymlScaleTest\"\nversion = \"1.0.0\"\n[abi]\ncore_api = 2\nmin_app = \"0.3.0\"\n\
+             profile_schema = 8\nshader_chain = 2\nengine_baseline = 4\n[game]\nprogram_id = \"0100000000010000\"\n\
+             engine = \"custom\"\n[capabilities]\nruntime_tuning = true\ncontent_recipes = true\n\
+             [modules]\nprofile = {{ sha256 = \"{prof_sha}\", impact = \"play\" }}\n\
+             content = {{ sha256 = \"{content_sha}\", impact = \"content\" }}\n"
+        );
+        let pnk_zip = build_pnk_zip(
+            kit_toml.as_bytes(),
+            None,
+            &[
+                ("profile/runtime.toml", rt, false),
+                ("content/byml_scale.toml", toml_src.as_bytes(), false),
+            ],
+        )
+        .unwrap();
+        let pnk_path = tmp.join("byml.pnk");
+        fs::write(&pnk_path, &pnk_zip).unwrap();
+
+        let plan = plan_streaming_overlay(
+            pnk_path.to_str().unwrap(),
+            dir_base.to_str().unwrap(),
+            "",
+        );
+        assert!(plan.ok, "plan error: {:?}", plan.error);
+        assert!(plan.planned_files.is_empty());
+        assert_eq!(plan.byml_scale_plans.len(), 1);
+        assert!(plan.byml_scale_plans[0].base_present);
+        assert!(plan.byml_scale_plans[0].zsdic_present);
+
+        // Reject traversal path and mutually exclusive dict selectors.
+        let bad_json = serde_json::json!({
+            "byml_scale": [
+                { "archive": "../bad.zs", "key_globs": ["*"], "pct": 50.0 },
+                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_index": 0, "dict_name": "a", "key_globs": ["*"], "pct": 50.0 }
+            ]
+        })
+        .to_string();
+        let bad_plan = plan_streaming_overlay("", dir_base.to_str().unwrap(), &bad_json);
+        assert!(bad_plan.ok);
+        assert!(bad_plan.byml_scale_plans.is_empty());
+        assert_eq!(bad_plan.rejected.len(), 2);
 
         let _ = fs::remove_dir_all(&tmp);
     }

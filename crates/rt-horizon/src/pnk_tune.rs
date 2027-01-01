@@ -87,6 +87,31 @@ pub enum RuleKind {
     ///   `abs <= MAX_VALID_F32`, `min_v <= max_v`); override range is `(min_v, max_v)`.
     /// - `default_v`: default upper bound.
     ClampF32Field,
+    /// Clamp signed `i32` in place to `[min_v, upper]` (`upper` is the resolved override or
+    /// `default_v`).
+    ///
+    /// Column semantics:
+    /// - `a < 0`: direct target at `[r[reg] + off]` (`off` 4-byte aligned, `<= MAX_FIELD_OFF`).
+    /// - `a >= 0`: indirect target at `[*(u64*)(r[reg] + off) + a]` (`off` 8-byte aligned, `a`
+    ///   4-byte aligned, both `<= MAX_FIELD_OFF`).
+    /// - `b`: non-zero keeps original value in the bounded restore table so repeated calls do not
+    ///   lose it and disabling/out-of-ranging restores the original value.
+    /// - `c`: unused (`0`).
+    /// - `min_v`, `max_v`: signed clamp floor and maximum upper bound (`min_v <= max_v`).
+    /// - `default_v`: default upper bound.
+    ClampI32Field,
+    /// Scale a contiguous vector of `b` `f32` lanes (`2..=4`) in place by `pct / 100.0`, validating
+    /// all lanes before writing any and tracking original lane bits in a bounded restore table.
+    ///
+    /// Column semantics:
+    /// - `a < 0`: direct target at `[r[reg] + off]` (`off` 4-byte aligned, `<= MAX_FIELD_OFF`).
+    /// - `a >= 0`: indirect target at `[*(u64*)(r[reg] + off) + a]` (`off` 8-byte aligned, `a`
+    ///   4-byte aligned, both `<= MAX_FIELD_OFF`).
+    /// - `b`: lane count (`2..=4`).
+    /// - `c`: max allowed override percentage when `c > 0`, otherwise `400`.
+    /// - `min_v`, `max_v`: optional per-lane clamp bounds (`0, 0` skips extra clamp).
+    /// - `default_v`: default scale percentage (`0` or `100` leaves/restores originals).
+    ScaleF32VecField,
 }
 
 /// One validated row from `profile/tune.tsv` (or legacy `tuning.tsv` / `pnk_tune.tsv`).
@@ -119,6 +144,7 @@ impl TuneRule {
             | RuleKind::ClampCascadeSplitsF32
             | RuleKind::ClampCascadeCountSplitsF32
             | RuleKind::ClampU32Field
+            | RuleKind::ClampI32Field
             | RuleKind::ClampF32Field => (self.min_v, self.max_v),
             RuleKind::ScaleU32Field | RuleKind::ScaleF32Field => {
                 if self.b >= 0 && self.c >= self.b && self.c > 0 {
@@ -127,6 +153,7 @@ impl TuneRule {
                     (0, 400)
                 }
             }
+            RuleKind::ScaleF32VecField => (0, if self.c > 0 { self.c } else { 400 }),
         }
     }
 
@@ -180,12 +207,33 @@ struct F32Entry {
     stamp: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct I32Entry {
+    site_id: u16,
+    addr: u64,
+    orig: i32,
+    last_written: i32,
+    stamp: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct F32VecEntry {
+    site_id: u16,
+    addr: u64,
+    lanes: usize,
+    orig: [f32; 4],
+    last_written: [f32; 4],
+    stamp: u64,
+}
+
 #[derive(Default)]
 struct RestoreTables {
     stamp: u64,
     cascades: Vec<CascadeEntry>,
     u32s: Vec<U32Entry>,
+    i32s: Vec<I32Entry>,
     f32s: Vec<F32Entry>,
+    f32_vecs: Vec<F32VecEntry>,
 }
 
 impl RestoreTables {
@@ -197,7 +245,9 @@ impl RestoreTables {
     fn clear(&mut self) {
         self.cascades.clear();
         self.u32s.clear();
+        self.i32s.clear();
         self.f32s.clear();
+        self.f32_vecs.clear();
     }
 
     fn find_cascade(&self, site_id: u16, base: u64) -> Option<&CascadeEntry> {
@@ -271,6 +321,54 @@ impl RestoreTables {
             *oldest = entry;
         }
     }
+
+    fn find_i32(&self, site_id: u16, addr: u64) -> Option<&I32Entry> {
+        self.i32s
+            .iter()
+            .find(|e| e.site_id == site_id && e.addr == addr)
+    }
+
+    fn upsert_i32(&mut self, entry: I32Entry) {
+        if let Some(slot) = self
+            .i32s
+            .iter_mut()
+            .find(|e| e.site_id == entry.site_id && e.addr == entry.addr)
+        {
+            *slot = entry;
+            return;
+        }
+        if self.i32s.len() < PNK_TUNE_RESTORE_CAP {
+            self.i32s.push(entry);
+            return;
+        }
+        if let Some(oldest) = self.i32s.iter_mut().min_by_key(|e| e.stamp) {
+            *oldest = entry;
+        }
+    }
+
+    fn find_f32_vec(&self, site_id: u16, addr: u64) -> Option<&F32VecEntry> {
+        self.f32_vecs
+            .iter()
+            .find(|e| e.site_id == site_id && e.addr == addr)
+    }
+
+    fn upsert_f32_vec(&mut self, entry: F32VecEntry) {
+        if let Some(slot) = self
+            .f32_vecs
+            .iter_mut()
+            .find(|e| e.site_id == entry.site_id && e.addr == entry.addr)
+        {
+            *slot = entry;
+            return;
+        }
+        if self.f32_vecs.len() < PNK_TUNE_RESTORE_CAP {
+            self.f32_vecs.push(entry);
+            return;
+        }
+        if let Some(oldest) = self.f32_vecs.iter_mut().min_by_key(|e| e.stamp) {
+            *oldest = entry;
+        }
+    }
 }
 
 /// Active tuning rule set for a single matched `main_build_id`.
@@ -318,6 +416,8 @@ fn parse_kind(s: &str) -> Option<RuleKind> {
         "scale_u32_field" => Some(RuleKind::ScaleU32Field),
         "scale_f32_field" => Some(RuleKind::ScaleF32Field),
         "clamp_f32_field" => Some(RuleKind::ClampF32Field),
+        "clamp_i32_field" => Some(RuleKind::ClampI32Field),
+        "scale_f32_vec_field" => Some(RuleKind::ScaleF32VecField),
         _ => None,
     }
 }
@@ -402,6 +502,41 @@ pub fn parse_rule_line(line: &str) -> Option<TuneRule> {
                 || max_f.abs() > MAX_VALID_F32
             {
                 return None;
+            }
+            if a < 0 {
+                if off % 4 != 0 {
+                    return None;
+                }
+            } else if off % 8 != 0 || (a as u32) % 4 != 0 || (a as u32) > MAX_FIELD_OFF {
+                return None;
+            }
+        }
+        RuleKind::ClampI32Field => {
+            if off > MAX_FIELD_OFF {
+                return None;
+            }
+            if a < 0 {
+                if off % 4 != 0 {
+                    return None;
+                }
+            } else if off % 8 != 0 || (a as u32) % 4 != 0 || (a as u32) > MAX_FIELD_OFF {
+                return None;
+            }
+        }
+        RuleKind::ScaleF32VecField => {
+            if off > MAX_FIELD_OFF || !(2..=4).contains(&b) || c < 0 {
+                return None;
+            }
+            if !(min_v == 0 && max_v == 0) {
+                let min_f = min_v as f32;
+                let max_f = max_v as f32;
+                if !min_f.is_finite()
+                    || !max_f.is_finite()
+                    || min_f.abs() > MAX_VALID_F32
+                    || max_f.abs() > MAX_VALID_F32
+                {
+                    return None;
+                }
             }
             if a < 0 {
                 if off % 4 != 0 {
@@ -579,6 +714,14 @@ impl TuneEngine {
             RuleKind::ClampF32Field => {
                 // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
                 unsafe { self.apply_clamp_f32(rule, regs[idx]) };
+            }
+            RuleKind::ClampI32Field => {
+                // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
+                unsafe { self.apply_clamp_i32(rule, regs[idx]) };
+            }
+            RuleKind::ScaleF32VecField => {
+                // SAFETY: guaranteed by caller contract for valid non-null aligned guest pointers.
+                unsafe { self.apply_scale_f32_vec(rule, regs[idx]) };
             }
         }
     }
@@ -986,6 +1129,213 @@ impl TuneEngine {
             stamp,
         });
     }
+
+    unsafe fn apply_clamp_i32(&self, rule: &TuneRule, base: u64) {
+        let Some(f_ptr) = (unsafe { Self::resolve_f32_field_addr(rule, base) }) else {
+            return;
+        };
+        let ptr = f_ptr.cast::<i32>();
+        // SAFETY: `ptr` is non-null, 4-byte aligned, and valid per `apply`'s contract.
+        let cur = unsafe { ptr.read() };
+        let keep_orig = rule.b != 0;
+
+        if keep_orig {
+            let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
+            let existing = tables.find_i32(rule.site_id, ptr as u64).copied();
+            if rule.effective.is_none() && existing.is_none() {
+                return;
+            }
+            let orig = match existing {
+                Some(entry) if cur == entry.last_written || cur == entry.orig => entry.orig,
+                _ => cur,
+            };
+            let next = match rule.effective {
+                Some(upper) => orig.clamp(rule.min_v, upper),
+                None => orig,
+            };
+            if next != cur {
+                // SAFETY: `ptr` is aligned and writable per contract.
+                unsafe { ptr.write(next) };
+            }
+            let stamp = tables.next_stamp();
+            tables.upsert_i32(I32Entry {
+                site_id: rule.site_id,
+                addr: ptr as u64,
+                orig,
+                last_written: next,
+                stamp,
+            });
+        } else if let Some(upper) = rule.effective {
+            let next = cur.clamp(rule.min_v, upper);
+            if next != cur {
+                // SAFETY: `ptr` is aligned and writable per contract.
+                unsafe { ptr.write(next) };
+            }
+        }
+    }
+
+    unsafe fn apply_scale_f32_vec(&self, rule: &TuneRule, base: u64) {
+        let lanes = rule.b as usize;
+        if !(2..=4).contains(&lanes) {
+            return;
+        }
+        let Some(ptr) = (unsafe { Self::resolve_f32_field_addr(rule, base) }) else {
+            return;
+        };
+        let mut cur = [0.0f32; 4];
+        for (i, slot) in cur.iter_mut().take(lanes).enumerate() {
+            // SAFETY: `ptr` is non-null, 4-byte aligned, and valid for `lanes` floats per contract.
+            let v = unsafe { ptr.add(i).read() };
+            if !v.is_finite() || v.abs() > MAX_VALID_F32 {
+                return;
+            }
+            *slot = v;
+        }
+
+        let mut tables = self.restore.lock().unwrap_or_else(|e| e.into_inner());
+        let existing = tables.find_f32_vec(rule.site_id, ptr as u64).copied();
+        let active_scale = rule.effective.filter(|&pct| pct > 0 && pct != 100);
+        if active_scale.is_none() && existing.is_none() {
+            return;
+        }
+
+        let orig = match existing {
+            Some(entry)
+                if entry.lanes == lanes
+                    && (bits_equal_slice(&cur[..lanes], &entry.last_written[..lanes])
+                        || bits_equal_slice(&cur[..lanes], &entry.orig[..lanes])) =>
+            {
+                entry.orig
+            }
+            _ => cur,
+        };
+
+        let mut next = orig;
+        if let Some(pct) = active_scale {
+            let scale = (pct as f32) / 100.0;
+            let clamp = !(rule.min_v == 0 && rule.max_v == 0);
+            for slot in next.iter_mut().take(lanes) {
+                let mut v = *slot * scale;
+                if clamp {
+                    v = v.clamp(rule.min_v as f32, rule.max_v as f32);
+                }
+                if !v.is_finite() || v.abs() > MAX_VALID_F32 {
+                    return;
+                }
+                *slot = v;
+            }
+        }
+
+        for i in 0..lanes {
+            if next[i].to_bits() != cur[i].to_bits() {
+                // SAFETY: `ptr` is aligned and writable for `lanes` floats per contract.
+                unsafe { ptr.add(i).write(next[i]) };
+            }
+        }
+        let stamp = tables.next_stamp();
+        tables.upsert_f32_vec(F32VecEntry {
+            site_id: rule.site_id,
+            addr: ptr as u64,
+            lanes,
+            orig,
+            last_written: next,
+            stamp,
+        });
+    }
+}
+
+/// Declarative UI/schema metadata entry loaded from `profile/tune_meta.tsv`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TuneMetaEntry {
+    pub key: String,
+    pub label: String,
+    pub kind: String,
+    pub min_v: i32,
+    pub max_v: i32,
+    pub default_v: i32,
+    pub step: i32,
+    pub unit: String,
+    pub description: String,
+}
+
+/// Parses declarative `profile/tune_meta.tsv` schema metadata rows:
+/// `key\tlabel\tkind\tmin\tmax\tdefault\tstep\tunit\tdescription`.
+///
+/// Malformed rows, duplicate keys, invalid kinds (`int`, `bool`, `pct`, `enum`), or out-of-range
+/// defaults are skipped so a bad row never breaks healthy controls.
+pub fn parse_tune_meta_tsv(tsv: &str) -> Vec<TuneMetaEntry> {
+    let mut out = Vec::new();
+    for raw in tsv.lines() {
+        let line = raw.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let (Some(key), Some(label), Some(kind), Some(min_s), Some(max_s), Some(def_s), Some(step_s), Some(unit), Some(desc)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        if fields.next().is_some()
+            || !valid_key(key)
+            || label.trim().is_empty()
+            || !matches!(kind, "int" | "bool" | "pct" | "enum")
+        {
+            continue;
+        }
+        let (Ok(min_v), Ok(max_v), Ok(default_v), Ok(step)) = (
+            min_s.parse::<i32>(),
+            max_s.parse::<i32>(),
+            def_s.parse::<i32>(),
+            step_s.parse::<i32>(),
+        ) else {
+            continue;
+        };
+        if min_v > max_v || default_v < min_v || default_v > max_v || step < 0 {
+            continue;
+        }
+        if out.iter().any(|e: &TuneMetaEntry| e.key == key) {
+            continue;
+        }
+        out.push(TuneMetaEntry {
+            key: key.to_string(),
+            label: label.to_string(),
+            kind: kind.to_string(),
+            min_v,
+            max_v,
+            default_v,
+            step,
+            unit: unit.to_string(),
+            description: desc.to_string(),
+        });
+        if out.len() >= MAX_RULES {
+            break;
+        }
+    }
+    out
+}
+
+/// Discovers an optional sibling `tune_meta.tsv` alongside a resolved `tune.tsv` path.
+pub fn discover_tune_meta_path(tune_path: &Path) -> Option<PathBuf> {
+    let dir = tune_path.parent()?;
+    for rel in ["tune_meta.tsv", "profile/tune_meta.tsv"] {
+        let cand = rel
+            .split('/')
+            .fold(dir.to_path_buf(), |acc, part| acc.join(part));
+        if cand.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Some(cand);
+        }
+    }
+    None
 }
 
 /// Initializes the global tuning engine from a `profile/tune.tsv` (or legacy `tuning.tsv` /
@@ -2166,5 +2516,99 @@ mod tests {
                 "expected reject for c={bad_c}"
             );
         }
+    }
+
+    #[test]
+    fn clamp_i32_field_direct_indirect_and_restore() {
+        let tsv = format!(
+            "10\t{BUILD_A}\tclamp_i32_field\tlod_tier\t0\t0\t-1\t1\t0\t-2\t8\t2\n\
+             11\t{BUILD_A}\tclamp_i32_field\tlod_ind\t0\t8\t4\t1\t0\t0\t10\t3\n"
+        );
+        #[repr(C)]
+        struct BoxObj {
+            val: i32,
+            _pad: i32,
+            ptr: u64,
+        }
+        let mut inner = [0i32, 9i32];
+        let mut obj = BoxObj {
+            val: 6,
+            _pad: 0,
+            ptr: inner.as_mut_ptr() as u64,
+        };
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+        let mut regs = [(&raw mut obj) as u64, 0];
+        unsafe {
+            engine.apply(10, &mut regs);
+            engine.apply(11, &mut regs);
+        }
+        assert_eq!(obj.val, 2);
+        assert_eq!(inner[1], 3);
+
+        // Out-of-range override restores originals without losing them.
+        engine.set_overrides(&parse_overrides("lod_tier=99,lod_ind=-5"));
+        unsafe {
+            engine.apply(10, &mut regs);
+            engine.apply(11, &mut regs);
+        }
+        assert_eq!(obj.val, 6);
+        assert_eq!(inner[1], 9);
+    }
+
+    #[test]
+    fn scale_f32_vec_field_scales_atomically_and_restores() {
+        let tsv = format!(
+            "12\t{BUILD_A}\tscale_f32_vec_field\tbounds\t0\t0\t-1\t3\t200\t0\t0\t50\n"
+        );
+        let mut vec = [10.0f32, -20.0, 40.0, 99.0];
+        let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
+        let mut regs = [vec.as_mut_ptr() as u64];
+        unsafe { engine.apply(12, &mut regs) };
+        assert_eq!(vec, [5.0, -10.0, 20.0, 99.0]);
+
+        // Re-applying must not compound.
+        unsafe { engine.apply(12, &mut regs) };
+        assert_eq!(vec, [5.0, -10.0, 20.0, 99.0]);
+
+        // 100% restores exact original lanes.
+        engine.set_overrides(&parse_overrides("bounds=100"));
+        unsafe { engine.apply(12, &mut regs) };
+        assert_eq!(vec, [10.0, -20.0, 40.0, 99.0]);
+
+        // NaN in any lane aborts before mutating earlier lanes.
+        vec[2] = f32::NAN;
+        engine.set_overrides(&parse_overrides("bounds=50"));
+        unsafe { engine.apply(12, &mut regs) };
+        assert_eq!(vec[0], 10.0);
+        assert_eq!(vec[1], -20.0);
+        assert!(vec[2].is_nan());
+
+        // Reject invalid lane counts.
+        for bad_b in [0, 1, 5] {
+            let bad = format!(
+                "12\t{BUILD_A}\tscale_f32_vec_field\tbounds\t0\t0\t-1\t{bad_b}\t200\t0\t0\t50"
+            );
+            assert!(parse_rule_line(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn parse_tune_meta_tsv_validates_rows_and_deduplicates() {
+        let meta = "\
+# comment\n\
+\n\
+draw_dist\tDraw distance\tpct\t25\t150\t100\t5\t%\tDistance multiplier\r\n\
+draw_dist\tDuplicate\tpct\t25\t150\t100\t5\t%\tIgnored duplicate\n\
+bad_kind\tLabel\tfloat\t0\t10\t5\t1\t\tUnsupported kind\n\
+bad_def\tLabel\tint\t10\t20\t5\t1\t\tDefault below min\n\
+shadow_on\tShadows\tbool\t0\t1\t1\t1\t\tToggle\n";
+        let entries = parse_tune_meta_tsv(meta);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].key, "draw_dist");
+        assert_eq!(entries[0].kind, "pct");
+        assert_eq!(entries[0].default_v, 100);
+        assert_eq!(entries[0].unit, "%");
+        assert_eq!(entries[1].key, "shadow_on");
+        assert_eq!(entries[1].kind, "bool");
     }
 }

@@ -60,6 +60,176 @@ fn parse_err(field: &str, val: &str, msg: &str) -> PnConfigParseError {
     }
 }
 
+/// Policy mode for adaptive occlusion culling (`[policies.gpu].oq_auto`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OqAutoPolicy {
+    Auto,
+    On,
+    Off,
+}
+
+/// Policy mode for startup prewarm selection (`[policies.gpu].prewarm_pick_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrewarmPickPolicy {
+    AutoStrong,
+    On,
+    Off,
+}
+
+/// Optional extended `[policies.gpu]` keys in `profile/runtime.toml` covering generic raw-load,
+/// occlusion-query, and prewarm knobs while preserving full backward compatibility with
+/// `pnk-runtime/1` manifests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuPolicyExtensions {
+    pub rawload_mode: Option<u32>,
+    pub rawload_one: Option<bool>,
+    pub rawload_runs: Option<bool>,
+    pub oq_cond: Option<bool>,
+    pub oq_auto: Option<OqAutoPolicy>,
+    pub prewarm_pick_mode: Option<PrewarmPickPolicy>,
+    pub prewarm_max: Option<u32>,
+}
+
+fn strip_toml_hash_comment(line: &str) -> &str {
+    let mut in_quote = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quote => escaped = true,
+            '"' => in_quote = !in_quote,
+            '#' if !in_quote => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_toml_ext_bool(field: &str, raw: &str) -> Result<bool, PnConfigParseError> {
+    match raw.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(parse_err(field, other, "expected TOML boolean")),
+    }
+}
+
+fn parse_toml_ext_u32(field: &str, raw: &str) -> Result<u32, PnConfigParseError> {
+    let cleaned = raw.trim().replace('_', "");
+    cleaned
+        .parse::<u32>()
+        .map_err(|_| parse_err(field, raw.trim(), "expected non-negative integer"))
+}
+
+fn parse_toml_ext_str<'a>(field: &str, raw: &'a str) -> Result<&'a str, PnConfigParseError> {
+    let t = raw.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        Ok(&t[1..t.len() - 1])
+    } else {
+        Err(parse_err(field, t, "expected quoted TOML string"))
+    }
+}
+
+/// Parses optional typed `[policies.gpu]` extension keys directly from `runtime.toml`.
+/// Unknown keys are ignored here because `pnk_profile::parse_runtime_toml` validates the base
+/// schema.
+pub fn parse_gpu_policy_extensions(src: &str) -> Result<GpuPolicyExtensions, PnConfigParseError> {
+    let mut ext = GpuPolicyExtensions::default();
+    let mut in_gpu_section = false;
+    for (idx, raw_line) in src.lines().enumerate() {
+        let line = strip_toml_hash_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_gpu_section = line == "[policies.gpu]";
+            continue;
+        }
+        if !in_gpu_section {
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let map_line = |mut e: PnConfigParseError| {
+            e.line = idx + 1;
+            e
+        };
+        match key {
+            "rawload_mode" => {
+                let mode = parse_toml_ext_u32("policies.gpu.rawload_mode", val).map_err(map_line)?;
+                if mode > 2 {
+                    return Err(map_line(parse_err(
+                        "policies.gpu.rawload_mode",
+                        val.trim(),
+                        "expected 0..=2",
+                    )));
+                }
+                ext.rawload_mode = Some(mode);
+            }
+            "rawload_one" => {
+                ext.rawload_one =
+                    Some(parse_toml_ext_bool("policies.gpu.rawload_one", val).map_err(map_line)?);
+            }
+            "rawload_runs" => {
+                ext.rawload_runs =
+                    Some(parse_toml_ext_bool("policies.gpu.rawload_runs", val).map_err(map_line)?);
+            }
+            "oq_cond" => {
+                ext.oq_cond =
+                    Some(parse_toml_ext_bool("policies.gpu.oq_cond", val).map_err(map_line)?);
+            }
+            "oq_auto" => {
+                let s = parse_toml_ext_str("policies.gpu.oq_auto", val).map_err(map_line)?;
+                ext.oq_auto = Some(match s {
+                    "auto" => OqAutoPolicy::Auto,
+                    "on" => OqAutoPolicy::On,
+                    "off" => OqAutoPolicy::Off,
+                    other => {
+                        return Err(map_line(parse_err(
+                            "policies.gpu.oq_auto",
+                            other,
+                            "expected auto, on, or off",
+                        )));
+                    }
+                });
+            }
+            "prewarm_pick_mode" => {
+                let s =
+                    parse_toml_ext_str("policies.gpu.prewarm_pick_mode", val).map_err(map_line)?;
+                ext.prewarm_pick_mode = Some(match s {
+                    "auto_strong" => PrewarmPickPolicy::AutoStrong,
+                    "on" => PrewarmPickPolicy::On,
+                    "off" => PrewarmPickPolicy::Off,
+                    other => {
+                        return Err(map_line(parse_err(
+                            "policies.gpu.prewarm_pick_mode",
+                            other,
+                            "expected auto_strong, on, or off",
+                        )));
+                    }
+                });
+            }
+            "prewarm_max" => {
+                let max = parse_toml_ext_u32("policies.gpu.prewarm_max", val).map_err(map_line)?;
+                if max > 65536 {
+                    return Err(map_line(parse_err(
+                        "policies.gpu.prewarm_max",
+                        val.trim(),
+                        "expected 0..=65536",
+                    )));
+                }
+                ext.prewarm_max = Some(max);
+            }
+            _ => {}
+        }
+    }
+    Ok(ext)
+}
+
 // ---- Shared C-Compatible Env Parsing Helpers ----
 
 #[inline]
@@ -1362,11 +1532,9 @@ impl PnEngineConfig {
 
     /// Parses a `profile/runtime.toml` string via `pnk_profile::parse_runtime_toml` into a `PnEngineConfig`.
     pub fn from_runtime_toml(src: &str) -> Result<Self, PnConfigParseError> {
-        let profile = parse_runtime_toml(src.as_bytes()).map_err(|e| PnConfigParseError {
-            line: 0,
-            message: e.to_string(),
-        })?;
-        Self::from_runtime_profile(&profile)
+        let mut cfg = Self::cool_baseline();
+        cfg.apply_runtime_toml(src)?;
+        Ok(cfg)
     }
 
     /// Parses a `profile/runtime.toml` payload via `pnk_profile::parse_runtime_toml` and applies it to `self`.
@@ -1375,7 +1543,12 @@ impl PnEngineConfig {
             line: 0,
             message: e.to_string(),
         })?;
-        self.apply_runtime_profile(&profile)
+        let ext = parse_gpu_policy_extensions(src)?;
+        self.apply_runtime_profile(&profile)?;
+        if let Some(max) = ext.prewarm_max {
+            self.pso.prewarm_max = max;
+        }
+        Ok(())
     }
 
     /// Applies a validated `pnk_profile::RuntimeProfile` into `self`.
@@ -1988,6 +2161,51 @@ mod texture_switch_tests {
     #[test]
     fn oq_auto_defaults_to_auto_mode() {
         assert_eq!(oq_auto_env(), -1);
+    }
+
+    #[test]
+    fn runtime_toml_gpu_policy_extensions_parse_and_validate() {
+        let toml = "\
+format = \"pnk-runtime/1\"\n\
+[engine]\n\
+family = \"custom\"\n\
+preset = \"custom_v1\"\n\
+[metadata]\n\
+baseline = 4\n\
+[policies.gpu]\n\
+rawload_mode = 2\n\
+rawload_one = true\n\
+rawload_runs = false\n\
+oq_cond = true\n\
+oq_auto = \"auto\"\n\
+prewarm_pick_mode = \"auto_strong\"\n\
+prewarm_max = 12288\n";
+        let ext = parse_gpu_policy_extensions(toml).expect("valid gpu extensions");
+        assert_eq!(ext.rawload_mode, Some(2));
+        assert_eq!(ext.rawload_one, Some(true));
+        assert_eq!(ext.rawload_runs, Some(false));
+        assert_eq!(ext.oq_cond, Some(true));
+        assert_eq!(ext.oq_auto, Some(OqAutoPolicy::Auto));
+        assert_eq!(ext.prewarm_pick_mode, Some(PrewarmPickPolicy::AutoStrong));
+        assert_eq!(ext.prewarm_max, Some(12288));
+
+        let cfg = PnEngineConfig::from_runtime_toml(toml).expect("runtime.toml applies");
+        assert_eq!(cfg.pso.prewarm_max, 12288);
+
+        // Existing pnk-runtime/1 manifests without extensions stay valid and untouched.
+        let minimal = "format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
+        let cfg_min = PnEngineConfig::from_runtime_toml(minimal).expect("minimal manifest");
+        assert_eq!(cfg_min.pso.prewarm_max, 16384);
+
+        // Invalid extension values fail closed.
+        for bad in [
+            "[policies.gpu]\nrawload_mode = 3\n",
+            "[policies.gpu]\noq_auto = \"maybe\"\n",
+            "[policies.gpu]\nprewarm_pick_mode = \"always\"\n",
+            "[policies.gpu]\nprewarm_max = 999999\n",
+        ] {
+            assert!(parse_gpu_policy_extensions(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
