@@ -131,6 +131,14 @@ public final class PadOrderJvmTest {
         check(h.player(30) == 0 && h.player(41) == -1, "started at a TV: the Xbox controller player 1, the Thor none");
         o.tv(false);
         check(h.player(30) == 0 && h.player(41) == -1, "undocked: nothing moves by itself");
+        Slots slotsAfterTv = new Slots();
+        PadOrder afterTv = new PadOrder(slotsAfterTv, "", true);
+        afterTv.connected(XBOX);
+        afterTv.active(ODIN);
+        afterTv.tv(false);
+        check(slotsAfterTv.player(XBOX.id) == 0, "undock alone keeps the order");
+        afterTv.used(ODIN.id);
+        check(slotsAfterTv.player(ODIN.id) == 0, "first handheld press after undock");
         o.active(ODIN);
         check(h.player(41) == 0 && h.player(30) == 1, "the Thor pressed in the hands: player 1, the controller player 2");
         // ... docked with no controller: the Thor's controls keep their player (nothing better to play with)
