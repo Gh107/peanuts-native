@@ -77,7 +77,7 @@ final class PadOrder {
     private final Set<Integer> playing = new LinkedHashSet<>();   // those that have a player
     private String chosen;
     private List<String> order = new ArrayList<>();   // the Controllers page's swaps: descriptors in the players' order, empty for none
-    private boolean tv;
+    private boolean tv, awaitingHandheld;
     private final LongSupplier clock;   // milliseconds, only going forward
     private final Map<Integer, Long> used = new HashMap<>();   // each device's last press (clock)
     static final long USED_MS = 30_000;   // "just used": a press in the last 30 s, as the Players window keeps player 1 (rt-horizon host_os/launcher/join.rs JUST_USED)
@@ -86,7 +86,14 @@ final class PadOrder {
     PadOrder(Host host, String chosen, boolean tv, LongSupplier clock) { this.host = host; this.chosen = chosen == null ? "" : chosen; this.tv = tv; this.clock = clock; }
 
     /** A press of a device that plays (GameActivity's pad keys) */
-    void used(int id) { used.put(id, clock.getAsLong()); }
+    void used(int id) {
+        used.put(id, clock.getAsLong());
+        Pad p = pads.get(id);
+        if (awaitingHandheld && p != null && own(p) && playing.contains(id)) {
+            awaitingHandheld = false;
+            takeFirst(p, true);
+        }
+    }
 
     /**
      * The game went to a TV or monitor (one was connected, docking), or back into the hands. At the TV the handheld's own controls let their player go when a
@@ -96,6 +103,7 @@ final class PadOrder {
     void tv(boolean on) {
         if (tv == on) return;
         tv = on;
+        awaitingHandheld = !on;
         if (!on) return;
         if (!controller()) return;
         for (Pad p : new ArrayList<>(pads.values())) if (rank(p, chosen, true) == BUILT_IN && playing.remove(p.id)) host.release(p.id);
@@ -128,6 +136,7 @@ final class PadOrder {
     void order(List<String> keys, boolean now) {
         order = keys;
         if (!now || keys.isEmpty()) return;
+        awaitingHandheld = false;
         chosen = keys.get(0);
         arrange(wanted());
     }
@@ -226,6 +235,7 @@ final class PadOrder {
     /** The Player 1 choice: a descriptor ("" = automatic). The chosen device, if it is connected, becomes player 1; automatic gives it to the best-ranked one. It replaces
      *  the order of the page's swaps */
     void choose(String key) {
+        awaitingHandheld = false;
         chosen = key == null ? "" : key;
         order = new ArrayList<>();
         settle();
