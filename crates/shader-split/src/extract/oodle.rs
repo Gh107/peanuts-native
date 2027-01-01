@@ -125,6 +125,18 @@ impl OodleClient {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+fn profile_path_fallback(
+    existing: Option<&std::ffi::OsStr>,
+    modules: &str,
+) -> Option<std::path::PathBuf> {
+    if existing.is_some_and(|v| !v.is_empty()) || modules.is_empty() {
+        return None;
+    }
+    let candidate = std::path::Path::new(modules).join("profile.bin");
+    candidate.is_file().then_some(candidate)
+}
+
 #[cfg(target_os = "android")]
 pub(super) fn new_client() -> Option<OodleClient> {
     use std::{
@@ -153,10 +165,15 @@ pub(super) fn new_client() -> Option<OodleClient> {
         spawn: Box::new(move || {
             // Pass paths as argv, with no shell or source interpolation.
             const LOAD: &str = "import ctypes,sys\nh=ctypes.CDLL(sys.argv[1])\na=(ctypes.c_char_p*3)(b'nxhost',sys.argv[2].encode(),None)\nsys.exit(h.nxhost_main(2,a))";
-            Command::new("/system/bin/linker64")
-                .args([&worker, "-I", "-c", LOAD, &lib, &modules])
-                .env("DM_OODLE_SERVE", "1")
-                .stdin(Stdio::piped())
+            let mut cmd = Command::new("/system/bin/linker64");
+            cmd.args([&worker, "-I", "-c", LOAD, &lib, &modules])
+                .env("DM_OODLE_SERVE", "1");
+            if let Some(profile) =
+                profile_path_fallback(env::var_os("DM_PROFILE_PATH").as_deref(), &modules)
+            {
+                cmd.env("DM_PROFILE_PATH", profile);
+            }
+            cmd.stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
@@ -377,5 +394,33 @@ while True:
         assert_eq!(&dst, b"zyxw");
         // Drop kills and reaps without hanging.
         drop(client);
+    }
+
+    #[test]
+    fn profile_path_fallback_uses_modules_profile_only_when_unset() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("pn_oodle_prof_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let profile = dir.join("profile.bin");
+        let mods = dir.to_str().unwrap();
+
+        assert_eq!(profile_path_fallback(None, mods), None);
+        fs::write(&profile, b"RPNP").unwrap();
+        assert_eq!(
+            profile_path_fallback(None, mods),
+            Some(profile.clone())
+        );
+        assert_eq!(
+            profile_path_fallback(Some(std::ffi::OsStr::new("")), mods),
+            Some(profile)
+        );
+        assert_eq!(
+            profile_path_fallback(Some(std::ffi::OsStr::new("/custom/p.bin")), mods),
+            None
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 }

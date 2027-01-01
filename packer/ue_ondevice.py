@@ -20,13 +20,22 @@ HOST_CODE = ("import ctypes, sys\n"
              "sys.exit(h.nxhost_main(2, a))\n")
 
 
+def host_env(modules, base=None):
+    """Environment for launching the game's host in DM_OODLE_SERVE mode, filling DM_PROFILE_PATH from <modules>/profile.bin when unset or empty."""
+    env = dict(os.environ if base is None else base, DM_OODLE_SERVE='1')
+    if not env.get('DM_PROFILE_PATH') and modules:
+        profile = os.path.join(modules, 'profile.bin')
+        if os.path.isfile(profile): env['DM_PROFILE_PATH'] = profile
+    return env
+
+
 class DeviceOodle(uepak.OodleHost):
     """uepak.OodleHost with the Android host: the worker command (DM_UE_HOST) runs HOST_CODE, which loads the title's host library and calls nxhost_main(modules)"""
     def __init__(self, cmd, lib, modules):
         import rewrite_wait; rewrite_wait.wait()   # PEANUTS: the rewrite beside the split must have written the modules (#120)
         self.err = tempfile.TemporaryFile()
         self.p = subprocess.Popen(shlex.split(cmd) + ['-I', '-c', HOST_CODE, lib, modules], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err,
-                                  env=dict(os.environ, DM_OODLE_SERVE='1'))
+                                  env=host_env(modules))
         self.n = 0
 
 

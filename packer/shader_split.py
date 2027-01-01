@@ -3162,7 +3162,12 @@ def oodle_ask(comp, n):
         else: argv = [host, mods]
         _OODLE_OOZ = bool(ooz)
         err = tempfile.TemporaryFile()
-        _OODLE = (subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=dict(os.environ, DM_OODLE_SERVE='1')), err)
+        if ooz:
+            env = dict(os.environ, DM_OODLE_SERVE='1')
+        else:
+            import ue_ondevice
+            env = ue_ondevice.host_env(argv[-1])
+        _OODLE = (subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=env), err)
         # PEANUTS end
     p, err = _OODLE
     try:
