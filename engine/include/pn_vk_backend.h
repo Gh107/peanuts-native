@@ -2740,6 +2740,11 @@ typedef struct PnVkbExecDevice {
      */
     bool push_descriptors;
     /**
+     * `PnGpuBackend` discriminant (`vka_hal_backend()`): drives backend-specific query defaults
+     * (zero = `TurnipAdreno`, matching zero-initialized C test structs).
+     */
+    uint8_t backend;
+    /**
      * `vkGetDeviceProcAddr`, for what the replay's table has not.
      */
     PnVkbFn proc_addr;

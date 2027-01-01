@@ -458,6 +458,19 @@ pub unsafe extern "C" fn pn_hal_driver_profile(
     std::panic::catch_unwind(|| driver_profile(driver_id, &info) as u8).unwrap_or(0)
 }
 
+/// Whether `DM_VK_OCCLUSION` defaults off on `backend` when unset in startup env.
+///
+/// Precise occlusion queries stall replay encoding and return broken zero sample counts on
+/// fullscreen draws on PowerVR (`DM_VK_OCCLUSION=1` enables them).
+pub const fn oq_off_default(backend: PnGpuBackend) -> bool {
+    matches!(backend, PnGpuBackend::PowerVr)
+}
+
+/// Same as [`oq_off_default`], taking `PnGpuBackend` as its `u8` discriminant.
+pub fn oq_off_default_u8(backend: u8) -> bool {
+    oq_off_default(backend_from_u8(backend))
+}
+
 /// The red log line for a driver profile (`pn_hal_driver_profile`'s value): what reports from that driver say; null for
 /// none.
 #[unsafe(no_mangle)]

@@ -193,6 +193,7 @@ Switches whose unset value depends on the driver read a typed field of `PnBacken
 | `enc_two` | `DM_VK_ENC_THREADS` (live) | off on every driver: two command encoder threads take the parts of a submission in turn |
 | `parts_timed` | (`DM_VK_GPL_GIVEUP=0` turns it off) | on with every driver but Turnip: a pre-rasterization part of a second or more is timed against the whole pipeline of its shader, and the quicker way is kept |
 | `pool_giveback_thread` | `DM_VK_GIVEBACK_ASYNC` | on `TurnipAdreno` only: finalized memory pools go back on a thread of their own and their Vulkan memory serves the next ones (`vka_mem.c` `gb_start`). Off elsewhere until a device shows it |
+| `oq_off_default_u8` (`PnVkbExecDevice.backend`) | `DM_VK_OCCLUSION` | on `PowerVr` only: GPU occlusion queries default off when unset (`DM_VK_OCCLUSION=1` or `DM_VK_NO_OCCLUSION=0` enables them via `pn_rt_config_occlusion_env_set`); precise queries stall replay encoding and return broken zero counts on fullscreen draws |
 | `guarded_log2` | `DM_VK_GUARDED_LOG2` | on with Arm's proprietary driver only |
 | `precise_pos` | `DM_VK_PRECISE_POS` | on with Arm's proprietary driver only |
 | `push_delta` | `DM_VK_PUSH_DELTA` | on `TurnipAdreno` and `QualcommStock` |

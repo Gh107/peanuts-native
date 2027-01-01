@@ -398,6 +398,7 @@ fn begin(kind: u32) -> Option<Device> {
             tick_ns: if on(4) { 52.083_332_f32.into() } else { 0.0 },
             depth_clear: 1,
             push_descriptors: false,
+            backend: 0,
             proc_addr,
             fns: PnVkbExecFns {
                 begin_query,

@@ -318,6 +318,9 @@ pub struct PnVkbExecDevice {
     pub tick_ns: f64,
     /// Descriptors are pushed; else the replay has sets.
     pub push_descriptors: bool,
+    /// `PnGpuBackend` discriminant (`vka_hal_backend()`): drives backend-specific query defaults
+    /// (zero = `TurnipAdreno`, matching zero-initialized C test structs).
+    pub backend: u8,
     /// `vkGetDeviceProcAddr`, for what the replay's table has not.
     pub proc_addr: PnVkbFn,
     pub fns: PnVkbExecFns,

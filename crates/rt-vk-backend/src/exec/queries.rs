@@ -336,8 +336,18 @@ impl Counter {
 
     #[cold]
     fn make(&self, h: &PnVkbExecHost, d: Option<&Device>) -> bool {
-        if !h.cfg().is_none_or(|c| c.exec.occlusion) {
+        self.make_with_env(h, d, rt_config::pn_rt_config_occlusion_env_set())
+    }
+
+    #[cold]
+    fn make_with_env(&self, h: &PnVkbExecHost, d: Option<&Device>, env_set: bool) -> bool {
+        let env_on = h.cfg().is_none_or(|c| c.exec.occlusion);
+        if !env_on {
             h.log("occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1".into());
+            return false;
+        }
+        if !env_set && d.is_some_and(|d| rt_gpu_hal::oq_off_default_u8(d.d.backend)) {
+            h.log("occlusion queries: off by default on this GPU (DM_VK_OCCLUSION=1 to enable): every samples-passed report writes 1".into());
             return false;
         }
         let Some(d) = d else {
@@ -1681,5 +1691,215 @@ mod tests {
         // Empty segment or auto inactive: *total passes through unchanged.
         assert_eq!(report_out_val(0, true, false, false), 0);
         assert_eq!(report_out_val(0, false, false, true), 0);
+    }
+
+    #[test]
+    fn hal_default_oq_off_respects_env_overrides() {
+        use std::cell::RefCell;
+        use std::ffi::CStr;
+
+        thread_local! {
+            static TEST_CFG: RefCell<rt_config::PnEngineConfig> =
+                RefCell::new(rt_config::PnEngineConfig::cool_baseline());
+            static TEST_LOGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+            static TEST_POOLS: RefCell<u32> = const { RefCell::new(0) };
+        }
+
+        extern "C" fn t_cfg() -> *const rt_config::PnEngineConfig {
+            TEST_CFG.with(|c| c.as_ptr().cast_const())
+        }
+        extern "C" fn t_live() -> *mut rt_config::PnLiveControls {
+            std::ptr::null_mut()
+        }
+        unsafe extern "C" fn t_log(line: *const c_char) {
+            // SAFETY: `Counter::make` passes a valid NUL-terminated string.
+            let s = unsafe { CStr::from_ptr(line) }
+                .to_string_lossy()
+                .into_owned();
+            TEST_LOGS.with(|logs| logs.borrow_mut().push(s));
+        }
+        unsafe extern "C" fn t_red_repeat() -> c_int {
+            0
+        }
+        extern "C" fn t_u64() -> u64 {
+            0
+        }
+        extern "C" fn t_bool() -> bool {
+            false
+        }
+        extern "C" fn t_cint() -> c_int {
+            0
+        }
+        extern "C" fn t_done(_: c_int) {}
+        extern "C" fn t_span(_: u64, _: u64) {}
+        extern "C" fn t_shadow_done(_: u64) {}
+        extern "C" fn t_report_times(_: *mut u32) -> *const c_char {
+            std::ptr::null()
+        }
+        unsafe extern "C" fn t_store(_: u64, _: *const c_void, _: usize) {}
+        unsafe extern "C" fn t_event(_: *const PnVkbEffect) {}
+        unsafe extern "C" fn t_begin_query(_: Handle, _: u64, _: u32, _: u32) {}
+        unsafe extern "C" fn t_end_query(_: Handle, _: u64, _: u32) {}
+        unsafe extern "C" fn t_create_pool(
+            _: Handle,
+            _: *const QueryPoolInfo,
+            _: *const c_void,
+            out: *mut u64,
+        ) -> i32 {
+            TEST_POOLS.with(|p| *p.borrow_mut() += 1);
+            // SAFETY: `Device::pool` passes a writable local `u64`.
+            unsafe { *out = 1 };
+            0
+        }
+        unsafe extern "C" fn t_reset_pool(_: Handle, _: u64, _: u32, _: u32) {}
+        unsafe extern "C" fn t_results(
+            _: Handle,
+            _: u64,
+            _: u32,
+            _: u32,
+            _: usize,
+            _: *mut u64,
+            _: u64,
+            _: u32,
+        ) -> i32 {
+            0
+        }
+        unsafe extern "C" fn t_proc_addr(
+            _: Handle,
+            name: *const c_char,
+        ) -> crate::texture::PnVkbFn {
+            type F = unsafe extern "C" fn();
+            // SAFETY: `Own::load` passes a static NUL-terminated Vulkan function name.
+            let name = unsafe { CStr::from_ptr(name) };
+            let ptr: *const () = if name == c"vkCreateQueryPool" {
+                t_create_pool as *const ()
+            } else if name == c"vkResetQueryPool" {
+                t_reset_pool as *const ()
+            } else if name == c"vkGetQueryPoolResults" {
+                t_results as *const ()
+            } else {
+                return None;
+            };
+            // SAFETY: matches the typed `Own` function signature for `name`.
+            Some(unsafe { std::mem::transmute::<*const (), F>(ptr) })
+        }
+
+        let host = PnVkbExecHost {
+            cfg: t_cfg,
+            live: t_live,
+            log: t_log,
+            red: t_log,
+            red_repeat: t_red_repeat,
+            now: t_u64,
+            guest_now: t_u64,
+            store: t_store,
+            event: t_event,
+            zero_counters: t_bool,
+            report_times: t_report_times,
+            floor_done: t_done,
+            floor_span: t_span,
+            sync_log: t_bool,
+            shadow_on: t_cint,
+            shadow_done: t_shadow_done,
+        };
+
+        let make_dev = |backend: u8| {
+            type F = unsafe extern "C" fn();
+            // SAFETY: stubs match the Vulkan signatures for the fields populated here.
+            let (proc_addr, begin_query, end_query) = unsafe {
+                (
+                    Some(std::mem::transmute::<*const (), F>(
+                        t_proc_addr as *const (),
+                    )),
+                    Some(std::mem::transmute::<*const (), F>(
+                        t_begin_query as *const (),
+                    )),
+                    Some(std::mem::transmute::<*const (), F>(
+                        t_end_query as *const (),
+                    )),
+                )
+            };
+            let raw = super::super::PnVkbExecDevice {
+                device: std::ptr::dangling_mut::<c_void>(),
+                host_query_reset: true,
+                precise: true,
+                feedback_loops: false,
+                system_memory: false,
+                depth_clear: 0,
+                tick_ns: 0.0,
+                push_descriptors: false,
+                backend,
+                proc_addr,
+                fns: super::super::PnVkbExecFns {
+                    begin_query,
+                    end_query,
+                    ..super::super::PnVkbExecFns::NONE
+                },
+            };
+            // SAFETY: `raw` points to valid stub callbacks for the duration of this test.
+            unsafe { Device::new(&raw) }
+        };
+
+        let run = |occlusion: bool, env_set: bool, backend: rt_gpu_hal::hal::PnGpuBackend| {
+            TEST_CFG.with(|c| {
+                let mut cfg = c.borrow_mut();
+                cfg.exec.occlusion = occlusion;
+            });
+            TEST_LOGS.with(|logs| logs.borrow_mut().clear());
+            TEST_POOLS.with(|p| *p.borrow_mut() = 0);
+            let dev = make_dev(backend as u8);
+            let counter = Counter::new(Proofs::RULE_L6);
+            let on = counter.make_with_env(&host, Some(&dev), env_set);
+            let logs = TEST_LOGS.with(|l| l.borrow().clone());
+            let pools = TEST_POOLS.with(|p| *p.borrow());
+            (on, logs, pools)
+        };
+
+        use rt_gpu_hal::hal::PnGpuBackend;
+
+        // Unset on PowerVR: disabled by HAL default with DM_VK_OCCLUSION=1 hint.
+        let (on, logs, pools) = run(true, false, PnGpuBackend::PowerVr);
+        assert!(!on);
+        assert_eq!(pools, 0);
+        assert_eq!(
+            logs,
+            vec![
+                "occlusion queries: off by default on this GPU (DM_VK_OCCLUSION=1 to enable): every samples-passed report writes 1"
+            ]
+        );
+
+        // Explicit DM_VK_OCCLUSION=1 (or DM_VK_NO_OCCLUSION=0) on PowerVR: enabled.
+        let (on, logs, pools) = run(true, true, PnGpuBackend::PowerVr);
+        assert!(on);
+        assert_eq!(pools, 1);
+        assert!(logs[0].starts_with("occlusion queries: counted on the GPU"));
+
+        // Explicit DM_VK_OCCLUSION=0 (or DM_VK_NO_OCCLUSION=1) on non-PowerVR: disabled with exact env wording.
+        let (on, logs, pools) = run(false, true, PnGpuBackend::TurnipAdreno);
+        assert!(!on);
+        assert_eq!(pools, 0);
+        assert_eq!(
+            logs,
+            vec![
+                "occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1"
+            ]
+        );
+
+        // Direct C test setting occlusion=false without env_set: disabled with exact env wording.
+        let (on, logs, pools) = run(false, false, PnGpuBackend::TurnipAdreno);
+        assert!(!on);
+        assert_eq!(pools, 0);
+        assert_eq!(
+            logs,
+            vec![
+                "occlusion queries: off (DM_VK_OCCLUSION=0 or DM_VK_NO_OCCLUSION=1): every samples-passed report writes 1"
+            ]
+        );
+
+        // Unset on non-PowerVR: enabled by default.
+        let (on, logs, pools) = run(true, false, PnGpuBackend::TurnipAdreno);
+        assert!(on);
+        assert_eq!(pools, 1);
+        assert!(logs[0].starts_with("occlusion queries: counted on the GPU"));
     }
 }

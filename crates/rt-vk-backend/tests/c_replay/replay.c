@@ -82,6 +82,7 @@ static PnEngineConfig config;
 struct PnLiveControls *vka_rt_live(void) { return &live; }
 const struct PnEngineConfig *vka_rt_cfg(void) { return &config; }
 const PnBackendDefaults *vka_hal_defaults(void) { return &defaults; }
+vka_backend_class_t vka_hal_backend(void) { return VKA_BACKEND_TURNIP; }
 static int g_repeats;
 int vka_rt_red_repeat(void) { return g_repeats; }
 

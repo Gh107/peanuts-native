@@ -724,3 +724,22 @@ fn an_unset_switch_takes_the_default() {
     assert_eq!(pn_hal_set_or(48, 24), 48);
     assert_eq!(pn_hal_set_or(-1, u32::MAX), i32::MAX);
 }
+
+#[test]
+fn powervr_disables_occlusion_queries_by_default() {
+    use rt_gpu_hal::{oq_off_default, oq_off_default_u8};
+    assert!(oq_off_default(PnGpuBackend::PowerVr));
+    assert!(oq_off_default_u8(PnGpuBackend::PowerVr as u8));
+    for backend in [
+        PnGpuBackend::TurnipAdreno,
+        PnGpuBackend::QualcommStock,
+        PnGpuBackend::MaliStock,
+        PnGpuBackend::MaliPanVk,
+        PnGpuBackend::XclipseRadv,
+        PnGpuBackend::GenericFallback,
+    ] {
+        assert!(!oq_off_default(backend), "{backend:?} should keep occlusion queries on");
+        assert!(!oq_off_default_u8(backend as u8));
+    }
+    assert!(!oq_off_default_u8(255));
+}

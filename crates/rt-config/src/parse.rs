@@ -2158,6 +2158,11 @@ pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
     TU_OQ_WFI2_CACHE.load(Relaxed) != 0
 }
 
+/// Returns whether `DM_VK_OCCLUSION` or `DM_VK_NO_OCCLUSION` is explicitly set in the process environment.
+pub fn pn_rt_config_occlusion_env_set() -> bool {
+    env_nonempty("DM_VK_OCCLUSION").is_some() || env_nonempty("DM_VK_NO_OCCLUSION").is_some()
+}
+
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
 /// sampled pool registration.
 pub fn pn_rt_config_light_atlas_prefetch_env() -> bool {

@@ -230,7 +230,7 @@ static void exec_setup(void) {   // the callbacks, and the device once there is 
     const PnVkbExecDevice d = {
         .device = V.dev, .host_query_reset = f12.hostQueryReset, .precise = f2.features.occlusionQueryPrecise, .feedback_loops = V.fb_loop != 0, .system_memory = vka_hal_defaults()->oq_sysmem != 0, .tick_ns = V.qf < nq && qp[V.qf].timestampValidBits ? V.props.limits.timestampPeriod : 0,
         .depth_clear = vka_hal_defaults()->ds_clear_pass,
-        .push_descriptors = V.push_desc != 0, .proc_addr = (PnVkbFn)vk.vkGetDeviceProcAddr,
+        .push_descriptors = V.push_desc != 0, .backend = (uint8_t)vka_hal_backend(), .proc_addr = (PnVkbFn)vk.vkGetDeviceProcAddr,
         .fns = {
 #define FN(f) (PnVkbFn)vk.f
             .begin_query = FN(vkCmdBeginQuery), .end_query = FN(vkCmdEndQuery), .begin_rendering = FN(vkCmdBeginRendering), .end_rendering = FN(vkCmdEndRendering),
