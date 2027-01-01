@@ -19,9 +19,10 @@ final class GameLanguage {
     /** The console's code for a BCP-47 language tag (Locale.toLanguageTag: "fr-FR", "zh-Hant-TW"), null when the console has no such language */
     static String code(String tag) {
         if (tag == null) return null;
-        String[] p = tag.replace('_', '-').split("-");
+        String[] p = tag.replace('_', '-').split("-", -1);
         String lang = p[0].toLowerCase(Locale.ROOT), script = "", region = "";
         for (int i = 1; i < p.length; i++) {
+            if (p[i].length() == 1) break;   // an extension or private use, not the region
             if (p[i].length() == 4 && script.isEmpty() && region.isEmpty()) script = p[i].toLowerCase(Locale.ROOT);
             else if ((p[i].length() == 2 || p[i].length() == 3) && region.isEmpty()) region = p[i].toLowerCase(Locale.ROOT);
         }
