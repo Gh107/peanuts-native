@@ -394,7 +394,10 @@ public final class SaveStore {
             String d = want.diff(scan(tmp));
             if (d != null && running && want.diff(scanParts(parts)) != null) throw new IOException("the save changed while it was copied (" + d + ")");   // a Commit, not a bad copy (backupRunning)
             if (d != null) throw new IOException("the copy does not match the save (" + d + ")");
-            Manifest again = scanParts(parts);
+            // A running game can create its first device save during the copy.
+            Map<String, File> current = parts(save);
+            if (!save.isDirectory()) current.remove(MAIN);
+            Manifest again = scanParts(current);
             String changed = want.diff(again);
             if (changed != null) throw new IOException("the save changed while it was copied (" + changed + "): is the game running?");
             if (running && pending(save)) throw new IOException("the save changed while it was copied (the game started saving it)");   // a Commit began meanwhile (backupRunning)
