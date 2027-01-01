@@ -317,6 +317,192 @@ fn uepak_v8_lz4_zlib_and_unsupported_oodle() {
     );
 }
 
+fn push_fstr_local(out: &mut Vec<u8>, s: &str) {
+    if s.is_empty() {
+        out.extend_from_slice(&0i32.to_le_bytes());
+    } else {
+        out.extend_from_slice(&((s.len() + 1) as i32).to_le_bytes());
+        out.extend_from_slice(s.as_bytes());
+        out.push(0);
+    }
+}
+
+fn build_uepak_v3(mount_point: &str, entries: &[UePakBuildEntry<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut index = Vec::new();
+    push_fstr_local(&mut index, mount_point);
+    index.extend_from_slice(&(entries.len() as i32).to_le_bytes());
+
+    for entry in entries {
+        let entry_off = out.len() as u64;
+        let block_size = if entry.block_size == 0 {
+            0x10000
+        } else {
+            entry.block_size
+        };
+        let (meth_id, blocks_data): (i32, Vec<Vec<u8>>) = match entry.compression {
+            UePakBuildCompression::None => (0, vec![entry.data.to_vec()]),
+            UePakBuildCompression::Zlib => (
+                1,
+                entry
+                    .data
+                    .chunks(block_size as usize)
+                    .map(|c| miniz_oxide::deflate::compress_to_vec_zlib(c, 6))
+                    .collect(),
+            ),
+            other => panic!("unexpected v3 test compression {other:?}"),
+        };
+        let stored_total: u64 = blocks_data.iter().map(|b| b.len() as u64).sum();
+        let compressed = meth_id != 0;
+        let nblk = if compressed { blocks_data.len() } else { 0 };
+        let head = 53u64
+            + if compressed {
+                4 + 16 * (nblk as u64)
+            } else {
+                0
+            };
+
+        let mut cur = entry_off + head;
+        let mut spans = Vec::with_capacity(nblk);
+        if compressed {
+            for blk in &blocks_data {
+                let s = cur;
+                let t = s + blk.len() as u64;
+                spans.push((s, t));
+                cur = t;
+            }
+        }
+
+        // Inline FPakEntry
+        out.extend_from_slice(&0i64.to_le_bytes());
+        out.extend_from_slice(&(stored_total as i64).to_le_bytes());
+        out.extend_from_slice(&(entry.data.len() as i64).to_le_bytes());
+        out.extend_from_slice(&meth_id.to_le_bytes());
+        out.extend_from_slice(&[0u8; 20]);
+        if compressed {
+            out.extend_from_slice(&(nblk as i32).to_le_bytes());
+            for &(s, t) in &spans {
+                out.extend_from_slice(&(s as i64).to_le_bytes());
+                out.extend_from_slice(&(t as i64).to_le_bytes());
+            }
+        }
+        out.push(0); // encrypted
+        out.extend_from_slice(&block_size.to_le_bytes());
+        for blk in &blocks_data {
+            out.extend_from_slice(blk);
+        }
+
+        // Index record (absolute block offsets for version < 5)
+        push_fstr_local(&mut index, entry.path);
+        index.extend_from_slice(&(entry_off as i64).to_le_bytes());
+        index.extend_from_slice(&(stored_total as i64).to_le_bytes());
+        index.extend_from_slice(&(entry.data.len() as i64).to_le_bytes());
+        index.extend_from_slice(&meth_id.to_le_bytes());
+        index.extend_from_slice(&[0u8; 20]);
+        if compressed {
+            index.extend_from_slice(&(nblk as i32).to_le_bytes());
+            for (s, t) in spans {
+                index.extend_from_slice(&(s as i64).to_le_bytes());
+                index.extend_from_slice(&(t as i64).to_le_bytes());
+            }
+        }
+        index.push(0);
+        index.extend_from_slice(&block_size.to_le_bytes());
+    }
+
+    let ioff = out.len() as u64;
+    let isz = index.len() as u64;
+    out.extend_from_slice(&index);
+    // 44-byte legacy v3 footer (magic at -0x2c, no encrypted_index byte)
+    out.extend_from_slice(&UE_PAK_MAGIC.to_le_bytes());
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(&ioff.to_le_bytes());
+    out.extend_from_slice(&isz.to_le_bytes());
+    out.extend_from_slice(&[0u8; 20]);
+    out
+}
+
+#[test]
+fn uepak_v3_footer_absolute_blocks_streaming_and_bounds() {
+    let stored_data = b"V3_STORED_INI=1\n";
+    let zlib_data: Vec<u8> = (0..18_000u32).map(|i| ((i / 13) & 0xff) as u8).collect();
+    let entries = [
+        UePakBuildEntry {
+            path: "Game/Config/Default.ini",
+            data: stored_data,
+            compression: UePakBuildCompression::None,
+            encrypted: false,
+            block_size: 0x1000,
+        },
+        UePakBuildEntry {
+            path: "Game/Data/Multi.uasset",
+            data: &zlib_data,
+            compression: UePakBuildCompression::Zlib,
+            encrypted: false,
+            block_size: 4096,
+        },
+    ];
+
+    let pak = build_uepak_v3("../../../", &entries);
+    let mut reader = UePakReader::open(Cursor::new(&pak)).unwrap();
+    assert_eq!(reader.version(), 3);
+    assert_eq!(reader.mount_point(), "../../../");
+    assert!(!reader.is_index_encrypted());
+    assert_eq!(reader.file_count(), 2);
+
+    let e_stored = reader.entry("Game/Config/Default.ini").unwrap();
+    assert_eq!(e_stored.inline_header_size, 53);
+    let e_zlib = reader.entry("Game/Data/Multi.uasset").unwrap();
+    assert_eq!(e_zlib.blocks.len(), 5);
+    assert_eq!(e_zlib.inline_header_size, 53 + 4 + 16 * 5);
+    assert_eq!(e_zlib.blocks[0].rel_offset, e_zlib.inline_header_size);
+
+    assert_eq!(
+        reader
+            .read_entry_bounded("Game/Config/Default.ini", 1024)
+            .unwrap(),
+        stored_data
+    );
+    let mut streamed = Vec::new();
+    {
+        let mut er = reader.open_entry("Game/Data/Multi.uasset").unwrap();
+        let mut buf = [0u8; 13];
+        loop {
+            let n = er.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            streamed.extend_from_slice(&buf[..n]);
+        }
+    }
+    assert_eq!(streamed, zlib_data);
+
+    // Out-of-bounds index size must be rejected cleanly.
+    let mut bad_idx = pak.clone();
+    let len = bad_idx.len();
+    bad_idx[len - 28..len - 20].copy_from_slice(&u64::to_le_bytes(0x10_0000));
+    assert!(matches!(
+        UePakReader::open(Cursor::new(&bad_idx)),
+        Err(ArchiveError::OutOfBounds {
+            format: "UEPak",
+            ..
+        })
+    ));
+
+    // v3 footer placed at extended offset (-0xc8) must be rejected.
+    let mut bad_off = vec![0u8; 0xc8 + 17];
+    let blen = bad_off.len();
+    bad_off[blen - 0xc8..blen - 0xc4].copy_from_slice(&UE_PAK_MAGIC.to_le_bytes());
+    bad_off[blen - 0xc4..blen - 0xc0].copy_from_slice(&3u32.to_le_bytes());
+    assert!(matches!(
+        UePakReader::open(Cursor::new(&bad_off)),
+        Err(ArchiveError::CorruptData {
+            format: "UEPak",
+            ..
+        })
+    ));
+}
+
 #[test]
 fn uepak_v11_encoded_tombstones_and_key_finder() {
     let key: [u8; 32] = (0..32u8)

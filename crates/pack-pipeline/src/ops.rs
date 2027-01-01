@@ -114,6 +114,7 @@ pub const FEATURES: &[&str] = &[
     "friends.play-history-key",
     "reader.vfs3-v1",
     "shaders.ktgl-zl",
+    "archives.ue-pak-v3",
 ];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].
@@ -2598,13 +2599,18 @@ mod tests {
 
     #[test]
     fn features_advertise_only_implemented_capabilities() {
-        for feat in ["hid.vibration-session", "friends.play-history-key"] {
+        for feat in [
+            "hid.vibration-session",
+            "friends.play-history-key",
+            "archives.ue-pak-v3",
+        ] {
             assert!(FEATURES.contains(&feat), "missing {feat}");
         }
         assert!(
             missing_features(&[
                 "hid.vibration-session".to_string(),
                 "friends.play-history-key".to_string(),
+                "archives.ue-pak-v3".to_string(),
             ])
             .is_empty()
         );
