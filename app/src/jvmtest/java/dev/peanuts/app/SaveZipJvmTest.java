@@ -72,6 +72,7 @@ public final class SaveZipJvmTest {
         unpacking(t);
         changingParts(new File(t, "changingParts"));
         gone();
+        incompleteSet(new File(t, "incompleteSet"));
         System.out.println("ok " + n);
     }
 
@@ -239,6 +240,21 @@ public final class SaveZipJvmTest {
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"b/main/slot0.bin", "a"}, {"b/device/d.bin", "d"}})), s4);
         File r4 = SaveZip.importRoot(s4);
         check(read(new File(r4, "slot0.bin")).equals("a") && read(new File(SaveStore.device(r4), "d.bin")).equals("d"), "a backup folder without its manifest: main/ and device/ laid out as a save " + r4);
+    }
+
+    private static void incompleteSet(File t) throws IOException {
+        for (String kind : new String[] {"truncated", "missing"}) {
+            File root = new File(t, kind).getAbsoluteFile(), live = new File(root, "live"), stage = new File(root, "live.restore");
+            write(new File(live, "slot"), "before");
+            write(new File(stage, "slot"), "after");
+            File other = SaveStore.device(live);
+            String line = kind.equals("truncated") ? "broken" : other + "\t" + other + ".restore";
+            write(SaveStore.setFile(live), live + "\t" + stage + "\n" + line + "\n");
+            try { SaveStore.recover(live); }
+            catch (IOException expected) { /* the set must remain intact */ }
+            check(read(new File(live, "slot")).equals("before") && !SaveStore.marker(live, 1).exists()
+                    && SaveStore.setFile(live).isFile(), "validate the entire restore set before writing any marker: " + kind);
+        }
     }
 
     static final class G implements GameList.View {
