@@ -252,6 +252,15 @@ public final class SaveZipJvmTest {
         File s1 = new File(t, "plain1");
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"slot0.bin", "a"}, {"sub/x", "b"}})), s1);
         check(SaveZip.importRoot(s1).equals(s1), "files at the top: the zip is the save");
+        File orphan = new File(t, "orphan");
+        write(new File(orphan, "b" + SaveStore.MANIFEST), "missing folder");
+        try { SaveZip.importRoot(orphan); check(false, "a lone manifest became the save"); }
+        catch (IOException expected) { n++; }
+        File many = new File(t, "many");
+        write(new File(many, "b" + SaveStore.MANIFEST), "a");
+        write(new File(many, "other" + SaveStore.MANIFEST), "b");
+        try { SaveZip.importRoot(many); check(false, "multiple backups treated as one save"); }
+        catch (IOException expected) { n++; }
         File s2 = new File(t, "plain2");
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"040074A01BF12000/slot0.bin", "a"}})), s2);
         check(SaveZip.importRoot(s2).equals(new File(s2, "040074A01BF12000")), "one top folder: that folder");

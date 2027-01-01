@@ -204,10 +204,11 @@ final class SaveZip {
             if (f.isFile() && f.getName().endsWith(SaveStore.MANIFEST)) manifests.add(f);
             if (f.isDirectory()) dirs.add(f);
         }
+        if (manifests.size() > 1) throw new IOException("choose one backup to import");
         if (manifests.size() == 1) {
             String n = manifests.get(0).getName();
-            File d = new File(stage, n.substring(0, n.length() - SaveStore.MANIFEST.length()));
-            if (d.isDirectory()) return d;
+            for (File d : dirs) if (n.equals(d.getName() + SaveStore.MANIFEST)) return d;
+            throw new IOException("the backup folder for " + n + " is missing");
         }
         File from = stage;
         if (top.size() == 1 && dirs.size() == 1) from = dirs.get(0);
