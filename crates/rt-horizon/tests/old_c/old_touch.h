@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The touch screen of engine/host/hle_touch.c as it was in C, for compare_touch.c. Not built into any host. Its log lines and the recording's observer are left out.
+// The touch screen of engine/host/hle_touch.c for compare_touch.c, with the signed rotation correction below. Not built into any host. Its log lines and the recording's observer are left out.
 #pragma once
 #include <math.h>
 #include <pthread.h>
@@ -114,7 +114,9 @@ static void gesture_sample(uint64_t now) {
             if (dt > 0) { s.vx = (float)s.dx / dt; s.vy = (float)s.dy / dt; }
             g_gpan_dt = dt;
             if (fabsf(g.dist - g_glast.dist) > 0.5f) { type = GT_PINCH; s.scale = g_glast.dist > 0 ? g.dist / g_glast.dist : 1; }
-            float turn = atanf((g.angle - g_glast.angle) / (1 + g.angle * g_glast.angle));
+            // atan2f already gives radians. The old atanf formula treated them as slopes.
+            // Wrap the signed difference before classifying the gesture so history stays comparable.
+            float turn = remainderf(g.angle - g_glast.angle, 2.0f * (float)M_PI);
             if (fabsf(turn) > 0.015f) { type = GT_ROTATE; s.scale = 0; s.rot = turn * 180.0f / (float)M_PI; }
         } else if (ltype == GT_TOUCH) type = GT_PRESS;
     } else if (g_glast.n) {   // released
