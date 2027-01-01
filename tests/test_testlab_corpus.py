@@ -280,6 +280,11 @@ class Stored(unittest.TestCase):
     def res(self, **kw):
         return [corpus.Result("a", "new", **{"exit": 0, "gpu_ms": 10.0, "gpu_spread_pct": 1.0, "digests": ["aa"], **kw})]
 
+    def test_baseline_drivers(self):
+        with mock.patch.object(corpus, "_check_variant", side_effect=AssertionError):
+            with self.assertRaisesRegex(InputError, "driver"):
+                self.cmd(self.res(), "--against", self.base, "--variant", f"other={self.d},DM_VK_DRIVER=custom")
+
     def test_one_build_against_the_stored_results(self):
         self.assertEqual(self.cmd(self.res(), "--save-baseline", self.base)[0], 0)
         for kw, code, says in (({}, 0, "PASS"), ({"digests": ["bb"]}, 1, "digest"), ({"exit": 2}, 1, "FAIL"), ({"gpu_ms": 10.4}, 0, "PASS"),
