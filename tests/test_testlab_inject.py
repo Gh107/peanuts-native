@@ -451,7 +451,7 @@ class InjectionReportingTests(unittest.TestCase):
                     "SER1",
                     False,
                     {"PATH": FAKE_PATH},
-                    lambda cmd, **kw: completed(cmd, 0, ""),
+                    lambda cmd, **kw: completed(cmd, 0, rp6()["device"]["model"]),
                     baselines_dir=baselines,
                 )
             self.assertIn("cannot be used as baselines", str(ctx.exception))
