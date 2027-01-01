@@ -78,6 +78,13 @@ GPU1:
         self.assertEqual(testlab.doctor_exit_code([ok, missing]), 2)
         self.assertEqual(testlab.doctor_exit_code([testlab.Capability("x", "WARN", "x", "", blocking=True)]), 2)
 
+    def test_windows_sdk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "Local"
+            sdk = local / "Android" / "Sdk"
+            sdk.mkdir(parents=True)
+            self.assertEqual(testlab.find_android_sdk({"LOCALAPPDATA": str(local)}, Path(tmp))[0], sdk)
+
     def test_android_sdk_macos_default_and_explicit_override(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td)
