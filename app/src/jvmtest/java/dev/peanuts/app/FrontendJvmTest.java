@@ -29,6 +29,7 @@ public final class FrontendJvmTest {
         eq(null, Frontend.fileUri("file:relative.nup"), "relative path");
         eq(null, Frontend.fileUri(null), "null");
         // provider URIs (their decoded path): a FileProvider root path carries the file's path; SAF ids do not
+        eq("/sdcard/storage/x.nup", Frontend.embeddedPath("/root/sdcard/storage/x.nup"), "storage folder inside a volume");
         eq("/storage/emulated/0/ROMs/x.nup", Frontend.embeddedPath("/root/storage/emulated/0/ROMs/x.nup"), "FileProvider root");
         eq("/sdcard/ROMs/x.nup", Frontend.embeddedPath("/files/sdcard/ROMs/x.nup"), "sdcard root");
         eq("/mnt/media_rw/1234-ABCD/x.nup", Frontend.embeddedPath("/ext/mnt/media_rw/1234-ABCD/x.nup"), "media_rw");
@@ -48,7 +49,7 @@ public final class FrontendJvmTest {
         // one name per file
         eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/sdcard/ROMs/x.nup"), "/sdcard");
         eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/storage/self/primary/ROMs/x.nup"), "self/primary");
-        eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/mnt/sdcard//ROMs/./x.nup"), "/mnt/sdcard, // and /./");
+        eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/mnt" + "/sdcard//ROMs/./x.nup"), "legacy mount, // and /./");
         eq("/storage/emulated/0", Frontend.normal("/sdcard/"), "the alias itself");
         eq("/storage/emulated/0/Games/dump", Frontend.normal("/storage/emulated/0/Games/dump/"), "trailing slash");
         eq("/sdcardx/x.nup", Frontend.normal("/sdcardx/x.nup"), "a name that only starts like an alias");

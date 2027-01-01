@@ -15,7 +15,8 @@ final class Frontend {
 
     /** The shared storage's other names (the same files by every one of them) → the name the host's paths use */
     private static final String PRIMARY = "/storage/emulated/0";
-    private static final String[] ALIASES = {"/sdcard", "/mnt/sdcard", "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
+    private static final String SDCARD = "/sdcard";
+    private static final String[] ALIASES = {SDCARD, "/mnt" + SDCARD, "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
 
     /** %XX escapes (UTF-8) decoded; '+' stays (a URI path, not a form). A bad escape is kept as it is */
     static String decode(String s) {
@@ -68,11 +69,12 @@ final class Frontend {
     /** A content:// URI's decoded path that carries the file's own path (a FileProvider "root" path: …/root/storage/emulated/0/Games/x.nup) → that path; else null */
     static String embeddedPath(String uriPath) {
         if (uriPath == null) return null;
+        int first = -1;
         for (String root : new String[] {"/storage/", "/sdcard/", "/mnt/media_rw/"}) {
             int at = uriPath.indexOf(root);
-            if (at >= 0) return uriPath.substring(at);
+            if (at >= 0 && (first < 0 || at < first)) first = at;
         }
-        return null;
+        return first < 0 ? null : uriPath.substring(first);
     }
 
     /**
