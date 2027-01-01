@@ -43,6 +43,11 @@ public final class PressesJvmTest {
     }
 
     public static void main(String[] a) {
+        Presses overlap = new Presses();
+        overlap.released(Y, ACTION_DOWN, 0, 100, 0);
+        overlap.released(Y, ACTION_DOWN, 0, 200, 0);
+        eq(false, overlap.released(Y, ACTION_UP, 0, 100, 0));
+        eq(true, overlap.released(Y, ACTION_UP, 0, 200, 0));
         // the issue: a quick tap of Y on a cover opens the page, and its release does not play
         Page p = new Page();
         Window w = new Window(p);

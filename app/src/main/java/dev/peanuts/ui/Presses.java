@@ -25,7 +25,9 @@ final class Presses {
             if (repeat == 0) down.put(keyCode, downTime);
             return false;
         }
-        Long seen = down.remove(keyCode);
-        return action == ACTION_UP && (flags & FLAG_CANCELED) == 0 && seen != null && seen == downTime;
+        Long seen = down.get(keyCode);
+        if (seen == null || downTime < seen) return false;
+        down.remove(keyCode);
+        return action == ACTION_UP && (flags & FLAG_CANCELED) == 0 && seen == downTime;
     }
 }
