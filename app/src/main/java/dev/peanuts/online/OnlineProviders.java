@@ -62,6 +62,7 @@ public final class OnlineProviders {
     }
 
     public static OnlineProvider selectedForTitle(Context c, String titleId) {
+        if (c != null) Nextendo.rememberContext(c);
         List<OnlineProvider> avail = forTitle(titleId);
         if (avail.isEmpty()) return null;
         String chosen = OnlineStore.selectedProvider(c, titleId);
@@ -85,10 +86,24 @@ public final class OnlineProviders {
         for (OnlineProvider p : ALL) if (p.enabled() && p.waitingForBrowser()) p.cancelSignIn();
     }
 
-    /** Unique title IDs whose {@code online_play} row in the latest merged feed catalog supports {@code p}. */
+    /** Unique title IDs whose {@code online_play} row in the verified kit feed or installed profiles supports {@code p}. */
     static Set<String> feedTitleIds(OnlineProvider p) {
+        return feedTitleIds(null, p);
+    }
+
+    static Set<String> feedTitleIds(Context c, OnlineProvider p) {
         if (p == null) return Collections.emptySet();
+        if (c != null) Nextendo.rememberContext(c);
         Set<String> out = new LinkedHashSet<>();
+        if (c != null) {
+            try {
+                for (Map.Entry<String, String> e : dev.peanuts.build.PnkFeedClient.cachedOnlinePlayRows(c).entrySet()) {
+                    if (OnlinePlayRow.parse(e.getValue()).supports(p.id())) out.add(e.getKey());
+                }
+            } catch (Throwable ignored) {
+                // feed cache unavailable
+            }
+        }
         try {
             for (Map.Entry<String, String> e : dev.peanuts.app.Profile.onlinePlayRows().entrySet()) {
                 if (OnlinePlayRow.parse(e.getValue()).supports(p.id())) out.add(e.getKey());
@@ -100,6 +115,10 @@ public final class OnlineProviders {
     }
 
     static int feedGameCount(OnlineProvider p) {
-        return feedTitleIds(p).size();
+        return feedTitleIds(null, p).size();
+    }
+
+    static int feedGameCount(Context c, OnlineProvider p) {
+        return feedTitleIds(c, p).size();
     }
 }

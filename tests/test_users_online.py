@@ -197,6 +197,18 @@ class Wiring(unittest.TestCase):
         for f in ONLINE.glob('*.java'):
             self.assertNotIn('new AlertDialog.Builder', src(f), f.name + ' must use Sheet')
 
+    def test_clean_attribution_and_feed_online_play(self):
+        for rel in ('OnlineServicesPage.java', 'FriendsPage.java', 'AccountPage.java'):
+            self.assertNotIn('attributionLine()', src(ONLINE / rel), rel + ' already names the provider')
+        hub = src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java')
+        self.assertNotIn('attributionLine()', hub, 'CloudSavesHubPage already names the backend')
+        self.assertIn('PnkFeedClient.cachedOnlinePlayRows(c)', src(ONLINE / 'OnlineProviders.java'))
+        self.assertIn('if (c != null) Nextendo.rememberContext(c);', src(ONLINE / 'OnlineProviders.java')[src(ONLINE / 'OnlineProviders.java').index('public static OnlineProvider selectedForTitle('):][:200])
+        self.assertIn('Nextendo.rememberContext(c);', src(ONLINE / 'NextendoStore.java')[src(ONLINE / 'NextendoStore.java').index('static Map<String, Object> read('):][:160])
+        self.assertIn('if (c != null) Nextendo.rememberContext(c);', src(ONLINE / 'OnlineArea.java')[src(ONLINE / 'OnlineArea.java').index('public static boolean on('):][:160])
+        self.assertIn('PnkFeedClient.cachedOnlinePlay(c, tid)', src(ONLINE / 'Nextendo.java'))
+        self.assertNotIn('Games in this app:', src(MAIN))
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):

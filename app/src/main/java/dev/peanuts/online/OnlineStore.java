@@ -54,6 +54,7 @@ final class OnlineStore {
     }
 
     static Map<String, Object> read(Context c, String providerId, String uid) {
+        Nextendo.rememberContext(c);
         File f = file(c, providerId, uid);
         if (f == null || !f.isFile()) return new LinkedHashMap<>();
         try {

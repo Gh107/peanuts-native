@@ -74,10 +74,22 @@ final class GameCatalog {
     static String appVersion = "";
     private static List<Entry> own, all;
     private static PnkFeedClient.FeedSnapshot from;   // the feed all was made from
+    private static boolean diskChecked;
 
-    /** Every game by name: the feed's, or the app's own list until a feed was read; empty when there is neither */
+    /** Every game by name: the feed's (memory or verified disk cache), or the app's own list until a feed was read; empty when there is neither */
     static synchronized List<Entry> all(Context c) {
         PnkFeedClient.FeedSnapshot feed = KitsUi.feed();
+        if (feed != null) {
+            diskChecked = true;
+        } else if (c != null) {
+            if (from != null && from.signatureVerified && !from.entries.isEmpty()) {
+                feed = from;
+            } else if (!diskChecked) {
+                diskChecked = true;
+                PnkFeedClient.FeedSnapshot cached = PnkFeedClient.readCachedSnapshot(c);
+                if (cached != null && cached.signatureVerified && !cached.entries.isEmpty()) feed = cached;
+            }
+        }
         if (all != null && feed == from) return all;
         Map<String, Entry> known = new HashMap<>();
         for (Entry e : own(c)) known.put(e.titleId, e);

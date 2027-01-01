@@ -1006,6 +1006,24 @@ public final class PnkFeedClientJvmTest {
                 "syncFeedManual bypasses auto-sync toggle and still enforces HTTPS");
         Prefs.open(ctx, "pnk_feed").edit().remove("feed_base_url").remove("last_error").commit();
 
+        // 13. Verified feed online_play metadata parsing (raw feed fallback and eval JSON).
+        String opTid = "0100152000022000";
+        String opRaw = "{\"version\":1,\"channel\":\"stable\",\"generated_at\":\"2026-12-30T12:00:00Z\",\"serial\":9,\"kits\":[{"
+                + "\"title_id\":\"" + opTid + "\",\"name\":\"MK8DX\",\"kit_version\":\"1.4.3\",\"tier\":\"official\","
+                + "\"online_play\":\"rustendo:mk8dx@4.0.1/tested openpak@latest/tested\"}]}";
+        String opEval = "{\"ok\":true,\"signature_verified\":true,\"channel\":\"stable\",\"generated_at\":\"2026-12-30T12:00:00Z\",\"entries\":[{"
+                + "\"title_id\":\"" + opTid + "\",\"name\":\"MK8DX\",\"kit_version\":\"1.4.3\",\"tier\":\"official\","
+                + "\"engine_baseline\":0,\"core_api\":2,\"sha256\":\"" + "a".repeat(64) + "\",\"download_url\":\"https://example.com/mk.pnk\","
+                + "\"action\":\"install\",\"versions\":[{\"kit_version\":\"1.4.3\",\"engine_baseline\":0,\"sha256\":\"" + "a".repeat(64)
+                + "\",\"download_url\":\"https://example.com/mk.pnk\",\"usable\":true,\"builds\":[{\"version\":\"4.0.1\",\"status\":\"supported\"}]}]}]}";
+        PnkFeedClient.FeedSnapshot opSnap = PnkFeedClient.parseSnapshot(opRaw, opEval, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), 123L, null);
+        check(opSnap.entries.size() == 1 && "rustendo:mk8dx@4.0.1/tested openpak@latest/tested".equals(opSnap.entries.get(0).onlinePlay),
+                "online_play parsed from verified raw feed");
+        String opEvalDirect = opEval.replace("\"action\":\"install\"", "\"action\":\"install\",\"online_play\":\"openpak@latest\"");
+        PnkFeedClient.FeedSnapshot opSnapDirect = PnkFeedClient.parseSnapshot(opRaw, opEvalDirect, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), 124L, null);
+        check("openpak@latest".equals(opSnapDirect.entries.get(0).onlinePlay),
+                "online_play prefers eval JSON when present");
+
         System.out.println("ok");
     }
 }

@@ -192,22 +192,43 @@ public final class Nextendo {
     /** Whether its online_play row says tested (the Tested chip; else Not tested yet) */
     public static boolean tested(String titleId) { return onlinePlay(titleId).trim().toLowerCase(java.util.Locale.ROOT).startsWith("tested"); }
 
-    /** The game's profile row online_play (Profile.onlinePlay); "" without one */
-    static String onlinePlay(String titleId) {
-        if (titleId == null) return "";
-        try {
-            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(titleId.toUpperCase(java.util.Locale.ROOT));
-            return p == null || p.onlinePlay == null ? "" : p.onlinePlay;
-        } catch (Throwable t) { return ""; }
+    private static volatile Context appCtx;
+
+    static void rememberContext(Context c) {
+        if (c != null && appCtx == null) appCtx = c.getApplicationContext();
     }
 
-    /** Highest display version declared in the game's profile builds (for {@code @latest} online_play pins), or null. */
+    /** The game's profile row online_play (Profile.onlinePlay), falling back to the verified cached kit feed; "" without one */
+    static String onlinePlay(String titleId) {
+        if (titleId == null) return "";
+        String tid = titleId.toUpperCase(java.util.Locale.ROOT);
+        try {
+            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(tid);
+            if (p != null && p.onlinePlay != null && !p.onlinePlay.trim().isEmpty()) return p.onlinePlay;
+        } catch (Throwable t) { /* profile table unavailable */ }
+        try {
+            Context c = appCtx;
+            if (c != null) return dev.peanuts.build.PnkFeedClient.cachedOnlinePlay(c, tid);
+        } catch (Throwable t) { /* feed unavailable in standalone JVM tests */ }
+        return "";
+    }
+
+    /** Highest display version declared in the game's profile builds (or verified cached feed for {@code @latest} pins), or null. */
     static String latestVersion(String titleId) {
         if (titleId == null) return null;
+        String tid = titleId.toUpperCase(java.util.Locale.ROOT);
         try {
-            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(titleId.toUpperCase(java.util.Locale.ROOT));
-            return p == null ? null : OnlinePlayRow.latestBuildVersion(p.builds);
-        } catch (Throwable t) { return null; }
+            dev.peanuts.app.Profile p = dev.peanuts.app.Profile.of(tid);
+            if (p != null) {
+                String v = OnlinePlayRow.latestBuildVersion(p.builds);
+                if (v != null && !v.isEmpty()) return v;
+            }
+        } catch (Throwable t) { /* profile table unavailable */ }
+        try {
+            Context c = appCtx;
+            if (c != null) return dev.peanuts.build.PnkFeedClient.cachedLatestVersion(c, tid);
+        } catch (Throwable t) { /* feed unavailable in standalone JVM tests */ }
+        return null;
     }
 
     // ---- For other parts of Peanuts that call Nextendo themselves (the Mod browser adds its scopes in its own commits) ----

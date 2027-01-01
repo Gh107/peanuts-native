@@ -304,7 +304,7 @@ public final class RustendoProvider implements OnlineProvider {
     }
 
     @Override public int catalogGameCount(Context c) {
-        java.util.Set<String> ids = new java.util.LinkedHashSet<>(OnlineProviders.feedTitleIds(this));
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>(OnlineProviders.feedTitleIds(c, this));
         RustendoCatalog.Catalog cat = catalog(c);
         if (cat != null) ids.addAll(cat.supportedTitleIds());
         return ids.size();

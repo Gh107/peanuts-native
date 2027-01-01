@@ -40,6 +40,7 @@ final class NextendoStore {
 
     /** The user's record, or an empty one (no account) */
     static Map<String, Object> read(Context c, String uid) {
+        Nextendo.rememberContext(c);
         File f = file(c, uid);
         if (f == null || !f.isFile()) return new LinkedHashMap<>();
         try {

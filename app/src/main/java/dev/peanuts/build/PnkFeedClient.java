@@ -156,6 +156,7 @@ public final class PnkFeedClient {
         public final String installedVersion;
         public final boolean fromFile;   // the game uses a kit from a file nobody signed: this signed one is offered whatever number the file gave itself
         public final List<KitVersion> versions;
+        public final String onlinePlay;
 
         public FeedEntry(
                 String titleId,
@@ -176,6 +177,31 @@ public final class PnkFeedClient {
                 String installedVersion,
                 boolean fromFile,
                 List<KitVersion> versions) {
+            this(titleId, kitId, name, version, downloadUrl, sha256, minAppVersion, compatStatus, sizeBytes,
+                    engineBaseline, tierLevel, installed, hasUpdate, compatible, impact, installedVersion,
+                    fromFile, versions, "");
+        }
+
+        public FeedEntry(
+                String titleId,
+                String kitId,
+                String name,
+                String version,
+                String downloadUrl,
+                String sha256,
+                String minAppVersion,
+                String compatStatus,
+                long sizeBytes,
+                int engineBaseline,
+                int tierLevel,
+                boolean installed,
+                boolean hasUpdate,
+                boolean compatible,
+                UpdateImpact impact,
+                String installedVersion,
+                boolean fromFile,
+                List<KitVersion> versions,
+                String onlinePlay) {
             this.titleId = titleId;
             this.kitId = kitId;
             this.name = name;
@@ -194,6 +220,7 @@ public final class PnkFeedClient {
             this.installedVersion = installedVersion;
             this.fromFile = fromFile;
             this.versions = Collections.unmodifiableList(versions);
+            this.onlinePlay = onlinePlay == null ? "" : onlinePlay.trim();
         }
 
         /** The newest version while it waits for a newer app, or null */
@@ -326,6 +353,68 @@ public final class PnkFeedClient {
         if (!raw.endsWith("/")) raw = raw + "/";
         requireHttpsUrl(raw);
         Prefs.open(c, PREFS).edit().putString(KEY_BASE_URL, raw).commit();
+    }
+
+    private static final Object ONLINE_CACHE_LOCK = new Object();
+    private static String onlineCacheKey = "";
+    private static Map<String, String> cachedOnlineRows = Collections.emptyMap();
+    private static Map<String, String> cachedLatestVersions = Collections.emptyMap();
+
+    private static void ensureOnlineCache(Context c) {
+        if (c == null) return;
+        synchronized (ONLINE_CACHE_LOCK) {
+            SharedPreferences p = Prefs.open(c, PREFS);
+            String key = p.getLong(KEY_LAST_SERIAL, 0L) + "|" + p.getLong(KEY_LAST_FETCHED_MS, 0L) + "|" + p.getString(KEY_LAST_GENERATED_AT, "");
+            if (key.equals(onlineCacheKey)) return;
+            FeedSnapshot snap = readCachedSnapshot(c);
+            Map<String, String> rows = new java.util.LinkedHashMap<>();
+            Map<String, String> latest = new java.util.LinkedHashMap<>();
+            boolean verified = snap != null && snap.signatureVerified;
+            if (verified) {
+                for (FeedEntry e : snap.entries) {
+                    if ("fixes".equalsIgnoreCase(e.titleId)) continue;
+                    String tid = e.titleId.toUpperCase(Locale.ROOT);
+                    if (!e.onlinePlay.isEmpty()) rows.put(tid, e.onlinePlay);
+                    KitVersion newest = e.newest();
+                    if (newest != null && !newest.stages.isEmpty()) {
+                        String best = null;
+                        for (String ver : newest.stages.keySet()) {
+                            if (ver == null || ver.isEmpty()) continue;
+                            if (best == null || PnkStore.compareVersions(ver, best) > 0) best = ver;
+                        }
+                        if (best != null) latest.put(tid, best);
+                    }
+                }
+            }
+            cachedOnlineRows = Collections.unmodifiableMap(rows);
+            cachedLatestVersions = Collections.unmodifiableMap(latest);
+            boolean cacheFilesPresent = new File(cacheDir(c), CACHE_EVAL_FILE).isFile()
+                    && new File(cacheDir(c), CACHE_FEED_FILE).isFile();
+            if (verified || !cacheFilesPresent) {
+                onlineCacheKey = key;
+            }
+        }
+    }
+
+    /** Verified cached {@code online_play} rows from {@code feed.json} (no network I/O). */
+    public static Map<String, String> cachedOnlinePlayRows(Context c) {
+        if (c == null) return Collections.emptyMap();
+        ensureOnlineCache(c);
+        return cachedOnlineRows;
+    }
+
+    /** Verified cached {@code online_play} row for {@code titleId}, or {@code ""} when absent. */
+    public static String cachedOnlinePlay(Context c, String titleId) {
+        if (c == null || titleId == null || titleId.isEmpty()) return "";
+        String v = cachedOnlinePlayRows(c).get(titleId.toUpperCase(Locale.ROOT));
+        return v == null ? "" : v;
+    }
+
+    /** Highest game version listed in the verified cached feed for {@code titleId}, or {@code null}. */
+    public static String cachedLatestVersion(Context c, String titleId) {
+        if (c == null || titleId == null || titleId.isEmpty()) return null;
+        ensureOnlineCache(c);
+        return cachedLatestVersions.get(titleId.toUpperCase(Locale.ROOT));
     }
 
     /** Reads the last verified cached feed snapshot without performing network I/O. */
@@ -826,6 +915,8 @@ public final class PnkFeedClient {
                             isInstalled,
                             compatible);
                     boolean hasUpdate = isInstalled && compatible && "update".equals(action);
+                    String onlinePlay = optNullable(o, "online_play");
+                    if (onlinePlay == null && extra != null) onlinePlay = optNullable(extra, "online_play");
 
                     entries.add(new FeedEntry(
                             tid,
@@ -845,7 +936,8 @@ public final class PnkFeedClient {
                             impact,
                             instVer,
                             fromFile,
-                            versionsOf(tid, o.optJSONArray("versions"), o.optJSONArray("changes"))));
+                            versionsOf(tid, o.optJSONArray("versions"), o.optJSONArray("changes")),
+                            onlinePlay == null ? "" : onlinePlay.trim()));
                 }
             }
             return new FeedSnapshot(verified, channel, generatedAt, serial, fetchedAtMs, entries, error);

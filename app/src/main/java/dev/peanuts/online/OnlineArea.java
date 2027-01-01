@@ -50,7 +50,10 @@ public final class OnlineArea {
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_MULTI_PROCESS); }
     private static String key(String titleId) { return "off." + titleId.toUpperCase(Locale.ROOT); }
 
-    public static boolean on(Context c, String titleId) { return titleId == null || !prefs(c).getBoolean(key(titleId), false); }
+    public static boolean on(Context c, String titleId) {
+        if (c != null) Nextendo.rememberContext(c);
+        return titleId == null || !prefs(c).getBoolean(key(titleId), false);
+    }
     static void on(Context c, String titleId, boolean on) { prefs(c).edit().putBoolean(key(titleId), !on).commit(); }
 
     /** Whether this build has any enabled online provider. */
