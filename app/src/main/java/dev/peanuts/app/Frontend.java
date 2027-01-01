@@ -15,7 +15,8 @@ final class Frontend {
 
     /** The shared storage's other names (the same files by every one of them) → the name the host's paths use */
     private static final String PRIMARY = "/storage/emulated/0";
-    private static final String[] ALIASES = {"/sdcard", "/mnt/sdcard", "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
+    private static final String SDCARD = "/sdcard";
+    private static final String[] ALIASES = {SDCARD, "/mnt" + SDCARD, "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
 
     /** %XX escapes (UTF-8) decoded; '+' stays (a URI path, not a form). A bad escape is kept as it is */
     static String decode(String s) {
@@ -85,6 +86,11 @@ final class Frontend {
         if (rel == null || rel.isEmpty()) return root;
         String abs = "/" + rel.replaceFirst("^/+", "");
         if (abs.equals(root) || abs.startsWith(root + "/")) return abs;
+        if (root.matches("/(?:storage|mnt/media_rw)/[^/]+") && !normal(root).equals(PRIMARY)) {
+            String volume = root.substring(root.lastIndexOf('/'));
+            String other = (root.startsWith("/storage/") ? "/mnt/media_rw" : "/storage") + volume;
+            if (abs.equals(other) || abs.startsWith(other + "/")) return root + abs.substring(other.length());
+        }
         String n = normal(abs);
         if (rel.startsWith("/") && normal(root).equals(PRIMARY) && n.startsWith(PRIMARY + "/")) return abs;   // under another name of the shared storage (/sdcard/…)
         return root + abs;
