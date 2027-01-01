@@ -1444,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_runtime_profile_does_not_replace_existing_pack() {
+    fn own_profile_rebuild_updates_or_preserves_the_installed_pack() {
         let d = temp_dir("invalid_runtime");
         let input = d.join("dump");
         let out = d.join("pack");
@@ -1453,9 +1453,9 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
         }
         fs::write(input.join("main"), b"x").unwrap();
-        fs::write(out.join("pack.tsv"), b"previous").unwrap();
-        fs::write(profile.join("runtime.toml"), b"[").unwrap();
-        let req = BuildRequest {
+        let runtime = profile.join("runtime.toml");
+        let bin = out.join("profile.bin");
+        let mut req = BuildRequest {
             input,
             out: Some(out.clone()),
             profile_dir: Some(profile),
@@ -1464,13 +1464,46 @@ mod tests {
             no_shaders: true,
             ..Default::default()
         };
-        let err = BuildOrchestrator::new()
-            .run(&req, &CancelToken::new(), &NullEventSink, None)
-            .unwrap_err();
+        let build = |req: &BuildRequest| {
+            BuildOrchestrator::new().run(req, &CancelToken::new(), &NullEventSink, None)
+        };
+        build(&req).unwrap();
+        assert!(!bin.exists());
+
+        for baseline in [4, 5] {
+            fs::write(
+                &runtime,
+                format!(
+                    r#"format = "pnk-runtime/1"
+[engine]
+family = "custom"
+preset = "custom_v1"
+[metadata]
+baseline = {baseline}
+"#
+                ),
+            )
+            .unwrap();
+            build(&req).unwrap();
+            let header = pnk_profile::verify_profile_bin(&fs::read(&bin).unwrap()).unwrap();
+            assert_eq!(header.engine_baseline, baseline);
+        }
+
+        let previous = fs::read(&bin).unwrap();
+        build(&req).unwrap();
+        assert_eq!(fs::read(&bin).unwrap(), previous);
+        let manifest = fs::read(out.join("pack.tsv")).unwrap();
+        fs::write(&runtime, b"[").unwrap();
+        let err = build(&req).unwrap_err();
         assert!(
             matches!(&err, BuildError::Pipeline { message, .. } if message.contains("runtime.toml"))
         );
-        assert_eq!(fs::read(out.join("pack.tsv")).unwrap(), b"previous");
+        assert_eq!(fs::read(out.join("pack.tsv")).unwrap(), manifest);
+        assert_eq!(fs::read(&bin).unwrap(), previous);
+
+        req.own_profile = false;
+        build(&req).unwrap();
+        assert!(!bin.exists());
         fs::remove_dir_all(d).unwrap();
     }
 
