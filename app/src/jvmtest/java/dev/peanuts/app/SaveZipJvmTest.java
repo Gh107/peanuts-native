@@ -263,6 +263,12 @@ public final class SaveZipJvmTest {
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"b/main/slot0.bin", "a"}, {"b/device/d.bin", "d"}})), s4);
         File r4 = SaveZip.importRoot(s4);
         check(read(new File(r4, "slot0.bin")).equals("a") && read(new File(SaveStore.device(r4), "d.bin")).equals("d"), "a backup folder without its manifest: main/ and device/ laid out as a save " + r4);
+        File parts = new File(t, "parts");
+        write(new File(parts, "main/slot"), "one");
+        write(new File(parts, "device/d"), "two");
+        File from = SaveZip.importRoot(parts);
+        check(SaveStore.inside(from, parts) && SaveStore.inside(SaveStore.device(from), parts)
+                && new File(SaveStore.device(from), "d").isFile(), "both unpacked parts stay under the staging cleanup root");
     }
 
     private static void incompleteSet(File t) throws IOException {
