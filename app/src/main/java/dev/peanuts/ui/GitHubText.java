@@ -71,7 +71,7 @@ public final class GitHubText {
     private static List<Block> safely(String src, boolean release) {
         if (src == null) return new ArrayList<>();
         String s = (src.length() > MAX ? src.substring(0, MAX) : src).replace("\r\n", "\n").replace('\r', '\n');
-        try { return release ? details(COMMENT.matcher(s).replaceAll(""), 0) : blocks(s, false); }
+        try { return release ? details(withoutComments(s), 0) : blocks(s, false); }
         catch (RuntimeException | StackOverflowError e) {   // a text made to break the patterns is still text
             List<Block> out = new ArrayList<>();
             if (!s.trim().isEmpty()) out.add(new Block(Kind.PARAGRAPH, 0, null, s.trim(), new ArrayList<>()));
@@ -80,6 +80,24 @@ public final class GitHubText {
     }
 
     /** A text with its folded sections as DETAILS blocks. One inside a code fence is code; an unclosed one goes to the end; below MAX_DETAILS they stay open */
+    private static String withoutComments(String s) {
+        if (!s.contains("<!--")) return s;
+        String[] lines = s.split("\n", -1);
+        boolean[] code = fences(lines);
+        StringBuilder out = new StringBuilder();
+        int start = 0, at = 0;
+        for (int i = 0; i < lines.length; i++) {
+            int end = Math.min(s.length(), at + lines[i].length() + 1);
+            if (code[i]) {
+                if (at > start) out.append(COMMENT.matcher(s.substring(start, at)).replaceAll(""));
+                out.append(s, at, end);
+                start = end;
+            }
+            at = end;
+        }
+        return out.append(COMMENT.matcher(s.substring(start)).replaceAll("")).toString();
+    }
+
     private static List<Block> details(String s, int depth) {
         List<Block> out = new ArrayList<>();
         String[] lines = s.split("\n", -1);
@@ -148,8 +166,11 @@ public final class GitHubText {
         StringBuilder read = new StringBuilder(), part = new StringBuilder();   // code stays as written, HTML is read in the rest
         for (int k = 0; k < raw.length; k++) {
             if (!asWritten[k]) { part.append(raw[k]).append('\n'); continue; }
-            read.append(html(part.toString(), pictures)).append(raw[k]).append('\n');
-            part.setLength(0);
+            if (part.length() > 0) {
+                read.append(html(part.toString(), pictures));
+                part.setLength(0);
+            }
+            read.append(raw[k]).append('\n');
         }
         String[] lines = read.append(html(part.toString(), pictures)).toString().split("\n", -1);
         Open o = new Open(out, pictures);
