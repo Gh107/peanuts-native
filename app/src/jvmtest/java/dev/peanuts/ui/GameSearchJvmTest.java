@@ -44,6 +44,9 @@ public final class GameSearchJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
+        GameSearch.Game localized = new GameSearch.Game("0100000000010000", "\u30b2\u30fc\u30e0", java.util.List.of("\u0418\u0433\u0440\u0430"), null);
+        eq(1, GameSearch.find(java.util.List.of(localized), "\u30b2\u30fc\u30e0").hits.size());
+        eq(1, GameSearch.find(java.util.List.of(localized), "\u0438\u0433\u0440\u0430").hits.size());
         // folding: case, accents, apostrophes and marks
         eq("pokemon legends z a", GameSearch.fold("Pokémon Legends: Z-A"));
         eq("the legend of zelda links awakening", GameSearch.fold("The Legend of Zelda: Link's Awakening"));

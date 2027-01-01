@@ -192,9 +192,9 @@ public final class GameSearch {
 
     /** Lower case, accents off, apostrophes out, every other mark a space: "Pokémon Legends: Z-A" is "pokemon legends z a" */
     static String fold(String s) {
-        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT);
+        String n = Normalizer.normalize(s == null ? "" : s, Normalizer.Form.NFD).replaceAll("(?<=\\p{IsLatin})\\p{M}+", "").toLowerCase(Locale.ROOT);
         n = n.replaceAll("['\u2019`]", "").replace("&", " and ");
-        return n.replaceAll("[^a-z0-9]+", " ").trim();
+        return Normalizer.normalize(n, Normalizer.Form.NFC).replaceAll("[^\\p{L}\\p{N}\\p{M}]+", " ").trim();
     }
 
     /**
