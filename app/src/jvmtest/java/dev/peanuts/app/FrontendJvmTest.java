@@ -47,6 +47,7 @@ public final class FrontendJvmTest {
         eq("/sdcard/ROMs/x.nup", Frontend.volumePath(P, "/sdcard/ROMs/x.nup"), "whole path by an alias");
         eq("/storage/1234-ABCD/ROMs/x.nup", Frontend.volumePath("/storage/1234-ABCD", "storage/1234-ABCD/ROMs/x.nup"), "SD card, whole path");
         eq("/storage/1234-ABCD/ROMs/x.nup", Frontend.volumePath("/storage/1234-ABCD", "ROMs/x.nup"), "SD card, relative");
+        eq("/storage/1234-ABCD/Games/x.nup", Frontend.volumePath("/storage/1234-ABCD", "/mnt/media_rw/1234-ABCD/Games/x.nup"), "same volume on the other mount");
         eq(P + "/storage/x.nup", Frontend.volumePath(P, "storage/x.nup"), "a folder named storage stays relative");
         eq(P + "/sdcard/x.nup", Frontend.volumePath(P, "sdcard/x.nup"), "a folder named sdcard stays relative");
         // one name per file

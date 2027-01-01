@@ -87,6 +87,11 @@ final class Frontend {
         if (rel == null || rel.isEmpty()) return root;
         String abs = "/" + rel.replaceFirst("^/+", "");
         if (abs.equals(root) || abs.startsWith(root + "/")) return abs;
+        if (root.matches("/(?:storage|mnt/media_rw)/[^/]+") && !normal(root).equals(PRIMARY)) {
+            String volume = root.substring(root.lastIndexOf('/'));
+            String other = (root.startsWith("/storage/") ? "/mnt/media_rw" : "/storage") + volume;
+            if (abs.equals(other) || abs.startsWith(other + "/")) return root + abs.substring(other.length());
+        }
         String n = normal(abs);
         if (rel.startsWith("/") && normal(root).equals(PRIMARY) && n.startsWith(PRIMARY + "/")) return abs;   // under another name of the shared storage (/sdcard/…)
         return root + abs;
