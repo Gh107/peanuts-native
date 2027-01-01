@@ -16,6 +16,8 @@ public final class DriverMatchJvmTest {
     private static TreeSet<String> set(String... f) { return new TreeSet<>(Arrays.asList(f)); }
 
     public static void main(String[] a) {
+        eq("[6xx, 7xx, 8xx]", DriverMatch.noted("For a6xx, a7xx, and a8xx."));
+        eq("[7xx, 8xx]", DriverMatch.noted("For A7xx, or Adreno A8xx."));
         // a file's own name: a family, Turnip's Gen8, a Snapdragon 8 Gen 2 build, a model with its A
         eq("[8xx]", DriverMatch.families("turnip_a8xx"));
         eq("[8xx]", DriverMatch.families("Turnip_Gen8_V39_Patched"));
