@@ -26,6 +26,8 @@ public final class LogChoiceJvmTest {
     private static String line(String time, String text) { return time + ".000 " + text + "\n"; }
 
     public static void main(String[] args) throws Exception {
+        eq("Ran out of space today at 14:00", LogChoice.buildLine(line("2026-11-21 14:00:00", "[end] failed (out_of_space): full"),
+                false, at("2026-11-21 15:00:00"), Z), "failure retained after the start rotates out");
         // what a place does: ask only when there are both
         eq("3", "" + LogChoice.choose(true, true), "both");
         eq("1", "" + LogChoice.choose(true, false), "run only");

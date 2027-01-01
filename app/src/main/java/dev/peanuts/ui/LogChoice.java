@@ -194,7 +194,7 @@ public final class LogChoice {
             if (p.matches()) { step = p.group(1); detail = p.group(2); }
         }
         if (last < 0) return null;
-        if (from < 0) return "Ended " + when(last, now, z);
+        if (from < 0 && end == null) return "Ended " + when(last, now, z);
         String how;
         if (end == null) how = runningNow ? null : "Stopped when the app closed";
         else if (end.startsWith("ready")) how = "Finished";
