@@ -69,8 +69,10 @@ public final class SaveStore {
     /** The parts of a save: main, and the device save when it exists */
     static Map<String, File> parts(File save) {
         Map<String, File> m = new LinkedHashMap<>();
-        m.put(MAIN, save);
-        if (device(save).isDirectory()) m.put(DEVICE, device(save));
+        File shared = device(save);
+        boolean hasDevice = shared.isDirectory();
+        if (!hasDevice || save.isDirectory()) m.put(MAIN, save);
+        if (hasDevice) m.put(DEVICE, shared);
         return m;
     }
 
