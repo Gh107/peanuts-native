@@ -8,6 +8,7 @@ pub(crate) const SPV_VERSION_1_6: u32 = 0x0001_0600;
 pub(crate) const SPV_MAGIC: u32 = 0x0723_0203;
 
 pub(crate) const CAP_CLIP_DISTANCE: u32 = 32;
+pub(crate) const CAP_CULL_DISTANCE: u32 = 33;
 pub(crate) const CAP_DERIVATIVE_CONTROL: u32 = 51;
 pub(crate) const CAP_READ_NO_FMT: u32 = 55;
 pub(crate) const CAP_WRITE_NO_FMT: u32 = 56;
@@ -67,6 +68,7 @@ pub(crate) const DEC_NON_UNIFORM: u32 = 5300;
 pub(crate) const BI_POSITION: u32 = 0;
 pub(crate) const BI_POINT_SIZE: u32 = 1;
 pub(crate) const BI_CLIP_DISTANCE: u32 = 3;
+pub(crate) const BI_CULL_DISTANCE: u32 = 4;
 pub(crate) const BI_PRIMITIVE_ID: u32 = 7;
 pub(crate) const BI_FRAG_COORD: u32 = 15;
 pub(crate) const BI_SAMPLE_MASK: u32 = 20;

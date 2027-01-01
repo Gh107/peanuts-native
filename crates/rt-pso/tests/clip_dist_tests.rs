@@ -455,3 +455,606 @@ fn standalone_array_rejects_multiple_entry_points_and_bad_uses_and_scalar_reject
     );
     assert!(lower_clip_dist_vertex(&bad_scalar, 2).is_err());
 }
+
+#[test]
+fn lowers_per_vertex_struct_clip_distance_with_unused_trailing_cull_distance() {
+    let vs = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]), // ClipDistance
+            ins(OP_CAPABILITY, &[33]), // CullDistance
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(6, &[10, 0, 0x736f70, 0]),  // OpMemberName %10 0 "pos"
+            ins(6, &[10, 1, 0x7a7370, 0]),  // OpMemberName %10 1 "psz"
+            ins(6, &[10, 2, 0x706c63, 0]),  // OpMemberName %10 2 "clp"
+            ins(6, &[10, 3, 0x6c7563, 0]),  // OpMemberName %10 3 "cul"
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]), // Position
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 1]), // PointSize
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 3]), // ClipDistance
+            ins(OP_MEMBER_DECORATE, &[10, 3, 11, 4]), // CullDistance (unused trailing)
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(23, &[16, 3, 4]), // vec4
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]), // array len 4
+            ins(OP_CONSTANT, &[5, 7, 0]), // index 0
+            ins(OP_CONSTANT, &[5, 17, 2]), // member idx 2 (ClipDistance)
+            ins(OP_CONSTANT, &[3, 8, 0]), // 0.0f
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]), // float[4]
+            ins(OP_TYPE_STRUCT, &[10, 16, 3, 9, 9]), // gl_PerVertex
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 15, 12, 17, 7]),
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out = lower_clip_dist_vertex(&vs, 5).unwrap().unwrap();
+    assert!(!has_cap(&out, 32), "ClipDistance capability must be dropped");
+    assert!(!has_cap(&out, 33), "CullDistance capability must be dropped");
+    assert_eq!(clip_dist_scan(&out), 0);
+
+    let mut struct_members = None;
+    let mut member_names = Vec::new();
+    let mut member_decos = Vec::new();
+    let mut i = 5;
+    while i < out.len() {
+        let op = out[i] & 0xffff;
+        let len = (out[i] >> 16) as usize;
+        match op {
+            OP_TYPE_STRUCT if len >= 2 && out[i + 1] == 10 => {
+                struct_members = Some(out[i + 2..i + len].to_vec());
+            }
+            6 if len >= 4 && out[i + 1] == 10 => member_names.push(out[i + 2]),
+            OP_MEMBER_DECORATE if len >= 4 && out[i + 1] == 10 => member_decos.push(out[i + 2]),
+            _ => {}
+        }
+        i += len;
+    }
+    assert_eq!(struct_members, Some(vec![16, 3]), "struct truncated to Position+PointSize");
+    assert_eq!(member_names, vec![0, 1], "OpMemberName for members >= 2 dropped");
+    assert_eq!(member_decos, vec![0, 1], "OpMemberDecorate for members >= 2 dropped");
+}
+
+#[test]
+fn rejects_per_vertex_struct_when_trailing_cull_distance_is_accessed() {
+    let vs = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]), // ClipDistance
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]), // CullDistance
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 1]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[5, 17, 2]), // CullDistance member idx
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 15, 12, 17, 7]),
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    assert!(lower_clip_dist_vertex(&vs, 4).is_err());
+}
+
+#[test]
+fn lowers_per_vertex_two_step_access_chain_into_private_storage() {
+    let vs = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]), // ClipDistance
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]), // CullDistance (unused)
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[5, 17, 1]), // ClipDistance member idx
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_TYPE_POINTER, &[18, 3, 9]), // Output float[4]*
+            ins(OP_TYPE_POINTER, &[13, 3, 3]), // Output float*
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[18, 19, 12, 17]), // step 1: -> float[4]*
+            ins(83, &[18, 20, 19]),                  // OpCopyObject -> float[4]*
+            ins(OP_ACCESS_CHAIN, &[13, 15, 20, 7]),  // step 2: -> float*
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out = lower_clip_dist_vertex(&vs, 4).unwrap().unwrap();
+    assert!(!has_cap(&out, 32));
+    assert!(!has_cap(&out, 33));
+    assert_eq!(clip_dist_scan(&out), 0);
+
+    let mut priv_ptr_arr = None;
+    let mut priv_ptr_f32 = None;
+    let mut copy_19_ty = None;
+    let mut copy_20_ty = None;
+    let mut ac_15_ty = None;
+    let mut i = 5;
+    while i < out.len() {
+        let op = out[i] & 0xffff;
+        let len = (out[i] >> 16) as usize;
+        match op {
+            OP_TYPE_POINTER if len == 4 && out[i + 2] == 6 && out[i + 3] == 9 => {
+                priv_ptr_arr = Some(out[i + 1]);
+            }
+            OP_TYPE_POINTER if len == 4 && out[i + 2] == 6 && out[i + 3] == 3 => {
+                priv_ptr_f32 = Some(out[i + 1]);
+            }
+            83 if len == 4 && out[i + 2] == 19 => copy_19_ty = Some(out[i + 1]),
+            83 if len == 4 && out[i + 2] == 20 => copy_20_ty = Some(out[i + 1]),
+            OP_ACCESS_CHAIN if len == 5 && out[i + 2] == 15 => ac_15_ty = Some(out[i + 1]),
+            _ => {}
+        }
+        i += len;
+    }
+    assert_eq!(copy_19_ty, priv_ptr_arr);
+    assert_eq!(copy_20_ty, priv_ptr_arr);
+    assert_eq!(ac_15_ty, priv_ptr_f32);
+}
+
+#[test]
+fn per_vertex_rejects_unrecognized_idx_shared_struct_and_deco_groups() {
+    // Unrecognized / OpSpecConstant idx0 must be rejected.
+    let spec_idx = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]),
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 1]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(50, &[5, 17, 2]), // OpSpecConstant
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 15, 12, 17, 7]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    assert!(lower_clip_dist_vertex(&spec_idx, 4).is_err());
+
+    // Shared struct_ty inside an OpTypeArray must be rejected.
+    let shared_arr = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]),
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 1]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_ARRAY, &[20, 10, 6]), // gl_PerVertex[1]
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    assert!(lower_clip_dist_vertex(&shared_arr, 4).is_err());
+
+    // OpGroupMemberDecorate (opcode 75) must be rejected.
+    let deco_grp = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(73, &[25]), // OpDecorationGroup
+            ins(75, &[25, 10, 2]), // OpGroupMemberDecorate
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]),
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 1]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    assert!(lower_clip_dist_vertex(&deco_grp, 4).is_err());
+}
+
+#[test]
+fn per_vertex_preserves_cull_cap_when_used_elsewhere_and_checks_entry_store() {
+    let vs = mod_with(
+        35,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]), // ClipDistance
+            ins(OP_CAPABILITY, &[33]), // CullDistance
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12, 22]),
+            ins(OP_DECORATE, &[22, 11, 4]), // standalone CullDistance used elsewhere
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]),
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 1]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_VARIABLE, &[13, 22, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 15, 12, 6, 7]),
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out = lower_clip_dist_vertex(&vs, 6).unwrap().unwrap();
+    assert!(!has_cap(&out, 32));
+    assert!(has_cap(&out, 33), "CullDistance cap must stay when used elsewhere");
+
+    let mut loc6_var = None;
+    let mut ep_iface = Vec::new();
+    let mut stored_to = Vec::new();
+    let mut i = 5;
+    while i < out.len() {
+        let op = out[i] & 0xffff;
+        let len = (out[i] >> 16) as usize;
+        match op {
+            OP_DECORATE if len >= 4 && out[i + 2] == 30 && out[i + 3] == 6 => {
+                loc6_var = Some(out[i + 1]);
+            }
+            OP_ENTRY_POINT if len >= 5 => {
+                ep_iface.extend_from_slice(&out[i + 4..i + len]);
+            }
+            OP_STORE if len >= 3 => stored_to.push(out[i + 1]),
+            _ => {}
+        }
+        i += len;
+    }
+    let out_var = loc6_var.expect("Location 6 Output var must exist");
+    assert!(ep_iface.contains(&out_var), "EntryPoint must list lowered Output var");
+    assert!(stored_to.contains(&out_var), "OpReturn must store to lowered Output var");
+}
+
+#[test]
+fn spirv_14_plus_lists_private_backing_var_in_entry_point_interface() {
+    let ep_vars = |w: &[u32]| {
+        let mut iface = Vec::new();
+        let mut priv_var = None;
+        let mut out_var = None;
+        let mut i = 5;
+        while i < w.len() {
+            let op = w[i] & 0xffff;
+            let len = (w[i] >> 16) as usize;
+            match op {
+                OP_ENTRY_POINT if len >= 5 => iface.extend_from_slice(&w[i + 4..i + len]),
+                OP_VARIABLE if len >= 4 && w[i + 3] == 6 => priv_var = Some(w[i + 2]),
+                OP_DECORATE if len >= 4 && w[i + 2] == 30 && w[i + 3] == 5 => {
+                    out_var = Some(w[i + 1]);
+                }
+                _ => {}
+            }
+            i += len;
+        }
+        (iface, priv_var.expect("Private var"), out_var.expect("Output var"))
+    };
+
+    // Case 1: standalone array in SPIR-V 1.3 vs 1.5
+    let mut c1_13 = mod_with(
+        20,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_DECORATE, &[12, 11, 3]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_POINTER, &[10, 3, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 3]),
+            ins(OP_VARIABLE, &[10, 12, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[13]),
+            ins(OP_ACCESS_CHAIN, &[11, 15, 12, 7]),
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out_c1_13 = lower_clip_dist_vertex(&c1_13, 5).unwrap().unwrap();
+    let (iface, priv_v, out_v) = ep_vars(&out_c1_13);
+    assert!(iface.contains(&out_v));
+    assert!(!iface.contains(&priv_v), "SPIR-V 1.3 must not list Private var");
+
+    c1_13[1] = 0x0001_0500;
+    let out_c1_15 = lower_clip_dist_vertex(&c1_13, 5).unwrap().unwrap();
+    let (iface, priv_v, out_v) = ep_vars(&out_c1_15);
+    assert!(iface.contains(&out_v));
+    assert!(iface.contains(&priv_v), "SPIR-V 1.5 must list Private var");
+
+    // Case 2: gl_PerVertex + unused CullDistance in SPIR-V 1.3 vs 1.5
+    let mut c2_13 = mod_with(
+        30,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 12]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]),
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]),
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]),
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[5, 17, 1]),
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 12, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 15, 12, 17, 7]),
+            ins(OP_STORE, &[15, 8]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out_c2_13 = lower_clip_dist_vertex(&c2_13, 5).unwrap().unwrap();
+    let (iface, priv_v, out_v) = ep_vars(&out_c2_13);
+    assert!(iface.contains(&out_v));
+    assert!(!iface.contains(&priv_v), "SPIR-V 1.3 must not list Private var");
+
+    c2_13[1] = 0x0001_0500;
+    let out_c2_15 = lower_clip_dist_vertex(&c2_13, 5).unwrap().unwrap();
+    let (iface, priv_v, out_v) = ep_vars(&out_c2_15);
+    assert!(iface.contains(&out_v));
+    assert!(iface.contains(&priv_v), "SPIR-V 1.5 must list Private var");
+}
+
+fn find_private_zero_init(w: &[u32]) -> Option<u32> {
+    let mut null_consts = Vec::new();
+    let mut priv_init = None;
+    let mut i = 5;
+    while i < w.len() {
+        let op = w[i] & 0xffff;
+        let len = (w[i] >> 16) as usize;
+        if op == 46 && len == 3 {
+            // OpConstantNull %ty %id
+            null_consts.push(w[i + 2]);
+        } else if op == OP_VARIABLE && len == 5 && w[i + 3] == 6 {
+            priv_init = Some(w[i + 4]);
+        }
+        i += len;
+    }
+    priv_init.filter(|id| null_consts.contains(id))
+}
+
+#[test]
+fn literal_operand_matching_var_id_does_not_false_refuse() {
+    // Case 1: standalone ClipDistance array var has ID 50 (matches GLSL.std.450 Fma opcode 50)
+    // and derived pointer has ID 30 (matches GLSL.std.450 Log2 opcode 30).
+    let glsl_name = [0x4c53_4c47, 0x6474_732e, 0x3035_342e, 0];
+    let c1 = mod_with(
+        60,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(11, &[18, glsl_name[0], glsl_name[1], glsl_name[2], glsl_name[3]]), // OpExtInstImport
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 50]),
+            ins(OP_DECORATE, &[50, 11, 3]), // BuiltIn ClipDistance
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_POINTER, &[10, 3, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 3]),
+            ins(OP_VARIABLE, &[10, 50, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[13]),
+            ins(OP_ACCESS_CHAIN, &[11, 30, 50, 7]),
+            ins(12, &[3, 21, 18, 50, 8, 8, 8]), // OpExtInst Fma (literal 50)
+            ins(12, &[3, 22, 18, 30, 21]),      // OpExtInst Log2 (literal 30)
+            ins(OP_STORE, &[30, 22]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out_c1 = lower_clip_dist_vertex(&c1, 5).unwrap().unwrap();
+    assert!(!has_cap(&out_c1, 32));
+    assert_eq!(clip_dist_scan(&out_c1), 0);
+    assert!(
+        find_private_zero_init(&out_c1).is_some(),
+        "Case 1 Private var must have OpConstantNull initializer"
+    );
+
+    // Case 2: gl_PerVertex var has ID 50 and derived ClipDistance pointer has ID 30.
+    let c2 = mod_with(
+        60,
+        &[
+            ins(OP_CAPABILITY, &[1]),
+            ins(OP_CAPABILITY, &[32]),
+            ins(OP_CAPABILITY, &[33]),
+            ins(11, &[18, glsl_name[0], glsl_name[1], glsl_name[2], glsl_name[3]]),
+            ins(OP_ENTRY_POINT, &[0, 4, 0x6e69616d, 0, 50]),
+            ins(OP_MEMBER_DECORATE, &[10, 0, 11, 0]), // Position
+            ins(OP_MEMBER_DECORATE, &[10, 1, 11, 3]), // ClipDistance
+            ins(OP_MEMBER_DECORATE, &[10, 2, 11, 4]), // CullDistance (unused)
+            ins(OP_TYPE_VOID, &[1]),
+            ins(OP_TYPE_FUNCTION, &[2, 1]),
+            ins(OP_TYPE_FLOAT, &[3, 32]),
+            ins(OP_TYPE_INT, &[5, 32, 0]),
+            ins(OP_CONSTANT, &[5, 6, 4]),
+            ins(OP_CONSTANT, &[5, 7, 0]),
+            ins(OP_CONSTANT, &[5, 17, 1]),
+            ins(OP_CONSTANT, &[3, 8, 0]),
+            ins(OP_TYPE_ARRAY, &[9, 3, 6]),
+            ins(OP_TYPE_STRUCT, &[10, 3, 9, 9]),
+            ins(OP_TYPE_POINTER, &[11, 3, 10]),
+            ins(OP_VARIABLE, &[11, 50, 3]),
+            ins(OP_TYPE_POINTER, &[13, 3, 3]),
+            ins(OP_FUNCTION, &[1, 4, 0, 2]),
+            ins(OP_LABEL, &[14]),
+            ins(OP_ACCESS_CHAIN, &[13, 30, 50, 17, 7]),
+            ins(12, &[3, 21, 18, 50, 8, 8, 8]), // OpExtInst Fma (literal 50)
+            ins(12, &[3, 22, 18, 30, 21]),      // OpExtInst Log2 (literal 30)
+            ins(OP_STORE, &[30, 22]),
+            ins(OP_RETURN, &[]),
+            ins(OP_FUNCTION_END, &[]),
+        ],
+    );
+    let out_c2 = lower_clip_dist_vertex(&c2, 5).unwrap().unwrap();
+    assert!(!has_cap(&out_c2, 32));
+    assert!(!has_cap(&out_c2, 33));
+    assert_eq!(clip_dist_scan(&out_c2), 0);
+    assert!(
+        find_private_zero_init(&out_c2).is_some(),
+        "Case 2 Private var must have OpConstantNull initializer"
+    );
+}
+
+#[test]
+fn real_switch_declared_only_per_vertex_fixtures_are_noop_and_written_clip_lowers() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/spvn");
+    let load_spv = |name: &str| -> Vec<u32> {
+        let bytes = std::fs::read(dir.join(name)).expect("fixture exists");
+        assert_eq!(bytes.len() % 4, 0);
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    };
+
+    for name in [
+        "003a98f300733dbb.vs.spv",
+        "56b44280a3d68465.vs.spv",
+        "89d963640c93098e.vs.spv",
+    ] {
+        let words = load_spv(name);
+        assert_eq!(
+            lower_clip_dist_vertex(&words, 16).unwrap(),
+            None,
+            "{name} declares ClipDistance/CullDistance without accessing them or capability"
+        );
+    }
+
+    // Mutate a copy of 003a98f300733dbb.vs.spv so it declares OpCapability ClipDistance and writes
+    // gl_PerVertex.gl_ClipDistance[0] before OpReturn.
+    let mut active = load_spv("003a98f300733dbb.vs.spv");
+    let f0_id = active[3];
+    let ac_id = f0_id + 1;
+    active[3] = f0_id + 2;
+    let cap_pos = 5;
+    active.splice(cap_pos..cap_pos, ins(OP_CAPABILITY, &[32]));
+    let fn_pos = {
+        let mut idx = 5;
+        loop {
+            if active[idx] & 0xffff == OP_FUNCTION {
+                break idx;
+            }
+            idx += (active[idx] >> 16) as usize;
+        }
+    };
+    active.splice(fn_pos..fn_pos, ins(OP_CONSTANT, &[4, f0_id, 0]));
+    let ret_pos = {
+        let mut idx = fn_pos;
+        loop {
+            if active[idx] & 0xffff == OP_RETURN {
+                break idx;
+            }
+            idx += (active[idx] >> 16) as usize;
+        }
+    };
+    let mut write_clip = ins(OP_ACCESS_CHAIN, &[317, ac_id, 58, 324, 320]);
+    write_clip.extend(ins(OP_STORE, &[ac_id, f0_id]));
+    active.splice(ret_pos..ret_pos, write_clip);
+
+    let out = lower_clip_dist_vertex(&active, 16).unwrap().unwrap();
+    assert!(!has_cap(&out, 32));
+    assert!(!has_cap(&out, 33));
+    assert_eq!(clip_dist_scan(&out), 0);
+    assert!(
+        find_private_zero_init(&out).is_some(),
+        "real fixture lowered Private var must have OpConstantNull initializer"
+    );
+}

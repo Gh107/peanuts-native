@@ -137,9 +137,9 @@ const VERTEX_REFUSAL: &[u8] =
 // when the summary line counts drops in a real game.
 const KEEP_MAX_ENTRIES: usize = 4096;
 const KEEP_MAX_WORDS: usize = (64 << 20) / 4;
-/// Separate bounded word store for `ClipDistance[0]` lowering (matches `KEEP_MAX_*`).
-const CLIP_MAX_ENTRIES: usize = 4096;
-const CLIP_MAX_WORDS: usize = (64 << 20) / 4;
+/// Separate bounded word store for `ClipDistance[0]` lowering (matches `ALPHA_MAX_ENTRIES * 2`).
+const CLIP_MAX_ENTRIES: usize = 16384;
+const CLIP_MAX_WORDS: usize = (128 << 20) / 4;
 
 /// `VkPipelineShaderStageCreateInfo` as the replay fills it (64-bit layout, 48 bytes).
 #[repr(C)]
@@ -250,6 +250,7 @@ struct State {
     /// (vs, fs) -> Some((new_vs, new_fs)) when rewritten, None when refused once.
     clip_pairs: HashMap<(u64, u64), Option<(u64, u64)>>,
     clip_tess_warned: bool,
+    clip_refuse_warned: bool,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -432,7 +433,8 @@ fn fold_for(m: u64, values: Vec<(u32, u32)>, pixel: bool) -> Option<u64> {
         && if pixel {
             has_model(&folded, MODEL_FRAGMENT)
         } else {
-            has_model(&folded, MODEL_VERTEX) && crate::clip_dist::clip_dist_scan(&folded) != 0
+            has_model(&folded, MODEL_VERTEX)
+                && crate::clip_dist::clip_dist_needs_lowering(&folded)
         };
     let clip_src = if want_clip && flags != 0 {
         Some(folded.clone())
@@ -482,7 +484,7 @@ fn fold_for(m: u64, values: Vec<(u32, u32)>, pixel: bool) -> Option<u64> {
             let base = clip_src.as_deref().unwrap_or(&words);
             let keep_vs = !pixel
                 && has_model(base, MODEL_VERTEX)
-                && crate::clip_dist::clip_dist_scan(base) != 0;
+                && crate::clip_dist::clip_dist_needs_lowering(base);
             let keep_fs = pixel && has_model(base, MODEL_FRAGMENT);
             if keep_vs || keep_fs {
                 let to_keep = clip_src.unwrap_or(words);
@@ -589,7 +591,7 @@ fn relay_for(key: RelayKey) -> Option<(u64, u64, i32)> {
             .ok_or("no plan (no pool read in the vertex module, or no free Location)")?;
         let v = relay_vertex(&vw, POOL_SET, POOL_TEX_BINDING, &plan)?;
         // `lower_clip_dist_fragment` injects `OpKill`, so never emit `EarlyFragmentTests` on a clipped relay pair.
-        let clip_active = clip_lower && crate::clip_dist::clip_dist_scan(&v) != 0;
+        let clip_active = clip_lower && crate::clip_dist::clip_dist_needs_lowering(&v);
         let a = PoolFbArgs {
             set: POOL_SET,
             tex_binding: POOL_TEX_BINDING,
@@ -696,10 +698,17 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             drop,
         )
     };
-    let built = (|| -> Option<(u64, u64)> {
-        let loc = crate::clip_dist::clip_dist_joint_free_loc(&vw, &fw, max_locs)?;
-        let lowered_vs = crate::clip_dist::lower_clip_dist_vertex(&vw, loc).ok()??;
-        let lowered_fs = crate::clip_dist::lower_clip_dist_fragment(&fw, loc).ok()??;
+    let built = (|| -> Result<Option<(u64, u64)>, String> {
+        let loc = crate::clip_dist::clip_dist_joint_free_loc(&vw, &fw, max_locs)
+            .ok_or_else(|| "no free Location".to_string())?;
+        let Some(lowered_vs) = crate::clip_dist::lower_clip_dist_vertex(&vw, loc)
+            .map_err(|e| format!("vertex: {e}"))?
+        else {
+            return Ok(None);
+        };
+        let lowered_fs = crate::clip_dist::lower_clip_dist_fragment(&fw, loc)
+            .map_err(|e| format!("fragment: {e}"))?
+            .ok_or_else(|| "fragment: produced no module".to_string())?;
         let new_vs = if (pfb_flags & PN_PSO_PFB_VTX_STORES) != 0 {
             let a = PoolFbArgs {
                 set: POOL_SET,
@@ -712,7 +721,7 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             match crate::pool_fb(&lowered_vs, &a) {
                 Ok(Some(o)) => o.words,
                 Ok(None) => lowered_vs,
-                Err(_) => return None,
+                Err(_) => return Err("vertex pool_fb failed".to_string()),
             }
         } else {
             lowered_vs
@@ -730,24 +739,24 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             match crate::pool_fb(&lowered_fs, &a) {
                 Ok(Some(o)) => o.words,
                 Ok(None) => lowered_fs,
-                Err(_) => return None,
+                Err(_) => return Err("fragment pool_fb failed".to_string()),
             }
         } else {
             lowered_fs
         };
-        let vm = make_module(make, &new_vs).ok()?;
+        let vm = make_module(make, &new_vs).map_err(|e| format!("vertex module: {e}"))?;
         match make_module(make, &new_fs) {
-            Ok(fm) => Some((vm, fm)),
-            Err(_) => {
+            Ok(fm) => Ok(Some((vm, fm))),
+            Err(e) => {
                 // SAFETY: `vm` was made by `make` and is used nowhere.
                 unsafe { drop(vm) };
-                None
+                Err(format!("fragment module: {e}"))
             }
         }
     })();
     let mut s = state();
     match (built, s.clip_pairs.get(&(vs, fs)).copied()) {
-        (Some((vm, fm)), Some(Some((v2, f2)))) => {
+        (Ok(Some((vm, fm))), Some(Some((v2, f2)))) => {
             core::mem::drop(s);
             // SAFETY: made by `make` above and used nowhere.
             unsafe {
@@ -756,7 +765,7 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             }
             Some((v2, f2))
         }
-        (Some((vm, fm)), _)
+        (Ok(Some((vm, fm))), _)
             if !s.clip_vs.contains_key(&vs) || !s.clip_fs.contains_key(&fs_origin) =>
         {
             core::mem::drop(s);
@@ -767,7 +776,7 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             }
             None
         }
-        (Some((vm, fm)), _) => {
+        (Ok(Some((vm, fm))), _) => {
             if fs_late_pfb {
                 let aliases = s.clip_alias.entry(fs_origin).or_default();
                 if !aliases.contains(&fs) {
@@ -777,9 +786,29 @@ fn clip_for(vs: u64, fs: u64) -> Option<(u64, u64)> {
             s.clip_pairs.insert((vs, fs), Some((vm, fm)));
             Some((vm, fm))
         }
-        (None, Some(existing)) => existing,
-        (None, None) => {
+        (Ok(None), Some(existing)) => existing,
+        (Ok(None), None) => {
+            if !s.clip_vs.contains_key(&vs) || !s.clip_fs.contains_key(&fs_origin) {
+                return None;
+            }
             s.clip_pairs.insert((vs, fs), None);
+            None
+        }
+        (Err(_), Some(existing)) => existing,
+        (Err(why), None) => {
+            if !s.clip_vs.contains_key(&vs) || !s.clip_fs.contains_key(&fs_origin) {
+                return None;
+            }
+            s.clip_pairs.insert((vs, fs), None);
+            if !s.clip_refuse_warned {
+                s.clip_refuse_warned = true;
+                core::mem::drop(s);
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "[dm] shader: ClipDistance lowering refused (first: {why})"
+                );
+            }
             None
         }
     }
@@ -1080,7 +1109,8 @@ pub unsafe fn pn_pso_relay_note(
             }
         }
         if clip_lower {
-            let is_clip_vs = has_model(w, MODEL_VERTEX) && crate::clip_dist::clip_dist_scan(w) != 0;
+            let is_clip_vs =
+                has_model(w, MODEL_VERTEX) && crate::clip_dist::clip_dist_needs_lowering(w);
             let is_clip_fs = has_model(w, MODEL_FRAGMENT);
             if is_clip_vs || is_clip_fs {
                 if w.len() > CLIP_MAX_WORDS {
@@ -1844,6 +1874,69 @@ mod tests {
             "relay pair with ClipDistance lowering must never emit EarlyFragmentTests"
         );
         assert!(count_op(&fs_w, 241) >= 1);
+
+        pn_pso_relay_forget(vs);
+        pn_pso_relay_forget(fs);
+    }
+
+    #[test]
+    fn clip_for_per_vertex_with_unused_cull_distance_rewrites_and_caches() {
+        let _g = setup(0, PN_PSO_INIT_CLIP_DIST);
+        let vs_w = {
+            let mut w = vec![0x0723_0203, 0x0001_0300, 0, 30, 0];
+            w.extend(ins(17, &[1]));
+            w.extend(ins(17, &[CAP_CLIP_DISTANCE]));
+            w.extend(ins(17, &[CAP_CULL_DISTANCE]));
+            w.extend(ins(14, &[0, 1]));
+            w.extend(ins(15, &[MODEL_VERTEX, 4, 0x6e69_616d, 0, 12]));
+            w.extend(ins(OP_MEMBER_DECORATE, &[10, 0, DEC_BUILTIN, BI_POSITION]));
+            w.extend(ins(
+                OP_MEMBER_DECORATE,
+                &[10, 1, DEC_BUILTIN, BI_CLIP_DISTANCE],
+            ));
+            w.extend(ins(
+                OP_MEMBER_DECORATE,
+                &[10, 2, DEC_BUILTIN, BI_CULL_DISTANCE],
+            ));
+            w.extend(ins(19, &[1]));
+            w.extend(ins(33, &[2, 1]));
+            w.extend(ins(22, &[3, 32]));
+            w.extend(ins(21, &[5, 32, 0]));
+            w.extend(ins(43, &[5, 6, 1]));
+            w.extend(ins(43, &[5, 7, 0]));
+            w.extend(ins(43, &[3, 8, 0]));
+            w.extend(ins(28, &[9, 3, 6]));
+            w.extend(ins(30, &[10, 3, 9, 9]));
+            w.extend(ins(32, &[11, 3, 10]));
+            w.extend(ins(32, &[13, 3, 3]));
+            w.extend(ins(59, &[11, 12, 3]));
+            w.extend(ins(OP_FUNCTION, &[1, 4, 0, 2]));
+            w.extend(ins(248, &[14]));
+            w.extend(ins(65, &[13, 15, 12, 6, 7]));
+            w.extend(ins(62, &[15, 8]));
+            w.extend(ins(253, &[]));
+            w.extend(ins(56, &[]));
+            w
+        };
+        let fs_w = clip_pool_fs(false, false);
+        let (vs, fs) = (0x9a_0001, 0x9a_0002);
+        note_mod(vs, &vs_w);
+        note_mod(fs, &fs_w);
+
+        let mut st = [stage(STAGE_VERTEX, vs), stage(STAGE_FRAGMENT, fs)];
+        assert_eq!(stages_pick(&mut st, 0, 0), 0);
+        let (vm, fm) = (st[0].module, st[1].module);
+        assert_ne!(vm, vs);
+        assert_ne!(fm, fs);
+        let out_vs = made_words(vm);
+        let out_fs = made_words(fm);
+        assert_eq!(crate::clip_dist::clip_dist_scan(&out_vs), 0);
+        assert!(has_shared_loc(&out_vs, &out_fs));
+
+        // Second pick hits cache and returns identical rewritten handles.
+        let mut st2 = [stage(STAGE_VERTEX, vs), stage(STAGE_FRAGMENT, fs)];
+        assert_eq!(stages_pick(&mut st2, 0, 0), 0);
+        assert_eq!((st2[0].module, st2[1].module), (vm, fm));
 
         pn_pso_relay_forget(vs);
         pn_pso_relay_forget(fs);

@@ -1016,20 +1016,20 @@ fn clip_lower_edge_cases_eviction_no_relay_stages_and_make_failure() {
     pn_pso_relay_forget(vs);
     pn_pso_relay_forget(fs);
 
-    // Bounded clip_fs eviction: 4096 FS + 1 VS drops oldest FS (0xf_1001) while keeping VS.
+    // Bounded clip_fs eviction: 16384 FS + 1 VS drops oldest FS (0xf_1001) while keeping VS.
     let vw = clip_vs_with_loc(0);
     let fw = clip_fs_with_loc(1);
     note(0xf_1000, &vw, None);
-    for m in 0xf_1001..=0xf_2000u64 {
+    for m in 0xf_1001..=0xf_5000u64 {
         note(m, &fw, None);
     }
     let mut st_evicted = [stage(0x1, 0xf_1000), stage(0x10, 0xf_1001)];
     pick(&mut st_evicted, 0, 0);
     assert_eq!(st_evicted[0].module, 0xf_1000, "oldest FS must have been evicted");
-    let mut st_kept = [stage(0x1, 0xf_1000), stage(0x10, 0xf_2000)];
+    let mut st_kept = [stage(0x1, 0xf_1000), stage(0x10, 0xf_5000)];
     pick(&mut st_kept, 0, 0);
     assert_ne!(st_kept[0].module, 0xf_1000, "VS and newest FS must remain retained");
-    for m in 0xf_1000..=0xf_2000u64 {
+    for m in 0xf_1000..=0xf_5000u64 {
         pn_pso_relay_forget(m);
     }
 
@@ -1053,6 +1053,50 @@ fn clip_lower_edge_cases_eviction_no_relay_stages_and_make_failure() {
         pn_pso_relay_forget(m);
     }
 
+    pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
+}
+
+#[test]
+fn clip_lower_ignores_declared_only_per_vertex_struct_without_cap() {
+    let _g = setup();
+    pn_pso_relay_init(0, 0, 64, 64, Some(make), Some(drop_module), 8);
+
+    // gl_PerVertex declaring BuiltIn ClipDistance and CullDistance without OpCapability ClipDistance
+    // and only accessing Position (member 0).
+    let mut vw = vec![0x0723_0203, 0x0001_0300, 0, 30, 0];
+    vw.extend(ins(17, &[1])); // Shader
+    vw.extend(ins(15, &[0, 4, 0x6e69_616d, 0, 12]));
+    vw.extend(ins(72, &[10, 0, 11, 0])); // Position
+    vw.extend(ins(72, &[10, 1, 11, 3])); // ClipDistance (declared only)
+    vw.extend(ins(72, &[10, 2, 11, 4])); // CullDistance (declared only)
+    vw.extend(ins(19, &[1]));
+    vw.extend(ins(33, &[2, 1]));
+    vw.extend(ins(22, &[3, 32]));
+    vw.extend(ins(21, &[5, 32, 0]));
+    vw.extend(ins(43, &[5, 6, 4]));
+    vw.extend(ins(43, &[5, 7, 0]));
+    vw.extend(ins(43, &[3, 8, 0]));
+    vw.extend(ins(28, &[9, 3, 6]));
+    vw.extend(ins(30, &[10, 3, 9, 9]));
+    vw.extend(ins(32, &[11, 3, 10]));
+    vw.extend(ins(59, &[11, 12, 3]));
+    vw.extend(ins(32, &[13, 3, 3]));
+    vw.extend(ins(54, &[1, 4, 0, 2]));
+    vw.extend(ins(248, &[14]));
+    vw.extend(ins(65, &[13, 15, 12, 7])); // Position only
+    vw.extend(ins(62, &[15, 8]));
+    vw.extend(ins(253, &[]));
+    vw.extend(ins(56, &[]));
+
+    let (vs, fs) = (0xf_6001, 0xf_6002);
+    note(vs, &vw, None);
+    note(fs, &clip_fs_with_loc(1), None);
+    let mut st = [stage(0x1, vs), stage(0x10, fs)];
+    assert_eq!(pick(&mut st, 0, 0), 0);
+    assert_eq!((st[0].module, st[1].module), (vs, fs));
+    assert_eq!(MAKE_CALLS.load(Ordering::SeqCst), 0);
+    pn_pso_relay_forget(vs);
+    pn_pso_relay_forget(fs);
     pn_pso_relay_init(1, PN_PSO_PFB_EARLY, 64, 64, Some(make), Some(drop_module), 0);
 }
 
