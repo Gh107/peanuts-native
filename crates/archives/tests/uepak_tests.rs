@@ -413,6 +413,8 @@ fn build_uepak_v3(mount_point: &str, entries: &[UePakBuildEntry<'_>]) -> Vec<u8>
     let ioff = out.len() as u64;
     let isz = index.len() as u64;
     out.extend_from_slice(&index);
+    // Padding byte at file_len - 0x2d proves v3 does not read v4's encrypted_index byte.
+    out.push(0xFF);
     // 44-byte legacy v3 footer (magic at -0x2c, no encrypted_index byte)
     out.extend_from_slice(&UE_PAK_MAGIC.to_le_bytes());
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -444,11 +446,29 @@ fn uepak_v3_footer_absolute_blocks_streaming_and_bounds() {
     ];
 
     let pak = build_uepak_v3("../../../", &entries);
+    assert_eq!(pak[pak.len() - 0x2d], 0xFF);
     let mut reader = UePakReader::open(Cursor::new(&pak)).unwrap();
     assert_eq!(reader.version(), 3);
     assert_eq!(reader.mount_point(), "../../../");
     assert!(!reader.is_index_encrypted());
     assert_eq!(reader.file_count(), 2);
+
+    // Minimum valid v3 footer length (file_len == 0x2c, no encrypted_index byte).
+    let mut bare_v3 = vec![0u8; 0x2c];
+    bare_v3[0..4].copy_from_slice(&UE_PAK_MAGIC.to_le_bytes());
+    bare_v3[4..8].copy_from_slice(&3u32.to_le_bytes());
+    let bare_footer =
+        archives::uepak::parse_pak_footer(&mut Cursor::new(&bare_v3), 0x2c).unwrap();
+    assert_eq!(bare_footer.version, 3);
+    assert!(!bare_footer.encrypted_index);
+    assert_eq!((bare_footer.index_offset, bare_footer.index_size), (0, 0));
+    assert!(matches!(
+        UePakReader::open(Cursor::new(&bare_v3)),
+        Err(ArchiveError::OutOfBounds {
+            format: "UEPak",
+            ..
+        })
+    ));
 
     let e_stored = reader.entry("Game/Config/Default.ini").unwrap();
     assert_eq!(e_stored.inline_header_size, 53);

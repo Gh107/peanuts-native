@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //
-// Streaming, bounded-memory Unreal Engine .pak (v4, v8, v11) and .ushaderbytecode (v2) readers.
+// Streaming, bounded-memory Unreal Engine .pak (v3, v4, v8, v11) and .ushaderbytecode (v2) readers.
 // Format parsers and bounds-checking invariants refactored from `packer/uepak.py` (davdxpx, igawa6).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1472,7 +1472,7 @@ fn parse_legacy_index(
                     s.checked_sub(off)
                         .ok_or_else(|| ArchiveError::CorruptData {
                             format: PAK_FORMAT,
-                            detail: format!("v4 block start {s:#x} precedes entry offset {off:#x}"),
+                            detail: format!("v{version} block start {s:#x} precedes entry offset {off:#x}"),
                         })?
                 } else {
                     s
