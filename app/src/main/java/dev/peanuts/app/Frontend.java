@@ -15,7 +15,8 @@ final class Frontend {
 
     /** The shared storage's other names (the same files by every one of them) → the name the host's paths use */
     private static final String PRIMARY = "/storage/emulated/0";
-    private static final String[] ALIASES = {"/sdcard", "/mnt/sdcard", "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
+    private static final String SDCARD = "/sdcard";
+    private static final String[] ALIASES = {SDCARD, "/mnt" + SDCARD, "/storage/self/primary", "/mnt/user/0/primary", "/storage/emulated/legacy"};
 
     /** %XX escapes (UTF-8) decoded; '+' stays (a URI path, not a form). A bad escape is kept as it is */
     static String decode(String s) {
@@ -93,7 +94,8 @@ final class Frontend {
     /** One name per file: the shared storage's aliases become /storage/emulated/0, "//", "/./" and a trailing '/' go */
     static String normal(String p) {
         if (p == null || p.isEmpty()) return p;
-        String s = p.replaceAll("/+", "/").replace("/./", "/");
+        String s = p.replaceAll("/+", "/").replaceAll("/\\.(?=/)", "");
+        if (s.equals("/.")) return "/";
         if (s.endsWith("/.")) s = s.substring(0, s.length() - 2);
         if (s.length() > 1 && s.endsWith("/")) s = s.substring(0, s.length() - 1);
         for (String a : ALIASES) if (s.equals(a) || s.startsWith(a + "/")) return PRIMARY + s.substring(a.length());
