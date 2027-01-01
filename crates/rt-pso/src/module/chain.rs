@@ -13,7 +13,9 @@ use super::library::*;
 use super::rawload::{
     cache_wide_raw_loads, direct_raw_load_runs, direct_raw_loads_windowed, strip_two_body_vertex,
 };
+use super::rawload_base::{rawload_base_cached, rawload_base_windowed};
 use super::subgroups::{STAGE_BIT, Stages, shuffles};
+use super::ubo_rows::hoist_ubo_rows;
 use super::{Maker, PnModuleRecipe, hex, step};
 use crate::msaa_to_1x::meaning;
 use crate::shader_library::pn_shlib_gmem_bindings;
@@ -73,6 +75,8 @@ pub(super) struct Said {
     half_bcasts: Few,
     fadd: Few,
     rawload: Few,
+    rawload_base: Few,
+    ubo_rows: Few,
     memu_sinks_refused: Few,
     memu_sinks: Few,
     log2: Few,
@@ -377,11 +381,23 @@ impl Maker {
                 ));
             }
         }
-        if h.rawload == 2
-            && h.gident_active()
-            && h.gident_all_identity()
-            && let Some(win) = h.rawload_window()
+        if h.ubo_rows
+            && let Ok(Some((o, rows, loads))) = step(|| Ok(hoist_ubo_rows(&w)))
         {
+            w = o;
+            if self.said.ubo_rows.within(8) {
+                h.log(&format!(
+                    "shader {:016x}: hoisted {rows} UBO row load{} covering {loads} scalar load{} (DM_VK_UBO_ROWS=0: off)",
+                    sh.key,
+                    s(rows),
+                    s(loads)
+                ));
+            }
+        }
+        let rawload_win = (h.rawload == 2 && h.gident_active() && h.gident_all_identity())
+            .then(|| h.rawload_window())
+            .flatten();
+        if let Some(win) = rawload_win {
             if let Ok(Some((mut o, calls, dropped))) = step(|| Ok(direct_raw_loads_windowed(&w, win))) {
                 let mut stripped = false;
                 if stage == VS
@@ -429,6 +445,33 @@ impl Maker {
                     "shader {:016x}: cached wide raw global load helper across {calls} call(s) (DM_VK_RAWLOAD={})",
                     sh.key, h.rawload
                 ));
+            }
+        }
+        // DM_VK_RAWLOAD_BASE (rawload_base.rs): opt-in (default off) hoisted 64-bit range check
+        // for same-block constant-offset gmem_map raw-load groups. Runs after DM_VK_RAWLOAD so
+        // cached mode reuses cache_wide_raw_loads' K0..K5 when present (and allocates its own when
+        // DM_VK_RAWLOAD=0), while verified-identity mode uses rawload_window() with zero cache.
+        if h.rawload_base {
+            let res = if let Some(win) = rawload_win {
+                step(|| Ok(rawload_base_windowed(&w, win)))
+            } else {
+                step(|| Ok(rawload_base_cached(&w)))
+            };
+            if let Ok(Some((o, groups, calls))) = res {
+                w = o;
+                if self.said.rawload_base.within(8) {
+                    h.log(&format!(
+                        "shader {:016x}: hoisted {groups} raw-load base range check{} covering {calls} call{} ({}, DM_VK_RAWLOAD_BASE=0: off)",
+                        sh.key,
+                        s(groups),
+                        s(calls),
+                        if rawload_win.is_some() {
+                            "verified identity"
+                        } else {
+                            "cached"
+                        }
+                    ));
+                }
             }
         }
         // DM_VK_GUARDED_LOG2 (guarded_log2.rs has the why): Arm's driver drew Trails in the Sky 1st Chapter's characters black

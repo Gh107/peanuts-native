@@ -1983,6 +1983,19 @@ pub fn rawload_runs_env() -> bool {
     parse_default_on_bool(env_nonempty("DM_VK_RAWLOAD_RUNS").as_deref())
 }
 
+/// Reads `DM_VK_UBO_ROWS` (default `false`, opt-in): hoists repeated scalar loads from the same
+/// constant `vec4` row of a read-only `Uniform` `Block` array into one `OpLoad %v4float` plus
+/// `OpCompositeExtract`s in `rt-pso`.
+pub fn ubo_rows_env() -> bool {
+    parse_fadd_reduce(env_nonempty("DM_VK_UBO_ROWS").as_deref())
+}
+
+/// Reads `DM_VK_RAWLOAD_BASE` (default `false`, opt-in): hoists range checks for same-block
+/// groups of `gmem_map` raw-load helper calls sharing a read-only base pointer pair in `rt-pso`.
+pub fn rawload_base_env() -> bool {
+    parse_fadd_reduce(env_nonempty("DM_VK_RAWLOAD_BASE").as_deref())
+}
+
 /// Process-global latch indicating whether identity guest memory (`DM_VK_GIDENT`) is active.
 static GIDENT_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -2224,6 +2237,20 @@ mod texture_switch_tests {
         assert_eq!(parse_rawload(Some("1")), 1);
         assert_eq!(parse_rawload(Some("2")), 2);
         assert_eq!(parse_rawload(Some("3")), 0);
+    }
+
+    #[test]
+    fn ubo_rows_and_rawload_base_default_off() {
+        assert!(!parse_fadd_reduce(None));
+        assert!(!parse_fadd_reduce(Some("")));
+        assert!(!parse_fadd_reduce(Some("   ")));
+        assert!(!parse_fadd_reduce(Some("0")));
+        assert!(!parse_fadd_reduce(Some("false")));
+        assert!(!parse_fadd_reduce(Some("invalid")));
+        assert!(parse_fadd_reduce(Some("1")));
+        assert!(parse_fadd_reduce(Some("true")));
+        let _ = ubo_rows_env();
+        let _ = rawload_base_env();
     }
 
     #[test]

@@ -49,7 +49,8 @@ pub use parse::{
     pn_rt_config_pool_swap_late_live_env, pn_rt_config_rawload_env, pn_rt_config_red_repeat_env,
     pn_rt_config_selftest_frames_env, pn_rt_config_set_gident_active,
     pn_rt_config_thermal_cap_env, pn_rt_config_tu_oq_wfi2_env, poison_gident_all_identity,
-    rawload_one_env, rawload_runs_env, rawload_window, set_rawload_window, GpuPolicyExtensions,
+    rawload_base_env, rawload_one_env, rawload_runs_env, rawload_window, set_rawload_window,
+    ubo_rows_env, GpuPolicyExtensions,
     OqAutoPolicy, PnConfigParseError, PrewarmPickPolicy, RawloadWindow,
 };
 pub use policy::{

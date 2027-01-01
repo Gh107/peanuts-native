@@ -638,6 +638,7 @@ DM_VK_RANGE_WATCH	developer	Diagnostics			text			both
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both						
 DM_VK_RAW32	developer	Graphics			text			both						
 DM_VK_RAWLOAD	developer	Graphics			text			both						
+DM_VK_RAWLOAD_BASE	developer	Graphics			text			both						
 DM_VK_RAWLOAD_ONE	developer	Graphics			text			both						
 DM_VK_RAWLOAD_RUNS	developer	Graphics			text			both						
 DM_VK_RC_GPU	developer	Graphics			text			both						
@@ -726,6 +727,7 @@ DM_VK_TS_LOG	developer	Diagnostics			text			both
 DM_VK_TU_FLUSHALL	developer	Graphics			text			both						
 DM_VK_TU_UBWC_HINT	developer	Graphics			text			both						
 DM_VK_UBM_HASH	developer	Graphics			text			both						
+DM_VK_UBO_ROWS	developer	Graphics			text			both						
 DM_VK_UBWC	developer	Graphics			text			both						
 DM_VK_UBWC_RAWVIEW	developer	Graphics			text			both						
 DM_VK_UB_DEFER	developer	Graphics			text			both						
