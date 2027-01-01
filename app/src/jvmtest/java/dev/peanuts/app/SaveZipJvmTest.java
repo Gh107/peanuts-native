@@ -158,6 +158,13 @@ public final class SaveZipJvmTest {
         String d = SaveZip.check(new ByteArrayInputStream(bad), b.dir);
         check(d != null, "a changed zip is caught: " + d);
         check(SaveZip.check(new ByteArrayInputStream(zip(new String[][] {{"x/y", "z"}})), b.dir).contains("manifest"), "a zip without the manifest is caught");
+        File legacy = new File(backups, "legacy");
+        write(new File(legacy, "slot"), "old layout");
+        SaveStore.Manifest m = SaveStore.scan(legacy);
+        m.layout = 1;
+        m.user = "1234567890abcdef1234567890abcdef";
+        SaveStore.writeManifest(m, new File(backups, "legacy" + SaveStore.MANIFEST));
+        check(SaveStore.userOf(SaveStore.source(legacy).manifest).equals(m.user), "legacy conversion keeps account identity");
         // import it into another save: unpacked, its manifest checked by SaveStore.source, restored
         File stage = new File(t, "rt/stage");
         SaveZip.unpack(new ByteArrayInputStream(zip), stage);
