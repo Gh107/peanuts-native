@@ -61,6 +61,14 @@ class CorpusTsv(unittest.TestCase):
         (f,) = corpus.read_corpus(p)
         self.assertEqual((f.id, f.tags), ("a", ["taa", "discard"]))
 
+    def test_corpus_read(self):
+        path = Path(self.tmp.name) / "frames.tsv"
+        with self.assertRaisesRegex(InputError, "frames.tsv"):
+            corpus.read_corpus(path)
+        path.write_bytes(b"\xff")
+        with self.assertRaisesRegex(InputError, "frames.tsv"):
+            corpus.read_corpus(path)
+
     def test_bad_rows_are_refused(self):
         for bad in ["a\t01\tv\ts\t/x\t1\tm\t\n", "a\t0100000000000001\tv\ts\trel/x\t1\tm\t\n", "a\t0100000000000001\tv\ts\t/x\n",
                     "a\t0100000000000001\tv\ts\t/x\t1\tm\t\na\t0100000000000001\tv\ts\t/y\t1\tm\t\n", "# only a comment\n",
