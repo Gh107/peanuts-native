@@ -364,19 +364,18 @@ pub fn decompress_kt_gz(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
     Ok(Some(out))
 }
 
-fn inflate_kt_zl_chunk(stream: &[u8]) -> Option<Vec<u8>> {
-    if stream.first() != Some(&0x78) {
+fn inflate_kt_zl_chunk(stream: &[u8], out: &mut [u8]) -> Option<usize> {
+    if stream.first() != Some(&0x78) || out.len() != KTGL_ZL_CHUNK_MAX_BYTES {
         return None;
     }
     let mut dec = DecompressorOxide::new();
-    let mut out = vec![0u8; KTGL_ZL_CHUNK_MAX_BYTES];
     let mut in_pos = 0usize;
     let mut out_pos = 0usize;
     let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
         | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
     loop {
         let (status, consumed, produced) =
-            decompress(&mut dec, &stream[in_pos..], &mut out, out_pos, flags);
+            decompress(&mut dec, &stream[in_pos..], out, out_pos, flags);
         in_pos += consumed;
         out_pos += produced;
         if status == miniz_oxide::inflate::TINFLStatus::Done {
@@ -393,8 +392,7 @@ fn inflate_kt_zl_chunk(stream: &[u8]) -> Option<Vec<u8>> {
     if in_pos != stream.len() || out_pos == 0 {
         return None;
     }
-    out.truncate(out_pos);
-    Some(out)
+    Some(out_pos)
 }
 
 /// Decompresses a KTGL `.ZL_` chunked-zlib file: u32 total inflated length, then chunks of
@@ -408,6 +406,7 @@ pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
     let total = u32::from_le_bytes(d[0..4].try_into().unwrap()) as usize;
     let keep = total <= max_bytes;
     let mut out = Vec::new();
+    let mut chunk = vec![0u8; KTGL_ZL_CHUNK_MAX_BYTES];
     let mut o = 4usize;
     let mut got = 0usize;
     loop {
@@ -422,10 +421,10 @@ pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
         let Some(end) = o.checked_add(n).filter(|&e| e <= d.len()) else {
             return Ok(None);
         };
-        let Some(part) = inflate_kt_zl_chunk(&d[o..end]) else {
+        let Some(part_len) = inflate_kt_zl_chunk(&d[o..end], &mut chunk) else {
             return Ok(None);
         };
-        let Some(next_got) = got.checked_add(part.len()) else {
+        let Some(next_got) = got.checked_add(part_len) else {
             return Ok(None);
         };
         got = next_got;
@@ -433,13 +432,13 @@ pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
             return Ok(None);
         }
         if keep {
-            out.try_reserve(part.len())
+            out.try_reserve(part_len)
                 .map_err(|_| ArchiveError::SizeLimitExceeded {
                     format: "KTGL zl",
                     claimed: total as u64,
                     limit: max_bytes as u64,
                 })?;
-            out.extend_from_slice(&part);
+            out.extend_from_slice(&chunk[..part_len]);
         }
         o = end;
     }

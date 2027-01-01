@@ -1053,13 +1053,14 @@ def gust_gz(d):
         o += n
     return None
 
-def kt_zl(d):
+def kt_zl(d, max_bytes=512 << 20):
     """Koei Tecmo's KTGL '.ZL_' chunked zlib (Marvel Ultimate Alliance 3: The Black Order's STAGE/ST*/ST*.pktf.ZL_ stage shader packages): u32 inflated length,
     then chunks of a u32 stored length and one zlib stream (up to 32 KB inflated each, the last shorter), ended by a zero length at the end of the file.
-    → the inflated data, or None when d is not in that form"""
+    → the inflated data, or None when d is not in that form or claims more than max_bytes (the Rust reader's 512 MiB default)"""
     import zlib
     if len(d) < 8: return None
     total = struct.unpack_from('<I', d, 0)[0]
+    if total > max_bytes: return None
     o, out, got = 4, [], 0
     while True:
         if o + 4 > len(d): return None

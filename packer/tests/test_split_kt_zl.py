@@ -29,6 +29,9 @@ class KtZl(unittest.TestCase):
         data = bytes(range(256)) * 333   # 85,248 bytes: two full 32 KB chunks and a short one
         self.assertEqual(ss.kt_zl(pack_zl(data)), data)
         self.assertEqual(ss.kt_zl(pack_zl(b'')), b'')
+        self.assertEqual(ss.kt_zl(pack_zl(data), max_bytes=len(data)), data)
+        self.assertIsNone(ss.kt_zl(pack_zl(data), max_bytes=len(data) - 1))
+        self.assertIsNone(ss.kt_zl(struct.pack('<I', (512 << 20) + 1) + bytes(4)))
 
     def test_malformed_files_are_left_alone(self):
         data = bytes(range(256)) * 200
