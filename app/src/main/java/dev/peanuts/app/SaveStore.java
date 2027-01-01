@@ -490,6 +490,19 @@ public final class SaveStore {
         return s;
     }
 
+    /** Journal metadata has special meaning during the swap. Reject it before changing either save part. */
+    private static void checkJournalNames(Source src) throws IOException {
+        for (Map.Entry<String, String> e : src.manifest.entries.entrySet()) {
+            String path = e.getKey();
+            int slash = path.indexOf('/');
+            if (slash < 0 || !src.parts.containsKey(path.substring(0, slash))) continue;
+            boolean file = !"d".equals(e.getValue());
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            if (path.substring(slash + 1).equals(KEEP) || (file && name.startsWith(ASIDE) && name.length() > ASIDE.length()))
+                throw new IOException(path + " is reserved by the save journal");
+        }
+    }
+
     /** What restore did: the automatic backup of the save it replaced (null when the save was empty), the parts restored, and the save now */
     static final class Restored {
         Backup before;
@@ -520,6 +533,7 @@ public final class SaveStore {
             // user's without one and keeps its device save, which that other save was played with too (the device save is the game's, every user's: userOf)
             if (accountOnly(save)) src.parts.remove(DEVICE);
             if (src.parts.isEmpty()) throw new IOException(from + " holds only a device save, which is every user's: nothing of this user's save to restore");
+            checkJournalNames(src);
             if (!src.parts.containsKey(DEVICE) && hasFiles(device(save)) && !fromUser(from, src.manifest))   // fromUser
                 throw new IOException(from + " has no device save, but " + device(save) + " has one: restoring only the main save would pair it with another device save, so it is not "
                         + "restored. A backup made by this app holds both");

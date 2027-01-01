@@ -184,6 +184,7 @@ public final class SaveZipJvmTest {
         check(read(new File(other, "user/slot0.bin")).equals("slot zero") && !new File(other, "old.bin").exists() && read(new File(SaveStore.device(other), "device.bin")).equals("device"),
                 "restored from the imported zip, with the device save");
         check(r.before != null && new File(r.before.dir, "main/old.bin").isFile(), "the save it replaced was backed up first");
+        journalNames(new File(t, "journalNames"));
         // a damaged backup zip (the file changed, the manifest not): unpacked, then refused by SaveStore.source
         File stage2 = new File(t, "rt/stage2");
         SaveZip.unpack(new ByteArrayInputStream(bad), stage2);
@@ -192,6 +193,18 @@ public final class SaveZipJvmTest {
             check(false, "a damaged backup is restored");
         } catch (IOException e) {
             check(e.getMessage().contains("does not match its manifest") && read(new File(other, "user/slot0.bin")).equals("slot zero"), "a damaged backup is refused, the save unchanged: " + e.getMessage());
+        }
+    }
+
+    private static void journalNames(File t) throws IOException {
+        for (String name : new String[] {".dm-keep", "sub/.dm-old-slot"}) {
+            File root = new File(t, name), from = new File(root, "src"), dest = new File(root, "dest");
+            write(new File(dest, "slot"), "original");
+            write(new File(from, name), "new");
+            try { SaveStore.restore(from, dest, new File(root, "bk"), "now"); }
+            catch (IOException expected) { /* an unrepresentable save must fail before the swap */ }
+            check(new File(dest, "slot").isFile() && read(new File(dest, "slot")).equals("original")
+                    && !SaveStore.pending(dest), "refuse before replacing the save: " + name);
         }
     }
 
