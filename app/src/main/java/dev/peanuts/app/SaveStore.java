@@ -459,7 +459,7 @@ public final class SaveStore {
     static String refuseSource(File from, File save) {
         for (File t : new File[] {save, device(save)}) {
             if (inside(from, t) || inside(t, from)) return "the folder to restore from (" + from + ") and the save folder (" + t + ") overlap";
-            for (String x : SIBLINGS) if (same(from, new File(t.getPath() + x))) return from + " is a working folder of the save (" + x + "), not a save to restore";
+            for (String x : SIBLINGS) if (inside(from, new File(t.getPath() + x))) return from + " is a working folder of the save (" + x + "), not a save to restore";
         }
         return null;
     }
