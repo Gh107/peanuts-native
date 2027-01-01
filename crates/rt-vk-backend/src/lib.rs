@@ -29,6 +29,7 @@ pub mod exec;
 pub mod facts;
 pub mod framegen;
 pub mod guest_commands;
+pub mod guest_imports;
 pub mod index;
 pub mod key;
 pub mod lost_fill;

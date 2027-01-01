@@ -20,7 +20,7 @@ def harness():
     code = "\n".join(function(signature) for signature in (
         "static uint64_t wait_slice(", "static VkResult copy_ready(", "static VkResult swap_drop_real(",
         "static VkResult surf_window(", "static VkResult swap_window(", "static void swap_free(",
-        "static VkResult real_acquire(", "static void wait_window(",
+        "static VkResult real_acquire(", "static void wait_window(", "static VkResult acquire_image(",
         "static VkResult guest_vkAcquireNextImageKHR(", "static VkResult copy_submit(",
         "static VkResult guest_vkQueuePresentKHR("))
     code += "\n" + source[source.index("#define SURFACE_QUERY"):source.index("#undef SURFACE_QUERY")]
@@ -51,7 +51,7 @@ PROBE = r"""
 GUEST_TYPES
 
 static GSurf surface = {.epoch = 1, .real = 1};
-static GSwap state = {.surf = &surface, .epoch = 1, .real = 1, .n = 2,
+static GSwap state = {.surf = &surface, .epoch = 1, .generation = 1, .real = 1, .n = 2,
                       .nreal = 2, .pool = 1, .acq = {88, 89}, .busy = {1}};
 static int locked, wsi, acquires, destroyed, submits, resets, fences, fail_alloc;
 static uint64_t elapsed, ready_at, budget, setup;
@@ -69,7 +69,14 @@ static VkResult query(VkSurfaceKHR h) {
 #define real_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(d,h,out) query(h)
 #define real_vkGetPhysicalDeviceSurfaceFormatsKHR(d,h,n,out) query(h)
 #define real_vkGetPhysicalDeviceSurfacePresentModesKHR(d,h,n,out) query(h)
-static GSwap *swap_of(VkSwapchainKHR h) { return &state; }
+static int close_on_acquire, wakeups;
+static GSwap *draining;
+static void finish_acquire(void) {
+    assert(locked && !wsi && draining && draining->closing && draining->users == 1);
+    draining->users--;
+    draining = NULL;
+}
+static GSwap *swap_of(VkSwapchainKHR h) { return state.closing ? NULL : &state; }
 static uint64_t now_ns(void) { return elapsed; }
 static uint64_t now_epoch(void) { return epoch; }
 static void pause_ns(struct timespec *t) {
@@ -79,8 +86,8 @@ static void pause_ns(struct timespec *t) {
 #define nanosleep(t,u) pause_ns(t)
 #define pthread_mutex_t int
 #define PTHREAD_MUTEX_INITIALIZER 0
-#define pthread_cond_wait(c,m) abort()
-#define pthread_cond_broadcast(c) assert(locked)
+#define pthread_cond_wait(c,m) finish_acquire()
+#define pthread_cond_broadcast(c) do { assert(locked); wakeups++; } while (0)
 #define pthread_mutex_lock(m) assert(!locked++)
 #define pthread_mutex_unlock(m) assert(locked-- == 1)
 #define VLOG(...)
@@ -117,7 +124,8 @@ static VkResult real_vkCreateSwapchainKHR(VkDevice d, const VkSwapchainCreateInf
 #define real_vkGetSwapchainImagesKHR(d,h,n,out) (*(n) = 2)
 static VkResult real_vkAcquireNextImageKHR(VkDevice d, VkSwapchainKHR h, uint64_t ns,
                                           VkSemaphore sem, VkFence f, uint32_t *idx) {
-    assert(!locked && wsi);
+    assert(!locked && wsi && state.users);
+    if (close_on_acquire) state.closing = 1;
     acquires++;
     budget = ns;
     *idx = 1;
@@ -213,7 +221,6 @@ int main(void) {
     state.busy[0] = 1;
     wait_error = VK_ERROR_DEVICE_LOST;
     assert(guest_vkAcquireNextImageKHR(NULL, 1, 100, 2, 0, &image) == wait_error);
-    assert(guest_vkQueuePresentKHR(NULL, &info) == wait_error && result == wait_error);
     pthread_mutex_lock(NULL);
     assert(swap_drop_real(&state) == wait_error && state.real && !state.epoch);
     assert(state.busy[0] && !destroyed && !resets && !fences && !submits);
@@ -222,6 +229,7 @@ int main(void) {
     state.busy[0] = 0;
     state.busy[1] = 1;
     assert(guest_vkAcquireNextImageKHR(NULL, 1, 100, 2, 0, &image) == wait_error);
+    assert(guest_vkQueuePresentKHR(NULL, &info) == wait_error && result == wait_error);
     assert(!destroyed && state.busy[1] && acquires == 2 && !wsi && !locked);
     pthread_mutex_lock(NULL);
     wait_error = VK_SUCCESS;
@@ -238,8 +246,29 @@ int main(void) {
     assert(guest_vkQueuePresentKHR(NULL, &info) == VK_SUCCESS && result == VK_SUCCESS);
     assert(acquires == 3 && submits == 1 && state.busy[0]);
 
+    // Present consumes the acquisition. A second present must not poll or reset its live fence,
+    // acquire a replacement Android image, or use the old index even after the copy completes.
+    ready_at = elapsed + 100;
+    assert(guest_vkQueuePresentKHR(NULL, &info) == VK_ERROR_VALIDATION_FAILED_EXT);
+    assert(result == VK_ERROR_VALIDATION_FAILED_EXT && state.busy[0] && resets == 1 && fences == 1);
+    elapsed = ready_at;
+    pthread_mutex_lock(NULL);
+    assert(copy_ready(&state, 0, 0) == VK_SUCCESS && !state.busy[0]);
+    pthread_mutex_unlock(NULL);
+    state.epoch = 0;
+    assert(guest_vkQueuePresentKHR(NULL, &info) == VK_ERROR_VALIDATION_FAILED_EXT);
+    assert(acquires == 3 && submits == 1 && !locked && !wsi);
+    assert(guest_vkAcquireNextImageKHR(NULL, 1, 100, 2, 0, &image) == VK_SUCCESS && !image);
+
+    // Image 1 was acquired on the previous swapchain. Android reused both the same
+    // window epoch and the handle, but that old index still needs a fresh acquire.
+    assert(state.epoch == epoch && state.real == 1 && state.acquired[1] != state.generation);
+    image = 1;
     end_error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    assert(guest_vkQueuePresentKHR(NULL, &info) == end_error && acquires == 5 && fences == 1);
+    image = 0;
     assert(guest_vkQueuePresentKHR(NULL, &info) == end_error && fences == 1);
+    assert(acquires == 5);
     end_error = VK_SUCCESS;
     fence_error = VK_ERROR_DEVICE_LOST;
     assert(guest_vkQueuePresentKHR(NULL, &info) == fence_error && fences == 2);
@@ -277,13 +306,28 @@ int main(void) {
     assert(guest_vkGetPhysicalDeviceSurfacePresentModesKHR(NULL, 1, NULL, NULL) == VK_ERROR_SURFACE_LOST_KHR);
     assert(queries == 2 && !locked && !wsi);
 
+    // Destruction unlinks the swapchain during an unlocked Android acquire. Never hand
+    // out its index or submit a copy after losing the handle.
+    missing = 0;
+    close_on_acquire = 1;
+    wakeups = 0;
+    image = 42;
+    assert(guest_vkAcquireNextImageKHR(NULL, 1, 100, 2, 0, &image) == VK_ERROR_SURFACE_LOST_KHR);
+    assert(state.closing && !state.users && wakeups == 1 && image == 42 && !locked && !wsi);
+    state.closing = 0;
+    image = 1;
+    assert(guest_vkQueuePresentKHR(NULL, &info) == VK_ERROR_SURFACE_LOST_KHR);
+    assert(state.closing && !state.users && wakeups == 2 && submits == 2 && !locked && !wsi);
+
     // Teardown must retain a busy fence if both waits fail, then release it on queue idle.
     GSwap *retired = calloc(1, sizeof *retired);
     retired->n = retired->real = retired->busy[0] = retired->done[0] = 1;
+    retired->users = 1;
+    draining = retired;
     wait_error = idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     pthread_mutex_lock(NULL);
     swap_free(retired);
-    assert(locked && idle_calls == 1 && !freed_fences && retired->real && retired->busy[0]);
+    assert(!draining && locked && idle_calls == 1 && !freed_fences && retired->real && retired->busy[0]);
     idle_result = VK_SUCCESS;
     swap_free(retired);
     assert(locked && idle_calls == 2 && freed_fences == 1);

@@ -9,3 +9,4 @@ function	tr_vkAllocateCommandBuffers			moved	crates/rt-vk-backend/src/guest_comm
 function	tr_vkFreeCommandBuffers			moved	crates/rt-vk-backend/src/guest_commands.rs::free_buffers	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
 function	tr_vkResetCommandPool			moved	crates/rt-vk-backend/src/guest_commands.rs::reset_pool	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
 function	load_noalloc			moved	crates/rt-vk-backend/src/guest_commands.rs::pn_vkb_guest_load_commands	crates/rt-vk-backend/src/guest_commands.rs::guest_command_lifetime
+function	is_direct			moved	crates/rt-vk-backend/src/guest_imports.rs::pn_vkb_guest_direct	crates/rt-vk-backend/src/guest_imports.rs::direct_imports
