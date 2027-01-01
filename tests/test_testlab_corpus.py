@@ -290,6 +290,16 @@ class Stored(unittest.TestCase):
                 self.assertIn(says, out)
         self.assertEqual(self.cmd(self.res(gpu_ms=20.0), "--against", self.base)[0], 0)   # without --max-slower only reported
 
+    def test_baseline_rows(self):
+        frames = corpus.read_corpus(self.d / "corpus.tsv")
+        now = dict(self.now, warm=1, repeat=1, captures={"a": "/a"})
+        row = asdict(self.res()[0])
+        for results in ([row, row], [{}]):
+            data = dict(schema=corpus.BASE_SCHEMA, results=results, setting=now, env={})
+            Path(self.base).write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(InputError):
+                corpus.load_baseline(Path(self.base), frames, now, {})
+
     def test_what_cannot_be_compared_is_refused(self):
         for kw in ({"exit": 2}, {"digests": ["aa", "bb"]}, {"digests": []}, {"gpu_ms": None}, {"gpu_spread_pct": 40.0}):
             self.assertEqual(self.cmd(self.res(**kw), "--save-baseline", self.base)[0], 1)
