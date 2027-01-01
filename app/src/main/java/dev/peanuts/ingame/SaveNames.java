@@ -10,7 +10,7 @@ import java.util.Locale;
 public final class SaveNames {
     private SaveNames() {}
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
+    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss", Locale.ROOT).withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     /** When it was made; null for a name without a time */
     public static LocalDateTime at(String name) {

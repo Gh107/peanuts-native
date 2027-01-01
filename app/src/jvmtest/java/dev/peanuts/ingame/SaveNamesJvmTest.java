@@ -7,6 +7,9 @@ public final class SaveNamesJvmTest {
     private static void check(Object got, Object want, String what) { if (!java.util.Objects.equals(got, want)) throw new AssertionError(what + ": " + got + ", not " + want); }
 
     public static void main(String[] a) {
+        check(SaveNames.at("20250229-123456-guard"), null, "no leap day that year");
+        check(SaveNames.at("20250101-240000"), null, "midnight belongs to the next day");
+        check(SaveNames.at("20240229-123456") != null, true, "valid leap day");
         LocalDate today = LocalDate.of(2026, 12, 22);
         check(SaveNames.label(SaveNames.at("20261222-210533-guard"), today), "21:05", "today");
         check(SaveNames.label(SaveNames.at("20261219-191200-guard-2"), today), "Sat 19:12", "this week, a second backup of that second");
