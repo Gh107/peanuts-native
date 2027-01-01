@@ -394,10 +394,7 @@ static TUNE_META: RwLock<Vec<TuneMetaEntry>> = RwLock::new(Vec::new());
 
 /// Returns a snapshot of metadata entries loaded from the sibling `tune_meta.tsv`, if any.
 pub fn loaded_tune_meta() -> Vec<TuneMetaEntry> {
-    TUNE_META
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    TUNE_META.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn normalize_build_id(raw: &str) -> Option<String> {

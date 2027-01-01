@@ -1933,20 +1933,28 @@ fn addr_feeds_params(
     }
     // Form B: (u64(hi) << 32) | u64(lo) (or OpIAdd equivalent)
     if matches!(op, OP_BITWISE_OR | OP_IADD) && ins.len() == 5 {
-        let match_shift_hi = |x: u32| -> bool {
+        let is_shift_hi = |x: u32, ids: &mut Ids| -> bool {
             let x = peel_u32_cast(m, x);
             m.op(x) == OP_SHIFT_LEFT_LOGICAL
                 && is_const_u32_val(m, m.word(x, 4), 32)
                 && m.op(m.word(x, 3)) == OP_U_CONVERT
-                && is_hi_lane_expr(m, ids, fn_body, fn_end, m.word(m.word(x, 3), 3), p_hi, p_lo)
+                && is_hi_lane_expr(
+                    m,
+                    ids,
+                    fn_body,
+                    fn_end,
+                    m.word(m.word(x, 3), 3),
+                    p_hi,
+                    p_lo,
+                )
         };
-        let match_lo = |y: u32| -> bool {
+        let is_lo = |y: u32, ids: &mut Ids| -> bool {
             let y = peel_u32_cast(m, y);
             m.op(y) == OP_U_CONVERT
                 && is_lo_lane_expr(m, ids, fn_body, fn_end, m.word(y, 3), p_lo, p_hi)
         };
-        return (match_shift_hi(ins[3]) && match_lo(ins[4]))
-            || (match_shift_hi(ins[4]) && match_lo(ins[3]));
+        return (is_shift_hi(ins[3], ids) && is_lo(ins[4], ids))
+            || (is_shift_hi(ins[4], ids) && is_lo(ins[3], ids));
     }
     false
 }

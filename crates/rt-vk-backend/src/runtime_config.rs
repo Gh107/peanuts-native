@@ -69,11 +69,13 @@ fn apply_gpu_policy_defaults(
     apply_one("DM_VK_RAWLOAD", ext.rawload_mode.map(|m| m.to_string()));
     apply_one(
         "DM_VK_RAWLOAD_ONE",
-        ext.rawload_one.map(|b| if b { "1" } else { "0" }.to_string()),
+        ext.rawload_one
+            .map(|b| if b { "1" } else { "0" }.to_string()),
     );
     apply_one(
         "DM_VK_RAWLOAD_RUNS",
-        ext.rawload_runs.map(|b| if b { "1" } else { "0" }.to_string()),
+        ext.rawload_runs
+            .map(|b| if b { "1" } else { "0" }.to_string()),
     );
     apply_one(
         "DM_VK_OQ_COND",
@@ -153,7 +155,10 @@ fn apply_runtime_toml_gpu_defaults() {
                 None
             } else {
                 // SAFETY: non-null static NUL-terminated string.
-                unsafe { CStr::from_ptr(p) }.to_str().ok().map(str::to_owned)
+                unsafe { CStr::from_ptr(p) }
+                    .to_str()
+                    .ok()
+                    .map(str::to_owned)
             }
         },
         |key, val| {

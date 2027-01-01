@@ -30,7 +30,11 @@ static ZERO_PAGE: OnceLock<Option<ZeroPage>> = OnceLock::new();
 static ARENA_WINDOW: RwLock<Option<(u32, u32)>> = RwLock::new(None);
 static GUEST_REGION_BOUNDS: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
-fn record_guest_region_in(bounds: &mut Option<(u64, u64)>, lo: u64, size: u64) -> Option<(u64, u64)> {
+fn record_guest_region_in(
+    bounds: &mut Option<(u64, u64)>,
+    lo: u64,
+    size: u64,
+) -> Option<(u64, u64)> {
     if lo == 0 || size == 0 {
         return None;
     }

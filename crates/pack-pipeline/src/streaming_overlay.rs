@@ -167,7 +167,10 @@ pub fn execute_byml_scale_plans(
     let mut written = Vec::with_capacity(plans.len());
     for plan in plans {
         if !plan.base_present {
-            return Err(format!("byml_scale archive {:?} missing in base", plan.archive));
+            return Err(format!(
+                "byml_scale archive {:?} missing in base",
+                plan.archive
+            ));
         }
         if plan.zsdic.is_some() && !plan.zsdic_present {
             return Err(format!("byml_scale zsdic {:?} missing in base", plan.zsdic));
@@ -241,8 +244,7 @@ pub fn run_byml_scale_from_profile_dir(
             .split('/')
             .fold(profile_dir.to_path_buf(), |acc, part| acc.join(part));
         if p.is_file() {
-            let src = fs::read_to_string(&p)
-                .map_err(|e| format!("read {}: {e}", p.display()))?;
+            let src = fs::read_to_string(&p).map_err(|e| format!("read {}: {e}", p.display()))?;
             specs.extend(parse_byml_scale_toml(&src)?);
         }
     }
@@ -251,8 +253,7 @@ pub fn run_byml_scale_from_profile_dir(
             .split('/')
             .fold(profile_dir.to_path_buf(), |acc, part| acc.join(part));
         if p.is_file() {
-            let src = fs::read_to_string(&p)
-                .map_err(|e| format!("read {}: {e}", p.display()))?;
+            let src = fs::read_to_string(&p).map_err(|e| format!("read {}: {e}", p.display()))?;
             specs.extend(parse_overlay_spec_json(&src)?.byml_scale);
         }
     }
