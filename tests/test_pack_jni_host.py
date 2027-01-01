@@ -44,7 +44,7 @@ class PackJniHostTest(unittest.TestCase):
             d = Path(td)
             c = subprocess.run([javac, "-encoding", "UTF-8", "-d", str(d / "classes"), str(ROOT / "app/src/main/java/dev/peanuts/build/PnkNative.java"),
                                 str(ROOT / "app/src/main/java/dev/peanuts/importer/Native.java"),
-                                str(ROOT / "tests/jni_host/JniHost.java")], capture_output=True, text=True)
+                                str(ROOT / "tests/jni_host/Nup.java"), str(ROOT / "tests/jni_host/JniHost.java")], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
             dumps = []
             try:   # the importer over dumps that a C program writes; without a C compiler only its answers to what is not there

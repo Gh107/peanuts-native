@@ -135,6 +135,9 @@ unsafe extern "system" fn Java_dev_peanuts_app_Nup_nxOpen(
     path: jstring,
 ) -> i64 {
     let result = guard(|| {
+        if path.is_null() {
+            return Err(invalid("null NX path"));
+        }
         let s = unsafe {
             let j = &(**env).v1_1;
             let len = (j.GetStringLength)(env, path);
@@ -162,6 +165,9 @@ unsafe extern "system" fn Java_dev_peanuts_app_Nup_nxSize(
     _: jclass,
     handle: i64,
 ) -> i64 {
+    if handle == 0 {
+        return 0;
+    }
     unsafe { (*(handle as *const View)).len as i64 }
 }
 #[unsafe(no_mangle)]
