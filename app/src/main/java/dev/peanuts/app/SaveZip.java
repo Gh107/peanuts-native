@@ -211,7 +211,7 @@ final class SaveZip {
         }
         File from = stage;
         if (top.size() == 1 && dirs.size() == 1) from = dirs.get(0);
-        else if (top.size() == 2 && dirs.size() == 2 && dirs.get(1).getName().equals(dirs.get(0).getName() + SaveStore.DEVICE_SUFFIX)) from = dirs.get(0);
+        else if (top.size() == 2 && dirs.size() == 2 && dirs.get(1).equals(SaveStore.device(dirs.get(0)))) return dirs.get(0);
         return backupLayout(from);
     }
 

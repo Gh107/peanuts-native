@@ -259,6 +259,12 @@ public final class SaveZipJvmTest {
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"040074A01BF12000/slot0.bin", "a"}, {"040074A01BF12000_device/d.bin", "d"}})), s3);
         File r3 = SaveZip.importRoot(s3);
         check(r3.equals(new File(s3, "040074A01BF12000")) && SaveStore.device(r3).isDirectory(), "a save and its device save: the save, the device save beside it");
+        File pair = new File(t, "pair");
+        write(new File(pair, "game/main/slot"), "one");
+        write(new File(pair, "game_device/d"), "two");
+        File paired = SaveZip.importRoot(pair);
+        check(new File(paired, "main/slot").isFile() && new File(SaveStore.device(paired), "d").isFile(),
+                "an explicit save/device pair takes precedence over a main subfolder");
         File s4 = new File(t, "plain4");
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"b/main/slot0.bin", "a"}, {"b/device/d.bin", "d"}})), s4);
         File r4 = SaveZip.importRoot(s4);
