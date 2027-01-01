@@ -19,6 +19,7 @@ use crate::operands::Ids;
 use crate::spv::*;
 use rt_config::RawloadWindow;
 
+const OP_U_CONVERT: u32 = 113;
 const OP_U_GREATER_THAN: u32 = 172;
 const OP_U_GREATER_THAN_EQUAL: u32 = 174;
 
@@ -1557,7 +1558,7 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
             if rap != 0
                 && matches!(
                     words[rap + 3],
-                    SC_PRIVATE | SC_OUTPUT | SC_FUNCTION
+                    SC_PRIVATE | SC_OUTPUT | SC_FUNCTION | SC_STORAGE_BUFFER
                 )
             {
                 pre_stores.push((ra, ka));
@@ -1768,50 +1769,36 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
     Ok(Some(out))
 }
 
-/// Returns `true` when tracing SSA operands backward from `start_id` inside `[fn_body, fn_end)`
-/// reaches both `p_lo` and `p_hi` (confirming a raw-load address actually depends on the helper
-/// parameters).
-fn addr_feeds_params(
-    m: &ModView<'_>,
-    ids: &mut Ids,
-    fn_body: usize,
-    fn_end: usize,
-    start_id: u32,
-    p_lo: u32,
-    p_hi: u32,
-) -> bool {
-    let mut stack = vec![start_id];
+fn peel_u32_cast(m: &ModView<'_>, mut id: u32) -> u32 {
+    for _ in 0..MAX_CAST_HOPS {
+        match m.op(id) {
+            OP_BITCAST | OP_COPY_OBJECT => id = m.word(id, 3),
+            _ => break,
+        }
+    }
+    id
+}
+
+fn id_refs_param(m: &ModView<'_>, ids: &mut Ids, fn_body: usize, fn_end: usize, id: u32, param: u32) -> bool {
+    let mut stack = vec![id];
     let mut visited = std::collections::HashSet::new();
-    let (mut saw_lo, mut saw_hi) = (false, false);
     let mut steps = 0usize;
-    while let Some(id) = stack.pop() {
-        if steps >= 256 || !visited.insert(id) {
+    while let Some(cur) = stack.pop() {
+        if steps >= 64 || !visited.insert(cur) {
             continue;
         }
         steps += 1;
-        if id == p_lo {
-            saw_lo = true;
-            if saw_hi {
-                return true;
-            }
-            continue;
+        if cur == param {
+            return true;
         }
-        if id == p_hi {
-            saw_hi = true;
-            if saw_lo {
-                return true;
-            }
-            continue;
-        }
-        let Some(&at) = m.def_at.get(id as usize) else {
+        let Some(&at) = m.def_at.get(cur as usize) else {
             continue;
         };
         if at < fn_body || at >= fn_end {
             continue;
         }
         let ins = m.insn(at);
-        let op = ins[0] & 0xffff;
-        if op == OP_LOAD || op == OP_FUNCTION_CALL || op == OP_VARIABLE {
+        if matches!(ins[0] & 0xffff, OP_LOAD | OP_FUNCTION_CALL | OP_VARIABLE) {
             continue;
         }
         ids.read(ins);
@@ -1822,7 +1809,146 @@ fn addr_feeds_params(
             }
         }
     }
-    saw_lo && saw_hi
+    false
+}
+
+fn is_lo_lane_expr(
+    m: &ModView<'_>,
+    ids: &mut Ids,
+    fn_body: usize,
+    fn_end: usize,
+    id: u32,
+    p_lo: u32,
+    p_hi: u32,
+) -> bool {
+    let root = peel_u32_cast(m, id);
+    if root == p_lo {
+        return true;
+    }
+    if root == p_hi {
+        return false;
+    }
+    let Some(&at) = m.def_at.get(root as usize) else {
+        return false;
+    };
+    if at < fn_body || at >= fn_end {
+        return false;
+    }
+    let ins = m.insn(at);
+    if (ins[0] & 0xffff) == OP_IADD && ins.len() == 5 {
+        let (a, b) = (ins[3], ins[4]);
+        let a_const = m.op(a) == OP_CONSTANT;
+        let b_const = m.op(b) == OP_CONSTANT;
+        if b_const && !id_refs_param(m, ids, fn_body, fn_end, a, p_hi) {
+            return is_lo_lane_expr(m, ids, fn_body, fn_end, a, p_lo, p_hi);
+        }
+        if a_const && !id_refs_param(m, ids, fn_body, fn_end, b, p_hi) {
+            return is_lo_lane_expr(m, ids, fn_body, fn_end, b, p_lo, p_hi);
+        }
+    }
+    false
+}
+
+fn is_hi_lane_expr(
+    m: &ModView<'_>,
+    ids: &mut Ids,
+    fn_body: usize,
+    fn_end: usize,
+    id: u32,
+    p_hi: u32,
+    p_lo: u32,
+) -> bool {
+    let root = peel_u32_cast(m, id);
+    if root == p_hi {
+        return true;
+    }
+    if root == p_lo {
+        return false;
+    }
+    let Some(&at) = m.def_at.get(root as usize) else {
+        return false;
+    };
+    if at < fn_body || at >= fn_end {
+        return false;
+    }
+    let ins = m.insn(at);
+    if (ins[0] & 0xffff) == OP_IADD && ins.len() == 5 {
+        let (a, b) = (ins[3], ins[4]);
+        let is_carry = |x: u32| {
+            let op = m.op(x);
+            op == OP_SELECT || op == OP_U_CONVERT || op == OP_CONSTANT
+        };
+        if peel_u32_cast(m, a) == p_hi && is_carry(b) && !id_refs_param(m, ids, fn_body, fn_end, b, p_hi) {
+            return true;
+        }
+        if peel_u32_cast(m, b) == p_hi && is_carry(a) && !id_refs_param(m, ids, fn_body, fn_end, a, p_hi) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_const_u32_val(m: &ModView<'_>, id: u32, want: u32) -> bool {
+    m.op(id) == OP_CONSTANT && m.word(id, 3) == want
+}
+
+/// Verifies that `start_id` composes `(p_lo, p_hi)` strictly as the low/high 32-bit halves of a
+/// 64-bit address via either `OpBitcast u64 (OpCompositeConstruct uvec2 lo hi)` or
+/// `(u64(hi) << 32) | u64(lo)` (rejecting arbitrary mixes such as `p_lo + p_hi` or swapped lanes).
+fn addr_feeds_params(
+    m: &ModView<'_>,
+    ids: &mut Ids,
+    fn_body: usize,
+    fn_end: usize,
+    start_id: u32,
+    p_lo: u32,
+    p_hi: u32,
+) -> bool {
+    let mut base = peel_u32_cast(m, start_id);
+    if let Some(&at) = m.def_at.get(base as usize)
+        && at >= fn_body
+        && at < fn_end
+    {
+        let ins = m.insn(at);
+        if (ins[0] & 0xffff) == OP_IADD && ins.len() == 5 {
+            if m.op(ins[4]) == OP_CONSTANT {
+                base = peel_u32_cast(m, ins[3]);
+            } else if m.op(ins[3]) == OP_CONSTANT {
+                base = peel_u32_cast(m, ins[4]);
+            }
+        }
+    }
+    let Some(&at) = m.def_at.get(base as usize) else {
+        return false;
+    };
+    if at < fn_body || at >= fn_end {
+        return false;
+    }
+    let ins = m.insn(at);
+    let op = ins[0] & 0xffff;
+    // Form A: OpCompositeConstruct %uvec2 lo hi
+    if op == OP_COMPOSITE_CONSTRUCT && ins.len() == 5 {
+        return is_lo_lane_expr(m, ids, fn_body, fn_end, ins[3], p_lo, p_hi)
+            && is_hi_lane_expr(m, ids, fn_body, fn_end, ins[4], p_hi, p_lo);
+    }
+    // Form B: (u64(hi) << 32) | u64(lo) (or OpIAdd equivalent)
+    if matches!(op, OP_BITWISE_OR | OP_IADD) && ins.len() == 5 {
+        let match_shift_hi = |x: u32| -> bool {
+            let x = peel_u32_cast(m, x);
+            m.op(x) == OP_SHIFT_LEFT_LOGICAL
+                && is_const_u32_val(m, m.word(x, 4), 32)
+                && m.op(m.word(x, 3)) == OP_U_CONVERT
+                && is_hi_lane_expr(m, ids, fn_body, fn_end, m.word(m.word(x, 3), 3), p_hi, p_lo)
+        };
+        let match_lo = |y: u32| -> bool {
+            let y = peel_u32_cast(m, y);
+            m.op(y) == OP_U_CONVERT
+                && is_lo_lane_expr(m, ids, fn_body, fn_end, m.word(y, 3), p_lo, p_hi)
+        };
+        return (match_shift_hi(ins[3]) && match_lo(ins[4]))
+            || (match_shift_hi(ins[4]) && match_lo(ins[3]));
+    }
+    false
 }
 
 /// Returns `true` if any instruction in any function outside `[fn_start, fn_end]` references any
@@ -2854,5 +2980,21 @@ mod tests {
         ] {
             assert!(direct_raw_load_runs(&valid_src, bad_win).is_none());
         }
+
+        // (d) Arbitrary p_lo + p_hi mixing must NOT be treated as a (lo, hi) 64-bit address.
+        let mut mixed = build_run_helper_module(2, true, false);
+        let bc_pos = mixed
+            .iter()
+            .position(|&x| x == hdr(4, OP_BITCAST))
+            .unwrap();
+        // Replace %40 = bitcast %31 with %40 = bitcast (iadd %31 %32).
+        mixed.splice(
+            bc_pos..bc_pos + 4,
+            [
+                hdr(5, OP_IADD), 5, 70, 31, 32,
+                hdr(4, OP_BITCAST), 4, 40, 70,
+            ],
+        );
+        assert!(direct_raw_load_runs(&mixed, win).is_none());
     }
 }
