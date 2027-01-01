@@ -1,10 +1,10 @@
 package dev.peanuts.cloud;
 
 import android.content.Context;
+import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.content.Intent;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,7 +25,7 @@ import dev.peanuts.app.SaveCloudBridge;
 import dev.peanuts.ui.Toasts;
 
 /**
- * Opt-in automatic upload after a game exits cleanly. Zero idle cost: when {@link CloudSaveStore#autoUpload} is
+ * Opt-in automatic upload after a started game's process exits. When {@link CloudSaveStore#autoUpload} is
  * {@code false} (the default), every entry point returns immediately with zero threads or network requests.
  * Never overwrites on conflict.
  */
@@ -57,12 +57,16 @@ public final class CloudSaveAutoSync {
         String card = game.getStringExtra("peanuts_list_id");
         String titleId = card == null ? game.getStringExtra("title_id") : card;
         if (!CloudSaveEntry.validTitleId(titleId)) return;
+        Context app = c.getApplicationContext();
         game.putExtra(ACK, new ResultReceiver(null) {
             @Override protected void onReceiveResult(int code, Bundle data) {
                 String uid = data.getString("uid"), path = data.getString("played");
                 IBinder process = data.getBinder("process");
-                if (uid != null && !uid.isEmpty() && path != null && process != null)
-                    pending.set(new Launch(uid, titleId, new File(path), process));
+                if (uid == null || uid.isEmpty() || path == null || process == null || !CloudSaveStore.autoUpload(app)) return;
+                Launch run = new Launch(uid, titleId, new File(path), process);
+                pending.set(run);
+                // Home may already have resumed, or stayed visible on another display.
+                watchExit(app, run);
             }
         });
     }
@@ -85,8 +89,11 @@ public final class CloudSaveAutoSync {
             return;
         }
         Launch run = pending.get();
-        if (run == null || !run.waiting.compareAndSet(false, true)) return;
-        Context app = c.getApplicationContext();
+        if (run != null) watchExit(c.getApplicationContext(), run);
+    }
+
+    private static void watchExit(Context app, Launch run) {
+        if (!run.waiting.compareAndSet(false, true)) return;
         IBinder.DeathRecipient stopped = () -> new Thread(() -> runOnce(app, run), "pn-cloud-autosync").start();
         // Home can resume before :game exits and releases its save lock.
         try { run.process.linkToDeath(stopped, 0); }

@@ -67,9 +67,14 @@ STUBS = {
         public IBinder getBinder(String k){return binder;}
     }""",
     "android.os.ResultReceiver": """public class ResultReceiver {
+        public static boolean defer;
+        public static Runnable delivery;
         public ResultReceiver(Object h){}
         protected void onReceiveResult(int code, Bundle b){}
-        public void send(int code, Bundle b){onReceiveResult(code,b);}
+        public void send(int code, Bundle b){
+            if(defer) delivery=()->onReceiveResult(code,b);
+            else onReceiveResult(code,b);
+        }
     }""",
     "android.os.RemoteException": "public class RemoteException extends Exception {}",
     "android.os.IBinder": """public interface IBinder {
@@ -214,6 +219,27 @@ STUBS = {
             CloudSaveAutoSync.onLauncherResumed(home);
             finish();
             check(CloudSaveBackend.uploads==1);
+
+            // Home has already resumed when the start acknowledgement arrives.
+            Intent late=new Intent().putExtra("title_id",card);
+            CloudSaveAutoSync.watchStart(home,late);
+            CloudSaveAutoSync.onLauncherResumed(home);
+            CloudSaveAutoSync.started(late,"B",SaveCloudBridge.played);
+            check(SaveCloudBridge.count==3);
+            Binder.last.exit();
+            finish();
+            check(CloudSaveBackend.uploads==2 && SaveCloudBridge.count==4);
+
+            // The process can also be gone by the time Binder delivers the acknowledgement.
+            android.os.ResultReceiver.defer=true;
+            Intent fast=new Intent().putExtra("title_id",card);
+            CloudSaveAutoSync.watchStart(home,fast);
+            CloudSaveAutoSync.started(fast,"B",SaveCloudBridge.played);
+            Binder.last.exit();
+            CloudSaveAutoSync.onLauncherResumed(home);
+            android.os.ResultReceiver.delivery.run();
+            finish();
+            check(CloudSaveBackend.uploads==3 && SaveCloudBridge.count==5);
         }
     }""",
 }
