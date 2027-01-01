@@ -55,6 +55,10 @@ class CorpusTsv(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return p
 
+    def test_frame_id(self):
+        path = self.write("id\t0100000000000001\tv1\ttitle\t/a\t10\tmali\t\n")
+        self.assertEqual([f.id for f in corpus.read_corpus(path)], ["id"])
+
     def test_rows_and_tags(self):
         p = self.write("# my frames\nid\ttitle_id\tbuild\tscene\tcapture_path\tframe\tdevice_class\ttags\n"
                        "a\t0100000000000001\tv1\ttitle\t/sdcard/a.nvncap\t10\tmali\ttaa,discard\n")

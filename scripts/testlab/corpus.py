@@ -103,7 +103,7 @@ def read_corpus(path: Path) -> list[Frame]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         cols = line.split("\t")
-        if cols[0] == "id":
+        if tuple(cols) == COLUMNS:
             continue
         if len(cols) != len(COLUMNS):
             raise InputError(f"{path}:{n}: {len(cols)} columns, want {len(COLUMNS)} ({', '.join(COLUMNS)})")
