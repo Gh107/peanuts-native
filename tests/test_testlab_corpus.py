@@ -356,6 +356,19 @@ class Device(unittest.TestCase):
                 corpus._profile("s", "p", "0100000000000001", Path(d))
             self.assertIn("not debuggable", str(e.exception))
 
+    def test_replay_pictures(self):
+        def fake(serial, *args, **kwargs):
+            return subprocess.CompletedProcess(args, int(args[0] == "pull"), "exit=0", "")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(corpus, "_adb", side_effect=fake), \
+                mock.patch.object(corpus, "_push_checked"), mock.patch.object(corpus, "_profile", return_value="profile"):
+            root = Path(tmp)
+            for name in ("nxreplay", "libnxhost.so"):
+                (root / name).touch()
+            frame = corpus.Frame("a", "0100000000000001", "v", "s", "/a", "1", "gpu", [])
+            with self.assertRaises(EnvironmentProblem):
+                corpus.run([frame], [corpus.Variant("old", root)], "s", "p", 1, 1, root, pictures=True)
+
     def test_an_offline_device_stops_the_run(self):
         def fake(serial, *args, timeout=600, binary=False):
             return subprocess.CompletedProcess(args, 1, "", "error: device offline")

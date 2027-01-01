@@ -315,6 +315,8 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
                 # DM_VK_GPU_FLOOR=100 holds the GPU clock floor so replays time alike (TESTING.md); a variant's own settings win
                 prof = f"{rd}/{f.title_id}.profile.bin" if (v.path / f"{f.title_id}.profile.bin").is_file() else profiles[f.title_id]
                 env = {"DM_PROFILE_PATH": prof, "DM_VK_GPU_FLOOR": "100", **({"DM_VK_SHLIB": lib} if lib else {}), **v.env, "LD_LIBRARY_PATH": rd}
+                if pictures:
+                    _adb_ok(serial, "shell", f"rm -f {REMOTE}/out/frame.png")
                 png = f"--png {REMOTE}/out/frame.png" if pictures else "--no-png"
                 envs = " ".join(f"{k}={shlex.quote(val)}" for k, val in env.items())
                 cmd = (f"cd {rd} || {{ echo 'setup: no {rd}'; echo exit=125; exit 0; }}; {envs} timeout -s KILL {REPLAY_TIMEOUT_S} ./nxreplay {shlex.quote(capture)} "
@@ -326,8 +328,8 @@ def run(frames: list[Frame], variants: list[Variant], serial: str, package: str,
                     raise EnvironmentProblem(f"{f.id} {v.name}: adb shell ended without an exit status (rc {r.returncode}): {text.strip()[-200:]}")
                 res = parse_replay(text, f.id, v.name)
                 results.append(res)
-                if pictures and _adb(serial, "pull", f"{REMOTE}/out/frame.png", str(out / f"{f.id}.{v.name}.png")).returncode == 0:
-                    _adb(serial, "shell", f"rm -f {REMOTE}/out/frame.png")
+                if pictures and res.exit in (0, 1):
+                    _adb_ok(serial, "pull", f"{REMOTE}/out/frame.png", str(out / f"{f.id}.{v.name}.png"))
                 print(f"{f.id} {v.name}: exit {res.exit}, GPU {res.gpu_ms} ms ({res.gpu_spread_pct} %), pixels {res.max_pixels}", flush=True)
     finally:
         if results:
