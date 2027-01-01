@@ -390,6 +390,15 @@ thread_local! {
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ENGINE: RwLock<Option<TuneEngine>> = RwLock::new(None);
 static OVERRIDES: RwLock<Option<HashMap<String, i32>>> = RwLock::new(None);
+static TUNE_META: RwLock<Vec<TuneMetaEntry>> = RwLock::new(Vec::new());
+
+/// Returns a snapshot of metadata entries loaded from the sibling `tune_meta.tsv`, if any.
+pub fn loaded_tune_meta() -> Vec<TuneMetaEntry> {
+    TUNE_META
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 fn normalize_build_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
@@ -1511,6 +1520,18 @@ pub unsafe extern "C" fn pn_pnk_tune_init_from_env(main_build_id: *const c_char)
     };
     // SAFETY: `c_path` is a valid NUL-terminated string; `main_build_id` follows caller contract.
     let loaded = unsafe { pn_pnk_tune_init(c_path.as_ptr(), main_build_id) };
+    let meta = discover_tune_meta_path(&path)
+        .and_then(|mp| fs::read_to_string(mp).ok())
+        .map(|src| parse_tune_meta_tsv(&src))
+        .unwrap_or_default();
+    let meta_count = meta.len();
+    *TUNE_META.write().unwrap_or_else(|e| e.into_inner()) = meta;
+    if meta_count > 0 {
+        rt_config::log::log(format_args!(
+            "pnk_tune: loaded {meta_count} metadata entr(ies) alongside {}",
+            path.display()
+        ));
+    }
     if loaded > 0 {
         rt_config::log::log(format_args!(
             "pnk_tune: loaded {loaded} rule(s) from {}",
@@ -1591,6 +1612,7 @@ pub unsafe extern "C" fn pn_pnk_tune_reset() {
         engine.clear_restore_tables();
     }
     *OVERRIDES.write().unwrap_or_else(|e| e.into_inner()) = None;
+    TUNE_META.write().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 #[cfg(test)]
@@ -2620,5 +2642,42 @@ shadow_on\tShadows\tbool\t0\t1\t1\t1\t\tToggle\n";
         assert_eq!(entries[0].unit, "%");
         assert_eq!(entries[1].key, "shadow_on");
         assert_eq!(entries[1].kind, "bool");
+    }
+
+    #[test]
+    fn tune_meta_loads_sibling_and_clears_on_reset() {
+        let _guard = FFI_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("pnk_tune_meta_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let tune_path = dir.join("tune.tsv");
+        let meta_path = dir.join("tune_meta.tsv");
+        fs::write(
+            &tune_path,
+            format!("1\t{BUILD_A}\tclamp_i32_field\tquality\t0\t0\t-1\t1\t0\t0\t4\t2\n"),
+        )
+        .unwrap();
+        fs::write(
+            &meta_path,
+            "quality\tQuality\tint\t0\t4\t2\t1\t\tQuality tier\n",
+        )
+        .unwrap();
+        let c_tune = CString::new(tune_path.to_str().unwrap()).unwrap();
+        let c_build = CString::new(BUILD_A).unwrap();
+        unsafe {
+            rt_config::pn_rt_env_set_override(c"DM_PNK_TUNE".as_ptr(), c"1".as_ptr());
+            rt_config::pn_rt_env_set_override(c"DM_PNK_TUNE_PATH".as_ptr(), c_tune.as_ptr());
+            assert_eq!(pn_pnk_tune_init_from_env(c_build.as_ptr()), 1);
+            let meta = loaded_tune_meta();
+            assert_eq!(meta.len(), 1);
+            assert_eq!(meta[0].key, "quality");
+            assert_eq!(meta[0].label, "Quality");
+            assert_eq!(meta[0].default_v, 2);
+            pn_pnk_tune_reset();
+            assert!(loaded_tune_meta().is_empty());
+            rt_config::pn_rt_env_set_override(c"DM_PNK_TUNE_PATH".as_ptr(), std::ptr::null());
+            rt_config::pn_rt_env_set_override(c"DM_PNK_TUNE".as_ptr(), std::ptr::null());
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

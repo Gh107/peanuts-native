@@ -6,8 +6,9 @@ use rt_config::strings::{self, PnConfigStrId};
 use rt_config::vulkan::{PN_DBG_LIVE_MASK, pn_rt_config_auto_key_is_set};
 use rt_config::{PnEngineConfig, PnGpuFloorPolicy, PnLiveControls};
 use std::cell::UnsafeCell;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, CString, c_char};
 use std::mem::MaybeUninit;
+use std::path::{Path, PathBuf};
 use std::ptr::{from_ref, null, null_mut};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -27,7 +28,151 @@ static LIVE: OnceLock<PnLiveControls> = OnceLock::new();
 /// One compatibility pass at a time.
 static COMPAT: Mutex<()> = Mutex::new(());
 
+const MAX_RUNTIME_TOML_BYTES: u64 = 256 * 1024;
+
+fn discover_runtime_toml_path(profile_path: &str) -> Option<PathBuf> {
+    let trimmed = profile_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let dir = Path::new(trimmed).parent()?;
+    for rel in ["runtime.toml", "profile/runtime.toml"] {
+        let cand = rel
+            .split('/')
+            .fold(dir.to_path_buf(), |acc, part| acc.join(part));
+        if cand
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= MAX_RUNTIME_TOML_BYTES)
+        {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn apply_gpu_policy_defaults(
+    ext: &rt_config::GpuPolicyExtensions,
+    mut get: impl FnMut(&str) -> Option<String>,
+    mut set: impl FnMut(&str, &str),
+) -> usize {
+    let mut applied = 0usize;
+    let mut apply_one = |key: &str, val: Option<String>| {
+        let Some(v) = val else {
+            return;
+        };
+        if get(key).is_some_and(|existing| !existing.trim().is_empty()) {
+            return;
+        }
+        set(key, &v);
+        applied += 1;
+    };
+    apply_one("DM_VK_RAWLOAD", ext.rawload_mode.map(|m| m.to_string()));
+    apply_one(
+        "DM_VK_RAWLOAD_ONE",
+        ext.rawload_one.map(|b| if b { "1" } else { "0" }.to_string()),
+    );
+    apply_one(
+        "DM_VK_RAWLOAD_RUNS",
+        ext.rawload_runs.map(|b| if b { "1" } else { "0" }.to_string()),
+    );
+    apply_one(
+        "DM_VK_OQ_COND",
+        ext.oq_cond.map(|b| if b { "1" } else { "0" }.to_string()),
+    );
+    apply_one(
+        "DM_VK_OQ_AUTO",
+        ext.oq_auto.map(|p| {
+            match p {
+                rt_config::OqAutoPolicy::Auto => "auto",
+                rt_config::OqAutoPolicy::On => "1",
+                rt_config::OqAutoPolicy::Off => "0",
+            }
+            .to_string()
+        }),
+    );
+    apply_one(
+        "DM_VK_PREWARM_PICK",
+        ext.prewarm_pick_mode.map(|p| {
+            match p {
+                rt_config::PrewarmPickPolicy::AutoStrong => "auto_strong",
+                rt_config::PrewarmPickPolicy::On => "1",
+                rt_config::PrewarmPickPolicy::Off => "0",
+            }
+            .to_string()
+        }),
+    );
+    apply_one("DM_VK_PREWARM_MAX", ext.prewarm_max.map(|m| m.to_string()));
+    applied
+}
+
+fn apply_runtime_toml_defaults_from_path(
+    toml_path: &Path,
+    get: impl FnMut(&str) -> Option<String>,
+    set: impl FnMut(&str, &str),
+) -> usize {
+    let Ok(src) = std::fs::read_to_string(toml_path) else {
+        log(format_args!(
+            "[vk] rt-config: could not read {}; keeping defaults",
+            toml_path.display()
+        ));
+        return 0;
+    };
+    let ext = match rt_config::parse_gpu_policy_extensions(&src) {
+        Ok(ext) => ext,
+        Err(err) => {
+            log(format_args!(
+                "[vk] rt-config: invalid [policies.gpu] in {} ({err}); keeping defaults",
+                toml_path.display()
+            ));
+            return 0;
+        }
+    };
+    apply_gpu_policy_defaults(&ext, get, set)
+}
+
+fn apply_runtime_toml_gpu_defaults() {
+    // SAFETY: `pn_rt_env_get` takes a static NUL-terminated key and returns null or a static CStr.
+    let raw = unsafe { rt_config::pn_rt_env_get(c"DM_PROFILE_PATH".as_ptr()) };
+    if raw.is_null() {
+        return;
+    }
+    // SAFETY: non-null static NUL-terminated pointer from `env_store`.
+    let Ok(profile_path) = unsafe { CStr::from_ptr(raw) }.to_str() else {
+        return;
+    };
+    let Some(toml_path) = discover_runtime_toml_path(profile_path) else {
+        return;
+    };
+    let applied = apply_runtime_toml_defaults_from_path(
+        &toml_path,
+        |key| {
+            let ck = CString::new(key).ok()?;
+            // SAFETY: valid NUL-terminated key; returned pointer is static or null.
+            let p = unsafe { rt_config::pn_rt_env_get(ck.as_ptr()) };
+            if p.is_null() {
+                None
+            } else {
+                // SAFETY: non-null static NUL-terminated string.
+                unsafe { CStr::from_ptr(p) }.to_str().ok().map(str::to_owned)
+            }
+        },
+        |key, val| {
+            if let (Ok(ck), Ok(cv)) = (CString::new(key), CString::new(val)) {
+                // SAFETY: valid NUL-terminated key and value strings.
+                unsafe { rt_config::pn_rt_env_set_override(ck.as_ptr(), cv.as_ptr()) };
+            }
+        },
+    );
+    if applied > 0 {
+        log(format_args!(
+            "[vk] rt-config: applied {applied} [policies.gpu] default(s) from {}",
+            toml_path.display()
+        ));
+    }
+}
+
 fn from_env(baseline: u32, holds: u64) -> (PnEngineConfig, PnLiveControls) {
+    apply_runtime_toml_gpu_defaults();
     let config = rt_config::pn_engine_config_from_env(baseline, holds);
     let mut live = PnLiveControls::new();
     // SAFETY: a local.
@@ -355,5 +500,84 @@ mod tests {
         let (c, live) = from_env(3, 5);
         assert_eq!((c.baseline_epoch, c.epoch_holds_mask), (3, 5));
         assert_eq!(live.generation.load(Relaxed), 2);
+    }
+
+    #[test]
+    fn runtime_toml_gpu_defaults_apply_without_overriding_user_env() {
+        use std::collections::HashMap;
+        let tmp = std::env::temp_dir().join(format!("pn_rt_gpu_ext_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let prof_dir = tmp.join("profile");
+        std::fs::create_dir_all(&prof_dir).unwrap();
+        let prof_bin = prof_dir.join("profile.bin");
+        let rt_toml = prof_dir.join("runtime.toml");
+        std::fs::write(&prof_bin, b"P").unwrap();
+        let src = "\
+format = \"pnk-runtime/1\"\n\
+[engine]\n\
+family = \"custom\"\n\
+preset = \"custom_v1\"\n\
+[metadata]\n\
+baseline = 4\n\
+[policies.gpu]\n\
+rawload_mode = 2\n\
+rawload_one = false\n\
+rawload_runs = true\n\
+oq_cond = true\n\
+oq_auto = \"auto\"\n\
+prewarm_pick_mode = \"on\"\n\
+prewarm_max = 12288\n";
+        std::fs::write(&rt_toml, src).unwrap();
+        assert_eq!(
+            discover_runtime_toml_path(prof_bin.to_str().unwrap()),
+            Some(rt_toml.clone())
+        );
+
+        let mut env: HashMap<String, String> = HashMap::new();
+        env.insert("DM_VK_RAWLOAD".into(), "0".into());
+        env.insert("DM_VK_PREWARM_MAX".into(), "4096".into());
+        let mut applied: HashMap<String, String> = HashMap::new();
+        let count = apply_runtime_toml_defaults_from_path(
+            &rt_toml,
+            |k| env.get(k).cloned(),
+            |k, v| {
+                applied.insert(k.to_string(), v.to_string());
+            },
+        );
+        assert_eq!(count, 5);
+        assert!(!applied.contains_key("DM_VK_RAWLOAD"));
+        assert!(!applied.contains_key("DM_VK_PREWARM_MAX"));
+        assert_eq!(
+            applied.get("DM_VK_RAWLOAD_ONE").map(String::as_str),
+            Some("0")
+        );
+        assert_eq!(
+            applied.get("DM_VK_RAWLOAD_RUNS").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(applied.get("DM_VK_OQ_COND").map(String::as_str), Some("1"));
+        assert_eq!(
+            applied.get("DM_VK_OQ_AUTO").map(String::as_str),
+            Some("auto")
+        );
+        assert_eq!(
+            applied.get("DM_VK_PREWARM_PICK").map(String::as_str),
+            Some("1")
+        );
+
+        // Invalid TOML leaves env untouched.
+        std::fs::write(&rt_toml, "[policies.gpu]\nrawload_mode = 99\n").unwrap();
+        let mut bad_applied: HashMap<String, String> = HashMap::new();
+        let bad_count = apply_runtime_toml_defaults_from_path(
+            &rt_toml,
+            |_| None,
+            |k, v| {
+                bad_applied.insert(k.to_string(), v.to_string());
+            },
+        );
+        assert_eq!(bad_count, 0);
+        assert!(bad_applied.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

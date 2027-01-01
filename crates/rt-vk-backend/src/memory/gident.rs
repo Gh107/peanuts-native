@@ -17,7 +17,7 @@ use crate::texture::PnVkbFn;
 use std::ffi::c_void;
 use std::mem::transmute;
 use std::ptr::{from_ref, null};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
 /// Verified zero-filled page imported via `VK_EXT_external_memory_host` for `DM_VK_RAWLOAD=2`.
 /// Kept mapped and imported for process lifetime once verified so shaders reading out-of-window
@@ -28,6 +28,39 @@ struct ZeroPage {
 
 static ZERO_PAGE: OnceLock<Option<ZeroPage>> = OnceLock::new();
 static ARENA_WINDOW: RwLock<Option<(u32, u32)>> = RwLock::new(None);
+static GUEST_REGION_BOUNDS: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+fn record_guest_region_in(bounds: &mut Option<(u64, u64)>, lo: u64, size: u64) -> Option<(u64, u64)> {
+    if lo == 0 || size == 0 {
+        return None;
+    }
+    let hi = lo.checked_add(size)?;
+    let next = match *bounds {
+        Some((cur_lo, cur_hi)) => (cur_lo.min(lo), cur_hi.max(hi)),
+        None => (lo, hi),
+    };
+    *bounds = Some(next);
+    Some(next)
+}
+
+/// Strong override of the weak `dm_gfx_guest_region` hook called by `engine/host/hle_svc.c`
+/// during `mem_init_once()` for the guest `"heap"` and `"alias"` regions.
+///
+/// Accumulates the bounding guest VA span `[min_lo, max_hi)` and installs it via
+/// [`set_arena_window`] before shader compilation begins. Non-`pub` so `cbindgen` leaves
+/// `engine/include/pn_vk_backend.h` unchanged while the ELF linker still overrides the weak symbol.
+///
+/// # Safety
+/// `_name` is ignored and need not be valid; `base` is treated solely as a numeric address.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn dm_gfx_guest_region(base: *mut c_void, size: usize, _name: *const std::ffi::c_char) {
+    let mut guard = GUEST_REGION_BOUNDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some((min_lo, max_hi)) = record_guest_region_in(&mut guard, base as u64, size as u64) {
+        let _ = set_arena_window(min_lo, max_hi);
+    }
+}
 
 /// Registers the full reserved guest VA arena `[lo, hi)` so the sticky `GIDENT_ALL_IDENTITY`
 /// latch can install a verified [`rt_memory::gident::RawloadWindow`] once the 1-page zero-page
@@ -530,5 +563,25 @@ mod tests {
         ));
         assert!(!rt_memory::gident::gident_all_identity());
         assert_eq!(rt_memory::gident::rawload_window(), None);
+    }
+
+    #[test]
+    fn guest_region_bounds_accumulate_order_independently() {
+        let mut bounds = None;
+        assert_eq!(record_guest_region_in(&mut bounds, 0, 0x1000), None);
+        assert_eq!(record_guest_region_in(&mut bounds, 0x1000, 0), None);
+        assert_eq!(record_guest_region_in(&mut bounds, u64::MAX - 8, 16), None);
+        assert_eq!(
+            record_guest_region_in(&mut bounds, 0x11_0000_0000, 0x8000_0000),
+            Some((0x11_0000_0000, 0x11_8000_0000))
+        );
+        assert_eq!(
+            record_guest_region_in(&mut bounds, 0x10_1000_0000, 0xe000_0000),
+            Some((0x10_1000_0000, 0x11_8000_0000))
+        );
+        assert_eq!(
+            rt_memory::gident::window_from_range(0x10_1000_0000, 0x11_8000_0000),
+            Some((0x10, 2))
+        );
     }
 }

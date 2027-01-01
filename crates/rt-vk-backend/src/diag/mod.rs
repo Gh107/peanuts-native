@@ -513,6 +513,9 @@ pub extern "C" fn pn_vkb_diag_begin() -> u32 {
     overlap::begin(mask);
     if let Some(h) = HOST.get() {
         crate::tail::begin(h, mask);
+        if rt_config::oq_auto_env() != 0 {
+            crate::exec::queries::oq_set_frame(h.frame());
+        }
     }
     mask
 }

@@ -1155,8 +1155,7 @@ pub extern "C" fn pn_vkb_oq_open() -> bool {
 }
 
 /// Updates the replay frame index observed by `DM_VK_OQ_AUTO`.
-#[allow(dead_code)]
-pub(super) fn oq_set_frame(frame: u64) {
+pub(crate) fn oq_set_frame(frame: u64) {
     EXEC.counter.frame.store(frame, Relaxed);
 }
 
