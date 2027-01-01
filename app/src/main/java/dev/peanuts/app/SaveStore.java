@@ -511,9 +511,13 @@ public final class SaveStore {
             // starts: while it is there every copy is still complete, so recover may give a part without a marker its .pend1
             StringBuilder set = new StringBuilder();
             for (Map.Entry<File, File> e : pairs.entrySet()) set.append(e.getKey().getAbsolutePath()).append('\t').append(e.getValue().getAbsolutePath()).append('\n');
-            writeSynced(setFile(save), set.toString().getBytes(StandardCharsets.UTF_8));
+            // Publish all pairs together. A short write must never look like a complete one-part restore.
+            File tmp = new File(setFile(save).getPath() + ".tmp");
+            writeSynced(tmp, set.toString().getBytes(StandardCharsets.UTF_8));
+            if (!tmp.renameTo(setFile(save))) throw new IOException("cannot publish " + setFile(save));
+            dirSync(setFile(save));
             for (Map.Entry<File, File> e : pairs.entrySet()) writeSynced(marker(e.getKey(), 1), e.getValue().getAbsolutePath().getBytes(StandardCharsets.UTF_8));
-            if (!setFile(save).delete()) throw new IOException("cannot remove " + setFile(save));
+            finishSet(setFile(save));
             for (Map.Entry<File, File> e : pairs.entrySet()) { apply(e.getValue(), e.getKey(), true); deleteTree(e.getValue()); }
             Map<String, File> now = new LinkedHashMap<>();
             for (String p : r.parts) now.put(p, p.equals(MAIN) ? save : device(save));
@@ -578,22 +582,40 @@ public final class SaveStore {
             return recoverLocked(save);
         }
     }
+    private static void finishSet(File set) throws IOException {
+        dirSync(set);   // persist all marker names before removing the set
+        if (!set.delete()) throw new IOException("cannot remove " + set);
+        dirSync(set);   // the set promises complete staging copies, so retire it before moving files
+    }
+
+    private static List<String[]> readRestoreSet(File set) throws IOException {
+        List<String[]> pairs = new ArrayList<>();
+        for (String line : Files.readAllLines(set.toPath(), StandardCharsets.UTF_8)) {
+            String[] paths = line.split("\t", -1);
+            if (paths.length != 2 || paths[0].isEmpty() || paths[1].isEmpty()) throw new IOException("incomplete restore set " + set);
+            if (!Files.isDirectory(new File(paths[1]).toPath(), LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("missing restore copy " + paths[1]);
+            pairs.add(paths);
+        }
+        if (pairs.isEmpty()) throw new IOException("empty restore set " + set);
+        return pairs;
+    }
+
 
     /** recover, the caller holding the save's lock (a game start keeps it while the game runs) */
     static boolean recoverLocked(File save) throws IOException {
         boolean did = false;
         File set = setFile(save);
         if (set.isFile()) {   // a restore stopped after its set file: every pair it names gets its marker (a copy without one is complete, or the set file would not be there)
-            for (String line : Files.readAllLines(set.toPath(), StandardCharsets.UTF_8)) {
-                String[] c = line.split("\t");
-                if (c.length != 2) continue;
+            for (String[] c : readRestoreSet(set)) {
+                String line = String.join("\t", c);
                 File b = new File(c[0]), a = new File(c[1]);
                 if (!(same(b, save) || same(b, device(save))) || !a.getName().equals(b.getName() + RESTORE_SUFFIX) || !markerOk(a, b))
                     throw new IOException(set + " names " + line.replace('\t', ' ') + ", not this save's parts: the save is left as it is; move that file away to use the save");
                 // no swap has started while the set file is there: a part whose .pend1 is missing, empty or names anything but this pair's copy gets it written again
                 if (a.isDirectory() && !marker(b, 2).exists() && !names(marker(b, 1), a, b)) writeSynced(marker(b, 1), a.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
             }
-            if (!set.delete()) throw new IOException("cannot remove " + set);
+            finishSet(set);
             did = true;
         }
         for (File b : new File[] {save, device(save)}) did |= recoverPart(b);
