@@ -19,9 +19,8 @@ struct Config(UnsafeCell<MaybeUninit<PnEngineConfig>>);
 // SAFETY: written before `LIVE` publishes it and by the compatibility pass, before replay workers read it.
 unsafe impl Sync for Config {}
 
-/// The configuration, zero before publication; vka_rt_config.c adds what the game's profile says.
+/// The configuration, zero before publication; `vka_rt_config_compat` adds the profile's `tail_release`.
 #[allow(non_upper_case_globals)]
-#[cfg_attr(not(test), unsafe(no_mangle))]
 static g_pn_cfg: Config = Config(UnsafeCell::new(MaybeUninit::zeroed()));
 /// Set once [`g_pn_cfg`] is made.
 static LIVE: OnceLock<PnLiveControls> = OnceLock::new();
@@ -277,10 +276,9 @@ unsafe extern "C" fn compat_set(key: *const c_char, val: *const c_char) {
     }
 }
 
-/// The device is known (vka_rt_config.c gave the fix table its facts): the table's rows for it apply (rt-gpu-hal compat.rs). A switch
-/// row sets its switch only where the player did not, then the configuration is read again. The profile's `tail_release` follows in C.
-#[cfg_attr(not(test), unsafe(no_mangle))]
-extern "C" fn vka_rt_config_apply_compat() {
+/// The device is known (`vka_rt_config_compat` gave the fix table its facts): the table's rows for it apply (rt-gpu-hal compat.rs).
+/// A switch row sets its switch only where the player did not, then the configuration is read again.
+fn vka_rt_config_apply_compat() {
     if LIVE.get().is_none() {
         return;
     }
@@ -309,6 +307,33 @@ extern "C" fn vka_rt_config_apply_compat() {
     while unsafe { rt_gpu_hal::pn_compat_line(line.as_mut_ptr(), line.len()) } != 0 {
         let text = unsafe { CStr::from_ptr(line.as_ptr()) };
         log(format_args!("[vk] {}", text.to_string_lossy()));
+    }
+}
+
+/// Hands the device and profile facts to the compatibility table, applies matching rows, and ORs in the profile's
+/// `tail_release` default (an explicit `DM_NVN_TAIL_RELEASE` switch or compat row wins).
+#[cfg_attr(not(test), unsafe(no_mangle))]
+extern "C" fn vka_rt_config_compat(
+    vendor: u32,
+    device: u32,
+    driver_id: u32,
+    driver_version: u32,
+    tag: *const c_char,
+    program_id: u64,
+    tail_release: u32,
+) {
+    // SAFETY: `tag` is a NUL-terminated driver tag string or null.
+    unsafe {
+        rt_gpu_hal::pn_compat_facts(vendor, device, driver_id, driver_version, tag, program_id);
+    }
+    vka_rt_config_apply_compat();
+    if LIVE.get().is_some() {
+        // SAFETY: `LIVE` is initialized and no replay worker reads the configuration yet, as in
+        // `vka_rt_config_apply_compat`.
+        unsafe {
+            let config = g_pn_cfg.0.get().cast::<PnEngineConfig>();
+            (*config).draw.tail_release |= tail_release != 0;
+        }
     }
 }
 
@@ -521,7 +546,7 @@ mod tests {
 
         // no row for this device: nothing changes
         let generation = || live().unwrap().generation.load(Relaxed);
-        compat(2);
+        compat(2, 0);
         assert_eq!(config_now(), c);
         assert_eq!(generation(), 3);
 
@@ -529,23 +554,26 @@ mod tests {
         let table = c"id\tmatch\teffect\tvalue\tevidence\tadded\treview\twhy\nchunk\ttitle=0000000000000001\tswitch\tDM_VK_CHUNK_PASS=77\t20261217-152744-2126636-x\t2026-12-17\t2099-12-31\tA test row.\n";
         // SAFETY: NUL-terminated strings.
         unsafe { rt_gpu_hal::pn_compat_load(table.as_ptr(), c"test".as_ptr(), null()) };
-        compat(1);
+        compat(1, 0);
         // SAFETY: a NUL-terminated name.
         let set = unsafe { CStr::from_ptr(rt_config::pn_rt_env_get(c"DM_VK_CHUNK_PASS".as_ptr())) };
         assert_eq!(set, c"77");
         assert_eq!(live().unwrap().chunk_pass_draws.load(Relaxed), 77);
         assert_eq!(generation(), 4);
         assert_eq!(vka_rt_red_repeat(), 1);
+        assert!(!config_now().draw.tail_release);
+        compat(2, 1);
+        assert!(config_now().draw.tail_release);
+        compat(2, 0);
+        assert!(config_now().draw.tail_release);
     }
 
     fn config_now() -> PnEngineConfig {
         config(|c| *c).unwrap()
     }
 
-    fn compat(title: u64) {
-        // SAFETY: no driver tag.
-        unsafe { rt_gpu_hal::pn_compat_facts(1, 2, 3, 4, null(), title) };
-        vka_rt_config_apply_compat();
+    fn compat(title: u64, tail_release: u32) {
+        vka_rt_config_compat(1, 2, 3, 4, null(), title, tail_release);
     }
 
     #[test]

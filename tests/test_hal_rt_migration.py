@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 TRACK_B_C_FILES = (
     "vka_hal.c",
-    "vka_rt_config.c",
     "vka_framegen.c",
     "lsfg/lsfg_chain.c",
     "vka_dev.c",
@@ -118,7 +117,6 @@ class HalRtMigrationTests(unittest.TestCase):
         self.assertEqual(list_res.returncode, 0, list_res.stdout + list_res.stderr)
         migrated = [line.strip() for line in list_res.stdout.splitlines() if line.strip()]
         for required in (
-            "engine/gfx/vk_android/vka_rt_config.c",
             "engine/gfx/vk_android/vka_dev.c",
             "engine/gfx/vk_android/vka_present.c",
             "engine/gfx/vk_android/vka_pso.c",

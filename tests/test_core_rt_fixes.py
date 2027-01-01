@@ -18,7 +18,6 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNED_C_FILES = (
-    "engine/gfx/vk_android/vka_rt_config.c",
     "engine/gfx/vk_android/vka_present.c",
 )
 
@@ -101,6 +100,7 @@ class CoreRtStructuralTests(unittest.TestCase):
         reads = (ROOT / "crates/rt-vk-backend/src/runtime_config.rs").read_text(encoding="utf-8")
         for needle in (
             "fn vka_rt_config_init(baseline: u32, holds: u64)",
+            "fn vka_rt_config_compat(",
             "fn vka_rt_cfg() -> *const PnEngineConfig",
             "fn vka_rt_live() -> *mut PnLiveControls",
             "fn vka_rt_epoch_active(",
@@ -114,7 +114,7 @@ class CoreRtStructuralTests(unittest.TestCase):
                 sys.executable,
                 str(ROOT / "scripts/check_no_hotpath_env.py"),
                 "--paths",
-                "engine/gfx/vk_android/vka_rt_config.c",
+                "engine/gfx/vk_android/vka_dev.c",
             ],
             cwd=str(ROOT),
             capture_output=True,

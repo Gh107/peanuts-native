@@ -4,6 +4,7 @@ function	vka_rt_auto_key_set			moved	crates/rt-vk-backend/src/runtime_config.rs:
 function	vka_rt_cfg			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_cfg	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
 function	vka_rt_config_gpu_floor_beat_default			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_config_gpu_floor_beat_default	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
 function	vka_rt_config_init			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_config_init	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
+function	vka_rt_config_compat			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_config_compat	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
 function	vka_rt_debug_flags			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_debug_flags	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
 function	vka_rt_epoch_active			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_epoch_active	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
 function	vka_rt_fd_alias_enabled			moved	crates/rt-vk-backend/src/runtime_config.rs::vka_rt_fd_alias_enabled	crates/rt-vk-backend/src/runtime_config.rs::before_and_after_publication	
