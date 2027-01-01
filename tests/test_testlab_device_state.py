@@ -69,6 +69,12 @@ class DeviceStateParsingTests(unittest.TestCase):
         self.assertIsNone(testlab.parse_performance_mode("null\n"))
         self.assertIsNone(testlab.parse_performance_mode(""))
 
+    def test_dock_power(self):
+        from testlab.state import parse_battery_state
+        state = parse_battery_state("USB powered: false\nDock powered: true\nstatus: 3")
+        self.assertIs(state["powered"], True)
+        self.assertIs(state["charging"], False)
+
     def test_parse_battery_state(self):
         parsed = testlab.parse_battery_state(BATTERY_TEXT)
         self.assertEqual(parsed["battery_level"], 80)
