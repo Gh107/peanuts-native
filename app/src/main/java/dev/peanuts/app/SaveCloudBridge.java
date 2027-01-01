@@ -4,7 +4,6 @@ import android.content.Context;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -130,9 +129,9 @@ public final class SaveCloudBridge {
      * Unpacks a cloud ZIP safely (zip-slip refused) and restores it atomically through {@link SaveStore#restore},
      * which always backs up the current local save first ({@code -before-restore}).
      */
-    public static String importZip(Context c, String uid, String titleId, byte[] zipBytes) throws IOException {
+    public static String importZip(Context c, String uid, String titleId, File zipFile) throws IOException {
         if (titleId == null) throw new IOException("Invalid title ID.");
-        if (zipBytes == null || zipBytes.length == 0) throw new IOException("Cloud save archive is empty.");
+        if (zipFile == null || zipFile.length() == 0) throw new IOException("Cloud save archive is empty.");
         String upper = titleId.toUpperCase(Locale.ROOT);
         if (SaveUi.busy(upper)) throw new IOException("A save operation is already running.");
         Game g = findGame(c, upper);
@@ -142,14 +141,9 @@ public final class SaveCloudBridge {
         if (inUse(base, save)) throw new IOException("Stop the game before downloading a save.");
 
         File stageRoot = new File(new File(c.getApplicationContext().getFilesDir(), "cloud"), "import-" + upper + "-" + System.nanoTime());
-        File zipFile = new File(stageRoot, "cloud.zip");
         File unpackDir = new File(stageRoot, "unpacked");
         if (!unpackDir.mkdirs()) throw new IOException("Could not create import staging directory.");
         try {
-            try (FileOutputStream fos = new FileOutputStream(zipFile)) {
-                fos.write(zipBytes);
-                fos.getFD().sync();
-            }
             try (InputStream in = new FileInputStream(zipFile)) {
                 SaveZip.unpack(in, unpackDir);
             }

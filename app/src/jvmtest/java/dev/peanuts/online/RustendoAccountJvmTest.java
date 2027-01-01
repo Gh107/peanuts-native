@@ -259,7 +259,7 @@ public final class RustendoAccountJvmTest {
         AtomicInteger tokenMode = new AtomicInteger(0); // 0=normal, 1=upgrade ok, 2=upgrade fail
         AtomicInteger meMode = new AtomicInteger(0); // 0=normal, 1=scopes revoked activity
         AtomicInteger historyMode = new AtomicInteger(0); // 0=ok, 1=403 required_scope, 2=403 website-only
-        AtomicInteger saves403Mode = new AtomicInteger(0); // 0=ok, 1=403 WWW-Authenticate scope="saves"
+        AtomicInteger saves403Mode = new AtomicInteger(0); // 0=ok, 1=WWW-Authenticate, 2=JSON required_scope
         AtomicInteger presenceStatus = new AtomicInteger(-1);
         AtomicInteger allowOnline = new AtomicInteger(1);
         java.util.concurrent.atomic.AtomicBoolean unverified = new java.util.concurrent.atomic.AtomicBoolean();
@@ -434,6 +434,7 @@ public final class RustendoAccountJvmTest {
                     ex.sendResponseHeaders(200, -1);
                     ex.close();
                 } else if ("GET".equals(ex.getRequestMethod())) {
+                    check("identity".equals(ex.getRequestHeaders().getFirst("Accept-Encoding")), "download requests identity encoding");
                     if (saves403Mode.get() == 1) {
                         ex.getResponseHeaders().set("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"saves\"");
                         send(ex, 403, "{\"error\":\"insufficient_scope\"}");
@@ -644,8 +645,10 @@ public final class RustendoAccountJvmTest {
             check(listAns.ok(), "list saves ok");
             List<RustendoAccount.SaveMeta> metas = RustendoAccount.parseSavesList(listAns.reply.json);
             check(metas.size() == 1 && saveId.equals(metas.get(0).titleId) && "pn1:1700000000:abc:3:Thor".equals(metas.get(0).info), "save meta parsed");
-            RustendoAccount.BinaryResult dl = acct.downloadSave(uid, saveId);
-            check(dl.ok() && java.util.Arrays.equals(fakeZip, dl.data), "download save roundtrip");
+            java.nio.file.Files.write(stagedZip.toPath(), new byte[0]);
+            RustendoAccount.BinaryResult dl = acct.downloadSave(uid, saveId, stagedZip);
+            check(dl.ok() && java.util.Arrays.equals(fakeZip, java.nio.file.Files.readAllBytes(stagedZip.toPath())), "download save roundtrip");
+            check("pn1:1700000000:abc:3:Thor".equals(dl.info), "download preserves save metadata");
             RustendoAccount.BinaryResult deleted = acct.deleteSaveResult(uid, saveId);
             check(deleted.outcome == NextendoAccount.Outcome.OK && deleted.httpCode == 204, "delete preserves HTTP 204");
             check(RustendoAccount.parseSavesList(acct.listSaves(uid).reply.json).isEmpty(), "save deleted from list");
@@ -700,11 +703,16 @@ public final class RustendoAccountJvmTest {
                 acct.update(uid, false, rec -> rec.put(RustendoAccount.SCOPE, RustendoAccount.DEFAULT_SCOPES));
             }
 
-            // Binary /api/saves 403 with WWW-Authenticate fallback
-            saves403Mode.set(1);
-            RustendoAccount.BinaryResult missingSaves = acct.downloadSave(uid, saveId);
-            check(missingSaves.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && "saves".equals(missingSaves.requiredScope), "WWW-Auth saves fallback");
-            check(!acct.granted(uid, "saves"), "cached saves removed");
+            // A challenge in either the JSON body or the header must leave the staging file untouched.
+            for (int mode : new int[]{2, 1}) {
+                acct.update(uid, false, rec -> rec.put(RustendoAccount.SCOPE, RustendoAccount.DEFAULT_SCOPES));
+                saves403Mode.set(mode);
+                RustendoAccount.BinaryResult denied = acct.downloadSave(uid, saveId, stagedZip);
+                check(denied.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && denied.httpCode == 403
+                        && "saves".equals(denied.requiredScope), mode == 2 ? "GET JSON scope" : "GET WWW-Auth fallback");
+                check(!acct.granted(uid, "saves"), "cached saves removed");
+                check(java.util.Arrays.equals(fakeZip, java.nio.file.Files.readAllBytes(stagedZip.toPath())), "403 changed staged save");
+            }
             saves403Mode.set(0);
 
             // Pure parser edge cases: bare insufficient_scope, unknown/non-default scope, quoted error_description trap

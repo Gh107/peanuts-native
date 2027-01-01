@@ -61,8 +61,8 @@ public final class RustendoCloudBackend implements CloudSaveBackend {
         return Result.ok(out, r.httpCode);
     }
 
-    @Override public Result<byte[]> download(Context c, String uid, String titleId) {
-        RustendoProvider.CloudResult<byte[]> r = RustendoProvider.cloudDownload(c, uid, titleId);
+    @Override public Result<Void> download(Context c, String uid, String titleId, java.io.File target) {
+        RustendoProvider.CloudResult<Void> r = RustendoProvider.cloudDownload(c, uid, titleId, target);
         if (!r.ok) return Result.fail(r.outcome, r.httpCode, errorMessage(r.outcome, "download"));
         return Result.ok(r.value, r.httpCode);
     }

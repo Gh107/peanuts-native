@@ -798,9 +798,9 @@ public final class RustendoProvider implements OnlineProvider {
         return new CloudResult<>(true, out, a.outcome.name(), a.code(), a.requiredScope);
     }
 
-    public static CloudResult<byte[]> cloudDownload(Context c, String uid, String titleId) {
-        RustendoAccount.BinaryResult r = INSTANCE.core(c).downloadSave(uid, titleId);
-        return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode, r.requiredScope);
+    public static CloudResult<Void> cloudDownload(Context c, String uid, String titleId, java.io.File target) {
+        RustendoAccount.BinaryResult r = INSTANCE.core(c).downloadSave(uid, titleId, target);
+        return new CloudResult<>(r.ok(), null, r.outcome.name(), r.httpCode, r.requiredScope);
     }
 
     public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, java.io.File archive, String infoHeader) {

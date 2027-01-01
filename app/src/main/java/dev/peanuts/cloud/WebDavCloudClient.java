@@ -518,17 +518,18 @@ public final class WebDavCloudClient {
         }
     }
 
-    public byte[] download(String uid, String titleId, long maxBytes) throws IOException {
+    public void download(String uid, String titleId, long maxBytes, java.io.File target) throws IOException {
         if (!CloudSaveEntry.validTitleId(titleId)) throw new IllegalArgumentException("invalid title id");
-        long cap = Math.min(maxBytes > 0 ? maxBytes : MAX_SAVE_BYTES, Integer.MAX_VALUE);
+        long cap = maxBytes > 0 ? Math.min(maxBytes, MAX_SAVE_BYTES) : MAX_SAVE_BYTES;
         String url = dirUrl(uid) + "/" + titleId.toUpperCase(Locale.ROOT) + ".zip";
         HttpURLConnection h = open("GET", url);
         try {
+            h.setRequestProperty("Accept-Encoding", "identity");
             int code = h.getResponseCode();
             if (code == 401 || code == 403) throw new AuthException(code);
             if (code != 200) throw new IOException("GET HTTP " + code);
             try (InputStream in = h.getInputStream()) {
-                return readCapped(in, (int) cap);
+                CloudDownload.copy(in, target, h.getContentLengthLong(), cap);
             }
         } finally {
             h.disconnect();

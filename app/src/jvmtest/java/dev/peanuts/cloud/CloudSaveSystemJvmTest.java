@@ -168,10 +168,13 @@ public final class CloudSaveSystemJvmTest {
             fc.upload(UID, TID, archive, meta);
             List<CloudSaveEntry> list = fc.list(UID);
             check(list.size() == 1 && TID.equals(list.get(0).titleId) && H2.equals(list.get(0).sha256), "folder list");
-            check(Arrays.equals(zip, fc.download(UID, TID, 1024)), "folder download");
+            try (CloudDownload dl = new CloudDownload(tmp)) {
+                fc.download(UID, TID, 1024, dl.file);
+                check(Arrays.equals(zip, Files.readAllBytes(dl.file.toPath())), "folder download");
+            }
 
             boolean rejected = false;
-            try { fc.download("../escape", TID, 1024); } catch (IOException e) { rejected = true; }
+            try { fc.download("../escape", TID, 1024, archive); } catch (IOException e) { rejected = true; }
             check(rejected, "traversal uid rejected");
             boolean badTid = false;
             try { fc.upload(UID, "../../evil", archive, meta); } catch (IOException e) { badTid = true; }
@@ -338,7 +341,10 @@ public final class CloudSaveSystemJvmTest {
             List<CloudSaveEntry> listed = client.list(UID);
             check(listed.size() == 1 && TID.equals(listed.get(0).titleId) && H3.equals(listed.get(0).sha256)
                     && "Thor".equals(listed.get(0).deviceName), "webdav list + meta");
-            check(Arrays.equals(zip, client.download(UID, TID, 1024)), "webdav download");
+            try (CloudDownload dl = new CloudDownload(archive.getParentFile())) {
+                client.download(UID, TID, 1024, dl.file);
+                check(Arrays.equals(zip, Files.readAllBytes(dl.file.toPath())), "webdav download");
+            }
             int beforeList = zipDownloads.get();
             check(heads.get() == 0, "quoted listing needs no HEAD");
             headTag.set("\"v1\"");

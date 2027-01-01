@@ -12,8 +12,18 @@ TEST_DIR = ROOT / 'app/src/jvmtest/java/dev/peanuts/cloud'
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class CloudSavesJvm(unittest.TestCase):
+    def test_download_larger_than_heap_and_streaming_limits(self):
+        sources = [CLOUD / f for f in ('CloudDownload.java', 'CloudSaveEntry.java', 'CloudJson.java',
+                                       'WebDavCloudClient.java', 'FolderCloudClient.java')]
+        sources += [CLOUD.parent / 'online' / f for f in ('NextendoApi.java', 'NextendoJson.java')]
+        sources += [TEST_DIR / 'CloudDownloadJvmTest.java', TEST_DIR.parent / 'online/SaveDownloadHttp.java']
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, *sources], check=True)
+            subprocess.run(['java', '-Xmx16m', '-cp', d, 'dev.peanuts.cloud.CloudDownloadJvmTest', d], check=True)
+
     def test_cloud_save_system(self):
         srcs = [
+            CLOUD / 'CloudDownload.java',
             CLOUD / 'CloudJson.java',
             CLOUD / 'CloudSaveEntry.java',
             CLOUD / 'CloudSaveState.java',

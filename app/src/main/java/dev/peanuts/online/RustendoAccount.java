@@ -1013,20 +1013,18 @@ final class RustendoAccount {
     static final class BinaryResult {
         final NextendoAccount.Outcome outcome;
         final int httpCode;
-        final byte[] data;
         final String info;
         final String requiredScope;
-        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, byte[] data, String info) {
-            this(outcome, httpCode, data, info, null);
+        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, String info) {
+            this(outcome, httpCode, info, null);
         }
-        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, byte[] data, String info, String requiredScope) {
+        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, String info, String requiredScope) {
             this.outcome = outcome;
             this.httpCode = httpCode;
-            this.data = data;
             this.info = info;
             this.requiredScope = requiredScope;
         }
-        boolean ok() { return outcome == NextendoAccount.Outcome.OK && data != null; }
+        boolean ok() { return outcome == NextendoAccount.Outcome.OK; }
     }
 
     static boolean validSaveTitleId(String id) {
@@ -1056,9 +1054,9 @@ final class RustendoAccount {
         return out;
     }
 
-    private BinaryResult callSaveBytes(String uid, String method, String titleId, java.io.File body, String infoHeader) {
-        if (!granted(uid, SCOPE_SAVES)) return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
-        if (!validSaveTitleId(titleId)) return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null, null);
+    private BinaryResult callSaveBytes(String uid, String method, String titleId, java.io.File body, String infoHeader, java.io.File target) {
+        if (!granted(uid, SCOPE_SAVES)) return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null);
+        if (!validSaveTitleId(titleId)) return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null);
         String path = SAVES_PATH + "/" + titleId.toLowerCase(Locale.ROOT);
         Map<String, String> headers = null;
         if (infoHeader != null && !infoHeader.isEmpty() && infoHeader.length() <= 4096) {
@@ -1066,48 +1064,48 @@ final class RustendoAccount {
             headers.put(INFO_HEADER, infoHeader);
         }
         NextendoAccount.Answer t = token(uid, null);
-        if (!t.ok()) return new BinaryResult(t.outcome, t.code(), null, null);
+        if (!t.ok()) return new BinaryResult(t.outcome, t.code(), null);
         try {
-            NextendoApi.BinaryReply r = api.callBytes(method, path, t.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES);
+            NextendoApi.BinaryReply r = api.callBytes(method, path, t.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES, target);
             if (r.code == 401) {
                 NextendoAccount.Answer t2 = token(uid, t.token);
-                if (!t2.ok()) return new BinaryResult(t2.outcome, t2.code(), null, null);
-                r = api.callBytes(method, path, t2.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES);
+                if (!t2.ok()) return new BinaryResult(t2.outcome, t2.code(), null);
+                r = api.callBytes(method, path, t2.token, headers, body, "application/octet-stream", MAX_SAVE_BYTES, target);
             }
-            if (r.code == 429) return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null, null);
-            if (r.code == 401) return new BinaryResult(NextendoAccount.Outcome.SIGNED_OUT, 401, null, null);
+            if (r.code == 429) return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null);
+            if (r.code == 401) return new BinaryResult(NextendoAccount.Outcome.SIGNED_OUT, 401, null);
             if (r.code == 403) {
                 NextendoApi.Reply errReply = new NextendoApi.Reply(403, r.errorJson, null, r.wwwAuth);
                 String missing = parseMissingScope(errReply);
                 if (missing != null) {
                     removeCachedScope(uid, missing);
-                    return new BinaryResult(NextendoAccount.Outcome.MISSING_PERMISSION, 403, null, null, missing);
+                    return new BinaryResult(NextendoAccount.Outcome.MISSING_PERMISSION, 403, null, missing);
                 }
                 if (r.errorJson != null && "insufficient_scope".equals(errReply.error())) {
-                    return new BinaryResult(NextendoAccount.Outcome.REFUSED, 403, null, null);
+                    return new BinaryResult(NextendoAccount.Outcome.REFUSED, 403, null);
                 }
-                return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
+                return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null);
             }
-            if (r.code >= 500) return new BinaryResult(NextendoAccount.Outcome.UNAVAILABLE, r.code, null, null);
-            if (!r.ok()) return new BinaryResult(NextendoAccount.Outcome.REFUSED, r.code, null, null);
-            return new BinaryResult(NextendoAccount.Outcome.OK, r.code, r.body, r.infoHeader);
+            if (r.code >= 500) return new BinaryResult(NextendoAccount.Outcome.UNAVAILABLE, r.code, null);
+            if (!r.ok()) return new BinaryResult(NextendoAccount.Outcome.REFUSED, r.code, null);
+            return new BinaryResult(NextendoAccount.Outcome.OK, r.code, r.infoHeader);
         } catch (NextendoApi.Waiting e) {
-            return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null, null);
+            return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null);
         } catch (IOException e) {
             api.log.line(true, "rustendo save " + method + ": " + e.getClass().getSimpleName());
-            return new BinaryResult(NextendoAccount.Outcome.NETWORK, 0, null, null);
+            return new BinaryResult(NextendoAccount.Outcome.NETWORK, 0, null);
         }
     }
 
-    BinaryResult downloadSave(String uid, String titleId) {
-        return callSaveBytes(uid, "GET", titleId, null, null);
+    BinaryResult downloadSave(String uid, String titleId, java.io.File target) {
+        return callSaveBytes(uid, "GET", titleId, null, null, target);
     }
 
     BinaryResult uploadSaveResult(String uid, String titleId, java.io.File archive, String infoHeader) {
         if (archive == null || archive.length() == 0 || archive.length() > MAX_SAVE_BYTES) {
-            return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null, null);
+            return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null);
         }
-        return callSaveBytes(uid, "PUT", titleId, archive, infoHeader);
+        return callSaveBytes(uid, "PUT", titleId, archive, infoHeader, null);
     }
 
     NextendoAccount.Outcome uploadSave(String uid, String titleId, java.io.File archive, String infoHeader) {
@@ -1115,7 +1113,7 @@ final class RustendoAccount {
     }
 
     BinaryResult deleteSaveResult(String uid, String titleId) {
-        return callSaveBytes(uid, "DELETE", titleId, null, null);
+        return callSaveBytes(uid, "DELETE", titleId, null, null, null);
     }
 
     NextendoAccount.Outcome deleteSave(String uid, String titleId) {

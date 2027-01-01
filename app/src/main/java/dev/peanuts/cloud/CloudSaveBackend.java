@@ -63,7 +63,8 @@ public interface CloudSaveBackend {
     default Result<List<CloudSaveEntry>> listForTitle(Context c, String uid, String titleId) {
         return list(c, uid);
     }
-    Result<byte[]> download(Context c, String uid, String titleId);
+    /** Write only into a fresh caller-owned staging file. Restore only on success and discard the file on every exit. */
+    Result<Void> download(Context c, String uid, String titleId, java.io.File target);
     Result<Void> upload(Context c, String uid, String titleId, java.io.File archive, CloudSaveEntry meta);
     Result<Void> delete(Context c, String uid, String titleId);
     Result<Void> testConnection(Context c, String uid);

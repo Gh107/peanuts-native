@@ -222,12 +222,13 @@ public final class GameCloudSaveSheet {
         Context app = a.getApplicationContext();
         new Thread(() -> {
             String msg;
-            try {
-                CloudSaveBackend.Result<byte[]> dl = backend.download(app, uid, titleId);
+            try (CloudDownload download = new CloudDownload(app.getCacheDir())) {
+                CloudSaveBackend.Result<Void> dl = backend.download(app, uid, titleId, download.file);
                 if (!dl.ok) {
                     msg = dl.message;
                 } else {
-                    msg = SaveCloudBridge.importZip(app, uid, titleId, dl.value);
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    msg = SaveCloudBridge.importZip(app, uid, titleId, download.file);
                     SaveCloudBridge.LocalInfo after = SaveCloudBridge.inspect(app, uid, titleId);
                     CloudSaveLedger.recordSync(CloudSaveStore.ledgerFile(app, backend.id(), uid), titleId,
                             new CloudSaveState.LedgerEntry(after.sha256, remote.modifiedEpochSec, remote.sizeBytes,

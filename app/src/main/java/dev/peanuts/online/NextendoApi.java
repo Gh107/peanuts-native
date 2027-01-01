@@ -167,16 +167,14 @@ final class NextendoApi {
     /** A binary reply (used for cloud save archives). */
     static final class BinaryReply {
         final int code;
-        final byte[] body;
         final String infoHeader;
         final Map<String, Object> errorJson;
         final String wwwAuth;
-        BinaryReply(int code, byte[] body, String infoHeader) {
-            this(code, body, infoHeader, null, null);
+        BinaryReply(int code, String infoHeader) {
+            this(code, infoHeader, null, null);
         }
-        BinaryReply(int code, byte[] body, String infoHeader, Map<String, Object> errorJson, String wwwAuth) {
+        BinaryReply(int code, String infoHeader, Map<String, Object> errorJson, String wwwAuth) {
             this.code = code;
-            this.body = body;
             this.infoHeader = infoHeader;
             this.errorJson = errorJson;
             this.wwwAuth = wwwAuth;
@@ -186,7 +184,7 @@ final class NextendoApi {
 
     /** Binary request with optional bearer token, extra headers, request body, and capped response size. */
     BinaryReply callBytes(String method, String path, String bearer, Map<String, String> extraHeaders,
-                          java.io.File body, String contentType, int maxBytes) throws IOException {
+                          java.io.File body, String contentType, int maxBytes, java.io.File target) throws IOException {
         if (waiting()) throw new Waiting();
         if (bearer != null && !tokenReads(bearer)) throw new IOException("a token that does not read");
         HttpURLConnection h = (HttpURLConnection) new URL(base + path).openConnection();
@@ -203,6 +201,7 @@ final class NextendoApi {
                     if (e.getKey() != null && e.getValue() != null) h.setRequestProperty(e.getKey(), e.getValue());
                 }
             }
+            if (target != null) h.setRequestProperty("Accept-Encoding", "identity");
             if (body != null) {
                 h.setDoOutput(true);
                 h.setRequestProperty("Content-Type", contentType == null ? "application/octet-stream" : contentType);
@@ -215,28 +214,31 @@ final class NextendoApi {
                 long s = retryAfter(h.getHeaderField("Retry-After"), now());
                 wait.until(now() + s * 1000);
                 log.line(true, route(path) + ": rate limit, waiting " + s + " s");
-                return new BinaryReply(code, null, null);
+                return new BinaryReply(code, null);
             }
             String info = h.getHeaderField("x-save-info");
             if (code == 403) {
                 String wwwAuth = boundHeader(h.getHeaderField("WWW-Authenticate"), 512);
                 Map<String, Object> errJson = NextendoJson.object(read(h.getErrorStream()));
-                return new BinaryReply(code, null, info, errJson, wwwAuth);
+                return new BinaryReply(code, info, errJson, wwwAuth);
             }
             if (code < 200 || code >= 300 || "PUT".equals(method) || "DELETE".equals(method)) {
-                return new BinaryReply(code, null, info);
+                return new BinaryReply(code, info);
             }
-            if (h.getContentLengthLong() > maxBytes) {
-                throw new IOException("response exceeds limit");
-            }
-            try (InputStream in = h.getInputStream()) {
-                ByteArrayOutputStream b = new ByteArrayOutputStream();
+            if (target == null || code != 200) throw new IOException("no complete save response");
+            long expected = h.getContentLengthLong();
+            if (expected > maxBytes) throw new IOException("response exceeds limit");
+            try (InputStream in = h.getInputStream(); OutputStream out = java.nio.file.Files.newOutputStream(target.toPath())) {
                 byte[] buf = new byte[16_384];
-                for (int n; (n = in.read(buf)) > 0; ) {
-                    if (b.size() + n > maxBytes) throw new IOException("response exceeds limit");
-                    b.write(buf, 0, n);
+                long total = 0;
+                for (int n; (n = in.read(buf)) != -1; ) {
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    total += n;
+                    if (total > maxBytes) throw new IOException("response exceeds limit");
+                    out.write(buf, 0, n);
                 }
-                return new BinaryReply(code, b.toByteArray(), info);
+                if (total == 0 || (expected >= 0 && total != expected)) throw new IOException("incomplete save archive");
+                return new BinaryReply(code, info);
             }
         } catch (IOException e) {
             unansweredAt = Math.max(1, now());

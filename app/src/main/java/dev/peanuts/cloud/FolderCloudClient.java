@@ -119,13 +119,14 @@ public final class FolderCloudClient {
         }
     }
 
-    public byte[] download(String uid, String titleId, long maxBytes) throws IOException {
+    public void download(String uid, String titleId, long maxBytes, File target) throws IOException {
         if (!CloudSaveEntry.validTitleId(titleId)) throw new IOException("invalid title id");
         File f = fileIn(userDir(uid), titleId.toUpperCase(Locale.ROOT) + ".zip");
         if (!f.isFile()) throw new IOException("cloud save not found");
-        long cap = maxBytes > 0 ? maxBytes : MAX_SAVE_BYTES;
-        if (f.length() > cap) throw new IOException("cloud save exceeds limit");
-        return Files.readAllBytes(f.toPath());
+        long cap = maxBytes > 0 ? Math.min(maxBytes, MAX_SAVE_BYTES) : MAX_SAVE_BYTES;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            CloudDownload.copy(in, target, in.getChannel().size(), cap);
+        }
     }
 
     public void upload(String uid, String titleId, java.io.File archive, CloudSaveEntry meta) throws IOException {

@@ -51,9 +51,9 @@ public final class WebDavCloudBackend implements CloudSaveBackend {
         catch (IOException | RuntimeException e) { return Result.fail("network", 0, "Could not list WebDAV saves."); }
     }
 
-    @Override public Result<byte[]> download(Context c, String uid, String titleId) {
+    @Override public Result<Void> download(Context c, String uid, String titleId, java.io.File target) {
         if (!configured(c, uid)) return Result.fail("not_configured", 0, "WebDAV is not configured.");
-        try { return Result.ok(client(c).download(uid, titleId, maxSaveBytes())); }
+        try { client(c).download(uid, titleId, maxSaveBytes(), target); return Result.ok(null); }
         catch (WebDavCloudClient.AuthException e) { return Result.fail("auth", e.httpCode, "WebDAV sign-in failed."); }
         catch (IOException | RuntimeException e) { return Result.fail("network", 0, "Could not download WebDAV save."); }
     }
