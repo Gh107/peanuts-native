@@ -235,3 +235,161 @@ fn reader_releases_views_and_rejects_damage() {
     drop(view);
     fs::remove_file(path).unwrap();
 }
+
+#[cfg(feature = "compact")]
+#[test]
+fn compact_shares_equal_blocks_without_changing_snapshot() {
+    const CHUNK: usize = 65536;
+    let mut b = fixture_data(&vec![42; 2 * CHUNK]);
+    let m = format::u64_at(&b, 72) as usize;
+    let i = format::u64_at(&b, 88) as usize;
+    // Split the fixture's single extent into two physical blocks.
+    b.splice(i + 32..i + 32, [0; 16]);
+    let len = b.len();
+    long(&mut b, 16, len as u64);
+    long(&mut b, 96, 2);
+    long(&mut b, 104, (i + 48) as u64);
+    b.copy_within(m + 244..m + 250, m + 248);
+    for (at, value) in [
+        (28, 2),
+        (64, 248),
+        (140, 2),
+        (192, 248),
+        (216, 253),
+        (244, 1),
+    ] {
+        word(&mut b, m + at, value);
+    }
+    for id in 0..2 {
+        let at = i + 24 * id;
+        long(&mut b, at, (DATA + id * CHUNK) as u64);
+        word(&mut b, at + 8, CHUNK as u32);
+        word(&mut b, at + 12, CHUNK as u32);
+        word(&mut b, at + 20, (id * 4) as u32);
+    }
+    seal(&mut b);
+    let dir = std::env::temp_dir().join(format!("nx-share-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("in.nx");
+    let output = dir.join("out.nx");
+    fs::write(&input, &b).unwrap();
+    let mut calls = 0;
+    let out = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&output)
+        .unwrap();
+    format::compact::compact(File::open(&input).unwrap(), out, |_, _| {
+        calls += 1;
+        Ok(0)
+    })
+    .unwrap();
+    let smaller = fs::read(&output).unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(format::u64_at(&smaller, 96), 1);
+    assert_eq!(format::u64_at(&smaller, 112), 16);
+    assert_eq!(&smaller[120..152], &b[120..152]);
+    let m = format::u64_at(&smaller, 72) as usize;
+    assert_eq!(&smaller[m + 240..m + 248], &[0; 8]);
+    assert!(smaller.len() + CHUNK <= b.len());
+    // Dense compaction instead supplies the complete contiguous run to
+    // the encoder, including both halves and all eight CRC slices.
+    let out = File::options()
+        .read(true)
+        .write(true)
+        .truncate(true)
+        .open(&output)
+        .unwrap();
+    format::compact::rewrite(File::open(&input).unwrap(), out, true, |bytes, _| {
+        assert_eq!(bytes.len(), 2 * CHUNK);
+        Ok(0)
+    })
+    .unwrap();
+    let grouped = fs::read(&output).unwrap();
+    assert_eq!(format::u64_at(&grouped, 96), 1);
+    assert_eq!(format::u64_at(&grouped, 112), 32);
+    // A shared reference in the deduplicated result must stay shared.
+    fs::write(&input, &smaller).unwrap();
+    let out = File::options()
+        .read(true)
+        .write(true)
+        .truncate(true)
+        .open(&output)
+        .unwrap();
+    format::compact::rewrite(File::open(&input).unwrap(), out, true, |bytes, _| {
+        assert_eq!(bytes.len(), CHUNK);
+        Ok(0)
+    })
+    .unwrap();
+    assert_eq!(fs::read(&output).unwrap(), smaller);
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(feature = "compact")]
+#[test]
+fn compact_checks_blocks_encoder_and_file_digests() {
+    use format::compact::compact;
+    let dir = std::env::temp_dir().join(format!("nx-compact-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("input.nx");
+    let output = dir.join("output.nx");
+    let run_mode = |b: &[u8], value, dense| {
+        fs::write(&input, b).unwrap();
+        let out = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&output)
+            .unwrap();
+        let result =
+            format::compact::rewrite(File::open(&input).unwrap(), out, dense, |_, frame| {
+                let encoded = [40, 181, 47, 253, 96, 0, 255, 3, 0, 8, value];
+                frame[..encoded.len()].copy_from_slice(&encoded);
+                Ok(encoded.len())
+            });
+        let bytes = fs::read(&output).unwrap();
+        fs::remove_file(&output).unwrap();
+        result.map(|_| bytes)
+    };
+    let run = |b: &[u8], value| run_mode(b, value, false);
+    let mut src = fixture_data(&[7; 65536]);
+    long(&mut src, 216, 42);
+    seal(&mut src);
+    src.extend([0; 32]);
+    let smaller = run(&src, 7).unwrap();
+    // With one block, dense mode must preserve the name pool at offset 244.
+    assert_eq!(run_mode(&src, 7, true).unwrap(), smaller);
+    assert!(smaller.len() < src.len() - 65536 + 32);
+    assert_eq!(format::u64_at(&smaller, 216), 0);
+    assert_eq!(&smaller[..256], &smaller[4096..4096 + 256]);
+    assert_eq!(&smaller[120..184], &src[120..184]);
+    assert_eq!(run(&smaller, 7).unwrap(), smaller);
+    assert!(
+        run(&src, 8)
+            .unwrap_err()
+            .to_string()
+            .contains("changed a block")
+    );
+    src[DATA] ^= 1;
+    assert!(run(&src, 7).unwrap_err().to_string().contains("CRC-32C"));
+    let checks = format::u64_at(&src, 104) as usize;
+    let crc = crc32c(&src[DATA..DATA + format::SLICE]);
+    word(&mut src, checks, crc);
+    seal(&mut src);
+    // With matching CRCs, retaining the altered raw bytes must still fail SHA.
+    fs::write(&input, &src).unwrap();
+    let out = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&output)
+        .unwrap();
+    let err = compact(File::open(&input).unwrap(), out, |_, _| Ok(0)).unwrap_err();
+    assert!(err.to_string().contains("digest mismatch"), "{err}");
+    fs::remove_file(input).unwrap();
+    fs::remove_file(output).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

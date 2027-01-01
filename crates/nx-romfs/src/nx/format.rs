@@ -11,6 +11,8 @@ use std::{
 };
 
 mod catalog;
+#[cfg(feature = "compact")]
+pub(super) mod compact;
 pub use catalog::{Display, Snapshot, SnapshotType};
 
 pub(crate) const FILE_HASHES: u32 = 0x504e0001;
@@ -151,7 +153,10 @@ fn header(f: &File) -> io::Result<[u8; 256]> {
 
 impl Archive {
     pub fn read(f: &File) -> io::Result<Self> {
-        let h = header(f)?;
+        Self::read_generation(f, header(f)?)
+    }
+
+    fn read_generation(f: &File, h: [u8; 256]) -> io::Result<Self> {
         // Bound allocations even for sparse files with hostile count fields.
         let load = |pos, limit| region(f, u64_at(&h, pos), u64_at(&h, pos + 8), limit);
         let cat = load(24, 16 << 20)?;
