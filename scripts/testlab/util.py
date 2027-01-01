@@ -81,8 +81,11 @@ def _run_logged(
             f"cannot run {cmd[0]!r}: {exc}; check `testlab.py doctor`"
         ) from exc
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+        def partial(stream: bytes | str | None) -> str:
+            return stream.decode("utf-8", errors="replace") if isinstance(stream, bytes) else stream or ""
+
+        stdout = partial(exc.stdout)
+        stderr = partial(exc.stderr)
         _write_log(log_path, stdout + stderr + f"\n[timeout after {timeout}s]\n")
         return subprocess.CompletedProcess(cmd, 124, stdout, stderr)
     except OSError as exc:

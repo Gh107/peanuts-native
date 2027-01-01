@@ -772,6 +772,19 @@ class CliHelpTests(unittest.TestCase):
 
 
 class JudgeClientTimeoutTests(unittest.TestCase):
+    def test_timeout_output(self):
+        from testlab import util
+        from unittest.mock import patch
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "build.log"
+            error = subprocess.TimeoutExpired("build", 2, output=b"step\n", stderr=b"error\xe2")
+            with patch.object(util, "_run_capture", side_effect=error):
+                result = util._run_logged(["build"], log, env={}, timeout=2)
+            self.assertEqual(result.returncode, 124)
+            self.assertIn("step\nerror\ufffd", log.read_text(encoding="utf-8"))
+
     def test_timeout_exits_2_with_testlab_message(self):
         stderr = io.StringIO()
         with (
