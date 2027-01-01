@@ -50,6 +50,7 @@ fn code_of_tag(tag: &[u8]) -> Option<&'static CStr> {
     let (mut script, mut region) = (&b""[..], &b""[..]);
     for part in parts {
         match part.len() {
+            1 => break,
             4 if script.is_empty() && region.is_empty() => script = part,
             2 | 3 if region.is_empty() => region = part,
             _ => {}
@@ -264,6 +265,13 @@ mod tests {
         ] {
             assert_eq!(asked(tag), None, "{tag}");
         }
+    }
+
+    #[test]
+    fn locale_extension() {
+        assert_eq!(asked("en-u-ca-gregory"), Some("en-US"));
+        assert_eq!(asked("zh-x-hk"), Some("zh-Hans"));
+        assert_eq!(asked("fr-CA-u-nu-latn"), Some("fr-CA"));
     }
 
     #[test]
