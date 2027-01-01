@@ -179,7 +179,7 @@ impl PnGamepadMap {
         let Some(eq) = entry.iter().position(|&c| c == b'=') else {
             return false;
         };
-        let (from, to) = (&entry[..eq], &entry[eq + 1..]);
+        let (from, to) = (entry[..eq].trim_ascii(), entry[eq + 1..].trim_ascii());
         let button = if to == b"NONE" {
             Some(0)
         } else {
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(parse(b""), (PnGamepadMap::default(), 0, &[][..]));
         assert_eq!(parse(b" ,, "), (PnGamepadMap::default(), 0, &[][..]));
         assert_eq!(parse(b"BUTTON_A").2, b"BUTTON_A");
-        assert_eq!(parse(b"BUTTON_A=A ").2, b"BUTTON_A=A ");
+        assert_eq!(parse(b"BUTTON_A=A ").1, 1);
     }
 
     #[test]
@@ -601,6 +601,15 @@ mod tests {
         // SAFETY: as above.
         unsafe { pn_hz_gamepad_map_over(&mut m, std::ptr::null(), std::ptr::null()) };
         assert_eq!(m, PnGamepadMap::default());
+    }
+
+    #[test]
+    fn mapping_spaces() {
+        assert_eq!(
+            parse(b" BUTTON_A = X , BUTTON_B= Y "),
+            parse(b"BUTTON_A=X,BUTTON_B=Y")
+        );
+        assert_eq!(parse(b"BUTTON_A = bad").1, 0);
     }
 
     #[test]
