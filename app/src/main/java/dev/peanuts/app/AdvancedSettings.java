@@ -137,7 +137,7 @@ public final class AdvancedSettings {
         for (Map.Entry<String, String> entry : parsed.entrySet()) {
             String name = entry.getKey();
             String value = entry.getValue();
-            if (GameActivity.PROTECTED.contains(name) || dev.peanuts.online.OnlineEnv.launcherOnly(name)) continue;
+            if (GameActivity.isProtectedKey(name)) continue;
             AdvancedTable.Row r = AdvancedTable.find(rows, name);
             if (r == null || !r.editable() || !r.forGame(titleId) || !r.accepts(value)) continue;
             e.putString(key(name, titleId), value);

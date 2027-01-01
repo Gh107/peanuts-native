@@ -27,6 +27,7 @@ import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
 import dev.peanuts.ui.ThemeParts;
+import dev.peanuts.ui.Toasts;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -116,16 +117,16 @@ final class AdvancedPage {
         siLp.setMarginEnd(PUi.dp(a, 10));
         searchBar.addView(searchIcon, siLp);
 
-        EditText searchInput = new EditText(a);
-        searchInput.setHint("Search settings, symptoms, or switch names");
-        searchInput.setTextSize(15);
-        searchInput.setTextColor(PUi.col(a, R.color.pn_text));
-        searchInput.setHintTextColor(PUi.col(a, R.color.pn_text_2));
-        searchInput.setBackground(null);
-        searchInput.setSingleLine(true);
-        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        searchInput.setMinHeight(PUi.dp(a, 44));
-        searchBar.addView(searchInput, PUi.weight());
+        EditText q = new EditText(a);
+        q.setHint("Search settings, symptoms, or switch names");
+        q.setTextSize(15);
+        q.setTextColor(PUi.col(a, R.color.pn_text));
+        q.setHintTextColor(PUi.col(a, R.color.pn_text_2));
+        q.setBackground(null);
+        q.setSingleLine(true);
+        q.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        q.setMinHeight(PUi.dp(a, 44));
+        searchBar.addView(q, PUi.weight());
 
         ImageView clearBtn = new ImageView(a);
         clearBtn.setImageDrawable(PUi.icon(a, R.drawable.ic_close, R.color.pn_text_2));
@@ -136,8 +137,8 @@ final class AdvancedPage {
         clearBtn.setVisibility(View.GONE);
         clearBtn.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, Color.TRANSPARENT, PUi.dp(a, 999), 0, 0));
         clearBtn.setOnClickListener(Feel.button(v -> {
-            searchInput.setText("");
-            searchInput.requestFocus();
+            q.setText("");
+            q.requestFocus();
         }));
         searchBar.addView(clearBtn, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
         PUi.add(content, searchBar, 8);
@@ -294,7 +295,7 @@ final class AdvancedPage {
 
         refreshList[0] = () -> {
             list.removeAllViews();
-            String query = searchInput.getText().toString().trim();
+            String query = q.getText().toString().trim();
             clearBtn.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
 
             boolean allowDev = mode == MODE_DEVELOPER;
@@ -376,7 +377,7 @@ final class AdvancedPage {
             }
         };
 
-        searchInput.addTextChangedListener(new TextWatcher() {
+        q.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
@@ -620,7 +621,7 @@ final class AdvancedPage {
                     AdvancedSettings.applyPreset(a, titleId, preset);
                     if (parentDialog != null && parentDialog.isShowing()) parentDialog.dismiss();
                     refresh.run();
-                    Toast.makeText(a, preset.title + " applied", Toast.LENGTH_SHORT).show();
+                    Toasts.makeText(a, preset.title + " applied", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -666,7 +667,7 @@ final class AdvancedPage {
             a.startActivityForResult(i, REQ_EXPORT_ENV);
         } catch (ActivityNotFoundException | SecurityException e) {
             clearPendingExport(a);
-            Toast.makeText(a, "This device has no file picker to save with.", Toast.LENGTH_LONG).show();
+            Toasts.makeText(a, "This device has no file picker to save with.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -685,7 +686,7 @@ final class AdvancedPage {
         try {
             a.startActivity(Intent.createChooser(send, "Share " + fileName));
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(a, "No app on this device can share text.", Toast.LENGTH_LONG).show();
+            Toasts.makeText(a, "No app on this device can share text.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -704,7 +705,7 @@ final class AdvancedPage {
             a.startActivityForResult(i, REQ_IMPORT_ENV);
         } catch (ActivityNotFoundException | SecurityException e) {
             clearPendingImport(a);
-            Toast.makeText(a, "This device has no file picker to open with.", Toast.LENGTH_LONG).show();
+            Toasts.makeText(a, "This device has no file picker to open with.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -728,9 +729,9 @@ final class AdvancedPage {
             try (OutputStream out = a.getContentResolver().openOutputStream(uri, "wt")) {
                 if (out == null) throw new IOException("no output stream");
                 out.write(text.getBytes(StandardCharsets.UTF_8));
-                Toast.makeText(a, "Saved " + fileName, Toast.LENGTH_SHORT).show();
+                Toasts.makeText(a, "Saved " + fileName, Toast.LENGTH_SHORT).show();
             } catch (IOException | SecurityException | UnsupportedOperationException | IllegalArgumentException e) {
-                Toast.makeText(a, "Could not save " + fileName + ".", Toast.LENGTH_LONG).show();
+                Toasts.makeText(a, "Could not save " + fileName + ".", Toast.LENGTH_LONG).show();
             }
             return true;
         }
@@ -751,7 +752,7 @@ final class AdvancedPage {
                 int n;
                 while ((n = in.read(chunk)) != -1) {
                     if (buf.size() + n > MAX_IMPORT_BYTES) {
-                        Toast.makeText(a, "File is too large for env.txt import (256 KiB limit).", Toast.LENGTH_LONG).show();
+                        Toasts.makeText(a, "File is too large for env.txt import (256 KiB limit).", Toast.LENGTH_LONG).show();
                         return true;
                     }
                     buf.write(chunk, 0, n);
@@ -759,7 +760,7 @@ final class AdvancedPage {
                 String text = buf.toString(StandardCharsets.UTF_8.name());
                 if (text.startsWith("\uFEFF")) text = text.substring(1);
                 if (text.trim().isEmpty()) {
-                    Toast.makeText(a, "The selected file is empty.", Toast.LENGTH_SHORT).show();
+                    Toasts.makeText(a, "The selected file is empty.", Toast.LENGTH_SHORT).show();
                     return true;
                 }
                 Runnable onDone = refresh != null ? refresh : () -> {
@@ -767,7 +768,7 @@ final class AdvancedPage {
                 };
                 showImportPreviewSheet(a, text, titleId, scopeName, onDone);
             } catch (IOException | SecurityException | UnsupportedOperationException | IllegalArgumentException e) {
-                Toast.makeText(a, "Could not read the selected file.", Toast.LENGTH_LONG).show();
+                Toasts.makeText(a, "Could not read the selected file.", Toast.LENGTH_LONG).show();
             }
             return true;
         }
@@ -853,7 +854,7 @@ final class AdvancedPage {
             s.setPositiveButton("Import", (d, w) -> {
                 int written = AdvancedSettings.importEnvLines(a, titleId, scopedValid);
                 refresh.run();
-                Toast.makeText(a, written == 1 ? "Imported 1 override" : "Imported " + written + " overrides", Toast.LENGTH_SHORT).show();
+                Toasts.makeText(a, written == 1 ? "Imported 1 override" : "Imported " + written + " overrides", Toast.LENGTH_SHORT).show();
             });
         }
         s.show();
@@ -881,7 +882,7 @@ final class AdvancedPage {
         ClipboardManager cm = c.getSystemService(ClipboardManager.class);
         if (cm != null && text != null && !text.isEmpty()) {
             cm.setPrimaryClip(ClipData.newPlainText(label, text));
-            Toast.makeText(c, toast, Toast.LENGTH_SHORT).show();
+            Toasts.makeText(c, toast, Toast.LENGTH_SHORT).show();
         }
     }
 

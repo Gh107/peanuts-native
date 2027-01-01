@@ -17,6 +17,7 @@ import dev.peanuts.ui.Feel;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
 import dev.peanuts.ui.ThemeParts;
+import dev.peanuts.ui.Toasts;
 
 import java.util.List;
 import java.util.Map;
@@ -523,7 +524,7 @@ final class AdvancedRowView extends LinearLayout {
                     } else if (row.accepts(v)) {
                         AdvancedSettings.set(activity, row.name, titleId, v);
                     } else {
-                        Toast.makeText(activity, "This switch does not accept that value", Toast.LENGTH_SHORT).show();
+                        Toasts.makeText(activity, "This switch does not accept that value", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     refreshState();
