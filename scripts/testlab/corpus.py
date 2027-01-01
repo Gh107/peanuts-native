@@ -357,7 +357,17 @@ def load_baseline(path: Path, frames: list[Frame], now: dict, env: dict[str, str
             raise InputError(f"{path}: {key} {then.get(key)!r}, this run {now[key]!r}: save a baseline for it")
     if data.get("env") != env:
         print(f"other settings than the baseline's: {data.get('env')} then, {env} now", flush=True)
-    have = {r["frame"]: r for r in data.get("results") or []}
+    results = data.get("results")
+    if not isinstance(results, list):
+        raise InputError(f"{path}: expected a list of baseline results")
+    have = {}
+    for row in results:
+        if not isinstance(row, dict) or not isinstance(row.get("frame"), str):
+            raise InputError(f"{path}: missing or invalid baseline frame")
+        frame = row["frame"]
+        if frame in have:
+            raise InputError(f"{path}: duplicate baseline frame {frame}")
+        have[frame] = row
     gone = sorted(set(have) - {f.id for f in frames})
     if gone:
         print(f"in the baseline, not in this corpus: {', '.join(gone)}", flush=True)
