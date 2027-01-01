@@ -6,6 +6,8 @@ package dev.peanuts.app;
  */
 public final class GameLanguageJvmTest {
     public static void main(String[] a) {
+        if (!"fr".equals(GameLanguage.code("fr-u-ca-gregory")) || !"fr-CA".equals(GameLanguage.code("fr-CA-u-ca-gregory")))
+            throw new AssertionError("calendar extension changed the region");
         for (String arg : a) {
             String[] f = arg.split(" ", 3);   // #639
             String choice = f[0].equals("-") ? null : f[0], tag = f.length > 1 ? f[1] : "";
