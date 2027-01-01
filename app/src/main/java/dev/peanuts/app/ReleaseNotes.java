@@ -38,7 +38,7 @@ final class ReleaseNotes {
     }
 
     private static final int MAX = 20000;   // a body longer than this is cut (GitHub allows 125,000 characters)
-    private static final Pattern HEADING = Pattern.compile("(#{1,6})\\s+(.*?)\\s*#*\\s*");
+    private static final Pattern HEADING = Pattern.compile("(#{1,6})\\s+(.*?)(?:\\s+#+)?\\s*");
     private static final Pattern BULLET = Pattern.compile("(\\s*)[-*+]\\s+(.*)");
     private static final Pattern NUMBER = Pattern.compile("(\\s*)(\\d{1,9})([.)])\\s+(.*)");
     private static final Pattern IMG_TAG = Pattern.compile("(?is)<img\\b[^>]*>");
