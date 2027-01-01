@@ -68,6 +68,17 @@ class Library(unittest.TestCase):
         after = method(self.src, 'private void afterRender(')
         self.assertIn('keep.startsWith("chip:")) v = keyed.containsKey("chip:" + filter) ? keyed.get("chip:" + filter) : firstCover;', after)
 
+    def test_done_not_ready_ondevice_card_is_stopped_not_building(self):
+        self.assertIn('boolean pcStopped = pc != null && HomeFilters.isStoppedCard(pc.getTag());', self.render)
+        self.assertIn('+ (pcStopped ? 1 : 0);', self.render)
+        sig = method(self.src, 'private String signature(')
+        self.assertIn('HomeFilters.isStoppedCard(pc.getTag())', sig)
+        ondevice = (REPO / 'app/src/ondevice/java/dev/peanuts/app/Ondevice.java').read_text(encoding='utf-8')
+        self.assertIn('boolean doneNotReady = "done".equals(st) && !ready;', ondevice)
+        self.assertIn('view.setTag(doneNotReady ? dev.peanuts.ui.HomeFilters.CARD_STOPPED : null);', ondevice)
+        self.assertIn('go.setEnabled(dev.peanuts.ui.HomeFilters.prepareEnabled(st, job.apkChanged(), ready));', ondevice)
+        self.assertIn('picked(job.dump(), job.titleId(), false, null, true, false, false);', ondevice)
+
 
 if __name__ == '__main__':
     unittest.main()

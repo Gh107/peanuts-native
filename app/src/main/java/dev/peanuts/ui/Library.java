@@ -1455,7 +1455,8 @@ public final class Library {
         if (b != null) pc = null;   // BuildPipeline owns this build: never show the legacy Ondevice card alongside or in its place
         boolean buildCard = b != null && !(b.step.equals("prepare") && pc != null && !b.failed);   // during Prepare upstream's own card is the card
         List<BuildQueue.Item> waiting = queueWaiting(), stoppedQ = queueStopped();   // the build queue's other games (issue #348): Up next, and the ones it stopped
-        int building = (pc != null ? 1 : 0) + (buildCard ? 1 : 0) + waiting.size() + stoppedQ.size(), stopped = stoppedQ.size() + (buildCard && b.failed ? 1 : 0);
+        boolean pcStopped = pc != null && HomeFilters.isStoppedCard(pc.getTag());
+        int building = (pc != null ? 1 : 0) + (buildCard ? 1 : 0) + waiting.size() + stoppedQ.size(), stopped = stoppedQ.size() + (buildCard && b.failed ? 1 : 0) + (pcStopped ? 1 : 0);
         String builds = HomeFilters.buildTab(building, stopped);
         if (building == 0 && filter == BUILDING) filter = ALL;   // the last job finished: the filter goes away
         if (building == stopped) ScreensOff.hide();   // nothing builds any more: the screens come back by themselves
@@ -1672,7 +1673,7 @@ public final class Library {
                 .append('|').append(Pads.connected(a)).append(Pads.style(a))
                 .append('|').append(all).append(',').append(ready).append(',').append(toBuild).append(',').append(noProfile).append(',').append(building)
                 .append('|').append(scanning ? PeanutsPrefs.roots(a).size() : -1).append('|').append(PeanutsPrefs.gameDirs(a))
-                .append('|').append(pc == null ? 0 : System.identityHashCode(pc)).append('|').append(buildCard)
+                .append('|').append(pc == null ? 0 : System.identityHashCode(pc)).append(pc != null && HomeFilters.isStoppedCard(pc.getTag()) ? 'S' : '-').append('|').append(buildCard)
                 .append('|').append(dev.peanuts.build.Kits.unsignedState(a)).append(',').append(pnkGen);   // the covers' Unsigned kit mark (a pack's own record changes only with a build, which draws again)
         if (b != null) s.append('|').append(b.id).append(',').append(b.step).append(',').append(b.failed).append(',').append(b.code).append(',').append(b.error.hashCode());
         for (Row r : show) {

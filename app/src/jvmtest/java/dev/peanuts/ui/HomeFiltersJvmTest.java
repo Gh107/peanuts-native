@@ -61,6 +61,18 @@ public final class HomeFiltersJvmTest {
         check("no row: L/R stay", HomeFilters.step(ALL, readyOnly, 1) + "," + HomeFilters.step(ALL, readyOnly, -1), ALL + "," + ALL);
         check("one build only: R goes to Building and back", HomeFilters.step(HomeFilters.step(ALL, HomeFilters.chips(1, 0, 0, 0), 1), HomeFilters.chips(1, 0, 0, 0), 1), ALL);
 
+        // done-not-ready ondevice card: stays enabled to recover and counts as stopped, not building
+        check("stopped card tag matches", HomeFilters.isStoppedCard(HomeFilters.CARD_STOPPED), true);
+        check("null tag is not stopped", HomeFilters.isStoppedCard(null), false);
+        check("other tag is not stopped", HomeFilters.isStoppedCard("other"), false);
+        check("done and not ready enables Prepare again", HomeFilters.prepareEnabled("done", false, false), true);
+        check("done and apk changed enables action", HomeFilters.prepareEnabled("done", true, false), true);
+        check("done and ready stays disabled", HomeFilters.prepareEnabled("done", false, true), false);
+        check("running stays enabled for Pause", HomeFilters.prepareEnabled("running", false, false), true);
+        check("failed stays enabled for Retry", HomeFilters.prepareEnabled("failed", false, false), true);
+        check("done-not-ready card alone shows Stopped 1", HomeFilters.buildTab(1, HomeFilters.isStoppedCard(HomeFilters.CARD_STOPPED) ? 1 : 0), "Stopped 1");
+        check("done-not-ready card beside queued item shows Building 1", HomeFilters.buildTab(2, HomeFilters.isStoppedCard(HomeFilters.CARD_STOPPED) ? 1 : 0), "Building 1");
+
         System.out.println("ok " + n);
     }
 }

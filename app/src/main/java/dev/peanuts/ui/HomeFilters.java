@@ -5,8 +5,11 @@ package dev.peanuts.ui;
  * has them all (All would only repeat its number). The Building chip is as before: it shows while something builds, and then the row shows with it.
  * Plain Java, no Android (HomeFiltersJvmTest, tests/test_home_filters.py).
  */
-final class HomeFilters {
+public final class HomeFilters {
     private HomeFilters() {}
+
+    /** View tag set on an ondevice card whose job is done while its pack is not ready. */
+    public static final String CARD_STOPPED = "done_not_ready";
 
     /** Library's filters, in its order */
     static final int ALL = 0, BUILDING = 1, READY = 2, BUILD = 3, NO_PROFILE = 4;
@@ -26,6 +29,14 @@ final class HomeFilters {
 
     /** The Building tab's words: what builds or waits, or what stopped (failed, or stopped by the player) when nothing does. The tab holds the cards of both */
     static String buildTab(int builds, int stopped) { return builds > stopped ? "Building " + (builds - stopped) : "Stopped " + stopped; }
+
+    /** Whether a progress card's tag marks a finished job whose pack still needs attention. */
+    public static boolean isStoppedCard(Object tag) { return CARD_STOPPED.equals(tag); }
+
+    /** Whether the progress card's primary action stays enabled (including done jobs whose pack is not ready). */
+    public static boolean prepareEnabled(String state, boolean apkChanged, boolean ready) {
+        return !"done".equals(state) || apkChanged || !ready;
+    }
 
     /** The filter Home shows: the chosen one while it has a chip, else All */
     static int shown(int filter, boolean[] chips) {

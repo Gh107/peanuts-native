@@ -195,6 +195,7 @@ public final class Ondevice {
         public Job job;
         private String placedFor;   // which job (dump and pack) the list was last built for
         private boolean shown;   // whether show() put the card up (the view itself may be hidden by Home's setup page, SetupPage.chrome)
+        private boolean wasDoneNotReady;   // last shown state of done && !ready, so Library refreshes when it flips
         private String metaLine;   // the game's version and publisher from its .nup, shown before the state
         boolean jobAlive;   // the service said its worker runs this job
         boolean moddedAlive;   // the service said its worker runs a build with code mods, which is not this panel's job (onMessage): no background job is started beside it
@@ -447,9 +448,14 @@ public final class Ondevice {
             // Read from the view, every tick and progress message took the hidden card for a new one and rebuilt Home (a.refresh), once a second or more,
             // and the setup page lost the taps on its buttons after an update that left a build job behind
             boolean was = shown;
-            if (job == null || ready && s.listed != null) { keepScreen(false); view.setVisibility(View.GONE); shown = false; placedFor = null; if (was) a.refresh(); return; }
+            if (job == null || ready && s.listed != null) { keepScreen(false); view.setVisibility(View.GONE); view.setTag(null); shown = false; wasDoneNotReady = false; placedFor = null; if (was) a.refresh(); return; }
             if (!was) view.setVisibility(View.VISIBLE);
             shown = true;
+            String st = job.state();
+            boolean doneNotReady = "done".equals(st) && !ready;
+            boolean stoppedChanged = was && doneNotReady != wasDoneNotReady;
+            wasDoneNotReady = doneNotReady;
+            view.setTag(doneNotReady ? dev.peanuts.ui.HomeFilters.CARD_STOPPED : null);
             // The list puts this card where its game's card would be. When the card switches to another game's job, the list has to be rebuilt too.
             // That happens after an APK update: the card first shows another game's finished job, then a background shader update takes it over,
             // and without a rebuild the card stays in the first game's spot, hiding that game's card while the updated game shows twice
@@ -465,8 +471,9 @@ public final class Ondevice {
                     metaLine = m.line();
                     if (metaLine != null) show();
                 });
+            } else if (stoppedChanged) {
+                a.refresh();
             }
-            String st = job.state();
             String sim = "fake".equals(BuildConfig.NX_PACK_ENGINE) ? ", simulated build" : "";   // build text in the player's words (0.1.8)
             head.setText(job.name());
             String n = job.name().trim();
@@ -489,7 +496,7 @@ public final class Ondevice {
             boolean noFix = notIncluded != null || failed && PrepareText.FIX_NONE.equals(job.fix());   // nothing in this app can make it work: no Retry that cannot succeed
             boolean broken = failed && !alive && job.brokenApk(Job.installed(a));   // this app build cannot do it: no Retry until another install; an older pack may still play
             go.setText(running ? "Pause" : "done".equals(st) && !job.apkChanged() ? "Prepare again" : failed ? "Retry" : "pending".equals(st) ? "Start" : "Resume");
-            go.setEnabled(!"done".equals(st) || job.apkChanged());
+            go.setEnabled(dev.peanuts.ui.HomeFilters.prepareEnabled(st, job.apkChanged(), ready));
             go.setVisibility(noFix || broken ? View.GONE : View.VISIBLE);
             update.setVisibility(broken && Updater.available(a) ? View.VISIBLE : View.GONE);
             goOn.setVisibility(alive && job.canGoOn() ? View.VISIBLE : View.GONE);
@@ -881,6 +888,12 @@ public final class Ondevice {
             // game is built again from this fork's build sheet, which keeps the pack's note, its companion and its builds with mods in step (dev.peanuts.build.Prepare);
             // upstream's own job from here made the shaders again and nothing else
             if ("done".equals(job.state()) && job.apkChanged() && Profile.missing(job.titleId(), job.name()) == null) { dev.peanuts.ui.GameSheet.open(a, job.titleId()); return; }
+            Seen s = seen();
+            if ("done".equals(job.state()) && s != null && s.pack == null && Profile.missing(job.titleId(), job.name()) == null) {
+                if (a.needAccess(job.dump())) return;
+                picked(job.dump(), job.titleId(), false, null, true, false, false);
+                return;
+            }
             String missing = Profile.missing(job.titleId(), job.name());
             if (missing != null) { a.error(missing); return; }   // the button is hidden then; a click queued before it was is answered the same way
             if (a.needAccess(job.dump())) return;
