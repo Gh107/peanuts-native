@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn locale_extension() {
-        assert_eq!(asked("en-u-ca-gregory"), Some("en-US"));
+        assert_eq!(asked("en-u-nu-latn"), Some("en-US"));
         assert_eq!(asked("zh-x-hk"), Some("zh-Hans"));
         assert_eq!(asked("fr-CA-u-nu-latn"), Some("fr-CA"));
     }
