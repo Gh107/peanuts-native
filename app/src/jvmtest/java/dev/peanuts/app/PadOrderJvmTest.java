@@ -40,6 +40,11 @@ public final class PadOrderJvmTest {
             KEYBOARD = new PadOrder.Pad(40, "d-kbd", "Bluetooth keyboard", true, false, 0x05ac);
 
     public static void main(String[] args) {
+        PadOrder early = new PadOrder(new Slots(), "", true);
+        early.connected(ODIN);
+        early.active(XBOX);
+        early.connected(XBOX);
+        check(early.plays(XBOX.id) && !early.plays(ODIN.id), "input precedes connect on TV");
         PadOrder docked = new PadOrder(new Slots(), GAMESIR.key, true);
         docked.connected(ODIN);
         docked.connected(GAMESIR);

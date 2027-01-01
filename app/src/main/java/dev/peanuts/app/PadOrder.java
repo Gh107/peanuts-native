@@ -190,7 +190,9 @@ final class PadOrder {
     /** Input from a gamepad-like device (a pad button, or wakes()): it gets a player if it had none. True when it has one */
     boolean active(Pad p) {
         if (playing.contains(p.id)) return true;
+        boolean first = tv && externalController(p) && !controller();
         pads.put(p.id, p);
+        if (first) forFirstController();
         boolean kept = players().equals(wanted());   // else the game's own controller screen moved them since: they stay
         if (!join(p, true)) return false;
         if (kept && order.contains(p.key)) arrange(wanted());   // a built-in pad gets its player only now
