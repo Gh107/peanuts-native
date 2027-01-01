@@ -62,6 +62,57 @@ public final class AdvancedTableJvmTest {
 
         check(AdvancedTable.redact("DM_ROMFS", "/data/x").equals("<path>") && AdvancedTable.redact("DM_TEMP_DIR", "x").equals("<path>") && AdvancedTable.redact("DM_A", "3").equals("3"), "redact");
         try { AdvancedTable.parse("a\tb\n"); check(false, "a header without name and tier is refused"); } catch (IllegalArgumentException e) { /* expected */ }
+
+        // Categories map every row into one of the five Advanced UI categories.
+        java.util.Set<String> validCats = new java.util.HashSet<>(java.util.Arrays.asList(AdvancedTable.CATEGORIES));
+        for (AdvancedTable.Row r : rows) {
+            check(validCats.contains(AdvancedTable.category(r)), r.name + " maps to a valid category");
+        }
+        check("Shaders".equals(AdvancedTable.category(AdvancedTable.find(rows, "DMSH_VK_BATCH"))), "DMSH_VK_BATCH -> Shaders");
+        check("Shaders".equals(AdvancedTable.category(AdvancedTable.find(rows, "DM_VK_PSO_ASYNC"))), "DM_VK_PSO_ASYNC -> Shaders");
+        check("Memory".equals(AdvancedTable.category(AdvancedTable.find(rows, "DM_VK_IMG_LIMIT_MB"))), "DM_VK_IMG_LIMIT_MB -> Memory");
+        check("Pacing".equals(AdvancedTable.category(AdvancedTable.find(rows, "DM_VK_PRESENT_DRAIN"))), "DM_VK_PRESENT_DRAIN -> Pacing");
+        check("Graphics".equals(AdvancedTable.category(AdvancedTable.find(rows, "DM_VK_MESH_PREPASS_SKIP"))), "DM_VK_MESH_PREPASS_SKIP -> Graphics");
+        check("Diagnostics".equals(AdvancedTable.category(AdvancedTable.find(rows, "DM_BOOTPROF"))), "DM_BOOTPROF -> Diagnostics");
+
+        // isLive classification from env_switches.tsv meanings.
+        check(AdvancedTable.isLive(AdvancedTable.find(rows, "DM_VK_IMG_LIMIT_MB"), meanings), "DM_VK_IMG_LIMIT_MB is live");
+        check(AdvancedTable.isLive(AdvancedTable.find(rows, "DM_VK_IMG_PSI"), meanings), "DM_VK_IMG_PSI is live");
+        check(AdvancedTable.isLive(AdvancedTable.find(rows, "DM_VK_MESH_PREPASS_SKIP"), meanings), "DM_VK_MESH_PREPASS_SKIP is live");
+        check(!AdvancedTable.isLive(AdvancedTable.find(rows, "DM_VK_PRESENT_DRAIN"), meanings), "DM_VK_PRESENT_DRAIN requires restart");
+        check(!AdvancedTable.isLive(AdvancedTable.find(rows, "DM_VK_INPUT_PREDICT"), meanings), "DM_VK_INPUT_PREDICT requires restart");
+        check(AdvancedTable.isLive("`=1` (Android, live, off)"), "explicit live");
+        check(!AdvancedTable.isLive("`=1` (Android, restart, off)"), "explicit restart");
+        check(!AdvancedTable.isLive("stays alive during session"), "alive does not false-match live");
+        check(!AdvancedTable.isLive((String) null), "null meaning defaults to restart");
+
+        // formatEnvBlock sorts keys deterministically with LF endings only.
+        java.util.Map<String, String> envMap = new java.util.LinkedHashMap<>();
+        envMap.put("DM_VK_STATS", "1");
+        envMap.put("DM_BOOTPROF", "1");
+        envMap.put("DM_VK_IMG_LIMIT_MB", "2048");
+        String formatted = AdvancedTable.formatEnvBlock(envMap);
+        check(formatted.equals("DM_BOOTPROF=1\nDM_VK_IMG_LIMIT_MB=2048\nDM_VK_STATS=1\n"), "formatEnvBlock sorted LF: " + formatted);
+        check(formatted.indexOf('\r') < 0, "formatEnvBlock has no CR");
+        check(AdvancedTable.formatEnvBlock(java.util.Collections.emptyMap()).isEmpty(), "empty formatEnvBlock");
+
+        // parseEnvBlock accepts valid overrides, skips comments/blanks, and rejects invalid/protected/internal/owned keys.
+        String sample = "\n# comment line\n"
+                + "DM_VK_IMG_LIMIT_MB=2048\r\n"
+                + "DM_VK_IMG_PSI=1\n"
+                + "DM_VK_IMG_LIMIT_MB=99999\n"
+                + "DM_SAVE=/tmp/bad\n"
+                + "PN_ONLINE_TOKEN=secret\n"
+                + "DM_MEM_FILEBACK=1\n"
+                + "DMSH_VK_ABSENT_FILE=/x\n"
+                + "DM_DOES_NOT_EXIST=1\n"
+                + "NOT_A_PAIR\n";
+        AdvancedTable.ParsedEnv parsed = AdvancedTable.parseEnvBlock(sample, rows);
+        check(parsed.valid.size() == 2, "two valid imported entries: " + parsed.valid);
+        check("2048".equals(parsed.valid.get("DM_VK_IMG_LIMIT_MB")), "DM_VK_IMG_LIMIT_MB=2048 parsed");
+        check("1".equals(parsed.valid.get("DM_VK_IMG_PSI")), "DM_VK_IMG_PSI=1 parsed");
+        check(parsed.errors.size() == 7, "seven invalid/protected lines rejected: " + parsed.errors);
+
         System.out.println(bad == 0 ? "ok" : bad + " failures");
         if (bad != 0) System.exit(1);
     }

@@ -47,6 +47,16 @@ class Table(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), 'ok', r.stdout + r.stderr)
 
+    def test_presets_on_the_jvm(self):
+        with tempfile.TemporaryDirectory(prefix='advpresets_') as t:
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', t,
+                            str(JAVA / 'AdvancedTable.java'), str(JAVA / 'AdvancedPresets.java'),
+                            str(TEST.with_name('AdvancedPresetsJvmTest.java'))], check=True, capture_output=True, text=True)
+            r = subprocess.run(['java', '-cp', t, 'dev.peanuts.app.AdvancedPresetsJvmTest',
+                                str(REPO / 'peanuts-docs/reference/advanced_settings.tsv')],
+                               capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), 'ok', r.stdout + r.stderr)
+
     def test_own_lines_on_the_jvm(self):
         with tempfile.TemporaryDirectory(prefix='ownenv_') as t:
             subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', t, str(JAVA / 'AdvancedTable.java'), str(BUILD / 'OwnEnv.java'),

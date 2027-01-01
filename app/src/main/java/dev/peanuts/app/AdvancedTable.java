@@ -1,8 +1,17 @@
 package dev.peanuts.app;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * peanuts-docs/reference/advanced_settings.tsv as the launcher reads it (the APK's assets/advanced/; build.gradle copies it; packer/advanced_switches.py writes and checks it, the columns are
@@ -15,6 +24,26 @@ public final class AdvancedTable {
     static final String ASSET = "advanced/advanced_settings.tsv", MEANINGS_ASSET = "advanced/env_switches.tsv";
     static final int SEARCH_MAX = 50;
     static final String[] AREAS = {"Graphics", "Performance", "Memory", "Input", "Audio", "Packing", "Game", "Diagnostics"};
+    static final String[] CATEGORIES = {"Graphics", "Memory", "Shaders", "Pacing", "Diagnostics"};
+
+    private static final Set<String> DEFAULT_PROTECTED = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "DM_SAVE", "DM_ROMFS", "DM_TEMP", "DM_ROOT", "DM_AOC_DIR", "DM_GUEST_VULKAN", "HOME")));
+
+    private static final Pattern LIVE_PATTERN = Pattern.compile(
+            "(?:[\\(\\[,;\\s]|^)live(?:[\\)\\],;:\\s]|$)|applies immediately|every frame|next dispatch|next binding|images made from then on");
+    private static final Pattern RESTART_PATTERN = Pattern.compile(
+            "(?:[\\(\\[,;\\s]|^)restart(?:[\\)\\],;:\\s]|$)|at start|at launch|at load|read once");
+
+    /** Result of validating an imported env.txt-style KEY=VALUE block. */
+    public static final class ParsedEnv {
+        public final Map<String, String> valid;
+        public final List<String> errors;
+
+        public ParsedEnv(Map<String, String> valid, List<String> errors) {
+            this.valid = valid;
+            this.errors = errors;
+        }
+    }
 
     public static final class Row {
         public String name = "", tier = "", area = "", label = "", tryIf = "", type = "", choices = "", deflt = "", scope = "", warn = "", owner = "", profileKey = "", games = "", fixes = "", reason = "";
@@ -163,5 +192,120 @@ public final class AdvancedTable {
 
     static String redact(String name, String value) {
         return name.matches(".*_(DIR|PATH|FILE|ROOT)$") || name.equals("HOME") || value.startsWith("/") ? "<path>" : value;
+    }
+
+    /** Maps a row's area and switch prefix to one of the five Advanced UI categories. */
+    public static String category(Row r) {
+        if (r == null) return "Diagnostics";
+        String n = r.name == null ? "" : r.name.toUpperCase(Locale.ROOT);
+        String area = r.area == null ? "" : r.area;
+        if (n.startsWith("DMSH_") || n.contains("_PSO") || n.contains("_SHADER")
+                || n.contains("_SHPOOL") || n.contains("_SPV") || n.contains("_XLATE")) {
+            return "Shaders";
+        }
+        if ("Memory".equals(area) || n.contains("_MEM_") || n.contains("_IMG_LIMIT")
+                || n.contains("_IMG_PSI") || n.contains("_TEX_SOFT") || n.contains("_ASTC_KEEP")
+                || n.contains("_ALLOC_") || n.contains("_FILEBACK")) {
+            return "Memory";
+        }
+        if ("Performance".equals(area) || "Audio".equals(area) || "Input".equals(area)
+                || n.contains("_PRESENT_") || n.contains("_FPS") || n.contains("_PACE")
+                || n.contains("_LSFG") || n.contains("_SYNCLOG") || n.contains("_PREWAIT")
+                || n.contains("_INPUT_PREDICT") || n.contains("_AUDIO") || n.contains("_CORE_PREEMPT")
+                || n.contains("_CORE_LOCK") || n.contains("_CODEC_THREAD")) {
+            return "Pacing";
+        }
+        if ("Graphics".equals(area)) return "Graphics";
+        return "Diagnostics";
+    }
+
+    /** Returns true when env_switches.tsv describes the switch as taking effect live rather than at restart. */
+    public static boolean isLive(String meaning) {
+        if (meaning == null || meaning.isEmpty()) return false;
+        String s = meaning.toLowerCase(Locale.ROOT);
+        Matcher live = LIVE_PATTERN.matcher(s);
+        Matcher restart = RESTART_PATTERN.matcher(s);
+        boolean hasLive = live.find();
+        boolean hasRestart = restart.find();
+        if (hasLive && hasRestart) return live.start() < restart.start();
+        return hasLive;
+    }
+
+    /** Convenience overload reading a row's meaning from the parsed env_switches.tsv map. */
+    public static boolean isLive(Row r, Map<String, String> meanings) {
+        if (r == null || meanings == null) return false;
+        return isLive(meanings.get(r.name));
+    }
+
+    /** Formats a map of KEY=VALUE overrides as sorted LF-separated env.txt lines. */
+    public static String formatEnvBlock(Map<String, String> values) {
+        if (values == null || values.isEmpty()) return "";
+        TreeMap<String, String> sorted = new TreeMap<>();
+        for (Map.Entry<String, String> e : values.entrySet()) {
+            String k = e.getKey();
+            String v = e.getValue();
+            if (k == null || k.trim().isEmpty() || v == null) continue;
+            String cleanK = k.trim();
+            String cleanV = v.replace("\r", "").replace("\n", "");
+            if (cleanK.indexOf('=') >= 0 || cleanV.isEmpty()) continue;
+            sorted.put(cleanK, cleanV);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> e : sorted.entrySet()) {
+            sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** True when the key is reserved for the launcher and must never be imported from text. */
+    public static boolean isProtected(String key, Set<String> protectedKeys) {
+        if (key == null || key.isEmpty()) return true;
+        if (DEFAULT_PROTECTED.contains(key)) return true;
+        if (protectedKeys != null && protectedKeys.contains(key)) return true;
+        return key.startsWith("PN_ONLINE") || key.startsWith("PN_NEXTENDO_");
+    }
+
+    /** Parses and validates an env.txt-style KEY=VALUE block against known editable rows. */
+    public static ParsedEnv parseEnvBlock(String text, List<Row> rows) {
+        return parseEnvBlock(text, rows, DEFAULT_PROTECTED);
+    }
+
+    /** Parses and validates an env.txt-style KEY=VALUE block with an explicit protected key set. */
+    public static ParsedEnv parseEnvBlock(String text, List<Row> rows, Set<String> protectedKeys) {
+        Map<String, String> valid = new LinkedHashMap<>();
+        List<String> errors = new ArrayList<>();
+        if (text == null || text.isEmpty()) return new ParsedEnv(valid, errors);
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String raw = lines[i].replace("\r", "").trim();
+            if (raw.isEmpty() || raw.startsWith("#")) continue;
+            int lineNo = i + 1;
+            int eq = raw.indexOf('=');
+            if (eq <= 0) {
+                errors.add("Line " + lineNo + ": expected KEY=VALUE.");
+                continue;
+            }
+            String key = raw.substring(0, eq).trim();
+            String value = raw.substring(eq + 1).trim();
+            if (isProtected(key, protectedKeys)) {
+                errors.add("Line " + lineNo + ": " + key + " is managed by the launcher.");
+                continue;
+            }
+            Row r = find(rows == null ? Collections.emptyList() : rows, key);
+            if (r == null) {
+                errors.add("Line " + lineNo + ": " + key + " is not a known switch.");
+                continue;
+            }
+            if (!r.editable()) {
+                errors.add("Line " + lineNo + ": " + key + (r.owned() ? " is managed in " + r.owner + "." : " is internal."));
+                continue;
+            }
+            if (!r.accepts(value)) {
+                errors.add("Line " + lineNo + ": " + key + " does not accept \"" + value + "\".");
+                continue;
+            }
+            valid.put(key, value);
+        }
+        return new ParsedEnv(valid, errors);
     }
 }

@@ -3,6 +3,7 @@ package dev.peanuts.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -35,13 +36,18 @@ public final class AdvancedSettings {
 
     private static Map<String, String> meanings;
 
-    /** What a switch does, from peanuts-docs/reference/env_switches.tsv (assets/advanced/), for the developer rows; null when unknown */
-    static synchronized String meaning(Context c, String name) {
+    /** Cached map of switch name to meaning from assets/advanced/env_switches.tsv (never null). */
+    static synchronized Map<String, String> meanings(Context c) {
         if (meanings == null) {
             try (InputStream in = c.getAssets().open(AdvancedTable.MEANINGS_ASSET)) { meanings = AdvancedTable.meanings(new String(Streams.readAll(in), StandardCharsets.UTF_8)); }   // Android 12 (Streams: the same call from API 33)
             catch (IOException e) { meanings = new java.util.HashMap<>(); }
         }
-        return meanings.get(name);
+        return meanings;
+    }
+
+    /** What a switch does, from peanuts-docs/reference/env_switches.tsv (assets/advanced/), for the developer rows; null when unknown */
+    static String meaning(Context c, String name) {
+        return meanings(c).get(name);
     }
 
     private static String key(String name, String titleId) { return titleId == null ? PREFIX + name : Prefs.gameKey(PREFIX + name, titleId); }
@@ -61,6 +67,11 @@ public final class AdvancedSettings {
         e.commit();
     }
 
+    /** Removes a single override at this scope (back to Auto). */
+    static void resetOne(Context c, String name, String titleId) {
+        set(c, name, titleId, null);
+    }
+
     /** Auto again for every row: one game's (titleId) or all of them, the global ones and every game's (null) */
     static void resetAll(Context c, String titleId) {
         SharedPreferences p = Prefs.of(c);
@@ -70,6 +81,17 @@ public final class AdvancedSettings {
             if (titleId == null || k.endsWith("@" + titleId)) e.remove(k);
         }
         e.commit();
+    }
+
+    /** Overrides stored explicitly at this scope (global when titleId is null, else that game only). */
+    static Map<String, String> ownMap(Context c, String titleId) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (AdvancedTable.Row r : table(c)) {
+            if (!r.editable() || !r.forGame(titleId)) continue;
+            String v = own(c, r.name, titleId);
+            if (v != null && r.accepts(v)) out.put(r.name, v);
+        }
+        return out;
     }
 
     /** How many rows are set: for a game its own and the global ones, or for the global page the global ones */
@@ -82,6 +104,70 @@ public final class AdvancedSettings {
             if (!r.editable() || !r.forGame(titleId) || protectedKeys != null && protectedKeys.contains(r.name)) continue;
             String g = titleId == null ? null : own(c, r.name, titleId), v = g != null ? g : own(c, r.name, null);
             if (v != null && r.accepts(v)) out.put(r.name, new String[] {v, g != null ? "game" : "global"});
+        }
+        return out;
+    }
+
+    /** Exports the active effective overrides for this scope as sorted KEY=VALUE lines (LF). */
+    static String exportEnvText(Context c, String titleId) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (Map.Entry<String, String[]> e : active(c, titleId, GameActivity.PROTECTED).entrySet()) {
+            values.put(e.getKey(), e.getValue()[0]);
+        }
+        return AdvancedTable.formatEnvBlock(values);
+    }
+
+    /** Writes validated KEY=VALUE overrides into this scope, skipping protected or invalid entries. */
+    static int importEnvLines(Context c, String titleId, Map<String, String> parsed) {
+        if (parsed == null || parsed.isEmpty()) return 0;
+        List<AdvancedTable.Row> rows = table(c);
+        SharedPreferences.Editor e = Prefs.of(c).edit();
+        int written = 0;
+        for (Map.Entry<String, String> entry : parsed.entrySet()) {
+            String name = entry.getKey();
+            String value = entry.getValue();
+            if (GameActivity.PROTECTED.contains(name) || dev.peanuts.online.OnlineEnv.launcherOnly(name)) continue;
+            AdvancedTable.Row r = AdvancedTable.find(rows, name);
+            if (r == null || !r.editable() || !r.forGame(titleId) || !r.accepts(value)) continue;
+            e.putString(key(name, titleId), value);
+            written++;
+        }
+        if (written > 0) e.commit();
+        return written;
+    }
+
+    /** Applies a preset in this scope (clears all overrides when preset.clearsAll is true). */
+    static int applyPreset(Context c, String titleId, AdvancedPresets.Preset preset) {
+        if (preset == null) return 0;
+        if (preset.clearsAll) {
+            resetAll(c, titleId);
+            return 0;
+        }
+        return importEnvLines(c, titleId, AdvancedPresets.resolve(preset, table(c), titleId));
+    }
+
+    /** Keys set in env.txt or the game's Extra environment mapped to their display source label. */
+    static Map<String, String> envSourceMap(Context c, String titleId) {
+        Map<String, String> out = new LinkedHashMap<>();
+        try {
+            File files = c.getExternalFilesDir(null);
+            if (files != null) {
+                String[] problem = new String[1];
+                List<String> envTxt = GameLaunchPolicy.readUserEnvFile(new File(files, "env.txt"), problem);
+                for (String kv : envTxt) {
+                    int eq = kv.indexOf('=');
+                    if (eq > 0) out.put(kv.substring(0, eq).trim(), "env.txt");
+                }
+            }
+            if (titleId != null) {
+                List<String> extra = GameLaunchPolicy.envLines(Prefs.gameEnv(c, titleId));
+                for (String kv : extra) {
+                    int eq = kv.indexOf('=');
+                    if (eq > 0) out.put(kv.substring(0, eq).trim(), "Extra environment");
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort badge display only.
         }
         return out;
     }
