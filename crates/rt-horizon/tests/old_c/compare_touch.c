@@ -9,7 +9,7 @@ static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; retur
 static float at(void) { return (float)(rnd() % 1024) / 1024.f; }
 static long nf;
 #define CHECK(c, ...) do { if (!(c) && nf++ < 10) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static long seen[10], dirs[5], starts, ends, full, doubles, mixed;
+static long seen[10], dirs[5], starts, ends, full, doubles, mixed, after_tap, after_swipe;
 static uint64_t g_now;
 static void old_read(void *s, int n) { touch_fill_n(s, n, g_now); }
 static void new_read(void *s, int n) { pn_hz_touch_read(s, n, g_now); }
@@ -42,6 +42,18 @@ static void gestures(long r) {
     static uint8_t a[17 * 0x60 + 1], b[17 * 0x60 + 1];
     memset(a, 0xee, sizeof a); memset(b, 0xee, sizeof b);
     int n = rnd() % 8 ? 16 : (int)(rnd() % 20) - 1; bool added; uint64_t w = g_gw;
+    // Tap and Swipe keep their final points for reporting. Only a new contact starts
+    // from zero active fingers. Otherwise the old C still needs g_glast.n for Complete.
+    int prev = w ? g_gr[(w - 1) % 16].type : GT_IDLE;
+    if (n > 0 && (prev == GT_TAP || prev == GT_SWIPE)) {
+        for (int id = 0; id < 16; id++) {
+            if (g_gf[id].down || g_gf[id].pend) {
+                g_glast.n = 0;
+                if (prev == GT_TAP) after_tap++; else after_swipe++;
+                break;
+            }
+        }
+    }
     int x = gesture_fill(a + 1, n, g_now), y = pn_hz_gestures_read((PnGestureState *)(b + 1), n, g_now, &added);   // (at an odd address: a game's array may lie anywhere)
     // The port also follows a finger-count Cancel with Idle if all fingers lifted. The old C only forces a sample after a release Cancel.
     // Schedule that sample in the reference too. The full history and added flag below still have to match on every read.
@@ -70,6 +82,7 @@ int main(void) {
     static const char *const name[10] = {"idle", "complete", "cancel", "touch", "press", "tap", "pan", "swipe", "pinch", "rotate"};
     for (int i = 0; i < 10; i++) { printf("  %s: %ld\n", name[i], seen[i]); CHECK(seen[i], "no gesture '%s'", name[i]); }
     for (int i = 1; i < 5; i++) CHECK(dirs[i], "no swipe in direction %d", i);
+    CHECK(after_tap && after_swipe, "new contacts after tap %ld, after swipe %ld", after_tap, after_swipe);
     CHECK(starts && ends && full && doubles && mixed, "starts %ld, ends %ld, full reads %ld, double taps %ld, reads of another room %ld", starts, ends, full, doubles, mixed);
     printf("touch: %ld different\n", nf);
     return nf != 0;
