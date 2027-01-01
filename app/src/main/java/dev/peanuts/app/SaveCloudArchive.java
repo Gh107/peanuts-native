@@ -144,7 +144,7 @@ public final class SaveCloudArchive implements AutoCloseable {
         if (uid == null || !uid.matches("[0-9a-f]{32}") || !provider.matches("[a-z0-9_-]+"))
             throw new IOException("Invalid cloud save owner.");
         Files.createDirectories(backups.toPath());
-        File stage = Files.createTempDirectory(backups.toPath(), ".cloud-").toFile();
+        File stage = Files.createTempDirectory(backups.toPath(), SaveStore.PARTIAL + "cloud-").toFile();
         try {
             File root;
             SaveStore.Manifest manifest;
@@ -188,10 +188,17 @@ public final class SaveCloudArchive implements AutoCloseable {
             String name = stamp + "-" + java.util.UUID.randomUUID() + version;
             File to = new File(backups, name);
             File mf = new File(backups, name + SaveStore.MANIFEST);
-            SaveStore.writeManifest(manifest, mf);
-            if (!root.renameTo(to)) {
-                mf.delete();
-                throw new IOException("Could not keep the previous cloud save.");
+            // SaveStore.cleanStale can finish a verified partial if the process dies after writing the manifest.
+            File partial = new File(backups, SaveStore.PARTIAL + name);
+            if (!root.renameTo(partial)) throw new IOException("Could not stage the previous cloud save.");
+            try {
+                SaveStore.writeManifest(manifest, mf);
+                if (!partial.renameTo(to)) {
+                    mf.delete();
+                    throw new IOException("Could not keep the previous cloud save.");
+                }
+            } finally {
+                if (partial.exists()) SaveStore.deleteTree(partial);
             }
             // Keep the new copy and two earlier ones per service and player, plus pinned copies.
             int earlier = 0;

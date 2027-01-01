@@ -160,6 +160,12 @@ public final class SaveZipJvmTest {
         SaveStore.Backup latest = copies.get(0);
         check(user.equals(latest.user) && latest.source.isEmpty(), "local owner without remote paths");
         check(SaveStore.when(latest.name).contains("previous cloud save"), "restore label");
+        // Simulate a stop between writing the manifest and publishing its directory.
+        File partial = new File(backups, SaveStore.PARTIAL + latest.name);
+        check(latest.dir.renameTo(partial), "stage interrupted cloud copy");
+        File abandoned = Files.createTempDirectory(backups.toPath(), SaveStore.PARTIAL + "cloud-").toFile();
+        SaveStore.cleanStale(backups, System.currentTimeMillis() + SaveStore.STALE_MS + 10000);
+        check(!abandoned.exists() && !partial.exists() && latest.dir.isDirectory(), "recover only the verified copy");
         File restored = new File(t, "recovered");
         SaveStore.restore(latest.dir, restored, new File(t, "before"), "restore");
         check("version 4".equals(read(new File(restored, "data"))), "previous cloud copy restores");
