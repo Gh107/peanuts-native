@@ -401,6 +401,11 @@ public final class CloudSaveSystemJvmTest {
             }
         }
         check("Synced".equals(CloudSaveText.statusLabel(CloudSaveState.Status.SYNCED)), "status label");
+        check("Uploaded 1, conflicts 0, failed 0.".equals(CloudSaveText.uploadSummary(1, 0, 0, 0)), "verified batch");
+        check("Uploaded 1 (1 unverified). Check for conflicts.".equals(CloudSaveText.uploadSummary(1, 1, 0, 0)),
+                "unverified upload warns even before the next listing");
+        check("Uploaded 3 (2 unverified), skipped 1, failed 4.".equals(CloudSaveText.uploadSummary(3, 2, 1, 4)),
+                "unverified uploads are included in the upload count");
         check("2.0 KB".equals(CloudSaveText.formatSize(2048)), "size format");
     }
 

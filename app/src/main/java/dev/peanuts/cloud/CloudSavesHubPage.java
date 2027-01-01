@@ -416,7 +416,7 @@ public final class CloudSavesHubPage {
         AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.UPLOADING).setCancelable(false).show();
         Context app = a.getApplicationContext();
         new Thread(() -> {
-            int uploaded = 0, conflicts = 0, failed = 0;
+            int uploaded = 0, unverified = 0, conflicts = 0, failed = 0;
             CloudSaveBackend.Result<List<CloudSaveEntry>> lr = backend.list(app, uid);
             Map<String, CloudSaveEntry> remotes = CloudSaveState.listed(lr.ok, lr.value);
             if (remotes == null) {
@@ -438,16 +438,22 @@ public final class CloudSavesHubPage {
                 if (st != CloudSaveState.Status.LOCAL_ONLY && st != CloudSaveState.Status.LOCAL_NEWER) continue;
                 try (dev.peanuts.app.SaveCloudArchive zip = SaveCloudBridge.exportZip(app, uid, g.titleId, backend.maxSaveBytes(), local)) {
                     CloudSaveEntry meta = new CloudSaveEntry(g.titleId, zip.file.length(), local.modifiedEpochSec, local.sha256, Build.MODEL, local.fileCount, "");
-                    if (backend.upload(app, uid, g.titleId, zip.file, meta).ok) {
+                    CloudSaveBackend.Result<Void> result = backend.upload(app, uid, g.titleId, zip.file, meta);
+                    if (!result.ok) {
+                        failed++;
+                    } else if (result.unverifiedUpload) {
+                        unverified++;
+                        uploaded++;
+                    } else {
                         CloudSaveLedger.recordSync(ledgerFile, g.titleId, new CloudSaveState.LedgerEntry(
                                 local.sha256, local.modifiedEpochSec, zip.file.length(), local.sha256, System.currentTimeMillis(), Build.MODEL));
                         uploaded++;
-                    } else failed++;
+                    }
                 } catch (IOException | RuntimeException e) {
                     failed++;
                 }
             }
-            String summary = "Uploaded " + uploaded + ", conflicts " + conflicts + ", failed " + failed + ".";
+            String summary = CloudSaveText.uploadSummary(uploaded, unverified, conflicts, failed);
             UI.post(() -> {
                 try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
                 Toasts.makeText(app, summary, Toast.LENGTH_LONG).show();

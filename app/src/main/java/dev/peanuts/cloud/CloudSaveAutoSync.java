@@ -6,6 +6,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import dev.peanuts.app.SaveCloudBridge;
+import dev.peanuts.ui.Toasts;
 
 /**
  * Opt-in automatic upload after a game exits cleanly. Zero idle cost: when {@link CloudSaveStore#autoUpload} is
@@ -89,6 +91,11 @@ public final class CloudSaveAutoSync {
                 CloudSaveBackend.Result<Void> up = backend.upload(app, uid, titleId, zip.file, meta);
                 if (!up.ok) {
                     Log.w(TAG, "auto-sync upload failed (" + backend.id() + "): " + up.errorCode);
+                    return;
+                }
+                if (up.unverifiedUpload) {
+                    CloudSaveStore.lastAutoNote(app, up.message);
+                    app.getMainExecutor().execute(() -> Toasts.makeText(app, up.message, Toast.LENGTH_LONG).show());
                     return;
                 }
                 CloudSaveLedger.recordSync(ledgerFile, titleId, new CloudSaveState.LedgerEntry(

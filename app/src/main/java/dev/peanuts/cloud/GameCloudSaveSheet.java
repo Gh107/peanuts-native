@@ -33,7 +33,7 @@ public final class GameCloudSaveSheet {
         File lf = CloudSaveStore.ledgerFile(c, b.id(), uid);
         CloudSaveState.LedgerEntry le = CloudSaveLedger.load(lf).get(titleId.toUpperCase(Locale.ROOT));
         if (le != null && le.lastSyncedAtMs > 0) {
-            return b.displayName() + ", synced " + CloudSaveText.formatDate(le.lastSyncedAtMs / 1000L);
+            return b.displayName() + ", last synced " + CloudSaveText.formatDate(le.lastSyncedAtMs / 1000L);
         }
         return b.displayName();
     }
@@ -196,13 +196,13 @@ public final class GameCloudSaveSheet {
                 CloudSaveEntry meta = new CloudSaveEntry(titleId, zip.file.length(), local.modifiedEpochSec, local.sha256,
                         Build.MODEL, local.fileCount, "");
                 CloudSaveBackend.Result<Void> r = backend.upload(app, uid, titleId, zip.file, meta);
-                if (!r.ok) {
+                if (!r.ok || r.unverifiedUpload) {
                     msg = r.message;
                 } else {
                     CloudSaveLedger.recordSync(CloudSaveStore.ledgerFile(app, backend.id(), uid), titleId,
                             new CloudSaveState.LedgerEntry(local.sha256, local.modifiedEpochSec, zip.file.length(),
                                     local.sha256, System.currentTimeMillis(), Build.MODEL));
-                    msg = r.message.isEmpty() ? "Uploaded " + gameName + " to " + backend.displayName() + "." : r.message;
+                    msg = "Uploaded " + gameName + " to " + backend.displayName() + ".";
                 }
             } catch (IOException | RuntimeException e) {
                 msg = e.getMessage() == null ? "Upload failed." : e.getMessage();

@@ -18,22 +18,25 @@ public interface CloudSaveBackend {
         public final String errorCode;
         public final int httpCode;
         public final String message;
+        /** The ZIP was stored, but this upload cannot establish a new sync baseline. */
+        public final boolean unverifiedUpload;
 
-        private Result(boolean ok, T value, String errorCode, int httpCode, String message) {
+        private Result(boolean ok, T value, String errorCode, int httpCode, String message, boolean unverifiedUpload) {
             this.ok = ok;
             this.value = value;
             this.errorCode = errorCode == null ? "" : errorCode;
             this.httpCode = httpCode;
             this.message = message == null ? "" : message;
+            this.unverifiedUpload = unverifiedUpload;
         }
 
-        public static <T> Result<T> ok(T value) { return new Result<>(true, value, "", 200, ""); }
-        public static <T> Result<T> ok(T value, int httpCode) { return new Result<>(true, value, "", httpCode, ""); }
-        public static <T> Result<T> okWithMessage(T value, String message) {
-            return new Result<>(true, value, "", 200, message);
+        public static <T> Result<T> ok(T value) { return ok(value, 200); }
+        public static <T> Result<T> ok(T value, int httpCode) { return new Result<>(true, value, "", httpCode, "", false); }
+        public static Result<Void> unverifiedUpload(String message) {
+            return new Result<>(true, null, "", 200, message, true);
         }
         public static <T> Result<T> fail(String errorCode, int httpCode, String message) {
-            return new Result<>(false, null, errorCode, httpCode, message);
+            return new Result<>(false, null, errorCode, httpCode, message, false);
         }
     }
 

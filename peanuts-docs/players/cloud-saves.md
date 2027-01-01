@@ -41,6 +41,7 @@ Every check compares the local save hash, the remote copy, and the last synced b
 | **Conflict** | Both saves changed or Peanuts cannot verify the cloud copy |
 
 If your WebDAV server returns a weak ETag or none at all, **Conflict** can persist after a successful upload.
+Manual and automatic uploads warn you when this happens. **Upload newer** counts unverified copies in the upload total and shows how many it could not verify. These uploads leave the last sync time unchanged.
 For [unquoted WebDAV listing tags](../reference/services.md#unquoted-webdav-listing-tags), Peanuts also needs the server to support HEAD requests on the save ZIP.
 
 Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, you can choose

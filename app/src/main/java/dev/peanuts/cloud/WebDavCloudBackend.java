@@ -62,7 +62,7 @@ public final class WebDavCloudBackend implements CloudSaveBackend {
         if (!configured(c, uid)) return Result.fail("not_configured", 0, "WebDAV is not configured.");
         try {
             boolean hasStrongTag = client(c).upload(uid, titleId, archive, meta);
-            return hasStrongTag ? Result.ok(null) : Result.okWithMessage(null, CloudSaveText.WEBDAV_UPLOAD_UNVERIFIED);
+            return hasStrongTag ? Result.ok(null) : Result.unverifiedUpload(CloudSaveText.WEBDAV_UPLOAD_UNVERIFIED);
         } catch (WebDavCloudClient.AuthException e) { return Result.fail("auth", e.httpCode, "WebDAV sign-in failed."); }
         catch (IOException | RuntimeException e) { return Result.fail("network", 0, "Could not upload WebDAV save."); }
     }

@@ -82,6 +82,13 @@ public final class CloudSaveText {
         }
     }
 
+    static String uploadSummary(int uploaded, int unverified, int conflicts, int failed) {
+        if (unverified == 0) return "Uploaded " + uploaded + ", conflicts " + conflicts + ", failed " + failed + ".";
+        String count = "Uploaded " + uploaded + " (" + unverified + " unverified)";
+        if (conflicts == 0 && failed == 0) return count + ". Check for conflicts.";
+        return count + ", skipped " + conflicts + ", failed " + failed + ".";
+    }
+
     public static String formatSize(long bytes) {
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1024 * 1024) return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
