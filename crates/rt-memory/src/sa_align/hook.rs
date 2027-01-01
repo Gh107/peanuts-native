@@ -13,7 +13,7 @@
 //! It was the profile key `alloc_big_align` of those games and is now every game's default, so storage from the SDK's allocator
 //! gets the alignment its GPU address has on hardware whatever engine cuts it.
 
-use super::{PnSaResult, STATS, mode, pn_mem_sa_align_for};
+use super::{PnSaResult, STATS, mode, pn_mem_sa_align_for, resolve_profile_mode};
 use rt_config::log::log;
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::transmute;
@@ -117,7 +117,18 @@ impl Sdk {
             )
         };
         let env = rt_config::env_store::alloc_big_align();
-        let (on, why) = mode(env.map(CStr::to_bytes), PROFILE_MODE.load(SeqCst));
+        let raw_mode = PROFILE_MODE.load(SeqCst);
+        let profile_mode = match env {
+            Some(v) if !v.is_empty() => raw_mode,
+            _ => {
+                let pp = rt_config::env_store::profile_path()
+                    .and_then(|s| s.to_str().ok())
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::Path::new);
+                resolve_profile_mode(raw_mode, pp)
+            }
+        };
+        let (on, why) = mode(env.map(CStr::to_bytes), profile_mode);
         log(format_args!(
             "StandardAllocator::Allocate: allocations ≥ 64 KB {} ({}; a memory pool's GPU address on hardware, see rt-memory sa_align.rs)",
             if on {

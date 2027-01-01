@@ -521,6 +521,11 @@ pub fn alloc_big_align() -> Option<&'static CStr> {
     pn_env_get("DM_ALLOC_BIG_ALIGN")
 }
 
+/// `DM_PROFILE_PATH` (`rt-memory` `sa_align` sibling `runtime.toml` discovery).
+pub fn profile_path() -> Option<&'static CStr> {
+    pn_env_get("DM_PROFILE_PATH")
+}
+
 /// What the start says of the cheats (`rt-horizon` `host_os/cheats.rs`).
 pub struct CheatEnv {
     /// `DM_CHEATS`: their folder; without it `<DM_ROOT>/cheats`.

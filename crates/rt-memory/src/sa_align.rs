@@ -23,7 +23,13 @@
 mod hook;
 
 use std::ffi::{CStr, c_char};
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Safe byte limit when probing a sibling `runtime.toml` next to `DM_PROFILE_PATH`.
+const MAX_RUNTIME_TOML_BYTES: u64 = 256 * 1024;
 
 /// The GPU's big page: a pool's GPU address on hardware is aligned to it, and so are blocks of this size and more.
 const BIG_ALIGN: usize = 0x10000;
@@ -138,6 +144,192 @@ fn mode(env: Option<&[u8]>, profile_mode: u32) -> (bool, &'static CStr) {
     }
 }
 
+/// Strips a `#` comment outside single/double quotes; returns `None` on an unclosed quote.
+fn strip_toml_comment(line: &str) -> Option<&str> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        match quote {
+            Some('"') => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                }
+            }
+            Some(_) => unreachable!(),
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '#' => return Some(&line[..idx]),
+                _ => {}
+            },
+        }
+    }
+    quote.is_none().then_some(line)
+}
+
+/// Extracts explicit `alloc_big_align = true|false` from `[memory]` (preferred) or `[policies.host]`
+/// in a `runtime.toml`. Returns `0` when absent or malformed so the default stays unchanged.
+pub(crate) fn parse_runtime_toml_alloc_big_align(text: &str) -> u32 {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Section {
+        Other,
+        Memory,
+        PoliciesHost,
+    }
+
+    let mut section = Section::Other;
+    let mut memory_val: Option<bool> = None;
+    let mut host_val: Option<bool> = None;
+    let mut bracket_depth: usize = 0;
+
+    for raw in text.lines() {
+        let Some(clean) = strip_toml_comment(raw) else {
+            return 0;
+        };
+        let line = clean.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if bracket_depth == 0 && line.starts_with('[') {
+            let inner = if let Some(rest) = line.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+                let _ = rest;
+                section = Section::Other;
+                continue;
+            } else if let Some(rest) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                rest.trim()
+            } else {
+                return 0;
+            };
+            if inner.is_empty() {
+                return 0;
+            }
+            let norm: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
+            section = match norm.as_str() {
+                "memory" => Section::Memory,
+                "policies.host" => Section::PoliciesHost,
+                _ => Section::Other,
+            };
+            continue;
+        }
+        if bracket_depth == 0 {
+            let Some((k, v)) = line.split_once('=') else {
+                return 0;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            if key.is_empty() || val.is_empty() {
+                return 0;
+            }
+            if matches!(section, Section::Memory | Section::PoliciesHost) && key == "alloc_big_align"
+            {
+                let parsed = match val {
+                    "true" => true,
+                    "false" => false,
+                    _ => return 0,
+                };
+                if section == Section::Memory {
+                    memory_val = Some(parsed);
+                } else {
+                    host_val = Some(parsed);
+                }
+            }
+            update_bracket_depth(val, &mut bracket_depth);
+        } else {
+            update_bracket_depth(line, &mut bracket_depth);
+        }
+    }
+
+    if bracket_depth != 0 {
+        return 0;
+    }
+    match memory_val.or(host_val) {
+        Some(true) => 1,
+        Some(false) => 2,
+        None => 0,
+    }
+}
+
+fn update_bracket_depth(s: &str, depth: &mut usize) {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in s.chars() {
+        match quote {
+            Some('"') => {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    quote = None;
+                }
+            }
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                }
+            }
+            Some(_) => unreachable!(),
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '[' => *depth += 1,
+                ']' => *depth = depth.saturating_sub(1),
+                _ => {}
+            },
+        }
+    }
+}
+
+/// Discovers an optional sibling `runtime.toml` or `profile/runtime.toml` next to `DM_PROFILE_PATH`.
+pub(crate) fn profile_mode_from_profile_path(profile_path: &Path) -> u32 {
+    let base_dir = match profile_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    for rel in ["runtime.toml", "profile/runtime.toml"] {
+        let candidate = base_dir.join(rel);
+        let Ok(file) = fs::File::open(&candidate) else {
+            continue;
+        };
+        let Ok(meta) = file.metadata() else {
+            return 0;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if file
+            .take(MAX_RUNTIME_TOML_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() as u64 > MAX_RUNTIME_TOML_BYTES
+        {
+            return 0;
+        }
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return 0;
+        };
+        return parse_runtime_toml_alloc_big_align(text);
+    }
+    0
+}
+
+/// Uses explicit `profile_mode` (`1`/`2`) directly, else probes sibling `runtime.toml` for `0`.
+pub(crate) fn resolve_profile_mode(profile_mode: u32, profile_path: Option<&Path>) -> u32 {
+    if profile_mode != 0 {
+        profile_mode
+    } else {
+        profile_path.map_or(0, profile_mode_from_profile_path)
+    }
+}
+
 /// C's `atoi(v) != 0`.
 fn atoi_nonzero(v: &[u8]) -> bool {
     let v = v.trim_ascii_start();
@@ -244,5 +436,92 @@ mod tests {
             assert_eq!(on(Some(v), 1), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
             assert_eq!(on(Some(v), 2), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
         }
+    }
+
+    #[test]
+    fn sibling_runtime_toml_resolves_alloc_big_align() {
+        let base = std::env::temp_dir().join(format!(
+            "pn_sa_align_test_{}_{}",
+            std::process::id(),
+            STATS.n.load(Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("profile")).unwrap();
+        let profile_bin = base.join("profile.bin");
+        fs::write(&profile_bin, b"stub").unwrap();
+        let rt_direct = base.join("runtime.toml");
+        let rt_nested = base.join("profile/runtime.toml");
+
+        // Omitted file -> unset (0, default on).
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 0);
+        assert_eq!(
+            mode(None, resolve_profile_mode(0, Some(&profile_bin))),
+            (true, c"the default for every game")
+        );
+
+        // [memory] alloc_big_align = false -> 2 (off); DM_ALLOC_BIG_ALIGN=1 still wins.
+        fs::write(
+            &rt_direct,
+            "format = \"pnk-runtime/1\"\n[memory]\nalloc_big_align = false # disable\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 2);
+        assert_eq!(
+            mode(None, resolve_profile_mode(0, Some(&profile_bin))),
+            (false, c"game profile alloc_big_align off")
+        );
+        assert_eq!(
+            mode(Some(b"1"), resolve_profile_mode(0, Some(&profile_bin))),
+            (true, c"DM_ALLOC_BIG_ALIGN")
+        );
+        // Explicit profile_mode 1 overrides sibling runtime.toml.
+        assert_eq!(resolve_profile_mode(1, Some(&profile_bin)), 1);
+
+        // [memory] alloc_big_align = true -> 1 (on).
+        fs::write(
+            &rt_direct,
+            "format = \"pnk-runtime/1\"\n[memory]\nalloc_big_align = true\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 1);
+
+        // [memory] takes precedence over [policies.host]; [policies.host] alone is honored too.
+        fs::write(
+            &rt_direct,
+            "format = \"pnk-runtime/1\"\n[policies.host]\nalloc_big_align = false\n[memory]\nalloc_big_align = true\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 1);
+        fs::write(
+            &rt_direct,
+            "format = \"pnk-runtime/1\"\n[policies.host]\nalloc_big_align = false\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 2);
+
+        // Omitted key -> 0.
+        fs::write(
+            &rt_direct,
+            "format = \"pnk-runtime/1\"\n[memory]\nmem_stack = 1\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 0);
+
+        // Invalid TOML / invalid value -> 0 (safe default on).
+        fs::write(&rt_direct, "[memory\nalloc_big_align = false\n").unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 0);
+        fs::write(&rt_direct, "[memory]\nalloc_big_align = maybe\n").unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 0);
+
+        // Nested profile/runtime.toml fallback when direct sibling is absent.
+        fs::remove_file(&rt_direct).unwrap();
+        fs::write(
+            &rt_nested,
+            "format = \"pnk-runtime/1\"\n[memory]\nalloc_big_align = false\n",
+        )
+        .unwrap();
+        assert_eq!(resolve_profile_mode(0, Some(&profile_bin)), 2);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

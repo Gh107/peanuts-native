@@ -14,10 +14,10 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
 #define LOG(fmt, ...) ((void)fprintf(stderr, "[dm] " fmt "\n", ##__VA_ARGS__))
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
 #define pn_env_get pn_rt_env_get
-typedef struct { const char *env; int profile_on, lacks, refuses; } setup;   // lacks: 1 the size functions, 2 the aligned Allocate, 4 the module
+typedef struct { const char *env; int profile_mode, lacks, refuses; } setup;   // lacks: 1 the size functions, 2 the aligned Allocate, 4 the module
 static const setup *now; static uint8_t image[3][64]; static module_t modules[3];
 static module_t *g_mod = modules; static int g_nmod;
-#define DM_GAME_ALLOC_BIG_ALIGN now->profile_on
+#define DM_GAME_ALLOC_BIG_ALIGN now->profile_mode
 
 static void *granted(int refused, size_t size) { return refused ? NULL : (void *)(uintptr_t)(0x4000000000ull + (rnd() % 1000 << 12) + (size & 0xf0)); }
 static void *allocate(void *heap, size_t size) { TRACE("a(%p,%zu) ", heap, size); return granted(now->refuses && rnd() % 5 == 0, size); }
@@ -59,7 +59,7 @@ static void script(int rust, const void *arg) {
     g_nmod = now->lacks & 4 ? 2 : 3;
     for (int i = 0; i < 3; i++) { strcpy(modules[i].name, names[i]); modules[i].base = image[i]; modules[i].size = sizeof image[i]; }
     if (rust) {
-        pn_mem_sa_init(now->profile_on);
+        pn_mem_sa_init(now->profile_mode);
         unsigned long size; const hle_force_ent *t = forced(&size);
         if (!t || size != sizeof *t || strcmp(t->name, e->name) || strcmp(t->why, e->why)) die("Allocate is not registered");
         e = t;
