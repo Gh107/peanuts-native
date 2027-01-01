@@ -391,8 +391,34 @@ impl Session {
 thread_local! {
     /// 0: not asked yet, 1: nothing more to do, 2: joins at the next call.
     static JOINED: Cell<u8> = const { Cell::new(0) };
-    /// This thread's CPU time and the time at its last frame, and the last frame whose span was reported.
-    static LAST: Cell<(i64, i64, u64)> = const { Cell::new((0, 0, 0)) };
+    /// This thread's CPU time, the wall time at its last frame, the last frame whose span was reported, and the
+    /// cumulative replay worker submission CPU time at its last frame.
+    static LAST: Cell<(i64, i64, u64, u64)> = const { Cell::new((0, 0, 0, 0)) };
+}
+
+/// CPU work duration (ns) to report to ADPF for a frame.
+///
+/// On backends where `rt_gpu_hal::adpf_report_replay_cpu_default_u8` is true (PowerVR), `vka_perf_frame`
+/// runs on the present thread (~1 ms CPU) while the replay worker records draws (10-15 ms CPU), so taking
+/// the max with the replay worker's CPU delta avoids CPU big-core underclocking. On all other backends
+/// (`include_replay == false`), returns the present thread's CPU time unchanged.
+fn frame_cpu_work(
+    include_replay: bool,
+    present_cpu: i64,
+    have_prev: bool,
+    prev_sub_cpu: u64,
+    sub_cpu: u64,
+) -> i64 {
+    if !include_replay {
+        return present_cpu;
+    }
+    let present = present_cpu.max(0);
+    let replay = if have_prev {
+        sub_cpu.saturating_sub(prev_sub_cpu).min(i64::MAX as u64) as i64
+    } else {
+        0
+    };
+    present.max(replay)
 }
 
 /// A thread the frame waits for joins the session, with this nice value when it is not 0.
@@ -464,12 +490,27 @@ extern "C" fn vka_perf_frame(period_s: f64) {
         return;
     };
     vka_perf_thread(0);
-    let (cpu_before, before, mut reported) = LAST.get();
+    let (cpu_before, before, mut reported, sub_cpu_before) = LAST.get();
     let (cpu, now) = (
         clock(libc::CLOCK_THREAD_CPUTIME_ID),
         clock(libc::CLOCK_MONOTONIC),
     );
-    let work = if cpu_before != 0 { cpu - cpu_before } else { 0 };
+    let include_replay = rt_gpu_hal::adpf_report_replay_cpu_default_u8(
+        u8::try_from(vka_hal_backend()).unwrap_or(u8::MAX),
+    );
+    let sub_cpu = if include_replay {
+        vka_worker_sub_cpu()
+    } else {
+        0
+    };
+    let present_cpu = if cpu_before != 0 { cpu - cpu_before } else { 0 };
+    let work = frame_cpu_work(
+        include_replay,
+        present_cpu,
+        before != 0,
+        sub_cpu_before,
+        sub_cpu,
+    );
     let with_gpu = with_gpu();
     let present = if period_s > 0.004 && period_s < 0.2 {
         (period_s * 1e9) as i64
@@ -505,7 +546,7 @@ extern "C" fn vka_perf_frame(period_s: f64) {
             break;
         }
     }
-    LAST.set((cpu, now, reported));
+    LAST.set((cpu, now, reported, sub_cpu));
     let mut session = lock(&SESSION);
     pn_hal_adpf_note_frame_started();
     session.update(calls);
@@ -556,5 +597,46 @@ extern "C" fn dm_perf_time_constraint(period_ns: u64) {
     {
         // SAFETY: the session.
         unsafe { (calls.target)(session.is, plan.target_ns) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_cpu_work;
+
+    #[test]
+    fn frame_cpu_work_gates_replay_worker_delta_by_hal_policy() {
+        const MS: u64 = 1_000_000;
+        // Non-PowerVR backends keep present thread CPU time unchanged even when worker CPU jumps.
+        assert_eq!(
+            frame_cpu_work(false, MS as i64, true, 100 * MS, 115 * MS),
+            MS as i64
+        );
+        assert_eq!(frame_cpu_work(false, 0, true, 0, 50 * MS), 0);
+
+        // PowerVR path: first frame ignores initial cumulative worker CPU reading.
+        assert_eq!(
+            frame_cpu_work(true, MS as i64, false, 0, 500 * MS),
+            MS as i64
+        );
+        // Inactive worker leaves present thread CPU time unchanged.
+        assert_eq!(
+            frame_cpu_work(true, 2 * MS as i64, true, 0, 0),
+            2 * MS as i64
+        );
+        // Heavy replay worker overrides tiny present thread CPU time.
+        assert_eq!(
+            frame_cpu_work(true, MS as i64, true, 100 * MS, 113 * MS),
+            13 * MS as i64
+        );
+        // Light replay worker keeps the larger present thread CPU time.
+        assert_eq!(
+            frame_cpu_work(true, 2 * MS as i64, true, 100 * MS, 101 * MS),
+            2 * MS as i64
+        );
+        // Regressed counter or negative present CPU saturates cleanly.
+        assert_eq!(frame_cpu_work(true, -5, true, 100 * MS, 90 * MS), 0);
+        // Delta above i64::MAX clamps safely instead of wrapping negative.
+        assert_eq!(frame_cpu_work(true, 0, true, 0, u64::MAX), i64::MAX);
     }
 }

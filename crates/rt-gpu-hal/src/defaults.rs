@@ -233,6 +233,22 @@ pub const fn backend_from_u8(v: u8) -> PnGpuBackend {
     }
 }
 
+/// Whether ADPF CPU work duration reports should include the replay worker's submission CPU
+/// delta alongside the present thread's `CLOCK_THREAD_CPUTIME_ID`.
+///
+/// Enabled only on `PnGpuBackend::PowerVr` (measured on Pixel 11 Pro / Tensor G6, where reporting
+/// only the present thread's ~1 ms CPU time kept big cores downclocked). Kept off on Adreno,
+/// Turnip, Mali, Xclipse, and generic drivers so `LegacyReport` and non-PowerVR power/thermal
+/// behavior stay unchanged.
+pub const fn adpf_report_replay_cpu_default(backend: PnGpuBackend) -> bool {
+    matches!(backend, PnGpuBackend::PowerVr)
+}
+
+/// `adpf_report_replay_cpu_default` for a raw `PnGpuBackend` discriminant byte.
+pub const fn adpf_report_replay_cpu_default_u8(backend: u8) -> bool {
+    adpf_report_replay_cpu_default(backend_from_u8(backend))
+}
+
 pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
     let backend = backend_from_u8(input.backend);
     let turnip = backend == PnGpuBackend::TurnipAdreno;

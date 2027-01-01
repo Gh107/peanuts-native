@@ -743,3 +743,24 @@ fn powervr_disables_occlusion_queries_by_default() {
     }
     assert!(!oq_off_default_u8(255));
 }
+
+#[test]
+fn adpf_report_replay_cpu_defaults_on_powervr_only() {
+    use rt_gpu_hal::{adpf_report_replay_cpu_default, adpf_report_replay_cpu_default_u8};
+
+    assert!(adpf_report_replay_cpu_default(PnGpuBackend::PowerVr));
+    assert!(adpf_report_replay_cpu_default_u8(PnGpuBackend::PowerVr as u8));
+
+    for backend in [
+        PnGpuBackend::TurnipAdreno,
+        PnGpuBackend::QualcommStock,
+        PnGpuBackend::MaliStock,
+        PnGpuBackend::MaliPanVk,
+        PnGpuBackend::XclipseRadv,
+        PnGpuBackend::GenericFallback,
+    ] {
+        assert!(!adpf_report_replay_cpu_default(backend), "{backend:?}");
+        assert!(!adpf_report_replay_cpu_default_u8(backend as u8), "{backend:?}");
+    }
+    assert!(!adpf_report_replay_cpu_default_u8(u8::MAX));
+}
