@@ -107,32 +107,34 @@ impl Stats {
 
 static STATS: Stats = Stats::new();
 
-/// Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else on for every game. The
-/// profile key `alloc_big_align on` forces it as before and is now the default; it stays readable so the profiles that
-/// set it keep working. `why` receives the source for the log line.
+/// Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else `profile_mode`
+/// (`0` unset -> default on for every game, `1` on, `2` off). `why` receives the source for the log line.
 ///
 /// # Safety
 /// `env` must be null or NUL-terminated; `why` must be writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_mem_sa_align_on(
     env: *const c_char,
-    profile_on: bool,
+    profile_mode: u32,
     why: *mut *const c_char,
 ) -> bool {
     // SAFETY: the caller passes null or a C string.
     let env = (!env.is_null()).then(|| unsafe { CStr::from_ptr(env) }.to_bytes());
-    let (on, source) = mode(env, profile_on);
+    let (on, source) = mode(env, profile_mode);
     // SAFETY: the caller passes a writable pointer.
     unsafe { why.write(source.as_ptr()) };
     on
 }
 
-/// Whether they are aligned, and what says so.
-fn mode(env: Option<&[u8]>, profile_on: bool) -> (bool, &'static CStr) {
+/// Whether they are aligned, and what says so (`profile_mode`: `0` unset, `1` on, `2` off).
+fn mode(env: Option<&[u8]>, profile_mode: u32) -> (bool, &'static CStr) {
     match env {
         Some(v) if !v.is_empty() => (atoi_nonzero(v), c"DM_ALLOC_BIG_ALIGN"),
-        _ if profile_on => (true, c"game profile alloc_big_align on, also the default"),
-        _ => (true, c"the default for every game"),
+        _ => match profile_mode {
+            1 => (true, c"game profile alloc_big_align on, also the default"),
+            2 => (false, c"game profile alloc_big_align off"),
+            _ => (true, c"the default for every game"),
+        },
     }
 }
 
@@ -210,26 +212,37 @@ mod tests {
 
     #[test]
     fn the_switch_decides_one_run() {
-        let on = |env: Option<&CStr>, profile_on| {
+        let on = |env: Option<&CStr>, profile_mode: u32| {
             let mut why = std::ptr::null();
             let v = env.map_or(std::ptr::null(), CStr::as_ptr);
             // SAFETY: null or a C string, and a writable pointer that receives one.
-            let on = unsafe { pn_mem_sa_align_on(v, profile_on, &mut why) };
+            let on = unsafe { pn_mem_sa_align_on(v, profile_mode, &mut why) };
             (on, unsafe { CStr::from_ptr(why) })
         };
-        assert_eq!(on(None, false), (true, c"the default for every game"));
-        assert_eq!(on(Some(c""), false), (true, c"the default for every game"));
-        assert!(
-            on(None, true)
-                .1
-                .to_bytes()
-                .starts_with(b"game profile alloc_big_align")
+        assert_eq!(on(None, 0), (true, c"the default for every game"));
+        assert_eq!(on(Some(c""), 0), (true, c"the default for every game"));
+        assert_eq!(on(None, 3), (true, c"the default for every game"));
+        assert_eq!(
+            on(None, 1),
+            (true, c"game profile alloc_big_align on, also the default")
+        );
+        assert_eq!(
+            on(Some(c""), 1),
+            (true, c"game profile alloc_big_align on, also the default")
+        );
+        assert_eq!(on(None, 2), (false, c"game profile alloc_big_align off"));
+        assert_eq!(
+            on(Some(c""), 2),
+            (false, c"game profile alloc_big_align off")
         );
         for v in [c"1", c" 10", c"-1", c"+2x", c"007"] {
-            assert_eq!(on(Some(v), false), (true, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
+            assert_eq!(on(Some(v), 0), (true, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
+            assert_eq!(on(Some(v), 2), (true, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
         }
         for v in [c"0", c"00", c"off", c"0x1", c"- 1", c" "] {
-            assert_eq!(on(Some(v), true), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
+            assert_eq!(on(Some(v), 0), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
+            assert_eq!(on(Some(v), 1), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
+            assert_eq!(on(Some(v), 2), (false, c"DM_ALLOC_BIG_ALIGN"), "{v:?}");
         }
     }
 }

@@ -568,6 +568,13 @@ thermal_cap_30fps = true
 
         let legacy_console = "format = \"pnk-runtime/1\"\n[display_defaults]\nop_mode = \"console\"\n";
         assert!(PnEngineConfig::from_runtime_toml(legacy_console).is_err());
+
+        let aba_off = "format = \"pnk-runtime/1\"\n[memory]\nalloc_big_align = false\n";
+        assert!(!PnEngineConfig::from_runtime_toml(aba_off).unwrap().memory.alloc_big_align);
+        let aba_on = "format = \"pnk-runtime/1\"\n[memory]\nalloc_big_align = true\n";
+        assert!(PnEngineConfig::from_runtime_toml(aba_on).unwrap().memory.alloc_big_align);
+        let aba_host_off = "format = \"pnk-runtime/1\"\n[policies.host]\nalloc_big_align = false\n";
+        assert!(!PnEngineConfig::from_runtime_toml(aba_host_off).unwrap().memory.alloc_big_align);
     }
 
     #[test]

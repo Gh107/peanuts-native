@@ -19,7 +19,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::mem::transmute;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 unsafe extern "C" {
     // loader.c and hle.c; a module_t stays C's
@@ -50,14 +50,14 @@ static TAKEOVER: ForceEntry = ForceEntry {
     why: c"blocks of 64 KB and more 64 KB aligned for every game (a memory pool's GPU address on hardware, rt-memory sa_align.rs; DM_ALLOC_BIG_ALIGN=0 off), smaller ones passed straight to the SDK".as_ptr(),
 };
 
-static PROFILE_ON: AtomicBool = AtomicBool::new(false);
+static PROFILE_MODE: AtomicU32 = AtomicU32::new(0);
 
-/// Called before the modules are loaded, with the profile's `alloc_big_align`.
+/// Called before the modules are loaded, with the profile's `alloc_big_align` mode (`0` unset -> default on, `1` on, `2` off).
 ///
 /// C has to call something of this file: that takes it out of the archive, and the entry above with it.
 #[unsafe(no_mangle)]
-pub extern "C" fn pn_mem_sa_init(profile_on: bool) {
-    PROFILE_ON.store(profile_on, SeqCst);
+pub extern "C" fn pn_mem_sa_init(profile_mode: u32) {
+    PROFILE_MODE.store(profile_mode, SeqCst);
 }
 
 type Allocate = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
@@ -117,7 +117,7 @@ impl Sdk {
             )
         };
         let env = rt_config::env_store::alloc_big_align();
-        let (on, why) = mode(env.map(CStr::to_bytes), PROFILE_ON.load(SeqCst));
+        let (on, why) = mode(env.map(CStr::to_bytes), PROFILE_MODE.load(SeqCst));
         log(format_args!(
             "StandardAllocator::Allocate: allocations ≥ 64 KB {} ({}; a memory pool's GPU address on hardware, see rt-memory sa_align.rs)",
             if on {

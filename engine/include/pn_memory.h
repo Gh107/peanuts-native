@@ -3571,15 +3571,14 @@ void pn_mem_join_refuse(struct PnJoinRefusals *refusals,
                         uint64_t e);
 
 /**
- * Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else on for every game. The
- * profile key `alloc_big_align on` forces it as before and is now the default; it stays readable so the profiles that
- * set it keep working. `why` receives the source for the log line.
+ * Whether large blocks are aligned. `env` (`DM_ALLOC_BIG_ALIGN`, 0 / 1) wins for one run, else `profile_mode`
+ * (`0` unset -> default on for every game, `1` on, `2` off). `why` receives the source for the log line.
  *
  * # Safety
  * `env` must be null or NUL-terminated; `why` must be writable.
  */
 bool pn_mem_sa_align_on(const char *env,
-                        bool profile_on,
+                        uint32_t profile_mode,
                         const char **why);
 
 /**
@@ -3596,11 +3595,11 @@ size_t pn_mem_sa_align_for(size_t size, bool on);
 bool pn_mem_sa_note(size_t size, PnSaResult result, struct PnSaCounts *out);
 
 /**
- * Called before the modules are loaded, with the profile's `alloc_big_align`.
+ * Called before the modules are loaded, with the profile's `alloc_big_align` mode (`0` unset -> default on, `1` on, `2` off).
  *
  * C has to call something of this file: that takes it out of the archive, and the entry above with it.
  */
-void pn_mem_sa_init(bool profile_on);
+void pn_mem_sa_init(uint32_t profile_mode);
 
 /**
  * Takes a free 64 KiB slot of memory type `kind`: its ID, 0 when the caller has to add a block first.

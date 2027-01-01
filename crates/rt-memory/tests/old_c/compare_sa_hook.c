@@ -74,9 +74,13 @@ static void script(int rust, const void *arg) {
 }
 int main(void) {
     static const char *const envs[] = {NULL, "", "0", "1", "off"};
-    for (int e = 0; e < 5; e++) for (int p = 0; p < 2; p++) for (int lacks = 0; lacks < 2; lacks++) for (int refuses = 0; refuses < 2; refuses++) {
-        setup s = {envs[e], p, lacks, refuses}; int on = e != 2 && e != 4;
-        same_trace(envs[e] ? envs[e] : "no switch", script, &s, !on ? "keep the SDK's alignment (DM_ALLOC_BIG_ALIGN" : refuses ? "[RED] StandardAllocator::Allocate: refused:" : "[dm] StandardAllocator::Allocate: 64 KB aligned", 0);
+    for (int e = 0; e < 5; e++) for (int p = 0; p < 3; p++) for (int lacks = 0; lacks < 2; lacks++) for (int refuses = 0; refuses < 2; refuses++) {
+        setup s = {envs[e], p, lacks, refuses};
+        int env_off = e == 2 || e == 4;
+        int on = env_off ? 0 : e == 3 ? 1 : p != 2;
+        const char *expect = !on ? (env_off ? "keep the SDK's alignment (DM_ALLOC_BIG_ALIGN" : "keep the SDK's alignment (game profile alloc_big_align off")
+            : refuses ? "[RED] StandardAllocator::Allocate: refused:" : "[dm] StandardAllocator::Allocate: 64 KB aligned";
+        same_trace(envs[e] ? envs[e] : "no switch", script, &s, expect, 0);
     }
     setup s = {NULL, 0, 2, 0}; same_trace("no aligned Allocate", script, &s, "[dm] FATAL StandardAllocator::Allocate not found in the SDK", 1);
     s.lacks = 4; same_trace("no sdk", script, &s, "[dm] FATAL StandardAllocator::Allocate not found in the SDK", 1);
