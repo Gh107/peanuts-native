@@ -92,7 +92,7 @@ public final class AdvancedTable {
 
         /** Whether this value may be written as the switch's value (a choice's own values, a number in range, any single-line text for a developer row) */
         boolean accepts(String v) {
-            if (v == null || v.isEmpty() || v.indexOf('\n') >= 0 || v.indexOf('=') >= 0 && !type.equals("text")) return false;
+            if (v == null || v.isEmpty() || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0 || v.indexOf('=') >= 0 && !type.equals("text")) return false;
             switch (type) {
                 case "toggle": case "choice":
                     for (String[] o : options()) if (o[1].equals(v)) return true;

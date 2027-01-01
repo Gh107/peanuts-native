@@ -72,6 +72,17 @@ public final class AdvancedSettings {
         set(c, name, titleId, null);
     }
 
+    /** Auto again for this scope only: global keys (no "@titleId") when titleId is null, or that game's keys otherwise. */
+    static void resetScope(Context c, String titleId) {
+        SharedPreferences p = Prefs.of(c);
+        SharedPreferences.Editor e = p.edit();
+        for (String k : new ArrayList<>(p.getAll().keySet())) {
+            if (!k.startsWith(PREFIX)) continue;
+            if (titleId == null ? !k.contains("@") : k.endsWith("@" + titleId)) e.remove(k);
+        }
+        e.commit();
+    }
+
     /** Auto again for every row: one game's (titleId) or all of them, the global ones and every game's (null) */
     static void resetAll(Context c, String titleId) {
         SharedPreferences p = Prefs.of(c);
@@ -136,11 +147,11 @@ public final class AdvancedSettings {
         return written;
     }
 
-    /** Applies a preset in this scope (clears all overrides when preset.clearsAll is true). */
+    /** Applies a preset in this scope (clears this scope's overrides when preset.clearsAll is true). */
     static int applyPreset(Context c, String titleId, AdvancedPresets.Preset preset) {
         if (preset == null) return 0;
         if (preset.clearsAll) {
-            resetAll(c, titleId);
+            resetScope(c, titleId);
             return 0;
         }
         return importEnvLines(c, titleId, AdvancedPresets.resolve(preset, table(c), titleId));

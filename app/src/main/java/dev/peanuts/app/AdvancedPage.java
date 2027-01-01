@@ -179,7 +179,7 @@ final class AdvancedPage {
         PUi.add(content, chipScroll, 10);
 
         styleChips[0] = () -> {
-            int activeCount = AdvancedSettings.count(a, titleId);
+            int activeCount = countActiveRows(a, rows, titleId, envSources);
             for (int i = 0; i < CHIP_ORDER.length; i++) {
                 boolean on = CHIP_ORDER[i].equals(selectedCategory);
                 chipViews[i].setSelected(on);
@@ -283,7 +283,8 @@ final class AdvancedPage {
             clearBtn.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
 
             boolean allowDev = mode == MODE_DEVELOPER;
-            List<AdvancedTable.Row> baseHits = AdvancedTable.visible(rows, titleId, allowDev, query);
+            boolean showActiveAllScopes = "Active".equals(selectedCategory);
+            List<AdvancedTable.Row> baseHits = AdvancedTable.visible(rows, titleId, allowDev || showActiveAllScopes, query);
             List<AdvancedTable.Row> filtered = filterRows(a, baseHits, titleId, envSources, query);
 
             boolean showLatency = !latency.isEmpty() && (
@@ -381,22 +382,40 @@ final class AdvancedPage {
             String query) {
         List<AdvancedTable.Row> out = new ArrayList<>();
         boolean searching = !query.isEmpty();
+        boolean activeTab = "Active".equals(selectedCategory);
         for (AdvancedTable.Row r : base) {
+            if (activeTab) {
+                if (!isRowActive(c, r, titleId, envSources)) continue;
+                out.add(r);
+                continue;
+            }
             if (!searching) {
                 if (mode == MODE_STANDARD && (!r.editable() || r.developer() || r.experimental())) continue;
                 if (mode == MODE_EXPERIMENTAL && (!r.editable() || r.developer())) continue;
             }
-            if ("Active".equals(selectedCategory)) {
-                boolean hasLocal = AdvancedSettings.own(c, r.name, titleId) != null;
-                boolean hasGlobal = titleId != null && AdvancedSettings.own(c, r.name, null) != null;
-                boolean hasEnv = envSources.containsKey(r.name);
-                if (!hasLocal && !hasGlobal && !hasEnv) continue;
-            } else if (!"All".equals(selectedCategory)) {
+            if (!"All".equals(selectedCategory)) {
                 if (!selectedCategory.equals(AdvancedTable.category(r))) continue;
             }
             out.add(r);
         }
         return out;
+    }
+
+    private static boolean isRowActive(Context c, AdvancedTable.Row r, String titleId, Map<String, String> envSources) {
+        if (!r.forGame(titleId)) return false;
+        if (envSources.containsKey(r.name)) return true;
+        if (!r.editable() || GameActivity.PROTECTED.contains(r.name)) return false;
+        String g = titleId == null ? null : AdvancedSettings.own(c, r.name, titleId);
+        String v = g != null ? g : AdvancedSettings.own(c, r.name, null);
+        return v != null && r.accepts(v);
+    }
+
+    private static int countActiveRows(Context c, List<AdvancedTable.Row> rows, String titleId, Map<String, String> envSources) {
+        int count = 0;
+        for (AdvancedTable.Row r : rows) {
+            if (isRowActive(c, r, titleId, envSources)) count++;
+        }
+        return count;
     }
 
     private static View buildSummaryCard(
@@ -440,10 +459,10 @@ final class AdvancedPage {
         if (totalActive > 0) {
             actions.addView(actionPill(a, "Reset all", PUi.Kind.DANGER, v -> {
                 String msg = titleId == null
-                        ? "Every override under Advanced returns to Auto for every game."
+                        ? "Every global override under Advanced returns to Auto. Per-game overrides stay."
                         : "Every override set for " + scopeName + " returns to Auto.";
                 Ui.confirmDanger(a, "Reset all", msg, "Reset all", () -> {
-                    AdvancedSettings.resetAll(a, titleId);
+                    AdvancedSettings.resetScope(a, titleId);
                     refresh.run();
                 });
             }));
@@ -527,6 +546,7 @@ final class AdvancedPage {
         body.text("Choose a profile for " + scopeName + ". You will see every change before it is applied.");
         Map<String, String> own = AdvancedSettings.ownMap(a, titleId);
         List<AdvancedPresets.Preset> presets = AdvancedPresets.all();
+        android.app.AlertDialog[] profilesDialog = new android.app.AlertDialog[1];
         for (AdvancedPresets.Preset preset : presets) {
             LinearLayout card = PUi.card(a);
             int pad = PUi.dp(a, 12);
@@ -547,10 +567,10 @@ final class AdvancedPage {
                     ? (changes.isEmpty() ? "Nothing to clear" : changes.size() + " overrides cleared")
                     : (changes.isEmpty() ? "Already matches this profile" : changes.size() + " changes");
             PUi.add(card, PUi.text(a, countText, 12, R.color.pn_accent, 700), 6);
-            card.setOnClickListener(Feel.row(v -> confirmPresetSheet(a, preset, changes, titleId, scopeName, refresh)));
+            card.setOnClickListener(Feel.row(v -> confirmPresetSheet(a, preset, changes, titleId, scopeName, profilesDialog[0], refresh)));
             body.add(card, 10);
         }
-        Ui.sheet(a, "Profiles", body)
+        profilesDialog[0] = Ui.sheet(a, "Profiles", body)
                 .closes()
                 .setNegativeButton("Close", null)
                 .show();
@@ -562,6 +582,7 @@ final class AdvancedPage {
             List<AdvancedPresets.Change> changes,
             String titleId,
             String scopeName,
+            android.app.AlertDialog parentDialog,
             Runnable refresh) {
         Sheet.Body body = new Sheet.Body(a);
         body.text(preset.summary);
@@ -589,6 +610,7 @@ final class AdvancedPage {
         Ui.sheet(a, "Apply " + preset.title, body)
                 .setPositiveButton("Apply", (d, w) -> {
                     AdvancedSettings.applyPreset(a, titleId, preset);
+                    if (parentDialog != null && parentDialog.isShowing()) parentDialog.dismiss();
                     refresh.run();
                     Toast.makeText(a, preset.title + " applied", Toast.LENGTH_SHORT).show();
                 })
@@ -728,11 +750,15 @@ final class AdvancedPage {
     }
 
     private static String readClipboard(Context c) {
-        ClipboardManager cm = c.getSystemService(ClipboardManager.class);
-        if (cm == null || !cm.hasPrimaryClip()) return null;
-        ClipData data = cm.getPrimaryClip();
-        if (data == null || data.getItemCount() == 0) return null;
-        CharSequence seq = data.getItemAt(0).coerceToText(c);
-        return seq == null ? null : seq.toString();
+        try {
+            ClipboardManager cm = c.getSystemService(ClipboardManager.class);
+            if (cm == null || !cm.hasPrimaryClip()) return null;
+            ClipData data = cm.getPrimaryClip();
+            if (data == null || data.getItemCount() == 0) return null;
+            CharSequence seq = data.getItemAt(0).coerceToText(c);
+            return seq == null ? null : seq.toString();
+        } catch (SecurityException ignored) {
+            return null;
+        }
     }
 }

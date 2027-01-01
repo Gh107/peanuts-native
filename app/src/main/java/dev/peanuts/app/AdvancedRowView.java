@@ -211,8 +211,16 @@ final class AdvancedRowView extends LinearLayout {
         metaLine.setText(meta.toString());
         metaLine.setVisibility(meta.length() == 0 ? GONE : VISIBLE);
 
+        View focused = controlSlot.findFocus();
+        Object focusTag = focused == null ? null : focused.getTag();
         controlSlot.removeAllViews();
-        controlSlot.addView(buildControl(own, glob), PUi.fill());
+        View control = buildControl(own, glob);
+        controlSlot.addView(control, PUi.fill());
+        if (focusTag != null) {
+            View restore = control.findViewWithTag(focusTag);
+            if (restore == null && "reset".equals(focusTag)) restore = control.findViewWithTag("value");
+            if (restore != null) restore.requestFocus();
+        }
     }
 
     private View buildControl(String own, String glob) {
@@ -263,12 +271,14 @@ final class AdvancedRowView extends LinearLayout {
             values[i + 1] = opts.get(i)[1];
             if (values[i + 1].equals(own)) sel = i + 1;
         }
-        return new PUi.Segmented(activity, labels, sel, idx -> {
+        PUi.Segmented seg = new PUi.Segmented(activity, labels, sel, idx -> {
             String v = values[idx];
             AdvancedSettings.set(activity, row.name, titleId, v.isEmpty() ? null : v);
             refreshState();
             notifyChanged();
         });
+        for (int i = 0; i < seg.getChildCount(); i++) seg.getChildAt(i).setTag("seg:" + i);
+        return seg;
     }
 
     private View buildChoicePicker(List<String[]> opts, String own, String glob) {
@@ -307,6 +317,7 @@ final class AdvancedRowView extends LinearLayout {
         bar.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView minus = stepButton("-", "Decrease " + row.title(), v -> stepNumber(range, -step));
+        minus.setTag("minus");
         bar.addView(minus, new LinearLayout.LayoutParams(PUi.dp(activity, 44), PUi.dp(activity, 44)));
 
         String textVal = own != null
@@ -333,12 +344,14 @@ final class AdvancedRowView extends LinearLayout {
                 PUi.col(activity, own != null ? R.color.pn_primary : R.color.pn_card_stroke),
                 PUi.dp(activity, 1)));
         valuePill.setOnClickListener(Feel.row(v -> showEditSheet()));
+        valuePill.setTag("value");
         LinearLayout.LayoutParams vp = PUi.weight();
         vp.setMarginStart(PUi.dp(activity, 8));
         vp.setMarginEnd(PUi.dp(activity, 8));
         bar.addView(valuePill, vp);
 
         TextView plus = stepButton("+", "Increase " + row.title(), v -> stepNumber(range, step));
+        plus.setTag("plus");
         bar.addView(plus, new LinearLayout.LayoutParams(PUi.dp(activity, 44), PUi.dp(activity, 44)));
 
         if (own != null) {
@@ -361,6 +374,7 @@ final class AdvancedRowView extends LinearLayout {
                 refreshState();
                 notifyChanged();
             }));
+            resetBtn.setTag("reset");
             LinearLayout.LayoutParams rp = PUi.wrap();
             rp.setMarginStart(PUi.dp(activity, 8));
             bar.addView(resetBtn, rp);
