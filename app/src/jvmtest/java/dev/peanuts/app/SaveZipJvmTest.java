@@ -178,6 +178,8 @@ public final class SaveZipJvmTest {
         catch (IOException expected) { n++; }
         File other = new File(t, "rt/other/040074A01BF12000");
         write(new File(other, "old.bin"), "old");
+        check(SaveStore.refuseSource(new File(other + ".restore", "sub"), other) != null,
+                "a staging subfolder cannot be its own restore source");
         SaveStore.Restored r = SaveStore.restore(from, other, new File(t, "rt/other-backups"), "20261108-111111");
         check(read(new File(other, "user/slot0.bin")).equals("slot zero") && !new File(other, "old.bin").exists() && read(new File(SaveStore.device(other), "device.bin")).equals("device"),
                 "restored from the imported zip, with the device save");
