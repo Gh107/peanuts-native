@@ -277,7 +277,15 @@ public final class SaveStore {
                 m.layout = Integer.parseInt(c[1]);
             }
             else if (c[0].equals("user") && c.length == 3) { m.user = c[1]; m.who = c[2]; }   // whose save (userOf)
-            else if (c[0].equals("f") && c.length == 4) { m.entries.put(c[3], "f " + c[1] + " " + c[2]); m.files++; m.bytes += Long.parseLong(c[2]); }
+            else if (c[0].equals("f") && c.length == 4) {
+                long size;
+                try { size = Long.parseLong(c[2]); }
+                catch (NumberFormatException e) { throw new IOException("invalid file size in " + f, e); }
+                if (size < 0 || size > Long.MAX_VALUE - m.bytes) throw new IOException("invalid save size in " + f);
+                m.entries.put(c[3], "f " + c[1] + " " + c[2]);
+                m.files++;
+                m.bytes += size;
+            }
             else if (c[0].equals("d") && c.length == 2) m.entries.put(c[1], "d");
         }
         return m;
