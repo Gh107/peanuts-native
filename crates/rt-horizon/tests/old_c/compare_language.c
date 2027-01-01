@@ -14,8 +14,17 @@ static uint32_t rnd(uint32_t n) {
 static long g_tags, g_known, g_pairs, g_equal, g_bad;
 
 static void tag_same(const char *tag) {
-    char old[8];
-    int known = dm_lang_code(tag, old), lang = pn_hz_language_of_tag(tag);
+    // The old parser scans extension payloads for regions. Give it only the
+    // prefix before the first singleton, while Rust gets the complete tag.
+    char prefix[32], old[8];
+    snprintf(prefix, sizeof prefix, "%s", tag);
+    for (char *sep = strpbrk(prefix, "-_"); sep; sep = strpbrk(sep + 1, "-_")) {
+        if (strcspn(sep + 1, "-_") == 1) {
+            *sep = 0;
+            break;
+        }
+    }
+    int known = dm_lang_code(prefix, old), lang = pn_hz_language_of_tag(tag);
     int given = lang < 0 ? PN_LANGUAGE_DEFAULT : lang;
     uint64_t code = pn_hz_language_code(given);
     g_tags++; g_known += known;
