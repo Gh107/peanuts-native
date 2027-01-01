@@ -386,6 +386,10 @@ public final class WebDavCloudClient {
         if (xml.startsWith("\ufeff")) xml = xml.substring(1);
         SAXParserFactory factory = SAXParserFactory.newInstance();
         factory.setNamespaceAware(true);
+        setFeature(factory, "http://apache.org/xml/features/disallow-doctype-decl", true);
+        setFeature(factory, "http://xml.org/sax/features/external-general-entities", false);
+        setFeature(factory, "http://xml.org/sax/features/external-parameter-entities", false);
+        setFeature(factory, "http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
         Listing listing = new Listing();
         try {
             factory.newSAXParser().parse(new InputSource(new StringReader(xml)), listing);
@@ -393,6 +397,14 @@ public final class WebDavCloudClient {
             throw new IOException("Invalid WebDAV listing", e);
         }
         return listing.entries;
+    }
+
+    private static void setFeature(SAXParserFactory factory, String name, boolean value) {
+        try {
+            factory.setFeature(name, value);
+        } catch (ParserConfigurationException | SAXException ignored) {
+            // Android parsers support different subsets. Keep the DOCTYPE check and try each flag.
+        }
     }
 
     private static final class Listing extends DefaultHandler {
