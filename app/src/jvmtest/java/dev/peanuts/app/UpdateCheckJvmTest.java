@@ -66,6 +66,8 @@ public final class UpdateCheckJvmTest {
         eq("*not italic* [x]", md("\\*not italic\\* \\[x\\]"), "escapes");
         eq("Setup: frontend guide.", md("Setup: [frontend guide](https://github.com/a/b/blob/v0.1.1/x.md)."), "link text");
         eq("LINK:guide->https://a.b/c;", spans("[guide](https://a.b/c \"title\")"), "link title goes");
+        eq("LINK:guide->https://github.com/a_(b);", spans("[guide](https://github.com/a_(b))"), "balanced link");
+        eq("https://github.com/a(2).png|a", images("![a](https://github.com/a(2).png)"), "balanced picture");
         eq("before after\n[image: shot]", md("before ![shot](https://a.b/c.png)after"), "an image after its block");
         eq("PARAGRAPH0 IMAGE0", kinds("before ![shot](https://a.b/c.png)after"), "image block kinds");
         eq("https://a.b/c.png|shot", images("![shot](https://a.b/c.png)"), "image url and alt");
