@@ -40,6 +40,10 @@ public final class PadOrderJvmTest {
             KEYBOARD = new PadOrder.Pad(40, "d-kbd", "Bluetooth keyboard", true, false, 0x05ac);
 
     public static void main(String[] args) {
+        PadOrder docked = new PadOrder(new Slots(), GAMESIR.key, true);
+        docked.connected(ODIN);
+        docked.connected(GAMESIR);
+        check(docked.plays(GAMESIR.id) && !docked.plays(ODIN.id), "chosen controller frees the idle handheld slot on TV");
         check(PadOrder.rank(GAMESIR, "", false) == PadOrder.CONTROLLER && PadOrder.rank(XIAOMI, "", false) == PadOrder.OTHER && PadOrder.rank(XIAOMI_FULL, "", false) == PadOrder.OTHER, "ranks");
         check(PadOrder.rank(BUILT_IN, "", false) == PadOrder.OWN && PadOrder.rank(KEYBOARD, "", false) == PadOrder.EXTERNAL && PadOrder.rank(XIAOMI, "d-uinput", false) == PadOrder.CHOSEN, "ranks 2");
         check(PadOrder.own(ODIN) && PadOrder.own(BUILT_IN) && !PadOrder.own(GAMESIR) && !PadOrder.own(XIAOMI_FULL) && !PadOrder.own(KEYBOARD), "own: built in, or AYN's");
