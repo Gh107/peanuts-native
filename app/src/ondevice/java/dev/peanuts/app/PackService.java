@@ -1425,7 +1425,9 @@ public final class PackService extends Service {
         // (DM_UE_HOST) goes through the same host_preload() that loads the profile, so it needs DM_PROFILE_PATH/DM_PROFILE_SEED too, inherited from this process' env
         PackEngine.setenv("DM_UE_HOST_LIB", BuildConfig.NX_GENERIC_HOST ? "libnxhost.so" : "libnxhost_" + j.titleId() + ".so");
         // Clear prior queued job's profile vars before populating (a brand-new .pnk-only game returns empty).
-        for (String key : new String[] {"DM_PROFILE_PATH", "DM_PROFILE_SEED", "DM_PROFILE_PAIRS", "DM_PROFILE_PROGRAMS", "DM_PROFILE_MANIFEST"}) {
+        for (String key : new String[] {
+                "DM_PROFILE_PATH", "DM_PROFILE_SEED", "DM_PROFILE_PAIRS", "DM_PROFILE_PROGRAMS", "DM_PROFILE_MANIFEST",
+                "DM_VK_PROFILE_EDITS_PATH", "DM_VK_PROFILE_EDITS_OPT_PATH", "DM_PNK_TUNE_PATH", "DM_RUNTIME_TOML_PATH"}) {
             PackEngine.setenv(key, "");
         }
         for (String kv : dev.peanuts.build.GenericProfile.envLines(this, j.titleId(), pack)) {

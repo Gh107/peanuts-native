@@ -441,6 +441,35 @@ public final class PnkSeedJvmTest {
         check(prefersKept != null && prefersKept.toFile().getCanonicalPath().equals(keptSeed.getCanonicalPath()),
                 "kit/seed.bin must take precedence over installed .pnk seed");
 
+        // 8. DM_RUNTIME_TOML_PATH falls back to installed .pnk profile/runtime.toml, prefers pack/profile/runtime.toml over pack/runtime.toml, and ignores empty/oversized files.
+        File kitProfileDir = new File(PnkStore.kitDir(pnkRoot, TITLE), "profile");
+        Files.createDirectories(kitProfileDir.toPath());
+        File kitRt = new File(kitProfileDir, "runtime.toml");
+        Files.writeString(kitRt.toPath(), "format = \\"pnk-runtime/1\\"\\n");
+        Path fromKitRt = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_RUNTIME_TOML_PATH");
+        check(fromKitRt != null && fromKitRt.toFile().getCanonicalPath().equals(kitRt.getCanonicalPath()),
+                "envLines must fall back to installed .pnk profile/runtime.toml: " + fromKitRt);
+        File packRootRt = new File(pack, "runtime.toml");
+        Files.writeString(packRootRt.toPath(), "format = \\"pnk-runtime/1\\"\\n");
+        Path fromPackRootRt = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_RUNTIME_TOML_PATH");
+        check(fromPackRootRt != null && fromPackRootRt.toFile().getCanonicalPath().equals(packRootRt.getCanonicalPath()),
+                "envLines must pick pack/runtime.toml when pack/profile/runtime.toml is absent: " + fromPackRootRt);
+        File packProfileDir = new File(pack, "profile");
+        Files.createDirectories(packProfileDir.toPath());
+        File packRt = new File(packProfileDir, "runtime.toml");
+        Files.write(packRt.toPath(), new byte[0]);
+        Path afterEmpty = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_RUNTIME_TOML_PATH");
+        check(afterEmpty != null && afterEmpty.toFile().getCanonicalPath().equals(packRootRt.getCanonicalPath()),
+                "empty pack/profile/runtime.toml must be ignored: " + afterEmpty);
+        Files.write(packRt.toPath(), new byte[256 * 1024 + 1]);
+        Path afterBig = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_RUNTIME_TOML_PATH");
+        check(afterBig != null && afterBig.toFile().getCanonicalPath().equals(packRootRt.getCanonicalPath()),
+                "oversized pack/profile/runtime.toml must be ignored: " + afterBig);
+        Files.writeString(packRt.toPath(), "format = \\"pnk-runtime/1\\"\\n");
+        Path fromPackRt = envPath(GenericProfile.envLines(c, TITLE, pack), "DM_RUNTIME_TOML_PATH");
+        check(fromPackRt != null && fromPackRt.toFile().getCanonicalPath().equals(packRt.getCanonicalPath()),
+                "envLines must prefer pack/profile/runtime.toml over pack/runtime.toml and installed .pnk: " + fromPackRt);
+
         System.out.println("ok pnk_seed_resolution");
     }
 }

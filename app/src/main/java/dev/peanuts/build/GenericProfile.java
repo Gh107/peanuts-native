@@ -78,7 +78,21 @@ public final class GenericProfile {
         if (optEdits != null) out.add("DM_VK_PROFILE_EDITS_OPT_PATH=" + optEdits.getAbsolutePath());
         File tune = pnkTune(packDir);
         if (tune != null) out.add("DM_PNK_TUNE_PATH=" + tune.getAbsolutePath());
+        File rtToml = runtimeToml(c, titleId, packDir);
+        if (rtToml != null) out.add("DM_RUNTIME_TOML_PATH=" + rtToml.getAbsolutePath());
         return out;
+    }
+
+    private static final long MAX_RUNTIME_TOML_BYTES = 256L * 1024L;
+
+    private static File runtimeToml(Context c, String titleId, File packDir) {
+        if (packDir != null) {
+            for (String rel : new String[] {"profile/runtime.toml", "runtime.toml"}) {
+                File f = new File(packDir, rel);
+                if (PnkStore.isReadableInside(packDir, f) && f.length() <= MAX_RUNTIME_TOML_BYTES) return f;
+            }
+        }
+        return PnkStore.runtimeTomlFile(c, titleId);
     }
 
     private static File pnkTune(File packDir) {

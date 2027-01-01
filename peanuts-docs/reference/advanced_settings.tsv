@@ -273,6 +273,7 @@ DM_RT_VALUES	developer	Diagnostics			text			both
 DM_RUMBLE	advanced	Input	Rumble		toggle			game		Settings > Rumble				
 DM_RUMBLE_GAIN	developer	Input			text			both						
 DM_RUMBLE_LOG	developer	Diagnostics			text			both						
+DM_RUNTIME_TOML_PATH	developer	Diagnostics			text			both						
 DM_SAVE	internal	Diagnostics			text			both						set by the launcher
 DM_SAVE_DUMP_AFTER	developer	Diagnostics			text			both						
 DM_SAVE_SYNC	internal	Game			text			both						no Android launcher support; can replace the save

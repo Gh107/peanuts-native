@@ -30,21 +30,81 @@ static COMPAT: Mutex<()> = Mutex::new(());
 
 const MAX_RUNTIME_TOML_BYTES: u64 = 256 * 1024;
 
+fn is_valid_runtime_toml(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.is_file()
+        && meta.len() > 0
+        && meta.len() <= MAX_RUNTIME_TOML_BYTES
+        && std::fs::File::open(path).is_ok()
+}
+
+fn is_confined_runtime_toml(base_dir: &Path, cand: &Path) -> bool {
+    if !is_valid_runtime_toml(cand) {
+        return false;
+    }
+    let (Ok(dir_canon), Ok(cand_canon)) = (base_dir.canonicalize(), cand.canonicalize()) else {
+        return false;
+    };
+    cand_canon.starts_with(&dir_canon)
+}
+
+fn discover_runtime_toml_in_dir(dir: &Path) -> Option<PathBuf> {
+    for rel in ["profile/runtime.toml", "runtime.toml"] {
+        let cand = rel
+            .split('/')
+            .fold(dir.to_path_buf(), |acc, part| acc.join(part));
+        if is_confined_runtime_toml(dir, &cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
 fn discover_runtime_toml_path(profile_path: &str) -> Option<PathBuf> {
     let trimmed = profile_path.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let dir = Path::new(trimmed).parent()?;
-    for rel in ["runtime.toml", "profile/runtime.toml"] {
-        let cand = rel
-            .split('/')
-            .fold(dir.to_path_buf(), |acc, part| acc.join(part));
-        if cand
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= MAX_RUNTIME_TOML_BYTES)
-        {
-            return Some(cand);
+    discover_runtime_toml_in_dir(Path::new(trimmed).parent()?)
+}
+
+fn discover_runtime_toml_in_ancestors(base_file: &str, max_up: usize) -> Option<PathBuf> {
+    let trimmed = base_file.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut dir = Path::new(trimmed).parent();
+    for _ in 0..=max_up {
+        let cur = dir?;
+        if let Some(found) = discover_runtime_toml_in_dir(cur) {
+            return Some(found);
+        }
+        dir = cur.parent();
+    }
+    None
+}
+
+fn discover_runtime_toml_from_env(mut get: impl FnMut(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(explicit) = get("DM_RUNTIME_TOML_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let cand = PathBuf::from(trimmed);
+            if is_valid_runtime_toml(&cand) {
+                return Some(cand);
+            }
+        }
+    }
+    for (key, max_up) in [
+        ("DM_PROFILE_PATH", 0usize),
+        ("DM_PNK_TUNE_PATH", 1usize),
+        ("DM_VK_PROFILE_EDITS_PATH", 2usize),
+    ] {
+        if let Some(val) = get(key) {
+            if let Some(found) = discover_runtime_toml_in_ancestors(&val, max_up) {
+                return Some(found);
+            }
         }
     }
     None
@@ -133,41 +193,29 @@ fn apply_runtime_toml_defaults_from_path(
 }
 
 fn apply_runtime_toml_gpu_defaults() {
-    // SAFETY: `pn_rt_env_get` takes a static NUL-terminated key and returns null or a static CStr.
-    let raw = unsafe { rt_config::pn_rt_env_get(c"DM_PROFILE_PATH".as_ptr()) };
-    if raw.is_null() {
-        return;
-    }
-    // SAFETY: non-null static NUL-terminated pointer from `env_store`.
-    let Ok(profile_path) = unsafe { CStr::from_ptr(raw) }.to_str() else {
+    let get_env = |key: &str| {
+        let ck = CString::new(key).ok()?;
+        // SAFETY: valid NUL-terminated key; returned pointer is static or null.
+        let p = unsafe { rt_config::pn_rt_env_get(ck.as_ptr()) };
+        if p.is_null() {
+            None
+        } else {
+            // SAFETY: non-null static NUL-terminated string.
+            unsafe { CStr::from_ptr(p) }
+                .to_str()
+                .ok()
+                .map(str::to_owned)
+        }
+    };
+    let Some(toml_path) = discover_runtime_toml_from_env(get_env) else {
         return;
     };
-    let Some(toml_path) = discover_runtime_toml_path(profile_path) else {
-        return;
-    };
-    let applied = apply_runtime_toml_defaults_from_path(
-        &toml_path,
-        |key| {
-            let ck = CString::new(key).ok()?;
-            // SAFETY: valid NUL-terminated key; returned pointer is static or null.
-            let p = unsafe { rt_config::pn_rt_env_get(ck.as_ptr()) };
-            if p.is_null() {
-                None
-            } else {
-                // SAFETY: non-null static NUL-terminated string.
-                unsafe { CStr::from_ptr(p) }
-                    .to_str()
-                    .ok()
-                    .map(str::to_owned)
-            }
-        },
-        |key, val| {
-            if let (Ok(ck), Ok(cv)) = (CString::new(key), CString::new(val)) {
-                // SAFETY: valid NUL-terminated key and value strings.
-                unsafe { rt_config::pn_rt_env_set_override(ck.as_ptr(), cv.as_ptr()) };
-            }
-        },
-    );
+    let applied = apply_runtime_toml_defaults_from_path(&toml_path, get_env, |key, val| {
+        if let (Ok(ck), Ok(cv)) = (CString::new(key), CString::new(val)) {
+            // SAFETY: valid NUL-terminated key and value strings.
+            unsafe { rt_config::pn_rt_env_set_override(ck.as_ptr(), cv.as_ptr()) };
+        }
+    });
     if applied > 0 {
         log(format_args!(
             "[vk] rt-config: applied {applied} [policies.gpu] default(s) from {}",
@@ -582,6 +630,137 @@ prewarm_max = 12288\n";
         );
         assert_eq!(bad_count, 0);
         assert!(bad_applied.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn runtime_toml_discovery_supports_explicit_and_kit_sibling_paths() {
+        use std::collections::HashMap;
+        let tmp = std::env::temp_dir().join(format!("pn_rt_disc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let app_profiles = tmp.join("app_profiles");
+        let pack_dir = tmp.join("pack");
+        let pack_prof = pack_dir.join("profile");
+        let pack_tuning = pack_dir.join("tuning");
+        let pack_shaders_base = pack_dir.join("shaders").join("base");
+        let explicit_dir = tmp.join("explicit");
+        let outside_dir = tmp.join("outside");
+        std::fs::create_dir_all(&app_profiles).unwrap();
+        std::fs::create_dir_all(&pack_prof).unwrap();
+        std::fs::create_dir_all(&pack_tuning).unwrap();
+        std::fs::create_dir_all(&pack_shaders_base).unwrap();
+        std::fs::create_dir_all(&explicit_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let prof_bin = app_profiles.join("0100000000000000.mod.profile.bin");
+        let tune_tsv = pack_prof.join("tune.tsv");
+        let nested_tune = pack_tuning.join("pnk_tune.tsv");
+        let edits_bin = pack_dir.join("shader_edits.bin");
+        let nested_edits = pack_shaders_base.join("shader_edits.bin");
+        let pack_root_rt = pack_dir.join("runtime.toml");
+        let pack_rt = pack_prof.join("runtime.toml");
+        let explicit_rt = explicit_dir.join("runtime.toml");
+        let outside_rt = outside_dir.join("runtime.toml");
+        std::fs::write(&prof_bin, b"P").unwrap();
+        std::fs::write(&tune_tsv, b"T").unwrap();
+        std::fs::write(&nested_tune, b"T").unwrap();
+        std::fs::write(&edits_bin, b"E").unwrap();
+        std::fs::write(&nested_edits, b"E").unwrap();
+        std::fs::write(&pack_root_rt, b"format = \"pnk-runtime/1\"\n").unwrap();
+        std::fs::write(&pack_rt, b"format = \"pnk-runtime/1\"\n").unwrap();
+        std::fs::write(&explicit_rt, b"format = \"pnk-runtime/1\"\n").unwrap();
+        std::fs::write(&outside_rt, b"format = \"pnk-runtime/1\"\n").unwrap();
+
+        // 1. Explicit DM_RUNTIME_TOML_PATH wins over sibling lookups.
+        let mut env: HashMap<&str, String> = HashMap::new();
+        env.insert("DM_RUNTIME_TOML_PATH", explicit_rt.to_str().unwrap().into());
+        env.insert("DM_PROFILE_PATH", prof_bin.to_str().unwrap().into());
+        env.insert("DM_PNK_TUNE_PATH", tune_tsv.to_str().unwrap().into());
+        assert_eq!(
+            discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+            Some(explicit_rt.clone())
+        );
+
+        // 2. profile/runtime.toml takes precedence over pack/runtime.toml.
+        env.remove("DM_RUNTIME_TOML_PATH");
+        env.remove("DM_PNK_TUNE_PATH");
+        env.insert(
+            "DM_VK_PROFILE_EDITS_PATH",
+            edits_bin.to_str().unwrap().into(),
+        );
+        assert_eq!(
+            discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+            Some(pack_rt.clone())
+        );
+
+        // 3. Fallback via DM_PNK_TUNE_PATH (both pack/profile/tune.tsv and pack/tuning/pnk_tune.tsv).
+        env.remove("DM_VK_PROFILE_EDITS_PATH");
+        env.insert("DM_PNK_TUNE_PATH", tune_tsv.to_str().unwrap().into());
+        assert_eq!(
+            discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+            Some(pack_rt.clone())
+        );
+        env.insert("DM_PNK_TUNE_PATH", nested_tune.to_str().unwrap().into());
+        assert_eq!(
+            discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+            Some(pack_rt.clone())
+        );
+
+        // 4. Fallback via nested DM_VK_PROFILE_EDITS_PATH (pack/shaders/base/shader_edits.bin).
+        env.remove("DM_PNK_TUNE_PATH");
+        env.insert(
+            "DM_VK_PROFILE_EDITS_PATH",
+            nested_edits.to_str().unwrap().into(),
+        );
+        assert_eq!(
+            discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+            Some(pack_rt.clone())
+        );
+
+        // 5. Empty, missing, or oversized DM_RUNTIME_TOML_PATH falls through safely.
+        let empty_rt = explicit_dir.join("empty.toml");
+        let big_rt = explicit_dir.join("big.toml");
+        std::fs::write(&empty_rt, b"").unwrap();
+        std::fs::write(&big_rt, vec![b'#'; (MAX_RUNTIME_TOML_BYTES as usize) + 1]).unwrap();
+        for bad in [
+            "   ".to_string(),
+            tmp.join("missing.toml").to_str().unwrap().into(),
+            empty_rt.to_str().unwrap().into(),
+            big_rt.to_str().unwrap().into(),
+        ] {
+            env.insert("DM_RUNTIME_TOML_PATH", bad);
+            assert_eq!(
+                discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+                Some(pack_rt.clone())
+            );
+        }
+
+        // 6. Leaf symlink escaping the directory is rejected.
+        #[cfg(unix)]
+        {
+            let link_dir = tmp.join("link_pack");
+            let link_prof = link_dir.join("profile");
+            std::fs::create_dir_all(&link_prof).unwrap();
+            let link_edits = link_dir.join("shader_edits.bin");
+            std::fs::write(&link_edits, b"E").unwrap();
+            let link_rt = link_prof.join("runtime.toml");
+            std::os::unix::fs::symlink(&outside_rt, &link_rt).unwrap();
+            env.remove("DM_RUNTIME_TOML_PATH");
+            env.insert(
+                "DM_VK_PROFILE_EDITS_PATH",
+                link_edits.to_str().unwrap().into(),
+            );
+            assert_eq!(
+                discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+                None
+            );
+            env.insert("DM_RUNTIME_TOML_PATH", link_rt.to_str().unwrap().into());
+            assert_eq!(
+                discover_runtime_toml_from_env(|k| env.get(k).cloned()),
+                None
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -2258,7 +2258,7 @@ public final class PnkStore {
         }
     }
 
-    private static boolean isReadableInside(File dir, File target) {
+    static boolean isReadableInside(File dir, File target) {
         try {
             String dirCanon = dir.getCanonicalPath();
             String fileCanon = target.getCanonicalPath();
@@ -2790,6 +2790,18 @@ public final class PnkStore {
     /** Reads `<kitDir>/profile/runtime.toml` (confined to {@code kitDir}) and converts supported generic fields to `KEY=VALUE` lines. */
     public static List<String> runtimeEnvLinesOfKit(File kitDir, Set<String> alreadySet) {
         return runtimeEnvLinesOfKit(kitDir, alreadySet, false);
+    }
+
+    /** Returns `<kitDir>/profile/runtime.toml` for an installed `.pnk` kit when readable and within the size cap. */
+    static File runtimeTomlFile(Context c, String titleId) {
+        if (c == null || !isValidTitleId(titleId) || installedMeta(c, titleId) == null) {
+            return null;
+        }
+        File kd = kitDir(dir(c), titleId);
+        File rtFile = new File(kd, "profile/runtime.toml");
+        if (!isReadableInside(kd, rtFile)) return null;
+        long len = rtFile.length();
+        return (len > 0 && len <= 256L * 1024L) ? rtFile : null;
     }
 
     /** Reads `<kitDir>/profile/runtime.toml` with optional suppression of `ram_saver = "on"` defaults when the user made an explicit choice. */
