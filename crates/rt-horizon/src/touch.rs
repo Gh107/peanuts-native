@@ -241,8 +241,12 @@ impl Shape {
         let used = &s.points[..s.count];
         let n = s.count as i32;
         for p in used {
-            s.mid[0] += p[0] / n;
-            s.mid[1] += p[1] / n;
+            s.mid[0] += p[0];
+            s.mid[1] += p[1];
+        }
+        if n != 0 {
+            s.mid[0] /= n;
+            s.mid[1] /= n;
         }
         let from = |p: &[i32; 2]| ((s.mid[0] - p[0]) as f32, (s.mid[1] - p[1]) as f32);
         for p in used {
@@ -813,6 +817,13 @@ mod tests {
     fn newest(s: &mut Screen, now_ns: u64) -> PnGestureState {
         s.sample_gestures(now_ns);
         *s.gestures.entry(0).unwrap()
+    }
+
+    #[test]
+    fn gesture_midpoint() {
+        let g = Shape::of([[101, 51], [103, 55]].into_iter());
+        assert_eq!(g.mid, [102, 53]);
+        assert_eq!(Shape::of(std::iter::empty()), Shape::NONE);
     }
 
     #[test]
