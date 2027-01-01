@@ -4,7 +4,7 @@
 //! The A32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A5, with the
 //! ARMv8-A AArch32 load-acquire and store-release forms). VFP goes to [`super::vfp`] and Advanced SIMD to
 //! [`super::neon`], which T32 shares. What is not handled yet decodes as [`Op::Unknown`]: `MSR` to the CPSR `x`
-//! field, and the coprocessor instructions other than CP15 transfers and VFP (`CDP`, `LDC`, `STC`, CP14).
+//! field, and `CDP`, `LDC` and `STC` to CP15. CP14 accesses are UNDEFINED at PL0.
 //!
 //! The system-level forms follow the ARMv8-A rules for EL0: `CPS` is a NOP; `SRS`, `RFE`, `ERET`, banked-register
 //! `MRS`/`MSR` and the user-bank and exception-return `LDM`/`STM` are UNPREDICTABLE; `SWP`/`SWPB` (gone in ARMv8)
@@ -933,19 +933,17 @@ fn coprocessor_and_svc(w: u32) -> Op {
 }
 
 /// The coprocessor space (bits 27:25 = 110 or bits 27:24 = 1110). T32 uses it too (`t32`): there, `hw0 << 16 | hw1`
-/// of an instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL.
+/// of an instruction whose first halfword starts with 0b1110 is the same word as in A32 with condition AL. Every CP14
+/// access (the debug and trace registers) is UNDEFINED at PL0, as arm32.md §4.7 says.
 pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
     let coproc = bits(w, 11, 8);
     match coproc {
         10 | 11 => return vfp::decode(w, t32),
-        14 | 15 => {}
+        15 => {}
         _ => return Op::Undefined,
     }
     if bits(w, 27, 21) == 0b110_0010 {
         let (rt, rt2) = (reg(w, 12), reg(w, 16));
-        if coproc != 15 {
-            return Op::Unknown;
-        }
         if rt.is_pc() || rt2.is_pc() || (bit(w, 20) && rt == rt2) {
             return Op::Unpredictable;
         }
@@ -957,7 +955,7 @@ pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
             rt2,
         };
     }
-    if bits(w, 27, 24) == 0b1110 && bit(w, 4) && coproc == 15 {
+    if bits(w, 27, 24) == 0b1110 && bit(w, 4) {
         return Op::Cp15 {
             load: bit(w, 20),
             opc1: bits(w, 23, 21) as u8,
@@ -967,7 +965,7 @@ pub(super) fn coprocessor(w: u32, t32: bool) -> Op {
             rt: reg(w, 12),
         };
     }
-    Op::Unknown // CDP, LDC, STC, CP14
+    Op::Unknown // CDP, LDC, STC to CP15
 }
 
 fn unconditional(w: u32, addr: u32) -> Op {

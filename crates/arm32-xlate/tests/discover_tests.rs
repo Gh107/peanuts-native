@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 davdxpx
+// Discovery tests (arm32.md §4.8). The A32 words are hand-encoded from the ARM ARM encodings, with each branch's offset
+// worked out in its comment; the random-code test checks the two invariants on any input: every direct successor of
+// a block is an entry, and no block runs through another entry outside an IT block.
+
+use arm32_core::ir::Terminator;
+use arm32_core::lower::key;
+use arm32_xlate::discover::{Diagnostic, DiscoverOptions, Image, Reason, Seed, discover};
+
+const BASE: u32 = 0x1000;
+const NOP: u32 = 0xE320_F000;
+const SVC0: u32 = 0xEF00_0000;
+const BX_LR: u32 = 0xE12F_FF1E;
+
+fn bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+fn image(b: &[u8]) -> Image<'_> {
+    Image {
+        base: BASE,
+        bytes: b,
+        text: 0..b.len() as u32,
+    }
+}
+
+fn entry(k: u32) -> Seed {
+    Seed {
+        key: k,
+        reason: Reason::Entry,
+    }
+}
+
+#[test]
+fn traversal_follows_direct_flow() {
+    let b = bytes(&[
+        0xEB00_0004, // 0x00: bl 0x18 (offset 0x18 - 0x08 = 0x10, imm24 = 4)
+        0xE350_0000, // 0x04: cmp r0, #0
+        0x0A00_0000, // 0x08: beq 0x10 (offset 0x10 - 0x10 = 0)
+        0xE3A0_1001, // 0x0C: mov r1, #1
+        SVC0,        // 0x10: svc #0
+        BX_LR,       // 0x14
+        0xE3A0_0000, // 0x18: f: mov r0, #0
+        BX_LR,       // 0x1C
+    ]);
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    let want = [
+        (0x1000, Reason::Entry),
+        (0x1004, Reason::Return),
+        (0x100C, Reason::Fallthrough),
+        (0x1010, Reason::Branch),
+        (0x1014, Reason::Fallthrough),
+        (0x1018, Reason::Call),
+    ];
+    assert_eq!(d.entries.into_iter().collect::<Vec<_>>(), want);
+    assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+    // mov r1, #1 stops before the entry at 0x1010
+    let b0c = &d.blocks[&0x100C];
+    assert_eq!(
+        (b0c.insns.len(), &b0c.block.term),
+        (1, &Terminator::Jump(0x1010))
+    );
+}
+
+/// A branch back into the middle of a block makes that block stop there: it is built again.
+#[test]
+fn later_entries_split_earlier_blocks() {
+    let b = bytes(&[
+        NOP,
+        NOP,
+        NOP,
+        0xEAFF_FFFC, // 0x0C: b 0x04 (offset 0x04 - 0x14 = -0x10, imm24 = -4)
+    ]);
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert_eq!(
+        d.entries.keys().copied().collect::<Vec<_>>(),
+        [0x1000, 0x1004]
+    );
+    assert_eq!(d.blocks[&0x1000].insns.len(), 1);
+    assert_eq!(d.blocks[&0x1000].block.term, Terminator::Jump(0x1004));
+    assert_eq!(d.blocks[&0x1004].insns.len(), 3);
+}
+
+fn literal_program() -> Vec<u8> {
+    bytes(&[
+        0xE59F_0008, // 0x00: ldr r0, [pc, #8] (0x00 + 8 + 8 = 0x10)
+        0xE301_1021, // 0x04: movw r1, #0x1021
+        0xE340_1000, // 0x08: movt r1, #0
+        0xE12F_FF10, // 0x0C: bx r0
+        0x0000_1018, // 0x10: .word 0x1018 (A32)
+        NOP,         // 0x14
+        SVC0,        // 0x18
+        NOP,         // 0x1C
+        0xBF00_DF01, // 0x20: T32 svc #1; nop
+    ])
+}
+
+#[test]
+fn literals_and_movw_movt_are_seeds() {
+    let b = literal_program();
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert_eq!(d.entries.get(&0x1018), Some(&Reason::Literal));
+    assert_eq!(d.entries.get(&0x1021), Some(&Reason::MovwMovt));
+    assert!(matches!(
+        d.blocks[&0x1021].block.term,
+        Terminator::Halt { info: 1, .. }
+    ));
+}
+
+/// `MOVW`/`MOVT` pairs survive block splits (`max_block_insns = 1`, mid-pair seed) and matching
+/// predicates.
+#[test]
+fn movw_movt_survives_splits_and_matching_conds() {
+    let b = literal_program();
+    let d_split = discover(
+        &[image(&b)],
+        &[entry(BASE)],
+        &DiscoverOptions { max_block_insns: 1 },
+    );
+    assert_eq!(d_split.entries.get(&0x1018), Some(&Reason::Literal));
+    assert_eq!(d_split.entries.get(&0x1021), Some(&Reason::MovwMovt));
+
+    let d_seed = discover(
+        &[image(&b)],
+        &[entry(BASE), entry(BASE + 8)],
+        &DiscoverOptions::default(),
+    );
+    assert_eq!(d_seed.entries.get(&0x1021), Some(&Reason::MovwMovt));
+
+    // movweq r1, #0x1021 (0x0301_1021); movteq r1, #0 (0x0340_1000); bx r0
+    let cond_b = bytes(&[
+        NOP,
+        0x0301_1021,
+        0x0340_1000,
+        0xE12F_FF10,
+        NOP,
+        NOP,
+        NOP,
+        NOP,
+        0xBF00_DF01,
+    ]);
+    let d_cond = discover(
+        &[image(&cond_b)],
+        &[entry(BASE)],
+        &DiscoverOptions::default(),
+    );
+    assert_eq!(d_cond.entries.get(&0x1021), Some(&Reason::MovwMovt));
+}
+
+/// Truncated trailing A32 return addresses and truncated Thumb-32 instructions do not leave dangling
+/// entries without blocks.
+#[test]
+fn truncated_entries_are_not_kept() {
+    // 6-byte image: `bl self` at 0x1000, trailing 0x0000 halfword at 0x1004 (too short for A32)
+    let b = [0xFE, 0xFF, 0xFF, 0xEB, 0x00, 0x00];
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert!(
+        !d.entries.contains_key(&0x1004),
+        "dangling A32 return key: {:?}",
+        d.entries
+    );
+    // Truncated 32-bit Thumb MOVW first halfword alone
+    let t = [0x40, 0xF2];
+    let dt = discover(
+        &[image(&t)],
+        &[entry(BASE | 1)],
+        &DiscoverOptions::default(),
+    );
+    assert!(
+        dt.entries.is_empty(),
+        "dangling Thumb-32 key: {:?}",
+        dt.entries
+    );
+}
+
+#[test]
+fn a_write_between_movw_and_movt_is_not_a_pair() {
+    // movw r1, #0x1021; mov r1, #0; bx r0: no movt follows its movw
+    let b = bytes(&[
+        0xE301_1021,
+        0xE3A0_1000,
+        0xE340_1000,
+        0xE12F_FF10,
+        NOP,
+        NOP,
+        NOP,
+        NOP,
+        0xBF00_DF01,
+    ]);
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert!(!d.entries.contains_key(&0x1021));
+}
+
+#[test]
+fn hle_keys_are_stubs() {
+    let b = bytes(&[0xEB00_0000, SVC0, BX_LR]); // bl 0x08 (offset 0x08 - 0x08 = 0)
+    let seeds = [
+        entry(BASE),
+        Seed {
+            key: 0x1008,
+            reason: Reason::Hle,
+        },
+    ];
+    let d = discover(&[image(&b)], &seeds, &DiscoverOptions::default());
+    assert_eq!(d.entries.get(&0x1008), Some(&Reason::Hle));
+    assert!(!d.blocks.contains_key(&0x1008));
+    assert!(
+        d.blocks.contains_key(&0x1004),
+        "the call's return address is still an entry"
+    );
+}
+
+#[test]
+fn targets_and_values_outside_text() {
+    let b = bytes(&[0xEA00_0100, NOP]); // b 0x408: outside the 8-byte text
+    let seeds = [
+        entry(BASE),
+        Seed {
+            key: 0x5000,
+            reason: Reason::Relocation,
+        },
+        Seed {
+            key: 0x1002,
+            reason: Reason::Symbol,
+        }, // A32 but not 4-aligned
+    ];
+    let d = discover(&[image(&b)], &seeds, &DiscoverOptions::default());
+    assert_eq!(
+        d.diagnostics,
+        [Diagnostic::BadTarget {
+            from: 0x1000,
+            target: 0x1408
+        }]
+    );
+    assert_eq!(d.ignored_values, 2);
+}
+
+#[test]
+fn fallbacks_are_listed() {
+    let b = bytes(&[NOP, 0xEC90_0B05, SVC0]); // fldmiax r0, {d0, d1} (Op::Unknown, not lowered)
+    let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+    assert_eq!(d.fallbacks(), [(0x1004, 1)]);
+}
+
+fn random_code(seed: u64, words: usize) -> Vec<u8> {
+    let mut x = seed;
+    let common = [
+        NOP,
+        0xE091_0002, // adds r0, r1, r2
+        0x1A00_0003, // bne +0x14
+        0xEB00_0006, // bl +0x20
+        0xEAFF_FFF8, // b -0x18
+        BX_LR,
+        0xE59F_0004, // ldr r0, [pc, #4]
+        SVC0,
+    ];
+    (0..words)
+        .flat_map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let w = x as u32;
+            let w = if w % 4 == 0 {
+                w
+            } else {
+                common[(w >> 8) as usize % common.len()]
+            };
+            w.to_le_bytes()
+        })
+        .collect()
+}
+
+/// On any code: every direct successor inside the text is an entry, every entry but HLE has a block, and no block
+/// runs through another entry outside an IT block. Both instruction sets, several block limits, and the same result
+/// whatever the seed order.
+#[test]
+fn invariants_on_random_code() {
+    let mut checked = 0;
+    for i in 0..200u64 {
+        let b = random_code(0x5DEE_CE66_D000 + i, 512);
+        let img = image(&b);
+        let seeds: Vec<Seed> = (0..8)
+            .map(|k| Seed {
+                key: (BASE + 64 * k * (1 + i as u32 % 3)) | (k & 1),
+                reason: Reason::Symbol,
+            })
+            .collect();
+        let opts = DiscoverOptions {
+            max_block_insns: [256, 7, 1][i as usize % 3],
+        };
+        let d = discover(std::slice::from_ref(&img), &seeds, &opts);
+        for (&k, r) in &d.entries {
+            assert!(
+                *r == Reason::Hle || d.blocks.contains_key(&k),
+                "entry {k:#x} ({r:?}) has no block"
+            );
+        }
+        checked += d.blocks.len();
+        for (&k, built) in &d.blocks {
+            let mut found = Vec::new();
+            direct(&built.block.term, &mut found);
+            for t in found {
+                let inside =
+                    (t & !1).wrapping_sub(BASE) < b.len() as u32 && (t & 1 == 1 || t & 3 == 0);
+                assert!(
+                    !inside || d.entries.contains_key(&t),
+                    "block {k:#x}: successor {t:#x} is not an entry"
+                );
+            }
+            for (j, insn) in built.insns.iter().enumerate().skip(1) {
+                let ik = key(insn.addr, insn.state);
+                let in_it = built.block.entry_it.0 != 0 || insn_in_it(built, j);
+                assert!(
+                    in_it || !d.entries.contains_key(&ik),
+                    "block {k:#x} runs through entry {ik:#x}"
+                );
+            }
+        }
+        // the seed order does not change the blocks
+        let mut rev = seeds.clone();
+        rev.reverse();
+        let d2 = discover(std::slice::from_ref(&img), &rev, &opts);
+        assert_eq!(d.blocks, d2.blocks);
+    }
+    println!("checked {checked} blocks");
+    assert!(checked > 5_000, "only {checked} blocks");
+}
+
+/// Whether instruction `j` of a block sits inside an IT block, by replaying ITSTATE through the block.
+fn insn_in_it(built: &arm32_core::block::BuiltBlock, j: usize) -> bool {
+    let mut it = built.block.entry_it;
+    for insn in &built.insns[..j] {
+        it = arm32_core::decode::next_it_state(insn, it);
+    }
+    it.in_it()
+}
+
+fn direct(t: &Terminator, out: &mut Vec<u32>) {
+    match t {
+        Terminator::Jump(k) => out.push(*k),
+        Terminator::CondJump {
+            taken, fallthrough, ..
+        }
+        | Terminator::TestJump {
+            taken, fallthrough, ..
+        } => out.extend([*taken, *fallthrough]),
+        Terminator::Call { target, ret } => out.extend([*target, *ret]),
+        Terminator::CallIndirect { ret, .. } => out.push(*ret),
+        Terminator::If {
+            then, otherwise, ..
+        } => {
+            direct(then, out);
+            direct(otherwise, out);
+        }
+        _ => {}
+    }
+}
+
+/// A `MOVW`/`MOVT` pair is a seed whenever both predicates can pass (arm32.md §4.8). A
+/// conditional write between them leaves the `MOVW` value on the path where it is skipped; inverse predicates rule
+/// the pair out only while no flag write comes between. Words from clang; the target 0x1021 is the Thumb
+/// `svc #1` at 0x1020.
+#[test]
+fn movw_movt_pairs_with_mixed_predicates() {
+    const MOVWEQ: u32 = 0x0301_1021; // movweq r1, #0x1021
+    const MOVW: u32 = 0xE301_1021; // movw r1, #0x1021
+    const MOVT: u32 = 0xE340_1000; // movt r1, #0
+    const MOVTNE: u32 = 0x1340_1000; // movtne r1, #0
+    const MOVNE: u32 = 0x13A0_1000; // movne r1, #0
+    const CMP: u32 = 0xE350_0000; // cmp r0, #0
+    const BX_R0: u32 = 0xE12F_FF10; // bx r0
+    let seeded = |code: [u32; 4]| {
+        let mut w = code.to_vec();
+        w.extend([NOP, NOP, NOP, NOP, 0xBF00_DF01]);
+        let b = bytes(&w);
+        let d = discover(&[image(&b)], &[entry(BASE)], &DiscoverOptions::default());
+        d.entries.get(&0x1021) == Some(&Reason::MovwMovt)
+    };
+    assert!(
+        seeded([NOP, MOVWEQ, MOVT, BX_R0]),
+        "conditional MOVW, unconditional MOVT"
+    );
+    assert!(
+        seeded([MOVW, MOVNE, MOVT, BX_R0]),
+        "a skipped conditional write"
+    );
+    assert!(
+        !seeded([NOP, MOVWEQ, MOVTNE, BX_R0]),
+        "inverse predicates, no flag write"
+    );
+    assert!(
+        seeded([MOVWEQ, CMP, MOVTNE, BX_R0]),
+        "inverse predicates across a flag write"
+    );
+}

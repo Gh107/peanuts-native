@@ -317,7 +317,7 @@ Where AArch64 differs, the ARM definition wins.
 | Integer ALU | `Binary {Add, Sub, And, Orr, Eor, Bic, Orn, Mul, UDiv, SDiv}`, `Unary {Not, Clz, Rbit, Rev, Rev16, Revsh}`, `Select %bit %a %b`, `IsZero`, `TestBit n`, `BitToI32`, `Ext {signed, bits}`, `Bfx {lsb, width, signed}`, `Bfi {lsb, width}`, `ShiftConst {kind, 1..31}` (no carry), `UMull`, `SMull`, `Add64`, `Lo32`, `Hi32`, `Pair64` | Division by 0 gives 0; `INT_MIN / -1` gives `INT_MIN` |
 | Flag-producing ALU | `AddWithCarry %x %y %cin` gives `(i32, nzcv)` | `AddWithCarry`. `SUB`/`CMP` = `(x, NOT y, 1)`; `SBC` = `(x, NOT y, C)`; `RSB` = `(NOT x, y, 1)`; `RSC` = `(NOT x, y, C)`. C = NOT borrow, as on AArch64 |
 | Shifter | `ShiftImm {kind, imm5} %x %cin` and `ShiftReg {kind} %x %amt %cin` give `(i32, i1)`; `ExpandImmA32 {imm12} %cin`, `ExpandImmT32 {imm12} %cin` | the §4.4 tables |
-| Saturating and DSP | `SSat`/`USat {bits}`, `SSat16`/`USat16 {bits}`, `QArith {QADD\|QSUB\|QDADD\|QDSUB}` (each gives the result and a saturation bit), `Par {op, kind}` (S/U/Q/SH/UQ/UH with ADD8/ADD16/SUB8/SUB16/ASX/SAX; gives the result and GE), `Sel`, `Usad8`, `MulHalf`, `MulWord`, `MulHalfLong`, `MulDual`, `MulDualLong`, `MulHigh {sub, round}`, `Umaal`, `Crc32` (interpreter only, §6.5) | Every op that can set Q returns the bit, and lowering emits `SetQ` for it |
+| Saturating and DSP | `SSat`/`USat {bits}`, `SSat16`/`USat16 {bits}`, `QArith {QADD\|QSUB\|QDADD\|QDSUB}` (each gives the result and a saturation bit), `Par {op, kind}` (S/U/Q/SH/UQ/UH with ADD8/ADD16/SUB8/SUB16/ASX/SAX; gives the result and GE), `Sel`, `Usad8`, `MulHalf`, `MulWord`, `MulHalfLong`, `MulDual`, `MulDualLong`, `MulHigh {sub, round}`, `Umaal`, `Crc32` (no lowering creates it yet, §6.5) | Every op that can set Q returns the bit, and lowering emits `SetQ` for it |
 | Memory | `Load {size, signed}`, `Store {size}`, `LoadPair64`, `StorePair64`, `LoadAcq {size}`, `StoreRel {size}`, `LoadExcl {size, acquire}`, `StoreExcl {size, release}` (gives an `i32` status), `ClearExcl`, `Barrier {DMB\|DSB\|ISB, option}`, `CheckAlign {bytes} %addr` | §4.5 |
 | FP scalar | `Bitcast` (i32 and f32, i64 and f64), `FBin {Add\|Sub\|Mul\|Div\|MaxNm\|MinNm, size}`, `FUn {Abs\|Neg\|Sqrt, size}`, `FMulAdd {size} %addend %a %b`, `FCmp {size, signalling}` (gives `nzcv`), `FCvt {to}`, `FRint {size, rounding, exact}`, `FToFixed {from, signed, bits, frac, rounding}` (a rounding other than toward zero only with `bits` 32 and `frac` 0), `FixedToF {to, signed, bits, frac, rounding}`, `FToHalf {from}`, `HalfToF {to}`, `GetFpscr`, `SetFpscr`, `SetFpscrNzcv` | §4.6 |
 | NEON | `GetV/SetV {q, n}`, `VGetLane/VSetLane {size, index}`, `VDup {q, size}`, `Neon {op, elem, form} %a %b %acc` (the decoded `VOp`, one per Advanced SIMD data-processing instruction; `form` says how the operands are shaped: same width, long, wide, narrow, by immediate, or one half of `VTRN`/`VUZP`/`VZIP`), `VExt {q, imm4}`, `VTbl {len} %table... %index %dst`. `VLDn`/`VSTn` lower to `CheckAlign` for the alignment they name, then `Load`/`Store` per element (`LoadPair64`/`StorePair64` per register for one-member `VLD1`/`VST1`) and lane ops | §4.6 |
@@ -637,11 +637,13 @@ the interpreter have one semantic definition.
 
 - **Decoding.** `CodeSource` supplies instruction bytes.
 - **Running.** It runs until it reaches a key present in the runtime's entry table with `it_state == 0`, or until a
-  halt or `budget` instructions.
+  halt or `budget` instructions. Every instruction boundary is a poll point (§3.5): with `halt_req` set, it halts
+  `Poll` before the next instruction.
 - **At every block boundary,** it reads and writes `GuestState` exactly as §2 defines it.
-- **Faults.** `run` lowers one instruction per block and restores `GuestState` (all registers, PC, ITSTATE and flags)
-  to before the faulting instruction. Single-access instructions leave memory untouched; multi-access stores (`STM`,
-  `PUSH`, `VSTM`, `VSTn`) may leave earlier stores visible (§3.6).
+- **Faults.** `run` lowers one instruction per block and restores the architectural part of `GuestState` (up to
+  0x180: all registers, PC, ITSTATE, flags and the monitor) to before the faulting instruction. The runtime part
+  stays, so a stop request stored into `halt_req` during the access is kept. Single-access instructions leave memory
+  untouched; multi-access stores (`STM`, `PUSH`, `VSTM`, `VSTn`) may leave earlier stores visible (§3.6).
 
 **Resuming after a fault in translated code**
 

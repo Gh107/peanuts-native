@@ -3,8 +3,8 @@
 
 //! The T32 decoder, by the encoding tables of the ARM Architecture Reference Manual (ARMv7-A/R chapter A6). It lowers
 //! into the same [`Op`] as A32. What is not handled yet decodes as [`Op::Unknown`]: `MSR` to the CPSR `x` field,
-//! and the coprocessor instructions other than CP15 transfers and VFP. The system-level forms follow the A32 rules
-//! for EL0 (see [`super::a32`]); `SMC` and `HVC` are UNDEFINED there.
+//! and `CDP`, `LDC` and `STC` to CP15. CP14 accesses are UNDEFINED at PL0, as in A32. The system-level forms follow
+//! the A32 rules for EL0 (see [`super::a32`]); `SMC` and `HVC` are UNDEFINED there.
 //!
 //! Two T32 forms read the PC word-aligned ([`DecodedInsn::literal_base`]): a [`Op::Mem`], [`Op::MemDual`] or
 //! [`Op::FpMem`] with `rn` = PC (the literal loads), and a [`Op::DataProc`] with `rn` = PC and an [`Operand2::Imm`]

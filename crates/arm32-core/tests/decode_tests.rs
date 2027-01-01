@@ -494,6 +494,27 @@ fn a32_unpredictable_undefined_and_unknown() {
     assert_eq!(a32(0, 0xEE1D_0770), Op::Undefined); // mrc p7, 0, r0, c13, c0, 3 : no such coprocessor
 }
 
+/// Every CP14 access, the debug and trace registers, is UNDEFINED at PL0 (arm32.md §4.7), in A32 and T32.
+#[test]
+fn cp14_accesses_are_undefined() {
+    let words: [(u32, &str); 7] = [
+        (0xEE10_0E11, "mrc p14, 0, r0, c0, c1, 0"),
+        (0xEE00_0E15, "mcr p14, 0, r0, c0, c5, 0"),
+        (0xEC51_0E00, "mrrc p14, 0, r0, r1, c0"),
+        (0xEC41_0E00, "mcrr p14, 0, r0, r1, c0"),
+        (0xED90_5E00, "ldc p14, c5, [r0]"),
+        (0xED80_5E00, "stc p14, c5, [r0]"),
+        (0xEEF0_0E10, "mrc p14, 7, r0, c0, c0, 0"),
+    ];
+    for (w, text) in words {
+        assert_eq!(a32(0, w), Op::Undefined, "A32 {text}");
+        let (op, _, width) = t32(0, (w >> 16) as u16, w as u16, ItState::NONE);
+        assert_eq!((op, width), (Op::Undefined, 4), "T32 {text}");
+    }
+    let ne = decode_a32(0x1E10_0E11, 0); // mrcne p14, 0, r0, c0, c1, 0
+    assert_eq!((ne.op, ne.cond), (Op::Undefined, Cond::Ne));
+}
+
 fn t32(addr: u32, hw0: u16, hw1: u16, it: ItState) -> (Op, Cond, u32) {
     let insn = decode_t32(hw0, hw1, addr, it);
     assert_eq!(insn.state, ExecState::T32);
