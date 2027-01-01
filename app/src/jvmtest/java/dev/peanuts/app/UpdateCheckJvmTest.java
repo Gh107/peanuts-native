@@ -63,6 +63,7 @@ public final class UpdateCheckJvmTest {
         eq("2 * 3 * 4", md("2 * 3 * 4"), "spaced stars are no emphasis");
         eq("CODE:040074A01BF12000;BOLD:040074A01BF12000: 30 fps;", spans("**`040074A01BF12000`: 30 fps** more"), "code inside bold");
         eq("CODE:a*b*c;", spans("`a*b*c`"), "no emphasis inside code");
+        eq("CODE:a``b;", spans("`a``b`"), "longer internal backtick run");
         eq("*not italic* [x]", md("\\*not italic\\* \\[x\\]"), "escapes");
         eq("Setup: frontend guide.", md("Setup: [frontend guide](https://github.com/a/b/blob/v0.1.1/x.md)."), "link text");
         eq("LINK:guide->https://a.b/c;", spans("[guide](https://a.b/c \"title\")"), "link title goes");

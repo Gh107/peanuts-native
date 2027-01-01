@@ -121,7 +121,7 @@ final class ReleaseNotes {
             char c = s.charAt(i);
             if (c == '\\' && i + 1 < n && "\\`*_[]()#+-.!<>".indexOf(s.charAt(i + 1)) >= 0) { t.append(s.charAt(i + 1)); i += 2; continue; }
             if (c == '`') {
-                int run = run(s, i, '`'), close = s.indexOf(s.substring(i, i + run), i + run);
+                int run = run(s, i, '`'), close = codeEnd(s, i + run, run);
                 if (close > 0) {
                     int st = t.length();
                     t.append(s, i + run, close);
@@ -180,6 +180,15 @@ final class ReleaseNotes {
         }
     }
 
+    private static int codeEnd(String s, int from, int width) {
+        for (int at = s.indexOf('`', from); at >= 0; ) {
+            int length = run(s, at, '`');
+            if (length == width) return at;
+            at = s.indexOf('`', at + length);
+        }
+        return -1;
+    }
+
     private static int run(String s, int i, char c) { int k = i; while (k < s.length() && s.charAt(k) == c) k++; return k - i; }
 
     /** A marker of width w at i opens an emphasis: something other than a space follows it, and an underscore does not stand inside a word (snake_case) */
@@ -194,7 +203,7 @@ final class ReleaseNotes {
         for (int k = from; k < s.length(); k++) {
             char x = s.charAt(k);
             if (x == '\\') { k++; continue; }
-            if (x == '`') { int r = run(s, k, '`'), close = s.indexOf(s.substring(k, k + r), k + r); if (close > 0) { k = close + r - 1; continue; } }
+            if (x == '`') { int r = run(s, k, '`'), close = codeEnd(s, k + r, r); if (close > 0) { k = close + r - 1; continue; } }
             if (!s.startsWith(marker, k) || Character.isWhitespace(s.charAt(k - 1))) continue;
             int after = k + marker.length();
             if (marker.length() == 1 && after < s.length() && s.charAt(after) == c) { k = after; continue; }   // part of a ** run: not a single closing *
