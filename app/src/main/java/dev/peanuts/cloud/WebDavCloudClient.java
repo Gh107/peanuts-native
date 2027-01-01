@@ -373,17 +373,38 @@ public final class WebDavCloudClient {
         Map<String, CloudSaveEntry> raw = parsePropfind(xml);
         List<CloudSaveEntry> out = new ArrayList<>();
         for (CloudSaveEntry e : raw.values()) {
-            Map<String, Object> meta = e.rawInfo.isEmpty() ? null : fetchMeta(dUrl + e.titleId + ".meta.json");
-            out.add(CloudSaveEntry.fromMetaJson(e.titleId, e.sizeBytes, e.modifiedEpochSec, meta, e.rawInfo));
+            // WsgiDAV omits the quotes in getetag. Only trust a bare token if
+            // the original ZIP PUT and a current strong ZIP HEAD both confirm it.
+            boolean bare = e.rawInfo.matches("[A-Za-z0-9._-]{1,1022}");
+            String version = archiveVersion(bare ? "\"" + e.rawInfo + "\"" : e.rawInfo);
+            Map<String, Object> meta = version.isEmpty() ? null : fetchMeta(dUrl + e.titleId + ".meta.json");
+            if (bare && meta != null && (!version.equals(meta.get("archive_version"))
+                    || !confirmVersion(dUrl + e.titleId + ".zip", version))) {
+                meta = null;
+            }
+            out.add(CloudSaveEntry.fromMetaJson(e.titleId, e.sizeBytes, e.modifiedEpochSec, meta, version));
         }
         return out;
     }
 
-    // A weak validator can cover different archive bytes. A later HEAD would
-    // identify a competing writer's ZIP, so use only the tag returned by PUT.
+    // A weak validator can cover different archive bytes. Only the PUT response
+    // can establish the version written to the sidecar.
     private static String archiveVersion(String tag) {
         if (tag == null || tag.length() > 1024 || !tag.matches("\"[!#-~]*\"")) return "";
         return "etag:" + tag;
+    }
+
+    private boolean confirmVersion(String url, String version) {
+        try {
+            HttpURLConnection h = open("HEAD", url);
+            try {
+                return h.getResponseCode() == 200 && version.equals(archiveVersion(h.getHeaderField("ETag")));
+            } finally {
+                h.disconnect();
+            }
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     static Map<String, CloudSaveEntry> parsePropfind(String xml) throws IOException {
@@ -476,7 +497,7 @@ public final class WebDavCloudClient {
             if (name.length() != 20 || !name.regionMatches(true, 16, ".zip", 0, 4)) return;
             String id = name.substring(0, 16).toUpperCase(Locale.ROOT);
             if (!CloudSaveEntry.validTitleId(id)) return;
-            if (entries.put(id, new CloudSaveEntry(id, length, modified, "", "", 0, archiveVersion(tag))) != null)
+            if (entries.put(id, new CloudSaveEntry(id, length, modified, "", "", 0, tag)) != null)
                 throw new SAXException("Duplicate save");
         }
     }

@@ -41,6 +41,7 @@ Every check compares the local save hash, the remote copy, and the last synced b
 | **Conflict** | Both saves changed or Peanuts cannot verify the cloud copy |
 
 If your WebDAV server returns a weak ETag or none at all, **Conflict** can persist after a successful upload.
+For [unquoted WebDAV listing tags](../reference/services.md#unquoted-webdav-listing-tags), Peanuts also needs the server to support HEAD requests on the save ZIP.
 
 Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, you can choose
 **Keep local (upload)** or **Use cloud (download)**.

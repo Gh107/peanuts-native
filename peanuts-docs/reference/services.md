@@ -396,6 +396,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** static analysis reported in [issue #313](https://github.com/seedds/nxnative/issues/313#issuecomment-6543080671); reproduced without game files.
 - **Check:** `tests/test_save_sync_old_c.py` runs whole sessions through the C this was and the Rust that replaced it, and compares the answers and the files left, also where the temporary file cannot be opened, written (`/dev/full`, on Linux) or renamed. A failing close is not covered. No cloud service or gameplay validation is claimed.
 
+### Unquoted WebDAV listing tags
+
+- **Symptom:** An unchanged [cloud save](../players/cloud-saves.md) shows Conflict after a successful WebDAV upload.
+- **Cause:** WsgiDAV quotes the ZIP ETag on PUT but omits the quotes in the PROPFIND listing. The client discarded the listing tag.
+- **Fix:** `WebDavCloudClient.list` checks a bare token against the strong ZIP PUT tag stored in the sidecar. Only an exact match triggers a ZIP HEAD request. The response must return the same strong ETag or the save stays unverified.
+- **Found on:** WsgiDAV 4.4.1 with a disposable save archive.
+
 ## Add-on content
 
 ### Add-on content from `DM_AOC_DIR`

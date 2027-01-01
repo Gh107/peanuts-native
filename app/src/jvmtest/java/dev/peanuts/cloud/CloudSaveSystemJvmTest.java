@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Pure-JVM test suite for the neutral Cloud saves layer: 3-way sync state machine, {@code x-save-info} metadata
@@ -213,6 +214,9 @@ public final class CloudSaveSystemJvmTest {
         AtomicInteger generation = new AtomicInteger();
         AtomicInteger zipDownloads = new AtomicInteger();
         AtomicInteger validator = new AtomicInteger();
+        AtomicReference<String> listingTag = new AtomicReference<>();
+        AtomicReference<String> headTag = new AtomicReference<>();
+        AtomicInteger heads = new AtomicInteger();
         String wantAuth = "Basic " + Base64.getEncoder().encodeToString("alice:secretPass".getBytes(StandardCharsets.UTF_8));
 
         HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -237,13 +241,20 @@ public final class CloudSaveSystemJvmTest {
                 files.put(path, body);
                 if (path.endsWith(".zip")) {
                     int id = generation.incrementAndGet();
-                    if (validator.get() != 2) ex.getResponseHeaders().set("ETag",
+                    if (validator.get() == 3) ex.getResponseHeaders().set("ETag", "v" + id);
+                    else if (validator.get() != 2) ex.getResponseHeaders().set("ETag",
                             (validator.get() == 1 ? "W/" : "") + "\"v" + id + "\"");
                 } else {
                     // A strong tag on the metadata PUT says nothing about the ZIP.
                     ex.getResponseHeaders().set("ETag", "\"metadata\"");
                 }
                 ex.sendResponseHeaders(201, -1);
+                ex.close();
+            } else if ("HEAD".equals(method) && path.endsWith(".zip")) {
+                heads.incrementAndGet();
+                String tag = headTag.get();
+                if (tag != null && !tag.isEmpty()) ex.getResponseHeaders().set("ETag", tag);
+                ex.sendResponseHeaders(tag == null ? 405 : 200, -1);
                 ex.close();
             } else if ("GET".equals(method)) {
                 if (path.endsWith(".zip")) zipDownloads.incrementAndGet();
@@ -264,11 +275,13 @@ public final class CloudSaveSystemJvmTest {
                 if ("1".equals(depth)) {
                     for (Map.Entry<String, byte[]> e : files.entrySet()) {
                         if (e.getKey().startsWith(path) && e.getKey().endsWith(".zip")) {
+                            String tag = listingTag.get();
+                            if (tag == null) tag = "&quot;v" + generation.get() + "&quot;";
                             xml.append("<d:response><d:href>").append(e.getKey())
                                     .append("</d:href><d:propstat><d:prop><d:getcontentlength>")
                                     .append(e.getValue().length)
-                                    .append("</d:getcontentlength><d:getetag>&quot;v").append(generation.get())
-                                    .append("&quot;</d:getetag><d:getlastmodified>Thu, 01 Jan 2026 12:00:00 GMT</d:getlastmodified></d:prop></d:propstat></d:response>");
+                                    .append("</d:getcontentlength><d:getetag>").append(tag)
+                                    .append("</d:getetag><d:getlastmodified>Thu, 01 Jan 2026 12:00:00 GMT</d:getlastmodified></d:prop></d:propstat></d:response>");
                         }
                     }
                 }
@@ -327,6 +340,21 @@ public final class CloudSaveSystemJvmTest {
                     && "Thor".equals(listed.get(0).deviceName), "webdav list + meta");
             check(Arrays.equals(zip, client.download(UID, TID, 1024)), "webdav download");
             int beforeList = zipDownloads.get();
+            check(heads.get() == 0, "quoted listing needs no HEAD");
+            headTag.set("\"v1\"");
+            for (String tag : new String[]{"", "W/\"v1\"", "W/v1", "v1\"", "v 1", "V1", "v2"}) {
+                listingTag.set(tag);
+                expectUnverified(client.list(UID).get(0), H3, zip.length);
+            }
+            check(heads.get() == 0, "invalid or mismatched listing cannot be repaired by HEAD");
+            listingTag.set("v1");
+            check(H3.equals(client.list(UID).get(0).sha256), "WsgiDAV bare listing confirmed by strong HEAD");
+            check(heads.get() == 1, "confirm the listed ZIP");
+            for (String tag : new String[]{null, "", "v1", "W/\"v1\"", "\"v2\""}) {
+                headTag.set(tag);
+                expectUnverified(client.list(UID).get(0), H3, zip.length);
+            }
+            listingTag.set(null);
             String metaPath = "/dav/peanuts-saves/" + UID + "/" + TID + ".meta.json";
             byte[] stale = files.get(metaPath);
             byte[] next = zip.clone();
@@ -338,11 +366,17 @@ public final class CloudSaveSystemJvmTest {
             check(H1.equals(client.list(UID).get(0).sha256), "fresh WebDAV generation");
             files.put(metaPath, stale);
             expectUnverified(client.list(UID).get(0), H3, zip.length);
-            for (int mode : new int[]{1, 2}) {
+            int beforeInvalidPut = heads.get();
+            for (int mode : new int[]{1, 2, 3}) {
                 validator.set(mode);
-                check(!client.upload(UID, TID, archive, meta), "warn on weak or missing ZIP tag");
+                check(!client.upload(UID, TID, archive, meta), "warn on weak, missing or bare ZIP tag");
+                listingTag.set(null);
+                expectUnverified(client.list(UID).get(0), H3, zip.length);
+                listingTag.set("v" + generation.get());
+                headTag.set("\"v" + generation.get() + "\"");
                 expectUnverified(client.list(UID).get(0), H3, zip.length);
             }
+            check(heads.get() == beforeInvalidPut, "HEAD never supplies the original PUT validator");
             check(zipDownloads.get() == beforeList, "listing never downloads a ZIP");
             client.delete(UID, TID);
             check(client.list(UID).isEmpty(), "webdav delete");
