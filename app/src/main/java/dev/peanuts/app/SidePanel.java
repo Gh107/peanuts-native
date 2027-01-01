@@ -65,7 +65,7 @@ final class SidePanel extends FrameLayout {
     // The ids of the rows a rebuild gives the focus back to (restyle)
     private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_AUTO = 5033, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
             ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026,
-            ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_JOYCONS = 5034, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
+            ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_JOYCONS = 5034, ID_DEAD_ZONES = 5035, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -827,6 +827,8 @@ final class SidePanel extends FrameLayout {
             playerOne(k, ga);
             if (ga.joyCons.any()) k.choice(ID_JOYCONS, "controller", "Joy-Cons", "A left and a right one as one player's pair, or each for its own player, held sideways.",
                     new String[] {"Together", "One each"}, Prefs.joyConsTogether(act) ? 0 : 1, i -> { ga.joyCons.together(i == 0); restyle(ID_JOYCONS); });
+            k.open(ID_DEAD_ZONES, "controller", "Stick dead zones", "Ignore small stick movements in this game.", StickDeadZones.label(act, g),
+                    () -> StickDeadZones.edit(act, g, () -> { ga.refreshPadSetups(); restyle(ID_DEAD_ZONES); }));
             int moved = Prefs.ownPadMap(act, g) ? PadMap.parse(Prefs.padMap(act, g), 0).moved(PadMap.parse(Prefs.padMap(act), 0)) : 0;   // against Settings' mapping, which a game without its own has
             k.open(ID_MAP, "buttons", "Button mapping", "Which button does what in this game.", moved == 0 ? "Default" : moved + " changed", () -> PadMapUi.forGame(act, ga.game(), () -> restyle(ID_MAP))).sub("From the next start");
         }

@@ -13,6 +13,13 @@ public final class PadSetup {
     public static final float[] RUMBLE = {0f, 0.5f, 1f, 1.5f};
     public static final String[] RUMBLE_NAMES = {"Off", "Weak", "Normal", "Strong"};
 
+    public static final int MAX_DEAD_ZONE_PERCENT = 40;
+
+    /** A game can override either stick independently. Zero disables the dead zone. */
+    public static float deadZone(int percent, float controller) {
+        return percent >= 0 && percent <= MAX_DEAD_ZONE_PERCENT ? percent / 100f : controller;
+    }
+
     public int layout = UNKNOWN;
     public boolean aByLabel = true;          // Xbox and PlayStation layouts: A is the button labelled A (or the bottom one); false: the right one, as on a Switch
     public String map = "";                  // DM_PAD_MAP form, "" for the default

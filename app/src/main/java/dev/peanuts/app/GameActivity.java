@@ -1596,7 +1596,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         inputManager.registerInputDeviceListener(this, ui);
         padMotion = new PadMotion();
         order = new PadOrder(new PadOrder.Host() {
-            @Override public int add(PadOrder.Pad p) { ControllersBridge.padSetup(GameActivity.this, p.id); int pl = Native.deviceAdded(p.id, joyCons.place(p), joyCons.is(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
+            @Override public int add(PadOrder.Pad p) { ControllersBridge.padSetup(GameActivity.this, p.id, titleId()); int pl = Native.deviceAdded(p.id, joyCons.place(p), joyCons.is(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
             @Override public int first(PadOrder.Pad p) {
                 if (joyCons.is(p.id)) Native.deviceAdded(p.id, joyCons.place(p), true);   // one the game let go comes back by its letters
                 int pl = Native.deviceFirst(p.id, joyCons.place(p));
@@ -1935,11 +1935,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (usbPads != null) usbPads.focus(hasWindowFocus() || dev.peanuts.ingame.Pop.showing());
         Native.lifecycle(3);
         rotationWatch.resume();   // told again, then every turn while resumed (#811: a half turn between the landscape sides changes no configuration)
-        for (int id : pads) ControllersBridge.padSetup(this, id);   // the Controllers page may have changed a controller's setup while this screen was away
+        refreshPadSetups();   // the Controllers page may have changed a controller's setup while this screen was away
         ControllersBridge.swapped(this, order);
         if (rumble != null) rumble.reroute(pads);
         if (!paused) { Native.motionStart(); if (padMotion != null) padMotion.resume(); }   // paused: the sensors stay off (they would wake the host at their rate for a frozen game); unpause starts them
     }
+    void refreshPadSetups() {
+        for (int id : pads) ControllersBridge.padSetup(this, id, titleId());
+    }
+
     private boolean resumedNow;
     /** The game menu opened the Controllers page (InGamePanel): the return from it is no trip to the background that pause-on-return is for, once */
     private long controllersOpenAt;   // SystemClock.elapsedRealtime, 0 for none

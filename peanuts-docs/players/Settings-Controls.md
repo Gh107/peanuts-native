@@ -167,6 +167,12 @@ Each connected gamepad is a player of its own; a left and a right Joy-Con are on
 - **What to expect:** in the quick menu it applies at once, including turning it on in a game that started with it off. <!-- in-game menus -->
 - **Default:** on.
 
+## Stick dead zones
+
+Open **Game > Controls > Stick dead zones** on the game page or **Controls > Stick dead zones** in the quick menu. Raise the left or right stick's dead zone if it drifts at rest. Lower it if small movements take too long to register.
+
+Each stick can use **Default** (the controller model's setting under **Controllers > Sticks**) or a value from **0%** to **40%**. **0%** turns the dead zone off. **Save** applies your choices to every physical controller in this game, including during play. **Reset** restores both sticks to **Default** for this game. On-screen sticks keep their own settings.
+
 ## Button mapping
 - **What it does:** one row per Switch button with the controller button that presses it. Tap a row, then press a button on the controller; it swaps with the one it replaces. **Save** stores it, **Reset to default** drops it. The on-screen controls are not changed.
 - **When to toggle:** when your controller's layout differs from the game's expectation.
