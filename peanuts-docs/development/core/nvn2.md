@@ -94,7 +94,7 @@ Instead of snapshotting bytes at record time, both functions set `PN_NVN_PUSH_DE
 
 ## `.pnk` feature advertisement
 
-`FEATURES` in [crates/android-pack-jni/src/lib.rs](../../../crates/android-pack-jni/src/lib.rs) advertises `nvn2.mesh`, `nvn2.dlss`, and `kit.code_word` alongside `kit.options` and `kit.recommend` so `.pnk` kits can gate Switch 2 and startup code-word requirements through `[abi] needs` ([pnk-kits.md](../pnk-kits.md#what-a-kit-needs-of-the-app)):
+`FEATURES` in [crates/pack-pipeline/src/ops.rs](../../../crates/pack-pipeline/src/ops.rs) advertises `nvn2.mesh`, `nvn2.dlss`, and `kit.code_word` alongside `kit.options` and `kit.recommend` so `.pnk` kits can gate Switch 2 and startup code-word requirements through `[abi] needs` ([pnk-kits.md](../pnk-kits.md#what-a-kit-needs-of-the-app)):
 
 | Feature | Gate |
 |---|---|

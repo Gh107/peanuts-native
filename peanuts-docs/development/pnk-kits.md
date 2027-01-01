@@ -59,7 +59,7 @@ whatever the two numbers are (`FeedEntry.fromFile`), until the player keeps the 
 ## What a kit needs of the app
 
 A kit names the app features it does not work without in `kit.toml`'s `[abi] needs`. The app has its own list, `FEATURES` in
-`crates/android-pack-jni/src/lib.rs`, beside the baseline window. Only the two lists decide whether the app can use a kit. The app's version
+`crates/pack-pipeline/src/ops.rs`, beside the baseline window. Only the two lists decide whether the app can use a kit. The app's version
 name does not, so a build from source and a fork are judged by what they can do. `min_app` is the release those features come with, in words
 for the player.
 
@@ -74,6 +74,7 @@ Current app features advertised in `FEATURES`:
 | `kit.options` | Launcher reads signed kit option switches (`option`, `option_group`, `option_patch`). |
 | `kit.recommend` | Launcher reads recommended settings (`recommend`) from a kit's `game.tsv`. |
 | `kit.code_word` | Host applies profile `code_word` rows at startup (`crates/rt-memory/src/code_plan.rs`, `GenericProfile.appWords`). |
+| `kit.guest_vulkan` | Pack pipeline and launcher accept `guest_vulkan` / `guest_spirv` profiles (games that supply their own Vulkan SPIR-V, checked against the pinned main build with no NVN split or shader library; `crates/pack-pipeline/src/tables.rs`, `crates/pack-pipeline/src/capability.rs`). See [reference/packing.md](../reference/packing.md) and [reference/rendering.md](../reference/rendering.md#guest-vulkan-on-android). |
 | `shader.phyre-compute` | The shader split reads the compute programs of PhyreEngine effects, whose code has no header (`crates/shader-split/src/extract/phyre.rs`, `packer/shader_split.py`). |
 | `shader.phyre-kit` | The shader split reads PhyreEngine effects in `kit!` archives (`crates/archives/src/phyre_kit.rs`, `packer/formats/ssr_kit.py`). See [reference/shaders.md](../reference/shaders.md#phyreengine-kit-archives). |
 | `reader.vfs3-v1` | The shader split reads Level-5 VFS3 version 1 archives and zstd v0.4 frames (`packer/formats/ssr_vfs3_v1.py`, `packer/zstd04.py`). |
