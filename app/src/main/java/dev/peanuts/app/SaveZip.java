@@ -111,6 +111,7 @@ final class SaveZip {
                 continue;
             }
             if (!n.startsWith(prefix) || n.length() == prefix.length()) continue;
+            if (e.isDirectory() && z.read() != -1) return n + " has file data";
             String rel = n.substring(prefix.length());
             if (e.isDirectory()) { got.put(rel.substring(0, rel.length() - 1), "d"); continue; }
             got.put(rel, digest(z, buf));
@@ -163,6 +164,7 @@ final class SaveZip {
             File f = new File(stage, rel);
             if (!f.getCanonicalPath().startsWith(root)) throw new IOException("the zip has an entry outside its folder (" + e.getName() + "), so nothing of it is imported");
             if (e.isDirectory()) {
+                if (z.read() != -1) throw new IOException("the zip folder " + rel + " contains file data");
                 if (!f.isDirectory() && !f.mkdirs()) throw new IOException("cannot make " + f);
                 continue;
             }

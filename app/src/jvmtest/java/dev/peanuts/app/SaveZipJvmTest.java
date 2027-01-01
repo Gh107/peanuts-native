@@ -238,6 +238,8 @@ public final class SaveZipJvmTest {
             check(why != null && why.contains("outside"), "zip slip refused: " + bad + " → " + why);
             check(!new File(t, "evil").exists(), "nothing written outside");
         }
+        check(refused(zip(new String[][] {{"a/", "lost"}, {"a/file", "ok"}}), new File(t, "payload")) != null,
+                "directory entries cannot carry uncounted data");
         check(refused(zip(new String[][] {}), new File(t, "empty")) != null, "an empty zip is refused");
         check(refused(zip(new String[][] {{"empty/"}}), new File(t, "dirs")) != null, "a zip of folders alone is not a save");
         File blank = new File(t, "blank"), dest = new File(t, "destination");
