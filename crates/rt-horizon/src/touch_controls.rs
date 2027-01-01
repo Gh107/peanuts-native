@@ -165,6 +165,9 @@ fn directions(dx: f32, dy: f32, dead: f32, slope: f32) -> u64 {
     if length(dx, dy) < dead {
         return 0;
     }
+    if slope == 1.0 && dx != 0.0 && dx.abs() == dy.abs() {
+        return if dx > 0.0 { RIGHT_KEY } else { LEFT_KEY };
+    }
     let key = |on: bool, key: u64| if on { key } else { 0 };
     key(dx > dy.abs() * slope, RIGHT_KEY)
         | key(-dx > dy.abs() * slope, LEFT_KEY)
@@ -643,6 +646,13 @@ mod tests {
         let feel = Feel { pair: 0, ..t.feel };
         t.tune(feel);
         assert_eq!(tap(&mut t, middle.0, middle.1).count_ones(), 1);
+    }
+
+    #[test]
+    fn dpad_tie() {
+        assert_eq!(directions(0.5, 0.5, DPAD_DEAD, slope(0)), RIGHT_KEY);
+        assert_eq!(directions(-0.5, 0.5, DPAD_DEAD, slope(0)), LEFT_KEY);
+        assert_eq!(directions(0.0, 0.0, 0.0, slope(0)), 0);
     }
 
     #[test]
