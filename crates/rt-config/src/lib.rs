@@ -734,13 +734,14 @@ thermal_cap_30fps = true
     #[test]
     fn pso_config_tight_ram_bounds() {
         let pso = PnPsoConfig::default();
-        assert_eq!(pso.prewarm_max, 8192);
+        assert_eq!(pso.prewarm_max, 16384);
         assert_eq!(pso.effective_prewarm_max(4096, false), 4096);
         assert_eq!(pso.effective_prewarm_max(6143, false), 4096);
         assert_eq!(pso.effective_prewarm_max(6144, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(8192, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(12288, false), 8192);
-        assert_eq!(pso.effective_prewarm_max(4096, true), 8192);
+        assert_eq!(pso.effective_prewarm_max(8191, false), 8192);
+        assert_eq!(pso.effective_prewarm_max(8192, false), 16384);
+        assert_eq!(pso.effective_prewarm_max(12288, false), 16384);
+        assert_eq!(pso.effective_prewarm_max(4096, true), 16384);
         assert_eq!(pso.effective_prefetch_mode(1, 4096, false), 0);
         assert_eq!(pso.effective_prefetch_mode(1, 6144, false), 1);
         assert_eq!(pso.effective_prefetch_mode(1, 8192, false), 1);

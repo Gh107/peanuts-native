@@ -934,7 +934,7 @@ fn list_plan(host: &Host, set: bool, learned: bool) -> guard::PrewarmPlan {
 }
 
 fn most(host: &Host, now: &PnVkbAheadNow) -> u32 {
-    let most = host.cfg().map_or(8192, |c| c.pso.prewarm_max);
+    let most = host.cfg().map_or(16384, |c| c.pso.prewarm_max);
     prewarm_cap_for_ram(most, now.most_set, now.total_mb)
 }
 

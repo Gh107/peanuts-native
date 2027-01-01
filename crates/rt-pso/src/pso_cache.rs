@@ -12,8 +12,12 @@ pub const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// Bounded maximum pipelines prewarmed on tight-RAM devices (`< 6 GiB`).
 pub const PN_PSO_PREWARM_CAP_LOW_MEM: u32 = 4096;
+/// Bounded maximum pipelines prewarmed on mid-RAM devices (`6..8 GiB`).
+pub const PN_PSO_PREWARM_CAP_MID_MEM: u32 = 8192;
 /// Devices strictly below this total RAM (MiB) are treated as tight-RAM for startup prewarm.
 pub const PN_PSO_PREWARM_TIGHT_RAM_MB: u64 = 6144;
+/// Devices strictly below this total RAM (MiB) (and >= 6 GiB) are capped at 8192 for startup prewarm.
+pub const PN_PSO_PREWARM_MID_RAM_MB: u64 = 8192;
 /// Minimum `MemAvailable` percentage of total RAM required to continue startup prewarm.
 pub const PN_PSO_PREWARM_MIN_AVAIL_PCT: u64 = 25;
 /// What only runs before the last one used is made ahead only while this much more (MiB) than the
@@ -49,10 +53,17 @@ pub fn should_save_blob(prev_hash: u64, prev_len: usize, bytes: &[u8]) -> (bool,
     }
 }
 
-/// Bounds the startup prewarm cap on tight-RAM devices (`< 6 GiB`) unless explicitly overridden.
+/// Bounds the startup prewarm cap by RAM tier (`4096` < 6 GiB, `8192` 6..8 GiB, `configured`
+/// >= 8 GiB or unknown) unless explicitly overridden.
 pub fn prewarm_cap_for_ram(configured: u32, explicit: bool, total_ram_mb: u64) -> u32 {
-    if !explicit && total_ram_mb > 0 && total_ram_mb < PN_PSO_PREWARM_TIGHT_RAM_MB {
-        configured.min(PN_PSO_PREWARM_CAP_LOW_MEM)
+    if !explicit && total_ram_mb > 0 {
+        if total_ram_mb < PN_PSO_PREWARM_TIGHT_RAM_MB {
+            configured.min(PN_PSO_PREWARM_CAP_LOW_MEM)
+        } else if total_ram_mb < PN_PSO_PREWARM_MID_RAM_MB {
+            configured.min(PN_PSO_PREWARM_CAP_MID_MEM)
+        } else {
+            configured
+        }
     } else {
         configured
     }
@@ -406,12 +417,13 @@ mod tests {
 
     #[test]
     fn prewarm_bounds_match_ram_tiers() {
-        assert_eq!(prewarm_cap_for_ram(8192, false, 4096), 4096);
-        assert_eq!(prewarm_cap_for_ram(8192, false, 6143), 4096);
-        assert_eq!(prewarm_cap_for_ram(8192, false, 6144), 8192);
-        assert_eq!(prewarm_cap_for_ram(8192, false, 8192), 8192);
-        assert_eq!(prewarm_cap_for_ram(8192, false, 12288), 8192);
-        assert_eq!(prewarm_cap_for_ram(8192, true, 4096), 8192);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 4096), 4096);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 6143), 4096);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 6144), 8192);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 8191), 8192);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 8192), 16384);
+        assert_eq!(prewarm_cap_for_ram(16384, false, 12288), 16384);
+        assert_eq!(prewarm_cap_for_ram(16384, true, 4096), 16384);
 
         assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 4096), 0);
         assert_eq!(prewarm_prefetch_mode_for_ram(1, false, 8192), 1);

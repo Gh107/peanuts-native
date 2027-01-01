@@ -360,7 +360,8 @@ pub struct PnPsoConfig {
     pub pcache_keep_pct: i32,
     /// `DM_VK_PREWARM`: `-1` = auto (the HAL's `prewarm_threads`: 0 or 4), `0` = off, `1..=4` threads.
     pub prewarm: i32,
-    /// `DM_VK_PREWARM_MAX`: max pipelines compiled by prewarm threads (default `8192`).
+    /// `DM_VK_PREWARM_MAX`: max pipelines compiled by prewarm threads (default `16384` on >= 8 GiB RAM,
+    /// `8192` on 6..8 GiB, `4096` below 6 GiB unless explicitly overridden).
     pub prewarm_max: u32,
     /// `DM_VK_PREWARM_MEM_MB`: MemAvailable threshold for extra prewarm threads (default `2048`).
     pub prewarm_mem_mb: u32,
@@ -428,7 +429,7 @@ impl Default for PnPsoConfig {
         Self {
             pcache_keep_pct: 50,
             prewarm: -1,
-            prewarm_max: 8192,
+            prewarm_max: 16384,
             prewarm_mem_mb: 2048,
             prewarm_wait_s: 60,
             prewarm_why: 64,
@@ -464,15 +465,26 @@ impl Default for PnPsoConfig {
 impl PnPsoConfig {
     /// Devices strictly below this total RAM (MiB) receive bounded startup prewarm defaults.
     const TIGHT_RAM_MB: u64 = 6144;
+    /// Devices strictly below this total RAM (MiB) (and >= 6 GiB) cap startup prewarm at 8192.
+    const MID_RAM_MB: u64 = 8192;
     /// Default startup prewarm cap on tight-RAM devices (`< 6 GiB`).
     const LOW_MEM_PREWARM_CAP: u32 = 4096;
+    /// Default startup prewarm cap on mid-RAM devices (`6..8 GiB`).
+    const MID_MEM_PREWARM_CAP: u32 = 8192;
 
-    /// Returns the effective startup prewarm cap for `total_ram_mb`, tightening to
-    /// `4096` on `< 6 GiB` devices unless `explicit` is set.
+    /// Returns the effective startup prewarm cap for `total_ram_mb`:
+    /// `4096` on `< 6 GiB`, `8192` on `6..8 GiB`, `prewarm_max` (`16384`) on `>= 8 GiB`,
+    /// unless `explicit` is set.
     #[inline]
     pub fn effective_prewarm_max(&self, total_ram_mb: u64, explicit: bool) -> u32 {
-        if !explicit && total_ram_mb > 0 && total_ram_mb < Self::TIGHT_RAM_MB {
-            self.prewarm_max.min(Self::LOW_MEM_PREWARM_CAP)
+        if !explicit && total_ram_mb > 0 {
+            if total_ram_mb < Self::TIGHT_RAM_MB {
+                self.prewarm_max.min(Self::LOW_MEM_PREWARM_CAP)
+            } else if total_ram_mb < Self::MID_RAM_MB {
+                self.prewarm_max.min(Self::MID_MEM_PREWARM_CAP)
+            } else {
+                self.prewarm_max
+            }
         } else {
             self.prewarm_max
         }

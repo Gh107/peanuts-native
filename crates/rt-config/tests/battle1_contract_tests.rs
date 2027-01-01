@@ -514,7 +514,7 @@ fn startup_config_defaults_match_c_fallbacks_and_sentinels() {
     // PnPsoConfig
     assert_eq!(cfg.pso.pcache_keep_pct, 50);
     assert_eq!(cfg.pso.prewarm, -1);
-    assert_eq!(cfg.pso.prewarm_max, 8192);
+    assert_eq!(cfg.pso.prewarm_max, 16384);
     assert_eq!(cfg.pso.prewarm_mem_mb, 2048);
     assert_eq!(cfg.pso.prewarm_wait_s, 60);
     assert_eq!(cfg.pso.prewarm_why, 64);
