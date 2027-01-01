@@ -654,8 +654,8 @@ static vka_img *clr_image(const PnNvnTexture *t, void *cb) { return vka_tex_get(
 static void clr_own(vka_img *im, void *cb) { vka_tex_own(im, cb); }
 static uint64_t clr_view(vka_img *im, int fmt, int kind, uint32_t asp, uint32_t lv, uint32_t nlv, uint32_t l0, uint32_t nl) { return (uint64_t)(uintptr_t)vka_view(im, fmt, kind, asp, lv, nlv, l0, nl, NULL); }
 static void clr_written(vka_img *im, const char *file, int line) { vka_img_written_at(im, -1, file, line); }
-static void clr_as_target(vka_img *im, bool srgb) {   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write that follows: vka_readback.inc)
-    if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + srgb);
+static void clr_as_target(vka_img *im, bool srgb) {   // texture readback: a colour clear counts as a use as a colour target, as a pass does (noted with the write that follows: texture/readback.rs)
+    if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) pn_vkb_rb_set_color((uint8_t)(1 + srgb));
 }
 static void clr_operation(void) { g_stat_ops++; }
 static void clr_barrier(void *cb, const char *file, int line) { vka_barrier_at(cb, file, line); }

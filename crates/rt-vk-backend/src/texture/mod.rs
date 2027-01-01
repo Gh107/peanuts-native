@@ -30,6 +30,7 @@ mod park;
 mod pool;
 mod quadind;
 mod read;
+mod readback;
 mod registry;
 mod rest;
 mod samplers;
@@ -68,6 +69,7 @@ pub use park::{
 pub(crate) use pool::tail_begins;
 pub use pool::*;
 pub use read::*;
+pub use readback::*;
 pub use registry::*;
 pub use samplers::*;
 pub(crate) use scale_marks::stalled as scale_changes_stalled;

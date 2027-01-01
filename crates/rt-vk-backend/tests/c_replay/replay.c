@@ -74,7 +74,13 @@ static VkCommandBuffer g_cb;
 static uint64_t g_frame, g_stat_ops, g_n_pclear, g_n_ub;
 static int g_rcl;
 uint32_t vka_rs_q; vka_rs_stat vka_rs_st;
+#ifdef NEW
+extern _Atomic int vka_rb_track;
+#define vka_rb_color_take() pn_vkb_rb_take_color()
+#else
 _Atomic int vka_rb_track; _Thread_local uint8_t vka_rb_color;
+#define vka_rb_color_take() ({ uint8_t c_ = vka_rb_color; vka_rb_color = 0; c_; })
+#endif
 vka_dev V; vka_fns vk;
 static PnLiveControls live;
 static PnBackendDefaults defaults;
@@ -113,7 +119,7 @@ VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAsp
     if (next.no_view && !--next.no_view) { next.view_gone = clearing; return VK_NULL_HANDLE; }
     return (VkImageView)(uintptr_t)(0x10000 + im->serial * 64 + l0);
 }
-void vka_img_written_at(vka_img *im, int level, const char *file, int at) { EVENT(8, "written"); hash(im->serial); hash(level); hash(vka_rb_color); vka_rb_color = 0; }
+void vka_img_written_at(vka_img *im, int level, const char *file, int at) { EVENT(8, "written"); hash(im->serial); hash(level); hash(vka_rb_color_take()); }
 // (the statistics count the operations before a barrier to it)
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int at) { EVENT(9, "barrier"); hash((uintptr_t)cb); hash(g_stat_ops); }
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags s, VkAccessFlags sa, VkPipelineStageFlags d, VkAccessFlags da, const char *file, int at) {
@@ -824,7 +830,7 @@ static void step(void) {
     if (!rnd(60)) make_images();
     if (!rnd(6)) state();
     g_cb = rnd(80) ? (VkCommandBuffer)(uintptr_t)(0x100 + rnd(3)) : NULL; g_frame += !rnd(9);
-    S.rc_skip = !rnd(40); vka_rb_track = rnd(2); vka_rb_color = 0;
+    S.rc_skip = !rnd(40); vka_rb_track = rnd(2); (void)vka_rb_color_take();
     if (!rnd(30)) g_rcl = rnd(8);
     next = (typeof(next)){!rnd(40), !rnd(40), rnd(2), (int)rnd(4) - 1, rnd(12) ? 0 : 1 + rnd(3)};
     int k = rnd(16);
@@ -856,7 +862,7 @@ static void draw_step(void) {   // DrawTexture
 #ifdef NEW
     S.rc.gpu = g_rcg_cur >= 0;
 #endif
-    vka_rb_track = rnd(2); vka_rb_color = 0;
+    vka_rb_track = rnd(2); (void)vka_rb_color_take();
     next = (typeof(next)){.scale = (int)rnd(20) - 1, .no_view = rnd(20) ? 0 : 1 + rnd(3), .no_set = rnd(20) ? 0 : 1 + rnd(3), .no_source = !rnd(30)};
     vka_img *im = &images[rnd(4) || !S.rt.color[0] ? rnd(IMAGES) : S.rt.color[0] - textures];
     source.v = (VkImageView)(uintptr_t)(0x30000 + rnd(9));

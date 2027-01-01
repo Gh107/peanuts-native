@@ -138,8 +138,9 @@ if(PEANUTS_RT_TEST)
   target_link_libraries(gaps_test PRIVATE peanuts_rt)
   target_include_directories(gaps_test PRIVATE ${PNRT_DIR}/shim ${PNRT_INC_ROOT} ${PNRT_THIRD_PARTY})
   target_compile_definitions(gaps_test PRIVATE PNRT=1 EDEN_DSMOD_BUILD_DEV_TOOLS=0)
-  # The replay's texture readback (engine/gfx/vk_android/vka_readback.inc) against a stub Vulkan table: plain C, nothing of the runtime
+  # The archived replay texture readback (archive/c-reference/engine/gfx/vk_android/vka_readback.inc) against a stub Vulkan table: plain C, nothing of the runtime
   add_executable(vka_readback_test test/vka_readback_test.c)
+  target_include_directories(vka_readback_test PRIVATE ${PNRT_DIR}/../../gfx/vk_android)
   target_link_libraries(vka_readback_test PRIVATE Threads::Threads)
   target_compile_options(vka_readback_test PRIVATE -std=gnu11 -Wall -Wno-unused-function -Wno-enum-compare)
   # `ctest` in the build folder (or the `test` target) runs the three

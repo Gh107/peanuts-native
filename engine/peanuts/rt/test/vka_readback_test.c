@@ -99,7 +99,7 @@ static char g_log[16384];
 #define VLOG(...) do { size_t l_ = strlen(g_log); snprintf(g_log + l_, sizeof g_log - l_, __VA_ARGS__); l_ = strlen(g_log); snprintf(g_log + l_, sizeof g_log - l_, "\n"); } while (0)
 #define TEX_LIVE_I32(field, def) (1)
 
-#include "../../../gfx/vk_android/vka_readback.inc"
+#include "../../../../archive/c-reference/engine/gfx/vk_android/vka_readback.inc"
 // ---- the test ----
 static int g_checks, g_failed;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)

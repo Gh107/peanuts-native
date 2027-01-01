@@ -969,7 +969,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
         R.cnl[i] = nl; R.cext[i] = (VkExtent2D){lw, lh};
         if (lw < w) w = lw; if (lh < h) h = lh; if (nl < layers) layers = nl;
-        if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) vka_rb_color = (uint8_t)(1 + (f.srgb != 0));   // PEANUTS: texture readback: the write noted on the next line is a colour target's, through a view of this format (once a companion has asked: vka_readback.inc)
+        if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed) && !im->is_video) pn_vkb_rb_set_color((uint8_t)(1 + (f.srgb != 0)));   // PEANUTS: texture readback: the write noted on the next line is a colour target's, through a view of this format (once a companion has asked: texture/readback.rs)
         vka_img_color_written_nobc(im, lv);   // PEANUTS: BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
     R.emptied = pn_vkb_targets_once((uint64_t *)&ca[0].imageView, sizeof ca[0], (uint32_t *)R.cf, (uint32_t)n, draw_rast_colors(sh, d), (PnVkbClear *)PC.c, (uint32_t)PC.n);

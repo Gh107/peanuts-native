@@ -5429,6 +5429,20 @@ typedef struct PnImgMemStats {
 } PnImgMemStats;
 
 /**
+ * Small host hook table for the two replay queries not already carried by [`super::PnVkbTexHost`].
+ */
+typedef struct PnVkbReadbackHost {
+    /**
+     * Non-zero when the replay runs and the GPU has not hung (`vka_ok() && !vka_hung()`).
+     */
+    int (*available)(void);
+    /**
+     * Last fence handed to the GPU queue (`vka_fence_queued()`).
+     */
+    uint64_t (*fence_queued)(void);
+} PnVkbReadbackHost;
+
+/**
  * A slot of the pool's sampler table and the `VkSampler` it is to hold.
  */
 typedef struct PnVkbSamplerSlot {
@@ -10274,6 +10288,40 @@ void pn_vkb_tex_read(const PnTexRead *r,
                      uint8_t *to,
                      size_t row,
                      size_t slice);
+
+/**
+ * Registers the replay host queries needed by texture readback.
+ *
+ * # Safety
+ * `host` must point to a valid [`PnVkbReadbackHost`] whose function pointers stay valid for the process lifetime.
+ */
+void pn_vkb_rb_init(const struct PnVkbReadbackHost *host);
+
+/**
+ * Sets the calling thread's pending colour-target view marker (1: linear, 2: sRGB).
+ */
+void pn_vkb_rb_set_color(uint8_t c);
+
+/**
+ * Returns and clears the calling thread's pending colour-target view marker.
+ */
+uint8_t pn_vkb_rb_take_color(void);
+
+/**
+ * Notes that a new image was first used while readback tracking is active.
+ *
+ * # Safety
+ * Caller holds the texture cache lock and `im` is a valid image.
+ */
+void pn_vkb_rb_created_locked(vka_img *im);
+
+/**
+ * Notes that the GPU writes `im` while readback tracking is active.
+ *
+ * # Safety
+ * Caller holds the texture cache lock and `im` is a valid image.
+ */
+void pn_vkb_rb_written_locked(vka_img *im);
 
 /**
  * `id` stands for the texture `t` from now on, seen as `v` (null: as it is), registered as an image or not; `pgen`: which

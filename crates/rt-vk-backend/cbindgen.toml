@@ -28,6 +28,7 @@ exclude = [
     "vka_shadow_init", "vka_shadow_on", "vka_shadow_alloc", "vka_shadow_free_seg", "vka_shadow_begin_sub", "vka_shadow_note_read", "vka_shadow_note_read_all",   # by vka_hal.h
     "vka_shadow_note_write", "vka_shadow_note_store", "vka_shadow_sync_pre", "vka_shadow_mark_pending", "vka_shadow_commit", "vka_shadow_discard", "vka_shadow_sync_post",
     "vka_shadow_stats", "vka_shadow_cap_prepare", "vka_shadow_cap_page", "vka_shadow_replay_reset", "vka_dirty_chunk_skip",   # the last by nvn_dirty.h
+    "vka_rb_available", "vka_rb_submit", "vka_rb_poll", "vka_rb_record", "vka_rb_submitted", "vka_rb_on", "vka_rb_track",   # declared by vka.h / vka_readback.h
 ]
 
 [export.rename]

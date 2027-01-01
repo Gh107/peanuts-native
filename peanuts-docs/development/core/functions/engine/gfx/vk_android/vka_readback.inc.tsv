@@ -1,0 +1,19 @@
+kind	name	function	commit	fate	where	test	why
+function	rb_buf			moved	crates/rt-vk-backend/src/texture/readback.rs::ensure_buf	crates/rt-vk-backend/src/texture/readback.rs::small_buffer_is_reused_and_log_rate_limited	
+function	rb_buf_free			moved	crates/rt-vk-backend/src/texture/readback.rs::buf_free	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_created_locked			moved	crates/rt-vk-backend/src/texture/readback.rs::pn_vkb_rb_created_locked	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_drop			moved	crates/rt-vk-backend/src/texture/readback.rs::drop_image	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_fail			moved	crates/rt-vk-backend/src/texture/readback.rs::fail	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_hand			moved	crates/rt-vk-backend/src/texture/readback.rs::hand_over	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_list_locked			moved	crates/rt-vk-backend/src/texture/readback.rs::list_locked	crates/rt-vk-backend/src/texture/readback.rs::small_buffer_is_reused_and_log_rate_limited	
+function	rb_pick			moved	crates/rt-vk-backend/src/texture/readback.rs::pick	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_release			moved	crates/rt-vk-backend/src/texture/readback.rs::release	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_settled_locked			moved	crates/rt-vk-backend/src/texture/readback.rs::settled	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_worker			moved	crates/rt-vk-backend/src/texture/readback.rs::worker_loop	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	rb_written_locked			moved	crates/rt-vk-backend/src/texture/readback.rs::pn_vkb_rb_written_locked	crates/rt-vk-backend/src/texture/readback.rs::note_written_tracks_batches_and_color_target_views	
+function	vka_rb_available			moved	crates/rt-vk-backend/src/texture/readback.rs::vka_rb_available	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	vka_rb_poll			moved	crates/rt-vk-backend/src/texture/readback.rs::vka_rb_poll	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	vka_rb_record			moved	crates/rt-vk-backend/src/texture/readback.rs::vka_rb_record	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	vka_rb_submit			moved	crates/rt-vk-backend/src/texture/readback.rs::vka_rb_submit	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+function	vka_rb_submitted			moved	crates/rt-vk-backend/src/texture/readback.rs::vka_rb_submitted	crates/rt-vk-backend/src/texture/readback.rs::full_state_machine_matches_vka_readback_test	
+branch	if (!TEX_LIVE_I32(readback_log, 0) || t < next)	rb_list_locked		moved	crates/rt-vk-backend/src/texture/readback.rs::list_locked	crates/rt-vk-backend/src/texture/readback.rs::small_buffer_is_reused_and_log_rate_limited	

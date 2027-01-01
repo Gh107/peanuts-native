@@ -132,7 +132,7 @@ static _Atomic int vka_rb_track,g_new_ns,g_new_n;
 #define soft_note(...) abort()
 #define pn_vkb_tex_reuse_storage(...) ((void)0)
 #define live_add(im) (++adds)
-#define rb_created_locked(...) abort()
+#define pn_vkb_rb_created_locked(...) abort()
 #define pn_vkb_tex_alias_made(...) ((void)0)
 #define big_note(...) ((void)0)
 #define ds_here(...) 1

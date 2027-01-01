@@ -146,7 +146,6 @@ static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;
 // Texture follow (pn_texture.h / rt-texture::texfollow): DM_VK_TEX_FOLLOW, GPU-written ranges, epoch and counters. g_tc.early_followed: serials g_tc.early holds through the
 // follow rule's flush mark (their image follows with the rule's checks: vka_img.tf). All under g_tmu except the mode: rt-vk-backend src/texture/follow.rs, cpu_writes.rs
 int nvn_tex_follow(void) { return pn_tex_tf_mode((int)TEX_LIVE_U32(tex_follow_mode, 1u)); }   // on for every game (0: the old path, the profile keys alone; hle_nvn.c reads it too: its weak default says 0 on the other hosts)
-static void rb_created_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 static int bcn_astc_on(void) {
     static _Atomic int ov = -2;
     if (!V.astc_4x4) return 0;
@@ -1212,7 +1211,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
                 im->vmin = vmin;
                 if (mode == ST_TRACK || mode == ST_FILL) pn_vkb_tex_reuse_storage(im);
                 live_add(im);
-                if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_created_locked(im);   // PEANUTS: texture readback: nothing of it is copied out before this batch is on the queue (vka_readback.inc)
+                if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) pn_vkb_rb_created_locked(im);   // PEANUTS: texture readback: nothing of it is copied out before this batch is on the queue (texture/readback.rs)
                 pn_vkb_tex_alias_made(im);   // PEANUTS (PR #167): what the GPU wrote over its storage before goes into it
                 big_note(im, t);
                 if (first.follows) {   // texture follow: it follows its storage through the rule (the checks of the prepare's scan, pn_tex_tf_reupload_ok)
@@ -1500,7 +1499,6 @@ void gpb_tex_release(tex_t *t) {
     if (ended) pn_nvn_ft_forget(t->serial);   // its registration for flushes, unless a copy ended and the original keeps the serial. Not under the lock: a flush takes that one under the registrations'
 }
 // The GPU writes an image, and the way back into the texture's storage: rt-vk-backend src/texture/write_back.rs, rt-texture src/writeback.rs
-static void rb_written_locked(vka_img *im);   // PEANUTS: texture readback (vka_readback.inc, included below)
 static inline int img_wb_kind(const vka_img *im) {
     return pn_tex_img_wb_kind((uint32_t)im->d.flags, im->mem != NULL, IM_GAME_SAMPLES(im), im->f.kind, im->f.bw, pn_bcn_is_nvn_format(im->d.format));
 }
@@ -1587,7 +1585,7 @@ int vka_tex_mirror_mip(const p_copy_t2t *c, vka_img *s, vka_img *d) {   // calle
     nvn_pool_use(1);
     pthread_mutex_lock(&g_tmu);
     int ok = !gml_pending() && pn_vkb_tex_mirror_mip(&m, s, d);
-    if (ok && atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(d);
+    if (ok && atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) pn_vkb_rb_written_locked(d);
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(0);
     return ok;
@@ -1644,8 +1642,9 @@ static int tex_kept_memory(uint64_t n, uint64_t align, PnVkbKeptMemory *out) {
 }
 static void tex_lock(int on) { if (on) pthread_mutex_lock(&g_tmu); else pthread_mutex_unlock(&g_tmu); }
 static int tex_trylock(void) { return pthread_mutex_trylock(&g_tmu) == 0; }
-static void tex_written(vka_img *im) { if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im); }   // PEANUTS: once a companion has asked for a texture
+static void tex_written(vka_img *im) { if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) pn_vkb_rb_written_locked(im); }   // PEANUTS: once a companion has asked for a texture
 static int tex_may_wait(void) { return !vka_shadow_on() && !vka_gate_pending(); }
+static int rb_available(void) { return vka_ok() && !vka_hung(); }
 static void limit_heap(uint64_t *size, uint64_t *budget, uint64_t *used) {   // the heap images are allocated from
     static PFN_vkGetPhysicalDeviceMemoryProperties2 ask;
     uint32_t heap = V.local_type < V.memp.memoryTypeCount ? V.memp.memoryTypes[V.local_type].heapIndex : 0;
@@ -1753,6 +1752,7 @@ void vka_tex_init(void) {   // vka_dev.c, once every wrapper of a Vulkan functio
 #undef LIMIT
     PN_MEM_SH_IF(1, pn_mem_sh_set_diag(TEX_LIVE_BOOL(mem_shadow, 0) != 0));
     if (!pn_vkb_tex_init(&host, &dev)) VRED("textures: a Vulkan function is missing: no formats, samplers, buffer textures or reads of images");
+    pn_vkb_rb_init(&(PnVkbReadbackHost){rb_available, vka_fence_queued});
     g_tver = (const _Atomic uint32_t *)pn_vkb_reg_versions();
     g_sver = (const _Atomic uint32_t *)pn_vkb_samp_versions();
     vka_rs_init();
@@ -2789,7 +2789,6 @@ void vka_tex_dump_done(VkFence fence, const char *dir) {   // after the present'
     vk.vkUnmapMemory(V.dev, g_idump.mem); vk.vkFreeMemory(V.dev, g_idump.mem, NULL); vk.vkDestroyBuffer(V.dev, g_idump.buf, NULL);
     g_idump.buf = VK_NULL_HANDLE; g_idump.mem = VK_NULL_HANDLE; g_idump.map = NULL;
 }
-#include "vka_readback.inc"   // PEANUTS: texture readback for the companion runtime (it reads this file's table lock and live list)
 // PEANUTS: DM_VK_REUP_SAME (live, default 1; 0 = off): the written pages of a tracked texture that hold the same bytes as the image are not uploaded again. A game
 // can rewrite unchanged data into a texture's pages every frame: Batman: Arkham Asylum stores the same bytes into about 1 MB of two 2048x2048 BC textures' storage at
 // every frame (serials 3753 and 3756, 2.7 MB each with their levels; DM_VK_REUP_LOG: 100 % the same bytes), and in Killer Croc's lair into 1024x1024 textures whose storage
