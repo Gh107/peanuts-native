@@ -253,6 +253,7 @@ pub extern "C" fn pn_rt_env_refresh() {
     }
     // A string table read before the launcher's environment (DM_TEMP and its writable folder included) follows it.
     let _ = std::panic::catch_unwind(crate::strings::refresh_strings_if_read);
+    let _ = std::panic::catch_unwind(crate::parse::refresh_cached_oq_env);
 }
 
 /// What the launcher says of the game's clock, by the profile the app has.
@@ -1257,10 +1258,14 @@ pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const 
     if let Ok(mut guard) = global_store().write() {
         guard.set_override(k, ovr.as_deref());
     }
+    if matches!(k, "DM_VK_OQ_COND" | "DM_VK_OQ_AUTO" | "TU_OQ_WFI") {
+        let _ = std::panic::catch_unwind(crate::parse::refresh_cached_oq_env);
+    }
 }
 
 /// Resolves `DM_VK_PREWARM_PICK` with `auto_strong` semantics: when unset, empty, or set to
 /// `"auto_strong"`, the prewarm pick turns on only under RAM Saver Strong (`DM_VK_RAM_SAVER=2`).
+/// Invalid non-boolean strings safely return `false`.
 pub fn parse_prewarm_pick(raw: Option<&str>, ram_saver: Option<&str>) -> bool {
     use crate::parse::{parse_c_bool, parse_c_i32};
     let is_strong = ram_saver.and_then(parse_c_i32) == Some(2);
@@ -1270,7 +1275,7 @@ pub fn parse_prewarm_pick(raw: Option<&str>, ram_saver: Option<&str>) -> bool {
     if trimmed.eq_ignore_ascii_case("auto_strong") {
         return is_strong;
     }
-    parse_c_bool(trimmed).unwrap_or(is_strong)
+    parse_c_bool(trimmed).unwrap_or(false)
 }
 
 /// Read the prewarm policy once when opening the list or planning a run.
@@ -1299,6 +1304,8 @@ fn prewarm_pick_auto_strong_respects_ram_saver_and_overrides() {
     assert!(parse_prewarm_pick(Some("AUTO_STRONG"), Some("2")));
     assert!(parse_prewarm_pick(Some("1"), Some("0")));
     assert!(!parse_prewarm_pick(Some("0"), Some("2")));
+    assert!(!parse_prewarm_pick(Some("invalid"), Some("2")));
+    assert!(!parse_prewarm_pick(Some("2"), Some("2")));
 }
 
 /// Read once when opening the graphics pipelines. Mode 2 verifies hits against the full table.

@@ -168,6 +168,8 @@ pub(super) struct Counter {
     frame: AtomicU64,
     /// Hysteresis controller state for `DM_VK_OQ_AUTO`.
     auto_state: Mutex<OqAutoState>,
+    /// Lock-free mirror of `auto_state.on` read by `add_up` on the completion thread.
+    auto_on: AtomicBool,
     /// The same for the queries of rule L6, and the generation of the one that is active.
     proof_head: AtomicU64,
     proof: AtomicU64,
@@ -270,6 +272,7 @@ impl Counter {
                 window_read: 0,
                 window_skip_draws: 0,
             }),
+            auto_on: AtomicBool::new(false),
             proof_head: AtomicU64::new(0),
             proof: AtomicU64::new(0),
             generation: AtomicU32::new(0),
@@ -581,11 +584,15 @@ impl Counter {
             let (gread, gskipd) =
                 super::predicate::rcg_ring_resolve_and_stats(done_sub, lo, copied, head, RING);
             let frame = self.frame.load(Relaxed);
-            let (off, transition) = self
-                .auto_state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .evaluate(frame, gread, gskipd);
+            let (off, transition) = {
+                let mut state = self
+                    .auto_state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let res = state.evaluate(frame, gread, gskipd);
+                self.auto_on.store(state.on, Release);
+                res
+            };
             if let Some(now) = transition {
                 h.log(format!(
                     "occlusion queries: counting {} at frame {frame} ({gskipd} draws hidden of {gread} blocks tested)",
@@ -738,6 +745,8 @@ impl Counter {
                     self.tu_oq_wfi2.load(Relaxed),
                 )
             {
+                let copy_sub = super::conditions::current_sub();
+                super::predicate::note_oq_copy_sub(copy_sub, head);
                 self.oq_pred_copied.store(head, Relaxed);
             }
         }
@@ -958,13 +967,12 @@ impl Counter {
                 if *total == 0 {
                     self.shared.zero.fetch_add(1, Relaxed);
                 }
-                let out_val = if self.oq_auto_active()
-                    && (e.q1 > e.q0 || e.v != 0 || e.r#type >= OQ_AS_COND)
-                {
-                    1
-                } else {
-                    *total
-                };
+                let out_val = report_out_val(
+                    *total,
+                    self.oq_auto_active(),
+                    self.auto_on.load(Acquire),
+                    e.q1 > e.q0 || e.v != 0 || e.r#type >= OQ_AS_COND,
+                );
                 h.store(e.addr, &[out_val, ticks]);
             }
         } else if e.kind == 6 && e.q1 > e.q0 {
@@ -1026,6 +1034,17 @@ impl Counter {
         let precise = self.counted() && d.is_some_and(|d| d.d.precise);
         let state = self.state.load(Relaxed);
         (counts, state, precise, s.flying.swap(0, Relaxed))
+    }
+}
+
+/// Forces non-empty reports to `1` only when `DM_VK_OQ_AUTO` is active and has turned culling
+/// off (`!auto_on`). While `auto_on` is true, zero sample counts pass through unchanged.
+#[inline]
+fn report_out_val(total: u64, auto_active: bool, auto_on: bool, non_empty: bool) -> u64 {
+    if auto_active && !auto_on && non_empty {
+        1
+    } else {
+        total
     }
 }
 
@@ -1650,5 +1669,18 @@ mod tests {
         assert!(!s.on);
         oq_set_frame(120);
         assert_eq!(EXEC.counter.frame.load(Relaxed), 120);
+    }
+
+    #[test]
+    fn oq_auto_report_preserves_zero_when_on_and_forces_one_when_off() {
+        // Counting enabled (auto_on == true): *total == 0 stays 0.
+        assert_eq!(report_out_val(0, true, true, true), 0);
+        assert_eq!(report_out_val(42, true, true, true), 42);
+        // Culling turned off by auto (auto_on == false): non-empty report becomes 1.
+        assert_eq!(report_out_val(0, true, false, true), 1);
+        assert_eq!(report_out_val(7, true, false, true), 1);
+        // Empty segment or auto inactive: *total passes through unchanged.
+        assert_eq!(report_out_val(0, true, false, false), 0);
+        assert_eq!(report_out_val(0, false, false, true), 0);
     }
 }

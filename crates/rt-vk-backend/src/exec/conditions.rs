@@ -470,6 +470,11 @@ impl PnVkbConditionHost {
     }
 }
 
+/// Returns the current submission number recorded by the host, or `u64::MAX` when uninitialized.
+pub(super) fn current_sub() -> u64 {
+    CONDITIONS.get().map_or(u64::MAX, |h| h.number())
+}
+
 /// Decides the condition of a record (`OP_RENDER_COND`), which ends the one before it.
 ///
 /// # Safety

@@ -14,6 +14,7 @@ use crate::texture::vk::{
     AllocateInfo, BufferInfo, ComputePipelineInfo, PipelineLayoutInfo, PushRange, ShaderInfo,
     ShaderStage,
 };
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::transmute;
 use std::ptr::{from_ref, null, null_mut};
@@ -211,7 +212,7 @@ impl RcgRing {
         &mut self,
         done_sub: u64,
         lo: u64,
-        copied: u64,
+        gpu_copied: u64,
         oq_head: u64,
         ring_len: u32,
         mut read_slot: impl FnMut(u64) -> Option<u32>,
@@ -222,10 +223,16 @@ impl RcgRing {
             if ent.sub > done_sub {
                 break;
             }
-            let slot_ok = ent.q >= lo
-                && ent.q < copied
-                && oq_head <= ent.q.saturating_add(u64::from(ring_len));
-            if slot_ok && let Some(v) = read_slot(ent.q) {
+            if ent.q < lo || oq_head > ent.q.saturating_add(u64::from(ring_len)) {
+                self.gunread = self.gunread.saturating_add(1);
+                self.tail += 1;
+                continue;
+            }
+            // Wait until the submission that issued vkCmdCopyQueryPoolResults for `ent.q` finishes.
+            if ent.q >= gpu_copied {
+                break;
+            }
+            if let Some(v) = read_slot(ent.q) {
                 self.gread = self.gread.saturating_add(1);
                 if if ent.inv { v != 0 } else { v == 0 } {
                     self.gskip = self.gskip.saturating_add(1);
@@ -237,6 +244,81 @@ impl RcgRing {
             self.tail += 1;
         }
     }
+}
+
+/// Tracks `(copy_submission, q_end)` pairs so CPU readback never observes `OqPredBuf` slots
+/// before the GPU finishes the submission carrying `vkCmdCopyQueryPoolResults`.
+#[derive(Default)]
+struct OqCopyTracker {
+    pending: VecDeque<(u64, u64)>,
+    done_q: u64,
+}
+
+impl OqCopyTracker {
+    fn record(&mut self, copy_sub: u64, q_end: u64) {
+        if copy_sub == u64::MAX || q_end <= self.done_q {
+            return;
+        }
+        if let Some(last) = self.pending.back_mut()
+            && last.0 == copy_sub
+        {
+            last.1 = last.1.max(q_end);
+            return;
+        }
+        if self.pending.len() >= RCG_RING {
+            self.pending.pop_front();
+        }
+        self.pending.push_back((copy_sub, q_end));
+    }
+
+    fn advance(&mut self, done_sub: u64) -> u64 {
+        while let Some(&(sub, q_end)) = self.pending.front() {
+            if sub > done_sub {
+                break;
+            }
+            self.pending.pop_front();
+            self.done_q = self.done_q.max(q_end);
+        }
+        self.done_q
+    }
+}
+
+static OQ_COPY_TRACKER: Mutex<OqCopyTracker> = Mutex::new(OqCopyTracker {
+    pending: VecDeque::new(),
+    done_q: 0,
+});
+
+/// Records that `copy_sub` queued `vkCmdCopyQueryPoolResults` covering queries up to `q_end`.
+pub(super) fn note_oq_copy_sub(copy_sub: u64, q_end: u64) {
+    let mut tracker = OQ_COPY_TRACKER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    tracker.record(copy_sub, q_end);
+}
+
+fn advance_copy_done_q(done_sub: u64) -> u64 {
+    let mut tracker = OQ_COPY_TRACKER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    tracker.advance(done_sub)
+}
+
+fn choose_oq_pred_mem_type(
+    want_host_vis: bool,
+    types: u32,
+    pick: impl Fn(u32, u32, u32) -> u32,
+) -> (u32, bool) {
+    if want_host_vis {
+        let host_vis = pick(types, MEMORY_HOST_VISIBLE_COHERENT, 0);
+        if host_vis != u32::MAX {
+            return (host_vis, true);
+        }
+    }
+    let dev_local = pick(types, MEMORY_DEVICE_LOCAL, 0);
+    if dev_local != u32::MAX {
+        return (dev_local, false);
+    }
+    (pick(types, 0, 0), false)
 }
 
 static RCG_RING_STATE: Mutex<RcgRing> = Mutex::new(RcgRing {
@@ -273,7 +355,8 @@ pub(super) fn rcg_ring_resolve_and_stats(
     let map_ptr = oq.map_or(null_mut(), |b| b.map.load(Relaxed));
     let stride_words = oq.map_or(1usize, |b| (b.stride / 4) as usize);
     let buf_slots = oq.map_or(ring_len, |b| b.ring_len);
-    ring.resolve_with(done_sub, lo, copied, oq_head, buf_slots, |q_seq| {
+    let gpu_copied = copied.min(advance_copy_done_q(done_sub));
+    ring.resolve_with(done_sub, lo, gpu_copied, oq_head, buf_slots, |q_seq| {
         if map_ptr.is_null() || buf_slots == 0 {
             return None;
         }
@@ -320,15 +403,11 @@ impl OqPredBuf {
         let res = unsafe {
             let mut needs = Requirements::default();
             h.buffer_requirements(d, buffer, &mut needs);
-            let host_vis = (h.memory_type)(needs.types, MEMORY_HOST_VISIBLE_COHERENT, 0);
-            let mut memory_type = if host_vis != u32::MAX {
-                host_vis
-            } else {
-                (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0)
-            };
-            if memory_type == u32::MAX {
-                memory_type = (h.memory_type)(needs.types, 0, 0);
-            }
+            let want_host_vis = rt_config::oq_auto_env() != 0;
+            let (memory_type, mapped) =
+                choose_oq_pred_mem_type(want_host_vis, needs.types, |t, w, a| {
+                    (h.memory_type)(t, w, a)
+                });
             if memory_type == u32::MAX {
                 Err("no OQ predicate memory type".to_string())
             } else {
@@ -342,7 +421,7 @@ impl OqPredBuf {
                         memory = m;
                         let r = h.bind_buffer_memory(d, buffer, memory, 0);
                         if r == 0 {
-                            if host_vis != u32::MAX {
+                            if mapped {
                                 let mp = h.proc_addr(d, c"vkMapMemory".as_ptr());
                                 if let Some(map_fn) = transmute::<*const c_void, Option<MapMem>>(mp)
                                 {
@@ -890,8 +969,20 @@ mod tests {
         ring.push(6, 11, 4, true); // inverted: non-zero means skipped
         ring.push(7, 12, 1, false); // not done yet
 
-        ring.resolve_with(6, 2, 20, 20, 16, |q| match q {
+        // Draw 5 and 6 finished, but GPU copy has only retired up to query 10.
+        ring.resolve_with(6, 2, 11, 20, 16, |q| match q {
             10 => Some(0), // non-inverted 0 => skipped (5 draws)
+            11 => Some(7), // copy not completed on GPU yet -> must not be read
+            _ => None,
+        });
+        assert_eq!(ring.gread, 1);
+        assert_eq!(ring.gunread, 1);
+        assert_eq!(ring.gskip, 1);
+        assert_eq!(ring.gskipd, 5);
+        assert_eq!(ring.head - ring.tail, 2);
+
+        // Once GPU copy retires through query 12, draw 6 resolves while draw 7 still waits.
+        ring.resolve_with(6, 2, 12, 20, 16, |q| match q {
             11 => Some(7), // inverted non-zero => skipped (4 draws)
             _ => None,
         });
@@ -901,5 +992,34 @@ mod tests {
         assert_eq!(ring.gskipd, 9);
         assert_eq!(ring.head - ring.tail, 1);
         assert_eq!(oq_pred_stride(), 4);
+    }
+
+    #[test]
+    fn oq_copy_tracker_gates_readback_on_copy_submission_completion() {
+        let mut tracker = OqCopyTracker::default();
+        tracker.record(10, 64);
+        tracker.record(10, 80);
+        tracker.record(12, 96);
+        assert_eq!(tracker.advance(9), 0);
+        assert_eq!(tracker.advance(10), 80);
+        assert_eq!(tracker.advance(11), 80);
+        assert_eq!(tracker.advance(12), 96);
+        assert_eq!(tracker.advance(15), 96);
+    }
+
+    #[test]
+    fn oq_pred_memory_prefers_device_local_unless_auto_enabled() {
+        let pick = |_types: u32, want: u32, _avoid: u32| match want {
+            MEMORY_DEVICE_LOCAL => 1,
+            MEMORY_HOST_VISIBLE_COHERENT => 2,
+            _ => 3,
+        };
+        assert_eq!(choose_oq_pred_mem_type(false, 0b1111, pick), (1, false));
+        assert_eq!(choose_oq_pred_mem_type(true, 0b1111, pick), (2, true));
+        let no_host = |_types: u32, want: u32, _avoid: u32| match want {
+            MEMORY_DEVICE_LOCAL => 1,
+            _ => u32::MAX,
+        };
+        assert_eq!(choose_oq_pred_mem_type(true, 0b10, no_host), (1, false));
     }
 }

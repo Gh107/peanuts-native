@@ -1737,6 +1737,7 @@ impl PnEngineConfig {
 pub extern "C" fn pn_engine_config_from_env(baseline: u32, holds_mask: u64) -> PnEngineConfig {
     catch_unwind(|| {
         refresh_strings_from_env();
+        refresh_cached_oq_env();
         PnEngineConfig::from_env(baseline, holds_mask)
     })
     .unwrap_or_else(|_| PnEngineConfig::cool_baseline())
@@ -1935,13 +1936,14 @@ impl RawloadWindow {
         }
     }
 
-    /// Returns `true` when the window covers at least one 4 GiB block and `zero_addr` is non-null
-    /// and 16-byte aligned.
+    /// Returns `true` when the window covers at least one 4 GiB block and `zero_addr` is non-null,
+    /// 16-byte aligned, and has room for a full 16-byte load without wrapping `u64::MAX`.
     pub const fn is_valid(self) -> bool {
         self.nhi > 0
             && self.hi0.checked_add(self.nhi).is_some()
             && self.zero_addr != 0
             && (self.zero_addr & 0xf) == 0
+            && self.zero_addr.checked_add(16).is_some()
     }
 
     /// Returns `true` when `addr` falls inside `[hi0 << 32, (hi0 + nhi) << 32)`.
@@ -2024,6 +2026,9 @@ pub fn gident_all_identity() -> bool {
 /// Returns `false` if the latch was already poisoned (`2`).
 pub fn latch_gident_all_identity() -> bool {
     use std::sync::atomic::Ordering;
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match GIDENT_ALL_IDENTITY.compare_exchange(
         GIDENT_UNPROBED,
         GIDENT_VERIFIED,
@@ -2031,28 +2036,35 @@ pub fn latch_gident_all_identity() -> bool {
         Ordering::Acquire,
     ) {
         Ok(_) => true,
-        Err(prev) => prev == GIDENT_VERIFIED,
+        Err(prev) => {
+            if prev == GIDENT_POISONED {
+                *slot = None;
+            }
+            prev == GIDENT_VERIFIED
+        }
     }
 }
 
 /// Permanently clears/poisons the sticky all-identity latch and discards any installed window so
 /// subsequent shaders fall back to cached table lookups (`DM_VK_RAWLOAD=1`).
 pub fn poison_gident_all_identity() {
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     GIDENT_ALL_IDENTITY.store(GIDENT_POISONED, std::sync::atomic::Ordering::Release);
-    if let Ok(mut slot) = RAWLOAD_WINDOW.write() {
-        *slot = None;
-    }
+    *slot = None;
 }
 
 /// Installs or clears the verified raw-load guest VA window (ignored once poisoned).
 pub fn set_rawload_window(win: Option<RawloadWindow>) {
+    let mut slot = RAWLOAD_WINDOW
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if GIDENT_ALL_IDENTITY.load(std::sync::atomic::Ordering::Acquire) == GIDENT_POISONED {
+        *slot = None;
         return;
     }
-    let clean = win.filter(|w| w.is_valid());
-    if let Ok(mut slot) = RAWLOAD_WINDOW.write() {
-        *slot = clean;
-    }
+    *slot = win.filter(|w| w.is_valid());
 }
 
 /// Returns the verified raw-load window if and only if `gident_all_identity()` is true.
@@ -2060,32 +2072,90 @@ pub fn rawload_window() -> Option<RawloadWindow> {
     if !gident_all_identity() {
         return None;
     }
-    RAWLOAD_WINDOW.read().ok().and_then(|g| *g)
+    let guard = RAWLOAD_WINDOW
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !gident_all_identity() {
+        return None;
+    }
+    *guard
 }
 
-/// Reads `DM_VK_OQ_COND` (default `false`, opt-in until verified on device): skips beginning an
-/// occlusion query for draws already guarded by a single render condition and derives the
-/// samples-passed report from that condition's counter pair.
-pub fn oq_cond_env() -> bool {
-    env_nonempty("DM_VK_OQ_COND")
-        .as_deref()
-        .and_then(parse_c_bool)
-        .unwrap_or(false)
-}
+const OQ_CACHE_UNSET_U8: u8 = 2;
+const OQ_CACHE_UNSET_I8: i8 = 2;
+static OQ_COND_CACHE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
+static OQ_AUTO_CACHE: std::sync::atomic::AtomicI8 =
+    std::sync::atomic::AtomicI8::new(OQ_CACHE_UNSET_I8);
+static TU_OQ_WFI2_CACHE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
 
-/// Reads `DM_VK_OQ_AUTO` (`-1` auto: enabled only when the loaded custom driver advertises
-/// `supportsQueryWaitSkip` and `TU_OQ_WFI=2` is active; `0` off; `1` on gated on `TU_OQ_WFI=2`).
-pub fn oq_auto_env() -> i32 {
-    match env_nonempty("DM_VK_OQ_AUTO").as_deref().and_then(parse_c_bool) {
+fn parse_oq_auto(raw: Option<&str>) -> i32 {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 0;
+    };
+    if s.eq_ignore_ascii_case("auto") || s == "-1" {
+        return -1;
+    }
+    match parse_c_bool(s) {
         Some(true) => 1,
-        Some(false) => 0,
-        None => -1,
+        Some(false) | None => 0,
     }
 }
 
-/// Returns whether `TU_OQ_WFI=2` is set in the process environment.
+/// Re-parses `DM_VK_OQ_COND`, `DM_VK_OQ_AUTO`, and `TU_OQ_WFI` into lock-free atomics so hot
+/// draw/reset/report paths never read the process environment or lock `env_store`.
+pub(crate) fn refresh_cached_oq_env() {
+    use std::sync::atomic::Ordering::Release;
+    let cond = env_nonempty("DM_VK_OQ_COND")
+        .as_deref()
+        .and_then(parse_c_bool)
+        .unwrap_or(false);
+    let auto = parse_oq_auto(env_nonempty("DM_VK_OQ_AUTO").as_deref());
+    let wfi2 = env_nonempty("TU_OQ_WFI").as_deref() == Some("2");
+    OQ_COND_CACHE.store(u8::from(cond), Release);
+    OQ_AUTO_CACHE.store(auto as i8, Release);
+    TU_OQ_WFI2_CACHE.store(u8::from(wfi2), Release);
+}
+
+/// Reads cached `DM_VK_OQ_COND` (default `false`, opt-in until verified on device): skips
+/// beginning an occlusion query for draws already guarded by a single render condition and derives
+/// the samples-passed report from that condition's counter pair.
+#[inline]
+pub fn oq_cond_env() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = OQ_COND_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_U8 {
+        return v != 0;
+    }
+    refresh_cached_oq_env();
+    OQ_COND_CACHE.load(Relaxed) != 0
+}
+
+/// Reads cached `DM_VK_OQ_AUTO` (default `0` off; `auto`/`-1` enables only when the loaded custom
+/// driver advertises `supportsQueryWaitSkip` and `TU_OQ_WFI=2` is active; `1` enables gated on
+/// `TU_OQ_WFI=2`).
+#[inline]
+pub fn oq_auto_env() -> i32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = OQ_AUTO_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_I8 {
+        return i32::from(v);
+    }
+    refresh_cached_oq_env();
+    i32::from(OQ_AUTO_CACHE.load(Relaxed))
+}
+
+/// Returns whether `TU_OQ_WFI=2` is cached from the process environment.
+#[inline]
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
-    env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = TU_OQ_WFI2_CACHE.load(Relaxed);
+    if v != OQ_CACHE_UNSET_U8 {
+        return v != 0;
+    }
+    refresh_cached_oq_env();
+    TU_OQ_WFI2_CACHE.load(Relaxed) != 0
 }
 
 /// Reads `DM_VK_LIGHT_ATLAS_PREFETCH` (default `true`): eagerly prepare baked-lighting atlases on
@@ -2152,15 +2222,44 @@ mod texture_switch_tests {
     }
 
     #[test]
-    fn oq_cond_defaults_off_and_accepts_bool() {
-        assert!(!oq_cond_env());
-        assert_eq!(parse_c_bool("1"), Some(true));
-        assert_eq!(parse_c_bool("0"), Some(false));
+    fn oq_cond_defaults_off_and_updates_cached_override() {
+        let k_cond = std::ffi::CString::new("DM_VK_OQ_COND").unwrap();
+        let v_on = std::ffi::CString::new("1").unwrap();
+        let v_off = std::ffi::CString::new("0").unwrap();
+        unsafe {
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), std::ptr::null());
+            assert!(!oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), v_on.as_ptr());
+            assert!(oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), v_off.as_ptr());
+            assert!(!oq_cond_env());
+            crate::env_store::pn_rt_env_set_override(k_cond.as_ptr(), std::ptr::null());
+        }
     }
 
     #[test]
-    fn oq_auto_defaults_to_auto_mode() {
-        assert_eq!(oq_auto_env(), -1);
+    fn oq_auto_defaults_off_and_parses_explicit_auto_or_on() {
+        assert_eq!(parse_oq_auto(None), 0);
+        assert_eq!(parse_oq_auto(Some("")), 0);
+        assert_eq!(parse_oq_auto(Some("0")), 0);
+        assert_eq!(parse_oq_auto(Some("invalid")), 0);
+        assert_eq!(parse_oq_auto(Some("1")), 1);
+        assert_eq!(parse_oq_auto(Some("true")), 1);
+        assert_eq!(parse_oq_auto(Some("-1")), -1);
+        assert_eq!(parse_oq_auto(Some("auto")), -1);
+        assert_eq!(parse_oq_auto(Some("AUTO")), -1);
+        assert_eq!(oq_auto_env(), 0);
+        let k_auto = std::ffi::CString::new("DM_VK_OQ_AUTO").unwrap();
+        let v_auto = std::ffi::CString::new("auto").unwrap();
+        let v_on = std::ffi::CString::new("1").unwrap();
+        unsafe {
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), v_auto.as_ptr());
+            assert_eq!(oq_auto_env(), -1);
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), v_on.as_ptr());
+            assert_eq!(oq_auto_env(), 1);
+            crate::env_store::pn_rt_env_set_override(k_auto.as_ptr(), std::ptr::null());
+            assert_eq!(oq_auto_env(), 0);
+        }
     }
 
     #[test]
