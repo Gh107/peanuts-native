@@ -11,6 +11,7 @@ use super::{lock, put, red, say, text};
 use crate::exec::copies::PnVkbScratch;
 use crate::exec::instance::VKA_BAD_MISSING;
 use crate::exec::meshes::{PN_VKB_MEMU_KEY_CS, PN_VKB_MEMU_KEY_GL, PN_VKB_MEMU_KEY_VS};
+use crate::pipeline::describe::PnVkbPipelineShader;
 use crate::pipeline::layouts::PnVkbLayout;
 use crate::pipeline::modules::{pn_vkb_module, pn_vkb_modules_floated};
 use crate::pipeline::shaders::{
@@ -77,23 +78,26 @@ fn nvn_stage(stage: u8) -> Option<usize> {
     STAGE.get(usize::from(stage)).copied()
 }
 
-fn words_of(s: &PnVkbReplayShader) -> PnModuleShader {
+// What the replay asks of a `vka_shader` is asked of its first part: `memu.rs` may be writing another (`mesh`) meanwhile.
+const _: () = assert!(std::mem::offset_of!(PnVkbReplayShader, drawn) == 0);
+
+fn words_of(s: &PnVkbPipelineShader) -> PnModuleShader {
     PnModuleShader {
-        lib: s.drawn.shader.lib,
-        entry: s.drawn.shader.entry.cast(),
-        key: s.drawn.key(),
-        atomics: s.drawn.atomics.load(Acquire),
+        lib: s.shader.lib,
+        entry: s.shader.entry.cast(),
+        key: s.key(),
+        atomics: s.atomics.load(Acquire),
     }
 }
 
 /// A shader's module by a recipe, made at its first use; 0: the module without it is the one, or it cannot be made (said
 /// in the log).
-fn kept_module(s: &PnVkbReplayShader, recipe: PnModuleRecipe) -> u64 {
+fn kept_module(s: &PnVkbPipelineShader, recipe: PnModuleRecipe) -> u64 {
     // SAFETY: a shader of `pn_vkb_shader_make` or a copy of one, whose library and modules live as long as the process.
-    unsafe { pn_vkb_module(&words_of(s), s.drawn.modules, &recipe) }
+    unsafe { pn_vkb_module(&words_of(s), s.modules, &recipe) }
 }
 
-fn library_module(s: &PnVkbReplayShader, variant: i32) -> u64 {
+fn library_module(s: &PnVkbPipelineShader, variant: i32) -> u64 {
     let recipe = PnModuleRecipe {
         kind: PN_MODULE_LIBRARY,
         variant,
@@ -341,15 +345,15 @@ unsafe extern "C" fn vka_shader_remap(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_module(s: &PnVkbReplayShader, variant: c_int) -> u64 {
+extern "C" fn vka_shader_module(s: &PnVkbPipelineShader, variant: c_int) -> u64 {
     library_module(s, variant)
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_has_dual(s: Option<&PnVkbReplayShader>) -> c_int {
-    let dual = |s: &PnVkbReplayShader| {
-        s.drawn.entry().stage == FS
-            && (s.drawn.words().is_some_and(|w| w.has(DUAL)) || library_module(s, DUAL) != 0)
+extern "C" fn vka_shader_has_dual(s: Option<&PnVkbPipelineShader>) -> c_int {
+    let dual = |s: &PnVkbPipelineShader| {
+        s.entry().stage == FS
+            && (s.words().is_some_and(|w| w.has(DUAL)) || library_module(s, DUAL) != 0)
     };
     s.is_some_and(dual).into()
 }
@@ -357,7 +361,7 @@ extern "C" fn vka_shader_has_dual(s: Option<&PnVkbReplayShader>) -> c_int {
 /// The base pixel module with the float outputs of `uint` and `sint` retyped for integer attachments; the base module itself
 /// where that is refused.
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_fout_module(s: &PnVkbReplayShader, uint: u32, sint: u32) -> u64 {
+extern "C" fn vka_shader_fout_module(s: &PnVkbPipelineShader, uint: u32, sint: u32) -> u64 {
     let recipe = PnModuleRecipe {
         kind: PN_MODULE_OUTPUTS,
         u: uint.into(),
@@ -369,15 +373,15 @@ extern "C" fn vka_shader_fout_module(s: &PnVkbReplayShader, uint: u32, sint: u32
 
 /// Whether that module is a rewritten one, not the base module it falls back to.
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_fout_retyped(s: &PnVkbReplayShader, uint: u32, sint: u32) -> c_int {
+extern "C" fn vka_shader_fout_retyped(s: &PnVkbPipelineShader, uint: u32, sint: u32) -> c_int {
     let module = vka_shader_fout_module(s, uint, sint);
     (module != 0 && module != library_module(s, BASE)).into()
 }
 
 /// The stage whose binding range a shader has: a task shader the tess control one, mesh and compute shaders the vertex one.
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_tex_range(s: &PnVkbReplayShader) -> c_int {
-    match s.drawn.entry().stage {
+extern "C" fn vka_shader_tex_range(s: &PnVkbPipelineShader) -> c_int {
+    match s.entry().stage {
         TS => TCS,
         MS | CS => VS,
         stage => stage,
@@ -391,7 +395,7 @@ extern "C" fn vka_shader_tex_range(s: &PnVkbReplayShader) -> c_int {
 /// what the pipeline would use: the library variant, the vertex input or pixel output retype, the folded specialization
 /// constants. 0: it cannot be made (said once per shader), and the caller keeps the module without it.
 #[unsafe(no_mangle)]
-extern "C" fn vka_shader_tex_module(s: &PnVkbReplayShader, k: &TextureKey) -> u64 {
+extern "C" fn vka_shader_tex_module(s: &PnVkbPipelineShader, k: &TextureKey) -> u64 {
     let recipe = PnModuleRecipe {
         kind: PN_MODULE_TEXTURES,
         variant: k.variant,
@@ -415,7 +419,7 @@ extern "C" fn vka_shader_tex_module(s: &PnVkbReplayShader, k: &TextureKey) -> u6
 /// `bytes` is writable, `why` has `n` bytes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vka_shader_memu_words(
-    s: &PnVkbReplayShader,
+    s: &PnVkbPipelineShader,
     bytes: *mut usize,
     why: *mut c_char,
     n: usize,
@@ -441,7 +445,7 @@ unsafe extern "C" fn vka_shader_memu_words(
             put(why, n, &text(made.why.as_ptr()));
             return null_mut();
         }
-        s.drawn.atomics.store(made.atomics, Release);
+        s.atomics.store(made.atomics, Release);
         bytes.write(made.bytes);
         words
     }
@@ -461,7 +465,7 @@ extern "C" fn vka_shlib_check_all(library: &'static View) -> c_int {
         // SAFETY: a library that stays.
         let shader = unsafe { vka_shader_make(library, e.key) };
         // SAFETY: null or a shader, which lives as long as the process.
-        let Some(s) = (unsafe { shader.as_ref() }) else {
+        let Some(s) = (unsafe { shader.cast::<PnVkbPipelineShader>().as_ref() }) else {
             refused += 1;
             continue;
         };
@@ -691,14 +695,14 @@ fn resolve(p: &PnNvnProgram, i: u32, out: &mut PnVkbProgramShaders) {
         return;
     };
     // SAFETY: null or a shader, which lives as long as the process.
-    if let Some(first) = unsafe { out.shaders[stage].as_ref() }
+    if let Some(first) = unsafe { out.shaders[stage].cast::<PnVkbPipelineShader>().as_ref() }
         && TWO.within(8)
     {
         red!(
             "program serial {} has two {} shaders ({:016x}, {key:016x}): the second is used",
             p.serial,
             STAGES[usize::from(e.stage)],
-            first.drawn.key()
+            first.key()
         );
     }
     // SAFETY: a library played.

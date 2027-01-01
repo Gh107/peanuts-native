@@ -131,7 +131,7 @@ void *vka_fn(const char *name) { VKA_DEVICE_FNS(VKA_NAMED) return NULL; }
 PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){.device = V.dev}; }
 ssize_t write(int f, const void *p, size_t n) {
     const char *line = p;
-    if (f == 2 && n > 6 && (!strncmp(line, "[dm] [vk] ", 10) || !strncmp(line, "[dm] [RED] vk: ", 15))) {
+    if (f == 2 && ((n > 10 && !memcmp(line, "[dm] [vk] ", 10)) || (n > 15 && !memcmp(line, "[dm] [RED] vk: ", 15)))) {
         said("%.*s", (int)n - 6, line + 5);
         return (ssize_t)n;
     }
