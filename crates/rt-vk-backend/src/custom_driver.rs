@@ -459,18 +459,36 @@ mod tests {
 
     #[test]
     fn meta_json_parses_query_result_stride_safely() {
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48}"#), 48);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48}"#),
+            48
+        );
         assert_eq!(
             parse_query_result_stride(br#"{"queryResultStride" : 48, "name": "t"}"#),
             48
         );
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 256}"#), 256);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 256}"#),
+            256
+        );
         assert_eq!(parse_query_result_stride(br#"{}"#), 4);
         assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 0}"#), 4);
         assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 5}"#), 4);
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 512}"#), 4);
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": -48}"#), 4);
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48x}"#), 4);
-        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": "48"}"#), 4);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 512}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": -48}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": 48x}"#),
+            4
+        );
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride": "48"}"#),
+            4
+        );
     }
 }

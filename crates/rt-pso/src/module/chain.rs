@@ -386,7 +386,8 @@ impl Maker {
                 let mut stripped = false;
                 if stage == VS
                     && h.rawload_one
-                    && let Ok(Ok(Some(o1))) = step(|| Ok(Some(strip_two_body_vertex(&o))))
+                    && let Ok(Some(o1)) =
+                        step(|| strip_two_body_vertex(&o).map_err(|why| format!("{why}")))
                 {
                     o = o1;
                     stripped = true;

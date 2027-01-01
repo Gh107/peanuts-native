@@ -419,7 +419,10 @@ pub(super) fn oq_pred_ready(ring_len: u32, tu_oq_wfi2: bool) -> bool {
 /// Returns the active predicate buffer stride in bytes (`4` before initialization).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn oq_pred_stride() -> u32 {
-    OQ_PRED.get().and_then(Option::as_ref).map_or(4, |b| b.stride)
+    OQ_PRED
+        .get()
+        .and_then(Option::as_ref)
+        .map_or(4, |b| b.stride)
 }
 
 #[repr(C)]

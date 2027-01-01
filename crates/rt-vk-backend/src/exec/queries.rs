@@ -48,12 +48,7 @@ pub(super) struct OqAutoState {
 
 impl OqAutoState {
     /// Returns `(skip_counting_now, transition)` where `transition` is `Some(new_on)` on a switch.
-    pub(super) fn evaluate(
-        &mut self,
-        frame: u64,
-        gread: u64,
-        gskipd: u64,
-    ) -> (bool, Option<bool>) {
+    pub(super) fn evaluate(&mut self, frame: u64, gread: u64, gskipd: u64) -> (bool, Option<bool>) {
         let mut transition = None;
         if frame != self.last_frame {
             self.last_frame = frame;
@@ -62,11 +57,8 @@ impl OqAutoState {
             if elapsed >= window_len {
                 let rd = gread.saturating_sub(self.window_read);
                 let dr = gskipd.saturating_sub(self.window_skip_draws);
-                let min_blocks = OQA_MIN_BLOCKS.saturating_mul(if self.on {
-                    elapsed
-                } else {
-                    OQA_PROBE
-                });
+                let min_blocks =
+                    OQA_MIN_BLOCKS.saturating_mul(if self.on { elapsed } else { OQA_PROBE });
                 let pct = if self.on { OQA_OFF_PCT } else { OQA_ON_PCT };
                 let now = rd >= min_blocks && dr.saturating_mul(100) >= rd.saturating_mul(pct);
                 if now != self.on {

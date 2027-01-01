@@ -166,13 +166,26 @@ mod tests {
     #[test]
     fn window_range_and_coverage() {
         assert_eq!(window_from_range(0x1000, 0x1000), None);
-        assert_eq!(window_from_range(0x10_0000_0000, 0x11_0000_0000), Some((0x10, 1)));
+        assert_eq!(
+            window_from_range(0x10_0000_0000, 0x11_0000_0000),
+            Some((0x10, 1))
+        );
         assert_eq!(
             window_from_range(0x10_0000_0000, 0x12_0000_0001),
             Some((0x10, 3))
         );
         assert!(window_covers_range(0x10, 4, 0x10_0000_1000, 0x13_ffff_f000));
-        assert!(!window_covers_range(0x10, 4, 0x10_0000_1000, 0x14_0000_0001));
-        assert!(!window_covers_range(0x10, 0, 0x10_0000_1000, 0x10_0000_2000));
+        assert!(!window_covers_range(
+            0x10,
+            4,
+            0x10_0000_1000,
+            0x14_0000_0001
+        ));
+        assert!(!window_covers_range(
+            0x10,
+            0,
+            0x10_0000_1000,
+            0x10_0000_2000
+        ));
     }
 }

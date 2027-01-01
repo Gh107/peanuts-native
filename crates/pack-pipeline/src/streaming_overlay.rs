@@ -421,14 +421,16 @@ pub fn parse_byml_scale_toml(src: &str) -> Result<Vec<BymlScaleSpec>, String> {
                 );
             }
             "min_val" => {
-                p.min_val = Some(val.trim().parse::<f64>().map_err(|_| {
-                    format!("byml_scale.toml line {}: invalid min_val", idx + 1)
-                })?);
+                p.min_val =
+                    Some(val.trim().parse::<f64>().map_err(|_| {
+                        format!("byml_scale.toml line {}: invalid min_val", idx + 1)
+                    })?);
             }
             "max_val" => {
-                p.max_val = Some(val.trim().parse::<f64>().map_err(|_| {
-                    format!("byml_scale.toml line {}: invalid max_val", idx + 1)
-                })?);
+                p.max_val =
+                    Some(val.trim().parse::<f64>().map_err(|_| {
+                        format!("byml_scale.toml line {}: invalid max_val", idx + 1)
+                    })?);
             }
             "zsdic" => p.zsdic = Some(parse_toml_string(val)?),
             "dict_index" => {
@@ -479,12 +481,12 @@ fn validate_byml_scale_spec(
     }
     if (spec.dict_index.is_some() || spec.dict_name.is_some()) && zsdic.is_none() {
         return Err(rej(
-            "byml_scale dict_index/dict_name require zsdic".to_string(),
+            "byml_scale dict_index/dict_name require zsdic".to_string()
         ));
     }
     if spec.key_globs.is_empty() || spec.key_globs.len() > 64 {
         return Err(rej(
-            "byml_scale key_globs must contain 1..=64 patterns".to_string(),
+            "byml_scale key_globs must contain 1..=64 patterns".to_string()
         ));
     }
     for g in &spec.key_globs {
@@ -517,9 +519,7 @@ fn validate_byml_scale_spec(
     }
     let level = spec.level.unwrap_or(19);
     if !(1..=22).contains(&level) {
-        return Err(rej(format!(
-            "byml_scale level {level} must be in 1..=22"
-        )));
+        return Err(rej(format!("byml_scale level {level} must be in 1..=22")));
     }
     Ok((
         BymlScaleSpec {
@@ -1532,16 +1532,26 @@ level = 15
         assert_eq!(
             args,
             vec![
-                "--archive", "/in/Actor.pack.zs",
-                "--zsdic", "/in/ZsDic.pack.zs",
-                "--dict-name", "pack.zsdic",
-                "--key-glob", "*LodDist*",
-                "--key-glob", "*CullRange",
-                "--pct", "75.5",
-                "--min-val", "10",
-                "--max-val", "500",
-                "--level", "15",
-                "--out", "/out/Actor.pack.zs",
+                "--archive",
+                "/in/Actor.pack.zs",
+                "--zsdic",
+                "/in/ZsDic.pack.zs",
+                "--dict-name",
+                "pack.zsdic",
+                "--key-glob",
+                "*LodDist*",
+                "--key-glob",
+                "*CullRange",
+                "--pct",
+                "75.5",
+                "--min-val",
+                "10",
+                "--max-val",
+                "500",
+                "--level",
+                "15",
+                "--out",
+                "/out/Actor.pack.zs",
             ]
         );
 
@@ -1553,7 +1563,8 @@ level = 15
 
         let rt = b"format = \"pnk-runtime/1\"\n[engine]\nfamily = \"custom\"\npreset = \"custom_v1\"\n[metadata]\nbaseline = 4\n";
         let prof_sha = canonical_module_digest(&[("profile/runtime.toml", rt)]);
-        let content_sha = canonical_module_digest(&[("content/byml_scale.toml", toml_src.as_bytes())]);
+        let content_sha =
+            canonical_module_digest(&[("content/byml_scale.toml", toml_src.as_bytes())]);
         let kit_toml = format!(
             "format = \"pnk/1\"\nid = \"peanuts/0100000000010000\"\ntitle_id = \"0100000000010000\"\n\
              name = \"BymlScaleTest\"\nversion = \"1.0.0\"\n[abi]\ncore_api = 2\nmin_app = \"0.3.0\"\n\
@@ -1574,11 +1585,8 @@ level = 15
         let pnk_path = tmp.join("byml.pnk");
         fs::write(&pnk_path, &pnk_zip).unwrap();
 
-        let plan = plan_streaming_overlay(
-            pnk_path.to_str().unwrap(),
-            dir_base.to_str().unwrap(),
-            "",
-        );
+        let plan =
+            plan_streaming_overlay(pnk_path.to_str().unwrap(), dir_base.to_str().unwrap(), "");
         assert!(plan.ok, "plan error: {:?}", plan.error);
         assert!(plan.planned_files.is_empty());
         assert_eq!(plan.byml_scale_plans.len(), 1);

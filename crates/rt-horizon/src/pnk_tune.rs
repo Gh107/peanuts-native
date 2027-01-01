@@ -1272,7 +1272,17 @@ pub fn parse_tune_meta_tsv(tsv: &str) -> Vec<TuneMetaEntry> {
             continue;
         }
         let mut fields = line.split('\t');
-        let (Some(key), Some(label), Some(kind), Some(min_s), Some(max_s), Some(def_s), Some(step_s), Some(unit), Some(desc)) = (
+        let (
+            Some(key),
+            Some(label),
+            Some(kind),
+            Some(min_s),
+            Some(max_s),
+            Some(def_s),
+            Some(step_s),
+            Some(unit),
+            Some(desc),
+        ) = (
             fields.next(),
             fields.next(),
             fields.next(),
@@ -1282,7 +1292,8 @@ pub fn parse_tune_meta_tsv(tsv: &str) -> Vec<TuneMetaEntry> {
             fields.next(),
             fields.next(),
             fields.next(),
-        ) else {
+        )
+        else {
             continue;
         };
         if fields.next().is_some()
@@ -2557,9 +2568,8 @@ mod tests {
 
     #[test]
     fn scale_f32_vec_field_scales_atomically_and_restores() {
-        let tsv = format!(
-            "12\t{BUILD_A}\tscale_f32_vec_field\tbounds\t0\t0\t-1\t3\t200\t0\t0\t50\n"
-        );
+        let tsv =
+            format!("12\t{BUILD_A}\tscale_f32_vec_field\tbounds\t0\t0\t-1\t3\t200\t0\t0\t50\n");
         let mut vec = [10.0f32, -20.0, 40.0, 99.0];
         let mut engine = TuneEngine::from_tsv(&tsv, BUILD_A, &HashMap::new()).unwrap();
         let mut regs = [vec.as_mut_ptr() as u64];
