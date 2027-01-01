@@ -25,7 +25,7 @@ class Wiring(unittest.TestCase):
 class LibrarySortJvm(unittest.TestCase):
     def test_jvm(self):
         with tempfile.TemporaryDirectory() as d:
-            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(TEST)], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(SRC.with_name('HomeOrder.java')), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.ui.LibrarySortJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
