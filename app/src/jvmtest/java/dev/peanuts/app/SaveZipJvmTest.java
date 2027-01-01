@@ -92,6 +92,12 @@ public final class SaveZipJvmTest {
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) { for (ZipEntry e; (e = z.getNextEntry()) != null; ) names.add(e.getName()); }
         check(names.contains("20261108-101010.manifest.tsv") && names.contains("20261108-101010/main/user/slot0.bin") && names.contains("20261108-101010/device/device.bin")
                 && names.contains("20261108-101010/main/empty/"), "zip entries " + names);
+        File sizes = new File(t, "sizes.tsv");
+        for (String size : new String[] {"bad", "-1", Long.toString(Long.MAX_VALUE)}) {
+            write(sizes, read(new File(backups, b.name + SaveStore.MANIFEST)).replace("\t6\tmain/system.dat", "\t" + size + "\tmain/system.dat"));
+            try { SaveStore.readManifest(sizes); check(false, "invalid file size accepted: " + size); }
+            catch (IOException expected) { n++; }
+        }
         // a changed byte, a missing file
         byte[] bad = zip(new String[][] {{"20261108-101010.manifest.tsv", read(new File(backups, "20261108-101010.manifest.tsv"))}, {"20261108-101010/main/user/slot0.bin", "slot zerO"}});
         String d = SaveZip.check(new ByteArrayInputStream(bad), b.dir);
