@@ -205,7 +205,9 @@ pub(crate) fn parse_runtime_toml_alloc_big_align(text: &str) -> u32 {
             continue;
         }
         if bracket_depth == 0 && line.starts_with('[') {
-            let inner = if let Some(rest) = line.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+            let inner = if let Some(rest) =
+                line.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"))
+            {
                 let _ = rest;
                 section = Section::Other;
                 continue;
@@ -234,7 +236,8 @@ pub(crate) fn parse_runtime_toml_alloc_big_align(text: &str) -> u32 {
             if key.is_empty() || val.is_empty() {
                 return 0;
             }
-            if matches!(section, Section::Memory | Section::PoliciesHost) && key == "alloc_big_align"
+            if matches!(section, Section::Memory | Section::PoliciesHost)
+                && key == "alloc_big_align"
             {
                 let parsed = match val {
                     "true" => true,
