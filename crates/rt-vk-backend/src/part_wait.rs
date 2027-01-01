@@ -37,14 +37,29 @@ pub unsafe extern "C" fn pn_vkb_part_wait(
             }
             return queued;
         }
-        let mut before = done();
+        let start_before = done();
+        let mut before = start_before;
+        #[cfg(any(target_os = "android", feature = "c-host"))]
+        let t0 = std::time::Instant::now();
         loop {
             let r = step();
             if r == 0 {
+                #[cfg(any(target_os = "android", feature = "c-host"))]
+                crate::diag::host::perf::slow_wait::note_part(
+                    t0.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                    start_before,
+                    done(),
+                );
                 return 0;
             }
             let now = done();
             if r != TIMEOUT || hung() != 0 || now == before {
+                #[cfg(any(target_os = "android", feature = "c-host"))]
+                crate::diag::host::perf::slow_wait::note_part(
+                    t0.elapsed().as_nanos().min(u64::MAX as u128) as u64,
+                    start_before,
+                    now,
+                );
                 stuck(r, PART.as_ptr());
                 return r;
             }

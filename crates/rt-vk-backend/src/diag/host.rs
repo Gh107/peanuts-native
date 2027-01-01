@@ -12,7 +12,7 @@ mod fsr3;
 mod live;
 mod memu;
 mod nanscan;
-mod perf;
+pub(crate) mod perf;
 mod png;
 mod readiness;
 mod replay;

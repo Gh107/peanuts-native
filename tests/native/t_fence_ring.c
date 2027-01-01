@@ -44,6 +44,8 @@ static void vka_fp_host(const char *name) { (void)name; }
 void vka_perf_thread(int nice) { (void)nice; }
 static uint64_t pn_vkb_tail_pool_reader(void) { return 0; }
 static void pn_vkb_tail_settled(uint64_t ns) { (void)ns; }
+static int vka_gate_pending(void) { return 0; }
+static void pn_vkb_slow_wait_note(const char *s, uint64_t w, uint64_t want, uint64_t q, uint64_t d, uint64_t l, int g) { (void)s; (void)w; (void)want; (void)q; (void)d; (void)l; (void)g; }
 static const char *pn_env_get(const char *k) { (void)k; return NULL; }
 static int gate_cw_enter(uint64_t f) { (void)f; return -1; }
 static void gate_cw_leave(int s) { (void)s; }

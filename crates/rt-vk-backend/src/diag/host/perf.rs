@@ -6,6 +6,7 @@
 mod hint;
 mod long_frame;
 mod pace;
+pub(crate) mod slow_wait;
 
 use super::replay::{vka_frame, vka_rt_cfg, vka_rt_live};
 use super::{lock, put, red, say, text, written};

@@ -123,6 +123,8 @@ uint64_t vka_fp_host(const char *who) {
 // The calls of vk.* that compile go through these, so they compile with the host's FPCR on whatever thread calls them (the replay, presents, the NaN scan, NDSR,
 // a replay run inline on the game's thread), and the caller's FPCR is put back afterwards
 // optional driver-call tracing also covers helper pipelines and shader variants outside vka_pso.c.
+extern void pn_vkb_slow_wait_note(const char *site, uint64_t wait_ns, uint64_t want, uint64_t q, uint64_t done, uint64_t last, int gate);
+extern int32_t pn_vkb_tl_wait(VkDevice dev, void *w, void *c, uint64_t sem, uint64_t v, uint64_t to, int poll, uint64_t q, uint64_t d, uint64_t l, int g);
 static int g_compile_trace;
 static void compile_trace(const char *kind, uint64_t begin, uint64_t end, VkResult result, uint32_t count, size_t bytes) {
     VLOG("compile trace kind=%s start=%llu end=%llu duration=%llu tid=%ld result=%d count=%u bytes=%zu", kind,
@@ -976,7 +978,9 @@ int vka_queue_idle(void) {
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &V.tl, .pValues = &q};
     int cw = q ? vka_worker_cpu_wait(q) : 0;
     int cs = cw ? gate_cw_enter(q) : -1;
+    uint64_t qwt0 = now_ns();
     VkResult r = q ? vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns()) : VK_SUCCESS;
+    if (q) pn_vkb_slow_wait_note("qidle", now_ns() - qwt0, q, q, vka_done(), vka_fence_last(), vka_gate_pending());
     gate_cw_leave(cs);
     vka_worker_cpu_wait_end(cw);
     if (r)
@@ -1065,10 +1069,12 @@ static int wait_mark(const uint64_t *mark, uint64_t fence, uint64_t timeout_ns) 
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     uint64_t ns = (uint64_t)dl.tv_nsec + (timeout_ns > 3600000000000ull ? 3600000000000ull : timeout_ns);
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
+    uint64_t wt0 = now_ns();
     uint64_t wd = vka_wd_enter(VKA_WD_GUEST_WAIT);
     pthread_mutex_lock(&g_fmu);
     while (g_done < fence && *mark < fence) if (pthread_cond_timedwait(&g_fcv, &g_fmu, &dl)) break;
     int ok = g_done >= fence || *mark >= fence; pthread_mutex_unlock(&g_fmu);
+    pn_vkb_slow_wait_note("fence", now_ns() - wt0, fence, vka_fence_queued(), vka_done(), vka_fence_last(), vka_gate_pending());
     vka_wd_leave(wd);
     gate_cw_leave(cs);
     vka_worker_cpu_wait_end(cw);
@@ -1510,16 +1516,7 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
 
 // A host wait for the timeline. DM_VK_TL_POLL=1 (test switch, live) reads the counter every 0.25 ms instead of blocking in vkWaitSemaphores
 VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns) {
-    int tl_poll = DEV_LIVE(tl_poll, 0) ? 1 : 0;
-    if (!tl_poll) { VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &s, .pValues = &v}; return vk.vkWaitSemaphores(V.dev, &wi, timeout_ns); }
-    uint64_t end = now_ns() + timeout_ns;
-    for (;;) {
-        uint64_t c = 0; VkResult r = vk.vkGetSemaphoreCounterValue(V.dev, s, &c);
-        if (r) return r;
-        if (c >= v) return VK_SUCCESS;
-        if (now_ns() >= end) return VK_TIMEOUT;
-        struct timespec ts = {0, 250000}; nanosleep(&ts, NULL);
-    }
+    return (VkResult)pn_vkb_tl_wait(V.dev, (void *)vk.vkWaitSemaphores, (void *)vk.vkGetSemaphoreCounterValue, (uint64_t)s, v, timeout_ns, DEV_LIVE(tl_poll, 0) ? 1 : 0, vka_fence_queued(), vka_done(), vka_fence_last(), vka_gate_pending());
 }
 uint64_t vka_post_release(void *ops, int n);   // vka_exec.c
 static int cut_reached(uint64_t cut, uint64_t end) {   // waits for a submission's cut, or for its end if that comes first (the part in front of the cut was not submitted)
@@ -1737,7 +1734,10 @@ static int up_wait(uint64_t v) {   // 1 = the upload timeline reached v
     if (up_done() >= v) return 1;
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1, .pSemaphores = &g_utl, .pValues = &v};
     uint64_t t0 = now_ns(); VkResult r = vk.vkWaitSemaphores(V.dev, &wi, vka_hang_ns());
-    g_n_uwait++; g_uwait_ns += now_ns() - t0;
+    uint64_t wdt = now_ns() - t0;
+    g_n_uwait++;
+    g_uwait_ns += wdt;
+    pn_vkb_slow_wait_note("up", wdt, v, vka_fence_queued(), vka_done(), vka_fence_last(), vka_gate_pending());
     if (r && !vka_hung()) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) {
         if (r == VK_TIMEOUT) VRED("upload batch %llu not done in %.1f s", (unsigned long long)v, vka_hang_ns() / 1e9);
         else VRED("upload batch %llu: the wait failed after %.2f s (%d%s)", (unsigned long long)v, (now_ns() - t0) / 1e9, r, r == VK_ERROR_DEVICE_LOST ? ": the device is lost" : ""); } }

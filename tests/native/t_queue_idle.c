@@ -49,6 +49,8 @@ static VkResult wait_idle(VkQueue q) {
 static struct { PFN_vkWaitSemaphores vkWaitSemaphores; PFN_vkQueueWaitIdle vkQueueWaitIdle; } vk = {wait_semaphores, wait_idle};
 static int gate_cw_enter(uint64_t f) { (void)f; return -1; }
 static void gate_cw_leave(int s) { (void)s; }
+static uint64_t vka_done(void) { return gpu; }
+static void pn_vkb_slow_wait_note(const char *s, uint64_t w, uint64_t want, uint64_t q, uint64_t d, uint64_t l, int g) { (void)s; (void)w; (void)want; (void)q; (void)d; (void)l; (void)g; }
 #include "idle.inc"
 int main(void) {
     V.tl_queued = reserved = 3;
