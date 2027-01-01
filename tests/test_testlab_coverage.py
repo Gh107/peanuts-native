@@ -112,6 +112,13 @@ def _full_root(root: Path) -> None:
 
 
 class NvnCoverageTests(unittest.TestCase):
+    def test_rust_coverage(self):
+        from testlab.coverage import nvn_coverage
+        report = nvn_coverage(REPO)
+        self.assertIn("nvnDeviceInitialize", report["names"]["implemented"])
+        self.assertIn("nvnCommandBufferBindImage", report["names"]["implemented"])
+        self.assertIn("nvnCommandBufferSetDepthBounds", report["names"]["noop"])
+
     def test_counts_and_sorted_names_from_fixture(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -373,7 +380,7 @@ class CommandTests(unittest.TestCase):
         )
         self.assertEqual(
             lines[2],
-            'note: "implemented" means an NVN/NVN_NOPROTO definition exists; '
+            'note: "implemented" means a dispatch implementation is registered; '
             "its body may be empty or return a constant.",
         )
         self.assertIn("  DM_VK_FOO  profiles=2  0100000000000001, 0100000000000002", lines)

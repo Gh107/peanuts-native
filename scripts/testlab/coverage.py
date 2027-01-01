@@ -1,7 +1,7 @@
 """Static NVN coverage and switch-to-profile census.
 
 Reads only files in the checkout: ``engine/gfx/nvn/names.txt``,
-``engine/gfx/nvn/hle_nvn.c``, ``games/game.py`` and ``games/*/game.tsv``.
+``crates/rt-nvn/src`` (or the legacy C implementation), ``games/game.py`` and ``games/*/game.tsv``.
 No phone, GPU, compiler or network is needed.
 """
 
@@ -244,11 +244,46 @@ def _parse_impl(path: Path) -> tuple[list[str], list[str]]:
     return definitions, noops
 
 
+def _rust_impl(src: Path) -> tuple[list[str], list[str]]:
+    """Mirror the record and host tables chained by pn_nvn_slots_fill."""
+    definitions: list[str] = []
+    for registry in (src / "record/mod.rs", src / "host.rs"):
+        text = _read_text(registry, "NVN registry")
+        tables = re.search(r"static TABLES:.*?=\s*\[(.*?)\];", text, re.S)
+        modules = re.findall(r"^\s*(\w+)::TABLE,", tables[1], re.M) if tables else []
+        if not modules:
+            raise InputError(f"{registry}: no NVN tables found")
+        folder = registry.parent if registry.name == "mod.rs" else registry.with_suffix("")
+        for module in modules:
+            path = folder / f"{module}.rs"
+            if not path.is_file():
+                path = src / f"{module}.rs"
+            source = _read_text(path, "NVN dispatch table")
+            table = re.search(r"static TABLE:.*?implementations!\s*\{(.*?)\}", source, re.S)
+            names = re.findall(r'^\s*c"(\w+)"\s*=>', table[1], re.M) if table else []
+            if not names:
+                raise InputError(f"{path}: no NVN implementations found")
+            definitions.extend(names)
+    slots = _read_text(src / "slots.rs", "NVN slots")
+    empty = re.search(r"const EMPTY:.*?=\s*\[(.*?)\];", slots, re.S)
+    if not empty:
+        raise InputError(f"{src}: missing EMPTY slots")
+    noops = re.findall(r'c"(\w+)"', empty[1])
+    if len(set(definitions)) != len(definitions) or len(set(noops)) != len(noops):
+        raise InputError(f"{src}: duplicate NVN slot")
+    return definitions, noops
+
+
 def nvn_coverage(root: Path = REPO) -> dict:
     names_path = root / NVN_NAMES_PATH
     impl_path = root / NVN_IMPL_PATH
     names = _parse_names(names_path)
-    definitions, noops = _parse_impl(impl_path)
+    rust = root / "crates/rt-nvn/src"
+    if (rust / "slots.rs").is_file():
+        impl_path = rust
+        definitions, noops = _rust_impl(rust)
+    else:
+        definitions, noops = _parse_impl(impl_path)
     known = set(names)
     implemented = set(definitions)
     noop_set = set(noops)
@@ -464,7 +499,7 @@ def render_text(report: dict) -> str:
             f"({keys['key_count']} keys) in {keys['profile_count']} profiles"
         ),
         (
-            'note: "implemented" means an NVN/NVN_NOPROTO definition exists; '
+            'note: "implemented" means a dispatch implementation is registered; '
             "its body may be empty or return a constant."
         ),
         "",
