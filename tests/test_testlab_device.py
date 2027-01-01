@@ -401,6 +401,18 @@ class DeviceRunRepeatTests(unittest.TestCase):
             )
         )
 
+    def test_baseline_model(self):
+        from testlab import baselines
+        from unittest.mock import Mock, patch
+        import tempfile
+        info = dict(is_desktop=False, device_key="other", model="Other", state={"performance_mode": 2})
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "other.json").touch()
+            with patch.object(baselines, "_judge_json", return_value=[info]):
+                result = baselines.find_preflight_baseline("adb", "test", False, run=Mock(side_effect=OSError),
+                                                           baselines_dir=Path(tmp))
+            self.assertEqual(result, (None, None, None))
+
     def test_preflight_ignores_baseline_for_different_device_model(self):
         baseline = rp6()
         baseline_state = {"performance_mode": 2, "charging": False, "powered": True}

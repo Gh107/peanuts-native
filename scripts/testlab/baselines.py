@@ -92,12 +92,12 @@ def find_preflight_baseline(
             model = (proc.stdout or "").strip()
     except (OSError, subprocess.TimeoutExpired):
         model = ""
-    if model:
-        candidates = [
-            item
-            for item in candidates
-            if _model_matches(str(item[1].get("model", "")), model)
-        ]
+    if not model:
+        return None, None, None
+    candidates = [
+        item for item in candidates
+        if _model_matches(str(item[1].get("model", "")), model)
+    ]
     if len(candidates) != 1:
         return None, None, None
     path, info, _key = candidates[0]
