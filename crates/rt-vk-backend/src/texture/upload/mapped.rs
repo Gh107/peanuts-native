@@ -619,23 +619,28 @@ impl Tex {
 
 /// The content of a sparse pool's texture into its image: what changed after `generation` of the mappings and `stamp` of
 /// the CPU's writes, or everything (`all`). `bind_only`: the tiles of a residency image the GPU fills get memory or lose
-/// it, nothing is copied.
+/// it, nothing is copied. Only a complete transfer lets the caller advance the generation and stamp.
 ///
 /// # Safety
 ///
-/// As for [`super::pn_vkb_tex_upload`]; the image has a sparse pool.
+/// As for [`super::pn_vkb_tex_upload`]. The caller has exclusive access to the image with its sparse pool.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_tex_upload_mapped(
-    im: *const PnTexImg,
+    im: *mut PnTexImg,
     cmd: *mut c_void,
     generation: u64,
     stamp: u64,
     all: bool,
     bind_only: bool,
-) {
+) -> bool {
+    let Some(x) = tex() else { return false };
+    // SAFETY: the cache lock gives the caller exclusive access.
+    let im = unsafe { &mut *im };
     let since = (!all).then_some((generation, stamp));
-    if let Some(x) = tex() {
-        // SAFETY: as documented.
-        let _ = x.upload_mapped(unsafe { &*im }, cmd, since, bind_only);
+    let result = x.upload_mapped(im, cmd, since, bind_only);
+    // A new or replaced image has no earlier content for an incremental retry.
+    if all && !bind_only && result.is_err() {
+        im.inited = 0;
     }
+    x.finish_upload(im, result)
 }
