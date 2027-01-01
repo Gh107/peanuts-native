@@ -209,6 +209,32 @@ folders without the extension (ES-DE's rule), else when its name without bracket
 with another game's ID never matches. Game options › Pictures says where each picture came from; a picture the
 player chooses there, "From the game" and "Remove" stay until "Fetch from the frontend again".
 
+### Cartridge Carousel
+
+Hold **View** on Home and choose **Cartridge Carousel**, or use **Settings › App › Look › Home view**.
+Swipe or press left and right to bring a game forward. The side cartridges stay angled with animations off.
+Tap a cartridge to play or see what it needs. You can also select a game and use **Play**.
+
+The black strip shows the total playtime recorded on this device, or **Not played** when there is no history.
+Games without a compatible kit are greyed out. If no kit is listed, a **Kit required** banner crosses the
+cartridge. When you can download a kit, the cartridge stays in colour and offers **Get kit**.
+The selected game's details explain what to do next.
+
+Peanuts draws the label using the current game icon, including one read from an NSP or NUP.
+If no icon is available, the label shows the first letter of the title. Only Switch 2 games have a **2**
+beside the Peanuts Native logo.
+
+For your own pictures, pick the folder containing the following subfolders under **Frontend pictures**.
+For example, `switch/cartridges/Example.png` goes with `Example.nsp`. You can also name the picture by title ID.
+
+| Picture | Folders in order of preference |
+|---|---|
+| Finished cartridge | `cartridges`, `physicalmedia`, `gamecards` |
+
+Use PNG or WebP for transparent edges. JPEG also works. **Game options › Pictures** lets you pick a finished
+cartridge for one game. **Generate from icon** removes that picture and keeps using the icon until
+you choose another picture or **Fetch from the frontend again**.
+
 ## What is Peanuts-specific here, and what is upstream's
 
 - `dev.peanuts.launch.GameShortcuts`, `dev.peanuts.launch.RecentGames`, the **Add to home screen** button

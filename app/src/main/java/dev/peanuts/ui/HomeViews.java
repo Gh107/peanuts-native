@@ -6,20 +6,34 @@ import java.util.Calendar;
 import java.util.List;
 
 /**
- * Home's five views (the View button, Settings › App › Look › Home view) and the arithmetic they share, with no Android class (HomeViewsJvmTest):
- * Grid (the covers with their names, as before), Row (one row of covers, the chosen one large at the left), Compact (a list: a small cover, the name, the
- * state in words, the play time), Carousel (the chosen cover large in the middle, its neighbours beside it) and Covers (many small covers without names).
- * Library draws them; HomeShelf is Row's and Carousel's strip.
+ * Home's views (the View button, Settings › App › Look › Home view) and their shared arithmetic.
+ * Library draws them. HomeShelf handles Row and the carousels.
  */
 final class HomeViews {
     private HomeViews() {}
 
-    static final int GRID = 0, ROW = 1, COMPACT = 2, CAROUSEL = 3, COVERS = 4, COUNT = 5;
+    static final int GRID = 0, ROW = 1, COMPACT = 2, CAROUSEL = 3, COVERS = 4, CARTRIDGES = 5;
     /** The stored word of each view (PeanutsPrefs.homeView, the control interface's nav view=) */
-    static final String[] KEYS = {"grid", "row", "compact", "carousel", "covers"};
-    static final String[] NAMES = {"Grid", "Row", "Compact", "Carousel", "Covers"};
+    static final String[] KEYS = {"grid", "row", "compact", "carousel", "covers", "cartridges"};
+    static final int COUNT = KEYS.length;
+    static final String[] NAMES = {"Grid", "Row", "Compact", "Carousel", "Covers", "Cartridge Carousel"};
+    static final float CARD_ASPECT = 21f / 31f;
+
+    /** Only Switch 2 titles carry a numeral on the label. */
+    static String generation(String id) { return id != null && id.startsWith("04") ? "2" : ""; }
+
+    /** Neighbours turn towards the player as they slide into the middle. */
+    static float tilt(float distance) {
+        return -28f * Math.max(-1f, Math.min(1f, distance));
+    }
+
+    // Model a 3 mm shell. The rounded front and back rims account for 0.5 mm each.
+    private static final float SIDE_WALL = (3f - 2 * 0.5f) / 21f;
+
+    /** Exposed wall in units of face width, before the view's Y rotation. Also used for taps. */
+    static float edge(float yaw) { return -SIDE_WALL * (float) Math.tan(Math.toRadians(yaw)); }
     /** Each view's Peanuts icon (Icons.get): Grid is the library's four squares, Compact the list */
-    static final String[] ICONS = {"library", "view_row", "list", "view_carousel", "view_covers"};
+    static final String[] ICONS = {"library", "view_row", "list", "view_carousel", "view_covers", "view_cartridges"};
 
     /** The view a stored word names; Grid for none or one this version does not know */
     static int of(String key) {
@@ -29,11 +43,13 @@ final class HomeViews {
 
     static int clamp(int view) { return view < 0 || view >= COUNT ? GRID : view; }
 
-    /** The View button's press: the next view, Covers back to Grid */
+    /** The View button cycles through all views. */
     static int next(int view) { return (clamp(view) + 1) % COUNT; }
 
-    /** Row and Carousel show one strip of covers (HomeShelf) */
-    static boolean shelf(int view) { return view == ROW || view == CAROUSEL; }
+    /** Row and the carousels show one strip of covers (HomeShelf) */
+    static boolean shelf(int view) { return view == ROW || centred(view); }
+
+    static boolean centred(int view) { return view == CAROUSEL || view == CARTRIDGES; }
 
     /** A phone held upright: Find, Sort, View and Build all sit in the dock at the bottom. A tablet, or a phone on its side, keeps them in the header */
     static boolean dock(int widthDp, int heightDp, int smallestWidthDp) { return smallestWidthDp < 600 && heightDp > widthDp; }
@@ -49,10 +65,10 @@ final class HomeViews {
 
     /** Covers a row: Grid four on a handheld or a tablet, three on a phone on its side, two upright; Covers six, five, four; Compact two, or one upright */
     static int columns(int view, int widthDp) {
+        if (shelf(view)) return 1;
         switch (clamp(view)) {
             case COVERS: return widthDp >= 700 ? 6 : widthDp >= 540 ? 5 : 4;
             case COMPACT: return widthDp >= 540 ? 2 : 1;
-            case ROW: case CAROUSEL: return 1;
             default: return widthDp >= 700 ? 4 : widthDp >= 540 ? 3 : 2;
         }
     }
@@ -92,8 +108,8 @@ final class HomeViews {
      * contentDp: the page's width less its gutters
      */
     static int bigCover(int view, int contentDp, int screenHeightDp, boolean upright, int belowDp) {
-        if (upright) return Math.round(contentDp * (view == CAROUSEL ? 0.80f : 0.77f));
-        int byWidth = Math.round(contentDp * (view == CAROUSEL ? 0.30f : 0.31f));
+        if (upright) return Math.round(contentDp * (centred(view) ? 0.80f : 0.77f));
+        int byWidth = Math.round(contentDp * (centred(view) ? 0.30f : 0.31f));
         return Math.max(96, Math.min(byWidth, screenHeightDp - ABOVE - belowDp));
     }
 
@@ -101,7 +117,7 @@ final class HomeViews {
      *  cover and only the buttons under it, Carousel all of it under it */
     static int below(int view, boolean twoScreens) {
         if (twoScreens) return 62;
-        return view == CAROUSEL ? 88 : 54;
+        return centred(view) ? 88 : 54;
     }
 
     /**
@@ -111,7 +127,7 @@ final class HomeViews {
     static int stageCover(int roomPx, int widestPx, int leastPx) { return Math.max(leastPx, Math.min(widestPx, roomPx)); }
 
     /** The smaller covers beside it */
-    static int smallCover(int view, int big) { return Math.round(big * (view == CAROUSEL ? 0.69f : 0.67f)); }
+    static int smallCover(int view, int big) { return Math.round(big * (centred(view) ? 0.69f : 0.67f)); }
 
     // ---- The strip's places (HomeShelf), d: how many games after the chosen one a cover is, fractional while it moves ----
 
@@ -175,6 +191,9 @@ final class HomeViews {
 
     /** Compact's right column: "3 h 43 min", "Not played" */
     static String playShort(long ms) { return ms <= 0 ? "Not played" : PlayLedger.text(ms); }
+
+    /** The small clock and total share a single line on the cartridge. */
+    static String cartridgeTime(long ms) { return ms > 0 && ms < 60_000 ? "<1 min" : playShort(ms); }
 
     /** The play time as one quiet line: {"3 h 43 min", " played", "7 min", " last time"}, the numbers bold; the last pair empty when the last run is not known */
     static String[] playLine(long ms, long lastRun) {

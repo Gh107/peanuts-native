@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-VIEWS = ['grid', 'row', 'compact', 'carousel', 'covers']
+VIEWS = ['grid', 'row', 'compact', 'carousel', 'covers', 'cartridges']
 
 
 def adb(serial, *args, check=True):
@@ -59,12 +59,12 @@ def check(lay, view):
         r = lay.get(part)
         if r and scroll_y == 0 and (locked or part != 'stage') and not inside(r, w, h):
             bad.append(f'{part} is cut: {r} in {w}x{h}')
-    shelf = view in ('row', 'carousel')
+    shelf = view in ('row', 'carousel', 'cartridges')
     if shelf:
         if locked and scroll_max > 2:
             bad.append(f'the page is held still but {scroll_max}px are out of reach')
         if not locked and not lay.get('docked') and lay.get('font_scale', 1) <= 1.0:
-            bad.append('Row and Carousel scroll at the normal type size (they hold still on a wide screen)')
+            bad.append('The shelf views scroll at the normal type size (they hold still on a wide screen)')
         kb = lay.get('keybar')
         if kb and kb[3] > h + 2:
             bad.append(f'the key bar is below the window: {kb}')

@@ -21,8 +21,8 @@ import java.util.List;
  * Row's and Carousel's strip of covers (HomeViews): every game's cover, the chosen one large, the others small beside it. Row keeps the chosen one at the
  * left edge, the next ones after it; Carousel keeps it in the middle, its neighbours looking in at the edges. One focusable view for a controller: left and
  * right choose the game before or after it (the covers glide, 150 ms in Row, 200 ms in Carousel; a fade under reduced motion), A is the cover's tap, up and
- * down leave the strip. A finger swipes it (a drag follows the finger, a flick carries on, it settles on a game, never past the ends); a tap on another
- * cover chooses it, a tap on the chosen one is its tap (Play, the sheet), a long press its second action. Covers move by their translation and scale only:
+ * down leave the strip. A finger swipes it (a drag follows the finger, a flick carries on, it settles on a game, never past the ends).
+ * A tap chooses a cover and activates it if already selected or if it's a carousel cartridge. A long press is its second action. Covers move by transforms only:
  * a move lays nothing out. TalkBack reads the chosen game and scrolls with its gestures.
  */
 final class HomeShelf extends ViewGroup implements FocusGlide.Part {
@@ -37,6 +37,11 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     }
 
     private final boolean carousel;
+    private final boolean tapCartridges;
+    private final float aspect;
+    private final RectF selectedBounds = new RectF();
+    private final android.graphics.Matrix inverse = new android.graphics.Matrix();
+    private final float[] point = new float[2];
     private final Listener listener;
     private final List<View> covers = new ArrayList<>();
     private int big, small, gap;
@@ -52,9 +57,11 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     private final Runnable longPress;
     private final int[] at = new int[2];
 
-    HomeShelf(Context c, boolean carousel, Listener l) {
+    HomeShelf(Context c, boolean carousel, boolean cartridges, Listener l) {
         super(c);
         this.carousel = carousel;
+        tapCartridges = cartridges;
+        aspect = cartridges ? HomeViews.CARD_ASPECT : 1f;
         listener = l;
         setFocusable(true);
         setFocusableInTouchMode(false);
@@ -93,7 +100,7 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
             v.setFocusable(false);
             v.setLongClickable(false);
             v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            addView(v, new LayoutParams(big, big));
+            addView(v, new LayoutParams(coverWidth(), big));
         }
         sel = covers.isEmpty() ? 0 : Math.max(0, Math.min(covers.size() - 1, chosen));
         pos = sel;
@@ -107,7 +114,7 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     void resize(int bigPx, int smallPx) {
         if (bigPx == big && smallPx == small) return;
         big = bigPx; small = smallPx;
-        for (View v : covers) { ViewGroup.LayoutParams lp = v.getLayoutParams(); lp.width = big; lp.height = big; }
+        for (View v : covers) { ViewGroup.LayoutParams lp = v.getLayoutParams(); lp.width = coverWidth(); lp.height = big; }
         requestLayout();
     }
     int count() { return covers.size(); }
@@ -141,15 +148,20 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
 
     // ---- Layout: every cover is laid out large once; where it shows and how large is its translation and scale ----
 
+    private int coverWidth() { return Math.round(big * aspect); }
+
     @Override protected void onMeasure(int w, int h) {
         int width = MeasureSpec.getSize(w);
-        for (View v : covers) v.measure(MeasureSpec.makeMeasureSpec(big, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(big, MeasureSpec.EXACTLY));
+        for (View v : covers) v.measure(MeasureSpec.makeMeasureSpec(coverWidth(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(big, MeasureSpec.EXACTLY));
         setMeasuredDimension(width, big);
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int left = carousel ? (getWidth() - big) / 2 : 0;
-        for (View v : covers) v.layout(left, 0, left + big, big);
+        int width = coverWidth(), left = carousel ? (getWidth() - width) / 2 : 0;
+        for (View v : covers) {
+            v.layout(left, 0, left + width, big);
+            if (tapCartridges) v.setCameraDistance(5.5f * big * getResources().getDisplayMetrics().density);
+        }
         place();
     }
 
@@ -159,22 +171,25 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
         if (w == 0 || big == 0) return;
         getLocationInWindow(at);
         float screenLeft = -at[0], screenRight = screenLeft + getRootView().getWidth();
+        float width = coverWidth(), thumb = small * aspect;
         for (int i = 0; i < covers.size(); i++) {
             View v = covers.get(i);
             float d = i - pos, s = HomeViews.size(d, big, small), k = s / big;
             float x0;
             if (carousel) {
-                v.setPivotX(big / 2f); v.setPivotY(big / 2f);
-                v.setTranslationX(HomeViews.carouselX(d, big, small, gap));
-                x0 = (w - big) / 2f + v.getTranslationX() + (big - s) / 2f;
+                v.setPivotX(width / 2f); v.setPivotY(big / 2f);
+                v.setTranslationX(HomeViews.carouselX(d, width, thumb, gap));
+                // The resting pose also applies when Android disables animation.
+                v.setRotationY(tapCartridges ? HomeViews.tilt(d) : 0);
+                x0 = (w - width * k) / 2f + v.getTranslationX();
             } else {
                 v.setPivotX(0); v.setPivotY(big);
-                v.setTranslationX(HomeViews.rowX(d, big, small, gap));
+                v.setTranslationX(HomeViews.rowX(d, width, thumb, gap));
                 x0 = v.getTranslationX();
             }
             v.setScaleX(k); v.setScaleY(k);
             if (!carousel) v.setAlpha(d < 0 ? Math.max(0f, 1f + d) : 1f);   // Row: the ones before the chosen one fade as they leave at the left
-            boolean on = x0 + s > screenLeft - big && x0 < screenRight + big && (carousel || d > -1f);
+            boolean on = x0 + width * k > screenLeft - width && x0 < screenRight + width && (carousel || d > -1f);
             v.setVisibility(on ? VISIBLE : INVISIBLE);
         }
         invalidate();
@@ -190,14 +205,17 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
 
     @Override public Drawable getForeground() { return frame; }
 
-    @Override protected boolean verifyDrawable(Drawable who) { return who == frame || super.verifyDrawable(who); }
+    @Override protected boolean verifyDrawable(Drawable who) {
+        return who == frame || super.verifyDrawable(who);
+    }
 
     /** The gliding ring (a theme's parts, FocusGlide) goes round the chosen cover, as the frame below does */
     @Override public boolean focusRect(RectF out) {
         if (covers.isEmpty()) return false;
         View v = covers.get(sel);
-        float s = big * v.getScaleX(), x = v.getLeft() + v.getTranslationX() + v.getPivotX() * (1 - v.getScaleX()), y = v.getTop() + v.getTranslationY() + v.getPivotY() * (1 - v.getScaleY());
-        out.set(x, y, x + s, y + s);
+        out.set(0, 0, v.getWidth(), v.getHeight());
+        v.getMatrix().mapRect(out);
+        out.offset(v.getLeft(), v.getTop());
         return true;
     }
 
@@ -207,10 +225,10 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     @Override protected void dispatchDraw(Canvas c) {
         super.dispatchDraw(c);
         if (frame == null || !isFocused() || isInTouchMode() || covers.isEmpty()) return;
-        View v = covers.get(sel);
-        float s = big * v.getScaleX(), x = v.getLeft() + v.getTranslationX() + v.getPivotX() * (1 - v.getScaleX()), y = v.getTop() + v.getTranslationY() + v.getPivotY() * (1 - v.getScaleY());
+        focusRect(selectedBounds);
         int out = PUi.dp(getContext(), 4);
-        fr.set(Math.round(x) - out, Math.round(y) - out, Math.round(x + s) + out, Math.round(y + s) + out);
+        selectedBounds.round(fr);
+        fr.inset(-out, -out);
         frame.setBounds(fr);
         frame.draw(c);
     }
@@ -232,7 +250,7 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
                 if (sel < covers.size() - 1) { Motion.held(e.getRepeatCount() > 0); choose(sel + 1, true, true); }
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_BUTTON_A:
-                if (e.getRepeatCount() == 0 && !covers.isEmpty()) { pressCover(); listener.tap(sel); }
+                if (e.getRepeatCount() == 0) activate();
                 return true;
             default:
                 return super.onKeyDown(code, e);
@@ -242,6 +260,13 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     @Override public boolean onKeyUp(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) { Motion.held(false); return true; }
         return super.onKeyUp(code, e);
+    }
+
+    private void activate() {
+        if (covers.isEmpty()) return;
+        int chosen = sel;
+        pressCover();
+        listener.tap(chosen);
     }
 
     private void pressCover() {
@@ -255,7 +280,7 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     @Override public boolean onTouchEvent(MotionEvent e) { return track(e); }
 
     private float step() {
-        return carousel ? (big + small) / 2f + gap : small + gap;
+        return (carousel ? (coverWidth() + small * aspect) / 2f : small * aspect) + gap;
     }
 
     private boolean track(MotionEvent e) {
@@ -309,7 +334,9 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
                     pressed = false;
                     if (tracker != null) { tracker.recycle(); tracker = null; }
                     int i = under(e.getX(), e.getY());
-                    if (i == sel) { pressCover(); listener.tap(i); }   // its haptic is the tap's own (Play is the weighty one)
+                    if (tapCartridges && i != under(downX, downY)) return true;
+                    if (i == sel) activate();
+                    else if (tapCartridges && i >= 0) { choose(i, true, true); listener.tap(i); }
                     else if (i >= 0) { Haptics.play(this, Haptics.Word.CLICK); choose(i, true, true); }
                     return true;
                 }
@@ -363,8 +390,13 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
         for (int i = 0; i < covers.size(); i++) {
             View v = covers.get(i);
             if (v.getVisibility() != VISIBLE) continue;
-            float s = big * v.getScaleX(), left = v.getLeft() + v.getTranslationX() + v.getPivotX() * (1 - v.getScaleX()), top = v.getTop() + v.getPivotY() * (1 - v.getScaleY());
-            if (x >= left && x <= left + s && y >= top && y <= top + s) {
+            if (!v.getMatrix().invert(inverse)) continue;
+            point[0] = x - v.getLeft();
+            point[1] = y - v.getTop();
+            inverse.mapPoints(point);
+            float edge = tapCartridges ? v.getWidth() * HomeViews.edge(v.getRotationY()) : 0;
+            if (point[0] >= Math.min(0, edge) && point[0] <= v.getWidth() + Math.max(0, edge)
+                    && point[1] >= 0 && point[1] <= v.getHeight()) {
                 float d = Math.abs(i - pos);
                 if (d < bestD) { bestD = d; best = i; }
             }
@@ -391,7 +423,7 @@ final class HomeShelf extends ViewGroup implements FocusGlide.Part {
     @Override public boolean performAccessibilityAction(int action, Bundle args) {
         if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && sel < covers.size() - 1) { choose(sel + 1, true, true); return true; }
         if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && sel > 0) { choose(sel - 1, true, true); return true; }
-        if (action == AccessibilityNodeInfo.ACTION_CLICK && !covers.isEmpty()) { listener.tap(sel); return true; }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK && !covers.isEmpty()) { activate(); return true; }
         if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK && !covers.isEmpty()) { listener.hold(sel); return true; }
         return super.performAccessibilityAction(action, args);
     }

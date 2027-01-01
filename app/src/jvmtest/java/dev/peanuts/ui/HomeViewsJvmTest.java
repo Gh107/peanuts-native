@@ -23,14 +23,31 @@ public final class HomeViewsJvmTest {
         // the stored word
         check("none: Grid", HomeViews.of(null), GRID);
         check("unknown (a newer version's): Grid", HomeViews.of("shelves"), GRID);
-        for (int v = 0; v < HomeViews.COUNT; v++) check("round trip " + v, HomeViews.of(HomeViews.KEYS[v]), v);
-        check("five names", HomeViews.NAMES.length + "," + HomeViews.ICONS.length, "5,5");
+        check("original Switch has no numeral", HomeViews.generation("0100152000022000"), "");
+        check("Switch 2 label", HomeViews.generation("0400ABCDEF012000"), "2");
+        check("cartridge width", Math.round(HomeViews.CARD_ASPECT * 31), 21);
+        check("six views", HomeViews.NAMES.length + "," + HomeViews.ICONS.length, "6,6");
+        for (int i = 0; i < HomeViews.COUNT; i++) check("round trip " + i, HomeViews.of(HomeViews.KEYS[i]), i);
+        int mode = HomeViews.of("cartridges");
+        check("centred carousel", HomeViews.centred(mode), true);
+        check("single strip", HomeViews.columns(mode, 960), 1);
+        check("no split", HomeViews.split(mode, false, false, 960, 600), false);
+        check("facts below", HomeViews.below(mode, false), 88);
+        check("left turns inward", HomeViews.tilt(-1), 28f);
+        check("middle faces forward", HomeViews.tilt(0) == 0f, true);
+        check("right turns inward", HomeViews.tilt(1), -28f);
+        check("halfway", HomeViews.tilt(0.5f), -14f);
+        check("no further rotation", HomeViews.tilt(8), -28f);
+        check("outward edge on left", HomeViews.edge(HomeViews.tilt(-1)) < 0, true);
+        check("no side when centred", HomeViews.edge(0) == 0, true);
+        check("mirror the side", HomeViews.edge(28), -HomeViews.edge(-28));
+        check("one exposed wall at rest", Math.round(HomeViews.edge(-28) * 414), 21);
 
         // the View button: every view once, then Grid again
         StringBuilder order = new StringBuilder();
         int v = GRID;
-        for (int i = 0; i < 6; i++) { order.append(HomeViews.NAMES[v]).append(' '); v = HomeViews.next(v); }
-        check("View presses", order.toString().trim(), "Grid Row Compact Carousel Covers Grid");
+        for (int i = 0; i <= HomeViews.COUNT; i++) { order.append(HomeViews.NAMES[v]).append(' '); v = HomeViews.next(v); }
+        check("View presses", order.toString().trim(), "Grid Row Compact Carousel Covers Cartridge Carousel Grid");
         check("a broken value goes on from Grid", HomeViews.next(9), ROW);
         check("strips", HomeViews.shelf(ROW) + "," + HomeViews.shelf(CAROUSEL) + "," + HomeViews.shelf(GRID) + "," + HomeViews.shelf(COVERS), "true,true,false,false");
 
@@ -129,6 +146,11 @@ public final class HomeViewsJvmTest {
         check("play time", String.join("|", HomeViews.playLine(13_380_000L, 420_000L)), "3 h 43 min| played|7 min| last time");
         check("no last run", String.join("|", HomeViews.playLine(720_000L, 0)), "12 min| played||");
         check("never played", HomeViews.playShort(0) + "," + String.join("", HomeViews.playLine(0, 0)).isEmpty(), "Not played,true");
+        check("no cartridge sessions", HomeViews.cartridgeTime(0), "Not played");
+        check("short cartridge session", HomeViews.cartridgeTime(59_999), "<1 min");
+        check("first minute", HomeViews.cartridgeTime(60_000), "1 min");
+        check("cartridge total", HomeViews.cartridgeTime(7_500_000), "2 h 5 min");
+        check("long total", HomeViews.cartridgeTime(360_000_000), "100 h");
         check("tape letters grow", HomeViews.tapeText(159) + "," + HomeViews.tapeText(120) + "," + HomeViews.tapeText(82), "11.925,9.0,9.0");
         check("tape under 72 dp: peanuts only", HomeViews.tapeText(56), 0.0);
         check("tape at most 12", HomeViews.tapeText(300), 12.0);

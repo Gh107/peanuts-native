@@ -56,11 +56,11 @@ public final class CtlPort {
     /** Home's filter chip and Find text set as a tap would (null: left as it is); returns the filter Home shows afterwards */
     public static String view(Activity a, String filter, String find) { return view(a, filter, find, null); }
 
-    /** The same, and Home's view (grid, row, compact, carousel, covers; null: left as it is), as the View button would */
+    /** The same, and Home's view as the View button would set it. Null leaves the view unchanged. */
     public static String view(Activity a, String filter, String find, String homeView) {
         Library l = Library.of(a);
         if (l == null) return null;
-        if (homeView != null) dev.peanuts.PeanutsPrefs.homeView(a, homeView);
+        if (homeView != null) Library.setView(a, HomeViews.of(homeView));
         l.view(filter, find);
         return l.filterName();
     }

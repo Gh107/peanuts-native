@@ -25,6 +25,7 @@ public final class FrontendMedia {
 
     /** The picture types a cover comes from, best first: Cocoon's square icon, then ES-DE's box front (cut square from its middle) */
     public static final List<String> COVER = Arrays.asList("icon", "covers", "box2d");
+    public static final List<String> CARD = Arrays.asList("cartridges", "physicalmedia", "gamecards");
     /** The picture types a banner comes from, best first: wide art made for it, then the title screen, then a screenshot */
     public static final List<String> BANNER = Arrays.asList("hero", "fanart", "fanarts", "screenshot_title", "titlescreens", "screenshot_gameplay", "screenshots");
     private static final List<String> ESDE = Arrays.asList("covers", "fanart", "titlescreens", "marquees", "miximages");
@@ -45,6 +46,7 @@ public final class FrontendMedia {
         for (String t : COCOON) if (new File(sys, t).isDirectory()) return "Cocoon";
         for (String t : NEOSTATION) if (new File(sys, t).isDirectory()) return "NeoStation";
         for (String t : ESDE) if (new File(sys, t).isDirectory()) return "ES-DE";
+        for (String t : CARD) if (new File(sys, t).isDirectory()) return "Game artwork";
         if (!new File(sys, "screenshots").isDirectory()) return null;
         File parent = sys.getAbsoluteFile().getParentFile();
         return "switch".equals(sys.getName()) && parent != null && "media".equals(parent.getName()) ? "NeoStation" : "ES-DE";

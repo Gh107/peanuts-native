@@ -66,7 +66,7 @@ import java.util.function.Predicate;
 /**
  * Banana's Home is the library (SPEC.md, SPEC3.md): {@link #fill} is the one call MainActivity.refresh makes for its game box. It lays out the tabs (All,
  * Building, Ready, Build needed, Kit required: words with the accent's bar, as a game's page; a tab only for a state with games, no tabs when one
- * state has them all: HomeFilters), then the games in the view the player chose (HomeViews: Grid, Row, Compact, Carousel or Covers; the View button and
+ * state has them all: HomeFilters), then the games in the view the player chose (HomeViews, the View button and
  * Settings › App › Look), ordered Building → Ready by last played → Build needed A to Z → Kit required A to Z, no sections. Find, Sort, View and Build all
  * are buttons in Home's bar at the top right with FAQ and Settings ({@link #headerTools}, HomeBar), or on a phone held upright in the dock at the bottom (HomeDock). Each cover
  * carries its state as a mark (CoverMarks: a round mark top right, the yellow pill with the hammer while it builds, the KIT REQUIRED tape); the words are in
@@ -378,7 +378,7 @@ public final class Library {
             findCaption.setMaxWidth(PUi.dp(a, 88));
             findCaption.setEllipsize(TextUtils.TruncateAt.END);
             viewIcon = (ImageView) ((ViewGroup) view).getChildAt(0);
-            press(view).setOnLongClickListener(v -> { chooseView(a, () -> act(a, Library::glide)); return true; });   // all five at once
+            press(view).setOnLongClickListener(v -> { chooseView(a, () -> act(a, Library::glide)); return true; });
             for (View t : new View[] {find, sort, view, buildAll}) press(t).setOnKeyListener(keys(a));
         }
 
@@ -954,7 +954,15 @@ public final class Library {
 
     static final String[] FILTER_NAMES = {"all", "building", "ready", "build", "not_in_app"};   // by ALL, BUILDING, READY, BUILD, NO_PROFILE
 
-    /** The library of this activity, null when its Home was never drawn */
+    /** A full-size picture changed while Home was visible or while the game page covered it. */
+    static void artChanged(String titleId) {
+        String id = titleId.toUpperCase(Locale.ROOT);
+        UI.post(() -> {
+            Library l = current;
+            LibraryArt.changed(id, l == null ? null : l.tiles.get(id));
+        });
+    }
+
     /** Game options › Pictures (GamePictures): a game's cover was chosen again; Home's tile and the bottom screen's card take it at once. Any thread */
     static void coverChanged(String titleId, Bitmap b) {
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
@@ -966,6 +974,7 @@ public final class Library {
         });
     }
 
+    /** The library of this activity, null when its Home was never drawn */
     static Library of(Activity a) { return current != null && current.a == a ? current : null; }
     static Library now() { return current; }
 
@@ -2306,6 +2315,11 @@ public final class Library {
     private static final class CoverFrame extends FrameLayout implements FocusGlide.Part {
         TextView tile;
         CoverFrame(Context c) { super(c); }
+        @Override public void setRotationY(float degrees) {
+            super.setRotationY(degrees);
+            if (tile != null && tile.getBackground() instanceof LibraryArt)
+                ((LibraryArt) tile.getBackground()).tilt(degrees);
+        }
         @Override public boolean focusRect(android.graphics.RectF out) {
             if (tile == null || tile.getWidth() == 0) return false;
             float sx = tile.getScaleX(), sy = tile.getScaleY();
@@ -2332,7 +2346,11 @@ public final class Library {
         BuildQueue.Item qi;
         Runnable tap, hold;
 
-        String description() { return name + ", " + state + (fresh ? ", new" : "") + (companion ? ", companion installed" : ""); }
+        String description() {
+            dev.peanuts.launch.PlayLedger.Entry history = view == HomeViews.CARTRIDGES ? play(r.id()) : null;
+            String time = history == null ? "" : ", " + HomeViews.playShort(history.ms) + " played";
+            return name + ", " + state + time + (fresh ? ", new" : "") + (companion ? ", companion installed" : "");
+        }
 
         /** Y: Stop on a running build, Remove from queue on a waiting one, while the bottom screen offers them; else the long press */
         Runnable second() {
@@ -2430,7 +2448,12 @@ public final class Library {
         tile.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(a, coverDp)));
         cover.tile = tile;
         Bitmap bm = icons.get(r.id());
-        if (bm != null) PUi.tileIcon(tile, bm);
+        boolean cartridge = view == HomeViews.CARTRIDGES;
+        if (cartridge) {
+            cover.setClipChildren(false);   // the exposed shell extends beyond the front label
+            dev.peanuts.launch.PlayLedger.Entry history = play(r.id());
+            LibraryArt.bind(tile, r.id(), bm, history == null ? 0 : history.ms);
+        } else if (bm != null) PUi.tileIcon(tile, bm);
         k.letter = bm == null;
         tiles.put(r.id(), tile);
         cover.addView(tile);
@@ -2620,7 +2643,7 @@ public final class Library {
      * thing; a 3 dp banana ring and a banana name show the focus, and the bottom screen shows the focused game's card (on one screen, Covers names it in a bar)
      */
     private View coverCell(Row r, int cellDp, boolean named) {
-        Cover k = cover(r, cellDp - 8, 4, true);   // the cell less the 4 dp the focus ring needs on each side: the cover stays square
+        Cover k = cover(r, cellDp - 8, 4, true);   // allow 4 dp on each side for the focus ring
         FrameLayout cover = k.frame;
         TextView tile = k.tile;
         int p4 = PUi.dp(a, 4);
@@ -2786,20 +2809,20 @@ public final class Library {
     private LinearLayout factsKeys;   // where the facts' buttons go: under the facts, or under the large cover when the facts stand beside it
 
     /**
-     * Row and Carousel (HomeShelf): every game's cover in one strip, the chosen one large. The chosen game's name and state stand at its large cover; on one
+     * Row and the carousels (HomeShelf): every game's cover in one strip, the chosen one large. The chosen game's name and state stand at its large cover; on one
      * screen (no bottom screen for its card: a phone, a tablet, the Thor with its second screen off, a TV) its play time and its buttons too, nothing copied
      * from the bottom screen. Row on one wide screen puts them beside the large cover, over the small ones; the buttons go under it
      */
     private void shelf(List<Row> show) {
         if (show.isEmpty()) return;
-        boolean carousel = view == HomeViews.CAROUSEL, upright = heightDp() > widthDp(), beside = !upright && !carousel;   // Row on a wide screen: the name over the small covers
+        boolean carousel = HomeViews.centred(view), upright = heightDp() > widthDp(), beside = !upright && !carousel;   // Row on a wide screen: the name over the small covers
         int content = Math.min(widthDp(), 900) - 40;
         int big = HomeViews.bigCover(view, content, heightDp(), upright, HomeViews.below(view, dual)), small = Math.round(smallFor(PUi.dp(a, big), beside) / a.getResources().getDisplayMetrics().density);
         List<Cover> ks = new ArrayList<>();
         List<View> views = new ArrayList<>();
         List<String> ids = new ArrayList<>();
         for (Row r : show) {
-            Cover k = cover(r, big, 0, true);
+            Cover k = cover(r, big, 0, view != HomeViews.CARTRIDGES);
             for (int i = 0; i < k.frame.getChildCount(); i++) {   // the tile and the tape fill the cover, whatever size fit() gives it
                 View c = k.frame.getChildAt(i);
                 if (c == k.tile || c instanceof CoverMarks.Tape) c.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -2809,7 +2832,7 @@ public final class Library {
         shelfCovers = ks;
         int at = HomeViews.indexOf(ids, chosenId);
         HomeShelf[] made = new HomeShelf[1];
-        HomeShelf sh = new HomeShelf(a, carousel, new HomeShelf.Listener() {
+        HomeShelf sh = new HomeShelf(a, carousel, view == HomeViews.CARTRIDGES, new HomeShelf.Listener() {
             @Override public void chosen(int i, boolean byUser) {
                 if (shelf != made[0] || i < 0 || i >= ks.size()) return;
                 Cover k = ks.get(i);
@@ -2999,7 +3022,7 @@ public final class Library {
         facts.removeAllViews();
         if (factsKeys != null && factsKeys != facts) factsKeys.removeAllViews();
         factsBuild = null;
-        boolean carousel = view == HomeViews.CAROUSEL, upright = heightDp() > widthDp();
+        boolean carousel = HomeViews.centred(view), upright = heightDp() > widthDp();
         int along = carousel ? Gravity.CENTER_HORIZONTAL : Gravity.START;
         facts.setGravity(along);
         String p = k.primaryLabel(), q = k.secondLabel();
@@ -3046,7 +3069,8 @@ public final class Library {
         facts.addView(line, lineLp);
         if (dual) return;   // the bottom screen's card has the rest
 
-        if (e != null && e.ms > 0) {   // the play time, the numbers bold: its own line upright, on the state's line on a wide screen (room is in height there)
+        // The cartridge already shows the total. Keep the last session in the details when available.
+        if (e != null && e.ms > 0 && (view != HomeViews.CARTRIDGES || e.lastRun > 0)) {
             TextView pt = playText(e);
             if (upright) {
                 pt.setGravity(along);
@@ -3102,9 +3126,9 @@ public final class Library {
     private TextView playText(dev.peanuts.launch.PlayLedger.Entry e) {
         String[] pl = HomeViews.playLine(e.ms, e.lastRun);
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-        for (int i = 0; i < 4; i++) {
+        for (int i = view == HomeViews.CARTRIDGES ? 2 : 0; i < 4; i++) {
             if (pl[i].isEmpty()) continue;
-            if (i == 2) sb.append("    ");
+            if (i == 2 && sb.length() > 0) sb.append("    ");
             int from = sb.length();
             sb.append(pl[i]);
             sb.setSpan(new ForegroundColorSpan(PUi.col(a, i % 2 == 0 ? R.color.pn_text : R.color.pn_text_2)), from, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -3115,7 +3139,7 @@ public final class Library {
 
     /** The small covers beside the large one; where the facts stand beside it (Row on one wide screen) they leave those facts two lines of room above them */
     private int smallFor(int big, boolean beside) {
-        int small = Math.round(big * (view == HomeViews.CAROUSEL ? 0.69f : 0.67f));
+        int small = Math.round(big * (HomeViews.centred(view) ? 0.69f : 0.67f));
         return beside ? Math.max(Math.round(big * 0.45f), Math.min(small, big - PUi.dp(a, 70))) : small;
     }
 
@@ -3245,10 +3269,17 @@ public final class Library {
         findDialog();
     }
 
+    static void setView(Activity a, int next) {
+        int previous = HomeViews.of(PeanutsPrefs.homeView(a));
+        PeanutsPrefs.homeView(a, HomeViews.KEYS[next]);
+        if (next != previous && next == HomeViews.CARTRIDGES)
+            GamePictures.artStyleChanged(a);
+    }
+
     /** The View button: the next view; its name shows for a moment under the button (above the dock on a phone) */
     private void nextView(View anchor) {
         int next = HomeViews.next(HomeViews.of(PeanutsPrefs.homeView(a)));
-        PeanutsPrefs.homeView(a, HomeViews.KEYS[next]);
+        setView(a, next);
         glide();
         HomeDock.toast(frame(), anchor, HomeViews.NAMES[next]);
     }
@@ -3275,7 +3306,7 @@ public final class Library {
     }
 
     /**
-     * The five views at once (the View button held, Settings › App › Look › Home view): the one in use is ticked; a choice is kept and Home shows it at once.
+     * Hold the View button or open Settings › App › Look › Home view to choose a view.
      * after: once a view was chosen (Settings writes its row again)
      */
     static void chooseView(Activity a, Runnable after) {
@@ -3299,7 +3330,7 @@ public final class Library {
             View v = g.findViewById(id);
             if (v == null) return;
             Haptics.play(v, Haptics.Word.CLICK);
-            PeanutsPrefs.homeView(a, HomeViews.KEYS[(Integer) v.getTag()]);
+            setView(a, (Integer) v.getTag());
             if (after != null) after.run();
             if (dlg[0] != null) v.postDelayed(dlg[0]::dismiss, 160);
         });
