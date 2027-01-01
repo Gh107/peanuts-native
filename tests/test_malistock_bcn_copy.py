@@ -115,7 +115,10 @@ class TestMaliStockBcnCopy(unittest.TestCase):
         # a slow GPU is waited for, and one that makes no progress is a hang before any fence is published (crates/rt-vk-backend/src/part_wait.rs slow_is_not_hung)
         self.assertIn("return !vka_shadow_on() && !vka_gate_pending();", _func(self.tex_c, "static int tex_may_wait(void) {"))
         wait = _func(self.exec_c, "int vka_rp_flush_wait(void) {")
-        self.assertLess(wait.index("pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)"), wait.index("g_cb = VK_NULL_HANDLE;"))
+        resume = wait.index("g_cb = pn_vkb_replay_resume(g_cb, r ? (uint64_t)g_pool : 0, vka_device_lost);")
+        self.assertLess(wait.index("pn_vkb_part_wait(r, sync_fence_step, vka_done, vka_hung, vka_queue_idle, vka_gpu_stuck)"), resume)
+        guard = wait.index("if (!g_cb) {", resume)
+        self.assertLess(guard, wait.index("vka_enc_start(g_cb);"))
         self.assertLess(wait.index("vkCreateFence("), wait.index("vkEndCommandBuffer("))
         # a fence the host signals waits for the effects of all before it
         dev_c = (ROOT / "engine/gfx/vk_android/vka_dev.c").read_text(encoding="utf-8")
