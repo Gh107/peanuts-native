@@ -198,7 +198,7 @@ final class SaveZip {
         return backupLayout(from);
     }
 
-    /** A folder with only main/ (and device/): its parts moved out beside it as a save and its device save; anything else as it is */
+    /** A folder with only main/ (and device/): use main/ as the save and rename device/ beside it; anything else as it is */
     private static File backupLayout(File from) throws IOException {
         List<File> l = list(from);
         boolean main = false, other = false;
@@ -207,9 +207,8 @@ final class SaveZip {
             else if (!(f.isDirectory() && f.getName().equals(SaveStore.DEVICE))) other = true;
         }
         if (!main || other) return from;
-        File save = new File(from.getParentFile(), from.getName() + ".save"), dev = SaveStore.device(save);
-        if (save.exists() || dev.exists()) throw new IOException("cannot lay out " + from);
-        if (!new File(from, SaveStore.MAIN).renameTo(save)) throw new IOException("cannot move " + new File(from, SaveStore.MAIN));
+        // Keep both parts under the staging root even when the archive has no wrapper folder.
+        File save = new File(from, SaveStore.MAIN), dev = SaveStore.device(save);
         File d = new File(from, SaveStore.DEVICE);
         if (d.isDirectory() && !d.renameTo(dev)) throw new IOException("cannot move " + d);
         return save;
