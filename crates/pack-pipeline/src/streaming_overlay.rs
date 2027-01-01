@@ -8,7 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use archives::nup::{NUP_MAGIC, NUP_NONE, NupNode, NupPackage, NupPackageKind, NupReader};
 use archives::pfs0::{PFS0_MAGIC, Pfs0Reader};
@@ -126,6 +127,167 @@ pub fn byml_scale_cli_args(
     args.push("--out".to_string());
     args.push(out_path.to_string());
     args
+}
+
+fn find_python_bin(python_override: Option<&str>) -> Result<String, String> {
+    if let Some(bin) = python_override.filter(|s| !s.is_empty()) {
+        return Ok(bin.to_string());
+    }
+    for bin in ["python3", "python"] {
+        if Command::new(bin)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Ok(bin.to_string());
+        }
+    }
+    Err("no runnable python3/python interpreter found for byml_scale.py".to_string())
+}
+
+/// Executes validated [`PlannedBymlScale`] entries deterministically via `packer/byml_scale.py`.
+/// Safe no-op when `plans` is empty.
+pub fn execute_byml_scale_plans(
+    plans: &[PlannedBymlScale],
+    romfs_dir: &Path,
+    out_romfs_dir: &Path,
+    repo_root: Option<&Path>,
+    python_override: Option<&str>,
+) -> Result<Vec<PathBuf>, String> {
+    if plans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = repo_root
+        .ok_or_else(|| "repo_root is required to locate packer/byml_scale.py".to_string())?;
+    let script = root.join("packer/byml_scale.py");
+    if !script.is_file() {
+        return Err(format!("missing script {}", script.display()));
+    }
+    let python = find_python_bin(python_override)?;
+    let mut written = Vec::with_capacity(plans.len());
+    for plan in plans {
+        if !plan.base_present {
+            return Err(format!("byml_scale archive {:?} missing in base", plan.archive));
+        }
+        if plan.zsdic.is_some() && !plan.zsdic_present {
+            return Err(format!("byml_scale zsdic {:?} missing in base", plan.zsdic));
+        }
+        let spec = BymlScaleSpec {
+            archive: plan.archive.clone(),
+            key_globs: plan.key_globs.clone(),
+            pct: plan.pct,
+            min_val: plan.min_val,
+            max_val: plan.max_val,
+            zsdic: plan.zsdic.clone(),
+            dict_index: plan.dict_index,
+            dict_name: plan.dict_name.clone(),
+            level: Some(plan.level),
+        };
+        let (clean, _) = validate_byml_scale_spec(spec, "plan")
+            .map_err(|r| format!("invalid byml_scale plan {:?}: {}", r.raw_path, r.reason))?;
+        let archive_in = romfs_dir.join(&clean.archive);
+        let zsdic_in = clean.zsdic.as_ref().map(|z| romfs_dir.join(z));
+        let archive_out = out_romfs_dir.join(&clean.archive);
+        if let Some(parent) = archive_out.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("create output dir {}: {e}", parent.display()))?;
+        }
+        let archive_in_s = archive_in
+            .to_str()
+            .ok_or_else(|| format!("non-UTF-8 archive path {}", archive_in.display()))?;
+        let archive_out_s = archive_out
+            .to_str()
+            .ok_or_else(|| format!("non-UTF-8 output path {}", archive_out.display()))?;
+        let zsdic_in_s = match zsdic_in.as_ref() {
+            Some(p) => Some(
+                p.to_str()
+                    .ok_or_else(|| format!("non-UTF-8 zsdic path {}", p.display()))?,
+            ),
+            None => None,
+        };
+        let args = byml_scale_cli_args(&clean, archive_in_s, archive_out_s, zsdic_in_s);
+        let output = Command::new(&python)
+            .arg(&script)
+            .args(&args)
+            .output()
+            .map_err(|e| format!("spawn {} {}: {e}", python, script.display()))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "byml_scale.py failed for {:?} (exit {:?}): {}",
+                clean.archive,
+                output.status.code(),
+                stderr.trim()
+            ));
+        }
+        written.push(archive_out);
+    }
+    Ok(written)
+}
+
+/// Discovers optional `byml_scale.toml` / `overlay.json` (under `content/` or directly inside
+/// `profile_dir`), plans against `romfs_dir`, and executes via [`execute_byml_scale_plans`].
+/// Safe no-op when neither file defines any `byml_scale` entries.
+pub fn run_byml_scale_from_profile_dir(
+    profile_dir: &Path,
+    romfs_dir: &Path,
+    out_romfs_dir: &Path,
+    repo_root: Option<&Path>,
+    python_override: Option<&str>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut specs = Vec::new();
+    for rel in ["content/byml_scale.toml", "byml_scale.toml"] {
+        let p = rel
+            .split('/')
+            .fold(profile_dir.to_path_buf(), |acc, part| acc.join(part));
+        if p.is_file() {
+            let src = fs::read_to_string(&p)
+                .map_err(|e| format!("read {}: {e}", p.display()))?;
+            specs.extend(parse_byml_scale_toml(&src)?);
+        }
+    }
+    for rel in ["content/overlay.json", "overlay.json"] {
+        let p = rel
+            .split('/')
+            .fold(profile_dir.to_path_buf(), |acc, part| acc.join(part));
+        if p.is_file() {
+            let src = fs::read_to_string(&p)
+                .map_err(|e| format!("read {}: {e}", p.display()))?;
+            specs.extend(parse_overlay_spec_json(&src)?.byml_scale);
+        }
+    }
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut seen = BTreeSet::new();
+    let mut plans = Vec::with_capacity(specs.len());
+    for raw in specs {
+        let (clean, _) = validate_byml_scale_spec(raw, "profile")
+            .map_err(|r| format!("invalid byml_scale {:?}: {}", r.raw_path, r.reason))?;
+        if !seen.insert(clean.archive.clone()) {
+            return Err(format!("duplicate byml_scale archive {:?}", clean.archive));
+        }
+        let base_present = romfs_dir.join(&clean.archive).is_file();
+        let zsdic_present = clean
+            .zsdic
+            .as_ref()
+            .is_some_and(|zd| romfs_dir.join(zd).is_file());
+        plans.push(PlannedBymlScale {
+            archive: clean.archive,
+            base_present,
+            zsdic: clean.zsdic,
+            zsdic_present,
+            key_globs: clean.key_globs,
+            pct: clean.pct,
+            min_val: clean.min_val,
+            max_val: clean.max_val,
+            dict_index: clean.dict_index,
+            dict_name: clean.dict_name,
+            level: clean.level.unwrap_or(19),
+            source: "profile".to_string(),
+        });
+    }
+    execute_byml_scale_plans(&plans, romfs_dir, out_romfs_dir, repo_root, python_override)
 }
 
 /// Top-level overlay specification JSON accepted by [`plan_streaming_overlay`].
@@ -1611,6 +1773,39 @@ level = 15
         assert!(bad_plan.ok);
         assert!(bad_plan.byml_scale_plans.is_empty());
         assert_eq!(bad_plan.rejected.len(), 5);
+
+        // No-op when empty.
+        assert!(
+            execute_byml_scale_plans(&[], &dir_base, &tmp.join("noop"), None, None)
+                .unwrap()
+                .is_empty()
+        );
+
+        // End-to-end execution against a stub packer/byml_scale.py verifying CLI flags.
+        let stub_repo = tmp.join("repo");
+        fs::create_dir_all(stub_repo.join("packer")).unwrap();
+        let stub_py = stub_repo.join("packer/byml_scale.py");
+        fs::write(
+            &stub_py,
+            "import sys\nfrom pathlib import Path\nargs = sys.argv[1:]\nout = args[args.index('--out') + 1]\nassert '--dict-name=pack.zsdic' in args\nassert '--key-glob=*LodDist*' in args\nPath(out).write_text('|'.join(args), encoding='utf-8')\n",
+        )
+        .unwrap();
+        let prof_dir = tmp.join("prof");
+        fs::create_dir_all(prof_dir.join("content")).unwrap();
+        fs::write(prof_dir.join("content/byml_scale.toml"), toml_src).unwrap();
+        let out_romfs = tmp.join("out_romfs");
+        let wrote = run_byml_scale_from_profile_dir(
+            &prof_dir,
+            &dir_base,
+            &out_romfs,
+            Some(&stub_repo),
+            None,
+        )
+        .expect("stub byml_scale execution");
+        assert_eq!(wrote, vec![out_romfs.join("Pack/Actor.pack.zs")]);
+        let recorded = fs::read_to_string(&wrote[0]).unwrap();
+        assert!(recorded.contains("--dict-name=pack.zsdic"));
+        assert!(recorded.contains("--key-glob=*CullRange"));
 
         let _ = fs::remove_dir_all(&tmp);
     }

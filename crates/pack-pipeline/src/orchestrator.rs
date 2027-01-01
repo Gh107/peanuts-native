@@ -1062,6 +1062,35 @@ impl BuildOrchestrator {
                     if rt_toml.is_file() {
                         let _ = compile_profile_file(&rt_toml, &staging_dir.join("profile.bin"));
                     }
+                    for name in ["runtime.toml", "tune.tsv", "tune_meta.tsv"] {
+                        let src = pdir.join(name);
+                        if src.is_file() {
+                            let bytes = fs::read(&src)?;
+                            atomic_write_bytes(&staging_dir.join(name), &bytes)?;
+                        }
+                    }
+                }
+
+                if let Some(ref romfs_dir) = dump_romfs_opt
+                    && romfs_dir.is_dir()
+                {
+                    let scaled = crate::streaming_overlay::run_byml_scale_from_profile_dir(
+                        pdir,
+                        romfs_dir,
+                        &staging_dir.join("romfs"),
+                        req.repo_root.as_deref(),
+                        None,
+                    )
+                    .map_err(|e| BuildError::Pipeline {
+                        code: "byml_scale".into(),
+                        message: e,
+                    })?;
+                    if !scaled.is_empty() {
+                        sink.emit(
+                            &BuildEvent::new("byml_scale", "done", elapsed())
+                                .with_message(format!("scaled {} archive(s)", scaled.len())),
+                        );
+                    }
                 }
 
                 // Write `.android.key` files using the ACTUAL original source module bytes
