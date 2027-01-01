@@ -78,6 +78,8 @@ public final class GitHubTextJvmTest {
         // numbered items, a table, fenced code
         eq("1. Install the APK.\n2. In Settings, choose your folder.\n|! Game | Update\n| Metroid Dread | 2.1.0",
                 outline("1. Install the APK.\n2. In Settings, choose your folder.\n\n| Game | Update |\n|---|---|\n| Metroid Dread | 2.1.0 |"));
+        eq("```\nexample\n```", outline("````md\n```\nexample\n```\n````"));
+        eq("~~~text\nline", outline("~~~\n~~~text\nline\n~~~~"));
         eq("TU_DEBUG=sysmem\n  x=1", outline("```sh\nTU_DEBUG=sysmem\n  x=1\n```"));
 
         // inline styles, escapes, an address without https

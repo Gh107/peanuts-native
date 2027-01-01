@@ -43,7 +43,7 @@ public final class GitHubText {
     private static final int MAX = 130000;       // longer notes are cut (GitHub allows 125,000 characters)
     private static final int MAX_LINE = 4000;    // a longer line, and a block of more, is plain text: no pattern runs over it
     private static final int MAX_NEST = 8, MAX_DETAILS = 4;
-    private static final Pattern FENCE = Pattern.compile(" {0,3}(```|~~~).*");
+    private static final Pattern FENCE = Pattern.compile(" {0,3}(`{3,}|~{3,}).*");
     private static final Pattern HEADING = Pattern.compile(" {0,3}(#{1,6})\\s+(.*)");
     private static final Pattern BULLET = Pattern.compile("(\\s*)(?:[-*+]\\s+|[•◦▪‣●]\\s*)(.*)");
     private static final Pattern NUMBER = Pattern.compile("(\\s*)(\\d{1,9})([.)])\\s+(.*)");
@@ -119,14 +119,24 @@ public final class GitHubText {
     }
 
     /** Which lines are inside a code fence */
+    private static boolean closes(String line, String open) {
+        String t = line.trim();
+        if (!t.startsWith(open)) return false;
+        for (int i = open.length(); i < t.length(); i++) if (t.charAt(i) != open.charAt(0)) return false;
+        return true;
+    }
+
     private static boolean[] fences(String[] lines) {
         boolean[] in = new boolean[lines.length];
         String open = null;
         for (int k = 0; k < lines.length; k++) {
-            String t = lines[k].trim();
-            if (open == null && (t.startsWith("```") || t.startsWith("~~~"))) { open = t.substring(0, 3); in[k] = true; continue; }
-            in[k] = open != null;
-            if (open != null && t.startsWith(open)) open = null;
+            if (open == null) {
+                Matcher m = FENCE.matcher(lines[k]);
+                if (m.matches()) { open = m.group(1); in[k] = true; }
+                continue;
+            }
+            in[k] = true;
+            if (closes(lines[k], open)) open = null;
         }
         return in;
     }
@@ -152,7 +162,7 @@ public final class GitHubText {
             if ((m = FENCE.matcher(line)).matches()) {   // code, as written, up to its closing fence
                 o.flush();
                 List<String> code = new ArrayList<>();
-                while (++k < lines.length && !lines[k].trim().startsWith(m.group(1))) code.add(lines[k]);
+                while (++k < lines.length && !closes(lines[k], m.group(1))) code.add(lines[k]);
                 String c = String.join("\n", code).replaceAll("\\s+$", "");
                 if (!c.trim().isEmpty()) out.add(new Block(Kind.CODE, 0, null, c, new ArrayList<>()));
                 continue;
