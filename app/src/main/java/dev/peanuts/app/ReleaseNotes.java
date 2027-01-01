@@ -213,7 +213,13 @@ final class ReleaseNotes {
             if (x == '[') depth++;
             else if (x == ']' && --depth == 0) {
                 if (k + 1 >= s.length() || s.charAt(k + 1) != '(') return null;
-                int close = s.indexOf(')', k + 2);
+                int close = -1, nested = 0;
+                for (int j = k + 2; j < s.length(); j++) {
+                    char ch = s.charAt(j);
+                    if (ch == '\\') { j++; continue; }
+                    if (ch == '(') nested++;
+                    if (ch == ')' && nested-- == 0) { close = j; break; }
+                }
                 if (close < 0) return null;
                 int urlEnd = close;
                 int q = s.indexOf(" \"", k + 2);   // [text](url "title")
