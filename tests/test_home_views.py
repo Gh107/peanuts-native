@@ -1,5 +1,5 @@
-"""Home's five views (dev.peanuts.ui.HomeViews; on the JVM with app/src/jvmtest's HomeViewsJvmTest, skipped without a JDK): Grid, Row, Compact,
-Carousel and Covers, the View button and Settings › App › Look › Home view, the dock on a phone held upright, the one-screen rule (Row and Carousel
+"""Home's views (dev.peanuts.ui.HomeViews; on the JVM with app/src/jvmtest's HomeViewsJvmTest, skipped without a JDK): Grid, Row, Compact,
+the carousels and Covers, the View button and Settings › App › Look › Home view, the dock on a phone held upright, the one-screen rule (Row and Carousel
 take the chosen game's facts to its cover when no bottom screen shows its card), the strip's keys and swipes, the covers' marks and the KIT REQUIRED tape.
 The checks below read the sources: what must stay wired for the views to work."""
 import shutil
@@ -149,6 +149,29 @@ class Library(unittest.TestCase):
         self.assertIn('"Home view"', lib)
         self.assertIn('Library.chooseView(a, LibrarySettings::refreshRows)', lib)
 
+    def test_cartridge_pose_is_independent_of_animator_scale(self):
+        shelf = (UI / 'HomeShelf.java').read_text(encoding='utf-8')
+        self.assertIn('v.setRotationY(tapCartridges ? HomeViews.tilt(d) : 0)', shelf)
+        self.assertIn('v.getMatrix().invert(inverse)', shelf)
+
+    def test_cartridges_keep_playtime_and_arrow_without_status_light(self):
+        art = (UI / 'LibraryArt.java').read_text(encoding='utf-8')
+        self.assertIn('cover(r, big, 0, view != HomeViews.CARTRIDGES)', self.src)
+        cover = method(self.src, 'private Cover cover(Row r, int coverDp, int padDp, boolean marks) {')
+        self.assertIn('if (!k.building && st == NO_PROFILE && !feedFresh)', cover)
+        self.assertIn('LibraryArt.bind(tile, r.id(), bm, history == null ? 0 : history.ms)', cover)
+        self.assertIn('HomeViews.cartridgeTime(playedMs)', art)
+        self.assertNotIn('indicator(', art)
+        self.assertIn('arrow(c, paint)', art)
+
+    def test_generated_packaging_uses_the_app_badge(self):
+        art = (UI / 'LibraryArt.java').read_text(encoding='utf-8')
+        self.assertIn('R.drawable.ic_peanut_happy_mono', art)
+        self.assertIn('"PEANUTS"', art)
+        self.assertIn('"NATIVE"', art)
+        self.assertNotIn('"NINTENDO"', art)
+        self.assertNotIn('"SWITCH"', art)
+
     def test_marks(self):
         cover = method(self.src, 'private Cover cover(Row r, int coverDp, int padDp, boolean marks) {')
         self.assertIn('CoverMarks.greyed(tile);', cover)
@@ -185,9 +208,9 @@ class Library(unittest.TestCase):
     def test_icons(self):
         icons = (REPO / 'scripts/icons.py').read_text(encoding='utf-8')
         views = (UI / 'HomeViews.java').read_text(encoding='utf-8')
-        for name in ('view_row', 'view_carousel', 'view_covers', 'stop'):
+        for name in ('view_row', 'view_carousel', 'view_covers', 'view_cartridges', 'stop'):
             self.assertIn(f'"{name}":', icons)
-        self.assertIn('{"library", "view_row", "list", "view_carousel", "view_covers"}', views)
+        self.assertIn('{"library", "view_row", "list", "view_carousel", "view_covers", "view_cartridges"}', views)
 
 
 if __name__ == '__main__':

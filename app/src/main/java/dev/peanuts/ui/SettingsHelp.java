@@ -29,7 +29,7 @@ public final class SettingsHelp {
         put(m, "Game folder", "A folder the app looks in for your games: NSP, NSZ, XCI and XCZ files, .nup files and dump folders. Everything inside shows on Home. Open it to remove it from the list; its files stay where they are.", null);
         put(m, "Update and DLC folder", "A folder with game updates and DLC as NSP or NSZ files, matched to their games by title ID. Open it to remove it from the list; its files stay where they are.", null);
         put(m, "Build folder", "Where new builds are written, on the phone or on an SD card. The first folder is the default, and a game page can pick another.", null);
-        put(m, "Frontend pictures", "The folder where your frontend, such as ES-DE or Cocoon, keeps the covers and pictures it scraped. Each game takes its cover and banner from there, and Game options › Pictures can still choose others. The app only reads the folder.", null);
+        put(m, "Frontend pictures", "Choose the parent of your covers or cartridges folders. Match images by game filename or title ID. The app only reads the folder. Game options › Pictures can choose other images.", null);
         put(m, "Saves folder", "One folder for every game's save, each in a folder named after its title ID, so a sync app such as Syncthing or a save editor can reach them, and they stay when the app is uninstalled. Setting it copies your saves there, and a game with a different save in each place asks which one to keep; nothing is deleted. A game with its own save folder keeps that one. Open it to pick another or turn it off.", null);
         put(m, "Cloud saves", "Syncs your game saves with an online service, a WebDAV server, or a folder on this device or an SD card. Choose a backend, check which saves are newer, and upload or download individual games.", "Off");
         put(m, "Frontend folder", "A folder for frontends such as Cocoon. Each game ready to play gets a small file here, named after the game, that starts it. The app keeps the files current and changes only its own. Open it to turn it off.", null);
@@ -87,7 +87,7 @@ public final class SettingsHelp {
         put(m, "amiibo", "Lets games find your amiibo on Peanuts' own stand, no figure or keys needed. Off, a game finds no amiibo, as before. A game's own amiibo switch in its Game options comes first. From the next start.", "Off");
         put(m, "amiibo pictures", "Turning this on downloads each amiibo's picture from AmiiboAPI on GitHub (raw.githubusercontent.com) when a page shows it, while amiibo is on, and keeps it on this device. Off, the app downloads nothing for amiibo and shows its own card.", "Off");
         // App
-        put(m, "Home view", "How Home shows your games: Grid, Row, Compact, Carousel or Covers. The View button on Home switches it too; hold it to choose.", "Grid");
+        put(m, "Home view", "Hold View on Home to choose Grid, Row, Compact, Carousel, Covers or Cartridge Carousel. Tap a cartridge to play or see what it needs.", "Grid");
         put(m, "Haptics", "The app's touch feedback. System follows Android's setting, Off turns the app's own feedback off.", "System");
         put(m, "Theme", "How the app looks: its background and its colours, on both screens. Games never change.", "Classic");
         put(m, "Motion", "The app's animations and the moving backgrounds. System follows Android's setting, Reduced keeps fades and progress only.", "System");

@@ -133,9 +133,9 @@ public final class FolderKinds {
 
     /** A frontend's pictures (ES-DE, Cocoon: FrontendMedia): each game's cover and banner come from here, Game options › Pictures can still choose others */
     public static final FolderKind MEDIA = new FolderKind("media", "Frontend pictures", "Frontend pictures", "picture",
-            "Covers and banners from ES-DE, Cocoon and the like",
-            "Each game takes its cover and banner from the pictures your frontend scraped into this folder. The app copies them and changes nothing here.",
-            "Pick your frontend's downloaded_media folder", 75, 0, false,
+            "Covers, banners and cartridges",
+            "Pick a folder containing cartridges or your frontend's other picture folders. Name pictures by title ID or game filename. Peanuts only reads this folder.",
+            "Pick your frontend's downloaded_media or switch folder", 75, 0, false,
             new FolderKind.Store() {
                 @Override public List<String> read(android.content.Context c) { return PeanutsPrefs.mediaDirs(c); }
                 @Override public void write(android.content.Context c, List<String> dirs) { PeanutsPrefs.mediaDirs(c, dirs); }
@@ -144,7 +144,7 @@ public final class FolderKinds {
                 @Override public CharSequence state(android.content.Context c, String path) {
                     String l = FrontendMedia.layout(FrontendMedia.systemDir(new java.io.File(path)));
                     if (l != null) return l;
-                    return android.os.Environment.isExternalStorageManager() ? "No ES-DE or Cocoon pictures for the Switch in it" : "Allow all files access to read it";
+                    return android.os.Environment.isExternalStorageManager() ? "No Switch picture folders found" : "Allow all files access to read it";
                 }
             });
 

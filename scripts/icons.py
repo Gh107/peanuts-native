@@ -90,6 +90,7 @@ ICONS = {
     "list": [("s", "M10 6.5H20M10 12H20M10 17.5H20"), ("k", circle(5.5, 6.5, 1.7)), ("k", circle(5.5, 12, 1.7)), ("k", circle(5.5, 17.5, 1.7))],
     # Home's views (the View button, Settings › App › Look): Grid is "library", Compact is "list"
     # Row: the chosen cover large at the left, the next ones smaller beside it
+    "view_cartridges": [("s", rrect(5, 2.5, 14, 19, 2)), ("s", rrect(8, 6, 8, 8, 1)), ("f", "M9 16.5H15L12 19.5Z")],
     "view_row": [("s", rrect(2.5, 5, 11, 14, 2.5)), ("k", rrect(5.5, 8, 5, 5, 1.2)), ("s", rrect(16, 7, 2.5, 10, 1.25)), ("s", "M21.5 8.5V15.5")],
     # Carousel: the chosen cover in the middle, its neighbours at the edges
     "view_carousel": [("s", rrect(7, 4, 10, 16, 2.5)), ("k", rrect(9.75, 7, 4.5, 4.5, 1.2)), ("s", "M3 7.5V16.5M21 7.5V16.5")],

@@ -104,6 +104,14 @@ public final class FrontendMediaJvmTest {
         put(esScreenshots, "screenshots/Demo B.jpg");
         same("ES-DE", FrontendMedia.layout(esScreenshots), "ES-DE with only screenshots scraped");
 
+        File art = new File(root, "Art/switch");
+        put(art, "cartridges/Action/Example.webp");
+        same(art, FrontendMedia.systemDir(art.getParentFile()), "only cartridges");
+        same("cartridges/Action/Example.webp", found(art, FrontendMedia.CARD, MK, "", "Example"), "local cartridge by filename");
+        same(null, found(art, FrontendMedia.COVER, MK, "", "Example"), "a cartridge never becomes a shortcut");
+        put(art, "physicalmedia/" + ACNH + ".jpeg");
+        same("physicalmedia/" + ACNH + ".jpeg", found(art, FrontendMedia.CARD, ACNH, ""), "physical media");
+
         // the IDs a game's update and DLC carry
         same(MK, FrontendMedia.owner("0100152000022800"), "an update's game");
         same(ACNH, FrontendMedia.owner("01006F800232712D"), "a DLC's game");

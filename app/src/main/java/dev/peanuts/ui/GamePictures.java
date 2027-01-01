@@ -49,12 +49,15 @@ public final class GamePictures {
 
     /** MainActivity's pickers (LibrarySettings.result) */
     static final int REQ_COVER = 88, REQ_BANNER = 89;
+    static final int REQ_CARD = 102;
     private static final int COVER_PX = 512, BANNER_PX = 1920, MAX_BYTES = 40 << 20;
     private static final String TAG = "PeanutsPictures";
 
     private static File dir(Context c, String id) { return new File(new File(c.getFilesDir(), "peanuts-pictures"), id.toUpperCase(Locale.ROOT)); }
 
     static File banner(Context c, String id) { return new File(dir(c, id), "banner.jpg"); }
+
+    static File art(Context c, String id) { return new File(dir(c, id), "card.png"); }
 
     /** The game's own cover while one of the player's stands in for it */
     private static File gameCover(Context c, String id) { return new File(dir(c, id), "game-cover.png"); }
@@ -99,9 +102,40 @@ public final class GamePictures {
                 .value(!banner(a, id).isFile() ? "None" : (bf != null ? "From " + bf : "Your picture") + where).chevron(a);
         look(banner.view, "screen_landscape");
         card.addView(banner.view);
+        artRow(a, card, id, "Game cartridge", REQ_CARD, again);
+        PUi.add(body, PUi.small(a, "Cartridge Carousel uses the game icon when no cartridge picture is available."), 6);
         PUi.add(body, PUi.small(a, PeanutsPrefs.mediaDirs(a).isEmpty()
-                ? "Pictures from this device. They stay in the app and only change how the game is shown. Settings › Library › Add folder › Frontend pictures takes them from ES-DE or Cocoon."
+                ? "Pictures stay on this device. Add a whole collection in Settings › Library › Add folder › Frontend pictures."
                 : "Your frontend's pictures come first. A picture you choose here stays until you fetch from the frontend again."), 6);
+    }
+
+    private static void artRow(Activity a, LinearLayout card, String id, String label, int request, Runnable again) {
+        String source = frontendOf(mark(from(a, id, "card")));
+        boolean present = art(a, id).isFile();
+        PUi.Setting row = new PUi.Setting(a, "", label, Haptics.on(Haptics.Word.TICK, v -> {
+            List<String> options = new ArrayList<>(Collections.singletonList("Choose a picture…"));
+            if (present) options.add("Generate from icon");
+            if (!PeanutsPrefs.mediaDirs(a).isEmpty()) options.add(FETCH);
+            new Sheet(a).setTitle(label).setItems(options.toArray(new String[0]), (d, which) -> {
+                if (which == 0) pick(a, id, request);
+                else if (FETCH.equals(options.get(which))) {
+                    work(a, again, () -> {
+                        for (LibraryScanner.Title t : games(Library.titlesNow(), Upstream.games(a))) {
+                            if (id.equalsIgnoreCase(t.titleId) && importArt(a, t, names(t), artRoots(a), true)) return;
+                        }
+                        a.runOnUiThread(() -> Toasts.makeText(a, "No matching picture found.", Toast.LENGTH_SHORT).show());
+                    }, "Could not read this picture.");
+                } else work(a, again, () -> {
+                    synchronized (ART_WRITE) {
+                        Files.deleteIfExists(art(a, id).toPath());
+                        mark(from(a, id, "card"), "game");
+                        Library.artChanged(id);
+                    }
+                }, "Could not remove this picture.");
+            }).show();
+        })).value(!present ? "Generated from icon" : source == null ? "Your picture" : "From " + source).chevron(a);
+        look(row.view, "picture");
+        card.addView(row.view);
     }
 
     /** A row in the game page's measures, with one of the app's icons (as CheatsPage's rows) */
@@ -197,6 +231,64 @@ public final class GamePictures {
         return out;
     }
 
+    private static List<FrontendMedia.Index> artRoots(Context c) {
+        return roots(c, FrontendMedia.CARD);
+    }
+
+    private static final Object ART_WRITE = new Object();
+
+    static void artStyleChanged(Activity a) {
+        if (!PeanutsPrefs.mediaDirs(a).isEmpty())
+            work(a, null, () -> syncArt(a, games(Library.titlesNow(), Upstream.games(a))), null);
+    }
+
+    private static boolean cartridges(Context c) {
+        return HomeViews.of(PeanutsPrefs.homeView(c)) == HomeViews.CARTRIDGES;
+    }
+
+    private static void syncArt(Context c, List<LibraryScanner.Title> games) {
+        if (!cartridges(c)) return;
+        List<FrontendMedia.Index> roots = artRoots(c);
+        for (LibraryScanner.Title t : games) {
+            if (!cartridges(c)) return;
+            try {
+                importArt(c, t, names(t), roots, false);
+            } catch (IOException | RuntimeException e) { Log.w(TAG, "frontend card for " + t.titleId + ": " + e); }
+        }
+    }
+
+    /** Keep cutouts separate from the square used for shortcuts, the game page and the game's .nup. */
+    private static boolean importArt(Context c, LibraryScanner.Title t, List<String> names,
+                                     List<FrontendMedia.Index> roots, boolean force) throws IOException {
+        String id = t.titleId;
+        File origin = from(c, id, "card");
+        String last = mark(origin);
+        if (!force && last != null && !last.startsWith(FRONTEND)) return false;
+        for (FrontendMedia.Index ix : roots) {
+            File f = FrontendMedia.find(ix, id, t.name, names);
+            if (f == null) continue;
+            String signature = FRONTEND + ix.layout + "\t" + FrontendMedia.signature(f);
+            if (!force && signature.equals(last) && art(c, id).isFile()) return true;
+            try (InputStream in = new FileInputStream(f)) {
+                saveArt(c, id, in, signature, force);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static void saveArt(Context c, String id, InputStream in, String source, boolean force) throws IOException {
+        Bitmap picture = Shade.fit(decode(in, 768, true), 768);
+        synchronized (ART_WRITE) {
+            File origin = from(c, id, "card");
+            String now = mark(origin);
+            if (!force && now != null && !now.startsWith(FRONTEND)) return;   // a choice made during the decode wins
+            write(picture, Bitmap.CompressFormat.PNG, art(c, id));
+            mark(origin, source);
+            Library.artChanged(id);
+        }
+    }
+
     /**
      * The frontend's cover or banner of a game in its place, marked as the frontend's; true when the frontend has one. last: what the mark says now, and
      * the same file again is not read twice (sync); null reads it whatever (Fetch)
@@ -222,7 +314,8 @@ public final class GamePictures {
         if (PeanutsPrefs.mediaDirs(c).isEmpty()) return;
         List<FrontendMedia.Index> covers = roots(c, FrontendMedia.COVER), banners = roots(c, FrontendMedia.BANNER);
         if (covers.isEmpty()) return;
-        for (LibraryScanner.Title t : games(titles, list)) {
+        List<LibraryScanner.Title> all = games(titles, list);
+        for (LibraryScanner.Title t : all) {
             String id = t.titleId.toUpperCase(Locale.ROOT);
             List<String> names = names(t);
             try {
@@ -232,6 +325,7 @@ public final class GamePictures {
                 if (m == null ? !banner(c, id).isFile() : m.startsWith(FRONTEND)) frontend(c, id, t.name, names, false, m, banners);
             } catch (IOException | RuntimeException e) { Log.w(TAG, "frontend pictures of " + id + ": " + e); }
         }
+        syncArt(c, all);
     }
 
     private static String pending;
@@ -247,7 +341,7 @@ public final class GamePictures {
 
     /** MainActivity.onActivityResult through LibrarySettings.result: the picked picture becomes the game's cover or banner */
     static boolean result(Activity a, int request, int result, Intent data) {
-        if (request != REQ_COVER && request != REQ_BANNER) return false;
+        if (request != REQ_COVER && request != REQ_BANNER && request != REQ_CARD) return false;
         Uri uri = result == Activity.RESULT_OK && data != null ? data.getData() : null;
         String id = pending != null ? pending : PeanutsPrefs.pictureFor(a);
         Runnable again = pendingAgain;
@@ -257,6 +351,10 @@ public final class GamePictures {
         work(a, again, () -> {
             try (InputStream in = a.getContentResolver().openInputStream(uri)) {
                 if (in == null) throw new IOException("no stream");
+                if (request == REQ_CARD) {
+                    saveArt(a, id, in, "own", true);
+                    return;
+                }
                 if (request == REQ_COVER) setCover(a, id, in); else setBanner(a, id, in);
                 mark(from(a, id, request == REQ_COVER ? "cover" : "banner"), "own");   // the player's own: the frontend's no longer replaces it
             }

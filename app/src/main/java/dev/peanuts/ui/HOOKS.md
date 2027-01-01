@@ -25,7 +25,7 @@ call `Haptics` themselves, and both would play.
 
 ## Pieces
 
-- `HomeViews`, `HomeShelf`, `HomeDock`, `CoverMarks`, `Hammer` — Home's five views (Grid, Row, Compact, Carousel, Covers), Row's and Carousel's strip, the
+- `HomeViews`, `HomeShelf`, `LibraryArt`, `HomeDock`, `CoverMarks`, `Hammer` — Home's views (Grid, Row, Compact, Carousel, Covers, Cartridge Carousel), the shared strip, the
   phone's dock (Find's field, the pinned tabs, the view's name, Covers' name bar), the covers' marks (the building pill with the hammer, the KIT REQUIRED
   tape). `MainActivity.buildHome`'s Peanuts block takes `Library.headerTools` (`HomeBar`, one bar: Find, Sort, View, Build all, the app's update) and
   adds FAQ, Settings and `users.ProfileButton` to it.

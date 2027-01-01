@@ -131,8 +131,14 @@ final class CoverMarks {
         ColorMatrix dark = new ColorMatrix();
         dark.setScale(0.62f, 0.62f, 0.62f, 1f);
         m.postConcat(dark);
+        ColorMatrixColorFilter filter = new ColorMatrixColorFilter(m);
+        // A hardware layer clips the projecting edge of an angled cartridge to its front face.
+        if (tile.getBackground() instanceof LibraryArt) {
+            tile.getBackground().setColorFilter(filter);
+            return;
+        }
         Paint p = new Paint();
-        p.setColorFilter(new ColorMatrixColorFilter(m));
+        p.setColorFilter(filter);
         tile.setLayerType(View.LAYER_TYPE_HARDWARE, p);
     }
 

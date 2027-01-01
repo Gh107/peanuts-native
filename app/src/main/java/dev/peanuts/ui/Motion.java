@@ -266,6 +266,10 @@ final class Motion {
      * asked first.
      */
     static void cover(TextView tile, Bitmap b) {
+        if (tile.getBackground() instanceof LibraryArt) {
+            ((LibraryArt) tile.getBackground()).icon(b);
+            return;
+        }
         ObjectAnimator prev = COVER_FADES.remove(tile);
         if (prev != null) prev.cancel();
         int ink = tile.getCurrentTextColor();
