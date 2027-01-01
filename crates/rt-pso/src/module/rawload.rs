@@ -1487,8 +1487,26 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
     let mut def = vec![0usize; bound];
     let mut ids = Ids::default();
 
+    i = 5;
+    while i < end {
+        let len = (words[i] >> 16) as usize;
+        let op = words[i] & 0xffff;
+        if matches!(
+            op,
+            OP_VARIABLE | OP_CONSTANT | OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN
+        ) && len >= 3
+        {
+            let r = words[i + 2] as usize;
+            if r > 0 && r < bound {
+                at[r] = i;
+            }
+        }
+        i += len;
+    }
+
+    let mut pre_stores: Vec<(u32, u64)> = Vec::new();
     i = first + 2;
-    while i < body {
+    while i < sm {
         let len = (words[i] >> 16) as usize;
         let op = words[i] & 0xffff;
         if op == OP_VARIABLE {
@@ -1498,13 +1516,55 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
         if op == OP_FUNCTION_CALL {
             return Err(7);
         }
-        phys |= op == OP_CONVERT_U_TO_PTR;
-        if op == OP_LABEL {
-            let r = words[i + 1] as usize;
-            if r < bound {
-                gone[r] = true;
+        if matches!(
+            op,
+            OP_BRANCH
+                | OP_BRANCH_CONDITIONAL
+                | OP_SWITCH
+                | OP_LOOP_MERGE
+                | OP_SELECTION_MERGE
+                | OP_PHI
+                | OP_LABEL
+                | OP_RETURN
+                | OP_RETURN_VALUE
+                | OP_UNREACHABLE
+                | OP_TERMINATE_INVOCATION
+        ) {
+            return Err(21);
+        }
+        if matches!(
+            op,
+            OP_COPY_MEMORY
+                | OP_COPY_MEMORY_SIZED
+                | OP_IMAGE_WRITE
+                | OP_CONTROL_BARRIER
+                | OP_MEMORY_BARRIER
+                | OP_KILL
+                | OP_DEMOTE_TO_HELPER_INVOCATION
+                | OP_ATOMIC_FMIN_EXT
+                | OP_ATOMIC_FMAX_EXT
+                | OP_ATOMIC_FADD_EXT
+        ) || (OP_ATOMIC_LOAD..=OP_ATOMIC_XOR).contains(&op)
+            || (OP_EMIT_VERTEX..=OP_END_STREAM_PRIMITIVE).contains(&op)
+        {
+            return Err(22);
+        }
+        if op == OP_STORE && len >= 3 {
+            let Some((ra, ka)) = rl_dest(words, &at, first, words[i + 1]) else {
+                return Err(19);
+            };
+            let rap = at.get(ra as usize).copied().unwrap_or(0);
+            if rap != 0
+                && matches!(
+                    words[rap + 3],
+                    SC_PRIVATE | SC_OUTPUT | SC_FUNCTION
+                )
+            {
+                pre_stores.push((ra, ka));
             }
-        } else if has_result(op) && len >= 3 {
+        }
+        phys |= op == OP_CONVERT_U_TO_PTR;
+        if has_result(op) && len >= 3 {
             let r = words[i + 2] as usize;
             if r < bound {
                 gone[r] = true;
@@ -1514,6 +1574,7 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
         i += len;
     }
 
+    let mut overwritten: Vec<(u32, u64)> = Vec::new();
     i = body;
     while i < end {
         let len = (words[i] >> 16) as usize;
@@ -1537,6 +1598,42 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
                 | OP_VARIABLE
         ) {
             return Err(8);
+        }
+        if op == OP_LOAD && len >= 4 {
+            let dest = rl_dest(words, &at, first, ins[3]).or_else(|| {
+                let mut p = ins[3];
+                for _ in 0..8 {
+                    let pos = at.get(p as usize).copied().unwrap_or(0);
+                    if pos == 0 {
+                        return None;
+                    }
+                    let dop = words[pos] & 0xffff;
+                    if dop == OP_VARIABLE {
+                        return Some((p, 0));
+                    }
+                    if !matches!(dop, OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN) {
+                        return None;
+                    }
+                    p = words[pos + 3];
+                }
+                None
+            });
+            if let Some((rb, kb)) = dest
+                && pre_stores.iter().any(|&(ra, ka)| {
+                    ra == rb
+                        && (ka == kb || ka == 0 || kb == 0)
+                        && !overwritten
+                            .iter()
+                            .any(|&(oa, ok)| oa == ra && (ok == ka || ok == 0))
+                })
+            {
+                return Err(23);
+            }
+        } else if op == OP_STORE
+            && len >= 3
+            && let Some(d) = rl_dest(words, &at, first, ins[1])
+        {
+            overwritten.push(d);
         }
         calls |= op == OP_FUNCTION_CALL;
         ids.read(ins);
@@ -1590,25 +1687,8 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
         i += len;
     }
 
-    i = 5;
-    while i < end {
-        let len = (words[i] >> 16) as usize;
-        let op = words[i] & 0xffff;
-        if matches!(
-            op,
-            OP_VARIABLE | OP_CONSTANT | OP_ACCESS_CHAIN | OP_IN_BOUNDS_ACCESS_CHAIN
-        ) && len >= 3
-        {
-            let r = words[i + 2] as usize;
-            if r > 0 && r < bound {
-                at[r] = i;
-            }
-        }
-        i += len;
-    }
-
     i = first + 2;
-    while i < body {
+    while i < sm {
         let len = (words[i] >> 16) as usize;
         if (words[i] & 0xffff) == OP_STORE {
             let Some((ra, ka)) = rl_dest(words, &at, first, words[i + 1]) else {
@@ -1658,7 +1738,7 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
     }
     out.extend_from_slice(&words[first..first + 2]);
     i = first + 2;
-    while i < body {
+    while i < sm {
         let len = (words[i] >> 16) as usize;
         if (words[i] & 0xffff) == OP_VARIABLE {
             out.extend_from_slice(&words[i..i + len]);
@@ -1666,7 +1746,7 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
         i += len;
     }
     i = first + 2;
-    while i < body {
+    while i < sm {
         let len = (words[i] >> 16) as usize;
         let op = words[i] & 0xffff;
         let keep = if op == OP_STORE {
@@ -1686,6 +1766,91 @@ pub(crate) fn strip_two_body_vertex(words: &[u32]) -> Result<Option<Vec<u32>>, i
     out.extend_from_slice(&words[body..be]);
     out.extend_from_slice(&words[be + 4..]);
     Ok(Some(out))
+}
+
+/// Returns `true` when tracing SSA operands backward from `start_id` inside `[fn_body, fn_end)`
+/// reaches both `p_lo` and `p_hi` (confirming a raw-load address actually depends on the helper
+/// parameters).
+fn addr_feeds_params(
+    m: &ModView<'_>,
+    ids: &mut Ids,
+    fn_body: usize,
+    fn_end: usize,
+    start_id: u32,
+    p_lo: u32,
+    p_hi: u32,
+) -> bool {
+    let mut stack = vec![start_id];
+    let mut visited = std::collections::HashSet::new();
+    let (mut saw_lo, mut saw_hi) = (false, false);
+    let mut steps = 0usize;
+    while let Some(id) = stack.pop() {
+        if steps >= 256 || !visited.insert(id) {
+            continue;
+        }
+        steps += 1;
+        if id == p_lo {
+            saw_lo = true;
+            if saw_hi {
+                return true;
+            }
+            continue;
+        }
+        if id == p_hi {
+            saw_hi = true;
+            if saw_lo {
+                return true;
+            }
+            continue;
+        }
+        let Some(&at) = m.def_at.get(id as usize) else {
+            continue;
+        };
+        if at < fn_body || at >= fn_end {
+            continue;
+        }
+        let ins = m.insn(at);
+        let op = ins[0] & 0xffff;
+        if op == OP_LOAD || op == OP_FUNCTION_CALL || op == OP_VARIABLE {
+            continue;
+        }
+        ids.read(ins);
+        for &p in &ids.positions {
+            let op_id = ins[p as usize];
+            if m.op(op_id) != OP_LABEL {
+                stack.push(op_id);
+            }
+        }
+    }
+    saw_lo && saw_hi
+}
+
+/// Returns `true` if any instruction in any function outside `[fn_start, fn_end]` references any
+/// variable in `vars`.
+fn vars_referenced_outside_fn(
+    m: &ModView<'_>,
+    ids: &mut Ids,
+    fn_start: usize,
+    fn_end: usize,
+    vars: &[u32],
+) -> bool {
+    if vars.is_empty() {
+        return false;
+    }
+    let mut k = m.first_fn;
+    while k < m.w.len() {
+        if k == fn_start {
+            k = fn_end + 1;
+            continue;
+        }
+        let ins = m.insn(k);
+        ids.read(ins);
+        if ids.positions.iter().any(|&p| vars.contains(&ins[p as usize])) {
+            return true;
+        }
+        k += ins.len();
+    }
+    false
 }
 
 /// Rewrites `cache_raw_loads` run helper functions `uvec4 F(int lo, int hi)` in modules without
@@ -1803,9 +1968,15 @@ pub(crate) fn direct_raw_load_runs(
         0
     };
 
-    let mut out = Vec::with_capacity(words.len() + 64);
+    let mut ids = Ids::default();
+    let mut out = Vec::with_capacity(words.len() + 96);
     out.extend_from_slice(&words[..5]);
     let mut nfn = 0usize;
+    let c3 = nb;
+    let c7 = nb + 1;
+    let c11 = nb + 2;
+    let c15 = nb + 3;
+    nb += 4;
     i = 5;
     while i < words.len() {
         let ins = m.insn(i);
@@ -1822,6 +1993,10 @@ pub(crate) fn direct_raw_load_runs(
                 hdr(4, OP_CONSTANT), t_u32, c4, 4,
                 hdr(4, OP_CONSTANT), t_u32, c8, 8,
                 hdr(4, OP_CONSTANT), t_u32, c12, 12,
+                hdr(4, OP_CONSTANT), t_u32, c3, 3,
+                hdr(4, OP_CONSTANT), t_u32, c7, 7,
+                hdr(4, OP_CONSTANT), t_u32, c11, 11,
+                hdr(4, OP_CONSTANT), t_u32, c15, 15,
                 hdr(4, OP_CONSTANT), t_u32, chi, win.hi0,
                 hdr(4, OP_CONSTANT), t_u32, cn, win.nhi,
                 hdr(4, OP_CONSTANT), t_u32, czhi, (win.zero_addr >> 32) as u32,
@@ -1839,17 +2014,24 @@ pub(crate) fn direct_raw_load_runs(
         while e < words.len() && (words[e] & 0xffff) != OP_FUNCTION_END {
             e += (words[e] >> 16) as usize;
         }
+        let p0_at = i + ins.len();
         let (np, pt, body) = fn_params(&m, i, e);
         if e >= words.len()
             || np != 2
             || !m.is_i32(pt[0])
             || !m.is_i32(pt[1])
-            || (words[body] & 0xffff) != OP_LABEL
+            || p0_at + 6 >= e
+            || words[p0_at] != hdr(3, OP_FUNCTION_PARAMETER)
+            || words[p0_at + 3] != hdr(3, OP_FUNCTION_PARAMETER)
+            || body != p0_at + 6
+            || words[body] != hdr(2, OP_LABEL)
         {
             out.extend_from_slice(ins);
             i += ins.len();
             continue;
         }
+        let p_lo = words[p0_at + 2];
+        let p_hi = words[p0_at + 5];
         let mut np_conv = 0u32;
         let mut loops = 0u32;
         let mut pty = 0u32;
@@ -1858,6 +2040,7 @@ pub(crate) fn direct_raw_load_runs(
         let mut wty = 0u32;
         let mut mem = [0u32; MAX_MEM_WORDS];
         let mut n_mem = 0usize;
+        let mut priv_stored: Vec<u32> = Vec::new();
         let mut ok = true;
         let mut k = body;
         while k < e && ok {
@@ -1866,6 +2049,9 @@ pub(crate) fn direct_raw_load_runs(
             if q == OP_CONVERT_U_TO_PTR && kins.len() >= 4 {
                 np_conv += 1;
                 if pty != 0 && pty != kins[1] {
+                    ok = false;
+                }
+                if !addr_feeds_params(&m, &mut ids, body, e, kins[3], p_lo, p_hi) {
                     ok = false;
                 }
                 pty = kins[1];
@@ -1878,13 +2064,23 @@ pub(crate) fn direct_raw_load_runs(
                     | OP_COPY_MEMORY_SIZED
                     | OP_IMAGE_WRITE
                     | OP_KILL
+                    | OP_DEMOTE_TO_HELPER_INVOCATION
                     | OP_CONTROL_BARRIER
                     | OP_MEMORY_BARRIER
+                    | OP_ATOMIC_FMIN_EXT
+                    | OP_ATOMIC_FMAX_EXT
+                    | OP_ATOMIC_FADD_EXT
             ) || (OP_ATOMIC_LOAD..=OP_ATOMIC_XOR).contains(&q)
             {
                 ok = false;
             } else if q == OP_STORE {
-                ok = kins.len() >= 3 && m.global_var_sc(kins[1]) == Some(SC_PRIVATE);
+                if kins.len() >= 3 && m.global_var_sc(kins[1]) == Some(SC_PRIVATE) {
+                    if !priv_stored.contains(&kins[1]) {
+                        priv_stored.push(kins[1]);
+                    }
+                } else {
+                    ok = false;
+                }
             } else if q == OP_LOAD && wty == 0 && kins.len() >= 4 {
                 let a = kins[3];
                 let x = if m.op(a) == OP_ACCESS_CHAIN && (m.word(a, 0) >> 16) == 5 {
@@ -1909,6 +2105,9 @@ pub(crate) fn direct_raw_load_runs(
             }
             k += kins.len();
         }
+        if ok && vars_referenced_outside_fn(&m, &mut ids, i, e, &priv_stored) {
+            ok = false;
+        }
         if !ok || !(2..=5).contains(&np_conv) || loops == 0 || !m.is_i32(wty) {
             out.extend_from_slice(ins);
             i += ins.len();
@@ -1916,10 +2115,11 @@ pub(crate) fn direct_raw_load_runs(
         }
         let n = np_conv - 1;
         let offs = [c0, c4, c8, c12];
+        let last_off = [c3, c7, c11, c15][(n - 1) as usize];
         let mut vals = [c0; 4];
         out.extend_from_slice(&words[i..body + 2]);
-        let mut lo = words[i + ins.len() + 2];
-        let mut hi = words[i + ins.len() + 5];
+        let mut lo = p_lo;
+        let mut hi = p_hi;
         if pt[0] != t_u32 {
             let r = nb;
             nb += 1;
@@ -1932,14 +2132,34 @@ pub(crate) fn direct_raw_load_runs(
             out.extend_from_slice(&[hdr(4, OP_BITCAST), t_u32, r, hi]);
             hi = r;
         }
-        let d = nb;
-        let in_win = nb + 1;
-        let al = nb + 2;
-        let ah = nb + 3;
-        nb += 4;
+        // Guard both the start address and the last byte (lo + 4*n - 1) so no run can carry
+        // across hi0 + nhi or wrap u32::MAX; out-of-window addresses select the zero page.
+        let d0 = nb;
+        let ok0 = nb + 1;
+        let last_lo = nb + 2;
+        let wrap = nb + 3;
+        let carry = nb + 4;
+        let last_hi = nb + 5;
+        let no_wrap = nb + 6;
+        let d1 = nb + 7;
+        let ok1 = nb + 8;
+        let ok_end = nb + 9;
+        let in_win = nb + 10;
+        let al = nb + 11;
+        let ah = nb + 12;
+        nb += 13;
         out.extend_from_slice(&[
-            hdr(5, OP_I_SUB), t_u32, d, hi, chi,
-            hdr(5, OP_U_LESS_THAN), t_bool, in_win, d, cn,
+            hdr(5, OP_I_SUB), t_u32, d0, hi, chi,
+            hdr(5, OP_U_LESS_THAN), t_bool, ok0, d0, cn,
+            hdr(5, OP_IADD), t_u32, last_lo, lo, last_off,
+            hdr(5, OP_U_LESS_THAN), t_bool, wrap, last_lo, lo,
+            hdr(6, OP_SELECT), t_u32, carry, wrap, c1, c0,
+            hdr(5, OP_IADD), t_u32, last_hi, hi, carry,
+            hdr(5, OP_U_GREATER_THAN_EQUAL), t_bool, no_wrap, last_hi, hi,
+            hdr(5, OP_I_SUB), t_u32, d1, last_hi, chi,
+            hdr(5, OP_U_LESS_THAN), t_bool, ok1, d1, cn,
+            hdr(5, OP_LOGICAL_AND), t_bool, ok_end, no_wrap, ok1,
+            hdr(5, OP_LOGICAL_AND), t_bool, in_win, ok0, ok_end,
             hdr(6, OP_SELECT), t_u32, al, in_win, lo, czlo,
             hdr(6, OP_SELECT), t_u32, ah, in_win, hi, czhi,
         ]);
@@ -2427,11 +2647,85 @@ mod tests {
         // Slow body referencing a copy value is rejected (Err(9)).
         let leak = build_two_body_vs(false, false, true);
         assert_eq!(strip_two_body_vertex(&leak), Err(9));
+
+        // Inner control flow inside fast body is rejected (Err(21)).
+        let mut inner_cf = build_two_body_vs(false, false, false);
+        let sm_pos = inner_cf
+            .iter()
+            .position(|&x| x == hdr(3, OP_SELECTION_MERGE))
+            .unwrap();
+        inner_cf.splice(sm_pos..sm_pos, [hdr(2, OP_LABEL), 70]);
+        assert_eq!(strip_two_body_vertex(&inner_cf), Err(21));
+
+        let mut inner_loop = build_two_body_vs(false, false, false);
+        let sm_pos = inner_loop
+            .iter()
+            .position(|&x| x == hdr(3, OP_SELECTION_MERGE))
+            .unwrap();
+        inner_loop.splice(sm_pos..sm_pos, [hdr(4, OP_LOOP_MERGE), 40, 40, 0]);
+        assert_eq!(strip_two_body_vertex(&inner_loop), Err(21));
+
+        // Side effects inside fast body are rejected (Err(22)).
+        let mut side_fx = build_two_body_vs(false, false, false);
+        let sm_pos = side_fx
+            .iter()
+            .position(|&x| x == hdr(3, OP_SELECTION_MERGE))
+            .unwrap();
+        side_fx.splice(sm_pos..sm_pos, [hdr(3, OP_MEMORY_BARRIER), 11, 11]);
+        assert_eq!(strip_two_body_vertex(&side_fx), Err(22));
+
+        let mut with_kill = build_two_body_vs(false, false, false);
+        let sm_pos = with_kill
+            .iter()
+            .position(|&x| x == hdr(3, OP_SELECTION_MERGE))
+            .unwrap();
+        with_kill.splice(sm_pos..sm_pos, [hdr(1, OP_KILL)]);
+        assert_eq!(strip_two_body_vertex(&with_kill), Err(22));
+
+        // Slow body reading an Output variable stored in fast body before overwrite is rejected.
+        let mut rbo_out = build_two_body_vs(false, false, false);
+        let call_pos = rbo_out
+            .iter()
+            .position(|&x| (x & 0xffff) == OP_FUNCTION_CALL)
+            .unwrap();
+        rbo_out.splice(call_pos..call_pos, [hdr(4, OP_LOAD), 4, 71, 20]);
+        assert_eq!(strip_two_body_vertex(&rbo_out), Err(23));
+
+        // Slow body reading a Private variable stored in fast body before overwrite is rejected.
+        let mut rbo_priv = build_two_body_vs(false, false, false);
+        let ptr_ty_pos = rbo_priv
+            .iter()
+            .position(|&x| x == hdr(4, OP_TYPE_POINTER))
+            .unwrap();
+        rbo_priv.splice(
+            ptr_ty_pos..ptr_ty_pos,
+            [hdr(4, OP_TYPE_POINTER), 75, SC_PRIVATE, 4],
+        );
+        let var_pos = rbo_priv
+            .iter()
+            .position(|&x| x == hdr(4, OP_VARIABLE))
+            .unwrap();
+        rbo_priv.splice(var_pos..var_pos, [hdr(4, OP_VARIABLE), 75, 76, SC_PRIVATE]);
+        let sm_pos = rbo_priv
+            .iter()
+            .position(|&x| x == hdr(3, OP_SELECTION_MERGE))
+            .unwrap();
+        rbo_priv.splice(sm_pos..sm_pos, [hdr(3, OP_STORE), 76, 11]);
+        let call_pos = rbo_priv
+            .iter()
+            .position(|&x| (x & 0xffff) == OP_FUNCTION_CALL)
+            .unwrap();
+        rbo_priv.splice(call_pos..call_pos, [hdr(4, OP_LOAD), 4, 77, 76]);
+        assert_eq!(strip_two_body_vertex(&rbo_priv), Err(23));
     }
 
-    fn build_run_helper_module(n_words: u32) -> Vec<u32> {
+    fn build_run_helper_module(
+        n_words: u32,
+        use_params: bool,
+        observe_private: bool,
+    ) -> Vec<u32> {
         assert!((1..=4).contains(&n_words));
-        let mut w = vec![SPV_MAGIC, SPIRV_VERSION_1_3, 0, 80, 0];
+        let mut w = vec![SPV_MAGIC, SPIRV_VERSION_1_3, 0, 120, 0];
         w.extend_from_slice(&[
             hdr(2, OP_CAPABILITY), 1, // Shader
             hdr(2, OP_CAPABILITY), 11, // Int64
@@ -2462,6 +2756,11 @@ mod tests {
             hdr(5, OP_FUNCTION), 2, 1, 0, 9,
             hdr(2, OP_LABEL), 20,
             hdr(6, OP_FUNCTION_CALL), 8, 21, 30, 14, 14,
+        ]);
+        if observe_private {
+            w.extend_from_slice(&[hdr(4, OP_LOAD), 4, 22, 17]);
+        }
+        w.extend_from_slice(&[
             hdr(1, OP_RETURN),
             hdr(1, OP_FUNCTION_END),
             // Run helper (%30): n_words loads + 1 loop load = n_words + 1 OpConvertUToPtr,
@@ -2471,19 +2770,37 @@ mod tests {
             hdr(3, OP_FUNCTION_PARAMETER), 5, 32,
             hdr(2, OP_LABEL), 33,
             hdr(3, OP_STORE), 17, 13,
+        ]);
+        let mut next = 40u32;
+        let addr_id = if use_params {
+            let u_lo = next;
+            let u_hi = next + 1;
+            let v2 = next + 2;
+            let a64 = next + 3;
+            next += 4;
+            w.extend_from_slice(&[
+                hdr(4, OP_BITCAST), 4, u_lo, 31,
+                hdr(4, OP_BITCAST), 4, u_hi, 32,
+                hdr(5, OP_COMPOSITE_CONSTRUCT), 7, v2, u_lo, u_hi,
+                hdr(4, OP_BITCAST), 6, a64, v2,
+            ]);
+            a64
+        } else {
+            15
+        };
+        w.extend_from_slice(&[
             hdr(2, OP_BRANCH), 34,
             hdr(2, OP_LABEL), 34,
             hdr(4, OP_LOOP_MERGE), 36, 35, 0,
             hdr(2, OP_BRANCH), 35,
             hdr(2, OP_LABEL), 35,
         ]);
-        let mut next = 40u32;
         for _ in 0..=n_words {
             let p = next;
             let v = next + 1;
             next += 2;
             w.extend_from_slice(&[
-                hdr(4, OP_CONVERT_U_TO_PTR), 11, p, 15,
+                hdr(4, OP_CONVERT_U_TO_PTR), 11, p, addr_id,
                 hdr(6, OP_LOAD), 4, v, p, 2, 4,
             ]);
         }
@@ -2500,12 +2817,42 @@ mod tests {
     fn direct_raw_load_runs_rewrites_vec4_and_partial_runs() {
         let win = RawloadWindow::from_zhi(0x10, 8, 0x20);
         for n in [1u32, 2, 4] {
-            let src = build_run_helper_module(n);
+            let src = build_run_helper_module(n, true, false);
             let (out, nfn) = direct_raw_load_runs(&src, win).expect("rewrite run helper");
             verify_functions_and_calls(&out);
             assert_eq!(nfn, 1);
             assert!(!out.iter().any(|&x| (x & 0xffff) == OP_LOOP_MERGE));
+            // Must include end-of-run carry/wrap bounds checks (`OpUGreaterThanEqual` + `OpLogicalAnd`).
+            assert!(out.iter().any(|&x| (x & 0xffff) == OP_U_GREATER_THAN_EQUAL));
+            assert!(out.iter().any(|&x| (x & 0xffff) == OP_LOGICAL_AND));
             run_spirv_val(&out, &format!("runs_{n}"));
+        }
+
+        // (a) Unrelated params (constant address) must remain unchanged.
+        let unrelated = build_run_helper_module(2, false, false);
+        assert!(direct_raw_load_runs(&unrelated, win).is_none());
+
+        // (b) Observed SC_PRIVATE store in another function must remain unchanged.
+        let observed = build_run_helper_module(2, true, true);
+        assert!(direct_raw_load_runs(&observed, win).is_none());
+
+        // (c) Windows that can wrap or lack 16-byte zero-page headroom must remain unchanged.
+        let valid_src = build_run_helper_module(4, true, false);
+        for bad_win in [
+            RawloadWindow::from_zhi(0xffff_fffe, 4, 0x20),
+            RawloadWindow::from_zhi(0x10, 0, 0x20),
+            RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: u64::MAX - 15,
+            },
+            RawloadWindow {
+                hi0: 0x10,
+                nhi: 4,
+                zero_addr: 0x20_0000_0004,
+            },
+        ] {
+            assert!(direct_raw_load_runs(&valid_src, bad_win).is_none());
         }
     }
 }
