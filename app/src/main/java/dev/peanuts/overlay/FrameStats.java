@@ -77,7 +77,10 @@ public final class FrameStats {
         }
         s = s.replaceAll("(?i)(^|\\s)(adreno|driver|vulkan|@\\S*)(?=\\s|$)", " ");
         s = s.replaceAll("\\s+", " ").trim();
-        return s.length() > MAX_DRIVER ? s.substring(0, MAX_DRIVER - 1) + '\u2026' : s;
+        if (s.length() <= MAX_DRIVER) return s;
+        int end = MAX_DRIVER - 1;
+        if (Character.isHighSurrogate(s.charAt(end - 1)) && Character.isLowSurrogate(s.charAt(end))) end--;
+        return s.substring(0, end) + '\u2026';
     }
 
     /** 0 when the frame took up to 115 % of the target, 2 from twice the target, else 1 */
