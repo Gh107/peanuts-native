@@ -39,10 +39,8 @@ final class Nacp {
 
     /** The NACP language index for a language tag: the exact tag, else its language (fr-CA → fr, pt-PT → pt), else American English */
     static int language(String tag) {
-        for (int i = 0; i < LANGUAGES.length; i++) if (LANGUAGES[i][0].equalsIgnoreCase(tag)) return i;
-        String lang = tag.split("-", 2)[0];
-        if (lang.equals("zh")) return tag.contains("Hant") || tag.endsWith("TW") || tag.endsWith("HK") ? 13 : 14;
-        for (int i = 0; i < LANGUAGES.length; i++) if (LANGUAGES[i][0].equalsIgnoreCase(lang)) return i;
+        String code = GameLanguage.code(tag);
+        for (int i = 0; i < LANGUAGES.length; i++) if (LANGUAGES[i][0].equals(code)) return i;
         return 0;
     }
 

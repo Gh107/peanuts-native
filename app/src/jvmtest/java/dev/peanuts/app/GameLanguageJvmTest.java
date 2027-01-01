@@ -14,5 +14,7 @@ public final class GameLanguageJvmTest {
             String e = GameLanguage.env(choice, tag, f.length > 2 ? Integer.parseUnsignedInt(f[2], 16) : 0);   // #639
             System.out.println((e == null ? "-" : e) + "\t" + GameLanguage.label(choice, tag));
         }
+        if (Nacp.language("es-MX") != 5 || Nacp.language("zh-MO") != 13 || Nacp.language("en-AU") != 1)
+            throw new AssertionError("wrong localized control metadata");
     }
 }
