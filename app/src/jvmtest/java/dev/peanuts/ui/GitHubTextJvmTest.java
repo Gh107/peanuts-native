@@ -100,6 +100,9 @@ public final class GitHubTextJvmTest {
     }
 
     private static void companion() {
+        String noPeriod = "Example (010015100B514000), game version 1.2.1\n\nChanges";
+        eq("1.2.1", CompanionNotes.gameVersion(noPeriod));
+        eq("Changes", CompanionNotes.body(noPeriod));
         String mk = "Mario Kart 8 Deluxe (0100152000022000), game version 4.0.1, 4.0.0 or 3.0.3 (CTGP-DX v1.1.1 on 3.0.3).\n\n"
                 + "- Adds game version 4.0.1. Until now a 4.0.1 install showed the wrong-version card. Thanks to AntonyKor for the port.\n"
                 + "- Everything else is unchanged from 1.0.0.\n\n"
