@@ -212,6 +212,20 @@ public final class RustendoAccountJvmTest {
         all.add(OnlineText.liveNow(4));
         all.add(OnlineText.playedSessionsLine(1, "today"));
         all.add(OnlineText.playedSessionsLine(5, "yesterday"));
+        for (String sc : new String[] {"activity", "saves", "presence", "friends", "game", "game_details", "unknown_scope"}) {
+            String title = OnlineText.scopeTitle(sc);
+            String summary = OnlineText.scopeSummary(sc);
+            all.add(title);
+            all.add(summary);
+            all.add(OnlineText.featureNeedsPermission(sc, p));
+            check(!title.contains("activity") && !title.contains("game_details") && !title.contains("unknown_scope"), "no raw scope in title: " + title);
+            check(!summary.contains("activity") && !summary.contains("game_details") && !summary.contains("insufficient_scope"), "no raw scope in summary: " + summary);
+        }
+        all.add(OnlineText.continueOn(p));
+        all.add(OnlineText.presencePermissionBody(p));
+        for (String w : new String[] {"wait", "busy", "timeout", "network", null}) {
+            all.add(OnlineText.upgradeFailLine(p, w));
+        }
         check(OnlineText.supportedGames(0) == null && OnlineText.liveNow(0) == null && OnlineText.onlinePlayers(0, 0) == null, "zero counts return null");
         check("Not tested yet".equals(OnlineText.testedChip(0, 0)), "0/0 chip");
         check("Not tested yet".equals(OnlineText.testedChip(0, 2)), "0/2 chip");
@@ -241,6 +255,11 @@ public final class RustendoAccountJvmTest {
     private static void testFakeRustendoServer() throws Exception {
         List<String> seenPaths = new CopyOnWriteArrayList<>();
         AtomicInteger refreshCount = new AtomicInteger();
+        AtomicInteger revokeCount = new AtomicInteger();
+        AtomicInteger tokenMode = new AtomicInteger(0); // 0=normal, 1=upgrade ok, 2=upgrade fail
+        AtomicInteger meMode = new AtomicInteger(0); // 0=normal, 1=scopes revoked activity
+        AtomicInteger historyMode = new AtomicInteger(0); // 0=ok, 1=403 required_scope, 2=403 website-only
+        AtomicInteger saves403Mode = new AtomicInteger(0); // 0=ok, 1=403 WWW-Authenticate scope="saves"
         AtomicInteger presenceStatus = new AtomicInteger(-1);
         AtomicInteger allowOnline = new AtomicInteger(1);
         java.util.concurrent.atomic.AtomicBoolean unverified = new java.util.concurrent.atomic.AtomicBoolean();
@@ -281,7 +300,14 @@ public final class RustendoAccountJvmTest {
 
             if ("/oauth/token".equals(path)) {
                 if (body.contains("grant_type=authorization_code")) {
-                    send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves activity\"}");
+                    int mode = tokenMode.get();
+                    if (mode == 1) {
+                        send(ex, 200, "{\"access_token\":\"at_up\",\"refresh_token\":\"rt_up\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves activity\"}");
+                    } else if (mode == 2) {
+                        send(ex, 400, "{\"error\":\"access_denied\"}");
+                    } else {
+                        send(ex, 200, "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"scope\":\"identity game friends presence saves activity\"}");
+                    }
                 } else if (body.contains("grant_type=refresh_token")) {
                     int n = refreshCount.incrementAndGet();
                     send(ex, 200, "{\"access_token\":\"at" + (n + 1) + "\",\"refresh_token\":\"rt" + (n + 1) + "\",\"expires_in\":3600}");
@@ -289,10 +315,15 @@ public final class RustendoAccountJvmTest {
                     send(ex, 400, "{\"error\":\"unsupported_grant_type\"}");
                 }
             } else if ("/oauth/revoke".equals(path)) {
+                revokeCount.incrementAndGet();
                 send(ex, 200, "{}");
             } else if ("/api/me".equals(path)) {
                 check(auth != null && auth.startsWith("Bearer at"), "me requires bearer");
-                send(ex, 200, "{\"pid\":42001,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\",\"country\":\"de\"}");
+                if (meMode.get() == 1) {
+                    send(ex, 200, "{\"pid\":42001,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\",\"country\":\"de\",\"scopes\":[\"identity\",\"game\",\"friends\"]}");
+                } else {
+                    send(ex, 200, "{\"pid\":42001,\"username\":\"david_r\",\"friend_code\":\"SW-1111-2222-3333\",\"country\":\"de\"}");
+                }
             } else if ("/country".equals(path)) {
                 check(body.contains("\"DE\""), "country payload");
                 send(ex, 200, "{\"ok\":true}");
@@ -333,7 +364,18 @@ public final class RustendoAccountJvmTest {
                         + "{\"pid\":56,\"name\":\"villager\",\"title_id\":\"01006F8002326000\",\"jeu\":\"Animal Crossing\",\"seen_at\":1700000400}]}");
             } else if ("/api/friends/history".equals(path)) {
                 check(auth != null && auth.startsWith("Bearer at"), "history requires bearer");
-                send(ex, 200, "{\"pid\":42001,\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"last_played\":1699999000,\"sessions\":5}]}");
+                if (historyMode.get() == 1) {
+                    ex.getResponseHeaders().set("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"activity\"");
+                    send(ex, 403, "{\"error\":\"insufficient_scope\",\"required_scope\":\"activity\"}");
+                } else if (historyMode.get() == 2) {
+                    send(ex, 403, "{\"error\":\"insufficient_scope\"}");
+                } else {
+                    send(ex, 200, "{\"pid\":42001,\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"last_played\":1699999000,\"sessions\":5}]}");
+                }
+            } else if ("/api/games".equals(path)) {
+                send(ex, 200, "[{\"title_id\":\"01006F8002326000\",\"name\":\"Animal Crossing: New Horizons\",\"online\":17},"
+                        + "{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"online\":2},"
+                        + "{\"title_id\":\"01006A800016E000\",\"name\":\"Super Smash Bros. Ultimate\",\"online\":1}]");
             } else if ("/api/status/live".equals(path)) {
                 check(auth != null && auth.startsWith("Bearer at"), "status/live requires bearer");
                 send(ex, 200, "{\"total_online\":7,\"games\":[{\"title_id\":\"0100152000022000\",\"name\":\"Mario Kart 8 Deluxe\",\"players\":4,\"in_lobby\":2,\"lobbies\":1}]}");
@@ -385,15 +427,20 @@ public final class RustendoAccountJvmTest {
                     ex.sendResponseHeaders(200, -1);
                     ex.close();
                 } else if ("GET".equals(ex.getRequestMethod())) {
-                    byte[] data = savedBlobs.get(appId);
-                    if (data == null) send(ex, 404, "{\"error\":\"not_found\"}");
-                    else {
-                        String info = savedInfos.get(appId);
-                        if (info != null) ex.getResponseHeaders().set("x-save-info", info);
-                        ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
-                        ex.sendResponseHeaders(200, data.length);
-                        ex.getResponseBody().write(data);
-                        ex.close();
+                    if (saves403Mode.get() == 1) {
+                        ex.getResponseHeaders().set("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"saves\"");
+                        send(ex, 403, "{\"error\":\"insufficient_scope\"}");
+                    } else {
+                        byte[] data = savedBlobs.get(appId);
+                        if (data == null) send(ex, 404, "{\"error\":\"not_found\"}");
+                        else {
+                            String info = savedInfos.get(appId);
+                            if (info != null) ex.getResponseHeaders().set("x-save-info", info);
+                            ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+                            ex.sendResponseHeaders(200, data.length);
+                            ex.getResponseBody().write(data);
+                            ex.close();
+                        }
                     }
                 } else if ("DELETE".equals(ex.getRequestMethod())) {
                     savedBlobs.remove(appId);
@@ -416,6 +463,11 @@ public final class RustendoAccountJvmTest {
             MemRecords records = new MemRecords();
             RustendoAccount acct = new RustendoAccount(api, records);
             String uid = "0123456789abcdef0123456789abcdef";
+
+            // Public live counts work while signed out (no auth required)
+            OnlineLiveCounts pubLive = acct.fetchPublicLiveCounts();
+            check(pubLive.totalOnline == 20 && pubLive.forTitle("01006F8002326000").players == 17
+                    && pubLive.forTitle("0100152000022000").players == 2, "public /api/games live counts");
 
             // Authorize URL uses /oauth/authorize
             check("identity game friends presence saves activity".equals(RustendoAccount.DEFAULT_SCOPES), "default rustendo scopes");
@@ -593,9 +645,67 @@ public final class RustendoAccountJvmTest {
             check(acct.token(uid, null).ok() && refreshCount.get() == 1, "refresh rotation");
             check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "rotated refresh token stored");
 
+            // Incremental OAuth consent: /api/me scopes sync (activity, presence, saves revoked server-side)
+            meMode.set(1);
+            check(acct.fetchProfile(uid).ok(), "profile sync with scopes");
+            check(!acct.granted(uid, "activity") && acct.granted(uid, "friends"), "revoked scope dropped, granted kept");
+            List<String> miss = acct.missingScopes(uid);
+            check(miss.equals(Arrays.asList("presence", "saves", "activity")), "missingScopes exact subset: " + miss);
+
+            // Restore full scopes locally to test reactive 403 insufficient_scope parsing
+            acct.update(uid, false, rec -> rec.put(RustendoAccount.SCOPE, RustendoAccount.DEFAULT_SCOPES));
+            check(acct.missingScopes(uid).isEmpty(), "no missing scopes when all granted");
+
+            // Website-only 403 insufficient_scope (without required_scope) is NOT upgradeable
+            historyMode.set(2);
+            NextendoAccount.Answer webOnly = acct.playHistory(uid);
+            check(webOnly.outcome == NextendoAccount.Outcome.REFUSED && webOnly.requiredScope == null, "website-only 403 not upgradeable: " + webOnly);
+            check(acct.granted(uid, "activity"), "website-only 403 keeps cached scope");
+            check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "website-only 403 keeps refresh");
+
+            // 403 insufficient_scope with required_scope returns MISSING_PERMISSION and drops cached scope without signing out
+            historyMode.set(1);
+            NextendoAccount.Answer missingAct = acct.playHistory(uid);
+            check(missingAct.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && "activity".equals(missingAct.requiredScope), "missing activity: " + missingAct);
+            check(!acct.granted(uid, "activity") && acct.granted(uid, "friends"), "cached activity removed only");
+            check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "missing scope never signs out");
+
+            // Binary /api/saves 403 with WWW-Authenticate fallback
+            saves403Mode.set(1);
+            RustendoAccount.BinaryResult missingSaves = acct.downloadSave(uid, saveId);
+            check(missingSaves.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && "saves".equals(missingSaves.requiredScope), "WWW-Auth saves fallback");
+            check(!acct.granted(uid, "saves"), "cached saves removed");
+            saves403Mode.set(0);
+
+            // Pure parser edge cases: bare insufficient_scope, unknown/non-default scope, quoted error_description trap
+            check(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, NextendoJson.object("{\"error\":\"insufficient_scope\"}"), null, null)) == null, "bare insufficient_scope ignored");
+            check(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, NextendoJson.object("{\"error\":\"insufficient_scope\",\"required_scope\":\"game_details\"}"), null, null)) == null, "non-default scope ignored to prevent loop");
+            check(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, NextendoJson.object("{\"error\":\"insufficient_scope\",\"required_scope\":\"custom_future\"}"), null, null)) == null, "unknown scope ignored to prevent loop");
+            check(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, null, null, "Bearer error=\"insufficient_scope\", error_description=\"missing scope=saves\"")) == null, "quoted error_description ignored");
+            check("saves".equals(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, null, null, "Bearer error=\"insufficient_scope\", scope=\"saves\""))), "www-auth header only");
+            check(RustendoAccount.parseMissingScope(new NextendoApi.Reply(403, null, null, "Bearer error=\"invalid_token\"")) == null, "other www-auth error ignored");
+
+            // Failed/denied incremental upgrade preserves refresh, scope, and profile, and NEVER calls /oauth/revoke
+            tokenMode.set(2);
+            NextendoAccount.Answer failedUp = acct.exchange(uid, acct.signInGen(uid), "bad-code", "http://127.0.0.1:1/callback", "ver", RustendoAccount.DEFAULT_SCOPES, true);
+            check(!failedUp.ok(), "failed upgrade fails");
+            check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "failed upgrade preserves refresh");
+            check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "failed upgrade preserves name");
+            check(revokeCount.get() == 0, "failed upgrade never calls revoke");
+
+            // Successful incremental upgrade updates refresh + scope, preserves profile, and NEVER calls /oauth/revoke
+            tokenMode.set(1);
+            NextendoAccount.Answer okUp = acct.exchange(uid, acct.signInGen(uid), "up-code", "http://127.0.0.1:1/callback", "ver", RustendoAccount.DEFAULT_SCOPES, true);
+            check(okUp.ok(), "upgrade succeeds");
+            check("rt_up".equals(RustendoAccount.refreshToken(acct.read(uid))), "upgrade overwrites refresh");
+            check(acct.missingScopes(uid).isEmpty(), "upgrade restores full scopes");
+            check("david_r".equals(NextendoJson.str(acct.read(uid), RustendoAccount.NAME, 32)), "upgrade preserves name");
+            check(NextendoJson.num(acct.read(uid), RustendoAccount.PID, 0) == 42001, "upgrade preserves pid");
+            check(revokeCount.get() == 0, "upgrade NEVER calls /oauth/revoke");
+
             // Sign out + revoke
             String rt = acct.signOut(uid);
-            check("rt2".equals(rt) && acct.read(uid).isEmpty(), "signed out cleanly");
+            check("rt_up".equals(rt) && acct.read(uid).isEmpty(), "signed out cleanly");
             acct.revoke(rt);
 
             // Verify zero calls to unsupported endpoints

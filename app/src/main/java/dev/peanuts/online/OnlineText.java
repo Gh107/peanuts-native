@@ -89,6 +89,16 @@ public final class OnlineText {
     public static final String NO_FRIENDS_PLAYING = "None of your friends plays this game right now.";
     public static final String NEEDS_SIGN_IN = "This needs one more sign-in";
     public static final String NOT_KEPT = "Peanuts couldn't keep that. Try again.";
+    public static final String UPDATE_PERMISSIONS = "Update permissions";
+    public static final String REVIEW = "Review";
+    public static final String PERMISSIONS_AVAILABLE = "New permissions available";
+    public static final String PERMISSIONS_AVAILABLE_LINE = "Some optional features need your approval before they can run.";
+    public static final String PERMISSIONS_SHEET_TITLE = "Update permissions";
+    public static final String PERMISSIONS_SHEET_KEEP = "Existing features keep working if you skip this.";
+    public static final String PERMISSIONS_UPDATED = "Permissions updated.";
+    public static final String PERMISSIONS_KEPT = "Kept your current permissions.";
+    public static final String PERMISSIONS_FAILED = "Could not update permissions. Your existing access did not change. Check the internet connection and try again.";
+    public static final String CLOUD_SAVES_NEEDS_PERMISSION = "Needs cloud saves permission";
 
     // ---- Parameterized provider copy ----
     public static String connectedSummary(List<String> names) {
@@ -216,7 +226,7 @@ public final class OnlineText {
         switch (outcome) {
             case "NETWORK": case "UNAVAILABLE": return provider + " didn't answer. Check the connection and try again.";
             case "WAITING": return provider + " asked Peanuts to wait a moment. Try again shortly.";
-            case "NOT_GRANTED": return NEEDS_SIGN_IN + ".";
+            case "NOT_GRANTED": case "MISSING_PERMISSION": return NEEDS_SIGN_IN + ".";
             case "SIGNED_OUT": case "SIGN_IN_AGAIN": return "The sign-in to " + provider + " ran out. Sign in again under Users.";
             case "APP_SUSPENDED": return provider + " turned this version of Peanuts away for now.";
             default:
@@ -302,6 +312,51 @@ public final class OnlineText {
     public static String playedSessionsLine(long sessions, String when) {
         String count = sessions == 1 ? "1 session" : sessions + " sessions";
         return when == null || when.isEmpty() ? count : count + ", " + when;
+    }
+
+    public static String scopeTitle(String scope) {
+        if (scope == null) return "Account access";
+        switch (scope) {
+            case "activity": return "Play history";
+            case "saves": return "Cloud saves";
+            case "presence": return "Online presence";
+            case "friends": return "Friends";
+            case "game": return "Online play";
+            case "game_details": return "Game profiles";
+            default: return "Account access";
+        }
+    }
+
+    public static String scopeSummary(String scope) {
+        if (scope == null) return "Use additional account features.";
+        switch (scope) {
+            case "activity": return "See what you and your friends played.";
+            case "saves": return "Back up and restore your save files.";
+            case "presence": return "Show friends what you are playing.";
+            case "friends": return "View and manage your friend list.";
+            case "game": return "Connect supported games online.";
+            case "game_details": return "View saved game details on your account.";
+            default: return "Use additional account features.";
+        }
+    }
+
+    public static String continueOn(String provider) { return "Continue on " + provider; }
+
+    public static String featureNeedsPermission(String scope, String provider) {
+        String verb = "saves".equals(scope) || "friends".equals(scope) || "game_details".equals(scope) ? " need " : " needs ";
+        return scopeTitle(scope) + verb + "one more permission on " + provider + ".";
+    }
+
+    public static String presencePermissionBody(String provider) {
+        return "Showing friends what you are playing needs one more permission on " + provider + ". Your existing access stays as it is if you skip this.";
+    }
+
+    public static String upgradeFailLine(String provider, String why) {
+        String w = why == null ? "" : why;
+        if (w.equals("wait")) return provider + " asked Peanuts to wait a moment. Your existing access did not change. Try again in a minute.";
+        if (w.equals("busy")) return "Another sign-in is still open. Finish it in the browser first.";
+        if (w.equals("timeout")) return "The browser did not answer within 5 minutes. Your existing access did not change.";
+        return PERMISSIONS_FAILED;
     }
 
     public static List<String> samplePlayers(String lines) { return NextendoText.players(lines); }

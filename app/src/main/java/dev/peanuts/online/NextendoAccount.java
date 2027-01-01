@@ -46,6 +46,7 @@ final class NextendoAccount {
         SIGNED_OUT,      // no sign-in here (never signed in, signed out, or signed out meanwhile)
         SIGN_IN_AGAIN,   // Nextendo refused the sign-in (the refresh token ran out or was removed there), or a route stayed 401 with a fresh token
         NOT_GRANTED,     // the sign-in does not allow it (its scope was not granted): no call made
+        MISSING_PERMISSION, // the provider answered 403 insufficient_scope with a required_scope that can be upgraded
         APP_SUSPENDED,   // Nextendo turned this application away (app_suspended), or the player blocked it (app_blocked)
         WAITING,         // Nextendo's Retry-After runs: no call made
         UNAVAILABLE,     // Nextendo answered 5xx: nothing changed
@@ -53,12 +54,22 @@ final class NextendoAccount {
         REFUSED,         // another answer (its status and body are in the reply)
     }
 
-    /** An outcome, the answer it came from (null when no call was made), and an access token (token() only) */
+    /** An outcome, the answer it came from (null when no call was made), an access token (token() only), and optional required scope */
     static final class Answer {
         final Outcome outcome;
         final NextendoApi.Reply reply;
         final String token;
-        Answer(Outcome o, NextendoApi.Reply r, String token) { outcome = o; reply = r; this.token = token; }
+        final String requiredScope;
+        Answer(Outcome o, NextendoApi.Reply r, String token) { this(o, r, token, null); }
+        Answer(Outcome o, NextendoApi.Reply r, String token, String requiredScope) {
+            outcome = o;
+            reply = r;
+            this.token = token;
+            this.requiredScope = requiredScope;
+        }
+        static Answer missingPermission(NextendoApi.Reply r, String requiredScope) {
+            return new Answer(Outcome.MISSING_PERMISSION, r, null, requiredScope);
+        }
         boolean ok() { return outcome == Outcome.OK; }
         int code() { return reply == null ? 0 : reply.code; }
         @Override public String toString() { return outcome + (reply != null ? " (HTTP " + reply.code + (reply.reason().isEmpty() ? "" : " " + reply.reason()) + ")" : ""); }
@@ -211,8 +222,8 @@ final class NextendoAccount {
     static String scopes(Map<String, Object> json) {
         Object s = json == null ? null : json.get("scope");
         List<String> out = new ArrayList<>();
-        if (s instanceof String) for (String w : ((String) s).split("[ ,+]+")) { if (w.matches("[a-z._:]{1,40}")) out.add(w); }
-        else if (s instanceof List) for (Object w : (List<?>) s) { if (w instanceof String && ((String) w).matches("[a-z._:]{1,40}")) out.add((String) w); }
+        if (s instanceof String) for (String w : ((String) s).split("[ ,+]+")) { if (w.matches("[a-z0-9_.:-]{1,40}")) out.add(w); }
+        else if (s instanceof List) for (Object w : (List<?>) s) { if (w instanceof String && ((String) w).matches("[a-z0-9_.:-]{1,40}")) out.add((String) w); }
         return out.isEmpty() || out.size() > 32 ? null : String.join(" ", out);
     }
 

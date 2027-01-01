@@ -256,4 +256,39 @@ final class OnlineStore {
         else ed.putString(k, providerId);
         ed.commit();
     }
+
+    private static String scopeSignature(List<String> scopes) {
+        if (scopes == null || scopes.isEmpty()) return "";
+        java.util.TreeSet<String> sorted = new java.util.TreeSet<>();
+        for (String s : scopes) {
+            if (s != null) {
+                String clean = s.trim().toLowerCase(java.util.Locale.ROOT);
+                if (!clean.isEmpty()) sorted.add(clean);
+            }
+        }
+        return String.join(",", sorted);
+    }
+
+    static boolean permissionNoticeDismissed(Context c, String providerId, String uid, List<String> missing) {
+        if (!Nextendo.user(uid) || missing == null || missing.isEmpty()) return true;
+        String sig = scopeSignature(missing);
+        if (sig.isEmpty()) return true;
+        String stored = providers(c).getString("perm_dismiss." + providerId + "." + uid, "");
+        return sig.equals(stored);
+    }
+
+    static void dismissPermissionNotice(Context c, String providerId, String uid, List<String> missing) {
+        if (!Nextendo.user(uid)) return;
+        String sig = scopeSignature(missing);
+        SharedPreferences.Editor ed = providers(c).edit();
+        String k = "perm_dismiss." + providerId + "." + uid;
+        if (sig.isEmpty()) ed.remove(k);
+        else ed.putString(k, sig);
+        ed.commit();
+    }
+
+    static void clearPermissionNoticeDismissed(Context c, String providerId, String uid) {
+        if (!Nextendo.user(uid)) return;
+        providers(c).edit().remove("perm_dismiss." + providerId + "." + uid).commit();
+    }
 }

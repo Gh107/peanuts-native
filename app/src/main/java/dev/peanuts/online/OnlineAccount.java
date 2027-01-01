@@ -324,6 +324,49 @@ public final class OnlineAccount {
         });
     }
 
+    /** Starts an incremental permission upgrade flow without signing out on cancel or denial. */
+    public static void upgradePermissions(Activity a, OnlineProvider p, String uid, Runnable onUpdated) {
+        if (signingIn != null || p == null || !p.signedIn(a, uid)) return;
+        if (!p.configured(a)) return;
+        signingIn = uid;
+        signingInProvider = p.id();
+        p.upgradePermissions(a, uid, why -> {
+            signingIn = null;
+            signingInProvider = null;
+            Log.i(TAG, why == null ? "permissions updated (" + p.id() + ")" : "permissions unchanged (" + p.id() + "): " + why);
+            boolean syncFailure = Nextendo.BUSY.equals(why) || Nextendo.NO_APPLICATION.equals(why) || Nextendo.MISMATCH.equals(why);
+            if (!syncFailure) front(a);
+            if (a.isFinishing() || a.isDestroyed()) return;
+            if (why == null) {
+                Toasts.makeText(a, OnlineText.PERMISSIONS_UPDATED, Toast.LENGTH_SHORT).show();
+                if (onUpdated != null) onUpdated.run();
+            } else if (Nextendo.CANCELLED.equals(why) || Nextendo.DENIED.equals(why)) {
+                Toasts.makeText(a, OnlineText.PERMISSIONS_KEPT, Toast.LENGTH_SHORT).show();
+            } else {
+                Toasts.makeText(a, OnlineText.upgradeFailLine(p.displayName(), why), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    static void showPermissionsSheet(Activity a, OnlineProvider p, String uid, List<String> missing, Runnable onUpdated, Runnable onDismissed) {
+        if (p == null || missing == null || missing.isEmpty()) return;
+        Sheet.Body box = new Sheet.Body(a);
+        for (String scope : missing) {
+            box.add(PUi.text(a, OnlineText.scopeTitle(scope), 15, R.color.pn_text, 700), 6);
+            box.text(OnlineText.scopeSummary(scope));
+        }
+        box.note(OnlineText.PERMISSIONS_SHEET_KEEP);
+        AlertDialog d = PUi.sheet(a, OnlineText.PERMISSIONS_SHEET_TITLE, box)
+                .setPositiveButton(OnlineText.continueOn(p.displayName()), Feel.confirm((x, w) -> upgradePermissions(a, p, uid, onUpdated)))
+                .setNegativeButton(OnlineText.NOT_NOW, Feel.confirm((x, w) -> {
+                    p.dismissPermissionNotice(a, uid, missing);
+                    if (onDismissed != null) onDismissed.run();
+                })).create();
+        LocalPage.keys(d);
+        Feel.dialog(d);
+        d.show();
+    }
+
     private static void front(Activity a) {
         try { a.startActivity(new Intent(a, a.getClass()).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)); }
         catch (RuntimeException e) { Log.w(TAG, "back to app: " + e.getClass().getSimpleName()); }

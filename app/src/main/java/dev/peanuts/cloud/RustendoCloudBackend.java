@@ -1,5 +1,6 @@
 package dev.peanuts.cloud;
 
+import android.app.Activity;
 import android.content.Context;
 
 import java.util.ArrayList;
@@ -8,6 +9,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 
+import dev.peanuts.online.OnlineText;
 import dev.peanuts.online.RustendoProvider;
 
 /** Bridge exposing Rustendo's {@code /api/saves} ({@code scsi}) cloud saves through the neutral {@link CloudSaveBackend} contract. */
@@ -30,6 +32,19 @@ public final class RustendoCloudBackend implements CloudSaveBackend {
 
     @Override public boolean configured(Context c, String uid) {
         return RustendoProvider.cloudConfigured(c, uid);
+    }
+
+    @Override public boolean needsPermission(Context c, String uid) {
+        return RustendoProvider.cloudNeedsPermission(c, uid);
+    }
+
+    @Override public String permissionTitle() { return OnlineText.scopeTitle("saves"); }
+    @Override public String permissionMessage() { return OnlineText.featureNeedsPermission("saves", "Rustendo"); }
+    @Override public String permissionDetail() { return OnlineText.scopeSummary("saves"); }
+    @Override public String permissionAction() { return OnlineText.UPDATE_PERMISSIONS; }
+
+    @Override public void requestPermission(Activity a, String uid, Runnable onUpdated) {
+        RustendoProvider.upgradePermissionsFromCloud(a, uid, onUpdated);
     }
 
     @Override public String subtitle(Context c, String uid) {
@@ -72,6 +87,7 @@ public final class RustendoCloudBackend implements CloudSaveBackend {
     }
 
     private static String errorMessage(String outcome, String action) {
+        if ("MISSING_PERMISSION".equals(outcome)) return OnlineText.featureNeedsPermission("saves", "Rustendo");
         if ("NOT_GRANTED".equals(outcome)) return "Sign in again to allow Rustendo cloud saves.";
         if ("SIGNED_OUT".equals(outcome)) return "Sign in to Rustendo under Users first.";
         if ("WAITING".equals(outcome)) return "Rustendo asked Peanuts to wait a moment.";

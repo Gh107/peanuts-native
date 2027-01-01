@@ -3,6 +3,7 @@ package dev.peanuts.online;
 import android.app.Activity;
 import android.content.Context;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -60,6 +61,13 @@ public interface OnlineProvider {
     boolean waitingForBrowser();
     void cancelSignIn();
     void signOut(Context c, String uid, Runnable done);
+
+    // ---- Optional incremental OAuth consent ----
+    default boolean supportsIncrementalConsent() { return false; }
+    default List<String> missingScopes(Context c, String uid) { return Collections.emptyList(); }
+    default void upgradePermissions(Activity a, String uid, Consumer<String> done) { signIn(a, uid, done); }
+    default boolean permissionNoticeDismissed(Context c, String uid, List<String> missing) { return true; }
+    default void dismissPermissionNotice(Context c, String uid, List<String> missing) {}
 
     // ---- Optional custom server configuration ----
     default String customServerUrl(Context c) { return ""; }

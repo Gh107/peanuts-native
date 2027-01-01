@@ -76,6 +76,9 @@ final class FriendsPage {
     private static void load(Activity a, OnlineProvider provider, LinearLayout body, String uid, boolean wide, Runnable again) {
         Context app = a.getApplicationContext();
         read(a, provider, body, uid, again, "pn-online-friends", () -> {
+            if (provider.supportsIncrementalConsent() && !provider.granted(app, uid, RustendoAccount.SCOPE_FRIENDS)) {
+                return () -> missingPermissionCard(a, provider, body, uid, RustendoAccount.SCOPE_FRIENDS, again);
+            }
             NextendoAccount.Answer l = provider.friendsLists(app, uid);
             if (!l.ok()) return () -> trouble(a, provider, body, uid, l, again);
             NextendoFriends.Lists lists = NextendoFriends.lists(l.reply.json);
@@ -132,8 +135,35 @@ final class FriendsPage {
         body.setTag(v != null && v != body ? v.getTag() : null);
     }
 
+    static void missingPermissionCard(Activity a, OnlineProvider provider, LinearLayout body, String uid, String scope, Runnable again) {
+        String pName = provider.displayName();
+        LinearLayout card = PUi.card(a);
+        card.addView(PUi.text(a, OnlineText.scopeTitle(scope), 17, R.color.pn_text, 700));
+        PUi.add(card, PUi.body(a, OnlineText.featureNeedsPermission(scope, pName)), 6);
+        PUi.add(card, PUi.small(a, OnlineText.scopeSummary(scope)), 4);
+        if (OnlineAccount.signingIn(provider, uid)) {
+            ProgressBar ring = PUi.progress(a);
+            ring.setIndeterminate(true);
+            PUi.add(card, ring, 12, PUi.wrap());
+        } else {
+            View btn = PUi.button(a, OnlineText.UPDATE_PERMISSIONS, PUi.Kind.PRIMARY, Feel.button(v ->
+                    OnlineAccount.upgradePermissions(a, provider, uid, () -> {
+                        if (!a.isFinishing() && !a.isDestroyed()) again.run();
+                    })));
+            PUi.add(card, btn, 12);
+            PUi.add(body, card, 0);
+            btn.requestFocus();
+            return;
+        }
+        PUi.add(body, card, 0);
+    }
+
     static void trouble(Activity a, OnlineProvider provider, LinearLayout body, String uid, NextendoAccount.Answer r, Runnable again) {
         Log.i(TAG, "friends (" + provider.id() + "): " + r.outcome);
+        if (provider.supportsIncrementalConsent() && r.outcome == NextendoAccount.Outcome.MISSING_PERMISSION) {
+            missingPermissionCard(a, provider, body, uid, r.requiredScope, again);
+            return;
+        }
         LinearLayout card = PUi.card(a);
         boolean scope = r.outcome == NextendoAccount.Outcome.NOT_GRANTED;
         boolean signIn = scope || r.outcome == NextendoAccount.Outcome.SIGN_IN_AGAIN;

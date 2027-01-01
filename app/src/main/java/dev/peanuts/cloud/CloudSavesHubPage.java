@@ -117,9 +117,13 @@ public final class CloudSavesHubPage {
         // ---- Provider-only games & saves ----
         PUi.add(container, PUi.section(a, CloudSaveText.SAVED_IN_CLOUD), 18);
         if (!backend.configured(a, uid)) {
-            LinearLayout card = PUi.card(a);
-            card.addView(PUi.small(a, backend.subtitle(a, uid)));
-            PUi.add(container, card, 6);
+            if (backend.needsPermission(a, uid)) {
+                PUi.add(container, permissionCard(a, backend, uid, redraw), 6);
+            } else {
+                LinearLayout card = PUi.card(a);
+                card.addView(PUi.small(a, backend.subtitle(a, uid)));
+                PUi.add(container, card, 6);
+            }
         } else {
             LinearLayout actions = PUi.row(a);
             LinearLayout listBox = new LinearLayout(a);
@@ -224,6 +228,8 @@ public final class CloudSavesHubPage {
                     .setNegativeButton(CloudSaveText.CLOSE, null);
             if (b.configured(a, uid)) {
                 builder.setPositiveButton(CloudSaveText.TEST_CONNECTION, Feel.confirm((d, w) -> runTest(a, b, uid)));
+            } else if (b.needsPermission(a, uid)) {
+                builder.setPositiveButton(b.permissionAction(), Feel.confirm((d, w) -> b.requestPermission(a, uid, redraw)));
             }
             AlertDialog d = builder.create();
             Feel.dialog(d);
@@ -373,6 +379,10 @@ public final class CloudSavesHubPage {
             UI.post(() -> {
                 if (a.isFinishing() || a.isDestroyed()) return;
                 listBox.removeAllViews();
+                if (!lr.ok && "MISSING_PERMISSION".equals(lr.errorCode) && !backend.permissionAction().isEmpty()) {
+                    listBox.addView(permissionCard(a, backend, uid, redraw), PUi.fill());
+                    return;
+                }
                 if (!lr.ok) PUi.add(listBox, PUi.small(a, lr.message), 4);
                 if (rows.isEmpty()) {
                     listBox.addView(PUi.small(a, CloudSaveText.NO_SAVES_FOUND));
@@ -433,6 +443,17 @@ public final class CloudSavesHubPage {
                 loadSaves(a, backend, uid, listBox, redraw, providerScoped);
             });
         }, "pn-cloud-upall").start();
+    }
+
+    private static LinearLayout permissionCard(Activity a, CloudSaveBackend backend, String uid, Runnable redraw) {
+        LinearLayout card = PUi.card(a);
+        card.addView(PUi.text(a, backend.permissionTitle(), 17, R.color.pn_text, 700));
+        PUi.add(card, PUi.body(a, backend.permissionMessage()), 6);
+        PUi.add(card, PUi.small(a, backend.permissionDetail()), 4);
+        Button btn = PUi.button(a, backend.permissionAction(), PUi.Kind.PRIMARY, Feel.button(v ->
+                backend.requestPermission(a, uid, redraw)));
+        PUi.add(card, btn, 12, PUi.wrap());
+        return card;
     }
 
     private static View switchRow(Activity a, String icon, String title, String subtitle, boolean checked, java.util.function.Consumer<Boolean> onToggle) {

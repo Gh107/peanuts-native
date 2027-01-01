@@ -96,6 +96,34 @@ final class AccountPage {
                 catch (RuntimeException e) { Log.w(TAG, "open site: " + e.getClass().getSimpleName()); }
             })), 10, PUi.wrap());
         }
+        if (provider.supportsIncrementalConsent()) {
+            LinearLayout notice = PUi.inner(a, R.color.pn_tint);
+            notice.addView(PUi.text(a, OnlineText.PERMISSIONS_AVAILABLE, 14, R.color.pn_text, 700));
+            PUi.add(notice, PUi.text(a, OnlineText.PERMISSIONS_AVAILABLE_LINE, 13, R.color.pn_text_2, 400), 2);
+            android.widget.Button reviewBtn = PUi.button(a, OnlineText.REVIEW, PUi.Kind.TONAL, null);
+            PUi.add(notice, reviewBtn, 8, PUi.wrap());
+            Runnable[] refreshNotice = new Runnable[1];
+            refreshNotice[0] = () -> {
+                List<String> miss = provider.missingScopes(a, uid);
+                boolean show = !miss.isEmpty() && !provider.permissionNoticeDismissed(a, uid, miss);
+                notice.setVisibility(show ? View.VISIBLE : View.GONE);
+                if (show) {
+                    reviewBtn.setOnClickListener(Feel.button(v ->
+                            OnlineAccount.showPermissionsSheet(a, provider, uid, miss, () -> {
+                                if (a.isFinishing() || a.isDestroyed()) return;
+                                refreshNotice[0].run();
+                            }, () -> notice.setVisibility(View.GONE))));
+                }
+            };
+            refreshNotice[0].run();
+            PUi.add(passport, notice, 12);
+            if (provider instanceof RustendoProvider) {
+                ((RustendoProvider) provider).syncScopesAsync(a, uid, () -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    refreshNotice[0].run();
+                });
+            }
+        }
 
         // ---- Settings list ----
         LinearLayout list = new LinearLayout(a);
@@ -152,7 +180,27 @@ final class AccountPage {
             PUi.add(list, heading(a, "users", OnlineText.FRIENDS_AND_ACTIVITY, false), 10);
             LinearLayout social = group(a);
             if (hasFriends) line(social, a, OnlineText.FRIENDS, null, Feel.row(v -> FriendsPage.open(a, provider, uid, u.name)));
-            if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> provider.showPlaying(a, uid, on));
+            if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> {
+                if (on && provider.supportsIncrementalConsent() && !provider.granted(a, uid, RustendoAccount.SCOPE_PRESENCE)) {
+                    AlertDialog d = new Sheet(a)
+                            .setTitle(OnlineText.scopeTitle(RustendoAccount.SCOPE_PRESENCE))
+                            .setMessage(OnlineText.presencePermissionBody(pName))
+                            .setPositiveButton(OnlineText.UPDATE_PERMISSIONS, Feel.confirm((x, w) ->
+                                    OnlineAccount.upgradePermissions(a, provider, uid, () -> {
+                                        if (provider.granted(a, uid, RustendoAccount.SCOPE_PRESENCE) && provider.showPlaying(a, uid, true)) {
+                                            if (a.isFinishing() || a.isDestroyed()) return;
+                                            page.close();
+                                            open(a, provider, u, index, sink, changed);
+                                        }
+                                    })))
+                            .setNegativeButton(OnlineText.NOT_NOW, null).create();
+                    LocalPage.keys(d);
+                    Feel.dialog(d);
+                    d.show();
+                    return false;
+                }
+                return provider.showPlaying(a, uid, on);
+            });
             if (hasHistory) line(social, a, OnlineText.PLAY_HISTORY, null, Feel.row(v -> HistoryPage.open(a, provider, uid, u.name)));
             if (hasCloudSaves) line(social, a, dev.peanuts.cloud.CloudSaveText.TITLE, null, Feel.row(v -> dev.peanuts.cloud.CloudSavesHubPage.openProvider(a, provider.id(), uid, u.name)));
             PUi.add(list, social, 6);

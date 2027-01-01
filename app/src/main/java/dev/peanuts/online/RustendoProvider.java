@@ -50,7 +50,9 @@ public final class RustendoProvider implements OnlineProvider {
     private static final long NETWORK_RETRY_MS = 10_000L;
     private static final long FRIENDS_POLL_MS = 60_000L;
     private static final long LIVE_COUNTS_TTL_MS = 60_000L;
+    private static final long SCOPES_SYNC_TTL_MS = 60_000L;
     private static final Map<String, Long> LAST_FRIENDS_SYNC = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Long> LAST_SCOPES_SYNC = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, CachedLive> LIVE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final AtomicBoolean CATALOG_BUSY = new AtomicBoolean();
 
@@ -252,6 +254,41 @@ public final class RustendoProvider implements OnlineProvider {
 
     @Override public boolean granted(Context c, String uid, String scope) {
         return signedIn(c, uid) && RustendoAccount.granted(OnlineStore.read(c, ID, uid), scope);
+    }
+
+    @Override public boolean supportsIncrementalConsent() { return true; }
+
+    @Override public List<String> missingScopes(Context c, String uid) {
+        if (!signedIn(c, uid)) return Collections.emptyList();
+        return RustendoAccount.missingScopes(OnlineStore.read(c, ID, uid));
+    }
+
+    @Override public boolean permissionNoticeDismissed(Context c, String uid, List<String> missing) {
+        return OnlineStore.permissionNoticeDismissed(c, ID, uid, missing);
+    }
+
+    @Override public void dismissPermissionNotice(Context c, String uid, List<String> missing) {
+        OnlineStore.dismissPermissionNotice(c, ID, uid, missing);
+    }
+
+    /** Refreshes active granted scopes from {@code GET /api/me} in the background (throttled per user). */
+    void syncScopesAsync(Context c, String uid, Runnable onChanged) {
+        if (!enabled() || !signedIn(c, uid)) return;
+        long now = System.currentTimeMillis();
+        Long prev = LAST_SCOPES_SYNC.get(uid);
+        if (prev != null && now - prev < SCOPES_SYNC_TTL_MS) return;
+        LAST_SCOPES_SYNC.put(uid, now);
+        Context app = c.getApplicationContext();
+        List<String> before = missingScopes(app, uid);
+        new Thread(() -> {
+            try {
+                core(app).fetchProfile(uid);
+                List<String> after = missingScopes(app, uid);
+                if (!after.equals(before) && onChanged != null) UI.post(onChanged);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "rustendo scope sync: " + e.getClass().getSimpleName());
+            }
+        }, "rustendo-scope-sync").start();
     }
 
     @Override public OnlineStatus status(Context c, String uid, String titleId) {
@@ -467,7 +504,11 @@ public final class RustendoProvider implements OnlineProvider {
             boolean cleared = false;
             try { refresh = a.signOut(uid); cleared = true; }
             catch (IOException e) { Log.w(TAG, "rustendo sign-out: " + e.getClass().getSimpleName()); }
-            if (cleared) choices(app).edit().remove(SHOW_PLAYING_KEY + uid).commit();
+            if (cleared) {
+                choices(app).edit().remove(SHOW_PLAYING_KEY + uid).commit();
+                OnlineStore.clearPermissionNoticeDismissed(app, ID, uid);
+                LAST_SCOPES_SYNC.remove(uid);
+            }
             if (done != null) UI.post(done);
             try { a.notRefreshing(uid, () -> OnlineStore.dropLock(app, ID, uid)); }
             catch (IOException | RuntimeException e) { Log.w(TAG, "rustendo lock: " + e.getClass().getSimpleName()); }
@@ -535,12 +576,81 @@ public final class RustendoProvider implements OnlineProvider {
         return i.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
     }
 
+    /**
+     * Incremental OAuth consent upgrade: re-opens {@code /oauth/authorize} with the full desired scope list.
+     * Denying or cancelling keeps the existing session untouched; on success, tokens are overwritten without calling
+     * {@code /oauth/revoke}.
+     */
+    @Override public void upgradePermissions(Activity a, String uid, Consumer<String> done) {
+        if (!configured(a)) { done.accept(Nextendo.NO_APPLICATION); return; }
+        if (!Nextendo.user(uid) || !Nextendo.launcherProcess(a) || !signedIn(a, uid)) { done.accept(Nextendo.MISMATCH); return; }
+        if (!BUSY.compareAndSet(false, true)) { done.accept(Nextendo.BUSY); return; }
+        Context app = a.getApplicationContext();
+        new Thread(() -> {
+            String why;
+            try { why = runUpgrade(a, app, uid); }
+            catch (IOException | RuntimeException e) { why = Nextendo.NETWORK; Log.w(TAG, "rustendo upgrade: " + e.getClass().getSimpleName()); }
+            finally { BUSY.set(false); signing = null; }
+            String answer = why;
+            UI.post(() -> done.accept(answer));
+        }, "rustendo-upgrade").start();
+    }
+
+    private String runUpgrade(Activity a, Context app, String uid) throws IOException {
+        RustendoAccount acct = core(app);
+        if (acct.api.waiting()) return Nextendo.WAIT;
+        String base = baseUrl(app);
+        String cid = effectiveClientId(app);
+        long started = acct.signInGen(uid);
+        long prevPid = pid(app, uid);
+        try (NextendoSignIn si = new NextendoSignIn(new SecureRandom())) {
+            signing = si;
+            Uri page = Uri.parse(si.page(base, RustendoAccount.AUTHORIZE_PATH, cid, RustendoAccount.DEFAULT_SCOPES));
+            UI.post(() -> {
+                try { a.startActivity(Nextendo.browser(page)); }
+                catch (RuntimeException e) { Log.w(TAG, "no browser: " + e.getClass().getSimpleName()); si.cancel(); }
+            });
+            NextendoSignIn.Result answer = si.await(BROWSER_MS, ok -> callbackPage(ok, app.getPackageName()));
+            signing = null;
+            if (answer.code == null) return answer.why;
+            toFront(a);
+            NextendoAccount.Answer t = exchangeInFront(acct, uid, started, answer.code, si.redirect, si.verifier, true);
+            if (t.outcome == NextendoAccount.Outcome.SIGNED_OUT) return NextendoSignIn.CANCELLED;
+            if (!t.ok()) {
+                return t.outcome == NextendoAccount.Outcome.WAITING ? Nextendo.WAIT
+                        : t.outcome == NextendoAccount.Outcome.NETWORK || t.outcome == NextendoAccount.Outcome.UNAVAILABLE ? Nextendo.NETWORK : Nextendo.NO_TOKENS;
+            }
+        }
+        OnlineStore.clearPermissionNoticeDismissed(app, ID, uid);
+        LAST_SCOPES_SYNC.put(uid, System.currentTimeMillis());
+        acct.fetchProfile(uid);
+        long newPid = pid(app, uid);
+        if (prevPid > 0 && newPid > 0 && newPid != prevPid) {
+            acct.dropGame(uid);
+            acct.dropIdToken(uid);
+            if (granted(app, uid, RustendoAccount.SCOPE_GAME)) {
+                acct.gameToken(uid);
+                acct.fetchIdToken(uid);
+                acct.checkOnline(uid);
+            }
+        } else if (RustendoAccount.game(OnlineStore.read(app, ID, uid)) == null && granted(app, uid, RustendoAccount.SCOPE_GAME)) {
+            acct.gameToken(uid);
+            acct.fetchIdToken(uid);
+            acct.checkOnline(uid);
+        }
+        return null;
+    }
+
     private static NextendoAccount.Answer exchangeInFront(RustendoAccount acct, String uid, long started, String code, String redirect, String verifier) {
+        return exchangeInFront(acct, uid, started, code, redirect, verifier, false);
+    }
+
+    private static NextendoAccount.Answer exchangeInFront(RustendoAccount acct, String uid, long started, String code, String redirect, String verifier, boolean upgrade) {
         long front = System.currentTimeMillis() + FRONT_MS;
         while (!inFront() && System.currentTimeMillis() < front) pause(250);
         long retry = System.currentTimeMillis() + NETWORK_RETRY_MS;
         while (true) {
-            NextendoAccount.Answer t = acct.exchange(uid, started, code, redirect, verifier, RustendoAccount.DEFAULT_SCOPES);
+            NextendoAccount.Answer t = acct.exchange(uid, started, code, redirect, verifier, RustendoAccount.DEFAULT_SCOPES, upgrade);
             if (t.outcome != NextendoAccount.Outcome.NETWORK || System.currentTimeMillis() > retry) return t;
             pause(500);
         }
@@ -562,12 +672,18 @@ public final class RustendoProvider implements OnlineProvider {
     @Override public NextendoAccount.Answer profileCountry(Context c, String uid, String cc, Confirmed confirm) { return core(c).setCountry(uid, cc, confirm); }
 
     @Override public OnlineLiveCounts liveCounts(Context c, String uid) {
-        if (!enabled() || !signedIn(c, uid)) return OnlineLiveCounts.EMPTY;
+        if (!enabled()) return OnlineLiveCounts.EMPTY;
+        boolean authedFriends = signedIn(c, uid) && granted(c, uid, RustendoAccount.SCOPE_FRIENDS);
+        String key = baseUrl(c) + "|" + (authedFriends ? uid : "_public");
         long now = System.currentTimeMillis();
-        CachedLive cached = LIVE_CACHE.get(uid);
+        CachedLive cached = LIVE_CACHE.get(key);
         if (cached != null && now - cached.at < LIVE_COUNTS_TTL_MS) return cached.counts;
-        OnlineLiveCounts got = core(c).fetchLiveCounts(uid);
-        LIVE_CACHE.put(uid, new CachedLive(now, got));
+        RustendoAccount acct = core(c);
+        OnlineLiveCounts got = authedFriends ? acct.fetchLiveCounts(uid) : OnlineLiveCounts.EMPTY;
+        if (got == null || (got.totalOnline == 0 && got.byTitle.isEmpty())) {
+            got = acct.fetchPublicLiveCounts();
+        }
+        LIVE_CACHE.put(key, new CachedLive(now, got));
         return got;
     }
 
@@ -645,6 +761,14 @@ public final class RustendoProvider implements OnlineProvider {
         return INSTANCE.enabled() && INSTANCE.signedIn(c, uid) && INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES);
     }
 
+    public static boolean cloudNeedsPermission(Context c, String uid) {
+        return INSTANCE.enabled() && INSTANCE.signedIn(c, uid) && !INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES);
+    }
+
+    public static void upgradePermissionsFromCloud(Activity a, String uid, Runnable onUpdated) {
+        OnlineAccount.upgradePermissions(a, INSTANCE, uid, onUpdated);
+    }
+
     public static boolean cloudSignedIn(Context c, String uid) {
         return INSTANCE.enabled() && INSTANCE.signedIn(c, uid);
     }
@@ -652,7 +776,7 @@ public final class RustendoProvider implements OnlineProvider {
     public static String cloudSubtitle(Context c, String uid) {
         if (!INSTANCE.enabled()) return "Disabled";
         if (!INSTANCE.signedIn(c, uid)) return "Sign in under Users";
-        if (!INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES)) return "Sign in again to allow saves";
+        if (!INSTANCE.granted(c, uid, RustendoAccount.SCOPE_SAVES)) return OnlineText.CLOUD_SAVES_NEEDS_PERMISSION;
         String u = INSTANCE.username(c, uid);
         return u == null || u.isEmpty() ? INSTANCE.hostLabel(c) : u + " on " + INSTANCE.hostLabel(c);
     }
@@ -673,12 +797,15 @@ public final class RustendoProvider implements OnlineProvider {
     }
 
     public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, byte[] zipBytes, String infoHeader) {
-        NextendoAccount.Outcome o = INSTANCE.core(c).uploadSave(uid, titleId, zipBytes, infoHeader);
-        return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
+        if (zipBytes == null || zipBytes.length == 0 || zipBytes.length > RustendoAccount.MAX_SAVE_BYTES) {
+            return new CloudResult<>(false, null, NextendoAccount.Outcome.REFUSED.name(), 400);
+        }
+        RustendoAccount.BinaryResult r = INSTANCE.core(c).uploadSaveResult(uid, titleId, zipBytes, infoHeader);
+        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode);
     }
 
     public static CloudResult<Void> cloudDelete(Context c, String uid, String titleId) {
-        NextendoAccount.Outcome o = INSTANCE.core(c).deleteSave(uid, titleId);
-        return new CloudResult<>(o == NextendoAccount.Outcome.OK, null, o.name(), o == NextendoAccount.Outcome.OK ? 200 : 0);
+        RustendoAccount.BinaryResult r = INSTANCE.core(c).deleteSaveResult(uid, titleId);
+        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode);
     }
 }

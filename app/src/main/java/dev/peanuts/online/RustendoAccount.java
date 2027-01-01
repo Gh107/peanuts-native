@@ -5,8 +5,10 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,6 +43,7 @@ final class RustendoAccount {
     static final String RECENT_PLAYERS_PATH = "/api/recent-players";
     static final String FRIENDS_HISTORY_PATH = "/api/friends/history";
     static final String STATUS_LIVE_PATH = "/api/status/live";
+    static final String GAMES_PATH = "/api/games";
     static final String MY_LOBBY_PATH = "/api/my-lobby";
     static final String CATALOG_PATH = RustendoCatalog.CATALOG_PATH;
     static final String JWKS_PATH = RustendoCatalog.JWKS_PATH;
@@ -53,6 +56,8 @@ final class RustendoAccount {
     static final String SCOPE_IDENTITY = "identity", SCOPE_GAME = "game", SCOPE_FRIENDS = "friends",
             SCOPE_PRESENCE = "presence", SCOPE_SAVES = "saves", SCOPE_ACTIVITY = "activity";
     static final String DEFAULT_SCOPES = "identity game friends presence saves activity";
+    static final List<String> DESIRED_SCOPES = Collections.unmodifiableList(Arrays.asList(
+            SCOPE_IDENTITY, SCOPE_GAME, SCOPE_FRIENDS, SCOPE_PRESENCE, SCOPE_SAVES, SCOPE_ACTIVITY));
 
     // Record keys
     static final String REFRESH = "refresh", SCOPE = "scope", NAME = "name", PID = "pid", FRIEND_CODE = "friendCode",
@@ -220,17 +225,126 @@ final class RustendoAccount {
         return t == null || t.isEmpty() ? null : t;
     }
 
+    static boolean validScopeToken(String s) {
+        return s != null && s.matches("[a-z0-9_.:-]{1,40}");
+    }
+
+    static List<String> parseScopeList(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return Collections.emptyList();
+        Set<String> out = new LinkedHashSet<>();
+        for (String tok : raw.trim().split("[ ,+]+")) {
+            String clean = tok.trim().toLowerCase(Locale.ROOT);
+            if (validScopeToken(clean)) out.add(clean);
+        }
+        return out.isEmpty() ? Collections.emptyList() : new ArrayList<>(out);
+    }
+
+    static List<String> grantedScopes(Map<String, Object> rec) {
+        if (rec == null || rec.isEmpty() || refreshToken(rec) == null) return Collections.emptyList();
+        if (!rec.containsKey(SCOPE)) return DESIRED_SCOPES;
+        String s = NextendoJson.str(rec, SCOPE, 1024);
+        if (s == null || s.trim().isEmpty()) return Collections.emptyList();
+        return parseScopeList(s);
+    }
+
+    List<String> missingScopes(String uid) { return missingScopes(read(uid)); }
+
+    static List<String> missingScopes(Map<String, Object> rec) {
+        if (rec == null || rec.isEmpty() || refreshToken(rec) == null) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (String scope : DESIRED_SCOPES) {
+            if (!granted(rec, scope)) out.add(scope);
+        }
+        return out;
+    }
+
     boolean granted(String uid, String scope) { return granted(read(uid), scope); }
 
     static boolean granted(Map<String, Object> rec, String scope) {
         if (rec == null || rec.isEmpty() || scope == null || scope.isEmpty() || refreshToken(rec) == null) return false;
-        String s = NextendoJson.str(rec, SCOPE, 1024);
-        String raw = s == null ? DEFAULT_SCOPES : s;
-        Set<String> have = new HashSet<>(Arrays.asList(raw.split("[ ,+]+")));
+        Set<String> have = new HashSet<>(grantedScopes(rec));
         if ("game.matchmaking".equals(scope)) return have.contains(SCOPE_GAME) || have.contains("game.matchmaking");
         if ("profil".equals(scope)) return have.contains(SCOPE_IDENTITY) || have.contains("profile") || have.contains("profil");
         if ("history".equals(scope)) return have.contains(SCOPE_ACTIVITY);
-        return have.contains(scope);
+        return have.contains(scope.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Extracts the upgradeable required scope from a {@code 403} response. Returns {@code null} for website-only
+     * {@code {"error": "insufficient_scope"}} responses without scope metadata, and for scopes outside
+     * {@link #DESIRED_SCOPES} so the app never loops asking for a scope {@code DEFAULT_SCOPES} does not request.
+     */
+    static String parseMissingScope(NextendoApi.Reply r) {
+        if (r == null || r.code != 403) return null;
+        String err = r.json == null ? "" : r.error();
+        String candidate = null;
+        if ("insufficient_scope".equals(err)) {
+            String req = NextendoJson.str(r.json, "required_scope", 64);
+            if (req != null) {
+                String clean = req.trim().toLowerCase(Locale.ROOT);
+                if (validScopeToken(clean)) candidate = clean;
+            }
+            if (candidate == null) candidate = parseWwwAuthScope(r.wwwAuth);
+        } else if (err.isEmpty()) {
+            candidate = parseWwwAuthScope(r.wwwAuth);
+        }
+        return candidate != null && DESIRED_SCOPES.contains(candidate) ? candidate : null;
+    }
+
+    /** Parses RFC 6750 {@code WWW-Authenticate: Bearer ...} auth-params safely (ignoring text inside quoted values). */
+    static String parseWwwAuthScope(String header) {
+        if (header == null || header.isEmpty()) return null;
+        String h = header.trim();
+        if (h.regionMatches(true, 0, "Bearer ", 0, 7)) h = h.substring(7);
+        boolean insufficient = false;
+        String scopeVal = null;
+        int i = 0, n = h.length();
+        while (i < n) {
+            while (i < n && (h.charAt(i) == ' ' || h.charAt(i) == '\t' || h.charAt(i) == ',')) i++;
+            int kStart = i;
+            while (i < n && h.charAt(i) != '=' && h.charAt(i) != ',' && !Character.isWhitespace(h.charAt(i))) i++;
+            String key = h.substring(kStart, i).toLowerCase(Locale.ROOT);
+            while (i < n && Character.isWhitespace(h.charAt(i))) i++;
+            if (i >= n || h.charAt(i) != '=') {
+                while (i < n && h.charAt(i) != ',') i++;
+                continue;
+            }
+            i++; // skip '='
+            while (i < n && Character.isWhitespace(h.charAt(i))) i++;
+            StringBuilder val = new StringBuilder();
+            if (i < n && h.charAt(i) == '"') {
+                i++;
+                while (i < n && h.charAt(i) != '"') {
+                    if (h.charAt(i) == '\\' && i + 1 < n) i++;
+                    val.append(h.charAt(i++));
+                }
+                if (i < n) i++;
+            } else {
+                while (i < n && h.charAt(i) != ',' && !Character.isWhitespace(h.charAt(i))) val.append(h.charAt(i++));
+            }
+            if ("error".equals(key) && "insufficient_scope".equalsIgnoreCase(val.toString().trim())) insufficient = true;
+            else if ("scope".equals(key) && scopeVal == null) scopeVal = val.toString();
+        }
+        if (!insufficient || scopeVal == null) return null;
+        for (String tok : scopeVal.trim().split("\\s+")) {
+            String clean = tok.trim().toLowerCase(Locale.ROOT);
+            if (validScopeToken(clean)) return clean;
+        }
+        return null;
+    }
+
+    private void removeCachedScope(String uid, String missingScope) {
+        if (missingScope == null || missingScope.isEmpty()) return;
+        String drop = missingScope.toLowerCase(Locale.ROOT);
+        try {
+            update(uid, false, rec -> {
+                if (refreshToken(rec) == null) return;
+                List<String> cur = new ArrayList<>(grantedScopes(rec));
+                if (cur.remove(drop)) rec.put(SCOPE, String.join(" ", cur));
+            });
+        } catch (IOException e) {
+            api.log.line(true, "rustendo scope cache update failed");
+        }
     }
 
     static Map<String, Object> game(Map<String, Object> rec) {
@@ -282,6 +396,15 @@ final class RustendoAccount {
     // ---- OAuth 2.0 + PKCE ----
 
     NextendoAccount.Answer exchange(String uid, long started, String code, String redirect, String verifier, String asked) {
+        return exchange(uid, started, code, redirect, verifier, asked, false);
+    }
+
+    /**
+     * Exchanges an authorization code for tokens. When {@code upgrade} is {@code true} (incremental OAuth consent),
+     * existing profile fields and game tokens are preserved, and {@code /oauth/revoke} is never called (on Rustendo,
+     * revoke deletes every active token for the user and client).
+     */
+    NextendoAccount.Answer exchange(String uid, long started, String code, String redirect, String verifier, String asked, boolean upgrade) {
         if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
         NextendoApi.Reply t;
         String body = NextendoAccount.form("grant_type", "authorization_code", "code", code, "client_id", api.clientId,
@@ -307,17 +430,19 @@ final class RustendoAccount {
                 rec.put(SCOPE, scope != null ? scope : asked);
                 rec.remove(REFUSED);
                 rec.remove(REFUSED_AT);
-                rec.remove(GAME);
-                rec.remove(ID_TOKEN);
-                rec.remove(ID_UNTIL);
-                rec.remove(NAME);
-                rec.remove(PID);
-                rec.remove(FRIEND_CODE);
+                if (!upgrade) {
+                    rec.remove(GAME);
+                    rec.remove(ID_TOKEN);
+                    rec.remove(ID_UNTIL);
+                    rec.remove(NAME);
+                    rec.remove(PID);
+                    rec.remove(FRIEND_CODE);
+                }
                 try { records.write(uid, rec); } catch (IOException e) { unkept = true; }
             }
         }
-        if (unkept) { revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.REFUSED); }
-        if (gone) { revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.SIGNED_OUT); }
+        if (unkept) { if (!upgrade) revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.REFUSED); }
+        if (gone) { if (!upgrade) revokeUnkept(uid, rt); return of(NextendoAccount.Outcome.SIGNED_OUT); }
         long ttl = Math.max(60, Math.min(3600, NextendoJson.num(t.json, "expires_in", 3600)));
         access.put(uid, new Access(at, api.now() + ttl * 1000, started));
         return new NextendoAccount.Answer(NextendoAccount.Outcome.OK, t, at);
@@ -389,13 +514,23 @@ final class RustendoAccount {
         NextendoAccount.Answer t = token(uid, null);
         if (!t.ok()) return t;
         NextendoAccount.Answer r = once(method, path, t.token, form, json);
-        if (r.code() != 401) return r;
-        NextendoAccount.Answer t2 = token(uid, t.token);
-        if (!t2.ok()) return t2;
-        r = once(method, path, t2.token, form, json);
-        if (r.code() != 401) return r;
-        access.remove(uid);
-        return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGN_IN_AGAIN, r.reply, null);
+        if (r.code() == 401) {
+            NextendoAccount.Answer t2 = token(uid, t.token);
+            if (!t2.ok()) return t2;
+            r = once(method, path, t2.token, form, json);
+            if (r.code() == 401) {
+                access.remove(uid);
+                return new NextendoAccount.Answer(NextendoAccount.Outcome.SIGN_IN_AGAIN, r.reply, null);
+            }
+        }
+        if (r.code() == 403) {
+            String missing = parseMissingScope(r.reply);
+            if (missing != null) {
+                removeCachedScope(uid, missing);
+                return NextendoAccount.Answer.missingPermission(r.reply, missing);
+            }
+        }
+        return r;
     }
 
     NextendoAccount.Answer once(String method, String path, String bearer, String form, String json) {
@@ -480,7 +615,19 @@ final class RustendoAccount {
         long pid = NextendoJson.num(j, "pid", 0);
         String fc = NextendoJson.str(j, "friend_code", 32);
         String cc = NextendoJson.str(j, "country", 2);
+        boolean hasScopes = j.get("scopes") instanceof List<?>;
+        String syncedScopes = null;
+        if (hasScopes) {
+            Set<String> cleaned = new LinkedHashSet<>();
+            for (Object item : (List<?>) j.get("scopes")) {
+                if (!(item instanceof String)) continue;
+                String tok = ((String) item).trim().toLowerCase(Locale.ROOT);
+                if (validScopeToken(tok)) cleaned.add(tok);
+            }
+            syncedScopes = String.join(" ", cleaned);
+        }
         String finalName = name;
+        String finalScopes = syncedScopes;
         try {
             synchronized (write) {
                 if (gen(uid) != started) return of(NextendoAccount.Outcome.SIGNED_OUT);
@@ -489,6 +636,7 @@ final class RustendoAccount {
                     if (pid > 0) rec.put(PID, pid);
                     if (fc != null && fc.matches("[A-Z0-9-]{1,32}")) rec.put(FRIEND_CODE, fc);
                     if (cc != null && cc.matches("[A-Za-z]{2}")) rec.put(COUNTRY, cc.toUpperCase(Locale.ROOT));
+                    if (hasScopes) rec.put(SCOPE, finalScopes);
                 });
             }
         } catch (IOException e) { return of(NextendoAccount.Outcome.REFUSED); }
@@ -698,6 +846,13 @@ final class RustendoAccount {
         return OnlineLiveCounts.parseRustendo(a.reply.json);
     }
 
+    /** Public live player counts from {@code GET /api/games} (no authentication required). */
+    OnlineLiveCounts fetchPublicLiveCounts() {
+        NextendoAccount.Answer a = once("GET", GAMES_PATH, null, null, null);
+        if (a.reply == null || !a.reply.okArray()) return OnlineLiveCounts.EMPTY;
+        return OnlineLiveCounts.parseRustendoGames(a.reply.array);
+    }
+
     OnlineLobby fetchMyLobby(String uid) {
         if (!granted(uid, SCOPE_GAME)) return OnlineLobby.NONE;
         NextendoAccount.Answer a = authed(uid, "GET", MY_LOBBY_PATH, null, null);
@@ -860,11 +1015,16 @@ final class RustendoAccount {
         final int httpCode;
         final byte[] data;
         final String info;
+        final String requiredScope;
         BinaryResult(NextendoAccount.Outcome outcome, int httpCode, byte[] data, String info) {
+            this(outcome, httpCode, data, info, null);
+        }
+        BinaryResult(NextendoAccount.Outcome outcome, int httpCode, byte[] data, String info, String requiredScope) {
             this.outcome = outcome;
             this.httpCode = httpCode;
             this.data = data;
             this.info = info;
+            this.requiredScope = requiredScope;
         }
         boolean ok() { return outcome == NextendoAccount.Outcome.OK && data != null; }
     }
@@ -916,7 +1076,18 @@ final class RustendoAccount {
             }
             if (r.code == 429) return new BinaryResult(NextendoAccount.Outcome.WAITING, 429, null, null);
             if (r.code == 401) return new BinaryResult(NextendoAccount.Outcome.SIGNED_OUT, 401, null, null);
-            if (r.code == 403) return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
+            if (r.code == 403) {
+                NextendoApi.Reply errReply = new NextendoApi.Reply(403, r.errorJson, null, r.wwwAuth);
+                String missing = parseMissingScope(errReply);
+                if (missing != null) {
+                    removeCachedScope(uid, missing);
+                    return new BinaryResult(NextendoAccount.Outcome.MISSING_PERMISSION, 403, null, null, missing);
+                }
+                if (r.errorJson != null && "insufficient_scope".equals(errReply.error())) {
+                    return new BinaryResult(NextendoAccount.Outcome.REFUSED, 403, null, null);
+                }
+                return new BinaryResult(NextendoAccount.Outcome.NOT_GRANTED, 403, null, null);
+            }
             if (r.code >= 500) return new BinaryResult(NextendoAccount.Outcome.UNAVAILABLE, r.code, null, null);
             if (!r.ok()) return new BinaryResult(NextendoAccount.Outcome.REFUSED, r.code, null, null);
             return new BinaryResult(NextendoAccount.Outcome.OK, r.code, r.body, r.infoHeader);
@@ -932,14 +1103,22 @@ final class RustendoAccount {
         return callSaveBytes(uid, "GET", titleId, null, null);
     }
 
-    NextendoAccount.Outcome uploadSave(String uid, String titleId, byte[] zipBytes, String infoHeader) {
+    BinaryResult uploadSaveResult(String uid, String titleId, byte[] zipBytes, String infoHeader) {
         if (zipBytes == null || zipBytes.length == 0 || zipBytes.length > MAX_SAVE_BYTES) {
-            return NextendoAccount.Outcome.REFUSED;
+            return new BinaryResult(NextendoAccount.Outcome.REFUSED, 400, null, null);
         }
-        return callSaveBytes(uid, "PUT", titleId, zipBytes, infoHeader).outcome;
+        return callSaveBytes(uid, "PUT", titleId, zipBytes, infoHeader);
+    }
+
+    NextendoAccount.Outcome uploadSave(String uid, String titleId, byte[] zipBytes, String infoHeader) {
+        return uploadSaveResult(uid, titleId, zipBytes, infoHeader).outcome;
+    }
+
+    BinaryResult deleteSaveResult(String uid, String titleId) {
+        return callSaveBytes(uid, "DELETE", titleId, null, null);
     }
 
     NextendoAccount.Outcome deleteSave(String uid, String titleId) {
-        return callSaveBytes(uid, "DELETE", titleId, null, null).outcome;
+        return deleteSaveResult(uid, titleId).outcome;
     }
 }

@@ -35,6 +35,9 @@ final class HistoryPage {
     private static void load(Activity a, OnlineProvider provider, LinearLayout body, String uid, Runnable again) {
         Context app = a.getApplicationContext();
         FriendsPage.read(a, provider, body, uid, again, "pn-online-history", () -> {
+            if (provider.supportsIncrementalConsent() && !provider.granted(app, uid, RustendoAccount.SCOPE_ACTIVITY)) {
+                return () -> FriendsPage.missingPermissionCard(a, provider, body, uid, RustendoAccount.SCOPE_ACTIVITY, again);
+            }
             NextendoAccount.Answer r = provider.playHistory(app, uid);
             if (!r.ok()) return () -> FriendsPage.trouble(a, provider, body, uid, r, again);
             List<NextendoHistory.Played> played = NextendoHistory.parse(r.reply.json);

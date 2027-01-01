@@ -137,6 +137,13 @@ final class OnlineServicesPage {
             meta.addView(savesPill, savesLp);
         }
         PUi.add(card, meta, 10, PUi.wrap());
+        if (s.connected && p.supportsIncrementalConsent()) {
+            List<String> missing = p.missingScopes(a, u.uid);
+            if (!missing.isEmpty() && !p.permissionNoticeDismissed(a, u.uid, missing)) {
+                TextView permPill = pill(a, OnlineText.PERMISSIONS_AVAILABLE, R.color.pn_text_2, false);
+                PUi.add(card, permPill, 6, PUi.wrap());
+            }
+        }
 
         String attribution = p.attributionLine();
         if (attribution != null && !attribution.isEmpty()) {

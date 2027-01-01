@@ -178,6 +178,25 @@ class Wiring(unittest.TestCase):
         self.assertIn('activeProvider.envLines(a, uid, title)', p)
         self.assertIn('if (p.signedIn(c, u.uid)) uids.add(u.uid);', p)
 
+    def test_incremental_consent_wiring(self):
+        oa = src(ONLINE / 'OnlineAccount.java')
+        self.assertIn('public static void upgradePermissions(', oa)
+        self.assertIn('static void showPermissionsSheet(', oa)
+        self.assertNotIn('new AlertDialog.Builder', oa, 'use Sheet, never AlertDialog.Builder')
+        rp = src(ONLINE / 'RustendoProvider.java')
+        self.assertIn('public boolean supportsIncrementalConsent() { return true; }', rp)
+        self.assertIn('exchangeInFront(acct, uid, started, answer.code, si.redirect, si.verifier, true)', rp)
+        upgrade = rp[rp.index('    private String runUpgrade('):rp.index('    private static NextendoAccount.Answer exchangeInFront(')]
+        self.assertNotIn('revoke', upgrade, 'upgrade path must never call /oauth/revoke')
+        self.assertIn('missingPermissionCard(', src(ONLINE / 'FriendsPage.java'))
+        self.assertIn('FriendsPage.missingPermissionCard(', src(ONLINE / 'HistoryPage.java'))
+        self.assertIn('OnlineAccount.showPermissionsSheet(', src(ONLINE / 'AccountPage.java'))
+        self.assertIn('OnlineText.PERMISSIONS_AVAILABLE', src(ONLINE / 'OnlineServicesPage.java'))
+        self.assertIn('permissionCard(', src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java'))
+        self.assertNotIn('dev.peanuts.online', src(APP / 'main/java/dev/peanuts/cloud/CloudSavesHubPage.java'), 'CloudSavesHubPage stays decoupled via CloudSaveBackend')
+        for f in ONLINE.glob('*.java'):
+            self.assertNotIn('new AlertDialog.Builder', src(f), f.name + ' must use Sheet')
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):

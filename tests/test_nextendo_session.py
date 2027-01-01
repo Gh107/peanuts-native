@@ -73,7 +73,8 @@ class Sources(unittest.TestCase):
         self.assertIn('for (int i = 0; i < 2; i++) if (choices(app).edit().remove(SHOW_PLAYING + uid).commit()) return;', reset[:reset.index('\n    }\n')], 'the commit is checked, and tried once more')
         self.assertNotIn('SHOW_PLAYING', src(ONLINE / 'NextendoAccount.java') + src(ONLINE / 'NextendoStore.java'), 'not in the account record')
         p = src(ONLINE / 'AccountPage.java')
-        self.assertIn('if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> provider.showPlaying(a, uid, on));', p)
+        self.assertIn('if (hasPresence) switchLine(social, a, OnlineText.SHOW_PLAYING, provider.showPlaying(a, uid), on -> {', p)
+        self.assertIn('return provider.showPlaying(a, uid, on);', p)
 
     def test_a_renewed_token_reaches_the_host(self):
         b = src(ONLINE / 'OnlineBeat.java')

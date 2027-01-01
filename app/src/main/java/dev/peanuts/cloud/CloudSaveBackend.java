@@ -42,6 +42,12 @@ public interface CloudSaveBackend {
 
     boolean enabled();
     boolean configured(Context c, String uid);
+    default boolean needsPermission(Context c, String uid) { return false; }
+    default String permissionTitle() { return CloudSaveText.TITLE; }
+    default String permissionMessage() { return ""; }
+    default String permissionDetail() { return ""; }
+    default String permissionAction() { return ""; }
+    default void requestPermission(android.app.Activity a, String uid, Runnable onUpdated) {}
     Set<CloudSaveCapability> capabilities();
     default boolean has(CloudSaveCapability cap) { return capabilities().contains(cap); }
     long maxSaveBytes();
