@@ -540,9 +540,9 @@ struct CandidateEntry {
     source: &'static str,
 }
 
-fn load_pnk_overlay_entries(
-    pnk_path: &Path,
-) -> Result<(Option<u64>, Vec<CandidateEntry>, Vec<BymlScaleSpec>), String> {
+type LoadedPnkOverlay = (Option<u64>, Vec<CandidateEntry>, Vec<BymlScaleSpec>);
+
+fn load_pnk_overlay_entries(pnk_path: &Path) -> Result<LoadedPnkOverlay, String> {
     let meta =
         fs::metadata(pnk_path).map_err(|e| format!("stat .pnk {}: {e}", pnk_path.display()))?;
     if !meta.is_file() {

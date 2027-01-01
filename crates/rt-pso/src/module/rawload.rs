@@ -2306,10 +2306,10 @@ mod tests {
         w[d0 + 4] = hdr(4, OP_DECORATE);
         if extra_kept_store {
             // Add interface %out1 cleanly already done above; %in0 = 22 is read by kept store.
-            w[ep] = hdr(8, OP_ENTRY_POINT);
-            w.splice(ep + 7..ep + 7, [22]);
             let d_in = d0 + 8;
             w.splice(d_in..d_in, [hdr(4, OP_DECORATE), 22, DEC_LOCATION, 0]);
+            w[ep] = hdr(8, OP_ENTRY_POINT);
+            w.splice(ep + 7..ep + 7, [22]);
         }
         w.extend_from_slice(&[
             hdr(2, OP_TYPE_VOID), 2,
