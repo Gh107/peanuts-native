@@ -131,7 +131,7 @@ public final class RoomCode {
         if (code == null) return null;
         StringBuilder out = new StringBuilder();
         for (char c : code.toUpperCase(Locale.ROOT).toCharArray()) {
-            if (c == ' ' || c == '-') continue;
+            if (Character.isSpaceChar(c) || c == '-' || c == '\u2010' || c == '\u2011') continue;
             if (c == 'O') c = '0';
             else if (c == 'I' || c == 'L') c = '1';
             if (B32.indexOf(c) < 0) return null;
