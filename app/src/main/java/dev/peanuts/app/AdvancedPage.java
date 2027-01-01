@@ -1,287 +1,738 @@
 package dev.peanuts.app;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.CompoundButton;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.Switch;
+import android.widget.Space;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import dev.peanuts.ui.Feel;
+import dev.peanuts.ui.PUi;
+import dev.peanuts.ui.Sheet;
+import dev.peanuts.ui.ThemeParts;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Settings > Advanced and a game's Advanced page: a full page (MainActivity.openAdvanced puts it in place of the page it was opened from; Back returns). Every row is the
- * same shape: its name, one line "Try this if ...", one line "Auto: ...", and a row of chips (Auto, then its values), one tap to set. A toggle, a short choice and a number with
- * presets are chips; any other number, and the developer rows' text, open a small dialog. The list shows the rows a player may set that are measured; "Experimental" adds the
- * rest, "Dev" the rows a launcher control owns and the developer rows by area. A search shows at most AdvancedTable.SEARCH_MAX rows.
+ * Settings > Developer > Advanced and per-game Advanced pages.
+ * Provides a sticky-feel top search bar (first EditText in the view tree for AdvancedPort.firstEdit),
+ * category filter chips, a Standard/Experimental/Developer scope selector, quick profiles with
+ * diff preview, active override summary with Copy/Export/Import/Reset all, and a responsive
+ * 1-column (portrait) or 2-column (600 dp+ landscape/tablet) grid of AdvancedRowView cards.
  */
 final class AdvancedPage {
     private AdvancedPage() {}
 
-    private static boolean dev, experimental;   // the two switches, kept while the launcher runs
-    private static final java.util.Set<String> open = new java.util.HashSet<>();   // areas the player opened (Dev), kept while the launcher runs
+    private static final int MODE_STANDARD = 0;
+    private static final int MODE_EXPERIMENTAL = 1;
+    private static final int MODE_DEVELOPER = 2;
+    private static final int WIDE_DP = 600;
+    private static final int DEV_PAGE_SIZE = 50;
 
-    /** Opens the page over the current one (titleId null: Settings' page for every game; else that game's, name for its title) */
-    static void show(MainActivity a, String titleId, String name, Runnable done) { a.openAdvanced(titleId, name); }
+    private static final String[] CHIP_ORDER = {"All", "Active", "Graphics", "Memory", "Shaders", "Pacing", "Diagnostics"};
+    private static final String[] SCOPE_LABELS = {"Standard", "Experimental", "Developer"};
 
-    /** The page's content (MainActivity.build): header with Back, search, the two switches, the list */
-    static void build(MainActivity a, LinearLayout content, String titleId, String name, Runnable back) {
-        List<AdvancedTable.Row> rows = AdvancedSettings.table(a);
-        List<AdvancedTable.Row> latency = AdvancedTable.visible(rows, titleId, false, "latency");
-        LinearLayout list = new LinearLayout(a);
-        list.setOrientation(LinearLayout.VERTICAL);
-        Runnable[] fill = new Runnable[1];
-        TextView reset = pill(a, "Reset all", v -> Ui.confirmDanger(a, "Reset all", titleId == null ? "Every row you set under Advanced goes back to Auto, for every game." : "Every row you set for " + name + " goes back to Auto.",
-                "Reset all", () -> { AdvancedSettings.resetAll(a, titleId); fill[0].run(); }));
-        content.addView(Ui.header(a, Ui.back(a, v -> back.run()), "Advanced", name, reset));
-        Ui.add(content, Ui.small(a, titleId == null ? "Every switch starts at Auto: nothing is written and the app decides. A change applies at the next start; a line in env.txt or Extra environment wins."
-                : "For " + name + " only; these win over Settings > Advanced. Auto writes nothing. A change applies at the next start."), 6);
-        EditText q = new EditText(a);
-        q.setHint("Search a name, a symptom or DM_...");
-        q.setTextSize(15);
-        q.setSingleLine(true);
-        q.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        Ui.add(content, q, 8);
-        LinearLayout sw = new LinearLayout(a);
-        sw.setOrientation(LinearLayout.HORIZONTAL);
-        Switch exp = new Switch(a), dv = new Switch(a);
-        exp.setText("Experimental  ");
-        dv.setText("Developer  ");
-        exp.setChecked(experimental);
-        dv.setChecked(dev);
-        sw.addView(exp, Ui.wrap());
-        sw.addView(dv, Ui.wrap());
-        Ui.add(content, sw, 4);
-        Ui.add(content, list, 4);
-        fill[0] = () -> {
-            list.removeAllViews();
-            String query = q.getText().toString().trim();
-            List<AdvancedTable.Row> hits = query.isEmpty() ? null : AdvancedTable.visible(rows, titleId, dev, query);
-            boolean showGuide = hits == null ? experimental && !dev : !Collections.disjoint(hits, latency);
-            if (showGuide && !latency.isEmpty())
-                Ui.add(list, pill(a, "Compare input lag settings", v -> compareLatency(a, latency)), 8, Ui.wrap());
-            if (hits != null) {
-                if (hits.isEmpty()) list.addView(note(a, "Nothing matches" + (dev ? "." : ". Turn on Developer to search every switch.")));
-                for (AdvancedTable.Row r : hits) list.addView(row(a, r, titleId));
-            } else if (dev) areas(a, list, rows, titleId, fill[0]);
-            else common(a, list, rows, titleId);
-        };
-        q.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
-            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { fill[0].run(); }
-        });
-        exp.setOnCheckedChangeListener((CompoundButton b, boolean on) -> { experimental = on; fill[0].run(); });
-        dv.setOnCheckedChangeListener((CompoundButton b, boolean on) -> { dev = on; fill[0].run(); });
-        fill[0].run();
+    private static int mode = MODE_STANDARD;
+    private static String selectedCategory = "All";
+    private static int devVisibleLimit = DEV_PAGE_SIZE;
+
+    /** Opens the page over the current one (titleId null: global Settings page; else that game's). */
+    static void show(MainActivity a, String titleId, String name, Runnable done) {
+        a.openAdvanced(titleId, name);
     }
 
-    /** Use the same symptoms and labels as the switches, including in a single game's settings. */
+    /** Builds the Advanced page inside MainActivity's scrolling column. */
+    static void build(MainActivity a, LinearLayout content, String titleId, String name, Runnable back) {
+        List<AdvancedTable.Row> rows = AdvancedSettings.table(a);
+        Map<String, String> meanings = AdvancedSettings.meanings(a);
+        Map<String, String> envSources = AdvancedSettings.envSourceMap(a, titleId);
+        List<AdvancedTable.Row> latency = AdvancedTable.visible(rows, titleId, false, "latency");
+        boolean wide = a.getResources().getConfiguration().screenWidthDp >= WIDE_DP;
+        String scopeName = titleId == null ? "Global" : (name == null || name.isEmpty() ? titleId : name);
+
+        Runnable[] refreshList = new Runnable[1];
+        Runnable[] refreshSummary = new Runnable[1];
+
+        // Header: Back, title, scope subtitle in separate view, Profiles action pill.
+        TextView profilesBtn = headerPill(a, "Profiles", v -> openProfilesSheet(a, rows, titleId, scopeName, () -> {
+            refreshSummary[0].run();
+            refreshList[0].run();
+        }));
+        content.addView(PUi.header(a, PUi.back(a, v -> back.run()), "Advanced", scopeName, profilesBtn));
+
+        String intro = titleId == null
+                ? "Overrides apply to every game. Switches marked Live apply right away, others at next launch. Lines in env.txt or Extra environment take priority."
+                : "Overrides apply to " + scopeName + " and take priority over Global. Lines in env.txt or Extra environment take priority.";
+        PUi.add(content, PUi.small(a, intro), 6);
+
+        // Search bar: MUST remain the first EditText in the view tree for AdvancedPort.firstEdit().
+        LinearLayout searchBar = PUi.row(a);
+        searchBar.setMinimumHeight(PUi.dp(a, 48));
+        searchBar.setPadding(PUi.dp(a, 14), 0, PUi.dp(a, 8), 0);
+        searchBar.setBackground(ThemeParts.surface(
+                a,
+                ThemeParts.Part.FIELD,
+                PUi.col(a, R.color.pn_card),
+                PUi.dp(a, 999),
+                PUi.col(a, R.color.pn_card_stroke),
+                PUi.dp(a, 1)));
+
+        ImageView searchIcon = new ImageView(a);
+        searchIcon.setImageDrawable(PUi.icon(a, R.drawable.ic_search, R.color.pn_text_2));
+        searchIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams siLp = new LinearLayout.LayoutParams(PUi.dp(a, 20), PUi.dp(a, 20));
+        siLp.setMarginEnd(PUi.dp(a, 10));
+        searchBar.addView(searchIcon, siLp);
+
+        EditText searchInput = new EditText(a);
+        searchInput.setHint("Search settings, symptoms, or switch names");
+        searchInput.setTextSize(15);
+        searchInput.setTextColor(PUi.col(a, R.color.pn_text));
+        searchInput.setHintTextColor(PUi.col(a, R.color.pn_text_2));
+        searchInput.setBackground(null);
+        searchInput.setSingleLine(true);
+        searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchInput.setMinHeight(PUi.dp(a, 44));
+        searchBar.addView(searchInput, PUi.weight());
+
+        ImageView clearBtn = new ImageView(a);
+        clearBtn.setImageDrawable(PUi.icon(a, R.drawable.ic_close, R.color.pn_text_2));
+        clearBtn.setScaleType(ImageView.ScaleType.CENTER);
+        clearBtn.setContentDescription("Clear search");
+        clearBtn.setClickable(true);
+        clearBtn.setFocusable(true);
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setBackground(ThemeParts.pressable(a, ThemeParts.Part.PILL, Color.TRANSPARENT, PUi.dp(a, 999), 0, 0));
+        clearBtn.setOnClickListener(Feel.button(v -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
+        }));
+        searchBar.addView(clearBtn, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
+        PUi.add(content, searchBar, 10);
+
+        // Horizontal category chip strip.
+        HorizontalScrollView chipScroll = new HorizontalScrollView(a);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout chipRow = PUi.row(a);
+        chipRow.setPadding(0, PUi.dp(a, 2), 0, PUi.dp(a, 2));
+        LinearLayout[] chipViews = new LinearLayout[CHIP_ORDER.length];
+        TextView[] chipLabels = new TextView[CHIP_ORDER.length];
+        TextView[] activeBadgeHolder = new TextView[1];
+
+        Runnable[] styleChips = new Runnable[1];
+        for (int i = 0; i < CHIP_ORDER.length; i++) {
+            final String cat = CHIP_ORDER[i];
+            LinearLayout chip = PUi.row(a);
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setMinimumHeight(PUi.dp(a, 36));
+            chip.setPadding(PUi.dp(a, 14), PUi.dp(a, 6), PUi.dp(a, 14), PUi.dp(a, 6));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+
+            TextView lbl = PUi.text(a, cat, 13, R.color.pn_text, 700);
+            lbl.setSingleLine(true);
+            chip.addView(lbl, PUi.wrap());
+
+            if ("Active".equals(cat)) {
+                TextView badge = PUi.text(a, "0", 11, R.color.pn_on_primary, 700);
+                badge.setPadding(PUi.dp(a, 6), PUi.dp(a, 1), PUi.dp(a, 6), PUi.dp(a, 1));
+                badge.setVisibility(View.GONE);
+                LinearLayout.LayoutParams blp = PUi.wrap();
+                blp.setMarginStart(PUi.dp(a, 6));
+                chip.addView(badge, blp);
+                activeBadgeHolder[0] = badge;
+            }
+
+            chip.setOnClickListener(Feel.button(v -> {
+                if (!selectedCategory.equals(cat)) {
+                    selectedCategory = cat;
+                    devVisibleLimit = DEV_PAGE_SIZE;
+                    styleChips[0].run();
+                    refreshList[0].run();
+                }
+            }));
+            LinearLayout.LayoutParams clp = PUi.wrap();
+            if (i > 0) clp.setMarginStart(PUi.dp(a, 8));
+            chipRow.addView(chip, clp);
+            chipViews[i] = chip;
+            chipLabels[i] = lbl;
+        }
+        chipScroll.addView(chipRow);
+        PUi.add(content, chipScroll, 10);
+
+        styleChips[0] = () -> {
+            int activeCount = AdvancedSettings.count(a, titleId);
+            for (int i = 0; i < CHIP_ORDER.length; i++) {
+                boolean on = CHIP_ORDER[i].equals(selectedCategory);
+                chipViews[i].setSelected(on);
+                chipViews[i].setBackground(ThemeParts.pressable(
+                        a,
+                        on ? ThemeParts.Part.PRIMARY : ThemeParts.Part.PILL,
+                        PUi.col(a, on ? R.color.pn_primary : R.color.pn_tint),
+                        PUi.dp(a, 999),
+                        PUi.col(a, on ? R.color.pn_primary : R.color.pn_card_stroke),
+                        PUi.dp(a, 1)));
+                chipLabels[i].setTextColor(PUi.col(a, on ? R.color.pn_on_primary : R.color.pn_text));
+            }
+            TextView badge = activeBadgeHolder[0];
+            if (badge != null) {
+                if (activeCount > 0) {
+                    boolean activeOn = "Active".equals(selectedCategory);
+                    badge.setText(String.valueOf(activeCount));
+                    badge.setTextColor(PUi.col(a, activeOn ? R.color.pn_primary : R.color.pn_on_primary));
+                    badge.setBackground(ThemeParts.surface(
+                            a,
+                            ThemeParts.Part.PILL,
+                            PUi.col(a, activeOn ? R.color.pn_on_primary : R.color.pn_primary),
+                            PUi.dp(a, 999),
+                            0,
+                            0));
+                    badge.setVisibility(View.VISIBLE);
+                } else {
+                    badge.setVisibility(View.GONE);
+                }
+            }
+        };
+
+        // Scope selector replacing raw Switch widgets (Standard, Experimental, Developer).
+        PUi.Segmented scopeSeg = new PUi.Segmented(a, SCOPE_LABELS, mode, idx -> {
+            mode = idx;
+            devVisibleLimit = DEV_PAGE_SIZE;
+            refreshList[0].run();
+        });
+        PUi.add(content, scopeSeg, 10);
+
+        // Top summary + Quick Profiles strip (2-column side by side on >= 600 dp).
+        LinearLayout topStrip = new LinearLayout(a);
+        topStrip.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(content, topStrip, 12);
+
+        // Grid / list container.
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(content, list, 12);
+
+        refreshSummary[0] = () -> {
+            styleChips[0].run();
+            topStrip.removeAllViews();
+            Map<String, String[]> active = AdvancedSettings.active(a, titleId, GameActivity.PROTECTED);
+            int gameCount = 0;
+            int globalCount = 0;
+            for (String[] entry : active.values()) {
+                if ("game".equals(entry[1])) gameCount++;
+                else globalCount++;
+            }
+            int envTxtCount = 0;
+            int extraCount = 0;
+            for (String src : envSources.values()) {
+                if ("env.txt".equals(src)) envTxtCount++;
+                else extraCount++;
+            }
+            boolean hasSummary = !active.isEmpty() || envTxtCount > 0 || extraCount > 0;
+            View summaryCard = hasSummary
+                    ? buildSummaryCard(a, titleId, scopeName, active.size(), gameCount, globalCount, envTxtCount, extraCount, () -> {
+                        refreshSummary[0].run();
+                        refreshList[0].run();
+                    })
+                    : null;
+            View quickCard = buildQuickProfilesCard(a, rows, titleId, scopeName, !hasSummary, () -> {
+                refreshSummary[0].run();
+                refreshList[0].run();
+            });
+
+            if (summaryCard != null && wide) {
+                LinearLayout pair = PUi.row(a);
+                pair.setBaselineAligned(false);
+                LinearLayout.LayoutParams lpLeft = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.35f);
+                lpLeft.setMarginEnd(PUi.dp(a, 12));
+                pair.addView(summaryCard, lpLeft);
+                LinearLayout.LayoutParams lpRight = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                pair.addView(quickCard, lpRight);
+                topStrip.addView(pair, PUi.fill());
+            } else {
+                if (summaryCard != null) {
+                    topStrip.addView(summaryCard, PUi.fill());
+                    PUi.add(topStrip, quickCard, 10);
+                } else {
+                    topStrip.addView(quickCard, PUi.fill());
+                }
+            }
+        };
+
+        refreshList[0] = () -> {
+            list.removeAllViews();
+            String query = searchInput.getText().toString().trim();
+            clearBtn.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+
+            boolean allowDev = mode == MODE_DEVELOPER;
+            List<AdvancedTable.Row> baseHits = AdvancedTable.visible(rows, titleId, allowDev, query);
+            List<AdvancedTable.Row> filtered = filterRows(a, baseHits, titleId, envSources, query);
+
+            boolean showLatency = !latency.isEmpty() && (
+                    (!query.isEmpty() && !Collections.disjoint(filtered, latency))
+                    || (query.isEmpty() && mode != MODE_STANDARD && ("All".equals(selectedCategory) || "Pacing".equals(selectedCategory))));
+            if (showLatency) {
+                Button compareBtn = PUi.button(a, "Compare input lag settings", PUi.Kind.TONAL, Feel.button(v -> compareLatency(a, latency)));
+                PUi.add(list, compareBtn, 0, PUi.wrap());
+            }
+
+            if (filtered.isEmpty()) {
+                LinearLayout empty = PUi.card(a);
+                String msg;
+                if (!query.isEmpty() && !"All".equals(selectedCategory) && !baseHits.isEmpty()) {
+                    msg = "No matches in " + selectedCategory + ". There are " + baseHits.size() + " matches in other categories.";
+                } else if (!query.isEmpty()) {
+                    msg = allowDev ? "No switches match your search." : "No matches in this scope. Select Developer to search every switch.";
+                } else if ("Active".equals(selectedCategory)) {
+                    msg = "No active overrides yet.";
+                } else if (mode == MODE_STANDARD) {
+                    msg = "No standard switches in " + selectedCategory + ". Select Experimental or Developer to see more.";
+                } else {
+                    msg = "No switches in " + selectedCategory + ".";
+                }
+                empty.addView(PUi.body(a, msg));
+                if (!query.isEmpty() && !"All".equals(selectedCategory) && !baseHits.isEmpty()) {
+                    Button showAll = PUi.button(a, "Show all categories", PUi.Kind.TONAL, Feel.button(v -> {
+                        selectedCategory = "All";
+                        styleChips[0].run();
+                        refreshList[0].run();
+                    }));
+                    PUi.add(empty, showAll, 10, PUi.wrap());
+                }
+                PUi.add(list, empty, list.getChildCount() > 0 ? 10 : 0);
+                return;
+            }
+
+            int total = filtered.size();
+            boolean capDevList = allowDev && query.isEmpty() && !"Active".equals(selectedCategory) && total > devVisibleLimit;
+            List<AdvancedTable.Row> toRender = capDevList ? filtered.subList(0, devVisibleLimit) : filtered;
+
+            if (wide) {
+                for (int i = 0; i < toRender.size(); i += 2) {
+                    LinearLayout rowPair = PUi.row(a);
+                    rowPair.setBaselineAligned(false);
+                    AdvancedTable.Row left = toRender.get(i);
+                    LinearLayout.LayoutParams lpL = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                    lpL.setMarginEnd(PUi.dp(a, 12));
+                    rowPair.addView(new AdvancedRowView(a, left, titleId, scopeName, meanings, envSources.get(left.name), refreshSummary[0]), lpL);
+
+                    LinearLayout.LayoutParams lpR = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                    if (i + 1 < toRender.size()) {
+                        AdvancedTable.Row right = toRender.get(i + 1);
+                        rowPair.addView(new AdvancedRowView(a, right, titleId, scopeName, meanings, envSources.get(right.name), refreshSummary[0]), lpR);
+                    } else {
+                        rowPair.addView(new Space(a), lpR);
+                    }
+                    PUi.add(list, rowPair, list.getChildCount() > 0 ? 12 : 0);
+                }
+            } else {
+                for (AdvancedTable.Row r : toRender) {
+                    AdvancedRowView card = new AdvancedRowView(a, r, titleId, scopeName, meanings, envSources.get(r.name), refreshSummary[0]);
+                    PUi.add(list, card, list.getChildCount() > 0 ? 10 : 0);
+                }
+            }
+
+            if (capDevList) {
+                int remaining = total - toRender.size();
+                Button more = PUi.button(a, "Show " + Math.min(DEV_PAGE_SIZE, remaining) + " more (" + remaining + " left)", PUi.Kind.TONAL, Feel.button(v -> {
+                    devVisibleLimit += DEV_PAGE_SIZE;
+                    refreshList[0].run();
+                }));
+                PUi.add(list, more, 12);
+            }
+        };
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                devVisibleLimit = DEV_PAGE_SIZE;
+                refreshList[0].run();
+            }
+        });
+
+        refreshSummary[0].run();
+        refreshList[0].run();
+    }
+
+    private static List<AdvancedTable.Row> filterRows(
+            Context c,
+            List<AdvancedTable.Row> base,
+            String titleId,
+            Map<String, String> envSources,
+            String query) {
+        List<AdvancedTable.Row> out = new ArrayList<>();
+        boolean searching = !query.isEmpty();
+        for (AdvancedTable.Row r : base) {
+            if (!searching) {
+                if (mode == MODE_STANDARD && (!r.editable() || r.developer() || r.experimental())) continue;
+                if (mode == MODE_EXPERIMENTAL && (!r.editable() || r.developer())) continue;
+            }
+            if ("Active".equals(selectedCategory)) {
+                boolean hasLocal = AdvancedSettings.own(c, r.name, titleId) != null;
+                boolean hasGlobal = titleId != null && AdvancedSettings.own(c, r.name, null) != null;
+                boolean hasEnv = envSources.containsKey(r.name);
+                if (!hasLocal && !hasGlobal && !hasEnv) continue;
+            } else if (!"All".equals(selectedCategory)) {
+                if (!selectedCategory.equals(AdvancedTable.category(r))) continue;
+            }
+            out.add(r);
+        }
+        return out;
+    }
+
+    private static View buildSummaryCard(
+            MainActivity a,
+            String titleId,
+            String scopeName,
+            int totalActive,
+            int gameCount,
+            int globalCount,
+            int envTxtCount,
+            int extraCount,
+            Runnable refresh) {
+        LinearLayout card = PUi.card(a);
+        String headline = totalActive == 0
+                ? "No active Advanced overrides"
+                : totalActive == 1 ? "1 active override" : totalActive + " active overrides";
+        card.addView(PUi.heading(a, headline));
+
+        // Source chips in separate views (no separator glyphs).
+        AdvancedRowView.FlowLayout sources = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 6));
+        if (gameCount > 0) sources.addView(sourceChip(a, "Game", gameCount, R.color.pn_on_primary, R.color.pn_primary));
+        if (globalCount > 0) sources.addView(sourceChip(a, "Global", globalCount, R.color.pn_accent, R.color.pn_tint));
+        if (envTxtCount > 0) sources.addView(sourceChip(a, "env.txt", envTxtCount, R.color.pn_danger, R.color.pn_danger_tint));
+        if (extraCount > 0) sources.addView(sourceChip(a, "Extra environment", extraCount, R.color.pn_danger, R.color.pn_danger_tint));
+        if (sources.getChildCount() > 0) {
+            LinearLayout.LayoutParams sp = PUi.fill();
+            sp.topMargin = PUi.dp(a, 8);
+            card.addView(sources, sp);
+        }
+
+        // Action row wrapping cleanly on narrow screens.
+        AdvancedRowView.FlowLayout actions = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 8));
+        if (totalActive > 0) {
+            actions.addView(actionPill(a, "Copy env.txt", PUi.Kind.TONAL, v -> {
+                String text = AdvancedSettings.exportEnvText(a, titleId);
+                copyText(a, "Peanuts env.txt", text, "Copied env.txt lines");
+            }));
+            actions.addView(actionPill(a, "Export", PUi.Kind.TONAL, v -> showExportSheet(a, titleId, scopeName)));
+        }
+        actions.addView(actionPill(a, "Import", PUi.Kind.TONAL, v -> startImport(a, titleId, scopeName, refresh)));
+        if (totalActive > 0) {
+            actions.addView(actionPill(a, "Reset all", PUi.Kind.DANGER, v -> {
+                String msg = titleId == null
+                        ? "Every override under Advanced returns to Auto for every game."
+                        : "Every override set for " + scopeName + " returns to Auto.";
+                Ui.confirmDanger(a, "Reset all", msg, "Reset all", () -> {
+                    AdvancedSettings.resetAll(a, titleId);
+                    refresh.run();
+                });
+            }));
+        }
+        LinearLayout.LayoutParams ap = PUi.fill();
+        ap.topMargin = PUi.dp(a, 12);
+        card.addView(actions, ap);
+        return card;
+    }
+
+    private static View buildQuickProfilesCard(
+            MainActivity a,
+            List<AdvancedTable.Row> rows,
+            String titleId,
+            String scopeName,
+            boolean includeImport,
+            Runnable refresh) {
+        LinearLayout card = PUi.card(a);
+        card.addView(PUi.heading(a, "Quick profiles"));
+        PUi.add(card, PUi.small(a, "Apply a safe preset with a preview of every change."), 4);
+        AdvancedRowView.FlowLayout actions = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 8));
+        actions.addView(actionPill(a, "Profiles", PUi.Kind.PRIMARY, v -> openProfilesSheet(a, rows, titleId, scopeName, refresh)));
+        if (includeImport) {
+            actions.addView(actionPill(a, "Import", PUi.Kind.TONAL, v -> startImport(a, titleId, scopeName, refresh)));
+        }
+        LinearLayout.LayoutParams ap = PUi.fill();
+        ap.topMargin = PUi.dp(a, 12);
+        card.addView(actions, ap);
+        return card;
+    }
+
+    private static View sourceChip(Context c, String label, int count, int textRes, int bgRes) {
+        LinearLayout pill = PUi.row(c);
+        pill.setPadding(PUi.dp(c, 10), PUi.dp(c, 4), PUi.dp(c, 10), PUi.dp(c, 4));
+        pill.setBackground(ThemeParts.surface(c, ThemeParts.Part.PILL, PUi.col(c, bgRes), PUi.dp(c, 999), 0, 0));
+        TextView name = PUi.text(c, label, 11, textRes, 700);
+        name.setSingleLine(true);
+        pill.addView(name, PUi.wrap());
+        TextView num = PUi.text(c, String.valueOf(count), 11, textRes, 800);
+        num.setSingleLine(true);
+        LinearLayout.LayoutParams np = PUi.wrap();
+        np.setMarginStart(PUi.dp(c, 6));
+        pill.addView(num, np);
+        return pill;
+    }
+
+    private static Button actionPill(Context c, String label, PUi.Kind kind, View.OnClickListener l) {
+        Button b = PUi.button(c, label, kind, Feel.button(l));
+        b.setMinHeight(PUi.dp(c, 40));
+        b.setMinimumHeight(PUi.dp(c, 40));
+        b.setTextSize(13);
+        b.setPadding(PUi.dp(c, 14), 0, PUi.dp(c, 14), 0);
+        return b;
+    }
+
+    private static TextView headerPill(Context c, String label, View.OnClickListener l) {
+        TextView t = PUi.text(c, label, 13, R.color.pn_text, 700);
+        t.setMinHeight(PUi.dp(c, 40));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(PUi.dp(c, 14), 0, PUi.dp(c, 14), 0);
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setBackground(ThemeParts.pressable(
+                c,
+                ThemeParts.Part.PILL,
+                PUi.col(c, R.color.pn_tint),
+                PUi.dp(c, 999),
+                PUi.col(c, R.color.pn_card_stroke),
+                PUi.dp(c, 1)));
+        t.setOnClickListener(Feel.button(l));
+        return t;
+    }
+
+    private static void openProfilesSheet(
+            MainActivity a,
+            List<AdvancedTable.Row> rows,
+            String titleId,
+            String scopeName,
+            Runnable refresh) {
+        Sheet.Body body = new Sheet.Body(a);
+        body.text("Choose a profile for " + scopeName + ". You will see every change before it is applied.");
+        Map<String, String> own = AdvancedSettings.ownMap(a, titleId);
+        List<AdvancedPresets.Preset> presets = AdvancedPresets.all();
+        for (AdvancedPresets.Preset preset : presets) {
+            LinearLayout card = PUi.card(a);
+            int pad = PUi.dp(a, 12);
+            card.setPadding(pad, pad, pad, pad);
+            card.setFocusable(true);
+            card.setClickable(true);
+            card.setBackground(ThemeParts.pressable(
+                    a,
+                    ThemeParts.Part.CARD,
+                    PUi.col(a, R.color.pn_tint),
+                    PUi.dp(a, 14),
+                    PUi.col(a, R.color.pn_card_stroke),
+                    PUi.dp(a, 1)));
+            card.addView(PUi.text(a, preset.title, 15, R.color.pn_text, 700));
+            PUi.add(card, PUi.small(a, preset.summary), 4);
+            List<AdvancedPresets.Change> changes = AdvancedPresets.diff(preset, rows, titleId, own);
+            String countText = preset.clearsAll
+                    ? (changes.isEmpty() ? "Nothing to clear" : changes.size() + " overrides cleared")
+                    : (changes.isEmpty() ? "Already matches this profile" : changes.size() + " changes");
+            PUi.add(card, PUi.text(a, countText, 12, R.color.pn_accent, 700), 6);
+            card.setOnClickListener(Feel.row(v -> confirmPresetSheet(a, preset, changes, titleId, scopeName, refresh)));
+            body.add(card, 10);
+        }
+        Ui.sheet(a, "Profiles", body)
+                .closes()
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private static void confirmPresetSheet(
+            MainActivity a,
+            AdvancedPresets.Preset preset,
+            List<AdvancedPresets.Change> changes,
+            String titleId,
+            String scopeName,
+            Runnable refresh) {
+        Sheet.Body body = new Sheet.Body(a);
+        body.text(preset.summary);
+        if (changes.isEmpty()) {
+            body.note("No overrides in " + scopeName + " need to change.");
+            Ui.sheet(a, preset.title, body).setPositiveButton("Done", null).show();
+            return;
+        }
+        body.group(PUi.section(a, "Changes in " + scopeName));
+        for (AdvancedPresets.Change ch : changes) {
+            LinearLayout row = PUi.row(a);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout left = new LinearLayout(a);
+            left.setOrientation(LinearLayout.VERTICAL);
+            left.addView(PUi.text(a, ch.label, 14, R.color.pn_text, 700));
+            left.addView(PUi.text(a, "Was " + ch.before, 12, R.color.pn_text_2, 400));
+            LinearLayout.LayoutParams llp = PUi.weight();
+            llp.setMarginEnd(PUi.dp(a, 10));
+            row.addView(left, llp);
+            TextView afterPill = PUi.chip(a, ch.after);
+            afterPill.setTextColor(PUi.col(a, R.color.pn_accent));
+            row.addView(afterPill, PUi.wrap());
+            body.add(row, 8);
+        }
+        Ui.sheet(a, "Apply " + preset.title, body)
+                .setPositiveButton("Apply", (d, w) -> {
+                    AdvancedSettings.applyPreset(a, titleId, preset);
+                    refresh.run();
+                    Toast.makeText(a, preset.title + " applied", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showExportSheet(MainActivity a, String titleId, String scopeName) {
+        String text = AdvancedSettings.exportEnvText(a, titleId);
+        Sheet.Body body = new Sheet.Body(a);
+        body.text("Active overrides for " + scopeName + " formatted as env.txt lines.");
+        TextView block = PUi.text(a, text.isEmpty() ? "No active overrides." : text.trim(), 13, R.color.pn_text, 400);
+        block.setTypeface(Typeface.MONOSPACE);
+        block.setTextIsSelectable(true);
+        block.setPadding(PUi.dp(a, 12), PUi.dp(a, 12), PUi.dp(a, 12), PUi.dp(a, 12));
+        block.setBackground(ThemeParts.surface(
+                a,
+                ThemeParts.Part.INNER,
+                PUi.col(a, R.color.pn_tint),
+                PUi.dp(a, 12),
+                PUi.col(a, R.color.pn_card_stroke),
+                PUi.dp(a, 1)));
+        body.group(block);
+        Sheet s = Ui.sheet(a, "Export env.txt", body).closes().setNegativeButton("Close", null);
+        if (!text.isEmpty()) {
+            s.setPositiveButton("Copy", (d, w) -> copyText(a, "Peanuts env.txt", text, "Copied env.txt lines"));
+        }
+        s.show();
+    }
+
+    private static void startImport(MainActivity a, String titleId, String scopeName, Runnable refresh) {
+        String clip = readClipboard(a);
+        if (clip == null || clip.trim().isEmpty()) {
+            showManualImportSheet(a, titleId, scopeName, refresh);
+            return;
+        }
+        showImportPreviewSheet(a, clip, titleId, scopeName, refresh);
+    }
+
+    private static void showManualImportSheet(MainActivity a, String titleId, String scopeName, Runnable refresh) {
+        Sheet.Body body = new Sheet.Body(a);
+        body.text("Paste KEY=VALUE lines below to validate and import into " + scopeName + ".");
+        EditText input = new EditText(a);
+        input.setHint("DM_VK_IMG_LIMIT_MB=2048");
+        input.setMinLines(4);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setTypeface(Typeface.MONOSPACE);
+        input.setTextSize(13);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        body.group(input);
+        Ui.sheet(a, "Import env.txt lines", body)
+                .setPositiveButton("Preview", (d, w) -> {
+                    String text = input.getText().toString();
+                    if (!text.trim().isEmpty()) {
+                        showImportPreviewSheet(a, text, titleId, scopeName, refresh);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void showImportPreviewSheet(MainActivity a, String rawText, String titleId, String scopeName, Runnable refresh) {
+        List<AdvancedTable.Row> rows = AdvancedSettings.table(a);
+        AdvancedTable.ParsedEnv parsed = AdvancedTable.parseEnvBlock(rawText, rows, GameActivity.PROTECTED);
+        java.util.Map<String, String> scopedValid = new java.util.LinkedHashMap<>();
+        List<String> skipped = new ArrayList<>(parsed.errors);
+        for (Map.Entry<String, String> e : parsed.valid.entrySet()) {
+            AdvancedTable.Row r = AdvancedTable.find(rows, e.getKey());
+            if (r != null && r.forGame(titleId)) {
+                scopedValid.put(e.getKey(), e.getValue());
+            } else {
+                skipped.add(e.getKey() + " does not apply to " + scopeName + ".");
+            }
+        }
+        Sheet.Body body = new Sheet.Body(a);
+
+        if (scopedValid.isEmpty()) {
+            body.text("No valid switch lines were found for " + scopeName + ".");
+        } else {
+            body.text(scopedValid.size() + (scopedValid.size() == 1 ? " line is ready to import into " : " lines are ready to import into ") + scopeName + ".");
+            for (Map.Entry<String, String> e : scopedValid.entrySet()) {
+                LinearLayout row = PUi.row(a);
+                TextView k = PUi.text(a, e.getKey(), 13, R.color.pn_text, 700);
+                k.setTypeface(Typeface.MONOSPACE);
+                LinearLayout.LayoutParams klp = PUi.weight();
+                klp.setMarginEnd(PUi.dp(a, 10));
+                row.addView(k, klp);
+                row.addView(PUi.chip(a, e.getValue()), PUi.wrap());
+                body.add(row, 6);
+            }
+        }
+
+        if (!skipped.isEmpty()) {
+            body.group(PUi.section(a, "Skipped lines"));
+            for (String err : skipped) {
+                TextView t = PUi.small(a, err);
+                t.setTextColor(PUi.col(a, R.color.pn_danger));
+                body.add(t, 4);
+            }
+        }
+
+        Sheet s = Ui.sheet(a, "Import preview", body).setNegativeButton("Cancel", null);
+        if (!scopedValid.isEmpty()) {
+            s.setPositiveButton("Import", (d, w) -> {
+                int written = AdvancedSettings.importEnvLines(a, titleId, scopedValid);
+                refresh.run();
+                Toast.makeText(a, written == 1 ? "Imported 1 override" : "Imported " + written + " overrides", Toast.LENGTH_SHORT).show();
+            });
+        }
+        s.show();
+    }
+
+    /** Symptom comparison sheet for the input lag settings. */
     private static void compareLatency(MainActivity a, List<AdvancedTable.Row> rows) {
-        dev.peanuts.ui.Sheet.Body body = new dev.peanuts.ui.Sheet.Body(a);
+        Sheet.Body body = new Sheet.Body(a);
         body.text("Try one setting at a time. Restart the game and compare the same scene.");
         for (AdvancedTable.Row r : rows) {
-            LinearLayout line = new LinearLayout(a);
-            LinearLayout.LayoutParams left = Ui.weight();
+            LinearLayout line = PUi.row(a);
+            LinearLayout.LayoutParams left = PUi.weight();
             left.weight = 1.5f;
-            left.setMarginEnd(Ui.dp(a, 12));
-            line.addView(Ui.body(a, "If " + r.tryIf + "…"), left);
-            line.addView(Ui.text(a, r.title(), 15, R.color.pn_text, 700), Ui.weight());
+            left.setMarginEnd(PUi.dp(a, 12));
+            line.addView(PUi.body(a, "If " + AdvancedRowView.sanitizeCopy(r.tryIf) + "."), left);
+            line.addView(PUi.text(a, r.title(), 15, R.color.pn_text, 700), PUi.weight());
             body.group(line);
         }
-        body.text("If FPS drops or motion gets uneven, restore your previous setting.");
+        body.text("If frame rate drops or motion gets uneven, restore your previous setting.");
         body.note("Leave GPU-side wait off with frame generation to avoid black bands. The other settings have no effect with frame generation or local play.");
         Ui.sheet(a, "Input lag", body).setPositiveButton("Done", null).show();
     }
 
-    private static TextView pill(Context a, String s, View.OnClickListener l) {
-        TextView t = Ui.text(a, s, 14, R.color.pn_text, 700);
-        t.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
-        t.setBackground(Ui.ripple(a, Ui.round(Ui.col(a, R.color.pn_tint), Ui.dp(a, 999), 0, 0)));
-        t.setOnClickListener(l);
-        t.setFocusable(true);
-        return t;
-    }
-
-    private static TextView note(Context a, String s) {
-        TextView t = Ui.small(a, s);
-        t.setPadding(0, Ui.dp(a, 10), 0, Ui.dp(a, 4));
-        return t;
-    }
-
-    /** The rows a player may set: friendly then advanced, the measured ones; "Experimental" adds the others; no area headers, no developer rows, no row a launcher control owns */
-    private static void common(MainActivity a, LinearLayout list, List<AdvancedTable.Row> rows, String titleId) {
-        int n = 0;
-        for (String tier : new String[] {"friendly", "advanced"})
-            for (AdvancedTable.Row r : AdvancedTable.visible(rows, titleId, false, ""))
-                if (r.editable() && r.tier.equals(tier) && (experimental || !r.experimental())) { list.addView(row(a, r, titleId)); n++; }
-        if (n == 0) list.addView(note(a, "Nothing to set here" + (experimental ? "." : ". Experimental shows the rest.")));
-        list.addView(note(a, "Search finds more switches."));
-    }
-
-    /** Developer on: every shown row by area, an area built when opened */
-    private static void areas(MainActivity a, LinearLayout list, List<AdvancedTable.Row> rows, String titleId, Runnable refresh) {
-        for (String area : AdvancedTable.AREAS) {
-            List<AdvancedTable.Row> mine = new ArrayList<>();
-            for (AdvancedTable.Row r : AdvancedTable.visible(rows, titleId, true, "")) if (r.area.equals(area)) mine.add(r);
-            if (mine.isEmpty()) continue;
-            boolean isOpen = open.contains(area);
-            TextView h = Ui.section(a, (isOpen ? "▾ " : "▸ ") + area + " (" + mine.size() + ")");
-            h.setOnClickListener(v -> { if (!open.remove(area)) open.add(area); refresh.run(); });
-            list.addView(h);
-            if (!isOpen) continue;
-            for (String tier : new String[] {"friendly", "advanced", "developer"})
-                for (AdvancedTable.Row r : mine) if (r.tier.equals(tier)) list.addView(row(a, r, titleId));
+    private static void copyText(Context c, String label, String text, String toast) {
+        ClipboardManager cm = c.getSystemService(ClipboardManager.class);
+        if (cm != null && text != null && !text.isEmpty()) {
+            cm.setPrimaryClip(ClipData.newPlainText(label, text));
+            Toast.makeText(c, toast, Toast.LENGTH_SHORT).show();
         }
     }
 
-    /** The chips of a row: label and value ("" for Auto), or null when the row is not a chip row */
-    private static List<String[]> chipsOf(AdvancedTable.Row r) {
-        if (r.owned() || r.developer()) return null;
-        List<String[]> out = new ArrayList<>();
-        out.add(new String[] {"Auto", ""});
-        if (r.type.equals("number")) { for (String v : r.presets()) out.add(new String[] {r.unit().isEmpty() ? v : v + " " + r.unit(), v}); }
-        else out.addAll(r.options());
-        return out.size() > 1 && out.size() <= 6 ? out : null;
+    private static String readClipboard(Context c) {
+        ClipboardManager cm = c.getSystemService(ClipboardManager.class);
+        if (cm == null || !cm.hasPrimaryClip()) return null;
+        ClipData data = cm.getPrimaryClip();
+        if (data == null || data.getItemCount() == 0) return null;
+        CharSequence seq = data.getItemAt(0).coerceToText(c);
+        return seq == null ? null : seq.toString();
     }
-
-    private static View row(MainActivity a, AdvancedTable.Row r, String titleId) {
-        List<String[]> chips = chipsOf(r);
-        if (chips == null) return tapRow(a, r, titleId);
-        String glob = titleId == null ? null : AdvancedSettings.own(a, r.name, null);
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, Ui.dp(a, 12), 0, Ui.dp(a, 6));
-        LinearLayout t = new LinearLayout(a);
-        t.setOrientation(LinearLayout.HORIZONTAL);
-        t.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        t.addView(Ui.text(a, r.title(), 16, R.color.pn_text, 700), Ui.wrap());
-        if (r.experimental()) {
-            LinearLayout.LayoutParams bp = Ui.wrap();
-            bp.setMarginStart(Ui.dp(a, 8));
-            t.addView(Ui.tag(a, "Experimental", true), bp);
-        }
-        box.addView(t, Ui.fill());
-        if (!r.tryIf.isEmpty()) box.addView(Ui.small(a, "Try this if " + r.tryIf + "."), Ui.fill());
-        box.addView(Ui.small(a, "Auto: " + r.deflt + (glob != null ? ". Settings: " + r.optionLabel(glob) + "." : ".")), Ui.fill());
-        if (r.experimental() && !r.warn.isEmpty()) {
-            TextView w = Ui.small(a, r.warn);
-            w.setTextColor(Ui.col(a, R.color.pn_danger));
-            box.addView(w, Ui.fill());
-        }
-        Flow flow = new Flow(a, Ui.dp(a, 8));
-        LinearLayout.LayoutParams fp = Ui.fill();
-        fp.topMargin = Ui.dp(a, 8);
-        box.addView(flow, fp);
-        TextView[] cells = new TextView[chips.size()];
-        for (int i = 0; i < chips.size(); i++) {
-            final String value = chips.get(i)[1];
-            TextView c = Ui.text(a, chips.get(i)[0], 14, R.color.pn_text, 600);
-            c.setGravity(android.view.Gravity.CENTER);
-            c.setPadding(Ui.dp(a, 16), Ui.dp(a, 10), Ui.dp(a, 16), Ui.dp(a, 10));
-            c.setFocusable(true);
-            c.setOnClickListener(v -> {
-                AdvancedSettings.set(a, r.name, titleId, value.isEmpty() ? null : value);
-                style(a, cells, chips, AdvancedSettings.own(a, r.name, titleId));
-            });
-            flow.addView(c);
-            cells[i] = c;
-        }
-        style(a, cells, chips, AdvancedSettings.own(a, r.name, titleId));
-        return box;
-    }
-
-    private static void style(Context a, TextView[] cells, List<String[]> chips, String own) {
-        int sel = 0;
-        for (int i = 1; i < chips.size(); i++) if (chips.get(i)[1].equals(own)) sel = i;
-        for (int i = 0; i < cells.length; i++) {
-            boolean on = i == sel;
-            cells[i].setBackground(Ui.ripple(a, Ui.round(Ui.col(a, on ? R.color.pn_primary : R.color.pn_tint), Ui.dp(a, 12), 0, 0)));
-            cells[i].setTextColor(Ui.col(a, on ? R.color.pn_on_primary : R.color.pn_text));
-        }
-    }
-
-    /** Chips side by side, wrapping to the next line when a chip does not fit (a word is never broken) */
-    private static final class Flow extends ViewGroup {
-        private final int gap;
-        Flow(Context c, int gap) { super(c); this.gap = gap; }
-
-        @Override protected void onMeasure(int wSpec, int hSpec) {
-            int maxW = MeasureSpec.getSize(wSpec), x = 0, y = 0, rowH = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View c = getChildAt(i);
-                c.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
-                if (x > 0 && x + c.getMeasuredWidth() > maxW) { x = 0; y += rowH + gap; rowH = 0; }
-                x += c.getMeasuredWidth() + gap;
-                rowH = Math.max(rowH, c.getMeasuredHeight());
-            }
-            setMeasuredDimension(maxW, y + rowH);
-        }
-
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int maxW = r - l, x = 0, y = 0, rowH = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View c = getChildAt(i);
-                if (x > 0 && x + c.getMeasuredWidth() > maxW) { x = 0; y += rowH + gap; rowH = 0; }
-                c.layout(x, y, x + c.getMeasuredWidth(), y + c.getMeasuredHeight());
-                x += c.getMeasuredWidth() + gap;
-                rowH = Math.max(rowH, c.getMeasuredHeight());
-            }
-        }
-    }
-
-    /** A row that opens a dialog (a number without presets, a developer row's text), or says where a launcher control is (an owned row; shown to developers) */
-    private static View tapRow(MainActivity a, AdvancedTable.Row r, String titleId) {
-        String own = AdvancedSettings.own(a, r.name, titleId), glob = titleId == null ? null : AdvancedSettings.own(a, r.name, null);
-        Ui.Setting s = new Ui.Setting(a, r.developer() ? "🛠" : "⚙", r.developer() ? r.name : r.title(), null);
-        String shown = own != null ? r.optionLabel(own) : glob != null ? r.optionLabel(glob) + " (from Settings)" : "Auto" + (r.deflt.isEmpty() ? "" : ": " + r.deflt);
-        if (r.owned()) {
-            s.value("Set in " + r.owner + ".");
-            s.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(a).setTitle(r.title()).setMessage("This one has its own control: " + r.owner + ".").setPositiveButton("OK", null).show());
-        } else {
-            s.value(shown).chevron(a);
-            s.view.setOnClickListener(v -> edit(a, r, titleId, s));
-        }
-        s.note(r.developer() ? AdvancedSettings.meaning(a, r.name) : r.tryIf.isEmpty() || r.owned() ? null : "Try this if " + r.tryIf + ".");
-        s.note.setMaxLines(8);
-        s.value.setMaxLines(6);
-        if (r.experimental()) s.badge("Experimental");
-        if (own != null) s.tag(a, "Changed", false);
-        return s.view;
-    }
-
-    private static void edit(MainActivity a, AdvancedTable.Row r, String titleId, Ui.Setting s) {
-        String cur = AdvancedSettings.own(a, r.name, titleId);
-        EditText t = new EditText(a);
-        t.setSingleLine(true);
-        double[] range = r.range();
-        t.setInputType(r.type.equals("number") ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        if (cur != null) t.setText(cur);
-        dev.peanuts.ui.Sheet.Body box = new dev.peanuts.ui.Sheet.Body(a);
-        String hint = (r.type.equals("number") && range != null ? "A number from " + trim(range[0]) + " to " + trim(range[1]) + (r.unit().isEmpty() ? "" : " " + r.unit()) + ". " : "The value after " + r.name + "=. ")
-                + "Empty or Auto writes nothing." + (r.experimental() ? "\n" + r.warn : "");
-        box.text(hint);
-        box.group(t);
-        Runnable after = () -> {
-            String own = AdvancedSettings.own(a, r.name, titleId);
-            s.value(own != null ? r.optionLabel(own) : "Auto" + (r.deflt.isEmpty() ? "" : ": " + r.deflt));
-            s.tag(a, own != null ? "Changed" : null, false);
-        };
-        Ui.sheet(a, r.developer() ? r.name : r.title(), box).setPositiveButton("Save", (x, w) -> {
-            String v = t.getText().toString().trim();
-            if (v.isEmpty()) AdvancedSettings.set(a, r.name, titleId, null);
-            else if (r.accepts(v)) AdvancedSettings.set(a, r.name, titleId, v);
-            else android.widget.Toast.makeText(a, "Not a value this row takes", android.widget.Toast.LENGTH_SHORT).show();
-            after.run();
-        }).setNeutralButton("Auto", (x, w) -> { AdvancedSettings.set(a, r.name, titleId, null); after.run(); }).setNegativeButton("Cancel", null).show();
-    }
-
-    private static String trim(double d) { return d == Math.rint(d) ? Long.toString((long) d) : Double.toString(d); }
 }
