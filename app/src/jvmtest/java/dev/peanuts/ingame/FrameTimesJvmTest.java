@@ -7,6 +7,7 @@ public final class FrameTimesJvmTest {
     private static float[] from(int first, int n) { float[] v = new float[n]; for (int i = 0; i < n; i++) v[i] = 16 + (first + i) * 0.001f; return v; }
 
     public static void main(String[] args) {
+        check(FrameTimes.fresh(new float[] {16, 16}, 2, new float[] {16, 16, 16}, 3), 1, "steady pace while filling");
         check(FrameTimes.fresh(new float[0], 0, from(0, 5), 5), 5, "the first look");
         check(FrameTimes.fresh(from(0, 5), 5, from(0, 5), 5), 0, "nothing new");
         check(FrameTimes.fresh(from(0, 5), 5, from(0, 7), 7), 2, "while the buffer fills");
