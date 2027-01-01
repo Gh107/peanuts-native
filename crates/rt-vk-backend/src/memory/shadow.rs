@@ -89,6 +89,14 @@ pub struct Stats {
     /// Pages of 4 KiB copied for the GPU, and the time of all syncs.
     pub pages: u64,
     pub ns: u64,
+    /// Per-phase sync timing split and re-protect counts.
+    pub span_ns: u64,
+    pub check_ns: u64,
+    pub protect_ns: u64,
+    pub cmp_ns: u64,
+    pub copy_ns: u64,
+    pub unclean_slabs: u64,
+    pub reprotect_calls: u64,
 }
 
 #[derive(Clone, Default)]
@@ -127,10 +135,11 @@ struct Slab {
     /// The GPU reads some of it, or all.
     active: bool,
     all: bool,
-    /// The range that tracks it, null: none; asked for once a submission, as a pool may end.
+    /// The range that tracks it, null: none; refreshed when `dirty::changes()` moves.
     span: *const c_void,
+    span_gen: usize,
     epoch: u64,
-    /// The tracker's clock when every active page was synced and protected.
+    /// The per-span `Range::latest` generation when every active page was synced and protected.
     clean: Option<u64>,
 }
 
@@ -165,6 +174,13 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
         skipped: 0,
         pages: 0,
         ns: 0,
+        span_ns: 0,
+        check_ns: 0,
+        protect_ns: 0,
+        cmp_ns: 0,
+        copy_ns: 0,
+        unclean_slabs: 0,
+        reprotect_calls: 0,
     },
 });
 
@@ -348,21 +364,18 @@ unsafe fn merge_word(at: usize, new: [u8; 4], old: [u8; 4]) {
     }
 }
 
-/// Protects `[at, at + len)`: the clock's value from before. None: a part of it is not protected.
-fn protect(at: usize, len: usize) -> Option<u64> {
-    let at = without_provenance(at);
-    if dirty::pn_mem_dirty_span(at, len).is_null() {
+/// Protects `[at, at + len)` using an already-resolved `span`; returns the clock value from before, or `None` if untracked or any
+/// `mprotect` failed.
+fn protect(span: *const c_void, at: usize, len: usize, stats: &mut Stats) -> Option<u64> {
+    if span.is_null() {
         return None;
     }
-    let failed = || {
-        let (mut fails, mut error) = (0, 0);
-        // SAFETY: both are writable.
-        unsafe { dirty::pn_mem_dirty_mp_fail(&mut fails, &mut error) };
-        fails
-    };
-    let (stamp, before) = (dirty::pn_mem_dirty_now(), failed());
-    dirty::pn_mem_dirty_protect(at, len);
-    (failed() == before).then_some(stamp)
+    let t0 = Instant::now();
+    stats.reprotect_calls += 1;
+    // SAFETY: `span` came from `pn_mem_dirty_span` (validated under `dirty::LOCK` inside `protect_span`).
+    let stamp = unsafe { dirty::protect_span(span, without_provenance(at), len) };
+    stats.protect_ns += t0.elapsed().as_nanos() as u64;
+    stamp
 }
 
 impl Slab {
@@ -504,19 +517,32 @@ struct Sync<'a> {
 
 impl Sync<'_> {
     fn slab(&mut self, s: &mut Slab) {
-        if s.epoch != self.epoch {
-            s.epoch = self.epoch;
+        let index_gen = dirty::changes();
+        if s.span_gen != index_gen {
+            let t0 = Instant::now();
             let span = dirty::pn_mem_dirty_span(without_provenance(s.lo), s.hi - s.lo);
-            if span != s.span {
-                s.span = span;
-                s.clean = None;
+            self.stats.span_ns += t0.elapsed().as_nanos() as u64;
+            s.clean = None;
+            if index_gen & 1 == 0 {
+                s.span_gen = index_gen;
             }
+            s.span = span;
         }
-        let now = dirty::pn_mem_dirty_now();
-        if s.clean == Some(now) {
+        s.epoch = self.epoch;
+        let t_check = Instant::now();
+        let clean_key = if s.span.is_null() {
+            None
+        } else {
+            // SAFETY: `s.span` was resolved at the current index generation (or checked above).
+            unsafe { dirty::latest_since_span(s.span, without_provenance(s.lo), s.hi - s.lo) }
+        };
+        let is_clean = clean_key.is_some() && s.clean == clean_key;
+        self.stats.check_ns += t_check.elapsed().as_nanos() as u64;
+        if is_clean {
             self.stats.skipped += 1;
             return;
         }
+        self.stats.unclean_slabs += 1;
         let mut clean = !s.span.is_null();
         for c in 0..s.chunks.len() {
             let pages = (s.written.len() - c * CHUNK_PAGES).min(CHUNK_PAGES);
@@ -534,7 +560,7 @@ impl Sync<'_> {
             chunk.epoch = self.epoch;
             clean &= chunk.stamp.is_some() && active & !chunk.synced == 0;
         }
-        s.clean = clean.then_some(now);
+        s.clean = if clean { clean_key } else { None };
     }
 
     /// Nothing tells what was written: every active page once a submission.
@@ -556,20 +582,23 @@ impl Sync<'_> {
                 chunk.streak += 1;
                 if chunk.streak >= COOL_AFTER {
                     (chunk.hot, chunk.streak) = (false, 0);
-                    chunk.stamp = protect(at, len);
+                    chunk.stamp = protect(s.span, at, len, self.stats);
                 }
             }
             return self.untracked(s, c, active);
         }
         let Some(stamp) = chunk.stamp else {
             chunk.streak = 0;
-            chunk.stamp = protect(at, len);
+            chunk.stamp = protect(s.span, at, len, self.stats);
             return self.copy(s, c, active);
         };
         let missing = active & !chunk.synced;
         let from = without_provenance(at);
-        // SAFETY: a span asked for in this submission.
-        if unsafe { dirty::pn_mem_dirty_since_span(s.span, from, len, stamp) } == 0 {
+        let t_check = Instant::now();
+        // SAFETY: a span asked for in this submission (or valid at the current index generation).
+        let any_dirty = unsafe { dirty::pn_mem_dirty_since_span(s.span, from, len, stamp) } != 0;
+        self.stats.check_ns += t_check.elapsed().as_nanos() as u64;
+        if !any_dirty {
             if new {
                 chunk.streak = 0;
             }
@@ -578,8 +607,9 @@ impl Sync<'_> {
         // Re-protect BEFORE reading the dirty mask or comparing guest bytes:
         // - Every write prior to mprotect(RO) is visible in `mask_since_span(..., stamp)` (protect waits for BUSY releases).
         // - Every write after mprotect(RO) faults and bumps the clock past `next_stamp` for the next sync.
-        let next_stamp = protect(at, len);
-        // SAFETY: `s.span` was requested in this submission.
+        let next_stamp = protect(s.span, at, len, self.stats);
+        let t_cmp = Instant::now();
+        // SAFETY: `s.span` was requested in this submission (or valid at the current index generation).
         let dirty = unsafe { dirty::mask_since_span(s.span, from, len, stamp) };
         let base = c * CHUNK_PAGES;
         let mut candidates = active & dirty & !missing;
@@ -608,6 +638,7 @@ impl Sync<'_> {
                 }
             }
         }
+        self.stats.cmp_ns += t_cmp.elapsed().as_nanos() as u64;
         let chunk = &mut s.chunks[c];
         if candidates == 0 {
             chunk.stamp = next_stamp;
@@ -642,6 +673,10 @@ impl Sync<'_> {
     /// Copies the pages of `mask` for the GPU. Of those it still writes only what is the CPU's: their other bytes come back with
     /// its fence.
     fn copy(&mut self, s: &mut Slab, c: usize, mut mask: u64) {
+        if mask == 0 {
+            return;
+        }
+        let t_copy = Instant::now();
         let base = c * CHUNK_PAGES;
         if s.chunks[c].written > self.done {
             let mut left = mask;
@@ -689,6 +724,7 @@ impl Sync<'_> {
             }
             self.stats.pages += run as u64;
         }
+        self.stats.copy_ns += t_copy.elapsed().as_nanos() as u64;
     }
 
     /// For the end of the pool's sync, joined with the last one where they touch.
@@ -924,6 +960,7 @@ pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
         active: false,
         all: false,
         span: null(),
+        span_gen: usize::MAX,
         epoch: 0,
         clean: None,
     };

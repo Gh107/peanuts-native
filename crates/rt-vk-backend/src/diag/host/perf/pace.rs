@@ -199,13 +199,74 @@ impl Scheduled {
 }
 
 /// The shadow pool's counters at the last line.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Shadow {
     seen: bool,
     syncs: u64,
     skips: u64,
     pages: u64,
     ns: u64,
+    span_ns: u64,
+    check_ns: u64,
+    protect_ns: u64,
+    cmp_ns: u64,
+    copy_ns: u64,
+    unclean_slabs: u64,
+    reprotect_calls: u64,
+}
+
+#[derive(Clone, Copy)]
+struct ShadowWindow {
+    seconds: f64,
+    frames: f64,
+    slabs: u64,
+    hot: u64,
+    untracked: u64,
+    synced: u64,
+    skipped: u64,
+    copied: u64,
+    ns: u64,
+    span_ns: u64,
+    check_ns: u64,
+    protect_ns: u64,
+    cmp_ns: u64,
+    copy_ns: u64,
+    unclean_slabs: u64,
+    reprotect_calls: u64,
+}
+
+fn format_shadow_line(w: ShadowWindow) -> String {
+    let a_frame = |v: f64| {
+        if w.frames != 0.0 {
+            v / 1e6 / w.frames
+        } else {
+            0.0
+        }
+    };
+    let each = if w.synced != 0 {
+        w.skipped as f64 / w.synced as f64
+    } else {
+        0.0
+    };
+    format!(
+        "shadow pool ({:.1} s): slabs={} syncs={} fast_skips={} ({each:.1} slabs a sync) pages_copied={} hot_chunks={} untracked={} unclean={} reprotect={}; a frame: copied {:.2} MB, sync {:.2} ms (span {:.2} check {:.2} protect {:.2} cmp {:.2} copy {:.2})",
+        w.seconds,
+        w.slabs,
+        w.synced,
+        w.skipped,
+        w.copied,
+        w.hot,
+        w.untracked,
+        w.unclean_slabs,
+        w.reprotect_calls,
+        a_frame(w.copied.wrapping_shl(12) as f64),
+        a_frame(w.ns as f64),
+        a_frame(w.span_ns as f64),
+        a_frame(w.check_ns as f64),
+        a_frame(w.protect_ns as f64),
+        a_frame(w.cmp_ns as f64),
+        a_frame(w.copy_ns as f64),
+    )
 }
 
 struct Window {
@@ -303,35 +364,49 @@ impl Window {
                 &mut slabs, &mut syncs, &mut skips, &mut pages, &mut hot, &mut ns,
             );
         }
+        let detail = crate::memory::shadow::stats();
         let now = Shadow {
             seen: true,
             syncs,
             skips,
             pages,
             ns,
+            span_ns: detail.span_ns,
+            check_ns: detail.check_ns,
+            protect_ns: detail.protect_ns,
+            cmp_ns: detail.cmp_ns,
+            copy_ns: detail.copy_ns,
+            unclean_slabs: detail.unclean_slabs,
+            reprotect_calls: detail.reprotect_calls,
         };
         if !self.shadow.seen {
             // the first window counts from here, not from the start of the process
-            self.shadow = Shadow { ..now };
+            self.shadow = now;
         }
         let before = std::mem::replace(&mut self.shadow, now);
         let synced = syncs.wrapping_sub(before.syncs);
         let skipped = skips.wrapping_sub(before.skips);
         let copied = pages.wrapping_sub(before.pages);
         if synced > 0 || slabs > 0 {
-            let a_frame = |v: f64| if frames != 0.0 { v / 1e6 / frames } else { 0.0 };
-            // clean slabs passed over in O(1): a count per sync, not a share
-            let each = if synced != 0 {
-                skipped as f64 / synced as f64
-            } else {
-                0.0
-            };
-            say!(
-                "shadow pool ({seconds:.1} s): slabs={slabs} syncs={synced} fast_skips={skipped} ({each:.1} slabs a sync) pages_copied={copied} hot_chunks={hot} untracked={}; a frame: copied {:.2} MB, sync {:.2} ms",
-                crate::memory::shadow::untracked(),
-                a_frame(copied.wrapping_shl(12) as f64),
-                a_frame(since(ns, before.ns))
-            );
+            let line = format_shadow_line(ShadowWindow {
+                seconds,
+                frames,
+                slabs,
+                hot,
+                untracked: crate::memory::shadow::untracked(),
+                synced,
+                skipped,
+                copied,
+                ns: ns.wrapping_sub(before.ns),
+                span_ns: now.span_ns.wrapping_sub(before.span_ns),
+                check_ns: now.check_ns.wrapping_sub(before.check_ns),
+                protect_ns: now.protect_ns.wrapping_sub(before.protect_ns),
+                cmp_ns: now.cmp_ns.wrapping_sub(before.cmp_ns),
+                copy_ns: now.copy_ns.wrapping_sub(before.copy_ns),
+                unclean_slabs: now.unclean_slabs.wrapping_sub(before.unclean_slabs),
+                reprotect_calls: now.reprotect_calls.wrapping_sub(before.reprotect_calls),
+            });
+            say!("{line}");
         }
     }
 
@@ -447,4 +522,35 @@ impl Window {
 /// The present thread, at each present of a game frame.
 pub(super) fn tick(period_s: f64) {
     lock(&WINDOW).get_or_insert_with(Window::new).tick(period_s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_shadow_line_includes_timing_split_and_counts() {
+        let line = format_shadow_line(ShadowWindow {
+            seconds: 5.0,
+            frames: 100.0,
+            slabs: 4050,
+            hot: 2,
+            untracked: 0,
+            synced: 1000,
+            skipped: 900,
+            copied: 256,
+            ns: 2_200_000_000,
+            span_ns: 100_000_000,
+            check_ns: 200_000_000,
+            protect_ns: 1_500_000_000,
+            cmp_ns: 150_000_000,
+            copy_ns: 250_000_000,
+            unclean_slabs: 4200,
+            reprotect_calls: 1700,
+        });
+        assert_eq!(
+            line,
+            "shadow pool (5.0 s): slabs=4050 syncs=1000 fast_skips=900 (0.9 slabs a sync) pages_copied=256 hot_chunks=2 untracked=0 unclean=4200 reprotect=1700; a frame: copied 0.01 MB, sync 22.00 ms (span 1.00 check 2.00 protect 15.00 cmp 1.50 copy 2.50)"
+        );
+    }
 }

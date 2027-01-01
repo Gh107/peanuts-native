@@ -440,6 +440,13 @@ impl Regions {
     }
 }
 
+/// Index generation for callers that cache [`pn_mem_dirty_span`] results across syncs.
+///
+/// Odd while an index update is in progress; increments by 2 on every add or remove.
+pub fn changes() -> usize {
+    index::changes()
+}
+
 pub(crate) fn protect(at: usize, len: usize) {
     // The range must live until the last `mprotect`: its end makes the pages writable under the same lock. Before, a pool that ended
     // between the search and the first page was left read-only with nobody to release it.
@@ -476,6 +483,79 @@ pub(crate) fn protect(at: usize, len: usize) {
         report::failed(&failed, of);
     }
     report::stuck();
+}
+
+/// Protects `[at, at + len)` using a previously resolved `span` from [`pn_mem_dirty_span`], avoiding a second `find()`.
+///
+/// Returns the clock value taken before protecting, or `None` if the span is untracked or any `mprotect` failed.
+///
+/// # Safety
+/// `span` must be null or from [`pn_mem_dirty_span`].
+pub unsafe fn protect_span(span: *const c_void, at: *const c_void, len: usize) -> Option<u64> {
+    if len == 0 {
+        return Some(pn_mem_dirty_now());
+    }
+    let addr = at.addr();
+    let end = addr.checked_add(len)?;
+    let stamp = pn_mem_dirty_now();
+    let mut held = LOCK.lock();
+    let (mut failed, mut blocks, mut red) = (Failed::default(), false, None);
+    let mut part = |range: &'static Range, from: usize, to: usize| {
+        let calls = failed.calls;
+        let (first, last) = range.blocks(from, to);
+        blocks |= range.protect(first, last, &mut held, &mut failed);
+        if failed.calls > calls && !range.failed.swap(true, SeqCst) {
+            red.get_or_insert([&range.pool, &range.base, &range.end].map(|a| a.load(Relaxed)));
+        }
+        true
+    };
+    // SAFETY: `span` is validated under `LOCK` so the range cannot end before protecting finishes.
+    let tracked = if let Some(range) = unsafe { kept(span, addr, len) } {
+        part(range, addr, end);
+        true
+    } else if side_by_side(addr, len, |_, _, _| true) {
+        side_by_side(addr, len, part);
+        true
+    } else {
+        false
+    };
+    let (regions, mask) = (held.first, held.block_mask);
+    drop(held);
+    if !tracked {
+        return None;
+    }
+    if blocks {
+        log(format_args!(
+            "dirty-page tracking: {regions} regions protected so far, from now on in blocks of {} KiB",
+            (mask + 1) >> 10
+        ));
+    }
+    if let Some(of) = red {
+        report::failed(&failed, of);
+    }
+    report::stuck();
+    (failed.calls == 0).then_some(stamp)
+}
+
+/// Returns the per-range latest write generation for `[at, at + len)` through a kept `span`.
+///
+/// Every write to `pages.written` in `dirty` goes through `Range::set_written()` with `SeqCst` ordering (storing `pages.written`
+/// before `pages.latest` and `Range::latest`), or `Pages::clear()` on range reuse under `LOCK` (which bumps [`changes`]).
+/// Returns `None` if `[at, at + len)` is not covered by a single live range or if any protection failure (`UNSEEN`) was recorded
+/// on that range, so callers never falsely fast-skip an unseen range.
+///
+/// # Safety
+/// `span` must be null or from [`pn_mem_dirty_span`].
+pub unsafe fn latest_since_span(span: *const c_void, at: *const c_void, len: usize) -> Option<u64> {
+    if len == 0 {
+        return Some(0);
+    }
+    let addr = at.addr();
+    addr.checked_add(len)?;
+    // SAFETY: the caller's contract.
+    let range = unsafe { kept(span, addr, len) }?;
+    let latest = range.latest.load(Acquire);
+    (latest != UNSEEN).then_some(latest)
 }
 
 /// Whether a page of `[at, at + len)` was written after `stamp`; memory that is not tracked counts as written.

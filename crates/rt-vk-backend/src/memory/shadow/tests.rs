@@ -887,3 +887,70 @@ fn dirty_mask_skips_clean_hole_between_dirty_pages() {
     assert_eq!(m.slab(2 * p), 0x11);
     assert_eq!(m.slab(3 * p), 0xbb);
 }
+
+#[test]
+fn write_in_one_slab_does_not_invalidate_other_slabs_clean_state() {
+    let a = Memory::new_coherent_cached();
+    a.track();
+    // Create a second independent guest memory region & slab while holding `a`'s lock.
+    let guest_b = memory();
+    // SAFETY: newly mapped memory.
+    unsafe { guest_b.write_bytes(0x22, LEN) };
+    let seg_b = alloc(guest_b.addr(), guest_b.addr() + LEN, true).expect("slab b");
+    dirty::pn_mem_dirty_add(guest_b.cast(), LEN);
+
+    let p = page();
+    super::read(a.at(0), p as u64);
+    super::read(guest_b.addr() as u64, p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync for both slabs");
+    assert_eq!(next(), (0, 2), "both slabs fast-skipped when clean");
+
+    // Write only slab A; slab B must remain fast-skipped while slab A syncs its new byte.
+    let before = stats();
+    a.write(0, 0x77);
+    let (copied, skipped) = next();
+    let after = stats();
+    assert_eq!(copied, pages_of(), "only slab A's written page is copied");
+    assert_eq!(skipped, 1, "slab B stays fast-skipped");
+    assert_eq!(after.unclean_slabs - before.unclean_slabs, 1);
+    assert_eq!(a.slab(0), 0x77);
+
+    // Clean up slab B before `a` drops (which asserts slabs == 0).
+    dirty::pn_mem_dirty_remove(guest_b.cast(), LEN);
+    // SAFETY: test-owned slab B.
+    unsafe {
+        super::free(
+            guest_b.addr(),
+            guest_b.addr() + LEN,
+            seg_b.buffer,
+            seg_b.memory,
+            true,
+        );
+        libc::munmap(guest_b.cast(), LEN);
+    }
+}
+
+#[test]
+fn span_is_only_refreshed_when_dirty_index_changes() {
+    let m = Memory::new_coherent_cached();
+    let p = page();
+    super::read(m.at(0), p as u64);
+    assert_eq!(next().0, pages_of(), "untracked initial sync");
+    let gen_before = dirty::changes();
+
+    // Without index changes, subsequent syncs stay untracked and do not re-lookup span.
+    let b0 = stats();
+    assert_eq!(next().0, pages_of());
+    let b1 = stats();
+    assert_eq!(dirty::changes(), gen_before);
+    assert_eq!(
+        b1.span_ns, b0.span_ns,
+        "no span re-lookup without index change"
+    );
+
+    // Registering tracking bumps dirty::changes(), so the next sync refreshes the span and tracks the slab.
+    m.track();
+    assert_ne!(dirty::changes(), gen_before);
+    assert_eq!(next().0, pages_of(), "first tracked sync protects slab");
+    assert_eq!(next(), (0, 1), "subsequent sync fast-skips via cached span");
+}

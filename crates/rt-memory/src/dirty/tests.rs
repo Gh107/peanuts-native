@@ -893,3 +893,76 @@ fn mask_since_span_reports_exact_dirty_pages_and_conservative_fallbacks() {
     assert_eq!(mask(m.page(0), 2 * SHADOW_PAGE, 0, span), 0b11);
     assert_eq!(mask(m.page(0), 65 * SHADOW_PAGE, stamp, span), !0);
 }
+
+#[test]
+fn changes_latest_and_protect_span_isolate_ranges_and_handle_untracked() {
+    let before_gen = changes();
+    let a = Memory::pool(2);
+    let after_a = changes();
+    assert_ne!(
+        after_a, before_gen,
+        "adding pool A advances index generation"
+    );
+    let b = Memory::pool(2);
+    let after_b = changes();
+    assert_ne!(after_b, after_a, "adding pool B advances index generation");
+
+    let span_a = pn_mem_dirty_span(a.page(0), 2 * page());
+    let span_b = pn_mem_dirty_span(b.page(0), 2 * page());
+    assert!(!span_a.is_null() && !span_b.is_null());
+
+    // Untracked address returns None from protect_span and latest_since_span.
+    let untracked = ptr::without_provenance::<c_void>(0x1000);
+    // SAFETY: null span for untracked memory.
+    unsafe {
+        assert_eq!(protect_span(ptr::null(), untracked, page()), None);
+        assert_eq!(latest_since_span(ptr::null(), untracked, page()), None);
+    }
+
+    // Protect both via protect_span (parity with protect).
+    // SAFETY: spans come from `pn_mem_dirty_span`.
+    let (stamp_a, stamp_b) = unsafe {
+        (
+            protect_span(span_a, a.page(0), 2 * page()).expect("A protected"),
+            protect_span(span_b, b.page(0), 2 * page()).expect("B protected"),
+        )
+    };
+    // SAFETY: spans are live and single-range.
+    let (la0, lb0) = unsafe {
+        (
+            latest_since_span(span_a, a.page(0), 2 * page()).expect("A latest"),
+            latest_since_span(span_b, b.page(0), 2 * page()).expect("B latest"),
+        )
+    };
+    assert!(
+        changes() >= after_b,
+        "index generation is monotonic across protect_span"
+    );
+
+    // Writing A advances A's latest without moving B's latest.
+    a.write(0);
+    // SAFETY: spans are live.
+    let (la1, lb1) = unsafe {
+        (
+            latest_since_span(span_a, a.page(0), 2 * page()).expect("A latest"),
+            latest_since_span(span_b, b.page(0), 2 * page()).expect("B latest"),
+        )
+    };
+    assert!(la1 > la0, "write in A moves A's latest");
+    assert_eq!(lb1, lb0, "write in A leaves B's latest unchanged");
+    assert!(a.since(0, 2, stamp_a));
+    assert!(!b.since(0, 2, stamp_b));
+
+    // Release B first so the next protect_span actually calls mprotect(PROT_READ) and hits the injected failure (marking UNSEEN).
+    pn_mem_dirty_before_write(b.page(0), 2 * page());
+    let failed = failing(Fail::Whole, PROT_READ, || {
+        // SAFETY: live span.
+        unsafe { protect_span(span_b, b.page(0), 2 * page()) }
+    });
+    assert_eq!(failed, None);
+    // SAFETY: live span.
+    assert_eq!(
+        unsafe { latest_since_span(span_b, b.page(0), 2 * page()) },
+        None
+    );
+}
