@@ -58,12 +58,12 @@ def parse_battery_state(text: str) -> dict[str, Any]:
                 temperature = int(value)
             except ValueError:
                 pass
-        elif key in ("ac powered", "usb powered", "wireless powered"):
+        elif key in ("ac powered", "usb powered", "wireless powered", "dock powered"):
             saw_power = True
             if value.lower() == "true":
                 powered = True
     # charging is the battery status (2 = CHARGING, 5 = FULL); powered records
-    # whether USB/AC/wireless power is connected even when a charge limit keeps
+    # whether USB/AC/wireless/dock power is connected even when a charge limit keeps
     # the battery in DISCHARGING (3).
     charging: bool | None = None if status is None else status in (2, 5)
     powered_value: bool | None = powered if saw_power else None
