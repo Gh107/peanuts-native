@@ -81,6 +81,10 @@ public final class SaveZipJvmTest {
         write(new File(save, "user/slot0.bin"), "slot zero");
         write(new File(save, "system.dat"), "system");
         new File(save, "empty").mkdirs();
+        File nested = new File(save, "nested");
+        try { SaveStore.backup(save, nested, "bad"); check(false, "overlapping backup accepted"); }
+        catch (IOException expected) { n++; }
+        check(!nested.exists(), "refusing a backup leaves the save tree untouched");
         write(new File(SaveStore.device(save), "device.bin"), "device");
         SaveStore.Backup b = SaveStore.backup(save, backups, "20261108-101010");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
