@@ -89,6 +89,13 @@ GPU1:
             for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
                 self.assertEqual(testlab.find_android_sdk({key: str(other)}, home)[0], other)
 
+    def test_ndk_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for revision in ("27.9.1", "27.10.1"):
+                (Path(tmp) / "ndk" / revision).mkdir(parents=True)
+            _, ndk = testlab.find_android_sdk({"ANDROID_HOME": tmp})
+            self.assertEqual(ndk.name, "27.10.1")
+
     def test_android_capability_from_fake_sdk(self):
         with tempfile.TemporaryDirectory() as td:
             sdk = Path(td) / "sdk"

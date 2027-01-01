@@ -158,7 +158,7 @@ def find_android_sdk(
             continue
         ndk_root = sdk / "ndk"
         ndks = (
-            sorted((p for p in ndk_root.iterdir() if p.is_dir()), key=lambda p: p.name)
+            sorted((p for p in ndk_root.iterdir() if p.is_dir()), key=lambda p: (tuple(map(int, re.findall(r"\d+", p.name))), p.name))
             if ndk_root.is_dir()
             else []
         )
