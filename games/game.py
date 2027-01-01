@@ -24,7 +24,7 @@ LARGE_TABLES = ('shader_map.tsv', 'shader_pairs.tsv', 'pso_manifest.tsv')   # th
 KEY_DEFAULTS = {'mem_stack': '0x10000000', 'app_pool': '0xCD500000'}
 GPU_TS_VALUE = {'': 0, 'segment': 1, 'submission': 2}   # gpu_timestamps as DM_GAME_GPU_TS_SEGMENT (crates/rt-scheduler/src/gpu_timestamps.rs)
 SPARSE_PLAIN_VALUE = {'': 0, 'on': 1, 'off': 2}   # PEANUTS: sparse_plain_all as DM_GAME_SPARSE_PLAIN_ALL (engine/gfx/vk_android/vka_sparse_plain.h sparse_plain_all_default)
-HOST_ON_VALUE = {'': 0, 'on': 1, 'off': 2}   # enc_thread, vconv_range as DM_GAME_ENC_THREAD, DM_GAME_VCONV_RANGE: 0 not set (the host's default, on), 1 on, 2 off (the old path)
+HOST_ON_VALUE = {'': 0, 'on': 1, 'off': 2}   # enc_thread, vconv_range, alloc_big_align as DM_GAME_ENC_THREAD, DM_GAME_VCONV_RANGE, DM_GAME_ALLOC_BIG_ALIGN: 0 not set (the host's default, on), 1 on, 2 off (the old path / disabled)
 
 
 class Game:
@@ -262,8 +262,8 @@ def header(g):
     if et not in ('', 'on', 'off'): sys.exit(f'{g.id}: enc_thread must be on or off: {et}')
     cp = g.get('core_preempt', 'off')   # same-core preemption approximation (hle_thread.c): on / off; PEANUTS: lock, one core's threads take turns (DM_CORE_PREEMPT=lock)
     if cp not in ('on', 'off', 'lock'): sys.exit(f'{g.id}: core_preempt must be on, off or lock: {cp}')
-    aba = g.get('alloc_big_align', 'off')   # nn::mem::StandardAllocator::Allocate aligns blocks of 64 KB or more to 64 KB (hle_os.c; Vanillaware's memory pool storage): on / off
-    if aba not in ('on', 'off'): sys.exit(f'{g.id}: alloc_big_align must be on or off: {aba}')
+    aba = g.get('alloc_big_align', '')   # nn::mem::StandardAllocator::Allocate aligns blocks of 64 KB or more to 64 KB (rt-memory sa_align.rs; Vanillaware's memory pool storage): unset = host default (on), on / off
+    if aba not in ('', 'on', 'off'): sys.exit(f'{g.id}: alloc_big_align must be on or off: {aba}')
     for rc in g.values('romfs_check'):   # a RomFS file line that tells the version's own data from another version's (the Android launcher's RomfsCheck: Prepare and the card): <path> <line> <expected | main>
         if len(rc) != 3 or not rc[0] or rc[0].startswith('/') or '..' in rc[0].split('/') or not rc[1].isdigit() or int(rc[1]) < 1 or not rc[2].strip() or any(c in ''.join(rc) for c in '|;'):
             sys.exit(f"{g.id}: romfs_check takes <path in the RomFS> <line, from 1> <expected line (no | or ;), or main for the version's main build ID>: {rc}")
@@ -553,7 +553,7 @@ def header(g):
          f'#define DM_GAME_DISPLAY_VERSIONS {vers}',
          f'#define DM_GAME_PRESENT_DISPLAY {int(pi == "display")}',
          f'#define DM_GAME_CORE_PREEMPT {2 if cp == "lock" else int(cp == "on")}',   # PEANUTS: lock = DM_CORE_PREEMPT=lock (hle_thread.c)
-         f'#define DM_GAME_ALLOC_BIG_ALIGN {int(aba == "on")}',
+         f'#define DM_GAME_ALLOC_BIG_ALIGN {HOST_ON_VALUE[aba]}',   # rt-memory sa_align.rs: 0 not set (the host's default, on), 1 on, 2 off
          f'#define DM_GAME_FPS_TARGET {int(ft)}',
          f'#define DM_GAME_FPS_HOLD {int(fh == "on")}',
          f'#define DM_GAME_FPS_LIMIT {int(fl)}',
