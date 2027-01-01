@@ -232,7 +232,7 @@ fn stick(x: f32, y: f32, dz: f32, anti: f32, range: f32) -> [i32; 2] {
     } else {
         1.0
     };
-    let (x, y) = (unit(x / range), unit(y / range));
+    let (x, y) = (unit(x) / range, unit(y) / range);
     let tilt = (x * x + y * y).sqrt();
     if tilt <= dz || tilt == 0.0 {
         return [0, 0];
@@ -617,6 +617,13 @@ mod tests {
         let has = |m: *const _, k| unsafe { pn_hz_gamepad_has_key(m, k) };
         assert!(has(&m, 98) && !has(&m, 101) && !has(std::ptr::null(), 98));
         assert!(has(std::ptr::null(), 96) && !has(&m, 4));
+    }
+
+    #[test]
+    fn stick_heading() {
+        let [x, y] = stick(1.0, 0.5, 0.0, 0.0, 0.5);
+        assert!((x + 2 * y).abs() <= 1);
+        assert_eq!([x, y], stick(1.0, 0.5, 0.0, 0.0, 1.0));
     }
 
     #[test]
