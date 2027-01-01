@@ -217,6 +217,13 @@ public final class SaveZipJvmTest {
             check(!new File(t, "evil").exists(), "nothing written outside");
         }
         check(refused(zip(new String[][] {}), new File(t, "empty")) != null, "an empty zip is refused");
+        check(refused(zip(new String[][] {{"empty/"}}), new File(t, "dirs")) != null, "a zip of folders alone is not a save");
+        File blank = new File(t, "blank"), dest = new File(t, "destination");
+        blank.mkdirs();
+        write(new File(dest, "slot"), "old");
+        try { SaveStore.restore(blank, dest, new File(t, "bk"), "now"); check(false, "an empty restore was accepted"); }
+        catch (IOException expected) { n++; }
+        check(read(new File(dest, "slot")).equals("old") && !SaveStore.pending(dest), "empty restore leaves the live save alone");
         // plain save zips
         File s1 = new File(t, "plain1");
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"slot0.bin", "a"}, {"sub/x", "b"}})), s1);

@@ -163,7 +163,7 @@ final class SaveZip {
                 }
             }
         }
-        if (files == 0 && list(stage).isEmpty()) throw new IOException("the zip is empty");
+        if (files == 0) throw new IOException("the zip is empty");
         return files;
     }
 
