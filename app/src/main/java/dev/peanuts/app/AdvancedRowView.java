@@ -676,13 +676,13 @@ final class AdvancedRowView extends LinearLayout {
         int cut = s.lastIndexOf(' ', 156);
         if (cut < 60) cut = 156;
         String head = s.substring(0, cut).trim();
-        while (head.endsWith(",") || head.endsWith(";") || head.endsWith(":")) {
-            head = head.substring(0, head.length() - 1).trim();
-        }
         String[] stop = {" a", " an", " the", " or", " and", " to", " of", " in", " for", " with", " by"};
         boolean trimmed = true;
         while (trimmed) {
             trimmed = false;
+            while (head.endsWith(",") || head.endsWith(";") || head.endsWith(":")) {
+                head = head.substring(0, head.length() - 1).trim();
+            }
             String lower = head.toLowerCase(java.util.Locale.ROOT);
             for (String w : stop) {
                 if (lower.endsWith(w) && head.length() > w.length() + 40) {
@@ -706,7 +706,9 @@ final class AdvancedRowView extends LinearLayout {
 
         @Override protected void onMeasure(int wSpec, int hSpec) {
             int maxW = MeasureSpec.getSize(wSpec);
+            int mode = MeasureSpec.getMode(wSpec);
             int x = 0;
+            int usedW = 0;
             int y = 0;
             int rowH = 0;
             for (int i = 0; i < getChildCount(); i++) {
@@ -714,6 +716,7 @@ final class AdvancedRowView extends LinearLayout {
                 if (c.getVisibility() == GONE) continue;
                 c.measure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED);
                 if (x > 0 && x + c.getMeasuredWidth() > maxW) {
+                    usedW = Math.max(usedW, x - gap);
                     x = 0;
                     y += rowH + gap;
                     rowH = 0;
@@ -721,7 +724,9 @@ final class AdvancedRowView extends LinearLayout {
                 x += c.getMeasuredWidth() + gap;
                 rowH = Math.max(rowH, c.getMeasuredHeight());
             }
-            setMeasuredDimension(maxW, y + rowH);
+            if (x > 0) usedW = Math.max(usedW, x - gap);
+            int outW = mode == MeasureSpec.EXACTLY ? maxW : Math.min(maxW, usedW);
+            setMeasuredDimension(outW, y + rowH);
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {

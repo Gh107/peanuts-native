@@ -59,15 +59,18 @@ final class AdvancedPage {
 
     public static final int REQ_EXPORT_ENV = 98, REQ_IMPORT_ENV = 99;
     private static final int MAX_IMPORT_BYTES = 256 * 1024;
+    private static final String PREFS = "advanced_picker";
+    private static final String PREF_EXPORT_NAME = "export_name";
+    private static final String PREF_EXPORT_TEXT = "export_text";
+    private static final String PREF_IMPORT_PENDING = "import_pending";
+    private static final String PREF_IMPORT_TITLE = "import_title";
+    private static final String PREF_IMPORT_SCOPE = "import_scope";
 
     private static int mode = MODE_STANDARD;
     private static String selectedCategory = "All";
     private static int devVisibleLimit = DEV_PAGE_SIZE;
 
-    private static String pendingExportText;
-    private static String pendingImportTitleId;
-    private static String pendingImportScopeName;
-    private static Runnable pendingImportRefresh;
+    private static java.lang.ref.WeakReference<Runnable> pendingImportRefresh;
 
     /** Opens the page over the current one (titleId null: global Settings page; else that game's). */
     static void show(MainActivity a, String titleId, String name, Runnable done) {
@@ -504,10 +507,13 @@ final class AdvancedPage {
         LinearLayout.LayoutParams tlp = PUi.weight();
         tlp.setMarginEnd(PUi.dp(a, 10));
         row.addView(textCol, tlp);
-        AdvancedRowView.FlowLayout actions = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 8));
-        actions.addView(actionPill(a, "Profiles", PUi.Kind.PRIMARY, v -> openProfilesSheet(a, rows, titleId, scopeName, refresh)));
+        LinearLayout actions = PUi.row(a);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(actionPill(a, "Profiles", PUi.Kind.PRIMARY, v -> openProfilesSheet(a, rows, titleId, scopeName, refresh)), PUi.wrap());
         if (includeImport) {
-            actions.addView(actionPill(a, "Import", PUi.Kind.TONAL, v -> startImport(a, titleId, scopeName, refresh)));
+            LinearLayout.LayoutParams ip = PUi.wrap();
+            ip.setMarginStart(PUi.dp(a, 8));
+            actions.addView(actionPill(a, "Import", PUi.Kind.TONAL, v -> startImport(a, titleId, scopeName, refresh)), ip);
         }
         row.addView(actions, PUi.wrap());
         card.addView(row, PUi.fill());
@@ -648,17 +654,27 @@ final class AdvancedPage {
     }
 
     private static void saveEnvFile(MainActivity a, String fileName, String text) {
-        pendingExportText = text;
+        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(PREF_EXPORT_NAME, fileName)
+                .putString(PREF_EXPORT_TEXT, text)
+                .commit();
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("text/plain")
                 .putExtra(Intent.EXTRA_TITLE, fileName);
         try {
             a.startActivityForResult(i, REQ_EXPORT_ENV);
-        } catch (ActivityNotFoundException e) {
-            pendingExportText = null;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            clearPendingExport(a);
             Toast.makeText(a, "This device has no file picker to save with.", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private static void clearPendingExport(Context c) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(PREF_EXPORT_NAME)
+                .remove(PREF_EXPORT_TEXT)
+                .apply();
     }
 
     private static void shareEnvText(MainActivity a, String fileName, String scopeName, String text) {
@@ -674,48 +690,60 @@ final class AdvancedPage {
     }
 
     private static void pickImportFile(MainActivity a, String titleId, String scopeName, Runnable refresh) {
-        pendingImportTitleId = titleId;
-        pendingImportScopeName = scopeName;
-        pendingImportRefresh = refresh;
+        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_IMPORT_PENDING, true)
+                .putString(PREF_IMPORT_TITLE, titleId == null ? "" : titleId)
+                .putString(PREF_IMPORT_SCOPE, scopeName == null ? "Global" : scopeName)
+                .commit();
+        pendingImportRefresh = refresh == null ? null : new java.lang.ref.WeakReference<>(refresh);
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"text/plain", "application/octet-stream"});
         try {
             a.startActivityForResult(i, REQ_IMPORT_ENV);
-        } catch (ActivityNotFoundException e) {
-            clearPendingImport();
+        } catch (ActivityNotFoundException | SecurityException e) {
+            clearPendingImport(a);
             Toast.makeText(a, "This device has no file picker to open with.", Toast.LENGTH_LONG).show();
         }
     }
 
-    private static void clearPendingImport() {
-        pendingImportTitleId = null;
-        pendingImportScopeName = null;
+    private static void clearPendingImport(Context c) {
         pendingImportRefresh = null;
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(PREF_IMPORT_PENDING)
+                .remove(PREF_IMPORT_TITLE)
+                .remove(PREF_IMPORT_SCOPE)
+                .apply();
     }
 
     /** Handles Save file and From file document picker results (called from MainActivity.onActivityResult). */
     static boolean documentResult(MainActivity a, int request, Uri uri) {
         if (request == REQ_EXPORT_ENV) {
-            String text = pendingExportText;
-            pendingExportText = null;
+            android.content.SharedPreferences sp = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String fileName = sp.getString(PREF_EXPORT_NAME, "env.txt");
+            String text = sp.getString(PREF_EXPORT_TEXT, null);
+            clearPendingExport(a);
             if (text == null || uri == null) return true;
             try (OutputStream out = a.getContentResolver().openOutputStream(uri, "wt")) {
                 if (out == null) throw new IOException("no output stream");
                 out.write(text.getBytes(StandardCharsets.UTF_8));
-                Toast.makeText(a, "Saved env.txt file", Toast.LENGTH_SHORT).show();
-            } catch (IOException | SecurityException e) {
-                Toast.makeText(a, "Could not save file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Toast.makeText(a, "Saved " + fileName, Toast.LENGTH_SHORT).show();
+            } catch (IOException | SecurityException | UnsupportedOperationException | IllegalArgumentException e) {
+                Toast.makeText(a, "Could not save " + fileName + ".", Toast.LENGTH_LONG).show();
             }
             return true;
         }
         if (request == REQ_IMPORT_ENV) {
-            String titleId = pendingImportTitleId;
-            String scopeName = pendingImportScopeName == null ? "Global" : pendingImportScopeName;
-            Runnable refresh = pendingImportRefresh;
-            clearPendingImport();
-            if (uri == null) return true;
+            android.content.SharedPreferences sp = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            boolean hadPending = sp.getBoolean(PREF_IMPORT_PENDING, false);
+            String savedTitle = sp.getString(PREF_IMPORT_TITLE, "");
+            String savedScope = sp.getString(PREF_IMPORT_SCOPE, "Global");
+            Runnable refresh = pendingImportRefresh == null ? null : pendingImportRefresh.get();
+            clearPendingImport(a);
+            if (!hadPending || uri == null) return true;
+            String titleId = savedTitle.isEmpty() ? null : savedTitle;
+            String scopeName = savedScope == null || savedScope.isEmpty() ? "Global" : savedScope;
             try (InputStream in = a.getContentResolver().openInputStream(uri)) {
                 if (in == null) throw new IOException("no input stream");
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -729,13 +757,17 @@ final class AdvancedPage {
                     buf.write(chunk, 0, n);
                 }
                 String text = buf.toString(StandardCharsets.UTF_8.name());
+                if (text.startsWith("\uFEFF")) text = text.substring(1);
                 if (text.trim().isEmpty()) {
                     Toast.makeText(a, "The selected file is empty.", Toast.LENGTH_SHORT).show();
                     return true;
                 }
-                showImportPreviewSheet(a, text, titleId, scopeName, refresh == null ? () -> {} : refresh);
-            } catch (IOException | SecurityException e) {
-                Toast.makeText(a, "Could not read file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Runnable onDone = refresh != null ? refresh : () -> {
+                    if (a.advancedOpen) a.openAdvanced(titleId, titleId == null ? null : scopeName);
+                };
+                showImportPreviewSheet(a, text, titleId, scopeName, onDone);
+            } catch (IOException | SecurityException | UnsupportedOperationException | IllegalArgumentException e) {
+                Toast.makeText(a, "Could not read the selected file.", Toast.LENGTH_LONG).show();
             }
             return true;
         }
