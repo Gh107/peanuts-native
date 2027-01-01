@@ -74,11 +74,16 @@ def _refused_file():
 
 def _identity(profile_map, mains):
     """What a refusal is remembered for: the worker, the app's commit, the profile's map and the game's code"""
+    from romfs import open as romfs_open
     h = hashlib.sha256(repr((argv() and argv()[-1], os.environ.get('DM_PACKER_COMMIT'))).encode())
     for p in [profile_map] + list(mains):
         try:
-            with open(p, 'rb') as f: h.update(hashlib.sha256(f.read()).digest())
-        except OSError: h.update(b'-')
+            file_hash = hashlib.sha256()
+            with romfs_open(p, 'rb') as f:
+                for chunk in iter(lambda: f.read(1 << 20), b''): file_hash.update(chunk)
+            h.update(file_hash.digest())
+        except OSError:
+            h.update(b'-' + os.fsencode(os.fspath(p)) + b'\0')
     return h.hexdigest()
 
 

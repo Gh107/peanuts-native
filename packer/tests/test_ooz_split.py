@@ -117,6 +117,32 @@ class Worker(Env):
         self.assertFalse(ooz_split.begin(str(self.tmp / 'none.tsv'), []))
         self.assertIsNone(ooz_split.argv())
 
+    def test_identity_reads_virtual_nup_mains_and_separates_missing(self):
+        import hashlib, ooz_split
+        prof = self.tmp / 'shader_map.tsv'; prof.write_bytes(b'k\tvs\t0\n')
+        dump = self.tmp / 'dump'
+        for sub, tag in (('base', b'v101'), ('updates/65536', b'v102')):
+            exefs = dump / sub / 'exefs'; exefs.mkdir(parents=True)
+            (exefs / 'main').write_bytes(tag * 512)
+            (exefs / 'main.npdm').write_bytes(b'META' + b'\0' * 0x6c + bytes([0x80, 0, 0, 0, 0x20, 0, 0, 0]) + b'\0' * 8 + b'ACI0' + b'\0' * 12 + (0x01003F00163CE000).to_bytes(8, 'little') + b'\0' * 0x68)
+            (dump / sub / 'romfs').mkdir()
+        nup_file = self.tmp / 'game.nup'
+        r = subprocess.run([sys.executable, str(REPO / 'packer/nup_pack.py'), '--raw', str(dump), str(nup_file)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        os.environ['DM_OODLE_OOZ'] = str(self.fake)
+        id_base = ooz_split._identity(str(prof), [f'{nup_file}:base/exefs/main'])
+        id_upd = ooz_split._identity(str(prof), [f'{nup_file}:update/65536/exefs/main'])
+        self.assertNotEqual(id_base, id_upd, 'distinct main builds inside a .nup must not collide on the refusal marker')
+        # matches hashing the real bytes directly
+        expected = hashlib.sha256(repr((str(self.fake), None)).encode())
+        expected.update(hashlib.sha256(prof.read_bytes()).digest())
+        expected.update(hashlib.sha256(b'v101' * 512).digest())
+        self.assertEqual(id_base, expected.hexdigest())
+        # distinct missing paths must not collide either
+        miss_a = ooz_split._identity(str(prof), [str(self.tmp / 'missing_a')])
+        miss_b = ooz_split._identity(str(prof), [str(self.tmp / 'missing_b')])
+        self.assertNotEqual(miss_a, miss_b)
+
     def test_scan_results_kept_apart(self):
         import shader_split
         a = shader_split.scan_digest(['x'], [], sources=[])
