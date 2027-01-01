@@ -403,6 +403,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `WebDavCloudClient.list` checks a bare token against the strong ZIP PUT tag stored in the sidecar. Only an exact match triggers a ZIP HEAD request. The response must return the same strong ETag or the save stays unverified.
 - **Found on:** WsgiDAV 4.4.1 with a disposable save archive.
 
+### Automatic cloud upload after game exit
+
+- **Symptom:** Returning home can trigger a [cloud save](../players/cloud-saves.md) upload for the wrong player or miss the upload when the launcher resumes before the game exits.
+- **Cause:** The launcher can resume before the player picker finishes or while the game still holds the save lock. The game process knows which player and save directory it actually opened.
+- **Fix:** After a successful start, the game sends the player, directory and process binder to the launcher. The launcher ignores empty acknowledgements, watches for process exit and checks the directory before uploading. An unverified upload warns the player and leaves the sync ledger unchanged.
+- **Found on:** The Android launch handoff in the JVM fixture in `tests/test_cloud_save_launch.py`.
+
 ## Add-on content
 
 ### Add-on content from `DM_AOC_DIR`
