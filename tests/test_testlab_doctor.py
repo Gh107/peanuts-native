@@ -179,6 +179,15 @@ GPU1:
             )
             self.assertEqual(missing.status, "MISSING")
 
+    def test_active_venv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Scripts" / "python.exe"
+            exe.parent.mkdir()
+            exe.touch()
+            found = testlab.find_lz4_python(Path(tmp), {"VIRTUAL_ENV": tmp, "PATH": ""},
+                                             has_packages=lambda p: p == str(exe))
+            self.assertEqual(found, str(exe))
+
     def test_find_lz4_python_candidates(self):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
