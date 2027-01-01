@@ -749,7 +749,12 @@ public final class RustendoProvider implements OnlineProvider {
         public final T value;
         public final String outcome;
         public final int httpCode;
+        public final String requiredScope;
         CloudResult(boolean ok, T value, String outcome, int httpCode) {
+            this(ok, value, outcome, httpCode, null);
+        }
+        CloudResult(boolean ok, T value, String outcome, int httpCode, String requiredScope) {
+            this.requiredScope = requiredScope;
             this.ok = ok;
             this.value = value;
             this.outcome = outcome;
@@ -783,19 +788,19 @@ public final class RustendoProvider implements OnlineProvider {
 
     public static CloudResult<List<CloudEntryData>> cloudList(Context c, String uid) {
         NextendoAccount.Answer a = INSTANCE.core(c).listSaves(uid);
-        if (!a.ok()) return new CloudResult<>(false, null, a.outcome.name(), a.code());
+        if (!a.ok()) return new CloudResult<>(false, null, a.outcome.name(), a.code(), a.requiredScope);
         List<RustendoAccount.SaveMeta> saves = RustendoAccount.parseSavesList(a.reply == null ? null : a.reply.json);
         if (saves == null) return new CloudResult<>(false, null, "invalid_listing", a.code());
         List<CloudEntryData> out = new ArrayList<>();
         for (RustendoAccount.SaveMeta m : saves) {
             out.add(new CloudEntryData(m.titleId, m.sizeBytes, m.modifiedEpochSec, m.info));
         }
-        return new CloudResult<>(true, out, a.outcome.name(), a.code());
+        return new CloudResult<>(true, out, a.outcome.name(), a.code(), a.requiredScope);
     }
 
     public static CloudResult<byte[]> cloudDownload(Context c, String uid, String titleId) {
         RustendoAccount.BinaryResult r = INSTANCE.core(c).downloadSave(uid, titleId);
-        return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode);
+        return new CloudResult<>(r.ok(), r.data, r.outcome.name(), r.httpCode, r.requiredScope);
     }
 
     public static CloudResult<Void> cloudUpload(Context c, String uid, String titleId, java.io.File archive, String infoHeader) {
@@ -803,11 +808,11 @@ public final class RustendoProvider implements OnlineProvider {
             return new CloudResult<>(false, null, NextendoAccount.Outcome.REFUSED.name(), 400);
         }
         RustendoAccount.BinaryResult r = INSTANCE.core(c).uploadSaveResult(uid, titleId, archive, infoHeader);
-        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode);
+        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode, r.requiredScope);
     }
 
     public static CloudResult<Void> cloudDelete(Context c, String uid, String titleId) {
         RustendoAccount.BinaryResult r = INSTANCE.core(c).deleteSaveResult(uid, titleId);
-        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode);
+        return new CloudResult<>(r.outcome == NextendoAccount.Outcome.OK, null, r.outcome.name(), r.httpCode, r.requiredScope);
     }
 }

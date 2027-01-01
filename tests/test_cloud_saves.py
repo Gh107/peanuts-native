@@ -33,6 +33,15 @@ class CloudSavesJvm(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_failed_listing_offers_consent_before_loading_save_rows(self):
+        hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
+        load = hub[hub.index('    private static void loadSaves('):]
+        guard = load.index('if (remotes == null)')
+        missing = load.index('"MISSING_PERMISSION".equals(lr.errorCode)', guard)
+        card = load.index('permissionCard(a, backend, uid, redraw)', missing)
+        self.assertLess(card, load.index('CloudSaveText.LIST_FAILED', guard))
+        self.assertLess(card, load.index('CloudSaveLedger.load('))
+
     def test_bulk_upload_exits_before_ledger_or_put_on_unknown_listing(self):
         hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
         bulk = hub[hub.index('    private static void uploadAllNewer('):]

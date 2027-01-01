@@ -422,6 +422,10 @@ public final class RustendoAccountJvmTest {
             } else if (path.startsWith("/api/saves/")) {
                 check(auth != null && auth.startsWith("Bearer at"), "save route requires bearer");
                 String appId = path.substring("/api/saves/".length());
+                if (saves403Mode.get() == 2) {
+                    send(ex, 403, "{\"error\":\"insufficient_scope\",\"required_scope\":\"saves\"}");
+                    return;
+                }
                 if ("PUT".equals(ex.getRequestMethod())) {
                     savedBlobs.put(appId, rawBody);
                     String info = ex.getRequestHeaders().getFirst("x-save-info");
@@ -642,7 +646,8 @@ public final class RustendoAccountJvmTest {
             check(metas.size() == 1 && saveId.equals(metas.get(0).titleId) && "pn1:1700000000:abc:3:Thor".equals(metas.get(0).info), "save meta parsed");
             RustendoAccount.BinaryResult dl = acct.downloadSave(uid, saveId);
             check(dl.ok() && java.util.Arrays.equals(fakeZip, dl.data), "download save roundtrip");
-            check(acct.deleteSave(uid, saveId) == NextendoAccount.Outcome.OK, "delete save");
+            RustendoAccount.BinaryResult deleted = acct.deleteSaveResult(uid, saveId);
+            check(deleted.outcome == NextendoAccount.Outcome.OK && deleted.httpCode == 204, "delete preserves HTTP 204");
             check(RustendoAccount.parseSavesList(acct.listSaves(uid).reply.json).isEmpty(), "save deleted from list");
 
             // Network config & TLS pins (including 404 fallback for unknown game slug)
@@ -682,6 +687,18 @@ public final class RustendoAccountJvmTest {
             check(missingAct.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && "activity".equals(missingAct.requiredScope), "missing activity: " + missingAct);
             check(!acct.granted(uid, "activity") && acct.granted(uid, "friends"), "cached activity removed only");
             check("rt2".equals(RustendoAccount.refreshToken(acct.read(uid))), "missing scope never signs out");
+
+            // Both writes must preserve the server's scope challenge, even with a streamed PUT.
+            saves403Mode.set(2);
+            for (boolean upload : new boolean[]{true, false}) {
+                RustendoAccount.BinaryResult denied = upload
+                        ? acct.uploadSaveResult(uid, saveId, stagedZip, null)
+                        : acct.deleteSaveResult(uid, saveId);
+                check(denied.outcome == NextendoAccount.Outcome.MISSING_PERMISSION && denied.httpCode == 403
+                        && "saves".equals(denied.requiredScope), upload ? "PUT scope challenge" : "DELETE scope challenge");
+                check(!acct.granted(uid, "saves"), "write drops cached saves scope");
+                acct.update(uid, false, rec -> rec.put(RustendoAccount.SCOPE, RustendoAccount.DEFAULT_SCOPES));
+            }
 
             // Binary /api/saves 403 with WWW-Authenticate fallback
             saves403Mode.set(1);
