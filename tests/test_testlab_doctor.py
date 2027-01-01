@@ -210,6 +210,11 @@ GPU1:
             )
             self.assertEqual(found, str(other))
 
+    def test_adb_doctor(self):
+        with mock.patch("shutil.which", return_value=None):
+            cap = testlab.adb_capability({"ADB": sys.executable}, run=lambda cmd, **kw: completed(cmd))
+        self.assertEqual(cap.status, "WARN")  # executable found, no devices
+
     @unittest.skipIf(os.name == "nt", "POSIX shell shim / /usr/bin PATH test")
     def test_adb_capability_with_fake_run(self):
         with tempfile.TemporaryDirectory() as td:

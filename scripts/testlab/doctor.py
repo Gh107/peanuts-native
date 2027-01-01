@@ -362,7 +362,7 @@ def adb_capability(
 ) -> Capability:
     env = dict(os.environ if env is None else env)
     run = run or _run_capture
-    adb = shutil.which("adb", path=env.get("PATH"))
+    adb = _find_executable("adb", env)
     if not adb:
         return Capability(
             "adb",
