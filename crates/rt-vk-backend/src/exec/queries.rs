@@ -28,6 +28,60 @@ const BATCH: usize = 256;
 const PROOFS: u32 = 256;
 /// Effect `r#type` base for `DM_VK_OQ_COND`: `+ mode` (`0` = equal, `1` = not equal).
 pub(super) const OQ_AS_COND: u32 = 0x100;
+/// Adaptive occlusion culling hysteresis parameters (`DM_VK_OQ_AUTO`, gated on `TU_OQ_WFI=2`).
+pub(super) const OQA_EVERY: u64 = 120;
+pub(super) const OQA_PROBE: u64 = 8;
+pub(super) const OQA_WIN: u64 = 60;
+pub(super) const OQA_MIN_BLOCKS: u64 = 250;
+pub(super) const OQA_ON_PCT: u64 = 38;
+pub(super) const OQA_OFF_PCT: u64 = 35;
+
+/// Hysteresis state machine deciding when occlusion queries pay for themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct OqAutoState {
+    pub on: bool,
+    window_frame: u64,
+    last_frame: u64,
+    window_read: u64,
+    window_skip_draws: u64,
+}
+
+impl OqAutoState {
+    /// Returns `(skip_counting_now, transition)` where `transition` is `Some(new_on)` on a switch.
+    pub(super) fn evaluate(
+        &mut self,
+        frame: u64,
+        gread: u64,
+        gskipd: u64,
+    ) -> (bool, Option<bool>) {
+        let mut transition = None;
+        if frame != self.last_frame {
+            self.last_frame = frame;
+            let elapsed = frame.saturating_sub(self.window_frame);
+            let window_len = if self.on { OQA_WIN } else { OQA_EVERY };
+            if elapsed >= window_len {
+                let rd = gread.saturating_sub(self.window_read);
+                let dr = gskipd.saturating_sub(self.window_skip_draws);
+                let min_blocks = OQA_MIN_BLOCKS.saturating_mul(if self.on {
+                    elapsed
+                } else {
+                    OQA_PROBE
+                });
+                let pct = if self.on { OQA_OFF_PCT } else { OQA_ON_PCT };
+                let now = rd >= min_blocks && dr.saturating_mul(100) >= rd.saturating_mul(pct);
+                if now != self.on {
+                    transition = Some(now);
+                }
+                self.on = now;
+                self.window_frame = frame;
+                self.window_read = gread;
+                self.window_skip_draws = gskipd;
+            }
+        }
+        let off = !self.on && frame.saturating_sub(self.window_frame) >= OQA_PROBE;
+        (off, transition)
+    }
+}
 
 /// `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
 pub const PN_VKB_OQS_COLOR: u32 = 1;
@@ -118,6 +172,10 @@ pub(super) struct Counter {
     oq_pred_copied: AtomicU64,
     /// `TU_OQ_WFI=2` active: batch contiguous 32-bit query copies in `vkCmdCopyQueryPoolResults`.
     tu_oq_wfi2: AtomicBool,
+    /// Current replay frame counter for `DM_VK_OQ_AUTO`.
+    frame: AtomicU64,
+    /// Hysteresis controller state for `DM_VK_OQ_AUTO`.
+    auto_state: Mutex<OqAutoState>,
     /// The same for the queries of rule L6, and the generation of the one that is active.
     proof_head: AtomicU64,
     proof: AtomicU64,
@@ -212,6 +270,14 @@ impl Counter {
             oq_pred_lo: AtomicU64::new(0),
             oq_pred_copied: AtomicU64::new(0),
             tu_oq_wfi2: AtomicBool::new(false),
+            frame: AtomicU64::new(0),
+            auto_state: Mutex::new(OqAutoState {
+                on: false,
+                window_frame: 0,
+                last_frame: 0,
+                window_read: 0,
+                window_skip_draws: 0,
+            }),
             proof_head: AtomicU64::new(0),
             proof: AtomicU64::new(0),
             generation: AtomicU32::new(0),
@@ -374,6 +440,17 @@ impl Counter {
         }
     }
 
+    fn oq_auto_active(&self) -> bool {
+        if !self.tu_oq_wfi2.load(Relaxed) {
+            return false;
+        }
+        match rt_config::oq_auto_env() {
+            0 => false,
+            1 => true,
+            _ => crate::custom_driver::query_wait_skip(),
+        }
+    }
+
     fn cond_begin(&self, addr: u64, mode: u32, enabled: bool) {
         if self.cond_addr.load(Relaxed) != 0 {
             self.cond_addr.store(0, Relaxed);
@@ -503,6 +580,49 @@ impl Counter {
         add(&self.stats.resets, 1);
         if self.state.load(Relaxed) == 0 || !self.on(h, d) {
             return;
+        }
+        if self.oq_auto_active() {
+            let done_sub = super::completion::pn_vkb_reports_written();
+            let lo = self.oq_pred_lo.load(Relaxed);
+            let copied = self.oq_pred_copied.load(Relaxed);
+            let head = self.head.load(Relaxed);
+            let (gread, gskipd) =
+                super::predicate::rcg_ring_resolve_and_stats(done_sub, lo, copied, head, RING);
+            let frame = self.frame.load(Relaxed);
+            let (off, transition) = self
+                .auto_state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .evaluate(frame, gread, gskipd);
+            if let Some(now) = transition {
+                h.log(format!(
+                    "occlusion queries: counting {} at frame {frame} ({gskipd} draws hidden of {gread} blocks tested)",
+                    if now { "on" } else { "off" }
+                ));
+            }
+            if off {
+                if !self.counting.load(Relaxed) {
+                    return;
+                }
+                self.close(d, cmd);
+                let (first, head) = (self.first.load(Relaxed), self.head.load(Relaxed));
+                if head > first && !cmd.is_null() {
+                    post(PnVkbEffect {
+                        kind: 6,
+                        q0: first,
+                        q1: head,
+                        ..PnVkbEffect::default()
+                    });
+                }
+                self.first.store(head, Relaxed);
+                self.counting.store(false, Relaxed);
+                self.muted.store(false, Relaxed);
+                self.fresh.store(false, Relaxed);
+                self.lost.store(0, Relaxed);
+                self.cond_addr.store(0, Relaxed);
+                self.cond_draws_end.store(0, Relaxed);
+                return;
+            }
         }
         self.close(d, cmd);
         let (first, head) = (self.first.load(Relaxed), self.head.load(Relaxed));
@@ -846,7 +966,14 @@ impl Counter {
                 if *total == 0 {
                     self.shared.zero.fetch_add(1, Relaxed);
                 }
-                h.store(e.addr, &[*total, ticks]);
+                let out_val = if self.oq_auto_active()
+                    && (e.q1 > e.q0 || e.v != 0 || e.r#type >= OQ_AS_COND)
+                {
+                    1
+                } else {
+                    *total
+                };
+                h.store(e.addr, &[out_val, ticks]);
             }
         } else if e.kind == 6 && e.q1 > e.q0 {
             let mut shared = self
@@ -1014,6 +1141,12 @@ pub extern "C" fn pn_vkb_oq_report(cmd: *mut c_void, addr: u64, kind: u32) -> bo
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_open() -> bool {
     EXEC.counter.open.load(Relaxed)
+}
+
+/// Updates the replay frame index observed by `DM_VK_OQ_AUTO`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn oq_set_frame(frame: u64) {
+    EXEC.counter.frame.store(frame, Relaxed);
 }
 
 /// Notifies the occlusion counter that a render condition opened (`DM_VK_OQ_COND`).
@@ -1483,5 +1616,45 @@ mod tests {
         assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
         assert_eq!(out[0].r#type, 1);
         assert_eq!(out[0].v, 1);
+    }
+
+    #[test]
+    fn oq_auto_hysteresis_probes_switches_on_at_38_and_off_below_35_or_low_blocks() {
+        let mut s = OqAutoState::default();
+        // Probe window frames 0..7 stay active.
+        for f in 0..OQA_PROBE {
+            assert_eq!(s.evaluate(f, 0, 0), (false, None));
+        }
+        // Frames 8..119 pause counting.
+        assert_eq!(s.evaluate(OQA_PROBE, 0, 0), (true, None));
+        assert_eq!(s.evaluate(OQA_EVERY - 1, 0, 0), (true, None));
+
+        // Frame 120: 2000 blocks tested (250 * 8), 38% hidden (760) -> switches ON.
+        assert_eq!(s.evaluate(OQA_EVERY, 2000, 760), (false, Some(true)));
+        assert!(s.on);
+
+        // Inside 60-frame active window: stays ON.
+        assert_eq!(s.evaluate(OQA_EVERY + 59, 5000, 800), (false, None));
+
+        // Frame 180: 15000 more blocks (250 * 60), 35% hidden (5250) -> stays ON (hysteresis).
+        assert_eq!(
+            s.evaluate(OQA_EVERY + OQA_WIN, 2000 + 15000, 760 + 5250),
+            (false, None)
+        );
+        assert!(s.on);
+
+        // Frame 240: 15000 more blocks, 34% hidden (5100) -> switches OFF.
+        assert_eq!(
+            s.evaluate(OQA_EVERY + 2 * OQA_WIN, 17000 + 15000, 6010 + 5100),
+            (false, Some(false))
+        );
+        assert!(!s.on);
+
+        // Frame 360: fewer than 250 * 8 = 2000 blocks even at 100% hidden -> stays OFF.
+        assert_eq!(
+            s.evaluate(2 * OQA_EVERY + 2 * OQA_WIN, 32000 + 1999, 11110 + 1999),
+            (false, None)
+        );
+        assert!(!s.on);
     }
 }

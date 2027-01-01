@@ -534,6 +534,14 @@ pub unsafe extern "C" fn pn_vkb_rc_draw_begin(c: *mut PnVkbCondition) {
         pn_vkb_rc_settle(c);
         &*c
     };
+    if c.gpu && (c.word & super::predicate::OQ_WORD_FLAG) != 0 {
+        super::predicate::rcg_ring_record(
+            c.sub,
+            c.memory[0],
+            1,
+            (c.word & super::predicate::OQ_WORD_INV) != 0,
+        );
+    }
     CURRENT.store(if c.gpu { c.word.into() } else { -1 }, Relaxed);
 }
 

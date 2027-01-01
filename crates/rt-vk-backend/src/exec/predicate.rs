@@ -16,8 +16,9 @@ use crate::texture::vk::{
 };
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::transmute;
-use std::ptr::{from_ref, null};
-use std::sync::OnceLock;
+use std::ptr::{from_ref, null, null_mut};
+use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// Predicates of a submission at most (16 KB a slot); a condition past them is decided at record time.
 const MOST: u32 = 4096;
@@ -43,6 +44,9 @@ const STAGE_CONDITIONAL: u32 = 0x4_0000;
 const ACCESS_CONDITIONAL_READ: u32 = 0x10_0000;
 const QUERY_RESULT_WAIT: u32 = 2;
 const MEMORY_DEVICE_LOCAL: u32 = 1;
+const MEMORY_HOST_VISIBLE_COHERENT: u32 = 0x2 | 0x4;
+/// Bounded ring of GPU-predicated occlusion blocks read back for `DM_VK_OQ_AUTO`.
+const RCG_RING: usize = 8192;
 const SHADER_COMPUTE: u32 = 0x20;
 const BIND_COMPUTE: i32 = 1;
 const STAGE_COMPUTE: u32 = 0x800;
@@ -114,6 +118,7 @@ type Alloc = *const c_void;
 type Begin = unsafe extern "C" fn(Handle, *const ConditionInfo);
 type End = unsafe extern "C" fn(Handle);
 type CopyQuery = unsafe extern "C" fn(Handle, u64, u32, u32, u64, u64, u64, u32);
+type MapMem = unsafe extern "C" fn(Handle, u64, u64, u64, u32, *mut *mut c_void) -> i32;
 
 macro_rules! entries {
     ($($name:ident($($arg:ident: $type:ty),*) $(-> $ret:ty)?;)*) => {
@@ -156,7 +161,129 @@ struct OqPredBuf {
     buffer: u64,
     _memory: u64,
     stride: u32,
+    ring_len: u32,
+    map: AtomicPtr<u32>,
     copy: CopyQuery,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RcgEntry {
+    pub sub: u64,
+    pub q: u64,
+    pub draws: u32,
+    pub inv: bool,
+}
+
+/// Bounded readback ring tracking GPU-predicated occlusion-query blocks for `DM_VK_OQ_AUTO`.
+#[derive(Default)]
+pub(super) struct RcgRing {
+    entries: Vec<RcgEntry>,
+    head: u64,
+    tail: u64,
+    pub gread: u64,
+    pub gunread: u64,
+    pub gskip: u64,
+    pub gskipd: u64,
+}
+
+impl RcgRing {
+    pub(super) fn push(&mut self, sub: u64, q: u64, draws: u32, inv: bool) {
+        if self.entries.is_empty() {
+            self.entries.resize(RCG_RING, RcgEntry::default());
+        }
+        if self.head > self.tail {
+            let last_idx = ((self.head - 1) as usize) % RCG_RING;
+            let last = &mut self.entries[last_idx];
+            if last.sub == sub && last.q == q && last.inv == inv {
+                last.draws = last.draws.saturating_add(draws);
+                return;
+            }
+        }
+        if self.head - self.tail >= RCG_RING as u64 {
+            self.tail += 1;
+        }
+        let idx = (self.head as usize) % RCG_RING;
+        self.entries[idx] = RcgEntry { sub, q, draws, inv };
+        self.head += 1;
+    }
+
+    pub(super) fn resolve_with(
+        &mut self,
+        done_sub: u64,
+        lo: u64,
+        copied: u64,
+        oq_head: u64,
+        ring_len: u32,
+        mut read_slot: impl FnMut(u64) -> Option<u32>,
+    ) {
+        while self.tail < self.head {
+            let idx = (self.tail as usize) % RCG_RING;
+            let ent = self.entries[idx];
+            if ent.sub > done_sub {
+                break;
+            }
+            let slot_ok = ent.q >= lo
+                && ent.q < copied
+                && oq_head <= ent.q.saturating_add(u64::from(ring_len));
+            if slot_ok && let Some(v) = read_slot(ent.q) {
+                self.gread = self.gread.saturating_add(1);
+                if if ent.inv { v != 0 } else { v == 0 } {
+                    self.gskip = self.gskip.saturating_add(1);
+                    self.gskipd = self.gskipd.saturating_add(u64::from(ent.draws));
+                }
+            } else {
+                self.gunread = self.gunread.saturating_add(1);
+            }
+            self.tail += 1;
+        }
+    }
+}
+
+static RCG_RING_STATE: Mutex<RcgRing> = Mutex::new(RcgRing {
+    entries: Vec::new(),
+    head: 0,
+    tail: 0,
+    gread: 0,
+    gunread: 0,
+    gskip: 0,
+    gskipd: 0,
+});
+
+/// Records a draw executed under a direct GPU occlusion-query predicate.
+pub(super) fn rcg_ring_record(sub: u64, q_seq: u64, draws: u32, inv: bool) {
+    let mut ring = RCG_RING_STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    ring.push(sub, q_seq, draws, inv);
+}
+
+/// Resolves completed `RcgRing` entries against the mapped predicate buffer (if host-visible)
+/// and returns cumulative `(blocks_read, draws_skipped)`.
+pub(super) fn rcg_ring_resolve_and_stats(
+    done_sub: u64,
+    lo: u64,
+    copied: u64,
+    oq_head: u64,
+    ring_len: u32,
+) -> (u64, u64) {
+    let mut ring = RCG_RING_STATE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let oq = OQ_PRED.get().and_then(Option::as_ref);
+    let map_ptr = oq.map_or(null_mut(), |b| b.map.load(Relaxed));
+    let stride_words = oq.map_or(1usize, |b| (b.stride / 4) as usize);
+    let buf_slots = oq.map_or(ring_len, |b| b.ring_len);
+    ring.resolve_with(done_sub, lo, copied, oq_head, buf_slots, |q_seq| {
+        if map_ptr.is_null() || buf_slots == 0 {
+            return None;
+        }
+        let slot = (q_seq % u64::from(buf_slots)) as usize;
+        // SAFETY: `ent.sub <= done_sub` guarantees the GPU copy for this slot finished and
+        // `slot_ok` guarantees the ring has not reused this slot; `map_ptr` covers
+        // `buf_slots * stride_words` `u32` elements for the process lifetime.
+        Some(unsafe { map_ptr.add(slot * stride_words).read_volatile() })
+    });
+    (ring.gread, ring.gskipd)
 }
 
 impl OqPredBuf {
@@ -183,6 +310,7 @@ impl OqPredBuf {
             ..Default::default()
         };
         let mut memory = 0;
+        let mut map_ptr: *mut u32 = null_mut();
         // SAFETY: complete create/allocate/bind calls on the replay device.
         let buffer = unsafe {
             made(|out| h.create_buffer(d, &info, null(), out))
@@ -192,7 +320,12 @@ impl OqPredBuf {
         let res = unsafe {
             let mut needs = Requirements::default();
             h.buffer_requirements(d, buffer, &mut needs);
-            let mut memory_type = (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0);
+            let host_vis = (h.memory_type)(needs.types, MEMORY_HOST_VISIBLE_COHERENT, 0);
+            let mut memory_type = if host_vis != u32::MAX {
+                host_vis
+            } else {
+                (h.memory_type)(needs.types, MEMORY_DEVICE_LOCAL, 0)
+            };
             if memory_type == u32::MAX {
                 memory_type = (h.memory_type)(needs.types, 0, 0);
             }
@@ -209,6 +342,16 @@ impl OqPredBuf {
                         memory = m;
                         let r = h.bind_buffer_memory(d, buffer, memory, 0);
                         if r == 0 {
+                            if host_vis != u32::MAX {
+                                let mp = h.proc_addr(d, c"vkMapMemory".as_ptr());
+                                if let Some(map_fn) = transmute::<*const c_void, Option<MapMem>>(mp)
+                                {
+                                    let mut raw = null_mut();
+                                    if map_fn(d, memory, 0, needs.size, 0, &mut raw) == 0 {
+                                        map_ptr = raw.cast::<u32>();
+                                    }
+                                }
+                            }
                             Ok(())
                         } else {
                             Err(format!("OQ predicate bind failed ({r})"))
@@ -234,6 +377,8 @@ impl OqPredBuf {
             buffer,
             _memory: memory,
             stride,
+            ring_len,
+            map: AtomicPtr::new(map_ptr),
             copy,
         })
     }
@@ -731,5 +876,26 @@ mod tests {
 
         let filtered = coalesce_runs([(2, 0), (2, 3), (10, 0), (5, 4)].into_iter());
         assert_eq!(filtered, vec![(2, 7)]);
+    }
+
+    #[test]
+    fn rcg_ring_coalesces_resolves_polarity_and_handles_overwritten_slots() {
+        let mut ring = RcgRing::default();
+        ring.push(4, 1, 2, false); // evicted before lo=2
+        ring.push(5, 10, 2, false);
+        ring.push(5, 10, 3, false); // coalesces to 5 draws
+        ring.push(6, 11, 4, true); // inverted: non-zero means skipped
+        ring.push(7, 12, 1, false); // not done yet
+
+        ring.resolve_with(6, 2, 20, 20, 16, |q| match q {
+            10 => Some(0), // non-inverted 0 => skipped (5 draws)
+            11 => Some(7), // inverted non-zero => skipped (4 draws)
+            _ => None,
+        });
+        assert_eq!(ring.gread, 2);
+        assert_eq!(ring.gunread, 1);
+        assert_eq!(ring.gskip, 2);
+        assert_eq!(ring.gskipd, 9);
+        assert_eq!(ring.head - ring.tail, 1);
     }
 }

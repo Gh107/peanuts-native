@@ -1900,6 +1900,16 @@ pub fn oq_cond_env() -> bool {
         .unwrap_or(false)
 }
 
+/// Reads `DM_VK_OQ_AUTO` (`-1` auto: enabled only when the loaded custom driver advertises
+/// `supportsQueryWaitSkip` and `TU_OQ_WFI=2` is active; `0` off; `1` on gated on `TU_OQ_WFI=2`).
+pub fn oq_auto_env() -> i32 {
+    match env_nonempty("DM_VK_OQ_AUTO").as_deref().and_then(parse_c_bool) {
+        Some(true) => 1,
+        Some(false) => 0,
+        None => -1,
+    }
+}
+
 /// Returns whether `TU_OQ_WFI=2` is set in the process environment.
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
     env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
@@ -1973,6 +1983,11 @@ mod texture_switch_tests {
         assert!(!oq_cond_env());
         assert_eq!(parse_c_bool("1"), Some(true));
         assert_eq!(parse_c_bool("0"), Some(false));
+    }
+
+    #[test]
+    fn oq_auto_defaults_to_auto_mode() {
+        assert_eq!(oq_auto_env(), -1);
     }
 
     #[test]
