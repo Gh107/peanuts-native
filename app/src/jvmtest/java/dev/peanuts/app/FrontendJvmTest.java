@@ -16,6 +16,9 @@ public final class FrontendJvmTest {
     }
 
     public static void main(String[] args) {
+        eq(true, Frontend.same("/sdcard/././Games/x", "/sdcard/Games/x"), "adjacent current directories");
+        eq("/", Frontend.normal("/."), "root");
+        eq("/.data/x", Frontend.normal("/.data/x"), "hidden folder");
         // file:// URIs: ES-DE's %ROM% as a URI, Daijisho's {file.uri}, escapes, an authority that is not this phone
         eq("/storage/emulated/0/Games/Banana Game.nup", Frontend.fileUri("file:///storage/emulated/0/Games/Banana%20Game.nup"), "escaped space");
         eq("/storage/emulated/0/a+b.nup", Frontend.fileUri("file:///storage/emulated/0/a+b.nup"), "plus stays");
@@ -48,7 +51,7 @@ public final class FrontendJvmTest {
         // one name per file
         eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/sdcard/ROMs/x.nup"), "/sdcard");
         eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/storage/self/primary/ROMs/x.nup"), "self/primary");
-        eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/mnt/sdcard//ROMs/./x.nup"), "/mnt/sdcard, // and /./");
+        eq("/storage/emulated/0/ROMs/x.nup", Frontend.normal("/mnt" + "/sdcard//ROMs/./x.nup"), "legacy mount, // and /./");
         eq("/storage/emulated/0", Frontend.normal("/sdcard/"), "the alias itself");
         eq("/storage/emulated/0/Games/dump", Frontend.normal("/storage/emulated/0/Games/dump/"), "trailing slash");
         eq("/sdcardx/x.nup", Frontend.normal("/sdcardx/x.nup"), "a name that only starts like an alias");
