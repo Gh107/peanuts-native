@@ -223,8 +223,10 @@ public final class SaveZipJvmTest {
             File root = new File(t, name), from = new File(root, "src"), dest = new File(root, "dest");
             write(new File(dest, "slot"), "original");
             write(new File(from, name), "new");
-            try { SaveStore.restore(from, dest, new File(root, "bk"), "now"); }
-            catch (IOException expected) { /* an unrepresentable save must fail before the swap */ }
+            try {
+                SaveStore.restore(from, dest, new File(root, "bk"), "now");
+                check(false, "restore accepted a reserved journal name: " + name);
+            } catch (IOException expected) { n++; }
             check(new File(dest, "slot").isFile() && read(new File(dest, "slot")).equals("original")
                     && !SaveStore.pending(dest), "refuse before replacing the save: " + name);
         }
