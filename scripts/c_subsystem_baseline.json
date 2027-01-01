@@ -127,7 +127,6 @@
     "engine/gfx/vk_android/vka_sparse_plain.h": 11,
     "engine/gfx/vk_android/vka_tex.c": 3190,
     "engine/gfx/vk_android/vka_tf.h": 23,
-    "engine/gfx/vk_android/vka_worker.c": 468,
     "engine/gfx/vk_android/zerofg/zerofg_c.cc": {
       "ceiling": 70,
       "exception": "upstream/dev intake ba5eb6f58a"
