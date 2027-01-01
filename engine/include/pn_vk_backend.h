@@ -3562,6 +3562,11 @@ typedef struct PnVkbFgDevice {
     uint32_t timestamp_bits;
 } PnVkbFgDevice;
 
+typedef struct PnVkbGuestProc {
+    void *address;
+    const char *source;
+} PnVkbGuestProc;
+
 /**
  * `AHardwareBuffer_allocate`, `_release` and `_sendHandleToUnixSocket`.
  */
@@ -7806,6 +7811,26 @@ bool pn_vkb_guest_load_commands(void *loader,
  * `name` points to a terminated function name.
  */
 void *pn_vkb_guest_command(const char *name);
+
+/**
+ * Whether the loader may resolve this direct import.
+ *
+ * # Safety
+ * The name must be a NUL-terminated string.
+ */
+bool pn_vkb_guest_direct(const char *name);
+
+/**
+ * Resolve an instance or device procedure in the context of this call.
+ *
+ * # Safety
+ * The name must be a NUL-terminated string. The callbacks must accept temporary C
+ * strings without retaining them, and the driver must accept the supplied handle.
+ */
+struct PnVkbGuestProc pn_vkb_guest_proc(const char *name,
+                                        void *handle,
+                                        void *(*wrapped)(const char*),
+                                        void *(*driver)(void*, const char*));
 
 /**
  * Takes the index buffer of an indexed draw, which the replay found at `at` of `buf`, `run` bytes of it (0 = not placed);
