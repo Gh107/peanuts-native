@@ -122,6 +122,8 @@ def _candidate_sdks(env: dict[str, str], home: Path) -> list[Path]:
     for value in (env.get("ANDROID_HOME"), env.get("ANDROID_SDK_ROOT")):
         if value:
             out.append(Path(value).expanduser())
+    if env.get("LOCALAPPDATA"):
+        out.append(Path(env["LOCALAPPDATA"]) / "Android" / "Sdk")
     out.extend(
         [
             home / "Android" / "Sdk",
