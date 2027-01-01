@@ -76,6 +76,7 @@ Current app features advertised in `FEATURES`:
 | `kit.code_word` | Host applies profile `code_word` rows at startup (`crates/rt-memory/src/code_plan.rs`, `GenericProfile.appWords`). |
 | `shader.phyre-compute` | The shader split reads the compute programs of PhyreEngine effects, whose code has no header (`crates/shader-split/src/extract/phyre.rs`, `packer/shader_split.py`). |
 | `shader.phyre-kit` | The shader split reads PhyreEngine effects in `kit!` archives (`crates/archives/src/phyre_kit.rs`, `packer/formats/ssr_kit.py`). See [reference/shaders.md](../reference/shaders.md#phyreengine-kit-archives). |
+| `reader.vfs3-v1` | The shader split reads Level-5 VFS3 version 1 archives and zstd v0.4 frames (`packer/formats/ssr_vfs3_v1.py`, `packer/zstd04.py`). |
 | `nvn2.mesh` | NVN2 mesh task recording and replay (direct, 3D, indirect, and multi-draw indirect; compute emulation fallback on devices without `VK_EXT_mesh_shader` or Qualcomm stock drivers). See [core/nvn2.md](core/nvn2.md). |
 | `nvn2.dlss` | NVN2 DLSS network builder, parameters, and stand-in upscaler replay (`DM_VK_DLSS`: off, bilinear, FSR 1, GSR2, FSR 3.1). See [core/nvn2.md](core/nvn2.md). |
 | `hid.vibration-session` | `nn::hid::BeginForcedVibrationSession` and `EndForcedVibrationSession` are hooked as no-ops so games do not crash on the missing `hid` service while keeping the player's rumble setting (`crates/rt-horizon/src/host_os/hid/vibration.rs`). See [reference/services.md](../reference/services.md#forced-vibration-sessions). |
