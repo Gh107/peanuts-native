@@ -43,6 +43,7 @@ public final class CloudSaveText {
     public static final String CHECKING = "Checking cloud saves";
     public static final String UPLOADING = "Uploading save";
     public static final String DOWNLOADING = "Downloading save";
+    public static final String RESTORING = "Restoring save";
     public static final String DELETING = "Deleting cloud save";
     public static final String NO_SAVES_FOUND = "No local or cloud saves found yet.";
     public static final String LOCAL_LABEL = "On this device";

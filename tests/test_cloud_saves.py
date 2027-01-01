@@ -43,6 +43,19 @@ class CloudSavesJvm(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_download_cancel_stops_before_local_restore(self):
+        sheet = (CLOUD / 'GameCloudSaveSheet.java').read_text(encoding='utf-8')
+        download = sheet[sheet.index('    private static void doDownload('):sheet.index('    private static void doDelete(')]
+        self.assertIn('setNegativeButton(CloudSaveText.CANCEL', download)
+        self.assertIn('setOnClickListener(v -> wait.cancel())', download)
+        self.assertIn('setOnCancelListener(d -> worker.interrupt())', download)
+        guard = download.index('if (!beginRestore(a, wait)) return;')
+        self.assertLess(download.index('backend.download('), guard)
+        self.assertLess(guard, download.index('SaveCloudBridge.importZip('))
+        self.assertLess(guard, download.index('CloudSaveLedger.recordSync('))
+        transition = download[download.index('    private static boolean beginRestore('):]
+        self.assertLess(transition.index('!wait.isShowing()'), transition.index('wait.setCancelable(false)'))
+
     def test_failed_listing_offers_consent_before_loading_save_rows(self):
         hub = (CLOUD / 'CloudSavesHubPage.java').read_text(encoding='utf-8')
         load = hub[hub.index('    private static void loadSaves('):]

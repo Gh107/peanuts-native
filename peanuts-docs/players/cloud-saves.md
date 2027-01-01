@@ -59,6 +59,8 @@ Automatic uploads skip saves in conflict. On the game's **Cloud saves** screen, 
 
 ## Safety guarantees
 
+- While **Downloading save** is on screen, tap **Cancel** or go back to leave the local save unchanged.
+  Once **Restoring save** appears, let the restore finish.
 - **Automatic local backup before download**: Restoring a cloud save runs through `SaveStore.restore`, which backs up your
   current local save first (`-before-restore`) and rejects zip-slip archives.
 - **Game lock check**: Uploads and downloads are refused while a game runs and holds its save lock (**Stop the game before

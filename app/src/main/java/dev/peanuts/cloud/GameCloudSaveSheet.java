@@ -14,6 +14,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 
 import dev.peanuts.app.SaveCloudBridge;
 import dev.peanuts.ui.Feel;
@@ -218,16 +220,17 @@ public final class GameCloudSaveSheet {
 
     private static void doDownload(Activity a, CloudSaveBackend backend, String titleId, String gameName, String uid,
                                    CloudSaveEntry remote, Runnable changed) {
-        AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.DOWNLOADING).setCancelable(false).show();
+        AlertDialog wait = new Sheet(a).setMessage(CloudSaveText.DOWNLOADING)
+                .setNegativeButton(CloudSaveText.CANCEL, null).show();
         Context app = a.getApplicationContext();
-        new Thread(() -> {
+        Thread worker = new Thread(() -> {
             String msg;
             try (CloudDownload download = new CloudDownload(app.getCacheDir())) {
                 CloudSaveBackend.Result<Void> dl = backend.download(app, uid, titleId, download.file);
                 if (!dl.ok) {
                     msg = dl.message;
                 } else {
-                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    if (!beginRestore(a, wait)) return;
                     msg = SaveCloudBridge.importZip(app, uid, titleId, download.file);
                     SaveCloudBridge.LocalInfo after = SaveCloudBridge.inspect(app, uid, titleId);
                     CloudSaveLedger.recordSync(CloudSaveStore.ledgerFile(app, backend.id(), uid), titleId,
@@ -239,11 +242,37 @@ public final class GameCloudSaveSheet {
             }
             String finalMsg = msg;
             UI.post(() -> {
+                if (!wait.isShowing() || a.isFinishing() || a.isDestroyed()) return;
                 try { wait.dismiss(); } catch (RuntimeException e) { /* gone */ }
                 Toasts.makeText(app, finalMsg, Toast.LENGTH_LONG).show();
                 if (changed != null) changed.run();
             });
-        }, "pn-cloud-dl").start();
+        }, "pn-cloud-dl");
+        wait.setOnCancelListener(d -> worker.interrupt());
+        wait.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> wait.cancel());
+        worker.start();
+    }
+
+    // Decide on the UI thread so Cancel and Back cannot race the first write to the live save.
+    // A provider may consume the interrupt, but the cancelled dialog is already dismissed.
+    private static boolean beginRestore(Activity a, AlertDialog wait) throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+        FutureTask<Boolean> transition = new FutureTask<>(() -> {
+            if (!wait.isShowing() || a.isFinishing() || a.isDestroyed()) return false;
+            wait.setCancelable(false);
+            wait.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+            Sheet.message(wait, CloudSaveText.RESTORING);
+            return true;
+        });
+        if (!UI.post(transition)) return false;
+        try {
+            return transition.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new java.io.InterruptedIOException();
+        } catch (ExecutionException e) {
+            throw new IOException("Could not start the restore.", e.getCause());
+        }
     }
 
     private static void doDelete(Activity a, CloudSaveBackend backend, String titleId, String uid, Runnable changed) {
