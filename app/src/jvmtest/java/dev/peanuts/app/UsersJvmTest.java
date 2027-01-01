@@ -11,6 +11,7 @@ public final class UsersJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     public static void main(String[] a) {
+        check(Users.clean("A\rB\r\nC").equals("A B C"), "all line endings stay on one line");
         String b = "0123456789abcdef0123456789abcdef";
         List<Users.User> l = Users.parse("");
         check(l.size() == 1 && l.get(0).uid.equals(Users.FIRST) && l.get(0).name.equals("Player"), "empty: the first user alone");
