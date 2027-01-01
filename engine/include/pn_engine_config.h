@@ -2370,7 +2370,8 @@ typedef struct PnPsoConfig {
      */
     int32_t prewarm;
     /**
-     * `DM_VK_PREWARM_MAX`: max pipelines compiled by prewarm threads (default `8192`).
+     * `DM_VK_PREWARM_MAX`: max pipelines compiled by prewarm threads (default `16384` on >= 8 GiB RAM,
+     * `8192` on 6..8 GiB, `4096` below 6 GiB unless explicitly overridden).
      */
     uint32_t prewarm_max;
     /**

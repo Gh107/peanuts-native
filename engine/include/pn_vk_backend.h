@@ -7947,8 +7947,8 @@ bool pn_vkb_gident_init(const struct PnVkbSegDevice *d, bool has_ext, uint64_t m
  * Imports `[host_ptr, host_ptr + size)` via `VK_EXT_external_memory_host`.
  *
  * Verifies that `vkGetBufferDeviceAddress` equals `host_ptr` (identity VA). On any failure or
- * non-identity address, destroys any temporary Vulkan objects and returns `false` so the caller
- * can fall back cleanly to `PlacedMap`.
+ * non-identity address, poisons `GIDENT_ALL_IDENTITY`, destroys any temporary Vulkan objects,
+ * and returns `false` so the caller can fall back cleanly to `PlacedMap`.
  *
  * # Safety
  * `d` and `out` must be valid; `host_ptr` must be mapped and aligned to

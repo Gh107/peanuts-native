@@ -345,9 +345,19 @@ typedef struct PnBackendDefaults PnBackendDefaults;   // pn_gpu_hal.h
 #define PN_PSO_PREWARM_CAP_LOW_MEM 4096
 
 /**
+ * Bounded maximum pipelines prewarmed on mid-RAM devices (`6..8 GiB`).
+ */
+#define PN_PSO_PREWARM_CAP_MID_MEM 8192
+
+/**
  * Devices strictly below this total RAM (MiB) are treated as tight-RAM for startup prewarm.
  */
 #define PN_PSO_PREWARM_TIGHT_RAM_MB 6144
+
+/**
+ * Devices strictly below this total RAM (MiB) (and >= 6 GiB) are capped at 8192 for startup prewarm.
+ */
+#define PN_PSO_PREWARM_MID_RAM_MB 8192
 
 /**
  * Minimum `MemAvailable` percentage of total RAM required to continue startup prewarm.
