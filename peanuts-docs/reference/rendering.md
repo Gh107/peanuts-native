@@ -14,6 +14,13 @@ The replay on Metal (`engine/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layer
 
 ## Textures and formats
 
+### A live texture is registered twice after an interrupted upload
+
+- **Symptom:** A second serial over the same storage can clear an image awaiting its first complete upload or leave the live image chain pointing to itself. A sparse image can retain missing bands after staging runs out.
+- **Cause:** After ASTC demotion the image stays live even when the replacement lacks content. `vka_tex_get` treated `inited == 0` as a new allocation. Sparse uploads also advanced their mapping generation and write stamp before the last copy succeeded.
+- **Fix:** Only the creation path registers the image and runs first use. Publish sparse stamps after a complete transfer. Interrupted uploads wait on the existing starvation queue. A replacement without initial content needs every band on retry, including unchanged ones.
+- **Found on:** Host tests with injected staging failures in `tests/test_vk_rows.py` and `crates/rt-vk-backend/tests/image_content.rs`.
+
 ### A delayed worker claims a part beyond the next Vulkan upload batch
 
 - **Symptom:** Parallel texture deswizzling can run a part outside the active batch. The smaller batch can report an extra completion while a valid part is still running.

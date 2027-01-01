@@ -10515,13 +10515,13 @@ bool pn_vkb_tex_encode(const vka_img *im,
 /**
  * The content of a sparse pool's texture into its image: what changed after `generation` of the mappings and `stamp` of
  * the CPU's writes, or everything (`all`). `bind_only`: the tiles of a residency image the GPU fills get memory or lose
- * it, nothing is copied.
+ * it, nothing is copied. Only a complete transfer lets the caller advance the generation and stamp.
  *
  * # Safety
  *
- * As for [`super::pn_vkb_tex_upload`]; the image has a sparse pool.
+ * As for [`super::pn_vkb_tex_upload`]. The caller has exclusive access to the image with its sparse pool.
  */
-void pn_vkb_tex_upload_mapped(const vka_img *im,
+bool pn_vkb_tex_upload_mapped(vka_img *im,
                               void *cmd,
                               uint64_t generation,
                               uint64_t stamp,

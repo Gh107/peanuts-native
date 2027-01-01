@@ -28,17 +28,18 @@ class TestVulkan(unittest.TestCase):
 typedef int VkCommandBuffer;
 typedef int VkImage, VkFormat, VkImageUsageFlags;
 typedef struct {uint64_t size; int is_switch2;} Layout;
-typedef struct {int target;} Desc;
-typedef struct {uint8_t *mem; Layout L; Desc d; int serial;} tex_t;
+typedef struct {int target,flags;} Desc;
+typedef int pool_t;
+typedef struct {uint8_t *mem; Layout L; Desc d; int serial; pool_t *pool;} tex_t;
 typedef struct {
-    int upload_blocked,cpu_dirty,sb_ok,edged,gpu_owned,h,w,tf_up,cap_gen,track,vpool,span,serial,wt,tf,vtrack;
-    int wbf_waiting,hash,head,up_fence,rsc,astc_transcode,inited; struct {int z;} m; struct {int bpb;} f;
-    uint64_t stamp,gw_seen,rec_fence; uint8_t *mem,*snap; Layout L; Desc d;
+    int upload_blocked,cpu_dirty,sb_ok,edged,gpu_owned,h,w,tf_up,cap_gen,track,span,serial,wt,tf,vtrack; pool_t *vpool;
+    int vbind,vmin,tf_key,wbf_waiting,hash,head,up_fence,rsc,astc_transcode,inited; struct {int z;} m; struct {int bpb;} f;
+    uint64_t stamp,gw_seen,rec_fence,vgen; uint8_t *mem,*snap; Layout L; Desc d;
 } vka_img;
 typedef struct {uint64_t seq,lo,hi;} PnGwEntryView;
 typedef struct {size_t offset,bytes; int first,end;} PnTexRows;
 static int fail, enabled, bands, gone, noted, unmapped, protections;
-static struct {int follow_epoch,n_redo; vka_img *redo[1]; _Atomic uint64_t recorded;} g_tc;
+static struct {int follow_epoch,n_redo,follow_counts[2]; vka_img *redo[1]; _Atomic uint64_t recorded;} g_tc;
 static uint64_t g_gw_over,g_rows_up,g_reup,g_gw_late;
 static _Atomic uint64_t g_up_bytes,g_up_ns;
 static struct {int skip;} vka_rs_st;
@@ -58,7 +59,10 @@ static uint8_t dst[4],src[4]={1,2,3,4};
 #define nvn_tex_layout(...) ((void)0)
 #define pn_vkb_tex_pool_gone(im) gone
 #define pn_vkb_tex_follow_ends(im) 0
-#define sparse_refresh(...) abort()
+#define nvn_sparse_gen() 81
+#define nvn_sparse_protect(...) (++protections)
+#define sparse_refresh(im,cb) upload_sparse(im,cb,!(im)->inited)
+#define VK_NULL_HANDLE 0
 #define dm_guest_unmapped(a,n) unmapped
 #define unmapped_content(t,u) NULL
 #define pn_tex_gw_buf_free(p,n) ((void)0)
@@ -101,7 +105,47 @@ static int transfer(vka_img *im,const uint8_t *p,uint64_t *bytes) {
 BACKEND
 TRACKING
 DEMOTE
+static int pn_vkb_tex_upload_mapped(vka_img *im,int cb,uint64_t gen,uint64_t stamp,bool all,bool bind) {
+    assert(gen==17 && stamp==42 && !bind && protections);
+    assert(all);  // retry the whole replacement even when no pages changed
+    uint64_t bytes=0;
+    return transfer(im,im->mem,&bytes);
+}
+SPARSE
 HOT
+// Replay the creation branch after same_shape or level_child has resolved a serial.
+typedef struct {int content,follows,by_key,follows_first,empty;} PnTexFirst;
+enum { ST_ZERO, ST_TRACK, ST_FILL, NVN_TEXTURE_FLAGS_IMAGE=4, PN_TF_FIRST=0, PN_TF_FIRST_EMPTY };
+static int adds,first_uses,g_zwant;
+static _Atomic int vka_rb_track,g_new_ns,g_new_n;
+#define sparse_sampled(...) 0
+#define sparse_base(...) 0
+#define pn_vkb_tex_linger_prune() ((void)0)
+#define pn_vkb_tex_prune_draw() ((void)0)
+#define pn_tex_map_del(...) 0
+#define first_mode(...) ((PnTexFirst){ST_TRACK})
+#define soft_want(...) 0
+#define pn_vkb_vpool_spill_has(...) 0
+#define img_create_gl(...) NULL
+#define img_create(...) fresh
+#define MEM_SH(...) ((void)0)
+#define soft_note(...) abort()
+#define pn_vkb_tex_reuse_storage(...) ((void)0)
+#define live_add(im) (++adds)
+#define rb_created_locked(...) abort()
+#define pn_vkb_tex_alias_made(...) ((void)0)
+#define big_note(...) ((void)0)
+#define ds_here(...) 1
+#define vka_rp_cb() 0
+#define vka_up_begin() 0
+#define img_first_use(im,t,cb,mode) (++first_uses,(im)->inited=1)
+#define vka_up_point(...) abort()
+#define vka_up_end() abort()
+static vka_img *resolve(vka_img *im, vka_img *fresh, tex_t *t) {
+    int cb=1, throttle=0;
+CREATE
+    return im;
+}
 static int redo(int cb) {
 REDO
     return n_up;
@@ -135,9 +179,13 @@ int main(void) {
             im.cpu_dirty=1; g_tc.n_redo=1; g_tc.redo[0]=&im; assert(!redo(1));
         } else if(route==FIRST_USE) assert(!upload_all(&im,&t,1));
         else if(route==ASTC_DEMOTE) {
-            im.inited=1;  // the old image had content
+            adds=first_uses=0;
+            assert(resolve(NULL,&im,&t)==&im && im.inited);
             astc_demote_fill_locked(&im,1,"test",0,0,0,1);
             assert(!im.inited);
+            t.serial++;
+            assert(resolve(&im,NULL,&t)==&im);
+            assert(adds==1 && first_uses==1 && !im.inited);
         }
         else cpu(&im,t,1);
         assert(!im.gw_seen && !im.edged && !im.sb_ok && !im.cpu_dirty && im.upload_blocked);
@@ -156,6 +204,16 @@ int main(void) {
         assert(!im.cpu_dirty && !im.upload_blocked && im.gw_seen==9);
         src[0]=1;
     }
+    vka_img sparse={.mem=src,.vtrack=1,.stamp=42,.vgen=17};
+    protections=0;
+    fail=2;
+    assert(!upload_sparse(&sparse,1,1));
+    due(&sparse);
+    assert(!redo(1) && !sparse.cap_gen && sparse.vgen==17 && sparse.stamp==42);
+    due(&sparse);
+    fail=-1;
+    assert(redo(1)==1 && sparse.cap_gen==1 && sparse.inited && sparse.vgen==81 && sparse.stamp==99);
+    assert(!memcmp(src,dst,4));
     vka_img im={.mem=src,.L={4},.d={10},.track=1};
     tex_t t={src,{4},{10}};
     astc_demote_fill_locked(&im,1,"test",0,0,0,1);
@@ -169,6 +227,8 @@ int main(void) {
 }
 """
         snippets = {
+            "CREATE": between(code[code.index('VLOG("share miss: frame'):], "        if (!im) {", "\n    }\n    if (im) { im->last_frame"),
+            "SPARSE": between(code, "static int upload_sparse(", "// A GPU-written sparse texture"),
             "BACKEND": between(code, "static int upload_(vka_img *im", "static int astc_demote_locked(vka_img *im")
                        + between(code, "static int upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {",
                                  "// The object each serial"),

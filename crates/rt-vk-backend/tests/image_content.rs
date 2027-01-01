@@ -589,5 +589,28 @@ fn only_interrupted_uploads_are_retried() {
         (0, 1, 0)
     );
     assert_ne!(invalid.upload_blocked, 0);
+
+    // An unmapped 3D level needs staging even for zeros. Binding alone needs none.
+    let sparse = image(106, 0x76, [4, 4], [1, 1]);
+    sparse.vpool = std::ptr::without_provenance(0x2000);
+    sparse.vtrack = 1;
+    sparse.d.target = rt_texture::layout::target::D3;
+    sparse.d.format = 1;
+    sparse.f.vk = rt_texture::format::vk::R8_UNORM;
+    (sparse.d.width, sparse.d.height, sparse.d.depth) = (4, 4, 2);
+    sparse.depth = sparse.d.depth;
+    sparse.L = rt_texture::layout::layout(&sparse.d, false);
+    // SAFETY: the test owns the image and the pool lookup finds no mapped pages.
+    unsafe {
+        assert!(pn_vkb_tex_upload_mapped(sparse, cmd, 0, 0, true, true));
+        assert_eq!(sparse.upload_blocked, 0);
+        assert!(!pn_vkb_tex_upload_mapped(sparse, cmd, 0, 0, true, false));
+        assert_eq!(sparse.inited, 0);
+    }
+    prepare(249);
+    assert_ne!(sparse.upload_blocked, 0);
+    assert_eq!(sparse.cpu_dirty, 0);
+    prepare(250);
+    assert_eq!((sparse.cpu_dirty, sparse.upload_blocked), (1, 0));
     NO_ROOM.store(false, Relaxed);
 }
