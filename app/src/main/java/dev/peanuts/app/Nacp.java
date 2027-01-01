@@ -37,7 +37,7 @@ final class Nacp {
         catch (java.io.IOException | RuntimeException e) { return 0; }
     }
 
-    /** The NACP language index for a language tag: the exact tag, else its language (fr-CA → fr, pt-PT → pt), else American English */
+    /** The NACP index for the console language returned by {@link GameLanguage#code(String)}, or American English if no entry matches. */
     static int language(String tag) {
         String code = GameLanguage.code(tag);
         for (int i = 0; i < LANGUAGES.length; i++) if (LANGUAGES[i][0].equals(code)) return i;
