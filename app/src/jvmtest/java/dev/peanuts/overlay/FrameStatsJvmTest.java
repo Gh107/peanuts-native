@@ -4,6 +4,8 @@ public final class FrameStatsJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     public static void main(String[] a) {
+        check(FrameStats.shortDriver("1234567890123456\uD83D\uDE80 build").equals("1234567890123456\u2026"),
+                "driver label ends on a complete character");
         check(FrameStats.cpuPercent(2000, 1000, 8) == 25, "two busy cores of eight");
         check(FrameStats.cpuPercent(0, 1000, 8) == 0, "idle process");
         check(FrameStats.cpuPercent(500, 5000, 8) == -1, "discard stale sample");
