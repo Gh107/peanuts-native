@@ -110,6 +110,8 @@ pub const FEATURES: &[&str] = &[
     "nvn2.dlss",
     "kit.code_word",
     "kit.guest_vulkan",
+    "hid.vibration-session",
+    "friends.play-history-key",
 ];
 
 /// What the feed is evaluated against: the epoch window and [`FEATURES`].
@@ -2590,5 +2592,27 @@ mod tests {
         fs::write(dir.join("a.glslc"), b"incomplete").unwrap();
         assert!(scan_captures(&dir, &mut out, data.len()).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn features_advertise_only_implemented_capabilities() {
+        for feat in ["hid.vibration-session", "friends.play-history-key"] {
+            assert!(FEATURES.contains(&feat), "missing {feat}");
+        }
+        assert!(
+            missing_features(&[
+                "hid.vibration-session".to_string(),
+                "friends.play-history-key".to_string(),
+            ])
+            .is_empty()
+        );
+        // Unimplemented or incomplete capabilities stay unadvertised.
+        for feat in [
+            "kit.ram_saver",
+            "rewriter.jump-masked-tbnz",
+            "movies.eos-last-time",
+        ] {
+            assert!(!FEATURES.contains(&feat), "unexpected {feat}");
+        }
     }
 }
