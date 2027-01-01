@@ -613,7 +613,9 @@ Cryptography and CRC32 instructions are decoded but lowered through the fallback
 
 **Return addresses are block entries.** The return address of every `Call`/`CallIndirect` is a block entry with
 translated code in the same artifact. This holds even when it decodes to data, because a block that ends in
-`Halt Undefined` is still a valid translation of that key.
+`Halt Undefined` is still a valid translation of that key. The one exception is a call at the end of `.text`, whose
+return address is outside it: the call sets `lr` and jumps without pushing the ring, and a return there goes through
+the dispatcher.
 
 **Thumb reached only through a pointer.** Such code is covered by the relocation and literal seeds. When a seed
 misses, the dispatcher misses at run time, and the runtime runs the interpreter from that key until it reaches a
@@ -778,7 +780,8 @@ that a module's `.text` does not change while it is mapped. Not checked yet: whe
 ## 6. AOT artifact format (`ARTIFACT_FORMAT = 1`)
 
 One file per title build, covering all modules. Every integer is little-endian. `format::ArtifactView::parse` checks
-every rule below that the file alone can show; `verify_modules` checks the module digests.
+every rule below that the file alone can show; `verify_modules` checks the module digests and `verify_options` the
+options digest.
 
 ### 6.1 Header (0x80 bytes) and section table
 
@@ -818,6 +821,10 @@ size: u64 }`, in ascending `kind`.
 
 All eight sections are present, possibly empty.
 
+**`options_digest`** (`format::options_digest`) is SHA-256 of `b"PNA32OPT"`, then as `u32`s the encoding version (1),
+`max_block_insns` and the number of HLE bindings, then each binding, sorted by name: the name's length as a `u32`, its
+bytes and the binding's id. Repeated identical bindings count once.
+
 ### 6.2 Binding and rejection
 
 **`MODULES` record (64 bytes), in load order**
@@ -839,6 +846,7 @@ artifact when:
 - magic, `format_version` or `xlate_abi` differ from its own
 - `xlate_revision` differs from the translator revision the runtime was built with
 - any module's SHA-256 differs from the file it is loading
+- `options_digest` differs from the digest of the runtime's own options
 - the module count or order differs
 - the trailer digest fails
 - a record is malformed: an `ENTRIES` or `REVMAP` offset that is not a whole aligned instruction inside `CODE`, an
@@ -872,6 +880,10 @@ module set, so a change to translated output that leaves `xlate_revision` unchan
 
 **`ENTRIES`** is a list of `{ key: u32, code_off: u32 }`, sorted by `key`, with unique keys. It holds every block
 entry and every HLE stub.
+
+**A block code generation cannot translate** does not stop the translation. Its key gets a `Halt Fallback` exit
+(reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. `translate_blocks` lists the
+key with the error, for `FALLBACK`. The output is the same as if that block had been the exit from the start.
 
 **`REVMAP`** is a list of `{ code_off: u32, key: u32, it_state: u8, kind: u8, _: u16 }`.
 
@@ -921,6 +933,7 @@ A list of `{ key: u32, reason: u32 }`, sorted by key. It is diagnostic only; the
 | 1 | Instruction with no lowering |
 | 2 | UNPREDICTABLE encoding |
 | 3 | Crypto or CRC32 instruction not lowered in this version |
+| 4 | Block that code generation could not translate (§6.3) |
 
 ### 6.6 HLE bindings
 
@@ -932,6 +945,9 @@ A list of `{ key: u32, reason: u32 }`, sorted by key. It is diagnostic only; the
   `w25` = id. A binding takes precedence over a block at the same key.
 - **Calls.** Calls to it push the ring as usual.
 - **Unresolved symbols** produce a diagnostic, not an error.
+- **In `options_digest`** a binding counts by its symbol name and its id (§6.1). The id is what the stub exits with,
+  and the name decides which function is bound. The key is left out: it follows from the modules, which
+  `input_digest` covers.
 
 Binding by defining symbol covers every caller, including internal and virtual calls, and writes nothing into guest
 memory. A GOT/PLT redirect, as in #3332, writes guest memory and covers only imported calls.

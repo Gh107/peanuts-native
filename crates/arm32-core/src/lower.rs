@@ -43,6 +43,8 @@ pub mod fallback {
     pub const UNPREDICTABLE: u32 = 2;
     /// A crypto or CRC32 instruction, not lowered in v1.
     pub const CRYPTO_CRC: u32 = 3;
+    /// A block that code generation could not translate: its key exits to the interpreter (arm32.md §6.3).
+    pub const NO_CODEGEN: u32 = 4;
 }
 
 /// The `CNTFRQ` value (arm32.md §4.7).

@@ -10,3 +10,4 @@ description = "The AArch32 guest's decoder, state, IR, interpreter and artifact 
 crate-type = ["rlib"]
 
 [dependencies]
+sha2.workspace = true
