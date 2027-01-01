@@ -181,6 +181,20 @@ class DesktopLevelTests(unittest.TestCase):
                 icd,
             )
 
+    def test_desktop_driver(self):
+        from testlab import desktop
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            icd = root / "driver.json"
+            icd.write_text("{}", encoding="utf-8")
+            with (mock.patch.dict(os.environ, VK_DRIVER_FILES="other.json"),
+                  mock.patch.multiple(desktop, LOG_DIR=root, REPORT_DIR=root),
+                  mock.patch.object(desktop, "preflight_desktop", return_value=("cargo", icd)),
+                  mock.patch.object(desktop, "_run_logged", side_effect=InterruptedError) as build,
+                  self.assertRaises(InterruptedError)):
+                desktop.cmd_run_desktop(mock.Mock())
+            self.assertEqual(build.call_args.kwargs["env"]["VK_DRIVER_FILES"], str(icd))
+
     def test_level2_builds_and_runs_desktop_host_with_lavapipe_icd(self):
         report = desktop_report()
         rc, out, err, recorded, reports, icd = self._run_level2(

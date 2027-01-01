@@ -135,6 +135,7 @@ def cmd_run_desktop(args: argparse.Namespace) -> int:
     if sys.platform == "darwin":
         icd_path = non_portability_manifest(icd_path, log_dir.parent / "icd")
         run_env.setdefault("MACOSX_DEPLOYMENT_TARGET", MACOS_DEPLOYMENT_TARGET)
+    run_env["VK_DRIVER_FILES"] = str(icd_path)
     run_env["VK_ICD_FILENAMES"] = str(icd_path)
     _write_log(build_log, "# testlab level 2 desktop build\n", append=False)
     build_cmd = [
