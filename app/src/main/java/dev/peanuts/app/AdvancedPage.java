@@ -1,10 +1,13 @@
 package dev.peanuts.app;
 
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -25,6 +28,11 @@ import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
 import dev.peanuts.ui.ThemeParts;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -49,9 +57,17 @@ final class AdvancedPage {
     private static final String[] CHIP_ORDER = {"All", "Active", "Graphics", "Memory", "Shaders", "Pacing", "Diagnostics"};
     private static final String[] SCOPE_LABELS = {"Standard", "Experimental", "Developer"};
 
+    public static final int REQ_EXPORT_ENV = 98, REQ_IMPORT_ENV = 99;
+    private static final int MAX_IMPORT_BYTES = 256 * 1024;
+
     private static int mode = MODE_STANDARD;
     private static String selectedCategory = "All";
     private static int devVisibleLimit = DEV_PAGE_SIZE;
+
+    private static String pendingExportText;
+    private static String pendingImportTitleId;
+    private static String pendingImportScopeName;
+    private static Runnable pendingImportRefresh;
 
     /** Opens the page over the current one (titleId null: global Settings page; else that game's). */
     static void show(MainActivity a, String titleId, String name, Runnable done) {
@@ -70,17 +86,13 @@ final class AdvancedPage {
         Runnable[] refreshList = new Runnable[1];
         Runnable[] refreshSummary = new Runnable[1];
 
-        // Header: Back, title, scope subtitle in separate view, Profiles action pill.
-        TextView profilesBtn = headerPill(a, "Profiles", v -> openProfilesSheet(a, rows, titleId, scopeName, () -> {
-            refreshSummary[0].run();
-            refreshList[0].run();
-        }));
-        content.addView(PUi.header(a, PUi.back(a, v -> back.run()), "Advanced", scopeName, profilesBtn));
+        // Header: Back, title, scope subtitle in separate view. Profiles lives in the Quick profiles bar below to avoid duplication.
+        content.addView(PUi.header(a, PUi.back(a, v -> back.run()), "Advanced", scopeName, null));
 
         String intro = titleId == null
-                ? "Overrides apply to every game. Switches marked Live apply right away, others at next launch. Lines in env.txt or Extra environment take priority."
-                : "Overrides apply to " + scopeName + " and take priority over Global. Lines in env.txt or Extra environment take priority.";
-        PUi.add(content, PUi.small(a, intro), 6);
+                ? "Overrides apply to every game. Live switches apply right away, others at next launch. env.txt and Extra environment win."
+                : "Overrides apply to " + scopeName + " over Global. env.txt and Extra environment win.";
+        PUi.add(content, PUi.small(a, intro), 4);
 
         // Search bar: MUST remain the first EditText in the view tree for AdvancedPort.firstEdit().
         LinearLayout searchBar = PUi.row(a);
@@ -125,7 +137,7 @@ final class AdvancedPage {
             searchInput.requestFocus();
         }));
         searchBar.addView(clearBtn, new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
-        PUi.add(content, searchBar, 10);
+        PUi.add(content, searchBar, 8);
 
         // Horizontal category chip strip.
         HorizontalScrollView chipScroll = new HorizontalScrollView(a);
@@ -176,7 +188,7 @@ final class AdvancedPage {
             chipLabels[i] = lbl;
         }
         chipScroll.addView(chipRow);
-        PUi.add(content, chipScroll, 10);
+        PUi.add(content, chipScroll, 8);
 
         styleChips[0] = () -> {
             int activeCount = countActiveRows(a, rows, titleId, envSources);
@@ -218,17 +230,17 @@ final class AdvancedPage {
             devVisibleLimit = DEV_PAGE_SIZE;
             refreshList[0].run();
         });
-        PUi.add(content, scopeSeg, 10);
+        PUi.add(content, scopeSeg, 8);
 
         // Top summary + Quick Profiles strip (2-column side by side on >= 600 dp).
         LinearLayout topStrip = new LinearLayout(a);
         topStrip.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(content, topStrip, 12);
+        PUi.add(content, topStrip, 8);
 
         // Grid / list container.
         LinearLayout list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(content, list, 12);
+        PUi.add(content, list, 10);
 
         refreshSummary[0] = () -> {
             styleChips[0].run();
@@ -481,16 +493,24 @@ final class AdvancedPage {
             boolean includeImport,
             Runnable refresh) {
         LinearLayout card = PUi.card(a);
-        card.addView(PUi.heading(a, "Quick profiles"));
-        PUi.add(card, PUi.small(a, "Apply a safe preset with a preview of every change."), 4);
+        int vPad = PUi.dp(a, 10);
+        card.setPadding(PUi.dp(a, 14), vPad, PUi.dp(a, 14), vPad);
+        LinearLayout row = PUi.row(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout textCol = new LinearLayout(a);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        textCol.addView(PUi.text(a, "Quick profiles", 15, R.color.pn_text, 700));
+        textCol.addView(PUi.small(a, "Presets with a change preview."));
+        LinearLayout.LayoutParams tlp = PUi.weight();
+        tlp.setMarginEnd(PUi.dp(a, 10));
+        row.addView(textCol, tlp);
         AdvancedRowView.FlowLayout actions = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 8));
         actions.addView(actionPill(a, "Profiles", PUi.Kind.PRIMARY, v -> openProfilesSheet(a, rows, titleId, scopeName, refresh)));
         if (includeImport) {
             actions.addView(actionPill(a, "Import", PUi.Kind.TONAL, v -> startImport(a, titleId, scopeName, refresh)));
         }
-        LinearLayout.LayoutParams ap = PUi.fill();
-        ap.topMargin = PUi.dp(a, 12);
-        card.addView(actions, ap);
+        row.addView(actions, PUi.wrap());
+        card.addView(row, PUi.fill());
         return card;
     }
 
@@ -516,24 +536,6 @@ final class AdvancedPage {
         b.setTextSize(13);
         b.setPadding(PUi.dp(c, 14), 0, PUi.dp(c, 14), 0);
         return b;
-    }
-
-    private static TextView headerPill(Context c, String label, View.OnClickListener l) {
-        TextView t = PUi.text(c, label, 13, R.color.pn_text, 700);
-        t.setMinHeight(PUi.dp(c, 40));
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(PUi.dp(c, 14), 0, PUi.dp(c, 14), 0);
-        t.setFocusable(true);
-        t.setClickable(true);
-        t.setBackground(ThemeParts.pressable(
-                c,
-                ThemeParts.Part.PILL,
-                PUi.col(c, R.color.pn_tint),
-                PUi.dp(c, 999),
-                PUi.col(c, R.color.pn_card_stroke),
-                PUi.dp(c, 1)));
-        t.setOnClickListener(Feel.button(l));
-        return t;
     }
 
     private static void openProfilesSheet(
@@ -620,8 +622,9 @@ final class AdvancedPage {
 
     private static void showExportSheet(MainActivity a, String titleId, String scopeName) {
         String text = AdvancedSettings.exportEnvText(a, titleId);
+        String fileName = titleId == null ? "env.txt" : "env-" + titleId + ".txt";
         Sheet.Body body = new Sheet.Body(a);
-        body.text("Active overrides for " + scopeName + " formatted as env.txt lines.");
+        body.text("Active overrides for " + scopeName + " formatted as " + fileName + " lines.");
         TextView block = PUi.text(a, text.isEmpty() ? "No active overrides." : text.trim(), 13, R.color.pn_text, 400);
         block.setTypeface(Typeface.MONOSPACE);
         block.setTextIsSelectable(true);
@@ -634,11 +637,109 @@ final class AdvancedPage {
                 PUi.col(a, R.color.pn_card_stroke),
                 PUi.dp(a, 1)));
         body.group(block);
-        Sheet s = Ui.sheet(a, "Export env.txt", body).closes().setNegativeButton("Close", null);
         if (!text.isEmpty()) {
-            s.setPositiveButton("Copy", (d, w) -> copyText(a, "Peanuts env.txt", text, "Copied env.txt lines"));
+            AdvancedRowView.FlowLayout actions = new AdvancedRowView.FlowLayout(a, PUi.dp(a, 8));
+            actions.addView(actionPill(a, "Save file", PUi.Kind.PRIMARY, v -> saveEnvFile(a, fileName, text)));
+            actions.addView(actionPill(a, "Share", PUi.Kind.TONAL, v -> shareEnvText(a, fileName, scopeName, text)));
+            actions.addView(actionPill(a, "Copy", PUi.Kind.TONAL, v -> copyText(a, "Peanuts env.txt", text, "Copied env.txt lines")));
+            body.add(actions, 12);
         }
-        s.show();
+        Ui.sheet(a, "Export " + fileName, body).closes().setNegativeButton("Close", null).show();
+    }
+
+    private static void saveEnvFile(MainActivity a, String fileName, String text) {
+        pendingExportText = text;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, fileName);
+        try {
+            a.startActivityForResult(i, REQ_EXPORT_ENV);
+        } catch (ActivityNotFoundException e) {
+            pendingExportText = null;
+            Toast.makeText(a, "This device has no file picker to save with.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void shareEnvText(MainActivity a, String fileName, String scopeName, String text) {
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "Peanuts Native " + fileName + " (" + scopeName + ")")
+                .putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            a.startActivity(Intent.createChooser(send, "Share " + fileName));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(a, "No app on this device can share text.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void pickImportFile(MainActivity a, String titleId, String scopeName, Runnable refresh) {
+        pendingImportTitleId = titleId;
+        pendingImportScopeName = scopeName;
+        pendingImportRefresh = refresh;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"text/plain", "application/octet-stream"});
+        try {
+            a.startActivityForResult(i, REQ_IMPORT_ENV);
+        } catch (ActivityNotFoundException e) {
+            clearPendingImport();
+            Toast.makeText(a, "This device has no file picker to open with.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static void clearPendingImport() {
+        pendingImportTitleId = null;
+        pendingImportScopeName = null;
+        pendingImportRefresh = null;
+    }
+
+    /** Handles Save file and From file document picker results (called from MainActivity.onActivityResult). */
+    static boolean documentResult(MainActivity a, int request, Uri uri) {
+        if (request == REQ_EXPORT_ENV) {
+            String text = pendingExportText;
+            pendingExportText = null;
+            if (text == null || uri == null) return true;
+            try (OutputStream out = a.getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new IOException("no output stream");
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                Toast.makeText(a, "Saved env.txt file", Toast.LENGTH_SHORT).show();
+            } catch (IOException | SecurityException e) {
+                Toast.makeText(a, "Could not save file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            return true;
+        }
+        if (request == REQ_IMPORT_ENV) {
+            String titleId = pendingImportTitleId;
+            String scopeName = pendingImportScopeName == null ? "Global" : pendingImportScopeName;
+            Runnable refresh = pendingImportRefresh;
+            clearPendingImport();
+            if (uri == null) return true;
+            try (InputStream in = a.getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("no input stream");
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    if (buf.size() + n > MAX_IMPORT_BYTES) {
+                        Toast.makeText(a, "File is too large for env.txt import (256 KiB limit).", Toast.LENGTH_LONG).show();
+                        return true;
+                    }
+                    buf.write(chunk, 0, n);
+                }
+                String text = buf.toString(StandardCharsets.UTF_8.name());
+                if (text.trim().isEmpty()) {
+                    Toast.makeText(a, "The selected file is empty.", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                showImportPreviewSheet(a, text, titleId, scopeName, refresh == null ? () -> {} : refresh);
+            } catch (IOException | SecurityException e) {
+                Toast.makeText(a, "Could not read file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            return true;
+        }
+        return false;
     }
 
     private static void startImport(MainActivity a, String titleId, String scopeName, Runnable refresh) {
@@ -652,7 +753,7 @@ final class AdvancedPage {
 
     private static void showManualImportSheet(MainActivity a, String titleId, String scopeName, Runnable refresh) {
         Sheet.Body body = new Sheet.Body(a);
-        body.text("Paste KEY=VALUE lines below to validate and import into " + scopeName + ".");
+        body.text("Paste KEY=VALUE lines below or open an env.txt file to validate and import into " + scopeName + ".");
         EditText input = new EditText(a);
         input.setHint("DM_VK_IMG_LIMIT_MB=2048");
         input.setMinLines(4);
@@ -668,6 +769,7 @@ final class AdvancedPage {
                         showImportPreviewSheet(a, text, titleId, scopeName, refresh);
                     }
                 })
+                .setNeutralButton("From file", (d, w) -> pickImportFile(a, titleId, scopeName, refresh))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -712,7 +814,9 @@ final class AdvancedPage {
             }
         }
 
-        Sheet s = Ui.sheet(a, "Import preview", body).setNegativeButton("Cancel", null);
+        Sheet s = Ui.sheet(a, "Import preview", body)
+                .setNeutralButton("Paste / File", (d, w) -> showManualImportSheet(a, titleId, scopeName, refresh))
+                .setNegativeButton("Cancel", null);
         if (!scopedValid.isEmpty()) {
             s.setPositiveButton("Import", (d, w) -> {
                 int written = AdvancedSettings.importEnvLines(a, titleId, scopedValid);

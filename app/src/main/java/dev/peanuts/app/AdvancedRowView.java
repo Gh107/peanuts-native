@@ -668,13 +668,31 @@ final class AdvancedRowView extends LinearLayout {
 
     private static String firstCleanSentence(String raw) {
         String s = sanitizeCopy(raw);
+        if (s.startsWith("=")) s = s.substring(1).trim();
         if (s.isEmpty()) return "";
         int end = s.indexOf(". ");
         if (end > 0 && end < 160) return s.substring(0, end + 1);
         if (s.length() <= 160) return s;
         int cut = s.lastIndexOf(' ', 156);
         if (cut < 60) cut = 156;
-        return s.substring(0, cut).trim() + ".";
+        String head = s.substring(0, cut).trim();
+        while (head.endsWith(",") || head.endsWith(";") || head.endsWith(":")) {
+            head = head.substring(0, head.length() - 1).trim();
+        }
+        String[] stop = {" a", " an", " the", " or", " and", " to", " of", " in", " for", " with", " by"};
+        boolean trimmed = true;
+        while (trimmed) {
+            trimmed = false;
+            String lower = head.toLowerCase(java.util.Locale.ROOT);
+            for (String w : stop) {
+                if (lower.endsWith(w) && head.length() > w.length() + 40) {
+                    head = head.substring(0, head.length() - w.length()).trim();
+                    trimmed = true;
+                    break;
+                }
+            }
+        }
+        return head + "...";
     }
 
     /** Wraps child views onto the next line when horizontal space runs out. */

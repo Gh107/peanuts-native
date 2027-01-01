@@ -1224,6 +1224,7 @@ public final class MainActivity extends Activity {
             if (settingsGame != null) gameSettingsAgain();
             return;
         }
+        if (AdvancedPage.documentResult(this, request, result == RESULT_OK && data != null ? data.getData() : null)) return;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == PICK_DRIVER) { GpuDriver.picked(this, data.getData()); return; }
         if (GameCopy.activityResult(this, request, data)) return;
