@@ -145,11 +145,6 @@ final class OnlineServicesPage {
             }
         }
 
-        String attribution = p.attributionLine();
-        if (attribution != null && !attribution.isEmpty()) {
-            PUi.add(card, PUi.text(a, attribution, 12, R.color.pn_text_2, 400), 8);
-        }
-
         // Load feed catalog count (and optional verified catalog / live player count) off the UI thread.
         Context app = a.getApplicationContext();
         String uid = u.uid;

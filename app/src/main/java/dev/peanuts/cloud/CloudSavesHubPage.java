@@ -105,8 +105,6 @@ public final class CloudSavesHubPage {
         words.setPadding(PUi.dp(a, 12), 0, 0, 0);
         words.addView(PUi.text(a, backend.displayName(), 17, R.color.pn_text, 700));
         PUi.add(words, PUi.small(a, backend.subtitle(a, uid)), 2);
-        String attr = backend.attributionLine();
-        if (attr != null && !attr.isEmpty()) PUi.add(words, PUi.text(a, attr, 12, R.color.pn_text_2, 400), 2);
         head.addView(words, PUi.weight());
         summary.addView(head, PUi.fill());
         if (backend.configured(a, uid)) {
@@ -207,7 +205,6 @@ public final class CloudSavesHubPage {
 
     private static View backendRow(Activity a, CloudSaveBackend b, String uid, Runnable redraw) {
         String sub = b.subtitle(a, uid);
-        if (b.attributionLine() != null) sub = sub + " (" + b.attributionLine() + ")";
         PUi.Setting row = new PUi.Setting(a, "", b.displayName(), Feel.row(v -> openBackendConfig(a, b, uid, redraw))).value(sub).chevron(a);
         String icon = WebDavCloudBackend.ID.equals(b.id()) ? "sync"
                 : FolderCloudBackend.ID.equals(b.id()) ? "folder_saves" : "globe";
@@ -223,7 +220,6 @@ public final class CloudSavesHubPage {
         } else {
             Sheet.Body body = new Sheet.Body(a);
             body.text(b.displayName() + ": " + b.subtitle(a, uid));
-            if (b.attributionLine() != null) body.note(b.attributionLine());
             AlertDialog.Builder builder = PUi.sheet(a, b.displayName(), body)
                     .setNegativeButton(CloudSaveText.CLOSE, null);
             if (b.configured(a, uid)) {

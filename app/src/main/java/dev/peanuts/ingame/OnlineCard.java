@@ -117,7 +117,7 @@ public final class OnlineCard {
             NextendoText.Connection conn = NextendoText.connection(dev.peanuts.Bridge.onlineStateSafe());
             LinearLayout top = new LinearLayout(c);
             top.setGravity(Gravity.CENTER_VERTICAL);
-            String title = OnlineText.cardOn(pName);
+            String title = OnlineText.PEANUTS_ONLINE;
             top.addView(text(c, title, 17, Look.TEXT, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             boolean good = conn == NextendoText.Connection.CONNECTED || conn == NextendoText.Connection.PLAYING;
             NextendoText.Reach reach = good ? NextendoText.Reach.OK : p.reach(c);
@@ -131,8 +131,11 @@ public final class OnlineCard {
             line(card, c, OnlineText.cardAccount(pName, account), Look.TEXT, 6);
             line(card, c, OnlineText.cardFlag(cc == null ? null : new java.util.Locale.Builder().setRegion(cc).build().getDisplayCountry()), Look.TAN, 2);
             line(card, c, line, bad ? Look.BAD : Look.TAN, 6);
+            String attr = p.attributionLine();
+            if (attr != null && !attr.isEmpty()) line(card, c, attr, Look.TAN, 6);
             card.setFocusable(true);
-            card.setContentDescription(title + ". " + said + ". " + OnlineText.cardAccount(pName, account) + ". " + line);
+            card.setContentDescription(title + ". " + said + ". " + OnlineText.cardAccount(pName, account) + ". " + line
+                    + (attr != null && !attr.isEmpty() ? ". " + attr : ""));
             return card;
         }
         NextendoText.Say say = say(c, p, run, uid);

@@ -304,8 +304,6 @@ final class FriendsPage {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setPadding(PUi.dp(a, 12), 0, 0, 0);
         titleCol.addView(PUi.text(a, pName, 19, R.color.pn_text, 800));
-        String attr = provider.attributionLine();
-        if (attr != null && !attr.isEmpty()) PUi.add(titleCol, PUi.text(a, attr, 12, R.color.pn_text_2, 400), 2);
         head.addView(titleCol, PUi.weight());
         summary.addView(head, PUi.fill());
 

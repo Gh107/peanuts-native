@@ -70,6 +70,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('OnlineCapability.CURRENT_LOBBY', c)
         self.assertIn('NextendoProvider.fetchLobby(', c)
 
+    def test_peanuts_online_branding_and_footer_attribution(self):
+        c = src('dev/peanuts/ingame/OnlineCard.java')
+        self.assertIn('String title = OnlineText.PEANUTS_ONLINE;', c)
+        self.assertIn('String attr = p.attributionLine();', c)
+        self.assertIn('if (attr != null && !attr.isEmpty()) line(card, c, attr, Look.TAN, 6);', c)
+
 
 if __name__ == '__main__':
     unittest.main()

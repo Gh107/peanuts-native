@@ -75,10 +75,6 @@ final class AccountPage {
         name.setAccessibilityHeading(true);
         PUi.add(passport, name, 10);
         PUi.add(passport, PUi.text(a, OnlineText.accountOf(pName, u.name), 15, R.color.pn_text_2, 400), 2);
-        String attribution = provider.attributionLine();
-        if (attribution != null && !attribution.isEmpty()) {
-            PUi.add(passport, PUi.text(a, attribution, 13, R.color.pn_text_2, 400), 2);
-        }
         OnlineStatus.Reason refused = provider.refused(a, uid);
         NextendoText.Reach reach = provider.reach(a);
         PUi.add(passport, refused != null ? statePill(a, OnlineText.stateHeld(pName), R.color.pn_danger)
