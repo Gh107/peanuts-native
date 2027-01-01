@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
-//! Sanitizes fragment shader color output stores so NaN and Inf components become `0.0`.
+//! Sanitizes fragment shader color output stores using pure-integer IEEE-754 bit operations so
+//! `NaN` becomes `+0.0` and `±Inf` / `|v| > 65024.0` clamps to `±65024.0`.
 //!
 //! For each `OpStore` targeting a `Location`-decorated `Output` float scalar (`f32`) or vector
-//! (`vec2`/`vec3`/`vec4` of `f32`) variable—or an `OpAccessChain` / `OpInBoundsAccessChain` into
-//! one—replaces the stored value with:
-//! `select(isNan(v) || isInf(v), 0.0, v)`.
+//! (`vec2`/`vec3`/`vec4` of `f32`) variable (or an `OpAccessChain` / `OpInBoundsAccessChain` into
+//! one), replaces the stored value via `OpBitcast` + integer masks and unsigned comparisons (no
+//! `OpIsNan`, `OpIsInf`, or floating-point comparisons, which fast-math mobile drivers such as
+//! PowerVR can fold away).
+//!
+//! Clamping `±Inf` and out-of-range magnitudes to `±65024.0` (the largest finite value of
+//! `VK_FORMAT_B10G11R11_UFLOAT_PACK32`, also within `R16_SFLOAT`'s `65504.0` range) prevents
+//! ROP overflow to `Inf` while preserving far-plane distance encodings (e.g., `+Inf` sky/fog depth).
 //!
 //! Non-fragment stages, `BuiltIn` outputs (such as `FragDepth` or `SampleMask`), and integer or
 //! non-32-bit float outputs are left untouched. Added types and constants are deduplicated.
@@ -15,6 +21,9 @@ use std::collections::{HashMap, HashSet};
 
 /// Vulkan limit on a module's ID bound.
 const MAX_BOUND: u32 = 0x3f_ffff;
+
+/// Largest finite value of `B10G11R11_UFLOAT` (`65024.0_f32.to_bits()`), also finite in `R16_SFLOAT`.
+const MAX_FP11_BITS: u32 = 0x477e_0000;
 
 /// Float shape for a fragment color output target (`1` = `f32`, `2..=4` = `vecN<f32>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,23 +36,21 @@ struct FloatShape {
 struct Scan {
     is_fragment: bool,
     f32_ty: u32,
+    u32_ty: u32,
     bool_ty: u32,
-    f32_zero: u32,
     /// Map from `f32`/`vecN<f32>` type ID -> component count (`1..=4`).
     float_shapes: HashMap<u32, u32>,
-    /// Map from component count (`2..=4`) -> `vecN<f32>` type ID.
-    fvec_ty: [u32; 5],
+    /// Map from component count (`2..=4`) -> `vecN<u32>` type ID.
+    uvec_ty: [u32; 5],
     /// Map from component count (`2..=4`) -> `vecN<bool>` type ID.
     bvec_ty: [u32; 5],
-    /// Map from `vecN<f32>` / `f32` type ID -> all-zero constant ID.
-    zero_const: HashMap<u32, u32>,
     /// Map from `OpTypePointer` ID -> `(storage_class, pointee_ty)`.
     ptrs: HashMap<u32, (u32, u32)>,
     /// Variables with `Location` decoration.
     located: HashSet<u32>,
     /// Variables with `BuiltIn` decoration.
     builtins: HashSet<u32>,
-    /// Eligible color `Output` variable ID -> its pointee type ID.
+    /// Eligible color `Output` variable IDs.
     color_vars: HashSet<u32>,
     /// Offset of the first `OpFunction` instruction (where added types/constants are inserted).
     first_fn: usize,
@@ -75,7 +82,6 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
         ..Scan::default()
     };
     let mut output_vars: Vec<(u32, u32)> = Vec::new();
-    let mut const_f32_zero_ids: HashSet<u32> = HashSet::new();
 
     for &(off, len) in insts {
         let op = w[off] & 0xffff;
@@ -97,6 +103,9 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
             OP_TYPE_BOOL if len == 2 => {
                 s.bool_ty = a[0];
             }
+            OP_TYPE_INT if len == 4 && a[1] == 32 && a[2] == 0 => {
+                s.u32_ty = a[0];
+            }
             OP_TYPE_FLOAT if len >= 3 && a[1] == 32 => {
                 s.f32_ty = a[0];
                 s.float_shapes.insert(a[0], 1);
@@ -105,35 +114,14 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
                 let (id, elem, cnt) = (a[0], a[1], a[2]);
                 if elem == s.f32_ty && s.f32_ty != 0 {
                     s.float_shapes.insert(id, cnt);
-                    s.fvec_ty[cnt as usize] = id;
+                } else if elem == s.u32_ty && s.u32_ty != 0 {
+                    s.uvec_ty[cnt as usize] = id;
                 } else if elem == s.bool_ty && s.bool_ty != 0 {
                     s.bvec_ty[cnt as usize] = id;
                 }
             }
             OP_TYPE_POINTER if len == 4 => {
                 s.ptrs.insert(a[0], (a[1], a[2]));
-            }
-            OP_CONSTANT if len == 4 && s.f32_ty != 0 && a[0] == s.f32_ty && a[2] == 0 => {
-                s.f32_zero = a[1];
-                s.zero_const.insert(s.f32_ty, a[1]);
-                const_f32_zero_ids.insert(a[1]);
-            }
-            OP_CONSTANT_NULL if len == 3 => {
-                s.zero_const.insert(a[0], a[1]);
-                if a[0] == s.f32_ty && s.f32_ty != 0 && s.f32_zero == 0 {
-                    s.f32_zero = a[1];
-                    const_f32_zero_ids.insert(a[1]);
-                }
-            }
-            OP_CONSTANT_COMPOSITE if len >= 4 => {
-                let (ty, cid, elems) = (a[0], a[1], &a[2..]);
-                if let Some(&cnt) = s.float_shapes.get(&ty)
-                    && cnt > 1
-                    && elems.len() == cnt as usize
-                    && elems.iter().all(|e| const_f32_zero_ids.contains(e))
-                {
-                    s.zero_const.insert(ty, cid);
-                }
             }
             OP_VARIABLE if len >= 4 && a[2] == SC_OUTPUT => {
                 output_vars.push((a[1], a[0]));
@@ -155,8 +143,9 @@ fn scan(w: &[u32], insts: &[(usize, usize)]) -> Scan {
     s
 }
 
-/// Rewrites `OpStore`s to `Location`-decorated fragment color float scalar/vector outputs so
-/// NaN and Inf components become `0.0`.
+/// Rewrites `OpStore`s to `Location`-decorated fragment color float scalar/vector outputs using
+/// pure-integer IEEE-754 bit operations so `NaN` becomes `+0.0` and `±Inf` / `|v| > 65024.0`
+/// clamps to `±65024.0`.
 ///
 /// Returns `Ok(None)` when the module is not a fragment shader or has no eligible color output
 /// stores, `Ok(Some(words))` when rewritten, and `Err(reason)` for malformed SPIR-V or ID overflow.
@@ -236,7 +225,7 @@ pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
 
     let mut added_types: Vec<u32> = Vec::new();
     let mut added_consts: Vec<u32> = Vec::new();
-    let mut body: Vec<u32> = Vec::with_capacity(w.len() - s.first_fn + 64);
+    let mut body: Vec<u32> = Vec::with_capacity(w.len() - s.first_fn + 96);
 
     let ensure_bool = |s: &mut Scan,
                        added: &mut Vec<u32>,
@@ -272,36 +261,78 @@ pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
         Ok(s.bvec_ty[idx])
     };
 
-    let ensure_zero = |s: &mut Scan,
-                       shape: FloatShape,
-                       added: &mut Vec<u32>,
-                       alloc: &mut dyn FnMut() -> Result<u32, String>|
+    let ensure_u32_shape = |s: &mut Scan,
+                            comps: u32,
+                            added: &mut Vec<u32>,
+                            alloc: &mut dyn FnMut() -> Result<u32, String>|
      -> Result<u32, String> {
-        if let Some(&id) = s.zero_const.get(&shape.ty_id) {
-            return Ok(id);
-        }
-        if s.f32_zero == 0 {
-            let z = alloc()?;
-            s.f32_zero = z;
-            s.zero_const.insert(s.f32_ty, z);
-            added.push((4 << 16) | OP_CONSTANT);
-            added.push(s.f32_ty);
-            added.push(z);
+        if s.u32_ty == 0 {
+            let id = alloc()?;
+            s.u32_ty = id;
+            added.push((4 << 16) | OP_TYPE_INT);
+            added.push(id);
+            added.push(32);
             added.push(0);
         }
-        if shape.comps == 1 {
-            return Ok(s.f32_zero);
+        if comps == 1 {
+            return Ok(s.u32_ty);
         }
-        let zvec = alloc()?;
-        s.zero_const.insert(shape.ty_id, zvec);
-        let word_count = 3 + shape.comps;
-        added.push((word_count << 16) | OP_CONSTANT_COMPOSITE);
-        added.push(shape.ty_id);
-        added.push(zvec);
-        for _ in 0..shape.comps {
-            added.push(s.f32_zero);
+        let idx = comps as usize;
+        if s.uvec_ty[idx] == 0 {
+            let id = alloc()?;
+            s.uvec_ty[idx] = id;
+            added.push((4 << 16) | OP_TYPE_VECTOR);
+            added.push(id);
+            added.push(s.u32_ty);
+            added.push(comps);
         }
-        Ok(zvec)
+        Ok(s.uvec_ty[idx])
+    };
+
+    let mut abs_consts: HashMap<u32, u32> = HashMap::new();
+    let mut sign_consts: HashMap<u32, u32> = HashMap::new();
+    let mut exp_consts: HashMap<u32, u32> = HashMap::new();
+    let mut lim_consts: HashMap<u32, u32> = HashMap::new();
+    let mut zero_consts: HashMap<u32, u32> = HashMap::new();
+    let mut u32_abs: u32 = 0;
+    let mut u32_sign: u32 = 0;
+    let mut u32_exp: u32 = 0;
+    let mut u32_lim: u32 = 0;
+    let mut u32_zero: u32 = 0;
+
+    let ensure_splat = |bits: u32,
+                        scalar_id: &mut u32,
+                        cache: &mut HashMap<u32, u32>,
+                        target_ty: u32,
+                        comps: u32,
+                        elem_ty: u32,
+                        added: &mut Vec<u32>,
+                        alloc: &mut dyn FnMut() -> Result<u32, String>|
+     -> Result<u32, String> {
+        if let Some(&id) = cache.get(&target_ty) {
+            return Ok(id);
+        }
+        if *scalar_id == 0 {
+            let cid = alloc()?;
+            *scalar_id = cid;
+            cache.insert(elem_ty, cid);
+            added.push((4 << 16) | OP_CONSTANT);
+            added.push(elem_ty);
+            added.push(cid);
+            added.push(bits);
+        }
+        if comps == 1 {
+            return Ok(*scalar_id);
+        }
+        let vid = alloc()?;
+        cache.insert(target_ty, vid);
+        added.push(((3 + comps) << 16) | OP_CONSTANT_COMPOSITE);
+        added.push(target_ty);
+        added.push(vid);
+        for _ in 0..comps {
+            added.push(*scalar_id);
+        }
+        Ok(vid)
     };
 
     let mut rewrote = false;
@@ -317,24 +348,79 @@ pub fn fout_finite(w: &[u32]) -> Result<Option<Vec<u32>>, String> {
             let ptr_id = w[off + 1];
             let val_id = w[off + 2];
             let bty = ensure_bool_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
-            let zero_id = ensure_zero(&mut s, shape, &mut added_consts, &mut alloc_id)?;
+            let uty = ensure_u32_shape(&mut s, shape.comps, &mut added_types, &mut alloc_id)?;
 
+            let abs_mask = ensure_splat(
+                0x7fff_ffff,
+                &mut u32_abs,
+                &mut abs_consts,
+                uty,
+                shape.comps,
+                s.u32_ty,
+                &mut added_consts,
+                &mut alloc_id,
+            )?;
+            let sign_mask = ensure_splat(
+                0x8000_0000,
+                &mut u32_sign,
+                &mut sign_consts,
+                uty,
+                shape.comps,
+                s.u32_ty,
+                &mut added_consts,
+                &mut alloc_id,
+            )?;
+            let exp_mask = ensure_splat(
+                0x7f80_0000,
+                &mut u32_exp,
+                &mut exp_consts,
+                uty,
+                shape.comps,
+                s.u32_ty,
+                &mut added_consts,
+                &mut alloc_id,
+            )?;
+            let lim_bits = ensure_splat(
+                MAX_FP11_BITS,
+                &mut u32_lim,
+                &mut lim_consts,
+                uty,
+                shape.comps,
+                s.u32_ty,
+                &mut added_consts,
+                &mut alloc_id,
+            )?;
+            let u_zero = ensure_splat(
+                0,
+                &mut u32_zero,
+                &mut zero_consts,
+                uty,
+                shape.comps,
+                s.u32_ty,
+                &mut added_consts,
+                &mut alloc_id,
+            )?;
+
+            let bits = alloc_id()?;
+            let abs_bits = alloc_id()?;
+            let sign_bits = alloc_id()?;
             let is_nan = alloc_id()?;
-            let is_inf = alloc_id()?;
-            let bad = alloc_id()?;
+            let too_big = alloc_id()?;
+            let clamped_bits = alloc_id()?;
+            let s1 = alloc_id()?;
+            let s2 = alloc_id()?;
             let clean = alloc_id()?;
 
-            body.extend_from_slice(&[(4 << 16) | OP_IS_NAN, bty, is_nan, val_id]);
-            body.extend_from_slice(&[(4 << 16) | OP_IS_INF, bty, is_inf, val_id]);
-            body.extend_from_slice(&[(5 << 16) | OP_LOGICAL_OR, bty, bad, is_nan, is_inf]);
-            body.extend_from_slice(&[
-                (6 << 16) | OP_SELECT,
-                shape.ty_id,
-                clean,
-                bad,
-                zero_id,
-                val_id,
-            ]);
+            body.extend_from_slice(&[(4 << 16) | OP_BITCAST, uty, bits, val_id]);
+            body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, abs_bits, bits, abs_mask]);
+            body.extend_from_slice(&[(5 << 16) | OP_BITWISE_AND, uty, sign_bits, bits, sign_mask]);
+            body.extend_from_slice(&[(5 << 16) | OP_U_LESS_THAN, bty, is_nan, exp_mask, abs_bits]);
+            body.extend_from_slice(&[(5 << 16) | OP_U_LESS_THAN, bty, too_big, lim_bits, abs_bits]);
+            body.extend_from_slice(&[(5 << 16) | OP_BITWISE_OR, uty, clamped_bits, sign_bits, lim_bits]);
+            body.extend_from_slice(&[(6 << 16) | OP_SELECT, uty, s1, too_big, clamped_bits, bits]);
+            body.extend_from_slice(&[(6 << 16) | OP_SELECT, uty, s2, is_nan, u_zero, s1]);
+            body.extend_from_slice(&[(4 << 16) | OP_BITCAST, shape.ty_id, clean, s2]);
+
             body.push(w[off]);
             body.push(ptr_id);
             body.push(clean);
@@ -420,11 +506,11 @@ mod tests {
             let len = (w[i] >> 16) as usize;
             assert!(len > 0 && len <= w.len() - i);
             match op {
-                OP_IS_NAN | OP_IS_INF => {
+                OP_BITCAST => {
                     assert_eq!(len, 4);
                     assert!(w[i + 1] < bound && w[i + 2] < bound && w[i + 3] < bound);
                 }
-                OP_LOGICAL_OR => {
+                OP_BITWISE_AND | OP_BITWISE_OR | OP_U_LESS_THAN => {
                     assert_eq!(len, 5);
                     assert!(
                         w[i + 1] < bound
@@ -441,6 +527,10 @@ mod tests {
                 }
                 OP_TYPE_BOOL => {
                     assert_eq!(len, 2);
+                    assert!(w[i + 1] < bound);
+                }
+                OP_TYPE_INT => {
+                    assert_eq!(len, 4);
                     assert!(w[i + 1] < bound);
                 }
                 OP_TYPE_VECTOR => {
@@ -519,15 +609,85 @@ mod tests {
 
         let out = fout_finite(&b.finish()).unwrap().expect("expected rewrite");
         verify_bounds(&out);
-        assert_eq!(count_op(&out, OP_IS_NAN), 3);
-        assert_eq!(count_op(&out, OP_IS_INF), 3);
-        assert_eq!(count_op(&out, OP_LOGICAL_OR), 3);
-        assert_eq!(count_op(&out, OP_SELECT), 3);
-        // Deduplicated declarations: one bool type, one bvec4 type, one f32 0.0, one vec4(0.0).
+        // Three color stores -> 3x the 9-op pure-integer bitops sequence, zero float predicates.
+        assert_eq!(count_op(&out, OP_IS_NAN), 0);
+        assert_eq!(count_op(&out, OP_IS_INF), 0);
+        assert_eq!(count_op(&out, OP_F_ORD_LESS_THAN), 0);
+        assert_eq!(count_op(&out, OP_BITCAST), 6);
+        assert_eq!(count_op(&out, OP_BITWISE_AND), 6);
+        assert_eq!(count_op(&out, OP_BITWISE_OR), 3);
+        assert_eq!(count_op(&out, OP_U_LESS_THAN), 6);
+        assert_eq!(count_op(&out, OP_SELECT), 6);
+        // Deduplicated declarations: one bool, one bvec4, one u32 (plus original i32), one uvec4,
+        // five scalar u32 constants, and five uvec4 composite constants.
         assert_eq!(count_op(&out, OP_TYPE_BOOL), 1);
-        assert_eq!(count_op(&out, OP_TYPE_VECTOR), 2);
-        assert_eq!(count_op(&out, OP_CONSTANT), 3); // c_idx0, c_val, 0.0
-        assert_eq!(count_op(&out, OP_CONSTANT_COMPOSITE), 2); // c_vec, vec4(0.0)
+        assert_eq!(count_op(&out, OP_TYPE_INT), 2);
+        assert_eq!(count_op(&out, OP_TYPE_VECTOR), 3); // vec4, bvec4, uvec4
+        assert_eq!(count_op(&out, OP_CONSTANT), 7); // c_idx0, c_val + 5 u32 masks/consts
+        assert_eq!(count_op(&out, OP_CONSTANT_COMPOSITE), 6); // c_vec + 5 uvec4 composites
+    }
+
+    #[test]
+    fn reuses_existing_u32_type_and_matches_ieee754_semantics() {
+        let mut fs = Builder::new();
+        let entry = fs.id();
+        let v_col = fs.id();
+        let void_ty = fs.id();
+        let fn_ty = fs.id();
+        let f32_ty = fs.id();
+        let vec4_ty = fs.id();
+        let u32_ty = fs.id();
+        let p_out = fs.id();
+        let c_one = fs.id();
+        let c_vec = fs.id();
+        let lbl = fs.id();
+
+        fs.emit(OP_ENTRY_POINT, &[MODEL_FRAGMENT, entry, 0x6e69_616d, 0, v_col]);
+        fs.emit(OP_DECORATE, &[v_col, DEC_LOCATION, 0]);
+        fs.emit(OP_TYPE_VOID, &[void_ty]);
+        fs.emit(OP_TYPE_FUNCTION, &[fn_ty, void_ty]);
+        fs.emit(OP_TYPE_FLOAT, &[f32_ty, 32]);
+        fs.emit(OP_TYPE_VECTOR, &[vec4_ty, f32_ty, 4]);
+        fs.emit(OP_TYPE_INT, &[u32_ty, 32, 0]);
+        fs.emit(OP_TYPE_POINTER, &[p_out, SC_OUTPUT, vec4_ty]);
+        fs.emit(OP_CONSTANT, &[f32_ty, c_one, 0x3f80_0000]);
+        fs.emit(OP_CONSTANT_COMPOSITE, &[vec4_ty, c_vec, c_one, c_one, c_one, c_one]);
+        fs.emit(OP_VARIABLE, &[p_out, v_col, SC_OUTPUT]);
+        fs.emit(OP_FUNCTION, &[void_ty, entry, 0, fn_ty]);
+        fs.emit(OP_LABEL, &[lbl]);
+        fs.emit(OP_STORE, &[v_col, c_vec]);
+        fs.emit(OP_RETURN, &[]);
+        fs.emit(OP_FUNCTION_END, &[]);
+
+        let out = fout_finite(&fs.finish()).unwrap().expect("expected rewrite");
+        verify_bounds(&out);
+        assert_eq!(count_op(&out, OP_TYPE_INT), 1);
+
+        // Reference emulation of the exact 9-op integer sequence emitted above.
+        let emulate = |v: f32| -> f32 {
+            let bits = v.to_bits();
+            let abs_bits = bits & 0x7fff_ffff;
+            let sign_bits = bits & 0x8000_0000;
+            let is_nan = 0x7f80_0000 < abs_bits;
+            let too_big = MAX_FP11_BITS < abs_bits;
+            let clamped = sign_bits | MAX_FP11_BITS;
+            let s1 = if too_big { clamped } else { bits };
+            let s2 = if is_nan { 0 } else { s1 };
+            f32::from_bits(s2)
+        };
+        assert_eq!(emulate(0.0).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(emulate(-0.0).to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(emulate(1.5), 1.5);
+        assert_eq!(emulate(-42.25), -42.25);
+        assert_eq!(emulate(65024.0), 65024.0);
+        assert_eq!(emulate(-65024.0), -65024.0);
+        assert_eq!(emulate(65025.0), 65024.0);
+        assert_eq!(emulate(-1.0e10), -65024.0);
+        assert_eq!(emulate(f32::INFINITY), 65024.0);
+        assert_eq!(emulate(f32::NEG_INFINITY), -65024.0);
+        assert_eq!(emulate(f32::NAN).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(emulate(f32::from_bits(0xffc0_0001)).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(emulate(f32::from_bits(0x7f80_0001)).to_bits(), 0.0_f32.to_bits());
     }
 
     #[test]

@@ -444,14 +444,14 @@ impl Maker {
                 ));
             }
         }
-        // DM_VK_FS_NAN_ZERO (fout_finite.rs): sanitize NaN/Inf fragment color output stores to 0.0
+        // DM_VK_FS_NAN_ZERO (fout_finite.rs): sanitize NaN -> 0.0 and clamp +-Inf / |v|>65024 -> +-65024 via integer bitops
         if stage == FS && h.fs_nan_zero_wanted(sh.key) {
             match step(|| fout_finite(&w)) {
                 Ok(Some(o)) => {
                     w = o;
                     if self.said.nan_zero.within(8) {
                         h.log(&format!(
-                            "pixel shader {:016x}: non-finite colour outputs replaced with 0.0 (DM_VK_FS_NAN_ZERO)",
+                            "pixel shader {:016x}: NaN colour outputs zeroed and +-Inf / >65024 clamped to +-65024 via integer bitops (DM_VK_FS_NAN_ZERO)",
                             sh.key
                         ));
                     }
