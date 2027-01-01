@@ -265,6 +265,11 @@ public final class SaveStore {
         boolean sawLayout = false;
         for (String l : lines.subList(1, lines.size())) {
             String[] c = l.split("\t", -1);
+            if (c[0].equals("f") || c[0].equals("d")) {
+                if (c.length != (c[0].equals("f") ? 4 : 2)) throw new IOException("invalid save entry in " + f);
+                String path = c[c.length - 1];
+                if (path.isEmpty() || m.entries.containsKey(path)) throw new IOException("empty or repeated save path in " + f);
+            }
             if (c[0].equals("source") && c.length == 2) m.source = c[1];
             else if (c[0].equals("layout")) {
                 if (sawLayout || c.length != 2 || !(c[1].equals("1") || c[1].equals("2"))) throw new IOException("invalid save layout in " + f);

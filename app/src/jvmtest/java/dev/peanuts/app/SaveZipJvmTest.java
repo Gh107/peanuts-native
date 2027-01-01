@@ -138,6 +138,10 @@ public final class SaveZipJvmTest {
         SaveZip.write(b.dir, out);
         byte[] zip = out.toByteArray();
         check(SaveZip.check(new ByteArrayInputStream(zip), b.dir) == null, "the zip reads back as the backup: " + SaveZip.check(new ByteArrayInputStream(zip), b.dir));
+        File duplicate = new File(t, "duplicate.tsv");
+        write(duplicate, read(new File(backups, b.name + SaveStore.MANIFEST)) + "d\tmain\n");
+        try { SaveStore.readManifest(duplicate); check(false, "a repeated path overwrote the original row"); }
+        catch (IOException expected) { n++; }
         // the zip's entries: the manifest and the backup folder
         List<String> names = new ArrayList<>();
         try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) { for (ZipEntry e; (e = z.getNextEntry()) != null; ) names.add(e.getName()); }
