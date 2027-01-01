@@ -1060,7 +1060,12 @@ impl BuildOrchestrator {
                 if req.own_profile {
                     let rt_toml = pdir.join("runtime.toml");
                     if rt_toml.is_file() {
-                        let _ = compile_profile_file(&rt_toml, &staging_dir.join("profile.bin"));
+                        compile_profile_file(&rt_toml, &staging_dir.join("profile.bin")).map_err(
+                            |e| BuildError::Pipeline {
+                                code: e.code,
+                                message: format!("runtime.toml: {}", e.message),
+                            },
+                        )?;
                     }
                     for name in ["runtime.toml", "tune.tsv", "tune_meta.tsv"] {
                         let src = pdir.join(name);
@@ -1436,6 +1441,37 @@ mod tests {
         let (fe, fr) = find_dump_exefs_and_romfs(&flat, 0);
         assert!(!fe.is_dir() && !fr.is_dir());
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn invalid_runtime_profile_does_not_replace_existing_pack() {
+        let d = temp_dir("invalid_runtime");
+        let input = d.join("dump");
+        let out = d.join("pack");
+        let profile = d.join("profile");
+        for dir in [&input, &out, &profile] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(input.join("main"), b"x").unwrap();
+        fs::write(out.join("pack.tsv"), b"previous").unwrap();
+        fs::write(profile.join("runtime.toml"), b"[").unwrap();
+        let req = BuildRequest {
+            input,
+            out: Some(out.clone()),
+            profile_dir: Some(profile),
+            own_profile: true,
+            any_version: true,
+            no_shaders: true,
+            ..Default::default()
+        };
+        let err = BuildOrchestrator::new()
+            .run(&req, &CancelToken::new(), &NullEventSink, None)
+            .unwrap_err();
+        assert!(
+            matches!(&err, BuildError::Pipeline { message, .. } if message.contains("runtime.toml"))
+        );
+        assert_eq!(fs::read(out.join("pack.tsv")).unwrap(), b"previous");
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
