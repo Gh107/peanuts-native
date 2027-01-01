@@ -13,6 +13,9 @@ public final class FrontendEntryJvmTest {
     private static int utf8(String s) { return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; }
 
     public static void main(String[] args) {
+        String stem = "X".repeat(FrontendEntry.NAME_BYTES - 1);
+        eq(stem + " [0100000000010000].nutshell", FrontendEntry.fileName(stem + ". More", "0100000000010000"),
+                "a period exposed by the byte limit");
         final String za = "0100F43008C44000", app = "dev.nxnative.android.peanuts", test = "dev.nxnative.android.test.peanuts";
         // the file name: the game's name as dumps name it, then the title ID in brackets
         eq("Pokémon Legends Z-A [0100F43008C44000].nutshell", FrontendEntry.fileName("Pokémon Legends: Z-A", za), "a colon goes, and its space with it");
