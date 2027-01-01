@@ -314,9 +314,10 @@ impl Gestures {
     fn sample(&mut self, mut g: Shape, now_ns: u64) -> bool {
         let before = self.entry(0).copied();
         let e = before.unwrap_or(PnGestureState::NONE); // an idle one when there is none
-        let dt = match self.updated_ns {
-            0 => 0.0,
-            t => now_ns.wrapping_sub(t) as f32 / 1e9,
+        let dt = if before.is_some() {
+            now_ns.wrapping_sub(self.updated_ns) as f32 / 1e9
+        } else {
+            0.0
         };
         if g.count != 0 && g.count == self.last.count && !self.left_slop {
             if g.left(&self.down) {
@@ -528,9 +529,10 @@ impl Screen {
     /// Returns the sampling number, the time since the read before and how many touch points there are.
     fn read(&mut self, out: &mut [Point], now_ns: u64) -> (i64, i64, usize) {
         self.sample += 1;
-        let delta_ns = match self.read_ns {
-            0 => 0,
-            t => now_ns.wrapping_sub(t) as i64,
+        let delta_ns = if self.sample == 1 {
+            0
+        } else {
+            now_ns.wrapping_sub(self.read_ns) as i64
         };
         self.read_ns = now_ns;
         let mut count = 0;
@@ -877,6 +879,16 @@ mod tests {
         assert_eq!(newest(&mut s, 2 * S).attributes, NEW_TOUCH);
         s.set(&[]);
         assert_eq!(newest(&mut s, 2 * S + 16 * MS).kind, TAP);
+    }
+
+    #[test]
+    fn touch_zero_origin() {
+        let mut s = Screen::NEW;
+        s.set(&[finger(0, 0.5, 0.5)]);
+        assert_eq!(newest(&mut s, 0).kind, TOUCH);
+        assert_eq!(newest(&mut s, S).kind, PRESS);
+        assert_eq!(s.read(&mut [], 0).1, 0);
+        assert_eq!(s.read(&mut [], S).1, S as i64);
     }
 
     #[test]
