@@ -16,6 +16,8 @@ public final class RoomCodeJvmTest {
     static RoomCode.Endpoint at(int a, int b, int c, int d, int port) { return new RoomCode.Endpoint(ip(a, b, c, d), port); }
 
     public static void main(String[] args) {
+        eq(RoomCode.join("C00\u00a08M"), RoomCode.join("C008M"), "nonbreaking space from pasted text");
+        eq(RoomCode.join("C00\u20118M"), RoomCode.join("C008M"), "nonbreaking hyphen");
         // The contract's vectors, both ways
         Object[][] vectors = {
             {at(192, 168, 1, 20, 47600), "C008M"},
