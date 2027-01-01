@@ -387,6 +387,8 @@ def cmd_corpus(args: argparse.Namespace) -> int:
         evaluation = evaluate(data)
         print(evaluation["markdown"], end="")
         return evaluation["exit_code"]
+    if args.warm < 1 or args.repeat < 1:
+        raise InputError("--warm and --repeat must be at least 1")
     if not math.isfinite(args.max_spread) or args.max_spread < 0:
         raise InputError("--max-spread must be finite and non-negative")
     if args.max_slower is not None and not (math.isfinite(args.max_slower) and args.max_slower >= 0):

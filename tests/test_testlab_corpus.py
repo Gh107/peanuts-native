@@ -220,6 +220,14 @@ class Judge(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(InputError):
                 corpus.evaluate(report)
 
+    def test_replay_counts(self):
+        from testlab.cli import build_parser
+        for flag in ("--warm", "--repeat"):
+            args = build_parser().parse_args(["corpus", "job", "--job", "unused", "--variant",
+                                             "old=build", "--corpus", "unused", flag, "0"])
+            with mock.patch.object(corpus, "read_corpus", side_effect=AssertionError), self.assertRaises(InputError):
+                corpus.cmd_corpus(args)
+
     def test_run_and_rejudge_settings(self):
         from testlab.cli import build_parser
         parser = build_parser()
