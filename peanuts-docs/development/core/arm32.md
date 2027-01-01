@@ -657,6 +657,11 @@ the interpreter have one semantic definition.
 - **Running.** It runs until it reaches a key present in the runtime's entry table with `it_state == 0`, or until a
   halt or `budget` instructions. Every instruction boundary is a poll point (§3.5): with `halt_req` set, it halts
   `Poll` before the next instruction.
+- **Stops from another thread.** `run` takes a `&mut GuestState`, so no other thread touches the state during the
+  call. `run_raw` takes a raw pointer with the contract of `enter_raw` (§3.2): another thread may store to `halt_req`
+  during the call, and only atomically. It runs on a copy of the architectural part (up to 0x180) and the counter
+  fields, loads `halt_req` through the pointer at every poll point, and writes only the architectural part back
+  when it returns, so a stop request stays set.
 - **At every block boundary,** it reads and writes `GuestState` exactly as §2 defines it.
 - **Faults.** `run` lowers one instruction per block and restores the architectural part of `GuestState` (up to
   0x180: all registers, PC, ITSTATE, flags and the monitor) to before the faulting instruction. The runtime part

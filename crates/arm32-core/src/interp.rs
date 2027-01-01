@@ -9,6 +9,7 @@
 //! - [`run`] decodes, lowers and runs one instruction at a time, from `state.r[15]`, until a halt, a translated entry
 //!   with `it_state == 0`, or `budget` instructions. At every instruction boundary the state is exactly as arm32.md §2
 //!   defines it.
+//! - [`run_raw`] is [`run`] through a raw pointer, so that another thread can store to `halt_req` while it runs.
 //!
 //! The ops follow the ARM pseudocode of the ARM ARM; the comments name the function where the name helps.
 
@@ -23,7 +24,7 @@ use crate::ir::{
 use crate::isa::{ItState, ShiftKind};
 use crate::lower::{Step, fallback, key, lower_insn};
 use crate::neon;
-use crate::state::{FPSCR_MASK, GuestState, HaltReason};
+use crate::state::{FPSCR_MASK, GuestState, HaltReason, OFF_GUEST_BASE};
 
 /// A guest access that the memory refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,11 +324,79 @@ fn term(state: &GuestState, vals: &[u128], t: &Terminator) -> Flow {
 /// Runs from `state.r[15]` (arm32.md §4.9) and returns why it stopped: a halt (as `state.halt_reason`), `Poll` when
 /// `budget` instructions have run or `halt_req` is set, or `None` when it reached an entry of `code` outside an IT
 /// block after at least one instruction, where translated code takes over.
+///
+/// The `&mut` borrow means no other thread touches `state` during the call; [`run_raw`] is the entry for a state
+/// whose `halt_req` another thread may store to.
 pub fn run(
     state: &mut GuestState,
     mem: &mut dyn GuestMemory,
     code: &dyn CodeSource,
     budget: u32,
+) -> HaltReason {
+    run_on(state, mem, code, budget, &|s| s.halt_req != 0)
+}
+
+/// [`run`] through a raw pointer, so that another thread can ask for a stop while the interpreter runs: it may write
+/// `halt_req` during the call, and only with an atomic store (`AtomicU32::from_ptr` on `&raw mut (*ctx).halt_req`).
+///
+/// It runs on a copy of the architectural part (up to 0x180, arm32.md §2), `cnt_scale` and `cnt_offset`, loads
+/// `halt_req` through `ctx` with an atomic load at every poll point, and writes the architectural part back when it
+/// returns. It never writes the runtime part, so a stop request stored during the call is still there afterwards.
+///
+/// # Safety
+///
+/// `ctx` is valid for reads and writes and aligned, and no Rust reference except the atomic view of `halt_req`
+/// described above is used to access the context until the call returns. Apart from `halt_req`, nothing else
+/// accesses `*ctx` during the call.
+///
+/// ```compile_fail,E0133
+/// use arm32_core::{GuestState, interp::{FlatMemory, run_raw}};
+/// let mut m = FlatMemory::new(0, 4);
+/// run_raw(&mut GuestState::new(), &mut m.clone(), &m, 1);
+/// ```
+pub unsafe fn run_raw(
+    ctx: *mut GuestState,
+    mem: &mut dyn GuestMemory,
+    code: &dyn CodeSource,
+    budget: u32,
+) -> HaltReason {
+    let mut local = GuestState::new();
+    // SAFETY: the caller makes `ctx` valid and aligned, and no thread writes these bytes during the call. The
+    // architectural part is the first `OFF_GUEST_BASE` bytes of both, with no padding (the asserts of `state.rs`),
+    // and every bit pattern is a valid value of its integer fields. `halt_req` is not read here.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            ctx.cast::<u8>(),
+            (&raw mut local).cast::<u8>(),
+            OFF_GUEST_BASE,
+        );
+        local.cnt_scale = (*ctx).cnt_scale;
+        local.cnt_offset = (*ctx).cnt_offset;
+    }
+    let stop = |_: &GuestState| {
+        // SAFETY: the field is a valid, aligned `u32` (the size and alignment of `AtomicU32`) for the call, and the
+        // caller stores to it only atomically; the atomic view lives only for this load.
+        unsafe { AtomicU32::from_ptr(&raw mut (*ctx).halt_req) }.load(Ordering::Relaxed) != 0
+    };
+    let reason = run_on(&mut local, mem, code, budget, &stop);
+    // SAFETY: as above; only the architectural part is written, so `halt_req` and the rest of the runtime part stay.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (&raw const local).cast::<u8>(),
+            ctx.cast::<u8>(),
+            OFF_GUEST_BASE,
+        );
+    }
+    reason
+}
+
+/// The loop of [`run`] and [`run_raw`]: `stop` says whether `halt_req` is set.
+fn run_on(
+    state: &mut GuestState,
+    mem: &mut dyn GuestMemory,
+    code: &dyn CodeSource,
+    budget: u32,
+    stop: &dyn Fn(&GuestState) -> bool,
 ) -> HaltReason {
     let mut done = 0;
     loop {
@@ -341,7 +410,7 @@ pub fn run(
             return HaltReason::None;
         }
         // a poll point at every instruction (arm32.md §3.5)
-        if done >= budget || stop_requested(state) {
+        if done >= budget || stop(state) {
             return halt(state, HaltReason::Poll, 0, here, it);
         }
         if !thumb && pc & 3 != 0 {
@@ -402,14 +471,6 @@ pub fn run(
         }
         done += 1;
     }
-}
-
-/// Reads `halt_req`, which another thread may store into while `run` runs (with an atomic store, arm32.md §3.5), with
-/// an atomic load, so that the compiler reads it again at every poll point.
-fn stop_requested(state: &mut GuestState) -> bool {
-    // SAFETY: the field is a valid, aligned `u32` (the size and alignment of `AtomicU32`) for the borrow of `state`,
-    // and the atomic view lives only for this load.
-    unsafe { AtomicU32::from_ptr(&raw mut state.halt_req) }.load(Ordering::Relaxed) != 0
 }
 
 /// Puts back the architectural part of `state` (up to 0x180, arm32.md §2) from `before`. The runtime part stays as it

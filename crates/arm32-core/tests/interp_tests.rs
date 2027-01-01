@@ -1423,3 +1423,163 @@ fn select_preserves_v128() {
     exec_block(&mut s, &mut m, &block);
     assert_eq!(s.q(0), hi);
 }
+
+/// `run_raw` with a stop request that another thread stores while it runs: a counting loop (A32 `add r0, r0, #1;
+/// b .-4`, T32 `adds r0, #1; b .-2`) halts `Poll` at the loop long before its budget, and `halt_req` is still set.
+/// The budget is small enough that a lost stop fails in seconds instead of hanging.
+#[test]
+fn run_raw_stops_on_a_request_from_another_thread() {
+    use arm32_core::interp::run_raw;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const BUDGET: u32 = 1 << 24;
+    for thumb in [false, true] {
+        let (mut s, mut m) = machine();
+        if thumb {
+            s.thumb = 1;
+            m.put_halfwords(CODE, &[0x3001, 0xE7FD]);
+        } else {
+            m.put_words(CODE, &[0xE280_0001, 0xEAFF_FFFD]);
+        }
+        let code = m.clone();
+        let ctx = std::ptr::from_mut(&mut s);
+        let halt = std::thread::scope(|scope| {
+            // SAFETY: an aligned `u32` of the live `s`, accessed only atomically until the scope ends.
+            let flag = unsafe { AtomicU32::from_ptr(&raw mut (*ctx).halt_req) };
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                flag.store(1, Ordering::Release);
+            });
+            // SAFETY: only the atomic view above touches `*ctx` during the call.
+            unsafe { run_raw(ctx, &mut m, &code, BUDGET) }
+        });
+        assert_eq!(halt, HaltReason::Poll, "thumb {thumb}");
+        assert_eq!((s.halt_req, s.halt_reason), (1, HaltReason::Poll as u32));
+        assert!(s.r[15] == CODE || s.r[15] == CODE + if thumb { 2 } else { 4 });
+        assert!(
+            s.r[0] > 0 && s.r[0] < BUDGET / 4,
+            "thumb {thumb}: r0 {}",
+            s.r[0]
+        );
+    }
+}
+
+/// `run` and `run_raw` from equal states: the same reason, state and memory. Data processing, a store and a load, a T32
+/// IT block, a fault (the state before the faulting `ldr`) and the counter (`cnt_scale` and `cnt_offset` reach the
+/// copy that `run_raw` runs on).
+#[test]
+fn run_raw_matches_run() {
+    use arm32_core::interp::run_raw;
+    type Setup = fn(&mut GuestState, &mut FlatMemory);
+    let cases: [(&str, Setup); 4] = [
+        ("load and store", |s, m| {
+            // mov r0, #5; str r0, [r1]; ldr r2, [r1]; add r3, r2, r0; svc #0
+            m.put_words(
+                CODE,
+                &[0xE3A0_0005, 0xE581_0000, 0xE591_2000, 0xE082_3000, SVC0],
+            );
+            s.r[1] = DATA;
+        }),
+        ("t32 it block", |s, m| {
+            // cmp r0, #0; ite eq; moveq r1, #1; movne r1, #2; svc #0
+            m.write_bytes(
+                CODE,
+                &[0x00, 0x28, 0x0C, 0xBF, 0x01, 0x21, 0x02, 0x21, 0x00, 0xDF],
+            );
+            s.thumb = 1;
+        }),
+        ("fault", |s, m| {
+            // mov r0, #5; ldr r2, [r1] with r1 outside the memory
+            m.put_words(CODE, &[0xE3A0_0005, 0xE591_2000, SVC0]);
+            s.r[1] = 0x10;
+        }),
+        ("counter", |s, m| {
+            // mrrc p15, 1, r0, r1, c14: (1000 × 2.0) - 100
+            m.put_words(CODE, &[0xEC51_0F1E, SVC0]);
+            m.ticks = 1000;
+            s.cnt_scale = 2 << 32;
+            s.cnt_offset = 100;
+        }),
+    ];
+    for (name, setup) in cases {
+        let (mut s, mut m) = machine();
+        setup(&mut s, &mut m);
+        let code = m.clone();
+        let (mut s1, mut m1) = (s.clone(), m.clone());
+        let (mut s2, mut m2) = (s, m);
+        let h1 = run(&mut s1, &mut m1, &code, 100);
+        // SAFETY: `s2` is a live local that nothing else touches during the call.
+        let h2 = unsafe { run_raw(&mut s2, &mut m2, &code, 100) };
+        assert_eq!(h1, h2, "{name}");
+        assert_eq!(s1, s2, "{name}");
+        assert_eq!(m1.bytes, m2.bytes, "{name}");
+    }
+    // the counter case read the runtime part through the copy
+    let (mut s, mut m) = machine();
+    m.put_words(CODE, &[0xEC51_0F1E, SVC0]);
+    m.ticks = 1000;
+    s.cnt_scale = 2 << 32;
+    s.cnt_offset = 100;
+    let code = m.clone();
+    // SAFETY: as above.
+    assert_eq!(
+        unsafe { run_raw(&mut s, &mut m, &code, 100) },
+        HaltReason::Svc
+    );
+    assert_eq!((s.r[0], s.r[1]), (1900, 0));
+}
+
+/// `run_raw` writes back only the architectural part: sentinels in the runtime part stay, on a halt and on a fault.
+#[test]
+fn run_raw_keeps_the_runtime_part() {
+    use arm32_core::interp::run_raw;
+    for (name, words) in [
+        ("svc", &[0xE3A0_0005, SVC0][..]),
+        ("fault", &[0xE3A0_0005, 0xE591_2000][..]),
+    ] {
+        let (mut s, mut m) = machine();
+        m.put_words(CODE, words);
+        s.r[1] = 0x10;
+        s.guest_base = 0x1111;
+        s.hash_table = 0x2222;
+        s.ring = 0x3333;
+        s.dispatcher = 0x4444;
+        s.exit_stub = 0x5555;
+        s.hash_shift = 0x66;
+        s.ring_index = 0x77;
+        s._rt_pad = 0x88;
+        s.host_sp = 0x9999;
+        s.host_fpcr = 0xAAAA;
+        s._rt_rsvd = [0xBB; 40];
+        let before = s.clone();
+        let code = m.clone();
+        // SAFETY: `s` is a live local that nothing else touches during the call.
+        let halt = unsafe { run_raw(&mut s, &mut m, &code, 100) };
+        let want = if name == "svc" {
+            HaltReason::Svc
+        } else {
+            HaltReason::Fault
+        };
+        assert_eq!(halt, want, "{name}");
+        assert_eq!(s.r[0], 5, "{name}");
+        let runtime = |g: &GuestState| {
+            (
+                (
+                    g.guest_base,
+                    g.hash_table,
+                    g.ring,
+                    g.dispatcher,
+                    g.exit_stub,
+                ),
+                (g.hash_shift, g.ring_index, g.halt_req, g._rt_pad),
+                (
+                    g.cnt_scale,
+                    g.cnt_offset,
+                    g.host_sp,
+                    g.host_fpcr,
+                    g._rt_rsvd,
+                ),
+            )
+        };
+        assert_eq!(runtime(&s), runtime(&before), "{name}");
+    }
+}
