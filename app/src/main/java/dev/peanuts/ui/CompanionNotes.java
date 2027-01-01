@@ -14,7 +14,7 @@ final class CompanionNotes {
     private CompanionNotes() {}
 
     // the paragraph's start or after a "thank you! ": a name may hold a full stop ("Super Mario Bros. Wonder")
-    private static final Pattern GAME = Pattern.compile("(?:^|(?<=!\\s))[^\\n!?]*?\\(\\s*`?[0-9A-Fa-f]{16}`?\\s*\\),\\s*(?:game versions?|base game|Switch update)\\s+([^\\n]+?)\\.(?=\\s|$)\\s*");
+    private static final Pattern GAME = Pattern.compile("(?:^|(?<=!\\s))[^\\n!?]*?\\(\\s*`?[0-9A-Fa-f]{16}`?\\s*\\),\\s*(?:game versions?|base game|Switch update)\\s+([^\\n]+?)(?:\\.(?=\\s|$)|(?=\\n|$))\\s*");
     private static final Pattern SHA = Pattern.compile("(?im)^[ \\t]*SHA-?256[^:\\n]*:[ \\t]*`?[0-9a-f]{64}`?[ \\t]*$");
     private static final Pattern EDEN_INSTALL = Pattern.compile("(?i)^\\s*(?:[-*+•]\\s+|\\d+[.)]\\s+)?(?:install[^:\\n]*:\\s*)?(?:in eden duo,?\\s+)?long-press\\b.*\\badd-ons\\b");
     private static final Pattern EDEN_REQUIREMENT = Pattern.compile("(?i)^\\s*requires eden duo\\b");
