@@ -91,6 +91,7 @@ def find_lz4_python(
             [
                 str(Path(venv) / "bin" / "python3"),
                 str(Path(venv) / "bin" / "python"),
+                str(Path(venv) / "Scripts" / "python.exe"),
             ]
         )
     for name in ("python3", "python"):
