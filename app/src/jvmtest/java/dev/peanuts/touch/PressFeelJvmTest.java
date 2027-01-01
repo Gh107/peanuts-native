@@ -7,6 +7,7 @@ public final class PressFeelJvmTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
     public static void main(String[] args) {
+        check(PressFeel.parse("::,click:100:0,tick:50:10:").size() == 1, "skip malformed steps around a valid click");
         check(PressFeel.steps(null, null) == null && PressFeel.steps("system", "click:100:0") == null && PressFeel.steps("bogus", null) == null, "the phone's key tap by default");
         check(PressFeel.PRESETS.length == PressFeel.PRESET_NAMES.length && PressFeel.KINDS.length == PressFeel.KIND_NAMES.length, "a name for each");
         for (String p : PressFeel.PRESETS) if (!p.equals(PressFeel.SYSTEM)) check(!PressFeel.steps(p, null).isEmpty(), p + " plays");
