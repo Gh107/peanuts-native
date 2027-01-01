@@ -53,9 +53,20 @@ public final class SaveZipJvmTest {
         }
     }
 
+    private static void damagedCopy(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "backups"), stamp = new File(t, "stamp");
+        write(new File(s, "slot"), "live");
+        File copy = SaveStore.backup(s, bk, "copy").dir;
+        write(new File(copy, "main/slot"), "lost");
+        check(!SaveStore.backedUp(s, bk), "a damaged copy cannot suppress a backup");
+        check(SaveStore.beforeNewBuild(s, List.of(), bk, "next", stamp, "v2").size() == 1,
+                "a new build replaces missing protection even if the old manifest matches");
+    }
+
     public static void main(String[] args) throws Exception {
         File t = new File(args[0]);
         where(t);
+        damagedCopy(new File(t, "damagedCopy"));
         roundTrip(t);
         unpacking(t);
         gone();
