@@ -39,7 +39,7 @@ static float setting(float most) { switch (R(8)) { case 0: return 0; case 1: ret
 static int key(void) { return R(5) ? (R(5) ? 96 + (int)R(15) : 19 + (int)R(5)) : (int)R(320) - 10; }
 static int axis_of(void) { return R(8) ? (int)R(24) : (int)R(60) - 10; }
 static void same_stick(int32_t a, int32_t b, const char *which, long i) {
-    if (a != b) off_by_one++;
+    if (labs((long)a - b) == 1) off_by_one++;
     SAME(labs((long)a - b) <= STICK_SLACK, "read %ld: %s %d %d", i, which, a, b);
 }
 
@@ -91,6 +91,6 @@ int main(void) {
         }
     }
     if (!taken || !unread || !eaten || !shared || !tilted || !z_sticks || !z_triggers) { printf("a case was never reached: %ld %ld %ld %ld %ld %ld %ld\n", taken, unread, eaten, shared, tilted, z_sticks, z_triggers); failed++; }
-    printf("gamepad: %ld reads, %ld stick values one step apart: %s\n", reads, off_by_one, failed ? "FAILED" : "as the old C");
+    printf("gamepad: %ld reads, %ld stick values one step apart: %s\n", reads, off_by_one, failed ? "FAILED" : "matches the C reference");
     return failed != 0;
 }

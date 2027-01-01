@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The gamepad part of engine/host/android/input_map.h and input_map.c as it was before crates/rt-horizon/src/gamepad.rs, for compare_gamepad.c: copied as it stood.
+// The gamepad part of engine/host/android/input_map.h and input_map.c as it was before crates/rt-horizon/src/gamepad.rs, for compare_gamepad.c: only the range correction in nxin_stick_range differs.
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -185,7 +185,8 @@ void nxin_stick_range(float x, float y, float dz, float adz, float range, int32_
     if (!(dz >= 0)) dz = 0; if (dz > 0.9f) dz = 0.9f;
     if (!(adz >= 0)) adz = 0; if (adz > 0.9f) adz = 0.9f;
     if (!(range >= 0.5f)) range = range > 0 ? 0.5f : 1; if (range > 1.5f) range = 1.5f;
-    x = clamp1(x / range); y = clamp1(y / range);   // a stick that never reaches its edge reaches full tilt at range
+    // The old C clamped after division, turning (1, 0.5) into (1, 1) at half range. Clamp the input and let the radial limit below preserve the heading.
+    x = clamp1(x) / range; y = clamp1(y) / range;
     float m = sqrtf(x * x + y * y);
     if (m <= dz || m == 0) { *ox = *oy = 0; return; }
     float t = (m - dz) / (1 - dz); if (t > 1) t = 1;
