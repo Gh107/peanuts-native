@@ -60,6 +60,7 @@ public final class CloudSaveAutoSync {
         Context app = c.getApplicationContext();
         game.putExtra(ACK, new ResultReceiver(null) {
             @Override protected void onReceiveResult(int code, Bundle data) {
+                if (data == null) return;
                 String uid = data.getString("uid"), path = data.getString("played");
                 IBinder process = data.getBinder("process");
                 if (uid == null || uid.isEmpty() || path == null || process == null || !CloudSaveStore.autoUpload(app)) return;

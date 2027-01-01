@@ -41,6 +41,7 @@ STUBS = {
     "android.content.Context": """public class Context {
         public java.io.File getCacheDir(){throw new AssertionError("no previous save");}
         public Context getApplicationContext() { return this; }
+        public java.util.concurrent.Executor getMainExecutor(){return Runnable::run;}
         public <T> T getSystemService(Class<T> type) { return null; }
     }""",
     "android.content.Intent": """public class Intent {
@@ -92,6 +93,18 @@ STUBS = {
             callback=r;
         }
         public void exit(){alive=false; if(callback!=null)callback.binderDied();}
+    }""",
+    "android.widget.Toast": """public class Toast {
+        public static final int LENGTH_LONG=1;
+        public static String shown;
+        private final String text;
+        public Toast(String text){this.text=text;}
+        public void show(){shown=text;}
+    }""",
+    "dev.peanuts.ui.Toasts": """public class Toasts {
+        public static android.widget.Toast makeText(android.content.Context c,String text,int duration){
+            return new android.widget.Toast(text);
+        }
     }""",
     "android.util.Log": """public class Log {
         public static void w(String k,String v){throw new AssertionError(v);}
@@ -145,11 +158,13 @@ STUBS = {
         static boolean autoUpload(Context c){return true;}
         static boolean wifiOnly(Context c){return false;}
         static File ledgerFile(Context c,String b,String uid){return null;}
-        static void lastAutoNote(Context c,String text){}
+        static String note;
+        static void lastAutoNote(Context c,String text){note=text;}
     }
     class CloudSaveLedger {
         static Map<String,CloudSaveState.LedgerEntry> load(File f){return new HashMap<>();}
-        static void recordSync(File f,String id,CloudSaveState.LedgerEntry le){}
+        static int recorded;
+        static void recordSync(File f,String id,CloudSaveState.LedgerEntry le){recorded++;}
     }
     class CloudSaveBackends {
         static CloudSaveBackend selected(Context c,String uid){
@@ -164,7 +179,8 @@ STUBS = {
     }
     class CloudSaveBackend {
         enum Kind { FOLDER }
-        static class Result<T> { boolean ok=true; T value; String errorCode; }
+        static class Result<T> { boolean ok=true, unverifiedUpload; T value; String errorCode, message; }
+        static boolean unverified;
         static int uploads;
         String id(){return "fake";}
         String displayName(){return id();}
@@ -179,7 +195,10 @@ STUBS = {
         Result<Void> upload(Context c,String uid,String tid,File f,CloudSaveEntry entry){
             if(!uid.equals("B") || !tid.equals("0100000000000000"))throw new AssertionError("wrong provider");
             uploads++;
-            return new Result<>();
+            Result<Void> r=new Result<>();
+            r.unverifiedUpload=unverified;
+            if(unverified)r.message=CloudSaveText.WEBDAV_UPLOAD_UNVERIFIED;
+            return r;
         }
     }
     public class Probe {
@@ -197,6 +216,8 @@ STUBS = {
             String card="0100000000000000";
             Intent cancelled=new Intent().putExtra("title_id",card);
             CloudSaveAutoSync.watchStart(home,cancelled);
+            android.os.ResultReceiver receiver=cancelled.getParcelableExtra("dev.peanuts.cloud.started");
+            receiver.send(0,null);
             CloudSaveAutoSync.onLauncherResumed(home);
             check(SaveCloudBridge.count==0);
             Intent game=new Intent().putExtra("title_id","0400000000000001").putExtra("peanuts_list_id",card);
@@ -240,6 +261,19 @@ STUBS = {
             android.os.ResultReceiver.delivery.run();
             finish();
             check(CloudSaveBackend.uploads==3 && SaveCloudBridge.count==5);
+            check(CloudSaveLedger.recorded==3);
+
+            // A successful PUT without a strong ETag warns the player and leaves the ledger alone.
+            android.os.ResultReceiver.defer=false;
+            CloudSaveBackend.unverified=true;
+            Intent unverified=new Intent().putExtra("title_id",card);
+            CloudSaveAutoSync.watchStart(home,unverified);
+            CloudSaveAutoSync.started(unverified,"B",SaveCloudBridge.played);
+            Binder.last.exit();
+            finish();
+            check(CloudSaveBackend.uploads==4 && CloudSaveLedger.recorded==3);
+            check(CloudSaveText.WEBDAV_UPLOAD_UNVERIFIED.equals(CloudSaveStore.note));
+            check(CloudSaveText.WEBDAV_UPLOAD_UNVERIFIED.equals(android.widget.Toast.shown));
         }
     }""",
 }
