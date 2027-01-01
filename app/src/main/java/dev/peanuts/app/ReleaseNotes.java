@@ -88,7 +88,7 @@ final class ReleaseNotes {
     }
 
     private static String attr(String tag, String name) {
-        Matcher m = Pattern.compile("(?is)\\b" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))").matcher(tag);
+        Matcher m = Pattern.compile("(?is)\\s+" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))").matcher(tag);
         if (!m.find()) return null;
         String v = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
         return v.trim().replace("&amp;", "&").replace("&quot;", "\"");
