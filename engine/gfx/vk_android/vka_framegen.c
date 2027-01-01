@@ -460,7 +460,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     }
     if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
     VkCommandBuffer cb = F.fr[k].cb;
-    VkResult r = pn_vkb_slot_begin(cb, (uint64_t)F.fr[k].fence);
+    VkResult r = pn_vkb_slot_begin(cb, (uint64_t)F.fr[k].fence, NULL, NULL);
     if (r) goto complete;
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
     if (F.be->begin) F.be->begin(cb);

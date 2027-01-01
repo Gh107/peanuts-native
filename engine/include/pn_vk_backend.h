@@ -9306,10 +9306,14 @@ bool pn_vkb_slot_create(void *pool,
  *
  * # Safety
  *
- * Both handles belong to the replay device. The slot has finished its last submission.
+ * The slot has finished its last submission. For presentation, semaphore points to its
+ * writable acquire handle and create_semaphore is vkCreateSemaphore on the same device.
+ * Frame generation passes null for both.
  */
 int32_t pn_vkb_slot_begin(void *command,
-                          uint64_t fence);
+                          uint64_t fence,
+                          void *semaphore,
+                          PnVkbFn create_semaphore);
 
 /**
  * Hands over the replay's callbacks and its device, before anything here is asked for a Vulkan object. false = a function

@@ -293,8 +293,16 @@ static struct {
     PFN_vkAcquireNextImageKHR vkAcquireNextImageKHR;
     PFN_vkGetFenceStatus vkGetFenceStatus; PFN_vkResetFences vkResetFences;
 } vk = {wait_fences, finish, destroy, create, acquire, status, reset};
-static VkResult pn_vkb_slot_begin(VkCommandBuffer cb, uint64_t fence) {
-    (void)cb; (void)fence; assert(!outstanding);
+typedef PFN_vkVoidFunction PnVkbFn;
+static VkResult pn_vkb_slot_begin(VkCommandBuffer cb, uint64_t fence, VkSemaphore *sem, PnVkbFn make) {
+    (void)cb; (void)fence; assert(!outstanding && sem == &g_fr[0].acq);
+    if (!*sem) {
+        VkSemaphoreCreateInfo info = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkSemaphore fresh;
+        VkResult r = ((PFN_vkCreateSemaphore)make)(V.dev, &info, NULL, &fresh);
+        if (r) return r;
+        *sem = fresh;
+    }
     if (fail_begin) return VK_ERROR_OUT_OF_HOST_MEMORY;
     signalled = 0;
     return VK_SUCCESS;

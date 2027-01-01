@@ -294,15 +294,9 @@ static int present_one(const pq_item *it) {
     if (g_fr[k].held) { vka_tex_drop(g_fr[k].held); g_fr[k].held = NULL; }
     if (!pn_vkb_present_fsr_wanted(g_vkp, PRES_LIVE())) pn_vkb_present_fsr_free(g_vkp, k);   // FSR switched off live: frame k's fence is signalled, so its intermediate image is no longer read
     g_fr[k].submitted = 0;
-    if (!g_fr[k].acq) {
-        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        VkSemaphore fresh;
-        if (vk.vkCreateSemaphore(V.dev, &sci, NULL, &fresh)) { vka_tex_drop(im); return 0; }
-        g_fr[k].acq = fresh;
-    }
     VkCommandBuffer cb = g_fr[k].cb;
-    VkResult r = pn_vkb_slot_begin(cb, (uint64_t)g_fr[k].fence);
-    if (r) VRED_ONCE("begin present recording failed: %d", r);
+    VkResult r = pn_vkb_slot_begin(cb, (uint64_t)g_fr[k].fence, &g_fr[k].acq, (PnVkbFn)vk.vkCreateSemaphore);
+    if (r) VRED_ONCE("prepare present slot failed: %d", r);
     if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("preparing a present slot");
     if (r) { vka_tex_drop(im); return 0; }
     VkFence af = acq_fence(k);

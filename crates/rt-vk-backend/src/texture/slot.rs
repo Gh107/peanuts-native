@@ -95,6 +95,18 @@ impl Driver {
     }
 }
 
+/// A failed submit retires the acquire semaphore. Never publish a failed creation's output.
+pub(super) fn ensure_acquire(
+    device: Handle,
+    acquire: &mut u64,
+    create: Create<SemaphoreInfo>,
+) -> Result<(), i32> {
+    if *acquire == 0 {
+        *acquire = Vk::make(device, create, &SemaphoreInfo::default())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +148,22 @@ mod tests {
         let live = unsafe { &mut (*d.cast::<Fake>()).live };
         assert_eq!(live.pop(), Some(h));
     }
+    #[test]
+    fn acquire_is_replaced_only_after_successful_creation() {
+        let mut fake = Fake {
+            fail: 1,
+            ..Default::default()
+        };
+        let device = (&raw mut fake).cast();
+        let mut acquire = 0;
+        assert_eq!(ensure_acquire(device, &mut acquire, make), Err(-1));
+        assert_eq!(acquire, 0);
+        ensure_acquire(device, &mut acquire, make).unwrap();
+        ensure_acquire(device, &mut acquire, make).unwrap();
+        assert_eq!(acquire, 2);
+        assert_eq!(fake.live, [2]);
+    }
+
     #[test]
     fn every_failure_unwinds_before_retry() {
         let vk = Driver {

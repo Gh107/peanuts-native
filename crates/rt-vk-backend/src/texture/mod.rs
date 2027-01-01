@@ -67,9 +67,9 @@ pub use pool::*;
 pub use read::*;
 pub use registry::*;
 pub use samplers::*;
-pub use slot::{pn_vkb_part_begin, pn_vkb_replay_begin, pn_vkb_replay_resume};
 pub(crate) use scale_marks::stalled as scale_changes_stalled;
 pub(crate) use scratch::{key_ahead, vertex_format};
+pub use slot::{pn_vkb_part_begin, pn_vkb_replay_begin, pn_vkb_replay_resume};
 pub use tiled_wb::*;
 pub use upload::*;
 pub use view_formats::*;
@@ -326,12 +326,32 @@ pub unsafe extern "C" fn pn_vkb_slot_create(
 ///
 /// # Safety
 ///
-/// Both handles belong to the replay device. The slot has finished its last submission.
+/// The slot has finished its last submission. For presentation, semaphore points to its
+/// writable acquire handle and create_semaphore is vkCreateSemaphore on the same device.
+/// Frame generation passes null for both.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pn_vkb_slot_begin(command: *mut c_void, fence: u64) -> i32 {
+pub unsafe extern "C" fn pn_vkb_slot_begin(
+    command: *mut c_void,
+    fence: u64,
+    semaphore: *mut c_void,
+    create_semaphore: PnVkbFn,
+) -> i32 {
     let Some(t) = tex() else {
         return -3; // VK_ERROR_INITIALIZATION_FAILED
     };
+    // SAFETY: null for frame generation or the exclusively owned acquire handle.
+    if let Some(acquire) = unsafe { semaphore.cast::<u64>().as_mut() } {
+        let Some(create) = create_semaphore else {
+            return -3;
+        };
+        // SAFETY: restore vkCreateSemaphore from PFN_vkVoidFunction as in pn_vkb_slot_create.
+        let create = unsafe {
+            std::mem::transmute::<unsafe extern "C" fn(), vk::Create<slot::SemaphoreInfo>>(create)
+        };
+        if let Err(r) = slot::ensure_acquire(t.dev.device, acquire, create) {
+            return r;
+        }
+    }
     let recorder = slot::Recording {
         reset: t.vk.reset_command_buffer,
         begin: t.vk.begin_command_buffer,
