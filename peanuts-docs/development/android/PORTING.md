@@ -194,7 +194,7 @@ The keyboard applet (`host_os/swkbd.rs`: `ShowKeyboard`, and the inline keyboard
 | `vka_tex.c`, `vka_tex_*.c` | NVN formats → `VkFormat` (`vka_tex_fmt.c`), images by texture serial (`vka_tex.c`), uploads from guest memory (`vka_tex_upload.c`; `rt-texture/src/layout.rs` and `deswizzle.rs`), the update-after-bind texture / sampler / image tables (`vka_tex_desc.c`) |
 | `vka_exec.c` | `gpb_sub_begin` / `gpb_exec` / `gpb_sub_commit`: the record walk, clears, copies, events, counters, fences, per-queue state |
 | `vka_shlib.c`, `vka_bind.h` | the shader library reader and the binding walker (what each binding record is filled from, the driver segments; `crates/rt-pso/src/bind_walk.rs`), unit-tested on the Mac (`t_android_shlib`) |
-| `vka_shader.c` | the game's library and what a program's stages resolve to; its shaders and programs are kept in `crates/rt-vk-backend/src/pipeline/shaders.rs` |
+| `vka_shader.c` | what the shaders are told of the device and the game's profile; the game's library and what a program's stages resolve to are in `crates/rt-vk-backend/src/diag/host/replay_shaders.rs`, its shaders and programs are kept in `crates/rt-vk-backend/src/pipeline/shaders.rs` |
 | `vka_pso.c` | set-0 layouts, graphics and compute pipelines, the pipeline cache file |
 | `vka_draw.c` | the render pass, set 0 per draw, dynamic state, draws (`draw_body` and its steps) and dispatches |
 | `vka_dstate.c` | a queue's draw state: NVN's defaults and the state records (`vka_state_op`) |

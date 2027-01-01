@@ -47,7 +47,7 @@ class Fsr3(unittest.TestCase):
             cc, libs = HOST_CC, [c_host_lib("rt-vk-backend"), f"-l:{vulkan}", "-Wl,--unresolved-symbols=ignore-all", "-lpthread", "-ldl", "-lm"]
         includes = ("engine/include", "engine/gfx/vk_android", "third_party/vulkan-headers/include")
         subprocess.run([cc, "-D_GNU_SOURCE", *(a for i in includes for a in ("-I", ROOT / i)), ROOT / "tests/native/t_fsr3.c",
-                        "-Wl,--gc-sections", *libs, "-o", exe], check=True)
+                        "-Wl,--gc-sections,--allow-multiple-definition", *libs, "-o", exe], check=True)
         if DEVICE:
             made = cls.adb("shell", "mktemp -d /data/local/tmp/fsr3.XXXXXX")
             cls.folder = made.stdout.strip()

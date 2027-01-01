@@ -11,7 +11,12 @@ static uint32_t below(uint32_t n) { return rnd() % n; }
 static int one_in(uint32_t n) { return !below(n); }
 static uint32_t some(uint32_t bits) { return rnd() & rnd() & bits; }
 
-#ifdef NEW   // what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do; the linked and the compute modules, the pins and the centroid are c_pipeline's alone
+#ifdef NEW
+static VkShaderModule kept_module(const vka_shader *s, PnModuleRecipe r) {
+    PnModuleShader sh = {s->lib, s->e, s->key, s->tbuf_ssbo_mask};
+    return (VkShaderModule)pn_vkb_module(&sh, s->modules, &r);
+}
+// what only rt-vk-backend's pipelines ask for now (pipeline/describe.rs), asked as they do; the linked and the compute modules, the pins and the centroid are c_pipeline's alone
 static void vka_shader_lib_advise_drop(void) { pn_played_advise_drop(); }   // (and the preparing step, pipeline/prepare.rs)
 static void vka_shader_pp_allow_drop(int allow) { pn_vkb_modules_allow_drop(allow != 0); }
 static void vka_shader_pp_pin(vka_shader *s) { if (s) pn_vkb_modules_hold(s->modules); }
@@ -212,6 +217,31 @@ static void play(uint32_t at) {   // (dropping the modules of all shaders at onc
 }
 
 #ifndef PIPELINES
+#ifdef NEW
+// What no configuration asks for (generate.py --more): every shader of the library through the device's compiler (DM_VK_SHLIB_CHECK), and the stages the library lacks
+// saved to a folder (DM_NVN_SHDUMP): a control section of each console, the second's code out of reach
+static void more(void) {
+    static uint32_t control[2][0x880 / 4], code[2][16];
+    rng = 1;
+    device(3); switches();
+    cfg = pn_engine_config_default();
+    cfg.shader.shlib_check = has_cfg = 1;
+    str_saved = "saved";
+    opened();
+    for (uint32_t k = 0; k < 2; k++) {
+        for (uint32_t i = 0; i < 0x880 / 4; i++) control[k][i] = 0x01010101 * (i + k & 0xff);
+        for (uint32_t i = 0; i < 16; i++) code[k][i] = i + k;
+        if (k) { control[k][0] = 0x98761234; control[k][1] = 0xc9; control[k][0x44 / 4] = sizeof code[k]; }
+        else { control[k][0x20 / 4] = 0x800; control[k][0x704 / 4] = sizeof code[k]; }
+        prog_t p = {.magic = PROG_MAGIC, .nstage = 1, .serial = 1 + k};
+        p.sd[0].data = (uint64_t)(uintptr_t)code[k]; p.sd[0].control = control[k];
+        readable = k ? 0 : p.sd[0].data;
+        vka_progsh ps;
+        int ok = vka_prog_shaders(&p, &ps);
+        said("saved %d %#x %016llx", ok, ps.bad, (unsigned long long)p.sd[0].data);
+    }
+}
+#endif
 // inputs LIBRARY MOD_LIBRARY HANDLES FIRST LAST: a line per configuration, or with TRACE its events
 int main(int argc, char **argv) {
     char err[256];
@@ -225,6 +255,9 @@ int main(int argc, char **argv) {
         pid_t child = fork();
         if (!child) {
             str_mods = at % 3 ? argv[2] : NULL;
+#ifdef NEW
+            if (getenv("MORE")) { more(); fflush(stdout); _exit(0); }
+#endif
             if (at < 210) play(at);
             else play_pack(at);
             printf("%u %lu %016llx\n", at, events, (unsigned long long)sum);

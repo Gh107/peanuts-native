@@ -47,7 +47,7 @@ type Shader = PnVkbReplayShader;
 type Strides = [u16; 4];
 
 unsafe extern "C" {
-    // vka_shader.c
+    // replay_shaders.rs
     fn vka_shader_memu_words(
         s: *mut Shader,
         bytes: *mut usize,

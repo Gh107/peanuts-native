@@ -529,7 +529,7 @@ static inline VkSampler vka_samp_id_rec(int id, VkFormat view_fmt) { return (VkS
 static inline VkSampler vka_samp_default(void) { return (VkSampler)(uintptr_t)pn_vkb_samp_default(); }   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s, vka_img **out_im);   // combined image+sampler descriptor memo for recording thread
 
-// ---------- Shaders (vka_shader.c) ----------
+// ---------- Shaders (vka_shader.c, rt-vk-backend diag/host/replay_shaders.rs) ----------
 // The game's Vulkan shader library, <pack>/shaders/v-<DMSH_VK_CHAIN>/dmsh_vk.lib (DM_VK_SHLIB overrides the path), loaded at the first program the replay resolves.
 // A shader is one library entry with its module made; it lives as long as the process
 #include "vka_shlib.h"
@@ -569,10 +569,10 @@ uint64_t vka_shader_lib_id(void);        // the library played, as a hash of its
 unsigned vka_shader_lib_differs(void);   // what the loaded library's modules do otherwise than this host's ABI (vka_abi_compat.h VKA_ABI_*; 0 = nothing, or none loaded yet)
 int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library
 int vka_shader_lib_stage_keys(int stage, uint64_t *out, int max);   // the library's keys of one stage (count; -1 no library)
-unsigned vka_shader_imgdecl_count(void);   // shaders made so far that declare a shader image's format (vka_shader.c; the ctl stats line)
+unsigned vka_shader_imgdecl_count(void);   // shaders made so far that declare a shader image's format (replay_shaders.rs; the ctl stats line)
 unsigned vka_shader_dyn_count(int proven);   // shaders with dynamic texture handle arrays made so far: 1 proven to read them from c2's tables, 0 not (rt-pso/src/played.rs; the ctl stats line)
 unsigned vka_draw_imgdecl_fallbacks(void);   // shader image bindings whose declared-format view could not be made and took the texture's own (vka_draw.c; the ctl stats line)
-void vka_shader_imgfloat_counts(unsigned *made, unsigned *refused);   // compute modules whose integer storage images were made float images, and refusals (vka_shader.c; the ctl stats line)
+void vka_shader_imgfloat_counts(unsigned *made, unsigned *refused);   // compute modules whose integer storage images were made float images, and refusals (replay_shaders.rs; the ctl stats line)
 int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (rt-vk-backend diag/host/memu.rs), malloc'd
 vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused

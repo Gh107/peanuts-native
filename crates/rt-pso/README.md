@@ -35,7 +35,7 @@ What set 0 of a pipeline layout holds comes from its shaders' records (`src/set_
 cargo test --manifest-path crates/Cargo.toml -p rt-pso --locked
 ```
 
-`tests/c_shader/sums.txt` holds check sums of all that `vka_shader.c` did before its parts moved here, on 282 devices, sets of switches and pack folders: the words of every module, every answer and every log line, in order. The shader libraries are made of the repository's own test modules and of generated ones (`library.py`). `python3 crates/rt-pso/tests/c_shader/generate.py --check` makes the sums again from the old C with the old crates, and `--new target/debug/librt_host.a` from today's `vka_shader.c` with the Rust it calls (`tests/test_pso_c_shader.py` runs that one on Linux). `--trace N` prints what happens in configuration N.
+`tests/c_shader/sums.txt` holds check sums of all that `vka_shader.c` did before its parts moved here, on 282 devices, sets of switches and pack folders: the words of every module, every answer and every log line, in order. The shader libraries are made of the repository's own test modules and of generated ones (`library.py`). `python3 crates/rt-pso/tests/c_shader/generate.py --check` makes the sums again from the old C with the old crates, and `--new target/debug/librt_host.a` (built with `--features rt-vk-backend/c-host`) from today's `vka_shader.c` and `rt-vk-backend`'s `replay_shaders.rs` with the Rust they call (`tests/test_pso_c_shader.py` runs that one on Linux). `--trace N` prints what happens in configuration N.
 
 Every crate also passes `python3 scripts/rust_core_gate.py` (fmt, clippy with `-D warnings`, the whole workspace's tests, the layer and header checks).
 

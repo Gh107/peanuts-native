@@ -40,7 +40,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::Relaxed};
 
 unsafe extern "C" {
-    // vka_exec.c, vka_shader.c
+    // vka_exec.c, replay_shaders.rs
     fn vka_rg_switches(out: *mut PnRgShadowSwitches) -> c_int;
     safe fn vka_rp_cb() -> Handle;
     fn vka_prog_shaders_peek(p: *const PnNvnProgram, out: *mut PnVkbProgramShaders) -> c_int;

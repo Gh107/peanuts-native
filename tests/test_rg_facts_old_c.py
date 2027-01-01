@@ -29,7 +29,7 @@ class TestRgFactsOldC(unittest.TestCase):
             subprocess.run([
                 HOST_CC, "-std=gnu11", "-O1", *(a for i in includes for a in ("-I", ROOT / i)), OLD_C / "compare_rg_facts.c",
                 c_host_lib("rt-vk-backend"), *(f"-Wl,--wrap=pn_{name}" for name in STAND_INS),
-                "-Wl,--gc-sections,--unresolved-symbols=ignore-all", "-lpthread", "-ldl", "-lm", "-o", exe,
+                "-Wl,--gc-sections,--unresolved-symbols=ignore-all,--allow-multiple-definition", "-lpthread", "-ldl", "-lm", "-o", exe,
             ], check=True)
             made = []
             for run in RUNS:

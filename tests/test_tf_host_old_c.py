@@ -20,13 +20,13 @@ RUNS = range(-2, 25)   # too many shaders, no extension, then draws, states and 
 class TestTfHostOldC(unittest.TestCase):
     def test_same_calls_as_the_old_c(self) -> None:
         if sys.platform != "linux":
-            raise unittest.SkipTest("the link leaves out what the rest of the crate calls of the replay")
+            raise unittest.SkipTest("the link leaves out what the rest of the crate calls of the replay, and takes the program's own shaders")
         includes = ("engine/include", "third_party/vulkan-headers/include")
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "compare_tf_host"
             subprocess.run([
                 HOST_CC, "-std=gnu11", "-O1", *(a for i in includes for a in ("-I", ROOT / i)), OLD_C / "compare_tf_host.c",
-                c_host_lib("rt-vk-backend"), "-Wl,--gc-sections,--unresolved-symbols=ignore-all", "-lpthread", "-ldl", "-lm", "-o", exe,
+                c_host_lib("rt-vk-backend"), "-Wl,--gc-sections,--unresolved-symbols=ignore-all,--allow-multiple-definition", "-lpthread", "-ldl", "-lm", "-o", exe,
             ], check=True)
             made = []
             for run in RUNS:

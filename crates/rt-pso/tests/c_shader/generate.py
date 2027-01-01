@@ -8,11 +8,13 @@ history, cargo, and gcc or clang on x86_64 Linux (CC names another one).
 
   generate.py             write sums.txt
   generate.py --check     exit 1 if sums.txt is not what the C of BASE does
-  generate.py --new LIB   exit 1 if today's vka_shader.c does something else, with today's librt_host.a LIB
+  generate.py --new LIB   exit 1 if today's vka_shader.c and replay_shaders.rs do something else, with today's librt_host.a LIB (its feature rt-vk-backend/c-host)
+  generate.py --more LIB  exit 1 if what no configuration asks for goes wrong with that LIB: DM_VK_SHLIB_CHECK's pass, and the files of DM_NVN_SHDUMP
   --base DIR              BASE's tree unpacked in DIR, its librt_host.a built in DIR/target/debug: no git and cargo needed
   --trace N               print the events of configuration N instead"""
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -92,7 +94,8 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     (tmp / 'aligned.lib').write_bytes(changed(handles, align=b'\x10'))
     source, exe = tmp / 'shader.c', tmp / 'shader'
     feedback = tree / VKA / 'vka_tf.c'
-    if new:   # its Rust (rt-vk-backend diag/host/tf.rs) needs the whole replay: the capture variants of the old C, without the recording below them
+    if new:   # what the rest of the Rust calls of the replay is not there, and is not called; what this defines goes before the Rust's own.
+        # Its Rust (rt-vk-backend diag/host/tf.rs) needs the whole replay: the capture variants of the old C, without the recording below them
         c = (tree / 'archive/c-reference' / VKA / 'vka_tf.c').read_text(encoding='utf-8')
         feedback = tmp / 'vka_tf.c'
         feedback.write_text(c[:c.index('static PnVkbTf T;')], encoding='utf-8')
@@ -100,7 +103,7 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), *([] if new else [str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c')]),
-                    str(feedback), str(lib), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+                    str(feedback), str(lib), *(['-Wl,--unresolved-symbols=ignore-all,--allow-multiple-definition'] if new else []), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 
     def some(first: int, last: int) -> str:
         return subprocess.run([str(exe), '0.lib', '1.lib', '2.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')
@@ -110,6 +113,30 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     step = 15
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
         return ''.join(pool.map(lambda at: some(at, min(at + step, configurations)), range(first, configurations, step)))
+
+
+def more(lib: Path) -> int:
+    """Every shader of the library through the compiler, said once, and the two stages the library lacks in files as the game has them"""
+    os.environ['MORE'] = '1'
+    with tempfile.TemporaryDirectory() as t:
+        tmp = Path(t)
+        out = run(ROOT, lib, tmp, 0, True)
+        shaders = int.from_bytes((tmp / '0.lib').read_bytes()[72:76], 'little')
+        files = {p.name: p.read_bytes() for p in (tmp / 'saved').iterdir()} if (tmp / 'saved').is_dir() else {}
+    passes = [[int(n) for n in p] for p in re.findall(r'check: (\d+) shaders, (\d+) modules made, (\d+) refused, \d+ without a layout, (\d+) compute pipelines \((\d+) failed\)', out)]
+    missing = re.findall(r'^saved 1 0x100 (\w{16})$', out, re.M)
+    wanted = {}
+    for k, key in enumerate(missing):
+        control = [0x01010101 * (i + k & 0xff) for i in range(0x880 // 4)]
+        if k: control[0], control[1], control[0x44 // 4] = 0x98761234, 0xc9, 64
+        else: control[0x20 // 4], control[0x704 // 4] = 0x800, 64
+        wanted[f'{key}.ctl'] = b''.join(w.to_bytes(4, 'little') for w in control)[:0xd8 if k else 0x800]
+        if not k: wanted[f'{key}.code'] = b''.join(i.to_bytes(4, 'little') for i in range(16))
+    right = {'one pass': len(passes) == 1, 'every shader': all(n == shaders == made + refused for n, made, refused, _, _ in passes),
+             'no compute pipeline made': all(n == failed > 0 for *_, n, failed in passes), 'two stages': len(missing) == 2 and out.count('is not in the shader library') == 2, 'their files': files == wanted}
+    wrong = [what for what, ok in right.items() if not ok]
+    print('what no configuration asks for: ' + (f'wrong: {", ".join(wrong)}\n{out[-3000:]}' if wrong else 'ok'))
+    return 1 if wrong else 0
 
 
 def main(text: str = __doc__, here: Path = HERE, **what) -> int:
@@ -143,4 +170,6 @@ def main(text: str = __doc__, here: Path = HERE, **what) -> int:
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--more']:
+        raise SystemExit(more(Path(sys.argv[2])))
     raise SystemExit(main())

@@ -201,6 +201,17 @@ impl View {
         (self.u16(112), self.u16(114))
     }
 
+    /// What it does otherwise than this host's ABI (`vka_abi_compat.h`).
+    pub fn differs(&self) -> u32 {
+        self.differs
+    }
+
+    /// Its entries, in key order.
+    pub fn all(&self) -> &[Entry] {
+        // SAFETY: the checked entry table.
+        unsafe { std::slice::from_raw_parts(self.entries.cast(), self.entries() as usize) }
+    }
+
     pub fn find(&self, key: u64) -> Option<&Entry> {
         // SAFETY: the checked entry table.
         unsafe {

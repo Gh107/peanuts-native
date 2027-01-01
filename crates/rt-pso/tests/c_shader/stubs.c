@@ -9,6 +9,7 @@
 #include "pn_engine_config.h"
 #include "pn_gpu_hal.h"
 #include <stdarg.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -125,13 +126,25 @@ static void VKAPI_CALL buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements
 static VkResult VKAPI_CALL allocate(VkDevice d, const VkMemoryAllocateInfo *ai, const VkAllocationCallbacks *a, VkDeviceMemory *m) { (void)d; (void)ai; (void)a; *m = (VkDeviceMemory)(uintptr_t)1; return VK_SUCCESS; }
 static VkResult VKAPI_CALL bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize o) { (void)d; (void)b; (void)m; (void)o; return VK_SUCCESS; }
 static VkResult VKAPI_CALL map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **p) { (void)d; (void)m; (void)o; (void)n; (void)f; *p = calloc(1, 8u << 20); return VK_SUCCESS; }
+#ifdef NEW   // what the Rust asks the replay for (rt-vk-backend diag/host/replay_shaders.rs), and its log lines
+void *vka_fn(const char *name) { VKA_DEVICE_FNS(VKA_NAMED) return NULL; }
+PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){.device = V.dev}; }
+ssize_t write(int f, const void *p, size_t n) {
+    const char *line = p;
+    if (f == 2 && n > 6 && (!strncmp(line, "[dm] [vk] ", 10) || !strncmp(line, "[dm] [RED] vk: ", 15))) {
+        said("%.*s", (int)n - 6, line + 5);
+        return (ssize_t)n;
+    }
+    return syscall(SYS_write, f, p, n);
+}
+#endif
 uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { (void)bits; (void)want; (void)avoid; return 0; }
 
 // The configuration, the defaults and the profile
 dm_game_profile_t g_profile;
 static struct PnEngineConfig cfg;
 static int has_cfg;
-static const char *str_lib, *str_mods, *str_temp, *str_cache, *str_prewarm, *str_lists[3];   // (the last: the programs of the profile, rt-vk-backend/tests/c_pipeline)
+static const char *str_lib, *str_mods, *str_saved, *str_temp, *str_cache, *str_prewarm, *str_lists[3];   // (the last: the programs of the profile, rt-vk-backend/tests/c_pipeline)
 const struct PnEngineConfig *vka_rt_cfg(void) {
 #ifdef NEW
     if (!has_cfg) {
@@ -144,7 +157,7 @@ const struct PnEngineConfig *vka_rt_cfg(void) {
 #endif
     return has_cfg ? &cfg : NULL;
 }
-const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_Temp ? str_temp : id == PnConfigStrId_Pcache ? str_cache : id == PnConfigStrId_Prewarm ? str_prewarm
+const char *vka_rt_str(uint32_t id) { return id == PnConfigStrId_Shlib ? str_lib : id == PnConfigStrId_ShlibMods ? str_mods : id == PnConfigStrId_NvnShdump ? str_saved : id == PnConfigStrId_Temp ? str_temp : id == PnConfigStrId_Pcache ? str_cache : id == PnConfigStrId_Prewarm ? str_prewarm
     : id == PnConfigStrId_ProfilePairs ? str_lists[0] : id == PnConfigStrId_ProfilePrograms ? str_lists[1] : id == PnConfigStrId_ProfileManifest ? str_lists[2] : NULL; }
 int vka_rt_red_repeat(void) { return 2; }
 static PnBackendDefaults defaults;
@@ -176,7 +189,8 @@ void vka_pso_save(int force) { (void)force; }
 void vka_pso_prefetch(const uint8_t md[6][8], unsigned n) { said("prefetch of %u stages, first %02x%02x", n, md[0][0], md[0][7]); }
 #endif
 int vka_addr(uint64_t addr, uint64_t size, VkBuffer *buf, VkDeviceSize *off, uint64_t *bda) { (void)addr; (void)size; (void)buf; (void)off; (void)bda; return 0; }
-int plat_mem_read(uint64_t addr, void *out, size_t n) { (void)addr; (void)out; (void)n; return -1; }
+static uint64_t readable;   // (one address, none in the configurations)
+int plat_mem_read(uint64_t addr, void *out, size_t n) { if (!addr || addr != readable) return -1; memcpy(out, (const void *)(uintptr_t)addr, n); return 0; }
 int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]) {
     uint64_t k = p->sd[stage].data;
     for (int i = 0; i < 8; i++) key[i] = (uint8_t)(k >> (56 - 8 * i));

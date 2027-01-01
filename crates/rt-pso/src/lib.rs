@@ -163,7 +163,7 @@ pub use relay_cache::{
     pn_pso_twin_take, relay_kept,
 };
 pub use replay::{PoolReads, pn_pso_spec_freeze_alloc, pool_reads};
-pub use shader_library::View;
+pub use shader_library::{View, pn_shlib_stage_keys};
 #[cfg(unix)]
 pub use shader_library::{
     vka_shlib_advise_drop, vka_shlib_candidate_abi, vka_shlib_check_abi, vka_shlib_close,

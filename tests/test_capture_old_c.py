@@ -28,8 +28,8 @@ INCLUDES = [
 
 class TestCaptureOldC(unittest.TestCase):
     def test_same_files_and_lines_as_the_old_c(self) -> None:
-        # the Rust one is linked whole: what the rest of its module calls of the replay is not there, and is not called
-        rust = [replay_host_lib(), "-Wl,--unresolved-symbols=ignore-all"]
+        # the Rust one is linked whole: what the rest of its module calls of the replay is not there, and is not called; the shaders are the program's own
+        rust = [replay_host_lib(), "-Wl,--unresolved-symbols=ignore-all,--allow-multiple-definition"]
 
         def leave(tmp: Path, name: str, *how: str | Path) -> Path:
             exe, out = tmp / f"{name}.exe", tmp / name

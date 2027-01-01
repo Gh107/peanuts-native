@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
 unsafe extern "C" {
-    // vka_shader.c
+    // replay_shaders.rs
     fn vka_shader_memu_words(
         s: *mut PnVkbReplayShader,
         bytes: *mut usize,

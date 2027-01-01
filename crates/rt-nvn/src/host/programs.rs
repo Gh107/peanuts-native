@@ -17,7 +17,7 @@ use std::ptr::null_mut;
 use std::sync::OnceLock;
 
 unsafe extern "C" {
-    // vka_exec.c, vka_shader.c
+    // vka_exec.c, rt-vk-backend diag/host/replay_shaders.rs
     fn gpb_prog_forget(p: *const PnNvnProgram, serial: u64);
     fn gpb_prog_release(p: *mut PnNvnProgram);
     fn gpb_prog_prefetch(p: *const PnNvnProgram);

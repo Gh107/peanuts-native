@@ -162,4 +162,4 @@ int prog_key(const prog_t *p, unsigned stage, uint8_t key[8]);
 void gpb_reg_samp(int id, const samp_par *p);
 void gpb_prog_release(prog_t *p);
 void gpb_prog_forget(const prog_t *p, uint64_t serial);   // program finalize, submit lock held: drop it from every queue's bindings (serial: the one it retires, or 0; crates/rt-nvn/src/bindings.rs pn_nvn_prog_unbinds)
-void gpb_prog_prefetch(const prog_t *p);   // makes a new program's shader parts in the background (vka_shader.c)
+void gpb_prog_prefetch(const prog_t *p);   // makes a new program's shader parts in the background (rt-vk-backend diag/host/replay_shaders.rs)
