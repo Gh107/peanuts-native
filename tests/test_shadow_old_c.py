@@ -26,6 +26,12 @@ INCLUDES = [
 ]
 
 
+STATE_RE = re.compile(
+    r"^  slabs (\d+) syncs (\d+) skips (\d+) copied (\d+) hot (\d+) bytes (\d+), "
+    r"copies (0x[0-9a-f]+|0) guest (0x[0-9a-f]+|0); Vulkan (\d+) (\d+) (\d+)$"
+)
+
+
 class TestShadowOldC(unittest.TestCase):
     def test_same_copies_and_calls_as_the_old_c(self) -> None:
         # the old C brings the functions that the library has with the feature
@@ -47,9 +53,30 @@ class TestShadowOldC(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
             old, new = pool.map(lambda c: leave(Path(tmp), c), libs)
+        total_old_copied = 0
+        total_new_copied = 0
+        total_old_skips = 0
+        total_new_skips = 0
         for i, (a, b) in enumerate(zip(old, new, strict=True)):
             self.assertGreater(len(a), 150, i)
-            self.assertEqual(a, b, i)
+            self.assertEqual(len(a), len(b), i)
+            for j, (la, lb) in enumerate(zip(a, b, strict=True)):
+                ma, mb = STATE_RE.match(la), STATE_RE.match(lb)
+                if ma and mb:
+                    sa, ya, ka, ca, ha, _ba, cha, gha, v1a, v2a, v3a = ma.groups()
+                    sb, yb, kb, cb, hb, bb, chb, ghb, v1b, v2b, v3b = mb.groups()
+                    self.assertEqual((sa, ya, cha, gha, v1a, v2a, v3a), (sb, yb, chb, ghb, v1b, v2b, v3b), (i, j, la, lb))
+                    self.assertEqual(int(bb), int(cb) << 12, (i, j, lb))
+                    self.assertLessEqual(int(cb), int(ca), (i, j, la, lb))
+                    self.assertLessEqual(int(hb), int(ha), (i, j, la, lb))
+                    total_old_copied += int(ca)
+                    total_new_copied += int(cb)
+                    total_old_skips += int(ka)
+                    total_new_skips += int(kb)
+                else:
+                    self.assertEqual(la, lb, (i, j))
+        self.assertLess(total_new_copied, total_old_copied)
+        self.assertGreaterEqual(total_new_skips, total_old_skips)
 
 
 if __name__ == "__main__":

@@ -156,8 +156,16 @@ class TestMaliHalShadow(unittest.TestCase):
             self.assertIn(sym, mem_src)
         # the rules are the crate's, with its own tests (memory/shadow/tests.rs) and the C they were (test_shadow_old_c.py)
         shadow_rs = (ROOT / "crates/rt-vk-backend/src/memory/shadow.rs").read_text(encoding="utf-8")
-        for sym in ("span", "now", "protect", "since_span", "bounds_since"):
-            self.assertIn(f"dirty::pn_mem_dirty_{sym}(", shadow_rs)
+        for sym in (
+            "dirty::pn_mem_dirty_span(",
+            "dirty::pn_mem_dirty_since_span(",
+            "dirty::pn_mem_dirty_before_write(",
+            "dirty::mask_since_span(",
+            "dirty::changes(",
+            "dirty::latest_since_span(",
+            "dirty::protect_span(",
+        ):
+            self.assertIn(sym, shadow_rs)
 
         # A storage buffer the shader writes (DMSH_VK_BF_RW): its stores are copied back to guest memory on ShadowBufferPool, when it is bound with a size (test_sb_gw.py has the ranges)
         draw_src = (VKA_DIR / "vka_draw.c").read_text(encoding="utf-8")
