@@ -69,11 +69,12 @@ final class Frontend {
     /** A content:// URI's decoded path that carries the file's own path (a FileProvider "root" path: …/root/storage/emulated/0/Games/x.nup) → that path; else null */
     static String embeddedPath(String uriPath) {
         if (uriPath == null) return null;
+        int first = -1;
         for (String root : new String[] {"/storage/", "/sdcard/", "/mnt/media_rw/"}) {
             int at = uriPath.indexOf(root);
-            if (at >= 0) return uriPath.substring(at);
+            if (at >= 0 && (first < 0 || at < first)) first = at;
         }
-        return null;
+        return first < 0 ? null : uriPath.substring(first);
     }
 
     /**
