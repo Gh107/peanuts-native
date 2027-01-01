@@ -83,6 +83,12 @@ public final class SaveZipJvmTest {
         new File(save, "empty").mkdirs();
         write(new File(SaveStore.device(save), "device.bin"), "device");
         SaveStore.Backup b = SaveStore.backup(save, backups, "20261108-101010");
+        File layout = new File(t, "layout.tsv");
+        for (String version : new String[] {"3", "bad", "2\nlayout\t1"}) {
+            write(layout, read(new File(backups, b.name + SaveStore.MANIFEST)).replace("layout\t2", "layout\t" + version));
+            try { SaveStore.readManifest(layout); check(false, "invalid layout accepted: " + version); }
+            catch (IOException expected) { n++; }
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         SaveZip.write(b.dir, out);
         byte[] zip = out.toByteArray();

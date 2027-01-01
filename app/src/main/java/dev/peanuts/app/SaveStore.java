@@ -260,10 +260,15 @@ public final class SaveStore {
         if (lines.isEmpty() || !lines.get(0).equals(HEAD)) throw new IOException(f + " is not a save backup manifest");
         Manifest m = new Manifest();
         m.layout = 1;
+        boolean sawLayout = false;
         for (String l : lines.subList(1, lines.size())) {
             String[] c = l.split("\t", -1);
             if (c[0].equals("source") && c.length == 2) m.source = c[1];
-            else if (c[0].equals("layout") && c.length == 2) m.layout = Integer.parseInt(c[1]);
+            else if (c[0].equals("layout")) {
+                if (sawLayout || c.length != 2 || !(c[1].equals("1") || c[1].equals("2"))) throw new IOException("invalid save layout in " + f);
+                sawLayout = true;
+                m.layout = Integer.parseInt(c[1]);
+            }
             else if (c[0].equals("user") && c.length == 3) { m.user = c[1]; m.who = c[2]; }   // whose save (userOf)
             else if (c[0].equals("f") && c.length == 4) { m.entries.put(c[3], "f " + c[1] + " " + c[2]); m.files++; m.bytes += Long.parseLong(c[2]); }
             else if (c[0].equals("d") && c.length == 2) m.entries.put(c[1], "d");
