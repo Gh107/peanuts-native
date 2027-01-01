@@ -33,7 +33,7 @@ final class LibrarySort {
     static <T> Comparator<T> order(String mode, Function<T, String> name, ToLongFunction<T> lastPlayed, ToLongFunction<T> added, ToLongFunction<T> playMs) {
         Comparator<T> az = (x, y) -> name.apply(x).compareToIgnoreCase(name.apply(y));
         switch (MODES[index(mode)]) {
-            case AZ: return az;
+            case AZ: return Comparator.<T, String>comparing(g -> HomeOrder.letter(name.apply(g))).thenComparing(az);
             case ADDED: return Comparator.<T>comparingLong(added).reversed().thenComparing(az);
             case TIME: return Comparator.<T>comparingLong(playMs).reversed().thenComparing(az);
             default: return Comparator.<T>comparingLong(lastPlayed).reversed().thenComparing(az);

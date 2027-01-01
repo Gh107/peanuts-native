@@ -27,6 +27,8 @@ public final class LibrarySortJvmTest {
     }
 
     public static void main(String[] args) {
+        check("accented titles share a section", names(sorted(LibrarySort.AZ,
+                new G("Zebra", 0, 0, 0), new G("\u00c9lan", 0, 0, 0), new G("Echo", 0, 0, 0))), "Echo,\u00c9lan,Zebra");
         G kirby = new G("Kirby", 300, 10, 0), bananza = new G("bananza", 0, 30, 5000), cart = new G("Cart", 0, 20, 5000), toad = new G("Toad", 100, 20, 9000);
 
         // the modes and their defaults
