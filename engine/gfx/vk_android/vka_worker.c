@@ -51,10 +51,10 @@ typedef struct {
     PnNvnJob job;
     uint64_t ticket; tex_t t; double period; int has_crop, crop[4]; vka_img *pin;   // J_PRESENT (pin: vka_present_fill)
 } job_t;
-enum { NJOB = 256 };
+enum { NJOB = 256, NNODE = PN_QUEUE_COUNT * PN_QUEUE_BACKLOG_MAX + 1 };
 static job_t g_q[NJOB]; static uint64_t g_qin, g_qout, g_pres_in, g_pres_out;   // jobs queued / done; presents queued / done
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
-static int g_on = -1, g_frames = 1, g_up;
+static int g_on = -1, g_frames = 1, g_event_wait;   // DM_VK_EVENT_WAIT is set before starting the worker
 // The submission being gathered on the game's thread (the host submits under its own lock: one at a time)
 static PnNvnJob g_cur; static int g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
 int vka_worker_on(void) {
@@ -82,7 +82,7 @@ uint64_t vka_rp_sub_commit_sig(uint64_t reserved, uint64_t signal);   // vka_exe
 int vka_rp_exec_pk(const uint8_t *handle, uint64_t fence, qs_cont *out);
 int vka_rp_resume(const qs_cont *c, uint64_t fence, qs_cont *out);
 qs g_qs;   // (its counts are read by rt-vk-backend diag/host/conformance.rs queue.waits)
-static int g_qs_on = -1;   // DM_VK_EVENT_WAIT (default on; read when the worker starts)
+static _Atomic int g_up;   // Publishes the event mode to CPU waiters.
 static _Thread_local int t_worker;
 static _Atomic uint64_t g_park_min = UINT64_MAX, g_cpu_want; static _Atomic int g_cpu_nwait; static uint64_t g_stuck_t;   // what a park holds back; the highest fence CPU threads block on, how many; since when the worker is stuck
 static int g_kick;   // (under g_mu) an event word written on the CPU
@@ -218,9 +218,8 @@ static bool qs_run_cb(void *c, PnQueueSub *p) {
     return parked;
 }
 // A wait for an event the CPU sets: the gate is made (vka_dev.c) and the replay's next submission waits for it
-static int g_gate_on;
 static bool qs_gate_cb(void *c, PnQueueSub *s, size_t w, uint32_t mode, uint32_t value) {
-    (void)c; if (!g_gate_on || vka_shadow_on()) return 0;   // (the shadow pool copies before the submission: the CPU's data would come after it)
+    (void)c; if (vka_shadow_on()) return 0;   // (the shadow pool copies before the submission: the CPU's data would come after it)
     if (vka_gate_banned(qs_word(w))) { qs_gate_ban(&g_qs, qs_word(w)); return 0; }
     VkEvent ev = VK_NULL_HANDLE;
     uint64_t g = vka_gate_add(qs_word(w), mode, value, s->fence, g_qs.park_ns, &ev);
@@ -229,9 +228,13 @@ static bool qs_gate_cb(void *c, PnQueueSub *s, size_t w, uint32_t mode, uint32_t
     return 1;
 }
 typedef struct { qs_sub replay; PnNvnJob job; } node_t;
-static node_t g_nodes[PN_QUEUE_COUNT * PN_QUEUE_BACKLOG_MAX + 1], *g_free;
+static node_t *g_nodes, *g_free;
 static size_t g_used;   // One worker. The extra slot triggers backlog release.
 _Static_assert(sizeof(qs_wsnap) == sizeof(PnNvnJobWait) && offsetof(qs_wsnap, fence) == offsetof(PnNvnJobWait, fence), "wait snapshot layout");
+static bool qs_admit(void) {   // Serialized producer, before push hands the pool to the worker.
+    if (g_event_wait && !g_nodes) g_nodes = malloc(NNODE * sizeof *g_nodes);
+    return !g_event_wait || g_nodes;
+}
 static void release_job(void *ctx, PnQueueSub *p) {
     node_t *node = (node_t *)p;
     pn_nvn_job_release(&node->job);
@@ -241,7 +244,7 @@ static void release_job(void *ctx, PnQueueSub *p) {
 static qs_sub *take_job(const job_t *j) {
     node_t *node = g_free;
     if (node) g_free = (node_t *)node->replay.sub.next;
-    else if (g_used < sizeof g_nodes / sizeof *g_nodes) node = &g_nodes[g_used++];
+    else if (g_used < NNODE) node = &g_nodes[g_used++];
     else return NULL;
     *node = (node_t){.job = j->job, .replay = {.origin_ll = j->origin_ll, .h = j->job.h, .nh = j->job.nh, .ws = (qs_wsnap *)j->job.ws, .nws = j->job.nws,
         .sub = {.serial = j->serial, .frame = j->frame, .w0kind = j->job.w0kind, .w0word = j->job.w0word,
@@ -249,18 +252,13 @@ static qs_sub *take_job(const job_t *j) {
     return &node->replay;
 }
 static int qs_on(void) {
-    if (g_qs_on < 0) {
-        int ew = WRK_CFG(dev.event_wait, 1);
-        g_qs_on = ew != 0;   // on unless DM_VK_EVENT_WAIT=0
-        g_qs = (qs){.read = qs_read_cb, .release = release_job, .run = qs_run_cb, .done = qs_done_cb, .now = qs_now_cb, .timeout = qs_timeout_cb, .park_ns = 200ull * 1000000ull};
-        g_evlog = WRK_CFG(dev.event_log, 0); if (g_evlog > 0 || vka_qtrace_on()) g_qs.note = qs_note_cb;
-        g_gate_on = (ew != 2);
-        // DM_VK_EVENT_GATE=0: the old name of DM_VK_EVENT_WAIT=2
-        if (g_gate_on) g_qs.gate = qs_gate_cb;
-        VLOG("GPU waits across NVN queues: %s%s", g_qs_on ? "a wait parks its queue until its producer is replayed (DM_VK_EVENT_WAIT=0: every wait passes)" : "every wait passes (DM_VK_EVENT_WAIT=0)",
-             !g_qs_on ? "" : g_gate_on ? "; a wait for an event the CPU sets is replayed at once and the GPU waits (DM_VK_EVENT_WAIT=2: parked)" : "; waits for the CPU park too (DM_VK_EVENT_WAIT=2)");
-    }
-    return g_qs_on;
+    g_qs = (qs){.read = qs_read_cb, .release = release_job, .run = qs_run_cb, .done = qs_done_cb, .now = qs_now_cb, .timeout = qs_timeout_cb, .park_ns = 200ull * 1000000ull};
+    g_evlog = WRK_CFG(dev.event_log, 0); if (g_evlog > 0 || vka_qtrace_on()) g_qs.note = qs_note_cb;
+    // DM_VK_EVENT_GATE=0: the old name of DM_VK_EVENT_WAIT=2
+    if (g_event_wait != 2) g_qs.gate = qs_gate_cb;
+    VLOG("GPU waits across NVN queues: %s%s", g_event_wait ? "a wait parks its queue until its producer is replayed (DM_VK_EVENT_WAIT=0: every wait passes)" : "every wait passes (DM_VK_EVENT_WAIT=0)",
+         !g_event_wait ? "" : g_qs.gate ? "; a wait for an event the CPU sets is replayed at once and the GPU waits (DM_VK_EVENT_WAIT=2: parked)" : "; waits for the CPU park too (DM_VK_EVENT_WAIT=2)");
+    return g_event_wait != 0;
 }
 // Waits asked by the replay (vka_exec.c); only the worker's own replays are parked, at its submissions (g_qs.cur)
 int vka_wait_pass(uint32_t op, const void *a, const uint8_t *rec) {
@@ -280,7 +278,7 @@ void vka_event_replayed(volatile uint32_t *w, uint32_t mode, uint32_t v) {
 enum { QS_STUCK_NS = 2000000 };
 uint64_t vka_worker_cpu_blocked(void) { return atomic_load(&g_cpu_nwait) > 0 ? atomic_load(&g_cpu_want) : 0; }   // the fence CPU threads block on (0: none)
 int vka_worker_cpu_wait(uint64_t fence) {
-    if (t_worker || g_qs_on <= 0) return 0;
+    if (t_worker || g_up <= 0 || !g_event_wait) return 0;
     atomic_fetch_add(&g_cpu_nwait, 1);
     vka_qtrace(QT_CPU_WAIT, 0, fence, 0, 1, 0, 0, 0, NULL);
     uint64_t w = atomic_load(&g_cpu_want); while (w < fence && !atomic_compare_exchange_weak(&g_cpu_want, &w, fence)) {}
@@ -399,6 +397,7 @@ static int up(void) {
     if (!vka_worker_on()) return 0;
     if (g_up) return g_up > 0;
     pthread_t th;
+    g_event_wait = WRK_CFG(dev.event_wait, 1);
     if (pthread_create(&th, NULL, worker_main, NULL)) { VRED("cannot start the replay worker: submissions are replayed inline"); g_up = -1; g_on = 0; return 0; }
     pthread_detach(th); g_up = 1;
     VLOG("replay worker: submissions and presents are replayed on their own thread, at most %d frame%s behind the game (DM_VK_WORKER=0: inline)", g_frames, g_frames == 1 ? "" : "s");
@@ -439,7 +438,7 @@ uint64_t gpb_sub_commit(void) {
     const uint8_t *bv;
     j.job.nh = pn_vkb_cmd_keep(j.job.h, n, dm_guest_unmapped, &bad, &bi, &bv);
     if (bad) VRED_ONCE("submit: command handle %d of %d is %p, which names no record: left out (%d of this submission)", bi, n, (const void *)bv, bad);
-    if (!pn_nvn_job_prepare(&j.job, wrk_no_record, pn_nvn_rec_waits())) {
+    if (!qs_admit() || !pn_nvn_job_prepare(&j.job, wrk_no_record, pn_nvn_rec_waits())) {
         pn_nvn_job_release(&j.job);
         VRED("replay submission storage exhausted before reserving its fence");
         vka_gpu_stuck(VK_ERROR_OUT_OF_HOST_MEMORY, "replay submission storage");
@@ -454,6 +453,7 @@ uint64_t gpb_sub_commit(void) {
 // nvnQueueWaitSync on a fenced sync (rt-nvn host/syncs.rs): the queue's later work waits for that fence's submission
 void gpb_queue_wait_fence(uint64_t serial, uint64_t fence) {
     if (!fence || !up()) return;   // inline: in submission order, which already has the fence's submission before it
+    if (!qs_admit()) { vka_gpu_stuck(VK_ERROR_OUT_OF_HOST_MEMORY, "replay wait storage"); return; }
     job_t j = {J_WAIT}; j.serial = serial; j.fence = fence; j.frame = vka_frame(); push(&j);
 }
 // nvnEventSignal wrote an event word on the CPU: a queue parked on it looks again

@@ -18,11 +18,18 @@ PRELUDE = r"""
 
 #include "vka_qsched.h"
 typedef struct {
-    uint64_t serial, frame, fence;
     int kind, origin_ll;
+    uint64_t serial, frame, fence;
     PnNvnJob job;
 } job_t;
-enum { J_SUB = 1 };
+enum { J_SUB = 1, J_WAIT };
+static int g_event_wait, fail_alloc, allocations;
+static void *pool_alloc(size_t size) {
+    allocations++;
+    return fail_alloc ? NULL : malloc(size);
+}
+#define malloc pool_alloc
+#define up() 1
 static PnNvnJob g_cur;
 static int g_in_sub, g_pend_origin, g_pend_serial;
 static int stopped, pushed, released, published;
@@ -52,7 +59,16 @@ bool pn_nvn_rec_waits(void) { return true; }
 bool pn_nvn_job_prepare(PnNvnJob *j, PnNvnJobBad bad, bool waits) { assert(waits && bad(NULL)); return !j->failed; }
 void pn_nvn_job_publish(PnNvnJob *j, uint64_t f) { assert(f == reserved); published++; }
 void pn_nvn_job_release(PnNvnJob *j) { released++; }
-static void push(const job_t *j) { assert(j->fence == reserved && published == pushed + 1); pushed++; }
+static int queued_waits;
+static void push(const job_t *j) {
+    if (j->kind == J_WAIT) {
+        assert(j->fence == reserved && j->serial == 5);
+        queued_waits++;
+        return;
+    }
+    assert(j->fence == reserved && published == pushed + 1);
+    pushed++;
+}
 """
 
 RUN = r"""
@@ -64,6 +80,25 @@ int main(void) {
     g_in_sub = 1;
     assert(gpb_sub_commit() == 10);
     assert(reserved == 10 && pushed == 1 && published == 1 && stopped == 1 && released == 1);
+
+    assert(!g_nodes && !allocations);
+    g_event_wait = 1;
+    fail_alloc = 1;
+    g_in_sub = 1;
+    assert(gpb_sub_commit() == 10);
+    assert(!g_nodes && reserved == 10 && pushed == 1 && published == 1);
+    assert(stopped == 2 && released == 2);
+    gpb_queue_wait_fence(5, 10);
+    assert(!g_nodes && !queued_waits && stopped == 3);
+
+    // A queue wait can be the first scheduled job.
+    g_event_wait = 2;
+    fail_alloc = 0;
+    gpb_queue_wait_fence(5, 10);
+    assert(g_nodes && queued_waits == 1 && allocations == 3);
+    g_in_sub = 1;
+    assert(gpb_sub_commit() == 11);
+    assert(allocations == 3 && pushed == 2 && published == 2);
 
     // Fill every queue plus the submission that forces a drain. Reuse
     // every slot for a second frame, checking no parked state survives.
@@ -82,8 +117,9 @@ int main(void) {
             assert(parked[i]->sub.serial == i + 1 && parked[i]->sub.frame == frame);
             release_job(NULL, &parked[i]->sub);
         }
-        assert(released == 1 + N * frame && g_used == N);
+        assert(released == 2 + N * frame && g_used == N);
     }
+    free(g_nodes);
 }
 """
 
@@ -99,13 +135,16 @@ class WorkerStorage(unittest.TestCase):
             self.skipTest("needs cc, gcc or zig")
         src = (VKA / "vka_worker.c").read_text(encoding="utf-8")
         check = next(line for line in src.splitlines() if line.startswith("static int wrk_no_record("))
+        limit = next(line for line in src.splitlines() if line.startswith("enum { NJOB ="))
         pool = src[src.index("typedef struct { qs_sub replay;"):src.index("static int qs_on(void) {")]
         start = src.index("uint64_t gpb_sub_commit(void) {")
         commit = src[start:src.index("\n}", start) + 2]
+        start = src.index("void gpb_queue_wait_fence(")
+        wait = src[start:src.index("\n}", start) + 2]
         with tempfile.TemporaryDirectory() as tmp:
             test = Path(tmp) / "worker.c"
             exe = test.with_suffix(".exe" if os.name == "nt" else "")
-            test.write_text("\n".join([PRELUDE, check, pool, commit, RUN]), encoding="utf-8")
+            test.write_text("\n".join([PRELUDE, check, limit, pool, commit, wait, RUN]), encoding="utf-8")
             subprocess.run([*cmd, "-std=c11", "-I", VKA, "-I", ROOT / "engine/include",
                             test, "-o", exe], check=True)
             subprocess.run([exe], check=True)
