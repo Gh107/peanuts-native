@@ -1267,7 +1267,7 @@ pub unsafe extern "C" fn pn_rt_env_set_override(key: *const c_char, val: *const 
 /// `"auto_strong"`, the prewarm pick turns on only under RAM Saver Strong (`DM_VK_RAM_SAVER=2`).
 /// Invalid non-boolean strings safely return `false`.
 pub fn parse_prewarm_pick(raw: Option<&str>, ram_saver: Option<&str>) -> bool {
-    use crate::parse::{parse_c_bool, parse_c_i32};
+    use crate::parse::parse_c_i32;
     let is_strong = ram_saver.and_then(parse_c_i32) == Some(2);
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return is_strong;
@@ -1275,7 +1275,10 @@ pub fn parse_prewarm_pick(raw: Option<&str>, ram_saver: Option<&str>) -> bool {
     if trimmed.eq_ignore_ascii_case("auto_strong") {
         return is_strong;
     }
-    parse_c_bool(trimmed).unwrap_or(false)
+    matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "1" | "true" | "on" | "yes"
+    )
 }
 
 /// Read the prewarm policy once when opening the list or planning a run.

@@ -224,10 +224,14 @@ impl<'a> JsonCursor<'a> {
                     }
                 }
             }
-            b't' => self.b.get(self.i..self.i + 4).filter(|s| *s == b"true").map(|_| {
-                self.i += 4;
-                None
-            }),
+            b't' => self
+                .b
+                .get(self.i..self.i + 4)
+                .filter(|s| *s == b"true")
+                .map(|_| {
+                    self.i += 4;
+                    None
+                }),
             b'f' => self
                 .b
                 .get(self.i..self.i + 5)
@@ -236,10 +240,14 @@ impl<'a> JsonCursor<'a> {
                     self.i += 5;
                     None
                 }),
-            b'n' => self.b.get(self.i..self.i + 4).filter(|s| *s == b"null").map(|_| {
-                self.i += 4;
-                None
-            }),
+            b'n' => self
+                .b
+                .get(self.i..self.i + 4)
+                .filter(|s| *s == b"null")
+                .map(|_| {
+                    self.i += 4;
+                    None
+                }),
             b'-' | b'0'..=b'9' => self.skip_number(),
             _ => None,
         }
@@ -718,10 +726,7 @@ mod tests {
             parse_query_result_stride(br#"{"note": "a\"b", "queryResultStride": 48}"#),
             48
         );
-        assert_eq!(
-            parse_query_result_stride(br#"{"queryResultStride": 48"#),
-            4
-        );
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48"#), 4);
         assert_eq!(
             parse_query_result_stride(br#"{"queryResultStride": 48} trailing"#),
             4
