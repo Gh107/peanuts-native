@@ -1479,10 +1479,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
         return out;
     }
-
-    static boolean isProtectedKey(String k) {
-        return PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k);
-    }
+    static boolean isProtectedKey(String k) { return PROTECTED.contains(k) || dev.peanuts.online.OnlineEnv.launcherOnly(k); }
 
     static boolean testApp() { return true; }   // NX_PLAY was false in every Peanuts build, the release too; Banana Native's play app (-PnxPlay) is gone
 
