@@ -23,12 +23,16 @@
 mod hook;
 
 use std::ffi::{CStr, c_char};
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 use std::fs;
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 use std::io::Read;
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Safe byte limit when probing a sibling `runtime.toml` next to `DM_PROFILE_PATH`.
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 const MAX_RUNTIME_TOML_BYTES: u64 = 256 * 1024;
 
 /// The GPU's big page: a pool's GPU address on hardware is aligned to it, and so are blocks of this size and more.
@@ -145,6 +149,7 @@ fn mode(env: Option<&[u8]>, profile_mode: u32) -> (bool, &'static CStr) {
 }
 
 /// Strips a `#` comment outside single/double quotes; returns `None` on an unclosed quote.
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 fn strip_toml_comment(line: &str) -> Option<&str> {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -177,6 +182,7 @@ fn strip_toml_comment(line: &str) -> Option<&str> {
 
 /// Extracts explicit `alloc_big_align = true|false` from `[memory]` (preferred) or `[policies.host]`
 /// in a `runtime.toml`. Returns `0` when absent or malformed so the default stays unchanged.
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 pub(crate) fn parse_runtime_toml_alloc_big_align(text: &str) -> u32 {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Section {
@@ -257,6 +263,7 @@ pub(crate) fn parse_runtime_toml_alloc_big_align(text: &str) -> u32 {
     }
 }
 
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 fn update_bracket_depth(s: &str, depth: &mut usize) {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -288,6 +295,7 @@ fn update_bracket_depth(s: &str, depth: &mut usize) {
 }
 
 /// Discovers an optional sibling `runtime.toml` or `profile/runtime.toml` next to `DM_PROFILE_PATH`.
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 pub(crate) fn profile_mode_from_profile_path(profile_path: &Path) -> u32 {
     let base_dir = match profile_path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -322,6 +330,7 @@ pub(crate) fn profile_mode_from_profile_path(profile_path: &Path) -> u32 {
 }
 
 /// Uses explicit `profile_mode` (`1`/`2`) directly, else probes sibling `runtime.toml` for `0`.
+#[cfg(any(target_os = "android", feature = "c-host", test))]
 pub(crate) fn resolve_profile_mode(profile_mode: u32, profile_path: Option<&Path>) -> u32 {
     if profile_mode != 0 {
         profile_mode
