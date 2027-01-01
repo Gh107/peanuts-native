@@ -375,10 +375,10 @@ public final class SaveStore {
         if (running && pending(save)) throw new IOException("the save changed while it was copied (the game is saving it)");
 
         Map<String, File> parts = parts(save);
-        if (!save.isDirectory() && !parts.containsKey(DEVICE)) throw new IOException("there is no save folder at " + save);
         if (!save.isDirectory()) parts.remove(MAIN);
+        if (parts.isEmpty()) throw new IOException("there is no save folder at " + save);
+        for (File p : new File[] {save, device(save)}) if (inside(backups, p) || inside(p, backups)) throw new IOException("the backups folder " + backups + " and the save folder " + p + " overlap");
         if (!backups.isDirectory() && !backups.mkdirs()) throw new IOException("cannot create " + backups);
-        for (File p : parts.values()) if (inside(backups, p) || inside(p, backups)) throw new IOException("the backups folder " + backups + " and the save folder " + p + " overlap");
         cleanStale(backups, System.currentTimeMillis());
         String n = freeName(backups, name);
         File tmp = new File(backups, PARTIAL + n), dir = new File(backups, n);
@@ -386,8 +386,8 @@ public final class SaveStore {
         want.source = save.getAbsolutePath();
         want.user = userOf(save); want.who = userName(want.user);   // whose save (userOf)
         if (running && want.files == 0) throw new IOException("there is no save folder with a file in it at " + save);   // a new game: an empty copy was "backed up"
+        if (!tmp.mkdir()) throw new IOException("cannot create " + tmp);
         try {
-            if (!tmp.mkdirs()) throw new IOException("cannot create " + tmp);
             for (Map.Entry<String, File> e : parts.entrySet()) copyTree(e.getValue(), new File(tmp, e.getKey()));
             String d = want.diff(scan(tmp));
             if (d != null && running && want.diff(scanParts(parts)) != null) throw new IOException("the save changed while it was copied (" + d + ")");   // a Commit, not a bad copy (backupRunning)
