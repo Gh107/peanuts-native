@@ -102,6 +102,12 @@ public final class SaveZipJvmTest {
         SaveZip.unpack(new ByteArrayInputStream(zip), stage);
         File from = SaveZip.importRoot(stage);
         check(from.equals(new File(stage, "20261108-101010")), "a backup zip: its folder, beside its manifest " + from);
+        File unexpected = new File(t, "unexpected");
+        write(new File(unexpected, "main/slot"), "one");
+        write(new File(unexpected, "extra"), "two");
+        SaveStore.writeManifest(SaveStore.scan(unexpected), new File(t, "unexpected" + SaveStore.MANIFEST));
+        try { SaveStore.source(unexpected); check(false, "unrecognized save content was silently dropped"); }
+        catch (IOException expected) { n++; }
         File other = new File(t, "rt/other/040074A01BF12000");
         write(new File(other, "old.bin"), "old");
         SaveStore.Restored r = SaveStore.restore(from, other, new File(t, "rt/other-backups"), "20261108-111111");

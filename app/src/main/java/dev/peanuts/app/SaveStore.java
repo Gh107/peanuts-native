@@ -433,6 +433,12 @@ public final class SaveStore {
             String d = want.diff(scan(from));
             if (d != null) throw new IOException("the backup " + from + " does not match its manifest (" + d + "): it is damaged, so it is not restored");
             if (want.layout >= 2) {
+                for (Map.Entry<String, String> e : want.entries.entrySet()) {
+                    String name = e.getKey();
+                    if (name.indexOf('/') >= 0) continue;   // scan verified the parent folders too
+                    if (!(MAIN.equals(name) || DEVICE.equals(name)) || !"d".equals(e.getValue()))
+                        throw new IOException("unexpected save part " + name + " in " + from);
+                }
                 for (String p : new String[] {MAIN, DEVICE}) if (want.entries.containsKey(p)) s.parts.put(p, new File(from, p));
                 s.manifest = want;
             } else {   // a first-layout backup: the main save's files themselves
