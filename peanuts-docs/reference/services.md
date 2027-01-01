@@ -109,6 +109,13 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ## File system and save data
 
+### A damaged backup looks current or only one part of a save is restored
+
+- **Symptom:** the launcher skips a backup even though a file in the last copy has changed. After an interrupted restore, the main save and device save can come from different versions.
+- **Cause:** the launcher compared the live save with the previous manifest without checking the stored files. ZIP verification checked only that the manifest existed. Recovery could write a marker for the first part before it discovered a missing copy or an invalid line for the second part.
+- **Fix:** `SaveStore` checks the stored files before reusing a backup, checks the live parts again after copying, and publishes the restore set in one rename. Recovery validates every pair before repairing markers. `SaveZip` verifies the archived manifest and keeps both parts under the import staging folder.
+- **Found on:** synthetic saves in `SaveZipJvmTest` on the JVM and a vivo iPA2693 running Android 17.
+
 ### Directory handle allocation failure
 
 - **Symptom:** the host crashes in `h_fs_OpenDirectory` when its folder-backed directory handle allocation fails.

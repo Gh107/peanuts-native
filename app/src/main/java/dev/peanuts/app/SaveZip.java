@@ -91,24 +91,30 @@ final class SaveZip {
 
     /** A written zip read back: null when it holds the backup dir's manifest and every file it lists (SHA-256, size), else the first difference */
     static String check(InputStream zip, File dir) throws IOException {
-        SaveStore.Manifest want = SaveStore.readManifest(new File(dir.getParentFile(), dir.getName() + SaveStore.MANIFEST));
+        File mf = new File(dir.getParentFile(), dir.getName() + SaveStore.MANIFEST);
+        SaveStore.Manifest want = SaveStore.readManifest(mf);
         TreeMap<String, String> got = new TreeMap<>();
         String prefix = dir.getName() + "/";
         boolean manifest = false;
+        String extra = null;
         ZipInputStream z = new ZipInputStream(zip);
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
             String n = e.getName();
-            if (n.equals(dir.getName() + SaveStore.MANIFEST)) { manifest = true; continue; }
-            if (!n.startsWith(prefix) || n.length() == prefix.length()) continue;
-            String rel = n.substring(prefix.length());
-            if (e.isDirectory()) { got.put(rel.substring(0, rel.length() - 1), "d"); continue; }
-            MessageDigest h = Nup.sha256();
-            long size = 0;
-            for (int k; (k = z.read(buf)) > 0; ) { h.update(buf, 0, k); size += k; }
-            got.put(rel, "f " + hex(h.digest()) + " " + size);
+            if (n.equals(mf.getName())) {
+                if (manifest) return "the manifest is repeated";
+                if (!digest(z, buf).equals("f " + SaveStore.sha256(mf) + " " + mf.length())) return "the manifest differs";
+                manifest = true;
+                continue;
+            }
+            if (!n.startsWith(prefix)) { extra = n; continue; }
+            if (e.isDirectory() && z.read() != -1) return n + " has file data";
+            if (n.equals(prefix)) continue;
+            String rel = n.substring(prefix.length(), e.isDirectory() ? n.length() - 1 : n.length());
+            if (got.put(rel, e.isDirectory() ? "d" : digest(z, buf)) != null) return rel + " is repeated";
         }
         if (!manifest) return "the manifest is missing";
+        if (extra != null) return extra + " is extra";
         for (Map.Entry<String, String> e : want.entries.entrySet()) {
             String v = got.get(e.getKey());
             if (v == null) return e.getKey() + " is missing";
@@ -116,6 +122,13 @@ final class SaveZip {
         }
         for (String k : got.keySet()) if (!want.entries.containsKey(k)) return k + " is extra";
         return null;
+    }
+
+    private static String digest(InputStream in, byte[] buf) throws IOException {
+        MessageDigest h = Nup.sha256();
+        long size = 0;
+        for (int k; (k = in.read(buf)) > 0; ) { h.update(buf, 0, k); size += k; }
+        return "f " + hex(h.digest()) + " " + size;
     }
 
     static String hex(byte[] b) {
@@ -148,6 +161,7 @@ final class SaveZip {
             File f = new File(stage, rel);
             if (!f.getCanonicalPath().startsWith(root)) throw new IOException("the zip has an entry outside its folder (" + e.getName() + "), so nothing of it is imported");
             if (e.isDirectory()) {
+                if (z.read() != -1) throw new IOException("the zip folder " + rel + " contains file data");
                 if (!f.isDirectory() && !f.mkdirs()) throw new IOException("cannot make " + f);
                 continue;
             }
@@ -163,7 +177,7 @@ final class SaveZip {
                 }
             }
         }
-        if (files == 0 && list(stage).isEmpty()) throw new IOException("the zip is empty");
+        if (files == 0) throw new IOException("the zip is empty");
         return files;
     }
 
@@ -187,18 +201,17 @@ final class SaveZip {
             if (f.isFile() && f.getName().endsWith(SaveStore.MANIFEST)) manifests.add(f);
             if (f.isDirectory()) dirs.add(f);
         }
+        if (manifests.size() > 1) throw new IOException("choose one backup to import");
         if (manifests.size() == 1) {
             String n = manifests.get(0).getName();
-            File d = new File(stage, n.substring(0, n.length() - SaveStore.MANIFEST.length()));
-            if (d.isDirectory()) return d;
+            for (File d : dirs) if (n.equals(d.getName() + SaveStore.MANIFEST)) return d;
+            throw new IOException("the backup folder for " + n + " is missing");
         }
-        File from = stage;
-        if (top.size() == 1 && dirs.size() == 1) from = dirs.get(0);
-        else if (top.size() == 2 && dirs.size() == 2 && dirs.get(1).getName().equals(dirs.get(0).getName() + SaveStore.DEVICE_SUFFIX)) from = dirs.get(0);
-        return backupLayout(from);
+        if (top.size() == 2 && dirs.size() == 2 && dirs.get(1).equals(SaveStore.device(dirs.get(0)))) return dirs.get(0);
+        return backupLayout(top.size() == 1 && dirs.size() == 1 ? dirs.get(0) : stage);
     }
 
-    /** A folder with only main/ (and device/): its parts moved out beside it as a save and its device save; anything else as it is */
+    /** A folder with only main/ (and device/): use main/ as the save and rename device/ beside it; anything else as it is */
     private static File backupLayout(File from) throws IOException {
         List<File> l = list(from);
         boolean main = false, other = false;
@@ -207,9 +220,8 @@ final class SaveZip {
             else if (!(f.isDirectory() && f.getName().equals(SaveStore.DEVICE))) other = true;
         }
         if (!main || other) return from;
-        File save = new File(from.getParentFile(), from.getName() + ".save"), dev = SaveStore.device(save);
-        if (save.exists() || dev.exists()) throw new IOException("cannot lay out " + from);
-        if (!new File(from, SaveStore.MAIN).renameTo(save)) throw new IOException("cannot move " + new File(from, SaveStore.MAIN));
+        // Keep both parts under the staging root even when the archive has no wrapper folder.
+        File save = new File(from, SaveStore.MAIN), dev = SaveStore.device(save);
         File d = new File(from, SaveStore.DEVICE);
         if (d.isDirectory() && !d.renameTo(dev)) throw new IOException("cannot move " + d);
         return save;

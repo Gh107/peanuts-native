@@ -59,6 +59,9 @@ public final class SaveZipJvmTest {
         roundTrip(t);
         unpacking(t);
         gone();
+        backupChecks(new File(t, "backups"));
+        restoreChecks(new File(t, "restore").getAbsoluteFile());
+        archiveChecks(new File(t, "archive"));
         System.out.println("ok " + n);
     }
 
@@ -143,6 +146,133 @@ public final class SaveZipJvmTest {
         SaveZip.unpack(new ByteArrayInputStream(zip(new String[][] {{"b/main/slot0.bin", "a"}, {"b/device/d.bin", "d"}})), s4);
         File r4 = SaveZip.importRoot(s4);
         check(read(new File(r4, "slot0.bin")).equals("a") && read(new File(SaveStore.device(r4), "d.bin")).equals("d"), "a backup folder without its manifest: main/ and device/ laid out as a save " + r4);
+    }
+
+    private interface Operation { void run() throws IOException; }
+
+    private static void mustFail(Operation op, String why) {
+        try { op.run(); }
+        catch (IOException expected) { n++; return; }
+        check(false, why);
+    }
+
+    private static void backupChecks(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "backups"), stamp = new File(t, "stamp");
+        write(new File(s, "slot"), "live");
+        File nested = new File(s, "nested");
+        mustFail(() -> SaveStore.backup(s, nested, "bad"), "overlapping backup refused");
+        check(!nested.exists(), "refusing a backup leaves the save tree untouched");
+        File copy = SaveStore.backup(s, bk, "copy").dir;
+        write(new File(copy, "main/slot"), "lost");
+        check(!SaveStore.backedUp(s, bk), "a damaged copy cannot suppress a backup");
+        check(SaveStore.beforeNewBuild(s, List.of(), bk, "next", stamp, "v2").size() == 1,
+                "a new build replaces missing protection even if the old manifest matches");
+
+        File only = new File(t, "only");
+        write(new File(SaveStore.device(only), "settings"), "device");
+        SaveStore.backup(only, bk, "only");
+        check(SaveStore.beforeNewBuild(only, List.of(), bk, "next", new File(t, "only-stamp"), "v3").isEmpty(),
+                "a device-only backup has no synthetic main folder");
+
+        // Introduce a new save part between the first scan and verification, without a timing race.
+        File changing = new File(t, "changing") {
+            private static final long serialVersionUID = 1L;
+            int scans;
+            @Override public String[] list() {
+                if (++scans == 2) {
+                    try { write(new File(SaveStore.device(this), "new"), "created during copy"); }
+                    catch (IOException e) { throw new AssertionError(e); }
+                }
+                return super.list();
+            }
+        };
+        write(new File(changing, "slot"), "one");
+        mustFail(() -> SaveStore.backupRunning(changing, bk, "running"), "a new device save invalidates the snapshot");
+
+        File mf = new File(bk, "copy" + SaveStore.MANIFEST);
+        write(new File(copy, "main/slot"), "live");
+        String good = read(mf);
+        write(mf, good.replace("layout\t2", "layout\t3"));
+        mustFail(() -> SaveStore.source(copy), "an unknown layout cannot be interpreted as layout 2");
+        write(mf, good + "d\tmain\n");
+        mustFail(() -> SaveStore.source(copy), "duplicate paths cannot overwrite manifest rows");
+        write(mf, good.replace("\t4\tmain/slot", "\tbad\tmain/slot"));
+        mustFail(() -> SaveStore.source(copy), "a broken file size reports a read error");
+        write(mf, good.replace("layout\t2", "layout\tbad"));
+        mustFail(() -> SaveStore.source(copy), "a broken layout number reports a read error");
+        write(new File(copy, "extra"), "not restored");
+        Files.delete(mf.toPath());
+        SaveStore.writeManifest(SaveStore.scan(copy), mf);
+        mustFail(() -> SaveStore.source(copy), "layout 2 cannot silently discard files outside its parts");
+
+        File legacy = new File(bk, "legacy");
+        write(new File(legacy, "slot"), "old layout");
+        SaveStore.Manifest m = SaveStore.scan(legacy);
+        m.layout = 1;
+        m.user = "1234567890abcdef1234567890abcdef";
+        SaveStore.writeManifest(m, new File(bk, "legacy" + SaveStore.MANIFEST));
+        check(SaveStore.userOf(SaveStore.source(legacy).manifest).equals(m.user), "legacy conversion keeps account identity");
+    }
+
+    private static void restoreChecks(File t) throws IOException {
+        File save = new File(t, "live");
+        check(SaveStore.refuseSource(new File(t, "live.restore/sub"), save) != null, "a staging subfolder cannot be its own restore source");
+        for (String name : new String[] {".dm-keep", "sub/.dm-old-slot", "empty"}) {
+            File root = new File(t, name), from = new File(root, "src"), dest = new File(root, "dest");
+            write(new File(dest, "slot"), "original");
+            if (name.equals("empty")) from.mkdirs();
+            else write(new File(from, name), "new");
+            try { SaveStore.restore(from, dest, new File(root, "bk"), "now"); }
+            catch (IOException expected) { /* an unrepresentable save must fail before the swap */ }
+            check(new File(dest, "slot").isFile() && read(new File(dest, "slot")).equals("original")
+                    && !SaveStore.pending(dest), "refuse before replacing the save: " + name);
+        }
+        for (String kind : new String[] {"truncated", "missing", "foreign"}) {
+            File root = new File(t, kind), live = new File(root, "live"), stage = new File(root, "live.restore");
+            write(new File(live, "slot"), "before");
+            write(new File(stage, "slot"), "after");
+            File other = kind.equals("foreign") ? new File(root, "elsewhere") : SaveStore.device(live);
+            String line = kind.equals("truncated") ? "broken" : other + "\t" + other + ".restore";
+            write(SaveStore.setFile(live), live + "\t" + stage + "\n" + line + "\n");
+            try { SaveStore.recover(live); }
+            catch (IOException expected) { /* the set must remain intact */ }
+            check(read(new File(live, "slot")).equals("before") && !SaveStore.marker(live, 1).exists()
+                    && SaveStore.setFile(live).isFile(), "validate the entire restore set before writing any marker: " + kind);
+        }
+    }
+
+    private static void archiveChecks(File t) throws IOException {
+        File s = new File(t, "live"), bk = new File(t, "bk");
+        write(new File(s, "slot"), "one");
+        File dir = SaveStore.backup(s, bk, "b").dir;
+        String mf = "b" + SaveStore.MANIFEST;
+        String[][] entries = {{mf, "broken"}, {"b/"}, {"b/main/"}, {"b/main/slot", "one"}};
+        check(SaveZip.check(new ByteArrayInputStream(zip(entries)), dir) != null, "verify the manifest bytes in the exported zip");
+        entries[0][1] = read(new File(bk, mf));
+        entries[1][0] = "other/file";
+        check(SaveZip.check(new ByteArrayInputStream(zip(entries)), dir) != null, "verify the whole zip including unexpected siblings");
+        check(refused(zip(new String[][] {{"a/", "lost"}, {"a/file", "ok"}}), new File(t, "payload")) != null,
+                "directory entries cannot carry uncounted data");
+        check(refused(zip(new String[][] {{"empty/"}}), new File(t, "empty")) != null, "a zip of folders alone is not a save");
+        File orphan = new File(t, "orphan");
+        write(new File(orphan, mf), entries[0][1]);
+        mustFail(() -> SaveZip.importRoot(orphan), "a lone manifest cannot become the save");
+        File many = new File(t, "many");
+        write(new File(many, mf), "a");
+        write(new File(many, "other" + SaveStore.MANIFEST), "b");
+        mustFail(() -> SaveZip.importRoot(many), "multiple backups require a choice");
+        File parts = new File(t, "parts");
+        write(new File(parts, "main/slot"), "one");
+        write(new File(parts, "device/d"), "two");
+        File from = SaveZip.importRoot(parts);
+        check(SaveStore.inside(from, parts) && SaveStore.inside(SaveStore.device(from), parts)
+                && new File(SaveStore.device(from), "d").isFile(), "both unpacked parts stay under the staging cleanup root");
+        File pair = new File(t, "pair");
+        write(new File(pair, "game/main/slot"), "one");
+        write(new File(pair, "game_device/d"), "two");
+        File paired = SaveZip.importRoot(pair);
+        check(new File(paired, "main/slot").isFile() && new File(SaveStore.device(paired), "d").isFile(),
+                "an explicit save/device pair takes precedence over a main subfolder");
     }
 
     static final class G implements GameList.View {
