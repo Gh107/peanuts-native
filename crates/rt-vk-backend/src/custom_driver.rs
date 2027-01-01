@@ -53,6 +53,7 @@ pub fn query_result_stride() -> u32 {
 
 /// Parses an optional `"queryResultStride": <u32>` field from a driver's `meta.json`.
 /// Invalid, zero, unaligned, or oversized values safely fall back to `4`.
+#[cfg(any(test, all(unix, any(target_os = "android", feature = "c-driver"))))]
 pub(crate) fn parse_query_result_stride(meta: &[u8]) -> u32 {
     const KEY: &[u8] = b"\"queryResultStride\"";
     let meta = meta.split(|b| *b == 0).next().unwrap_or(&[]);

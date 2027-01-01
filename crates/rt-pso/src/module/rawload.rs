@@ -2323,7 +2323,7 @@ mod tests {
             hdr(4, OP_TYPE_POINTER), 10, SC_PHYSICAL_STORAGE_BUFFER, 4,
             hdr(4, OP_CONSTANT), 4, 11, 0,
             hdr(5, OP_CONSTANT), 5, 12, 0x1000, 0x10,
-            hdr(2, OP_CONSTANT_TRUE), 13,
+            hdr(3, OP_CONSTANT_TRUE), 3, 13,
             hdr(4, OP_VARIABLE), 8, 20, SC_OUTPUT,
             hdr(4, OP_VARIABLE), 8, 21, SC_OUTPUT,
         ]);

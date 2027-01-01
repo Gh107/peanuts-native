@@ -1136,7 +1136,7 @@ pub extern "C" fn pn_vkb_oq_open() -> bool {
 }
 
 /// Updates the replay frame index observed by `DM_VK_OQ_AUTO`.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 pub(super) fn oq_set_frame(frame: u64) {
     EXEC.counter.frame.store(frame, Relaxed);
 }
@@ -1648,5 +1648,7 @@ mod tests {
             (false, None)
         );
         assert!(!s.on);
+        oq_set_frame(120);
+        assert_eq!(EXEC.counter.frame.load(Relaxed), 120);
     }
 }
