@@ -21,6 +21,7 @@ public final class FolderList {
     public static String clean(String p) {
         if (p == null) return null;
         String s = p.trim();
+        if (s.startsWith("/") && s.contains("//")) s = s.replaceAll("/+", "/");
         while (s.length() > 1 && s.endsWith("/")) s = s.substring(0, s.length() - 1);
         return s.isEmpty() ? null : s;
     }
