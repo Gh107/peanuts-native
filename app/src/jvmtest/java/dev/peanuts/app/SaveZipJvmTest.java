@@ -195,6 +195,7 @@ public final class SaveZipJvmTest {
         } catch (IOException e) {
             check(e.getMessage().contains("does not match its manifest") && read(new File(other, "user/slot0.bin")).equals("slot zero"), "a damaged backup is refused, the save unchanged: " + e.getMessage());
         }
+        foreignTarget(new File(t, "foreignTarget"));
     }
 
     private static void journalNames(File t) throws IOException {
@@ -263,6 +264,19 @@ public final class SaveZipJvmTest {
         public String titleId() { return id; }
         public String gameDir() { return dir; }
         public long used() { return 0; }
+    }
+
+    private static void foreignTarget(File t) throws IOException {
+        File live = new File(t, "live").getAbsoluteFile(), stage = new File(live + ".restore");
+        File other = new File(t, "elsewhere").getAbsoluteFile();
+        write(new File(live, "slot"), "before");
+        write(new File(stage, "slot"), "after");
+        write(new File(other + ".restore", "slot"), "other");
+        write(SaveStore.setFile(live), live + "\t" + stage + "\n" + other + "\t" + other + ".restore\n");
+        try { SaveStore.recover(live); check(false, "foreign target accepted"); }
+        catch (IOException expected) { n++; }
+        check(read(new File(live, "slot")).equals("before") && !SaveStore.marker(live, 1).exists()
+                && SaveStore.setFile(live).isFile(), "no marker written before validating later targets");
     }
 
     static void gone() {
