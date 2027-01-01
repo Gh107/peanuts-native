@@ -920,6 +920,33 @@ mod hw {
         hles: &[(u32, u32)],
         optimized: bool,
     ) -> (GuestState, Vec<u8>) {
+        let runs = run_both(
+            code_bytes, start_key, seeds, init, data_init, hles, optimized,
+        );
+        assert_same(&runs, optimized);
+        (runs.jit, runs.jit_data)
+    }
+
+    /// One program run natively and in the interpreter, from the same state and data.
+    struct Runs {
+        jit: GuestState,
+        jit_reason: HaltReason,
+        jit_data: Vec<u8>,
+        int: GuestState,
+        int_reason: HaltReason,
+        int_data: Vec<u8>,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_both(
+        code_bytes: &[u8],
+        start_key: u32,
+        seeds: &[Seed],
+        init: &impl Fn(&mut GuestState),
+        data_init: &[u8],
+        hles: &[(u32, u32)],
+        optimized: bool,
+    ) -> Runs {
         let mut d = discover(
             &[image(BASE, code_bytes)],
             seeds,
@@ -993,8 +1020,23 @@ mod hw {
         s_int.thumb = (start_key & 1) as u8;
         init(&mut s_int);
         let reason_int = run(&mut s_int, &mut mem, &code_src, 100_000);
+        let mut int_data = vec![0u8; data_init.len()];
+        if !data_init.is_empty() {
+            mem.read(0x8000, &mut int_data).unwrap();
+        }
+        Runs {
+            jit: s_jit,
+            jit_reason: reason_jit,
+            jit_data,
+            int: s_int,
+            int_reason: reason_int,
+            int_data,
+        }
+    }
 
-        assert_eq!(reason_jit, reason_int, "halt_reason mismatch");
+    fn assert_same(runs: &Runs, optimized: bool) {
+        let (s_jit, s_int) = (&runs.jit, &runs.int);
+        assert_eq!(runs.jit_reason, runs.int_reason, "halt_reason mismatch");
         assert_eq!(s_jit.halt_info, s_int.halt_info, "halt_info mismatch");
         assert_eq!(s_jit.r, s_int.r, "GPR mismatch");
         assert_eq!(s_jit.nzcv, s_int.nzcv, "NZCV mismatch");
@@ -1006,12 +1048,7 @@ mod hw {
             s_jit.it_state, s_int.it_state,
             "ITSTATE mismatch (optimized: {optimized})"
         );
-        let mut int_data = vec![0u8; data_init.len()];
-        if !data_init.is_empty() {
-            mem.read(0x8000, &mut int_data).unwrap();
-        }
-        assert_eq!(jit_data, int_data, "memory mismatch");
-        (s_jit, jit_data)
+        assert_eq!(runs.jit_data, runs.int_data, "memory mismatch");
     }
 
     /// A call at the end of `.text` runs: `bl` and `blx r3` set `lr` to the address after `.text` and reach the callee,
@@ -1230,19 +1267,49 @@ mod hw {
             0xF57F_F05B, // dmb ish
             0xEF00_0012, // svc #0x12
         ]);
-        let (s, _) = compare_with_interp(
-            &code,
-            BASE,
-            |s| {
-                s.r[0] = 0x8000;
-                s.r[1] = 0xDEAD_BEEF;
-            },
-            &[0u8; 64],
-            &[],
-        );
-        assert_eq!(s.r[8], 0); // first strex succeeds
-        assert_eq!(s.r[10], 1); // strex after clrex fails
+        let init = |s: &mut GuestState| {
+            s.r[0] = 0x8000;
+            s.r[1] = 0xDEAD_BEEF;
+        };
+        // A native exclusive store may fail for no reason, so a run whose first STREX failed is run again, a few
+        // times at most. The interpreter's stores never fail by chance, and the STREX after CLREX must fail in
+        // every run: neither is retried.
+        for optimized in [false, true] {
+            let mut tries = 0;
+            let runs = loop {
+                let runs = run_both(
+                    &code,
+                    BASE,
+                    &[entry(BASE)],
+                    &init,
+                    &[0u8; 64],
+                    &[],
+                    optimized,
+                );
+                assert_eq!(
+                    (runs.int.r[8], runs.int.r[10]),
+                    (0, 1),
+                    "the interpreter's STREX results"
+                );
+                assert_eq!(
+                    runs.jit.r[10], 1,
+                    "the STREX after CLREX fails (optimized: {optimized})"
+                );
+                tries += 1;
+                if runs.jit.r[8] == 0 || tries == EXCLUSIVE_TRIES {
+                    break runs;
+                }
+            };
+            assert_eq!(
+                runs.jit.r[8], 0,
+                "the first STREX succeeds in one of {tries} runs"
+            );
+            assert_same(&runs, optimized);
+        }
     }
+
+    /// How many times a test with a native exclusive store runs before one spurious failure counts as a bug.
+    const EXCLUSIVE_TRIES: u32 = 5;
 
     #[test]
     fn co09_return_ring_recursion_65_deep() {
