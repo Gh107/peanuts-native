@@ -32,6 +32,7 @@ def parse_performance_mode(text: str) -> int | None:
 
 def parse_battery_state(text: str) -> dict[str, Any]:
     level: int | None = None
+    scale = 100
     status: int | None = None
     temperature: int | None = None
     powered = False
@@ -46,6 +47,11 @@ def parse_battery_state(text: str) -> dict[str, Any]:
         if key == "level":
             try:
                 level = int(value)
+            except ValueError:
+                pass
+        elif key == "scale":
+            try:
+                scale = int(value)
             except ValueError:
                 pass
         elif key == "status":
@@ -68,7 +74,7 @@ def parse_battery_state(text: str) -> dict[str, Any]:
     charging: bool | None = None if status is None else status in (2, 5)
     powered_value: bool | None = powered if saw_power else None
     return {
-        "battery_level": level,
+        "battery_level": level * 100 // scale if level is not None and scale > 0 else None,
         "charging": charging,
         "powered": powered_value,
         "battery_temp_c": (temperature / 10.0) if temperature is not None else None,

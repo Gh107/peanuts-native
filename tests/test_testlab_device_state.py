@@ -94,6 +94,11 @@ class DeviceStateParsingTests(unittest.TestCase):
         self.assertIsNone(empty["powered"])
         self.assertIsNone(empty["battery_temp_c"])
 
+    def test_battery_scale(self):
+        from testlab.state import parse_battery_state
+        self.assertEqual(parse_battery_state("level: 150\nscale: 200")["battery_level"], 75)
+        self.assertIsNone(parse_battery_state("scale: 0\nlevel: 5")["battery_level"])
+
     def test_parse_thermal_status_and_screen(self):
         self.assertEqual(testlab.parse_thermal_status("Thermal Status: 0\n"), 0)
         self.assertEqual(testlab.parse_thermal_status("Thermal Status: 3\n"), 3)
