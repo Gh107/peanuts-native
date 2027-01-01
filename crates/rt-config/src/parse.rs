@@ -1890,6 +1890,16 @@ pub fn rawload_window() -> Option<RawloadWindow> {
     RAWLOAD_WINDOW.read().ok().and_then(|g| *g)
 }
 
+/// Reads `DM_VK_OQ_COND` (default `false`, opt-in until verified on device): skips beginning an
+/// occlusion query for draws already guarded by a single render condition and derives the
+/// samples-passed report from that condition's counter pair.
+pub fn oq_cond_env() -> bool {
+    env_nonempty("DM_VK_OQ_COND")
+        .as_deref()
+        .and_then(parse_c_bool)
+        .unwrap_or(false)
+}
+
 /// Returns whether `TU_OQ_WFI=2` is set in the process environment.
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
     env_nonempty("TU_OQ_WFI").as_deref() == Some("2")
@@ -1956,6 +1966,13 @@ mod texture_switch_tests {
         assert_eq!(parse_rawload(Some("1")), 1);
         assert_eq!(parse_rawload(Some("2")), 2);
         assert_eq!(parse_rawload(Some("3")), 0);
+    }
+
+    #[test]
+    fn oq_cond_defaults_off_and_accepts_bool() {
+        assert!(!oq_cond_env());
+        assert_eq!(parse_c_bool("1"), Some(true));
+        assert_eq!(parse_c_bool("0"), Some(false));
     }
 
     #[test]

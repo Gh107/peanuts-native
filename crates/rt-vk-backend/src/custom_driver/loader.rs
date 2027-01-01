@@ -287,6 +287,7 @@ impl Driver {
         let value = CString::new(path.as_bytes()).expect("environment string");
         let mut d = PnVkbDriver::default();
         // SAFETY: the input is terminated and d is writable.
+        let mut query_result_stride = 4u32;
         match unsafe { pn_vkb_driver_place(value.as_ptr(), &mut d) } {
             PnVkbDriverKind::System => return Ok(()),
             PnVkbDriverKind::NoPath => {
@@ -308,6 +309,7 @@ impl Driver {
                         path.to_string_lossy()
                     ));
                 }
+                query_result_stride = super::parse_query_result_stride(&meta);
             }
             PnVkbDriverKind::Library => {}
         }
@@ -385,6 +387,7 @@ impl Driver {
             // Only the loaded driver can advertise these capabilities.
             super::QUERY_WAIT_SKIP.store(d.supports_query_wait_skip, Relaxed);
             super::HOST_PTR_IMPORT.store(d.supports_host_ptr_import, Relaxed);
+            super::QUERY_RESULT_STRIDE.store(query_result_stride, Relaxed);
             self.handle = handle as usize;
             let library =
                 Path::new(OsStr::from_bytes(text(&d.dir))).join(OsStr::from_bytes(text(&d.name)));

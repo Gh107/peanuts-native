@@ -8,10 +8,14 @@ mod loader;
 
 use core::ffi::{CStr, c_char};
 use core::slice;
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 static QUERY_WAIT_SKIP: AtomicBool = AtomicBool::new(false);
 static HOST_PTR_IMPORT: AtomicBool = AtomicBool::new(false);
+static QUERY_RESULT_STRIDE: AtomicU32 = AtomicU32::new(4);
+
+/// Maximum stride accepted from a driver's `meta.json` `queryResultStride` field.
+const MAX_QUERY_RESULT_STRIDE: u32 = 256;
 
 /// A custom driver was asked for and opened, but the system's runs in its place, as the library does not load. What was set for the custom one
 /// (its abilities, `TU_OQ_WFI`) does not hold then. Known once there is a Vulkan instance.
@@ -30,6 +34,62 @@ pub fn query_wait_skip() -> bool {
 /// Whether the loaded custom driver's `meta.json` advertised `"supportsHostPtrImport": true`.
 pub fn host_ptr_import() -> bool {
     HOST_PTR_IMPORT.load(Relaxed) && !fell_back()
+}
+
+/// Returns the loaded custom driver's occlusion query result stride in bytes (`4` by default, or
+/// e.g. `48` when `meta.json` advertises `"queryResultStride": 48` alongside
+/// `"supportsQueryWaitSkip": true`).
+pub fn query_result_stride() -> u32 {
+    if !query_wait_skip() {
+        return 4;
+    }
+    let s = QUERY_RESULT_STRIDE.load(Relaxed);
+    if s >= 4 && s % 4 == 0 && s <= MAX_QUERY_RESULT_STRIDE {
+        s
+    } else {
+        4
+    }
+}
+
+/// Parses an optional `"queryResultStride": <u32>` field from a driver's `meta.json`.
+/// Invalid, zero, unaligned, or oversized values safely fall back to `4`.
+pub(crate) fn parse_query_result_stride(meta: &[u8]) -> u32 {
+    const KEY: &[u8] = b"\"queryResultStride\"";
+    let meta = meta.split(|b| *b == 0).next().unwrap_or(&[]);
+    let Some(pos) = meta.windows(KEY.len()).position(|w| w == KEY) else {
+        return 4;
+    };
+    let after = &meta[pos + KEY.len()..];
+    let Some(colon) = after.iter().position(|b| *b == b':') else {
+        return 4;
+    };
+    let mut digits = after[colon + 1..]
+        .iter()
+        .copied()
+        .skip_while(|b| b.is_ascii_whitespace());
+    let mut val = 0u32;
+    let mut seen = false;
+    for b in &mut digits {
+        if !b.is_ascii_digit() {
+            if !b.is_ascii_whitespace() && !matches!(b, b',' | b'}') {
+                return 4;
+            }
+            break;
+        }
+        seen = true;
+        let Some(next) = val
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u32::from(b - b'0')))
+        else {
+            return 4;
+        };
+        val = next;
+    }
+    if seen && val >= 4 && val % 4 == 0 && val <= MAX_QUERY_RESULT_STRIDE {
+        val
+    } else {
+        4
+    }
 }
 
 /// What `DM_VK_DRIVER` names.
@@ -395,5 +455,22 @@ mod tests {
         assert!(!d2.supports_host_ptr_import);
         assert!(!query_wait_skip());
         assert!(!host_ptr_import());
+    }
+
+    #[test]
+    fn meta_json_parses_query_result_stride_safely() {
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48}"#), 48);
+        assert_eq!(
+            parse_query_result_stride(br#"{"queryResultStride" : 48, "name": "t"}"#),
+            48
+        );
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 256}"#), 256);
+        assert_eq!(parse_query_result_stride(br#"{}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 0}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 5}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 512}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": -48}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": 48x}"#), 4);
+        assert_eq!(parse_query_result_stride(br#"{"queryResultStride": "48"}"#), 4);
     }
 }

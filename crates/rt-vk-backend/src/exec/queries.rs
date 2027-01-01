@@ -26,6 +26,8 @@ use std::sync::{Mutex, PoisonError};
 pub(super) const RING: u32 = 16384;
 const BATCH: usize = 256;
 const PROOFS: u32 = 256;
+/// Effect `r#type` base for `DM_VK_OQ_COND`: `+ mode` (`0` = equal, `1` = not equal).
+pub(super) const OQ_AS_COND: u32 = 0x100;
 
 /// `VK_IMAGE_ASPECT_COLOR_BIT` for [`oq_sysmem_aspect`].
 pub const PN_VKB_OQS_COLOR: u32 = 1;
@@ -91,6 +93,15 @@ pub(super) struct Counter {
     fresh: AtomicBool,
     /// A query is active in the open pass.
     open: AtomicBool,
+    /// Segment muted by `DM_VK_OQ_COND`: its draws start no query and its report reads the condition.
+    muted: AtomicBool,
+    /// Render condition counter address captured by `DM_VK_OQ_COND` (`0` = none).
+    cond_addr: AtomicU64,
+    cond_mode: AtomicU32,
+    cond_draws0: AtomicU64,
+    /// `1 + draws_seen` when conditioning ended (`0` = still active).
+    cond_draws_end: AtomicU64,
+    draws_seen: AtomicU64,
     /// `q_seq + 1` when `draw` just opened a fresh `RING` query that has not yet seen another draw or `close`.
     fresh_oq: AtomicU64,
     /// Draws of the segment that count 1 sample each.
@@ -186,6 +197,12 @@ impl Counter {
             counting: AtomicBool::new(false),
             fresh: AtomicBool::new(false),
             open: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            cond_addr: AtomicU64::new(0),
+            cond_mode: AtomicU32::new(0),
+            cond_draws0: AtomicU64::new(0),
+            cond_draws_end: AtomicU64::new(0),
+            draws_seen: AtomicU64::new(0),
             fresh_oq: AtomicU64::new(0),
             lost: AtomicU32::new(0),
             head: AtomicU64::new(0),
@@ -357,11 +374,44 @@ impl Counter {
         }
     }
 
+    fn cond_begin(&self, addr: u64, mode: u32, enabled: bool) {
+        if self.cond_addr.load(Relaxed) != 0 {
+            self.cond_addr.store(0, Relaxed);
+            if self.lost.load(Relaxed) == 0 {
+                self.lose(1);
+            }
+            return;
+        }
+        if enabled
+            && addr != 0
+            && self.counting.load(Relaxed)
+            && self.fresh.load(Relaxed)
+            && !self.muted.load(Relaxed)
+            && !self.open.load(Relaxed)
+            && self.lost.load(Relaxed) == 0
+            && self.head.load(Relaxed) == self.first.load(Relaxed)
+            && self.draws_seen.load(Relaxed) == self.cond_draws0.load(Relaxed)
+        {
+            self.muted.store(true, Relaxed);
+            self.cond_addr.store(addr, Relaxed);
+            self.cond_mode.store(mode, Relaxed);
+            self.cond_draws_end.store(0, Relaxed);
+        }
+    }
+
+    fn cond_end(&self) {
+        if self.cond_addr.load(Relaxed) != 0 && self.cond_draws_end.load(Relaxed) == 0 {
+            self.cond_draws_end
+                .store(self.draws_seen.load(Relaxed).wrapping_add(1), Relaxed);
+        }
+    }
+
     /// Whether the next draw begins a query.
     pub fn begins(&self, cmd: Handle) -> bool {
         let head = self.head.load(Relaxed);
         self.counted()
             && self.counting.load(Relaxed)
+            && !self.muted.load(Relaxed)
             && !self.open.load(Relaxed)
             && !cmd.is_null()
             && !super::conditions::rc_active()
@@ -370,7 +420,9 @@ impl Counter {
 
     /// A draw is about to be recorded in the open pass.
     pub fn draw(&self, d: Option<&Device>, cmd: Handle) {
-        if !self.counting.load(Relaxed) || cmd.is_null() {
+        self.draws_seen
+            .store(self.draws_seen.load(Relaxed).wrapping_add(1), Relaxed);
+        if !self.counting.load(Relaxed) || self.muted.load(Relaxed) || cmd.is_null() {
             return;
         }
         if self.open.load(Relaxed) {
@@ -464,6 +516,11 @@ impl Counter {
             });
         }
         self.counting.store(true, Relaxed);
+        self.muted.store(false, Relaxed);
+        self.cond_addr.store(0, Relaxed);
+        self.cond_draws_end.store(0, Relaxed);
+        self.cond_draws0
+            .store(self.draws_seen.load(Relaxed), Relaxed);
         self.next_segment(true, 0);
     }
 
@@ -490,11 +547,49 @@ impl Counter {
             self.counting.store(true, Relaxed);
             self.next_segment(true, 1);
         }
+        let mut by = self.cond_addr.load(Relaxed);
+        let by_lost = self.lost.load(Relaxed);
+        let draws_now = self.draws_seen.load(Relaxed);
+        let draws_end = self.cond_draws_end.load(Relaxed);
+        let draws0 = self.cond_draws0.load(Relaxed);
+        if by != 0 && draws_end != 0 && draws_now.wrapping_add(1) != draws_end {
+            by = 0;
+        }
+        if self.muted.load(Relaxed) && self.lost.load(Relaxed) == 0 {
+            self.lose(1);
+        }
         self.close(d, cmd);
-        let seg = self.segment(kind, addr);
-        if addr != 0 && crate::effects::rc_gpu_enabled() {
-            let nq = (seg.q1 - seg.q0).min(u64::from(u32::MAX)) as u32;
-            crate::effects::stage_oq_report(addr, seg.q0, nq, seg.v, seg.mode != 0);
+        let seg = if by == 0 {
+            let s = self.segment(kind, addr);
+            if addr != 0 && crate::effects::rc_gpu_enabled() {
+                let nq = (s.q1 - s.q0).min(u64::from(u32::MAX)) as u32;
+                crate::effects::stage_oq_report(addr, s.q0, nq, s.v, s.mode != 0);
+            }
+            s
+        } else if draws_now == draws0 {
+            PnVkbEffect {
+                kind: 5,
+                mode: 1,
+                v: by_lost,
+                r#type: kind,
+                addr,
+                q0: 0,
+                q1: 0,
+            }
+        } else {
+            PnVkbEffect {
+                kind: 5,
+                mode: 1,
+                v: by_lost,
+                r#type: OQ_AS_COND + self.cond_mode.load(Relaxed),
+                addr,
+                q0: by,
+                q1: 0,
+            }
+        };
+        if self.cond_addr.swap(0, Relaxed) != 0 {
+            self.muted.store(false, Relaxed);
+            self.cond_draws_end.store(0, Relaxed);
         }
         post(seg);
         self.next_segment(false, 0);
@@ -515,7 +610,7 @@ impl Counter {
         if crate::effects::rc_gpu_enabled()
             && self.counted()
             && super::predicate::vka_rcg_ready() != 0
-            && super::predicate::oq_pred_ready(RING)
+            && super::predicate::oq_pred_ready(RING, self.tu_oq_wfi2.load(Relaxed))
         {
             let head = self.head.load(Relaxed);
             let prev_copied = self.oq_pred_copied.load(Relaxed);
@@ -725,6 +820,22 @@ impl Counter {
                 }
             }
             drop(shared);
+            if e.r#type >= OQ_AS_COND {
+                let vis = match (
+                    super::conditions::read_counter_u64(e.q0),
+                    super::conditions::read_counter_u64(e.q0.wrapping_add(16)),
+                ) {
+                    (Some(a), Some(b)) => {
+                        if e.r#type == OQ_AS_COND {
+                            a == b
+                        } else {
+                            a != b
+                        }
+                    }
+                    _ => true,
+                };
+                sum = sum.wrapping_add(u64::from(vis));
+            }
             *total = if e.mode != 0 {
                 sum
             } else {
@@ -903,6 +1014,17 @@ pub extern "C" fn pn_vkb_oq_report(cmd: *mut c_void, addr: u64, kind: u32) -> bo
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_oq_open() -> bool {
     EXEC.counter.open.load(Relaxed)
+}
+
+/// Notifies the occlusion counter that a render condition opened (`DM_VK_OQ_COND`).
+pub(super) fn oq_cond_begin(addr: u64, mode: u32) {
+    EXEC.counter
+        .cond_begin(addr, mode, rt_config::oq_cond_env());
+}
+
+/// Notifies the occlusion counter that conditioning was explicitly enabled/disabled (`mode >= 2`).
+pub(super) fn oq_cond_end() {
+    EXEC.counter.cond_end();
 }
 
 /// Whether query `q_seq` is copied into the direct OQ predicate buffer and not yet overwritten.
@@ -1271,5 +1393,95 @@ mod tests {
         assert_eq!(c.proof_ready_for(2), 3);
         assert_eq!(c.proof_ready_for(3), 7);
         assert_eq!(c.proof_ready_cached.load(Relaxed), 7);
+    }
+
+    #[test]
+    fn oq_cond_mutes_single_condition_segment_and_handles_edge_cases() {
+        extern "C" fn stub_cfg() -> *const rt_config::PnEngineConfig {
+            std::ptr::null()
+        }
+        extern "C" fn stub_live() -> *mut rt_config::PnLiveControls {
+            std::ptr::null_mut()
+        }
+        unsafe extern "C" fn stub_log(_: *const c_char) {}
+        unsafe extern "C" fn stub_red_repeat() -> c_int {
+            0
+        }
+        extern "C" fn stub_u64() -> u64 {
+            0
+        }
+        extern "C" fn stub_bool() -> bool {
+            false
+        }
+        extern "C" fn stub_cint() -> c_int {
+            0
+        }
+        extern "C" fn stub_done(_: c_int) {}
+        extern "C" fn stub_span(_: u64, _: u64) {}
+        extern "C" fn stub_shadow_done(_: u64) {}
+        extern "C" fn stub_report_times(_: *mut u32) -> *const c_char {
+            std::ptr::null()
+        }
+        unsafe extern "C" fn stub_store(_: u64, _: *const c_void, _: usize) {}
+        unsafe extern "C" fn stub_event(_: *const PnVkbEffect) {}
+        let host = PnVkbExecHost {
+            cfg: stub_cfg,
+            live: stub_live,
+            log: stub_log,
+            red: stub_log,
+            red_repeat: stub_red_repeat,
+            now: stub_u64,
+            guest_now: stub_u64,
+            store: stub_store,
+            event: stub_event,
+            zero_counters: stub_bool,
+            report_times: stub_report_times,
+            floor_done: stub_done,
+            floor_span: stub_span,
+            sync_log: stub_bool,
+            shadow_on: stub_cint,
+            shadow_done: stub_shadow_done,
+        };
+        let c = Counter::new(Proofs::RULE_L6);
+        c.state.store(1, Relaxed);
+        c.shared.ready.store(RING.into(), Release);
+        let fake_cmd = std::ptr::dangling_mut::<c_void>();
+
+        // Disabled by default: cond_begin does not mute.
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, false);
+        assert!(!c.muted.load(Relaxed));
+        assert!(c.begins(fake_cmd));
+
+        // Enabled, zero draws -> normal empty segment (0 samples).
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        assert!(c.muted.load(Relaxed));
+        assert!(!c.begins(fake_cmd));
+        let mut out = Vec::new();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, 1);
+        assert_eq!((out[0].q0, out[0].q1, out[0].v), (0, 0, 0));
+        assert!(!c.muted.load(Relaxed));
+
+        // Enabled, draw under condition -> OQ_AS_COND + mode with no ring query started.
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        c.draw(None, fake_cmd);
+        assert_eq!(c.head.load(Relaxed), 0);
+        out.clear();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, OQ_AS_COND + 1);
+        assert_eq!(out[0].q0, 0x4000);
+
+        // Second condition in the same segment clears cond_addr and reports visible (type != OQ_AS_COND).
+        c.reset(&host, None, fake_cmd, |_| {});
+        c.cond_begin(0x4000, 1, true);
+        c.cond_begin(0x4020, 0, true);
+        c.draw(None, fake_cmd);
+        out.clear();
+        assert!(c.report(&host, None, fake_cmd, (0x5000, 1), |e| out.push(e)));
+        assert_eq!(out[0].r#type, 1);
+        assert_eq!(out[0].v, 1);
     }
 }

@@ -24,9 +24,17 @@ const MOST: u32 = 4096;
 /// `VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT`, `_STORAGE_BUFFER_BIT`, `_SHADER_DEVICE_ADDRESS_BIT`.
 const USAGE: u32 = 0x200 | 0x20 | 0x2_0000;
 /// Tagged `word` encoding for direct occlusion-query predicates (`DM_VK_RC_GPU=1`).
+/// The low 30 bits store the query ring slot index so `predicate.rs` scales by the active
+/// `queryResultStride` (`4` normally, or `48` on Turnip `oq-copy.patch`).
 pub(super) const OQ_WORD_FLAG: u32 = 1 << 31;
 pub(super) const OQ_WORD_INV: u32 = 1 << 30;
-const OQ_WORD_OFFSET_MASK: u32 = 0x3fff_ffff;
+const OQ_WORD_SLOT_MASK: u32 = 0x3fff_ffff;
+
+/// Encodes a direct occlusion-query predicate slot index and polarity into `PnVkbCondition::word`.
+#[inline]
+pub(super) const fn oq_word(slot: u32, inv: bool) -> u32 {
+    OQ_WORD_FLAG | if inv { OQ_WORD_INV } else { 0 } | (slot & OQ_WORD_SLOT_MASK)
+}
 /// `VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT`.
 const USAGE_OQ_PRED: u32 = 0x200 | 0x80;
 const STAGE_TRANSFER: u32 = 0x1000;
@@ -147,11 +155,17 @@ static OQ_PRED: OnceLock<Option<OqPredBuf>> = OnceLock::new();
 struct OqPredBuf {
     buffer: u64,
     _memory: u64,
+    stride: u32,
     copy: CopyQuery,
 }
 
 impl OqPredBuf {
-    fn new(h: &'static PnVkbPredicateHost, ring_len: u32) -> Result<Self, String> {
+    fn new(h: &'static PnVkbPredicateHost, ring_len: u32, stride: u32) -> Result<Self, String> {
+        let stride = if stride >= 4 && stride % 4 == 0 && stride <= 256 {
+            stride
+        } else {
+            4
+        };
         // SAFETY: the replay's own device handle, set before any flush runs.
         let d = unsafe { *h.device };
         if d.is_null() || ring_len == 0 {
@@ -164,7 +178,7 @@ impl OqPredBuf {
         }
         .ok_or_else(|| "no vkCmdCopyQueryPoolResults".to_string())?;
         let info = BufferInfo {
-            size: u64::from(ring_len) * 4,
+            size: u64::from(ring_len) * u64::from(stride),
             usage: USAGE_OQ_PRED,
             ..Default::default()
         };
@@ -219,22 +233,30 @@ impl OqPredBuf {
         Ok(Self {
             buffer,
             _memory: memory,
+            stride,
             copy,
         })
     }
 }
 
-/// Ensures the direct occlusion-query predicate buffer is initialized.
-pub(super) fn oq_pred_ready(ring_len: u32) -> bool {
+/// Ensures the direct occlusion-query predicate buffer is initialized with the active
+/// `queryResultStride` (`4` normally, or the driver's advertised stride when `tu_oq_wfi2` is on).
+pub(super) fn oq_pred_ready(ring_len: u32, tu_oq_wfi2: bool) -> bool {
     let Some(p) = pass() else {
         return false;
     };
+    let stride = if tu_oq_wfi2 {
+        crate::custom_driver::query_result_stride()
+    } else {
+        4
+    };
     OQ_PRED
-        .get_or_init(|| match OqPredBuf::new(p.host, ring_len) {
+        .get_or_init(|| match OqPredBuf::new(p.host, ring_len, stride) {
             Ok(buf) => {
                 if let Some(replay) = super::host() {
                     replay.log(format!(
-                        "render conditions on the GPU: direct occlusion-query predicate buffer ready ({ring_len} slots)"
+                        "render conditions on the GPU: direct occlusion-query predicate buffer ready ({ring_len} slots, stride {} bytes)",
+                        buf.stride
                     ));
                 }
                 Some(buf)
@@ -247,6 +269,12 @@ pub(super) fn oq_pred_ready(ring_len: u32) -> bool {
             }
         })
         .is_some()
+}
+
+/// Returns the active predicate buffer stride in bytes (`4` before initialization).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn oq_pred_stride() -> u32 {
+    OQ_PRED.get().and_then(Option::as_ref).map_or(4, |b| b.stride)
 }
 
 #[repr(C)]
@@ -266,6 +294,7 @@ unsafe extern "C" fn record_copy(c: *const c_void) {
     let Some(oq) = OQ_PRED.get().and_then(Option::as_ref) else {
         return;
     };
+    let stride = u64::from(oq.stride);
     // SAFETY: valid device pool, OQ predicate buffer, and command buffer being recorded outside a pass.
     unsafe {
         (oq.copy)(
@@ -274,8 +303,8 @@ unsafe extern "C" fn record_copy(c: *const c_void) {
             c.first,
             c.count,
             oq.buffer,
-            u64::from(c.first) * 4,
-            4,
+            u64::from(c.first) * stride,
+            stride,
             QUERY_RESULT_WAIT,
         );
     }
@@ -641,11 +670,12 @@ unsafe extern "C" fn record(c: *const c_void) {
             let Some(oq) = OQ_PRED.get().and_then(Option::as_ref) else {
                 return;
             };
+            let slot = c.word & u64::from(OQ_WORD_SLOT_MASK);
             (p.begin)(
                 c.cmd,
                 &ConditionInfo {
                     buffer: oq.buffer,
-                    offset: c.word & u64::from(OQ_WORD_OFFSET_MASK),
+                    offset: slot * u64::from(oq.stride),
                     flags: u32::from((c.word as u32) & OQ_WORD_INV != 0),
                     ..Default::default()
                 },
