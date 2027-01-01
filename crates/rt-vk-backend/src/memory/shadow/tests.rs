@@ -954,3 +954,48 @@ fn span_is_only_refreshed_when_dirty_index_changes() {
     assert_eq!(next().0, pages_of(), "first tracked sync protects slab");
     assert_eq!(next(), (0, 1), "subsequent sync fast-skips via cached span");
 }
+
+#[test]
+fn clean_fast_skip_resets_chunk_streak_before_next_part() {
+    let m = Memory::new_coherent_cached();
+    m.track();
+    let p = page();
+    super::read(m.at(0), 2 * p as u64);
+    assert_eq!(next().0, 2 * pages_of(), "initial sync");
+
+    // Three consecutive dirty epochs bring streak to HOT_AFTER - 1 (3).
+    for value in 1..HOT_AFTER {
+        m.write(0, value as u8);
+        assert_eq!(next().0, pages_of());
+    }
+    assert_eq!(stats().hot_chunks, 0);
+
+    // Next epoch starts clean and hits the O(1) fast-skip path.
+    assert_eq!(next(), (0, 1), "clean epoch fast-skips slab");
+
+    // A write in a second part of that same epoch must start streak over at 1 instead of escalating to HOT_AFTER.
+    m.write(0, 0x42);
+    assert_eq!(sync().0, pages_of());
+    assert_eq!(
+        stats().hot_chunks,
+        0,
+        "fast-skipped clean epoch must reset streak"
+    );
+}
+
+#[test]
+fn free_removes_matching_memory_for_duplicate_range() {
+    let m = Memory::new_coherent_cached();
+    let lo = m.guest.addr();
+    let hi = lo + LEN;
+    let dup = super::alloc(lo, hi, true).expect("duplicate slab");
+    assert_ne!(dup.memory, m.seg.memory);
+    assert_eq!(stats().slabs, 2);
+
+    // Freeing the newer duplicate slab must remove `dup` and keep `m.seg`.
+    unsafe {
+        super::free(lo, hi, dup.buffer, dup.memory, true);
+    }
+    assert_eq!(stats().slabs, 1);
+    assert_eq!(super::pool().slabs[0].memory, m.seg.memory);
+}

@@ -141,6 +141,8 @@ struct Slab {
     epoch: u64,
     /// The per-span `Range::latest` generation when every active page was synced and protected.
     clean: Option<u64>,
+    /// The latest epoch in which `s.clean` fast-skipped the entire slab, so dirty chunks reset `streak` on the next visit.
+    last_clean_epoch: u64,
 }
 
 // SAFETY: `mapped` lives as long as the slab; `span` is only handed back to the tracker.
@@ -539,6 +541,7 @@ impl Sync<'_> {
         let is_clean = clean_key.is_some() && s.clean == clean_key;
         self.stats.check_ns += t_check.elapsed().as_nanos() as u64;
         if is_clean {
+            s.last_clean_epoch = self.epoch;
             self.stats.skipped += 1;
             return;
         }
@@ -575,8 +578,12 @@ impl Sync<'_> {
     fn tracked(&mut self, s: &mut Slab, c: usize, active: u64) {
         let at = s.lo + c * CHUNK;
         let len = (s.hi - at).min(CHUNK);
+        let last_clean_epoch = s.last_clean_epoch;
         let new = s.chunks[c].epoch != self.epoch;
         let chunk = &mut s.chunks[c];
+        if chunk.epoch < last_clean_epoch && !chunk.hot {
+            chunk.streak = 0;
+        }
         if chunk.hot {
             if new {
                 chunk.streak += 1;
@@ -963,6 +970,7 @@ pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
         span_gen: usize::MAX,
         epoch: 0,
         clean: None,
+        last_clean_epoch: 0,
     };
     host.read_guest(slab.mapped, lo, len);
     let flushed = if coherent {
@@ -989,7 +997,16 @@ pub fn alloc(lo: usize, hi: usize, cached: bool) -> Option<Segment> {
 /// `buffer` and `memory` are the slab's, and not used after this.
 pub unsafe fn free(lo: usize, hi: usize, buffer: u64, memory: u64, waited: bool) {
     let mut pool = pool();
-    if let Some(at) = pool.slabs.iter().position(|s| (s.lo, s.hi) == (lo, hi)) {
+    let at = pool
+        .slabs
+        .iter()
+        .position(|s| (s.lo, s.hi, s.memory) == (lo, hi, memory))
+        .or_else(|| {
+            (memory == 0)
+                .then(|| pool.slabs.iter().position(|s| (s.lo, s.hi) == (lo, hi)))
+                .flatten()
+        });
+    if let Some(at) = at {
         pool.slabs.remove(at);
     }
     let host = pool.host;
@@ -1144,6 +1161,7 @@ pub fn page(at: usize, len: usize) -> *const u8 {
 pub fn reset() {
     for s in &mut pool().slabs {
         s.clean = None;
+        s.last_clean_epoch = 0;
         s.written.fill(0);
         for chunk in &mut s.chunks {
             (chunk.synced, chunk.stamp, chunk.written) = (0, None, 0);
