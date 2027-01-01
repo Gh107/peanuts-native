@@ -974,7 +974,7 @@ public final class ControllersActivity extends Activity implements InputManager.
             stickViews[i].dz = (i == 0 ? s.dzLeft : s.dzRight) < 0 ? 0.1f : (i == 0 ? s.dzLeft : s.dzRight);
             stickViews[i].range = i == 0 ? s.rangeLeft : s.rangeRight;
             PUi.add(card, stickViews[i], 8, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, PUi.dp(this, 130)));
-            card.addView(slider("Dead zone", Math.round(stickViews[i].dz * 100), 0, 40, v -> {
+            card.addView(slider("Dead zone", Math.round(stickViews[i].dz * 100), 0, PadSetup.MAX_DEAD_ZONE_PERCENT, v -> {
                 PadSetup t = PadPrefs.get(this, d); if (st == 0) t.dzLeft = v / 100f; else t.dzRight = v / 100f; PadPrefs.put(this, d, t);
                 stickViews[st].dz = v / 100f; stickViews[st].invalidate();
             }));

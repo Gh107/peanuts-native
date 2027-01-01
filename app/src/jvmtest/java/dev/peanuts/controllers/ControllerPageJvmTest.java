@@ -11,6 +11,13 @@ public final class ControllerPageJvmTest {
     private static final String PEANUTS = "BUTTON_A=A,BUTTON_B=B,BUTTON_X=X,BUTTON_Y=Y";   // the app's own default Button mapping: the face buttons by letter
 
     public static void main(String[] args) {
+        eq(PadSetup.deadZone(-1, -1f), -1f, "no overrides leaves the host default");
+        eq(PadSetup.deadZone(-1, .18f), .18f, "inherit this controller's calibration");
+        eq(PadSetup.deadZone(0, .18f), 0f, "zero overrides a controller dead zone");
+        eq(PadSetup.deadZone(17, -1f), .17f, "game percent to host fraction");
+        eq(PadSetup.deadZone(40, .18f), .4f, "maximum game dead zone");
+        eq(PadSetup.deadZone(41, .18f), .18f, "invalid game setting inherits");
+
         // The Thor's own controls: Nintendo's letters, sent by letter (its A on the right is BUTTON_A)
         eq(PadSetup.layoutOf(PadKind.HANDHELD, true), PadSetup.NINTENDO, "the Thor: X on top, A on the right");
         eq(PadSetup.layoutOf(PadKind.HANDHELD, false), PadSetup.XBOX, "another handheld: Android's names");

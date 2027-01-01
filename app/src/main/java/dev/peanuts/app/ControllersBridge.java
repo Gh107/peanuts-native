@@ -42,13 +42,15 @@ public final class ControllersBridge {
      * A controller's own setup (the Controllers page, per model) to the host: its button map and sticks, at once on its player. A Joy-Con sends the keys of an ordinary
      * controller (JoyCons), so no map of its own; a pair has its left half's setup, and alone a right one's stick is the left stick
      */
-    static void padSetup(Context c, int id) {
+    static void padSetup(Context c, int id, String titleId) {
         InputDevice d = InputDevice.getDevice(id);
-        if (d == null) return;
-        PadSetup s = PadPrefs.get(c, d);
-        JoyCon joy = PadPrefs.joyCon(d);
+        // A pad read directly over USB has no Android device or model preferences.
+        PadSetup s = d == null ? new PadSetup() : PadPrefs.get(c, d);
+        JoyCon joy = d == null ? null : PadPrefs.joyCon(d);
         boolean right = joy == JoyCon.RIGHT;
-        Native.deviceSetup(id, joy != null ? "" : s.map, right ? s.dzRight : s.dzLeft, s.dzRight, right ? s.rangeRight : s.rangeLeft, s.rangeRight, s.invert());
+        float leftDz = PadSetup.deadZone(Prefs.stickDeadZone(c, titleId, false), right ? s.dzRight : s.dzLeft);
+        float rightDz = PadSetup.deadZone(Prefs.stickDeadZone(c, titleId, true), s.dzRight);
+        Native.deviceSetup(id, joy != null ? "" : s.map, leftDz, rightDz, right ? s.rangeRight : s.rangeLeft, s.rangeRight, s.invert());
     }
 
     /** The controllers of a list as a game started now gives them players: one for two Joy-Cons that play together, the left one's */
