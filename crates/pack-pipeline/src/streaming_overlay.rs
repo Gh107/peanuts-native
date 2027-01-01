@@ -105,13 +105,11 @@ pub fn byml_scale_cli_args(
             args.push("--dict-index".to_string());
             args.push(idx.to_string());
         } else if let Some(name) = spec.dict_name.as_deref() {
-            args.push("--dict-name".to_string());
-            args.push(name.to_string());
+            args.push(format!("--dict-name={name}"));
         }
     }
     for glob in &spec.key_globs {
-        args.push("--key-glob".to_string());
-        args.push(glob.clone());
+        args.push(format!("--key-glob={glob}"));
     }
     args.push("--pct".to_string());
     args.push(spec.pct.to_string());
@@ -483,6 +481,14 @@ fn validate_byml_scale_spec(
         return Err(rej(
             "byml_scale dict_index/dict_name require zsdic".to_string()
         ));
+    }
+    if let Some(name) = spec.dict_name.as_deref()
+        && (name.is_empty()
+            || name.starts_with('-')
+            || name.contains('\0')
+            || name.bytes().any(|b| b < 0x20 || b == 0x7F))
+    {
+        return Err(rej(format!("invalid byml_scale dict_name {name:?}")));
     }
     if spec.key_globs.is_empty() || spec.key_globs.len() > 64 {
         return Err(rej(
@@ -1536,12 +1542,9 @@ level = 15
                 "/in/Actor.pack.zs",
                 "--zsdic",
                 "/in/ZsDic.pack.zs",
-                "--dict-name",
-                "pack.zsdic",
-                "--key-glob",
-                "*LodDist*",
-                "--key-glob",
-                "*CullRange",
+                "--dict-name=pack.zsdic",
+                "--key-glob=*LodDist*",
+                "--key-glob=*CullRange",
                 "--pct",
                 "75.5",
                 "--min-val",
@@ -1597,14 +1600,17 @@ level = 15
         let bad_json = serde_json::json!({
             "byml_scale": [
                 { "archive": "../bad.zs", "key_globs": ["*"], "pct": 50.0 },
-                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_index": 0, "dict_name": "a", "key_globs": ["*"], "pct": 50.0 }
+                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_index": 0, "dict_name": "a", "key_globs": ["*"], "pct": 50.0 },
+                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_name": "--bad", "key_globs": ["*"], "pct": 50.0 },
+                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_name": "bad\nname", "key_globs": ["*"], "pct": 50.0 },
+                { "archive": "Pack/Actor.pack.zs", "zsdic": "Pack/ZsDic.pack.zs", "dict_name": "", "key_globs": ["*"], "pct": 50.0 }
             ]
         })
         .to_string();
         let bad_plan = plan_streaming_overlay("", dir_base.to_str().unwrap(), &bad_json);
         assert!(bad_plan.ok);
         assert!(bad_plan.byml_scale_plans.is_empty());
-        assert_eq!(bad_plan.rejected.len(), 2);
+        assert_eq!(bad_plan.rejected.len(), 5);
 
         let _ = fs::remove_dir_all(&tmp);
     }

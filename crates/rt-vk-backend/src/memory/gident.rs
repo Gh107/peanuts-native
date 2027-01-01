@@ -32,6 +32,10 @@ static ARENA_WINDOW: RwLock<Option<(u32, u32)>> = RwLock::new(None);
 /// Registers the full reserved guest VA arena `[lo, hi)` so the sticky `GIDENT_ALL_IDENTITY`
 /// latch can install a verified [`rt_memory::gident::RawloadWindow`] once the 1-page zero-page
 /// probe succeeds and all observed imports stay inside it.
+///
+/// Ordering contract: call `set_arena_window` and complete all initial imports/poisoning checks
+/// before shader compilation begins, so no shader is ever compiled with direct raw loads after a
+/// failed or out-of-window import.
 pub fn set_arena_window(lo: u64, hi: u64) -> bool {
     let Some(win) = rt_memory::gident::window_from_range(lo, hi) else {
         return false;
@@ -167,53 +171,96 @@ pub unsafe extern "C" fn pn_vkb_gident_init(
     enable
 }
 
-/// Performs a one-time 1-page zero-filled `VK_EXT_external_memory_host` probe import and verifies
-/// `vkGetBufferDeviceAddress == host_ptr`. On failure, poisons `GIDENT_ALL_IDENTITY` permanently.
-fn ensure_zero_page_probe(dev: &PnVkbSegDevice, min_align: u64) -> Option<u64> {
-    ZERO_PAGE
-        .get_or_init(|| {
-            let align = usize::try_from(min_align.max(4096)).ok()?;
-            let layout = std::alloc::Layout::from_size_align(align, align).ok()?;
-            // SAFETY: non-zero power-of-two aligned allocation kept alive on probe success.
-            let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
-            if ptr.is_null() {
-                rt_memory::gident::poison_gident_all_identity();
-                return None;
-            }
-            let addr = ptr as u64;
-            let mut seg = PnVkbSeg::default();
-            if import_range_raw(dev, addr, align as u64, min_align, &mut seg) {
-                Some(ZeroPage { addr })
-            } else {
-                // SAFETY: import failed and no Vulkan object references `ptr`.
-                unsafe { std::alloc::dealloc(ptr, layout) };
-                rt_memory::gident::poison_gident_all_identity();
-                None
-            }
-        })
-        .as_ref()
-        .map(|z| z.addr)
+/// Validates alignment for the 1-page zero-page probe and poisons `GIDENT_ALL_IDENTITY` on any
+/// invalid or non-power-of-two alignment.
+fn probe_align(min_align: u64) -> Option<std::alloc::Layout> {
+    if min_align != 0 && (min_align < 4096 || !min_align.is_power_of_two()) {
+        rt_memory::gident::poison_gident_all_identity();
+        return None;
+    }
+    let Some(align) = usize::try_from(min_align.max(4096)).ok() else {
+        rt_memory::gident::poison_gident_all_identity();
+        return None;
+    };
+    let Some(layout) = std::alloc::Layout::from_size_align(align, align).ok() else {
+        rt_memory::gident::poison_gident_all_identity();
+        return None;
+    };
+    Some(layout)
 }
 
-fn try_activate_rawload_window(lo: u64, size: u64, zero_addr: u64) {
+fn try_zero_page_probe(
+    slot: &OnceLock<Option<ZeroPage>>,
+    dev: &PnVkbSegDevice,
+    min_align: u64,
+) -> Option<u64> {
+    slot.get_or_init(|| {
+        let layout = probe_align(min_align)?;
+        // SAFETY: non-zero power-of-two aligned allocation kept alive on probe success.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            rt_memory::gident::poison_gident_all_identity();
+            return None;
+        }
+        let addr = ptr as u64;
+        let mut seg = PnVkbSeg::default();
+        if import_range_raw(dev, addr, layout.size() as u64, min_align, &mut seg) {
+            Some(ZeroPage { addr })
+        } else {
+            // SAFETY: import failed and no Vulkan object references `ptr`.
+            unsafe { std::alloc::dealloc(ptr, layout) };
+            rt_memory::gident::poison_gident_all_identity();
+            None
+        }
+    })
+    .as_ref()
+    .map(|z| z.addr)
+}
+
+/// Performs a one-time 1-page zero-filled `VK_EXT_external_memory_host` probe import and verifies
+/// `vkGetBufferDeviceAddress == host_ptr`. On failure or invalid alignment, poisons
+/// `GIDENT_ALL_IDENTITY` permanently.
+fn ensure_zero_page_probe(dev: &PnVkbSegDevice, min_align: u64) -> Option<u64> {
+    try_zero_page_probe(&ZERO_PAGE, dev, min_align)
+}
+
+fn try_activate_rawload_window_with(
+    arena: Option<(u32, u32)>,
+    lo: u64,
+    size: u64,
+    zero_addr: u64,
+) -> bool {
     let Some(hi) = lo.checked_add(size) else {
         rt_memory::gident::poison_gident_all_identity();
-        return;
+        return false;
     };
-    let Some((hi0, nhi)) = ARENA_WINDOW.read().ok().and_then(|g| *g) else {
-        return;
+    let Some((hi0, nhi)) = arena else {
+        return false;
     };
     if !rt_memory::gident::window_covers_range(hi0, nhi, lo, hi) {
-        return;
+        rt_memory::gident::poison_gident_all_identity();
+        return false;
     }
     let win = rt_memory::gident::RawloadWindow {
         hi0,
         nhi,
         zero_addr,
     };
-    if win.is_valid() && rt_memory::gident::latch_gident_all_identity() {
-        rt_memory::gident::set_rawload_window(Some(win));
+    if !win.is_valid() {
+        rt_memory::gident::poison_gident_all_identity();
+        return false;
     }
+    if rt_memory::gident::latch_gident_all_identity() {
+        rt_memory::gident::set_rawload_window(Some(win));
+        true
+    } else {
+        false
+    }
+}
+
+fn try_activate_rawload_window(lo: u64, size: u64, zero_addr: u64) {
+    let arena = ARENA_WINDOW.read().ok().and_then(|g| *g);
+    let _ = try_activate_rawload_window_with(arena, lo, size, zero_addr);
 }
 
 /// Imports `[host_ptr, host_ptr + size)` via `VK_EXT_external_memory_host`.
@@ -438,5 +485,50 @@ mod tests {
         // SAFETY: valid device pointer.
         assert!(!unsafe { pn_vkb_gident_init(&dev, true, 6000) });
         assert!(!rt_memory::gident::gident_active());
+    }
+
+    #[test]
+    fn out_of_window_import_and_non_pow2_probe_align_poison_latch() {
+        let dev = PnVkbSegDevice {
+            device: null_mut(),
+            physical: null_mut(),
+            memory: null(),
+            guest_type: 0,
+            addresses: true,
+            placed_range: false,
+            unmap_reserve: false,
+            hardware_buffers: false,
+            hardware_buffer: super::super::segment::PnVkbHardwareBufferFns {
+                allocate: None,
+                release: None,
+                send_handle: None,
+            },
+            fns: super::super::segment::PnVkbSegFns {
+                proc_address: None,
+                create_buffer: None,
+                destroy_buffer: None,
+                buffer_requirements: None,
+                allocate_memory: None,
+                free_memory: None,
+                bind_buffer_memory: None,
+                map_memory: None,
+                unmap_memory: None,
+                map_placed: None,
+                unmap_placed: None,
+                buffer_address: None,
+                memory_fd: None,
+                external_buffer: None,
+            },
+        };
+        assert!(probe_align(6000).is_none());
+        assert!(try_zero_page_probe(&OnceLock::new(), &dev, 6000).is_none());
+        assert!(!try_activate_rawload_window_with(
+            Some((0x10, 4)),
+            0x20_0000_0000,
+            0x1000,
+            0x30_0000_0000,
+        ));
+        assert!(!rt_memory::gident::gident_all_identity());
+        assert_eq!(rt_memory::gident::rawload_window(), None);
     }
 }
