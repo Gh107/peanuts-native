@@ -12,7 +12,8 @@ public final class FrameTimes {
     public static int fresh(float[] was, int wasN, float[] now, int n) {
         int m = Math.min(MATCH, Math.min(wasN, n));
         if (m == 0) return n;
-        for (int k = 0; k + m <= n; k++) {
+        // Even a run of identical frame times must advance while the buffer grows.
+        for (int k = Math.max(0, n - wasN); k + m <= n; k++) {
             int j = 0;
             while (j < m && now[n - k - m + j] == was[wasN - m + j]) j++;
             if (j == m) return k;
