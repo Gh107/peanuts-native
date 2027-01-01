@@ -390,7 +390,7 @@ fn inflate_kt_zl_chunk(stream: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
     }
-    if in_pos != stream.len() {
+    if in_pos != stream.len() || out_pos == 0 {
         return None;
     }
     out.truncate(out_pos);
@@ -408,14 +408,6 @@ pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
     let total = u32::from_le_bytes(d[0..4].try_into().unwrap()) as usize;
     let keep = total <= max_bytes;
     let mut out = Vec::new();
-    if keep {
-        out.try_reserve_exact(total)
-            .map_err(|_| ArchiveError::SizeLimitExceeded {
-                format: "KTGL zl",
-                claimed: total as u64,
-                limit: max_bytes as u64,
-            })?;
-    }
     let mut o = 4usize;
     let mut got = 0usize;
     loop {
@@ -441,6 +433,12 @@ pub fn decompress_kt_zl(d: &[u8], max_bytes: usize) -> Result<Option<Vec<u8>>, A
             return Ok(None);
         }
         if keep {
+            out.try_reserve(part.len())
+                .map_err(|_| ArchiveError::SizeLimitExceeded {
+                    format: "KTGL zl",
+                    claimed: total as u64,
+                    limit: max_bytes as u64,
+                })?;
             out.extend_from_slice(&part);
         }
         o = end;
@@ -795,6 +793,11 @@ mod tests {
         let mut data_after_zero = 1u32.to_le_bytes().to_vec();
         data_after_zero.extend_from_slice(&0u32.to_le_bytes());
         data_after_zero.push(b'x');
+        let empty_z = miniz_oxide::deflate::compress_to_vec_zlib(b"", 6);
+        let mut empty_chunk = 0u32.to_le_bytes().to_vec();
+        empty_chunk.extend_from_slice(&(empty_z.len() as u32).to_le_bytes());
+        empty_chunk.extend_from_slice(&empty_z);
+        empty_chunk.extend_from_slice(&0u32.to_le_bytes());
 
         let cases: Vec<(&str, Vec<u8>)> = vec![
             ("empty", Vec::new()),
@@ -809,6 +812,7 @@ mod tests {
             ("bad header", bad_header),
             ("bytes after zlib stream", trailing_zlib),
             ("chunk over 32 KB", over_cap),
+            ("chunk inflating to nothing", empty_chunk),
             ("claimed data after zero", data_after_zero),
         ];
         for (name, bad) in cases {

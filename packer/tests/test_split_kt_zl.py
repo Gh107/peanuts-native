@@ -36,6 +36,9 @@ class KtZl(unittest.TestCase):
         first = good.find(zlib.compress(data[:0x4000]))
         bad_zlib = bytearray(good); bad_zlib[first + 2] ^= 1
         bad_header = bytearray(good); bad_header[first] = 0x79
+        huge = bytes(4 * 1024 * 1024)
+        huge_z = zlib.compress(huge)
+        empty_z = zlib.compress(b'')
         cases = {
             'empty': b'',
             'short': good[:4],
@@ -49,6 +52,8 @@ class KtZl(unittest.TestCase):
             'not zlib header': bytes(bad_header),
             'bytes after zlib stream': struct.pack('<I', len(data)) + struct.pack('<I', len(zlib.compress(data[:0x4000])) + 4) + zlib.compress(data[:0x4000]) + b'junk' + good[4 + 4 + len(zlib.compress(data[:0x4000])):],
             'chunk over 32 KB': pack_zl(bytes(0x8001), size=0x8001),
+            'huge chunk over 32 KB': struct.pack('<I', len(huge)) + struct.pack('<I', len(huge_z)) + huge_z + bytes(4),
+            'chunk inflating to nothing': struct.pack('<I', 0) + struct.pack('<I', len(empty_z)) + empty_z + bytes(4),
             'claimed data after zero': struct.pack('<I', 1) + bytes(4) + b'x',
         }
         for name, bad in cases.items():

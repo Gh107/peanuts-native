@@ -1067,9 +1067,9 @@ def kt_zl(d):
         if not n: break
         if o + n > len(d) or d[o] != 0x78: return None
         z = zlib.decompressobj()
-        try: part = z.decompress(d[o:o + n])
+        try: part = z.decompress(d[o:o + n], 0x8001)
         except zlib.error: return None
-        if not z.eof or z.unused_data or len(part) > 0x8000: return None
+        if not z.eof or z.unused_data or not part or len(part) > 0x8000: return None
         got += len(part)
         if got > total: return None
         out.append(part); o += n
