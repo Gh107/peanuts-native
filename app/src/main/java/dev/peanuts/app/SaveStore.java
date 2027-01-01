@@ -439,6 +439,9 @@ public final class SaveStore {
                 s.parts.put(MAIN, from);
                 s.manifest = new Manifest();
                 s.manifest.add(MAIN, want);
+                s.manifest.source = want.source;
+                s.manifest.user = want.user;
+                s.manifest.who = want.who;
             }
             return s;
         }
