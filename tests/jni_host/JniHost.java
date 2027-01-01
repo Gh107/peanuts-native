@@ -2,6 +2,7 @@
 // Copyright (C) 2026 davdxpx
 // JniHost (run by tests/test_pack_jni_host.py): the app's PnkNative and importer.Native against the host build of libpeanuts_pack, through real JNI calls. Strings go both ways with a
 // character outside the BMP (a folder name in, the same path back in the JSON), byte arrays (null and bytes) and a null string.
+import dev.peanuts.app.Nup;
 import dev.peanuts.build.PnkNative;
 import dev.peanuts.importer.Native;
 import java.nio.charset.StandardCharsets;
@@ -88,6 +89,14 @@ public final class JniHost {
 
         String nul = PnkNative.nativeProbeKit(null);
         check(nul != null && nul.contains("\"code\":\"jni\""), "nativeProbeKit(null): " + nul);
+
+        check(Nup.nxSize(0) == 0, "nxSize(0)");
+        try {
+            Nup.nxOpen(null);
+            check(false, "nxOpen(null) should throw IOException");
+        } catch (java.io.IOException expected) {
+            // A null path must fail before JNI tries to read the string.
+        }
 
         importer(dir, args.length > 2 ? Paths.get(args[2]) : null);
 

@@ -18,5 +18,3 @@ archives = { path = "../archives" }
 [features]
 # the importer's C functions and the hooks of its tests (tests/native/import)
 c-tests = ["archives/test-hooks"]
-# Desktop-only NX repacking with a caller-supplied Zstd encoder.
-compact = []
