@@ -159,6 +159,8 @@ public final class GitHubTextJvmTest {
         eq("", release("<details><summary>Nothing inside</summary></details>"));
         eq("a\nb", release("a\n\n<!-- <details>\nhidden\n</details> -->\n\nb"));
         eq("a", release("a <!-- never closed <details>"));
+        eq("<!-- sample -->", GitHubText.parseRelease("```html\n<!-- sample -->\n```").get(0).text);
+        eq(2, GitHubText.parseRelease("```\n<!--\n```\n\nAfter").size());
         GitHubText.Block folded = GitHubText.parseRelease("<details open><summary>S</summary>\n\n![p](https://github.com/p.png)\n</details>").get(0);
         eq(GitHubText.Kind.DETAILS, folded.kind);
         eq("https://github.com/p.png", folded.inside.get(0).url);
