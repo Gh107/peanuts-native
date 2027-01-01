@@ -42,9 +42,10 @@ public final class FrontendEntry {
         String id = titleId.toUpperCase(Locale.ROOT);
         String n = name == null ? "" : REFUSED.matcher(name).replaceAll(" ");
         n = n.replaceAll("\\s+", " ").trim();
-        while (n.endsWith(".")) n = n.substring(0, n.length() - 1).trim();   // a name ending in a dot reads as a different extension
         while (n.startsWith(".")) n = n.substring(1).trim();   // a name starting with one is a hidden file, which frontends do not list
         n = cut(n, NAME_BYTES).trim();
+        // Cutting at the byte limit can expose a dot before the title ID.
+        while (n.endsWith(".")) n = n.substring(0, n.length() - 1).trim();
         if (n.isEmpty()) n = id;
         return n + " [" + id + "]" + EXT;
     }
