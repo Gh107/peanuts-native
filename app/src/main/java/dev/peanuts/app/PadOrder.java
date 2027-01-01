@@ -103,7 +103,9 @@ final class PadOrder {
     }
 
     /** An external controller is connected (gamepad buttons and a stick) */
-    private boolean controller() { for (Pad p : pads.values()) if (rank(p, chosen, tv) == CONTROLLER) return true; return false; }
+    private static boolean externalController(Pad p) { return p.external && p.full && !own(p); }
+
+    private boolean controller() { for (Pad p : pads.values()) if (externalController(p)) return true; return false; }
 
     /** The first controller at a TV: the handheld's own controls, which played for want of one, let their player go to it, unless someone just pressed them */
     private void forFirstController() {
@@ -174,7 +176,7 @@ final class PadOrder {
      *  connected: there is nothing else to play with, and the on-screen controls stay hidden as before; the first controller then takes it (forFirstController) */
     boolean connected(Pad p) {
         if (pads.containsKey(p.id) && playing.contains(p.id)) return true;
-        boolean first = tv && rank(p, chosen, tv) == CONTROLLER && !controller();
+        boolean first = tv && externalController(p) && !controller();
         pads.put(p.id, p);
         if (first) forFirstController();
         return (atConnect(p, chosen, tv) || p.external && rank(p, chosen, tv) == BUILT_IN && !controller()) && join(p, false);
