@@ -25,7 +25,7 @@ jobs:
   rust:
     name: Workspace, clippy and FFI tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CI: "1"
       PYTHONUTF8: "1"
