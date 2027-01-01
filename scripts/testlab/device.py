@@ -71,8 +71,9 @@ def resolve_device_serial(
     env = dict(os.environ if env is None else env)
     run = run or _run_capture
     adb = _adb_path(env)
-    if requested:
-        return requested
+    selected = requested or env.get("ANDROID_SERIAL")
+    if selected:
+        return selected
     try:
         proc = run([adb, "devices", "-l"], env=env, timeout=20)
     except subprocess.TimeoutExpired as exc:

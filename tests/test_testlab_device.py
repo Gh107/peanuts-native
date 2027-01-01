@@ -904,6 +904,16 @@ class DeviceHelpersTests(unittest.TestCase):
             )
         self.assertIn("multiple adb devices", str(ctx.exception))
 
+    def test_adb_selection(self):
+        from testlab import device
+        from unittest.mock import Mock, patch
+        run = Mock(return_value=Mock(returncode=0, stdout="List of devices attached\nother device\n"))
+        with patch.object(device, "_adb_path", return_value="adb"):
+            env = {"ANDROID_SERIAL": "selected"}
+            self.assertEqual(device.resolve_device_serial("", env, run), "selected")
+            self.assertEqual(device.resolve_device_serial("explicit", env, run), "explicit")
+        run.assert_not_called()
+
     def test_resolve_device_serial_mock_adb(self):
         fake = completed(
             ["adb"],
