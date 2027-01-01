@@ -50,8 +50,12 @@ public final class Users {
 
     static String format(List<User> l) {
         StringBuilder b = new StringBuilder();
-        for (User u : l) b.append(u.uid).append('\t').append(u.name.replace('\n', ' ').replace('\t', ' ')).append('\n');
+        for (User u : l) b.append(u.uid).append('\t').append(singleLine(u.name)).append('\n');
         return b.toString();
+    }
+
+    private static String singleLine(String name) {
+        return name.replace("\r\n", "\n").replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
     }
 
     private static void store(Context c, List<User> l) { Prefs.of(c).edit().putString(KEY, format(l)).apply(); }
@@ -67,7 +71,7 @@ public final class Users {
 
     /** A name as the console keeps it: trimmed, at most 32 bytes of UTF-8 (cut at a character), no line breaks or tabs; "" stays "" (the caller refuses it) */
     public static String clean(String name) {
-        String s = name.replace('\n', ' ').replace('\t', ' ').trim();
+        String s = singleLine(name).trim();
         while (s.getBytes(StandardCharsets.UTF_8).length > NAME_MAX) s = s.substring(0, s.offsetByCodePoints(0, s.codePointCount(0, s.length()) - 1));   // drop the last character
         return s.trim();
     }
