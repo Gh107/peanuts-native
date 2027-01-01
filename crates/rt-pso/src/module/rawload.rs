@@ -34,7 +34,6 @@ const CONST_VALS: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xffff_ffff];
 const CONST_ONES: usize = 9;
 /// Upper exclusive bound on the high 32-bit word of a canonical 48-bit guest VA.
 const DIRECT_HI_LIMIT: u32 = 0x0001_0000;
-const MODEL_GL_COMPUTE: u32 = 5;
 const MODEL_FRAGMENT: u32 = 4;
 
 #[inline]
@@ -1350,6 +1349,7 @@ fn rl_dest(words: &[u32], at: &[usize], first_fn: usize, mut ptr: u32) -> Option
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rl_keep(
     words: &[u32],
     def: &[usize],
@@ -2217,7 +2217,7 @@ mod tests {
 
     #[test]
     fn direct_mode_rewrites_fragment_and_compute_and_keeps_helper() {
-        for model in [MODEL_FRAGMENT, MODEL_GL_COMPUTE] {
+        for model in [MODEL_FRAGMENT, MODEL_COMPUTE] {
             let mut src = build_synthetic_module(SPIRV_VERSION_1_4);
             src[6] = model;
             let (out, calls, dropped) = direct_raw_loads(&src).expect("should rewrite");

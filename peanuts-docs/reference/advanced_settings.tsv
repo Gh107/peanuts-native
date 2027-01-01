@@ -540,6 +540,8 @@ DM_VK_NO_OCCLUSION	developer	Graphics			text			both
 DM_VK_OCCLUSION	developer	Graphics			text			both						
 DM_VK_ONE_LANE	developer	Graphics			text		The game profile's one-lane shaders with Qualcomm's driver, none with others	both						
 DM_VK_ONE_LANE_BASE	developer	Graphics			text			both						
+DM_VK_OQ_AUTO	developer	Graphics			text			both						
+DM_VK_OQ_COND	developer	Graphics			text			both						
 DM_VK_OQ_SPLIT_PASS	developer	Diagnostics			text		0	both						
 DM_VK_OQ_SYSMEM	developer	Diagnostics			text			both						
 DM_VK_OVERLAY	developer	Graphics			text			both						
@@ -628,12 +630,15 @@ DM_VK_PUSH_STORAGE	developer	Diagnostics			text		On with Qualcomm's driver befor
 DM_VK_QS_TRACE	developer	Diagnostics			text			both						
 DM_VK_QUAD_DERIV	developer	Graphics			text		1	both						
 DM_VK_QUAD_SHFL	developer	Graphics			text		1 with Turnip, 0 with other drivers	both						
+DM_VK_RAM_SAVER	developer	Graphics			text			both						Pipeline prewarm tuning
 DM_VK_RAM_SAVER_PREWARM_MS	developer	Graphics			text			both						Pipeline prewarm tuning
 DM_VK_RAM_SAVER_PREWARM_PCT	developer	Graphics			text			both						Pipeline prewarm tuning
 DM_VK_RANGE_WATCH	developer	Diagnostics			text			both						
 DM_VK_RANGE_WATCH_FRAMES	developer	Diagnostics			text			both						
 DM_VK_RAW32	developer	Graphics			text			both						
 DM_VK_RAWLOAD	developer	Graphics			text			both						
+DM_VK_RAWLOAD_ONE	developer	Graphics			text			both						
+DM_VK_RAWLOAD_RUNS	developer	Graphics			text			both						
 DM_VK_RC_GPU	developer	Graphics			text			both						
 DM_VK_RC_LOG	developer	Diagnostics			text			both						
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both						

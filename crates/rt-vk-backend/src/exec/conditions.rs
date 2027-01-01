@@ -487,7 +487,9 @@ pub unsafe extern "C" fn pn_vkb_rc_decide(c: *mut PnVkbCondition, record: *const
         };
         return;
     }
-    super::queries::oq_cond_begin(r.addr, r.mode);
+    if let Ok(mode) = u32::try_from(r.mode) {
+        super::queries::oq_cond_begin(r.addr, mode);
+    }
     let (Some(h), Some(host)) = (super::host(), CONDITIONS.get()) else {
         return;
     };
