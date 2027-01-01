@@ -628,7 +628,7 @@ public final class Ondevice {
                     if (another) a.refresh();
                     lookedAt = 0;
                     look(false);   // the game is in the list now: the card goes and Home is drawn again (show)
-                    if (said != null) android.widget.Toast.makeText(a, said, android.widget.Toast.LENGTH_LONG).show();
+                    if (said != null) dev.peanuts.ui.Toasts.makeText(a, said, android.widget.Toast.LENGTH_LONG).show();
                 });
             }, "nxpack-add").start();
         }
@@ -674,7 +674,7 @@ public final class Ondevice {
          */
         public void picked(File dump, String titleId, boolean start, File packOverride, boolean again, boolean card, boolean anyBuild) {
             if (a.needAccess(dump)) return;
-            android.widget.Toast.makeText(a, "Checking the game files…", android.widget.Toast.LENGTH_SHORT).show();   // build text in the player's words (0.1.8)
+            dev.peanuts.ui.Toasts.makeText(a, "Checking the game files…", android.widget.Toast.LENGTH_SHORT).show();   // build text in the player's words (0.1.8)
             new Thread(() -> {
                 Found f = new Found();
                 boolean any = anyBuild;
@@ -1016,7 +1016,7 @@ public final class Ondevice {
                         job(null);
                         show();
                         a.refresh();
-                        android.widget.Toast.makeText(a, "Deleted. Your game files and saves are untouched.", android.widget.Toast.LENGTH_LONG).show();   // build text in the player's words (0.1.8)
+                        dev.peanuts.ui.Toasts.makeText(a, "Deleted. Your game files and saves are untouched.", android.widget.Toast.LENGTH_LONG).show();   // build text in the player's words (0.1.8)
                     });
                 }, "nxpack-delete").start();
             });
