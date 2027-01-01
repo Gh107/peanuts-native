@@ -76,12 +76,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise InputError("--match-baseline-state requires --device")
         if getattr(args, "inject", ""):
             raise InputError("--inject requires --device")
+        if getattr(args, "save_baseline", False):
+            raise InputError(
+                "--save-baseline requires --device; desktop runs are correctness-only "
+                "and never save device baselines"
+            )
         if args.level == 2:
-            if getattr(args, "save_baseline", False):
-                raise InputError(
-                    "--save-baseline requires --device; desktop runs are correctness-only "
-                    "and never save device baselines"
-                )
             return cmd_run_desktop(args)
         return cmd_run_level(args)
     return cmd_run_device(args)

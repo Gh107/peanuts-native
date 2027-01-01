@@ -72,6 +72,16 @@ class HostKnownTests(unittest.TestCase):
             with self.assertRaises(testlab.InputError):
                 testlab.load_host_known_with_local(repo)
 
+    def test_host_baseline(self):
+        from testlab import cli
+        from unittest.mock import patch
+        with patch.object(cli, "cmd_run_level") as run:
+            for level in ("0", "1"):
+                args = cli.build_parser().parse_args(["run", "--level", level, "--save-baseline"])
+                with self.assertRaisesRegex(cli.InputError, "--save-baseline requires --device"):
+                    cli.cmd_run(args)
+            run.assert_not_called()
+
     def test_parse_host_known_columns(self):
         header = "step\ttest_id\treason\tissue\n"
         with tempfile.TemporaryDirectory() as td:
