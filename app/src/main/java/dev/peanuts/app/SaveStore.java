@@ -583,6 +583,7 @@ public final class SaveStore {
     static boolean recoverLocked(File save) throws IOException {
         boolean did = false;
         File set = setFile(save);
+        Map<File, File> pairs = new LinkedHashMap<>();
         if (set.isFile()) {   // a restore stopped after its set file: every pair it names gets its marker (a copy without one is complete, or the set file would not be there)
             for (String line : Files.readAllLines(set.toPath(), StandardCharsets.UTF_8)) {
                 String[] c = line.split("\t");
@@ -590,7 +591,11 @@ public final class SaveStore {
                 File b = new File(c[0]), a = new File(c[1]);
                 if (!(same(b, save) || same(b, device(save))) || !a.getName().equals(b.getName() + RESTORE_SUFFIX) || !markerOk(a, b))
                     throw new IOException(set + " names " + line.replace('\t', ' ') + ", not this save's parts: the save is left as it is; move that file away to use the save");
-                // no swap has started while the set file is there: a part whose .pend1 is missing, empty or names anything but this pair's copy gets it written again
+                if (pairs.put(b.getCanonicalFile(), a) != null) throw new IOException("repeated restore target " + b);
+            }
+            // A later invalid pair must not leave a marker for an earlier one.
+            for (Map.Entry<File, File> pair : pairs.entrySet()) {
+                File b = pair.getKey(), a = pair.getValue();
                 if (a.isDirectory() && !marker(b, 2).exists() && !names(marker(b, 1), a, b)) writeSynced(marker(b, 1), a.getAbsolutePath().getBytes(StandardCharsets.UTF_8));
             }
             if (!set.delete()) throw new IOException("cannot remove " + set);
