@@ -122,6 +122,10 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!((SAVES.load(SeqCst), THREADS.load(SeqCst)), (1, 1));
 
+    // Run the exact save-count checks before concurrent requests can leave work queued on the saver.
+    // A synchronous save takes the write lock but does not drain that queue.
+    a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(&path);
+    let before = MADE.load(SeqCst);
     std::thread::scope(|s| {
         for t in 0..4 {
             let path = &path;
@@ -137,10 +141,12 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
         }
     });
     pn_vkb_cache_save(1, 20, 150);
-    assert_eq!(std::fs::read(&path).unwrap().len(), 32 + 206);
+    assert_eq!(
+        std::fs::read(&path).unwrap().len(),
+        32 + before as usize + 200
+    );
     let stamp = std::fs::read_to_string(dir.join("own.bin.lib")).unwrap();
     assert!(stamp.starts_with("0000000000001234\n"), "{stamp}");
-    a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(&path);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
