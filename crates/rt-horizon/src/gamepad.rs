@@ -200,8 +200,7 @@ impl PnGamepadMap {
 fn parse(spec: &[u8]) -> (PnGamepadMap, i32, &[u8]) {
     let (mut map, mut took, mut bad) = (PnGamepadMap::default(), 0, &[][..]);
     for part in spec.split(|&c| c == b',') {
-        let start = part.iter().position(|&c| c != b' ').unwrap_or(part.len());
-        let entry = &part[start..];
+        let entry = part.trim_ascii_start();
         if entry.is_empty() {
             continue;
         }
@@ -605,8 +604,10 @@ mod tests {
 
     #[test]
     fn mapping_spaces() {
+        assert_eq!(parse(b",\t,\r\n,"), parse(b""));
+        assert_eq!(parse(b",\t,\rBUTTON_A = bad").2, b"BUTTON_A = bad");
         assert_eq!(
-            parse(b" BUTTON_A = X , BUTTON_B= Y "),
+            parse(b" BUTTON_A = X ,\tBUTTON_B\r=\n Y "),
             parse(b"BUTTON_A=X,BUTTON_B=Y")
         );
         assert_eq!(parse(b"BUTTON_A = bad").1, 0);

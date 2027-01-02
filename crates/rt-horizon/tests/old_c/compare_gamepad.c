@@ -16,7 +16,8 @@ static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; retur
 static int failed; static long reads, off_by_one, tilted, taken, unread, eaten, shared, z_sticks, z_triggers;
 #define SAME(c, ...) do { if (!(c) && failed++ < 10) { printf("DIFF line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
 
-static const char *const odd[] = {"", " ", "=", "BUTTON_A", "BUTTON_A=", "=A", "BUTTON_A=a", "BUTTON_B=NONEX", "BUTTON_AA=A", "DPAD_UP=UP ", " DPAD_UP=UP", "BUTTON_A=A=B", "BUTTON_MODE=A",
+// Keep random inputs in the shared grammar. Android-style whitespace is compared separately below.
+static const char *const odd[] = {"", " ", "=", "BUTTON_A", "BUTTON_A=", "=A", "BUTTON_A=a", "BUTTON_B=NONEX", "BUTTON_AA=A", "DPAD_UP=U P", " DPAD_UP=UP", "BUTTON_A=A=B", "BUTTON_MODE=A",
     "a very long entry that is not one and does not fit in the buffer the caller gave for it"};
 static void spec_of(char *s, size_t size) {
     size_t n = 0; s[0] = 0;
@@ -44,6 +45,13 @@ static void same_stick(int32_t a, int32_t b, const char *which, long i) {
 }
 
 int main(void) {
+    // The old parser only skips leading spaces. Give it the equivalent unpadded map.
+    nxin_map old_map;
+    PnGamepadMap map;
+    char old_bad[64], bad[64];
+    int old_count = nxin_map_parse(&old_map, "DPAD_UP=UP,BUTTON_A=NONE,BUTTON_B=bad", old_bad, sizeof old_bad);
+    int count = pn_hz_gamepad_map_parse(&map, "DPAD_UP=UP ,\t,\rBUTTON_A = NONE\n,BUTTON_B=bad", bad, sizeof bad);
+    SAME(count == old_count && same_map(&old_map, &map) && !strcmp(old_bad, bad), "map with whitespace");
     for (unsigned i = 0; i < 16; i++) SAME(!strcmp(nxin_switch_names[i], pn_hz_gamepad_button_name(i)), "name %u", i);
     SAME(!pn_hz_gamepad_button_name(16), "a 17th name");
     for (long i = 0; i < 1500000; i++) {
