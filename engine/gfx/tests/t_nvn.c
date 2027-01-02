@@ -593,7 +593,7 @@ int main(void) {
 
     // 6. Sync / window / present
     NVNsync s1, s2; P(nvnSyncInitialize)(&s1, &dev); P(nvnSyncInitialize)(&s2, &dev);
-    EXPECT("wait on an unfenced sync with zero timeout = timeout (2)", 2, P(nvnSyncWait)(&s1, 0));
+    EXPECT("wait on an unfenced sync with zero timeout = failed (3)", 3, P(nvnSyncWait)(&s1, 0));
     P(nvnQueueFenceSync)(&q, &s1, NVN_SYNC_CONDITION_ALL_GPU_COMMANDS_COMPLETE, 0);
     EXPECT("wait after fence = already signaled (0)", 0, P(nvnSyncWait)(&s1, 0));
     // a sync pointer below 0x10000 is no sync object (a NULL sync): the three sync calls pass without reading or writing it, each is counted, and a real sync is not

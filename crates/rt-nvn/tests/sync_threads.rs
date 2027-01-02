@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const ALREADY: c_int = 0;
 const SATISFIED: c_int = 1;
 const EXPIRED: c_int = 2;
+const FAILED: c_int = 3;
 const ENDLESS: u64 = u64::MAX;
 
 /// The last fence given out, the last one released at a frame's tail, and the last one the GPU is through with.
@@ -165,9 +166,9 @@ fn a_wait_ends_with_its_timeout() {
         assert!(from.elapsed() >= Duration::from_millis(5));
     }
     let never = Shared::new(PnNvnSync::UNFENCED, 0);
-    assert_eq!(never.wait(0), EXPIRED, "a poll");
-    assert_eq!(never.wait(1), ALREADY);
-    assert_eq!(never.wait(ENDLESS), ALREADY);
+    assert_eq!(never.wait(0), FAILED, "a poll");
+    assert_eq!(never.wait(1), FAILED);
+    assert_eq!(never.wait(ENDLESS), FAILED);
     moved(|m| m.done = fence);
 }
 
@@ -237,7 +238,10 @@ fn many_threads_find_their_fences_done() {
                             0 => unsafe { pn_nvn_sync_fence(std::ptr::null(), common.at(), 0) },
                             1 => common.0.store(0, Relaxed),
                             2 => common.1.store(PnNvnSync::UNFENCED, Relaxed),
-                            _ => assert_ne!(common.wait(ENDLESS), EXPIRED),
+                            _ => assert!(matches!(
+                                common.wait(ENDLESS),
+                                ALREADY | SATISFIED | FAILED
+                            )),
                         }
                     }
                 })

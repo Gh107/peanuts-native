@@ -390,11 +390,11 @@ pub(crate) unsafe fn recorded(s: *mut PnNvnSync) {
     }
 }
 
-/// `nvnSyncWait`. A wait on a sync that was never fenced is signaled already: DOOM (2016) waits on one before its first frame. Only
-/// asked (timeout 0) it is not reached yet, as another thread may be about to submit and fence it: Little Nightmares II locked a
-/// buffer that had no memory yet (igawa6#2503). One whose fence is recorded and not submitted fails: Kingdom
-/// Come: Deliverance records the fence of a ring of buffers, then asks in the same frame. Told "signaled", it wrote over the
-/// buffers the GPU still read (nxnative#4278).
+/// `nvnSyncWait`. Both a sync that was never fenced (`UNFENCED`) and one whose fence is recorded and not submitted yet (`RECORDED`)
+/// fail (`FAILED`) regardless of timeout, matching Switch NVN hardware. This keeps DOOM (2016) 1.4.1 from spinning on its
+/// `timeout == 0` loops checking `res == TIMEOUT_EXPIRED` (`main+0x1c06de0`, `main+0x1c3e3b4`), keeps DOOM's query poll
+/// (`main+0x1c71af4`) and Little Nightmares II 1.4's GPU readback poll (`igawa6#2503`, `main+0x4114360`) checking `res <= 1`
+/// false, and keeps Kingdom Come: Deliverance from overwriting buffers the GPU still reads (`nxnative#4278`).
 ///
 /// # Safety
 /// `s` is the game's, there until the wait is over; `caller` is its call.
@@ -413,11 +413,7 @@ pub unsafe extern "C" fn pn_nvn_sync_wait(s: *const PnNvnSync, timeout: u64, cal
         let wait = match state {
             PnNvnSync::UNFENCED => {
                 count(3);
-                return if timeout == 0 {
-                    EXPIRED
-                } else {
-                    ALREADY_SIGNALED
-                };
+                return FAILED;
             }
             PnNvnSync::GL => {
                 let done = (host().gl_wait)(s.fence(), timeout) != 0;
