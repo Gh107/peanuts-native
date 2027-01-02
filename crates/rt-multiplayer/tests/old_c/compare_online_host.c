@@ -152,7 +152,14 @@ static void sockets(void) {
     guest_sa a = at("127.0.0.1", 0), any = at("0.0.0.0", 0); unsigned char six[28] = {28, 28};
     CALL(pn_sk2_Bind(u, NULL, 0)); CALL(pn_sk2_Bind(u, &a, 7)); CALL(pn_sk2_Bind(u, six, sizeof six)); CALL(pn_sk2_Bind(u, &a, 8)); CALL(pn_sk2_Bind(u, &a, sizeof a)); CALL(pn_sk2_Bind(nb2, &any, sizeof any));
     a = at("127.0.0.1", bound(u)); CALL(pn_sk2_Bind(nb, &(guest_sa){16, 2, {0, 0}, {1, 1, 1, 1}, {0}}, 16));   // not an address of this computer
-    for (unsigned room = 0; room <= 20; room += 4) { guest_sa b[2]; memset(b, 0xee, sizeof b); unsigned n = room; CALL(pn_sk2_GetSockName(u, b, &n)); b[0].port[0] = b[0].port[0] == 0xee ? 0 : 1; b[0].port[1] = 0; say_sa("name", b, n); }
+    for (unsigned room = 0; room <= 20; room += 4) {
+        guest_sa b[2]; memset(b, 0xee, sizeof b); unsigned n = room;
+        CALL(pn_sk2_GetSockName(u, b, &n));
+        // The assigned port can itself start with 0xee. Check both bytes against the bound address.
+        MUST(port_of(b) == (room >= 4 ? port_of(&a) : 0xeeee));
+        if (room < 4) memset(b[0].port, 0, sizeof b[0].port);
+        say_sa("name", b, n);
+    }
     CALL(pn_sk2_GetSockName(u, NULL, NULL)); { guest_sa b; unsigned n = sizeof b; CALL(pn_sk2_GetPeerName(u, &b, &n)); }
 
     SAY("== datagrams");
