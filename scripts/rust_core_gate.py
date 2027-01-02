@@ -114,6 +114,7 @@ UNITTEST_MODULES = [
     "tests/test_pnk_trust.py",
     "tests/test_track_e_split.py",
     "tests/test_testlab_corpus.py",
+    "packer/tests/test_android_official_turnip.py",
     "packer/tests/test_android_readiness.py",
     "packer/tests/test_android_recommend.py",
     "packer/tests/test_android_stop_paths.py",

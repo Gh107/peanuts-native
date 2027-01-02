@@ -1,0 +1,858 @@
+{
+  "schemaVersion": 1,
+  "project": "peanuts-turnip",
+  "license": "GPL-3.0-only",
+  "vendor": "Mesa",
+  "libName": "vulkan.ad0xxx.so",
+  "packageVersion": "T14",
+  "mesaVersion": "27.0.0-devel",
+  "mesaCommit": "9ddc34c6b1872ddea769f217ca4b92910cae7362",
+  "ndk": "r28c",
+  "drivers": [
+    {
+      "id": "a6xx-opt",
+      "target": "a6xx-opt",
+      "peanutsContract": 1,
+      "name": "Peanuts-T14-a6xx",
+      "file": "Peanuts-T14-a6xx.zip",
+      "vendor": "Mesa",
+      "driverVersion": "T14",
+      "packageVersion": "T14",
+      "minApi": 31,
+      "generations": [
+        "a6xx"
+      ],
+      "chips": [
+        "612",
+        "615",
+        "616",
+        "618",
+        "619",
+        "620",
+        "630",
+        "640",
+        "642",
+        "642L",
+        "643",
+        "644",
+        "650",
+        "660",
+        "680",
+        "690"
+      ],
+      "deviceMask": "adreno-6xx",
+      "matches": [
+        "Adreno 612",
+        "Adreno 615",
+        "Adreno 616",
+        "Adreno 618",
+        "Adreno 619",
+        "Adreno 620",
+        "Adreno 630",
+        "Adreno 640",
+        "Adreno 642",
+        "Adreno 643",
+        "Adreno 644",
+        "Adreno 650",
+        "Adreno 660",
+        "Adreno 680",
+        "Adreno 690",
+        "Snapdragon 845",
+        "Snapdragon 855",
+        "Snapdragon 865",
+        "Snapdragon 870",
+        "Snapdragon 888"
+      ],
+      "sha256": "8d1fd7d43ac113678ae5dd822b83051cf57251348876a40dc0ee5579137f0029",
+      "sizeBytes": 2669056,
+      "tuBuildId": "3ce81d42e3e3df7c",
+      "pgoMode": "off",
+      "novs": false,
+      "capabilities": {
+        "supportsQueryWaitSkip": true,
+        "supportsHostPtrImport": true,
+        "pageAligned16k": true,
+        "staticLibcxx": true,
+        "strictIeeeFp": true,
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      },
+      "recommendedEnv": {
+        "a610-a619": {
+          "chips": [
+            "610",
+            "612",
+            "615",
+            "616",
+            "618",
+            "619"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform,sysmem",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a630-a640": {
+          "chips": [
+            "620",
+            "630",
+            "640",
+            "642",
+            "642L",
+            "643",
+            "644"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a650-a660": {
+          "chips": [
+            "650",
+            "660",
+            "680",
+            "690"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a6xx": {
+          "chips": [
+            "610",
+            "612",
+            "615",
+            "616",
+            "618",
+            "619",
+            "620",
+            "630",
+            "640",
+            "642",
+            "642L",
+            "643",
+            "644",
+            "650",
+            "660",
+            "680",
+            "690"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "610",
+              "612",
+              "615",
+              "616",
+              "618",
+              "619"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "notes": "Parts with compact GMEM can benefit from sysmem rendering under high render-target pressure to avoid excessive binning overhead."
+          }
+        }
+      }
+    },
+    {
+      "id": "a7xx-opt",
+      "target": "a7xx-opt",
+      "peanutsContract": 1,
+      "name": "Peanuts-T14-a7xx",
+      "file": "Peanuts-T14-a7xx.zip",
+      "vendor": "Mesa",
+      "driverVersion": "T14",
+      "packageVersion": "T14",
+      "minApi": 31,
+      "generations": [
+        "a7xx"
+      ],
+      "chips": [
+        "720",
+        "722",
+        "725",
+        "730",
+        "732",
+        "735",
+        "740",
+        "750",
+        "753"
+      ],
+      "deviceMask": "adreno-7xx",
+      "matches": [
+        "Adreno 720",
+        "Adreno 722",
+        "Adreno 725",
+        "Adreno 730",
+        "Adreno 732",
+        "Adreno 735",
+        "Adreno 740",
+        "Adreno 750",
+        "Adreno 753",
+        "8 Gen 1",
+        "8 Gen 2",
+        "8 Gen 3",
+        "8s Gen 3",
+        "7+ Gen 2",
+        "7+ Gen 3"
+      ],
+      "sha256": "1b3a026791314ea6a44a913a5a715b27bbd3881e3c72294499eb8cff61b56ade",
+      "sizeBytes": 2671048,
+      "tuBuildId": "968d75cdf24d5881",
+      "pgoMode": "off",
+      "novs": false,
+      "capabilities": {
+        "supportsQueryWaitSkip": true,
+        "supportsHostPtrImport": true,
+        "pageAligned16k": true,
+        "staticLibcxx": true,
+        "strictIeeeFp": true,
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      },
+      "recommendedEnv": {
+        "a710-a722": {
+          "chips": [
+            "710",
+            "720",
+            "722"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a730": {
+          "chips": [
+            "725",
+            "730",
+            "732",
+            "735"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a740": {
+          "chips": [
+            "740"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a750": {
+          "chips": [
+            "750",
+            "753"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "a7xx-pgo-pgo-use",
+      "target": "a7xx-pgo",
+      "peanutsContract": 1,
+      "name": "Peanuts-T14-7pgo",
+      "file": "Peanuts-T14-a7xx-pgo.zip",
+      "vendor": "Mesa",
+      "driverVersion": "T14",
+      "packageVersion": "T14",
+      "minApi": 31,
+      "generations": [
+        "a7xx"
+      ],
+      "chips": [
+        "725",
+        "730",
+        "732",
+        "735",
+        "740",
+        "750",
+        "753"
+      ],
+      "deviceMask": "adreno-725|adreno-730|adreno-732|adreno-735|adreno-740|adreno-750|adreno-753",
+      "matches": [
+        "Adreno 725",
+        "Adreno 730",
+        "Adreno 732",
+        "Adreno 735",
+        "Adreno 740",
+        "Adreno 750",
+        "Adreno 753",
+        "8 Gen 1",
+        "8 Gen 2",
+        "8 Gen 3"
+      ],
+      "sha256": "6cd2bfd8321c60bcaacb7f40016484044d16c96108dc0d7ebf66310736669cb0",
+      "sizeBytes": 2985421,
+      "tuBuildId": "b46668820a387963",
+      "pgoMode": "use",
+      "novs": false,
+      "capabilities": {
+        "supportsQueryWaitSkip": true,
+        "supportsHostPtrImport": true,
+        "pageAligned16k": true,
+        "staticLibcxx": true,
+        "strictIeeeFp": true,
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      },
+      "recommendedEnv": {
+        "a730": {
+          "chips": [
+            "725",
+            "730",
+            "732",
+            "735"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a740": {
+          "chips": [
+            "740"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a750": {
+          "chips": [
+            "750",
+            "753"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        }
+      }
+    },
+    {
+      "id": "a8xx-gen8",
+      "target": "a8xx-gen8",
+      "peanutsContract": 1,
+      "name": "Peanuts-T14-a8xx",
+      "file": "Peanuts-T14-a8xx.zip",
+      "vendor": "Mesa",
+      "driverVersion": "T14",
+      "packageVersion": "T14",
+      "minApi": 34,
+      "generations": [
+        "a8xx"
+      ],
+      "chips": [
+        "810",
+        "812",
+        "825",
+        "829",
+        "830",
+        "830v1",
+        "831",
+        "840",
+        "845",
+        "850"
+      ],
+      "deviceMask": "adreno-8xx",
+      "matches": [
+        "Adreno 8",
+        "a8xx",
+        "Gen8",
+        "8 Elite",
+        "8s Gen 4"
+      ],
+      "sha256": "d11221ab60f574fa386df02217d5370350411a7bfc11491eef90094b5a6b472e",
+      "sizeBytes": 2669796,
+      "tuBuildId": "9ceffee40cb1f1dd",
+      "pgoMode": "off",
+      "novs": false,
+      "capabilities": {
+        "supportsQueryWaitSkip": true,
+        "supportsHostPtrImport": true,
+        "pageAligned16k": true,
+        "staticLibcxx": true,
+        "strictIeeeFp": true,
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": false,
+        "a7xxSubvec4UboLdc": false,
+        "smallGmemSysmem": true
+      },
+      "recommendedEnv": {
+        "a810-a829": {
+          "chips": [
+            "810",
+            "812",
+            "825",
+            "829"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform,sysmem",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "810",
+              "812",
+              "829"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "notes": "A810, A812, and A829 default to sysmem rendering to prevent GMEM overflow and flicker."
+          }
+        },
+        "a830-a840": {
+          "chips": [
+            "830",
+            "830v1",
+            "831",
+            "840",
+            "845",
+            "850"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a8xx": {
+          "chips": [
+            "810",
+            "812",
+            "825",
+            "829",
+            "830",
+            "830v1",
+            "831",
+            "840",
+            "845",
+            "850"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "810",
+              "812",
+              "829"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "FD_DEV_FEATURES": "",
+            "notes": "Small-GMEM Gen8 parts (A810, A812, A829) default to sysmem rendering to avoid tile-memory overflows and GMEM thrashing."
+          }
+        }
+      }
+    },
+    {
+      "id": "universal",
+      "target": "universal",
+      "peanutsContract": 1,
+      "name": "Peanuts-T14-univ",
+      "file": "Peanuts-T14-universal.zip",
+      "vendor": "Mesa",
+      "driverVersion": "T14",
+      "packageVersion": "T14",
+      "minApi": 31,
+      "generations": [
+        "a6xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "chips": [
+        "610",
+        "612",
+        "615",
+        "616",
+        "618",
+        "619",
+        "620",
+        "630",
+        "640",
+        "642",
+        "642L",
+        "643",
+        "644",
+        "650",
+        "660",
+        "680",
+        "690",
+        "710",
+        "720",
+        "722",
+        "725",
+        "730",
+        "732",
+        "735",
+        "740",
+        "750",
+        "753",
+        "810",
+        "812",
+        "825",
+        "829",
+        "830",
+        "830v1",
+        "831",
+        "840",
+        "845",
+        "850"
+      ],
+      "deviceMask": "adreno-6xx|adreno-7xx|adreno-8xx",
+      "matches": [
+        "Adreno 6",
+        "Adreno 7",
+        "Adreno 8",
+        "a6xx",
+        "a7xx",
+        "a8xx"
+      ],
+      "sha256": "fe16bf66f9a1ca2c67b358b6fc412e98831831a975bf15f8c5748dd046a4bba5",
+      "sizeBytes": 2804387,
+      "tuBuildId": "00f2af1da7af39f7",
+      "pgoMode": "off",
+      "novs": false,
+      "capabilities": {
+        "supportsQueryWaitSkip": true,
+        "supportsHostPtrImport": true,
+        "pageAligned16k": true,
+        "staticLibcxx": true,
+        "strictIeeeFp": true,
+        "kgslPowerConstraint": true,
+        "contextOnlyPowerConstraint": true,
+        "zeroSubmitPresent": true,
+        "hostPtrImport": true,
+        "oqBatchWfi": true,
+        "envCacheUuid": true,
+        "sysmemResolveSkip": false,
+        "autotuneHysteresis": true,
+        "lmkdHeapReserve": true,
+        "novsDefault": false,
+        "retiredTsCache": true,
+        "a7xxBrOnlyRb": true,
+        "a7xxSubvec4UboLdc": true,
+        "smallGmemSysmem": true
+      },
+      "recommendedEnv": {
+        "a610-a619": {
+          "chips": [
+            "610",
+            "612",
+            "615",
+            "616",
+            "618",
+            "619"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform,sysmem",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a630-a640": {
+          "chips": [
+            "620",
+            "630",
+            "640",
+            "642",
+            "642L",
+            "643",
+            "644"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a650-a660": {
+          "chips": [
+            "650",
+            "660",
+            "680",
+            "690"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a6xx": {
+          "chips": [
+            "610",
+            "612",
+            "615",
+            "616",
+            "618",
+            "619",
+            "620",
+            "630",
+            "640",
+            "642",
+            "642L",
+            "643",
+            "644",
+            "650",
+            "660",
+            "680",
+            "690"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "8",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "610",
+              "612",
+              "615",
+              "616",
+              "618",
+              "619"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "notes": "Parts with compact GMEM can benefit from sysmem rendering under high render-target pressure to avoid excessive binning overhead."
+          }
+        },
+        "a710-a722": {
+          "chips": [
+            "710",
+            "720",
+            "722"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a730": {
+          "chips": [
+            "725",
+            "730",
+            "732",
+            "735"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a740": {
+          "chips": [
+            "740"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "10",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a750": {
+          "chips": [
+            "750",
+            "753"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          }
+        },
+        "a810-a829": {
+          "chips": [
+            "810",
+            "812",
+            "825",
+            "829"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform,sysmem",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "810",
+              "812",
+              "829"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "notes": "A810, A812, and A829 default to sysmem rendering to prevent GMEM overflow and flicker."
+          }
+        },
+        "a830-a840": {
+          "chips": [
+            "830",
+            "830v1",
+            "831",
+            "840",
+            "845",
+            "850"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "0"
+          }
+        },
+        "a8xx": {
+          "chips": [
+            "810",
+            "812",
+            "825",
+            "829",
+            "830",
+            "830v1",
+            "831",
+            "840",
+            "845",
+            "850"
+          ],
+          "env": {
+            "FD_DEV_FEATURES": "",
+            "TU_DEBUG": "noconform",
+            "IR3_OPT_MAX_ITERS": "12",
+            "TU_OQ_WFI": "0",
+            "TU_UBO_SUBVEC4_LDC": "1"
+          },
+          "smallGmemOverrides": {
+            "chips": [
+              "810",
+              "812",
+              "829"
+            ],
+            "TU_DEBUG": "noconform,sysmem",
+            "FD_DEV_FEATURES": "",
+            "notes": "Small-GMEM Gen8 parts (A810, A812, A829) default to sysmem rendering to avoid tile-memory overflows and GMEM thrashing."
+          }
+        }
+      }
+    }
+  ],
+  "generatedAt": "2027-01-01T18:57:29Z"
+}
