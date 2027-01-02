@@ -6,6 +6,7 @@ static int has_image, held;
 static pool_t sparse;
 static pthread_mutex_t vka_rs_mu = PTHREAD_MUTEX_INITIALIZER;
 static int vka_ok(void) { return 1; }
+static int vka_hung(void) { return 0; }
 static vka_img *vka_tex_acquire(uint64_t serial) { put(30); put64(serial); return has_image ? held++, &image : NULL; }
 static void vka_tex_drop(vka_img *im) { held--; }
 static int vka_img_lv(const vka_img *im, uint32_t *lv) { return *lv < im->base || *lv - im->base >= im->levels ? 0 : (*lv -= im->base, 1); }

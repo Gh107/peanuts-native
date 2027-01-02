@@ -27,7 +27,7 @@ BASE = 'b300d34973'
 def program(new: bool) -> str:
     """The file to compile"""
     path = f'{VKA}/vka_tex.c'
-    tex = (ROOT / path).read_text(encoding='utf-8') if new else \
+    tex = (ROOT / path).read_text(encoding='utf-8').replace('pn_vkb_rb_written_locked(', 'rb_written_locked(') if new else \
         subprocess.run(['git', 'show', f'{BASE}:{path}'], cwd=ROOT, capture_output=True, check=True).stdout.decode('utf-8')
     before, inputs = (HERE / 'writes.c').read_text(encoding='utf-8').split('// ---- INPUTS\n')
     treg = 'typedef struct { tex_t t; view_t v; uint8_t has_v, img;'

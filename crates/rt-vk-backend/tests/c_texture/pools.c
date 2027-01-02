@@ -70,6 +70,7 @@ static void buffer_registered(int id) {
 static uint64_t pool_fence = 1, pool_done;
 static uint64_t vka_done(void) { return pool_done; }
 static uint64_t vka_fence_last(void) { return pool_fence; }
+static uint64_t vka_fence_queued(void) { return pool_fence; }
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
 #define PN_MEM_SH_IF(on, ...)
 #define TEX_CFG_U32(f, def) (asked.f)
