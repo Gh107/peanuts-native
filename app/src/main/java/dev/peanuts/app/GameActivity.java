@@ -862,13 +862,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String[] denv = Readiness.gameEnv(genv, PROTECTED);
         readinessEnv = denv.length;
         probedChoice = probedChoice(denv, id);
-        GpuDriver.Info pickedForBoot = GpuDriver.selected(this, id, driverFallbackId());
-        if (pickedForBoot != null
-                && pickedForBoot.dir.getName().startsWith(OfficialTurnipStore.OFFICIAL_DIR_PREFIX)
-                && !officialPendingMarked) {
-            officialPendingMarked = true;
-            OfficialTurnipStore.markPending(this, id);
-        }
         overlay.setText(getIntent().getStringExtra("name") + ": checking this phone's GPU…");
         final boolean[] answered = {false};
         Runnable decide = () -> {   // on the UI thread, once: with the facts, or without them after READINESS_WAIT_MS
@@ -887,12 +880,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private String probedChoice(String[] denv, String id) {
         String line = GameLaunchPolicy.lastEnvEntry(denv, "DM_VK_DRIVER=");
         GpuDriver.Info i = GpuDriver.selected(this, id, driverFallbackId());
+        officialGuard.markPendingIfOfficial(this, id, i);
         String own = i == null ? null : "DM_VK_DRIVER=" + i.dir.getPath();
         return Recommend.probedChoice(line, own, i == null ? Recommend.SYSTEM : i.dir.getName());
     }
     private volatile boolean probeDone;
     private volatile String driverRuns;   // the driver this game runs on, as the start-up check saw it (the overlay, the preparing screen); null: the system's, with no name known
-    private boolean officialPendingMarked, officialCleanMarked;
+    private final OfficialTurnipStore.LaunchGuard officialGuard = new OfficialTurnipStore.LaunchGuard();
 
     private List<String> quietEnv(File f) { return GameLaunchPolicy.readEnvFileQuiet(f); }
 
@@ -908,19 +902,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         rChecks = l;
         readinessLine = Readiness.summary(id, f, l);
         GpuDriver.Info picked = GpuDriver.selected(this, id, driverFallbackId());
-        String pickedDir = picked == null ? null : picked.dir.getName();
-        String pickedLabel = picked == null ? null : picked.label(), system = Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM));
-        driverRuns = Readiness.running(f, pickedDir, pickedLabel, system);
-        String ran = Readiness.customRuns(f, pickedLabel, system);
-        boolean pickedIsOfficial = pickedDir != null
-                && pickedDir.startsWith(OfficialTurnipStore.OFFICIAL_DIR_PREFIX);
-        if (pickedIsOfficial && !officialPendingMarked) {
-            officialPendingMarked = true;
-            OfficialTurnipStore.markPending(this, id);
-        }
-        boolean official = pickedIsOfficial && Readiness.tag(pickedDir).equals(ran);
-        dev.peanuts.overlay.Hud.driver(driverRuns, official);   // PEANUTS: the overlay's DRV row
-        if (pickedIsOfficial && "".equals(ran)) OfficialTurnipStore.markFailure(this);
+        String pickedDir = picked == null ? null : picked.dir.getName(), ran = officialGuard.finishReadiness(this, id, f, picked, Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)), s -> driverRuns = s);
+        dev.peanuts.overlay.Hud.driver(driverRuns, pickedDir != null && pickedDir.startsWith(OfficialTurnipStore.OFFICIAL_DIR_PREFIX) && Readiness.tag(pickedDir).equals(ran));
         if (ran != null) ExitWatch.driver(ran);
         ExitWatch.card(driverFallbackId());
         // PEANUTS begin: a known bad driver build (KnownDrivers) on this GPU, by the driver's own driverInfo (else the launcher's pick's meta.json): one [RED] line
@@ -1392,13 +1375,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
 
     private void end() {
-        if (dev.peanuts.ui.StartCover.stoppedItself()) {
-            OfficialTurnipStore.markFailure(this);
-            ExitWatch.died();
-        } else {
-            OfficialTurnipStore.markClean(this);
-            ExitWatch.stopped();
-        }
+        if (OfficialTurnipStore.onEnd(this, dev.peanuts.ui.StartCover.stoppedItself())) ExitWatch.died();
+        else ExitWatch.stopped();
         backToFrontend();
         finish();
         // On its own handler: onDestroy clears ui's callbacks
@@ -1600,13 +1578,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         try {
             GameLaunchPolicy.TailRead r = GameLaunchPolicy.readLogTail(log, tailSeen, drawing);
             tailSeen = r.newSeen;
-            if (r.firstFrameSeen) {
-                drawing = true;   // PEANUTS: [vk] fps: counted at each present (rt-framegen), also a guest Vulkan game's
-                if (officialPendingMarked && !officialCleanMarked) {
-                    officialCleanMarked = true;
-                    OfficialTurnipStore.markClean(this);
-                }
-            }
+            if (r.firstFrameSeen) { drawing = true; officialGuard.markFirstFrame(this); }   // PEANUTS: [vk] fps: counted at each present (rt-framegen), also a guest Vulkan game's
             String text = r.rawText;
             long from = r.fromOffset;
             if (LogDigest.runFailed(text, from > 0)) failed = true;   // PEANUTS(upstream-candidate): not a game's own "[game] … FATAL" line (LogDigest.runFailed)

@@ -631,6 +631,53 @@ public final class OfficialTurnipStore {
         }
     }
 
+    /** Per-launch tracker keeping official Turnip pending/clean/failure bookkeeping out of GameActivity. */
+    public static final class LaunchGuard {
+        private boolean pendingMarked;
+        private boolean cleanMarked;
+
+        public boolean markPendingIfOfficial(Context c, String titleId, GpuDriver.Info picked) {
+            boolean isOfficial = picked != null
+                    && picked.dir.getName().startsWith(OFFICIAL_DIR_PREFIX);
+            if (isOfficial && !pendingMarked) {
+                pendingMarked = true;
+                markPending(c, titleId);
+            }
+            return isOfficial;
+        }
+
+        public String finishReadiness(
+                Context c,
+                String titleId,
+                java.util.Map<String, String> facts,
+                GpuDriver.Info picked,
+                String system,
+                java.util.function.Consumer<String> onDriverRuns) {
+            String pickedDir = picked == null ? null : picked.dir.getName();
+            String pickedLabel = picked == null ? null : picked.label();
+            String runs = Readiness.running(facts, pickedDir, pickedLabel, system);
+            onDriverRuns.accept(runs);
+            String ran = Readiness.customRuns(facts, pickedLabel, system);
+            boolean pickedIsOfficial = markPendingIfOfficial(c, titleId, picked);
+            if (pickedIsOfficial && "".equals(ran)) markFailure(c);
+            return ran;
+        }
+
+        public void markFirstFrame(Context c) {
+            if (pendingMarked && !cleanMarked) {
+                cleanMarked = true;
+                markClean(c);
+            }
+        }
+    }
+
+    /** Records failure or clean stop at GameActivity teardown and returns {@code died}. */
+    public static boolean onEnd(Context c, boolean died) {
+        if (died) markFailure(c);
+        else markClean(c);
+        return died;
+    }
+
     private static void unpackFlat(File zipFile, File staging, String requiredLib) throws IOException {
         try (InputStream fin = new FileInputStream(zipFile); ZipInputStream z = new ZipInputStream(fin)) {
             ZipEntry e;
