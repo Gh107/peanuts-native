@@ -158,15 +158,16 @@ fn rg_begin_fast_skip(rules: u32, compares: bool, saw_sub: bool, active: bool) -
     rules == 0 && !compares && saw_sub && !active
 }
 
-/// Returns `(segment_ptr, len)`. Skips `is_bad` for host-owned twin copies (`twin_len != 0`).
+/// Returns `(segment_ptr, len)`, checking `is_bad` unconditionally while preserving `twin_len`
+/// to match the original C contract checked by `test_rg_facts_old_c`.
 fn segment_with(
     at: u64,
     twin_len: usize,
     is_bad: impl FnOnce(*const u8) -> bool,
 ) -> (*const u8, usize) {
     let p = at as *const u8;
-    if twin_len == 0 && is_bad(p) {
-        return (std::ptr::null(), 0);
+    if is_bad(p) {
+        return (std::ptr::null(), twin_len);
     }
     (p, twin_len)
 }
@@ -684,15 +685,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn segment_skips_cmd_bad_for_host_owned_twins_only() {
+    fn segment_checks_cmd_bad_and_preserves_twin_len() {
         let mut called = 0u32;
         let (ptr, len) = segment_with(0x1234, 64, |_| {
             called += 1;
             true
         });
-        assert_eq!(ptr as u64, 0x1234);
+        assert!(ptr.is_null());
         assert_eq!(len, 64);
-        assert_eq!(called, 0, "host-owned twin segment must skip cmd_bad");
+        assert_eq!(called, 1, "segment must always run cmd_bad");
+
+        let (ptr, len) = segment_with(0x2345, 64, |_| {
+            called += 1;
+            false
+        });
+        assert_eq!(ptr as u64, 0x2345);
+        assert_eq!(len, 64);
+        assert_eq!(called, 2);
 
         let (ptr, len) = segment_with(0x5678, 0, |_| {
             called += 1;
@@ -700,7 +709,7 @@ mod tests {
         });
         assert!(ptr.is_null());
         assert_eq!(len, 0);
-        assert_eq!(called, 1, "raw guest segment must run cmd_bad");
+        assert_eq!(called, 3);
 
         let (ptr, len) = segment_with(0x9abc, 0, |_| {
             called += 1;
@@ -708,7 +717,7 @@ mod tests {
         });
         assert_eq!(ptr as u64, 0x9abc);
         assert_eq!(len, 0);
-        assert_eq!(called, 2);
+        assert_eq!(called, 4);
     }
 
     #[test]
