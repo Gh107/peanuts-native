@@ -28,8 +28,15 @@ static char *text(const char *path) {
 static void same_files(const char *suffix) {
     char a[700], b[700];
     snprintf(a, sizeof a, "%s/old-%d.tsv%s", dir, pid, suffix); snprintf(b, sizeof b, "%s/new-%d.tsv%s", dir, pid, suffix);
-    for (int i = 0; i < 500 && (access(a, R_OK) || access(b, R_OK)); i++) usleep(10000);
-    usleep(50000);   // the snapshot thread has made the file, and now writes it
+    // The snapshot writers create their files before filling them. SVC 255 is the final row in both.
+    if (*suffix) {
+        for (int i = 0; i < 500; i++) {
+            if (!access(a, R_OK) && !access(b, R_OK) &&
+                strstr(text(a), "SVC\t0xff\t1\n") && strstr(text(b), "SVC\t0xff\t1\n")) break;
+            usleep(10000);
+        }
+        CHECK(strstr(text(a), "SVC\t0xff\t1\n") && strstr(text(b), "SVC\t0xff\t1\n"));
+    }
     char *old = text(a), *new = text(b); CHECK(*old && !strcmp(old, new));
 }
 // Runs `what` in a child whose log goes to a file, and gives its wait status
@@ -81,14 +88,16 @@ static void compare(void) {
         CHECK(old[i] - old[0] == new[i] - new[0] && !memcmp(old[i], new[i], 24) && !memcmp(old[i] + 8, new[i] + 8, 8));
     }
     fflush(stderr); int err = dup(2); CHECK(freopen(log_old, "w", stderr));
+    // Freeze the counters for both asynchronous snapshots. The flush below compares the randomized calls.
+    hlecount_svc(255); pn_hz_count_svc(255);
     g_t0_ns = now_ns(); hlecount_seal(); uint32_t *x, *y; x = hlecount_wrap("HLE", "late", (void *)fn1); hlecount_wrap("HLE", "later", (void *)fn1);
     CHECK(freopen(log_new, "w", stderr));
     pn_hz_count_seal(0); y = pn_hz_count_wrap("HLE", "late", (void *)fn1); pn_hz_count_wrap("HLE", "later", (void *)fn1);
     CHECK((void *)x == (void *)fn1 && (void *)y == (void *)fn1 && strstr(text(log_old), "(late)") && !strcmp(text(log_old), text(log_new)));
     CHECK(freopen("/dev/null", "w", stderr));
+    same_files(".0.1"); same_files(".0.4s");
     for (int i = 0; i < 20000; i++) { int k = (int)rnd(N); if (fn[k]) { call(old[k], fn[k]); call(new[k], fn[k]); } }
     for (int i = 0; i < 5000; i++) { int s = (int)rnd(300) - 20; if (s == 5) continue; hlecount_svc(s); pn_hz_count_svc(s); }
-    same_files(".0.1"); same_files(".0.4s");
     for (int i = 0; i < 100; i++) { call(old[0], fn[0]); call(new[0], fn[0]); }
     hlecount_flush(); pn_hz_count_flush(); same_files("");
     dup2(err, 2); char path[700]; snprintf(path, sizeof path, "%s/new-%d.tsv", dir, pid); char *t = text(path);
