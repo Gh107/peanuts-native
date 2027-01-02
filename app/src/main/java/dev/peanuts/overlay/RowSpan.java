@@ -63,8 +63,17 @@ final class RowSpan extends ReplacementSpan {
         p.clearShadowLayer();   // the table has its own background (PillBg), as the pill
         if (label.isEmpty()) {   // the caption: centred, shortened with an ellipsis when it is wider than the row
             p.setColor(valueColor);
-            String v = android.text.TextUtils.ellipsize(value, new android.text.TextPaint(face(p, false)), right - left, android.text.TextUtils.TruncateAt.END).toString();
-            canvas.drawText(v, (left + right - p.measureText(v)) / 2f, y, p);
+            float iconRoom = icon >= 0 ? (IconSpan.SIDE + ICON_GAP) * size : 0f;
+            float maxText = Math.max(0f, (right - left) - iconRoom);
+            String v = android.text.TextUtils.ellipsize(value, new android.text.TextPaint(face(p, false)), maxText, android.text.TextUtils.TruncateAt.END).toString();
+            float total = iconRoom + p.measureText(v);
+            float startX = (left + right - total) / 2f;
+            if (icon >= 0) {
+                float side = IconSpan.SIDE * size;
+                IconSpan.draw(canvas, icon, valueColor, startX, y + (p.descent() + p.ascent()) / 2f, side);
+                startX += iconRoom;
+            }
+            canvas.drawText(v, startX, y, p);
             return;
         }
         if (icon >= 0) {

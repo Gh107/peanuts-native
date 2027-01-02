@@ -182,6 +182,19 @@ public final class OfficialTurnipJvmTest {
         check("gc blocked while game alive", !state.canGcOldDirs(true));
         check("gc allowed after clean launch and no game", state.canGcOldDirs(false));
 
+        // 15. stale_pending_reconciled_on_mark_pending_and_reconcile_pending
+        OfficialTurnipState crashState = new OfficialTurnipState();
+        crashState.swapTo("official-turnip-T14-a7xx-pgo", "T14", "a7xx-pgo", "abc");
+        crashState.markPending("0100152000022000", 100L);
+        crashState.markPending("0100152000022000", 200L);
+        eq("stale pending counted once", crashState.failCounts.get("T14:a7xx-pgo"), 1);
+        check("not demoted after one stale pending", !crashState.isDemoted("T14", "a7xx-pgo"));
+        check("reconcilePending demotes on second crash", crashState.reconcilePending());
+        check("demoted after reconcilePending", crashState.isDemoted("T14", "a7xx-pgo"));
+        eq("pendingTag cleared", crashState.pendingTag, "");
+        eq("pendingTarget cleared", crashState.pendingTarget, "");
+        check("second reconcilePending is no-op", !crashState.reconcilePending());
+
         // JSON state round-trip + bounds check
         OfficialTurnipState rt = OfficialTurnipState.fromJson(state.toJson());
         eq("rt activeDir", rt.activeDir, state.activeDir);

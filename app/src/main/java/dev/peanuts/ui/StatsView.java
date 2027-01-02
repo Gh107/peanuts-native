@@ -150,6 +150,7 @@ public final class StatsView extends FrameLayout {
         int gpuBusy = -1, gpuClock = -1, gpuCeiling = -1;
         long cpuCurKHz = -1, cpuMaxKHz = -1, cpuCapKHz = -1;
         String driverName;
+        boolean driverOfficial;
         int thermalStatus = -1, socTemp = SocTemp.NONE;
         float headroom = Float.NaN;
         int batLevel = -1, batMv = -1;
@@ -195,6 +196,7 @@ public final class StatsView extends FrameLayout {
     private LinearLayout card;
     private View sheet, dim, ember, live, thrDot;
     private TextView tile, name, driver, thrText, modeText, target, capUnit, capCaret, graphNote;   // target, capUnit, capCaret: the frame rate cap pill
+    private View drvPeanut;
     private TextView vLow, vCpu, vRam, vRun, vBat;
     private Num fps, pace, frame, gpu, soc, watts;
     private Meter mGpu, mCpu, mSoc, mBat, mRam;
@@ -324,6 +326,17 @@ public final class StatsView extends FrameLayout {
         pills.addView(livePill);
         driver = pillText(c, "");
         LinearLayout drvPill = pill(c, null, null);
+        drvPeanut = new View(c) {
+            @Override protected void onDraw(Canvas canvas) {
+                float side = Math.min(getWidth(), getHeight());
+                Hud.drawPeanutIcon(canvas, 0xFFFFFFFF, (getWidth() - side) / 2f, getHeight() / 2f, side);
+            }
+        };
+        int pSize = PUi.dp(c, 12);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(pSize, pSize);
+        pLp.rightMargin = PUi.dp(c, 4);
+        drvPeanut.setVisibility(View.GONE);
+        drvPill.addView(drvPeanut, pLp);
         drvPill.addView(driver);
         pills.addView(drvPill, gapLeft(c, 6));
         thrDot = dot(c, good);
@@ -877,6 +890,7 @@ public final class StatsView extends FrameLayout {
 
     private static void readSlowBg(Context c, DeviceStats device, ActivityManager.MemoryInfo memInfo, int pid, HwSample out) {
         out.driverName = Hud.driverName();
+        out.driverOfficial = Hud.driverOfficial();
         PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
         out.thermalStatus = pm != null ? pm.getCurrentThermalStatus() : -1;
         out.headroom = pm != null ? pm.getThermalHeadroom(10) : Float.NaN;
@@ -999,9 +1013,11 @@ public final class StatsView extends FrameLayout {
     }
 
     private void applySlow(HwSample s) {
-        String d = s.driverName;
+        String d = s.driverOfficial ? "Peanuts-Turnip" : s.driverName;
         setTextIfChanged(driver, d == null ? "" : d);
-        ((View) driver.getParent()).setVisibility(d == null || !shown.contains(StatsConfig.PILLS) ? View.GONE : View.VISIBLE);
+        View drvParent = (View) driver.getParent();
+        if (drvPeanut != null) drvPeanut.setVisibility(s.driverOfficial ? View.VISIBLE : View.GONE);
+        drvParent.setVisibility(d == null || !shown.contains(StatsConfig.PILLS) ? View.GONE : View.VISIBLE);
 
         if (!Float.isNaN(s.headroom)) SESSION.headroom = s.headroom;   // NaN when asked again within about a second: keep the last one
         SESSION.thermal = GameStats.throttle(s.thermalStatus, SESSION.headroom, Float.NaN);

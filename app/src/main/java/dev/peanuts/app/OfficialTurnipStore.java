@@ -228,7 +228,13 @@ public final class OfficialTurnipStore {
                     throw new IOException("meta.json names missing library: " + lib);
                 }
                 File backup = new File(root, DriverZip.REPLACED + OFFICIAL_DIR_PREFIX + safeTag + "-" + safeTarget);
-                if (backup.exists()) DriverZip.deleteTree(backup);
+                if (backup.exists()) {
+                    if (gameProcessAlive(c)) {
+                        backup = new File(root, DriverZip.REPLACED + OFFICIAL_DIR_PREFIX + safeTag + "-" + safeTarget + "-" + System.currentTimeMillis());
+                    } else {
+                        DriverZip.deleteTree(backup);
+                    }
+                }
                 boolean backedUp = false;
                 if (dest.exists()) {
                     if (!dest.isDirectory()) throw new IOException("destination is not a directory: " + dest);
@@ -286,6 +292,74 @@ public final class OfficialTurnipStore {
             return installed;
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    /** Marks the active official Turnip install as launching so a crash before clean stop increments its failure count. */
+    public static void markPending(Context c, String titleId) {
+        synchronized (LOCK) {
+            OfficialTurnipState state = loadState(c);
+            boolean hadStale = !state.pendingTag.isEmpty() && !state.pendingTarget.isEmpty();
+            if (state.activeDir.isEmpty()) {
+                if (!hadStale) return;
+                state.reconcilePending();
+            } else {
+                state.markPending(titleId, System.currentTimeMillis());
+            }
+            try {
+                saveState(c, state);
+            } catch (IOException ignored) {
+                // Non-fatal: failure tracking simply skips this launch.
+            }
+        }
+    }
+
+    /** Reconciles an unfinished pending launch left behind by a native crash when {@code :game} is no longer running. */
+    public static boolean reconcilePending(Context c) {
+        synchronized (LOCK) {
+            if (gameProcessAlive(c)) return false;
+            OfficialTurnipState state = loadState(c);
+            if (state.pendingTag.isEmpty() || state.pendingTarget.isEmpty()) return false;
+            boolean demoted = state.reconcilePending();
+            try {
+                saveState(c, state);
+            } catch (IOException ignored) {
+                // Non-fatal.
+            }
+            return demoted;
+        }
+    }
+
+    /** Records a clean exit for a pending official Turnip launch, clearing its failure count and unlocking GC. */
+    public static void markClean(Context c) {
+        synchronized (LOCK) {
+            OfficialTurnipState state = loadState(c);
+            if (state.pendingTag.isEmpty() || state.pendingTarget.isEmpty()) return;
+            state.markClean();
+            try {
+                saveState(c, state);
+            } catch (IOException ignored) {
+                // Non-fatal.
+            }
+        }
+    }
+
+    /** Records a crash for a pending official Turnip launch; auto-demotes {@code <tag>:<target>} after 2 failures. */
+    public static boolean markFailure(Context c) {
+        synchronized (LOCK) {
+            OfficialTurnipState state = loadState(c);
+            if (state.pendingTag.isEmpty() || state.pendingTarget.isEmpty()) return false;
+            boolean demoted = state.markFailure(state.pendingTag, state.pendingTarget);
+            state.pendingTag = "";
+            state.pendingTarget = "";
+            state.pendingTitleId = "";
+            state.pendingAtMs = 0L;
+            try {
+                saveState(c, state);
+            } catch (IOException ignored) {
+                // Non-fatal.
+            }
+            return demoted;
         }
     }
 

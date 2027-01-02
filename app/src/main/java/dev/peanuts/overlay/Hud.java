@@ -55,7 +55,10 @@ public final class Hud {
     private static final float GRAPH_LINE = 0.8f;
     private static final float GIB = 1024f * 1024f * 1024f;
 
+    static final String OFFICIAL_DRIVER_LABEL = "Peanuts-Turnip";
+    private static final int OFFICIAL_ICON_COLOR = 0xFFFFFFFF;
     private static volatile String driver;
+    private static volatile boolean driverOfficial;
     private static final float[] frames = new float[WINDOW];
 
     @SuppressWarnings("deprecation")
@@ -103,8 +106,26 @@ public final class Hud {
     /** The short driver name the DRV row shows, null before GameActivity set it (the second screen's stats page, dev.peanuts.ui.StatsView) */
     public static String driverName() { return driver; }
 
+    /** Whether the active driver is the managed Official Peanuts Turnip release. */
+    public static boolean driverOfficial() { return driverOfficial; }
+
+    /** Draws the monochrome peanut outline used beside Official Peanuts Turnip labels. */
+    public static void drawPeanutIcon(android.graphics.Canvas canvas, int color, float x, float cy, float side) {
+        IconSpan.draw(canvas, IconSpan.PEANUT, color, x, cy, side);
+    }
+
     /** The GPU driver's name for the DRV row (null: the system driver) */
     public static void driver(String label) {
+        driver(label, false);
+    }
+
+    /** The GPU driver's name for the DRV row; when {@code official} is true, shows {@code "Peanuts-Turnip"} with the white peanut icon. */
+    public static void driver(String label, boolean official) {
+        driverOfficial = official;
+        if (official) {
+            driver = OFFICIAL_DRIVER_LABEL;
+            return;
+        }
         String s = FrameStats.shortDriver(label);
         driver = s.isEmpty() ? "System" : s;
     }
@@ -200,7 +221,12 @@ public final class Hud {
                     FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow)));
         }
         String drv = driver;
-        if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
+        if (has.test("driver") && drv != null) {
+            Row r = new Row(2, "", drv);
+            if (driverOfficial) { r.icon = IconSpan.PEANUT; r.color = OFFICIAL_ICON_COLOR; }
+            else r.color = GREY;
+            rows.add(r);
+        }   // a centred caption (RowSpan), not counted in the width
         boolean hasGraph = false;
         for (Row r : rows) hasGraph |= r.hist != null;
         if (!hasGraph) graphOff();   // no trace in this block: the host paints none

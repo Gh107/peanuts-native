@@ -41,10 +41,23 @@ final class OfficialTurnipState {
     }
 
     void markPending(String titleId, long nowMs) {
+        if (!pendingTag.isEmpty() && !pendingTarget.isEmpty()) {
+            markFailure(pendingTag, pendingTarget);
+        }
         pendingTag = tag;
         pendingTarget = target;
         pendingTitleId = titleId == null ? "" : titleId;
         pendingAtMs = nowMs;
+    }
+
+    boolean reconcilePending() {
+        if (pendingTag.isEmpty() || pendingTarget.isEmpty()) return false;
+        boolean demoted = markFailure(pendingTag, pendingTarget);
+        pendingTag = "";
+        pendingTarget = "";
+        pendingTitleId = "";
+        pendingAtMs = 0L;
+        return demoted;
     }
 
     void markClean() {
