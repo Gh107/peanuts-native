@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! NVN2 task and mesh draws through compute (peanuts-docs/reference/rendering.md "Mesh draws through compute"), the Vulkan
 //! side that is not a draw: each task or mesh shader's compute form and vertex shader, the arena they write into and the
-//! helper passes (`memu/memu_setup.comp`, `memu/memu_dist.comp`). The draws are `vka_memu_draw.inc`'s.
+//! helper passes (`memu/memu_setup.comp`, `memu/memu_dist.comp`). The draws are `memu_batch.rs`'s.
 //!
 //! After the compute mesh emulation of Hokkaido (pavelgajdo/Hokkaido #569, its arena, and #642, its descriptor budget),
 //! which Banana Native brought to this host. GPL-3.0-or-later: `engine/gfx/vk_android/vka_memu_abi.h` has the notices in full.
@@ -38,7 +38,7 @@ unsafe extern "C" {
     // vka_dev.c
     fn vka_done() -> u64;
     safe fn vka_mem_grew(bytes: u64);
-    // vka_memu_draw.inc
+    // memu_batch.rs (kept extern so compare_memu_host.c can define its own counters)
     static vka_memu_n_cross: u64;
     static vka_memu_n_dropped: u64;
     static vka_memu_n_nbar: u64;
@@ -60,6 +60,15 @@ static vka_memu_n_draws: AtomicU64 = AtomicU64::new(0);
 static vka_memu_n_splits: AtomicU64 = AtomicU64::new(0);
 #[unsafe(no_mangle)]
 static vka_memu_n_skip: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn note_batch(draws: u64) {
+    vka_memu_n_batches.fetch_add(1, Relaxed);
+    vka_memu_n_draws.fetch_add(draws, Relaxed);
+}
+
+pub(super) fn note_skip() {
+    vka_memu_n_skip.fetch_add(1, Relaxed);
+}
 
 // ---------- The shaders' forms ----------
 
@@ -283,13 +292,16 @@ fn module_of(words: Result<Vec<u32>, String>) -> Result<u64, String> {
 
 /// The layout of a task or mesh shader; null: it cannot be drawn through compute (said in the log).
 #[unsafe(no_mangle)]
-extern "C" fn vka_memu_of(s: *mut PnVkbReplayShader) -> *const PnMemuLayout {
+pub(super) extern "C" fn vka_memu_of(s: *mut PnVkbReplayShader) -> *const PnMemuLayout {
     emulation(s).map_or(null(), |(_, l)| from_ref(l))
 }
 
 /// Its compute form, by GL depth; null: not made (said in the log).
 #[unsafe(no_mangle)]
-extern "C" fn vka_memu_cs_of(s: *mut PnVkbReplayShader, gl: c_int) -> *mut PnVkbReplayShader {
+pub(super) extern "C" fn vka_memu_cs_of(
+    s: *mut PnVkbReplayShader,
+    gl: c_int,
+) -> *mut PnVkbReplayShader {
     static REFUSED: Few = Few::new();
     let Some((e, layout)) = emulation(s) else {
         return null_mut();
@@ -339,7 +351,7 @@ extern "C" fn vka_memu_cs_of(s: *mut PnVkbReplayShader, gl: c_int) -> *mut PnVkb
 
 /// The vertex shader of a mesh shader's output; null: not made (said in the log).
 #[unsafe(no_mangle)]
-extern "C" fn vka_memu_vs_of(s: *mut PnVkbReplayShader) -> *mut PnVkbReplayShader {
+pub(super) extern "C" fn vka_memu_vs_of(s: *mut PnVkbReplayShader) -> *mut PnVkbReplayShader {
     static SAID: AtomicI32 = AtomicI32::new(0);
     let Some((e, layout)) = emulation(s).filter(|(_, l)| l.task == 0) else {
         return null_mut();
@@ -637,7 +649,7 @@ impl Arenas {
 /// # Safety
 /// `cmd` is being recorded, and the outputs are writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_memu_arena(
+pub(super) unsafe extern "C" fn vka_memu_arena(
     cmd: Handle,
     buffer: *mut u64,
     control: *mut u64,
@@ -761,7 +773,7 @@ impl Helpers {
 /// # Safety
 /// The outputs are writable, `set_layout` may be null.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn vka_memu_helpers(
+pub(super) unsafe extern "C" fn vka_memu_helpers(
     setup: *mut u64,
     dist: *mut u64,
     layout: *mut u64,

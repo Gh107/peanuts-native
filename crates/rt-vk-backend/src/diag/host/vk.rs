@@ -102,9 +102,13 @@ functions! {
     vkDestroyShaderModule(device: Handle, module: u64, a: Alloc);
     vkCreateComputePipelines(device: Handle, cache: u64, n: u32, info: *const ComputePipelineInfo, a: Alloc, out: *mut u64) -> i32;
     vkCmdBindPipeline(cmd: Handle, point: i32, pipeline: u64);
+    vkUpdateDescriptorSets(device: Handle, nw: u32, writes: *const WriteSet, nc: u32, copies: *const c_void);
+    vkCmdBindDescriptorSets(cmd: Handle, point: i32, layout: u64, first: u32, n: u32, sets: *const u64, ndyn: u32, dyn_off: *const u32);
     vkCmdPushDescriptorSetKHR(cmd: Handle, point: i32, layout: u64, set: u32, n: u32, writes: *const WriteSet);
     vkCmdPushConstants(cmd: Handle, layout: u64, stages: u32, offset: u32, size: u32, bytes: *const c_void);
     vkCmdDispatch(cmd: Handle, x: u32, y: u32, z: u32);
+    vkCmdDispatchIndirect(cmd: Handle, buffer: u64, offset: u64);
+    vkCmdCopyBuffer(cmd: Handle, src: u64, dst: u64, n: u32, regions: *const BufferCopy);
 }
 
 /// What was written by then is there for the CPU to read.

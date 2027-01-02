@@ -102,7 +102,6 @@
     "engine/gfx/vk_android/vka_mem.c": 2413,
     "engine/gfx/vk_android/vka_memu.h": 26,
     "engine/gfx/vk_android/vka_memu_abi.h": 56,
-    "engine/gfx/vk_android/vka_memu_draw.inc": 154,
     "engine/gfx/vk_android/vka_memu_helpers_spv.h": 368,
     "engine/gfx/vk_android/vka_memu_order.h": 23,
     "engine/gfx/vk_android/vka_memu_spv.h": 9,

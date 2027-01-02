@@ -11,6 +11,7 @@ mod frame_replay;
 mod fsr3;
 mod live;
 mod memu;
+mod memu_batch;
 mod nanscan;
 pub(crate) mod perf;
 mod png;

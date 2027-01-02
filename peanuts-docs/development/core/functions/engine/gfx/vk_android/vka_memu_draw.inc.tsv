@@ -1,2 +1,15 @@
 kind	name	function	commit	fate	where	test	why
 function	memu_hoistable		413ba6eb6b	moved	crates/rt-vk-backend/src/exec/meshes.rs::pn_vkb_mesh_bind_flags	crates/rt-vk-backend/src/exec/meshes.rs::mesh_bind_flags_classifies_all_kinds	
+function	memu_bar			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::bar	crates/rt-vk-backend/src/exec/meshes.rs::mesh_end_barrier_scopes_by_rw_and_transfer	
+function	memu_bflags			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::bflags	crates/rt-vk-backend/src/diag/host/memu_batch.rs::bflags_handles_null_shader	
+function	memu_bind_arena			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_bind_arena	crates/rt-vk-backend/src/diag/host/memu_batch.rs::batch_begin_resets_state_and_bar_met_cuts_tail	
+function	memu_dispatch			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::dispatch	crates/rt-vk-backend/src/diag/host/memu_batch.rs::layout_size_matches_vka_layout	
+function	memu_find			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_pick	crates/rt-vk-backend/src/diag/host/memu_batch.rs::pick_reports_missing_failed_and_mismatched_entries	
+function	memu_helper			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::helper	crates/rt-vk-backend/src/diag/host/memu_batch.rs::layout_size_matches_vka_layout	
+function	memu_pipe			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::cached_pipe	crates/rt-vk-backend/src/diag/host/memu_batch.rs::layout_size_matches_vka_layout	
+function	memu_write			gone			replaced by engine/gfx/vk_android/vka_draw.c::vka_draw_memu_write (appends storage buffer write to g_w and clears g_w.n when binding == ~0u)
+function	vka_memu_bar_met			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_bar_met	crates/rt-vk-backend/src/diag/host/memu_batch.rs::batch_begin_resets_state_and_bar_met_cuts_tail	
+function	vka_memu_batch			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_batch	crates/rt-vk-backend/src/diag/host/memu_batch.rs::hoist_policy_rejects_barrier_and_rc_hazards	
+function	vka_memu_cur			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_cur	crates/rt-vk-backend/src/diag/host/memu_batch.rs::order_duplicate_records_and_cut	
+function	vka_memu_has			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_has	crates/rt-vk-backend/src/diag/host/memu_batch.rs::order_duplicate_records_and_cut	
+function	vka_memu_on			moved	crates/rt-vk-backend/src/diag/host/memu_batch.rs::vka_memu_on	crates/rt-vk-backend/src/diag/host/memu_batch.rs::batch_begin_resets_state_and_bar_met_cuts_tail	
