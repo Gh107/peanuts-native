@@ -109,6 +109,8 @@ type Destroy = unsafe extern "C" fn(*mut c_void, u64, *const c_void);
 struct Wanted {
     save: bool,
     work: Option<fn()>,
+    busy: bool,
+    done: u64,
 }
 
 struct Cache {
@@ -583,7 +585,7 @@ impl Cache {
         }
         if !now {
             let gap = (saves.took * GAP).as_secs().min(LONGEST_GAP);
-            self.gap.store(gap, Relaxed);
+            self.gap.store(gap, Release);
         }
     }
 
@@ -658,7 +660,7 @@ impl Cache {
             if !slow && made != saved && made - saved < FEW && self.bytes.load(Relaxed) > BIG {
                 wait = wait.max(every_big);
             }
-            let wait = paced_wait(wait as u64, self.gap.load(Relaxed), trim);
+            let wait = paced_wait(wait as u64, self.gap.load(Acquire), trim);
             if t - self.saved_at.load(Relaxed) < wait * 1_000_000_000 {
                 return;
             }
@@ -680,11 +682,19 @@ impl Cache {
         }
         loop {
             let idle = |w: &mut Wanted| !w.save && w.work.is_none();
-            let wanted = self.wake.wait_while(lock(&self.wanted), idle);
-            let Wanted { save, work } =
-                std::mem::take(&mut *wanted.unwrap_or_else(PoisonError::into_inner));
+            let mut guard = self
+                .wake
+                .wait_while(lock(&self.wanted), idle)
+                .unwrap_or_else(PoisonError::into_inner);
+            let Wanted { save, work, .. } = Wanted {
+                save: std::mem::take(&mut guard.save),
+                work: guard.work.take(),
+                ..Default::default()
+            };
+            guard.busy = true;
+            drop(guard);
             if save {
-                self.gap.store(LONGEST_GAP, Relaxed);
+                self.gap.store(LONGEST_GAP, Release);
             }
             let done = catch_unwind(AssertUnwindSafe(|| {
                 if let Some(work) = work {
@@ -695,8 +705,12 @@ impl Cache {
                 }
             }));
             if done.is_err() {
-                self.gap.store(0, Relaxed);
+                self.gap.store(0, Release);
             }
+            let mut guard = lock(&self.wanted);
+            guard.busy = false;
+            guard.done = guard.done.wrapping_add(1);
+            self.wake.notify_all();
         }
     }
 }
@@ -939,6 +953,20 @@ pub extern "C" fn pn_vkb_cache_identity() -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_cache_save_ns() -> u64 {
     CACHE.get().map_or(0, |c| c.spent.load(Relaxed))
+}
+
+/// Waits until the saver thread has no queued or running work and returns the active gap (seconds).
+#[doc(hidden)]
+pub fn wait_saver_idle_for_test() -> u64 {
+    let Some(c) = CACHE.get() else { return 0 };
+    if !c.threaded.load(Relaxed) {
+        return c.gap.load(Acquire);
+    }
+    let _guard = c
+        .wake
+        .wait_while(lock(&c.wanted), |w| w.save || w.work.is_some() || w.busy)
+        .unwrap_or_else(PoisonError::into_inner);
+    c.gap.load(Acquire)
 }
 
 #[cfg(test)]

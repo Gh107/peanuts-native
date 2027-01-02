@@ -25,12 +25,31 @@ static char *text(const char *path) {
     static char buf[2][1 << 20]; static int k; char *b = buf[k ^= 1];
     FILE *f = fopen(path, "r"); CHECK(f); size_t n = fread(b, 1, sizeof buf[0] - 1, f); b[n] = 0; fclose(f); return b;
 }
-static void same_files(const char *suffix) {
+static size_t lines_in(const char *s) {
+    size_t n = 0;
+    for (const char *p = s; *p; p++) n += (*p == '\n');
+    return n;
+}
+static int complete(const char *s, size_t min_lines) {
+    size_t len = strlen(s);
+    return len > 0 && s[len - 1] == '\n' && (!min_lines || lines_in(s) >= min_lines);
+}
+static void same_files(const char *suffix, size_t min_lines) {
     char a[700], b[700];
-    snprintf(a, sizeof a, "%s/old-%d.tsv%s", dir, pid, suffix); snprintf(b, sizeof b, "%s/new-%d.tsv%s", dir, pid, suffix);
-    for (int i = 0; i < 500 && (access(a, R_OK) || access(b, R_OK)); i++) usleep(10000);
-    usleep(50000);   // the snapshot thread has made the file, and now writes it
-    char *old = text(a), *new = text(b); CHECK(*old && !strcmp(old, new));
+    snprintf(a, sizeof a, "%s/old-%d.tsv%s", dir, pid, suffix);
+    snprintf(b, sizeof b, "%s/new-%d.tsv%s", dir, pid, suffix);
+    char *old = "", *new = "";
+    for (int i = 0; i < 1000; i++) {
+        if (!access(a, R_OK) && !access(b, R_OK)) {
+            old = text(a);
+            new = text(b);
+            if (complete(old, min_lines) && complete(new, min_lines) && !strcmp(old, new))
+                return;
+        }
+        usleep(5000);
+    }
+    if (!access(a, R_OK) && !access(b, R_OK)) { old = text(a); new = text(b); }
+    CHECK(*old && !strcmp(old, new));
 }
 // Runs `what` in a child whose log goes to a file, and gives its wait status
 static int child(void (*what)(int), int new, const char *log) {
@@ -88,9 +107,11 @@ static void compare(void) {
     CHECK(freopen("/dev/null", "w", stderr));
     for (int i = 0; i < 20000; i++) { int k = (int)rnd(N); if (fn[k]) { call(old[k], fn[k]); call(new[k], fn[k]); } }
     for (int i = 0; i < 5000; i++) { int s = (int)rnd(300) - 20; if (s == 5) continue; hlecount_svc(s); pn_hz_count_svc(s); }
-    same_files(".0.1"); same_files(".0.4s");
+    size_t nsvc = 0; for (int k = 0; k < 256; k++) if (atomic_load(&g_hsvc[k])) nsvc++;
+    size_t need = 1 + g_nhc + nsvc;
+    same_files(".0.1", need); same_files(".0.4s", need);
     for (int i = 0; i < 100; i++) { call(old[0], fn[0]); call(new[0], fn[0]); }
-    hlecount_flush(); pn_hz_count_flush(); same_files("");
+    hlecount_flush(); pn_hz_count_flush(); same_files("", need);
     dup2(err, 2); char path[700]; snprintf(path, sizeof path, "%s/new-%d.tsv", dir, pid); char *t = text(path);
     CHECK(strstr(t, "SVC\t0\t") && strstr(t, "SVC\t0xff\t") && !strstr(t, "SVC\t0x100") && !strstr(t, "SVC\t0x5\t") && strstr(t, "\tname_1\t"));
     unlink(path); snprintf(path, sizeof path, "%s/old-%d.tsv", dir, pid); unlink(path);   // the exit handlers write both again
@@ -101,7 +122,7 @@ int main(void) {
     int status; pid = fork(); CHECK(pid >= 0);
     if (!pid) { pid = (int)getpid(); compare(); exit(0); }
     CHECK(waitpid(pid, &status, 0) == pid);
-    if (!status) same_files("");
+    if (!status) same_files("", 0);
     DIR *d = opendir(dir); struct dirent *e; CHECK(d);
     while ((e = readdir(d))) if (*e->d_name != '.') { char path[1200]; snprintf(path, sizeof path, "%s/%s", dir, e->d_name); unlink(path); }
     closedir(d); rmdir(dir); return status != 0;

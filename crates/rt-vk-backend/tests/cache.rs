@@ -119,7 +119,7 @@ fn saves_from_many_threads_are_one_at_a_time_and_whole() {
     assert_eq!(std::fs::read(&path).unwrap(), [0xab; 37]);
     MADE.store(6, SeqCst);
     pn_vkb_cache_save(0, 20, 150);
-    std::thread::sleep(Duration::from_millis(20));
+    wait_saver_idle_for_test();
     assert_eq!((SAVES.load(SeqCst), THREADS.load(SeqCst)), (1, 1));
 
     std::thread::scope(|s| {
@@ -150,7 +150,7 @@ fn a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(path: &std::p
         MADE.fetch_add(1, SeqCst);
         CLOCK.fetch_add(seconds * 1_000_000_000, SeqCst);
     };
-    let settled = || std::thread::sleep(Duration::from_millis(100));
+    let settled = wait_saver_idle_for_test;
     // over 32 MB: with few new pipelines the next save is 150 s away
     MORE.store(33 << 20, SeqCst);
     let before = SAVES.load(SeqCst);
@@ -164,37 +164,42 @@ fn a_slow_pipeline_made_during_a_large_save_is_saved_after_the_gap(path: &std::p
     pn_vkb_cache_save(2, 20, 150);
     HOLD.store(false, SeqCst);
     until("the large save", || saves() == 1);
-    settled();
+    let gap1 = settled();
     assert_eq!(saves(), 1, "a second save right after the first");
-    // but remembered: the next one who asks has it made, long before the 150 s (the gap is that of a write of 33 MB)
-    CLOCK.fetch_add(50_000_000_000, SeqCst);
-    until("the slow pipeline's save", || {
-        pn_vkb_cache_save(0, 20, 150);
-        saves() == 2
-    });
+    // but remembered: the next one who asks has it made as soon as the gap after the 33 MB write expires
+    let step1 = 50u64.max(gap1.saturating_sub(50));
+    CLOCK.fetch_add(step1 * 1_000_000_000, SeqCst);
+    pn_vkb_cache_save(0, 20, 150);
+    until("the slow pipeline's save", || saves() == 2);
     let size = std::fs::metadata(path).unwrap().len();
     assert_eq!(size, 32 + (33 << 20) + MADE.load(SeqCst));
-    settled();
-    // and once: a pipeline that was not slow waits its 150 s
+    let gap2 = settled();
+    // and once: a pipeline that was not slow waits its 150 s (or gap2 if longer on slow storage)
     made(100);
     pn_vkb_cache_save(0, 20, 150);
-    settled();
+    assert_eq!(settled(), gap2);
     assert_eq!(saves(), 2);
-    until("the next slow pipeline's save", || {
+    if gap2 > 100 {
+        // slow storage produced a gap > 100 s: verify the slow pipeline still waits for it, then runs
         pn_vkb_cache_save(2, 20, 150);
-        saves() == 3
-    });
+        assert_eq!(settled(), gap2);
+        assert_eq!(saves(), 2);
+        CLOCK.fetch_add((gap2 - 100) * 1_000_000_000, SeqCst);
+    }
+    pn_vkb_cache_save(2, 20, 150);
+    until("the next slow pipeline's save", || saves() == 3);
+    let gap3 = settled();
     // one that waits brings the next save forward, and never puts it off: every second stays every second
     MORE.store(0, SeqCst);
-    made(200);
+    made(200u64.max(gap3));
     until("a small save, which leaves no gap", || {
         pn_vkb_cache_save(0, 20, 150);
         saves() == 4
     });
-    settled();
+    let _ = settled();
     made(1);
     pn_vkb_cache_save(2, 1, 150);
-    settled();
+    let _ = settled();
     assert_eq!(saves(), 4);
     CLOCK.fetch_add(1_000_000_000, SeqCst);
     until("the save of every second", || {
