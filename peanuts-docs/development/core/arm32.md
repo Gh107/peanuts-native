@@ -922,7 +922,11 @@ entry and every HLE stub.
 **A block code generation cannot translate** does not stop the translation. Its key gets a `Halt Fallback` exit
 (reason 4, §6.5) that resumes at the key itself, so the interpreter runs the block. Blocks that hold an
 interpreter-only op (`Crc32`, `CheckEndian`, §4.9) are such blocks. Code generation lists the key with the error,
-for `FALLBACK`. The output is the same as if that block had been the exit from the start.
+for `FALLBACK`. The output is the same as if that block had been the exit from the start. A translated block that can
+end with an exclusive reservation open (an `LDREX*` with no unconditional `STREX*` or `CLREX` after it) and branches
+to such a block, or ends inside an IT block, goes to the interpreter as well, until no such block is left. Its exit
+would run `clrex` (§3.4), so the `STREX*` the interpreter runs would always fail; the interpreter runs the pair and
+keeps going across entries while the reservation is open.
 
 **`REVMAP`** is a list of `{ code_off: u32, key: u32, it_state: u8, kind: u8, _: u16 }`.
 

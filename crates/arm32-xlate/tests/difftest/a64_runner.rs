@@ -317,6 +317,16 @@ pub struct Translated {
 
 /// Discovers from `seeds`, optionally runs dead-flag elimination, translates and builds the hash table.
 pub fn translate(code: &[u8], seeds: &[u32], optimized: bool) -> Result<Translated, String> {
+    translate_keeping(code, seeds, optimized, false)
+}
+
+/// [`translate`], but with `untranslated` set the blocks left to the interpreter stay, as in the runtime.
+fn translate_keeping(
+    code: &[u8],
+    seeds: &[u32],
+    optimized: bool,
+    untranslated: bool,
+) -> Result<Translated, String> {
     let image = Image {
         base: layout::CODE,
         bytes: code,
@@ -344,7 +354,7 @@ pub fn translate(code: &[u8], seeds: &[u32], optimized: bool) -> Result<Translat
     )
     .map_err(|e| format!("codegen: {e:?}"))?;
     // a block handed to the interpreter would hide a code generation gap from the comparison
-    if !compiled.untranslated.is_empty() {
+    if !untranslated && !compiled.untranslated.is_empty() {
         return Err(format!("untranslated blocks: {:?}", compiled.untranslated));
     }
     let exec = ExecBuf::new(&compiled.code);
@@ -612,4 +622,69 @@ pub unsafe fn enter_plain(t: &Translated, window: &Window, init: &GuestState) ->
     let reason = unsafe { arm32_core::trampoline::enter(&mut st) };
     assert_eq!(reason as u32, st.halt_reason);
     st
+}
+
+/// A compare-and-swap loop whose STREX shares a block with an interpreter-only CRC32: code generation gives the
+/// interpreter the LDREX's block too (arm32.md §6.3). Run as the runtime will: each `Halt Fallback` goes to the
+/// interpreter one instruction at a time, across entries while a reservation is open, then native code resumes. The
+/// store succeeds on the first try and the loop ends at the UDF. With the LDREX translated it failed every time.
+#[test]
+fn an_exclusive_pair_runs_whole_in_the_interpreter() {
+    use super::elf32_builder::{Code, StateIn, code_bytes};
+    use arm32_core::lower::fallback;
+    const C: u32 = layout::CODE;
+    let code = code_bytes(Code::A32(&[
+        0xE190_1F9F, // loop: ldrex r1, [r0]
+        0xE151_0002, // cmp r1, r2
+        0x1A00_0003, // bne out
+        0xE180_3F94, // strex r3, r4, [r0]
+        0xE145_5046, // crc32w r5, r5, r6 (interpreter only)
+        0xE353_0000, // cmp r3, #0
+        0x1AFF_FFF8, // bne loop
+        0xE7F0_00F0, // out: udf #0
+    ]));
+    let page = vec![0u8; 64];
+    let mut si = StateIn::default();
+    si.r[0] = layout::PAGE + 0x10;
+    si.r[4] = 0x1234_5678;
+    let t = translate_keeping(&code, &[C], false, true).unwrap();
+    assert_eq!(t.entries, BTreeSet::from([C, C + 12, C + 28]));
+    let window = Window::new(&code, &page);
+    let mut code_src = FlatMemory::new(C, window.code_len);
+    code_src.write(C, &code).unwrap();
+    let src = EntrySource {
+        code: &code_src,
+        entries: &t.entries,
+    };
+    let mut st = super::three_way::guest_state(&si);
+    st.r[15] = C;
+    let mut handbacks = 0;
+    let end = loop {
+        assert!(handbacks < 4, "still looping after {handbacks} handbacks");
+        // SAFETY: the window holds the program, which touches only its two regions.
+        st = unsafe { enter_plain(&t, &window, &st) };
+        if (st.halt_reason, st.halt_info) != (HaltReason::Fallback as u32, fallback::NO_CODEGEN) {
+            break HaltReason::from_u32(st.halt_reason).unwrap();
+        }
+        handbacks += 1;
+        st.excl_valid = 0; // native entry leaves no software reservation
+        let reason = loop {
+            match interp::run(&mut st, &mut WindowMem(&window), &src, 1) {
+                HaltReason::Poll => {}
+                HaltReason::None if st.excl_valid != 0 => {}
+                other => break other,
+            }
+        };
+        if reason != HaltReason::None {
+            break reason;
+        }
+    };
+    let mut word = [0u8; 4];
+    WindowMem(&window)
+        .read(layout::PAGE + 0x10, &mut word)
+        .unwrap();
+    assert_eq!(
+        (end, st.r[15], st.r[3], u32::from_le_bytes(word), handbacks),
+        (HaltReason::Undefined, C + 28, 0, 0x1234_5678, 1)
+    );
 }

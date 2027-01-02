@@ -448,6 +448,67 @@ fn an_untranslatable_block_exits_to_the_interpreter() {
 
 /// A binding takes precedence over a block at its key (arm32.md §6.6), repeated identical
 /// bindings collapse to one, and conflicting or invalid bindings are refused.
+// loop: ldrex r1, [r0]; cmp r1, r2; bne out; strex r3, r4, [r0]; <op>; cmp r3, #0; bne loop; out: udf #0
+fn cas_loop(op: u32) -> Vec<u8> {
+    words(&[
+        0xE190_1F9F,
+        0xE151_0002,
+        0x1A00_0003,
+        0xE180_3F94,
+        op,
+        0xE353_0000,
+        0x1AFF_FFF8,
+        0xE7F0_00F0,
+    ])
+}
+
+fn untranslated(code: &[u8], seed: u32, max_block_insns: u32) -> Vec<(u32, CodegenError)> {
+    let modules = [image(BASE, code)];
+    let d = discover(
+        &modules,
+        &[entry(seed)],
+        &DiscoverOptions { max_block_insns },
+    );
+    assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+    translate(&modules, &d, &[], &TranslateOptions::default())
+        .expect("translates")
+        .untranslated
+}
+
+/// A translated LDREX whose STREX lies in a block only the interpreter runs would always fail: the exit to the
+/// interpreter runs `clrex`. The LDREX's block goes to the interpreter too (arm32.md §6.3).
+#[test]
+fn an_exclusive_pair_is_not_split_across_the_interpreter() {
+    let limit = DiscoverOptions::default().max_block_insns;
+    // With a NOP the whole loop translates.
+    assert_eq!(untranslated(&cas_loop(0xE320_F000), BASE, limit), []);
+    // crc32w r5, r5, r6 sends the STREX's block to the interpreter, and with it the LDREX's block.
+    let u = untranslated(&cas_loop(0xE145_5046), BASE, limit);
+    assert_eq!(u.len(), 2, "{u:?}");
+    assert_eq!(
+        u[0].1,
+        CodegenError::SplitExclusive {
+            key: BASE,
+            next: BASE + 12
+        }
+    );
+    assert!(matches!(u[1], (k, CodegenError::UnsupportedOp { .. }) if k == BASE + 12));
+    // T32: ldrex r1, [r0]; cmp r1, r2; it eq; strexeq r3, r4, [r0]; bx lr. A limit of three instructions ends
+    // the block inside the IT block, so the interpreter finishes it with the STREX.
+    let t32 = halfwords(&[0xE850, 0x1F00, 0x4291, 0xBF08, 0xE840, 0x4300, 0x4770]);
+    assert_eq!(untranslated(&t32, BASE | 1, limit), []);
+    assert_eq!(
+        untranslated(&t32, BASE | 1, 3),
+        [(
+            BASE | 1,
+            CodegenError::SplitExclusive {
+                key: BASE | 1,
+                next: (BASE + 8) | 1
+            }
+        )]
+    );
+}
+
 #[test]
 fn hle_bindings_take_precedence_and_are_normalized() {
     let b = words(&[0xEF00_0000]); // svc #0
@@ -647,9 +708,9 @@ fn co14_golden_artifact_hash_pinned() {
     let got = sha256(&art);
     // Pinned SHA-256 of the deterministic v1 artifact (bump XLATE_REVISION when intentionally changing codegen).
     const GOLDEN: [u8; 32] = [
-        0xF4, 0xA9, 0x38, 0x42, 0x1F, 0x5D, 0x71, 0x8E, 0x4E, 0xCC, 0x8B, 0x48, 0x65, 0x5B, 0x68,
-        0x0A, 0xBC, 0x0A, 0xBC, 0xCC, 0x55, 0xF7, 0xF8, 0x9A, 0x69, 0x29, 0x0E, 0xC0, 0x21, 0x73,
-        0xC5, 0x12,
+        0x90, 0x75, 0x2A, 0x91, 0xD7, 0x36, 0x2C, 0x11, 0x43, 0xD5, 0x77, 0x87, 0xD9, 0x3B, 0x96,
+        0x1D, 0x59, 0x04, 0x99, 0xED, 0xA1, 0x55, 0xBD, 0x81, 0xA5, 0x37, 0x30, 0x05, 0xDA, 0xED,
+        0x0E, 0x31,
     ];
     assert_eq!(got, GOLDEN, "golden artifact hash changed: {got:02x?}");
 }

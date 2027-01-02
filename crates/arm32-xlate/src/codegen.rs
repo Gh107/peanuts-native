@@ -97,6 +97,63 @@ pub struct CompiledCode {
     pub untranslated: Vec<(Key, CodegenError)>,
 }
 
+/// A translated block that can end with an exclusive reservation open, and the keys it hands over to directly.
+struct OpenExclusive {
+    key: Key,
+    /// Its direct branch targets, which are translated unless listed as untranslated.
+    next: Vec<Key>,
+    /// Where a `Halt Poll` inside an IT block resumes: the interpreter finishes that IT block.
+    in_it: Option<Key>,
+}
+
+/// Whether `block` can end with a reservation open: an `LDREX*` runs, and no unconditional `STREX*` or `CLREX` after
+/// it. A guarded `LDREX*` counts as open; a guarded `STREX*` or `CLREX` closes nothing.
+fn open_at_end(block: &Block) -> bool {
+    let mut open = false;
+    for stmt in &block.body {
+        match stmt {
+            Stmt::Inst(i) => match i.op {
+                Op::LoadExcl { .. } => open = true,
+                Op::StoreExcl { .. } | Op::ClearExcl => open = false,
+                _ => {}
+            },
+            Stmt::Guarded { body, .. } => {
+                if body.iter().any(|i| matches!(i.op, Op::LoadExcl { .. })) {
+                    open = true;
+                }
+            }
+        }
+    }
+    open
+}
+
+/// The keys a terminator branches to directly, and where a `Halt Poll` inside an IT block resumes.
+fn handoffs(t: &Terminator, next: &mut Vec<Key>, in_it: &mut Option<Key>) {
+    match t {
+        Terminator::Jump(k) => next.push(*k),
+        Terminator::CondJump {
+            taken, fallthrough, ..
+        }
+        | Terminator::TestJump {
+            taken, fallthrough, ..
+        } => next.extend([*taken, *fallthrough]),
+        Terminator::Call { target, .. } => next.push(*target),
+        Terminator::Halt {
+            reason: HaltReason::Poll,
+            resume,
+            resume_it,
+            ..
+        } if resume_it.in_it() => *in_it = Some(*resume),
+        Terminator::If {
+            then, otherwise, ..
+        } => {
+            handoffs(then, next, in_it);
+            handoffs(otherwise, next, in_it);
+        }
+        _ => {}
+    }
+}
+
 /// Why one pass of [`translate_blocks`] stopped.
 enum PassError {
     /// One block could not be translated; the next pass gives it a fallback exit.
@@ -129,6 +186,12 @@ pub enum CodegenError {
         key: Key,
         message: String,
     },
+    /// A block that can end with an exclusive reservation open and hands over to `next`, which the interpreter
+    /// runs. Its exit runs `clrex`, so an `STREX*` there would always fail; the interpreter runs both (arm32.md §6.3).
+    SplitExclusive {
+        key: Key,
+        next: Key,
+    },
 }
 
 impl fmt::Display for CodegenError {
@@ -148,6 +211,10 @@ impl fmt::Display for CodegenError {
             CodegenError::Build { key, message } => {
                 write!(f, "block {key:#010x}: does not build again: {message}")
             }
+            CodegenError::SplitExclusive { key, next } => write!(
+                f,
+                "block {key:#010x}: leaves an exclusive reservation open into {next:#010x}, which the interpreter runs"
+            ),
         }
     }
 }
@@ -304,7 +371,9 @@ enum BlockStub {
 ///
 /// A block that cannot be translated does not stop the others: it gets a `Halt Fallback` exit at its key and is listed
 /// in [`CompiledCode::untranslated`]. The translation then starts again, so the output is the same as if that block
-/// had been a fallback exit from the start. Only conflicting HLE bindings, a bad key or a branch out of reach fail it.
+/// had been a fallback exit from the start. A translated block that can leave an exclusive reservation open into an
+/// untranslated block, or into the rest of an IT block, joins them, until no such block is left. Only conflicting HLE
+/// bindings, a bad key or a branch out of reach fail it.
 pub fn translate_blocks(
     blocks: &BTreeMap<Key, BuiltBlock>,
     hles: &[(Key, u32)],
@@ -358,9 +427,25 @@ fn translate_all<'b>(
     let mut untranslated = BTreeMap::new();
     loop {
         match translate_pass(keys.clone(), get, hles, &untranslated) {
-            Ok(mut compiled) => {
-                compiled.untranslated = untranslated.into_iter().collect();
-                return Ok(compiled);
+            Ok((mut compiled, open)) => {
+                let split: Vec<(Key, Key)> = open
+                    .iter()
+                    .filter_map(|o| {
+                        o.next
+                            .iter()
+                            .copied()
+                            .find(|k| untranslated.contains_key(k))
+                            .or(o.in_it)
+                            .map(|next| (o.key, next))
+                    })
+                    .collect();
+                if split.is_empty() {
+                    compiled.untranslated = untranslated.into_iter().collect();
+                    return Ok(compiled);
+                }
+                for (key, next) in split {
+                    untranslated.insert(key, CodegenError::SplitExclusive { key, next });
+                }
             }
             Err(PassError::Block(key, e)) => {
                 untranslated.insert(key, e);
@@ -375,8 +460,9 @@ fn translate_pass<'b>(
     get: &mut GetBlock<'_, 'b>,
     hles: &[(Key, u32)],
     untranslated: &BTreeMap<Key, CodegenError>,
-) -> Result<CompiledCode, PassError> {
+) -> Result<(CompiledCode, Vec<OpenExclusive>), PassError> {
     let mut e = Emitter::new();
+    let mut open = Vec::new();
     let mut revmap: Vec<RevmapRecord> = Vec::new();
     let mut entries: Vec<EntryRecord> = Vec::new();
 
@@ -460,6 +546,11 @@ fn translate_pass<'b>(
             }
         };
         let built: &BuiltBlock = &built;
+        if open_at_end(&built.block) {
+            let (mut next, mut in_it) = (Vec::new(), None);
+            handoffs(&built.block.term, &mut next, &mut in_it);
+            open.push(OpenExclusive { key, next, in_it });
+        }
 
         let mut cx = BlockCx {
             e: &mut e,
@@ -619,12 +710,15 @@ fn translate_pass<'b>(
     let code = e
         .finish()
         .map_err(|e| PassError::Whole(CodegenError::Emit(e)))?;
-    Ok(CompiledCode {
-        code,
-        entries,
-        revmap,
-        untranslated: Vec::new(),
-    })
+    Ok((
+        CompiledCode {
+            code,
+            entries,
+            revmap,
+            untranslated: Vec::new(),
+        },
+        open,
+    ))
 }
 
 fn push_revmap(
