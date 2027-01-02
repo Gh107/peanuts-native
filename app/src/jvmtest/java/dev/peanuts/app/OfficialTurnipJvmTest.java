@@ -209,6 +209,28 @@ public final class OfficialTurnipJvmTest {
         check("bare official-turnip not sentinel", !OfficialTurnipSelect.isOfficialSelected("official-turnip"));
         check("user dir not official sentinel", !OfficialTurnipSelect.isOfficialSelected("official-turnip-T14-a7xx-pgo"));
 
+        // 17. stripped_gpu_name_falls_back_to_gles_renderer
+        Map<String, String> strippedQcom = new LinkedHashMap<>();
+        strippedQcom.put("gpu.vendor", "0x5143");
+        strippedQcom.put("driver.info", "512.805.0");
+        String thorRenderer = OfficialTurnipSelect.resolveRenderer(strippedQcom, "Adreno 740");
+        check("thor stripped eligible", OfficialTurnipSelect.isEligible(strippedQcom, thorRenderer, 33));
+        String thorChip = OfficialTurnipSelect.resolveChip(strippedQcom, "Adreno 740");
+        eq("thor stripped chip", thorChip, "740");
+        eq("thor stripped picks a7xx-pgo", OfficialTurnipSelect.pickVariant(t14, thorChip, 33, Collections.emptySet()).target, "a7xx-pgo");
+
+        Map<String, String> emptyFacts = Collections.emptyMap();
+        check("fresh launch adreno eligible", OfficialTurnipSelect.isEligible(emptyFacts, OfficialTurnipSelect.resolveRenderer(emptyFacts, "Adreno 740"), 33));
+        eq("fresh launch adreno chip", OfficialTurnipSelect.resolveChip(emptyFacts, "Adreno 740"), "740");
+        check("fresh launch mali ineligible", !OfficialTurnipSelect.isEligible(emptyFacts, OfficialTurnipSelect.resolveRenderer(emptyFacts, "Mali-G57"), 33));
+        check("mali facts ineligible", !OfficialTurnipSelect.isEligible(maliFacts, OfficialTurnipSelect.resolveRenderer(maliFacts, "Mali-G57"), 33));
+        eq("mali chip null", OfficialTurnipSelect.resolveChip(maliFacts, "Mali-G57"), null);
+
+        Map<String, String> driverInfoAdreno = new LinkedHashMap<>();
+        driverInfoAdreno.put("gpu.vendor", "0x5143");
+        driverInfoAdreno.put("driver.info", "Qualcomm Technologies Adreno (TM) 740 512.805.0");
+        eq("driver.info fallback when gl empty", OfficialTurnipSelect.resolveChip(driverInfoAdreno, ""), "740");
+
         // JSON state round-trip + bounds check
         OfficialTurnipState rt = OfficialTurnipState.fromJson(state.toJson());
         eq("rt activeDir", rt.activeDir, state.activeDir);

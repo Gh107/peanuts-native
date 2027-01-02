@@ -92,15 +92,24 @@ public final class OfficialTurnipStore {
         }
     }
 
+    private static String glRenderer() {
+        try {
+            String name = GpuGl.name();
+            return name == null ? "" : name;
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
     static boolean isEligible(Context c) {
         Map<String, String> info = Prefs.driverFacts(c, Recommend.SYSTEM);
-        String renderer = info.getOrDefault("gpu.name", "");
+        String renderer = OfficialTurnipSelect.resolveRenderer(info, glRenderer());
         return OfficialTurnipSelect.isEligible(info, renderer, Build.VERSION.SDK_INT);
     }
 
     static String currentChip(Context c) {
         Map<String, String> info = Prefs.driverFacts(c, Recommend.SYSTEM);
-        return OfficialTurnipSelect.normalizeChip(info.get("gpu.name"), info.get("driver.info"));
+        return OfficialTurnipSelect.resolveChip(info, glRenderer());
     }
 
     static boolean isEligibleAndInstalled(Context c) { return activeInfo(c) != null; }

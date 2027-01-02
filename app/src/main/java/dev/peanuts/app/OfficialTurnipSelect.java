@@ -41,6 +41,24 @@ final class OfficialTurnipSelect {
         return ADRENO.matcher(glRenderer).find();
     }
 
+    static String resolveRenderer(Map<String, String> sysFacts, String glRenderer) {
+        if (glRenderer != null && !glRenderer.trim().isEmpty()) return glRenderer;
+        if (sysFacts != null) {
+            String fromName = sysFacts.get("gpu.name");
+            if (fromName != null && !fromName.trim().isEmpty()) return fromName;
+            String fromInfo = sysFacts.get("driver.info");
+            if (fromInfo != null && !fromInfo.trim().isEmpty()) return fromInfo;
+        }
+        return "";
+    }
+
+    static String resolveChip(Map<String, String> sysFacts, String glRenderer) {
+        String fromName = sysFacts == null ? null : sysFacts.get("gpu.name");
+        String chip = normalizeChip(glRenderer, fromName);
+        if (chip != null) return chip;
+        return sysFacts == null ? null : extractChip(sysFacts.get("driver.info"));
+    }
+
     static String normalizeChip(String gpuName, String glRenderer) {
         String fromName = extractChip(gpuName);
         if (fromName != null) return fromName;
