@@ -8,6 +8,7 @@ import static dev.peanuts.ui.HomeViews.GRID;
 import static dev.peanuts.ui.HomeViews.ROW;
 
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.List;
 
 /** Home's views: the stored word, the View button's order, the columns, the dock, the strip's places and where a swipe lands, the words */
@@ -138,11 +139,19 @@ public final class HomeViewsJvmTest {
         check("none", HomeViews.indexOf(ids, null), 0);
 
         // words
-        long now = System.currentTimeMillis();
+        Calendar noon = Calendar.getInstance();
+        noon.set(2026, Calendar.JUNE, 15, 12, 0, 0);
+        noon.set(Calendar.MILLISECOND, 0);
+        long now = noon.getTimeInMillis();
         check("never", HomeViews.played(0, now), "Not played");
         check("today", HomeViews.played(now - 60_000, now), "Played today");
         check("yesterday", HomeViews.played(now - 86_400_000L, now), "Played yesterday");
         check("days", HomeViews.played(now - 3 * 86_400_000L, now), "Played 3 days ago");
+        Calendar afterMidnight = Calendar.getInstance();
+        afterMidnight.set(2026, Calendar.JUNE, 15, 0, 0, 30);
+        afterMidnight.set(Calendar.MILLISECOND, 0);
+        long midnightNow = afterMidnight.getTimeInMillis();
+        check("across midnight", HomeViews.played(midnightNow - 60_000, midnightNow), "Played yesterday");
         check("play time", String.join("|", HomeViews.playLine(13_380_000L, 420_000L)), "3 h 43 min| played|7 min| last time");
         check("no last run", String.join("|", HomeViews.playLine(720_000L, 0)), "12 min| played||");
         check("never played", HomeViews.playShort(0) + "," + String.join("", HomeViews.playLine(0, 0)).isEmpty(), "Not played,true");
