@@ -496,34 +496,83 @@ pub unsafe fn protect_span(span: *const c_void, at: *const c_void, len: usize) -
         return Some(pn_mem_dirty_now());
     }
     let addr = at.addr();
-    let end = addr.checked_add(len)?;
+    let _end = addr.checked_add(len)?;
+    let mut ok = [false];
+    // SAFETY: forwarded from caller's contract.
+    let stamp = unsafe { protect_spans(span, &[(addr, len)], &mut ok) }?;
+    ok[0].then_some(stamp)
+}
+
+/// Protects multiple `[addr, addr + len)` ranges using a previously resolved `span`, taking `LOCK` once.
+///
+/// Takes ONE `stamp = pn_mem_dirty_now()` before locking so any concurrent release bumps the clock past `stamp`.
+/// Strictly contiguous ranges (`prev_end == cur_addr`) are coalesced into one `range.protect()` call; gaps are never
+/// bridged. Writes `true` into `ok[i]` only when every `mprotect` covering input range `i` succeeded (so a failure in one
+/// non-adjacent chunk does not clear `stamp` for another). Returns `Some(stamp)` when all ranges were tracked.
+///
+/// # Safety
+/// `span` must be null or from [`pn_mem_dirty_span`].
+pub unsafe fn protect_spans(
+    span: *const c_void,
+    ranges: &[(usize, usize)],
+    ok: &mut [bool],
+) -> Option<u64> {
+    assert_eq!(ranges.len(), ok.len());
+    if ranges.is_empty() {
+        return Some(pn_mem_dirty_now());
+    }
     let stamp = pn_mem_dirty_now();
+    ok.fill(false);
     let mut held = LOCK.lock();
     let (mut failed, mut blocks, mut red) = (Failed::default(), false, None);
-    let mut part = |range: &'static Range, from: usize, to: usize| {
-        let calls = failed.calls;
-        let (first, last) = range.blocks(from, to);
-        blocks |= range.protect(first, last, &mut held, &mut failed);
-        if failed.calls > calls && !range.failed.swap(true, SeqCst) {
-            red.get_or_insert([&range.pool, &range.base, &range.end].map(|a| a.load(Relaxed)));
+    let mut tracked_any = false;
+    let mut all_tracked = true;
+    let mut i = 0;
+    while i < ranges.len() {
+        let (start, mut len) = ranges[i];
+        let mut end = start.checked_add(len)?;
+        let group_start = i;
+        i += 1;
+        while i < ranges.len() && ranges[i].0 == end {
+            len = len.checked_add(ranges[i].1)?;
+            end = start.checked_add(len)?;
+            i += 1;
         }
-        true
-    };
-    // SAFETY: `span` is validated under `LOCK` so the range cannot end before protecting finishes.
-    let tracked = if let Some(range) = unsafe { kept(span, addr, len) } {
-        part(range, addr, end);
-        true
-    } else if side_by_side(addr, len, |_, _, _| true) {
-        side_by_side(addr, len, part);
-        true
-    } else {
-        false
-    };
+        let group_calls_before = failed.calls;
+        let mut group_tracked = true;
+        if len > 0 {
+            let mut part = |range: &'static Range, from: usize, to: usize| {
+                let calls = failed.calls;
+                let (first, last) = range.blocks(from, to);
+                blocks |= range.protect(first, last, &mut held, &mut failed);
+                if failed.calls > calls && !range.failed.swap(true, SeqCst) {
+                    red.get_or_insert(
+                        [&range.pool, &range.base, &range.end].map(|a| a.load(Relaxed)),
+                    );
+                }
+                true
+            };
+            // SAFETY: `span` is validated under `LOCK` so the range cannot end before protecting finishes.
+            group_tracked = if let Some(range) = unsafe { kept(span, start, len) } {
+                part(range, start, end);
+                true
+            } else if side_by_side(start, len, |_, _, _| true) {
+                side_by_side(start, len, part);
+                true
+            } else {
+                false
+            };
+        }
+        if group_tracked {
+            tracked_any = true;
+            let succeeded = failed.calls == group_calls_before;
+            ok[group_start..i].fill(succeeded);
+        } else {
+            all_tracked = false;
+        }
+    }
     let (regions, mask) = (held.first, held.block_mask);
     drop(held);
-    if !tracked {
-        return None;
-    }
     if blocks {
         log(format_args!(
             "dirty-page tracking: {regions} regions protected so far, from now on in blocks of {} KiB",
@@ -534,7 +583,7 @@ pub unsafe fn protect_span(span: *const c_void, at: *const c_void, len: usize) -
         report::failed(&failed, of);
     }
     report::stuck();
-    (failed.calls == 0).then_some(stamp)
+    (tracked_any && all_tracked).then_some(stamp)
 }
 
 /// Returns the per-range latest write generation for `[at, at + len)` through a kept `span`.

@@ -211,8 +211,11 @@ struct Shadow {
     protect_ns: u64,
     cmp_ns: u64,
     copy_ns: u64,
+    flush_ns: u64,
     unclean_slabs: u64,
+    first_protect_calls: u64,
     reprotect_calls: u64,
+    protect_batches: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -231,8 +234,11 @@ struct ShadowWindow {
     protect_ns: u64,
     cmp_ns: u64,
     copy_ns: u64,
+    flush_ns: u64,
     unclean_slabs: u64,
+    first_protect_calls: u64,
     reprotect_calls: u64,
+    protect_batches: u64,
 }
 
 fn format_shadow_line(w: ShadowWindow) -> String {
@@ -249,7 +255,7 @@ fn format_shadow_line(w: ShadowWindow) -> String {
         0.0
     };
     format!(
-        "shadow pool ({:.1} s): slabs={} syncs={} fast_skips={} ({each:.1} slabs a sync) pages_copied={} hot_chunks={} untracked={} unclean={} reprotect={}; a frame: copied {:.2} MB, sync {:.2} ms (span {:.2} check {:.2} protect {:.2} cmp {:.2} copy {:.2})",
+        "shadow pool ({:.1} s): slabs={} syncs={} fast_skips={} ({each:.1} slabs a sync) pages_copied={} hot_chunks={} untracked={} unclean={} first_protect={} reprotect={} batches={}; a frame: copied {:.2} MB, sync {:.2} ms (span {:.2} check {:.2} protect {:.2} cmp {:.2} copy {:.2} flush {:.2})",
         w.seconds,
         w.slabs,
         w.synced,
@@ -258,7 +264,9 @@ fn format_shadow_line(w: ShadowWindow) -> String {
         w.hot,
         w.untracked,
         w.unclean_slabs,
+        w.first_protect_calls,
         w.reprotect_calls,
+        w.protect_batches,
         a_frame(w.copied.wrapping_shl(12) as f64),
         a_frame(w.ns as f64),
         a_frame(w.span_ns as f64),
@@ -266,6 +274,7 @@ fn format_shadow_line(w: ShadowWindow) -> String {
         a_frame(w.protect_ns as f64),
         a_frame(w.cmp_ns as f64),
         a_frame(w.copy_ns as f64),
+        a_frame(w.flush_ns as f64),
     )
 }
 
@@ -376,8 +385,11 @@ impl Window {
             protect_ns: detail.protect_ns,
             cmp_ns: detail.cmp_ns,
             copy_ns: detail.copy_ns,
+            flush_ns: detail.flush_ns,
             unclean_slabs: detail.unclean_slabs,
+            first_protect_calls: detail.first_protect_calls,
             reprotect_calls: detail.reprotect_calls,
+            protect_batches: detail.protect_batches,
         };
         if !self.shadow.seen {
             // the first window counts from here, not from the start of the process
@@ -403,8 +415,13 @@ impl Window {
                 protect_ns: now.protect_ns.wrapping_sub(before.protect_ns),
                 cmp_ns: now.cmp_ns.wrapping_sub(before.cmp_ns),
                 copy_ns: now.copy_ns.wrapping_sub(before.copy_ns),
+                flush_ns: now.flush_ns.wrapping_sub(before.flush_ns),
                 unclean_slabs: now.unclean_slabs.wrapping_sub(before.unclean_slabs),
+                first_protect_calls: now
+                    .first_protect_calls
+                    .wrapping_sub(before.first_protect_calls),
                 reprotect_calls: now.reprotect_calls.wrapping_sub(before.reprotect_calls),
+                protect_batches: now.protect_batches.wrapping_sub(before.protect_batches),
             });
             say!("{line}");
         }
@@ -545,12 +562,15 @@ mod tests {
             protect_ns: 1_500_000_000,
             cmp_ns: 150_000_000,
             copy_ns: 250_000_000,
+            flush_ns: 50_000_000,
             unclean_slabs: 4200,
+            first_protect_calls: 300,
             reprotect_calls: 1700,
+            protect_batches: 900,
         });
         assert_eq!(
             line,
-            "shadow pool (5.0 s): slabs=4050 syncs=1000 fast_skips=900 (0.9 slabs a sync) pages_copied=256 hot_chunks=2 untracked=0 unclean=4200 reprotect=1700; a frame: copied 0.01 MB, sync 22.00 ms (span 1.00 check 2.00 protect 15.00 cmp 1.50 copy 2.50)"
+            "shadow pool (5.0 s): slabs=4050 syncs=1000 fast_skips=900 (0.9 slabs a sync) pages_copied=256 hot_chunks=2 untracked=0 unclean=4200 first_protect=300 reprotect=1700 batches=900; a frame: copied 0.01 MB, sync 22.00 ms (span 1.00 check 2.00 protect 15.00 cmp 1.50 copy 2.50 flush 0.50)"
         );
     }
 }

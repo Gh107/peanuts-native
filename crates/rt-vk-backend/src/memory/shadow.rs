@@ -95,8 +95,18 @@ pub struct Stats {
     pub protect_ns: u64,
     pub cmp_ns: u64,
     pub copy_ns: u64,
+    pub flush_ns: u64,
     pub unclean_slabs: u64,
+    pub first_protect_calls: u64,
     pub reprotect_calls: u64,
+    pub protect_batches: u64,
+}
+
+#[derive(Clone, Copy)]
+enum ProtectKind {
+    First,
+    CoolDown,
+    Dirty(u64),
 }
 
 #[derive(Clone, Default)]
@@ -159,8 +169,17 @@ struct Pool {
     under_way: Vec<(u64, Range<u64>)>,
     /// Counts the submissions.
     epoch: u64,
+    /// Reusable scratch buffers to avoid per-sync allocations.
+    flushes: Vec<MappedRange>,
+    protect_ranges: Vec<(usize, usize)>,
+    protect_ok: Vec<bool>,
+    protect_chunks: Vec<(usize, ProtectKind, bool, u64, u64)>,
+    merge_buf: Vec<u8>,
     stats: Stats,
 }
+
+// SAFETY: `flushes` is a cleared-per-sync scratch vector whose `MappedRange.next` is always null.
+unsafe impl Send for Pool {}
 
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     host: None,
@@ -169,6 +188,11 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     marked: 0,
     under_way: Vec::new(),
     epoch: 1,
+    flushes: Vec::new(),
+    protect_ranges: Vec::new(),
+    protect_ok: Vec::new(),
+    protect_chunks: Vec::new(),
+    merge_buf: Vec::new(),
     stats: Stats {
         slabs: 0,
         hot_chunks: 0,
@@ -181,8 +205,11 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
         protect_ns: 0,
         cmp_ns: 0,
         copy_ns: 0,
+        flush_ns: 0,
         unclean_slabs: 0,
+        first_protect_calls: 0,
         reprotect_calls: 0,
+        protect_batches: 0,
     },
 });
 
@@ -278,31 +305,67 @@ impl PnVkbShadowHost {
 
     /// The words of a slab that are no longer as in `common` into the guest's mapped pages, and into `common`. `at`: the guest's
     /// address of both, on a word, as is their length.
-    fn merge_guest(&self, at: usize, from: *const u8, common: &mut [u8]) {
-        let mut now = [0u8; PAGE];
+    ///
+    /// Reads each page of `from` at most once (a later GPU write may be in flight), buffers changed mapped pages into `buf`,
+    /// breaks `guest_write` runs on unchanged or unmapped pages, and merges words from the buffered snapshot.
+    fn merge_guest(&self, at: usize, from: *const u8, common: &mut [u8], buf: &mut Vec<u8>) {
+        if buf.len() < common.len() {
+            buf.resize(common.len(), 0);
+        }
         let mut done = 0;
+        let mut run_start = 0usize;
+        let mut run_off = 0usize;
+        let mut run_len = 0usize;
+        let flush_run =
+            |run_start: usize, run_off: usize, run_len: usize, buf: &[u8], common: &mut [u8]| {
+                if run_len == 0 {
+                    return;
+                }
+                // SAFETY: every page in `[run_start, run_start + run_len)` passed `guest_unmapped == 0`.
+                unsafe { (self.guest_write)(without_provenance_mut(run_start), run_len) };
+                let mut off = 0;
+                while off < run_len {
+                    let plen = (PAGE - (run_start + off) % PAGE).min(run_len - off);
+                    let page = run_start + off;
+                    let buf_slice = &buf[run_off + off..run_off + off + plen];
+                    let known = &mut common[run_off + off..run_off + off + plen];
+                    for (i, (new, old)) in buf_slice
+                        .chunks_exact(4)
+                        .zip(known.chunks_exact(4))
+                        .enumerate()
+                    {
+                        if new != old {
+                            let word = |of: &[u8]| [of[0], of[1], of[2], of[3]];
+                            // SAFETY: a word of the page.
+                            unsafe { merge_word(page + 4 * i, word(new), word(old)) };
+                        }
+                    }
+                    known.copy_from_slice(buf_slice);
+                    off += plen;
+                }
+            };
         while done < common.len() {
             let len = (PAGE - (at + done) % PAGE).min(common.len() - done);
             // Read once: the GPU may be at work on the page for a later submission.
             // SAFETY: a part of a live slab, at most a page.
-            unsafe { copy_nonoverlapping(from.add(done), now.as_mut_ptr(), len) };
-            let (page, known) = (at + done, &mut common[done..done + len]);
-            done += len;
+            unsafe { copy_nonoverlapping(from.add(done), buf.as_mut_ptr().add(done), len) };
+            let (page, known) = (at + done, &common[done..done + len]);
+            let changed = buf[done..done + len] != *known;
             // SAFETY: the guest's page.
-            if now[..len] == *known || unsafe { (self.guest_unmapped)(page, len) } != 0 {
-                continue;
-            }
-            // SAFETY: as above; it is writable after this.
-            unsafe { (self.guest_write)(without_provenance_mut(page), len) };
-            for (i, (new, old)) in now.chunks_exact(4).zip(known.chunks_exact(4)).enumerate() {
-                if new != old {
-                    let word = |of: &[u8]| [of[0], of[1], of[2], of[3]];
-                    // SAFETY: a word of the page.
-                    unsafe { merge_word(page + 4 * i, word(new), word(old)) };
+            let mapped = changed && unsafe { (self.guest_unmapped)(page, len) } == 0;
+            if mapped {
+                if run_len == 0 {
+                    run_start = page;
+                    run_off = done;
                 }
+                run_len += len;
+            } else {
+                flush_run(run_start, run_off, run_len, buf, common);
+                run_len = 0;
             }
-            known.copy_from_slice(&now[..len]);
+            done += len;
         }
+        flush_run(run_start, run_off, run_len, buf, common);
     }
 
     /// Whether mapped guest memory at `[at, at + expected.len())` equals `expected`. Returns `false` if any page in the range
@@ -364,20 +427,6 @@ unsafe fn merge_word(at: usize, new: [u8; 4], old: [u8; 4]) {
         // SAFETY: as documented.
         unsafe { AtomicU8::from_ptr(with_exposed_provenance_mut(at + i)) }.store(new[i], Relaxed);
     }
-}
-
-/// Protects `[at, at + len)` using an already-resolved `span`; returns the clock value from before, or `None` if untracked or any
-/// `mprotect` failed.
-fn protect(span: *const c_void, at: usize, len: usize, stats: &mut Stats) -> Option<u64> {
-    if span.is_null() {
-        return None;
-    }
-    let t0 = Instant::now();
-    stats.reprotect_calls += 1;
-    // SAFETY: `span` came from `pn_mem_dirty_span` (validated under `dirty::LOCK` inside `protect_span`).
-    let stamp = unsafe { dirty::protect_span(span, without_provenance(at), len) };
-    stats.protect_ns += t0.elapsed().as_nanos() as u64;
-    stamp
 }
 
 impl Slab {
@@ -510,28 +559,31 @@ struct Sync<'a> {
     epoch: u64,
     /// The newest fence the GPU is done with.
     done: u64,
+    /// Hoisted once per `Pool::sync()` so every slab shares the same index generation snapshot.
+    index_gen: usize,
     /// What the GPU writes that is not back yet: of submissions under way, and of this one's parts.
     under_way: &'a [(u64, Range<u64>)],
     parts: &'a [Range<u64>],
     stats: &'a mut Stats,
     flushes: &'a mut Vec<MappedRange>,
+    protect_ranges: &'a mut Vec<(usize, usize)>,
+    protect_ok: &'a mut Vec<bool>,
+    protect_chunks: &'a mut Vec<(usize, ProtectKind, bool, u64, u64)>,
 }
 
 impl Sync<'_> {
     fn slab(&mut self, s: &mut Slab) {
-        let index_gen = dirty::changes();
-        if s.span_gen != index_gen {
+        if s.span_gen != self.index_gen {
             let t0 = Instant::now();
             let span = dirty::pn_mem_dirty_span(without_provenance(s.lo), s.hi - s.lo);
             self.stats.span_ns += t0.elapsed().as_nanos() as u64;
             s.clean = None;
-            if index_gen & 1 == 0 {
-                s.span_gen = index_gen;
+            if self.index_gen & 1 == 0 {
+                s.span_gen = self.index_gen;
             }
             s.span = span;
         }
         s.epoch = self.epoch;
-        let t_check = Instant::now();
         let clean_key = if s.span.is_null() {
             None
         } else {
@@ -539,28 +591,189 @@ impl Sync<'_> {
             unsafe { dirty::latest_since_span(s.span, without_provenance(s.lo), s.hi - s.lo) }
         };
         let is_clean = clean_key.is_some() && s.clean == clean_key;
-        self.stats.check_ns += t_check.elapsed().as_nanos() as u64;
         if is_clean {
             s.last_clean_epoch = self.epoch;
             self.stats.skipped += 1;
             return;
         }
         self.stats.unclean_slabs += 1;
-        let mut clean = !s.span.is_null();
+        if s.span.is_null() {
+            for c in 0..s.chunks.len() {
+                let pages = (s.written.len() - c * CHUNK_PAGES).min(CHUNK_PAGES);
+                let active = if s.all {
+                    bits(0, pages - 1)
+                } else {
+                    s.chunks[c].active
+                };
+                if active == 0 {
+                    continue;
+                }
+                self.untracked(s, c, active);
+                s.chunks[c].epoch = self.epoch;
+            }
+            s.clean = None;
+            return;
+        }
+
+        // Pass 1: classify active chunks and collect ONLY unprotected, cooling-down, or dirty chunks.
+        // Clean, hot, and inactive chunks are never added to `protect_ranges`.
+        self.protect_ranges.clear();
+        self.protect_chunks.clear();
+        let last_clean_epoch = s.last_clean_epoch;
         for c in 0..s.chunks.len() {
             let pages = (s.written.len() - c * CHUNK_PAGES).min(CHUNK_PAGES);
-            let valid = bits(0, pages - 1);
-            let active = if s.all { valid } else { s.chunks[c].active };
+            let active = if s.all {
+                bits(0, pages - 1)
+            } else {
+                s.chunks[c].active
+            };
             if active == 0 {
                 continue;
             }
-            if s.span.is_null() {
-                self.untracked(s, c, active);
-            } else {
-                self.tracked(s, c, active);
-            }
+            let at = s.lo + c * CHUNK;
+            let len = (s.hi - at).min(CHUNK);
+            let new = s.chunks[c].epoch != self.epoch;
             let chunk = &mut s.chunks[c];
-            chunk.epoch = self.epoch;
+            if chunk.epoch < last_clean_epoch && !chunk.hot {
+                chunk.streak = 0;
+            }
+            if chunk.hot {
+                if new {
+                    chunk.streak += 1;
+                    if chunk.streak >= COOL_AFTER {
+                        (chunk.hot, chunk.streak) = (false, 0);
+                        self.stats.reprotect_calls += 1;
+                        self.protect_ranges.push((at, len));
+                        self.protect_chunks
+                            .push((c, ProtectKind::CoolDown, new, active, 0));
+                        continue;
+                    }
+                }
+                self.untracked(s, c, active);
+                s.chunks[c].epoch = self.epoch;
+                continue;
+            }
+            let Some(stamp) = chunk.stamp else {
+                chunk.streak = 0;
+                self.stats.first_protect_calls += 1;
+                self.protect_ranges.push((at, len));
+                self.protect_chunks
+                    .push((c, ProtectKind::First, new, active, 0));
+                continue;
+            };
+            let missing = active & !chunk.synced;
+            let from = without_provenance(at);
+            // SAFETY: `s.span` was resolved at the current index generation.
+            let any_dirty =
+                unsafe { dirty::pn_mem_dirty_since_span(s.span, from, len, stamp) } != 0;
+            if !any_dirty {
+                if new {
+                    chunk.streak = 0;
+                }
+                self.copy(s, c, missing);
+                s.chunks[c].epoch = self.epoch;
+                continue;
+            }
+            self.stats.reprotect_calls += 1;
+            self.protect_ranges.push((at, len));
+            self.protect_chunks
+                .push((c, ProtectKind::Dirty(stamp), new, active, missing));
+        }
+
+        // Single batched `protect_spans()` call for this unclean slab (merges only contiguous ranges).
+        let batch_stamp = if !self.protect_ranges.is_empty() {
+            self.protect_ok.resize(self.protect_ranges.len(), false);
+            self.stats.protect_batches += 1;
+            let t_protect = Instant::now();
+            // SAFETY: `s.span` came from `pn_mem_dirty_span` and is validated under `dirty::LOCK`.
+            let stamp =
+                unsafe { dirty::protect_spans(s.span, self.protect_ranges, self.protect_ok) };
+            self.stats.protect_ns += t_protect.elapsed().as_nanos() as u64;
+            stamp
+        } else {
+            None
+        };
+
+        // Pass 2: apply per-range stamps, read `mask_since_span(..., old_stamp)` before storing `next_stamp`, cmp, copy.
+        for idx in 0..self.protect_chunks.len() {
+            let (c, kind, new, active, missing) = self.protect_chunks[idx];
+            let next_stamp = batch_stamp.filter(|_| self.protect_ok[idx]);
+            match kind {
+                ProtectKind::First | ProtectKind::CoolDown => {
+                    s.chunks[c].stamp = next_stamp;
+                    self.copy(s, c, active);
+                }
+                ProtectKind::Dirty(old_stamp) => {
+                    let at = s.lo + c * CHUNK;
+                    let len = (s.hi - at).min(CHUNK);
+                    let from = without_provenance(at);
+                    // Read dirty mask BEFORE storing `next_stamp`.
+                    // SAFETY: `s.span` is valid at the current index generation.
+                    let dirty = unsafe { dirty::mask_since_span(s.span, from, len, old_stamp) };
+                    let base = c * CHUNK_PAGES;
+                    let mut candidates = active & dirty & !missing;
+                    if next_stamp.is_some() {
+                        let mut check = candidates;
+                        while check != 0 {
+                            let p = check.trailing_zeros() as usize;
+                            check &= check - 1;
+                            if s.written[base + p] > self.done {
+                                continue;
+                            }
+                            let start = (base + p) * PAGE;
+                            let plen = PAGE.min(s.hi - s.lo - start);
+                            let equal = if !s.chunks[c].common.is_empty() {
+                                let expected = &s.chunks[c].common[start % CHUNK..][..plen];
+                                self.host.guest_equals_page(s.lo + start, expected)
+                            } else if s.coherent && s.cached {
+                                // SAFETY: `start..start + plen` lies inside the mapped, coherent, host-cached slab.
+                                let expected = unsafe {
+                                    std::slice::from_raw_parts(s.mapped.add(start), plen)
+                                };
+                                self.host.guest_equals_page(s.lo + start, expected)
+                            } else {
+                                false
+                            };
+                            if equal {
+                                candidates &= !(1 << p);
+                            }
+                        }
+                    }
+                    let chunk = &mut s.chunks[c];
+                    if candidates == 0 {
+                        chunk.stamp = next_stamp;
+                        if new {
+                            chunk.streak = 0;
+                        }
+                        self.copy(s, c, missing);
+                    } else {
+                        chunk.streak += u32::from(new);
+                        if chunk.streak >= HOT_AFTER {
+                            (chunk.hot, chunk.streak, chunk.stamp) = (true, 0, None);
+                            // Release the pages that were just re-protected for comparison so the hot chunk does not take an extra fault.
+                            dirty::pn_mem_dirty_before_write(from.cast_mut(), len);
+                        } else {
+                            chunk.stamp = next_stamp;
+                        }
+                        self.copy(s, c, candidates | missing);
+                    }
+                }
+            }
+            s.chunks[c].epoch = self.epoch;
+        }
+
+        let mut clean = true;
+        for c in 0..s.chunks.len() {
+            let pages = (s.written.len() - c * CHUNK_PAGES).min(CHUNK_PAGES);
+            let active = if s.all {
+                bits(0, pages - 1)
+            } else {
+                s.chunks[c].active
+            };
+            if active == 0 {
+                continue;
+            }
+            let chunk = &s.chunks[c];
             clean &= chunk.stamp.is_some() && active & !chunk.synced == 0;
         }
         s.clean = if clean { clean_key } else { None };
@@ -572,97 +785,6 @@ impl Sync<'_> {
         let new = chunk.epoch != self.epoch;
         let missing = active & !chunk.synced;
         self.copy(s, c, if new { active } else { missing });
-    }
-
-    /// A chunk is protected before it is copied: a write in between is seen next time.
-    fn tracked(&mut self, s: &mut Slab, c: usize, active: u64) {
-        let at = s.lo + c * CHUNK;
-        let len = (s.hi - at).min(CHUNK);
-        let last_clean_epoch = s.last_clean_epoch;
-        let new = s.chunks[c].epoch != self.epoch;
-        let chunk = &mut s.chunks[c];
-        if chunk.epoch < last_clean_epoch && !chunk.hot {
-            chunk.streak = 0;
-        }
-        if chunk.hot {
-            if new {
-                chunk.streak += 1;
-                if chunk.streak >= COOL_AFTER {
-                    (chunk.hot, chunk.streak) = (false, 0);
-                    chunk.stamp = protect(s.span, at, len, self.stats);
-                }
-            }
-            return self.untracked(s, c, active);
-        }
-        let Some(stamp) = chunk.stamp else {
-            chunk.streak = 0;
-            chunk.stamp = protect(s.span, at, len, self.stats);
-            return self.copy(s, c, active);
-        };
-        let missing = active & !chunk.synced;
-        let from = without_provenance(at);
-        let t_check = Instant::now();
-        // SAFETY: a span asked for in this submission (or valid at the current index generation).
-        let any_dirty = unsafe { dirty::pn_mem_dirty_since_span(s.span, from, len, stamp) } != 0;
-        self.stats.check_ns += t_check.elapsed().as_nanos() as u64;
-        if !any_dirty {
-            if new {
-                chunk.streak = 0;
-            }
-            return self.copy(s, c, missing);
-        }
-        // Re-protect BEFORE reading the dirty mask or comparing guest bytes:
-        // - Every write prior to mprotect(RO) is visible in `mask_since_span(..., stamp)` (protect waits for BUSY releases).
-        // - Every write after mprotect(RO) faults and bumps the clock past `next_stamp` for the next sync.
-        let next_stamp = protect(s.span, at, len, self.stats);
-        let t_cmp = Instant::now();
-        // SAFETY: `s.span` was requested in this submission (or valid at the current index generation).
-        let dirty = unsafe { dirty::mask_since_span(s.span, from, len, stamp) };
-        let base = c * CHUNK_PAGES;
-        let mut candidates = active & dirty & !missing;
-        if next_stamp.is_some() {
-            let mut check = candidates;
-            while check != 0 {
-                let p = check.trailing_zeros() as usize;
-                check &= check - 1;
-                if s.written[base + p] > self.done {
-                    continue;
-                }
-                let start = (base + p) * PAGE;
-                let plen = PAGE.min(s.hi - s.lo - start);
-                let equal = if !s.chunks[c].common.is_empty() {
-                    let expected = &s.chunks[c].common[start % CHUNK..][..plen];
-                    self.host.guest_equals_page(s.lo + start, expected)
-                } else if s.coherent && s.cached {
-                    // SAFETY: `start..start + plen` lies inside the mapped, coherent, host-cached slab.
-                    let expected = unsafe { std::slice::from_raw_parts(s.mapped.add(start), plen) };
-                    self.host.guest_equals_page(s.lo + start, expected)
-                } else {
-                    false
-                };
-                if equal {
-                    candidates &= !(1 << p);
-                }
-            }
-        }
-        self.stats.cmp_ns += t_cmp.elapsed().as_nanos() as u64;
-        let chunk = &mut s.chunks[c];
-        if candidates == 0 {
-            chunk.stamp = next_stamp;
-            if new {
-                chunk.streak = 0;
-            }
-            return self.copy(s, c, missing);
-        }
-        chunk.streak += u32::from(new);
-        if chunk.streak >= HOT_AFTER {
-            (chunk.hot, chunk.streak, chunk.stamp) = (true, 0, None);
-            // Release the pages that were just re-protected for comparison so the hot chunk does not take an extra fault.
-            dirty::pn_mem_dirty_before_write(from.cast_mut(), len);
-        } else {
-            chunk.stamp = next_stamp;
-        }
-        self.copy(s, c, candidates | missing);
     }
 
     /// What the GPU writes in the chunk at `at` and is not back yet, by its start; also of a fence that is done, until [`Pool::done`].
@@ -683,7 +805,6 @@ impl Sync<'_> {
         if mask == 0 {
             return;
         }
-        let t_copy = Instant::now();
         let base = c * CHUNK_PAGES;
         if s.chunks[c].written > self.done {
             let mut left = mask;
@@ -731,7 +852,6 @@ impl Sync<'_> {
             }
             self.stats.pages += run as u64;
         }
-        self.stats.copy_ns += t_copy.elapsed().as_nanos() as u64;
     }
 
     /// For the end of the pool's sync, joined with the last one where they touch.
@@ -756,21 +876,28 @@ impl Pool {
         let start = Instant::now();
         let Some(host) = &self.host else { return };
         self.stats.syncs += 1;
-        let mut flushes = Vec::new();
+        let index_gen = dirty::changes();
+        self.flushes.clear();
         let mut sync = Sync {
             host,
             epoch: self.epoch,
             done,
+            index_gen,
             under_way: &self.under_way,
             parts: &self.recorded[..self.marked],
             stats: &mut self.stats,
-            flushes: &mut flushes,
+            flushes: &mut self.flushes,
+            protect_ranges: &mut self.protect_ranges,
+            protect_ok: &mut self.protect_ok,
+            protect_chunks: &mut self.protect_chunks,
         };
         for s in self.slabs.iter_mut().filter(|s| s.active) {
             sync.slab(s);
         }
-        if !flushes.is_empty() {
-            let (r, n) = (host.flush(&flushes), flushes.len());
+        if !self.flushes.is_empty() {
+            let t_flush = Instant::now();
+            let (r, n) = (host.flush(&self.flushes), self.flushes.len());
+            self.stats.flush_ns += t_flush.elapsed().as_nanos() as u64;
             if r != 0 {
                 log(format_args!(
                     "[RED] vk: shadow pool: vkFlushMappedMemoryRanges {r} ({n} ranges)"
@@ -830,7 +957,12 @@ impl Pool {
                     } else {
                         let words = at & !3..end.next_multiple_of(4);
                         let common = &mut common[words.start - c * CHUNK..words.end - c * CHUNK];
-                        host.merge_guest(s.lo + words.start, slab(words.start), common);
+                        host.merge_guest(
+                            s.lo + words.start,
+                            slab(words.start),
+                            common,
+                            &mut self.merge_buf,
+                        );
                     }
                     at = end;
                 }

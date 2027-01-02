@@ -966,3 +966,50 @@ fn changes_latest_and_protect_span_isolate_ranges_and_handle_untracked() {
         None
     );
 }
+
+#[test]
+fn protect_spans_coalesces_contiguous_skips_gaps_and_isolates_failure() {
+    let m = Memory::pool(5);
+    let span = pn_mem_dirty_span(m.page(0), 5 * page());
+    assert!(!span.is_null());
+
+    // Pages 0+1 contiguous, page 2 gap (must stay writable), pages 3+4 contiguous.
+    let ranges = [
+        (m.page(0).addr(), page()),
+        (m.page(1).addr(), page()),
+        (m.page(3).addr(), page()),
+        (m.page(4).addr(), page()),
+    ];
+    let mut ok = [false; 4];
+    // SAFETY: live span covering all 5 pages.
+    let stamp = unsafe { protect_spans(span, &ranges, &mut ok) };
+    assert!(stamp.is_some());
+    assert_eq!(ok, [true, true, true, true]);
+    assert_eq!(
+        m.states(),
+        [PROTECTED, PROTECTED, NONE, PROTECTED, PROTECTED]
+    );
+    assert!(m.writable(2), "gap page must not be bridged or protected");
+
+    // Re-arm page 0 and page 3 while injecting failure strictly on page 3.
+    pn_mem_dirty_before_write(m.page(0), 5 * page());
+    let split = [(m.page(0).addr(), page()), (m.page(3).addr(), page())];
+    let mut ok2 = [false; 2];
+    let stamp2 = failing(
+        Fail::Inside(m.page(2).addr(), m.page(5).addr()),
+        PROT_READ,
+        || {
+            // SAFETY: live span.
+            unsafe { protect_spans(span, &split, &mut ok2) }
+        },
+    );
+    assert!(
+        stamp2.is_some(),
+        "tracked pool returns stamp with per-range ok"
+    );
+    assert_eq!(
+        ok2,
+        [true, false],
+        "non-adjacent failure must clear only the failing range"
+    );
+}

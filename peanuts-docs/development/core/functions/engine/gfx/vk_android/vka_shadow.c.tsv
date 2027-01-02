@@ -7,7 +7,7 @@ function	flush_queued_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/s
 function	mark_writes_fence_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::mark	crates/rt-vk-backend/src/memory/shadow/tests.rs::what_the_gpu_wrote_comes_back_with_its_fence	
 function	now_ns		6eb43bedc2	gone			replaced by std::time::Instant
 function	pick_shadow_mem_type		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::shadow_type	tests/test_shadow_old_c.py::test_same_copies_and_calls_as_the_old_c	
-function	protect_chunk_stamp		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::protect	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_chunk_written_every_time_is_left_unprotected_for_a_while	
+function	protect_chunk_stamp		6eb43bedc2	moved	crates/rt-memory/src/dirty/mod.rs::protect_spans	crates/rt-vk-backend/src/memory/shadow/tests.rs::a_chunk_written_every_time_is_left_unprotected_for_a_while	
 function	queue_flush_locked		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::flush	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
 function	sh_range		6eb43bedc2	moved	crates/rt-vk-backend/src/memory/shadow.rs::range	crates/rt-vk-backend/src/memory/shadow/tests.rs::cached_memory_is_flushed_and_invalidated_in_whole_atoms	
 function	shadow_cached_wanted		6eb43bedc2	gone			replaced by the same check in vka_shadow_alloc

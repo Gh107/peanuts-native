@@ -999,3 +999,61 @@ fn free_removes_matching_memory_for_duplicate_range() {
     assert_eq!(stats().slabs, 1);
     assert_eq!(super::pool().slabs[0].memory, m.seg.memory);
 }
+
+#[test]
+fn merge_guest_batches_contiguous_changed_mapped_runs_from_single_read() {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CALLS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+        static UNMAPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    unsafe extern "C" fn rec_write(at: *mut c_void, len: usize) {
+        CALLS.with(|c| c.borrow_mut().push((at.addr(), len)));
+    }
+    unsafe extern "C" fn is_unmapped(at: usize, _len: usize) -> u64 {
+        u64::from(UNMAPPED.with(|u| u.get()) == at)
+    }
+
+    // 5 page-aligned guest pages: [changed, changed, unchanged, changed (unmapped), changed]
+    start();
+    let total = 5 * PAGE;
+    let guest_ptr = memory();
+    // SAFETY: `guest_ptr` is an `LEN` (> `total`) page-aligned anonymous mapping.
+    let guest = unsafe { std::slice::from_raw_parts_mut(guest_ptr, total) };
+    guest.fill(0x11);
+    let mut slab = vec![0x11u8; total];
+    let mut common = vec![0x11u8; total];
+    for p in [0, 1, 3, 4] {
+        slab[p * PAGE] = (0x20 + p) as u8;
+    }
+    let guest_base = guest_ptr.expose_provenance();
+    let unmapped_page = guest_base + 3 * PAGE;
+    CALLS.with(|c| c.borrow_mut().clear());
+    UNMAPPED.with(|u| u.set(unmapped_page));
+
+    let mut host = super::pool().host.expect("started host");
+    host.guest_write = rec_write;
+    host.guest_unmapped = is_unmapped;
+    let mut buf = Vec::new();
+    host.merge_guest(guest_base, slab.as_ptr(), &mut common, &mut buf);
+
+    // Pages 0+1 must coalesce into one 2-page guest_write; page 2 is unchanged; page 3 is unmapped; page 4 is its own 1-page run.
+    CALLS.with(|c| {
+        assert_eq!(
+            *c.borrow(),
+            vec![(guest_base, 2 * PAGE), (guest_base + 4 * PAGE, PAGE)]
+        );
+    });
+    assert_eq!(guest[0], 0x20);
+    assert_eq!(guest[PAGE], 0x21);
+    assert_eq!(guest[2 * PAGE], 0x11);
+    assert_eq!(guest[3 * PAGE], 0x11, "unmapped page must remain untouched");
+    assert_eq!(guest[4 * PAGE], 0x24);
+    assert_eq!(common[0], 0x20);
+    assert_eq!(common[3 * PAGE], 0x11);
+    assert_eq!(common[4 * PAGE], 0x24);
+    // SAFETY: `guest_ptr` came from `memory()`.
+    unsafe { libc::munmap(guest_ptr.cast(), LEN) };
+}
