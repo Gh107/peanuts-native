@@ -307,7 +307,6 @@ public final class DriverActivity extends Activity {
         badge.setBackground(PUi.round(0xFF1F1B18, PUi.dp(this, 6), 0, 0));
         int bSize = PUi.dp(this, 22);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bSize, bSize);
-        bLp.rightMargin = PUi.dp(this, 8);
         View peanut = new View(this) {
             @Override protected void onDraw(Canvas canvas) {
                 float side = Math.min(getWidth(), getHeight()) * 0.78f;
@@ -315,7 +314,6 @@ public final class DriverActivity extends Activity {
             }
         };
         badge.addView(peanut, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        titleRow.addView(badge, bLp);
         titleRow.addView(PUi.text(this, "Peanuts Turnip", 16, R.color.pn_text, 600));
         TextView chip = PUi.chip(this, "Official");
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -323,6 +321,8 @@ public final class DriverActivity extends Activity {
         titleRow.addView(chip, cLp);
         col.addView(titleRow, 0);
         if (s.installed) {
+            bLp.leftMargin = PUi.dp(this, 8);
+            titleRow.addView(badge, bLp);
             RadioButton radio = new RadioButton(this);
             radio.setChecked(on);
             radio.setClickable(false);
@@ -334,6 +334,12 @@ public final class DriverActivity extends Activity {
             details.setEnabled(!installing);
             r.addView(details);
         } else {
+            // Keep title and subtitle flush left with the radio-button rows above by placing the peanut badge in the leading slot.
+            FrameLayout lead = new FrameLayout(this);
+            int leadW = Math.max(bSize, PUi.dp(this, 32));
+            FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(bSize, bSize, android.view.Gravity.CENTER);
+            lead.addView(badge, iconLp);
+            r.addView(lead, 0, new LinearLayout.LayoutParams(leadW, ViewGroup.LayoutParams.WRAP_CONTENT));
             r.setContentDescription("Peanuts Turnip Official, not installed");
             Button install = PUi.button(this, "Install", PUi.Kind.TONAL, v -> installOfficial(s));
             install.setEnabled(!installing);
