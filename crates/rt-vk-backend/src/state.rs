@@ -688,9 +688,38 @@ const PLAIN: u64 = {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pn_vkb_state_run(
     d: *mut PnVkbState,
+    p: *const u8,
+    whole_attributes: bool,
+    n: *mut u32,
+) -> *const u8 {
+    // SAFETY: null `scissor`/`has_sc` preserves the legacy stop-at-OP_SCISSOR behavior.
+    unsafe {
+        pn_vkb_state_run_sc(
+            d,
+            p,
+            whole_attributes,
+            n,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+}
+
+/// Like [`pn_vkb_state_run`], but also consumes `OP_SCISSOR` directly into `scissor` (16-byte `PScissor`) and sets
+/// `*has_sc = 1` without leaving the fast loop. Stops at `OP_SCISSOR` when `scissor`/`has_sc` is null or the record is
+/// shorter than `8 + sizeof(PScissor)`.
+///
+/// # Safety
+///
+/// As [`pn_vkb_state_run`]; when non-null, `scissor` must hold at least 16 writable bytes and `has_sc` a writable `c_int`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_state_run_sc(
+    d: *mut PnVkbState,
     mut p: *const u8,
     whole_attributes: bool,
     n: *mut u32,
+    scissor: *mut c_void,
+    has_sc: *mut c_int,
 ) -> *const u8 {
     // SAFETY: as documented: a record's header, then its payload.
     unsafe {
@@ -702,6 +731,22 @@ pub unsafe extern "C" fn pn_vkb_state_run(
         loop {
             let [op, size] = p.cast::<[u32; 2]>().read_unaligned();
             let a = p.add(8).cast::<c_void>();
+            if op == OP_SCISSOR {
+                let need = 8 + std::mem::size_of::<PScissor>() as u32;
+                if scissor.is_null() || has_sc.is_null() || size < need {
+                    *n += taken_n;
+                    return p;
+                }
+                std::ptr::copy_nonoverlapping(
+                    a.cast::<u8>(),
+                    scissor.cast::<u8>(),
+                    std::mem::size_of::<PScissor>(),
+                );
+                *has_sc = 1;
+                p = p.add(size as usize);
+                taken_n += 1;
+                continue;
+            }
             if op >= 64
                 || PLAIN >> op & 1 == 0
                 || size < 8
@@ -1239,5 +1284,82 @@ mod tests {
         assert_eq!(op(&mut d, OP_BIND_TEX1, &t2), 1);
         assert!(d.s_tex[1] > ts1);
         assert_eq!(d.b.tex[1][3], 105 | (12 << 20));
+    }
+
+    #[test]
+    fn state_run_sc_consumes_scissor_and_keeps_running() {
+        let records = [
+            (OP_BIND_STATE, vec![1, 0x1234]),
+            (OP_SCISSOR, vec![10, 20, 320, 240]),
+            (OP_PATCH_SIZE, vec![9]),
+            (OP_SCISSOR, vec![1, 2, 1280, 720]),
+            (OP_DRAW, vec![4; 6]),
+        ];
+        let (words, starts) = list(&records);
+        let mut d = PnVkbState::fresh();
+        let mut sc = PScissor {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        };
+        let mut has_sc = 0;
+        let (p, mut n) = (words.as_ptr().cast::<u8>(), 0u32);
+        // SAFETY: `words` holds valid records ending in OP_DRAW; `sc` is a writable PScissor.
+        let at = unsafe {
+            pn_vkb_state_run_sc(
+                &mut *d,
+                p,
+                true,
+                &mut n,
+                std::ptr::from_mut(&mut sc).cast(),
+                &mut has_sc,
+            )
+        };
+        assert_eq!(at.addr() - p.addr(), starts[4] * 8);
+        assert_eq!(n, 4);
+        assert_eq!(has_sc, 1);
+        assert_eq!((sc.x, sc.y, sc.w, sc.h), (1, 2, 1280, 720));
+        assert_eq!((d.color, d.patch), (0x1234, 9));
+
+        // Truncated OP_SCISSOR (< 24 bytes) must stop without overwriting `sc` or `has_sc`.
+        let short = [u64::from(OP_SCISSOR) | 16 << 32, 0, 0];
+        let (sp, mut sn, mut sh) = (short.as_ptr().cast::<u8>(), 0u32, 0);
+        let mut keep = PScissor {
+            x: 7,
+            y: 8,
+            w: 9,
+            h: 10,
+        };
+        // SAFETY: only the header is inspected before stopping.
+        let sat = unsafe {
+            pn_vkb_state_run_sc(
+                &mut *d,
+                sp,
+                true,
+                &mut sn,
+                std::ptr::from_mut(&mut keep).cast(),
+                &mut sh,
+            )
+        };
+        assert_eq!(sat, sp);
+        assert_eq!((sn, sh), (0, 0));
+        assert_eq!((keep.x, keep.y, keep.w, keep.h), (7, 8, 9, 10));
+
+        // Null scissor pointers preserve legacy stop-at-OP_SCISSOR behavior.
+        let (np, mut nn) = (words.as_ptr().cast::<u8>(), 0u32);
+        // SAFETY: null pointers trigger early stop before OP_SCISSOR payload read.
+        let nat = unsafe {
+            pn_vkb_state_run_sc(
+                &mut *PnVkbState::fresh(),
+                np,
+                true,
+                &mut nn,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(nat.addr() - np.addr(), starts[1] * 8);
+        assert_eq!(nn, 1);
     }
 }

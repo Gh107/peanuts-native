@@ -899,7 +899,7 @@ static int oq_report(uint64_t ad, uint32_t t) {   // OP_REPORT_COUNTER(SAMPLES_P
 static int exec(const uint8_t *p, int depth) {   // 1: parked at a wait (g_pk holds where it goes on)
     for (;;) {
         if (!g_rcl && !(g_diag & PN_VKB_DIAG_ACCESS)) {   // the state records before the next other one, at once
-            uint32_t n = 0; p = pn_vkb_state_run((PnVkbState *)&S.d, p, g_vattr_clear != 0, &n);
+            uint32_t n = 0; p = pn_vkb_state_run_sc((PnVkbState *)&S.d, p, g_vattr_clear != 0, &n, &S.sc, &S.has_sc);
             if (n && vka_rg_n) vka_rg_at = (*vka_rg_n += n) - 1;
         }
         op_hdr h; memcpy(&h, p, sizeof h);

@@ -9205,6 +9205,22 @@ const uint8_t *pn_vkb_state_run(struct PnVkbState *d,
                                 uint32_t *n);
 
 /**
+ * Like [`pn_vkb_state_run`], but also consumes `OP_SCISSOR` directly into `scissor` (16-byte `PScissor`) and sets
+ * `*has_sc = 1` without leaving the fast loop. Stops at `OP_SCISSOR` when `scissor`/`has_sc` is null or the record is
+ * shorter than `8 + sizeof(PScissor)`.
+ *
+ * # Safety
+ *
+ * As [`pn_vkb_state_run`]; when non-null, `scissor` must hold at least 16 writable bytes and `has_sc` a writable `c_int`.
+ */
+const uint8_t *pn_vkb_state_run_sc(struct PnVkbState *d,
+                                   const uint8_t *p,
+                                   bool whole_attributes,
+                                   uint32_t *n,
+                                   void *scissor,
+                                   int *has_sc);
+
+/**
  * Takes a record of a list: 1 = a state record, taken; 0 = any other. `whole_attributes` is `DM_VK_VATTR_CLEAR`.
  *
  * # Safety
