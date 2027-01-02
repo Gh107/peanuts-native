@@ -2103,8 +2103,20 @@ static OQ_COND_CACHE: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
 static OQ_AUTO_CACHE: std::sync::atomic::AtomicI8 =
     std::sync::atomic::AtomicI8::new(OQ_CACHE_UNSET_I8);
+const TU_OQ_WFI_EXPLICIT_OTHER: u8 = 0;
+const TU_OQ_WFI_EXPLICIT_TWO: u8 = 1;
+const TU_OQ_WFI_NONE: u8 = 2;
+const TU_OQ_WFI_UNINIT: u8 = 3;
 static TU_OQ_WFI2_CACHE: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(OQ_CACHE_UNSET_U8);
+    std::sync::atomic::AtomicU8::new(TU_OQ_WFI_UNINIT);
+
+fn parse_tu_oq_wfi(raw: Option<&str>) -> u8 {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => TU_OQ_WFI_NONE,
+        Some("2") => TU_OQ_WFI_EXPLICIT_TWO,
+        Some(_) => TU_OQ_WFI_EXPLICIT_OTHER,
+    }
+}
 
 fn parse_oq_auto(raw: Option<&str>) -> i32 {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -2128,10 +2140,10 @@ pub(crate) fn refresh_cached_oq_env() {
         .and_then(parse_c_bool)
         .unwrap_or(false);
     let auto = parse_oq_auto(env_nonempty("DM_VK_OQ_AUTO").as_deref());
-    let wfi2 = env_nonempty("TU_OQ_WFI").as_deref() == Some("2");
+    let wfi = parse_tu_oq_wfi(env_nonempty("TU_OQ_WFI").as_deref());
     OQ_COND_CACHE.store(u8::from(cond), Release);
     OQ_AUTO_CACHE.store(auto as i8, Release);
-    TU_OQ_WFI2_CACHE.store(u8::from(wfi2), Release);
+    TU_OQ_WFI2_CACHE.store(wfi, Release);
 }
 
 /// Reads cached `DM_VK_OQ_COND` (default `false`, opt-in until verified on device): skips
@@ -2162,16 +2174,27 @@ pub fn oq_auto_env() -> i32 {
     i32::from(OQ_AUTO_CACHE.load(Relaxed))
 }
 
+/// Returns the explicit `TU_OQ_WFI` override cached from the process environment:
+/// `None` when unset/empty, `Some(true)` for `"2"`, `Some(false)` for any other explicit value (e.g. `"0"`).
+#[inline]
+pub fn tu_oq_wfi_env() -> Option<bool> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut v = TU_OQ_WFI2_CACHE.load(Relaxed);
+    if v == TU_OQ_WFI_UNINIT {
+        refresh_cached_oq_env();
+        v = TU_OQ_WFI2_CACHE.load(Relaxed);
+    }
+    match v {
+        TU_OQ_WFI_EXPLICIT_TWO => Some(true),
+        TU_OQ_WFI_EXPLICIT_OTHER => Some(false),
+        _ => None,
+    }
+}
+
 /// Returns whether `TU_OQ_WFI=2` is cached from the process environment.
 #[inline]
 pub fn pn_rt_config_tu_oq_wfi2_env() -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    let v = TU_OQ_WFI2_CACHE.load(Relaxed);
-    if v != OQ_CACHE_UNSET_U8 {
-        return v != 0;
-    }
-    refresh_cached_oq_env();
-    TU_OQ_WFI2_CACHE.load(Relaxed) != 0
+    tu_oq_wfi_env() == Some(true)
 }
 
 /// Returns whether `DM_VK_OCCLUSION` or `DM_VK_NO_OCCLUSION` is explicitly set in the process environment.
@@ -2402,5 +2425,16 @@ prewarm_max = 12288\n";
         assert_eq!(parse_img_park_frames(Some(" 30 ")), 30);
         assert_eq!(parse_img_park_frames(Some("120")), 120);
         assert_eq!(parse_img_park_frames(Some("999")), IMG_PARK_MAX_FRAMES);
+    }
+
+    #[test]
+    fn tu_oq_wfi_env_distinguishes_unset_zero_and_two() {
+        assert_eq!(parse_tu_oq_wfi(None), TU_OQ_WFI_NONE);
+        assert_eq!(parse_tu_oq_wfi(Some("")), TU_OQ_WFI_NONE);
+        assert_eq!(parse_tu_oq_wfi(Some("  ")), TU_OQ_WFI_NONE);
+        assert_eq!(parse_tu_oq_wfi(Some("0")), TU_OQ_WFI_EXPLICIT_OTHER);
+        assert_eq!(parse_tu_oq_wfi(Some("1")), TU_OQ_WFI_EXPLICIT_OTHER);
+        assert_eq!(parse_tu_oq_wfi(Some("2")), TU_OQ_WFI_EXPLICIT_TWO);
+        assert_eq!(parse_tu_oq_wfi(Some(" 2 ")), TU_OQ_WFI_EXPLICIT_TWO);
     }
 }

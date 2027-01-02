@@ -241,6 +241,10 @@ fn add(counter: &AtomicU64, n: u64) {
     counter.store(counter.load(Relaxed) + n, Relaxed);
 }
 
+fn tu_oq_wfi2_effective(fell_back: bool, wait_skip: bool, env: Option<bool>) -> bool {
+    !fell_back && env.unwrap_or(wait_skip)
+}
+
 impl Counter {
     pub const fn new(rules: Proofs) -> Self {
         Self {
@@ -397,9 +401,11 @@ impl Counter {
                 "occlusion queries: DM_VK_OQ_SYSMEM={forced}: {effect}"
             ));
         }
-        let wfi2 = !crate::custom_driver::fell_back()
-            && (crate::custom_driver::query_wait_skip()
-                || rt_config::pn_rt_config_tu_oq_wfi2_env());
+        let wfi2 = tu_oq_wfi2_effective(
+            crate::custom_driver::fell_back(),
+            crate::custom_driver::query_wait_skip(),
+            rt_config::tu_oq_wfi_env(),
+        );
         self.tu_oq_wfi2.store(wfi2, Relaxed);
         if wfi2 {
             h.log(
@@ -1901,5 +1907,15 @@ mod tests {
         assert!(on);
         assert_eq!(pools, 1);
         assert!(logs[0].starts_with("occlusion queries: counted on the GPU"));
+    }
+
+    #[test]
+    fn tu_oq_wfi2_respects_explicit_zero_over_wait_skip() {
+        assert!(!tu_oq_wfi2_effective(false, true, Some(false)));
+        assert!(tu_oq_wfi2_effective(false, false, Some(true)));
+        assert!(tu_oq_wfi2_effective(false, true, None));
+        assert!(!tu_oq_wfi2_effective(false, false, None));
+        assert!(!tu_oq_wfi2_effective(true, true, None));
+        assert!(!tu_oq_wfi2_effective(true, true, Some(true)));
     }
 }

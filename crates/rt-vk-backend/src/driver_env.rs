@@ -47,8 +47,13 @@ static TURNIP_OQ_WFI: [PnVkbEnv; 2] = [
     },
 ];
 
-fn driver_env_for(library: &str, hints: bool, wfi_skip: bool) -> (*const PnVkbEnv, Option<String>) {
-    if wfi_skip && turnip_hints::is_turnip(library.as_bytes()) {
+fn driver_env_for(
+    library: &str,
+    hints: bool,
+    wfi_skip: bool,
+    tu_oq_wfi_set: bool,
+) -> (*const PnVkbEnv, Option<String>) {
+    if wfi_skip && !tu_oq_wfi_set && turnip_hints::is_turnip(library.as_bytes()) {
         return (
             TURNIP_OQ_WFI.as_ptr(),
             Some("Turnip: TU_OQ_WFI=2 (supportsQueryWaitSkip)".into()),
@@ -96,7 +101,7 @@ pub(crate) unsafe fn driver_env(
     note: *mut c_char,
     cap: usize,
 ) -> *const PnVkbEnv {
-    let (list, line) = driver_env_for(lib, hints, skip);
+    let (list, line) = driver_env_for(lib, hints, skip, rt_config::tu_oq_wfi_env().is_some());
     if let Some(line) = line {
         // SAFETY: `cap` bytes per contract.
         unsafe { append_note(&line, note, cap) };
@@ -221,7 +226,7 @@ mod tests {
     #[test]
     fn turnip_gets_tu_oq_wfi_2_when_meta_advertises_wait_skip() {
         for lib in ["vulkan.ad07xx.so", "libvulkan_freedreno.so"] {
-            let (list, note) = driver_env_for(lib, false, true);
+            let (list, note) = driver_env_for(lib, false, true, false);
             // SAFETY: static null-terminated `PnVkbEnv` array.
             unsafe {
                 assert!(!(*list).key.is_null());
@@ -232,12 +237,20 @@ mod tests {
             assert!(note.unwrap().contains("TU_OQ_WFI=2"));
         }
         // Non-Turnip or without meta flag stays empty.
-        let (list, note) = driver_env_for("vulkan.adreno.so", false, true);
+        let (list, note) = driver_env_for("vulkan.adreno.so", false, true, false);
         // SAFETY: static empty sentinel.
         assert!(unsafe { (*list).key.is_null() } && note.is_none());
-        let (list, note) = driver_env_for("libvulkan_freedreno.so", false, false);
+        let (list, note) = driver_env_for("libvulkan_freedreno.so", false, false, false);
         // SAFETY: static empty sentinel.
         assert!(unsafe { (*list).key.is_null() } && note.is_none());
+    }
+
+    #[test]
+    fn turnip_skips_tu_oq_wfi_2_when_env_already_set() {
+        let (list, note) = driver_env_for("libvulkan_freedreno.so", false, true, true);
+        // SAFETY: static empty sentinel.
+        assert!(unsafe { (*list).key.is_null() });
+        assert!(note.is_none());
     }
 
     #[test]
