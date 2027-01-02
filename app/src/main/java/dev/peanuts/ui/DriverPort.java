@@ -7,6 +7,7 @@ import dev.peanuts.app.DriverFetch;
 import dev.peanuts.app.DriverZip;
 import dev.peanuts.app.GpuDriver;
 import dev.peanuts.app.GpuGl;
+import dev.peanuts.app.OfficialTurnipStore;
 import dev.peanuts.app.Prefs;
 
 import org.json.JSONObject;
@@ -75,6 +76,51 @@ final class DriverPort {
 
     static String systemChoice() {
         return GpuDriver.SYSTEM;
+    }
+
+    static String officialChoice() {
+        return GpuDriver.OFFICIAL_TURNIP;
+    }
+
+    static boolean officialSelected(Context c) {
+        return OfficialTurnipStore.isAppSelectedOfficial(c);
+    }
+
+    static OfficialTurnipStore.Status officialStatus(Context c) {
+        return OfficialTurnipStore.status(c, false);
+    }
+
+    static OfficialTurnipStore.Status officialCheckRemote(Context c) {
+        return OfficialTurnipStore.status(c, true);
+    }
+
+    static void selectOfficial(Context c, String titleId) {
+        OfficialTurnipStore.selectOfficial(c, titleId);
+    }
+
+    static Driver installOfficial(Context c, OfficialTurnipStore.Status s) throws IOException {
+        return installed(() -> OfficialTurnipStore.installUpdate(c, s));
+    }
+
+    static boolean rollbackOfficial(Context c) {
+        return OfficialTurnipStore.rollback(c);
+    }
+
+    static void dismissOfficialUpdate(Context c, String tag) {
+        OfficialTurnipStore.dismissUpdate(c, tag);
+    }
+
+    static void officialMaintenance(Context c) {
+        OfficialTurnipStore.reconcilePending(c);
+        OfficialTurnipStore.gcOldDirs(c);
+    }
+
+    static String officialDisplayTag(String raw) {
+        return OfficialTurnipStore.displayTag(raw);
+    }
+
+    static boolean showOfficialCard(OfficialTurnipStore.Status s) {
+        return OfficialTurnipStore.showOfficialCard(s);
     }
 
     /** Unpacks a driver zip (GpuDriver.install: meta.json read, every entry checked, an earlier one of its name replaced only once this one is in) */

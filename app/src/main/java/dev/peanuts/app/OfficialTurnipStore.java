@@ -363,8 +363,144 @@ public final class OfficialTurnipStore {
         }
     }
 
+    public static final class Status {
+        public final boolean eligible;
+        public final boolean installed;
+        public final boolean remoteChecked;
+        public final boolean hasVariant;
+        public final boolean canRollback;
+        public final boolean shouldPromptUpdate;
+        public final String chip;
+        public final String activeTag;
+        public final String previousTag;
+        public final String updateTag;
+        final String remoteTag;
+        final OfficialTurnipManifest.Manifest remoteManifest;
+        final OfficialTurnipManifest.Entry remoteEntry;
+        final String remoteUrl;
+
+        Status(
+                boolean eligible,
+                boolean installed,
+                boolean remoteChecked,
+                boolean hasVariant,
+                boolean canRollback,
+                boolean shouldPromptUpdate,
+                String chip,
+                String activeTag,
+                String previousTag,
+                String updateTag,
+                String remoteTag,
+                OfficialTurnipManifest.Manifest remoteManifest,
+                OfficialTurnipManifest.Entry remoteEntry,
+                String remoteUrl) {
+            this.eligible = eligible;
+            this.installed = installed;
+            this.remoteChecked = remoteChecked;
+            this.hasVariant = hasVariant;
+            this.canRollback = canRollback;
+            this.shouldPromptUpdate = shouldPromptUpdate;
+            this.chip = chip;
+            this.activeTag = activeTag == null ? "" : activeTag;
+            this.previousTag = previousTag == null ? "" : previousTag;
+            this.updateTag = updateTag == null ? "" : updateTag;
+            this.remoteTag = remoteTag;
+            this.remoteManifest = remoteManifest;
+            this.remoteEntry = remoteEntry;
+            this.remoteUrl = remoteUrl;
+        }
+    }
+
+    public static String displayTag(String raw) {
+        return OfficialTurnipSelect.displayTag(raw);
+    }
+
+    public static boolean showOfficialCard(Status s) {
+        if (s == null) return false;
+        return OfficialTurnipSelect.showOfficialCard(s.eligible, s.remoteChecked, s.hasVariant, s.installed);
+    }
+
+    public static boolean isAppSelectedOfficial(Context c) {
+        return GpuDriver.OFFICIAL_TURNIP.equals(Prefs.of(c).getString("gpu_driver", "")) && activeInfo(c) != null;
+    }
+
+    public static void selectOfficial(Context c, String titleId) {
+        if (titleId == null) {
+            Prefs.of(c).edit().putString("gpu_driver", GpuDriver.OFFICIAL_TURNIP).commit();
+        } else {
+            GpuDriver.choice(c, titleId, GpuDriver.OFFICIAL_TURNIP);
+        }
+    }
+
+    public static void dismissUpdate(Context c, String tag) {
+        Prefs.dismissOfficialTurnipTag(c, tag);
+    }
+
+    public static Status status(Context c, boolean checkRemoteNow) {
+        boolean eligible = isEligible(c);
+        if (!eligible) {
+            return new Status(false, false, false, false, false, false, null, "", "", "", null, null, null, null);
+        }
+        String chip = currentChip(c);
+        OfficialTurnipState state = loadState(c);
+        boolean installed = infoForDir(c, state.activeDir) != null;
+        boolean canRollback = infoForDir(c, state.previousDir) != null && !state.previousTag.isEmpty();
+        boolean remoteChecked = false;
+        boolean hasVariant = false;
+        boolean shouldPrompt = false;
+        String updateTag = "";
+        String remoteTag = null;
+        OfficialTurnipManifest.Manifest remoteManifest = null;
+        OfficialTurnipManifest.Entry remoteEntry = null;
+        String remoteUrl = null;
+        if (checkRemoteNow) {
+            RemoteRelease remote = checkRemote(c, false);
+            if (remote != null) {
+                remoteChecked = true;
+                OfficialTurnipManifest.Entry entry = chip == null
+                        ? null
+                        : OfficialTurnipSelect.pickVariant(
+                                remote.manifest, chip, Build.VERSION.SDK_INT, state.demotedTargetsFor(remote.tag));
+                String url = entry == null ? null : remote.assetUrls.get(entry.file);
+                if (entry != null && url != null) {
+                    hasVariant = true;
+                    remoteTag = remote.tag;
+                    remoteManifest = remote.manifest;
+                    remoteEntry = entry;
+                    remoteUrl = url;
+                    if (installed && state.shouldPromptUpdate(remote.tag, "")) {
+                        updateTag = remote.tag;
+                        shouldPrompt = state.shouldPromptUpdate(remote.tag, Prefs.dismissedOfficialTurnipTag(c));
+                    }
+                }
+            }
+        }
+        return new Status(
+                true,
+                installed,
+                remoteChecked,
+                hasVariant,
+                canRollback,
+                shouldPrompt,
+                chip,
+                state.tag,
+                state.previousTag,
+                updateTag,
+                remoteTag,
+                remoteManifest,
+                remoteEntry,
+                remoteUrl);
+    }
+
+    public static GpuDriver.Info installUpdate(Context c, Status s) throws IOException {
+        if (s == null || s.remoteManifest == null || s.remoteEntry == null || s.remoteUrl == null || s.remoteTag == null) {
+            throw new IOException("no official driver release is available");
+        }
+        return install(c, s.remoteTag, s.remoteManifest, s.remoteEntry, s.remoteUrl);
+    }
+
     /** Rolls back to {@code previousDir} immediately with no network call. */
-    static boolean rollback(Context c) {
+    public static boolean rollback(Context c) {
         synchronized (LOCK) {
             OfficialTurnipState state = loadState(c);
             if (infoForDir(c, state.previousDir) == null) return false;
@@ -379,7 +515,7 @@ public final class OfficialTurnipStore {
     }
 
     /** Deletes stale {@code official-turnip-*} dirs once active install has >= 1 clean launch and no {@code :game} process is alive. */
-    static void gcOldDirs(Context c) {
+    public static void gcOldDirs(Context c) {
         synchronized (LOCK) {
             OfficialTurnipState state = loadState(c);
             if (!state.canGcOldDirs(gameProcessAlive(c))) return;

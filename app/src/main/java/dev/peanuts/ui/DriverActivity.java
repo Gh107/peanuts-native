@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,8 +21,10 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.TextView;
 
+import dev.peanuts.app.OfficialTurnipStore;
 import dev.peanuts.app.PeanutBackgroundView;
 import dev.peanuts.app.R;
+import dev.peanuts.overlay.Hud;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -108,6 +111,9 @@ public final class DriverActivity extends Activity {
     private String fileResult;   // the last install from a file, on the main page
     private boolean fileFailed;
     private String focusSource;   // the source row to focus when its page closes
+    private OfficialTurnipStore.Status officialStatus;
+    private boolean officialCheckStarted;
+    private String promptedOfficialTag;
     private final java.util.Set<String> openNotes = new java.util.HashSet<>();   // the releases whose notes are open (source, title)
 
     public static void open(Activity a) { a.startActivity(new Intent(a, DriverActivity.class)); }
@@ -137,7 +143,9 @@ public final class DriverActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visiblePage = this;
+        try { officialStatus = DriverPort.officialStatus(this); } catch (RuntimeException e) { Log.w(TAG, "official driver status: " + e); }
         render();
+        checkOfficialRemote();
     }
 
     @Override protected void onResume() {
@@ -205,7 +213,8 @@ public final class DriverActivity extends Activity {
         try {
             drivers = DriverPort.installed(this);
             File appDriver = DriverPort.selected(this);
-            String appChoice = appDriver == null ? null : appDriver.getName();
+            String appChoice = DriverPort.officialSelected(this) ? DriverPort.officialChoice()
+                    : appDriver == null ? null : appDriver.getName();
             if (gameTitleId == null) {
                 chosen = appChoice;
             } else {
@@ -223,9 +232,12 @@ public final class DriverActivity extends Activity {
         boolean useDefault = gameTitleId != null && chosen == null;
         if (gameTitleId != null)
             list.addView(choice(defaultTitle, "Follow the recommendation for this game or the app default.", useDefault, null, true));
-        boolean useSystem = !useDefault && pickedDriver(drivers, chosen) == null;
+        boolean officialSelected = !useDefault && DriverPort.officialChoice().equals(chosen)
+                && officialStatus != null && officialStatus.installed;
+        boolean useSystem = !useDefault && !officialSelected && pickedDriver(drivers, chosen) == null;
         list.addView(choice("System", gpu != null ? "The phone's own driver for its " + gpu + "." : "The phone's own driver.", useSystem, null, false));
-        for (DriverPort.Driver d : drivers) list.addView(choice(d.name, withProblem(about(d), problem(d)), d.dir.getName().equals(chosen), d, false));
+        if (DriverPort.showOfficialCard(officialStatus)) list.addView(officialCard(officialStatus, officialSelected));
+        for (DriverPort.Driver d : drivers) list.addView(choice(d.name, withProblem(about(d), problem(d)), !officialSelected && d.dir.getName().equals(chosen), d, false));
 
         PUi.add(content, PUi.section(this, "Add a driver"), PUi.SECTION_GAP);
         String family = DriverMatch.family(gpu);
@@ -275,8 +287,168 @@ public final class DriverActivity extends Activity {
     }
 
     private static String driverName(List<DriverPort.Driver> drivers, String folder) {
+        if (DriverPort.officialChoice().equals(folder)) return "Peanuts Turnip";
         DriverPort.Driver d = pickedDriver(drivers, folder);
         return d == null ? "System" : d.name;
+    }
+
+    private LinearLayout officialCard(OfficialTurnipStore.Status s, boolean on) {
+        String tagLabel = DriverPort.officialDisplayTag(s.activeTag);
+        String updateLabel = DriverPort.officialDisplayTag(s.updateTag);
+        String line = s.installed
+                ? (!tagLabel.isEmpty() ? tagLabel + ", by davdxpx." : "By davdxpx.")
+                        + (!updateLabel.isEmpty() ? " Update " + updateLabel + " available." : "")
+                : "Not installed, by davdxpx.";
+        LinearLayout r = row("", line, s.installed ? v -> pickOfficial() : null);
+        LinearLayout col = (LinearLayout) r.getChildAt(0);
+        col.removeViewAt(0);
+        LinearLayout titleRow = PUi.row(this);
+        FrameLayout badge = new FrameLayout(this);
+        badge.setBackground(PUi.round(0xFF1F1B18, PUi.dp(this, 6), 0, 0));
+        int bSize = PUi.dp(this, 22);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(bSize, bSize);
+        bLp.rightMargin = PUi.dp(this, 8);
+        View peanut = new View(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                float side = Math.min(getWidth(), getHeight()) * 0.78f;
+                Hud.drawPeanutIcon(canvas, 0xFFFFFFFF, (getWidth() - side) / 2f, getHeight() / 2f, side);
+            }
+        };
+        badge.addView(peanut, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        titleRow.addView(badge, bLp);
+        titleRow.addView(PUi.text(this, "Peanuts Turnip", 16, R.color.pn_text, 600));
+        TextView chip = PUi.chip(this, "Official");
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.leftMargin = PUi.dp(this, 8);
+        titleRow.addView(chip, cLp);
+        col.addView(titleRow, 0);
+        if (s.installed) {
+            RadioButton radio = new RadioButton(this);
+            radio.setChecked(on);
+            radio.setClickable(false);
+            radio.setFocusable(false);
+            radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            r.addView(radio, 0);
+            r.setContentDescription("Peanuts Turnip Official" + (tagLabel.isEmpty() ? "" : " " + tagLabel) + (on ? ", in use" : ""));
+            Button details = PUi.button(this, "Details", PUi.Kind.QUIET, v -> showOfficialDetails(s));
+            details.setEnabled(!installing);
+            r.addView(details);
+        } else {
+            r.setContentDescription("Peanuts Turnip Official, not installed");
+            Button install = PUi.button(this, "Install", PUi.Kind.TONAL, v -> installOfficial(s));
+            install.setEnabled(!installing);
+            r.addView(install);
+        }
+        return r;
+    }
+
+    private void pickOfficial() {
+        if (installing) return;
+        try { DriverPort.selectOfficial(this, gameTitleId); } catch (RuntimeException e) { Log.w(TAG, "pick official driver: " + e); }
+        Haptics.quiet(150);
+        render();
+    }
+
+    private void showOfficialDetails(OfficialTurnipStore.Status s) {
+        if (installing || isFinishing() || isDestroyed()) return;
+        String activeLabel = DriverPort.officialDisplayTag(s.activeTag);
+        String updateLabel = DriverPort.officialDisplayTag(s.updateTag);
+        StringBuilder msg = new StringBuilder("Official build by davdxpx.");
+        if (!activeLabel.isEmpty()) msg.append("\nInstalled: ").append(activeLabel).append('.');
+        if (!updateLabel.isEmpty()) msg.append("\nUpdate available: ").append(updateLabel).append('.');
+        Sheet sheet = new Sheet(this).setTitle("Peanuts Turnip").setMessage(msg.toString());
+        if (s.canRollback && !s.previousTag.isEmpty()) {
+            String prevLabel = DriverPort.officialDisplayTag(s.previousTag);
+            sheet.setPositiveButton("Roll back to " + prevLabel, (d, w) -> rollbackOfficial());
+        }
+        if (!updateLabel.isEmpty() && s.hasVariant) {
+            sheet.setNeutralButton("Update now", (d, w) -> installOfficial(s));
+        }
+        sheet.setNegativeButton("Close", null).show();
+    }
+
+    private void rollbackOfficial() {
+        if (installing) return;
+        installing = true;
+        fileResult = null;
+        render();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            boolean ok = false;
+            try { ok = DriverPort.rollbackOfficial(app); }
+            catch (RuntimeException e) { Log.w(TAG, "official rollback: " + e); }
+            OfficialTurnipStore.Status next = null;
+            try { next = DriverPort.officialStatus(app); } catch (RuntimeException ignored) { /* keep old */ }
+            boolean f = !ok;
+            String m = ok ? "Rolled back Peanuts Turnip. It applies from the next game start." : "Could not roll back Peanuts Turnip.";
+            OfficialTurnipStore.Status s = next;
+            ui.post(() -> { fileResult = m; fileFailed = f; if (s != null) officialStatus = s; installFinished(); });
+        }, "peanuts-driver-official-rollback").start();
+    }
+
+    private void installOfficial(OfficialTurnipStore.Status initial) {
+        if (installing) return;
+        installing = true;
+        fileResult = null;
+        render();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            String msg; boolean failed = false;
+            OfficialTurnipStore.Status next = null;
+            try {
+                OfficialTurnipStore.Status target = initial;
+                if (target == null || !target.hasVariant) target = DriverPort.officialCheckRemote(app);
+                if (target == null || !target.hasVariant) throw new IOException("no matching official build is available for this device");
+                DriverPort.installOfficial(app, target);
+                DriverPort.selectOfficial(app, gameTitleId);
+                String tagLabel = DriverPort.officialDisplayTag(target.updateTag.isEmpty() ? DriverPort.officialStatus(app).activeTag : target.updateTag);
+                msg = "Installed and picked Peanuts Turnip" + (tagLabel.isEmpty() ? "" : " " + tagLabel)
+                        + (gameTitleId == null ? "." : " for this game.") + " Shader caches will re-prepare on the next start.";
+            } catch (Throwable e) {
+                failed = true;
+                msg = "Not installed: " + reason(e) + ". The drivers and your choice are as they were.";
+                Log.w(TAG, "official driver install: " + e);
+            }
+            try { next = DriverPort.officialStatus(app); } catch (RuntimeException ignored) { /* keep old */ }
+            String m = msg; boolean f = failed; OfficialTurnipStore.Status s = next;
+            ui.post(() -> { fileResult = m; fileFailed = f; if (s != null) officialStatus = s; installFinished(); });
+        }, "peanuts-driver-official").start();
+    }
+
+    private void checkOfficialRemote() {
+        if (officialCheckStarted) return;
+        officialCheckStarted = true;
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            try { DriverPort.officialMaintenance(app); } catch (RuntimeException e) { Log.w(TAG, "official maintenance: " + e); }
+            OfficialTurnipStore.Status s;
+            try { s = DriverPort.officialCheckRemote(app); } catch (RuntimeException e) { return; }
+            ui.post(() -> {
+                if (installing) return;
+                officialStatus = s;
+                if (visiblePage != this || isFinishing() || isDestroyed()) return;
+                if (source == null) render();
+                maybePromptOfficialUpdate(s);
+            });
+        }, "peanuts-driver-official-check").start();
+    }
+
+    private void maybePromptOfficialUpdate(OfficialTurnipStore.Status s) {
+        if (visiblePage != this || isFinishing() || isDestroyed() || installing || s == null) return;
+        if (!s.shouldPromptUpdate || s.updateTag.isEmpty() || s.updateTag.equals(promptedOfficialTag)) return;
+        promptedOfficialTag = s.updateTag;
+        String updateLabel = DriverPort.officialDisplayTag(s.updateTag);
+        String activeLabel = DriverPort.officialDisplayTag(s.activeTag);
+        StringBuilder msg = new StringBuilder();
+        if (!activeLabel.isEmpty()) msg.append("Installed: ").append(activeLabel).append(".\n\n");
+        msg.append("Updating re-prepares shader caches across all games on their next start. Your previous version stays available for rollback in Details.");
+        new Sheet(this)
+                .setTitle("Peanuts Turnip " + updateLabel + " available")
+                .setMessage(msg.toString())
+                .setPositiveButton("Update now", (d, w) -> installOfficial(s))
+                .setNegativeButton("Later", null)
+                .setNeutralButton("Skip " + updateLabel, (d, w) -> DriverPort.dismissOfficialUpdate(this, s.updateTag))
+                .show();
     }
 
     /** A known bad build's line for this phone (KnownDrivers through DriverPort.problem), null for none */

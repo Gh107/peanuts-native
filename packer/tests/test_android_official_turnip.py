@@ -40,6 +40,29 @@ class OfficialTurnipJvm(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(r.stdout.startswith('ok '), r.stdout)
 
+    def test_ot06_wiring(self):
+        app_src = REPO / 'app/src/main/java/dev/peanuts'
+        da = (app_src / 'ui/DriverActivity.java').read_text(encoding='utf-8')
+        dp = (app_src / 'ui/DriverPort.java').read_text(encoding='utf-8')
+        store = (app_src / 'app/OfficialTurnipStore.java').read_text(encoding='utf-8')
+        self.assertIn('Hud.drawPeanutIcon(canvas, 0xFFFFFFFF,', da)
+        self.assertIn('"Peanuts Turnip"', da)
+        self.assertIn('"Official"', da)
+        self.assertIn('by davdxpx', da)
+        self.assertIn('Roll back to ', da)
+        self.assertIn('re-prepares shader caches across all games', da)
+        self.assertIn('"Update now"', da)
+        self.assertIn('"Later"', da)
+        self.assertIn('"Skip " + updateLabel', da)
+        self.assertIn('DriverPort.dismissOfficialUpdate(this, s.updateTag)', da)
+        self.assertIn('DriverPort.officialMaintenance(app)', da)
+        self.assertIn('DriverPort.officialChoice().equals(chosen)', da)
+        self.assertIn('OfficialTurnipStore.reconcilePending(c)', dp)
+        self.assertIn('OfficialTurnipStore.gcOldDirs(c)', dp)
+        self.assertIn('Prefs.dismissOfficialTurnipTag(c, tag)', store)
+        rec = (app_src / 'app/Recommend.java').read_text(encoding='utf-8')
+        self.assertIn('OFFICIAL_TURNIP = ":official-turnip";', rec)
+
 
 if __name__ == '__main__':
     unittest.main()

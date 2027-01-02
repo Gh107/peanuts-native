@@ -195,6 +195,20 @@ public final class OfficialTurnipJvmTest {
         eq("pendingTarget cleared", crashState.pendingTarget, "");
         check("second reconcilePending is no-op", !crashState.reconcilePending());
 
+        // 16. ot06_ui_helpers_sanitize_visibility_and_selection
+        String cleanTag = OfficialTurnipSelect.displayTag("T14_a7xx-pgo-use.zip");
+        check("displayTag strips underscore", !cleanTag.contains("_"));
+        check("displayTag strips pgo", !cleanTag.toLowerCase(java.util.Locale.ROOT).contains("pgo"));
+        check("displayTag strips zip", !cleanTag.toLowerCase(java.util.Locale.ROOT).contains(".zip"));
+        eq("displayTag keeps version", OfficialTurnipSelect.displayTag("T14"), "T14");
+        check("card hidden when ineligible", !OfficialTurnipSelect.showOfficialCard(false, true, true, true));
+        check("card hidden when remote checked and no variant", !OfficialTurnipSelect.showOfficialCard(true, true, false, false));
+        check("card shown when installed even if no remote variant", OfficialTurnipSelect.showOfficialCard(true, true, false, true));
+        check("card shown when eligible before remote check", OfficialTurnipSelect.showOfficialCard(true, false, false, false));
+        check("official selection sentinel", OfficialTurnipSelect.isOfficialSelected(":official-turnip"));
+        check("bare official-turnip not sentinel", !OfficialTurnipSelect.isOfficialSelected("official-turnip"));
+        check("user dir not official sentinel", !OfficialTurnipSelect.isOfficialSelected("official-turnip-T14-a7xx-pgo"));
+
         // JSON state round-trip + bounds check
         OfficialTurnipState rt = OfficialTurnipState.fromJson(state.toJson());
         eq("rt activeDir", rt.activeDir, state.activeDir);

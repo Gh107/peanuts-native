@@ -111,6 +111,28 @@ final class OfficialTurnipSelect {
         return null;
     }
 
+    static final String OFFICIAL_TITLE = "Peanuts Turnip";
+    static final String OFFICIAL_AUTHOR = "by davdxpx";
+
+    static String displayTag(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        s = s.replaceAll("(?i)\\.zip$", "");
+        s = s.replaceAll("(?i)[_-]*pgo(?:[_-]*(?:use|gen))?", "");
+        s = s.replace('_', ' ').replaceAll("\\s+", " ").trim();
+        return s;
+    }
+
+    static boolean showOfficialCard(boolean eligible, boolean remoteChecked, boolean hasVariant, boolean installed) {
+        if (!eligible) return false;
+        if (remoteChecked && !hasVariant && !installed) return false;
+        return true;
+    }
+
+    static boolean isOfficialSelected(String choice) {
+        return ":official-turnip".equals(choice);
+    }
+
     static Map<String, String> resolveEnv(OfficialTurnipManifest.Entry entry, String chip) {
         if (entry == null || chip == null) return Collections.emptyMap();
         OfficialTurnipManifest.EnvBucket best = null;
