@@ -31,6 +31,7 @@ STATE_RE = re.compile(
     r"copies (0x[0-9a-f]+|0) guest (0x[0-9a-f]+|0); Vulkan (\d+) (\d+) (\d+)$"
 )
 SEG_RE = re.compile(r"^segment ([^:]+):")
+MPROTECT_SPAN_RE = re.compile(r"(dirty-page tracking: mprotect\(read-only\) of )0x[0-9a-f]+\+0x[0-9a-f]+( failed)")
 
 
 def _split_log(lines: list[str]) -> tuple[list[tuple[re.Match[str], bool, bool]], list[str]]:
@@ -106,6 +107,9 @@ class TestShadowOldC(unittest.TestCase):
                         seen.add(sm.group(1))
                     if after_dup and not keep_all and line.startswith(("page ", "[dm] [RED] dirty-page tracking:")):
                         continue
+                    # `dirty::protect_spans()` coalesces contiguous chunk ranges into one `mprotect` call,
+                    # so a simulated ENOMEM log names the merged `(addr+len)` instead of one chunk.
+                    line = MPROTECT_SPAN_RE.sub(r"\1<span>\2", line)
                     out.append(line)
                 return out
 

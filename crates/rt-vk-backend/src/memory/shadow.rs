@@ -104,6 +104,7 @@ pub struct Stats {
 
 #[derive(Clone, Copy)]
 enum ProtectKind {
+    CopyOnly,
     First,
     CoolDown,
     Dirty(u64),
@@ -649,8 +650,9 @@ impl Sync<'_> {
                         continue;
                     }
                 }
-                self.untracked(s, c, active);
-                s.chunks[c].epoch = self.epoch;
+                let mask = if new { active } else { active & !chunk.synced };
+                self.protect_chunks
+                    .push((c, ProtectKind::CopyOnly, new, active, mask));
                 continue;
             }
             let Some(stamp) = chunk.stamp else {
@@ -670,8 +672,8 @@ impl Sync<'_> {
                 if new {
                     chunk.streak = 0;
                 }
-                self.copy(s, c, missing);
-                s.chunks[c].epoch = self.epoch;
+                self.protect_chunks
+                    .push((c, ProtectKind::CopyOnly, new, active, missing));
                 continue;
             }
             self.stats.reprotect_calls += 1;
@@ -694,11 +696,19 @@ impl Sync<'_> {
             None
         };
 
-        // Pass 2: apply per-range stamps, read `mask_since_span(..., old_stamp)` before storing `next_stamp`, cmp, copy.
+        // Pass 2: walk active chunks in ascending order so `self.flushes` stays in chunk order.
+        let mut r_idx = 0usize;
         for idx in 0..self.protect_chunks.len() {
             let (c, kind, new, active, missing) = self.protect_chunks[idx];
-            let next_stamp = batch_stamp.filter(|_| self.protect_ok[idx]);
+            if matches!(kind, ProtectKind::CopyOnly) {
+                self.copy(s, c, missing);
+                s.chunks[c].epoch = self.epoch;
+                continue;
+            }
+            let next_stamp = batch_stamp.filter(|_| self.protect_ok[r_idx]);
+            r_idx += 1;
             match kind {
+                ProtectKind::CopyOnly => unreachable!(),
                 ProtectKind::First | ProtectKind::CoolDown => {
                     s.chunks[c].stamp = next_stamp;
                     self.copy(s, c, active);

@@ -163,7 +163,7 @@ class TestMaliHalShadow(unittest.TestCase):
             "dirty::mask_since_span(",
             "dirty::changes(",
             "dirty::latest_since_span(",
-            "dirty::protect_span(",
+            "dirty::protect_spans(",
         ):
             self.assertIn(sym, shadow_rs)
 
