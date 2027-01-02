@@ -279,6 +279,27 @@ int main(void) {
         CHECK(io.result == RES_FAIL && committing.result == RES_FAIL && same(path, "restored-A"), "A refuses the overlapping failed I/O and preserves its committed bytes");
         CHECK(pn_test_fs_commits() == n + 1 && g_nfail == nf + 1, "only B publishes and only A reports a failure");
     }
+    {   // Closed, out-of-range aliasing, and double-closed handles must fail cleanly without touching live fds.
+        uint64_t h = 0;
+        CHECK(h_fs_OpenFile(&h, "other:/a", MODE_READ | MODE_WRITE) == RES_OK, "open handle for bad-handle checks");
+        uint64_t alias = h + (65536ULL << 4);
+        CHECK(h_fs_WriteFile(alias, 0, "bad", 3, NULL) == RES_FAIL, "aliased out-of-range write fails");
+        CHECK(h_fs_SetFileSize(alias, 0) == RES_FAIL, "aliased out-of-range set_size fails");
+        h_fs_CloseFile(alias);
+        CHECK(h_fs_WriteFile(h, 0, "ok", 2, NULL) == RES_OK, "aliased close leaves live handle open");
+        CHECK(h_fs_SetFileSize(h, 2) == RES_OK, "live handle set_size after aliased close");
+        int raw_fd = (int)FH_IN(h);
+        h_fs_CloseFile(h);
+        CHECK(h_fs_WriteFile(h, 0, "x", 1, NULL) == RES_FAIL, "closed handle write fails");
+        CHECK(h_fs_SetFileSize(h, 0) == RES_FAIL, "closed handle set_size fails");
+        int dup_fd = open(bpath, O_RDONLY);
+        if (dup_fd == raw_fd) {
+            h_fs_CloseFile(h);
+            struct stat st;
+            CHECK(fstat(dup_fd, &st) == 0, "double-close does not close recycled fd");
+        }
+        if (dup_fd >= 0) close(dup_fd);
+    }
     swap_rm_tree(root);
     printf("list Commit: %d checks, %d failed\n", checks, fails);
     return fails != 0;

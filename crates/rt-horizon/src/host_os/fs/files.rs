@@ -242,9 +242,35 @@ fn read_only_mount(path: &[u8]) -> u32 {
 }
 
 /// A handle's descriptor. The null handle, which a game keeps using after a failed open, is stdin and never a file the game opened.
+/// Closed or out-of-range handles are also rejected so a stale handle cannot touch a recycled descriptor or alias `MODES`/`FILES` via `& 0xffff`.
 fn descriptor(handle: u64) -> Option<c_int> {
     let handle = incoming(handle);
-    (handle != 0 && !image::is_handle(handle)).then_some(handle as c_int)
+    if handle == 0 || image::is_handle(handle) {
+        return None;
+    }
+    let fd = usize::try_from(handle).ok()?;
+    (fd < DESCRIPTORS && MODES[fd].load(Relaxed) != 0).then_some(fd as c_int)
+}
+
+fn log_bad_fd(op: &str, raw_handle: u64, reason: &str, errno: Option<c_int>) {
+    static SHOWN: AtomicU32 = AtomicU32::new(0);
+    if SHOWN.fetch_add(1, Relaxed) >= 8 {
+        return;
+    }
+    let h = incoming(raw_handle);
+    let mode = usize::try_from(h)
+        .ok()
+        .filter(|&i| i < DESCRIPTORS)
+        .map(|i| MODES[i].load(Relaxed));
+    let has_txn = !image::is_handle(h) && save::of_file(h).is_some();
+    match errno {
+        Some(e) => log(format_args!(
+            "fs {op}: {reason} handle={raw_handle:#x} decoded={h:#x} mode={mode:?} save_txn={has_txn} errno={e}"
+        )),
+        None => log(format_args!(
+            "fs {op}: {reason} handle={raw_handle:#x} decoded={h:#x} mode={mode:?} save_txn={has_txn}"
+        )),
+    }
 }
 
 pub unsafe extern "C" fn read(
@@ -526,6 +552,10 @@ pub unsafe extern "C" fn write(
 ) -> u32 {
     dm_thread_service_request();
     let Some(fd) = descriptor(handle) else {
+        let h = incoming(handle);
+        if h != 0 && !image::is_handle(h) {
+            log_bad_fd("write", handle, "closed or invalid handle", None);
+        }
         return FAIL;
     };
     let txn = save::of_file(incoming(handle));
@@ -552,7 +582,15 @@ pub unsafe extern "C" fn write(
             Ok(n) => put += n,
             Err(_) => match errno() {
                 libc::EINTR => {}
-                e => return failed("pwrite", e),
+                e => {
+                    // On Linux, pwrite on an open O_RDONLY fd returns EBADF; log only unexpected EBADF on writable handles.
+                    if e == libc::EBADF
+                        && (MODES[fd as usize].load(Relaxed) as c_int & WRITE_OR_APPEND) != 0
+                    {
+                        log_bad_fd("pwrite", handle, "EBADF", Some(e));
+                    }
+                    return failed("pwrite", e);
+                }
             },
         }
     }
@@ -587,6 +625,10 @@ pub unsafe extern "C" fn size(size: *mut i64, handle: u64) -> u32 {
 pub extern "C" fn set_size(handle: u64, size: i64) -> u32 {
     dm_thread_service_request();
     let Some(fd) = descriptor(handle) else {
+        let h = incoming(handle);
+        if h != 0 && !image::is_handle(h) {
+            log_bad_fd("set_size", handle, "closed or invalid handle", None);
+        }
         return FAIL;
     };
     let txn = save::of_file(incoming(handle));
@@ -599,6 +641,9 @@ pub extern "C" fn set_size(handle: u64, size: i64) -> u32 {
         Err(e) => {
             if let Some(txn) = txn {
                 txn.fail(e);
+            }
+            if e == libc::EBADF {
+                log_bad_fd("ftruncate", handle, "EBADF", Some(e));
             }
             answer("ftruncate", b"fd", e)
         }
@@ -898,4 +943,53 @@ pub unsafe extern "C" fn entry_type(kind: *mut c_int, path: *const c_char) -> u3
     };
     *kind = c_int::from(is_file);
     OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct TempFile {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    }
+
+    impl TempFile {
+        fn new(tag: &str) -> Self {
+            let name = format!("pn-fs-files-{}-{tag}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::write(&path, b"seed").unwrap();
+            let bytes = path.to_str().unwrap().as_bytes().to_vec();
+            Self { path, bytes }
+        }
+
+        fn open(&self, flags: c_int) -> c_int {
+            sys::open(&self.bytes, flags).unwrap()
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    #[test]
+    fn descriptor_rejects_null_closed_and_out_of_range() {
+        let tmp = TempFile::new("reject");
+        let fd = tmp.open(libc::O_RDWR);
+        MODES[fd as usize].store((READ | WRITE_OR_APPEND) as u8, Relaxed);
+
+        assert_eq!(descriptor(out(0)), None);
+        assert_eq!(descriptor(out(1 << 58)), None);
+        assert_eq!(descriptor(out(DESCRIPTORS as u64 + fd as u64)), None);
+        assert_eq!(descriptor(out(fd as u64)), Some(fd));
+
+        // Clear the mode slot directly: `close()` calls `dm_thread_service_request()`,
+        // which is a trap stub in `c-services` unit tests (`stand_ins.rs`).
+        MODES[fd as usize].store(0, Relaxed);
+        assert_eq!(descriptor(out(fd as u64)), None);
+        let _ = sys::close(fd);
+    }
 }
