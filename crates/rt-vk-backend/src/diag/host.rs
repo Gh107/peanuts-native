@@ -9,6 +9,7 @@ mod ctl;
 mod dlss;
 mod frame_replay;
 mod fsr3;
+mod hal_state;
 mod live;
 mod memu;
 mod memu_batch;

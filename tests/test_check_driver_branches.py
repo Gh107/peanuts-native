@@ -72,8 +72,10 @@ class CheckDriverBranchesTest(unittest.TestCase):
     def test_unlisted_file_fails_and_allowed_files_pass(self) -> None:
         self.baseline({})
         self.write("engine/gfx/vk_android/vka_dev.c", "if (V.driver_id == VK_DRIVER_ID_MESA_TURNIP) x();\n")
-        self.write("engine/gfx/vk_android/vka_hal.c", "if (driver_id == 9) x();\n")
         self.assertEqual(self.run_check(), 0)
+        self.write("engine/gfx/vk_android/vka_hal.c", "if (driver_id == 9) x();\n")
+        self.assertEqual(self.run_check(), 1)
+        (self.tmp / "engine/gfx/vk_android/vka_hal.c").unlink()
         self.write("engine/gfx/vk_android/vka_new.c", "if (V.qcom_old) x();\n")
         self.assertEqual(self.run_check(), 1)
 

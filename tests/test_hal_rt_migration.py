@@ -23,7 +23,6 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 TRACK_B_C_FILES = (
-    "vka_hal.c",
     "vka_framegen.c",
     "lsfg/lsfg_chain.c",
     "vka_dev.c",
@@ -41,7 +40,7 @@ TRACK_B_C_FILES = (
 class HalRtMigrationTests(unittest.TestCase):
     def test_vka_hal_delegates_to_rust_ffi_under_guard(self) -> None:
         hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
-        hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
+        hal_state_rs = (ROOT / "crates/rt-gpu-hal/src/state.rs").read_text(encoding="utf-8")
 
         for sym in (
             "vka_hal_info_t",
@@ -53,18 +52,14 @@ class HalRtMigrationTests(unittest.TestCase):
         ):
             self.assertIn(sym, hal_h)
 
-        # one path: vka_hal.c always forwards to rt-gpu-hal, with no C classification beside it
-        self.assertNotIn("PN_HAS_RT_GPU_HAL", hal_c)
-        self.assertIn('#include "../../include/pn_gpu_hal.h"', hal_c)
-        for c_only in ("classify_backend(int", "compute_quirks(", "recommended_flow_for_backend(",
-                       "bcn_nvn_bit_c(", "thermal_from_sample_c(", "can_step_down_thermal_c("):
-            self.assertNotIn(c_only, hal_c)
+        # one path: vka_hal.c is retired into rt-gpu-hal::state, with no C classification beside it
+        self.assertFalse((VKA_DIR / "vka_hal.c").exists())
         for fn in (
-            "pn_hal_evaluate(&in, &prof);",
+            "evaluate_hal(",
             "pn_hal_backend_name(",
             "pn_hal_mem_strategy_name(",
         ):
-            self.assertIn(fn, hal_c)
+            self.assertIn(fn, hal_state_rs)
         defaults_rs = (ROOT / "crates/rt-gpu-hal/src/defaults.rs").read_text(encoding="utf-8")
         self.assertIn("classify_backend(", defaults_rs)
 
@@ -122,7 +117,6 @@ class HalRtMigrationTests(unittest.TestCase):
             "engine/gfx/vk_android/vka_tex.c",
             "engine/gfx/vk_android/vka_exec.c",
             "engine/gfx/vk_android/vka_mem.c",
-            "engine/gfx/vk_android/vka_hal.c",
             "engine/gfx/vk_android/vka_framegen.c",
         ):
             self.assertIn(required, migrated)

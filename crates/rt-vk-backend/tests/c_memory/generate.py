@@ -40,7 +40,7 @@ def run(tree: Path, lib: str, tmp: Path, world: str | None) -> str:
     shutil.copy(tree / 'engine/peanuts/profile/game_profile_generic.h', tmp / 'game_profile.h')
     source, exe = tmp / 'memory.c', tmp / 'memory'
     source.write_text(sources(tree), encoding='utf-8')
-    subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections', '-include', 'stdbool.h',
+    subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections,--wrap=vka_hal_defaults', '-include', 'stdbool.h',
                     '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}', *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES),
                     str(source), lib, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 

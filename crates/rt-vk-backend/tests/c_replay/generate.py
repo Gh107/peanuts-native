@@ -124,7 +124,7 @@ def generate(lib: str, new: bool) -> str:
             subprocess.run(['tar', '-x', '-C', str(root)], input=tar, check=True)
         src.write_text(program(new), encoding='utf-8')
         shutil.copy(ROOT / 'engine/peanuts/profile/game_profile_generic.h', Path(tmp) / 'game_profile.h')
-        flags = ['-w', '-O1', '-std=gnu11', '-fsanitize=address,undefined', '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections',
+        flags = ['-w', '-O1', '-std=gnu11', '-fsanitize=address,undefined', '-fno-strict-aliasing', '-ffunction-sections', '-Wl,--gc-sections,--wrap=vka_hal_defaults,--wrap=vka_hal_backend',
                  '-include', 'stdbool.h', '-include', str(ROOT / 'crates/desktop-host/include/desktop_compat.h'), '-D__ANDROID__=1', '-DPN_HAS_RT_CONFIG=1']
 
         def includes(tree: Path) -> list[str]:

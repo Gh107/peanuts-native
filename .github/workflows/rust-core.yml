@@ -174,8 +174,3 @@ jobs:
           mapfile -t headers < <(grep -l cbindgen engine/include/pn_*.h)   # the generated headers (pn_rt_env.h is hand-written)
           "$BIN/aarch64-linux-android31-clang" -x c -std=c11 -Wall -Wextra -Werror -fsyntax-only -I engine/include "${headers[@]}"
           "$BIN/aarch64-linux-android31-clang++" -x c++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I engine/include "${headers[@]}"
-          "$BIN/aarch64-linux-android33-clang" -D_GNU_SOURCE -D__ANDROID__ -Wall -Wextra -Wno-missing-field-initializers \
-            -Wno-unused-function -fsyntax-only \
-            -I engine/include -I engine/gfx/vk_android -I engine/gfx/nvn/include \
-            -I third_party/vulkan-headers/include -I engine/host -I engine/host/tests/memory_profile \
-            engine/gfx/vk_android/vka_hal.c

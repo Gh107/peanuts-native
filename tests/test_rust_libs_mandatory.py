@@ -57,10 +57,9 @@ class RustLibsMandatoryTests(unittest.TestCase):
         self.assertIn("'-p', 'rt-host'", src)
 
     def test_vka_hal_has_one_path(self) -> None:
-        src = HAL_C.read_text(encoding="utf-8")
-        self.assertNotIn("PN_HAS_RT_GPU_HAL", src)
-        self.assertNotIn("classify_backend(int", src)
-        self.assertIn("pn_hal_evaluate(&in, &prof)", src)
+        self.assertFalse(HAL_C.exists())
+        state_rs = (ROOT / "crates" / "rt-gpu-hal" / "src" / "state.rs").read_text(encoding="utf-8")
+        self.assertIn("evaluate_hal(&input)", state_rs)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ class TestShadowOldC(unittest.TestCase):
                 HOST_CC, "-std=gnu11", "-O2", "-funsigned-char", "-D__ANDROID__=1", "-D_GNU_SOURCE", "-DPN_HAS_RT_CONFIG=1",
                 '-DDM_GAME_ID="x"', *(["-DOLD"] if side == "old" else []), "-include", "stdbool.h",
                 "-include", DESKTOP / "include/desktop_compat.h", *(a for i in INCLUDES for a in ("-I", i)),
-                OLD_C / "compare_shadow.c", libs[side], "-lpthread", "-ldl", "-lm", "-o", exe,
+                OLD_C / "compare_shadow.c", libs[side], "-Wl,--wrap=vka_hal_mem_strategy,--wrap=vka_hal_shadow_cached,--wrap=vka_hal_dirty_chunk", "-lpthread", "-ldl", "-lm", "-o", exe,
             ], check=True)
             subprocess.run([exe, str(CONFIGURATIONS)], cwd=out, check=True)
             logs = ((out / f"log{i}").read_text() for i in range(CONFIGURATIONS))

@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 VKA_DIR = ROOT / "engine" / "gfx" / "vk_android"
 
 OWNED_C_FILES = (
-    "vka_hal.c",
     "vka_dev.c",
     "vka_mem.c",
     "vka_exec.c",
@@ -25,7 +24,6 @@ OWNED_C_FILES = (
 
 ALL_OWNED_FILES = (
     "engine/gfx/vk_android/vka_hal.h",
-    "engine/gfx/vk_android/vka_hal.c",
     "engine/gfx/vk_android/vka_dev.c",
     "engine/gfx/vk_android/vka_mem.c",
     "engine/gfx/vk_android/vka_exec.c",
@@ -44,14 +42,15 @@ class TestMaliHalShadow(unittest.TestCase):
             self.assertEqual(data.count(b"\r"), 0, f"CR bytes found in {rel}")
 
     def test_no_hotpath_env_calls(self) -> None:
-        hal_src = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
-        self.assertEqual(hal_src.count("getenv("), 0, "vka_hal.c must never call getenv()")
-        self.assertNotIn("VKA_ENV", hal_src, "vka_hal.c must never call VKA_ENV*()")
-        self.assertIn("vka_rt_hal_force_flags", hal_src)
+        state_rs = (ROOT / "crates" / "rt-gpu-hal" / "src" / "state.rs").read_text(encoding="utf-8")
+        hal_bridge_rs = (ROOT / "crates" / "rt-vk-backend" / "src" / "diag" / "host" / "hal_state.rs").read_text(encoding="utf-8")
+        self.assertEqual(state_rs.count("getenv("), 0, "state.rs must never call getenv()")
+        self.assertNotIn("VKA_ENV", state_rs, "state.rs must never call VKA_ENV*()")
+        self.assertIn("vka_rt_hal_force_flags", hal_bridge_rs)
 
     def test_hal_names_and_enums_match_readiness(self) -> None:
         hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
-        hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
+        state_rs = (ROOT / "crates" / "rt-gpu-hal" / "src" / "state.rs").read_text(encoding="utf-8")
         hal_rs = (ROOT / "crates" / "rt-gpu-hal" / "src" / "hal.rs").read_text(encoding="utf-8")
         for sym in (
             "VKA_BACKEND_TURNIP",
@@ -90,9 +89,9 @@ class TestMaliHalShadow(unittest.TestCase):
             '"ShadowBufferPool"',
         ):
             self.assertIn(label, hal_rs)
-        # the names come from rt-gpu-hal alone: vka_hal.c forwards to it
-        self.assertIn("return pn_hal_backend_name((PnGpuBackend)vka_hal_backend());", hal_c)
-        self.assertIn("return pn_hal_mem_strategy_name((PnMemStrategy)vka_hal_mem_strategy());", hal_c)
+        # the names come from rt-gpu-hal alone: state.rs forwards to it
+        self.assertIn("pn_hal_backend_name(backend_from_i32(vka_hal_backend()))", state_rs)
+        self.assertIn("pn_hal_mem_strategy_name(mem_from_i32(vka_hal_mem_strategy()))", state_rs)
 
     def test_vulkan_12_and_shadow_wiring_in_sources(self) -> None:
         dev_src = (VKA_DIR / "vka_dev.c").read_text(encoding="utf-8")
@@ -100,7 +99,7 @@ class TestMaliHalShadow(unittest.TestCase):
         self.assertIn("VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME", dev_src)
         self.assertIn("vkCmdBeginRenderingKHR", dev_src)
         self.assertIn("vkWaitSemaphoresKHR", dev_src)
-        self.assertIn("vka_hal_init_caps(", dev_src)
+        self.assertIn("pn_vkb_hal_init_caps(", dev_src)
         self.assertIn("VK_FORMAT_D24_UNORM_S8_UINT", dev_src)
         self.assertIn("pn_vkb_ram_total_mb()", dev_src)
         diag_rs = (ROOT / "crates" / "rt-vk-backend" / "src" / "diag" / "mod.rs").read_text(encoding="utf-8")
@@ -192,6 +191,7 @@ class TestMaliHalShadow(unittest.TestCase):
             inc_dir.mkdir()
             obj_dir.mkdir()
             shutil.copyfile(ROOT / "engine" / "peanuts" / "profile" / "game_profile_generic.h", inc_dir / "game_profile.h")
+            shutil.copyfile(ROOT / "engine" / "peanuts" / "profile" / "vk_prewarm_seed_generic.h", inc_dir / "vk_prewarm_seed.h")
 
             base_flags = [
                 str(NDK_CLANG),
@@ -227,14 +227,8 @@ class TestMaliHalShadow(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, f"NDK compile failed for {name}:\n{res.stdout}\n{res.stderr}")
                 self.assertTrue(obj.is_file(), f"missing object for {name}")
 
-            if NDK_NM and NDK_NM.is_file():
-                nm = subprocess.run(
-                    [str(NDK_NM), "-u", str(obj_dir / "vka_hal.c.o")],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                self.assertNotIn("getenv", nm.stdout, "vka_hal.c.o imports getenv")
+            # vka_hal.c is retired into rt-gpu-hal; ensure the host test still links without it.
+            _ = NDK_NM
 
     @unittest.skipUnless(HOST_CC is not None, "No host C compiler installed")
     def test_host_hal_and_bcn_unit_behavior(self) -> None:
@@ -242,7 +236,7 @@ class TestMaliHalShadow(unittest.TestCase):
             tmp_dir = Path(tmp)
             test_c = ROOT / "tests/native/t_hal_bcn.c"
             exe = tmp_dir / ("host_test.exe" if os.name == "nt" else "host_test")
-            # vka_hal.c has no C classification of its own: link the host build of the Rust core (rt-gpu-hal and rt-texture in rt-host)
+            # vka_hal.c is retired into rt-gpu-hal: link the host build of the Rust core (rt-gpu-hal and rt-texture in rt-host)
             hal_lib = host_hal_lib()
             cmd = [
                 HOST_CC,
@@ -253,7 +247,6 @@ class TestMaliHalShadow(unittest.TestCase):
                 "-DPN_HAS_RT_GPU_HAL=1",
                 f"-I{VKA_DIR}",
                 f"-I{ROOT / 'engine/include'}",
-                str(VKA_DIR / "vka_hal.c"),
                 str(test_c),
                 str(hal_lib),
                 "-lpthread",

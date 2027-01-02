@@ -28,6 +28,7 @@ pub mod live;
 pub mod panvk_hints;
 pub mod present_queue;
 pub mod push_storage;
+pub mod state;
 pub mod timeline_wait;
 pub mod turnip_hints;
 pub mod vertex_layer;
@@ -70,6 +71,9 @@ pub use budget::{pn_budget_hang, pn_budget_note, pn_budget_tiles};
 pub use present_queue::{pn_hal_create_device, pn_hal_present_queue, PnHalCreateDevice};
 pub use vertex_layer::{LayerWay, VertexLayer, vertex_layer};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
+pub use state::{
+    pn_hal_register_reapply_hook, pn_hal_state_init_caps, PnHalDevInit, VkaHalCapsIn, VkaHalInfo,
+};
 pub use timeline_wait::{pn_hal_timeline_timeout_answer, pn_hal_timeline_wait_install};
 pub use device_facts::{
     pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnDeviceFacts, PnHalDevExts,

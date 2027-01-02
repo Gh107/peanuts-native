@@ -154,7 +154,6 @@ LF_CHECK_ROOTS = [
     "engine/gfx/vk_android/lsfg/lsfg.h",
     "engine/gfx/vk_android/lsfg/lsfg_chain.c",
     "engine/gfx/vk_android/vka_hal.h",
-    "engine/gfx/vk_android/vka_hal.c",
     "engine/gfx/vk_android/vka_draw.c",
     "app/host/CMakeLists.txt",
     "app/build.gradle",

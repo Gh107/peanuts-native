@@ -30,7 +30,6 @@ SOURCE_EXTS = {".c", ".h", ".cc", ".cpp", ".inc"}
 # Device probing and the HAL itself may test drivers.
 ALLOWED = {
     "engine/gfx/vk_android/vka_dev.c",
-    "engine/gfx/vk_android/vka_hal.c",
     "engine/gfx/vk_android/vka_hal.h",
 }
 ALLOWED_PREFIXES = ("engine/include/pn_gpu_hal.h",)

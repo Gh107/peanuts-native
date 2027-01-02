@@ -19,3 +19,31 @@ function	vka_hal_live_lsfg_flow_pct			moved	crates/rt-gpu-hal/src/live.rs::vka_h
 function	vka_hal_live_lsfg_paused			moved	crates/rt-gpu-hal/src/live.rs::vka_hal_live_lsfg_paused	crates/rt-gpu-hal/src/live.rs::slice2_adapt_and_live_state_transitions	moved adaptive/live state into rt-gpu-hal::live
 function	vka_hal_live_thermal			moved	crates/rt-gpu-hal/src/live.rs::vka_hal_live_thermal	crates/rt-gpu-hal/src/live.rs::slice2_adapt_and_live_state_transitions	moved adaptive/live state into rt-gpu-hal::live
 branch	if (!pn_hal_live_step(android_thermal_status, avail_mb, total_mb, frame_ms_tenths, target_frame_ms_tenths, vka_hal_recommended_flow_pct(), &adv))	vka_hal_live_adapt_tick		moved	crates/rt-gpu-hal/src/live.rs::vka_hal_live_adapt_tick	crates/rt-gpu-hal/src/live.rs::slice2_adapt_and_live_state_transitions	moved live adaptive tick wrapper into rt-gpu-hal::live
+function	vka_hal_res_scale			moved	crates/rt-vk-backend/src/diag/host/hal_state.rs::vka_hal_res_scale	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved resolution scale lookup into rt-vk-backend::diag::host::hal_state
+function	read_ram_info_mb			gone			replaced by rt_gpu_hal::defaults::vka_hal_mem_avail_mb and pn_vkb_ram_total_mb
+function	read_ram_available_mb			gone			replaced by rt_gpu_hal::defaults::vka_hal_mem_avail_mb
+function	evaluate_and_store			moved	crates/rt-gpu-hal/src/state.rs::evaluate_and_store	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL profile evaluation and atomic storage into rt-gpu-hal::state
+function	vka_hal_init_caps			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_init_caps	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL init_caps into rt-gpu-hal::state with device hook in hal_state.rs
+function	vka_hal_init			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_init	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL basic init wrapper into rt-gpu-hal::state
+function	vka_hal_reapply_overrides			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_reapply_overrides	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL override reapply into rt-gpu-hal::state
+function	vka_hal_get			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_get	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL info pointer getter into rt-gpu-hal::state
+function	vka_hal_backend			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_backend	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL backend getter into rt-gpu-hal::state
+function	vka_hal_mem_strategy			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_mem_strategy	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL memory strategy getter into rt-gpu-hal::state
+function	vka_hal_quirks			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_quirks	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL quirks getter into rt-gpu-hal::state
+function	vka_hal_recommended_flow_pct			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_recommended_flow_pct	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL flow percent getter into rt-gpu-hal::state
+function	vka_hal_bcn_native			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_bcn_native	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL BCn native getter into rt-gpu-hal::state
+function	vka_hal_bcn_fallback			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_bcn_fallback	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL BCn fallback getter into rt-gpu-hal::state
+function	vka_hal_bcn_astc			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_bcn_astc	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL BCn ASTC getter into rt-gpu-hal::state
+function	vka_hal_bcn_mask			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_bcn_mask	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL BCn mask getter into rt-gpu-hal::state
+function	vka_hal_bcn_needs_fallback			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_bcn_needs_fallback	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL BCn fallback query into rt-gpu-hal::state
+function	vka_hal_device_tier			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_device_tier	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL device tier getter into rt-gpu-hal::state
+function	vka_hal_tex_cache_cap_bytes			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_tex_cache_cap_bytes	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL texture cache cap calculation into rt-gpu-hal::state
+function	vka_hal_tex_cache_budget_mb			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_tex_cache_budget_mb	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL texture cache budget getter into rt-gpu-hal::state
+function	vka_hal_shadow_cached			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_shadow_cached	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL shadow cached getter into rt-gpu-hal::state
+function	vka_hal_dirty_chunk			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_dirty_chunk	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL dirty chunk getter into rt-gpu-hal::state
+function	vka_hal_gw_rows			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_gw_rows	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL gw_rows getter into rt-gpu-hal::state
+function	vka_hal_backend_name			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_backend_name	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL backend name getter into rt-gpu-hal::state
+function	vka_hal_mem_name			moved	crates/rt-gpu-hal/src/state.rs::vka_hal_mem_name	crates/rt-gpu-hal/src/state.rs::hal_state_init_override_and_queries	moved HAL memory strategy name getter into rt-gpu-hal::state
+branch	#ifndef VK_DRIVER_ID_MESA_PANVK			gone			replaced by VK_DRIVER_ID_MESA_PANVK constant in rt-gpu-hal::hal
+branch	#ifndef VK_DRIVER_ID_MESA_TURNIP			gone			replaced by VK_DRIVER_ID_MESA_TURNIP constant in rt-gpu-hal::hal
+branch	#ifndef VK_DRIVER_ID_QUALCOMM_PROPRIETARY			gone			replaced by VK_DRIVER_ID_QUALCOMM_PROPRIETARY constant in rt-gpu-hal::hal

@@ -154,7 +154,6 @@ typedef struct {
     int pause_lsfg;
 } vka_adapt_advice_t;
 
-// Initializes HAL dispatch once during device init (reads runtime HAL force flags).
 void vka_hal_init(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias, int bcn_native);
 void vka_hal_init_caps(const vka_hal_caps_in_t *caps);
 // Re-evaluates HAL memory strategy and BCn fallback overrides using saved probe state (used by conformance mode).
@@ -207,6 +206,7 @@ uint8_t vka_hal_driver_profile(void);
 const char *vka_hal_mem_name(void);
 
 #if defined(__ANDROID__) || defined(VKA_SHADOW_HOST_TEST)
+void pn_vkb_hal_init_caps(const void *caps, int astc_4x4, int astc_block_texel, uint64_t max_alloc, void (*get_img_mem_req2)(void), int *null_desc, int *divisor, int *dual_src, int *logic_op);
 // ShadowBufferPool (rt-vk-backend memory/shadow/host.rs): zero overhead when vka_hal_mem_strategy() != VKA_MEM_SHADOW.
 void vka_shadow_init(void);
 int vka_shadow_on(void);

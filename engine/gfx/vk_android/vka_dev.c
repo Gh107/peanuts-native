@@ -793,7 +793,8 @@ static int init_once(void) {
         .ram_total_mb = pn_vkb_ram_total_mb(),
         .has_occlusion_precise = (int)f2.features.occlusionQueryPrecise,
     };
-    vka_hal_init_caps(&hal_caps);
+    pn_vkb_hal_init_caps(&hal_caps, V.astc_4x4, V.astc_block_texel, V.max_alloc, (PnVkbFn)vk.vkGetImageMemoryRequirements2,
+                         &V.null_desc, &V.divisor, &V.dual_src, &V.logic_op);
     vka_shadow_init();
     pn_vkb_gident_setup((PnVkbFn)vk.vkGetPhysicalDeviceProperties2, V.pd, &(PnVkbSegDevice){.device = V.dev, .addresses = V.bda});
     if (vka_hal_mem_strategy() != VKA_MEM_SHADOW && !V.placed && !V.fd_alias && !pn_mem_gident_active()) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");

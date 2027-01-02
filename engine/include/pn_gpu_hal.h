@@ -477,6 +477,8 @@ typedef uint8_t PnDriverProfile;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+typedef struct Option_ReapplyHook Option_ReapplyHook;
+
 typedef struct PnAdaptiveState {
     PnThermalLevel thermal_level;
     PnMemPressure mem_pressure;
@@ -1211,6 +1213,43 @@ typedef struct PnDeviceFacts {
      */
     uint16_t feature_flags;
 } PnDeviceFacts;
+
+/**
+ * C-ABI `vka_hal_caps_in_t` (`engine/gfx/vk_android/vka_hal.h`).
+ */
+typedef struct VkaHalCapsIn {
+    int driver_id;
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t api_version;
+    int placed;
+    int fd_alias;
+    int bcn_native;
+    uint8_t bcn_native_mask;
+    int bcn_mask_probed;
+    uint8_t scaled_vertex_missing;
+    int scaled_vertex_probed;
+    int has_d24_s8;
+    int has_sampler_minmax;
+    int has_sparse_binding;
+    uint32_t max_push_constants_size;
+    uint32_t subgroup_size;
+    uint32_t ram_total_mb;
+    int has_occlusion_precise;
+} VkaHalCapsIn;
+
+/**
+ * Optional platform/device facts supplied by the replay backend during `vka_hal_init_caps`.
+ */
+typedef struct PnHalDevInit {
+    bool has_null_desc;
+    bool has_astc_4x4;
+    bool has_astc_block_texel_view;
+    uint32_t caps_off;
+    bool force_shadow;
+    bool force_bcn_fallback;
+    uint32_t ram_avail_mb;
+} PnHalDevInit;
 
 #ifdef __cplusplus
 extern "C" {
@@ -2007,6 +2046,23 @@ void pn_hal_push_storage_install(void **create,
  */
 void pn_hal_push_storage_stats(char *out,
                                uintptr_t cap);
+
+/**
+ * Registers the replay callback invoked by `vka_hal_reapply_overrides` (e.g. `vka_shadow_init`
+ * and log output).
+ */
+void pn_hal_register_reapply_hook(struct Option_ReapplyHook hook);
+
+/**
+ * Evaluates and stores the HAL profile using explicit device facts (`dev` may be null for host
+ * tests).
+ *
+ * # Safety
+ *
+ * `caps` must be null or point to a readable `VkaHalCapsIn`; `dev` must be null or point to a
+ * readable `PnHalDevInit`.
+ */
+void pn_hal_state_init_caps(const struct VkaHalCapsIn *caps, const struct PnHalDevInit *dev);
 
 /**
  * Puts this file's wait in the place of `vkWaitSemaphores` in the replay's function table. Call it once the table is loaded,
