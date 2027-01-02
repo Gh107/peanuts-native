@@ -2705,11 +2705,10 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // PEANUTS(upstream-candidate): 32,768 sampler IDs, every pool's span (rt-texture pool.rs table_sizes)
     int use_memo = g_tver && g_sver && TEX_LIVE_BOOL(tex_memo, 1);
     ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
-    uint32_t gen = use_memo ? atomic_load_explicit(&g_tc.views, memory_order_acquire) : 0;
-    uint32_t tver = use_memo ? atomic_load_explicit(&g_tver[tid], memory_order_acquire) : 0;
-    uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
-    if (use_memo && m->tid == tid && m->sid == sid && m->dim == dim && m->tver == tver && m->sver == sver && m->gen == gen &&
-        map_stamp_valid(m->stamp) && !in_fb(m->im)) { MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->tid = 0; return 0; });   // PEANUTS(upstream-candidate)
+    if (use_memo && m->tid == tid && m->sid == sid && m->dim == dim
+        && m->gen == atomic_load_explicit(&g_tc.views, memory_order_acquire) && m->tver == atomic_load_explicit(&g_tver[tid], memory_order_acquire)
+        && m->sver == (sid ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0) && map_stamp_valid(m->stamp) && !in_fb(m->im)) {
+        MEM_SH(if (!pn_mem_sh_use((uint64_t)(uintptr_t)m->v, fence) && pn_mem_switch_on(TEX_LIVE_I32(mem_lifetime, -1), vka_hal_get()->mem_lifetime)) { m->tid = 0; return 0; });   // PEANUTS(upstream-candidate)
         if (m->im->last_frame != frame) m->im->last_frame = frame;
         if (m->im->last_fence != fence) m->im->last_fence = fence;
         *out_v = m->v; *out_s = m->s;
@@ -2722,12 +2721,13 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     int is_buf = 0;
     VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt, &im, &is_buf);
     if (!v || !im || is_buf) return 0;
+    uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
     VkSampler s = sid ? vka_samp_id_rec(sid, fmt) : VK_NULL_HANDLE;
     if (!s) s = vka_samp_default();
     if (use_memo) {
         const vmemo *vm = vm_slot(tid, dim);
-        if (vm->id == tid && vm->dim == dim && vm->ver == tver && vm->gen == gen && vm->im && !in_fb(vm->im))
-            *m = (ismemo){tid, sid, dim, tver, sver, gen, vm->im, v, s, vm->stamp};   // PEANUTS(upstream-candidate)
+        if (vm->id == tid && vm->dim == dim && vm->v == v && vm->im == im && !in_fb(vm->im))
+            *m = (ismemo){tid, sid, dim, vm->ver, sver, vm->gen, vm->im, v, s, vm->stamp};   // PEANUTS(upstream-candidate)
     }
     *out_v = v; *out_s = s;
     if (out_im) *out_im = im;
