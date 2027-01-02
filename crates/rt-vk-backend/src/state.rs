@@ -317,13 +317,17 @@ impl PnVkbState {
     fn vertex_attributes(&mut self, at: Range<usize>, attrs: &[u32], whole: bool) {
         let changed = if whole {
             let count = at.end as i32;
+            let prev = usize::try_from(self.nattr)
+                .unwrap_or(0)
+                .min(self.attr.len());
+            let tail_end = prev.max(at.end);
             let same = self.attr[..at.start].iter().all(|&v| v == 0)
                 && self.attr[at.start..at.end] == *attrs
-                && self.attr[at.end..].iter().all(|&v| v == 0);
+                && self.attr[at.end..tail_end].iter().all(|&v| v == 0);
             if !same {
                 self.attr[..at.start].fill(0);
                 self.attr[at.start..at.end].copy_from_slice(attrs);
-                self.attr[at.end..].fill(0);
+                self.attr[at.end..tail_end].fill(0);
             }
             let changed = self.nattr != count || !same;
             self.nattr = count;
@@ -1158,11 +1162,37 @@ mod tests {
         // Repeating the exact same whole bind must not bump stamp.
         assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
         assert_eq!(d.s_vfmt, s1);
-        // Dirty tail beyond `nattr` must still be detected and cleared.
+        // Slots at or beyond `nattr` are already zeroed by defaults/prior binds and are not scanned on `whole: true`.
         d.attr[7] = 0x99;
         assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
-        assert!(d.s_vfmt > s1);
-        assert_eq!(d.attr[7], 0);
+        assert_eq!(d.s_vfmt, s1);
+        assert_eq!(d.attr[7], 0x99);
+        // Reset and prove a `whole: false` bind raising `nattr` is cleared on the next `whole: true` bind.
+        d.attr[7] = 0;
+        let mut partial = PBindVattr {
+            first: 7,
+            n: 1,
+            st: [0; 16],
+        };
+        partial.st[0] = 0x99;
+        assert_eq!(
+            unsafe {
+                pn_vkb_state_op(
+                    &mut *d,
+                    OP_BIND_VATTR,
+                    std::ptr::from_ref(&partial).cast(),
+                    false,
+                )
+            },
+            1
+        );
+        assert_eq!(d.nattr, 8);
+        assert_eq!(d.attr[7], 0x99);
+        let s2 = d.s_vfmt;
+        assert_eq!(op(&mut d, OP_BIND_VATTR, &vattr), 1);
+        assert!(d.s_vfmt > s2);
+        assert_eq!(d.nattr, 3);
+        assert_eq!(&d.attr[..8], &[0, 0x11, 0x22, 0, 0, 0, 0, 0]);
 
         // OP_BIND_VBUF1 fast path.
         let vb = PBindVbuf1 {
