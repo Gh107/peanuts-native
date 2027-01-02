@@ -1949,13 +1949,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private long controllersOpenAt;   // SystemClock.elapsedRealtime, 0 for none
     private static final long CONTROLLERS_NO_PAUSE_MS = 10 * 60 * 1000L;
     void controllersOpened() { controllersOpenAt = android.os.SystemClock.elapsedRealtime(); }
-    /** Each player's controller (device id, -1 for none or the on-screen controls), for the Controllers page opened over the game */
-    int[] playerDevices() {
-        int[] by = new int[8];
-        java.util.Arrays.fill(by, -1);
-        for (int id : pads) { int p = Native.devicePlayer(id); if (p >= 0 && p < by.length) by[p] = id; }
-        return by;
-    }
+    int[] playerDevices() { return ControllersBridge.playerDevices(pads); }
     @Override protected void onPause() {
         runningDisplayMode.clear(this);   // a background activity keeps no display request
         resumedNow = false;
