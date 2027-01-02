@@ -12,7 +12,10 @@ use std::cell::RefCell;
 use std::ffi::c_int;
 use std::ptr::{null_mut, with_exposed_provenance};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicU64,
+    Ordering::{AcqRel, Acquire, Relaxed, Release},
+};
 
 const LIMIT: u32 = 65536;
 const INDEX_BYTES: u64 = LIMIT as u64 * 6 * 4;
@@ -46,6 +49,9 @@ struct Records {
 }
 
 static PIPELINE: OnceLock<Option<Pipeline>> = OnceLock::new();
+static PIPELINE_READY: AtomicBool = AtomicBool::new(false);
+static SCANNED_VALID: AtomicBool = AtomicBool::new(false);
+static SCANNED_SUB: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     // The replay thread prepares records and reads them back in vka_draw
     // and pn_vkb_draw_call before handing commands to the encoder.
@@ -61,7 +67,21 @@ thread_local! {
 static WRITTEN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn written() {
-    WRITTEN.store(true, Relaxed);
+    WRITTEN.store(true, Release);
+    SCANNED_VALID.store(false, Release);
+}
+
+fn can_skip_non_quad(
+    submission: u64,
+    pipeline_ready: bool,
+    scanned_valid: bool,
+    scanned_sub: u64,
+    written: bool,
+) -> bool {
+    if !pipeline_ready {
+        return true;
+    }
+    scanned_valid && scanned_sub == submission && !written
 }
 
 fn fill_indices(words: &mut [u32]) {
@@ -114,6 +134,7 @@ impl Records {
         if write || self.submission != Some(submission) {
             self.submission = Some(submission);
             self.scanned = false;
+            SCANNED_VALID.store(false, Release);
             self.made.clear();
         }
     }
@@ -135,6 +156,8 @@ impl Records {
             }
         }
         self.scanned = true;
+        SCANNED_SUB.store(d.submission, Relaxed);
+        SCANNED_VALID.store(true, Release);
         if n == 0 || self.made.len() + n > CAPACITY {
             return;
         }
@@ -218,22 +241,36 @@ pub unsafe extern "C" fn pn_vkb_quad_before_draw(
     // SAFETY: the caller supplies the current command and its optional draw.
     let (d, current) = unsafe { (&*draw, (*draw).draw.cast::<PDraw>().as_ref()) };
     let mine = current.filter(|r| r.prim == 7 && r.ind != 0 && r.mdi_cnt == 0);
-    if mine.is_none() && !matches!(PIPELINE.get(), Some(Some(_))) {
+    if mine.is_none()
+        && can_skip_non_quad(
+            d.submission,
+            PIPELINE_READY.load(Acquire),
+            SCANNED_VALID.load(Acquire),
+            SCANNED_SUB.load(Relaxed),
+            WRITTEN.load(Acquire),
+        )
+    {
         return;
     }
     RECORDS.with_borrow_mut(|records| {
         if mine.is_none()
             && records.scanned
             && records.submission == Some(d.submission)
-            && !WRITTEN.load(Relaxed)
+            && !WRITTEN.load(Acquire)
         {
             return;
         }
         copying(Scale::default(), |x| {
-            let Some(pipe) = PIPELINE.get_or_init(|| Pipeline::new(x, allocate)) else {
+            let Some(pipe) = PIPELINE.get_or_init(|| {
+                let p = Pipeline::new(x, allocate);
+                if p.is_some() {
+                    PIPELINE_READY.store(true, Release);
+                }
+                p
+            }) else {
                 return;
             };
-            records.invalidate(d.submission, WRITTEN.swap(false, Relaxed));
+            records.invalidate(d.submission, WRITTEN.swap(false, AcqRel));
             let need = mine.is_some_and(|r| records.get(r.ind).is_none());
             // SAFETY: the replay thread owns the pass and command buffer.
             if unsafe { (x.p.pass_open)() } != 0 {
@@ -316,5 +353,19 @@ mod tests {
         records.made.push((99, a));
         records.invalidate(2, false);
         assert!(records.get(99).is_none());
+    }
+
+    #[test]
+    fn non_quad_fast_skip_guards_tls_borrow() {
+        // Pipeline absent -> always skip non-quad draws.
+        assert!(can_skip_non_quad(1, false, false, 0, false));
+        assert!(can_skip_non_quad(1, false, true, 1, true));
+        // Pipeline present, not yet scanned -> must enter TLS.
+        assert!(!can_skip_non_quad(1, true, false, 1, false));
+        // Pipeline present, scanned same submission, clean -> skip TLS.
+        assert!(can_skip_non_quad(7, true, true, 7, false));
+        // New submission or concurrent write -> must enter TLS.
+        assert!(!can_skip_non_quad(8, true, true, 7, false));
+        assert!(!can_skip_non_quad(7, true, true, 7, true));
     }
 }

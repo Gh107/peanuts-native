@@ -37,7 +37,10 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{offset_of, zeroed};
 use std::ptr::null_mut;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicPtr, AtomicU32,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 unsafe extern "C" {
     // vka_exec.c, replay_shaders.rs
@@ -146,15 +149,38 @@ struct Context {
     rules: u32,
 }
 
+/// True once at least one submission has passed through `pn_rg_replay_graph`, so `rep.ran` is set.
+static RG_SAW_SUB: AtomicBool = AtomicBool::new(false);
+/// True while the replay graph is active (so a live switch off still enters `pn_rg_replay_graph` once).
+static RG_GRAPH_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn rg_begin_fast_skip(rules: u32, compares: bool, saw_sub: bool, active: bool) -> bool {
+    rules == 0 && !compares && saw_sub && !active
+}
+
+/// Returns `(segment_ptr, len)`. Skips `is_bad` for host-owned twin copies (`twin_len != 0`).
+fn segment_with(
+    at: u64,
+    twin_len: usize,
+    is_bad: impl FnOnce(*const u8) -> bool,
+) -> (*const u8, usize) {
+    let p = at as *const u8;
+    if twin_len == 0 && is_bad(p) {
+        return (std::ptr::null(), 0);
+    }
+    (p, twin_len)
+}
+
 /// A command segment, null for a record the replay would not read (the render graph then plans nothing for the submission).
 /// `len` is that of a copy; at 0 the render graph walks the segment itself, with the replay's bounds.
 unsafe extern "C" fn segment(ctx: *mut c_void, at: u64, len: *mut usize) -> *const u8 {
-    let p = at as *const u8;
     // SAFETY: vka_rg_begin's context, and the render graph's room for the length.
-    unsafe { *len = pn_nvn_twin_len((*ctx.cast::<Context>()).twins, at) };
-    if pn_vkb_cmd_bad(p.cast(), dm_guest_unmapped) != 0 {
-        return std::ptr::null();
-    }
+    let twin_len = unsafe { pn_nvn_twin_len((*ctx.cast::<Context>()).twins, at) };
+    let (p, out_len) = segment_with(at, twin_len, |ptr| {
+        pn_vkb_cmd_bad(ptr.cast(), dm_guest_unmapped) != 0
+    });
+    // SAFETY: the render graph's room for the length.
+    unsafe { *len = out_len };
     p
 }
 
@@ -371,6 +397,16 @@ unsafe extern "C" fn vka_rg_begin(
     n: u32,
     twins: *mut c_void,
 ) -> c_int {
+    let r = rules();
+    let c = compares();
+    if rg_begin_fast_skip(
+        r,
+        c,
+        RG_SAW_SUB.load(Relaxed),
+        RG_GRAPH_ACTIVE.load(Acquire),
+    ) {
+        return 0;
+    }
     // SAFETY: the process's defaults.
     let split = vka_hal_quirks() & PN_QUIRK_NO_MIDPASS_SPLIT == 0
         && unsafe { (*vka_hal_defaults()).chunk_pass_default } != 0;
@@ -378,9 +414,11 @@ unsafe extern "C" fn vka_rg_begin(
     let (made, graph, rules) = {
         let rep = &mut lock(&STATE).rep;
         // SAFETY: from zeroes, and changed by this call alone.
-        let made = unsafe { pn_rg_replay_graph(rep, version, rules(), compares(), split) };
+        let made = unsafe { pn_rg_replay_graph(rep, version, r, c, split) };
         (made, rep.graph, rep.rules)
     };
+    RG_SAW_SUB.store(true, Release);
+    RG_GRAPH_ACTIVE.store(made > 0, Release);
     if made < 0 {
         red!(
             "render graph comparison: the render graph refused this build's header (ABI {PN_RG_ABI_MAJOR}.{PN_RG_ABI_MINOR}): off"
@@ -638,5 +676,56 @@ unsafe extern "C" fn vka_rg_flush_wait(cmd: Handle) {
                 line!() as c_int,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_skips_cmd_bad_for_host_owned_twins_only() {
+        let mut called = 0u32;
+        let (ptr, len) = segment_with(0x1234, 64, |_| {
+            called += 1;
+            true
+        });
+        assert_eq!(ptr as u64, 0x1234);
+        assert_eq!(len, 64);
+        assert_eq!(called, 0, "host-owned twin segment must skip cmd_bad");
+
+        let (ptr, len) = segment_with(0x5678, 0, |_| {
+            called += 1;
+            true
+        });
+        assert!(ptr.is_null());
+        assert_eq!(len, 0);
+        assert_eq!(called, 1, "raw guest segment must run cmd_bad");
+
+        let (ptr, len) = segment_with(0x9abc, 0, |_| {
+            called += 1;
+            false
+        });
+        assert_eq!(ptr as u64, 0x9abc);
+        assert_eq!(len, 0);
+        assert_eq!(called, 2);
+    }
+
+    #[test]
+    fn rg_begin_fast_skip_tracks_first_sub_and_live_toggles() {
+        // First submission must enter once so pn_rg_replay_graph sets rep.ran = true.
+        assert!(!rg_begin_fast_skip(0, false, false, false));
+        // Steady-state off skips lock(&STATE).
+        assert!(rg_begin_fast_skip(0, false, true, false));
+        // Turning rules or compares on enters immediately.
+        assert!(!rg_begin_fast_skip(
+            PN_RG_RULE_B3_END_NARROW,
+            false,
+            true,
+            false
+        ));
+        assert!(!rg_begin_fast_skip(0, true, true, false));
+        // Turning off after active still enters once while active == true.
+        assert!(!rg_begin_fast_skip(0, false, true, true));
     }
 }
