@@ -138,7 +138,8 @@ public final class HomeViewsJvmTest {
         check("none", HomeViews.indexOf(ids, null), 0);
 
         // words
-        long now = System.currentTimeMillis();
+        // Local noon keeps the one-minute example on the same calendar day.
+        long now = new java.util.GregorianCalendar(2025, java.util.Calendar.JANUARY, 15, 12, 0).getTimeInMillis();
         check("never", HomeViews.played(0, now), "Not played");
         check("today", HomeViews.played(now - 60_000, now), "Played today");
         check("yesterday", HomeViews.played(now - 86_400_000L, now), "Played yesterday");
