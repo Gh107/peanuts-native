@@ -53,23 +53,28 @@ STATIC = re.compile(r'^(?:static|typedef)\b[^;={(]*?\b(\w+)(?=\s*(?:\(|=|;|\[))'
 def pipelines(tree: Path, tmp: Path) -> str:
     """Both files are one unit here, so the names both have get another one in vka_pso.c"""
     replay = tmp / 'vk/vka_pso.c'
-    text = replay.read_text(encoding='utf-8')
-    for was, now in ENDS.items(): text = text.replace(was, now) if tree != ROOT else text
-    replay.write_text(text, encoding='utf-8', newline='\n')
+    has_pso = replay.exists()
+    if has_pso:
+        text = replay.read_text(encoding='utf-8')
+        for was, now in ENDS.items(): text = text.replace(was, now) if tree != ROOT else text
+        replay.write_text(text, encoding='utf-8', newline='\n')
     game = (tmp / '0.lib').read_bytes()
     (tmp / 'carried.lib').write_bytes(changed(game, vk_chain=b'older'))   # another version whose shaders are the same, and one with a third of them changed
     half = bytearray(changed(game, vk_chain=b'oldest'))
     for at in range(len(half) - len(half) // 3, len(half), 64): half[at] ^= 1
     (tmp / 'half.lib').write_bytes(half)
-    ours, theirs = ({m[1] for m in STATIC.finditer((tree / VKA / name).read_text(encoding='utf-8'))} for name in ('vka_shader.c', 'vka_pso.c'))
-    both = sorted(ours & theirs - {'if'})
+    both = []
+    if has_pso:
+        ours, theirs = ({m[1] for m in STATIC.finditer((tree / VKA / name).read_text(encoding='utf-8'))} for name in ('vka_shader.c', 'vka_pso.c'))
+        both = sorted(ours & theirs - {'if'})
     parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
     threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept((uint64_t)(us) * 1000)', 'fopen(p, m)': 'opens(p, m)', 'pthread_rwlock_wrlock(l)': '({ while (pthread_rwlock_trywrlock(l)) turn_over(); 0; })',
                'pn_mem_total_mb_cached': 'stub_total_mb', 'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}
     names = {**{n: f'pso_{n}' for n in both}, **threads}
+    pso_inc = f'#include "{replay}"\n' if has_pso else ''
     return '#define PIPELINES 1\n' + ''.join(f'#include "{p}"\n' for p in parts) + ''.join(f'#define {n} {o}\n' for n, o in names.items()) \
-        + f'#include "{tmp / "vk/vka_pso.c"}"\n' + ''.join(f'#undef {n.split("(")[0]}\n' for n in names) + f'#include "{HERE / "inputs.c"}"\n'
+        + pso_inc + ''.join(f'#undef {n.split("(")[0]}\n' for n in names) + f'#include "{HERE / "inputs.c"}"\n'
 
 
 def at_once(lib: Path) -> int:

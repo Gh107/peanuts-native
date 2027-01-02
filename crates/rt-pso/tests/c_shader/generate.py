@@ -78,7 +78,9 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
     (tmp / 'nvn/dmsh_chain_vk.h').write_text(f'#undef DMSH_VK_CHAIN\n#undef DMSH_VK_ABI\n#define DMSH_VK_CHAIN "{VK_CHAIN}"\n#define DMSH_VK_ABI "{ABI}"\n')
     (tmp / 'vk').mkdir()
     for name in ('vka_shader.c', 'vka_pso.c'):
-        shutil.copy(tree / VKA / name, tmp / 'vk')   # (beside those headers)
+        src = tree / VKA / name
+        if src.exists():
+            shutil.copy(src, tmp / 'vk')   # (beside those headers)
     if not new:
         c = (tmp / 'vk/vka_shader.c').read_text(encoding='utf-8')
         for was, now in CHANGED:
@@ -99,11 +101,13 @@ def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, 
         c = (tree / 'archive/c-reference' / VKA / 'vka_tf.c').read_text(encoding='utf-8')
         feedback = tmp / 'vka_tf.c'
         feedback.write_text(c[:c.index('static PnVkbTf T;')], encoding='utf-8')
-    source.write_text('#define NEW 1\n' * new + sources(tree, tmp), encoding='utf-8')
+    src_text = '#define NEW 1\n' * new + sources(tree, tmp)
+    source.write_text(src_text, encoding='utf-8')
+    wrap = ['-Wl,--wrap=pn_vkb_cache_start'] if new and '#define PIPELINES 1' in src_text else []
     subprocess.run([os.environ.get('CC', 'cc'), '-w', '-O1', '-g', '-std=gnu11', '-funsigned-char', '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
                     '-include', 'stdbool.h', '-include', str(tree / 'crates/desktop-host/include/desktop_compat.h'), f'-I{tmp}',
                     *(f'-D{d}' for d in DEFINES), *(f'-I{tree / i}' for i in INCLUDES), str(source), *([] if new else [str(tree / VKA / 'vka_memu_spv.c'), str(tree / VKA / 'vka_bind.c')]),
-                    str(feedback), str(lib), *(['-Wl,--unresolved-symbols=ignore-all,--allow-multiple-definition'] if new else []), '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
+                    str(feedback), str(lib), *(['-Wl,--unresolved-symbols=ignore-all,--allow-multiple-definition'] if new else []), *wrap, '-o', str(exe), '-lm', '-lpthread', '-ldl'], check=True)
 
     def some(first: int, last: int) -> str:
         return subprocess.run([str(exe), '0.lib', '1.lib', '2.lib', str(first), str(last)], cwd=tmp, stdout=subprocess.PIPE, check=True).stdout.decode('utf-8')

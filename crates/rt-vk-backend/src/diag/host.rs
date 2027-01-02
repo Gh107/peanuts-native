@@ -67,7 +67,7 @@ const fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
 }
 
 /// The version of the shader translator and of the Vulkan library this build expects (`DMSH_CHAIN`, `DMSH_VK_CHAIN`).
-fn library_chains() -> [CString; 2] {
+pub(super) fn library_chains() -> [CString; 2] {
     const HEADERS: [(&str, &str); 2] = [
         (
             include_str!("../../../../engine/gfx/nvn/dmsh_chain.h"),

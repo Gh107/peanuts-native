@@ -5966,6 +5966,38 @@ bool pn_vkb_diag_commit(uint64_t fence);
 void pn_vkb_diag_done(uint64_t fence);
 
 /**
+ * Prints one `[auto] KEY=value because driver_id=N (name)` line for each automatic default the
+ * device takes when that switch is not already set (`vka_dev.c`).
+ *
+ * # Safety
+ *
+ * `defaults`, `facts`, and `name` must be valid for the duration of the call.
+ */
+void pn_vkb_hal_auto_log(const PnBackendDefaults *defaults,
+                         const PnHalAutoFacts *facts,
+                         int32_t driver_id,
+                         const char *name,
+                         int (*is_set)(const char*));
+
+/**
+ * Probes whether an unadvertised placed memory map (`VK_EXT_map_memory_placed`) works on this
+ * device by mapping a 64 KiB host-visible, coherent allocation into reserved anonymous memory
+ * (`vka_dev.c`). Returns `1` if the driver maps it at the requested address and reads back writes,
+ * `0` otherwise.
+ *
+ * # Safety
+ *
+ * `physical`, `device`, and the provided Vulkan function pointers must be valid for the call.
+ */
+int pn_vkb_placed_probe(void *physical,
+                        void *device,
+                        void (*get_mem_props)(void*, void*),
+                        int (*alloc)(void*, const void*, const void*, uint64_t*),
+                        void (*free)(void*, uint64_t, const void*),
+                        int (*map2)(void*, const void*, void**),
+                        int (*unmap2)(void*, const void*));
+
+/**
  * Counts a recorded dispatch: its shader, the game's call site and its workgroups (0 = the GPU knows). Always on, and only
  * a table lookup.
  */

@@ -103,7 +103,7 @@ Previously, the pipeline-cache loader refused to read `.parts` blobs exceeding `
      .parts / .parts.delta files so startup rebuilds cleanly
 ```
 
-Exact locations in [vka_pso.c](../../../../engine/gfx/vk_android/vka_pso.c):
+Exact locations (historically in `vka_pso.c`, now in [cache.rs](../../../../crates/rt-vk-backend/src/pipeline/cache.rs)):
 
 - `static const size_t PL_MAX_BYTES = (size_t)1024u << 20;`
 - `pl_slurp` rejects files at or above the caller’s exclusive limit before allocating memory. Only oversized shader parts are removed.

@@ -28,7 +28,6 @@ TRACK_B_C_FILES = (
     "lsfg/lsfg_chain.c",
     "vka_dev.c",
     "vka_present.c",
-    "vka_pso.c",
     "vka_tex.c",
     "vka_draw.c",
     "vka_exec.c",
@@ -119,7 +118,6 @@ class HalRtMigrationTests(unittest.TestCase):
         for required in (
             "engine/gfx/vk_android/vka_dev.c",
             "engine/gfx/vk_android/vka_present.c",
-            "engine/gfx/vk_android/vka_pso.c",
             "engine/gfx/vk_android/vka_draw.c",
             "engine/gfx/vk_android/vka_tex.c",
             "engine/gfx/vk_android/vka_exec.c",

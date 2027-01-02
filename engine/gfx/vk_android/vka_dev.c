@@ -41,42 +41,30 @@ static inline float dev_live_f32(PN_ATOMIC(uint32_t) *bits_field, float def) {
 #define DEV_LIVE(field, def) (def)
 #define DEV_LIVE_F32(field, def) (def)
 #endif
-// One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (rt-gpu-hal auto_defaults.rs), once per run at device creation; a switch
-// that is set (env.txt, the launcher, live control before this point) prints nothing: its value is the player's
-static void auto_log(const PnHalAutoFacts *facts, const char *name) {
-    PnHalAutoRule r[16]; size_t n = pn_hal_auto_rules(vka_hal_defaults(), facts, r, 16);
-    for (size_t i = 0; i < n; i++) {
-        char b[256];
-        if (vka_rt_auto_key_set(r[i].key)) continue;
-        pn_hal_auto_line(b, sizeof b, &r[i], V.driver_id, name);
-        LOG("%s", b);
-    }
+#include "vk_prewarm_seed.h"
+#define VKA_SLOT(f) if (!strcmp(name, #f)) return (void *)&vk.f;
+void *vka_fn_slot(const char *name) {
+    VKA_INSTANCE_FNS(VKA_SLOT)
+    VKA_DEVICE_FNS(VKA_SLOT)
+    return NULL;
 }
-// One placed map of a 64 KiB host-visible allocation at an address reserved for it (vka_dev.c, unadvertised placed maps): 1 when the driver maps it exactly there and
-// the memory reads back what was written through it
-static int vka_placed_probe(void) {
-    VkPhysicalDeviceMemoryProperties mp; vk.vkGetPhysicalDeviceMemoryProperties(V.pd, &mp);
-    uint32_t type = ~0u;
-    for (uint32_t i = 0; i < mp.memoryTypeCount && type == ~0u; i++)
-        if ((mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) == (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) type = i;
-    if (type == ~0u) return 0;
-    const VkDeviceSize n = 64 << 10;
-    VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = n, .memoryTypeIndex = type};
-    VkDeviceMemory mem; if (vk.vkAllocateMemory(V.dev, &mai, NULL, &mem)) return 0;
-    void *at = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    int ok = 0; void *q = NULL; VkResult r = VK_ERROR_UNKNOWN;
-    if (at != MAP_FAILED) {
-        VkMemoryMapPlacedInfoEXT pi = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pPlacedAddress = at};
-        VkMemoryMapInfoKHR mi = {VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR, .pNext = &pi, .flags = VK_MEMORY_MAP_PLACED_BIT_EXT, .memory = mem, .offset = 0, .size = VK_WHOLE_SIZE};
-        r = vk.vkMapMemory2KHR(V.dev, &mi, &q);
-        if (!r && q == at) { volatile uint32_t *w = q; w[0] = 0x5eed1234u; w[n / 4 - 1] = 0xc0ffee00u; ok = w[0] == 0x5eed1234u && w[n / 4 - 1] == 0xc0ffee00u; }
-        if (!r) { VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .memory = mem}; vk.vkUnmapMemory2KHR(V.dev, &ui); }
-        // No munmap(at, n): the driver's unmap frees the range, and another thread's map may lie there by now. After a refused map 64 KiB of address space stay reserved
-    }
-    vk.vkFreeMemory(V.dev, mem, NULL);
-    VLOG("placed maps: not advertised by the driver; a placed map %s (vkMapMemory2 %d, asked %p, got %p)%s", ok ? "works" : "does not work", r, at, q,
-         ok ? ": used without the extension" : "");
-    return ok;
+void vka_pso_facts(uint32_t *out, uint8_t uuid[16], const unsigned char **seed, size_t *seed_len) {
+    if (!out || !uuid || !seed || !seed_len)
+        return;
+    out[0] = (V.gpl ? 1u : 0) | (V.cache_ctl ? 2u : 0) | (V.depth_clamp ? 4u : 0)
+           | (V.fb_loop ? 8u : 0) | (V.astc_4x4 ? 16u : 0) | (V.divisor ? 32u : 0)
+           | (V.xfb ? 64u : 0) | (V.memu ? 128u : 0) | (V.push_desc ? 256u : 0)
+           | (V.vin_dyn ? 512u : 0) | (DM_GAME_PUSH_DESC_QCOM_OLD_OFF ? 1024u : 0);
+    out[1] = V.max_push;
+    out[2] = V.max_vin_bindings;
+    out[3] = DM_GAME_DEPTH_MODE;
+    out[4] = V.props.vendorID;
+    out[5] = V.props.deviceID;
+    out[6] = V.props.driverVersion;
+    out[7] = V.props.limits.maxComputeSharedMemorySize;
+    memcpy(uuid, V.props.pipelineCacheUUID, 16);
+    *seed = dm_vk_prewarm_seed;
+    *seed_len = dm_vk_prewarm_seed_len;
 }
 vka_fns vk;
 vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
@@ -570,7 +558,15 @@ static int init_once(void) {
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
     // A driver that has the placed map but does not advertise it (Qualcomm 512.863 on the Adreno 740: the strings and vkMapMemory2 are in the driver, the extension is not reported and cannot be enabled): try one placed map of a small allocation at a reserved address; when it lands there, use placed maps without enabling the extension (whole allocations only, no unmap-reserve).
-    if (!V.placed && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR) V.placed = vka_placed_probe();
+    if (!V.placed && vk.vkMapMemory2KHR && vk.vkUnmapMemory2KHR)
+        V.placed = pn_vkb_placed_probe(
+            V.pd,
+            V.dev,
+            (void (*)(void *, void *))vk.vkGetPhysicalDeviceMemoryProperties,
+            (int (*)(void *, const void *, const void *, uint64_t *))vk.vkAllocateMemory,
+            (void (*)(void *, uint64_t, const void *))vk.vkFreeMemory,
+            (int (*)(void *, const void *, void **))vk.vkMapMemory2KHR,
+            (int (*)(void *, const void *))vk.vkUnmapMemory2KHR);
     if (!V.placed && x_fd && vka_fd_enabled()) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, 0, why, sizeof why);
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
@@ -688,9 +684,9 @@ static int init_once(void) {
         V.vin_scaled_cvt = vsc >= 0 ? (vsc != 0) : ((scaled_missing > 0) || vka_hal_defaults()->vin_scaled_cvt);
         VLOG("scaled vertex formats: the driver lists %d of %u without VERTEX_BUFFER; %s (DM_VK_VIN_SCALED_CVT=%d: the other way)", scaled_missing, (unsigned)(sizeof sc / sizeof *sc),
              V.vin_scaled_cvt ? "fetched as integers and converted in the vertex shader" : "used as they are", !V.vin_scaled_cvt); }   // (the value that turns it the other way)
-    auto_log(&(PnHalAutoFacts){.mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
+    pn_vkb_hal_auto_log(vka_hal_defaults(), &(PnHalAutoFacts){.mesh_ext = mesh_ext, .memu = V.memu, .vin_dyn_ext = vin_dyn_ext,
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
-                            .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF, .scaled_missing = scaled_missing}, pdr.driverName);   // push_desc_qcom_old
+                            .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF, .scaled_missing = scaled_missing}, V.driver_id, pdr.driverName, vka_rt_auto_key_set);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
     if (pn_vkb_fill_split_install((void *)&vk.vkCmdFillBuffer, (void *)vk.vkCmdUpdateBuffer, DEV_CFG(dev.fill_split, -1), vka_hal_defaults()->fill_split))
         VLOG("buffer fills: none shorter than 64 KiB begins at a multiple of 64 KiB, which Qualcomm's driver drops (DM_VK_FILL_SPLIT=0: as they come)");   // before the encoder takes the entry

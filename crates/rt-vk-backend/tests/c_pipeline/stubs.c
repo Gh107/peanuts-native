@@ -65,6 +65,17 @@ void gpb_create_stats(uint64_t *lib, uint64_t *pso);
 void gpb_create_ns(uint64_t *lib_ns, uint64_t *pso_ns);
 void gpb_hybrid_stats(uint64_t *draws, uint64_t *made, uint64_t *none);
 void vka_pso_frame_waits(uint64_t *kept_ns, uint64_t *skips, uint64_t *fill_ns);
+#define VKA_STUB_SLOT(f) if (!strcmp(name, #f)) return (void *)&vk.f;
+void *vka_fn_slot(const char *name) { VKA_INSTANCE_FNS(VKA_STUB_SLOT) VKA_DEVICE_FNS(VKA_STUB_SLOT) return NULL; }
+void vka_pso_facts(uint32_t *out, uint8_t uuid[16], const unsigned char **seed, size_t *seed_len) {
+    out[0] = (V.gpl ? 1u : 0) | (V.cache_ctl ? 2u : 0) | (V.depth_clamp ? 4u : 0) | (V.fb_loop ? 8u : 0) | (V.astc_4x4 ? 16u : 0) | (V.divisor ? 32u : 0) | (V.xfb ? 64u : 0) | (V.memu ? 128u : 0) | (V.push_desc ? 256u : 0) | (V.vin_dyn ? 512u : 0) | (DM_GAME_PUSH_DESC_QCOM_OLD_OFF ? 1024u : 0);
+    out[1] = V.max_push; out[2] = V.max_vin_bindings; out[3] = DM_GAME_DEPTH_MODE;
+    out[4] = V.props.vendorID; out[5] = V.props.deviceID; out[6] = V.props.driverVersion; out[7] = V.props.limits.maxComputeSharedMemorySize;
+    memcpy(uuid, V.props.pipelineCacheUUID, 16); *seed = dm_vk_prewarm_seed; *seed_len = dm_vk_prewarm_seed_len;
+}
+void pn_vkb_pool_ready(void) {}
+uint64_t pn_vkb_pool_layout(void) { return pool_slots ? 7001u : 0u; }
+uint64_t pn_vkb_pool_reads_layout(void) { return pool_flags ? 7002u : 0u; }
 #endif
 int vka_hal_bcn_astc(void) { return 0; }
 int vka_is_ndve_key(uint64_t key) { return key % 53 == 0; }
@@ -106,6 +117,10 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 // nothing here gives it. With `unbound` all of them run at once. With `timed` it does not start (a save is made where it is asked for), and time passes in the driver's compiler alone, for the C and for Rust
 static struct { void *(*f)(void *); void *p; sem_t go, back; int active, over; pthread_t id; } threads[1024];
 static int nthreads, saver, yields, naps;   // naps: a sleep takes its time
+#ifdef NEW
+void __real_pn_vkb_cache_start(void);
+void __wrap_pn_vkb_cache_start(void) { saver = 1; __real_pn_vkb_cache_start(); saver = 0; }
+#endif
 static __thread int me = -1;   // which of them this is, -1: the main thread, -2: the saving thread
 #define OWN(f) ((__typeof__(&f))dlsym(RTLD_NEXT, #f))
 int clock_gettime(clockid_t id, struct timespec *t) {

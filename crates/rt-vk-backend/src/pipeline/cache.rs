@@ -903,6 +903,7 @@ pub unsafe extern "C" fn pn_vkb_cache_read(bytes: *mut usize) -> u64 {
 }
 
 /// Starts the thread that saves; without it a save is made where it is asked for.
+#[inline(never)]
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_vkb_cache_start() {
     let Some(c) = CACHE.get() else { return };

@@ -1,24 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 davdxpx
 //! The replay's side of its pipelines (`pipeline/`): what they ask the replay for, the layouts of its shaders, the cache and
-//! the prewarm list opened at the first pipeline, what is made before the game starts, and the counts for the log. What
-//! they are told of the device and the game's profile, `vka_pso.c` hands over.
+//! the prewarm list opened at the first pipeline, what is made before the game starts, and the counts for the log.
 
 use super::replay::*;
-use super::{put, say, written};
-use crate::pipeline::cache::{pn_vkb_cache_save, pn_vkb_cache_save_ns};
+use super::vk::vka_fn;
+use super::{library_chains, put, red, say, written};
+use crate::pipeline::cache::{
+    PnVkbCacheHost, pn_vkb_cache_identity, pn_vkb_cache_library, pn_vkb_cache_open,
+    pn_vkb_cache_path, pn_vkb_cache_read, pn_vkb_cache_save, pn_vkb_cache_save_ns,
+};
 use crate::pipeline::describe::PnVkbPipelineShader;
-use crate::pipeline::gate::{PnVkbGateHost, PnVkbGateNow};
+use crate::pipeline::gate::{PnVkbGateHost, PnVkbGateNow, pn_vkb_builds_dump};
 use crate::pipeline::layouts::{
     PnVkbLayout, PnVkbLayoutDevice, pn_vkb_layout_known, pn_vkb_layout_make, pn_vkb_layouts,
 };
 use crate::pipeline::make::{
-    PnVkbPipelineCounts, PnVkbPipelineHost, pn_vkb_pipeline_counts, pn_vkb_pipelines_note,
-    pn_vkb_pipelines_open,
+    PnVkbPipelineCounts, PnVkbPipelineHost, pn_vkb_pipeline_counts, pn_vkb_pipelines_made,
+    pn_vkb_pipelines_note, pn_vkb_pipelines_open,
 };
 use crate::pipeline::prepare::pn_vkb_programs_prepare;
 use crate::pipeline::prewarm::{
-    PnVkbAheadHost, PnVkbAheadNow, pn_vkb_ahead_awaited, pn_vkb_ahead_running, pn_vkb_ahead_wait,
+    PnVkbAheadHost, PnVkbAheadNow, pn_vkb_ahead_awaited, pn_vkb_ahead_running, pn_vkb_ahead_start,
+    pn_vkb_ahead_wait,
 };
 use crate::pipeline::programs::{
     PnVkbProgramsHost, pn_vkb_program_set, pn_vkb_programs_line, pn_vkb_programs_open,
@@ -31,39 +35,57 @@ use crate::pipeline::table::{
     pn_vkb_dispatch_pipeline, pn_vkb_draw_pipeline, pn_vkb_draw_pipeline_now, pn_vkb_pending,
 };
 use crate::pipeline::workers::{pn_vkb_async_line, pn_vkb_missing, pn_vkb_parts_line};
+use crate::texture::{
+    pn_vkb_astc_prewarm, pn_vkb_pool_layout, pn_vkb_pool_reads_layout, pn_vkb_pool_ready,
+};
 use rt_config::env_store::pn_rt_env_get;
 use rt_config::{PnConfigStrId, PnEngineConfig, PnLiveControls};
 use rt_gpu_hal::PnBackendDefaults;
-use rt_gpu_hal::guard::pn_guard_hold;
+use rt_gpu_hal::guard::{pn_guard_hold, pn_guard_line, pn_guard_open};
 use rt_gpu_hal::live::pn_hal_live_cache_trim;
 use rt_memory::{pn_mem_bg_hold, pn_mem_bg_pause, pn_mem_total_mb_cached};
 use rt_pso::PnTfLayout;
-use rt_pso::compile_guard::pn_compile_hold;
+use rt_pso::compile_guard::{
+    PnCompileDriver, pn_compile_crashed, pn_compile_hold, pn_compile_open,
+};
 use rt_pso::module::library::CS;
-use rt_pso::prewarm::pn_prewarm_learning;
+use rt_pso::prewarm::{PnPrewarmHost, pn_prewarm_learning, pn_prewarm_open};
 use rt_pso::relay_cache::pn_pso_relay_line;
 use rt_pso::set_layout::PnLayoutShader;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::mem::zeroed;
+use std::mem::{offset_of, size_of, zeroed};
+use std::ptr::null;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 unsafe extern "C" {
-    // vka_pso.c: the device and the profile
-    fn vka_pso_device(host: *mut PnVkbPipelineHost);
-    fn vka_pso_layout_device(device: *mut PnVkbLayoutDevice);
-    fn vka_pso_profile(host: *mut PnVkbProgramsHost);
-    safe fn vka_pso_open() -> u64;
-    safe fn vka_pso_astc_prewarm();
+    // pipeline/cache.rs: routed via extern "C" so c_pipeline's --wrap intercepts it reliably
+    safe fn pn_vkb_cache_start();
+    // vka_dev.c
+    fn vka_fn_slot(name: *const c_char) -> *mut *mut c_void;
+    fn vka_pso_facts(
+        out: *mut [u32; 8],
+        uuid: *mut [u8; 16],
+        seed: *mut *const u8,
+        seed_len: *mut usize,
+    );
+    safe fn vka_fp_guest() -> c_int;
+    fn vka_fp_host(who: *const c_char) -> u64;
+    // crash.c, vka_mem.c
+    fn dm_fault_hook_register(hook: rt_pso::contain::PnFaultHook);
+    fn crash_set_compile_note(f: unsafe extern "C" fn(c_int, u64, u64));
+    fn crash_set_wait_dump(f: unsafe extern "C" fn());
     // runtime_config.rs
     safe fn vka_rt_config_init(baseline: u32, holds: u64);
+    safe fn vka_rt_red_repeat() -> c_int;
     fn vka_rt_auto_key_set(key: *const c_char) -> c_int;
     // vka_hal.c
     fn vka_hal_defaults() -> *const PnBackendDefaults;
     safe fn vka_hal_backend() -> c_int;
     safe fn vka_hal_mem_avail_mb() -> u32;
     safe fn vka_hal_live_thermal() -> u8;
+    safe fn vka_hal_bcn_astc() -> c_int;
     // vka_draw.c
     safe fn vka_classic_rp() -> c_int;
     safe fn vka_is_ndve_key(key: u64) -> c_int;
@@ -86,9 +108,92 @@ unsafe extern "C" {
     fn plat_maps_count(most: *mut c_int) -> c_int;
 }
 
-/// `VKA_BACKEND_MALI_PANVK`, `VKA_THERMAL_HOT` (`vka_hal.h`; `vka_pso.c` asserts them).
+/// `VKA_BACKEND_MALI_PANVK`, `VKA_THERMAL_HOT` (`vka_hal.h`).
 const MALI_PANVK: c_int = 3;
 const HOT: u8 = 2;
+
+/// `vka_pso_facts` bit flags (`vka_dev.c`).
+const FACT_GPL: u32 = 1 << 0;
+const FACT_CACHE_CTL: u32 = 1 << 1;
+const FACT_DEPTH_CLAMP: u32 = 1 << 2;
+const FACT_FB_LOOP: u32 = 1 << 3;
+const FACT_ASTC_4X4: u32 = 1 << 4;
+const FACT_DIVISOR: u32 = 1 << 5;
+const FACT_XFB: u32 = 1 << 6;
+const FACT_MEMU: u32 = 1 << 7;
+const FACT_PUSH_DESC: u32 = 1 << 8;
+const FACT_VIN_DYN: u32 = 1 << 9;
+const FACT_PUSH_DESC_QCOM_OLD_OFF: u32 = 1 << 10;
+
+// ABI checks formerly asserted in `vka_pso.c`.
+const _: () = {
+    assert!(size_of::<PnVkbLayout>() == 24);
+    assert!(offset_of!(PnVkbLayout, push) == 16);
+    assert!(size_of::<rt_pso::prewarm::record::PnVkbKey>() == 208);
+    assert!(size_of::<rt_pso::prewarm::record::PnVkbKeyVertex>() == 784);
+    assert!(offset_of!(PnVkbPipelineShader, shader) == 0);
+    assert!(MALI_PANVK == 3);
+    assert!(HOT == 2);
+    assert!(PCACHE_GENERATION.len() == 4);
+    assert!(PCACHE_GENERATION.as_bytes()[0] == b'-');
+    assert!(PCACHE_GENERATION.as_bytes()[1] == b'f');
+    assert!(PCACHE_GENERATION.as_bytes()[2] == b'p');
+    assert!(PCACHE_GENERATION.as_bytes()[3] == b'0');
+};
+
+struct PsoFacts {
+    flags: u32,
+    max_push: u32,
+    max_vin_bindings: u32,
+    depth_mode: i32,
+    vendor: u32,
+    device_id: u32,
+    driver_version: u32,
+    shared_memory: u32,
+    uuid: [u8; 16],
+    seed: *const u8,
+    seed_len: usize,
+}
+
+fn facts() -> PsoFacts {
+    let (mut out, mut uuid, mut seed, mut seed_len) = ([0u32; 8], [0u8; 16], null(), 0usize);
+    // SAFETY: valid local output buffers written by `vka_dev.c`.
+    unsafe { vka_pso_facts(&mut out, &mut uuid, &mut seed, &mut seed_len) };
+    PsoFacts {
+        flags: out[0],
+        max_push: out[1],
+        max_vin_bindings: out[2],
+        depth_mode: out[3] as i32,
+        vendor: out[4],
+        device_id: out[5],
+        driver_version: out[6],
+        shared_memory: out[7],
+        uuid,
+        seed,
+        seed_len,
+    }
+}
+
+unsafe extern "C" fn cache_now() -> u64 {
+    now_ns()
+}
+
+unsafe extern "C" fn cache_thread(name: *const c_char) {
+    // SAFETY: caller provides a NUL-terminated thread name.
+    unsafe { vka_fp_host(name) };
+}
+
+unsafe extern "C" fn cache_list_keep() -> u32 {
+    live().map_or(16384, |l| l.prewarm_keep.load(Relaxed))
+}
+
+unsafe extern "C" fn pool_layouts(pool: *mut u64, report: *mut u64) {
+    // SAFETY: caller provides writable output pointers.
+    unsafe {
+        pool.write(pn_vkb_pool_layout());
+        report.write(pn_vkb_pool_reads_layout());
+    }
+}
 
 fn cfg() -> Option<&'static PnEngineConfig> {
     // SAFETY: null or the configuration, which stays.
@@ -146,21 +251,187 @@ fn learning() -> bool {
 
 /// The profile's seed of the prewarm list and its depth mode, and the phone's memory.
 fn profile() -> PnVkbProgramsHost {
+    let f = facts();
     // SAFETY: null pointers, numbers and no callbacks; written to alone.
-    unsafe {
-        let mut h = zeroed();
-        vka_pso_profile(&mut h);
-        h
-    }
+    let mut h: PnVkbProgramsHost = unsafe { zeroed() };
+    h.seed = f.seed;
+    h.seed_len = f.seed_len;
+    h.depth_mode = f.depth_mode;
+    h.total_mb = pn_mem_total_mb_cached();
+    h
 }
 
 /// The device, and the callbacks that are the C's.
 fn device() -> PnVkbPipelineHost {
-    // SAFETY: null pointers, numbers and no callbacks; written to alone.
+    let dev = vka_replay_device();
+    let f = facts();
+    // SAFETY: slot lookups return addresses inside the replay's `vk` table.
     unsafe {
-        let mut h = zeroed();
-        vka_pso_device(&mut h);
+        let mut h: PnVkbPipelineHost = zeroed();
+        h.device = dev.device;
+        h.physical = dev.physical;
+        h.create_graphics = vka_fn_slot(c"vkCreateGraphicsPipelines".as_ptr());
+        h.create_compute = vka_fn_slot(c"vkCreateComputePipelines".as_ptr());
+        h.destroy = vka_fn_slot(c"vkDestroyPipeline".as_ptr());
+        h.create_layout = vka_fn_slot(c"vkCreatePipelineLayout".as_ptr());
+        h.destroy_layout = vka_fn_slot(c"vkDestroyPipelineLayout".as_ptr());
+        h.format_properties = vka_fn_slot(c"vkGetPhysicalDeviceFormatProperties".as_ptr());
+        h.parts = (f.flags & FACT_GPL) != 0;
+        h.cache_control = (f.flags & FACT_CACHE_CTL) != 0;
+        h.depth_clamp = (f.flags & FACT_DEPTH_CLAMP) != 0;
+        h.feedback_loop = (f.flags & FACT_FB_LOOP) != 0;
+        h.shared_memory = f.shared_memory;
+        h.repeat = vka_rt_red_repeat() as u32;
+        h.now = Some(cache_now);
+        h.thread = Some(cache_thread);
+        h.pool_layouts = Some(pool_layouts);
+        h.ahead.captures = (f.flags & FACT_XFB) != 0;
+        h.ahead.mesh_compute = (f.flags & FACT_MEMU) != 0;
+        h.ahead.static_input = (f.flags & FACT_VIN_DYN) == 0;
+        h.ahead.divisor = (f.flags & FACT_DIVISOR) != 0;
+        h.ahead.bindings = f.max_vin_bindings;
         h
+    }
+}
+
+fn layout_device() -> PnVkbLayoutDevice {
+    pn_vkb_pool_ready();
+    let dev = vka_replay_device();
+    let f = facts();
+    let def = defaults();
+    let push_desc = live().map_or(-1, |l| l.push_desc.load(Relaxed));
+    // SAFETY: `vka_fn` returns the current replay function pointer.
+    unsafe {
+        PnVkbLayoutDevice {
+            device: dev.device,
+            create_set: vka_fn(c"vkCreateDescriptorSetLayout".as_ptr()),
+            create_layout: vka_fn(c"vkCreatePipelineLayout".as_ptr()),
+            pool: pn_vkb_pool_layout(),
+            report: pn_vkb_pool_reads_layout(),
+            push_most: if (f.flags & FACT_PUSH_DESC) != 0 {
+                f.max_push
+            } else {
+                0
+            },
+            push: push_desc,
+            push_broken: def.push_desc_force_off,
+            push_profile_off: (f.flags & FACT_PUSH_DESC_QCOM_OLD_OFF) != 0
+                && def.push_desc_profile_off,
+            repeat: vka_rt_red_repeat() as u32,
+        }
+    }
+}
+
+fn pso_open() -> u64 {
+    let dev = vka_replay_device();
+    let f = facts();
+    let file = path(PnConfigStrId::Pcache);
+    let temp = path(PnConfigStrId::Temp);
+    let home = path(PnConfigStrId::Home);
+    let folder = string(PnConfigStrId::Temp)
+        .filter(|s| !s.is_empty())
+        .map_or(home, |_| temp);
+    let off = cfg().is_some_and(|c| c.pso.pcache_disabled)
+        || string(PnConfigStrId::Pcache).is_some_and(|s| s.to_bytes() == b"0");
+    let keep = cfg().map_or(50, |c| c.pso.pcache_keep_pct);
+    let guard_on = cfg().is_none_or(|c| c.pso.pso_prep_guard);
+    let adapt = cfg().map_or(0, |c| c.pso.adapt);
+    let watch = cfg().is_some_and(|c| c.pso.shaderwatch);
+    let use_seed = cfg().is_none_or(|c| c.pso.prewarm_seed);
+    let chain = library_chains()[1].clone();
+    static GENERATION: OnceLock<CString> = OnceLock::new();
+    let generation = GENERATION
+        .get_or_init(|| CString::new(PCACHE_GENERATION).expect("PCACHE_GENERATION"))
+        .as_ptr();
+    // SAFETY: replay table pointers and process-lifetime strings stay valid.
+    unsafe {
+        let h = PnVkbCacheHost {
+            device: dev.device,
+            create: vka_fn(c"vkCreatePipelineCache".as_ptr()),
+            data: vka_fn(c"vkGetPipelineCacheData".as_ptr()),
+            merge: vka_fn(c"vkMergePipelineCaches".as_ptr()),
+            destroy: vka_fn(c"vkDestroyPipelineCache".as_ptr()),
+            vendor: f.vendor,
+            device_id: f.device_id,
+            uuid: f.uuid,
+            file,
+            folder,
+            driver: vka_driver_tag(),
+            generation,
+            off,
+            guest_fp: vka_fp_guest() != 0,
+            keep,
+            made: pn_vkb_pipelines_made(),
+            library: Some(vka_shader_lib_id),
+            list_keep: Some(cache_list_keep),
+            now: Some(cache_now),
+            thread: Some(cache_thread),
+        };
+        pn_vkb_cache_open(&h);
+        type GetProc = unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_void;
+        let get_proc = vka_fn(c"vkGetDeviceProcAddr".as_ptr());
+        let entry = if get_proc.is_null() {
+            null()
+        } else {
+            let get_proc: GetProc = std::mem::transmute(get_proc);
+            get_proc(dev.device, c"vkCreateGraphicsPipelines".as_ptr())
+        };
+        let cd = PnCompileDriver {
+            name: dev.name,
+            chain: chain.as_ptr(),
+            uuid: f.uuid.as_ptr(),
+            entry,
+            library: vka_shader_lib_id(),
+            vendor: f.vendor,
+            device: f.device_id,
+            version: f.driver_version,
+            hook: Some(dm_fault_hook_register),
+        };
+        pn_compile_open(pn_vkb_cache_path(), guard_on, &cd);
+        crash_set_compile_note(pn_compile_crashed);
+        crash_set_wait_dump(pn_vkb_builds_dump);
+        if pn_guard_open(
+            temp,
+            home,
+            f.vendor,
+            f.device_id,
+            f.driver_version,
+            vka_driver_tag(),
+            adapt != 0,
+        ) {
+            let line = CStr::from_ptr(pn_guard_line()).to_string_lossy();
+            red!("{line}");
+        }
+        let mut n = 0usize;
+        let cache = pn_vkb_cache_read(&mut n);
+        vka_pso_parts_open();
+        pn_prewarm_learning(watch);
+        let ph = PnPrewarmHost {
+            list: vka_pso_list(),
+            driver: vka_driver_tag(),
+            seed: f.seed,
+            seed_len: f.seed_len,
+            use_seed,
+            library: pn_vkb_cache_library(),
+            cache: pn_vkb_cache_identity(),
+            warm: n != 0,
+            pick: true,
+            static_input: (f.flags & FACT_VIN_DYN) == 0,
+            mesh_compute: (f.flags & FACT_MEMU) != 0,
+            repeat: vka_rt_red_repeat() as u32,
+        };
+        pn_prewarm_open(&ph);
+        pn_vkb_cache_start();
+        let path_bytes = pn_vkb_cache_path();
+        let has_path = !path_bytes.is_null() && *path_bytes != 0;
+        pn_vkb_ahead_start(n == 0 && cache != 0 && has_path);
+        cache
+    }
+}
+
+fn astc_prewarm() {
+    if (facts().flags & FACT_ASTC_4X4) != 0 && vka_hal_bcn_astc() != 0 {
+        pn_vkb_astc_prewarm();
     }
 }
 
@@ -212,8 +483,7 @@ unsafe extern "C" fn vka_layout_of(
     // SAFETY: the caller's.
     unsafe {
         if !pn_vkb_layout_known(set, compute, out) {
-            let mut d: PnVkbLayoutDevice = zeroed();
-            vka_pso_layout_device(&mut d); // (makes the pool first: the layout holds its sets)
+            let d = layout_device(); // (makes the pool first: the layout holds its sets)
             let of_stage = |&(stage, s): &(usize, &*mut PnVkbReplayShader)| {
                 !s.is_null() && (stage == usize::from(CS)) == compute
             };
@@ -289,7 +559,7 @@ fn open() -> u64 {
     vka_shader_lib_id();
     *CACHE.get_or_init(|| {
         pipelines_open();
-        vka_pso_open()
+        pso_open()
     })
 }
 
@@ -340,7 +610,7 @@ extern "C" fn vka_pso_prepare_launch() {
         pn_vkb_programs_prepare();
     }
     pn_vkb_start_preparing(false);
-    vka_pso_astc_prewarm();
+    astc_prewarm();
 }
 
 #[unsafe(no_mangle)]

@@ -1,5 +1,5 @@
 """The profile key push_desc_qcom_old (games/README.md): on Qualcomm's own driver before 512.800 (the HAL's qcom_old), `off` makes the Android replay create draw and
-compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (engine/gfx/vk_android/vka_pso.c vka_pso_layout_device, crates/rt-vk-backend/src/pipeline/layouts.rs). Untitled Goose Game, Sea of
+compute pipeline layouts without push descriptors, as the default of DM_VK_PUSH_DESC (crates/rt-vk-backend/src/diag/host/replay_pipelines.rs layout_device, crates/rt-vk-backend/src/pipeline/layouts.rs). Untitled Goose Game, Sea of
 Stars, Hollow Knight: Silksong and TRIANGLE STRATEGY set it (#888, #907, c3b1393e, #1153) until the replay's rule for those drivers replaced it (descriptor
 writes one thread at a time, DM_VK_DESC_LOCK in vka_dev.c): no profile sets it now, and the key stays readable as a fallback that forces descriptor sets
 there (off cost Breath of the Wild about 45 % more replay CPU on 512.676). The player's own DM_VK_PUSH_DESC line (env.txt, Extra environment) still wins both ways.
@@ -21,7 +21,7 @@ from native_tools import ROOT, host_hal_lib  # noqa: E402
 
 GAME = ROOT / 'games/game.py'
 GEN = ROOT / 'engine/peanuts/profile/gen_runtime_profile.py'
-PSO = ROOT / 'engine/gfx/vk_android/vka_pso.c'
+PSO = ROOT / 'crates/rt-vk-backend/src/diag/host/replay_pipelines.rs'
 AUTO = ROOT / 'crates/rt-gpu-hal/src/auto_defaults.rs'
 SET = ('010006E0230AC000', '01007820196A6000')   # the driver rule (DM_VK_DESC_LOCK) replaced it for Untitled Goose Game, Sea of Stars, Hollow Knight: Silksong and
 # TRIANGLE STRATEGY; Tales of Eternia Remastered (a sprite drawn from the font and UI atlases) and Red Dead Redemption (a vkResetCommandBuffer crash in the opening)
@@ -139,14 +139,27 @@ int main(void) {   // per state: the replay's push (now / before) and whether au
 class LayoutPush(unittest.TestCase):   # what a layout made with vka_pso.c's own fields does
     @classmethod
     def setUpClass(cls):
-        # the switch (PSO_LIVE_GET(push_desc), DM_VK_PUSH_DESC in rt-config) and its defaults, as they are in the production file
-        m = re.search(r'(\.push_most = .*PSO_LIVE_GET\(push_desc, -1\)),\s*(\.push_broken = .*?), \.repeat', PSO.read_text(encoding='utf-8'), re.S)
-        assert m, 'the push_most / push / push_broken / push_profile_off fields not found in vka_pso.c'
+        # Extract the exact layout_device() field rules from replay_pipelines.rs so drift fails loudly.
+        src = PSO.read_text(encoding='utf-8')
+        m = re.search(
+            r'let push_desc = live\(\)\.map_or\(-1, \|l\| l\.push_desc\.load\(Relaxed\)\);\s*'
+            r'.*?PnVkbLayoutDevice\s*\{(?P<body>.*?)\}\s*\}',
+            src,
+            re.S,
+        )
+        assert m, 'layout_device() PnVkbLayoutDevice literal not found in replay_pipelines.rs'
+        body = m.group('body')
+        push_most = re.search(r'push_most:\s*if\s*\(f\.flags\s*&\s*FACT_PUSH_DESC\)\s*!=\s*0\s*\{\s*f\.max_push\s*\}\s*else\s*\{\s*0\s*\}', body)
+        push_val = re.search(r'push:\s*push_desc,', body)
+        push_broken = re.search(r'push_broken:\s*def\.push_desc_force_off,', body)
+        push_prof = re.search(r'push_profile_off:\s*\(f\.flags\s*&\s*FACT_PUSH_DESC_QCOM_OLD_OFF\)\s*!=\s*0\s*&&\s*def\.push_desc_profile_off,', body)
+        assert push_most and push_val and push_broken and push_prof, f'unexpected layout_device() fields: {body}'
+        line = '.push_most = V.push_desc ? V.max_push : 0, .push = PSO_LIVE_GET(push_desc, -1), .push_broken = def->push_desc_force_off, .push_profile_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF && def->push_desc_profile_off'
         cls.tmp = tempfile.TemporaryDirectory()
         cls.bins, lib = {}, host_hal_lib()
         for prof in (0, 1):
             c = Path(cls.tmp.name, f'p{prof}.c')
-            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': ', '.join(m.groups())})
+            c.write_text(f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {prof}\n' + PROG % {'LINE': line})
             b = Path(cls.tmp.name, f'p{prof}')
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(ROOT / 'engine/include'), '-o', str(b), str(c), str(lib), '-lpthread', '-ldl', '-lm'], check=True)
             cls.bins[prof] = b

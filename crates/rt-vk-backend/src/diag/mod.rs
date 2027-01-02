@@ -588,6 +588,240 @@ pub extern "C" fn pn_vkb_diag_done(fence: u64) {
     });
 }
 
+/// Prints one `[auto] KEY=value because driver_id=N (name)` line for each automatic default the
+/// device takes when that switch is not already set (`vka_dev.c`).
+///
+/// # Safety
+///
+/// `defaults`, `facts`, and `name` must be valid for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_hal_auto_log(
+    defaults: *const rt_gpu_hal::PnBackendDefaults,
+    facts: *const rt_gpu_hal::auto_defaults::PnHalAutoFacts,
+    driver_id: i32,
+    name: *const c_char,
+    is_set: Option<unsafe extern "C" fn(*const c_char) -> c_int>,
+) {
+    let mut rules = [rt_gpu_hal::auto_defaults::PnHalAutoRule {
+        key: std::ptr::null(),
+        val: [0; 8],
+        why: std::ptr::null(),
+    }; 16];
+    // SAFETY: caller provides valid pointers and `rules` holds 16 entries.
+    let n = unsafe {
+        rt_gpu_hal::auto_defaults::pn_hal_auto_rules(
+            defaults,
+            facts,
+            rules.as_mut_ptr(),
+            rules.len(),
+        )
+    };
+    for rule in &rules[..n] {
+        // SAFETY: `rule.key` is a static C string from `pn_hal_auto_rules`.
+        if is_set.is_some_and(|f| unsafe { f(rule.key) != 0 }) {
+            continue;
+        }
+        let mut buf = [0 as c_char; 256];
+        // SAFETY: `buf` has 256 writable bytes; `rule` and `name` are valid.
+        unsafe {
+            rt_gpu_hal::auto_defaults::pn_hal_auto_line(
+                buf.as_mut_ptr(),
+                buf.len(),
+                rule,
+                driver_id,
+                name,
+            )
+        };
+        // SAFETY: `pn_hal_auto_line` NUL-terminates `buf`.
+        let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
+        rt_config::log::log(format_args!("{text}"));
+    }
+}
+
+/// Probes whether an unadvertised placed memory map (`VK_EXT_map_memory_placed`) works on this
+/// device by mapping a 64 KiB host-visible, coherent allocation into reserved anonymous memory
+/// (`vka_dev.c`). Returns `1` if the driver maps it at the requested address and reads back writes,
+/// `0` otherwise.
+///
+/// # Safety
+///
+/// `physical`, `device`, and the provided Vulkan function pointers must be valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_placed_probe(
+    physical: *mut c_void,
+    device: *mut c_void,
+    get_mem_props: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    alloc: Option<
+        unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, *mut u64) -> c_int,
+    >,
+    free: Option<unsafe extern "C" fn(*mut c_void, u64, *const c_void)>,
+    map2: Option<unsafe extern "C" fn(*mut c_void, *const c_void, *mut *mut c_void) -> c_int>,
+    unmap2: Option<unsafe extern "C" fn(*mut c_void, *const c_void) -> c_int>,
+) -> c_int {
+    #[cfg(not(unix))]
+    {
+        let _ = (physical, device, get_mem_props, alloc, free, map2, unmap2);
+        return 0;
+    }
+    #[cfg(unix)]
+    {
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct MemType {
+            property_flags: u32,
+            heap_index: u32,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct MemHeap {
+            size: u64,
+            flags: u32,
+            pad: u32,
+        }
+        #[repr(C)]
+        struct MemProps {
+            type_count: u32,
+            types: [MemType; 32],
+            heap_count: u32,
+            heaps: [MemHeap; 16],
+        }
+        #[repr(C)]
+        struct AllocInfo {
+            s_type: i32,
+            next: *const c_void,
+            size: u64,
+            mem_type: u32,
+        }
+        #[repr(C)]
+        struct PlacedInfo {
+            s_type: i32,
+            next: *const c_void,
+            placed: *mut c_void,
+        }
+        #[repr(C)]
+        struct MapInfo {
+            s_type: i32,
+            next: *const c_void,
+            flags: u32,
+            memory: u64,
+            offset: u64,
+            size: u64,
+        }
+        #[repr(C)]
+        struct UnmapInfo {
+            s_type: i32,
+            next: *const c_void,
+            flags: u32,
+            memory: u64,
+        }
+        const _: () = {
+            assert!(size_of::<MemProps>() == 520);
+            assert!(size_of::<AllocInfo>() == 32);
+            assert!(size_of::<PlacedInfo>() == 24);
+            assert!(size_of::<MapInfo>() == 48);
+            assert!(size_of::<UnmapInfo>() == 32);
+        };
+        let (Some(get_mem_props), Some(alloc), Some(free), Some(map2), Some(unmap2)) =
+            (get_mem_props, alloc, free, map2, unmap2)
+        else {
+            return 0;
+        };
+        let mut mp = std::mem::MaybeUninit::<MemProps>::zeroed();
+        // SAFETY: `mp` matches `VkPhysicalDeviceMemoryProperties`.
+        let mp = unsafe {
+            get_mem_props(physical, mp.as_mut_ptr().cast());
+            mp.assume_init()
+        };
+        let hv_hc = 2u32 | 4u32;
+        let count = (mp.type_count as usize).min(mp.types.len());
+        let Some(mem_type) = mp.types[..count]
+            .iter()
+            .position(|t| (t.property_flags & hv_hc) == hv_hc)
+        else {
+            return 0;
+        };
+        let n: u64 = 64 << 10;
+        let mai = AllocInfo {
+            s_type: 5,
+            next: std::ptr::null(),
+            size: n,
+            mem_type: mem_type as u32,
+        };
+        let mut mem: u64 = 0;
+        // SAFETY: valid device and allocation struct.
+        if unsafe { alloc(device, (&raw const mai).cast(), std::ptr::null(), &mut mem) } != 0 {
+            return 0;
+        }
+        // SAFETY: reserves 64 KiB of anonymous PROT_NONE address space.
+        let at = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                n as usize,
+                libc::PROT_NONE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        let mut ok = 0;
+        let mut got: *mut c_void = std::ptr::null_mut();
+        let mut rc: c_int = -13;
+        if at != libc::MAP_FAILED {
+            let pi = PlacedInfo {
+                s_type: 1_000_272_002,
+                next: std::ptr::null(),
+                placed: at,
+            };
+            let mi = MapInfo {
+                s_type: 1_000_271_000,
+                next: (&raw const pi).cast(),
+                flags: 1,
+                memory: mem,
+                offset: 0,
+                size: u64::MAX,
+            };
+            // SAFETY: valid device and placed map info.
+            rc = unsafe { map2(device, (&raw const mi).cast(), &mut got) };
+            if rc == 0 && got == at {
+                // SAFETY: `got` holds `n` writable bytes mapped from `mem`.
+                unsafe {
+                    let w = got.cast::<u32>();
+                    let last = (n / 4 - 1) as usize;
+                    w.write_volatile(0x5eed_1234);
+                    w.add(last).write_volatile(0xc0ff_ee00);
+                    ok = c_int::from(
+                        w.read_volatile() == 0x5eed_1234
+                            && w.add(last).read_volatile() == 0xc0ff_ee00,
+                    );
+                }
+            }
+            if rc == 0 {
+                let ui = UnmapInfo {
+                    s_type: 1_000_271_001,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    memory: mem,
+                };
+                // SAFETY: matches the successful `map2`.
+                unsafe { unmap2(device, (&raw const ui).cast()) };
+            }
+            // No munmap(at, n): the driver's unmap frees the range, and another thread's map may lie there by now.
+        }
+        // SAFETY: frees the probe allocation.
+        unsafe { free(device, mem, std::ptr::null()) };
+        let status = if ok != 0 { "works" } else { "does not work" };
+        let tail = if ok != 0 {
+            ": used without the extension"
+        } else {
+            ""
+        };
+        rt_config::log::log(format_args!(
+            "[vk] placed maps: not advertised by the driver; a placed map {status} (vkMapMemory2 {rc}, asked {at:p}, got {got:p}){tail}"
+        ));
+        ok
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::testhost::World;
@@ -693,5 +927,134 @@ mod tests {
         h.log("nothing".into());
         assert_eq!((h.frame(), h.log_from(), h.log_lines(7)), (0, 0, 7));
         assert_eq!(h.text(None, 1, 8), "");
+    }
+
+    #[test]
+    fn placed_probe_checks_nulls_and_s_types() {
+        // SAFETY: passing null pointers returns 0 before dereferencing anything.
+        assert_eq!(
+            unsafe {
+                pn_vkb_placed_probe(
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            },
+            0
+        );
+        #[cfg(unix)]
+        {
+            use std::cell::Cell;
+            thread_local! {
+                static FLAGS: Cell<u32> = const { Cell::new(0) };
+                static MAPPED: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
+                static SAW: Cell<u32> = const { Cell::new(0) };
+            }
+            unsafe extern "C" fn fake_props(_pd: *mut c_void, out: *mut c_void) {
+                // SAFETY: `out` points to a zeroed 520-byte MemProps buffer.
+                unsafe {
+                    let p = out.cast::<u32>();
+                    p.write(1);
+                    p.add(1).write(FLAGS.get());
+                }
+            }
+            unsafe extern "C" fn fake_alloc(
+                _dev: *mut c_void,
+                info: *const c_void,
+                _alloc: *const c_void,
+                mem: *mut u64,
+            ) -> c_int {
+                // SAFETY: `info` is `AllocInfo` and `mem` is valid out-param.
+                unsafe {
+                    assert_eq!(info.cast::<i32>().read(), 5);
+                    SAW.set(SAW.get() | 1);
+                    mem.write(42);
+                }
+                0
+            }
+            unsafe extern "C" fn fake_free(_dev: *mut c_void, mem: u64, _alloc: *const c_void) {
+                assert_eq!(mem, 42);
+                SAW.set(SAW.get() | 8);
+            }
+            unsafe extern "C" fn fake_map2(
+                _dev: *mut c_void,
+                info: *const c_void,
+                out: *mut *mut c_void,
+            ) -> c_int {
+                // SAFETY: `info` is `MapInfo` chained to `PlacedInfo`.
+                unsafe {
+                    let mi = info.cast::<i32>();
+                    assert_eq!(mi.read(), 1_000_271_000);
+                    let pi = info.cast::<u8>().add(8).cast::<*const c_void>().read();
+                    assert_eq!(pi.cast::<i32>().read(), 1_000_272_002);
+                    let at = pi.cast::<u8>().add(16).cast::<*mut c_void>().read();
+                    let mapped = libc::mmap(
+                        at,
+                        64 << 10,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED,
+                        -1,
+                        0,
+                    );
+                    if mapped != at {
+                        return -13;
+                    }
+                    MAPPED.set(mapped);
+                    SAW.set(SAW.get() | 2);
+                    out.write(mapped);
+                }
+                0
+            }
+            unsafe extern "C" fn fake_unmap2(_dev: *mut c_void, info: *const c_void) -> c_int {
+                // SAFETY: `info` is `UnmapInfo` matching the mapped range.
+                unsafe {
+                    assert_eq!(info.cast::<i32>().read(), 1_000_271_001);
+                    let at = MAPPED.replace(std::ptr::null_mut());
+                    if !at.is_null() {
+                        libc::munmap(at, 64 << 10);
+                    }
+                    SAW.set(SAW.get() | 4);
+                }
+                0
+            }
+            FLAGS.set(2);
+            // SAFETY: fake callbacks validate every struct field and clean up.
+            assert_eq!(
+                unsafe {
+                    pn_vkb_placed_probe(
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        Some(fake_props),
+                        Some(fake_alloc),
+                        Some(fake_free),
+                        Some(fake_map2),
+                        Some(fake_unmap2),
+                    )
+                },
+                0
+            );
+            assert_eq!(SAW.get(), 0);
+            FLAGS.set(2 | 4);
+            // SAFETY: fake callbacks validate every struct field and clean up.
+            assert_eq!(
+                unsafe {
+                    pn_vkb_placed_probe(
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        Some(fake_props),
+                        Some(fake_alloc),
+                        Some(fake_free),
+                        Some(fake_map2),
+                        Some(fake_unmap2),
+                    )
+                },
+                1
+            );
+            assert_eq!(SAW.get(), 1 | 2 | 4 | 8);
+        }
     }
 }
