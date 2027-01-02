@@ -160,10 +160,14 @@ final class KitFile {
         /** Refresh Home even if the activity that picked the file has closed */
         private void kitInstalled(String name, String id, String version, boolean unsigned) {
             a.runOnUiThread(() -> {
-                KitsUi.kitChanged(then == null ? null : () -> {
-                    if (!a.isFinishing() && !a.isDestroyed()) then.run();
-                });
-                ui(() -> { closeSteps(); drop(); Feel.accepted(a); done(name, id, version, unsigned); });
+                // done() looks up the game in the library. A new profile may have made it visible.
+                KitsUi.kitChanged(() -> ui(() -> {
+                    closeSteps();
+                    drop();
+                    Feel.accepted(a);
+                    done(name, id, version, unsigned);
+                    if (then != null) then.run();
+                }));
             });
         }
 

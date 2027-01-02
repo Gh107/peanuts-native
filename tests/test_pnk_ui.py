@@ -73,8 +73,18 @@ class SettingsAndFeedUi(unittest.TestCase):
 
         installed = file.split('private void kitInstalled(', 1)[1].split('\n        }', 1)[0]
         self.assertLess(installed.index('a.runOnUiThread('), installed.index('KitsUi.kitChanged('))
-        self.assertLess(installed.index('KitsUi.kitChanged('), installed.index('ui(() ->'))
-        self.assertIn('if (!a.isFinishing() && !a.isDestroyed()) then.run();', installed)
+        after_scan = installed.split('KitsUi.kitChanged(() -> ui(() -> {', 1)[1].split('}));', 1)[0]
+        self.assertIn('done(name, id, version, unsigned);', after_scan)
+        self.assertIn('if (then != null) then.run();', after_scan)
+
+    def test_kit_rescan_survives_home_recreation(self):
+        library = read_ui('Library.java')
+        changed = library.split('static void kitsChanged(Runnable after) {', 1)[1].split('\n    }', 1)[0]
+        self.assertLess(changed.index('kitScanPending = true;'), changed.index('if (l == null'))
+        self.assertRegex(library, r'if \(!l.scanning && !l.rescanQueued && \(kitScanPending \|\| .*\) l.scan\(\);')
+        scan = library.split('private void scan() {', 1)[1]
+        self.assertLess(scan.index('if (superseded()) return;'), scan.index('lastTitles = t;'))
+        self.assertIn('if (!rescanQueued) kitScanPending = false;', scan)
 
     def test_kit_changes_rescan_live_home(self):
         kits = read_ui('KitsUi.java')

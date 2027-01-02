@@ -508,7 +508,7 @@ public final class Library {
         dev.peanuts.ctl.PcWatch.start(a);   // the PC link: ctl/pc.json read when it changes and when Home comes to the front (PcBar)
         l.render();
         preloadIcons(a);
-        if (!everScanned && !l.scanning && PeanutsPrefs.gameDir(a) != null) l.scan();
+        if (!l.scanning && !l.rescanQueued && (kitScanPending || (!everScanned && PeanutsPrefs.gameDir(a) != null))) l.scan();
         if (!staleTimerStarted) { staleTimerStarted = true; UI.postDelayed(staleTick, STALE_TICK_MS); }
     }
 
@@ -521,6 +521,7 @@ public final class Library {
     static void rescan(Activity a) { rescan(a, null); }
 
     private static final List<Runnable> afterScan = new ArrayList<>();
+    private static boolean kitScanPending;   // survives Home being recreated while a kit is installed
     private boolean rescanQueued;
 
     /** Rescans the library folders and invokes {@code after} on the UI thread once the scan completes. */
@@ -608,6 +609,13 @@ public final class Library {
 
     // ---- The scan ----
 
+    // A replacement Home may already have started or finished its own scan.
+    private boolean superseded() {
+        if (current == this) return false;
+        if (!current.scanning) drainAfterScan();
+        return true;
+    }
+
     private void scan() {
         if (scanning) return;
         scanning = true;
@@ -630,11 +638,12 @@ public final class Library {
             // the games show as soon as the folders are read; the companion catalog (network: a slow or failing GitHub held the whole library empty for a minute)
             // follows in its own post, and only its badges wait for it
             UI.post(() -> {
+                if (superseded()) return;
+                if (!rescanQueued) kitScanPending = false;
                 lastTitles = t; everScanned = true;
                 handToRooms(t);
                 dev.peanuts.ctl.Ctl.libraryChanged();
                 dev.peanuts.launch.FrontendFolder.changed(a);   // a Rescan brings the Frontend folder up to date too
-                if (current != this) { drainAfterScan(); return; }
                 titles = t; gen++; scanning = false; companions.clear();
                 everScannedHere = true;
                 kits();
@@ -670,15 +679,14 @@ public final class Library {
         } catch (RuntimeException e) {   // a failed scan must not leave the library "scanning" for good
             UI.post(() -> {
                 scanning = false;
-                if (current == this) {
-                    render();
-                    PackImportUi.scanned(a);
-                    LibrarySettings.scanned();
-                    if (rescanQueued) {
-                        rescanQueued = false;
-                        scan();
-                        return;
-                    }
+                if (superseded()) return;
+                render();
+                PackImportUi.scanned(a);
+                LibrarySettings.scanned();
+                if (rescanQueued) {
+                    rescanQueued = false;
+                    scan();
+                    return;
                 }
                 drainAfterScan();
             });   // a waiting pick: its checks say what is wrong
@@ -3356,6 +3364,7 @@ public final class Library {
     /** An installed kit changes the scan's profiles and status. Scan Home even when the kit page is a separate activity */
     static void kitsChanged(Runnable after) {
         KitsUi.updateSyncButtons();
+        kitScanPending = true;
         Library l = current;
         if (l == null || l.a == null || l.a.isFinishing() || l.a.isDestroyed()) {
             if (after != null) after.run();
