@@ -22,6 +22,9 @@ use crate::vulkan::{
     PN_DBG_TEX_STATS, PN_DBG_TEX_STATS_TABLE, PN_DBG_TL_POLL, PN_DBG_XP_TS,
 };
 
+/// Number of generic per-kit atomic parameter slots in [`PnLiveControls::kit_params`].
+pub const PN_KIT_PARAM_SLOTS: usize = 16;
+
 /// Lock-free atomic state shared between the Android quick-menu JNI bridge, `rt-vk-backend diag/host/live.rs`, and render/host threads.
 ///
 /// 8-byte atomics precede 4-byte atomics, which precede 1-byte atomics, keeping the C ABI layout hole-free.
@@ -372,6 +375,11 @@ pub struct PnLiveControls {
     pub nvn_record_twin: AtomicI32,
     /// `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `1`).
     pub tf_pass: AtomicI32,
+    /// Generic per-kit atomic parameters (`0..=15`) bound by `.pnk` `[[controls]]` with
+    /// `bind = { kind = "kit_param", slot = N, encoding = ... }`.
+    /// IEEE-754 bit patterns are used for `f32`; booleans store `0` or `1`.
+    /// Zero-initialized when no kit control binds the slot.
+    pub kit_params: [AtomicU32; PN_KIT_PARAM_SLOTS],
 
     // ---- Boolean atomic controls (107 fields: 14 quick-menu, the Vulkan live controls) ----
     /// `DM_LSFG`: enable frame generation.
@@ -831,6 +839,7 @@ impl PnLiveControls {
             nvn_tail_release: AtomicI32::new(-1),
             nvn_record_twin: AtomicI32::new(-1),
             tf_pass: AtomicI32::new(1),
+            kit_params: [const { AtomicU32::new(0) }; PN_KIT_PARAM_SLOTS],
 
             lsfg_gen_prewait: AtomicBool::new(true),
             present_frame_rate: AtomicBool::new(true),
@@ -966,6 +975,25 @@ impl PnLiveControls {
         self.pad_deadzone_bits
             .store(deadzone.to_bits(), Ordering::Release);
         self.bump_generation();
+    }
+
+    /// Reads one per-kit parameter slot (`0..PN_KIT_PARAM_SLOTS`), returning `None` if out of range.
+    #[inline]
+    pub fn kit_param(&self, slot: usize) -> Option<u32> {
+        self.kit_params.get(slot).map(|p| p.load(Ordering::Acquire))
+    }
+
+    /// Writes one per-kit parameter slot (`0..PN_KIT_PARAM_SLOTS`), bumping `generation` only on change.
+    /// Returns `false` if `slot` is out of range.
+    #[inline]
+    pub fn set_kit_param(&self, slot: usize, raw_bits: u32) -> bool {
+        let Some(entry) = self.kit_params.get(slot) else {
+            return false;
+        };
+        if entry.swap(raw_bits, Ordering::AcqRel) != raw_bits {
+            self.bump_generation();
+        }
+        true
     }
 
     #[inline]
@@ -2008,7 +2036,12 @@ impl PnLiveControls {
                 self.gsr2_ovr_minlerp_bits.store(opt_bits("minlerp", 0.3), Ordering::Release);
                 self.gsr2_ovr_hmin_bits.store(opt_bits("hmin", 0.1), Ordering::Release);
             }
-            _ => return false,
+            _ => {
+                let Some((slot, raw_bits)) = parse_kit_param_kv(key, v) else {
+                    return false;
+                };
+                self.kit_params[slot].store(raw_bits, Ordering::Release);
+            }
         }
         true
     }
@@ -2417,6 +2450,84 @@ pub unsafe extern "C" fn pn_live_controls_generation(ctl: *const PnLiveControls)
             return 0;
         }
         unsafe { (*ctl).generation() }
+    }))
+    .unwrap_or(0)
+}
+
+/// Parses `KIT_PARAM_0`..`KIT_PARAM_15` live keys into `(slot, raw_bits)`.
+///
+/// Accepts `None`/empty (resets to `0`), decimal `u32`, `0x`/`0X` hex `u32`, or finite `f:<f32>`.
+fn parse_kit_param_kv(key: &str, val: Option<&str>) -> Option<(usize, u32)> {
+    let slot_str = key.strip_prefix("KIT_PARAM_")?;
+    if slot_str.is_empty() || !slot_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if slot_str.len() > 1 && slot_str.starts_with('0') {
+        return None;
+    }
+    let slot = slot_str.parse::<usize>().ok()?;
+    if slot >= PN_KIT_PARAM_SLOTS {
+        return None;
+    }
+    let Some(s) = val else {
+        return Some((slot, 0));
+    };
+    let bits = if let Some(f_str) = s.strip_prefix("f:").or_else(|| s.strip_prefix("F:")) {
+        let f = f_str.parse::<f32>().ok()?;
+        if !f.is_finite() {
+            return None;
+        }
+        f.to_bits()
+    } else if let Some(hex_str) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        if hex_str.is_empty() || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(hex_str, 16).ok()?
+    } else {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u32>().ok()?
+    };
+    Some((slot, bits))
+}
+
+/// Writes `raw_bits` into `ctl->kit_params[slot]`, bumping `ctl->generation` only on change.
+/// Returns `false` if `ctl` is null or `slot >= PN_KIT_PARAM_SLOTS`.
+///
+/// # Safety
+///
+/// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_live_controls_set_kit_param(
+    ctl: *mut PnLiveControls,
+    slot: u32,
+    raw_bits: u32,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctl.is_null() {
+            return false;
+        }
+        unsafe { (*ctl).set_kit_param(slot as usize, raw_bits) }
+    }))
+    .unwrap_or(false)
+}
+
+/// Reads `ctl->kit_params[slot]` atomically. Returns `0` if `ctl` is null or `slot >= PN_KIT_PARAM_SLOTS`.
+///
+/// # Safety
+///
+/// `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_live_controls_get_kit_param(
+    ctl: *const PnLiveControls,
+    slot: u32,
+) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctl.is_null() {
+            return 0;
+        }
+        unsafe { (*ctl).kit_param(slot as usize).unwrap_or(0) }
     }))
     .unwrap_or(0)
 }

@@ -72,7 +72,10 @@ pub use vertex_layer::{LayerWay, VertexLayer, vertex_layer};
 pub use push_storage::{pn_hal_push_storage_install, pn_hal_push_storage_stats};
 pub use timeline_wait::{pn_hal_timeline_timeout_answer, pn_hal_timeline_wait_install};
 pub use device_facts::{
-    pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnHalDevExts, PN_HAL_NO_QUEUE,
+    pn_hal_dev_exts, pn_hal_list_complete, pn_hal_queue_family, PnDeviceFacts, PnHalDevExts,
+    PN_DEVICE_FEAT_AHB_ALIAS, PN_DEVICE_FEAT_DYNAMIC_RENDERING, PN_DEVICE_FEAT_FD_ALIAS,
+    PN_DEVICE_FEAT_MESH_SHADER, PN_DEVICE_FEAT_NATIVE_BCN, PN_DEVICE_FEAT_PLACED_MAPS,
+    PN_HAL_NO_QUEUE,
 };
 pub use glattr::{
     name_in as glattr_name_in, pn_hal_glattr_api, pn_hal_glattr_config_attrs,

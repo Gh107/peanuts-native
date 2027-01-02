@@ -11,6 +11,13 @@ style = "both"
 [export]
 include = [
     "PN_HAL_NO_QUEUE",
+    "PN_DEVICE_FEAT_PLACED_MAPS",
+    "PN_DEVICE_FEAT_FD_ALIAS",
+    "PN_DEVICE_FEAT_NATIVE_BCN",
+    "PN_DEVICE_FEAT_MESH_SHADER",
+    "PN_DEVICE_FEAT_DYNAMIC_RENDERING",
+    "PN_DEVICE_FEAT_AHB_ALIAS",
+    "PnDeviceFacts",
     "PN_BCN_MASK_ALL",
     "PN_BCN_MASK_NONE",
     "PN_QUIRK_NONE",

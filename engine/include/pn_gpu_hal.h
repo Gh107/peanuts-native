@@ -91,6 +91,36 @@
 #define PN_HAL_NO_QUEUE UINT32_MAX
 
 /**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: placed memory maps supported.
+ */
+#define PN_DEVICE_FEAT_PLACED_MAPS (1 << 0)
+
+/**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: exportable fd aliasing supported.
+ */
+#define PN_DEVICE_FEAT_FD_ALIAS (1 << 1)
+
+/**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: native BCn sampling supported.
+ */
+#define PN_DEVICE_FEAT_NATIVE_BCN (1 << 2)
+
+/**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: mesh shader extension supported.
+ */
+#define PN_DEVICE_FEAT_MESH_SHADER (1 << 3)
+
+/**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: dynamic rendering supported.
+ */
+#define PN_DEVICE_FEAT_DYNAMIC_RENDERING (1 << 4)
+
+/**
+ * Bitmask flag in [`PnDeviceFacts::feature_flags`]: AHardwareBuffer aliasing supported.
+ */
+#define PN_DEVICE_FEAT_AHB_ALIAS (1 << 5)
+
+/**
  * `EGL_NONE`.
  */
 #define PN_GLATTR_NONE 12344
@@ -1123,6 +1153,64 @@ typedef struct PnAdpfPlan {
  * `vkCreateDevice`; handles are pointers.
  */
 typedef int32_t (*PnHalCreateDevice)(void*, const void*, const void*, void**);
+
+/**
+ * Canonical hardware snapshot shared by runtime rule evaluation and host/launcher bindings.
+ */
+typedef struct PnDeviceFacts {
+    /**
+     * `PnGpuBackend` discriminant (`TurnipAdreno = 0` .. `PowerVr = 6`).
+     */
+    uint8_t backend;
+    /**
+     * `PnDeviceTier` discriminant (`LowMem = 0`, `MidRange = 1`, `HighEnd = 2`).
+     */
+    uint8_t tier;
+    /**
+     * True when the device exposes a second usable display (e.g. dual-screen handheld).
+     */
+    bool dual_screen;
+    /**
+     * Reserved alignment padding (must be 0).
+     */
+    uint8_t _pad0;
+    /**
+     * `VkPhysicalDeviceProperties.vendorID` (e.g. `0x5143` Qualcomm, `0x13B5` Arm).
+     */
+    uint32_t gpu_vendor;
+    /**
+     * `VkPhysicalDeviceProperties.deviceID` (e.g. `0x43050a01` Adreno 740).
+     */
+    uint32_t gpu_device;
+    /**
+     * `VkPhysicalDeviceDriverProperties.driverID` (e.g. `8` Qualcomm, `18` Mesa Turnip).
+     */
+    uint32_t driver_id;
+    /**
+     * `VkPhysicalDeviceProperties.driverVersion`.
+     */
+    uint32_t driver_version;
+    /**
+     * `VkPhysicalDeviceProperties.apiVersion` (e.g. `VK_API_VERSION_1_3`).
+     */
+    uint32_t vk_api;
+    /**
+     * Total system RAM in whole GiB, rounded down (`0` if unknown).
+     */
+    uint16_t ram_gb;
+    /**
+     * Primary display max refresh rate in Hz (`0` if unknown).
+     */
+    uint16_t display_hz;
+    /**
+     * Android SDK level (`0` on non-Android hosts).
+     */
+    uint16_t android_sdk;
+    /**
+     * Bitmask of key HAL features (`PN_DEVICE_FEAT_*`).
+     */
+    uint16_t feature_flags;
+} PnDeviceFacts;
 
 #ifdef __cplusplus
 extern "C" {

@@ -3,9 +3,12 @@
 // What the probes read off a physical device: the replay's queue family, whole extension lists, the probe's extensions.
 
 use rt_gpu_hal::device_facts::{
-    PN_HAL_NO_QUEUE, PnHalDevExts, dev_exts, pn_hal_dev_exts, pn_hal_list_complete,
+    PN_DEVICE_FEAT_AHB_ALIAS, PN_DEVICE_FEAT_DYNAMIC_RENDERING, PN_DEVICE_FEAT_FD_ALIAS,
+    PN_DEVICE_FEAT_MESH_SHADER, PN_DEVICE_FEAT_NATIVE_BCN, PN_DEVICE_FEAT_PLACED_MAPS,
+    PN_HAL_NO_QUEUE, PnDeviceFacts, PnHalDevExts, dev_exts, pn_hal_dev_exts, pn_hal_list_complete,
     pn_hal_queue_family, queue_family,
 };
+use rt_gpu_hal::hal::{PnDeviceTier, PnGpuBackend};
 
 /// A VkQueueFamilyProperties array: queueFlags, then 20 bytes the pick does not read.
 fn families(flags: &[u32]) -> Vec<u8> {
@@ -106,4 +109,61 @@ fn the_probe_s_extensions_with_khr_or_ext_names() {
         unsafe { pn_hal_dev_exts(bad.as_ptr().cast(), 1) },
         PnHalDevExts::default()
     );
+}
+
+#[test]
+fn pn_device_facts_layout_and_feature_flags() {
+    assert_eq!(std::mem::size_of::<PnDeviceFacts>(), 32);
+    assert_eq!(std::mem::align_of::<PnDeviceFacts>(), 4);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, backend), 0);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, tier), 1);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, dual_screen), 2);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, _pad0), 3);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, gpu_vendor), 4);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, gpu_device), 8);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, driver_id), 12);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, driver_version), 16);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, vk_api), 20);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, ram_gb), 24);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, display_hz), 26);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, android_sdk), 28);
+    assert_eq!(std::mem::offset_of!(PnDeviceFacts, feature_flags), 30);
+
+    assert_eq!(PN_DEVICE_FEAT_PLACED_MAPS, 1 << 0);
+    assert_eq!(PN_DEVICE_FEAT_FD_ALIAS, 1 << 1);
+    assert_eq!(PN_DEVICE_FEAT_NATIVE_BCN, 1 << 2);
+    assert_eq!(PN_DEVICE_FEAT_MESH_SHADER, 1 << 3);
+    assert_eq!(PN_DEVICE_FEAT_DYNAMIC_RENDERING, 1 << 4);
+    assert_eq!(PN_DEVICE_FEAT_AHB_ALIAS, 1 << 5);
+
+    let def = PnDeviceFacts::default();
+    assert_eq!(def._pad0, 0);
+    assert!(!def.is_unknown());
+
+    let unknown = PnDeviceFacts {
+        backend: PnGpuBackend::GenericFallback as u8,
+        ..PnDeviceFacts::default()
+    };
+    assert!(unknown.is_unknown());
+
+    let adreno_740 = PnDeviceFacts {
+        backend: PnGpuBackend::TurnipAdreno as u8,
+        tier: PnDeviceTier::HighEnd as u8,
+        dual_screen: true,
+        _pad0: 0,
+        gpu_vendor: 0x5143,
+        gpu_device: 0x4305_0a01,
+        driver_id: 18,
+        driver_version: 0x0600_0000,
+        vk_api: (1 << 22) | (3 << 12),
+        ram_gb: 16,
+        display_hz: 120,
+        android_sdk: 35,
+        feature_flags: PN_DEVICE_FEAT_PLACED_MAPS
+            | PN_DEVICE_FEAT_FD_ALIAS
+            | PN_DEVICE_FEAT_NATIVE_BCN
+            | PN_DEVICE_FEAT_DYNAMIC_RENDERING,
+    };
+    assert!(!adreno_740.is_unknown());
+    assert_eq!(adreno_740.feature_flags, 0b01_0111);
 }

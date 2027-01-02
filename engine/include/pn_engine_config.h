@@ -26,6 +26,11 @@
  */
 #define PN_EPOCH_CURRENT 4
 
+/**
+ * Number of generic per-kit atomic parameter slots in [`PnLiveControls::kit_params`].
+ */
+#define PN_KIT_PARAM_SLOTS 16
+
 #define CONFIG_STR_COUNT 51
 
 #define PN_DBG_BOOT_PROF 1
@@ -1489,6 +1494,13 @@ typedef struct PnLiveControls {
      * `DM_VK_TF_PASS`: transform feedback captures share a pass (`0` = off, `1` = on, `2` = on and checked, default `1`).
      */
     PN_ATOMIC(int32_t) tf_pass;
+    /**
+     * Generic per-kit atomic parameters (`0..=15`) bound by `.pnk` `[[controls]]` with
+     * `bind = { kind = "kit_param", slot = N, encoding = ... }`.
+     * IEEE-754 bit patterns are used for `f32`; booleans store `0` or `1`.
+     * Zero-initialized when no kit control binds the slot.
+     */
+    PN_ATOMIC(uint32_t) kit_params[PN_KIT_PARAM_SLOTS];
     /**
      * `DM_LSFG`: enable frame generation.
      */
@@ -3153,6 +3165,26 @@ uint64_t pn_live_controls_debug_flags(const struct PnLiveControls *ctl);
  * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
  */
 uint32_t pn_live_controls_generation(const struct PnLiveControls *ctl);
+
+/**
+ * Writes `raw_bits` into `ctl->kit_params[slot]`, bumping `ctl->generation` only on change.
+ * Returns `false` if `ctl` is null or `slot >= PN_KIT_PARAM_SLOTS`.
+ *
+ * # Safety
+ *
+ * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+ */
+bool pn_live_controls_set_kit_param(struct PnLiveControls *ctl, uint32_t slot, uint32_t raw_bits);
+
+/**
+ * Reads `ctl->kit_params[slot]` atomically. Returns `0` if `ctl` is null or `slot >= PN_KIT_PARAM_SLOTS`.
+ *
+ * # Safety
+ *
+ * `ctl` must be either null or a valid, aligned pointer to a live `PnLiveControls`.
+ */
+uint32_t pn_live_controls_get_kit_param(const struct PnLiveControls *ctl,
+                                        uint32_t slot);
 
 /**
  * Reads `neutral` from the env snapshot, falling back to `legacy` when unset or empty.

@@ -110,6 +110,7 @@ include = [
     "PnTexConfig",
     "PnConfigStrId",
     "PnEngineConfig",
+    "PN_KIT_PARAM_SLOTS",
     "PnLiveControls",
     "PnGameLanguage",
     "PnCoopMode",

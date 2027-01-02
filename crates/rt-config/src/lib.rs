@@ -29,8 +29,9 @@ pub use epochs::{
 };
 pub use live::{
     pn_live_controls_apply_kv, pn_live_controls_debug_flags, pn_live_controls_from_env,
-    pn_live_controls_generation, pn_live_controls_init,
-    pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
+    pn_live_controls_generation, pn_live_controls_get_kit_param, pn_live_controls_init,
+    pn_live_controls_set_kit_param, pn_live_controls_sync_env, PnLiveControls, ALL_LIVE_KEYS,
+    PN_KIT_PARAM_SLOTS,
 };
 pub use online::{
     decode_pin_sha256, host_matches_redirect_lists, online_has_account, pn_rt_online_decode_pin,
@@ -488,9 +489,10 @@ thermal_cap_30fps = true
         assert_eq!(size_of::<AtomicBool>(), size_of::<bool>());
         assert_eq!(align_of::<AtomicBool>(), align_of::<bool>());
 
-        // PnLiveControls layout lock (960 bytes, align 8; covers opt-in bool toggles).
+        // PnLiveControls layout lock (1024 bytes, align 8; includes kit_params[16]).
         assert_eq!(align_of::<PnLiveControls>(), 8);
-        assert_eq!(size_of::<PnLiveControls>(), 960);
+        assert_eq!(size_of::<PnLiveControls>(), 1024);
+        assert_eq!(std::mem::offset_of!(PnLiveControls, kit_params) % align_of::<AtomicU32>(), 0);
 
         assert_eq!(size_of::<PnEpochGateId>(), size_of::<u32>());
         assert_eq!(size_of::<PnEpochSubsystem>(), size_of::<u8>());
@@ -835,5 +837,68 @@ thermal_cap_30fps = true
         assert_eq!(ctl.cube_every.load(Ordering::Relaxed), 1);
         ctl.apply_kv("DM_VK_CUBE_EVERY", Some("bad"));
         assert_eq!(ctl.cube_every.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn kit_params_ffi_bounds_and_apply_kv() {
+        let mut ctl = PnLiveControls::new();
+        for slot in 0..PN_KIT_PARAM_SLOTS as u32 {
+            assert_eq!(unsafe { pn_live_controls_get_kit_param(&ctl, slot) }, 0);
+        }
+        assert_eq!(unsafe { pn_live_controls_get_kit_param(std::ptr::null(), 0) }, 0);
+        assert_eq!(
+            unsafe { pn_live_controls_get_kit_param(&ctl, PN_KIT_PARAM_SLOTS as u32) },
+            0
+        );
+        assert!(!unsafe { pn_live_controls_set_kit_param(std::ptr::null_mut(), 0, 123) });
+        assert!(!unsafe {
+            pn_live_controls_set_kit_param(&mut ctl, PN_KIT_PARAM_SLOTS as u32, 123)
+        });
+
+        let g0 = unsafe { pn_live_controls_generation(&ctl) };
+        assert!(unsafe { pn_live_controls_set_kit_param(&mut ctl, 3, 0xCAFE_BABE) });
+        assert_eq!(unsafe { pn_live_controls_get_kit_param(&ctl, 3) }, 0xCAFE_BABE);
+        let g1 = unsafe { pn_live_controls_generation(&ctl) };
+        assert_eq!(g1, g0 + 1);
+        // Writing the identical value must succeed without bumping generation.
+        assert!(unsafe { pn_live_controls_set_kit_param(&mut ctl, 3, 0xCAFE_BABE) });
+        assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, g1);
+
+        assert!(ctl.apply_kv("KIT_PARAM_0", Some("42")));
+        assert_eq!(ctl.kit_param(0), Some(42));
+        assert!(ctl.apply_kv("KIT_PARAM_15", Some("0xDEADBEEF")));
+        assert_eq!(ctl.kit_param(15), Some(0xDEAD_BEEF));
+        assert!(ctl.apply_kv("KIT_PARAM_7", Some("0X1a2B")));
+        assert_eq!(ctl.kit_param(7), Some(0x1A2B));
+        assert!(ctl.apply_kv("KIT_PARAM_2", Some("f:-2.25")));
+        assert_eq!(ctl.kit_param(2), Some((-2.25f32).to_bits()));
+        assert!(ctl.apply_kv("KIT_PARAM_2", Some("F:1.5")));
+        assert_eq!(ctl.kit_param(2), Some(1.5f32.to_bits()));
+        // Clearing resets slot to 0.
+        assert!(ctl.apply_kv("KIT_PARAM_15", None));
+        assert_eq!(ctl.kit_param(15), Some(0));
+        assert!(ctl.apply_kv("KIT_PARAM_0", Some("   ")));
+        assert_eq!(ctl.kit_param(0), Some(0));
+
+        // Invalid keys or values must return false without mutating existing values.
+        assert!(ctl.apply_kv("KIT_PARAM_5", Some("99")));
+        for bad_key in ["KIT_PARAM_", "KIT_PARAM_16", "KIT_PARAM_00", "KIT_PARAM_01", "KIT_PARAM_-1"] {
+            assert!(!ctl.apply_kv(bad_key, Some("1")), "should reject {bad_key}");
+        }
+        for bad_val in ["f:NaN", "f:inf", "f:-inf", "f:bad", "0x", "0x+1", "0x100000000", "4294967296", "-1", "+1", "abc"] {
+            assert!(!ctl.apply_kv("KIT_PARAM_5", Some(bad_val)), "should reject {bad_val}");
+        }
+        assert_eq!(ctl.kit_param(5), Some(99));
+
+        // C FFI apply_kv bumps generation on match and skips bump on rejection.
+        let key_ok = std::ffi::CString::new("KIT_PARAM_4").unwrap();
+        let val_ok = std::ffi::CString::new("f:3.5").unwrap();
+        let val_bad = std::ffi::CString::new("f:NaN").unwrap();
+        let gb = unsafe { pn_live_controls_generation(&ctl) };
+        assert!(!unsafe { pn_live_controls_apply_kv(&mut ctl, key_ok.as_ptr(), val_bad.as_ptr()) });
+        assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, gb);
+        assert!(unsafe { pn_live_controls_apply_kv(&mut ctl, key_ok.as_ptr(), val_ok.as_ptr()) });
+        assert_eq!(unsafe { pn_live_controls_generation(&ctl) }, gb + 1);
+        assert_eq!(unsafe { pn_live_controls_get_kit_param(&ctl, 4) }, 3.5f32.to_bits());
     }
 }
