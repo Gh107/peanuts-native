@@ -71,10 +71,9 @@ public final class ModKitGet {
         a.runOnUiThread(() -> {
             if (a.isFinishing() || a.isDestroyed()) { answer.complete(Answer.CANCEL); return; }
             boolean[] picks = {false};
-            Gone gone = new Gone(answer, picks);
+            Gone gone = new Gone(a, answer, picks);
             a.registerActivityLifecycleCallbacks(gone);
             asking = a;
-            answer.thenRun(() -> { asking = null; a.unregisterActivityLifecycleCallbacks(gone); });
             Sheet.Body box = new Sheet.Body(a);
             String size = BuildLogBundle.size(k.size);
             box.text(here != null ? mod.name + " installs with its mod kit. Version " + here.version + " is on this device. Allow downloads to install with the newest one."
@@ -83,13 +82,13 @@ public final class ModKitGet {
                     : "Version " + k.version + " of " + mod.name + "'s mod kit could not be downloaded" + (failed == null ? "." : " (" + failed + ")."));
             box.note("Kits come from Peanuts Native's releases on GitHub, and Settings turns downloads off again. The mod itself is never downloaded.");
             AlertDialog.Builder d = PUi.sheet(a, here != null ? mod.name + "'s mod kit" : may ? "Mod kit not downloaded" : mod.name + " needs its mod kit", box);
-            if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> answer.complete(may ? Answer.AGAIN : Answer.ALLOW)));
-            if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> answer.complete(Answer.HERE));
+            if (ModKits.fetches()) d.setPositiveButton(may ? "Try again" : "Allow downloads", Feel.confirm((x, w) -> gone.finish(may ? Answer.AGAIN : Answer.ALLOW)));
+            if (here != null) d.setNegativeButton("Use " + here.version, (x, w) -> gone.finish(Answer.HERE));
             else {
-                d.setNeutralButton("Use a kit file…", (x, w) -> { picks[0] = true; KitImportUi.pick(a, null, () -> answer.complete(Answer.FILE)); });
-                d.setNegativeButton("Cancel", (x, w) -> answer.complete(Answer.CANCEL));
+                d.setNeutralButton("Use a kit file…", (x, w) -> { picks[0] = true; KitImportUi.pick(a, null, () -> gone.finish(Answer.FILE)); });
+                d.setNegativeButton("Cancel", (x, w) -> gone.finish(Answer.CANCEL));
             }
-            d.setOnDismissListener(x -> { if (!picks[0]) answer.complete(here != null ? Answer.HERE : Answer.CANCEL); });   // after a button's own answer, which is the first
+            d.setOnDismissListener(x -> { if (!picks[0]) gone.finish(here != null ? Answer.HERE : Answer.CANCEL); });   // after a button's own answer, which is the first
             d.show();
         });
         try { return answer.get(); }
@@ -103,11 +102,20 @@ public final class ModKitGet {
      * page made again starts over
      */
     private static final class Gone implements android.app.Application.ActivityLifecycleCallbacks {
+        private final Activity page;
         private final CompletableFuture<Answer> answer;
         private final boolean[] picks;
-        Gone(CompletableFuture<Answer> answer, boolean[] picks) { this.answer = answer; this.picks = picks; }
+        Gone(Activity page, CompletableFuture<Answer> answer, boolean[] picks) { this.page = page; this.answer = answer; this.picks = picks; }
+        // Clear the question on the UI thread before waking the installer. A future's continuation
+        // can otherwise run on the waiting thread after the page has saved its state.
+        void finish(Answer choice) {
+            if (answer.isDone()) return;
+            asking = null;
+            page.unregisterActivityLifecycleCallbacks(this);
+            answer.complete(choice);
+        }
         @Override public void onActivityDestroyed(Activity x) {
-            if (!picks[0] || x.isFinishing() || x instanceof dev.peanuts.mods.ModShareActivity) answer.complete(Answer.CANCEL);
+            if (!picks[0] || x.isFinishing() || x instanceof dev.peanuts.mods.ModShareActivity) finish(Answer.CANCEL);
         }
         @Override public void onActivityCreated(Activity x, android.os.Bundle b) {}
         @Override public void onActivityStarted(Activity x) {}
