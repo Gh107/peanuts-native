@@ -32,7 +32,7 @@ class PoolChurn(unittest.TestCase):
         (tmp / 'game_profile.h').write_bytes((ROOT / 'engine/peanuts/profile/game_profile_generic.h').read_bytes())
         (tmp / 'churn.c').write_text('#define NEW 1\n' + ''.join(f'#include "{ROOT / p}"\n' for p in PARTS), encoding='utf-8')
         cls.exe = tmp / 'churn'
-        subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections', '-include', 'stdbool.h',
+        subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections,--wrap=vka_hal_defaults', '-include', 'stdbool.h',
                         '-include', ROOT / 'crates/desktop-host/include/desktop_compat.h', f'-I{tmp}', *(f'-D{d}' for d in memory['DEFINES']),
                         *(f'-I{ROOT / i}' for i in memory['INCLUDES']), tmp / 'churn.c', lib, '-o', cls.exe, '-lm', '-lpthread', '-ldl'], check=True)
 

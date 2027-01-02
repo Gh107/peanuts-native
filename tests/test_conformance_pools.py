@@ -23,7 +23,7 @@ class ConformancePools(unittest.TestCase):
             (tmp / 'game_profile.h').write_bytes((ROOT / 'engine/peanuts/profile/game_profile_generic.h').read_bytes())
             (tmp / 'checks.c').write_text('#define NEW 1\n' + ''.join(f'#include "{ROOT / p}"\n' for p in parts), encoding='utf-8')
             # what else the suite calls of the replay is not there, and is not called
-            subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections', '-Wl,--unresolved-symbols=ignore-all',
+            subprocess.run([HOST_CC, '-w', '-O1', '-g', '-std=gnu11', '-ffunction-sections', '-Wl,--gc-sections,--wrap=vka_hal_defaults', '-Wl,--unresolved-symbols=ignore-all',
                             '-include', 'stdbool.h', '-include', ROOT / 'crates/desktop-host/include/desktop_compat.h', f'-I{tmp}',
                             *(f'-D{d}' for d in memory['DEFINES']), *(f'-I{ROOT / i}' for i in memory['INCLUDES']), tmp / 'checks.c',
                             replay_host_lib('rt-memory/c-dirty'), '-o', tmp / 'checks', '-lm', '-lpthread', '-ldl', '-lz'], check=True)
