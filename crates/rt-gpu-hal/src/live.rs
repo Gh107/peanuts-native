@@ -122,8 +122,8 @@ pub fn is_soc_thermal_zone_type(zone_type: &str) -> bool {
         return false;
     }
     const EXCLUDE: &[&str] = &[
-        "battery", "bms", "chg", "skin", "pmic", "xo", "wifi", "modem", "ddr",
-        "ap_ntc", "ap_cam", "ap_usb", "ap_therm",
+        "battery", "bms", "chg", "skin", "pmic", "xo", "wifi", "modem", "ddr", "ap_ntc", "ap_cam",
+        "ap_usb", "ap_therm",
     ];
     if EXCLUDE.iter().any(|s| t.contains(s)) {
         return false;
@@ -545,6 +545,238 @@ pub extern "C" fn pn_hal_live_due() -> bool {
         .is_ok_and(|mut l| due_at(&mut l, Instant::now()))
 }
 
+static LIVE_INITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LIVE_RAM_TOTAL_MB: AtomicU32 = AtomicU32::new(8192);
+static LIVE_BASE_FLOW: AtomicU32 = AtomicU32::new(50);
+static LIVE_LSFG_FLOW: AtomicU32 = AtomicU32::new(0);
+static LIVE_LSFG_PAUSED: AtomicU32 = AtomicU32::new(0);
+static LIVE_THERMAL_LVL: AtomicU32 = AtomicU32::new(0);
+
+/// C-ABI `vka_adapt_state_t` (`vka_hal.h`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkaAdaptState {
+    pub thermal_level: u8,
+    pub mem_pressure: u8,
+    pub base_flow_pct: u32,
+    pub consecutive_cool_ticks: u8,
+    pub consecutive_relief_ticks: u8,
+}
+
+/// C-ABI `vka_adapt_sample_t` (`vka_hal.h`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkaAdaptSample {
+    pub temp_c_tenths: i32,
+    pub android_thermal_status: u8,
+    pub avail_ram_mb: u32,
+    pub total_ram_mb: u32,
+    pub frame_ms_tenths: u32,
+    pub target_frame_ms_tenths: u32,
+}
+
+/// C-ABI `vka_adapt_advice_t` (`vka_hal.h`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkaAdaptAdvice {
+    pub thermal_level: u8,
+    pub mem_pressure: u8,
+    pub lsfg_flow_pct: u32,
+    pub staging_burst_pct: u32,
+    pub cache_trim_level: u8,
+    pub gpu_floor_cap_pct: u32,
+    pub pause_lsfg: core::ffi::c_int,
+}
+
+/// Sets the initialized HAL defaults consumed by the live adaptive controller (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_hal_live_set_defaults(recommended_flow_pct: u32, ram_total_mb: u32) {
+    LIVE_RAM_TOTAL_MB.store(
+        if ram_total_mb != 0 {
+            ram_total_mb
+        } else {
+            8192
+        },
+        Ordering::Release,
+    );
+    LIVE_BASE_FLOW.store(recommended_flow_pct, Ordering::Release);
+    LIVE_LSFG_FLOW.store(recommended_flow_pct, Ordering::Release);
+    LIVE_LSFG_PAUSED.store(0, Ordering::Release);
+    LIVE_INITED.store(true, Ordering::Release);
+}
+
+/// Initializes a `vka_adapt_state_t` (`vka_hal.c`).
+///
+/// # Safety
+///
+/// `state` must be null or a valid writable `vka_adapt_state_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vka_hal_adapt_init(state: *mut VkaAdaptState, base_flow_pct: u32) {
+    if state.is_null() {
+        return;
+    }
+    let rs = adapt_init(base_flow_pct);
+    // SAFETY: `state` is non-null and writable per contract.
+    unsafe {
+        *state = VkaAdaptState {
+            thermal_level: rs.thermal_level as u8,
+            mem_pressure: rs.mem_pressure as u8,
+            base_flow_pct: rs.base_flow_pct,
+            consecutive_cool_ticks: rs.consecutive_cool_ticks,
+            consecutive_relief_ticks: rs.consecutive_relief_ticks,
+        };
+    }
+}
+
+/// Advances a `vka_adapt_state_t` by one sample (`vka_hal.c`).
+///
+/// # Safety
+///
+/// Non-null pointers must be valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vka_hal_adapt_step(
+    state: *mut VkaAdaptState,
+    sample: *const VkaAdaptSample,
+    out: *mut VkaAdaptAdvice,
+) -> core::ffi::c_int {
+    if state.is_null() || sample.is_null() || out.is_null() {
+        return 0;
+    }
+    // SAFETY: all three pointers are non-null and valid per contract.
+    let (st, smp) = unsafe { (*state, *sample) };
+    if st.thermal_level > crate::adaptive::PnThermalLevel::Critical as u8
+        || st.mem_pressure > PnMemPressure::Critical as u8
+    {
+        return 0;
+    }
+    let mut rs = PnAdaptiveState {
+        thermal_level: match st.thermal_level {
+            1 => crate::adaptive::PnThermalLevel::Warm,
+            2 => crate::adaptive::PnThermalLevel::Hot,
+            3 => crate::adaptive::PnThermalLevel::Critical,
+            _ => crate::adaptive::PnThermalLevel::Cool,
+        },
+        mem_pressure: match st.mem_pressure {
+            1 => PnMemPressure::Tight,
+            2 => PnMemPressure::Critical,
+            _ => PnMemPressure::Normal,
+        },
+        base_flow_pct: st.base_flow_pct,
+        consecutive_cool_ticks: st.consecutive_cool_ticks,
+        consecutive_relief_ticks: st.consecutive_relief_ticks,
+    };
+    let s = PnAdaptiveSample {
+        temp_c_tenths: smp.temp_c_tenths,
+        android_thermal_status: smp.android_thermal_status,
+        avail_ram_mb: smp.avail_ram_mb,
+        total_ram_mb: smp.total_ram_mb,
+        frame_ms_tenths: smp.frame_ms_tenths,
+        target_frame_ms_tenths: smp.target_frame_ms_tenths,
+        psi_some_x100: PN_PSI_UNKNOWN,
+        psi_full_x100: PN_PSI_UNKNOWN,
+        major_faults_per_s: 0,
+    };
+    let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::zeroed();
+    // SAFETY: valid local pointers.
+    if !unsafe { crate::adaptive::pn_hal_adapt_step(&mut rs, &s, adv.as_mut_ptr()) } {
+        return 0;
+    }
+    // SAFETY: `pn_hal_adapt_step` returned true, so `adv` is initialized.
+    let adv = unsafe { adv.assume_init() };
+    // SAFETY: `state` and `out` are valid writable pointers per contract.
+    unsafe {
+        *state = VkaAdaptState {
+            thermal_level: rs.thermal_level as u8,
+            mem_pressure: rs.mem_pressure as u8,
+            base_flow_pct: rs.base_flow_pct,
+            consecutive_cool_ticks: rs.consecutive_cool_ticks,
+            consecutive_relief_ticks: rs.consecutive_relief_ticks,
+        };
+        *out = VkaAdaptAdvice {
+            thermal_level: adv.thermal_level as u8,
+            mem_pressure: adv.mem_pressure as u8,
+            lsfg_flow_pct: adv.lsfg_flow_pct,
+            staging_burst_pct: adv.staging_burst_pct,
+            cache_trim_level: adv.cache_trim_level,
+            gpu_floor_cap_pct: adv.gpu_floor_cap_pct,
+            pause_lsfg: core::ffi::c_int::from(adv.pause_lsfg),
+        };
+    }
+    1
+}
+
+/// Runs one live adaptive tick and publishes the resulting frame-gen and thermal state (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_live_adapt_tick(
+    android_thermal_status: core::ffi::c_int,
+    frame_ms_tenths: u32,
+    target_frame_ms_tenths: u32,
+) {
+    if !LIVE_INITED.load(Ordering::Acquire) {
+        return;
+    }
+    #[cfg(target_os = "android")]
+    let (mut total_mb, avail_mb) = {
+        let m = pn_hal_memory_sample(false);
+        (
+            (m.total.saturating_add(524_288) >> 20) as u32,
+            (m.available.saturating_add(524_288) >> 20) as u32,
+        )
+    };
+    #[cfg(not(target_os = "android"))]
+    let (mut total_mb, avail_mb) = (0u32, 0u32);
+    if total_mb == 0 {
+        total_mb = LIVE_RAM_TOTAL_MB.load(Ordering::Acquire);
+    }
+    let base_flow = LIVE_BASE_FLOW.load(Ordering::Acquire);
+    let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::zeroed();
+    // SAFETY: valid local output pointer.
+    let ok = unsafe {
+        pn_hal_live_step(
+            android_thermal_status,
+            avail_mb,
+            total_mb,
+            frame_ms_tenths,
+            target_frame_ms_tenths,
+            base_flow,
+            adv.as_mut_ptr(),
+        )
+    };
+    if !ok {
+        return;
+    }
+    // SAFETY: `pn_hal_live_step` returned true, so `adv` is initialized.
+    let adv = unsafe { adv.assume_init() };
+    if adv.lsfg_flow_pct > 0 {
+        LIVE_LSFG_FLOW.store(adv.lsfg_flow_pct, Ordering::Release);
+    }
+    LIVE_LSFG_PAUSED.store(u32::from(adv.pause_lsfg), Ordering::Release);
+    LIVE_THERMAL_LVL.store(adv.thermal_level as u32, Ordering::Release);
+}
+
+/// Returns the active adaptive LSFG flow percentage (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_live_lsfg_flow_pct() -> u32 {
+    let f = LIVE_LSFG_FLOW.load(Ordering::Acquire);
+    if f != 0 {
+        f
+    } else {
+        LIVE_BASE_FLOW.load(Ordering::Acquire)
+    }
+}
+
+/// Returns `1` when adaptive thermal/memory policy paused LSFG (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_live_lsfg_paused() -> core::ffi::c_int {
+    core::ffi::c_int::from(LIVE_LSFG_PAUSED.load(Ordering::Acquire) != 0)
+}
+
+/// Returns the active adaptive thermal level (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_live_thermal() -> u8 {
+    LIVE_THERMAL_LVL.load(Ordering::Acquire) as u8
+}
+
 /// Records Android `ComponentCallbacks2.onTrimMemory(level)` in a single lock-free atomic word.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_os_trim(level: i32) {
@@ -629,7 +861,9 @@ pub extern "C" fn pn_hal_live_staging_burst_pct() -> u32 {
 /// 75 and 40 the log named a floor that nothing had asked for.
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_floor_top(floor: i32, highest_only: bool) -> i32 {
-    let top = floor.clamp(0, 100).min(FLOOR_CAP.load(Ordering::Relaxed) as i32);
+    let top = floor
+        .clamp(0, 100)
+        .min(FLOOR_CAP.load(Ordering::Relaxed) as i32);
     if highest_only && top > 0 { 100 } else { top }
 }
 
@@ -799,13 +1033,24 @@ mod tests {
 
         let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
         let adv = unsafe {
-            assert!(pn_hal_live_step(0, 8000, 12000, 0, 0, 100, adv.as_mut_ptr()));
+            assert!(pn_hal_live_step(
+                0,
+                8000,
+                12000,
+                0,
+                0,
+                100,
+                adv.as_mut_ptr()
+            ));
             adv.assume_init()
         };
         assert_eq!(adv.thermal_level, PnThermalLevel::Warm);
         assert_eq!(adv.gpu_floor_cap_pct, 75);
         assert_eq!(pn_hal_floor_top(100, false), 75);
-        assert_eq!(crate::adaptive::latest_backoff_sample().android_thermal_status, 2);
+        assert_eq!(
+            crate::adaptive::latest_backoff_sample().android_thermal_status,
+            2
+        );
         let plan = pn_hal_adpf_plan(16_666_667, 16_666_667, 75, true, -1, true);
         assert_eq!(plan.target_ns, 22_222_222);
 
@@ -815,7 +1060,15 @@ mod tests {
         crate::heat::set_cores_held_for_test(true);
         let mut adv2 = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
         let adv2 = unsafe {
-            assert!(pn_hal_live_step(0, 8000, 12000, 0, 0, 100, adv2.as_mut_ptr()));
+            assert!(pn_hal_live_step(
+                0,
+                8000,
+                12000,
+                0,
+                0,
+                100,
+                adv2.as_mut_ptr()
+            ));
             adv2.assume_init()
         };
         assert_eq!(adv2.thermal_level, PnThermalLevel::Cool);
@@ -853,15 +1106,86 @@ mod tests {
             let mut adv = std::mem::MaybeUninit::<PnAdaptiveAdvice>::uninit();
             // SAFETY: `out` is valid for writes, and true means that it was written.
             unsafe {
-                assert!(pn_hal_live_step(status, 8000, 12000, 0, 0, 75, adv.as_mut_ptr()));
+                assert!(pn_hal_live_step(
+                    status,
+                    8000,
+                    12000,
+                    0,
+                    0,
+                    75,
+                    adv.as_mut_ptr()
+                ));
                 adv.assume_init()
             }
         };
         let cool = step(0);
         // (not pause_lsfg or the flow: this machine's own memory pressure can change them)
-        assert_eq!((cool.thermal_level, cool.gpu_floor_cap_pct), (PnThermalLevel::Cool, 100));
+        assert_eq!(
+            (cool.thermal_level, cool.gpu_floor_cap_pct),
+            (PnThermalLevel::Cool, 100)
+        );
         let critical = step(4);
         assert_eq!((critical.pause_lsfg, critical.gpu_floor_cap_pct), (true, 0));
         std::fs::remove_file(&zone).unwrap();
+    }
+
+    #[test]
+    fn slice2_adapt_and_live_state_transitions() {
+        let _guard = crate::adaptive::BACKOFF_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut st = VkaAdaptState {
+            thermal_level: 0,
+            mem_pressure: 0,
+            base_flow_pct: 0,
+            consecutive_cool_ticks: 0,
+            consecutive_relief_ticks: 0,
+        };
+        let mut adv = VkaAdaptAdvice {
+            thermal_level: 0,
+            mem_pressure: 0,
+            lsfg_flow_pct: 0,
+            staging_burst_pct: 0,
+            cache_trim_level: 0,
+            gpu_floor_cap_pct: 0,
+            pause_lsfg: 0,
+        };
+        // SAFETY: valid local pointers; null pointers return 0 safely.
+        unsafe {
+            assert_eq!(
+                vka_hal_adapt_step(std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut()),
+                0
+            );
+            vka_hal_adapt_init(&mut st, 80);
+            assert_eq!(st.base_flow_pct, 80);
+            let cool = VkaAdaptSample {
+                temp_c_tenths: 350,
+                android_thermal_status: 0,
+                avail_ram_mb: 8000,
+                total_ram_mb: 12000,
+                frame_ms_tenths: 160,
+                target_frame_ms_tenths: 167,
+            };
+            assert_eq!(vka_hal_adapt_step(&mut st, &cool, &mut adv), 1);
+            assert_eq!(adv.pause_lsfg, 0);
+            let crit = VkaAdaptSample {
+                temp_c_tenths: 950,
+                android_thermal_status: 4,
+                ..cool
+            };
+            assert_eq!(vka_hal_adapt_step(&mut st, &crit, &mut adv), 1);
+            assert_eq!(adv.pause_lsfg, 1);
+            assert_eq!(adv.thermal_level, PnThermalLevel::Critical as u8);
+            st.thermal_level = 99;
+            assert_eq!(vka_hal_adapt_step(&mut st, &cool, &mut adv), 0);
+        }
+        pn_hal_live_reset();
+        pn_hal_live_set_defaults(75, 12000);
+        assert_eq!(vka_hal_live_lsfg_flow_pct(), 75);
+        assert_eq!(vka_hal_live_lsfg_paused(), 0);
+        vka_hal_live_adapt_tick(4, 0, 0);
+        assert_eq!(vka_hal_live_lsfg_paused(), 1);
+        assert_eq!(vka_hal_live_thermal(), PnThermalLevel::Critical as u8);
+        pn_hal_live_reset();
     }
 }

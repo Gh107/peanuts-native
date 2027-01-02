@@ -94,7 +94,7 @@
       "platform_exception": "desktop replay (testlab level 2): GUEST_BIGSTACK for x86_64 and arm64 macOS",
       "exception": "upstream/dev intake ba5eb6f58a; Mach-O desktop replay guard; upstream/dev intake cd676cc6d6"
     },
-    "engine/gfx/vk_android/vka_hal.c": 422,
+    "engine/gfx/vk_android/vka_hal.c": 344,
     "engine/gfx/vk_android/vka_hal.h": 232,
     "engine/gfx/vk_android/vka_mem.c": 2413,
     "engine/gfx/vk_android/vka_memu.h": 26,

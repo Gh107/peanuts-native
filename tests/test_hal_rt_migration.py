@@ -205,14 +205,14 @@ class HalRtMigrationTests(unittest.TestCase):
 
     def test_live_adapt_shadow_telemetry_and_radv_timeline_skip(self) -> None:
         vka_hal_h = (VKA_DIR / "vka_hal.h").read_text(encoding="utf-8")
-        vka_hal_c = (VKA_DIR / "vka_hal.c").read_text(encoding="utf-8")
+        hal_live_rs = (ROOT / "crates/rt-gpu-hal/src/live.rs").read_text(encoding="utf-8")
         pace = (ROOT / "crates/rt-vk-backend/src/diag/host/perf/pace.rs").read_text(encoding="utf-8")
         vka_fg_c = (VKA_DIR / "vka_framegen.c").read_text(encoding="utf-8")
         vka_dev_c = (VKA_DIR / "vka_dev.c").read_text(encoding="utf-8")
 
         for sym in ("vka_hal_live_adapt_tick", "vka_hal_live_lsfg_flow_pct", "vka_hal_live_lsfg_paused"):
             self.assertIn(sym, vka_hal_h)
-            self.assertIn(sym, vka_hal_c)
+            self.assertIn(sym, hal_live_rs)
 
         self.assertIn("vka_hal_live_adapt_tick(status, 0, 0)", pace)
         self.assertIn("vka_shadow_stats(", pace)

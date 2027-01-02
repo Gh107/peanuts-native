@@ -91,7 +91,8 @@ pub use heat::{cores_held, pn_hal_cores_held, pn_hal_live_heat};
 pub use scale::pn_hal_live_load;
 pub use live::{
     due_at, effective_thermal_status, os_trim_snapshot, parse_majflt, parse_psi, pn_hal_floor_top,
-    pn_hal_live_cache_trim, pn_hal_live_due, pn_hal_live_reset, pn_hal_live_staging_burst_pct,
+    pn_hal_live_cache_trim, pn_hal_live_due, pn_hal_live_reset, pn_hal_live_set_defaults,
+    pn_hal_live_staging_burst_pct,
     pn_hal_live_step, pn_hal_os_trim, pn_hal_os_trim_gen, pn_hal_os_trim_level,
     pn_hal_os_trim_take_urgent,
 };

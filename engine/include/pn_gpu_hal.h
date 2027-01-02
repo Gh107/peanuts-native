@@ -1883,6 +1883,11 @@ bool pn_hal_live_step(int32_t thermal_status,
 bool pn_hal_live_due(void);
 
 /**
+ * Sets the initialized HAL defaults consumed by the live adaptive controller (`vka_hal.c`).
+ */
+void pn_hal_live_set_defaults(uint32_t recommended_flow_pct, uint32_t ram_total_mb);
+
+/**
  * Records Android `ComponentCallbacks2.onTrimMemory(level)` in a single lock-free atomic word.
  */
 void pn_hal_os_trim(int32_t level);

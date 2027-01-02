@@ -68,10 +68,6 @@ static vka_hal_caps_in_t g_init_caps = {
 };
 static uint32_t g_init_ram_avail_mb = 0u;
 static uint32_t g_caps_off = 0u;   // PN_CAP_OFF_* bits of DM_VK_CAPS_OFF, read once at init
-static atomic_uint g_live_lsfg_flow = 0u;
-static atomic_int g_live_lsfg_paused = 0;
-static atomic_uint g_live_thermal_lvl = VKA_THERMAL_COOL;
-static atomic_uint g_live_mem_press = VKA_MEM_PRESSURE_NORMAL;
 
 static void read_ram_info_mb(uint32_t *total_mb, uint32_t *avail_mb) {
     if (total_mb) *total_mb = 0u;
@@ -200,8 +196,7 @@ void vka_hal_init_caps(const vka_hal_caps_in_t *caps) {
 #endif
 
     evaluate_and_store(&g_init_caps, force_shadow, force_bcn_fb);
-    atomic_store_explicit(&g_live_lsfg_flow, g_hal_info.recommended_flow_pct, memory_order_release);
-    atomic_store_explicit(&g_live_lsfg_paused, 0, memory_order_release);
+    pn_hal_live_set_defaults(g_hal_info.recommended_flow_pct, g_init_caps.ram_total_mb);
     pn_hal_live_reset();
     atomic_store_explicit(&g_hal_inited, 1, memory_order_release);
 
@@ -337,79 +332,6 @@ int vka_hal_dirty_chunk(void) {
 int vka_hal_gw_rows(void) {
     if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return 0;
     return g_hal_info.gw_rows;
-}
-
-void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct) {
-    if (!state) return;
-    PnAdaptiveState rs = {0};
-    pn_hal_adapt_init(&rs, base_flow_pct);
-    state->thermal_level = (uint8_t)rs.thermal_level;
-    state->mem_pressure = (uint8_t)rs.mem_pressure;
-    state->base_flow_pct = rs.base_flow_pct;
-    state->consecutive_cool_ticks = rs.consecutive_cool_ticks;
-    state->consecutive_relief_ticks = rs.consecutive_relief_ticks;
-}
-
-int vka_hal_adapt_step(vka_adapt_state_t *state, const vka_adapt_sample_t *sample, vka_adapt_advice_t *out) {
-    if (!state || !sample || !out) return 0;
-    if (state->thermal_level > VKA_THERMAL_CRITICAL || state->mem_pressure > VKA_MEM_PRESSURE_CRITICAL) return 0;
-    PnAdaptiveState rs = {
-        .thermal_level = (PnThermalLevel)state->thermal_level,
-        .mem_pressure = (PnMemPressure)state->mem_pressure,
-        .base_flow_pct = state->base_flow_pct,
-        .consecutive_cool_ticks = state->consecutive_cool_ticks,
-        .consecutive_relief_ticks = state->consecutive_relief_ticks,
-    };
-    PnAdaptiveSample smp = {
-        .temp_c_tenths = sample->temp_c_tenths,
-        .android_thermal_status = sample->android_thermal_status,
-        .avail_ram_mb = sample->avail_ram_mb,
-        .total_ram_mb = sample->total_ram_mb,
-        .frame_ms_tenths = sample->frame_ms_tenths,
-        .target_frame_ms_tenths = sample->target_frame_ms_tenths,
-    };
-    PnAdaptiveAdvice adv = {0};
-    if (!pn_hal_adapt_step(&rs, &smp, &adv)) return 0;
-    state->thermal_level = (uint8_t)rs.thermal_level;
-    state->mem_pressure = (uint8_t)rs.mem_pressure;
-    state->base_flow_pct = rs.base_flow_pct;
-    state->consecutive_cool_ticks = rs.consecutive_cool_ticks;
-    state->consecutive_relief_ticks = rs.consecutive_relief_ticks;
-    out->thermal_level = (uint8_t)adv.thermal_level;
-    out->mem_pressure = (uint8_t)adv.mem_pressure;
-    out->lsfg_flow_pct = adv.lsfg_flow_pct;
-    out->staging_burst_pct = adv.staging_burst_pct;
-    out->cache_trim_level = adv.cache_trim_level;
-    out->gpu_floor_cap_pct = adv.gpu_floor_cap_pct;
-    out->pause_lsfg = adv.pause_lsfg ? 1 : 0;
-    return 1;
-}
-
-void vka_hal_live_adapt_tick(int android_thermal_status, uint32_t frame_ms_tenths, uint32_t target_frame_ms_tenths) {
-    if (!atomic_load_explicit(&g_hal_inited, memory_order_acquire)) return;
-    uint32_t total_mb = 0u, avail_mb = 0u;
-    read_ram_info_mb(&total_mb, &avail_mb);
-    if (!total_mb) total_mb = g_init_caps.ram_total_mb ? g_init_caps.ram_total_mb : 8192u;
-    // the controller, the kernel's memory pressure and the hal-adapt line are rt-gpu-hal's (live.rs); its advice for frame generation and the thermal level is kept here
-    struct PnAdaptiveAdvice adv = {0};
-    if (!pn_hal_live_step(android_thermal_status, avail_mb, total_mb, frame_ms_tenths, target_frame_ms_tenths, vka_hal_recommended_flow_pct(), &adv)) return;
-    if (adv.lsfg_flow_pct > 0u) atomic_store_explicit(&g_live_lsfg_flow, adv.lsfg_flow_pct, memory_order_release);
-    atomic_store_explicit(&g_live_lsfg_paused, adv.pause_lsfg ? 1 : 0, memory_order_release);
-    atomic_store_explicit(&g_live_thermal_lvl, adv.thermal_level, memory_order_release);
-    atomic_store_explicit(&g_live_mem_press, adv.mem_pressure, memory_order_release);
-}
-
-uint32_t vka_hal_live_lsfg_flow_pct(void) {
-    uint32_t f = atomic_load_explicit(&g_live_lsfg_flow, memory_order_acquire);
-    return f ? f : vka_hal_recommended_flow_pct();
-}
-
-int vka_hal_live_lsfg_paused(void) {
-    return atomic_load_explicit(&g_live_lsfg_paused, memory_order_acquire) ? 1 : 0;
-}
-
-uint8_t vka_hal_live_thermal(void) {
-    return (uint8_t)atomic_load_explicit(&g_live_thermal_lvl, memory_order_acquire);
 }
 
 const char *vka_hal_backend_name(void) {
