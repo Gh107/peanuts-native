@@ -638,6 +638,154 @@ pub unsafe extern "C" fn pn_vkb_hal_auto_log(
     }
 }
 
+/// Facts handed from `vka_dev.c` (or `c_shader/stubs.c`) to `replay_shaders.rs::vka_shader_open`.
+#[repr(C)]
+pub struct PnVkbShaderFacts {
+    pub flags: u32,
+    pub subgroup_size: u32,
+    pub subgroup_min: u32,
+    pub subgroup_max: u32,
+    pub subgroup_stages: u32,
+    pub subgroup_req_stages: u32,
+    pub subgroup_ops: u32,
+    pub shared_memory: u32,
+    pub compute_invocations: u32,
+    pub task_invocations: u32,
+    pub mesh_invocations: u32,
+    pub max_vertex_out_components: u32,
+    pub max_fragment_in_components: u32,
+    pub one_lane_count: u32,
+    pub centroid_count: u32,
+    pub one_lane: *const u64,
+    pub centroid: *const u64,
+    pub chain: *const c_char,
+    pub vk_chain: *const c_char,
+    pub abi: *const c_char,
+    pub ub_align: u64,
+    pub decode: Option<unsafe extern "C" fn(*mut c_void, usize, *const c_void, usize) -> usize>,
+    pub compat: Option<unsafe extern "C" fn(*const c_char) -> c_int>,
+}
+
+/// Returns total device RAM in MiB rounded to nearest MiB, defaulting to `8192` if unavailable.
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_ram_total_mb() -> u32 {
+    let kb = rt_gpu_hal::live::pn_hal_memory_sample(false).total >> 10;
+    if kb != 0 {
+        ((kb + 512) >> 10) as u32
+    } else {
+        8192
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkMemType {
+    property_flags: u32,
+    heap_index: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct VkMemHeap {
+    size: u64,
+    flags: u32,
+    pad: u32,
+}
+
+#[repr(C)]
+struct VkMemProps {
+    type_count: u32,
+    types: [VkMemType; 32],
+    heap_count: u32,
+    heaps: [VkMemHeap; 16],
+}
+
+const _: () = assert!(size_of::<VkMemProps>() == 520);
+
+/// Returns the first Vulkan memory type index matching `bits`, containing all `want` flags and no
+/// `avoid` flags, or `u32::MAX` if none matches (`vka_dev.c`).
+///
+/// # Safety
+///
+/// `mem_props` must be null or point to a valid `VkPhysicalDeviceMemoryProperties`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_mem_type(
+    mem_props: *const c_void,
+    bits: u32,
+    want: u32,
+    avoid: u32,
+) -> u32 {
+    if mem_props.is_null() {
+        return u32::MAX;
+    }
+    // SAFETY: `VkMemProps` matches `VkPhysicalDeviceMemoryProperties`.
+    let mp = unsafe { &*mem_props.cast::<VkMemProps>() };
+    let count = (mp.type_count as usize).min(mp.types.len());
+    for (i, t) in mp.types[..count].iter().enumerate() {
+        let flags = t.property_flags;
+        if (bits >> i) & 1 != 0 && (flags & want) == want && (flags & avoid) == 0 {
+            return i as u32;
+        }
+    }
+    u32::MAX
+}
+
+struct AfterEntry {
+    fence: u64,
+    run: unsafe extern "C" fn(*mut c_void),
+    arg: *mut c_void,
+}
+
+// SAFETY: deferred destruction callbacks are explicitly scheduled across the completion thread.
+unsafe impl Send for AfterEntry {}
+
+static AFTER_HAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AFTER_QUEUE: std::sync::Mutex<Vec<AfterEntry>> = std::sync::Mutex::new(Vec::new());
+
+/// Queues a deferred callback to execute once `done >= fence` (`vka_dev.c` `vka_after`).
+///
+/// # Safety
+///
+/// `run(arg)` must be safe to call once on the draining thread after `fence` completes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pn_vkb_after_push(
+    fence: u64,
+    run: Option<unsafe extern "C" fn(*mut c_void)>,
+    arg: *mut c_void,
+) {
+    let Some(run) = run else { return };
+    let mut q = AFTER_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    q.push(AfterEntry { fence, run, arg });
+    AFTER_HAS.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Drains and invokes all deferred callbacks with `fence <= done` outside the queue lock
+/// (`vka_dev.c` `vka_after_drain`).
+#[unsafe(no_mangle)]
+pub extern "C" fn pn_vkb_after_drain(done: u64) {
+    if !AFTER_HAS.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let ready: Vec<AfterEntry> = {
+        let mut q = AFTER_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut run = Vec::new();
+        let mut i = 0;
+        while i < q.len() {
+            if q[i].fence <= done {
+                run.push(q.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        AFTER_HAS.store(!q.is_empty(), std::sync::atomic::Ordering::Release);
+        run
+    };
+    for entry in ready {
+        // SAFETY: caller guaranteed `entry.run(entry.arg)` is valid once `entry.fence <= done`.
+        unsafe { (entry.run)(entry.arg) };
+    }
+}
+
 /// Probes whether an unadvertised placed memory map (`VK_EXT_map_memory_placed`) works on this
 /// device by mapping a 64 KiB host-visible, coherent allocation into reserved anonymous memory
 /// (`vka_dev.c`). Returns `1` if the driver maps it at the requested address and reads back writes,
@@ -665,26 +813,6 @@ pub unsafe extern "C" fn pn_vkb_placed_probe(
     }
     #[cfg(unix)]
     {
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct MemType {
-            property_flags: u32,
-            heap_index: u32,
-        }
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct MemHeap {
-            size: u64,
-            flags: u32,
-            pad: u32,
-        }
-        #[repr(C)]
-        struct MemProps {
-            type_count: u32,
-            types: [MemType; 32],
-            heap_count: u32,
-            heaps: [MemHeap; 16],
-        }
         #[repr(C)]
         struct AllocInfo {
             s_type: i32,
@@ -715,7 +843,6 @@ pub unsafe extern "C" fn pn_vkb_placed_probe(
             memory: u64,
         }
         const _: () = {
-            assert!(size_of::<MemProps>() == 520);
             assert!(size_of::<AllocInfo>() == 32);
             assert!(size_of::<PlacedInfo>() == 24);
             assert!(size_of::<MapInfo>() == 48);
@@ -726,26 +853,23 @@ pub unsafe extern "C" fn pn_vkb_placed_probe(
         else {
             return 0;
         };
-        let mut mp = std::mem::MaybeUninit::<MemProps>::zeroed();
+        let mut mp = std::mem::MaybeUninit::<VkMemProps>::zeroed();
         // SAFETY: `mp` matches `VkPhysicalDeviceMemoryProperties`.
         let mp = unsafe {
             get_mem_props(physical, mp.as_mut_ptr().cast());
             mp.assume_init()
         };
         let hv_hc = 2u32 | 4u32;
-        let count = (mp.type_count as usize).min(mp.types.len());
-        let Some(mem_type) = mp.types[..count]
-            .iter()
-            .position(|t| (t.property_flags & hv_hc) == hv_hc)
-        else {
+        let mem_type = unsafe { pn_vkb_mem_type((&raw const mp).cast(), u32::MAX, hv_hc, 0) };
+        if mem_type == u32::MAX {
             return 0;
-        };
+        }
         let n: u64 = 64 << 10;
         let mai = AllocInfo {
             s_type: 5,
             next: std::ptr::null(),
             size: n,
-            mem_type: mem_type as u32,
+            mem_type,
         };
         let mut mem: u64 = 0;
         // SAFETY: valid device and allocation struct.
@@ -1056,5 +1180,64 @@ mod tests {
             );
             assert_eq!(SAW.get(), 1 | 2 | 4 | 8);
         }
+    }
+
+    #[test]
+    fn mem_type_respects_bits_want_and_avoid() {
+        // SAFETY: null pointer returns u32::MAX without dereferencing.
+        assert_eq!(
+            unsafe { pn_vkb_mem_type(std::ptr::null(), u32::MAX, 2, 0) },
+            u32::MAX
+        );
+        let mut mp = VkMemProps {
+            type_count: 3,
+            types: [VkMemType {
+                property_flags: 0,
+                heap_index: 0,
+            }; 32],
+            heap_count: 0,
+            heaps: [VkMemHeap {
+                size: 0,
+                flags: 0,
+                pad: 0,
+            }; 16],
+        };
+        mp.types[0].property_flags = 1 | 2 | 4 | 8;
+        mp.types[1].property_flags = 2 | 4;
+        mp.types[2].property_flags = 1;
+        // SAFETY: valid local VkMemProps.
+        unsafe {
+            let p = (&raw const mp).cast();
+            assert_eq!(pn_vkb_mem_type(p, 0b111, 2 | 4, 8), 1);
+            assert_eq!(pn_vkb_mem_type(p, 0b101, 2 | 4, 8), u32::MAX);
+            assert_eq!(pn_vkb_mem_type(p, 0b110, 1, 0), 2);
+        }
+    }
+
+    #[test]
+    fn after_queue_drains_ready_entries_outside_lock() {
+        use std::sync::atomic::AtomicU64;
+        static SUM: AtomicU64 = AtomicU64::new(0);
+        unsafe extern "C" fn record(arg: *mut c_void) {
+            SUM.fetch_add(arg as usize as u64, Relaxed);
+        }
+        SUM.store(0, Relaxed);
+        // SAFETY: plain integer tags cast through arg, executed only by drain below.
+        unsafe {
+            pn_vkb_after_push(5, Some(record), 10 as *mut c_void);
+            pn_vkb_after_push(2, Some(record), 3 as *mut c_void);
+            pn_vkb_after_push(9, None, std::ptr::null_mut());
+        }
+        pn_vkb_after_drain(1);
+        assert_eq!(SUM.load(Relaxed), 0);
+        pn_vkb_after_drain(2);
+        assert_eq!(SUM.load(Relaxed), 3);
+        pn_vkb_after_drain(5);
+        assert_eq!(SUM.load(Relaxed), 13);
+    }
+
+    #[test]
+    fn ram_total_mb_is_nonzero() {
+        assert!(pn_vkb_ram_total_mb() > 0);
     }
 }

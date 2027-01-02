@@ -66,8 +66,12 @@ def unpacked(to: Path) -> Path:
 
 
 def shaders(tree: Path, tmp: Path) -> str:
-    """The C to build: the stand-ins, vka_shader.c and what is asked of it"""
-    return ''.join(f'#include "{p}"\n' for p in (HERE / 'stubs.c', tmp / 'vk/vka_shader.c', HERE / 'inputs.c'))
+    """The C to build: the stand-ins, vka_shader.c (when present) and what is asked of it"""
+    parts = [HERE / 'stubs.c']
+    if (tmp / 'vk/vka_shader.c').exists():
+        parts.append(tmp / 'vk/vka_shader.c')
+    parts.append(HERE / 'inputs.c')
+    return ''.join(f'#include "{p}"\n' for p in parts)
 
 
 def run(tree: Path, lib: Path, tmp: Path, trace: int | None, new: bool = False, sources=shaders, configurations: int = CONFIGURATIONS,

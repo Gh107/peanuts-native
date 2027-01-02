@@ -74,6 +74,9 @@ void vka_pso_facts(uint32_t *out, uint8_t uuid[16], const unsigned char **seed, 
     memcpy(uuid, V.props.pipelineCacheUUID, 16); *seed = dm_vk_prewarm_seed; *seed_len = dm_vk_prewarm_seed_len;
 }
 void pn_vkb_pool_ready(void) {}
+uint64_t pn_vkb_pool_set(void) { return pool_slots ? 7001u : 0u; }
+uint32_t pn_vkb_pool_slots(uint32_t binding) { (void)binding; return pool_slots; }
+uint32_t pn_vkb_pool_reads_flags(void) { return pool_flags; }
 uint64_t pn_vkb_pool_layout(void) { return pool_slots ? 7001u : 0u; }
 uint64_t pn_vkb_pool_reads_layout(void) { return pool_flags ? 7002u : 0u; }
 #endif

@@ -124,3 +124,13 @@ function	vka_shlib_check_all			moved	crates/rt-vk-backend/src/diag/host/replay_s
 function	vka_static			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::vka_static	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness asks the old C and this one for the same shaders of the same libraries, every module, answer and log line compared
 function	words_of			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::words_of	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	the harness asks the old C and this one for the same shaders of the same libraries, every module, answer and log line compared
 branch	if (SHADER_CFG_GET(shlib_check, false) && !atomic_flag_test_and_set(&checked))	lib_load		moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::library	tests/test_pso_c_shader.py::test_the_librarys_check_and_the_saved_stages	DM_VK_SHLIB_CHECK: one pass, however often the library is asked for
+function	shader_str			gone			replaced by vka_rt_str(PnConfigStrId::Shlib/ShlibMods as u32) in replay_shaders.rs::vka_shader_lib_open
+function	module_log			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::module_log	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	module_red			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::module_red	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	module_pool			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::module_pool	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	module_table			gone			replaced by pn_pso_vka_tabpool_record directly in replay_shaders.rs::module_open
+function	module_open			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::module_open	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	vka_shader_lib_open			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::vka_shader_lib_open	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	shader_scaled			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::shader_scaled	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	shader_constants			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::shader_constants	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c
+function	vka_shader_open			moved	crates/rt-vk-backend/src/diag/host/replay_shaders.rs::vka_shader_open	tests/test_pso_c_shader.py::test_todays_c_makes_the_old_sums	retired with vka_shader.c

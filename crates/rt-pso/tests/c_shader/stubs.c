@@ -128,7 +128,7 @@ static VkResult VKAPI_CALL bind_memory(VkDevice d, VkBuffer b, VkDeviceMemory m,
 static VkResult VKAPI_CALL map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize n, VkMemoryMapFlags f, void **p) { (void)d; (void)m; (void)o; (void)n; (void)f; *p = calloc(1, 8u << 20); return VK_SUCCESS; }
 #ifdef NEW   // what the Rust asks the replay for (rt-vk-backend diag/host/replay_shaders.rs), and its log lines
 void *vka_fn(const char *name) { VKA_DEVICE_FNS(VKA_NAMED) return NULL; }
-PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){.device = V.dev}; }
+PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){.device = V.dev, .storage_align = V.sb_align, .game = DM_GAME_ID}; }
 ssize_t write(int f, const void *p, size_t n) {
     const char *line = p;
     if (f == 2 && ((n > 10 && !memcmp(line, "[dm] [vk] ", 10)) || (n > 15 && !memcmp(line, "[dm] [RED] vk: ", 15)))) {
@@ -203,3 +203,44 @@ size_t ZSTD_decompress(void *out, size_t n, const void *in, size_t stored) {   /
     memcpy(out, (const char *)in + 4, n);
     return n;
 }
+#ifdef NEW
+#include "vka_abi_compat.h"
+#include "nvn/dmsh_chain.h"
+#include "nvn/dmsh_chain_vk.h"
+#include "pn_vk_backend.h"
+#ifndef PIPELINES
+#define VKA_STUB_SLOT_SH(f) if (!strcmp(name, #f)) return (void *)&vk.f;
+void *vka_fn_slot(const char *name) { VKA_INSTANCE_FNS(VKA_STUB_SLOT_SH) VKA_DEVICE_FNS(VKA_STUB_SLOT_SH) return NULL; }
+void pn_vkb_pool_ready(void) { pool_ready = 1; }
+uint64_t pn_vkb_pool_set(void) { return (pool_ready && pool_slots) ? 7001u : 0u; }
+uint32_t pn_vkb_pool_slots(uint32_t binding) { (void)binding; return pool_ready ? pool_slots : 0u; }
+uint32_t pn_vkb_pool_reads_flags(void) { return pool_flags; }
+#endif
+void vka_shader_facts(PnVkbShaderFacts *out) {
+    if (!out) return;
+    out->flags = (V.geom ? 1u : 0u) | (V.tess ? 2u : 0u) | (V.task ? 4u : 0u) | (V.mesh ? 8u : 0u)
+               | (V.memu ? 16u : 0u) | (V.clip_dist ? 32u : 0u) | (V.demote ? 64u : 0u) | (V.multi_vp ? 128u : 0u);
+    out->subgroup_size = V.subgroup_size;
+    out->subgroup_min = V.subgroup_min;
+    out->subgroup_max = V.subgroup_max;
+    out->subgroup_stages = V.subgroup_stages;
+    out->subgroup_req_stages = V.subgroup_req_stages;
+    out->subgroup_ops = V.subgroup_ops;
+    out->shared_memory = V.props.limits.maxComputeSharedMemorySize;
+    out->compute_invocations = V.props.limits.maxComputeWorkGroupInvocations;
+    out->task_invocations = V.task_inv;
+    out->mesh_invocations = V.mesh_inv;
+    out->max_vertex_out_components = V.props.limits.maxVertexOutputComponents;
+    out->max_fragment_in_components = V.props.limits.maxFragmentInputComponents;
+    out->one_lane = g_profile.subgroup_one_lane;
+    out->centroid = g_profile.centroid_input;
+    out->one_lane_count = DM_GAME_NSUBGROUP_ONE_LANE;
+    out->centroid_count = DM_GAME_NCENTROID_INPUT;
+    out->chain = DMSH_CHAIN;
+    out->vk_chain = DMSH_VK_CHAIN;
+    out->abi = DMSH_VK_ABI;
+    out->ub_align = V.ub_align;
+    out->decode = ZSTD_decompress;
+    out->compat = vka_abi_compat_of;
+}
+#endif

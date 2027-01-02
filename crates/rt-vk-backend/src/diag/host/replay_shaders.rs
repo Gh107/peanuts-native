@@ -2,44 +2,75 @@
 // Copyright (C) 2026 davdxpx
 //! The replay's shaders: the entries of the libraries played (rt-pso `played.rs`) as shaders with their modules
 //! (`pipeline/shaders.rs`, `pipeline/modules.rs`), and NVN programs resolved to one shader per stage. Modules are made at
-//! a program's first draw (the submit thread), not at `nvnProgramSetShaders`. What the modules are told of the device and
-//! the game's profile, and what the library played must be made with, `vka_shader.c` hands over.
+//! a program's first draw (the submit thread), not at `nvnProgramSetShaders`.
 
 use super::replay::*;
 use super::vk::*;
 use super::{lock, put, red, say, text};
+use crate::diag::PnVkbShaderFacts;
 use crate::exec::copies::PnVkbScratch;
 use crate::exec::instance::VKA_BAD_MISSING;
 use crate::exec::meshes::{PN_VKB_MEMU_KEY_CS, PN_VKB_MEMU_KEY_GL, PN_VKB_MEMU_KEY_VS};
 use crate::pipeline::describe::PnVkbPipelineShader;
+use crate::pipeline::driver::{PnVkbModuleDevice, pn_vkb_modules_install};
 use crate::pipeline::layouts::PnVkbLayout;
 use crate::pipeline::modules::{pn_vkb_module, pn_vkb_modules_floated};
 use crate::pipeline::shaders::{
-    PnVkbProgramShaders, PnVkbReplayShader, pn_vkb_program_find, pn_vkb_program_put,
-    pn_vkb_program_release, pn_vkb_shader_make, pn_vkb_shader_remap, pn_vkb_shaders_declaring,
+    PnVkbConstants, PnVkbProgramShaders, PnVkbReplayShader, PnVkbShaderHost, pn_vkb_program_find,
+    pn_vkb_program_put, pn_vkb_program_release, pn_vkb_shader_make, pn_vkb_shader_remap,
+    pn_vkb_shaders_declaring, pn_vkb_shaders_open,
 };
 use rt_config::PnConfigStrId;
+use rt_gpu_hal::PnBackendDefaults;
+use rt_gpu_hal::hal::PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP;
 use rt_ir::objects::PnNvnProgram;
-use rt_pso::module::host::Few;
+use rt_pso::module::host::{Few, PnModuleHost};
 use rt_pso::module::library::{
     BASE, CS, DUAL, Entry, FS, MS, SHUFFLE_LDS, STAGES, Shader, TCS, TS, VS,
 };
 use rt_pso::module::{
     PN_MODULE_COMPUTE_FORM, PN_MODULE_LIBRARY, PN_MODULE_OUTPUTS, PN_MODULE_TEXTURES, PnModuleMade,
-    PnModuleRecipe, PnModuleShader, maker, pn_module_compute_variant, pn_module_words,
+    PnModuleRecipe, PnModuleShader, maker, pn_module_compute_variant, pn_module_open,
+    pn_module_words,
 };
-use rt_pso::played::{played, pn_played_game, pn_played_handles, pn_played_id, pn_played_path};
+use rt_pso::played::{
+    PnPlayedSource, played, pn_played_game, pn_played_handles, pn_played_id, pn_played_open,
+    pn_played_path,
+};
+use rt_pso::relay_cache::{PN_PSO_INIT_CLIP_DIST, PN_PSO_INIT_DEMOTE_KILL};
 use rt_pso::{View, pn_shlib_stage_keys};
+use rt_texture::res_scale::PN_TEX_RS_ONE;
 use std::ffi::{c_char, c_int, c_void};
-use std::mem::MaybeUninit;
+use std::mem::{MaybeUninit, offset_of, size_of};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock};
 
 unsafe extern "C" {
-    // vka_shader.c
-    safe fn vka_shader_lib_open() -> c_int;
+    // vka_dev.c (or c_shader/stubs.c)
+    fn vka_fn_slot(name: *const c_char) -> *mut *mut c_void;
+    fn vka_shader_facts(out: *mut PnVkbShaderFacts);
+    // texture/pool.rs (overridden by c_shader/stubs.c and c_pipeline/stubs.c)
+    safe fn pn_vkb_pool_ready();
+    safe fn pn_vkb_pool_set() -> u64;
+    safe fn pn_vkb_pool_slots(binding: u32) -> u32;
+    safe fn pn_vkb_pool_reads_flags() -> u32;
+    // vka_hal.c / rt-pso / tf.rs
+    fn vka_hal_defaults() -> *const PnBackendDefaults;
+    safe fn vka_hal_quirks() -> u32;
+    fn pn_pso_vka_tabpool_record(record: *mut c_void);
+    fn pn_pso_memu_fs_flat(
+        words: *const u32,
+        count: usize,
+        out_count: *mut usize,
+        why: *mut c_char,
+        why_len: usize,
+    ) -> *mut u32;
+    fn vka_tf_words(key: u64, words: *const u32, count: usize, out_count: *mut usize) -> *mut u32;
+    // vka_resscale.inc (or c_shader/stubs.c)
+    static vka_rs_q: u32;
+    static vka_rs_sh: [u32; 3];
     // memu.rs
     safe fn vka_memu_by_key(key: u64) -> *mut PnVkbReplayShader;
     // replay_pipelines.rs
@@ -56,6 +87,216 @@ unsafe extern "C" {
     fn pn_nvn_ctl_lens(control: *const c_void, control_len: *mut u32, code_len: *mut u32);
     // the host's plat
     fn plat_mem_read(at: u64, out: *mut c_void, n: usize) -> c_int;
+}
+
+/// `vka_shader_facts` bit flags (`vka_dev.c`).
+const SHADER_FACT_GEOM: u32 = 1 << 0;
+const SHADER_FACT_TESS: u32 = 1 << 1;
+const SHADER_FACT_TASK: u32 = 1 << 2;
+const SHADER_FACT_MESH: u32 = 1 << 3;
+const SHADER_FACT_MEMU: u32 = 1 << 4;
+const SHADER_FACT_CLIP_DIST: u32 = 1 << 5;
+const SHADER_FACT_DEMOTE: u32 = 1 << 6;
+const SHADER_FACT_MULTI_VP: u32 = 1 << 7;
+
+/// `VKA_POOL_FB_SET`, `VKA_POOL_FB_BINDING` (`vka.h`).
+const VKA_POOL_FB_SET: u32 = 2;
+const VKA_POOL_FB_BINDING: u32 = 0;
+
+// ABI checks formerly asserted in `vka_shader.c`.
+const _: () = {
+    assert!(size_of::<PnVkbReplayShader>() == 288);
+    assert!(offset_of!(PnVkbReplayShader, c1) == 64);
+    assert!(offset_of!(PnVkbReplayShader, c1_size) == 88);
+    assert!(offset_of!(PnVkbReplayShader, refused) == 96);
+    assert!(offset_of!(PnVkbReplayShader, mesh) == 104);
+    assert!(offset_of!(PnVkbReplayShader, mesh_form) == 112);
+    assert!(offset_of!(PnVkbReplayShader, hash) == 120);
+    assert!(offset_of!(PnVkbReplayShader, fetches) == 128);
+    assert!(offset_of!(PnVkbReplayShader, formats) == 180);
+    assert!(offset_of!(PnVkbReplayShader, declared_views) == 280);
+    assert!(offset_of!(PnVkbReplayShader, scales) == 281);
+    assert!(offset_of!(PnVkbReplayShader, atomics_stage) == 282);
+    assert!(size_of::<PnVkbConstants>() == 24);
+    assert!(offset_of!(PnVkbConstants, bytes) == 8);
+    assert!(size_of::<PnVkbProgramShaders>() == 72);
+    assert!(offset_of!(PnVkbProgramShaders, bad) == 64);
+    assert!(PN_PSO_INIT_CLIP_DIST == 8);
+    assert!(PN_PSO_INIT_DEMOTE_KILL == 16);
+    assert!(PN_TEX_RS_ONE == 4);
+    assert!(VKA_POOL_FB_SET == 2);
+    assert!(VKA_POOL_FB_BINDING == 0);
+};
+
+fn shader_facts() -> PnVkbShaderFacts {
+    let mut f = MaybeUninit::<PnVkbShaderFacts>::zeroed();
+    // SAFETY: `vka_shader_facts` fills every field of `f`.
+    unsafe {
+        vka_shader_facts(f.as_mut_ptr());
+        f.assume_init()
+    }
+}
+
+unsafe extern "C" fn module_log(line: *const c_char) {
+    // SAFETY: NUL-terminated log line from `rt-pso`.
+    let line = unsafe { text(line) };
+    say!("{line}");
+}
+
+unsafe extern "C" fn module_red(line: *const c_char) {
+    // SAFETY: NUL-terminated log line from `rt-pso`.
+    let line = unsafe { text(line) };
+    red!("{line}");
+}
+
+unsafe extern "C" fn module_pool(reads: *mut bool) -> u32 {
+    pn_vkb_pool_ready();
+    if !reads.is_null() {
+        // SAFETY: `reads` is writable per contract.
+        unsafe { reads.write(pn_vkb_pool_reads_flags() != 0) };
+    }
+    if pn_vkb_pool_set() != 0 {
+        pn_vkb_pool_slots(0)
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn shader_scaled() -> bool {
+    // SAFETY: `vka_rs_q` is an atomic/global scale denominator (4 = 1x).
+    unsafe { vka_rs_q != PN_TEX_RS_ONE }
+}
+
+static SHADER_UB_ALIGN: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" fn shader_constants(bytes: *const u8, n: u64, out: *mut PnVkbConstants) -> bool {
+    let align = SHADER_UB_ALIGN.load(Acquire);
+    // SAFETY: `PnVkbConstants` has the same layout as `PnVkbScratch`, and `bytes`/`out` are valid.
+    unsafe {
+        if bytes.is_null() || out.is_null() || vka_static(n, align, out.cast()) == 0 {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(bytes, (*out).bytes, n as usize);
+        true
+    }
+}
+
+fn module_open(f: &PnVkbShaderFacts) {
+    // SAFETY: pointers in `f` and host callbacks live for the process.
+    unsafe {
+        let host = PnModuleHost {
+            subgroup_size: f.subgroup_size,
+            subgroup_min: f.subgroup_min,
+            subgroup_max: f.subgroup_max,
+            subgroup_stages: f.subgroup_stages,
+            subgroup_req_stages: f.subgroup_req_stages,
+            subgroup_ops: f.subgroup_ops,
+            shared_memory: f.shared_memory,
+            geometry: (f.flags & SHADER_FACT_GEOM) != 0,
+            tessellation: (f.flags & SHADER_FACT_TESS) != 0,
+            task: (f.flags & SHADER_FACT_TASK) != 0,
+            mesh: (f.flags & SHADER_FACT_MESH) != 0,
+            mesh_compute: (f.flags & SHADER_FACT_MEMU) != 0,
+            compute_invocations: f.compute_invocations,
+            task_invocations: f.task_invocations,
+            mesh_invocations: f.mesh_invocations,
+            texel_atomics: (vka_hal_quirks() & PN_QUIRK_MALI_TEXEL_ATOMIC_WRAP) != 0,
+            cfg: vka_rt_cfg(),
+            defaults: vka_hal_defaults(),
+            one_lane: f.one_lane,
+            one_lane_count: f.one_lane_count,
+            centroid: f.centroid,
+            centroid_count: f.centroid_count,
+            decode: f.decode,
+            pool: Some(module_pool),
+            table_record: Some(pn_pso_vka_tabpool_record),
+            flat_inputs: Some(pn_pso_memu_fs_flat),
+            capture: Some(vka_tf_words),
+            log: Some(module_log),
+            red: Some(module_red),
+        };
+        pn_module_open(&host);
+    }
+}
+
+fn vka_shader_lib_open() -> c_int {
+    let f = shader_facts();
+    let dev = vka_replay_device();
+    // SAFETY: config strings, chain strings, and `f.compat` remain valid for the call.
+    unsafe {
+        let from = PnPlayedSource {
+            folder: dm_module_dir(),
+            file: vka_rt_str(PnConfigStrId::Shlib as u32),
+            mods: vka_rt_str(PnConfigStrId::ShlibMods as u32),
+            chain: f.chain,
+            vk_chain: f.vk_chain,
+            abi: f.abi,
+            game: dev.game,
+            compat: f.compat,
+            buffer_align: dev.storage_align,
+        };
+        c_int::from(pn_played_open(&from))
+    }
+}
+
+/// Initializes module rewriting and shader host callbacks once the device and its limits are known
+/// (`vka_dev.c` / `c_shader/inputs.c`).
+#[unsafe(no_mangle)]
+extern "C" fn vka_shader_open(has_int64: c_int) {
+    let f = shader_facts();
+    SHADER_UB_ALIGN.store(f.ub_align, Release);
+    module_open(&f);
+    // SAFETY: config pointer is null or valid for the process.
+    let cfg = unsafe { vka_rt_cfg().as_ref() };
+    let mut fold = cfg.map_or(1, |c| c.shader.fold);
+    if (f.flags & SHADER_FACT_CLIP_DIST) == 0 {
+        fold |= PN_PSO_INIT_CLIP_DIST;
+    }
+    let demote = (f.flags & SHADER_FACT_DEMOTE) != 0;
+    if demote {
+        fold |= PN_PSO_INIT_DEMOTE_KILL;
+    }
+    let relay = cfg.map_or(0, |c| c.shader.pool_relay);
+    let lower64 = cfg.map_or(-1, |c| c.shader.i64_addr_lower);
+    let views = cfg.map_or(-1, |c| c.shader.img_decl);
+    let claims = cfg.is_none_or(|c| c.shader.gs_claim);
+    // SAFETY: `vka_hal_defaults`, `vka_fn_slot`, and replay device stay valid.
+    unsafe {
+        let d = PnVkbModuleDevice {
+            device: vka_replay_device().device,
+            report_set: VKA_POOL_FB_SET,
+            report_binding: VKA_POOL_FB_BINDING,
+            report: pn_vkb_pool_reads_flags(),
+            max_vertex_out_components: f.max_vertex_out_components,
+            max_fragment_in_components: f.max_fragment_in_components,
+            relay,
+            fold,
+            demote,
+            int64: has_int64 != 0,
+            lower64,
+        };
+        pn_vkb_modules_install(
+            &d,
+            vka_fn_slot(c"vkCreateShaderModule".as_ptr()).cast(),
+            vka_fn_slot(c"vkDestroyShaderModule".as_ptr()).cast(),
+        );
+        let default_img_decl = vka_hal_defaults().as_ref().is_some_and(|d| d.img_decl);
+        let declared_views = if views >= 0 {
+            views != 0
+        } else {
+            default_img_decl
+        };
+        let sh = PnVkbShaderHost {
+            multi_viewport: (f.flags & SHADER_FACT_MULTI_VP) != 0,
+            mesh_compute: (f.flags & SHADER_FACT_MEMU) != 0,
+            declared_views,
+            claims,
+            scaled: Some(shader_scaled),
+            scale_counts: (&raw const vka_rs_sh).cast(),
+            constants: Some(shader_constants),
+        };
+        pn_vkb_shaders_open(&sh);
+    }
 }
 
 /// `vka_texmod_key`: the library variant, the vertex inputs and colour outputs retyped as uint and as int, the folded GL

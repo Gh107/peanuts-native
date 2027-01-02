@@ -10,6 +10,8 @@
 #include "vka_compwake.h"
 #include "vk_android.h"   // vka_guest_enabled
 #include "vka_hal.h"
+#include "../nvn/dmsh_chain.h"
+#include "vka_abi_compat.h"
 #include "../../include/pn_memory.h"   // the upload batches' staging cap under the HAL's advice (pn_mem_up_cap, crates/rt-memory trim.rs)
 #include "../../include/pn_scheduler.h"
 #include "../../include/pn_vk_backend.h"   // the ring of timeline values the host signals (tlsig.rs)
@@ -66,6 +68,39 @@ void vka_pso_facts(uint32_t *out, uint8_t uuid[16], const unsigned char **seed, 
     *seed = dm_vk_prewarm_seed;
     *seed_len = dm_vk_prewarm_seed_len;
 }
+void vka_shader_facts(PnVkbShaderFacts *out) {
+    if (!out) return;
+    out->flags = (V.geom ? 1u : 0u) | (V.tess ? 2u : 0u) | (V.task ? 4u : 0u) | (V.mesh ? 8u : 0u) | (V.memu ? 16u : 0u) | (V.clip_dist ? 32u : 0u) | (V.demote ? 64u : 0u) | (V.multi_vp ? 128u : 0u);
+    out->subgroup_size = V.subgroup_size;
+    out->subgroup_min = V.subgroup_min;
+    out->subgroup_max = V.subgroup_max;
+    out->subgroup_stages = V.subgroup_stages;
+    out->subgroup_req_stages = V.subgroup_req_stages;
+    out->subgroup_ops = V.subgroup_ops;
+    out->shared_memory = V.props.limits.maxComputeSharedMemorySize;
+    out->compute_invocations = V.props.limits.maxComputeWorkGroupInvocations;
+    out->task_invocations = V.task_inv;
+    out->mesh_invocations = V.mesh_inv;
+    out->max_vertex_out_components = V.props.limits.maxVertexOutputComponents;
+    out->max_fragment_in_components = V.props.limits.maxFragmentInputComponents;
+#ifdef DM_RUNTIME_PROFILE
+    out->one_lane = g_profile.subgroup_one_lane;
+    out->centroid = g_profile.centroid_input;
+#else
+    static const uint64_t one_lane[] = DM_GAME_SUBGROUP_ONE_LANE;
+    static const uint64_t centroid[] = DM_GAME_CENTROID_INPUT;
+    out->one_lane = one_lane;
+    out->centroid = centroid;
+#endif
+    out->one_lane_count = DM_GAME_NSUBGROUP_ONE_LANE;
+    out->centroid_count = DM_GAME_NCENTROID_INPUT;
+    out->chain = DMSH_CHAIN;
+    out->vk_chain = DMSH_VK_CHAIN;
+    out->abi = DMSH_VK_ABI;
+    out->ub_align = V.ub_align;
+    out->decode = ZSTD_decompress;
+    out->compat = vka_abi_compat_of;
+}
 vka_fns vk;
 vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
 void *vka_fn(const char *name) { VKA_INSTANCE_FNS(VKA_NAMED) VKA_DEVICE_FNS(VKA_NAMED) return NULL; }   // the table's function of that name as it is now, and the device, for rt-vk-backend diag/host
@@ -73,16 +108,8 @@ PnVkbReplayDevice vka_replay_device(void) { return (PnVkbReplayDevice){V.pd, V.d
 static int g_state;   // 0 not tried, 1 up, -1 failed
 static int g_fault_on;   // VK_EXT_device_fault enabled (fault_report)
 static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
-uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
-    for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++)
-        if ((bits >> i & 1) && (V.memp.memoryTypes[i].propertyFlags & want) == want && !(V.memp.memoryTypes[i].propertyFlags & avoid)) return i;
-    return UINT32_MAX;
-}
+uint32_t vka_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) { return pn_vkb_mem_type(&V.memp, bits, want, avoid); }
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) { for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1; return 0; }
-static uint32_t read_ram_total_mb(void) {
-    uint64_t kb = pn_hal_memory_sample(false).total >> 10;
-    return kb ? (uint32_t)((kb + 512) >> 10) : 8192u;
-}
 static void *completion_main(void *arg);
 static void tl_host_init(void);   // "Host-signalled timelines" below
 static VkSemaphore g_cuts;   // the timeline the parts in front of a frame's tail signal (vka_submit_part)
@@ -763,7 +790,7 @@ static int init_once(void) {
         .has_sparse_binding = (int)f2.features.sparseBinding,
         .max_push_constants_size = V.props.limits.maxPushConstantsSize,
         .subgroup_size = V.subgroup_size,
-        .ram_total_mb = read_ram_total_mb(),
+        .ram_total_mb = pn_vkb_ram_total_mb(),
         .has_occlusion_precise = (int)f2.features.occlusionQueryPrecise,
     };
     vka_hal_init_caps(&hal_caps);
@@ -1011,9 +1038,6 @@ uint64_t vka_fence_queued(void) { return __atomic_load_n(&V.tl_queued, __ATOMIC_
 enum { POST_RING = 4096 };
 typedef struct { uint64_t fence; void *ops; int n; void (*run)(void *, int); uint64_t cut; } post_rec;   // cut: see completion_main
 static post_rec g_post[POST_RING];
-typedef struct after_rec { struct after_rec *next; uint64_t fence; void (*fn)(void *); void *arg; } after_rec;
-static after_rec *g_after;
-static int g_after_has;
 static uint64_t g_fence, g_submitted, g_done;
 static uint64_t g_released;   // the last submission the game may go on after though its tail still runs (completion_main); it counts only ahead of g_done
 static pthread_mutex_t g_fmu = PTHREAD_MUTEX_INITIALIZER;
@@ -1098,32 +1122,10 @@ void vka_tail_settle(pthread_mutex_t *held) {   // before a change of texture po
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg) {
     pthread_mutex_lock(&g_fmu);
     if (g_done >= fence) { pthread_mutex_unlock(&g_fmu); fn(arg); return; }
-    after_rec *a = malloc(sizeof *a); *a = (after_rec){g_after, fence, fn, arg}; g_after = a;
-    __atomic_store_n(&g_after_has, 1, __ATOMIC_RELEASE);
+    pn_vkb_after_push(fence, fn, arg);
     pthread_mutex_unlock(&g_fmu);
 }
-void vka_after_drain(void) {
-    if (!__atomic_load_n(&g_after_has, __ATOMIC_ACQUIRE)) return;
-    pthread_mutex_lock(&g_fmu);
-    after_rec *run = NULL, **pp = &g_after;
-    while (*pp) {
-        after_rec *a = *pp;
-        if (a->fence <= g_done) {
-            *pp = a->next;
-            a->next = run;
-            run = a;
-        } else {
-            pp = &a->next;
-        }
-    }
-    __atomic_store_n(&g_after_has, g_after != NULL, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&g_fmu);
-    for (after_rec *a = run, *n; a; a = n) {
-        n = a->next;
-        a->fn(a->arg);
-        free(a);
-    }
-}
+void vka_after_drain(void) { pn_vkb_after_drain(vka_done()); }
 void vka_dev_teardown(void) {
     if (!vka_hung()) {
         pn_vkb_astc_destroy();

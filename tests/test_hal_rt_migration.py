@@ -34,7 +34,6 @@ TRACK_B_C_FILES = (
     "vka_enc.c",
     "vka_mem.c",
     "vka_sparse.c",
-    "vka_shader.c",
     "vka_guest.c",
 )
 
@@ -122,7 +121,6 @@ class HalRtMigrationTests(unittest.TestCase):
             "engine/gfx/vk_android/vka_tex.c",
             "engine/gfx/vk_android/vka_exec.c",
             "engine/gfx/vk_android/vka_mem.c",
-            "engine/gfx/vk_android/vka_shader.c",
             "engine/gfx/vk_android/vka_hal.c",
             "engine/gfx/vk_android/vka_framegen.c",
         ):

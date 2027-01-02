@@ -17,7 +17,7 @@ style = "both"
 usize_is_size_t = true
 
 [export]
-include = ["PnVkbReplayDevice", "PnVkbShadowHost"]   # vka_dev.c gives the first to diag/host, vka_mem.c the second to memory/shadow
+include = ["PnVkbReplayDevice", "PnVkbShadowHost", "PnVkbShaderFacts"]   # vka_dev.c gives the first and third to diag/host, vka_mem.c the second to memory/shadow
 exclude = [
     "nvn_new_serial", "vka_tex_get", "vka_tex_own", "vka_tex_id_img",   # existing replay ABI
     "vka_driver_open", "vka_driver_tag", "vka_driver_notes",   # existing replay ABI

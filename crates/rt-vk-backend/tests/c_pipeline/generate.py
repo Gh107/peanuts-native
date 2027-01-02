@@ -63,11 +63,16 @@ def pipelines(tree: Path, tmp: Path) -> str:
     half = bytearray(changed(game, vk_chain=b'oldest'))
     for at in range(len(half) - len(half) // 3, len(half), 64): half[at] ^= 1
     (tmp / 'half.lib').write_bytes(half)
+    shader = tmp / 'vk/vka_shader.c'
+    has_shader = shader.exists()
     both = []
-    if has_pso:
+    if has_pso and has_shader:
         ours, theirs = ({m[1] for m in STATIC.finditer((tree / VKA / name).read_text(encoding='utf-8'))} for name in ('vka_shader.c', 'vka_pso.c'))
         both = sorted(ours & theirs - {'if'})
-    parts = (SHADERS / 'stubs.c', tmp / 'vk/vka_shader.c', SHADERS / 'inputs.c', HERE / 'stubs.c')
+    parts = [SHADERS / 'stubs.c']
+    if has_shader:
+        parts.append(shader)
+    parts.extend((SHADERS / 'inputs.c', HERE / 'stubs.c'))
     # Its threads run where it waits for them or sleeps, one after another (stubs.c)
     threads = {'pthread_create(t, a, f, p)': 'later(t, f, p, #f)', 'pthread_join(t, r)': 'joined(t)', 'pthread_detach(t)': '0', 'pthread_cond_wait(c, m)': 'waits(c, m, #c)', 'usleep(us)': 'slept((uint64_t)(us) * 1000)', 'fopen(p, m)': 'opens(p, m)', 'pthread_rwlock_wrlock(l)': '({ while (pthread_rwlock_trywrlock(l)) turn_over(); 0; })',
                'pn_mem_total_mb_cached': 'stub_total_mb', 'pn_vkb_cache_start()': '(saver = 1, pn_vkb_cache_start(), saver = 0)'}

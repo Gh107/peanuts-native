@@ -5634,6 +5634,35 @@ typedef struct PnVkbShadowHost {
     void (*guest_write)(void *at, size_t len);
 } PnVkbShadowHost;
 
+/**
+ * Facts handed from `vka_dev.c` (or `c_shader/stubs.c`) to `replay_shaders.rs::vka_shader_open`.
+ */
+typedef struct PnVkbShaderFacts {
+    uint32_t flags;
+    uint32_t subgroup_size;
+    uint32_t subgroup_min;
+    uint32_t subgroup_max;
+    uint32_t subgroup_stages;
+    uint32_t subgroup_req_stages;
+    uint32_t subgroup_ops;
+    uint32_t shared_memory;
+    uint32_t compute_invocations;
+    uint32_t task_invocations;
+    uint32_t mesh_invocations;
+    uint32_t max_vertex_out_components;
+    uint32_t max_fragment_in_components;
+    uint32_t one_lane_count;
+    uint32_t centroid_count;
+    const uint64_t *one_lane;
+    const uint64_t *centroid;
+    const char *chain;
+    const char *vk_chain;
+    const char *abi;
+    uint64_t ub_align;
+    size_t (*decode)(void*, size_t, const void*, size_t);
+    int (*compat)(const char*);
+} PnVkbShaderFacts;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -5978,6 +6007,36 @@ void pn_vkb_hal_auto_log(const PnBackendDefaults *defaults,
                          int32_t driver_id,
                          const char *name,
                          int (*is_set)(const char*));
+
+/**
+ * Returns total device RAM in MiB rounded to nearest MiB, defaulting to `8192` if unavailable.
+ */
+uint32_t pn_vkb_ram_total_mb(void);
+
+/**
+ * Returns the first Vulkan memory type index matching `bits`, containing all `want` flags and no
+ * `avoid` flags, or `u32::MAX` if none matches (`vka_dev.c`).
+ *
+ * # Safety
+ *
+ * `mem_props` must be null or point to a valid `VkPhysicalDeviceMemoryProperties`.
+ */
+uint32_t pn_vkb_mem_type(const void *mem_props, uint32_t bits, uint32_t want, uint32_t avoid);
+
+/**
+ * Queues a deferred callback to execute once `done >= fence` (`vka_dev.c` `vka_after`).
+ *
+ * # Safety
+ *
+ * `run(arg)` must be safe to call once on the draining thread after `fence` completes.
+ */
+void pn_vkb_after_push(uint64_t fence, void (*run)(void*), void *arg);
+
+/**
+ * Drains and invokes all deferred callbacks with `fence <= done` outside the queue lock
+ * (`vka_dev.c` `vka_after_drain`).
+ */
+void pn_vkb_after_drain(uint64_t done);
 
 /**
  * Probes whether an unadvertised placed memory map (`VK_EXT_map_memory_placed`) works on this

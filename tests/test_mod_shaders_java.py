@@ -33,7 +33,7 @@ class Wiring(unittest.TestCase):
     def test_names_agree(self):
         java = read(SRC[0])
         self.assertIn('ENV = "DM_VK_SHLIB_MODS"', java)
-        self.assertIn('PnConfigStrId_ShlibMods', read(REPO / 'engine/gfx/vk_android/vka_shader.c'))
+        self.assertIn('PnConfigStrId::ShlibMods', read(REPO / 'crates/rt-vk-backend/src/diag/host/replay_shaders.rs'))
         self.assertIn('"DM_VK_SHLIB_MODS"', read(REPO / 'crates/rt-config/src/strings.rs'))
         self.assertIn('TOOL = "engine/peanuts/mods/mod_shaders.py"', java)
         self.assertTrue((REPO / 'engine/peanuts/mods/mod_shaders.py').is_file())
