@@ -502,6 +502,204 @@ impl QueueState {
     }
 }
 
+const DEAD_NIL: u32 = u32::MAX;
+
+#[derive(Copy, Clone, Debug)]
+struct DeadNode {
+    view: u64,
+    asp: u8,
+    next: u32,
+}
+
+fn dead_serial_bit(serial: u64) -> u64 {
+    1u64 << ((serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58) & 63)
+}
+
+/// Arena-backed `(serial, view) -> aspect_mask` set with O(1) insert/lookup/remove-by-serial
+/// and a 64-bit Bloom filter for single-instruction negative lookups. Reused across submissions.
+#[derive(Clone, Debug, Default)]
+struct DeadSet {
+    heads: std::collections::HashMap<u64, u32>,
+    nodes: Vec<DeadNode>,
+    free: Vec<u32>,
+    bloom: u64,
+    len: usize,
+}
+
+impl DeadSet {
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn clear(&mut self) {
+        if self.len > 0 || !self.heads.is_empty() {
+            self.heads.clear();
+            self.nodes.clear();
+            self.free.clear();
+            self.bloom = 0;
+            self.len = 0;
+        }
+    }
+
+    fn add(&mut self, key: (u64, u64), asp: u8) {
+        if asp == 0 || key.0 == 0 {
+            return;
+        }
+        self.bloom |= dead_serial_bit(key.0);
+        if let Some(&head) = self.heads.get(&key.0) {
+            let mut cur = head;
+            while cur != DEAD_NIL {
+                let node = &mut self.nodes[cur as usize];
+                if node.view == key.1 {
+                    node.asp |= asp;
+                    return;
+                }
+                cur = node.next;
+            }
+            let idx = if let Some(f) = self.free.pop() {
+                self.nodes[f as usize] = DeadNode {
+                    view: key.1,
+                    asp,
+                    next: head,
+                };
+                f
+            } else {
+                let f = self.nodes.len() as u32;
+                self.nodes.push(DeadNode {
+                    view: key.1,
+                    asp,
+                    next: head,
+                });
+                f
+            };
+            self.heads.insert(key.0, idx);
+            self.len += 1;
+        } else {
+            let idx = if let Some(f) = self.free.pop() {
+                self.nodes[f as usize] = DeadNode {
+                    view: key.1,
+                    asp,
+                    next: DEAD_NIL,
+                };
+                f
+            } else {
+                let f = self.nodes.len() as u32;
+                self.nodes.push(DeadNode {
+                    view: key.1,
+                    asp,
+                    next: DEAD_NIL,
+                });
+                f
+            };
+            self.heads.insert(key.0, idx);
+            self.len += 1;
+        }
+    }
+
+    fn remove_serial(&mut self, serial: u64, asp: u8) {
+        if self.len == 0 || serial == 0 || asp == 0 || (self.bloom & dead_serial_bit(serial)) == 0 {
+            return;
+        }
+        let Some(&head) = self.heads.get(&serial) else {
+            return;
+        };
+        let mut new_head = head;
+        let mut prev = DEAD_NIL;
+        let mut cur = head;
+        while cur != DEAD_NIL {
+            let next = self.nodes[cur as usize].next;
+            self.nodes[cur as usize].asp &= !asp;
+            if self.nodes[cur as usize].asp == 0 {
+                if prev == DEAD_NIL {
+                    new_head = next;
+                } else {
+                    self.nodes[prev as usize].next = next;
+                }
+                self.free.push(cur);
+                self.len -= 1;
+            } else {
+                prev = cur;
+            }
+            cur = next;
+        }
+        if new_head == DEAD_NIL {
+            self.heads.remove(&serial);
+        } else if new_head != head {
+            self.heads.insert(serial, new_head);
+        }
+    }
+
+    fn get_asp(&self, serial: u64, view: u64) -> u8 {
+        if self.len == 0 || serial == 0 || (self.bloom & dead_serial_bit(serial)) == 0 {
+            return 0;
+        }
+        let Some(&head) = self.heads.get(&serial) else {
+            return 0;
+        };
+        let mut cur = head;
+        while cur != DEAD_NIL {
+            let node = self.nodes[cur as usize];
+            if node.view == view {
+                return node.asp;
+            }
+            cur = node.next;
+        }
+        0
+    }
+
+    fn drain_into(&mut self, dst: &mut DeadSet) {
+        if self.len == 0 {
+            return;
+        }
+        for (&serial, &head) in &self.heads {
+            let mut cur = head;
+            while cur != DEAD_NIL {
+                let node = self.nodes[cur as usize];
+                dst.add((serial, node.view), node.asp);
+                cur = node.next;
+            }
+        }
+        self.clear();
+    }
+}
+
+#[derive(Copy, Clone)]
+struct PerKeyCfg {
+    unknown: u8,
+    taint_unknown: bool,
+    past_tf: bool,
+}
+
+/// Reusable scratch buffers for [`Lowered::marks_into`], eliminating per-submission allocations.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LowerScratch {
+    per_key_extra: std::collections::HashMap<u64, u8>,
+    ds_tmp: Vec<Run<u8>>,
+    later_dead: DeadSet,
+    cur_clears: DeadSet,
+}
+
+fn reset_plan_keeping_marks(plan: &mut SkeletonPlan) {
+    let mut ds_marks = std::mem::take(&mut plan.ds_marks);
+    let mut quiet_breaks = std::mem::take(&mut plan.quiet_breaks);
+    let mut quiet_marks = std::mem::take(&mut plan.quiet_marks);
+    let mut l8_marks = std::mem::take(&mut plan.l8_marks);
+    let mut l6_marks = std::mem::take(&mut plan.l6_marks);
+    ds_marks.clear();
+    quiet_breaks.clear();
+    quiet_marks.clear();
+    l8_marks.clear();
+    l6_marks.clear();
+    *plan = SkeletonPlan {
+        ds_marks,
+        quiet_breaks,
+        quiet_marks,
+        l8_marks,
+        l6_marks,
+        ..SkeletonPlan::default()
+    };
+}
+
 /// One submission, lowered.
 #[derive(Clone, Debug, Default)]
 pub struct Lowered {
@@ -906,36 +1104,35 @@ impl Lowered {
     }
 
     /// B3, L6, L7, and L8 depend on the record stream, independent of how passes split or join.
+    #[cfg(test)]
     pub(crate) fn marks(&self) -> SkeletonPlan {
-        if self.ds.is_empty() && self.l8.is_empty() && self.l6.is_empty() {
-            return SkeletonPlan {
-                quiet_breaks: self.quiet_breaks(),
-                ..SkeletonPlan::default()
-            };
+        let mut plan = SkeletonPlan::default();
+        let mut scratch = LowerScratch::default();
+        self.marks_into(&mut plan, &mut scratch);
+        plan
+    }
+
+    /// Computes B3, L6, L7, and L8 marks into `plan`, reusing `plan`'s mark vectors and `scratch`.
+    pub(crate) fn marks_into(&self, plan: &mut SkeletonPlan, scratch: &mut LowerScratch) {
+        reset_plan_keeping_marks(plan);
+        self.quiet_breaks_into(&mut plan.quiet_breaks);
+        if !self.ds.is_empty() {
+            self.ds_marks_into(&mut plan.ds_marks, &mut scratch.per_key_extra);
+            self.quiet_marks_into(
+                &mut plan.quiet_marks,
+                &mut scratch.ds_tmp,
+                &mut scratch.per_key_extra,
+            );
         }
-        SkeletonPlan {
-            ds_marks: if self.ds.is_empty() {
-                Vec::new()
-            } else {
-                self.ds_marks()
-            },
-            quiet_breaks: self.quiet_breaks(),
-            quiet_marks: if self.ds.is_empty() {
-                Vec::new()
-            } else {
-                self.quiet_marks()
-            },
-            l8_marks: if self.l8.is_empty() {
-                Vec::new()
-            } else {
-                self.l8_marks()
-            },
-            l6_marks: if self.l6.is_empty() {
-                Vec::new()
-            } else {
-                self.l6_marks()
-            },
-            ..SkeletonPlan::default()
+        if !self.l8.is_empty() {
+            self.l8_marks_into(
+                &mut plan.l8_marks,
+                &mut scratch.later_dead,
+                &mut scratch.cur_clears,
+            );
+        }
+        if !self.l6.is_empty() {
+            self.l6_marks_into(&mut plan.l6_marks);
         }
     }
 
@@ -951,7 +1148,28 @@ impl Lowered {
     /// avoids the Mali-G57 MK8D hang seen when `rt_key` doubled `depth store_dont_care`. A draw
     /// before the submission's first `OP_SET_RT` does everything.
     pub(crate) fn ds_marks(&self) -> Vec<Run<u8>> {
-        self.per_key(|m| m.key, |m| m.uses, DS_ALL, false, false)
+        let mut out = Vec::new();
+        let mut extra = std::collections::HashMap::new();
+        self.ds_marks_into(&mut out, &mut extra);
+        out
+    }
+
+    fn ds_marks_into(
+        &self,
+        out: &mut Vec<Run<u8>>,
+        extra: &mut std::collections::HashMap<u64, u8>,
+    ) {
+        self.per_key_into(
+            |m| m.key,
+            |m| m.uses,
+            PerKeyCfg {
+                unknown: DS_ALL,
+                taint_unknown: false,
+                past_tf: false,
+            },
+            out,
+            extra,
+        );
     }
 
     /// Rule B3 with `PN_RG_RULE_B3_TARGETS` (`SkeletonPlan::quiet_on_targets`): per draw and
@@ -963,42 +1181,71 @@ impl Lowered {
     /// is loud, and a loud draw with `targets == None` conservatively marks earlier draws in the
     /// same stretch loud too (since pointer fallback in `pn_rg_tex_same` could match any target).
     pub(crate) fn quiet_marks(&self) -> Vec<Run<bool>> {
+        let mut out = Vec::new();
+        let mut tmp = Vec::new();
+        let mut extra = std::collections::HashMap::new();
+        self.quiet_marks_into(&mut out, &mut tmp, &mut extra);
+        out
+    }
+
+    fn quiet_marks_into(
+        &self,
+        out: &mut Vec<Run<bool>>,
+        tmp: &mut Vec<Run<u8>>,
+        extra: &mut std::collections::HashMap<u64, u8>,
+    ) {
         let loud = |m: &DsMark| u8::from(m.loud);
-        self.per_key(|m| m.targets, loud, 1, true, self.tf_pass)
-            .into_iter()
-            .map(|(op, last, loud)| (op, last, loud != 0))
-            .collect()
+        self.per_key_into(
+            |m| m.targets,
+            loud,
+            PerKeyCfg {
+                unknown: 1,
+                taint_unknown: true,
+                past_tf: self.tf_pass,
+            },
+            tmp,
+            extra,
+        );
+        out.clear();
+        out.reserve(tmp.len());
+        out.extend(tmp.iter().map(|&(op, last, loud)| (op, last, loud != 0)));
     }
 
     /// Per draw and clear still in the ops (one a render condition skipped is none), the OR of
     /// `val` over it and every later one with the same `key` up to the next work op or transform
-    /// feedback end; `unknown` for one without a key. When `taint_unknown` is true, a later mark
-    /// with `key == None` also ORs its `val` into every earlier mark in the stretch. `past_tf`: a
-    /// transform feedback end ends no stretch.
-    fn per_key(
+    /// feedback end; `cfg.unknown` for one without a key. When `cfg.taint_unknown` is true, a
+    /// later mark with `key == None` also ORs its `val` into every earlier mark in the stretch.
+    /// `cfg.past_tf`: a transform feedback end ends no stretch.
+    fn per_key_into(
         &self,
         key: impl Fn(&DsMark) -> Option<u64>,
         val: impl Fn(&DsMark) -> u8,
-        unknown: u8,
-        taint_unknown: bool,
-        past_tf: bool,
-    ) -> Vec<Run<u8>> {
-        let mut out = Vec::with_capacity(self.ds.len());
+        cfg: PerKeyCfg,
+        out: &mut Vec<Run<u8>>,
+        extra: &mut std::collections::HashMap<u64, u8>,
+    ) {
+        let PerKeyCfg {
+            unknown,
+            taint_unknown,
+            past_tf,
+        } = cfg;
+        out.clear();
+        out.reserve(self.ds.len());
+        extra.clear();
         let mut marks = self.ds.iter().rev().peekable();
         // per key, what the later marks with it do
         // Short stretches have few targets. Keep their lookup inline and
         // bound the scan when a submission touches many distinct images.
         let mut seen = [(0u64, 0u8); 8];
         let mut used = 0;
-        let mut extra: Option<std::collections::HashMap<u64, u8>> = None;
         let mut unknown_val = 0u8;
         for &(i, ref op) in self.ops.iter().rev() {
             match op {
                 PlanOp::TfEnd if past_tf => {}
                 PlanOp::Work | PlanOp::TfEnd => {
                     used = 0;
-                    if let Some(map) = &mut extra {
-                        map.clear();
+                    if !extra.is_empty() {
+                        extra.clear();
                     }
                     unknown_val = 0;
                 }
@@ -1021,13 +1268,9 @@ impl Lowered {
                                 }
                                 bits
                             } else if bits == 0 {
-                                extra
-                                    .as_ref()
-                                    .and_then(|map| map.get(&k))
-                                    .copied()
-                                    .unwrap_or(0)
+                                extra.get(&k).copied().unwrap_or(0)
                             } else {
-                                let entry = extra.get_or_insert_default().entry(k).or_default();
+                                let entry = extra.entry(k).or_default();
                                 *entry |= bits;
                                 *entry
                             };
@@ -1046,12 +1289,17 @@ impl Lowered {
             }
         }
         out.reverse();
-        out
     }
 
     /// Rule B3's marks (`SkeletonPlan::quiet_at`): the loud draws, and the ops that end any pass
     /// (work and transform feedback ends), in op order.
     pub(crate) fn quiet_breaks(&self) -> Vec<(u32, bool)> {
+        let mut b = Vec::new();
+        self.quiet_breaks_into(&mut b);
+        b
+    }
+
+    fn quiet_breaks_into(&self, b: &mut Vec<(u32, bool)>) {
         let stops = self.ops.iter().filter_map(|&(i, ref op)| {
             let ends = match op {
                 PlanOp::Work => true,
@@ -1060,9 +1308,9 @@ impl Lowered {
             };
             ends.then_some((i, false))
         });
-        let mut b: Vec<(u32, bool)> = self.loud.iter().map(|&i| (i, true)).chain(stops).collect();
+        b.clear();
+        b.extend(self.loud.iter().map(|&i| (i, true)).chain(stops));
         b.sort_unstable();
-        b
     }
 
     /// Rule L8's dead-store marks (`SkeletonPlan::l8_dc_at`): backward intra-submission analysis
@@ -1078,41 +1326,29 @@ impl Lowered {
     /// active pass state (dropping pending `cur_clears` because they may stay inside the same
     /// pass) while preserving `later_dead` proven across a different render-target pass.
     pub(crate) fn l8_marks(&self) -> Vec<(u32, u32, u32)> {
-        fn add_dead(v: &mut Vec<((u64, u64), u8)>, key: (u64, u64), asp: u8) {
-            if asp == 0 || key.0 == 0 {
-                return;
+        let mut out = Vec::new();
+        let mut later_dead = DeadSet::default();
+        let mut cur_clears = DeadSet::default();
+        self.l8_marks_into(&mut out, &mut later_dead, &mut cur_clears);
+        out
+    }
+
+    fn l8_marks_into(
+        &self,
+        out: &mut Vec<(u32, u32, u32)>,
+        later_dead: &mut DeadSet,
+        cur_clears: &mut DeadSet,
+    ) {
+        fn dc_mask_for(rt: &RtSet, dead: &DeadSet) -> (u32, u32) {
+            if dead.is_empty() {
+                return (0, 0);
             }
-            if let Some(entry) = v.iter_mut().find(|(k, _)| *k == key) {
-                entry.1 |= asp;
-            } else {
-                v.push((key, asp));
-            }
-        }
-        fn remove_serial(v: &mut Vec<((u64, u64), u8)>, serial: u64, asp: u8) {
-            if serial == 0 || asp == 0 {
-                return;
-            }
-            v.retain_mut(|((s, _), bits)| {
-                if *s == serial {
-                    *bits &= !asp;
-                }
-                *bits != 0
-            });
-        }
-        fn flush_clears(later: &mut Vec<((u64, u64), u8)>, cur: &mut Vec<((u64, u64), u8)>) {
-            for (k, asp) in cur.drain(..) {
-                add_dead(later, k, asp);
-            }
-        }
-        fn dc_mask_for(rt: &RtSet, dead: &[((u64, u64), u8)]) -> (u32, u32) {
             let mut color_dc = 0u32;
             let n = usize::from(rt.n_colors).min(8);
             for (i, c) in rt.colors.iter().enumerate().take(n) {
                 if let Some(a) = c
                     && a.serial != 0
-                    && dead
-                        .iter()
-                        .any(|&(k, bits)| k == (a.serial, a.view) && bits & L8_ASP_COLOR != 0)
+                    && dead.get_asp(a.serial, a.view) & L8_ASP_COLOR != 0
                 {
                     color_dc |= 1u32 << i;
                 }
@@ -1120,42 +1356,44 @@ impl Lowered {
             let mut ds_dc = 0u32;
             if let Some(d) = rt.depth
                 && d.serial != 0
-                && let Some(&(_, bits)) = dead.iter().find(|&&(k, _)| k == (d.serial, d.view))
             {
-                if rt.depth_aspect && bits & L8_ASP_DEPTH != 0 {
-                    ds_dc |= PN_RG_DS_DEPTH;
-                }
-                if rt.stencil_aspect && bits & L8_ASP_STENCIL != 0 {
-                    ds_dc |= PN_RG_DS_STENCIL;
+                let bits = dead.get_asp(d.serial, d.view);
+                if bits != 0 {
+                    if rt.depth_aspect && bits & L8_ASP_DEPTH != 0 {
+                        ds_dc |= PN_RG_DS_DEPTH;
+                    }
+                    if rt.stencil_aspect && bits & L8_ASP_STENCIL != 0 {
+                        ds_dc |= PN_RG_DS_STENCIL;
+                    }
                 }
             }
             (color_dc, ds_dc)
         }
-        fn invalidate_rt(later: &mut Vec<((u64, u64), u8)>, rt: &RtSet) {
+        fn invalidate_rt(later: &mut DeadSet, rt: &RtSet) {
             if later.is_empty() {
                 return;
             }
             let n = usize::from(rt.n_colors).min(8);
             for a in rt.colors.iter().take(n).flatten() {
-                remove_serial(later, a.serial, 0xff);
+                later.remove_serial(a.serial, 0xff);
             }
             if let Some(d) = rt.depth {
-                remove_serial(later, d.serial, 0xff);
+                later.remove_serial(d.serial, 0xff);
             }
         }
 
-        let mut out = Vec::new();
+        out.clear();
+        later_dead.clear();
+        cur_clears.clear();
         let mut meta = self.l8.iter().rev().peekable();
         let mut breaks = self.l8_breaks.iter().copied().rev().peekable();
-        let mut later_dead: Vec<((u64, u64), u8)> = Vec::new();
-        let mut cur_clears: Vec<((u64, u64), u8)> = Vec::new();
         let mut cur_rt: Option<u32> = None;
         let mut cur_dc: (u32, u32) = (0, 0);
         let mut cur_draws: u32 = 0;
         let mut cur_saw_write = false;
 
-        let reset = |later: &mut Vec<((u64, u64), u8)>,
-                     cur: &mut Vec<((u64, u64), u8)>,
+        let reset = |later: &mut DeadSet,
+                     cur: &mut DeadSet,
                      rt: &mut Option<u32>,
                      dc: &mut (u32, u32),
                      draws: &mut u32,
@@ -1176,8 +1414,8 @@ impl Lowered {
             }
             if broken {
                 reset(
-                    &mut later_dead,
-                    &mut cur_clears,
+                    later_dead,
+                    cur_clears,
                     &mut cur_rt,
                     &mut cur_dc,
                     &mut cur_draws,
@@ -1188,8 +1426,8 @@ impl Lowered {
                 PlanOp::State | PlanOp::TiledCache | PlanOp::SetRt(_) => {}
                 PlanOp::Work | PlanOp::TfEnd => {
                     reset(
-                        &mut later_dead,
-                        &mut cur_clears,
+                        later_dead,
+                        cur_clears,
                         &mut cur_rt,
                         &mut cur_dc,
                         &mut cur_draws,
@@ -1214,8 +1452,8 @@ impl Lowered {
                     };
                     let Some(rt_idx) = m.rt else {
                         reset(
-                            &mut later_dead,
-                            &mut cur_clears,
+                            later_dead,
+                            cur_clears,
                             &mut cur_rt,
                             &mut cur_dc,
                             &mut cur_draws,
@@ -1225,8 +1463,8 @@ impl Lowered {
                     };
                     let Some(rt) = self.targets.get(rt_idx as usize) else {
                         reset(
-                            &mut later_dead,
-                            &mut cur_clears,
+                            later_dead,
+                            cur_clears,
                             &mut cur_rt,
                             &mut cur_dc,
                             &mut cur_draws,
@@ -1241,8 +1479,8 @@ impl Lowered {
                         // `OP_DISCARD` on the same `rt`), then reset so no earlier pass sees past
                         // this draw.
                         if cur_rt != Some(rt_idx) {
-                            flush_clears(&mut later_dead, &mut cur_clears);
-                            let dc = dc_mask_for(rt, &later_dead);
+                            cur_clears.drain_into(later_dead);
+                            let dc = dc_mask_for(rt, later_dead);
                             if dc != (0, 0) {
                                 out.push((m.last, dc.0, dc.1));
                             }
@@ -1250,8 +1488,8 @@ impl Lowered {
                             out.push((m.last, cur_dc.0, cur_dc.1));
                         }
                         reset(
-                            &mut later_dead,
-                            &mut cur_clears,
+                            later_dead,
+                            cur_clears,
                             &mut cur_rt,
                             &mut cur_dc,
                             &mut cur_draws,
@@ -1260,17 +1498,17 @@ impl Lowered {
                         continue;
                     }
                     if cur_rt != Some(rt_idx) {
-                        flush_clears(&mut later_dead, &mut cur_clears);
+                        cur_clears.drain_into(later_dead);
                         cur_rt = Some(rt_idx);
                         cur_draws = 1;
                         cur_saw_write = true;
-                        cur_dc = dc_mask_for(rt, &later_dead);
-                        invalidate_rt(&mut later_dead, rt);
+                        cur_dc = dc_mask_for(rt, later_dead);
+                        invalidate_rt(later_dead, rt);
                     } else {
                         // A draw executes before any later clear/discard recorded in `cur_clears`,
                         // so those cannot kill stores from passes prior to this draw.
                         cur_clears.clear();
-                        invalidate_rt(&mut later_dead, rt);
+                        invalidate_rt(later_dead, rt);
                         cur_draws += 1;
                         cur_saw_write = true;
                     }
@@ -1293,8 +1531,8 @@ impl Lowered {
                     };
                     let Some(rt_idx) = m.rt else {
                         reset(
-                            &mut later_dead,
-                            &mut cur_clears,
+                            later_dead,
+                            cur_clears,
                             &mut cur_rt,
                             &mut cur_dc,
                             &mut cur_draws,
@@ -1304,8 +1542,8 @@ impl Lowered {
                     };
                     let Some(rt) = self.targets.get(rt_idx as usize) else {
                         reset(
-                            &mut later_dead,
-                            &mut cur_clears,
+                            later_dead,
+                            cur_clears,
                             &mut cur_rt,
                             &mut cur_dc,
                             &mut cur_draws,
@@ -1349,14 +1587,14 @@ impl Lowered {
                                 if s < usize::from(rt.n_colors).min(8)
                                     && let Some(a) = rt.colors[s]
                                 {
-                                    remove_serial(&mut later_dead, a.serial, L8_ASP_COLOR);
+                                    later_dead.remove_serial(a.serial, L8_ASP_COLOR);
                                 }
                             }
                             ClearTarget::DepthStencil { depth, stencil } => {
                                 if let Some(a) = rt.depth {
                                     let asp = (if depth { L8_ASP_DEPTH } else { 0 })
                                         | (if stencil { L8_ASP_STENCIL } else { 0 });
-                                    remove_serial(&mut later_dead, a.serial, asp);
+                                    later_dead.remove_serial(a.serial, asp);
                                 }
                             }
                         }
@@ -1368,23 +1606,23 @@ impl Lowered {
                         continue;
                     }
                     if cur_rt != Some(rt_idx) {
-                        flush_clears(&mut later_dead, &mut cur_clears);
+                        cur_clears.drain_into(later_dead);
                         cur_rt = Some(rt_idx);
                         cur_draws = 0;
-                        cur_dc = dc_mask_for(rt, &later_dead);
+                        cur_dc = dc_mask_for(rt, later_dead);
                     }
                     cur_saw_write = true;
                     match target {
                         ClearTarget::Color(slot) => {
                             if let Some(a) = rt.colors[usize::from(slot)] {
-                                add_dead(&mut cur_clears, (a.serial, a.view), L8_ASP_COLOR);
+                                cur_clears.add((a.serial, a.view), L8_ASP_COLOR);
                             }
                         }
                         ClearTarget::DepthStencil { depth, stencil } => {
                             if let Some(a) = rt.depth {
                                 let asp = (if depth { L8_ASP_DEPTH } else { 0 })
                                     | (if stencil { L8_ASP_STENCIL } else { 0 });
-                                add_dead(&mut cur_clears, (a.serial, a.view), asp);
+                                cur_clears.add((a.serial, a.view), asp);
                             }
                         }
                     }
@@ -1407,11 +1645,11 @@ impl Lowered {
                         continue;
                     };
                     if cur_rt != Some(rt_idx) {
-                        flush_clears(&mut later_dead, &mut cur_clears);
+                        cur_clears.drain_into(later_dead);
                         cur_rt = Some(rt_idx);
                         cur_draws = 0;
                         cur_saw_write = false;
-                        cur_dc = dc_mask_for(rt, &later_dead);
+                        cur_dc = dc_mask_for(rt, later_dead);
                     }
                     match target {
                         DiscardTarget::Color(slot) => {
@@ -1420,7 +1658,7 @@ impl Lowered {
                                 && let Some(a) = rt.colors[s]
                                 && a.serial != 0
                             {
-                                add_dead(&mut cur_clears, (a.serial, a.view), L8_ASP_COLOR);
+                                cur_clears.add((a.serial, a.view), L8_ASP_COLOR);
                                 if !cur_saw_write {
                                     let n = usize::from(rt.n_colors).min(8);
                                     for (j, c) in rt.colors.iter().enumerate().take(n) {
@@ -1439,7 +1677,7 @@ impl Lowered {
                             {
                                 let asp = (if rt.depth_aspect { L8_ASP_DEPTH } else { 0 })
                                     | (if rt.stencil_aspect { L8_ASP_STENCIL } else { 0 });
-                                add_dead(&mut cur_clears, (a.serial, a.view), asp);
+                                cur_clears.add((a.serial, a.view), asp);
                                 if !cur_saw_write {
                                     if rt.depth_aspect {
                                         cur_dc.1 |= PN_RG_DS_DEPTH;
@@ -1456,16 +1694,22 @@ impl Lowered {
             }
         }
         out.reverse();
-        out
     }
 
     /// Rule L6's overwrite candidate marks, filtering duplicate colour slots that share
     /// `(serial, view)`: either every slot of the duplicate group is marked or all are cleared.
     pub(crate) fn l6_marks(&self) -> Vec<L6Mark> {
+        let mut out = Vec::new();
+        self.l6_marks_into(&mut out);
+        out
+    }
+
+    fn l6_marks_into(&self, out: &mut Vec<L6Mark>) {
+        out.clear();
         if self.l6.is_empty() {
-            return Vec::new();
+            return;
         }
-        let mut out = Vec::with_capacity(self.l6.len());
+        out.reserve(self.l6.len());
         for m in &self.l6 {
             let Some(rt) = self.targets.get(m.rt as usize) else {
                 continue;
@@ -1497,7 +1741,6 @@ impl Lowered {
                 expected: m.expected,
             });
         }
-        out
     }
 
     /// The pass skeleton, knowing where the replay ended passes (`plan_flushed`).
@@ -4448,5 +4691,266 @@ mod tests {
         assert_ne!(psig.l6_marks[0].draw_sig, psig.l6_marks[1].draw_sig);
         assert_ne!(psig.l6_marks[1].draw_sig, psig.l6_marks[2].draw_sig);
         assert_ne!(psig.l6_marks[0].draw_sig, psig.l6_marks[2].draw_sig);
+    }
+
+    #[test]
+    fn dead_set_handles_multi_views_unlink_and_reuse() {
+        let mut ds = DeadSet::default();
+        assert!(ds.is_empty());
+        assert_eq!(ds.get_asp(42, 0), 0);
+
+        // Multiple views sharing the same serial (head, middle, tail unlink).
+        ds.add((42, 1), L8_ASP_COLOR);
+        ds.add((42, 2), L8_ASP_DEPTH | L8_ASP_STENCIL);
+        ds.add((42, 3), L8_ASP_COLOR);
+        ds.add((42, 2), L8_ASP_COLOR); // OR into existing view
+        assert_eq!(ds.len, 3);
+        assert_eq!(ds.get_asp(42, 1), L8_ASP_COLOR);
+        assert_eq!(
+            ds.get_asp(42, 2),
+            L8_ASP_COLOR | L8_ASP_DEPTH | L8_ASP_STENCIL
+        );
+        assert_eq!(ds.get_asp(42, 3), L8_ASP_COLOR);
+
+        // Partial aspect removal keeps view 2 alive, drops views 1 and 3.
+        ds.remove_serial(42, L8_ASP_COLOR);
+        assert_eq!(ds.len, 1);
+        assert_eq!(ds.get_asp(42, 1), 0);
+        assert_eq!(ds.get_asp(42, 2), L8_ASP_DEPTH | L8_ASP_STENCIL);
+        assert_eq!(ds.get_asp(42, 3), 0);
+
+        // Drain into another DeadSet preserves entries and clears source while keeping capacity.
+        let mut dst = DeadSet::default();
+        for s in 100u64..130 {
+            ds.add((s, s * 10), L8_ASP_COLOR);
+        }
+        ds.drain_into(&mut dst);
+        assert!(ds.is_empty());
+        assert_eq!(dst.get_asp(42, 2), L8_ASP_DEPTH | L8_ASP_STENCIL);
+        assert_eq!(dst.get_asp(129, 1290), L8_ASP_COLOR);
+
+        // Reuse free list after removing all nodes of serial 42.
+        dst.remove_serial(42, 0xff);
+        assert_eq!(dst.get_asp(42, 2), 0);
+        dst.add((999, 7), L8_ASP_DEPTH);
+        assert_eq!(dst.get_asp(999, 7), L8_ASP_DEPTH);
+        assert!(dst.heads.capacity() >= 30);
+    }
+
+    #[test]
+    fn marks_into_matches_fresh_marks_and_reuses_allocations() {
+        let mut l = Lowered::default();
+        let make_att = |serial: u64, view: u64| AttId {
+            serial,
+            view,
+            width: 64,
+            height: 64,
+            layers: 1,
+            channels: 0xf,
+        };
+        let rt0 = RtSet {
+            n_colors: 1,
+            colors: [
+                Some(make_att(10, 0)),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            depth: Some(make_att(20, 0)),
+            depth_aspect: true,
+            stencil_aspect: true,
+            width: 64,
+            height: 64,
+            layers: 1,
+        };
+        let rt1 = RtSet {
+            n_colors: 1,
+            colors: [
+                Some(make_att(11, 1)),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+            depth: Some(make_att(20, 1)),
+            depth_aspect: true,
+            stencil_aspect: false,
+            width: 64,
+            height: 64,
+            layers: 1,
+        };
+        l.targets.push(rt0);
+        l.targets.push(rt1);
+        l.ops = vec![
+            (0, PlanOp::SetRt(0)),
+            (
+                1,
+                PlanOp::Draw {
+                    reads: DrawReads::default(),
+                    storage_writes: false,
+                    colors: 0,
+                    overwrites: 0,
+                },
+            ),
+            (2, PlanOp::Barrier),
+            (3, PlanOp::SetRt(1)),
+            (
+                4,
+                PlanOp::Clear {
+                    target: ClearTarget::DepthStencil {
+                        depth: true,
+                        stencil: false,
+                    },
+                    rect: Rect {
+                        x: 0,
+                        y: 0,
+                        w: 64,
+                        h: 64,
+                    },
+                    layers: 1,
+                    masked: false,
+                },
+            ),
+            (5, PlanOp::Discard(DiscardTarget::Color(0))),
+            (6, PlanOp::SetRt(0)),
+            (
+                7,
+                PlanOp::Clear {
+                    target: ClearTarget::Color(0),
+                    rect: Rect {
+                        x: 0,
+                        y: 0,
+                        w: 64,
+                        h: 64,
+                    },
+                    layers: 1,
+                    masked: false,
+                },
+            ),
+            (8, PlanOp::Work),
+            (
+                9,
+                PlanOp::Draw {
+                    reads: DrawReads::default(),
+                    storage_writes: false,
+                    colors: 0,
+                    overwrites: 0,
+                },
+            ),
+        ];
+        l.loud = vec![1, 9];
+        l.ds = vec![
+            DsMark {
+                op: 1,
+                last: 1,
+                key: Some(20),
+                targets: Some(100),
+                uses: DS_DEPTH_READ | DS_DEPTH_WRITE,
+                loud: true,
+            },
+            DsMark {
+                op: 4,
+                last: 4,
+                key: Some(20),
+                targets: Some(200),
+                uses: DS_DEPTH_WRITE,
+                loud: false,
+            },
+            DsMark {
+                op: 7,
+                last: 7,
+                key: Some(20),
+                targets: None,
+                uses: 0,
+                loud: true,
+            },
+            DsMark {
+                op: 9,
+                last: 9,
+                key: Some(20),
+                targets: Some(100),
+                uses: 0,
+                loud: true,
+            },
+        ];
+        l.l8 = vec![
+            L8Op {
+                op: 1,
+                last: 1,
+                rt: Some(0),
+                img_safe: true,
+                uncond: true,
+            },
+            L8Op {
+                op: 4,
+                last: 4,
+                rt: Some(1),
+                img_safe: true,
+                uncond: true,
+            },
+            L8Op {
+                op: 5,
+                last: 5,
+                rt: Some(1),
+                img_safe: true,
+                uncond: true,
+            },
+            L8Op {
+                op: 7,
+                last: 7,
+                rt: Some(0),
+                img_safe: true,
+                uncond: true,
+            },
+            L8Op {
+                op: 9,
+                last: 9,
+                rt: Some(0),
+                img_safe: true,
+                uncond: true,
+            },
+        ];
+
+        let mut scratch = LowerScratch::default();
+        let mut plan = SkeletonPlan::default();
+        // Dirty scratch + plan before first call to ensure complete clearing.
+        scratch.later_dead.add((999, 999), 0xff);
+        scratch.cur_clears.add((888, 888), 0xff);
+        scratch.per_key_extra.insert(777, 0x0f);
+        plan.quiet_breaks.push((555, true));
+        plan.ds_marks.push((555, 555, 0xff));
+        plan.l8_marks.push((555, 0xff, 0xff));
+        plan.ub_in_pass = 42;
+
+        l.marks_into(&mut plan, &mut scratch);
+        let fresh = l.marks();
+        assert_eq!(plan.quiet_breaks, fresh.quiet_breaks);
+        assert_eq!(plan.ds_marks, fresh.ds_marks);
+        assert_eq!(plan.quiet_marks, fresh.quiet_marks);
+        assert_eq!(plan.l8_marks, fresh.l8_marks);
+        assert_eq!(plan.l6_marks, fresh.l6_marks);
+        assert_eq!(plan.ub_in_pass, 0);
+        // Verify draw 1 sees full-clear color 0 at op 7 even across barrier op 2 and rt1 pass.
+        assert!(plan.l8_marks.contains(&(1, 1, 0)), "{:?}", plan.l8_marks);
+
+        let qb_ptr = plan.quiet_breaks.as_ptr();
+        let ds_ptr = plan.ds_marks.as_ptr();
+        let l8_ptr = plan.l8_marks.as_ptr();
+        // Second call with empty Lowered must yield empty marks and reuse the same Vec buffers.
+        Lowered::default().marks_into(&mut plan, &mut scratch);
+        assert!(plan.quiet_breaks.is_empty());
+        assert!(plan.ds_marks.is_empty());
+        assert!(plan.quiet_marks.is_empty());
+        assert!(plan.l8_marks.is_empty());
+        assert_eq!(plan.quiet_breaks.as_ptr(), qb_ptr);
+        assert_eq!(plan.ds_marks.as_ptr(), ds_ptr);
+        assert_eq!(plan.l8_marks.as_ptr(), l8_ptr);
     }
 }

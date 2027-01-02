@@ -28,8 +28,9 @@ use crate::abi::{
     PN_RG_RULE_NO_COMPARE, PN_RG_RULE_RT_SERIAL_KEEP, PnRenderGraph, ds_bits,
 };
 use crate::lower::{
-    Bindings, COND_GPU, Facts, FsFacts, Gather, Lowered, MAX_LOWERED_OPS, MdiGpu, ProgramFacts,
-    QueueState, UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND, lower_into,
+    Bindings, COND_GPU, Facts, FsFacts, Gather, LowerScratch, Lowered, MAX_LOWERED_OPS, MdiGpu,
+    ProgramFacts, QueueState, UNCERTAIN_DROPPED, UNCERTAIN_NAMES, UNCERTAIN_RENDER_COND,
+    lower_into,
 };
 use crate::plan::{AttId, EndBarrier, L6Mark, RtSet, SkeletonConfig, SkeletonPlan};
 use crate::program_memo::ProgramMemo;
@@ -290,6 +291,8 @@ pub(crate) struct ShadowState {
     /// Keeps the `Box<Pending>` heap allocation alive for `Current::Planned`.
     #[allow(clippy::vec_box)]
     spare_pending: Vec<Box<Pending>>,
+    /// Reusable scratch allocations for `Lowered::marks_into` (`per_key`, `quiet_breaks`, `l8_marks`).
+    lower_scratch: LowerScratch,
     /// `PN_RG_RULE_L2_CLEAR` is among the rules: submissions with a clear need a full plan.
     l2_clear: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
@@ -897,10 +900,16 @@ impl ShadowState {
                 let uncertain = lowered.uncertain_why;
                 let uncertain_hard = lowered.uncertain_hard;
                 let carried_gpu_cond = lowered.uncertain_why != lowered.uncertain_hard;
+                let mut recycled_pending = self.spare_pending.pop();
                 let sub_marks_only = self.marks_only && !(self.l2_clear && lowered.has_clear);
                 let (plan, deferred, cond_only, replan, early, marks_only) = if lowered.conds == 0 {
                     let plan = if sub_marks_only {
-                        lowered.marks()
+                        let mut p = recycled_pending
+                            .as_mut()
+                            .map(|b| std::mem::take(&mut b.plan))
+                            .unwrap_or_default();
+                        lowered.marks_into(&mut p, &mut self.lower_scratch);
+                        p
                     } else {
                         lowered.plan(cfg)
                     };
@@ -920,7 +929,12 @@ impl ShadowState {
                     // have made is not certain, so with one there are no marks
                     let early = !lowered.has_tf_end;
                     let plan = if early {
-                        lowered.marks()
+                        let mut p = recycled_pending
+                            .as_mut()
+                            .map(|b| std::mem::take(&mut b.plan))
+                            .unwrap_or_default();
+                        lowered.marks_into(&mut p, &mut self.lower_scratch);
+                        p
                     } else {
                         SkeletonPlan::default()
                     };
@@ -935,7 +949,7 @@ impl ShadowState {
                     };
                     (plan, deferred, cond_only, None, early, self.marks_only)
                 };
-                let pending = if let Some(mut p) = self.spare_pending.pop() {
+                let pending = if let Some(mut p) = recycled_pending.take() {
                     p.plan = plan;
                     p.ops = ops;
                     p.uncertain = uncertain;
