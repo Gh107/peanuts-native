@@ -34,6 +34,14 @@ public final class ControllersBridge {
     /** The in-game panel's Player 1: the chosen controller's descriptor, "" for automatic */
     public static String padFirst(Context c) { return Prefs.padFirst(c); }
 
+    /** Each player's controller (device id, -1 for none or the on-screen controls), for the Controllers page opened over the game */
+    static int[] playerDevices(Iterable<Integer> pads) {
+        int[] by = new int[8];
+        java.util.Arrays.fill(by, -1);
+        for (int id : pads) { int p = Native.devicePlayer(id); if (p >= 0 && p < by.length) by[p] = id; }
+        return by;
+    }
+
     /** The players' order a swap on the page made (descriptors, player 1's first), and a list of controllers put in it */
     public static void padOrder(Context c, List<String> keys) { Prefs.padOrder(c, keys); }
     public static <T> void inPadOrder(Context c, List<T> l, java.util.function.Function<T, String> key) { PadOrder.arranged(l, key, Prefs.padOrder(c)); }
