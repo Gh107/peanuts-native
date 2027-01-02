@@ -17,8 +17,9 @@
 //! fixed addresses (`game.tsv` `ue_malloc`, passed as `DM_UE_MALLOC`) runs only on the main build it was found in, and comes
 //! first where both are there.
 //!
-//! The guest calls the functions of the vtable directly, on its own stacks, some of 8 KB. They allocate nothing outside the
-//! zone; a log line is made on the stack.
+//! The guest calls the functions of the vtable directly, on its own stacks, some of 4 KB (e.g. Unreal's PthreadWorker on
+//! Android). Every entry that calls the host allocator routes through `dm_bigstack_enter` on Android and arm64 Linux so
+//! Bionic's allocator cannot overflow a small guest stack.
 
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -439,6 +440,49 @@ unsafe extern "C" fn m_allocation_size32(
     true
 }
 
+/// Routes guest calls into the host allocator through `dm_bigstack_enter` (`rt-scheduler/src/big_stack.rs`) on Android and
+/// arm64 Linux so small guest stacks (e.g. 4 KB) cannot overflow inside the host allocator.
+macro_rules! on_big_stack {
+    ($($stub:ident $symbol:literal $hook:path;)*) => {$(
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
+        std::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            concat!(".hidden ", $symbol),
+            concat!(".globl ", $symbol),
+            concat!($symbol, ":"),
+            "adrp x16, {hook}",
+            "add x16, x16, :lo12:{hook}",
+            "b dm_bigstack_enter",
+            hook = sym $hook,
+        );
+        #[cfg(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64")))]
+        unsafe extern "C" {
+            #[link_name = $symbol]
+            fn $stub();
+        }
+        #[cfg(not(any(target_os = "android", all(target_os = "linux", target_arch = "aarch64"))))]
+        use $hook as $stub;
+    )*};
+}
+
+on_big_stack! {
+    s_malloc "pn_ue_s_malloc" m_malloc;
+    s_try_malloc "pn_ue_s_try_malloc" m_try_malloc;
+    s_realloc "pn_ue_s_realloc" m_realloc;
+    s_try_realloc "pn_ue_s_try_realloc" m_try_realloc;
+    s_free "pn_ue_s_free" m_free;
+    s_quantize_size "pn_ue_s_quantize_size" m_quantize_size;
+    s_allocation_size "pn_ue_s_allocation_size" m_allocation_size;
+    s_malloc32 "pn_ue_s_malloc32" m_malloc32;
+    s_realloc32 "pn_ue_s_realloc32" m_realloc32;
+    s_quantize_size32 "pn_ue_s_quantize_size32" m_quantize_size32;
+    s_allocation_size32 "pn_ue_s_allocation_size32" m_allocation_size32;
+    s_tls_alloc "pn_ue_s_tls_alloc" tls_alloc;
+    s_tls_free "pn_ue_s_tls_free" tls_free;
+    s_set_tls_allocator "pn_ue_s_set_tls_allocator" set_tls_allocator;
+}
+
 /// Trim (its bool argument is ignored), the thread-local cache setup and teardown, DumpAllocatorStats.
 extern "C" fn m_nothing(_object: *mut c_void) {}
 
@@ -625,23 +669,23 @@ fn short(build: &[u8]) -> &str {
 /// `main` is a loaded module with a whole vtable of `layout` at `vtable`, and no guest code runs.
 unsafe fn fill(main: &PnUeModule, build: &[u8], vtable: u64, layout: i32) {
     let wide = PnUeFns {
-        malloc: m_malloc as *const c_void,
-        try_malloc: m_try_malloc as *const c_void,
-        realloc: m_realloc as *const c_void,
-        try_realloc: m_try_realloc as *const c_void,
-        free: m_free as *const c_void,
-        quantize_size: m_quantize_size as *const c_void,
-        allocation_size: m_allocation_size as *const c_void,
+        malloc: s_malloc as *const c_void,
+        try_malloc: s_try_malloc as *const c_void,
+        realloc: s_realloc as *const c_void,
+        try_realloc: s_try_realloc as *const c_void,
+        free: s_free as *const c_void,
+        quantize_size: s_quantize_size as *const c_void,
+        allocation_size: s_allocation_size as *const c_void,
         nothing: m_nothing as *const c_void,
     };
     // Unreal Engine 3, with no Try* slots
     let narrow = PnUeFns {
-        malloc: m_malloc32 as *const c_void,
+        malloc: s_malloc32 as *const c_void,
         try_malloc: ptr::null(),
-        realloc: m_realloc32 as *const c_void,
+        realloc: s_realloc32 as *const c_void,
         try_realloc: ptr::null(),
-        quantize_size: m_quantize_size32 as *const c_void,
-        allocation_size: m_allocation_size32 as *const c_void,
+        quantize_size: s_quantize_size32 as *const c_void,
+        allocation_size: s_allocation_size32 as *const c_void,
         ..wide
     };
     LAYOUT.store(layout, Relaxed);
@@ -867,8 +911,8 @@ unsafe extern "C" fn set_tls_allocator(mut alloc: *const c_void, mut free: *cons
                     main.what
                 ));
             }
-            alloc = tls_alloc as *const c_void;
-            free = tls_free as *const c_void;
+            alloc = s_tls_alloc as *const c_void;
+            free = s_tls_free as *const c_void;
         } else if first(&ONCE_OWN) {
             log(format_args!(
                 "nn::os::SetMemoryAllocatorForThreadLocal: the game's own allocator pair ({alloc:p} / {free:p}) passes through"
@@ -907,7 +951,7 @@ unsafe impl Sync for ForceEntry {}
 )]
 static SET_TLS_ALLOCATOR: ForceEntry = ForceEntry {
     name: SET_TLS_NAME.as_ptr(),
-    hook: set_tls_allocator as *const c_void,
+    hook: s_set_tls_allocator as *const c_void,
     why: c"the thread-local allocator pair the rewriter names over a cut FMallocBinned3 (ue_malloc.py tls_pair); any other pair passes through".as_ptr(),
 };
 

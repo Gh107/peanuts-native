@@ -24,6 +24,9 @@
 #include <unistd.h>
 #include "pn_horizon.h"
 #include "pn_rt_env.h"
+#if defined(__aarch64__) && defined(__linux__)
+__asm__(".text\n.weak dm_bigstack_enter\ndm_bigstack_enter: br x16\n");
+#endif
 #ifdef __APPLE__
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
