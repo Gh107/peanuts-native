@@ -84,6 +84,13 @@ impl Arch {
 }
 
 /// The fields where `a` and `b` differ, one per line.
+/// The core registers `a` and `b` disagree on, as a mask with bit `i` for `ri`.
+pub fn reg_mismatch(a: &Arch, b: &Arch) -> u16 {
+    (0..16)
+        .filter(|&i| a.r[i] != b.r[i])
+        .fold(0, |m, i| m | (1 << i))
+}
+
 pub fn diff(a: &Arch, b: &Arch) -> String {
     let mut out = String::new();
     if a.end != b.end {
@@ -255,6 +262,9 @@ pub struct NativeStats {
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub text: String,
+    /// The core registers any two runners disagreed on, as [`reg_mismatch`] gives them, so a test need not read
+    /// `text`.
+    pub regs: u16,
     /// Diagnostic only. Early SIGILL never suppresses failures.
     pub oracle_undefined_at: Option<u32>,
 }
@@ -272,6 +282,7 @@ pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats)
     let code = code_bytes(case.code);
     let (int, int_state) = run_interp(&case.state, &code, case.page);
     let mut failures = String::new();
+    let mut regs = 0;
     let mut agreed = int.clone();
     let mut oracle_undefined_at = None;
     let closing = layout::CODE + code.len() as u32 - if case.state.thumb { 2 } else { 4 };
@@ -283,6 +294,7 @@ pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats)
                 }
                 let oracle = Arch::from_qemu(&snap);
                 let d = diff(&oracle, &int);
+                regs |= reg_mismatch(&oracle, &int);
                 if !d.is_empty() {
                     let _ = write!(failures, "qemu vs interp:\n{d}");
                 }
@@ -293,7 +305,7 @@ pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats)
             }
         }
     }
-    let stats = native(case, &code, &int, &int_state, &mut failures);
+    let stats = native(case, &code, &int, &int_state, &mut failures, &mut regs);
     if failures.is_empty() {
         Ok((agreed, stats))
     } else {
@@ -304,6 +316,7 @@ pub fn check(case: &Case<'_>, qemu: Option<&Path>) -> Result<(Arch, NativeStats)
                 if case.state.thumb { "T32" } else { "A32" },
                 reproducer(case)
             ),
+            regs,
             oracle_undefined_at,
         })
     }
@@ -319,6 +332,7 @@ fn native(
     int: &Arch,
     int_state: &GuestState,
     failures: &mut String,
+    regs: &mut u16,
 ) -> NativeStats {
     use super::a64_runner;
     let mut stats = NativeStats::default();
@@ -349,6 +363,7 @@ fn native(
                 let reason = HaltReason::from_u32(n.state.halt_reason).expect("halt reason");
                 let arch = Arch::from_guest(&n.state, reason, n.page.clone());
                 let mut d = diff(int, &arch);
+                *regs |= reg_mismatch(int, &arch);
                 if n.state.halt_info != int_state.halt_info {
                     let _ = writeln!(
                         d,
@@ -387,6 +402,7 @@ fn native(
     _int: &Arch,
     _int_state: &GuestState,
     _failures: &mut String,
+    _regs: &mut u16,
 ) -> NativeStats {
     NativeStats::default()
 }
@@ -466,4 +482,28 @@ pub fn check_every_exit(case: &Case<'_>, qemu: Option<&Path>) -> Result<(), Stri
     } else {
         Err(failures.join("\n"))
     }
+}
+
+/// CO-01 reads this mask: only core registers count, and a D register of the same number does not.
+#[test]
+fn reg_mismatch_names_the_core_registers_that_differ() {
+    let a = Arch {
+        end: "Undefined".into(),
+        r: [0; 16],
+        nzcv: 0,
+        qge: 0,
+        thumb: false,
+        it: 0,
+        fpscr: 0,
+        d: [0; 32],
+        page: vec![0; 4],
+    };
+    let mut b = a.clone();
+    assert_eq!(reg_mismatch(&a, &b), 0);
+    b.r[0] = 2;
+    b.r[12] = 1;
+    b.d[12] = 3;
+    b.nzcv = 1 << 30;
+    b.page[0] = 1;
+    assert_eq!(reg_mismatch(&a, &b), (1 << 12) | 1);
 }

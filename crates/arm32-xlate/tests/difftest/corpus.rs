@@ -160,8 +160,9 @@ fn run_exclusives(test: &str, case: &Case<'_>) -> Arch {
         match three_way::check(case, oracle.as_deref()) {
             Ok((a, _)) => return a,
             Err(f) => {
-                assert!(
-                    !f.text.contains("\n  r12: "),
+                assert_eq!(
+                    f.regs & (1 << 12),
+                    0,
                     "the STREX after CLREX succeeded somewhere:\n{f}"
                 );
                 last = f.text;

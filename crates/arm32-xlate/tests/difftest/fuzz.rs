@@ -599,6 +599,7 @@ fn fuzz_case<T: Copy>(
                     result.0.r[15],
                     three_way::reproducer(&case)
                 ),
+                regs: 0,
                 oracle_undefined_at: None,
             });
         }
