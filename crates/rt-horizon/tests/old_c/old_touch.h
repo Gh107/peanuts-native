@@ -68,7 +68,7 @@ enum { GD_NONE, GD_LEFT, GD_UP, GD_RIGHT, GD_DOWN };
 #define GESTURE_SLOP 8
 typedef struct { int64_t samp, ctx; int32_t type, dir, x, y, dx, dy; float vx, vy; uint32_t attr; float scale, rot; int32_t npt, pt[4][2]; } gesture_state;
 _Static_assert(sizeof(gesture_state) == 0x60, "GestureState is 0x60 bytes");
-typedef struct { int n; int32_t pt[4][2], mx, my; float dist, angle; } gesture_props;
+typedef struct { int n; unsigned slots; int32_t pt[4][2], mx, my; float dist, angle; } gesture_props;
 static gesture_state g_gr[16]; static uint64_t g_gw;   // history: g_gr[(g_gw - 1) % 16] is the newest of g_gw written
 static gesture_props g_glast, g_gdown;                  // the fingers of the last entry; where the gesture's fingers went down
 static int64_t g_gctx; static int g_gforce, g_gtap_ok, g_gslop;
@@ -77,7 +77,7 @@ static uint64_t g_gupd_ns, g_gtap_ns; static float g_gpan_dt;
 static void gesture_read(gesture_props *g) {   // the fingers down now (or pressed since the last sample), in finger id order, at most 4
     memset(g, 0, sizeof *g);
     for (int id = 0; id < 16; id++) {
-        if ((g_gf[id].down || g_gf[id].pend) && g->n < 4) { g->pt[g->n][0] = clampi(g_gf[id].x, 1279); g->pt[g->n][1] = clampi(g_gf[id].y, 719); g->n++; }
+        if ((g_gf[id].down || g_gf[id].pend) && g->n < 4) { g->slots |= 1u << id; g->pt[g->n][0] = clampi(g_gf[id].x, 1279); g->pt[g->n][1] = clampi(g_gf[id].y, 719); g->n++; }
         g_gf[id].pend = 0;
     }
     for (int i = 0; i < g->n; i++) { g->mx += g->pt[i][0] / g->n; g->my += g->pt[i][1] / g->n; }
@@ -86,6 +86,8 @@ static void gesture_read(gesture_props *g) {   // the fingers down now (or press
 }
 static void gesture_sample(uint64_t now) {
     gesture_props g; gesture_read(&g);
+    // Intentional change from the ported C: replacing every finger starts another gesture even at equal count.
+    if (g.n && g.n == g_glast.n && !(g.slots & g_glast.slots)) memset(&g_glast, 0, sizeof g_glast);
     const gesture_state *le = g_gw ? &g_gr[(g_gw - 1) % 16] : NULL;
     int ltype = le ? le->type : GT_IDLE;
     float dt = g_gupd_ns ? (float)(now - g_gupd_ns) / 1e9f : 0;
