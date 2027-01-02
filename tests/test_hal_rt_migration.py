@@ -61,11 +61,12 @@ class HalRtMigrationTests(unittest.TestCase):
             self.assertNotIn(c_only, hal_c)
         for fn in (
             "pn_hal_evaluate(&in, &prof);",
-            "pn_hal_classify_backend(",
             "pn_hal_backend_name(",
             "pn_hal_mem_strategy_name(",
         ):
             self.assertIn(fn, hal_c)
+        defaults_rs = (ROOT / "crates/rt-gpu-hal/src/defaults.rs").read_text(encoding="utf-8")
+        self.assertIn("classify_backend(", defaults_rs)
 
     def test_vka_ctl_syncs_pn_live_controls_and_framegen_queries_hal(self) -> None:
         ctl = (ROOT / "crates/rt-vk-backend/src/diag/live_switches.rs").read_text(encoding="utf-8")

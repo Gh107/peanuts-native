@@ -339,12 +339,6 @@ int vka_hal_gw_rows(void) {
     return g_hal_info.gw_rows;
 }
 
-int vka_hal_default_ahb_alias(int driver_id, uint32_t vendor_id) {
-    struct PnHalProbeInput in = {.driver_id = (int32_t)driver_id, .vendor_id = vendor_id};
-    struct PnHalProfile prof = {0};
-    return pn_hal_evaluate(&in, &prof) && prof.ahb_alias;
-}
-
 void vka_hal_adapt_init(vka_adapt_state_t *state, uint32_t base_flow_pct) {
     if (!state) return;
     PnAdaptiveState rs = {0};
@@ -418,76 +412,11 @@ uint8_t vka_hal_live_thermal(void) {
     return (uint8_t)atomic_load_explicit(&g_live_thermal_lvl, memory_order_acquire);
 }
 
-uint32_t vka_hal_mem_avail_mb(void) {
-    return read_ram_available_mb();
-}
-
 const char *vka_hal_backend_name(void) {
     return pn_hal_backend_name((PnGpuBackend)vka_hal_backend());
-}
-
-// The backend's name for a driver and vendor ID, without a device (rt-vk-backend diag/host/readiness.rs probes before device setup)
-const char *vka_hal_backend_name_of(int driver_id, uint32_t vendor_id) {
-    return pn_hal_backend_name(pn_hal_classify_backend((int32_t)driver_id, vendor_id, 0u));
-}
-
-const char *vka_hal_mem_strategy_name_of(int driver_id, uint32_t vendor_id, uint32_t api_version, int placed, int fd_alias) {
-    // Match hal_select_backend: readiness treats pre-1.3 devices as generic.
-    const int generic = api_version < VK_API_VERSION_1_3;
-    struct PnHalProbeInput in = {
-        .driver_id = generic ? 0 : driver_id, .vendor_id = generic ? 0 : vendor_id,
-        .api_version = api_version, .has_placed = placed != 0, .has_fd_alias = fd_alias != 0,
-    };
-    struct PnHalProfile prof = {0};
-    pn_hal_evaluate(&in, &prof);
-    return pn_hal_mem_strategy_name(prof.mem_strategy);
-}
-
-// The Vulkan implementation a driver ID is, for the conformance report: a Mesa driver by name, else the vendor's own ("native")
-const char *vka_hal_vulkan_impl(int driver_id) {
-    switch (driver_id) {
-    case VK_DRIVER_ID_MESA_TURNIP: return "mesa:turnip";
-    case VK_DRIVER_ID_MESA_PANVK: return "mesa:panvk";
-    case VK_DRIVER_ID_MESA_RADV: return "mesa:radv";
-    default: return "native";
-    }
 }
 
 const char *vka_hal_mem_name(void) {
     return pn_hal_mem_strategy_name((PnMemStrategy)vka_hal_mem_strategy());
 }
-
-// Per-backend defaults of the driver-dependent switches (crates/rt-gpu-hal defaults.rs). Set once in device setup, before any reader: vka_dev.c calls
-// vka_hal_defaults_init as soon as the driver's properties are known. Until then (or when device setup stops early) the generic driver's values
-static PnBackendDefaults g_hal_defaults = {.version = PN_BACKEND_DEFAULTS_VERSION, .subgroup_pin = true, .subgroup_gs = true, .img_decl = true, .prewarm_threads = 4u,
-                                           .prewarm_startup = true, .dyn_filter = true, .chunk_draws_default = 150u, .chunk_pass_default = 600u};
-_Static_assert(sizeof(PnBackendDefaults) == 76 && offsetof(PnBackendDefaults, pso_miss_frame_budget_ms) == 44 && offsetof(PnBackendDefaults, chunk_draws_default) == 52 && offsetof(PnBackendDefaults, chunk_pass_default) == 56 &&
-               offsetof(PnBackendDefaults, skip_timeline_probe) == 33 && offsetof(PnBackendDefaults, fsr3_wave) == 41 && offsetof(PnBackendDefaults, ds_clear_pass) == 42 && offsetof(PnBackendDefaults, guarded_log2) == 43 && offsetof(PnBackendDefaults, precise_pos) == 66, "PnBackendDefaults layout (crates/rt-gpu-hal defaults_tests.rs layout_is_stable)");
-
-void vka_hal_defaults_init(int driver_id, uint32_t driver_version, int adreno_740, int adreno_810, int adreno_735_750) {
-    PnBackendDefaults d = g_hal_defaults;
-    PnBackendDefaultsInput in = {
-        .backend = (uint8_t)pn_hal_classify_backend((int32_t)driver_id, 0u, 0u),   // by the driver ID alone: one the HAL does not know is the generic driver, whatever the vendor
-        .driver_id = (int32_t)driver_id,
-        .driver_version = driver_version,
-        .adreno_740 = adreno_740 != 0,
-        .adreno_810 = adreno_810 != 0,
-        .adreno_735_750 = adreno_735_750 != 0,
-    };
-    // (the call fails only on null pointers or a panic: the generic driver's values stay)
-    if (pn_hal_backend_defaults(&in, &d) && d.version == PN_BACKEND_DEFAULTS_VERSION) g_hal_defaults = d;
-}
-
-// Readers run after device setup (vka_init's state store orders them after vka_hal_defaults_init)
-const PnBackendDefaults *vka_hal_defaults(void) {
-    return &g_hal_defaults;
-}
-
-// The driver build by name (crates/rt-gpu-hal PnDriverProfile): for the log; no behaviour depends on it yet
-static uint8_t g_hal_driver_profile;
-uint8_t vka_hal_driver_profile_init(int driver_id, const char *driver_info) {
-    g_hal_driver_profile = pn_hal_driver_profile((int32_t)driver_id, driver_info);
-    return g_hal_driver_profile;
-}
-uint8_t vka_hal_driver_profile(void) { return g_hal_driver_profile; }
 #endif

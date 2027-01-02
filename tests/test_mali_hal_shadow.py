@@ -102,7 +102,9 @@ class TestMaliHalShadow(unittest.TestCase):
         self.assertIn("vkWaitSemaphoresKHR", dev_src)
         self.assertIn("vka_hal_init_caps(", dev_src)
         self.assertIn("VK_FORMAT_D24_UNORM_S8_UINT", dev_src)
-        self.assertIn("pn_hal_memory_sample(false).total", dev_src)
+        self.assertIn("pn_vkb_ram_total_mb()", dev_src)
+        diag_rs = (ROOT / "crates" / "rt-vk-backend" / "src" / "diag" / "mod.rs").read_text(encoding="utf-8")
+        self.assertIn("pn_hal_memory_sample(false).total", diag_rs)
         self.assertIn("vka_shadow_init(", dev_src)
         self.assertIn("vka_hal_mem_strategy() != VKA_MEM_SHADOW", dev_src)
 

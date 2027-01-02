@@ -74,6 +74,16 @@ exclude = [
     "c_free",
     "posix_memalign",
     "malloc_usable_size",
+    # Declared with exact C signatures in engine/gfx/vk_android/vka_hal.h
+    "vka_hal_mem_avail_mb",
+    "vka_hal_default_ahb_alias",
+    "vka_hal_backend_name_of",
+    "vka_hal_mem_strategy_name_of",
+    "vka_hal_vulkan_impl",
+    "vka_hal_defaults_init",
+    "vka_hal_defaults",
+    "vka_hal_driver_profile_init",
+    "vka_hal_driver_profile",
 ]
 
 [enum]

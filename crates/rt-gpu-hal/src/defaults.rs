@@ -186,7 +186,11 @@ pub struct PnBackendDefaults {
 /// A live switch's value, or `default` while it is unset (negative).
 #[unsafe(no_mangle)]
 pub extern "C" fn pn_hal_set_or(set: i32, default: u32) -> i32 {
-    if set >= 0 { set } else { i32::try_from(default).unwrap_or(i32::MAX) }
+    if set >= 0 {
+        set
+    } else {
+        i32::try_from(default).unwrap_or(i32::MAX)
+    }
 }
 
 /// Qualcomm's own driver before 512.800: driver ID 8 and version 512.x with x below 800
@@ -325,7 +329,11 @@ pub fn backend_defaults(input: &PnBackendDefaultsInput) -> PnBackendDefaults {
         zshare_big_color: turnip,
         fsr3_wave: turnip,
         // Adreno 512.676 may skip a pass without a command in it: its clear would be lost
-        ds_clear_pass: if turnip { 1 } else { 2 * u8::from(qcom && !old) },
+        ds_clear_pass: if turnip {
+            1
+        } else {
+            2 * u8::from(qcom && !old)
+        },
         guarded_log2: input.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY,
         pso_miss_frame_budget_ms,
         classic_rp: false,
@@ -497,4 +505,290 @@ pub extern "C" fn pn_hal_driver_profile_note(profile: u8) -> *const core::ffi::c
         _ => return std::ptr::null(),
     }
     .as_ptr()
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<PnBackendDefaults>() == 76);
+    assert!(core::mem::offset_of!(PnBackendDefaults, skip_timeline_probe) == 33);
+    assert!(core::mem::offset_of!(PnBackendDefaults, fsr3_wave) == 41);
+    assert!(core::mem::offset_of!(PnBackendDefaults, ds_clear_pass) == 42);
+    assert!(core::mem::offset_of!(PnBackendDefaults, guarded_log2) == 43);
+    assert!(core::mem::offset_of!(PnBackendDefaults, pso_miss_frame_budget_ms) == 44);
+    assert!(core::mem::offset_of!(PnBackendDefaults, chunk_draws_default) == 52);
+    assert!(core::mem::offset_of!(PnBackendDefaults, chunk_pass_default) == 56);
+    assert!(core::mem::offset_of!(PnBackendDefaults, precise_pos) == 66);
+};
+
+const GENERIC_DEFAULTS: PnBackendDefaults = PnBackendDefaults {
+    version: PN_BACKEND_DEFAULTS_VERSION,
+    qcom_old: false,
+    subgroup_pin: true,
+    subgroup_gs: true,
+    shuffle_lds: false,
+    one_lane_profile: false,
+    gs_fill: false,
+    quad_shfl: false,
+    img_decl: true,
+    prewarm_threads: 4,
+    prewarm_startup: true,
+    push_desc_profile_off: false,
+    depth_only_blend: false,
+    pso_single_slot: false,
+    cs_warm: false,
+    terrain_normal_centroid: false,
+    dyn_filter: true,
+    push_delta: false,
+    mesh_prepass_skip: false,
+    d16_depth_split: false,
+    oq_sysmem: false,
+    desc_lock: false,
+    mesh_through_compute: false,
+    vin_dyn_off: false,
+    vin_scaled_cvt: false,
+    scaled_formats_missing: false,
+    turnip_debug_env: false,
+    skip_timeline_probe: false,
+    compile_lock: false,
+    present_queue: false,
+    present_gate_wait_ms: 0,
+    zshare_big_color: false,
+    fsr3_wave: false,
+    ds_clear_pass: 0,
+    guarded_log2: false,
+    pso_miss_frame_budget_ms: 0,
+    classic_rp: false,
+    robust_buffer_access: false,
+    push_desc_force_off: false,
+    depth_eq_relax: false,
+    chunk_draws_default: 150,
+    chunk_pass_default: 600,
+    chunk_first_default: 0,
+    d16_array_uncompressed: false,
+    fixed_topology_gs: false,
+    precise_pos: false,
+    scratch_depth: false,
+    rgba8ui_uncompressed: false,
+    parts_unsure: false,
+    fill_split: false,
+    enc_two: false,
+    parts_timed: false,
+    pool_giveback_thread: false,
+    half_bcast: false,
+};
+
+static HAL_DEFAULTS_PTR: core::sync::atomic::AtomicPtr<PnBackendDefaults> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+static HAL_DRIVER_PROFILE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Available device RAM rounded to MiB on Android, or `0` on non-Android (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_mem_avail_mb() -> u32 {
+    #[cfg(target_os = "android")]
+    {
+        let m = crate::live::pn_hal_memory_sample(false);
+        (m.available.saturating_add(524_288) >> 20) as u32
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        0
+    }
+}
+
+/// Whether the HAL recommends an AHardwareBuffer guest alias by default (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_default_ahb_alias(
+    driver_id: core::ffi::c_int,
+    vendor_id: u32,
+) -> core::ffi::c_int {
+    let input = crate::hal::PnHalProbeInput {
+        driver_id,
+        vendor_id,
+        device_id: 0,
+        api_version: 0,
+        has_placed: false,
+        has_fd_alias: false,
+        has_bcn_native: false,
+        has_null_descriptor: false,
+        force_shadow: false,
+        force_bcn_fallback: false,
+        force_no_null_desc: false,
+        bcn_native_mask: 0,
+        bcn_mask_probed: false,
+        scaled_vertex_missing: 0,
+        scaled_vertex_probed: false,
+        has_d24_s8: false,
+        has_sampler_minmax: false,
+        has_sparse_binding: false,
+        max_push_constants_size: 0,
+        subgroup_size: 0,
+        ram_total_mb: 0,
+        ram_available_mb: 0,
+        has_occlusion_query_precise: false,
+        caps_off: 0,
+        has_astc_4x4: false,
+        has_astc_block_texel_view: false,
+    };
+    let prof = crate::hal::evaluate_hal(&input);
+    core::ffi::c_int::from(prof.ahb_alias)
+}
+
+/// Backend name for a driver and vendor ID without an initialized device (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_backend_name_of(
+    driver_id: core::ffi::c_int,
+    vendor_id: u32,
+) -> *const core::ffi::c_char {
+    let backend = crate::hal::classify_backend(driver_id, vendor_id, 0);
+    crate::hal::pn_hal_backend_name(backend)
+}
+
+/// Memory strategy name without an initialized device, treating pre-1.3 devices as generic (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_mem_strategy_name_of(
+    driver_id: core::ffi::c_int,
+    vendor_id: u32,
+    api_version: u32,
+    placed: core::ffi::c_int,
+    fd_alias: core::ffi::c_int,
+) -> *const core::ffi::c_char {
+    let generic = api_version < crate::hal::VK_API_1_3;
+    let input = crate::hal::PnHalProbeInput {
+        driver_id: if generic { 0 } else { driver_id },
+        vendor_id: if generic { 0 } else { vendor_id },
+        device_id: 0,
+        api_version,
+        has_placed: placed != 0,
+        has_fd_alias: fd_alias != 0,
+        has_bcn_native: false,
+        has_null_descriptor: false,
+        force_shadow: false,
+        force_bcn_fallback: false,
+        force_no_null_desc: false,
+        bcn_native_mask: 0,
+        bcn_mask_probed: false,
+        scaled_vertex_missing: 0,
+        scaled_vertex_probed: false,
+        has_d24_s8: false,
+        has_sampler_minmax: false,
+        has_sparse_binding: false,
+        max_push_constants_size: 0,
+        subgroup_size: 0,
+        ram_total_mb: 0,
+        ram_available_mb: 0,
+        has_occlusion_query_precise: false,
+        caps_off: 0,
+        has_astc_4x4: false,
+        has_astc_block_texel_view: false,
+    };
+    let prof = crate::hal::evaluate_hal(&input);
+    crate::hal::pn_hal_mem_strategy_name(prof.mem_strategy)
+}
+
+/// Vulkan implementation tag for conformance reports (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_vulkan_impl(driver_id: core::ffi::c_int) -> *const core::ffi::c_char {
+    match driver_id {
+        crate::hal::VK_DRIVER_ID_MESA_TURNIP => c"mesa:turnip",
+        crate::hal::VK_DRIVER_ID_MESA_PANVK => c"mesa:panvk",
+        crate::hal::VK_DRIVER_ID_MESA_RADV => c"mesa:radv",
+        _ => c"native",
+    }
+    .as_ptr()
+}
+
+/// Initializes process-wide per-backend switch defaults from driver properties (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_defaults_init(
+    driver_id: core::ffi::c_int,
+    driver_version: u32,
+    adreno_740: core::ffi::c_int,
+    adreno_810: core::ffi::c_int,
+    adreno_735_750: core::ffi::c_int,
+) {
+    let input = PnBackendDefaultsInput {
+        backend: crate::hal::classify_backend(driver_id, 0, 0) as u8,
+        driver_id,
+        driver_version,
+        adreno_740: adreno_740 != 0,
+        adreno_810: adreno_810 != 0,
+        adreno_735_750: adreno_735_750 != 0,
+    };
+    let d = backend_defaults(&input);
+    if d.version == PN_BACKEND_DEFAULTS_VERSION {
+        // Intentional leak so previously handed-out pointers stay valid across re-init in tests.
+        let leaked = Box::into_raw(Box::new(d));
+        HAL_DEFAULTS_PTR.store(leaked, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Returns the active per-backend defaults, or generic defaults before `vka_hal_defaults_init` (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_defaults() -> *const PnBackendDefaults {
+    let ptr = HAL_DEFAULTS_PTR.load(core::sync::atomic::Ordering::Acquire);
+    if ptr.is_null() {
+        &GENERIC_DEFAULTS
+    } else {
+        ptr
+    }
+}
+
+/// Classifies and stores the driver build profile from `driver_id` and `driver_info` (`vka_hal.c`).
+///
+/// # Safety
+///
+/// `driver_info` must be null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vka_hal_driver_profile_init(
+    driver_id: core::ffi::c_int,
+    driver_info: *const core::ffi::c_char,
+) -> u8 {
+    // SAFETY: forwarded under the same contract.
+    let profile = unsafe { pn_hal_driver_profile(driver_id, driver_info) };
+    HAL_DRIVER_PROFILE.store(profile, core::sync::atomic::Ordering::Release);
+    profile
+}
+
+/// Returns the stored driver build profile (`vka_hal.c`).
+#[unsafe(no_mangle)]
+pub extern "C" fn vka_hal_driver_profile() -> u8 {
+    HAL_DRIVER_PROFILE.load(core::sync::atomic::Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod slice1_tests {
+    use super::*;
+    use core::ffi::CStr;
+
+    #[test]
+    fn slice1_exports_match_expected_defaults_and_names() {
+        // SAFETY: returned pointers are static NUL-terminated strings.
+        unsafe {
+            assert_eq!(CStr::from_ptr(vka_hal_vulkan_impl(18)), c"mesa:turnip");
+            assert_eq!(CStr::from_ptr(vka_hal_vulkan_impl(20)), c"mesa:panvk");
+            assert_eq!(CStr::from_ptr(vka_hal_vulkan_impl(3)), c"mesa:radv");
+            assert_eq!(CStr::from_ptr(vka_hal_vulkan_impl(8)), c"native");
+            assert_eq!(
+                CStr::from_ptr(vka_hal_backend_name_of(18, 0x5143)),
+                c"TurnipAdreno"
+            );
+            let vk13 = crate::hal::VK_API_1_3;
+            assert_eq!(
+                CStr::from_ptr(vka_hal_mem_strategy_name_of(8, 0x5143, vk13, 1, 1)),
+                c"ExportedAlias"
+            );
+            assert_eq!(
+                CStr::from_ptr(vka_hal_mem_strategy_name_of(8, 0x5143, vk13 - 1, 1, 1)),
+                c"PlacedMap"
+            );
+            vka_hal_defaults_init(18, 0, 0, 0, 0);
+            let d = &*vka_hal_defaults();
+            assert_eq!(d.version, PN_BACKEND_DEFAULTS_VERSION);
+            assert!(d.shuffle_lds);
+            let p = vka_hal_driver_profile_init(9, c"MaliSX2 custom".as_ptr());
+            assert_eq!(p, vka_hal_driver_profile());
+            assert_eq!(p, PnDriverProfile::MaliSx2 as u8);
+            assert_eq!(vka_hal_default_ahb_alias(999, 0), 0);
+            let _ = vka_hal_mem_avail_mb();
+        }
+    }
 }
