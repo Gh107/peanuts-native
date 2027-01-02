@@ -149,11 +149,64 @@ static Result g_ram(const char *n) { return ANSWER("MountRamDisk", CALL(Result, 
 static Result g_cache(const char *n, int i) { return ANSWER("MountCacheStorage", CALL(Result, "_ZN2nn2fs17MountCacheStorageEPKci", (const char *, int))(n, i)); }
 static Result g_rename(const char *a, const char *b, int dir) { return ANSWER("Rename", CALL(Result, dir ? "_ZN2nn2fs15RenameDirectoryEPKcS2_" : "_ZN2nn2fs10RenameFileEPKcS2_", (const char *, const char *))(a, b)); }
 static Result g_create(const char *p, int64_t n) { return ANSWER("CreateFile", CALL(Result, "_ZN2nn2fs10CreateFileEPKcl", (const char *, int64_t))(p, n)); }
-static Result g_open(uint64_t *h, const char *p, int mode) { return ANSWER("OpenFile", CALL(Result, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", (uint64_t *, const char *, int))(h, p, mode)); }
-static void g_close(uint64_t h) { CALL(void, "_ZN2nn2fs9CloseFileENS0_10FileHandleE", (uint64_t))(h); TRACE(" = CloseFile\n"); }
+static uint8_t fd_open[65536];
+static int is_closed_fd_handle(uint64_t h) {
+    uint64_t d = h >> 4;
+    return d != 0 && (d >> 58) != 1 && (d >= 65536 || !fd_open[d]);
+}
+static Result call_closed_io(const char *op, uint64_t h, Result (*fn)(void *), void *ctx) {
+    fflush(stderr);
+    int saved = dup(2);
+    FILE *cap = tmpfile();
+    if (saved < 0 || !cap) { perror("cap"); exit(2); }
+    dup2(fileno(cap), 2);
+    Result r = fn(ctx);
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    long n = ftell(cap);
+    rewind(cap);
+    char buf[512] = {0};
+    if (n > 0) {
+        size_t want = n < (long)sizeof buf - 1 ? (size_t)n : sizeof buf - 1;
+        size_t got = fread(buf, 1, want, cap);
+        buf[got] = 0;
+    }
+    fclose(cap);
+    if (strstr(buf, "<service>")) TRACE("<service>");
+    if (strstr(buf, "<save>")) TRACE("<save>");
+    if (is_rust) {
+        // Closed non-image handles short-circuit before pwrite/ftruncate (log_bad_fd caps output at 8 lines).
+        if (r != 0x2a2 || strstr(buf, "pwrite") || strstr(buf, "ftruncate") || (strstr(buf, "[dm]") && !strstr(buf, "closed or invalid handle")))
+            TRACE("BAD_CLOSED_RUST %s h=%#llx r=%x buf=[%s]\n", op, (unsigned long long)h, r, buf);
+    } else if (r != 0x2a2) {
+        TRACE("BAD_CLOSED_C %s h=%#llx r=%x buf=[%s]\n", op, (unsigned long long)h, r, buf);
+    }
+    return ANSWER(op, r);
+}
+struct resize_args { uint64_t h; int64_t n; };
+struct write_args { uint64_t h; int64_t off; const void *b; size_t n; };
+static Result do_resize(void *p) { struct resize_args *a = p; return CALL(Result, "_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", (uint64_t, int64_t))(a->h, a->n); }
+static Result do_write(void *p) { struct write_args *a = p; return CALL(Result, "_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", (uint64_t, int64_t, const void *, size_t, const void *))(a->h, a->off, a->b, a->n, NULL); }
+static Result g_open(uint64_t *h, const char *p, int mode) {
+    Result r = CALL(Result, "_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", (uint64_t *, const char *, int))(h, p, mode);
+    if (!r && *h) { uint64_t d = *h >> 4; if ((d >> 58) != 1 && d < 65536) fd_open[d] = 1; }
+    return ANSWER("OpenFile", r);
+}
+static void g_close(uint64_t h) {
+    CALL(void, "_ZN2nn2fs9CloseFileENS0_10FileHandleE", (uint64_t))(h);
+    uint64_t d = h >> 4; if ((d >> 58) != 1 && d < 65536) fd_open[d] = 0;
+    TRACE(" = CloseFile\n");
+}
 static Result g_size(uint64_t h) { int64_t n = -1; Result r = CALL(Result, "_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", (int64_t *, uint64_t))(&n, h); TRACE("%lld", (long long)n); return ANSWER("GetFileSize", r); }
-static Result g_resize(uint64_t h, int64_t n) { return ANSWER("SetFileSize", CALL(Result, "_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", (uint64_t, int64_t))(h, n)); }
-static Result g_write(uint64_t h, int64_t off, const void *b, size_t n) { return ANSWER("WriteFile", CALL(Result, "_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", (uint64_t, int64_t, const void *, size_t, const void *))(h, off, b, n, NULL)); }
+static Result g_resize(uint64_t h, int64_t n) {
+    if (is_closed_fd_handle(h)) { struct resize_args a = {h, n}; return call_closed_io("SetFileSize", h, do_resize, &a); }
+    return ANSWER("SetFileSize", CALL(Result, "_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", (uint64_t, int64_t))(h, n));
+}
+static Result g_write(uint64_t h, int64_t off, const void *b, size_t n) {
+    if (is_closed_fd_handle(h)) { struct write_args a = {h, off, b, n}; return call_closed_io("WriteFile", h, do_write, &a); }
+    return ANSWER("WriteFile", CALL(Result, "_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", (uint64_t, int64_t, const void *, size_t, const void *))(h, off, b, n, NULL));
+}
 static uint64_t sum(const void *p, size_t n) { uint64_t h = 14695981039346656037ull; for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)p)[i]) * 1099511628211ull; return h; }
 static size_t last_got;
 static Result g_read(uint64_t h, int64_t off, size_t n, int exact) {
