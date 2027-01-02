@@ -71,6 +71,9 @@ public final class RecommendJvmTest {
               "an installed driver known to report it, the main screen's pick first");
         check(Recommend.resolveDriver("18", honor, Map.of("d-unknown", facts()), "d-unknown") == null && Recommend.resolveDriver("99", honor, inst, "") == null
               && Recommend.resolveDriver(null, honor, inst, "") == null, "none known: the row is left out");
+        check(Recommend.OFFICIAL_TURNIP.equals(Recommend.resolveDriver("official_turnip", honor, inst, "", true)), "official_turnip when ready");
+        check(Recommend.resolveDriver("official_turnip", honor, inst, "", false) == null, "official_turnip hidden when not ready");
+        check(Recommend.resolveDriver("official_turnip", honor, inst, "") == null, "4-arg resolveDriver defaults officialReady=false");
 
         // Fire Emblem's row (args[1]): Qualcomm's driver before 512.800 (the host's qcom_old) → an installed Turnip; the tested phone's 512.842 is not one
         List<Recommend.Row> fe = Recommend.parse(args[1]);

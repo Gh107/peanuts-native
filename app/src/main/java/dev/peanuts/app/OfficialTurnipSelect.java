@@ -30,7 +30,11 @@ final class OfficialTurnipSelect {
         if (sdkInt < 31) return false;
         String vendor = sysFacts == null ? null : sysFacts.get("gpu.vendor");
         if (vendor != null && !vendor.trim().isEmpty()) {
-            return "0x5143".equalsIgnoreCase(vendor.trim());
+            try {
+                return Long.decode(vendor.trim()) == 0x5143L;
+            } catch (NumberFormatException e) {
+                return false;
+            }
         }
         if (glRenderer == null || glRenderer.trim().isEmpty()) return false;
         if (NON_ADRENO.matcher(glRenderer).find()) return false;

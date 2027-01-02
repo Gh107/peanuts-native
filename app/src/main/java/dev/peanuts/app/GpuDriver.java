@@ -51,10 +51,14 @@ public final class GpuDriver {
 
     static File root(Context c) { return new File(c.getFilesDir(), "gpu_drivers"); }
 
-    /** The installed drivers, by folder name */
+    static boolean isUserDriverDir(String name) {
+        return name != null && !name.isEmpty() && !name.startsWith(".") && !name.startsWith(OfficialTurnipStore.OFFICIAL_DIR_PREFIX);
+    }
+
+    /** The installed user drivers, by folder name (excludes staging, replaced, and managed Official Turnip folders) */
     public static List<Info> installed(Context c) {
         List<Info> out = new ArrayList<>();
-        File[] l = root(c).listFiles(d -> d.isDirectory() && !d.getName().startsWith("."));   // never .installing or .replaced-<name> (DriverZip)
+        File[] l = root(c).listFiles(d -> d.isDirectory() && isUserDriverDir(d.getName()));   // never .installing, .replaced-<name>, .official, or official-turnip-*
         if (l == null) return out;
         Arrays.sort(l);
         for (File d : l) {
@@ -64,19 +68,21 @@ public final class GpuDriver {
         return out;
     }
 
-    /** The picked driver, null = the system's (also when the picked one was removed) */
+    /** The picked driver, null = the system's (also when the picked one was removed or ineligible) */
     public static Info selected(Context c) {
         String s = Prefs.of(c).getString("gpu_driver", "");
         if (s.isEmpty()) return null;
+        if (OFFICIAL_TURNIP.equals(s)) return OfficialTurnipStore.activeInfo(c);
         for (Info i : installed(c)) if (i.dir.getName().equals(s)) return i;
         return null;
     }
 
     public static void select(Context c, Info i) { Prefs.of(c).edit().putString("gpu_driver", i == null ? "" : i.dir.getName()).commit(); }   // commit: the game runs in its own process (:game), which reads the file at start
 
-    /** A game's own pick (its Game settings), stored per title ID: absent = the default above, SYSTEM = the phone's own driver, else a driver's folder name
-     *  (":" is never in one, DriverZip.safe()) */
+    /** A game's own pick (its Game settings), stored per title ID: absent = the default above, SYSTEM = the phone's own driver, OFFICIAL_TURNIP = managed Official Turnip,
+     *  else a driver's folder name (":" is never in one, DriverZip.safe()) */
     public static final String SYSTEM = Recommend.SYSTEM;
+    public static final String OFFICIAL_TURNIP = Recommend.OFFICIAL_TURNIP;
     public static String choice(Context c, String titleId) { return Prefs.of(c).getString(Prefs.gameKey("gpu_driver", titleId), null); }
     /** null: back to the default */
     public static void choice(Context c, String titleId, String v) {
@@ -119,6 +125,7 @@ public final class GpuDriver {
     private static Info infoForChoice(Context c, String s) {
         if (s == null) return selected(c);
         if (s.equals(SYSTEM)) return null;
+        if (s.equals(OFFICIAL_TURNIP)) return OfficialTurnipStore.activeInfo(c);
         for (Info i : installed(c)) if (i.dir.getName().equals(s)) return i;
         return null;
     }
@@ -189,7 +196,7 @@ public final class GpuDriver {
     }
 
 
-    private static JSONObject meta(File f) {
+    static JSONObject meta(File f) {
         byte[] b = DriverZip.readMeta(f);
         if (b == null) return null;
         try { return new JSONObject(new String(b, StandardCharsets.UTF_8)); } catch (JSONException e) { return null; }

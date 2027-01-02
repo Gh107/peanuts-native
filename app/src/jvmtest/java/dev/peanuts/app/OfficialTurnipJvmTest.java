@@ -95,6 +95,12 @@ public final class OfficialTurnipJvmTest {
         Map<String, String> maliFacts = new LinkedHashMap<>();
         maliFacts.put("gpu.vendor", "0x13b5");
         check("adreno 650 eligible", OfficialTurnipSelect.isEligible(qcomFacts, "Adreno (TM) 650", 31));
+        Map<String, String> decQcomFacts = new LinkedHashMap<>();
+        decQcomFacts.put("gpu.vendor", "20803");
+        check("decimal 20803 eligible", OfficialTurnipSelect.isEligible(decQcomFacts, "", 33));
+        Map<String, String> badVendorFacts = new LinkedHashMap<>();
+        badVendorFacts.put("gpu.vendor", "not-a-number");
+        check("malformed vendor ineligible", !OfficialTurnipSelect.isEligible(badVendorFacts, "Adreno (TM) 740", 33));
         check("adreno 740 renderer fallback eligible", OfficialTurnipSelect.isEligible(Collections.emptyMap(), "Adreno (TM) 740", 33));
         check("adreno 830 eligible", OfficialTurnipSelect.isEligible(qcomFacts, "Adreno (TM) 830", 35));
         check("api 30 ineligible", !OfficialTurnipSelect.isEligible(qcomFacts, "Adreno (TM) 740", 30));

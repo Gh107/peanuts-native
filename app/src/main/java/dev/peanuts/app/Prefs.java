@@ -350,6 +350,24 @@ public final class Prefs {
     private static String pinnedFor, pinnedDriver;
     static void pinDriver(Context c, String titleId) { pinnedDriver = recommendedDriver(c, titleId); pinnedFor = titleId; }
 
+    // ---- Official Peanuts Turnip release metadata & update-prompt suppression ----
+    static final String OFFICIAL_TURNIP_MIG = "official_turnip_mig_v1";
+    static final String OFFICIAL_TURNIP_DISMISSED = "dismissed_official_turnip_tag";
+    static final String OFFICIAL_TURNIP_ETAG = "official_turnip_etag";
+    static final String OFFICIAL_TURNIP_CHECKED_MS = "official_turnip_checked_ms";
+
+    static boolean officialTurnipMigrated(Context c) { return of(c).getBoolean(OFFICIAL_TURNIP_MIG, false); }
+    static void setOfficialTurnipMigrated(Context c) { of(c).edit().putBoolean(OFFICIAL_TURNIP_MIG, true).commit(); }
+    static String dismissedOfficialTurnipTag(Context c) { return of(c).getString(OFFICIAL_TURNIP_DISMISSED, ""); }
+    static void dismissOfficialTurnipTag(Context c, String tag) { of(c).edit().putString(OFFICIAL_TURNIP_DISMISSED, tag == null ? "" : tag).commit(); }
+    static String officialTurnipEtag(Context c) { return of(c).getString(OFFICIAL_TURNIP_ETAG, ""); }
+    static long officialTurnipCheckedMs(Context c) { return of(c).getLong(OFFICIAL_TURNIP_CHECKED_MS, 0L); }
+    static void rememberOfficialTurnipCheck(Context c, String etag, long checkedMs) {
+        SharedPreferences.Editor e = of(c).edit().putLong(OFFICIAL_TURNIP_CHECKED_MS, checkedMs);
+        if (etag != null && !etag.isEmpty()) e.putString(OFFICIAL_TURNIP_ETAG, etag);
+        e.commit();
+    }
+
     /** The recommended driver choice (Recommend.SYSTEM or an installed driver's folder) of the rows matching the phone's own driver, null for none (or none installed) */
     public static String recommendedDriver(Context c, String titleId) {
         if (titleId == null) return null;
@@ -361,7 +379,7 @@ public final class Prefs {
         if (want == null) return null;
         java.util.Map<String, java.util.Map<String, String>> inst = new java.util.LinkedHashMap<>();
         for (GpuDriver.Info i : GpuDriver.installed(c)) inst.put(i.dir.getName(), facts(c, i.dir.getName()));
-        return Recommend.resolveDriver(want, sys, inst, of(c).getString("gpu_driver", ""));
+        return Recommend.resolveDriver(want, sys, inst, of(c).getString("gpu_driver", ""), OfficialTurnipStore.isEligibleAndInstalled(c));
     }
 
     /** The driver choice a game starts with (GpuDriver.selected's): Recommend.SYSTEM or a folder name */

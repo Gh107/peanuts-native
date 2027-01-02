@@ -132,14 +132,22 @@ final class Recommend {
         return out;
     }
 
+    static final String OFFICIAL_TURNIP = ":official-turnip";
+
     /**
-     * The driver choice a driver value asks for, among what this phone has: "system" is the system driver (SYSTEM); a VkDriverId is the system driver when it reports that
-     * ID, else an installed driver known to report it (its facts from an earlier readiness check on it), the main screen's pick (prefer) first, then by folder name; null
+     * The driver choice a driver value asks for, among what this phone has: "system" is the system driver (SYSTEM); "official_turnip" maps to
+     * {@link #OFFICIAL_TURNIP} only when {@code officialReady} is true; a VkDriverId is the system driver when it reports that ID, else an installed
+     * driver known to report it (its facts from an earlier readiness check on it), the main screen's pick (prefer) first, then by folder name; null
      * when no driver the phone has is known to report it (the row is then left out)
      */
     static String resolveDriver(String want, Map<String, String> systemFacts, Map<String, Map<String, String>> installed, String prefer) {
+        return resolveDriver(want, systemFacts, installed, prefer, false);
+    }
+
+    static String resolveDriver(String want, Map<String, String> systemFacts, Map<String, Map<String, String>> installed, String prefer, boolean officialReady) {
         if (want == null) return null;
         if (want.equals("system")) return SYSTEM;
+        if (want.equals("official_turnip")) return officialReady ? OFFICIAL_TURNIP : null;
         if (known(systemFacts) && want.equals(systemFacts.get("driver.id"))) return SYSTEM;
         if (prefer != null && installed.containsKey(prefer) && want.equals(idOf(installed.get(prefer)))) return prefer;
         for (Map.Entry<String, Map<String, String>> e : installed.entrySet()) if (want.equals(idOf(e.getValue()))) return e.getKey();
