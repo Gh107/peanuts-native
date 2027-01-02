@@ -331,6 +331,8 @@ python3 -m unittest tests.test_hal_rt_migration
 - [README.md](README.md): Master core architecture overview, workspace layout, and `cbindgen` ABIs
 - [thermals-and-efficiency.md](thermals-and-efficiency.md): Thermal forensics, tile-GPU efficiency, `PN_GPU_FLOOR_BEAT=0` clock discipline, and live 5-second adaptive scaling built on `PnEngineConfig`
 - [core-kit-contract.md](core-kit-contract.md): `.pnk` `profile/runtime.toml` schema, engine-family presets, and baseline promotion rules
+- [kit-controls.md](kit-controls.md): Declarative kit controls and device rules layered on `PnEngineConfig` and `PnLiveControls`
+- [official-turnip-driver.md](official-turnip-driver.md): Official Turnip driver defaults, `TU_OQ_WFI` override precedence, and validation plan
 - [ci-and-governance.md](ci-and-governance.md): CI workflows, `check_no_hotpath_env.py`, and architecture ratchets
 
 Central runtime configuration, lock-free live controls, and Universal Epoch Gates were designed and built by [davdxpx](https://github.com/davdxpx) (**Co-Lead & Chief Architect**), building on upstream runtime, Vulkan control, and default-gate foundations by [igawa6](https://github.com/igawa6).

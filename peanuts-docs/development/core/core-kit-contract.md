@@ -402,7 +402,7 @@ On Android, four classes bridge this Rust trust contract to the player without d
 - **`dev.peanuts.ui.KitFile`** and **`KitAsk`**: ask about the kit by what it is (signed, unsigned, older, for a newer app) and hold back a Tier-2 kit until the mandatory **I trust this file** switch is on. The Details (`KitDetails`) give the compatibility, signature/key IDs, `[PN_EPOCH_FLOOR .. PN_EPOCH_CURRENT]` baseline status and declared `engine_holds`, requested capability states, and granular install impact. `install_kit_file` refuses Tier-2 archives with error code `tier_gate` unless `allow_tier2 = true` is explicitly passed after confirmation.
 - **`dev.peanuts.build.PnkStore`**: persists verified kits under `files/peanuts/pnk/<TITLE_ID>/` with `.installed.json` metadata and atomic replacement, preserving user saves, layouts, and mods when upgrading a local kit to an Official catalog release.
 
-For kit authoring workflows and trust-chain CLI examples, see [pnk-kits.md](../pnk-kits.md). For runtime consumption of `profile.bin` and `PnEpochGateId`, see [runtime-config.md](runtime-config.md).
+For kit authoring workflows and trust-chain CLI examples, see [pnk-kits.md](../pnk-kits.md). For runtime consumption of `profile.bin` and `PnEpochGateId`, see [runtime-config.md](runtime-config.md). For declarative kit controls and device rules (`[[controls]]`, `[[device_rules]]`), see [kit-controls.md](kit-controls.md).
 
 ## Authorship and licensing
 
