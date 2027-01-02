@@ -286,6 +286,10 @@ pub(crate) struct ShadowState {
     programs: ProgramMemo,
     /// Recycled `Lowered` buffers across parked submissions (capped to bound memory).
     spare: Vec<Lowered>,
+    /// Recycled `Pending` boxes and their `outcomes`/`observed` allocations (capped to 16).
+    /// Keeps the `Box<Pending>` heap allocation alive for `Current::Planned`.
+    #[allow(clippy::vec_box)]
+    spare_pending: Vec<Box<Pending>>,
     /// `PN_RG_RULE_L2_CLEAR` is among the rules: submissions with a clear need a full plan.
     l2_clear: bool,
     /// `PN_RG_RULE_RT_SERIAL_KEEP` is among the rules: identify targets by non-zero serial.
@@ -417,7 +421,57 @@ impl Hooks {
     }
 }
 
-struct HookFacts<'h>(&'h Hooks, MdiGpu, bool, &'h mut ProgramMemo);
+const RT_CACHE_LEN: usize = 16;
+
+#[inline]
+fn rt_slot(rt: &PSetRt) -> usize {
+    let n = rt.n.clamp(0, 8) as usize;
+    let mut h = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for i in 0..n {
+        h ^= rt.color[i].wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        if rt.has_cview[i] != 0 {
+            for &w in &rt.cview[i] {
+                h ^= u64::from(w).wrapping_mul(0x94d0_49bb_1331_11eb);
+            }
+        }
+        h = h.rotate_left(13);
+    }
+    h ^= rt.depth.wrapping_mul(0x517c_c1b7_2722_0a95);
+    if rt.has_dview != 0 {
+        for &w in &rt.dview {
+            h ^= u64::from(w).wrapping_mul(0x2545_f491_4f6c_dd1d);
+        }
+    }
+    ((h ^ (h >> 32)) as usize) & (RT_CACHE_LEN - 1)
+}
+
+#[inline]
+fn rt_eq(a: &PSetRt, b: &PSetRt) -> bool {
+    let n = a.n.clamp(0, 8) as usize;
+    if a.n != b.n || a.depth != b.depth || a.has_dview != b.has_dview {
+        return false;
+    }
+    if a.has_dview != 0 && a.dview != b.dview {
+        return false;
+    }
+    for i in 0..n {
+        if a.color[i] != b.color[i] || a.has_cview[i] != b.has_cview[i] {
+            return false;
+        }
+        if a.has_cview[i] != 0 && a.cview[i] != b.cview[i] {
+            return false;
+        }
+    }
+    true
+}
+
+struct HookFacts<'h>(
+    &'h Hooks,
+    MdiGpu,
+    bool,
+    &'h mut ProgramMemo,
+    [Option<(PSetRt, RtSet)>; RT_CACHE_LEN],
+);
 
 impl Facts for HookFacts<'_> {
     fn serial_keep(&self) -> bool {
@@ -434,6 +488,12 @@ impl Facts for HookFacts<'_> {
     }
 
     fn targets(&mut self, rt: &PSetRt) -> RtSet {
+        let slot = rt_slot(rt);
+        if let Some((cached_rt, cached_set)) = &self.4[slot]
+            && rt_eq(cached_rt, rt)
+        {
+            return *cached_set;
+        }
         let mut out = PnRgTargets::default();
         // SAFETY: the hook contract: `out` is a valid PnRgTargets, the payload a p_set_rt copy.
         unsafe { (self.0.targets)(self.0.ctx, (rt as *const PSetRt).cast(), &mut out) };
@@ -452,6 +512,7 @@ impl Facts for HookFacts<'_> {
         if let Some(a) = set.depth.as_mut() {
             a.view = att_identity(rt.depth, a.serial, rt.has_dview != 0, &rt.dview, self.2);
         }
+        self.4[slot] = Some((*rt, set));
         set
     }
 
@@ -566,7 +627,8 @@ struct Records<'h> {
     /// The next record and the end of its segment, null when only its END or JUMP tells; and the
     /// lists to come back to.
     at: Option<(*const u8, *const u8)>,
-    back: Vec<(*const u8, *const u8)>,
+    back: [(*const u8, *const u8); MAX_CALL_DEPTH],
+    depth: usize,
     steps: u32,
 }
 
@@ -579,7 +641,8 @@ impl<'h> Records<'h> {
             hooks,
             handles: handles.iter(),
             at: None,
-            back: Vec::new(),
+            back: [(std::ptr::null(), std::ptr::null()); MAX_CALL_DEPTH],
+            depth: 0,
             steps: 0,
         }
     }
@@ -637,13 +700,21 @@ impl<'h> Records<'h> {
             };
             let target = || payload.first_chunk().map_or(0, |b| u64::from_ne_bytes(*b));
             match op {
-                OP_END => self.at = self.back.pop(),
+                OP_END => {
+                    self.at = if self.depth > 0 {
+                        self.depth -= 1;
+                        Some(self.back[self.depth])
+                    } else {
+                        None
+                    };
+                }
                 OP_JUMP => self.enter(target())?,
                 OP_CALL => {
-                    if self.back.len() >= MAX_CALL_DEPTH {
+                    if self.depth >= MAX_CALL_DEPTH {
                         return Err(IrError::TooDeep);
                     }
-                    self.back.push((next, end));
+                    self.back[self.depth] = (next, end);
+                    self.depth += 1;
                     self.enter(target())?;
                 }
                 _ => {
@@ -802,7 +873,13 @@ impl ShadowState {
             plan,
             l6: plan || self.l6,
         };
-        let mut facts = HookFacts(hooks, mdi, self.serial_keep, &mut self.programs);
+        let mut facts = HookFacts(
+            hooks,
+            mdi,
+            self.serial_keep,
+            &mut self.programs,
+            [None; RT_CACHE_LEN],
+        );
         let mut lowered = self.spare.pop().unwrap_or_default();
         let walked = lower_into(
             // SAFETY: the caller's contract; nothing keeps a record after the walk.
@@ -858,22 +935,39 @@ impl ShadowState {
                     };
                     (plan, deferred, cond_only, None, early, self.marks_only)
                 };
-                let planned = Current::Planned(Box::new(Pending {
-                    plan,
-                    ops,
-                    uncertain,
-                    uncertain_hard,
-                    gpu_cond: carried_gpu_cond,
-                    deferred,
-                    cond_only,
-                    replan,
-                    early,
-                    marks_only,
-                    outcomes: Vec::new(),
-                    queue,
-                    observed: Vec::new(),
-                }));
-                self.open.insert(sub, planned);
+                let pending = if let Some(mut p) = self.spare_pending.pop() {
+                    p.plan = plan;
+                    p.ops = ops;
+                    p.uncertain = uncertain;
+                    p.uncertain_hard = uncertain_hard;
+                    p.gpu_cond = carried_gpu_cond;
+                    p.deferred = deferred;
+                    p.cond_only = cond_only;
+                    p.replan = replan;
+                    p.early = early;
+                    p.marks_only = marks_only;
+                    p.outcomes.clear();
+                    p.queue = queue;
+                    p.observed.clear();
+                    p
+                } else {
+                    Box::new(Pending {
+                        plan,
+                        ops,
+                        uncertain,
+                        uncertain_hard,
+                        gpu_cond: carried_gpu_cond,
+                        deferred,
+                        cond_only,
+                        replan,
+                        early,
+                        marks_only,
+                        outcomes: Vec::new(),
+                        queue,
+                        observed: Vec::new(),
+                    })
+                };
+                self.open.insert(sub, Current::Planned(pending));
             }
             // (the memory is not kept: a walk in a circle went on to the most ops there may be)
             Err(_) => self.fail(sub),
@@ -968,6 +1062,14 @@ impl ShadowState {
                 }
                 self.stats.submissions += 1;
                 if self.no_compare {
+                    if self.spare_pending.len() < 16 {
+                        p.deferred = None;
+                        p.replan = None;
+                        p.cond_only = None;
+                        p.outcomes.clear();
+                        p.observed.clear();
+                        self.spare_pending.push(p);
+                    }
                     return;
                 }
                 // a pass end the plan does not have (or has for another cause) flushed the
@@ -1024,6 +1126,14 @@ impl ShadowState {
                             self.updates.same_targets[c] += 1;
                         }
                     }
+                }
+                if self.spare_pending.len() < 16 {
+                    p.deferred = None;
+                    p.replan = None;
+                    p.cond_only = None;
+                    p.outcomes.clear();
+                    p.observed.clear();
+                    self.spare_pending.push(p);
                 }
             }
         }
@@ -3927,5 +4037,114 @@ mod tests {
             clear_c(0, 0xf),          // 9
         ];
         assert_eq!(run(&ops_rc_img, 2, true, 0), (false, 0, 0));
+    }
+
+    #[test]
+    fn hook_facts_targets_cache_reuses_identical_rt_and_invalidates_on_change() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn stub_seg(_: *mut c_void, _: u64, _: *mut usize) -> *const u8 {
+            std::ptr::null()
+        }
+        unsafe extern "C" fn stub_targets(
+            _: *mut c_void,
+            rec: *const c_void,
+            out: *mut PnRgTargets,
+        ) {
+            CALLS.fetch_add(1, Relaxed);
+            // SAFETY: test passes a valid PSetRt and writable PnRgTargets.
+            let (rt, out) = unsafe { (&*rec.cast::<PSetRt>(), &mut *out) };
+            *out = PnRgTargets {
+                n_colors: rt.n.clamp(0, 8) as u8,
+                ..Default::default()
+            };
+            if rt.n > 0 {
+                out.colors[0] = PnRgAttachment {
+                    serial: rt.color[0],
+                    width: 64,
+                    height: 64,
+                    layers: 1,
+                    channels: 0xf,
+                    present: true,
+                    ..Default::default()
+                };
+            }
+        }
+        unsafe extern "C" fn stub_bind(
+            _: *mut c_void,
+            _: u64,
+            _: u32,
+            _: *mut PnRgProgramFacts,
+        ) -> u32 {
+            0
+        }
+
+        CALLS.store(0, Relaxed);
+        let hooks = Hooks {
+            ctx: std::ptr::null_mut(),
+            segment: stub_seg,
+            targets: stub_targets,
+            bind: stub_bind,
+            program: None,
+            captures: None,
+        };
+        let mut memo = ProgramMemo::default();
+        let mut facts = HookFacts(
+            &hooks,
+            MdiGpu::default(),
+            true,
+            &mut memo,
+            [None; RT_CACHE_LEN],
+        );
+
+        let mut a: PSetRt = unsafe { std::mem::zeroed() };
+        a.n = 1;
+        a.color[0] = 0x1000;
+        a.color[3] = 0xdead;
+        let first = facts.targets(&a);
+        assert_eq!(CALLS.load(Relaxed), 1);
+
+        // Inactive slot noise must still hit cache.
+        let mut b = a;
+        b.color[3] = 0xbeef;
+        b.cview[0][0] = 42;
+        assert_eq!(facts.targets(&b), first);
+        assert_eq!(CALLS.load(Relaxed), 1);
+
+        // Active view change must miss and re-query hook.
+        b.has_cview[0] = 1;
+        let _ = facts.targets(&b);
+        assert_eq!(CALLS.load(Relaxed), 2);
+    }
+
+    #[test]
+    fn pending_pool_recycles_box_and_clears_state() {
+        let mut st = ShadowState::default();
+        let p = Box::new(Pending {
+            plan: SkeletonPlan::default(),
+            ops: 4,
+            uncertain: 0,
+            uncertain_hard: 0,
+            gpu_cond: false,
+            deferred: None,
+            cond_only: None,
+            replan: None,
+            early: false,
+            marks_only: true,
+            outcomes: vec![1, 2, 3],
+            queue: 7,
+            observed: vec![(1, 2)],
+        });
+        let ptr = p.as_ref() as *const Pending;
+        st.no_compare = true;
+        st.open.insert(99, Current::Planned(p));
+        st.done(99);
+        assert_eq!(st.spare_pending.len(), 1);
+        let reused = st.spare_pending.pop().unwrap();
+        assert_eq!(reused.as_ref() as *const Pending, ptr);
+        assert!(reused.outcomes.is_empty());
+        assert!(reused.observed.is_empty());
+        assert!(reused.outcomes.capacity() >= 3 && reused.observed.capacity() >= 1);
     }
 }
