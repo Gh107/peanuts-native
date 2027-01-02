@@ -116,6 +116,19 @@ public final class FrameStats {
         return (temp.isEmpty() ? "" : temp + " ") + percent + "%";
     }
 
+    /** Battery text with its power-state mark after the percentage: the charging bolt, the plug for direct power or full, nothing on battery */
+    public static String batteryText(boolean selected, float tempC, int percent, int state) {
+        String s = batteryText(selected, tempC, percent);
+        return s.isEmpty() || !selected || percent < 0 ? s : s + batteryMark(state);
+    }
+
+    /** The mark after a battery percentage for a power state (GameStats.batteryState): " ⚡︎" charging, " 🔌" direct power or full, empty on battery */
+    public static String batteryMark(int state) {
+        if (state == dev.peanuts.ui.GameStats.CHARGING) return " \u26A1\uFE0E";
+        if (state == dev.peanuts.ui.GameStats.DIRECT_POWER || state == dev.peanuts.ui.GameStats.FULL) return " \uD83D\uDD0C";
+        return "";
+    }
+
     /** RAM's status: 2 when the system reports low memory, 1 (yellow) when more than 85 % of the total is in use, else 0 */
     public static int ramLevel(long used, long total, boolean low) {
         if (low) return 2;
@@ -145,9 +158,9 @@ public final class FrameStats {
         return generator == null || generator.isEmpty() ? r : generator + " " + r;
     }
 
-    /** Power draw text (" 5.4W") when unplugged and watts is valid, else "" */
-    public static String powerText(float watts, boolean charging) {
-        return !charging && !Float.isNaN(watts) && watts > 0f ? String.format(java.util.Locale.ROOT, " %.1fW", watts) : "";
+    /** Power draw text (" 5.4W") on battery when watts is valid, else "" (no battery draw while external power is connected) */
+    public static String powerText(float watts, boolean plugged) {
+        return !plugged && !Float.isNaN(watts) && watts > 0f ? String.format(java.util.Locale.ROOT, " %.1fW", watts) : "";
     }
 
     /** GPU row value: load % and clock (MHz) when available, plus frame time in ms when fresh; empty when nothing is readable */

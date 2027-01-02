@@ -92,7 +92,8 @@ public final class StatsView extends FrameLayout {
         int thermal = -1, gpuBusy = -1, cause = -1, causeSeen = -2;
         int gpuClock = -1, gpuCeiling = -1, busyRun;
         long ramPeak = -1;
-        boolean wasCharging, frugal;
+        int wasState = GameStats.BATTERY;
+        boolean frugal;
         float ampsAvg = Float.NaN, headroom = Float.NaN, paceNow = Float.NaN, lastTail = Float.NaN;
         Boolean hasGpuKnown, hasCpuKnown;
 
@@ -110,7 +111,7 @@ public final class StatsView extends FrameLayout {
             touchedAt = SystemClock.elapsedRealtime();
             batFrom = -1;
             batFromAt = 0;
-            wasCharging = false;
+            wasState = GameStats.BATTERY;
             ampsAvg = Float.NaN;
             headroom = Float.NaN;
             thermal = -1;
@@ -146,7 +147,8 @@ public final class StatsView extends FrameLayout {
 
     /** Reused snapshot populated on the background stats thread and consumed on the UI thread under pollInFlight. */
     private static final class HwSample {
-        boolean wantSlow, probeHw, hasGpu, hasBat, charging, lowMem;
+        boolean wantSlow, probeHw, hasGpu, hasBat, lowMem;
+        int batteryState = GameStats.BATTERY;
         int gpuBusy = -1, gpuClock = -1, gpuCeiling = -1;
         long cpuCurKHz = -1, cpuMaxKHz = -1, cpuCapKHz = -1;
         String driverName;
@@ -484,7 +486,7 @@ public final class StatsView extends FrameLayout {
         vCpu = tileView(c, StatsConfig.CPU, "CPU", cCpu, mCpu);
         soc = new Num(tileView(c, StatsConfig.SOC, "Temp", cSoc, mSoc), v -> Math.round(v) + "\u00B0", "\u2014", 2f);
         vBat = tileView(c, StatsConfig.BAT, "Battery", cBat, mBat);
-        watts = new Num(vBat, v -> unit((SESSION.wasCharging ? "+" : "") + String.format(Locale.ROOT, "%.1f", v), "W"), "\u2014", 0.5f);
+        watts = new Num(vBat, v -> unit((SESSION.wasState == GameStats.CHARGING ? "+" : "") + String.format(Locale.ROOT, "%.1f", v), "W"), "\u2014", 0.5f);
         vRam = tileView(c, StatsConfig.RAM, "Game RAM", cMem, mRam);
         Meter none = new Meter(c);
         vRun = tileView(c, StatsConfig.RUN, "This run", PUi.col(c, R.color.pn_primary), none);
@@ -902,7 +904,7 @@ public final class StatsView extends FrameLayout {
         out.batLevel = -1;
         out.batMv = -1;
         out.batTemp = Float.NaN;
-        out.charging = false;
+        out.batteryState = GameStats.BATTERY;
         if (b != null) {
             int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
             int tc = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
@@ -910,7 +912,7 @@ public final class StatsView extends FrameLayout {
             out.batLevel = l >= 0 && sc > 0 ? l * 100 / sc : -1;
             out.batTemp = tc != Integer.MIN_VALUE ? tc / 10f : Float.NaN;
             out.batMv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            out.charging = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
+            out.batteryState = GameStats.batteryState(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
         }
         BatteryManager bm = out.batLevel >= 0 ? (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE) : null;
         out.batAmps = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
@@ -1041,27 +1043,31 @@ public final class StatsView extends FrameLayout {
         TextView lab = (TextView) vBat.getTag();
         int level = s.batLevel, mv = s.batMv;
         float temp = s.batTemp;
-        boolean charging = s.charging;
+        int state = s.batteryState;
         if (level < 0) { watts.set(Float.NaN); setTextIfChanged(lab, "Battery"); mBat.set(0f, good); iconTint(StatsConfig.BAT, good); return; }
         float amps = s.batAmps;
         long charge = s.batCharge;
         long now = SystemClock.elapsedRealtime();
-        if (charging != SESSION.wasCharging) SESSION.ampsAvg = Float.NaN;   // charging and draining are two different currents
-        if (charging != SESSION.wasCharging || SESSION.batFrom < 0 || level > SESSION.batFrom) { SESSION.batFrom = level; SESSION.batFromAt = now; }
-        SESSION.wasCharging = charging;
+        if (state != SESSION.wasState) SESSION.ampsAvg = Float.NaN;   // charging and draining are two different currents
+        if (state != SESSION.wasState || SESSION.batFrom < 0 || level > SESSION.batFrom) { SESSION.batFrom = level; SESSION.batFromAt = now; }
+        SESSION.wasState = state;
+        boolean external = state != GameStats.BATTERY;
         if (!Float.isNaN(amps)) SESSION.ampsAvg = Float.isNaN(SESSION.ampsAvg) ? amps : SESSION.ampsAvg + (amps - SESSION.ampsAvg) * 0.3f;
         float w = GameStats.watts(SESSION.ampsAvg, mv);
         mBat.set(level / 100f, level <= 15 ? warnRed : level <= 30 ? warnYellow : cBat);
         iconTint(StatsConfig.BAT, level <= 15 ? warnRed : level <= 30 ? warnYellow : good);
-        int left = charging ? -1 : GameStats.minutesLeftAt(charge, SESSION.ampsAvg);
-        if (!charging && left < 0) left = GameStats.minutesLeft(level, GameStats.drainPerHour(SESSION.batFrom, SESSION.batFromAt, level, now));
-        String until = charging || left < 0 ? "" : GameStats.shortDuration(left);
-        if (Float.isNaN(w)) {   // no current on this phone: the level is the value, as before
+        int left = external ? -1 : GameStats.minutesLeftAt(charge, SESSION.ampsAvg);
+        if (!external && left < 0) left = GameStats.minutesLeft(level, GameStats.drainPerHour(SESSION.batFrom, SESSION.batFromAt, level, now));
+        String until = external || left < 0 ? "" : GameStats.shortDuration(left);
+        if (state == GameStats.DIRECT_POWER || state == GameStats.FULL) {
+            watts.clear(level + "% \uD83D\uDD0C");
+            setTextIfChanged(lab, state == GameStats.DIRECT_POWER ? "Direct Power" : "Full");
+        } else if (Float.isNaN(w)) {   // no current on this phone: the level is the value, as before
             watts.clear(level + "%");
-            setTextIfChanged(lab, charging ? "Charging" : left < 0 ? "Battery" : PUi.joined("Bat", until));
+            setTextIfChanged(lab, state == GameStats.CHARGING ? "Charging" : left < 0 ? "Battery" : PUi.joined("Bat", until));
         } else {
             watts.set(w);
-            setTextIfChanged(lab, charging ? level + "% \u26A1\uFE0E" : PUi.joined(level + "%", until));
+            setTextIfChanged(lab, state == GameStats.CHARGING ? level + "% \u26A1\uFE0E" : PUi.joined(level + "%", until));
         }
         watts.view.setTextColor(warn(FrameStats.batteryLevel(temp)));
     }

@@ -352,12 +352,14 @@ public final class PeanutsTab extends LinearLayout {
             float f = Session.fps(), l = Session.low1(), w = Session.watts();
             fps[0].setText(Float.isNaN(f) ? NONE : String.format(Locale.ROOT, "%.0f", f));
             fps[1].setText(Float.isNaN(l) ? "" : String.format(Locale.ROOT, "1%% low %.0f", l));
-            pow[0].setText(Session.charging() || Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
+            pow[0].setText(Session.plugged() || Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
             float avg = Session.average(true, 150);   // the last five minutes
             pow[1].setText(Float.isNaN(avg) ? "" : String.format(Locale.ROOT, "%.1f W average", avg));
             int lv = Session.level(), left = Session.minutesLeft();
             bat[0].setText(lv < 0 ? NONE : lv + "%");
-            bat[1].setText(Session.charging() ? "charging" : left > 0 ? GameStats.duration(left) + " left" : "");   // here, not as the power: four narrow tiles have no room for the word at full size
+            int state = Session.batteryState();
+            bat[1].setText(state == GameStats.CHARGING ? "charging" : state == GameStats.DIRECT_POWER ? "direct power" : state == GameStats.FULL ? "full"
+                    : left > 0 ? GameStats.duration(left) + " left" : "");   // here, not as the power: four narrow tiles have no room for the word at full size
             int s = Session.soc(), pk = Session.socPeak();
             soc[0].setText(s == dev.peanuts.overlay.SocTemp.NONE ? NONE : s + " °C");
             soc[1].setText(pk == Integer.MIN_VALUE ? "" : "peak " + pk);

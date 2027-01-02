@@ -69,7 +69,7 @@ final class Overlay {
     private List<Cluster> clusters;   // read once: /sys/devices/system/cpu/cpufreq/policy*, main cluster first
     private int ticks, thermal = -1, level = -1, noted = -2, batLevel = -1;
     private float headroom = Float.NaN, batTemp = Float.NaN;
-    private boolean charging;
+    private int batteryState;
     private long notedAt;
     private final float[] rate = new float[6];
 
@@ -144,8 +144,8 @@ final class Overlay {
         int st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
         batLevel = l >= 0 && s > 0 ? l * 100 / s : -1;
         batTemp = t != Integer.MIN_VALUE ? t / 10f : Float.NaN;
-        // plugged in counts: the PNM-N49 reports "discharging" on a 5 V charger that only holds the level
-        charging = dev.peanuts.ui.GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
+        // plugged in is not always charging: direct power supply and chargers that only hold the level report discharging while plugged
+        batteryState = dev.peanuts.ui.GameStats.batteryState(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
     }
 
     private float mainCap() {
@@ -223,9 +223,10 @@ final class Overlay {
         if (cpu) caps(s);
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // SoC temperature line (SocTemp)
         if (bat && batLevel >= 0) {
-            float w = Prefs.overlayItem(ctx, "power") && classic ? dev.peanuts.overlay.Hud.power(ctx, charging) : Float.NaN;   // one power reading (Hud.power)
-            line(s, (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f°C ", batTemp)) + batLevel + (charging ? "% ⚡\uFE0E" : "%")
-                    + dev.peanuts.overlay.FrameStats.powerText(w, charging));
+            float w = Prefs.overlayItem(ctx, "power") && classic ? dev.peanuts.overlay.Hud.power(ctx, batteryState) : Float.NaN;   // one power reading (Hud.power)
+            line(s, (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f°C ", batTemp)) + batLevel + "%"
+                    + dev.peanuts.overlay.FrameStats.batteryMark(batteryState)
+                    + dev.peanuts.overlay.FrameStats.powerText(w, batteryState != dev.peanuts.ui.GameStats.BATTERY));
         }
         if (Prefs.overlayItem(ctx, "memory") && memTotal > 0) {   // two short lines, as the others: the game process's resident set, then the phone's RAM in use / total, "low" in red when Android says so
             line(s, MemText.app(rss));
@@ -235,7 +236,7 @@ final class Overlay {
                 s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 3, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
-        return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read   // the table style (Hud)
+        return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, batteryState, rss, memTotal, memAvail, memLow);   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read   // the table style (Hud)
     }
 
     /** The text with its colours (the dot's, "low"), so that a change of colour alone counts as a change of the text */

@@ -90,7 +90,7 @@ public final class Power {
     };
 
     private static void step() {
-        if (caps == null || app == null || Session.charging() || goal <= 0) return;
+        if (caps == null || app == null || Session.plugged() || goal <= 0) return;
         int p = profile(app);
         int v = PowerPlan.step(PowerPlan.range(caps.live(), p < 0 ? BALANCED : p), caps.current(), Session.average(true, SAMPLES), Session.whLeft(), left());
         if (v >= 0) caps.set(v, false);
@@ -104,7 +104,10 @@ public final class Power {
         float w = Session.watts();
         int left = Session.minutesLeft();
         StringBuilder s = new StringBuilder();
-        if (Session.charging()) s.append("Charging.");
+        int state = Session.batteryState();
+        if (state == dev.peanuts.ui.GameStats.CHARGING) s.append("Charging.");
+        else if (state == dev.peanuts.ui.GameStats.DIRECT_POWER) s.append("Direct Power.");
+        else if (state == dev.peanuts.ui.GameStats.FULL) s.append("Full.");
         else if (!Float.isNaN(w)) s.append(String.format(java.util.Locale.ROOT, "Now %.1f W", w)).append(left > 0 ? ", about " + dev.peanuts.ui.GameStats.duration(left) + " left." : ".");
         else if (left > 0) s.append("About ").append(dev.peanuts.ui.GameStats.duration(left)).append(" left.");
         int cur = caps == null ? -1 : caps.current();

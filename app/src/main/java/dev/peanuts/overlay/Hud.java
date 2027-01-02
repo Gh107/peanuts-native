@@ -150,7 +150,7 @@ public final class Hud {
     private static String fmt(String f, Object... a) { return String.format(Locale.ROOT, f, a); }
 
     /** The block: {@code classic} when the style is "classic", otherwise the pill or the table (null when no row) */
-    public static CharSequence table(Context c, CharSequence classic, float[] rate, boolean fresh, int level, float cap, float batTemp, int batLevel, boolean charging,
+    public static CharSequence table(Context c, CharSequence classic, float[] rate, boolean fresh, int level, float cap, float batTemp, int batLevel, int batteryState,
                                      long rss, long memTotal, long memAvail, boolean memLow) {
         SharedPreferences p = prefs(c);
         sendCorner(p);
@@ -170,7 +170,7 @@ public final class Hud {
             } else graphOff();
             return block.length() == 0 ? null : scaled(block, scale);
         }
-        if ("pill".equals(style)) return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, charging, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));
+        if ("pill".equals(style)) return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, batteryState, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));
         // the preset's rows (HudSettings.tableItems); Custom: the item switches, 1% low with the graph and the frame time with the fps as before
         java.util.Set<String> on = HudSettings.tableItems(preset(p));
         java.util.function.Predicate<String> has = k -> on != null ? HudSettings.in(on, k) : item(c, k);
@@ -209,10 +209,10 @@ public final class Hud {
             if (t != SocZones.NONE) rows.add(row(1, "Temp", t + "°", IconSpan.TEMP, t >= SocTemp.HOT ? 2 : t >= 70 ? 1 : 0));
         }
         if (has.test("power")) {
-            float w = power(c, charging);
-            if (!Float.isNaN(w)) rows.add(row(1, "Power", (charging ? "+" : "") + fmt("%.1f W", w), IconSpan.POWER, 0));
+            float w = power(c, batteryState);
+            if (!Float.isNaN(w)) rows.add(row(1, "Power", (batteryState == GameStats.CHARGING ? "+" : "") + fmt("%.1f W", w), IconSpan.POWER, 0));
         }
-        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel);
+        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel, batteryState);
         if (!battery.isEmpty()) rows.add(row(1, "Battery", battery, IconSpan.BATTERY, FrameStats.batteryLevel(batTemp)));
         // Game: the app's own resident memory; RAM: the phone's used / total (" low" when it runs short)
         if (has.test("gamemem") && rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
@@ -310,19 +310,20 @@ public final class Hud {
 
     private static float watts = Float.NaN;
     private static long powerAt;
-    private static boolean powerRead, wasCharging;
+    private static boolean powerRead;
+    private static int wasState = GameStats.BATTERY;
 
     /**
      * The power in watts, read as the bottom screen stats page reads it (StatsView.battery: the battery's current and voltage, GameStats), every second and averaged
      * with a time constant of about 3 s (0.3 of each new reading); while charging, what goes into the battery. NaN where the current does not read
      */
-    public static float power(Context c, boolean charging) {
+    public static float power(Context c, int batteryState) {
         long now = SystemClock.elapsedRealtime();
-        if (powerRead && now - powerAt < 900L && charging == wasCharging) return watts;
+        if (powerRead && now - powerAt < 900L && batteryState == wasState) return watts;
         powerAt = now;
         powerRead = true;
-        if (charging != wasCharging) watts = Float.NaN;   // charging and draining are two different currents
-        wasCharging = charging;
+        if (batteryState != wasState) watts = Float.NaN;   // charging and draining are two different currents
+        wasState = batteryState;
         BatteryManager bm = c.getSystemService(BatteryManager.class);
         Intent b;
         try { b = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); } catch (RuntimeException e) { b = null; }   // the sticky broadcast: no receiver is registered
@@ -508,7 +509,7 @@ public final class Hud {
      * or red, whatever the preset, as far as Overlay.tick read them (BAT and RAM only while their switch is on: it reads nothing else). The fps number takes the
      * frame time's colour against the window's median, as FT does in the table. Null when nothing is left.
      */
-    private static CharSequence pill(Context c, SharedPreferences p, float[] rate, boolean fresh, int level, float batTemp, int batLevel, boolean charging,
+    private static CharSequence pill(Context c, SharedPreferences p, float[] rate, boolean fresh, int level, float batTemp, int batLevel, int batteryState,
                                      long memTotal, long memAvail, boolean memLow) {
         java.util.Set<String> on = HudSettings.pillItems(preset(p));
         java.util.function.Predicate<String> has = k -> on != null ? HudSettings.in(on, k) : item(c, k);
@@ -555,15 +556,15 @@ public final class Hud {
             int lv = t >= SocTemp.HOT ? 2 : t >= 70 ? 1 : 0;
             if (has.test("soc") || lv > 0) { icon(d, IconSpan.TEMP, lv); put(d, t + "°", secondary(lv), SECONDARY_SIZE, false); }
         }
-        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel);
+        String battery = FrameStats.batteryText(has.test("battery"), batTemp, batLevel, batteryState);
         if (!battery.isEmpty()) {
             int lv = FrameStats.batteryLevel(batTemp);
             icon(d, IconSpan.BATTERY, lv);
-            float w = has.test("power") ? power(c, charging) : Float.NaN;
-            put(d, battery + FrameStats.powerText(w, charging), secondary(lv), SECONDARY_SIZE, false);
+            float w = has.test("power") ? power(c, batteryState) : Float.NaN;
+            put(d, battery + FrameStats.powerText(w, batteryState != GameStats.BATTERY), secondary(lv), SECONDARY_SIZE, false);
         } else if (on == null && has.test("power")) {   // Custom: the power without the battery
-            float w = power(c, charging);
-            if (!Float.isNaN(w)) { icon(d, IconSpan.POWER, 0); put(d, (charging ? "+" : "") + fmt("%.1f W", w), SECONDARY, SECONDARY_SIZE, false); }
+            float w = power(c, batteryState);
+            if (!Float.isNaN(w)) { icon(d, IconSpan.POWER, 0); put(d, (batteryState == GameStats.CHARGING ? "+" : "") + fmt("%.1f W", w), SECONDARY, SECONDARY_SIZE, false); }
         }
         if (memTotal > 0) {
             int lv = FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow);

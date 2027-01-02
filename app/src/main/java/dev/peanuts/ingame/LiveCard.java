@@ -70,7 +70,11 @@ public final class LiveCard extends LinearLayout {
             fps.setText(String.valueOf(shown));
         }
         int soc = Session.soc();
-        String power = Session.charging() ? "Charging" : Float.isNaN(w) ? "" : String.format(Locale.ROOT, "%.1f W", w), heat = soc == dev.peanuts.overlay.SocTemp.NONE ? "" : soc + " °C";
+        int state = Session.batteryState();
+        String power = state == dev.peanuts.ui.GameStats.CHARGING ? "Charging"
+                : state == dev.peanuts.ui.GameStats.DIRECT_POWER ? "Direct Power \uD83D\uDD0C"
+                : state == dev.peanuts.ui.GameStats.FULL ? "Full"
+                : Float.isNaN(w) ? "" : String.format(Locale.ROOT, "%.1f W", w), heat = soc == dev.peanuts.overlay.SocTemp.NONE ? "" : soc + " °C";
         right.setText(power.isEmpty() ? heat : heat.isEmpty() ? power : power + "\n" + heat);
         right.setTextColor(soc != dev.peanuts.overlay.SocTemp.NONE && soc >= dev.peanuts.overlay.SocTemp.HOT ? Look.BAD : Look.TEXT);
         if (!Bars.moves(getContext())) line.invalidate();   // else it runs by itself

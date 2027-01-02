@@ -481,6 +481,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix:** `Overlay.tick` reads the style once and keeps the battery reading current for Pill and Table. Both use `FrameStats.batteryText` for the selected values and the temperature-only warning. Classic keeps its own formatting.
 - **Found on:** [#2588](https://github.com/igawa6/peanuts-native/issues/2588). The JVM test covers a selected 36 °C reading and a 44 °C warning with Battery off.
 
+### Direct power shown as Charging (Android)
+
+- **Symptom:** a phone powered by a battery-bypass or direct power supply shows `Charging` in the app's battery tiles while Android reports `EXTRA_PLUGGED` with `EXTRA_STATUS=DISCHARGING`; battery draw and minutes left are hidden as if charging.
+- **Cause:** `GameStats.charging` treated any plugged cable as charging (`plugged > 0 || status == CHARGING`). Direct power and chargers that only hold the level report discharging (or another non-charging status) while plugged.
+- **Fix:** `GameStats.batteryState` separates `BATTERY`, `CHARGING`, `FULL` and `DIRECT_POWER` from Android's status and plugged extras. The stats page, overlay and quick menu show `Direct Power` with a plug (and `Full` when full), hide battery draw and minutes left whenever external power is connected, and log a direct-power line; adaptive power only runs on battery. Charging keeps the bolt and `+W`.
+- **Found on:** AYN Thor, Android 13, direct power supply mode (`EXTRA_PLUGGED=1`, `EXTRA_STATUS=3`, `BATTERY_PROPERTY_CURRENT_NOW=0`), and the Honor PNM-N49 5 V charger that holds the level while reporting discharging. Tests: `GameStatsJvmTest`, `FrameStatsJvmTest`.
+
 ### The overlay as Android views over the game's SurfaceView
 
 - **Symptom:** (Android) the game holds its frame rate better with the launcher's overlay off: "almost stable 30" with it off on an AYN Thor (Snapdragon 8 Gen 2, Turnip), drops with it on (GitHub issue moceure/BananaNative #34, no log). The overlay's own CPU work is small (a few sysfs and system-service reads twice a second, the memory on a thread of its own).

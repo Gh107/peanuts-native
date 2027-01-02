@@ -72,12 +72,17 @@ public final class FrameStatsJvmTest {
         check(FrameStats.batteryText(true, Float.NaN, 85).equals("85%"), "bat: missing temperature");
         check(FrameStats.batteryText(false, 36f, 85).isEmpty(), "bat: hidden when off and cool");
         check(FrameStats.batteryText(false, 44f, 85).equals("44°"), "bat: only the warning when off and hot");
+        check(FrameStats.batteryText(true, 36f, 88, dev.peanuts.ui.GameStats.BATTERY).equals("36° 88%"), "bat: no mark on battery");
+        check(FrameStats.batteryText(true, 36f, 88, dev.peanuts.ui.GameStats.CHARGING).equals("36° 88% \u26A1\uFE0E"), "bat: charging gets the bolt");
+        check(FrameStats.batteryText(true, 36f, 88, dev.peanuts.ui.GameStats.DIRECT_POWER).equals("36° 88% \uD83D\uDD0C"), "bat: direct power gets the plug");
+        check(FrameStats.batteryText(true, 36f, 100, dev.peanuts.ui.GameStats.FULL).equals("36° 100% \uD83D\uDD0C"), "bat: full gets the plug");
+        check(FrameStats.batteryText(false, 44f, 88, dev.peanuts.ui.GameStats.DIRECT_POWER).equals("44°"), "bat: no state mark without the percentage");
         check(FrameStats.ramLevel(50, 100, false) == 0 && FrameStats.ramLevel(85, 100, false) == 0, "ram: normal up to 85 %");
         check(FrameStats.ramLevel(86, 100, false) == 1, "ram: yellow above 85 %");
         check(FrameStats.ramLevel(10, 100, true) == 2 && FrameStats.ramLevel(10, 100, false) == 0, "ram: red when low memory");
         check(FrameStats.ramLevel(0, 0, false) == 0, "ram: no total");
         check(FrameStats.powerText(5.43f, false).equals(" 5.4W"), "power: unplugged");
-        check(FrameStats.powerText(5.43f, true).isEmpty(), "power: hidden when charging");
+        check(FrameStats.powerText(5.43f, true).isEmpty(), "power: hidden when plugged (charging or direct power)");
         check(FrameStats.powerText(Float.NaN, false).isEmpty() && FrameStats.powerText(0f, false).isEmpty(), "power: invalid");
         check(FrameStats.gpuText(11.24f, true, 82, 587).equals("82% 587M 11.2ms"), "gpu: full");
         check(FrameStats.gpuText(11.24f, true, -1, -1).equals("11.2 ms"), "gpu: ms only");

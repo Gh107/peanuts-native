@@ -83,16 +83,27 @@ public final class GameStats {
         return a < 20000 ? a / 1e3f : a / 1e6f;
     }
 
-    /**
-     * Whether the battery is on the charger, from ACTION_BATTERY_CHANGED's status and plugged: a cable (plugged not 0), or the status CHARGING (2). The status FULL (5)
-     * alone is not: many devices keep it for a while after the cable is out, and the run then had no power reading
-     */
-    public static boolean charging(int status, int plugged) { return plugged > 0 || status == 2; }
+    /** No external power: the phone runs from its battery */
+    public static final int BATTERY = 0, CHARGING = 1, FULL = 2, DIRECT_POWER = 3;
 
-    /** The log's line on the power, one for each change of it: a log without watts then says why. charging as {@link #charging} */
-    public static String powerNote(boolean charging, float watts) {
-        return charging ? "power: on the charger, no watts" : Float.isNaN(watts) ? "power: on battery, but this device does not report its battery's current: no watts"
-                : "power: on battery, watts are read";
+    /**
+     * The battery's power state from ACTION_BATTERY_CHANGED's status and plugged: unplugged is BATTERY (even with a stale FULL or CHARGING status); plugged with
+     * status CHARGING (2) is CHARGING, status FULL (5) is FULL. Any other plugged status (DISCHARGING 3, NOT_CHARGING 4, UNKNOWN 1 or missing) is DIRECT_POWER:
+     * the phone runs from the charger without charging the battery, as in a battery-bypass or direct power supply mode, and on chargers that hold the level
+     */
+    public static int batteryState(int status, int plugged) {
+        if (plugged <= 0) return BATTERY;
+        if (status == 2) return CHARGING;
+        if (status == 5) return FULL;
+        return DIRECT_POWER;
+    }
+
+    /** The log's line on the power, one for each change of it: a log without watts then says why. state as {@link #batteryState} */
+    public static String powerNote(int state, float watts) {
+        if (state == CHARGING) return "power: on the charger, no watts";
+        if (state == FULL) return "power: full on the charger, no watts";
+        if (state == DIRECT_POWER) return "power: direct power, no battery current: no watts";
+        return Float.isNaN(watts) ? "power: on battery, but this device does not report its battery's current: no watts" : "power: on battery, watts are read";
     }
 
     /** Watts from amperes and the battery's voltage in millivolts (BatteryManager.EXTRA_VOLTAGE); NaN without either */

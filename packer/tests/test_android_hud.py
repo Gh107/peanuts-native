@@ -37,7 +37,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('&& !dev.peanuts.overlay.Hud.extra(ctx)) return null;', o)
         self.assertIn("boolean classic = dev.peanuts.overlay.Hud.classic(ctx);", o)
         self.assertIn("if (bat || !classic) readBattery();", o)
-        self.assertIn('return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);', o)
+        self.assertIn('return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, batteryState, rss, memTotal, memAvail, memLow);', o)
         self.assertRegex((NX / 'MainActivity.java').read_text(), r'Overlay\.rows\(this, box, null\);\n\s*dev\.peanuts\.overlay\.HudSettings\.rows\(this, box\);')
         sp = (NX / 'SidePanel.java').read_text(encoding='utf-8')
         self.assertIn('dev.peanuts.overlay.HudSettings.level(act, i);', sp)   # the in-game menu: the overlay as one slider
@@ -107,7 +107,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('return p.getString(CORNER, "pill".equals(style(p)) ? "tc" : "tr");', h)
         self.assertIn('return p.getString(PRESET, "pill".equals(style(p)) ? "normal" : HudSettings.DEFAULT_PRESET);', h)
         self.assertIn('if ("pill".equals(style)) return fit(c, pill(', h)
-        self.assertIn('return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, charging, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));', h)
+        self.assertIn('return fit(c, pill(c, p, rate, fresh, level, batTemp, batLevel, batteryState, memTotal, memAvail, memLow), Math.round(scale * PILL_BASE));', h)
         self.assertIn('PILL_MAX_WIDTH = 0.75f;', h)
         self.assertIn('getCurrentWindowMetrics().getBounds().width()', h)
         self.assertIn('if (pill) fitTo(view, view.getMeasuredWidth());', h)
@@ -191,7 +191,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('TABLE_MINIMAL = {"fps", "graph"}', s)
         self.assertIn('TABLE_NORMAL = {"fps", "graph", "low", "frame", "soc", "power", "battery"}', s)
         self.assertNotIn('noPower', s)
-        self.assertIn('float w = has.test("power") ? power(c, charging) : Float.NaN;', h)
+        self.assertIn('float w = has.test("power") ? power(c, batteryState) : Float.NaN;', h)
         self.assertIn('Prefs.overlayItem(ctx, "power") && classic', (NX / 'Overlay.java').read_text())
         labels = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
         for name in ('TABLE_MINIMAL', 'TABLE_NORMAL', 'TABLE_FULL', 'NORMAL'):
@@ -221,7 +221,7 @@ class Wiring(unittest.TestCase):
 class FrameStatsJvm(unittest.TestCase):
     def test_stats(self):
         with tempfile.TemporaryDirectory() as d:
-            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(OV / 'FrameStats.java'), str(TEST)], capture_output=True, text=True)
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(PEA / 'ui/GameStats.java'), str(OV / 'FrameStats.java'), str(TEST)], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             r = subprocess.run(['java', '-cp', d, 'dev.peanuts.overlay.FrameStatsJvmTest'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)

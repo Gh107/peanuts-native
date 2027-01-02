@@ -54,7 +54,7 @@ public final class Session {
     private static float ampsAvg = Float.NaN;
     private static String powerNote, powerSeen;   // the power line the log got last, and the one of the look before
     private static volatile int level = -1, minutesLeft = -1, socNow = dev.peanuts.overlay.SocTemp.NONE, socPeak = Integer.MIN_VALUE;
-    private static volatile boolean charging;
+    private static volatile int batteryState = GameStats.BATTERY;
     private static volatile double whLeft = Double.NaN;
     private static final float[] frames = new float[512], prev = new float[512];
     private static int prevN;
@@ -113,8 +113,9 @@ public final class Session {
         if (t != dev.peanuts.overlay.SocTemp.NONE && (socPeak == Integer.MIN_VALUE || t > socPeak)) socPeak = t;
         float f = Float.NaN, w = Float.NaN;
         if (fresh > 0) {   // the game presented frames since the last look: it plays
-            String note = GameStats.powerNote(charging, nowWatts);
-            if (note.equals(powerSeen) && !note.equals(powerNote)) { powerNote = note; dev.peanuts.app.Native.note(note + (charging || Float.isNaN(nowWatts) ? "" : String.format(java.util.Locale.ROOT, " (%.1f W now)", nowWatts))); }   // seen twice: the first look after the cable is out may have no reading yet
+            int state = batteryState;
+            String note = GameStats.powerNote(state, nowWatts);
+            if (note.equals(powerSeen) && !note.equals(powerNote)) { powerNote = note; dev.peanuts.app.Native.note(note + (state != GameStats.BATTERY || Float.isNaN(nowWatts) ? "" : String.format(java.util.Locale.ROOT, " (%.1f W now)", nowWatts))); }   // seen twice: the first look after the cable is out may have no reading yet
             powerSeen = note;
             nowFps = GameStats.fps(frames, fn);
             float[] s = Arrays.copyOf(frames, fn);
@@ -124,7 +125,7 @@ public final class Session {
             double ms = 0;
             for (int i = fn - fresh; i < fn; i++) { float v = frames[i]; if (v > 0) { ms += v; hist[Math.min(BUCKETS - 1, (int) (v / BUCKET_MS))]++; } }
             if (ms > 0) { f = (float) (fresh * 1000.0 / ms); frameCount += fresh; frameMs += ms; }
-            if (!charging && !Float.isNaN(nowWatts)) { w = nowWatts; wattSum += w; wattCount++; wattSeconds += w * STEP_MS / 1000.0; }
+            if (state == GameStats.BATTERY && !Float.isNaN(nowWatts)) { w = nowWatts; wattSum += w; wattCount++; wattSeconds += w * STEP_MS / 1000.0; }
         } else {
             nowFps = low1 = Float.NaN;   // paused or away: no numbers of the moment
         }
@@ -140,17 +141,18 @@ public final class Session {
             int l = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), sc = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100), st = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
             level = l >= 0 && sc > 0 ? l * 100 / sc : -1;
             mv = b.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
-            boolean ch = GameStats.charging(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
-            if (ch != charging) ampsAvg = Float.NaN;
-            charging = ch;
+            int state = GameStats.batteryState(st, b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
+            if (state != batteryState) ampsAvg = Float.NaN;
+            batteryState = state;
         }
         BatteryManager bm = (BatteryManager) app.getSystemService(Context.BATTERY_SERVICE);
         float amps = bm == null ? Float.NaN : GameStats.amps(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
         long charge = bm == null ? -1 : bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         if (!Float.isNaN(amps)) ampsAvg = Float.isNaN(ampsAvg) ? amps : ampsAvg + (amps - ampsAvg) * 0.3f;
         nowWatts = GameStats.watts(ampsAvg, mv);
-        try { dev.peanuts.Bridge.power(charging ? Float.NaN : nowWatts); } catch (UnsatisfiedLinkError e) { /* no host yet: the next look tells it */ }
-        minutesLeft = charging ? -1 : GameStats.minutesLeftAt(charge, ampsAvg);
+        boolean plugged = batteryState != GameStats.BATTERY;
+        try { dev.peanuts.Bridge.power(plugged ? Float.NaN : nowWatts); } catch (UnsatisfiedLinkError e) { /* no host yet: the next look tells it */ }
+        minutesLeft = plugged ? -1 : GameStats.minutesLeftAt(charge, ampsAvg);
         double wh = charge > 0 && mv > 0 ? charge / 1_000_000.0 * mv / 1000.0 : Double.NaN;
         whLeft = wh > 0.1 && wh < 500 ? wh : Double.NaN;   // a charge counter in other units than µAh gives nothing rather than a wrong goal
     }
@@ -163,7 +165,9 @@ public final class Session {
     public static float low1() { return low1; }
     public static float watts() { return nowWatts; }
     public static int level() { return level; }
-    public static boolean charging() { return charging; }
+    public static int batteryState() { return batteryState; }
+    /** Whether the phone runs from external power (charging, full or direct power), not its battery */
+    public static boolean plugged() { return batteryState != GameStats.BATTERY; }
     public static int minutesLeft() { return minutesLeft; }
     /** The energy left in the battery (Wh, the charge counter times the voltage); NaN where the device does not report its charge */
     public static double whLeft() { return whLeft; }
